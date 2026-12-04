@@ -150,7 +150,6 @@ describe("blob cloudflare provision step", () => {
     const fetchImpl = mockFetch(async (input: string | URL | Request, init?: RequestInit) => {
       const url = new URL(String(input))
       if (url.pathname.endsWith("/r2/buckets/assets")) return jsonResponse({ success: true, result: { name: "assets" } })
-      // https://developers.cloudflare.com/r2/api/error-codes/
       if (init?.method === "POST") return jsonResponse({ errors: [{ code: 10073, message: "Bucket name already exists." }], success: false }, 409)
       return jsonResponse({ success: true, result: { buckets: [] } })
     })

@@ -35,7 +35,6 @@ function scriptBlocks(file: string, source: string): Block[] {
   })
 }
 
-/** The local declarations of `kv` imported from the KV modules. */
 function kvBindings(program: File): Set<Identifier> {
   const names = new Set<Identifier>()
   for (const statement of program.program.body) {
@@ -47,7 +46,6 @@ function kvBindings(program: File): Set<Identifier> {
   return names
 }
 
-/** True for `kv`, `kv.store(name)`, or a variable that holds `kv.store(name)`. */
 function isKV(node: Node, names: ReadonlySet<Identifier>, resolve: (node: Identifier) => Identifier | undefined, handles: ReadonlySet<Identifier>, autoImport: boolean): boolean {
   if (node.type === "Identifier") {
     const binding = resolve(node)
@@ -57,7 +55,6 @@ function isKV(node: Node, names: ReadonlySet<Identifier>, resolve: (node: Identi
     && node.callee.property.type === "Identifier" && node.callee.property.name === "store" && isKV(node.callee.object, names, resolve, handles, autoImport)
 }
 
-/** The text of a prefix that keeps the old meaning, the keys below `base`: a string literal gets a `:` at its end. */
 function belowPrefix(block: Block, argument: Expression): string | undefined {
   const value = argument.type === "StringLiteral" ? argument.value
     : argument.type === "TemplateLiteral" && argument.expressions.length === 0 ? argument.quasis[0]?.value.cooked : undefined
@@ -98,7 +95,6 @@ async function migrate({ cwd }: CodemodContext): Promise<CodemodResult> {
         output.overwrite(block.offset + start(node), block.offset + end(node), text)
         changed = true
       }
-      /** Replaces the arguments between the parentheses of `call`. */
       const replaceArguments = (call: CallExpression, text: string) => {
         const open = block.code.indexOf("(", end(call.callee)) + 1
         const close = end(call) - 1
@@ -119,7 +115,6 @@ async function migrate({ cwd }: CodemodContext): Promise<CodemodResult> {
           report(call, `\`kv.${method}()\` takes one options object now. Pass \`{ prefix }\` by hand.`)
           return
         }
-        // `clear()` without a base, or with an options object, is already the new form.
         if (method === "clear" && (!argument || argument.type === "ObjectExpression")) return
         const prefix = argument ? belowPrefix(block, argument) : undefined
         if (argument && prefix === undefined) {
@@ -131,7 +126,6 @@ async function migrate({ cwd }: CodemodContext): Promise<CodemodResult> {
           replaceArguments(call, options)
           return
         }
-        // `const [error, keys] = await kv.keys(base)` reads the keys of the page that `list()` returns.
         const awaited = ancestors.at(-1)
         const declarator = ancestors.at(-2)
         if (awaited?.type === "AwaitExpression" && declarator?.type === "VariableDeclarator" && declarator.init === awaited

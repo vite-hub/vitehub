@@ -194,7 +194,6 @@ function parseArgs(command: BlobCommand, args: readonly string[]): ParsedBlobArg
   return parsed
 }
 
-/** Reads the upload file. The size check runs before the read, so a large file is not loaded. */
 async function readUpload(path: string): Promise<{ data: string } | ViteHubCliFailure> {
   let info: Stats
   try {
@@ -321,7 +320,6 @@ function writeResult(result: BlobCliResult, context: BlobCliContext): void {
           ...page.blobs.map(object => [object.pathname, formatSize(object.size), object.contentType ?? "-", object.uploadedAt]),
         ])}\n`)
       }
-      // The cursor hint goes to stderr, so stdout stays a plain table for scripts.
       if (page.cursor) context.stderr.write(`More blobs exist. Next page: --cursor ${page.cursor}\n`)
       else if (page.hasMore) context.stderr.write("More blobs exist, but the provider returned no cursor.\n")
       return
@@ -362,7 +360,6 @@ function writeResult(result: BlobCliResult, context: BlobCliContext): void {
   }
 }
 
-/** Writes the downloaded file to `--output` through a temporary file, or its bytes to stdout. */
 async function writeDownload(file: BlobDevGetResult, parsed: ParsedBlobArgs, context: BlobCliContext): Promise<number> {
   const bytes = Uint8Array.from(atob(file.data), character => character.charCodeAt(0))
   if (!parsed.output) {
@@ -420,7 +417,6 @@ async function runBlobCommand(command: BlobCommand, args: string[], context: Blo
   if (parsed.pathname !== undefined) input.pathname = parsed.pathname
   if (parsed.prefix !== undefined) input.prefix = parsed.prefix
   if (parsed.store !== undefined) input.store = parsed.store
-  // The command shows every object, also the ones that ViteHub keeps for itself. The Console hides them.
   if (command.name === "list") input.showVitehub = true
   const called = await callOperationFromCli({
     ...(command.name === "delete" ? { confirmed: true } : {}),
@@ -457,14 +453,8 @@ export async function runBlobCli(args: string[], context: BlobCliContext, option
   return await runBlobCommand(command, rest, context, options)
 }
 
-/** The folder of the Blob seed files, relative to the project root. */
 const blobSeedDir = "server/seed/blob"
 
-/**
- * Uploads each file in `server/seed/blob/` to the default Blob store with `blob put`. The pathname is the path in the
- * folder, so `server/seed/blob/video/intro.mp4` is the blob `video/intro.mp4`. The store sets the content type from the
- * extension.
- */
 async function runBlobSeed(seed: ViteHubCliSeedOptions, context: ViteHubCliContext, options: BlobCliOptions): Promise<number | undefined> {
   const dir = resolve(options.projectRoot?.() ?? context.rootDir, blobSeedDir)
   const files = await listSeedFiles(dir)

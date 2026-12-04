@@ -31,7 +31,6 @@ async function setup(definition = byTeam) {
   return { ...await createHarness({ name: "issues", definition, ddl: [ddl] }), definition }
 }
 
-/** The handler of a ViteHub app on the same Database, as a new server process sees it. */
 function processOf(app: { db: SyncServices["db"], services: SyncServices }, definitions: Record<string, unknown>) {
   const handler = createSyncHandler({ definitions, db: () => app.db, session: app.services.identify! })
   const headers = (caller: { user: string, teams: readonly string[] }) => ({ "x-user": caller.user, "x-teams": caller.teams.join(",") })
@@ -78,11 +77,9 @@ describe("writes that do not go through Sync", () => {
     await app.db.delete(issues).where(eq(issues.id, "i1"))
     expect((await app.pull(alice, { ...as(a), cursor: changed.cursor })).body).toMatchObject({ reset: false, rows: [], deleted: ["i1"] })
 
-    // Bob gets the row of his team, and nothing of team `a`.
     const own = (await app.pull(bob, as(b))).body
     expect(own).toMatchObject({ reset: false, rows: [{ id: "i2" }], deleted: [] })
 
-    // A new key is a delete of the old key and an insert of the new one.
     await app.client.execute("UPDATE `issues` SET `id` = 'i9' WHERE `id` = 'i2'")
     expect((await app.pull(bob, { ...as(b), cursor: own.cursor })).body).toMatchObject({ reset: false, rows: [{ id: "i9" }], deleted: ["i2"] })
   })
@@ -99,7 +96,6 @@ describe("writes that do not go through Sync", () => {
   })
 
   it("records a move of a column that the writer's `where` does not have, once a pull used the column", async () => {
-    // People see their own issues. The admin sees every issue and moves one to another person.
     const app = await setup(defineSync({ table: issues, where: ({ user }) => !user ? false : user.id === "admin" ? {} : { ownerId: user.id } }))
     await app.db.insert(issues).values({ id: "i1", teamId: "a", ownerId: "alice", title: "Mine" })
     const own = await app.start(alice)
@@ -110,7 +106,6 @@ describe("writes that do not go through Sync", () => {
     expect(body.results).toEqual([{ id: "m1", status: "applied" }])
     expect((await app.pull(alice, as(own))).body).toMatchObject({ reset: false, rows: [], deleted: ["i1"] })
     expect((await app.pull(bob, as(other))).body).toMatchObject({ reset: false, rows: [{ id: "i1", ownerId: "bob" }], deleted: [] })
-    // The first pull of Alice registered the column.
     expect((await app.client.execute("SELECT table_name, \"column\" FROM vitehub_sync_columns")).rows).toEqual([{ table_name: "issues", column: "owner_id" }])
   })
 })
@@ -131,7 +126,6 @@ describe("two definitions of one table", () => {
     const seen = await server.pull("team", dave, held(reader))
     expect(seen).toMatchObject({ reset: false, rows: [{ id: "i1", ownerId: "alice", title: "Through mine" }], deleted: [] })
 
-    // A move to team `b` through `mine`, whose `where` has no `teamId`, still leaves team `a`.
     await server.push("mine", alice, { account: writer.account, mutations: [{ id: "m2", op: "update", key: "i1", patch: { teamId: "b" } }] })
     expect(await server.pull("team", dave, held(seen))).toMatchObject({ reset: false, rows: [], deleted: ["i1"] })
   })
@@ -157,7 +151,6 @@ describe("triggers and migrations", () => {
     await app.client.execute("INSERT INTO `issues` (`id`, `team_id`, `title`, `label`) VALUES ('i1', 'a', 'Bug', 'bug')")
     expect((await app.pull(alice, as(a))).body).toMatchObject({ reset: false, rows: [{ id: "i1" }] })
 
-    // The next deploy has the column in its table and in `subsets`.
     const labeled = sqliteTable("issues", {
       id: text("id").primaryKey(),
       teamId: text("team_id").notNull(),
@@ -189,7 +182,6 @@ describe("triggers and migrations", () => {
       "ALTER TABLE `issues` DROP COLUMN `owner_id`",
     ].join(";\n"))
 
-    // The next deploy has no `ownerId`.
     const teams = sqliteTable("issues", { id: text("id").primaryKey(), teamId: text("team_id").notNull(), title: text("title").notNull(), done: integer("done", { mode: "boolean" }).notNull().default(false) })
     const server = processOf(app, { issues: defineSync({ table: teams, where: ({ user }) => user ? { teamId: teamsOf(user) } : false }) })
     expect(await server.pull("issues", alice, { cursor: a.cursor, scope: a.scope, version: a.version })).toMatchObject({ reset: true })
@@ -202,10 +194,8 @@ describe("triggers and migrations", () => {
     const a = await app.start(alice)
     await app.db.insert(issues).values({ id: "i1", teamId: "a", title: "Before" })
     const before = (await app.pull(alice, as(a))).body
-    // A restart without a migration keeps the triggers, and clients stay incremental.
     expect(await processOf(app, { issues: byTeam }).pull("issues", alice, { cursor: before.cursor, scope: before.scope.id, version: before.version })).toMatchObject({ reset: false, rows: [] })
 
-    // drizzle-kit rebuilds a SQLite table for changes that ALTER TABLE cannot make. DROP TABLE drops its triggers.
     await app.client.executeMultiple([
       "CREATE TABLE `__new_issues` (`id` text PRIMARY KEY NOT NULL, `team_id` text NOT NULL, `owner_id` text, `title` text NOT NULL, `done` integer DEFAULT 1 NOT NULL)",
       "INSERT INTO `__new_issues` SELECT `id`, `team_id`, `owner_id`, `title`, `done` FROM `issues`",
@@ -213,7 +203,6 @@ describe("triggers and migrations", () => {
       "ALTER TABLE `__new_issues` RENAME TO `issues`",
     ].join(";\n"))
     expect(await triggers(app)).toEqual([])
-    // A write while no trigger is there.
     await app.client.execute("DELETE FROM `issues` WHERE `id` = 'i1'")
 
     const server = processOf(app, { issues: byTeam })
@@ -230,7 +219,6 @@ describe("triggers and migrations", () => {
     await app.db.insert(issues).values({ id: "i1", teamId: "b", ownerId: "bob", title: "Team b" })
     await app.db.delete(issues).where(eq(issues.id, "i1"))
     const held = (await app.pull(alice, as(a))).body
-    // A definition that scopes by owner registers `owner_id`. The exit of `i1` has no `owner_id`.
     const byOwner = defineSync({ table: issues, where: ({ user }) => user ? { ownerId: user.id } : false })
     await processOf(app, { mine: byOwner }).pull("mine", alice)
     expect((await app.pull(alice, { ...as(a), cursor: held.cursor })).body).toMatchObject({ reset: true })

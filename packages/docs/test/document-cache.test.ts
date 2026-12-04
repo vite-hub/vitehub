@@ -5,7 +5,6 @@ import { H3 } from "h3"
 import { beforeEach, expect, it, onTestFinished, vi } from "vitest"
 
 const { getItem, parsed, read, config } = vi.hoisted(() => ({ getItem: vi.fn(), parsed: vi.fn(), read: vi.fn(), config: { appBase: "/" } }))
-// Development has no packed files, so the handlers read each file on its own.
 vi.mock("#docs/files", () => ({ default: { read } }))
 vi.mock("#docs/content", () => ({ content: undefined }))
 vi.mock("#docs/example-sources", () => ({ default: {} }))
@@ -49,7 +48,6 @@ it("parses each page once for concurrent page and search requests", async () => 
   for (const response of responses) expect(response.status).toBe(200)
   expect(await responses[0]!.json()).toMatchObject({ page: { path: "/docs/kv" } })
   expect(await responses[2]!.json()).toContainEqual(expect.objectContaining({ id: "/docs/kv" }))
-  // The page route and search read the same Content, so each file is read and parsed once.
   const files = getItem.mock.calls.map(([file]) => file)
   expect(files).toContain("docs/kv/index.md")
   expect(new Set(files).size).toBe(files.length)
@@ -241,7 +239,6 @@ it("reads mapped page and search content from the configured storage mount", asy
   const search = await server.fetch(new Request("https://docs.example.com/api/_docs/search.json"))
   expect(search.status).toBe(200)
   expect(JSON.stringify(await search.json())).toContain("Only in mapped content.")
-  // The page route and search share one read.
   expect(mapped).toHaveBeenCalledExactlyOnceWith(page.file)
 })
 

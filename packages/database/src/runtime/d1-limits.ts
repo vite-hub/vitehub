@@ -1,7 +1,5 @@
 import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
 
-// Cloudflare documents these limits at https://developers.cloudflare.com/d1/platform/limits/.
-// D1 also limits the size of a row, which ViteHub cannot measure before SQLite writes it.
 const d1Limits = {
   boundParameters: 100,
   statementBytes: 100_000,
@@ -10,9 +8,7 @@ const d1Limits = {
 
 const encoder = /*#__PURE__*/ new TextEncoder()
 
-/** Returns the UTF-8 size of `value` when it is above `limit`. */
 function bytesAbove(value: string, limit: number): number | undefined {
-  // A UTF-16 code unit is at most 3 UTF-8 bytes, so a short string cannot exceed the limit.
   if (value.length * 3 <= limit) return
   const bytes = encoder.encode(value).byteLength
   return bytes > limit ? bytes : undefined
@@ -44,7 +40,6 @@ export function checkD1Limits<TDatabase extends object>(database: TDatabase): TD
   return new Proxy(database, {
     get(target, property) {
       const value: unknown = Reflect.get(target, property, target)
-      // D1 rejects an empty batch with "No SQL statements detected."
       if (property === "batch" && typeof value === "function") {
         return async (statements: readonly unknown[]) => statements.length ? await Reflect.apply(value, target, [statements]) : []
       }

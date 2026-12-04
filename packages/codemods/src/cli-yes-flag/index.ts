@@ -20,7 +20,6 @@ function onlyRevokeOptions(options: string[]): boolean {
   return true
 }
 
-/** `--yes` is the one flag that skips a question. */
 function rewrite({ command, words, posix }: CliCall): string {
   const [namespace, action, ...args] = words
   const replace = (start: number, end: number, value: string) => command.slice(0, start) + value + command.slice(end)

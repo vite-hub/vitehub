@@ -1,6 +1,5 @@
 import { defineErrors } from "@vite-hub/runtime"
 
-// Keep published codes stable. Each code has a heading on the docs page.
 export const commentsErrors = /*#__PURE__*/ defineErrors({
   docs: "https://vitehub.dev/docs/comments/diagnostics",
   codes: {

@@ -20,8 +20,6 @@ function text(value: unknown): string | undefined {
   return typeof value === "string" && value ? value : undefined;
 }
 
-// The same reading as `invocationPageChanges()` of `@vite-hub/agent`, which the CLI prints. The Console client keeps its
-// own copy so it does not load the Agent package.
 export function invocationPageChangeViews(observations: readonly TraceEventLogEntry[]): InvocationPageChangeView[] {
   const changes: InvocationPageChangeView[] = [];
   const undone = new Map<string, { at: string; by?: string }>();

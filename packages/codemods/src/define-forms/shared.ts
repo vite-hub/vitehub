@@ -66,7 +66,6 @@ export function defineFunctionNames(program: File, name: string, modules: Readon
   return names
 }
 
-/** True when `program` declares `name` as a function, class, or variable. */
 function declares(program: File, name: string): boolean {
   let found = false
   walk(program, (node) => {

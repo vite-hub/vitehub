@@ -1,4 +1,3 @@
-// Image transformers: sharp on Node, the Cloudflare Images binding or Photon on Workers, and passthrough elsewhere.
 import { getActiveCloudflareBinding } from "../runtime/state.ts"
 import { blobErrorDiagnostics } from "../error-diagnostics.ts"
 import { defaultImageQuality, defaultImageSizes } from "./variant.ts"
@@ -46,11 +45,9 @@ export function createSharpImageTransformer(sharp?: SharpLike): BlobImageTransfo
     async transform(input, operation) {
       const module = sharp ?? await loadSharp()
       if (!module) throw blobErrorDiagnostics.BLOB_R0034({ message: "The sharp image transformer requires sharp. Install it with: pnpm add sharp" })
-      // `rotate()` applies EXIF orientation first, so the region is in display coordinates.
       let pipeline = module(new Uint8Array(await input.arrayBuffer())).rotate()
       if (operation.extract) pipeline = pipeline.extract(operation.extract)
       pipeline = pipeline.resize(operation.width, operation.height, { fit: "fill" })
-      // A PNG quality would switch sharp to a lossy palette, so PNG stays lossless.
       pipeline = pipeline.toFormat(operation.format, operation.format === "png" ? {} : { quality: operation.quality ?? defaultImageQuality })
       return new Blob([await pipeline.toBuffer()], { type: `image/${operation.format}` })
     },
@@ -64,7 +61,6 @@ export function createCloudflareImagesTransformer(binding: CloudflareImagesBindi
     async transform(input, operation) {
       const images = binding instanceof Object ? binding : getActiveCloudflareBinding<CloudflareImagesBindingLike>(binding)
       if (!images) throw blobErrorDiagnostics.BLOB_R0034({ message: `Cloudflare Images binding "${String(binding)}" was not found. Add an \`images\` binding to the Worker.` })
-      // The region is already cut to the output aspect, so `cover` only scales. Cloudflare trims before resizing.
       const size = { fit: "cover", height: operation.height, width: operation.width }
       const options = operation.extract
         ? { ...size, trim: { left: operation.extract.left, top: operation.extract.top, right: operation.extract.left + operation.extract.width, bottom: operation.extract.top + operation.extract.height } }
@@ -80,7 +76,6 @@ export function createCloudflareImagesTransformer(binding: CloudflareImagesBindi
 
 let sharpLoad: Promise<SharpLike | undefined> | undefined
 
-/** Loads sharp without a static import, so Worker bundles never include it. */
 async function loadSharp(): Promise<SharpLike | undefined> {
   const registered = getBlobSharpModule()
   if (registered) return registered

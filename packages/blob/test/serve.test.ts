@@ -56,7 +56,6 @@ describe("Blob response transforms", () => {
     const headers = { "X-Frame-Options": "DENY", "Content-Type": "text/html" }
     const served = await storage.serve(request(), "private/original", { headers })
     expect(served.headers.get("x-frame-options")).toBe("DENY")
-    // The headers that serve() sets replace the option.
     expect(served.headers.get("content-type")).toBe("text/plain")
     await served.body?.cancel()
 
@@ -79,7 +78,6 @@ describe("Blob response transforms", () => {
       expect(response.status).toBe(status)
       expect(response.headers.get("access-control-allow-origin")).toBe("*")
       expect(response.headers.get("access-control-expose-headers")).toBe("Content-Range")
-      // An immutable policy on a 404 would keep the miss after the file is uploaded.
       expect(response.headers.has("cache-control")).toBe(false)
     }
   })
@@ -359,7 +357,6 @@ describe("Blob response transforms", () => {
     expect(third.headers.get("etag")).not.toBe(second.headers.get("etag"))
     expect(run).toHaveBeenCalledTimes(3)
     const [, cache] = await storage.list({ prefix: "_vitehub/derived/" })
-    // Source changes replace a variant; distinct transform keys keep distinct variants.
     expect(cache?.blobs).toHaveLength(2)
   })
 
@@ -376,7 +373,6 @@ describe("Blob response transforms", () => {
   })
 
   it("reads storage for each edgeCache request on a host without Cloudflare's cache", async () => {
-    // Deno has a standard `caches` without Cloudflare's `default` cache.
     const open = vi.fn()
     vi.stubGlobal("caches", { open })
     try {
@@ -458,7 +454,6 @@ describe("Blob response transforms", () => {
     expect(run).toHaveBeenCalledTimes(1)
   })
 
-  // A file can also be the pathname of a folder, so a legacy file no longer blocks the derivative cache.
   it.each(["_vitehub", "_vitehub/derived"])("caches derivatives next to a legacy file at %s", async (pathname) => {
     await driver.put(pathname, "legacy data")
     const warning = vi.spyOn(console, "error").mockImplementation(() => {})
@@ -792,7 +787,6 @@ describe("Blob responses for types that a browser opens as a page", () => {
     expect(served.headers.get("content-security-policy")).toBe("default-src 'self', sandbox")
     await served.body?.cancel()
 
-    // A 304 replaces the headers that a cache stored. The output type is not known before the transform runs.
     for (const method of ["GET", "HEAD"]) {
       const conditional = await storage.serve(request({ "if-none-match": served.headers.get("etag")! }, method), "uploads/source.txt", options)
       expect(conditional.status).toBe(304)
@@ -965,7 +959,6 @@ describe("Blob streams on an R2 binding", () => {
       calls.push(["get", options])
       const meta = describeObject()
       const size = object.body.byteLength
-      // Like R2: a failed condition answers the metadata without a body.
       if (options.onlyIf && options.onlyIf.etagMatches !== object.etag) return meta
       const { range } = options
       const start = !range ? 0 : "suffix" in range ? size - range.suffix : range.offset
@@ -1056,7 +1049,6 @@ describe("Blob streams on an R2 binding", () => {
     const { response, text } = await serve({ "if-range": "\"old\"", range: "bytes=0-1" })
     expect(response.status).not.toBe(206)
     expect(text).toBe("0123456789abcdefghij")
-    // R2 rejects a quoted ETag in onlyIf.
     expect(calls).toEqual([["get", { onlyIf: undefined, range: { offset: 0, length: 2 } }], ["get", { onlyIf: { etagMatches: "v1" }, range: undefined }]])
   })
 

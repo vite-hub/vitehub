@@ -28,6 +28,10 @@ new RuleTester().run("vitehub/no-comments", plugin.rules["no-comments"], {
     { filename: windowsFixture, code: "// A fixture comment.\nconst value = 1" },
     { filename: source, code: "export interface Store {\n  /** The store name. */\n  name: string\n}" },
     { filename: source, code: "export interface Store {\n  /** The store name. */\n  // doctor-disable-next-line example-rule -- example reason\n  name: string\n}" },
+    { filename: source, code: "/** Opens a store. */\nfunction open() {}\nexport { open }" },
+    { filename: source, code: "/** Opens a store. */\nfunction open() {}\nexport { open as openStore }" },
+    { filename: source, code: "/** Opens a store. */\nconst open = () => {}\nexport default open" },
+    { filename: source, code: "/** A store. */\ninterface Store {\n  /** The name. */\n  name: string\n}\nexport type { Store }" },
     { filename: source, code: "export type Mode =\n  /** Reads only. */\n  | \"read\"\n  /** Reads and writes. */\n  | \"write\"" },
     { filename: source, code: "// @ts-expect-error the value is untyped\nconst a: string = 1" },
     { filename: source, code: "// SAFETY: the schema checked the value,\n// and JSON has no other shape.\nconst b = JSON.parse(\"1\") as number" },
@@ -54,6 +58,7 @@ new RuleTester().run("vitehub/no-comments", plugin.rules["no-comments"], {
   ],
   invalid: [
     { filename: source, code: "// Opens a store.\nexport function open() {}", errors: [{ messageId: "banned" }] },
+    { filename: source, code: "/** Not listed. */\nfunction close() {}\nfunction open() {}\nexport { open }", errors: [{ messageId: "banned" }] },
     { filename: source, code: "/** Not exported. */\nfunction close() {}", errors: [{ messageId: "banned" }] },
     { filename: tests, code: "/** Test helpers are not public API. */\nexport function helper() {}", errors: [{ messageId: "banned" }] },
     { filename: source, code: "const codes = {\n  // A store answered with an error.\n  other: 1,\n}", errors: [{ messageId: "banned" }] },

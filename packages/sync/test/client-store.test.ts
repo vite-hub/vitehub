@@ -17,7 +17,6 @@ let harness: Harness
 
 afterEach(() => harness?.close())
 
-/** A harness whose server has no live stream, so only the tests of live streams see one. */
 function setup(): Harness {
   harness = createHarness()
   harness.server.live = false
@@ -43,7 +42,6 @@ describe("start and pull", () => {
       if (statuses.at(-1) !== store.getState().status) statuses.push(store.getState().status)
     })
     await store.refresh()
-    // `idle` until the stored rows are read, as on the server, then `loading` until the first pull.
     expect(statuses).toEqual(["idle", "loading", "ready"])
     expect(store.getState()).toMatchObject({ status: "ready", error: null, queued: 0, rows: [{ id: "a", title: "Milk" }] })
     expect(pulls(h)[0]!.url.searchParams.has("cursor")).toBe(false)
@@ -380,7 +378,6 @@ describe("writes", () => {
     await store.refresh()
     const before = store.getState()
     expect(store.getState()).toBe(before)
-    // A pull that brings nothing does not make a new state.
     await store.refresh()
     expect(store.getState()).toBe(before)
     let calls = 0
@@ -612,7 +609,6 @@ describe("writes", () => {
     expect(state.failures).toHaveLength(1)
     expect(state.failures[0]).toMatchObject({ key: "a", mutation: { op: "update", key: "a", patch: { title: "Mlk" } }, error: { code: "SYNC_INVALID" } })
 
-    // Another client changes the row before the retry.
     h.server.write({ id: "a", ownerId: "ada", title: "Milk", done: true })
     await store.refresh()
     h.server.refuse = undefined
@@ -686,7 +682,6 @@ describe("accounts", () => {
     store.update("a", { title: "Ada's edit" })
     expect(store.getState().queued).toBe(2)
 
-    // Another person signs in on this device while it is offline.
     h.server.user = "bob"
     h.server.offline = false
     browser.emit("online")
@@ -699,12 +694,10 @@ describe("accounts", () => {
     expect(store.pending("a")).toBe(false)
     expect(insert.state).toBe("queued")
 
-    // Bob's writes go out. Ada's stay.
     await store.insert({ title: "Bob's new" })
     expect(h.server.applied).toHaveLength(1)
     expect(posts(h).flatMap(post => post.body!.mutations)).toHaveLength(1)
 
-    // Ada signs in again. Her writes go out with her session.
     h.server.user = "ada"
     await store.refresh()
     expect(await insert).toMatchObject({ title: "Ada's secret", ownerId: "ada" })
@@ -718,7 +711,6 @@ describe("accounts", () => {
     seed(h, [{ id: "a", ownerId: "ada", title: "Ada's" }, { id: "b", ownerId: "bob", title: "Bob's" }])
     const { store } = h.open()
     await store.refresh()
-    // The session changes without an event that makes the store pull first.
     h.server.user = "bob"
     const write = store.insert({ title: "Ada's secret" })
     await until(() => store.getState().rows.length === 1 && store.getState().rows[0]!.id === "b")
@@ -746,7 +738,6 @@ describe("accounts", () => {
     await first.store.refresh()
     first.store.destroy()
 
-    // A reload signed in as Bob, while the network is down.
     const reload = h.open()
     await until(() => reload.store.getState().status === "offline")
     expect(reload.store.getState().rows.map(row => row.title)).toEqual(["Bob's", "Bob's offline"])
@@ -786,7 +777,6 @@ describe("table versions and defaults", () => {
     browser.emit("offline")
     const write = store.update("a", { title: "Oat milk" })
     await store.refresh()
-    // The table changes on deploy, and the server rows change with it.
     h.server.version = "v2"
     h.server.compact()
     h.server.write({ id: "a", ownerId: "ada", title: "Milk", note: "new column" })
@@ -819,12 +809,10 @@ describe("team scopes and subsets", () => {
     await store.refresh()
     expect(store.getState().rows.map(row => row.id)).toEqual(["a"])
     const write = store.insert({ title: "New", teamId: "t2" })
-    // The list of teams has no one value, so the insert keeps the caller's.
     expect(store.get(write.key)).toEqual({ id: write.key, teamId: "t2", title: "New" })
     await write
     const refused = store.insert({ title: "Nowhere" })
     await expect(refused).rejects.toMatchObject({ code: "SYNC_OUT_OF_SCOPE" })
-    // Server code moves the row to a team of someone else.
     h.server.write({ id: "a", ownerId: "ada", teamId: "t3", title: "Team 1" })
     await store.refresh()
     expect(store.getState().rows.map(row => row.id)).toEqual([write.key])
@@ -878,7 +866,6 @@ describe("actions", () => {
     const { store } = h.open()
     await store.refresh()
     const write = store.actions.complete({ id: "a" })
-    // Without an optimistic function, nothing changes before the answer.
     expect(store.get("a")?.done).toBe(false)
     expect(store.getState().queued).toBe(1)
     expect(await write).toEqual({ completed: 1 })
@@ -917,7 +904,6 @@ describe("actions", () => {
     expect(store.get("a")?.done).toBe(false)
     expect(store.getState().failures).toMatchObject([{ key: complete.key, mutation: { op: "action", name: "complete" }, error: { code: "SYNC_ACTION_REFUSED" } }])
 
-    // A retry runs the action again.
     h.server.actions.complete = ({ update }, args) => update((args as { id: string }).id, { done: true })
     await store.retry(store.getState().failures[0]!)
     expect(store.get("a")?.done).toBe(true)
@@ -938,14 +924,12 @@ describe("actions", () => {
     } })
     const two = h.open()
     await Promise.all([one.store.refresh(), two.store.refresh()])
-    // The first tab loses the network, so the other tab sends its action.
     down = true
     const call = one.store.actions.complete({ id: "a" })
     await until(() => two.store.getState().queued === 1)
     await two.store.refresh()
     expect(await call).toEqual({ answer: 42 })
     expect(call.state).toBe("applied")
-    // The tab that made the call read the result, so the storage does not keep it.
     expect(await h.storage.takeResults([call.key])).toEqual(new Map())
   })
 
@@ -972,13 +956,11 @@ describe("actions", () => {
     await store.refresh()
     await expect(store.actions.archive({})).rejects.toMatchObject({ code: "SYNC_INVALID" })
     expect(store.actions.archive).toBe(store.actions.archive)
-    // `then` is no action, so the object is not awaitable by mistake.
     expect(Reflect.get(store.actions, "then")).toBeUndefined()
   })
 })
 
 describe("actions across stores", () => {
-  /** A page with the todos store and the comments of two todos, each comments store a subset. */
   async function crossSetup() {
     const h = setup()
     const comments = createFakeSyncServer("comments")
@@ -986,7 +968,6 @@ describe("actions across stores", () => {
     h.server.actions.add = ({ insert }, args) => {
       const { id, title } = args as { id: string, title: string }
       insert({ id, title })
-      // The server action writes the first comment in the same batch, as `sync("comments").insert()` does.
       comments.write({ id: `${id}-c`, ownerId: "ada", todoId: id, body: "First" })
     }
     const todos = h.open({
@@ -1012,7 +993,6 @@ describe("actions across stores", () => {
     expect(first.get("t1-c")).toMatchObject({ id: "t1-c", todoId: "t1", body: "First", ownerId: "ada" })
     expect(first.pending("t1-c")).toBe(true)
     expect(shown.at(-1)).toBe(true)
-    // The store of another subset does not show a row of another todo.
     expect(second.getState().rows).toEqual([])
 
     const pullsOf = (todoId: string) => comments.requests.filter(request => request.method === "GET" && request.url.searchParams.get("where") === JSON.stringify({ todoId })).length
@@ -1020,12 +1000,9 @@ describe("actions across stores", () => {
     await call
     await until(() => pullsOf("t1") > firstPulls && first.getState().status === "ready" && !first.pending("t1-c"))
     expect(first.get("t1-c")).toMatchObject({ id: "t1-c", body: "First" })
-    // From the first change on, the row never went away.
     expect(shown.slice(shown.indexOf(true))).not.toContain(false)
-    // The store that did not show the row does not pull for it.
     expect(pullsOf("t2")).toBe(secondPulls)
 
-    // The store shows the row of the server now, not the optimistic one.
     comments.remove("t1-c")
     await first.refresh()
     expect(first.get("t1-c")).toBeUndefined()
@@ -1056,7 +1033,6 @@ describe("actions across stores", () => {
       const key = local.insert({ ...(id ? { id } : {}), title })
       local.sync("comments").insert({ id: `${key}-c`, todoId: key, body: "First" })
     }
-    // The first tab sends its push only when the test lets it.
     let send!: () => void
     const gate = new Promise<void>((resolve) => {
       send = resolve
@@ -1133,17 +1109,12 @@ describe("actions across stores", () => {
     await expect(edit).resolves.toMatchObject({ id: write.key, title: "Tea" })
   })
 
-  /**
-   * The todos store, whose `complete` changes the comment `c1` of todo `t1` with `optimistic` in the browser and with
-   * `apply` on the comments server, and a comments store for each subset.
-   */
   async function commentPage(optimistic: (local: SyncLocal<Todo>) => void, apply: (comments: FakeSyncServer) => void, subsets: SyncValues[], gate?: Promise<void>) {
     const h = setup()
     const comments = createFakeSyncServer("comments")
     comments.live = false
     comments.write({ id: "c1", ownerId: "ada", todoId: "t1", body: "First" })
     h.server.actions.complete = () => apply(comments)
-    // A push of todos waits for `gate`. It starts once the queue is stored.
     let pushes = 0
     const todos = h.open({ actions: { complete: optimistic }, fetch: async (input, init) => {
       if (init?.method === "POST") {
@@ -1158,7 +1129,6 @@ describe("actions across stores", () => {
     return { h, comments, todos, stores, pulls, pushes: () => pushes }
   }
 
-  /** The body of `c1` in `store` at each change. */
   function bodies(store: SyncStore<Todo, TodoActions>): unknown[] {
     const seen: unknown[] = []
     store.subscribe(() => {
@@ -1178,7 +1148,6 @@ describe("actions across stores", () => {
     await until(() => pulls({ todoId: "t1" }) > before)
     await shown!.refresh()
     expect(shown!.get("c1")).toBeUndefined()
-    // The row never came back.
     expect(seen).not.toContain("First")
   })
 
@@ -1197,11 +1166,9 @@ describe("actions across stores", () => {
     const seen = bodies(shown!)
     const first = todos.actions.complete({ id: "t1" })
     expect(shown!.get("c1")).toMatchObject({ body: "First!" })
-    // Storing the queue builds the view of todos again, and runs the function again.
     await until(() => pushes() > 0)
     expect(todos.getState().queued).toBe(1)
     expect(shown!.get("c1")).toMatchObject({ body: "First!" })
-    // A second call sees the change of the first one.
     const second = todos.actions.complete({ id: "t1" })
     expect(shown!.get("c1")).toMatchObject({ body: "First!!" })
     send()
@@ -1219,7 +1186,6 @@ describe("actions across stores", () => {
     }, () => {}, [{ todoId: "t1" }], gate)
     void todos.actions.complete({ id: "t1" }).then(undefined, () => undefined)
     expect(shown!.get("c1")).toMatchObject({ body: "First!" })
-    // Writes in the source store, which build its view again and run the optimistic function again.
     todos.insert({ title: "Unrelated" })
     expect(shown!.get("c1")).toMatchObject({ body: "First!" })
     todos.insert({ title: "Another" })
@@ -1296,7 +1262,6 @@ describe("actions across stores", () => {
     expect(second!.get("c1")).toMatchObject({ id: "c1", todoId: "t2", body: "First" })
     expect(second!.pending("c1")).toBe(true)
     await call
-    // Both stores showed the change, so both pull.
     await until(() => pulls({ todoId: "t1" }) > before[0]! && pulls({ todoId: "t2" }) > before[1]!)
     await Promise.all([first!.refresh(), second!.refresh()])
     expect(first!.get("c1")).toBeUndefined()
@@ -1355,12 +1320,10 @@ describe("coalescing and pending", () => {
     seed(h, [{ id: "a", ownerId: "ada", title: "Milk", done: false }])
     const { store } = h.open()
     await store.refresh()
-    // The server applies the update, but the answer does not arrive.
     h.server.loseNextResponse = true
     const first = store.update("a", { title: "first" })
     await until(() => store.getState().status === "offline")
     expect(h.server.rows.get("a")?.title).toBe("first")
-    // Another device changes the title after it.
     h.server.write({ id: "a", ownerId: "ada", title: "newer", done: false })
     const second = store.update("a", { done: true })
     await store.refresh()
@@ -1380,7 +1343,6 @@ describe("coalescing and pending", () => {
     h.server.loseNextResponse = true
     const first = one.store.update("a", { title: "first" })
     first.then(undefined, () => undefined)
-    // The other tab reads the update before the first tab sends it.
     await until(() => two.store.pending("a"))
     await until(() => one.store.getState().status === "offline")
     expect(h.server.rows.get("a")?.title).toBe("first")
@@ -1421,7 +1383,6 @@ describe("coalescing and pending", () => {
     await Promise.all([one.store.refresh(), two.store.refresh()])
     h.server.offline = true
     await Promise.all([one.store.refresh(), two.store.refresh()])
-    // The tabs do not hear each other, as when BroadcastChannel is late.
     const tabs = [...h.bus.tabs]
     h.bus.tabs.clear()
     const tick = () => new Promise(resolve => setTimeout(resolve, 5))
@@ -1447,7 +1408,6 @@ describe("coalescing and pending", () => {
     const write = store.update("a", { title: "Oat milk" })
     expect([store.pending("a"), store.pending("b")]).toEqual([true, false])
     await write.then(undefined, () => undefined)
-    // A refused write is a failure, not a queued write.
     expect(store.pending("a")).toBe(false)
   })
 })
@@ -1459,7 +1419,6 @@ describe("live", () => {
     return h
   }
 
-  /** Runs the timers of the tab, such as the pause before the stream opens again, until every store is in one stream. */
   async function liveInOneStream(h: Harness, tab: Tab[]): Promise<void> {
     await until(() => {
       tab[0]!.browser.fire()
@@ -1476,7 +1435,6 @@ describe("live", () => {
     await Promise.all(tab.map(({ store }) => store.refresh()))
     await liveInOneStream(h, tab)
     expect(listsOf(h)).toEqual(["l0", "l1", "l2", "l3", "l4", "l5"])
-    // The first store opens the stream at once. The stores that join it later open it again once, after a pause.
     expect(streams(h).length).toBeLessThanOrEqual(2)
     h.server.write({ id: "x", ownerId: "ada", listId: "l3", title: "Only in l3" })
     await until(() => tab[3]!.store.get("x") !== undefined)
@@ -1494,7 +1452,6 @@ describe("live", () => {
 
     const three = h.open({ tab: one, where: { listId: "c" } })
     await three.store.refresh()
-    // The open stream stays until the pause ends, so the stores in it stay live.
     await until(() => one.browser.timers.length === 1)
     expect(h.server.streams).toBe(1)
     expect(one.store.getState().live).toBe(true)
@@ -1521,7 +1478,6 @@ describe("live", () => {
     let opened = 0
     let release = () => {}
     const waiting = new Promise<void>(resolve => release = resolve)
-    // The second stream, with both stores, answers only after `release()`.
     const fetch: typeof globalThis.fetch = async (input, init) => {
       if (isLive(input) && ++opened === 2) await waiting
       return await h.server.fetch(input, init)
@@ -1538,7 +1494,6 @@ describe("live", () => {
     one.browser.timers.splice(one.browser.timers.indexOf(pause), 1)
     pause.task()
     await until(() => opened === 2)
-    // The first stream is gone, and the new one is not open yet: no store is live, and each pulls at its own interval.
     expect(h.server.streams).toBe(0)
     expect(one.store.getState().live).toBe(false)
     expect(one.browser.timers.map(timer => timer.ms)).toEqual([30_000, 30_000])
@@ -1568,11 +1523,9 @@ describe("live", () => {
     await store.refresh()
     await until(() => store.getState().live)
     expect(browser.timers.map(timer => timer.ms)).toEqual([300_000])
-    // A pull of another account: the store pulls, and the stream opens again after the backoff.
     send({ key: "id", scope: { id: scopeIdOf({ name: "todos", ownerId: "bob" }), values: { ownerId: "bob" } }, account: accountOf("bob"), version: "v1", defaults: {}, cursor: 2, reset: false, rows: [], deleted: [], more: false })
     await until(() => browser.timers.length === 2)
     expect(store.getState().live).toBe(false)
-    // The backoff, and the interval pull at its own rate again.
     expect(browser.timers.map(timer => timer.ms)).toContain(30_000)
     expect(browser.timers.map(timer => timer.ms)).not.toContain(300_000)
     browser.fire()
@@ -1588,7 +1541,6 @@ describe("live", () => {
     const blue = h.open({ tab: red, where: { teamId: "blue" } })
     await Promise.all([red.store.refresh(), blue.store.refresh()])
     await liveInOneStream(h, [red, blue])
-    // Ada leaves the blue team. The next stream refuses the blue store alone.
     teams = ["red"]
     h.server.endStreams()
     await until(() => red.browser.timers.length === 1)
@@ -1636,7 +1588,6 @@ describe("live", () => {
     await store.refresh()
     await until(() => store.getState().live)
     h.server.endStreams()
-    // The stream ended at once, so the next one waits for the backoff timer.
     await until(() => !store.getState().live && browser.timers.length === 1)
     browser.fire()
     await until(() => store.getState().live)
@@ -1663,7 +1614,6 @@ describe("live", () => {
     const [leader, other] = one.store.getState().live ? [one, two] : [two, one]
     h.server.write({ id: "a", ownerId: "ada", title: "From the server" })
     await until(() => other.store.getState().rows.length === 1)
-    // The leader hides, and the other tab takes over the stream.
     leader.browser.emit("hidden")
     await until(() => other.store.getState().live)
     expect(h.server.streams).toBe(1)
@@ -1681,7 +1631,6 @@ describe("live", () => {
     const { store, browser } = h.open({ fetch: async (input, init) => refuse && isLive(input) ? refusal() : h.server.fetch(input, init) })
     await store.refresh()
     await until(() => store.getState().live)
-    // The person signs out in another tab. The next stream gets an error event.
     h.server.user = null
     refuse = true
     h.server.endStreams()
@@ -1711,13 +1660,11 @@ describe("live", () => {
     await until(() => store.getState().live)
     const base = { key: "id", scope: { id: scopeIdOf({ name: "todos", ownerId: "ada" }), values: { ownerId: "ada" } }, account: accountOf("ada"), version: "v1", defaults: {}, reset: false, deleted: [], more: false }
 
-    // On top of the local cursor 1: applied.
     h.server.write({ id: "b", ownerId: "ada", title: "Eggs" })
     send({ ...base, cursor: 2, rows: [{ id: "b", ownerId: "ada", title: "Eggs" }] })
     await until(() => store.get("b") !== undefined)
     const count = pulls(h).length
 
-    // A pull moved the local cursor past the stream: the streamed pull brings nothing new.
     h.server.write({ id: "b", ownerId: "ada", title: "Brown eggs" })
     await store.refresh()
     send({ ...base, cursor: 3, rows: [{ id: "b", ownerId: "ada", title: "Stale eggs" }] })
@@ -1725,7 +1672,6 @@ describe("live", () => {
     expect(store.get("b")?.title).toBe("Brown eggs")
     expect(pulls(h).length).toBe(count + 1)
 
-    // The stream starts below the local cursor and ends past it: the store pulls instead.
     h.server.write({ id: "b", ownerId: "ada", title: "Fresh eggs" })
     await store.refresh()
     h.server.write({ id: "c", ownerId: "ada", title: "Bread" })
@@ -1751,20 +1697,17 @@ describe("live streams of an old account or scope", () => {
     await until(() => store.getState().live)
     const cursor = streams(h)[0]!.live!.pulls[0]!.cursor
 
-    // Bob signs in. The pull resets to his rows at the same cursor, while Ada's stream is still open.
     h.server.user = "bob"
     await store.refresh()
     expect(store.getState().rows.map(row => row.id)).toEqual(["b"])
     expect(Number(pulls(h).at(-1)!.url.searchParams.get("cursor"))).toBe(cursor)
 
-    // Server code changes a row of Ada. Her stream would bring it on top of Bob's cursor.
     h.server.write({ id: "c", ownerId: "ada", title: "Ada's private" })
     await new Promise(resolve => setTimeout(resolve, 20))
     expect(store.getState().rows.map(row => row.id)).toEqual(["b"])
     await until(() => store.getState().live && h.server.streams === 1)
     expect(streams(h)).toHaveLength(2)
 
-    // The new stream is Bob's, and a write after it goes out with his account.
     h.server.write({ id: "d", ownerId: "bob", title: "Bob's new" })
     await until(() => store.get("d") !== undefined)
     await store.insert({ title: "Bob's write" })
@@ -1781,7 +1724,6 @@ describe("live streams of an old account or scope", () => {
     await until(() => store.getState().live)
     expect(store.getState().rows.map(row => row.id)).toEqual(["r1"])
 
-    // Ada leaves the red team and joins the blue one. The account stays, the scope changes.
     teams = ["blue"]
     await store.refresh()
     expect(store.getState().rows.map(row => row.id)).toEqual(["b1"])
@@ -1818,9 +1760,7 @@ describe("live streams of an old account or scope", () => {
     await store.refresh()
     await until(() => store.getState().live)
     const count = pulls(h).length
-    // A proxy reuses a stream of another session: its pull is on top of the local cursor, but for Bob.
     send({ key: "id", scope: { id: scopeIdOf({ name: "todos", ownerId: "bob" }), values: { ownerId: "bob" } }, account: accountOf("bob"), version: "v1", defaults: {}, cursor: 2, reset: false, rows: [{ id: "x", ownerId: "bob", title: "Bob's" }], deleted: [], more: false })
-    // The pull still says Ada, so the next stream waits for backoff.
     await until(() => pulls(h).length > count && browser.timers.length === 1)
     expect(cancelled).toBe(1)
     browser.fire()
@@ -1873,7 +1813,6 @@ describe("persistence and tabs", () => {
     await until(() => store.getState().status === "offline")
     store.destroy()
     h.server.offline = false
-    // The backoff timer of the failed push fires.
     browser.fire()
     expect(await write).toMatchObject({ title: "Milk", ownerId: "ada" })
     expect((await h.storage.readQueue("/_vitehub/sync/todos")).writes).toEqual([])
@@ -1891,14 +1830,12 @@ describe("persistence and tabs", () => {
     const write = first.store.insert({ title: "Ada's" })
     write.then(undefined, () => undefined)
     await until(() => first.store.getState().status === "offline")
-    // Bob signs in, so the stored copy now has Bob's account. Ada's write waits.
     h.server.user = "bob"
     h.server.offline = false
     await first.store.refresh()
     first.store.destroy()
     await new Promise(resolve => setTimeout(resolve, 5))
     expect(h.server.applied).toEqual([])
-    // Ada is back, and the page sends the stored writes with a store that it destroys at once.
     h.server.user = "ada"
     h.open().store.destroy()
     await until(() => h.server.rows.has(write.key))
@@ -1920,7 +1857,6 @@ describe("persistence and tabs", () => {
     const other = h.open()
     const first = h.open()
     await Promise.all([other.store.refresh(), first.store.refresh()])
-    // A component unmounts, or moves to another subset, in the tick of its write.
     const write = first.store.insert({ title: "Eggs" })
     first.store.destroy()
     await until(() => h.server.rows.has(write.key))
@@ -1933,7 +1869,6 @@ describe("persistence and tabs", () => {
     await first.store.refresh()
     first.store.destroy()
     h.server.offline = true
-    // A new page: the write comes before the store has read its stored copy.
     const { store } = h.open()
     const insert = store.insert({ title: "Ada's" })
     insert.then(undefined, () => undefined)
@@ -2017,7 +1952,6 @@ describe("freshness", () => {
     browser.fire()
     await until(() => browser.timers.length === 1)
     expect(browser.timers[0]!.ms).toBeGreaterThan(first[0]!)
-    // A write waits for the timer instead of calling a failing server at once.
     const requests = h.server.requests.length
     store.insert({ title: "Milk" })
     await new Promise(resolve => setTimeout(resolve, 10))

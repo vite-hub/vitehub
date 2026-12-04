@@ -156,7 +156,6 @@ describe("the Vite databases module", () => {
   })
 
   async function databasesModule(config: Record<string, unknown>): Promise<string | undefined> {
-    // Inside the repository, so the Definition can import `@vite-hub/database` and Drizzle when it loads.
     await mkdir(join(import.meta.dirname, "../../../.vitest-tmp"), { recursive: true })
     const root = await mkdtemp(join(import.meta.dirname, "../../../.vitest-tmp/d1-limits-"))
     roots.push(root)

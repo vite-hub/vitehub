@@ -123,11 +123,6 @@ export const playgroundCommentsSection = {
   },
 } as const
 
-/**
- * The Webhooks section of an app with `server/webhooks/` or member endpoints. The build adds it then, so it is not in the
- * list above. `packages/vite-hub/test/console-contributions.test.ts` keeps it equal to `webhooksConsoleSection`.
- * `webhooks-fixture.ts` answers its operations.
- */
 export const playgroundWebhooksSection = {
   description: "See, test, flush, and redeliver the webhooks that the app sends.",
   icon: "i-vitehub-webhooks",

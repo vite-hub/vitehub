@@ -1,6 +1,3 @@
-// These types mirror `@vite-hub/internal/console`. Console runtime files ship as source, so they cannot import the
-// private internal package. `console/contributions.ts` checks that owner contributions stay assignable to them.
-
 export interface ConsoleDefinitionField {
   label: string
   value: string
@@ -253,7 +250,6 @@ function parseConsoleOperationView(view: Record<string, unknown>): ConsoleOperat
     if (!text(column?.key) || !text(column.label)) return []
     const toggle = record(column.switch)
     const toggleInput = Object.entries(record(toggle?.input) ?? {}).filter((entry): entry is [string, string] => text(entry[1]))
-    // A switch without its operation would do nothing, so it shows the value as text.
     const format = column.format === "datetime" || column.format === "excerpt" || column.format === "status" || (column.format === "switch" && text(toggle?.operation)) ? column.format : undefined
     const tones = format === "status" ? record(column.tones) : undefined
     return [{
@@ -330,7 +326,6 @@ function parseConsoleSectionView(value: unknown): ConsoleSectionView | undefined
 const pageViewKinds: ReadonlySet<unknown> = new Set<ConsoleSectionPageView["kind"]>(["document-dashboard", "document-settings", "media-library"])
 const pageIdPattern = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/
 
-/** Reads section pages from untrusted JSON. Pages with an unknown view, a repeated id, or a second index are dropped. */
 function parseConsoleSectionPages(value: unknown): ConsoleSectionPage[] {
   if (!Array.isArray(value)) return []
   const pages: ConsoleSectionPage[] = []
@@ -400,7 +395,6 @@ export function parseConsoleRecordLink(value: unknown): ConsoleRecord["link"] {
   const link = record(value)
   if (!link || !text(link.href) || !text(link.label)) return undefined
   if (!/^\/(?!\/)/.test(link.href) && !/^https:\/\//i.test(link.href)) return undefined
-  // Browsers normalize backslashes and strip tabs/newlines before resolving app paths.
   if (link.href.startsWith("/") && /[\\\t\n\r]/.test(link.href)) return undefined
   return { href: link.href, label: link.label }
 }
@@ -416,7 +410,6 @@ export function parseConsoleRecordActivity(value: unknown): ConsoleRecordActivit
 function parseConsoleDocumentHint(value: unknown): ConsoleDocumentHint | undefined {
   const hint = record(value)
   if (!text(hint?.message) || !hint.message.trim()) return undefined
-  // Only documentation links on the web; a hint never links to a script or another scheme.
   return text(hint.docs) && /^https?:\/\//.test(hint.docs) ? { docs: hint.docs, message: hint.message } : { message: hint.message }
 }
 
@@ -457,7 +450,6 @@ export function parseConsoleDocumentCollections(value: unknown): ConsoleDocument
     const components = parseConsoleDocumentComponents(collection.components)
     if (components.length) parsed.components = components
     if (collection.format === "markdown" || collection.format === "json" || collection.format === "yaml") parsed.format = collection.format
-    // A singleton needs its id. Without one, the editor lists the collection as before.
     if (collection.kind === "singleton" && text(collection.document)) {
       parsed.kind = "singleton"
       parsed.document = collection.document

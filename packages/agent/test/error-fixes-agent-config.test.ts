@@ -63,7 +63,6 @@ it("reports options on an Agent without configure with a code and a fix", () => 
     message: "[vitehub] Agent options require a preset with options and configure.",
     fix: expect.stringContaining("defineAgent({ options, configure })"),
   })
-  // A definition error keeps the input-error status that the TypeError had.
   expect(isAgentTypeDiagnostic(error)).toBe(true)
 })
 

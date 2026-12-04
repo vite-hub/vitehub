@@ -69,7 +69,6 @@ const textField = (value: unknown): string | undefined =>
 /** Read the diagnostic fields of an untrusted error body. Accepts `{ code, message }` and `{ error: { code, message } }`. */
 export function consoleErrorFields(value: unknown): ConsoleErrorFields {
   const body = record(value)
-  // An Auth guard refusal only has the HTTP phrase as its message. The Console code and sentence of the status say more.
   const authRefusal = record(body?.data)?.code
   if (body?.code === undefined && (authRefusal === "SIGNED_OUT" || authRefusal === "FORBIDDEN")) return {}
   const nested = record(body?.error)
@@ -77,7 +76,6 @@ export function consoleErrorFields(value: unknown): ConsoleErrorFields {
   const docs = textField(source?.docs)
   return {
     code: textField(source?.code),
-    // The Console renders `docs` as a link, so it accepts only HTTPS URLs.
     docs: docs?.startsWith("https://") ? docs : undefined,
     fix: textField(source?.fix),
     message: textField(source?.message),
@@ -115,7 +113,6 @@ export async function consoleResponseError(response: Response, fallback: Console
 }
 
 interface ConsoleRoute {
-  /** Query keys that the operation takes as flags, with the value that means on. */
   booleans?: Record<string, string>
   lists?: string[]
   numbers?: string[]
@@ -123,7 +120,6 @@ interface ConsoleRoute {
   strings?: string[]
 }
 
-// The Console views still ask for the former route paths. Each one maps to a named operation and its typed input.
 const consoleRoutes: Record<string, ConsoleRoute> = {
   "agents": { operation: "agents.list" },
   "blob": { booleans: { folded: "true", showVitehub: "true" }, numbers: ["limit"], operation: "blob.list", strings: ["cursor", "prefix", "store"] },
@@ -205,7 +201,6 @@ export function consoleOperationCall(path: string, call: { body?: unknown, metho
     return { input: { action: first(call.query.action), ...(call.body === undefined ? {} : { body: call.body }), section: first(call.query.section) }, operation: `${route}.action` }
   }
   if (route === "kv") {
-    // A POST names its operation: a read of one key by default, or a write or a delete from the editor.
     if (call.method === "POST") {
       const { action, ...input } = body
       if (action === "set" || action === "delete") return { input, operation: `kv.${action}` }
@@ -214,19 +209,16 @@ export function consoleOperationCall(path: string, call: { body?: unknown, metho
     return { input: inputFromQuery({ numbers: ["limit"], operation: "kv.list", strings: ["cursor", "prefix", "store"] }, call.query), operation: "kv.list" }
   }
   if (route === "blob" && call.method === "POST") {
-    // The Blob page uploads, deletes, and opens files through the same route as it lists.
     const { action, ...input } = body
     if (action === "put" || action === "delete" || action === "get") return { input, operation: `blob.${action}` }
     throw new ConsoleRequestError(400, "Unsupported Blob action.")
   }
   if (route === "rate-limit" && call.method === "POST") {
-    // The Rate Limits page peeks at a counter and resets it through one route.
     const { action, ...input } = body
     if (action === "peek" || action === "reset") return { input, operation: `rate-limit.${action}` }
     throw new ConsoleRequestError(400, "Unsupported Rate Limit action.")
   }
   if (route === "workflow") {
-    // A POST names its operation: start a run, read it, cancel it, or resume a signal.
     const { action, ...input } = body
     if (action !== "start" && action !== "get" && action !== "cancel" && action !== "resume") throw new ConsoleRequestError(400, "Unsupported Workflow action.")
     return { input, operation: `workflow.${action}` }
@@ -280,7 +272,6 @@ export async function requestConsoleOperation(
   input: Record<string, unknown>,
   options: { keepalive?: boolean, path?: string, signal?: AbortSignal } = {},
 ): Promise<unknown> {
-  // Each call is one complete request, so hosts can route consecutive calls to different instances.
   const outcome = await callOperationRpc(operation, input, async (body) => {
     let response: Response
     try {
@@ -294,18 +285,14 @@ export async function requestConsoleOperation(
       })
     }
     catch (error) {
-      // Aborted requests are intentional (for example when a view unmounts); preserve
-      // the original error so callers that ignore AbortError can do so reliably.
       if (error instanceof Error && error.name === "AbortError") throw error
       throw consoleNetworkError(error)
     }
-    // The clone keeps the body readable for the error of an answer that is not a reply.
     return { body: await response.clone().json().catch(() => undefined), response }
   })
   if (outcome.ok) return outcome.value
   const { response } = outcome.answer
   if (outcome.error) {
-    // The HTTP status of a failed response wins over the status in the body.
     const status = !response.ok ? response.status : outcome.error.status >= 400 ? outcome.error.status : 502
     throw new ConsoleRequestError(status, consoleErrorFields(outcome.error), consoleFailureFields(outcome.error))
   }

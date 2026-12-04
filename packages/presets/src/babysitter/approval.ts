@@ -8,7 +8,6 @@ export interface HostHead {
   repair?: true;
 }
 
-/** Author and reviewer associations that GitHub gives to people with write access to the repository. */
 const writeAccess = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
 export const hasWriteAccess = (association: unknown): boolean => writeAccess.has(String(association ?? "").toUpperCase());
 
@@ -23,7 +22,6 @@ const reviewer = (review: GitHubEvidence) => String(review.user?.login ?? review
 
 type ReviewEvidence = { reviews: Record<string, GitHubEvidence> };
 
-/** Each reviewer's latest APPROVED or CHANGES_REQUESTED review whose association claims write access, by lowercase login. */
 function decisiveReviews(snapshot: ReviewEvidence): Map<string, GitHubEvidence> {
   const latest = new Map<string, GitHubEvidence>();
   const decisive = Object.values(snapshot.reviews)

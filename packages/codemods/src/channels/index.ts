@@ -13,7 +13,6 @@ import type { CallExpression, Expression, File, Identifier, ImportDeclaration, O
 import type { CodeStyle, Node } from "@vite-hub/internal/ast"
 import type { Codemod, CodemodContext, CodemodResult, FileEdit, FollowUp } from "../types.ts"
 
-/** Modules that exported `http()`. `http(options)` is now `channelAdapter("http", options)`. */
 const httpModules = new Set(["vite-hub/agent/channels", "@vite-hub/agent/channels"])
 
 const movedPath = "vite-hub/agent/channels"
@@ -24,20 +23,16 @@ const channelNames = new Set(["defineChannelTrigger", "ignored", "rejected", "re
 const rootModules = new Set([channelsPath, "@vite-hub/channels"])
 const rootAdapterNames = new Set(["webhook", "stripe", "StripeEvent", "StripeAdapterOptions"])
 
-/** Calls whose first argument names a module, such as `vi.mock("vite-hub/agent/channels")`. */
 const moduleCalls = new Set(["mock", "doMock", "unmock", "doUnmock", "importActual", "importMock"])
 
 const sourcePatterns = ["**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs,vue}"]
 const ignoredPatterns = ["**/node_modules/**", "**/.nuxt/**", "**/.output/**", "**/.data/**", "**/.vitehub/**", "**/dist/**", "**/coverage/**"]
 const needle = /vite-hub\/agent\/channels|\bhttp\b|\b(?:webhook|stripe)\b|\bsecretToken\b|vite-hub\/channels/
 
-/** Modules whose import marks a file with Agent webhook registrations, in `webhooks` of a Channel or a trigger. */
 const agentModules = /^(?:@?vite-hub\/(?:agent|channels)(?:\/|$)|vite-hub\/agent\/)/
 
-/** Modules that export `webhook()` and `stripe()`, whose `secret` and `signature` follow Webhooks now. */
 const webhookModules = new Set(["vite-hub/channels", "@vite-hub/channels", "vite-hub/channels/adapters", "@vite-hub/channels/adapters", "@vite-hub/agent/channels"])
 
-/** Signature names before they followed `defineWebhook({ signature })`. */
 const renamedSignatures = new Map([["github-sha256", "github"], ["stripe-sha256", "stripe"]])
 
 const variableName = /^[A-Z_][A-Z0-9_]*$/i
@@ -219,7 +214,6 @@ function unwrap(node: Node): Node {
   return current
 }
 
-/** `toleranceSeconds: 60` becomes `tolerance: "60s"`. Returns false when the value is not a number literal. */
 function renameTolerance(context: FileContext, entry: ObjectProperty): boolean {
   const value = unwrap(entry.value)
   if (value.type !== "NumericLiteral") {
@@ -230,7 +224,6 @@ function renameTolerance(context: FileContext, entry: ObjectProperty): boolean {
   return true
 }
 
-/** Rewrites a signature and returns whether it used the old syntax. */
 function rewriteSignature(context: FileContext, entry: ObjectProperty): boolean {
   const value = unwrap(entry.value)
   if (value.type === "StringLiteral") {
@@ -253,9 +246,6 @@ function rewriteSignature(context: FileContext, entry: ObjectProperty): boolean 
   return true
 }
 
-/**
- * A string `secret` names a server variable now. Only wrap expressions known to return secret values.
- */
 function rewriteSecret(context: FileContext, entry: ObjectProperty, ambiguousLiteral: boolean) {
   const value = unwrap(entry.value)
   if (isSecretResolverOrFlag(value)) return
@@ -295,7 +285,6 @@ function wrapSecret({ block, output }: FileContext, entry: ObjectProperty) {
   output.prependLeft(block.offset + start(entry.value), "() => ")
 }
 
-/** The `process.env` variable that `node` reads, such as `X` in `process.env.X`. */
 function processEnvName(node: Node): string | undefined {
   if (node.type !== "MemberExpression" || node.object.type !== "MemberExpression") return undefined
   const { object } = node
@@ -305,11 +294,6 @@ function processEnvName(node: Node): string | undefined {
   return name && variableName.test(name) ? name : undefined
 }
 
-/**
- * An Agent webhook registration: `secretToken` becomes `secret`, and the signature takes the Webhooks name.
- * `secretToken: process.env.X` becomes `secret: "X"`. A literal stays, with a report line: it is a value, and a
- * `secret` string names a variable.
- */
 function rewriteRegistration(context: FileContext, registration: ObjectExpression) {
   const signature = property(registration, "signature")
   if (signature) rewriteSignature(context, signature)
@@ -335,7 +319,6 @@ function rewriteRegistration(context: FileContext, registration: ObjectExpressio
   if (envRead) wrapSecret(context, token)
 }
 
-/** Registrations under a `webhooks` key: one object, an array of them, or a map of them by provider, as in `chat()`. */
 function webhookRegistrations(value: Node): ObjectExpression[] {
   const node = unwrap(value)
   if (node.type === "ArrayExpression") return node.elements.flatMap(element => element && element.type === "ObjectExpression" ? [element] : [])
@@ -346,7 +329,6 @@ function webhookRegistrations(value: Node): ObjectExpression[] {
   return node.properties.flatMap(entry => entry.type === "ObjectProperty" && unwrap(entry.value).type === "ObjectExpression" ? [unwrap(entry.value) as ObjectExpression] : [])
 }
 
-/** Rewrites Agent webhook registrations in a file that imports ViteHub Agents or Channels. */
 function rewriteAgentRegistrations(context: FileContext) {
   const { program } = context
   const imports = program.program.body.some(statement => statement.type === "ImportDeclaration" && agentModules.test(statement.source.value))
@@ -357,7 +339,6 @@ function rewriteAgentRegistrations(context: FileContext) {
   })
 }
 
-/** Rewrites the options of `webhook()` and `stripe()` from `vite-hub/channels`. */
 function rewriteWebhookOptions(context: FileContext) {
   const { program } = context
   const resolve = bindingResolver(program)

@@ -17,15 +17,12 @@ function unwrapYarnVirtualSource(value: string): string {
 }
 
 function checkDownloadSource(value: string): void {
-  // Yarn's nested protocols can percent-encode their underlying source URL.
   const decoded = unwrapYarnVirtualSource(decodeURIComponent(value));
   if (decoded.includes("\\") && /(?:^|[@:(])https:/i.test(decoded)
     || /(?:^|[@:(])https:(?!\/\/)/i.test(decoded)) throw presetsErrorDiagnostics.PRESETS_DEPENDENCY_URL_INVALID();
   for (const match of decoded.matchAll(/(?:^|[@:(])([a-z][a-z\d+.-]*):/gi)) {
     if (!["npm", "workspace", "catalog", "file", "link", "portal", "https"].includes(match[1]!.toLowerCase())) throw presetsErrorDiagnostics.PRESETS_DEPENDENCY_PROTOCOL_UNSUPPORTED();
   }
-  // Git fetchers prepare remote projects before packing them, which can run
-  // unvalidated install scripts even when the final install skips builds.
   const source = decoded.match(/(?:^|[@:(])([a-z][a-z\d+.-]*:\/\/.+)/i)?.[1];
   if (!source && !/(?:^|@)npm:/.test(decoded) && /(?:^|@)(?!\.{1,2}\/)[\w.-]+\/(?!\.{1,2}(?:#|$))[\w.-]+(?:#.*)?$/.test(decoded)) throw presetsErrorDiagnostics.PRESETS_DEPENDENCY_GIT_UNSUPPORTED();
   if (source && !/^file:/i.test(source)) {
@@ -45,7 +42,6 @@ function supportedSetting(key: string, value: unknown): boolean {
   if (normalized === "link-workspace-packages" && value === "deep") return true;
   if (booleanSettings.has(normalized)) return value === true || value === false || value === "true" || value === "false";
   if (normalized === "node-linker") return value === "isolated" || value === "hoisted" || value === "pnp";
-  // Trust checks only refuse packages, so the install still reads nothing outside the checkout.
   if (normalized === "trust-policy") return value === "no-downgrade" || value === "off";
   if (normalized === "trust-policy-ignore-after") return /^\d+$/.test(String(value));
   if (patternSettings.has(normalized)) return Array.isArray(value)
@@ -86,12 +82,9 @@ export async function validateGitHubInstallInputs(target: string, prepareLinkedB
   const linkedDirectories = new Set<string>();
   const linkedBinFiles = new Set<string>();
   async function checkPath(value: string, base: string, workspace = false) {
-    // Workspace exclusions still contribute crawler roots. File dependencies
-    // use literal paths and must keep their leading exclamation marks.
     let decoded = decodeURIComponent(workspace ? value.replace(/^!+/, "") : value);
     if (decoded.startsWith("//") || /^[a-z]:/i.test(decoded) || decoded.includes("\\") || decoded.startsWith("~")) throw presetsErrorDiagnostics.PRESETS_DEPENDENCY_PATH_HOST_LOCAL();
     if (!inside(resolve(base, decoded))) throw presetsErrorDiagnostics.PRESETS_DEPENDENCY_PATH_OUTSIDE();
-    // Check wildcard prefixes before deeper matching can pass through a symlink.
     const parts = decoded.split("/");
     for (let length = 1; length <= parts.length; length++) {
       const pattern = parts.slice(0, length).join("/");
@@ -100,7 +93,6 @@ export async function validateGitHubInstallInputs(target: string, prepareLinkedB
         if (!inside(await realpath(resolve(base, match)))) throw presetsErrorDiagnostics.PRESETS_DEPENDENCY_SYMLINK_OUTSIDE();
       }
     }
-    // Workspace globs have no realpath; validate the existing prefix as well.
     decoded = decoded.split(/[*?{[]/, 1)[0]!;
     const path = resolve(base, decoded || ".");
     if (!inside(path)) throw presetsErrorDiagnostics.PRESETS_DEPENDENCY_PATH_OUTSIDE();
@@ -125,8 +117,6 @@ export async function validateGitHubInstallInputs(target: string, prepareLinkedB
     if (info?.isDirectory()) {
       const canonical = await realpath(path);
       packageRoots.add(canonical);
-      // Link and portal dependencies read live source files. Installation
-      // fingerprints their manifests and command targets, not unrelated output.
       if (copyContents) dependencyDirectories.add(canonical);
       else linkedDirectories.add(canonical);
     }
@@ -160,7 +150,6 @@ export async function validateGitHubInstallInputs(target: string, prepareLinkedB
   async function inspectPnpmPatches(value: unknown, base: string, lockfile: boolean) {
     if (!isRuntimeRecord(value)) throw presetsErrorDiagnostics.PRESETS_DEPENDENCY_PATCHES_INVALID();
     for (const entry of Object.values(value)) {
-      // pnpm 12 stores SHA-256 hashes here; workspace settings own the paths.
       if (lockfile && hasRuntimeType(entry, "string") && /^[a-f\d]{64}$/.test(entry)) continue;
       const path = hasRuntimeType(entry, "string") ? entry : isRuntimeRecord(entry) ? entry.path : undefined;
       if (!hasRuntimeType(path, "string")) throw presetsErrorDiagnostics.PRESETS_DEPENDENCY_PATCH_PATH_INVALID();
@@ -197,8 +186,6 @@ export async function validateGitHubInstallInputs(target: string, prepareLinkedB
       if (key === "patchedDependencies") {
         await inspectPnpmPatches(entry, base, field === "pnpm-lock.yaml");
       } else if (npm && ["package-lock.json", "npm-shrinkwrap.json"].includes(field) && key === "packages" && isRuntimeRecord(entry)) {
-        // npm package locations can be nested below any workspace. Their
-        // link semantics come from the lockfile map, not a path prefix.
         for (const [location, contents] of Object.entries(entry)) await inspect(contents, base, false, location, true);
       } else if (key === "importers" && isRuntimeRecord(entry)) {
         for (const [importer, contents] of Object.entries(entry)) {
@@ -206,7 +193,6 @@ export async function validateGitHubInstallInputs(target: string, prepareLinkedB
           await inspect(contents, resolve(base, importer));
         }
       } else {
-        // Yarn lock keys can group descriptors. Each source is validated separately.
         if (dependency || ["yarn.lock", "packages", "snapshots"].includes(field)) {
           for (const descriptor of key.split(/,\s+/)) {
             if (/(?:^|@)(?:file|link|portal):/i.test(descriptor)) await inspect(descriptor, base, true);
@@ -234,11 +220,9 @@ export async function validateGitHubInstallInputs(target: string, prepareLinkedB
   async function visit(directory: string): Promise<void> {
     for (const entry of (await readdir(directory, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name))) {
       if ([".git", "node_modules"].includes(entry.name)) continue;
-      // Root npm installs do not read workspace-local project configuration.
       if (npm && entry.name === ".npmrc" && directory !== root) continue;
       const path = join(directory, entry.name);
       if (entry.isSymbolicLink()) {
-        // A package-manager input must be a regular file, so it cannot change targets.
         if (inputNames.has(entry.name)) throw presetsErrorDiagnostics.PRESETS_DEPENDENCY_INPUT_SYMLINK();
       } else if (entry.isDirectory()) continue;
       else if (inputNames.has(entry.name)) {
@@ -247,8 +231,6 @@ export async function validateGitHubInstallInputs(target: string, prepareLinkedB
         hash.update(relative(root, path)).update("\0").update(source).update("\0");
         if (inputs) inputs[relative(root, path)] = createHash("sha256").update(source).digest("hex");
         if (entry.name === ".npmrc") { validateNpmConfig(source); continue; }
-        // Yarn reads only the validated linker from this file. Other settings
-        // are omitted from the host configuration and cannot select executables.
         if (entry.name === ".yarnrc.yml") continue;
         if (entry.name === "pnpm-lock.yaml") {
           for (const document of parseAllDocuments(source)) {
@@ -259,8 +241,6 @@ export async function validateGitHubInstallInputs(target: string, prepareLinkedB
         }
         let data: unknown;
         if (entry.name === "yarn.lock") {
-          // Classic fields have no YAML separators. The native legacy grammar
-          // also handles headerless Classic files; modern locks declare metadata.
           data = parseSyml(/^__metadata:/m.test(source) ? source : `# yarn lockfile v1\n${source}`);
           if (!isRuntimeRecord(data) || Object.values(data).some(value => !isRuntimeRecord(value))) throw presetsErrorDiagnostics.PRESETS_YARN_LOCKFILE_INVALID();
         } else data = entry.name.endsWith(".json") ? JSON.parse(source) : parse(source);
@@ -303,7 +283,6 @@ export async function validateGitHubInstallInputs(target: string, prepareLinkedB
     if (fingerprintedDirectories.has(directory)) return;
     fingerprintedDirectories.add(directory);
     for (const entry of await readdir(directory, { withFileTypes: true })) {
-      // Installed modules and Git metadata are not local package source inputs.
       if (entry.name === "node_modules" || entry.name === ".git") continue;
       const path = join(directory, entry.name);
       if (entry.isDirectory()) await collectDependencyFiles(path);
@@ -318,7 +297,6 @@ export async function validateGitHubInstallInputs(target: string, prepareLinkedB
       if (error.code !== "ENOENT") throw error;
       return undefined;
     }) : await stat(path);
-    // Package managers skip missing commands; their later appearance changes shims.
     if (!info) {
       hash.update("missing-bin\0");
       if (inputs) inputs[relative(root, path)] = "missing";

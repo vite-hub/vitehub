@@ -91,7 +91,6 @@ async function run(command: string, args: string[], cwd: string) {
     return { stderr: String(result.stderr || ""), stdout: String(result.stdout || "") }
   }
   catch (error) {
-    // SAFETY: execFile attaches captured stdout and stderr to its rejected Error.
     const failed = error as Error & { stderr?: string | Buffer, stdout?: string | Buffer }
     const output = `${failed.stdout || ""}${failed.stderr || ""}`
     throw new Error(`${command} ${args.join(" ")} failed${output ? `\n${output}` : ""}`, { cause: error })
@@ -552,7 +551,6 @@ async function exercisePackagesWithoutOptionalPeers(root: string, specs: Record<
           ...requiredPeers,
           ...workspaceDependencies,
         ].map(name => {
-          // SAFETY: requiredPeerVersions covers every required peer not packed by this contract.
           const spec = specs[name] || requiredPeerVersions[name as keyof typeof requiredPeerVersions]
           if (!spec) throw new Error(`Missing required peer spec for ${name}`)
           return [name, spec]
@@ -768,7 +766,6 @@ async function packageModulesDiagnostics(
     rootNames,
   }
   const { stdout } = await run(process.execPath, [declarationDiagnosticsScript, JSON.stringify(program)], process.cwd())
-  // SAFETY: declaration-diagnostics.ts writes a JSON-encoded DeclarationDiagnostic array.
   return JSON.parse(stdout) as DeclarationDiagnostic[]
 }
 

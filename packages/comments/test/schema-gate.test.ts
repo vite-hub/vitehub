@@ -23,7 +23,6 @@ afterEach(async () => {
   for (const directory of directories.splice(0)) await rm(directory, { force: true, recursive: true })
 })
 
-/** A SQLite file with the live-site tables of Comments 0.1.0 and one thread. */
 async function liveFile(): Promise<string> {
   const directory = await mkdtemp(join(tmpdir(), "comments-schema-"))
   directories.push(directory)
@@ -43,7 +42,6 @@ describe("a Database that Comments opens itself", () => {
     const database = connectDatabase(`file:${file}`, { name: "comments" }) as unknown as CommentsDatabase
     const comments = defineComments({ authorize: () => true })
     installComments(comments, { database, schema: "comments" })
-    // Two requests at once share one migration.
     const [[error, threads], [, again]] = await Promise.all([comments.list(), comments.list()])
     expect(error).toBeUndefined()
     expect(threads).toMatchObject([{ id: "thread-1", n: 4, subject: { kind: "page", id: "/pricing" }, messages: [{ id: "comment-1", body: "Typo" }] }])
@@ -51,7 +49,6 @@ describe("a Database that Comments opens itself", () => {
     const [, created] = await comments.create({ page: "/pricing", body: "Next", author: ada })
     expect(created?.n).toBe(5)
     expect((await commentsSchemaState(database)).state).toBe("current")
-    // The backup stays.
     const sqlite = new DatabaseSync(file)
     expect(sqlite.prepare("SELECT count(*) AS count FROM vitehub_comment_threads_live").get()).toEqual({ count: 1 })
     sqlite.close()
@@ -79,7 +76,6 @@ describe("a Database that the app migrates", () => {
     expect(failure).toMatchObject({ code: "COMMENTS_R0019", status: 503 })
     expect(String(Reflect.get(Object(failure), "fix"))).toContain("commentsMigrationSql({ from: \"live\" })")
     expect(String(Reflect.get(Object(failure), "fix"))).toContain("https://vitehub.dev/docs/comments/configure#upgrade-to-one-model")
-    // The app never gets a half-migrated Database from Comments: the old table is still there.
     expect((await commentsSchemaState(database)).state).toBe("live")
 
     const { migrateComments } = await import("../src/migrate.ts")

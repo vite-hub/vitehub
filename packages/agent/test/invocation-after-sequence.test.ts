@@ -46,7 +46,6 @@ describe("journal reads after a sequence", () => {
     }
     for (const store of Object.values(stores)) {
       await store.create({ createdAt: timestamp, id: "done", observations, status: "completed", traceId: "trace", updatedAt: timestamp })
-      // A running record keeps its first observation in the record and appends the others.
       await store.create({ createdAt: timestamp, id: "live", observations: [observations[0]!], status: "running", traceId: "live-trace", updatedAt: timestamp })
       for (const entry of observations.slice(1)) await store.update("live", { observation: entry, timestamp })
     }
@@ -118,7 +117,6 @@ describe("journal reads after a sequence", () => {
     let reads = 0
     const memory = createMemoryAgentInvocationStore()
     const invocations = defineAgentInvocations({ store: { ...memory, get: (...args) => (reads++, memory.get(...args)) } })
-    // A JavaScript caller, such as a query string reader, can pass a value that the type does not allow.
     const options: AgentInvocationGetOptions = {}
     Reflect.set(options, "afterSequence", afterSequence)
     await expect(invocations.get("done", options)).rejects.toMatchObject({ code: "AGENT_R1039" })

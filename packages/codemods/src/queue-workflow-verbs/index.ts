@@ -19,7 +19,6 @@ const primitiveModules = new Map<string, Primitive>([
   ["@vite-hub/workflow", "workflow"],
 ])
 
-/** Exports that have a new name. */
 const renamedExports: Record<Primitive, ReadonlyMap<string, string>> = {
   queue: new Map([
     ["runQueue", "sendQueue"],
@@ -33,7 +32,6 @@ const renamedExports: Record<Primitive, ReadonlyMap<string, string>> = {
 }
 const oldNames = new Map([...renamedExports.queue, ...renamedExports.workflow])
 
-/** `dynamicQueue.run()` and `dynamicQueue.get()`. */
 const dynamicQueueMethods = new Map([["run", "send"], ["get", "use"]])
 
 const sourcePatterns = ["**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs,vue}"]
@@ -71,9 +69,7 @@ interface FileContext {
   followUps: FollowUp[]
   output: MagicString
   program: File
-  /** Nodes that the codemod already rewrote or reported. */
   handled: Set<Node>
-  /** Number of `deferWorkflow()` calls whose result the code reads. */
   readDefers: number
 }
 
@@ -90,7 +86,6 @@ function importedName(specifier: ImportSpecifier): string {
   return specifier.imported.type === "Identifier" ? specifier.imported.name : specifier.imported.value
 }
 
-/** Names of `names` that a function, class, variable, parameter, or catch clause declares in `program`. */
 function localDeclarations(program: File, names: ReadonlySet<string>): Set<string> {
   const declared = new Set<string>()
   const addPattern = (pattern: Node | null | undefined) => {
@@ -118,19 +113,14 @@ function localDeclarations(program: File, names: ReadonlySet<string>): Set<strin
   return declared
 }
 
-/** The local names that a block gives to the Queue and Workflow exports. */
 interface Bindings {
-  /** Old local name to new name, for references in this block. */
   renamed: Map<string, string>
-  /** Namespace imports, such as `import * as queue from "vite-hub/queue"`. */
   namespaces: Map<string, Primitive>
   localBindings: Map<Node, Set<string>>
   dynamicQueue: Set<string>
   createWorkflow: Set<string>
   deferWorkflow: Set<string>
-  /** The local name of `startWorkflow`, when the block imports it. */
   startWorkflow?: string
-  /** The import declaration that holds `deferWorkflow`. */
   deferImport?: { statement: ImportDeclaration, specifier: ImportSpecifier }
 }
 
@@ -138,7 +128,6 @@ function functionScope(node: Node): boolean {
   return ["FunctionDeclaration", "FunctionExpression", "ArrowFunctionExpression", "ObjectMethod", "ClassMethod", "ClassPrivateMethod"].includes(node.type)
 }
 
-/** The lexical scope that owns each local declaration. Imports are kept separate. */
 function localBindingScopes(program: File): Map<Node, Set<string>> {
   const scopes = new Map<Node, Set<string>>()
   const bind = (pattern: Node | null | undefined, scope: Node | undefined) => {
@@ -185,7 +174,6 @@ function localBindingScope(bindings: Bindings, name: string, ancestors: readonly
 function rewriteImports(context: FileContext): Bindings {
   const { program } = context
   const bindings: Bindings = { renamed: new Map(), namespaces: new Map(), localBindings: localBindingScopes(program), dynamicQueue: new Set(), createWorkflow: new Set(), deferWorkflow: new Set() }
-  /** Local names that an import of a Queue or Workflow module binds. */
   const imported = new Set<string>()
   for (const statement of program.program.body) {
     if (statement.type !== "ImportDeclaration" || !primitiveModules.has(statement.source.value)) continue
@@ -220,8 +208,6 @@ function rewriteImports(context: FileContext): Bindings {
     }
   }
 
-  // A local declaration with the same name, such as a parameter, can shadow the import. The codemod has no scope
-  // analysis, so it keeps the old local name for that block: `import { sendQueue as runQueue }`.
   const shadowed = localDeclarations(program, renamable)
   for (const { specifier, to } of pending) {
     const name = importedName(specifier)
@@ -236,7 +222,6 @@ function rewriteImports(context: FileContext): Bindings {
       continue
     }
     if (to === "startWorkflow" && bindings.startWorkflow) {
-      // The block imports both names. Calls move to the existing `startWorkflow` binding.
       bindings.renamed.set(local, bindings.startWorkflow)
       const [from, until] = listItemRemoval(context.block.code, specifier)
       context.output.remove(context.block.offset + from, context.block.offset + until)
@@ -255,7 +240,6 @@ function rewriteImports(context: FileContext): Bindings {
     if (to === "startWorkflow") bindings.startWorkflow = to
   }
 
-  // Keep the barrel's public names so local consumers can keep importing them.
   for (const statement of program.program.body) {
     if ((statement.type !== "ExportNamedDeclaration" && statement.type !== "ExportAllDeclaration") || !statement.source) continue
     const primitive = primitiveModules.get(statement.source.value)
@@ -278,7 +262,6 @@ function rewriteImports(context: FileContext): Bindings {
   return bindings
 }
 
-/** True when the code reads the value of `node`: it is not a statement, a `void` operand, or an awaited statement. */
 function valueIsRead(node: Node, ancestors: readonly Node[]): boolean {
   let child = node
   for (let index = ancestors.length - 1; index >= 0; index--) {
@@ -289,13 +272,11 @@ function valueIsRead(node: Node, ancestors: readonly Node[]): boolean {
     }
     if (parent.type === "ExpressionStatement") return false
     if (parent.type === "UnaryExpression" && parent.operator === "void") return false
-    // The body of an arrow function such as `() => deferWorkflow(...)` is its result.
     return !(parent.type === "SequenceExpression" && parent.expressions.at(-1) !== child)
   }
   return true
 }
 
-/** Removes the `await` before a call that now returns nothing, when the await is a whole statement. */
 function removeStatementAwait(context: FileContext, call: Node, ancestors: readonly Node[]) {
   const parent = ancestors.at(-1)
   const statement = ancestors.at(-2)
@@ -316,7 +297,6 @@ function isCreateWorkflowCall(node: Node | null | undefined, bindings: Bindings,
   return Boolean(member && member.name === "createWorkflow" && namespaceAt(bindings, member.object, ancestors) === "workflow")
 }
 
-/** Names of variables that hold a Workflow handle from `createWorkflow()`. */
 function workflowHandles(context: FileContext, bindings: Bindings): (node: Node, ancestors: readonly Node[]) => boolean {
   const handles = new Map<Node, Set<string>>()
   const isHandle = (node: Node, ancestors: readonly Node[]) => {
@@ -325,7 +305,6 @@ function workflowHandles(context: FileContext, bindings: Bindings): (node: Node,
     const scope = localBindingScope(bindings, node.name, ancestors)
     return Boolean(scope && handles.get(scope)?.has(node.name))
   }
-  // Revisit declarations so simple alias chains work in either source order.
   let added = true
   while (added) {
     added = false
@@ -378,7 +357,6 @@ function rewriteReferences(context: FileContext, bindings: Bindings) {
 
     if (node.type === "Identifier" && bindings.renamed.has(node.name) && !context.handled.has(node) && isReference(node, parent)) {
       const to = bindings.renamed.get(node.name)!
-      // `{ runQueue }` keeps its key, and `export { runQueue }` keeps its exported name.
       if (parent?.type === "ObjectProperty" && parent.shorthand) overwrite(context, node, `${node.name}: ${to}`)
       else if (parent?.type === "ExportSpecifier" && start(parent.exported) === start(node)) overwrite(context, node, `${to} as ${node.name}`)
       else overwrite(context, node, to)
@@ -413,7 +391,6 @@ function rewriteReferences(context: FileContext, bindings: Bindings) {
       removeStatementAwait(context, node, ancestors)
       return
     }
-    // The code reads the run, so it needs `startWorkflow()`, which returns it, as `deferWorkflow()` did before.
     if (handleDefer && handleDefer.name === "defer") {
       overwrite(context, handleDefer.property, "start")
       return
@@ -427,7 +404,6 @@ function rewriteReferences(context: FileContext, bindings: Bindings) {
     }
   })
 
-  // `deferWorkflow()` calls that now use `startWorkflow()` need the import.
   if (context.readDefers && !bindings.startWorkflow && bindings.deferImport) {
     const { specifier } = bindings.deferImport
     const remaining = countDeferReferences(context, bindings)
@@ -440,7 +416,6 @@ function rewriteReferences(context: FileContext, bindings: Bindings) {
   }
 }
 
-/** References to `deferWorkflow` that the codemod did not rewrite. */
 function countDeferReferences(context: FileContext, bindings: Bindings): number {
   let count = 0
   walk(context.program, (node, ancestors) => {
@@ -449,7 +424,6 @@ function countDeferReferences(context: FileContext, bindings: Bindings): number 
   return count
 }
 
-/** Old names that are left, for example in a mock or a string. */
 function reportLeftovers(context: FileContext) {
   walk(context.program, (node, ancestors) => {
     if (context.handled.has(node)) return
@@ -457,9 +431,7 @@ function reportLeftovers(context: FileContext) {
     if (parent && context.handled.has(parent)) return
     let name: string | undefined
     if (node.type === "StringLiteral") name = node.value
-    // A local variable or parameter with an old name is the app's own. A property such as `mod.runQueue` reads the export.
     else if (node.type === "Identifier" && parent && memberProperty(parent)?.property === node) name = node.name
-    // `{ runQueue: sendQueue }` keeps the key of a shorthand property on purpose.
     else if ((node.type === "ObjectProperty" || node.type === "ObjectMethod") && !node.computed && !(node.type === "ObjectProperty" && node.shorthand && context.handled.has(node.value))) name = keyName(node.key)
     const to = name ? oldNames.get(name) : undefined
     if (!name || !to) return
@@ -515,7 +487,6 @@ async function migrate({ cwd }: CodemodContext): Promise<CodemodResult> {
   }
 }
 
-/** Names that only the old API has. A migrated app still uses `deferWorkflow` and `dynamicQueue`. */
 const oldVerbPattern = /\b(?:runQueue|getQueue|runWorkflow|resumeWorkflowSignal|WorkflowDeferOptions|dynamicQueue\.(?:run|get))\b/
 
 async function detect({ cwd }: CodemodContext): Promise<Detection | undefined> {
@@ -525,7 +496,6 @@ async function detect({ cwd }: CodemodContext): Promise<Detection | undefined> {
     const name = oldVerbPattern.exec(source)?.[0]
     if (name) return { reason: `${file} uses \`${name}\`` }
   }
-  // Unchanged import names can still need a call-site migration, such as a consumed deferred run.
   const result = await migrate({ cwd })
   const edit = result.edits[0]
   if (edit) return { reason: `${edit.path} uses the old Queue or Workflow contract` }

@@ -21,7 +21,6 @@ const handoff = defineSkill({ "SKILL.md": handoffMd })
 const get = (path: string, init?: RequestInit) => new Request(`https://app.example.com${path}`, init)
 const sha256 = (bytes: Uint8Array | string) => `sha256:${createHash("sha256").update(bytes).digest("hex")}`
 
-/** The files of a `.tar.gz` in archive order, read with node-tar, the tar library of the `skills` CLI. */
 async function readArchive(archive: Uint8Array): Promise<Array<[string, Uint8Array]>> {
   const entries: Array<[string, Uint8Array]> = []
   await new Promise<void>((resolve, reject) => {
@@ -186,7 +185,6 @@ describe("serveSkills", () => {
       ["assets/logo.png", [137, 80, 78, 71]],
       ["references/checklist.md", [...new TextEncoder().encode(checklist)]],
     ])
-    // A tar archive ends with two zero blocks, also when the files fill a 10240-byte record exactly.
     const full = defineSkill({ "SKILL.md": releaseMd, "x.txt": "x".repeat(8704) })
     const tar = new Uint8Array(await new Response(new Response(await skillArchive(full)).body!.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer())
     expect(tar.subarray(-1024).every(byte => byte === 0)).toBe(true)
@@ -360,7 +358,6 @@ describe("skillsMcp", () => {
   })
 })
 
-/** A KV-like store whose reads and writes the test counts and can make fail. */
 function memoryStore(initial?: unknown) {
   const values = new Map<string, unknown>(initial === undefined ? [] : [["vitehub:skills:disabled", initial]])
   const state = { fail: false, reads: 0 }
@@ -438,12 +435,10 @@ describe("skillSettings", () => {
       const there = skillSettings([release, handoff], { store, ttlMs: 1000 })
       expect((await here.enabled()).map(skill => skill.name)).toEqual(["handoff"])
       await there.set("handoff", false)
-      // This instance still uses its read, then reads again after ttlMs.
       expect((await here.enabled()).map(skill => skill.name)).toEqual(["handoff"])
       expect(state.reads).toBe(2)
       vi.advanceTimersByTime(1000)
       expect(await here.enabled()).toEqual([])
-      // A write reads the store first, so it keeps the other instance's change.
       await here.set("release", true)
       expect(await there.list()).toEqual([undefined, [{ enabled: true, skill: release }, { enabled: false, skill: handoff }]])
     }

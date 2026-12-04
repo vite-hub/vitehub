@@ -38,7 +38,6 @@ import { blobErrorDiagnostics } from "./error-diagnostics.ts"
 import { findMissingFilesSdkPeers } from "./internal/files-sdk-peers.ts"
 import type { Plugin, ResolvedConfig } from "vite"
 
-// Generated code imports these modules by path, so they need no package export.
 const operationsModule = ownModule(import.meta.url, "operations")
 const runtimeStateModule = ownModule(import.meta.url, "runtime/state")
 const signedRouteModule = ownModule(import.meta.url, "runtime/signed")
@@ -77,7 +76,6 @@ export type BlobVitePlugin = Plugin & BlobProvisionContributingPlugin & { api: B
 
 interface InternalBlobModuleOptions {
   importBase?: string
-  /** Whether the effective options still use a preset driver after application config hooks. */
   presetDriver?: boolean | ((options: BlobOptions | undefined) => boolean)
 }
 
@@ -92,7 +90,6 @@ function describeDevelopmentStore(store: ResolvedBlobStoreConfig): string {
   return `\`vite dev\` uses the configured \`${store.driver}\` driver.`
 }
 
-/** Lists the Blob stores with what `vite dev` uses for each, for `vitehub inspect definitions --kind blob`. */
 function inspectBlobStores(blob: BlobViteRuntimeConfig["blob"], file: string): ViteHubDefinitionSummary[] {
   if (!blob) return []
   return Object.entries(blob.stores ?? { default: blob.store }).map(([name, store]) => ({
@@ -117,10 +114,6 @@ function hasFsStore(blob: ResolvedBlobModuleOptions): boolean {
   return Object.values(blob.stores || { default: blob.store }).some(store => store.driver === "fs")
 }
 
-/**
- * Queue, Database, and Workflow still bundle their own host functions. They alias `@vite-hub/blob` to this
- * contribution so Blob calls in those functions use the same generated Nitro runtime module.
- */
 function createSiblingRuntimeContribution(root: string, blob: BlobViteRuntimeConfig["blob"], provider: "cloudflare" | "vercel" | undefined): BlobRuntimeContribution | undefined {
   if (!blob || !provider || hasFsStore(blob)) return
   const runtimeFile = resolve(root, generatedNitroBlobRuntime)
@@ -168,13 +161,11 @@ function isGeneratedNitroRegistration(value: unknown, generatedPath: string): bo
     && (value === generatedPath || value.replaceAll("\\", "/").endsWith(`/${generatedPath}`))
 }
 
-/** True when a store uses the `fs` driver, also as the local store of `vite dev`. Its signed links need the signed route. */
 function hasLocalStore(blob: BlobViteRuntimeConfig["blob"]): boolean {
   if (!blob) return false
   return Object.values(blob.stores ?? { default: blob.store }).some(store => store.driver === "fs" || (store.driver === "cloudflare" && Boolean(store.localFallback)))
 }
 
-/** Merges the generated Blob registrations into the Nitro config. */
 function mergeNitroBlobConfig(value: unknown, serve: BlobServeConfig | undefined, cloudflare: boolean, root?: string, signedRoute = false): Record<string, unknown> {
   const nitro = cloneNitroConfig(value)
   const plugin = root ? resolve(root, generatedNitroBlobPlugin) : generatedNitroBlobPlugin
@@ -189,8 +180,6 @@ function mergeNitroBlobConfig(value: unknown, serve: BlobServeConfig | undefined
   const kit = createNitroServerKit(nitro)
   kit.addPlugin(plugin)
   if (cloudflare) kit.addHandler({ handler: middleware, middleware: true, route: "/**" })
-  // Only an `fs` store signs links to this route. A hosted store signs links to its provider.
-  // The route checks the signature of each link.
   if (signedRoute) kit.addHandler({ handler: signedRouteModule, meta: { ...ownAccessRouteMeta }, route: signedNitroRoute })
   if (!serve) return kit.config
   if (Array.isArray(kit.config.handlers)) {
@@ -203,10 +192,6 @@ function mergeNitroBlobConfig(value: unknown, serve: BlobServeConfig | undefined
   return kit.config
 }
 
-/**
- * `workersModule` is false in `vite dev`. The Nitro dev runner can be Node (`node-worker`), where `cloudflare:workers`
- * does not exist. The workerd runner gives each request its bindings, so dev code reads them from the event.
- */
 function renderNitroBlobPlugin(blob: BlobViteRuntimeConfig["blob"], cloudflare: boolean, workersModule = true, imageModule?: ImageModule, requestBodyLimit?: number): string {
   const cloudflareGlobals = cloudflare && workersModule
   const setters = [
@@ -219,18 +204,14 @@ function renderNitroBlobPlugin(blob: BlobViteRuntimeConfig["blob"], cloudflare: 
   return [
     cloudflareGlobals ? "import { env as vitehubEnv } from 'cloudflare:workers'" : undefined,
     cloudflare ? undefined : "import { blobConfig } from './runtime.mjs'",
-    // A literal import lets Nitro bundle or trace sharp for image variants.
     imageModule === "sharp" ? "import * as vitehubSharp from 'sharp'" : undefined,
     `import { ${setters.filter(Boolean).join(", ")} } from ${JSON.stringify(runtimeStateModule)}`,
     "",
-    // Contextual typing keeps driver literals and mutable arrays in the generated config.
     cloudflare ? `const blobConfig: Parameters<typeof setBlobRuntimeConfig>[0] = ${JSON.stringify(blob)}` : undefined,
     "",
     "export default function vitehubBlobPlugin() {",
-    // `Cloudflare.Env` has no index signature, so the generated middleware casts it the same way.
     cloudflareGlobals ? "  setActiveCloudflareEnv(vitehubEnv as unknown as Record<string, unknown>)" : undefined,
     imageModule === "sharp" ? "  setBlobSharpModule(vitehubSharp)" : undefined,
-    // A literal dynamic import lets Nitro bundle Photon and its WebAssembly module in a chunk that loads on the first variant.
     imageModule === "photon"
       ? cloudflareGlobals
         ? "  setBlobPhotonLoader(() => loadWorkerPhoton(import('@cf-wasm/photon/others'), import('@cf-wasm/photon/photon.wasm')))"
@@ -245,12 +226,10 @@ function renderNitroBlobPlugin(blob: BlobViteRuntimeConfig["blob"], cloudflare: 
 
 type ImageModule = "photon" | "sharp"
 
-// Under `vitehub()`, the dev server config names the host, and Nitro has none.
 function devServerHost(config: object) {
   return getHostingProvider(resolveHost({ hosting: getDeploymentHost(config), nitro: Reflect.get(config, "nitro") }))
 }
 
-// Keep sharp's existing node_modules-based auto detection independent of NODE_PATH, which pnpm scripts set.
 function isPackageInstalled(root: string, name: string): boolean {
   for (let directory = resolve(root); ; directory = dirname(directory)) {
     if (existsSync(resolve(directory, "node_modules", name, "package.json"))) return true
@@ -258,21 +237,13 @@ function isPackageInstalled(root: string, name: string): boolean {
   }
 }
 
-/**
- * The image package that the generated Nitro plugin imports. An explicit `photon` transformer requires
- * `@cf-wasm/photon` on every host. Workers never import sharp. `auto` imports sharp when the project can resolve it,
- * and an explicit `sharp` transformer requires it.
- */
 async function resolveImageModule(config: ResolvedConfig, root: string, blob: BlobViteRuntimeConfig["blob"], cloudflare: boolean, provider?: "cloudflare" | "vercel"): Promise<ImageModule | undefined> {
   if (!blob || blob.images === false) return undefined
   const transformer = blob.images?.transformer ?? "auto"
   if (transformer === "photon") {
-    // Use the project's resolver, including Plug'n'Play, from the generated import's location. The Nitro build of
-    // `vite-hub/nuxt` replays this hook with a config that has no resolver, so it looks in node_modules, like sharp.
     const entry = typeof config.createResolver === "function"
       ? await config.createResolver()("@cf-wasm/photon", resolve(root, generatedNitroBlobPlugin)).catch(() => undefined)
       : isPackageInstalled(root, "@cf-wasm/photon") ? "@cf-wasm/photon" : undefined
-    // Vite's missing optional-peer placeholder is a resolved ID, but cannot load Photon.
     if (entry && !entry.startsWith("__vite-optional-peer-dep:")) return "photon"
     throw blobErrorDiagnostics.BLOB_B0007({ message: "[vitehub] `blob.images.transformer` is \"photon\", but the project cannot resolve @cf-wasm/photon. Install it with: pnpm add @cf-wasm/photon" })
   }
@@ -310,13 +281,10 @@ function renderNitroBlobMiddleware(workersModule = true): string {
 
 function renderBlobServeRouteHandler(serve: BlobServeConfig, importBase = blobPackageName, authorizeModule?: string): string {
   const headers = serve.headers && Object.keys(serve.headers).length > 0 ? serve.headers : undefined
-  // Authorized objects belong to one user, so shared caches must not store them unless the app sets its own policy.
   const cacheControl = Object.entries(headers ?? {}).findLast(([name]) => name.toLowerCase() === "cache-control")?.[1]
     ?? (serve.authorize ? "private, no-cache" : "public, max-age=0, s-maxage=0")
-  // Error responses keep only the CORS headers, like the error responses of `serve()`.
   const cors = Object.fromEntries(Object.entries(headers ?? {}).filter(([name]) => name.toLowerCase().startsWith("access-control-")))
   const errorInit = (status: number) => Object.keys(cors).length ? `{ headers: ${JSON.stringify(cors)}, status: ${status} }` : `{ status: ${status} }`
-  // A `:name` segment matches any one segment, like the Nitro route.
   const routeSegments = normalizeRoute(normalizeNitroRoute(serve.route)).split("/").filter(Boolean)
   return [
     `import { blob, parseImageVariant } from '${importBase}'`,
@@ -384,13 +352,11 @@ function renderBlobServeRouteHandler(serve: BlobServeConfig, importBase = blobPa
           "  res?.headers?.delete('cache-control')",
         ]
       : []),
-    // The Response of `serve()` has the final status and headers, also for a 304, a range, or a bad pathname.
     "  return blob.store(storeName).serve(request, pathname, options)",
     "}",
     "",
     ...(serve.authorize
       ? [
-          // `defineHandler()` also gives the route a `fetch()` that makes an H3 event for a direct call.
           "// Authorize before the store read and before conditional request handling. `authorize` gets the H3 event.",
           serve.anonymous
             ? "export default defineHandler(event => withAnonymousAuthorization(authorize, () => serveBlob(event.req))(event))"
@@ -422,7 +388,6 @@ async function discoverBlobAuthorizeModule(rootDir: string, serverDirs: string[]
   const file = files[0]
   if (!file) return
   const source = await readFile(file, "utf8")
-  // Vite is an optional peer; load its parser only when the integration discovers a module.
   const { exportNames } = await import("@vite-hub/internal/build/scan-module")
   if (exportNames(source, file).includes("authorize")) return file
   if (!file.endsWith(".cts") && !file.endsWith(".cjs") && !commonJSSyntax.test(source)) return
@@ -469,9 +434,7 @@ function isAuthDefinitionPath(file: string, rootDir: string, serverDirs: string[
 async function refreshBlobGeneratedFiles(config: ResolvedConfig, root: string, blob: BlobViteRuntimeConfig["blob"], cloudflare: boolean, importBase = blobPackageName, provider?: "cloudflare" | "vercel", authorizeModule?: string, development = false, requestBodyLimit?: number): Promise<void> {
   const runtimeFile = resolve(root, generatedNitroBlobRuntime)
   const imageModule = await resolveImageModule(config, root, blob, cloudflare, provider)
-  // Editors and type checks read the types after `nuxt prepare` too.
   await writeFileIfChanged(resolve(root, generatedBlobTypes), renderBlobStoreTypes(blob, importBase))
-  // `nuxt prepare` replays the hooks as a build. No type reads these files, and a running dev server loads them.
   if (Reflect.get(config, VITEHUB_PREPARE) !== true) {
     await Promise.all([
       writeFileIfChanged(runtimeFile, renderBlobRuntimeModule(runtimeFile, blob, provider)),
@@ -485,7 +448,6 @@ async function refreshBlobGeneratedFiles(config: ResolvedConfig, root: string, b
   await writeFileIfChanged(file, renderBlobServeRouteHandler(serve, importBase, authorizeModule))
 }
 
-/** Declares the configured store names, so `blob.store()` rejects an unknown name at compile time. */
 function renderBlobStoreTypes(blob: BlobViteRuntimeConfig["blob"], importBase: string): string {
   if (!blob) return "export {}\n"
   return [
@@ -503,9 +465,6 @@ function renderBlobStoreTypes(blob: BlobViteRuntimeConfig["blob"], importBase: s
 function assertDriverSdksInstalled(blob: BlobViteRuntimeConfig["blob"], nativeCloudflareR2 = false) {
   if (!blob) return
   const stores = Object.values(blob.stores ?? { default: blob.store })
-  // The native module is selected only when every configured R2 store has a
-  // binding. Keep the SDK check for mixed configurations that still import
-  // the HTTP/S3 implementation.
   const cloudflareR2Stores = stores.filter(store => store.driver === "cloudflare")
   const nativeR2 = nativeCloudflareR2
     && cloudflareR2Stores.length > 0
@@ -526,7 +485,6 @@ export function hubBlob(options?: BlobOptions, internalOptions: InternalBlobModu
   let nitroCloudflare = false
   let rootDir = process.cwd()
   let runtimeConfig: BlobViteRuntimeConfig | undefined
-  // Nuxt replays `config` with the host command, but its replayed resolved config has no `command`.
   let command: string | undefined
   let resolved: ResolvedConfig | undefined
   let siblingRuntime: BlobRuntimeContribution | undefined
@@ -544,7 +502,6 @@ export function hubBlob(options?: BlobOptions, internalOptions: InternalBlobModu
         const stores = Object.fromEntries(Object.entries({ default: config.store, ...config.stores }).map(([name, store]) => [name, { driver: store.driver, ...("base" in store && typeof store.base === "string" ? { base: store.base } : {}) }]))
         return [{ export: "blobDurability", input: { stores }, module: durabilityModuleFile(import.meta.url), primitive: "blob" }]
       },
-      // The Console, `vitehub blob`, and agents run these.
       operations: [{ export: "blobOperations", load: async () => (await import(/* @vite-ignore */ import.meta.url.endsWith(".ts") ? "./operations.ts" : "./operations.js")).blobOperations, module: operationsModule }],
       cli: async () => {
         const { createBlobCliNamespaces, createBlobCliSeeds } = await import(/* @vite-ignore */ "./cli.js")
@@ -574,8 +531,6 @@ export function hubBlob(options?: BlobOptions, internalOptions: InternalBlobModu
         const configuredNitro = (config as { nitro?: unknown }).nitro
         const cloudflare = isNitroCloudflareHost(configuredNitro)
         const development = env.command === "serve"
-        // Nitro copies its handlers in its own `config` hook. Resolve the dev stores here, so that a local store of
-        // `vite dev` registers the signed route before Nitro starts. `configResolved` is too late for its router.
         const blobConfig = resolveBlobViteConfig(blob, { dev: development, presetDriver: presetDriver(), hosting: development ? devServerHost(config) : cloudflare ? "cloudflare" : undefined })
         const nitro = mergeNitroBlobConfig(
           configuredNitro,
@@ -598,7 +553,6 @@ export function hubBlob(options?: BlobOptions, internalOptions: InternalBlobModu
       const cloudflare = isNitroCloudflareHost(configuredNitro)
       nitroCloudflare = cloudflare
       const development = (config.command ?? command) === "serve"
-      // In `vite dev`, a store stays local unless it sets `remote: true`.
       const blobConfig = resolveBlobViteConfig(blob, { dev: development, presetDriver: presetDriver(), hosting: development ? devServerHost(config) : cloudflare ? "cloudflare" : undefined })
       const nitro = mergeNitroBlobConfig(
         configuredNitro,

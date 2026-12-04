@@ -93,7 +93,6 @@ function addPartBreakpoints(sql: string, dialect: DatabaseDialect): string {
   return result + sql.slice(start)
 }
 
-/** The statements of `splitSqlStatements()`, and the index after the semicolon that ends each one. */
 function scanSqlStatements(sql: string, dialect: DatabaseDialect): { ends: (number | undefined)[], statements: string[], breakpoints: number[] } {
   const ends: (number | undefined)[] = []
   const statements: string[] = []
@@ -227,16 +226,13 @@ function postgresBlockCommentEnd(sql: string, start: number): number {
   return sql.length - 1
 }
 
-/** Names a table the same way in every statement: unquoted parts in lower case, quoted parts as written. */
 function tableKey(name: string): string {
   return [...name.matchAll(new RegExp(identifier, "g"))].map(([part]) => {
     const value = /^["'`[]/.test(part) ? unquote(part) : part.toLowerCase()
-    // Keep separators inside quoted names distinct from schema separators.
     return /^[\w$]+$/.test(value) ? value : `"${value.replaceAll('"', '""')}"`
   }).join(".")
 }
 
-/** Removes the quotes and the schema of a table or column name. */
 function unquote(name: string): string {
   const last = name.match(new RegExp(`${identifier}$`))?.[0] ?? name
   if (/^["'`]/.test(last)) return last.slice(1, -1).replaceAll(last[0]! + last[0]!, last[0]!)
@@ -249,7 +245,6 @@ function listNames(list: string): string[] {
 }
 
 const dropTable = new RegExp(String.raw`^DROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?(${qualifiedName}(?:\s*,\s*${qualifiedName})*)`, "i")
-// Postgres allows `ALTER TABLE t DROP c` without COLUMN. Other DROP forms of ALTER TABLE keep the rows.
 const alterDrop = new RegExp(String.raw`^ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?(${qualifiedName})\s+DROP\s+(?!CONSTRAINT\b|DEFAULT\b|NOT\s+NULL\b|EXPRESSION\b|IDENTITY\b)(?:COLUMN\s+)?(?:IF\s+EXISTS\s+)?(${identifier})`, "i")
 const truncateTarget = String.raw`(?:ONLY\s+)?(${qualifiedName})(?:\s*\*)?`
 const truncate = new RegExp(String.raw`^TRUNCATE\s+(?:TABLE\s+)?(${truncateTarget}(?:\s*,\s*${truncateTarget})*)`, "i")
@@ -259,11 +254,9 @@ const renameTable = new RegExp(String.raw`^ALTER\s+TABLE\s+(${qualifiedName})\s+
 const copyRows = new RegExp(String.raw`^INSERT\s+INTO\s+(${qualifiedName})\s*\(([^)]*)\)\s*SELECT\b[\s\S]*?\bFROM\s+(${qualifiedName})`, "i")
 
 interface Rebuild {
-  /** Columns that the copy keeps, or `undefined` when no copy was found. */
   copied?: string[]
 }
 
-/** Finds SQLite table rebuilds: copy rows into a new table, drop the old table, and rename the new table to the old name. */
 function findRebuilds(statements: readonly string[]): Map<string, Rebuild> {
   const renamedTo = new Map<string, string>()
   for (const statement of statements) {
@@ -291,11 +284,6 @@ function describeRebuild(table: string, rebuild: Rebuild, before: TableColumns |
   return `rebuilds table "${table}" without ${lost.length === 1 ? "column" : "columns"} ${lost.map(column => `"${column}"`).join(", ")}`
 }
 
-/**
- * A rebuild drops the old table. D1 always enforces foreign keys, and ViteHub runs SQLite and libSQL migrations in one
- * transaction, where `PRAGMA foreign_keys=OFF` does nothing, so the drop runs the ON DELETE action of each table that
- * references the rebuilt one.
- */
 function describeReferencingRows(table: string, references: TableReferences | undefined, action: string): { reason: string, tables: string[] } | undefined {
   const keys: ReferencingKey[] = []
   const visited = new Set([table.toLowerCase()])
@@ -303,7 +291,6 @@ function describeReferencingRows(table: string, references: TableReferences | un
     for (const key of references?.get(parent) ?? []) {
       if (key.table.toLowerCase() === table.toLowerCase()) continue
       keys.push(key)
-      // SET NULL and SET DEFAULT change rows without deleting them, so only CASCADE propagates ON DELETE actions.
       const child = key.table.toLowerCase()
       if (key.onDelete === "CASCADE" && !visited.has(child)) {
         visited.add(child)
@@ -355,7 +342,6 @@ function classifyStatement(statement: string, rebuilds: ReadonlyMap<string, Rebu
   if ((match = statement.match(truncate))) {
     const targets = [...match[1]!.matchAll(new RegExp(truncateTarget, "gi"))]
     const names = targets.map(target => target[1]!)
-    // CASCADE adds referencing tables; without ONLY PostgreSQL also truncates descendants.
     const explicitOnly = targets.every(target => /^ONLY\b/i.test(target[0]))
       && !hasKeywordOutsideQuotes(statement.slice(match[0].length), "CASCADE")
     return { reason: names.map(name => `deletes every row of "${unquote(name)}"`).join("; "), tables: explicitOnly ? names.map(tableKey) : [] }
@@ -369,12 +355,10 @@ function classifyStatement(statement: string, rebuilds: ReadonlyMap<string, Rebu
   return undefined
 }
 
-/** Finds a SQL keyword while ignoring quoted identifiers and string literals. */
 function hasKeywordOutsideQuotes(sql: string, keyword: string): boolean {
   return keywordIndexes(sql, keyword).length > 0
 }
 
-/** Lists where a SQL keyword starts, ignoring quoted identifiers and string literals. */
 function keywordIndexes(sql: string, keyword: string): number[] {
   const found: number[] = []
   let quote: "'" | '"' | "`" | "]" | undefined
@@ -415,21 +399,15 @@ const createTable = new RegExp(String.raw`^CREATE\s+(?:TEMP(?:ORARY)?\s+)?TABLE\
 const renameTo = new RegExp(String.raw`^ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?(${qualifiedName})\s+RENAME\s+TO\s+(${qualifiedName})`, "i")
 const setSchema = new RegExp(String.raw`^ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?${qualifiedName}\s+SET\s+SCHEMA\b`, "i")
 const writeInto = new RegExp(String.raw`^(?:(?:INSERT|REPLACE)(?:\s+OR\s+\w+)?\s+INTO|UPDATE(?:\s+OR\s+\w+)?(?:\s+ONLY)?)\s+(${qualifiedName})`, "i")
-// Statements that cannot put rows of one table into another.
 const keepsRows = /^(?:ALTER\s+TABLE|CREATE\s+(?:UNIQUE\s+)?INDEX|DROP\s+(?:INDEX|VIEW|TRIGGER|TYPE|SEQUENCE|SCHEMA)|CREATE\s+(?:TYPE|SCHEMA|SEQUENCE|EXTENSION)|DELETE|TRUNCATE|PRAGMA|COMMENT\s+ON|SELECT)\b/i
 const changesSearchPath = /^(?:SET|RESET|SELECT|DO|CALL|(?:CREATE|DROP|ALTER)\s+SCHEMA|CREATE\s+(?:(?:GLOBAL|LOCAL)\s+)?TEMP(?:ORARY)?)\b/i
 const sourceTable = new RegExp(String.raw`^\s+(?:ONLY\s+)?(${qualifiedName})(?:\s+(?:AS\s+)?${identifier})?(\s*,)?`, "i")
 
-/**
- * Lists the tables read after `FROM`, `JOIN`, or a PostgreSQL `TABLE` query, or `undefined` when it cannot tell,
- * for example with a comma join. A `CREATE TABLE` prefix must be removed before calling this.
- */
 function readTables(statement: string): string[] | undefined {
   const tables: string[] = []
   for (const keyword of ["FROM", "JOIN", "TABLE"]) {
     for (const index of keywordIndexes(statement, keyword)) {
       const match = statement.slice(index + keyword.length).match(sourceTable)
-      // A subquery in parentheses names its own tables after its own FROM.
       if (!match) {
         if (/^\s*\(/.test(statement.slice(index + keyword.length))) continue
         return
@@ -443,18 +421,13 @@ function readTables(statement: string): string[] | undefined {
 
 interface NewTables {
   dialect: DatabaseDialect
-  /** Tables that hold only rows written by this run, or that this run dropped. */
   noOlderRows: Set<string>
-  /** Tables that a trigger writes into. A later write to another table can copy older rows into them. */
   fedByTrigger: Set<string>
-  /** True between `CREATE TRIGGER` and its `END`, which the statement split cuts into parts. */
   inTrigger: boolean
   referencedBy: Map<string, Set<string>>
   deleteOrUpdateTriggers: Set<string>
   unknownTriggerSeen: boolean
-  /** Temporary SQLite tables make unqualified names switch schemas after a drop or rename. */
   temporaryTableSeen: boolean
-  /** True after a PostgreSQL statement that can change the search path or add a temporary table, which is first in it. An unqualified name can then mean another table. */
   searchPathChanged: boolean
 }
 
@@ -521,7 +494,6 @@ function feedByTrigger(statement: string, tables: NewTables) {
   tables.noOlderRows.delete(tableKey(match[1]!))
 }
 
-/** Updates the tables that hold no rows from before this run of migrations, after a statement runs. */
 function trackNewTables(statement: string, tables: NewTables) {
   const { noOlderRows } = tables
   if (tables.temporaryTableSeen) return
@@ -568,7 +540,6 @@ function trackNewTables(statement: string, tables: NewTables) {
     else add(table)
   }
   const forget = (table: string) => {
-    // An unqualified target may refer to any tracked schema's table.
     if (unqualified(table)) noOlderRows.clear()
     else {
       forgetUnqualifiedAlias(table)
@@ -581,12 +552,10 @@ function trackNewTables(statement: string, tables: NewTables) {
   if (match) {
     if (tables.dialect === "sqlite"
       && (/^CREATE\s+TEMP(?:ORARY)?\s+TABLE\b/i.test(statement) || tableKey(match[2]!).toLowerCase().startsWith("temp."))) {
-      // Without resolving SQLite schemas, later names could refer to older permanent tables.
       noOlderRows.clear()
       tables.temporaryTableSeen = true
       return
     }
-    // With IF NOT EXISTS, an older table keeps its rows. A table that this run dropped is new again.
     if (!match[1]) {
       const table = tableKey(match[2]!)
       const body = statement.slice(match[0].length)
@@ -619,10 +588,8 @@ function trackNewTables(statement: string, tables: NewTables) {
     if (!readsOnlyNewRows()) forget(tableKey(match[1]!))
     return
   }
-  // Schema moves can replace a tracked identity; partitions and inheritance can expose older descendants.
   if (setSchema.test(statement) || (/^ALTER\s+TABLE\b/i.test(statement)
     && (hasKeywordOutsideQuotes(statement, "ATTACH") || hasKeywordOutsideQuotes(statement, "INHERIT")))) noOlderRows.clear()
-  // A `WITH` query, a function, or another statement that ViteHub does not read could copy older rows anywhere.
   if (!keepsRows.test(statement)) noOlderRows.clear()
 }
 

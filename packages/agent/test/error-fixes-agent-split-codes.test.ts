@@ -4,7 +4,6 @@ import { agentDiagnostics, isAgentTypeDiagnostic } from "../src/agent-diagnostic
 import { enqueueChannelTask } from "../src/channel-tasks.ts"
 import { channelAdapter, gmail, gmailClient } from "../src/channels.ts"
 
-// The named codes that replace AGENT_R0930, AGENT_R0931, AGENT_R0940, AGENT_R0946, and AGENT_R1025.
 const codes = [
   "AGENT_CHANNEL_HISTORY_INVALID",
   "AGENT_CHANNEL_HISTORY_MISSING",

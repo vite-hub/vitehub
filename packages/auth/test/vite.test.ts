@@ -189,7 +189,6 @@ describe("hubAuth", () => {
       logLevel: "silent",
       plugins: [plugin],
       root,
-      // Deliver notifications directly so watcher startup does not affect this regression test.
       server: { watch: null },
     })
     try {
@@ -293,11 +292,9 @@ describe("hubAuth", () => {
   })
 
   it("types useAuth(event).api with the plugins of server/auth.ts through the generated declarations", async () => {
-    // Inside the package, so `better-auth/plugins` resolves for the app's Auth Definition.
     await mkdir(join(packageRoot, ".vitest-tmp"), { recursive: true })
     const root = await mkdtemp(join(packageRoot, ".vitest-tmp", "use-auth-"))
     tempDirs.push(root)
-    // The project root of the generated declarations is the nearest package.json.
     await writeFile(join(root, "package.json"), JSON.stringify({ type: "module" }))
     const definitionOptions = [
       "  appName: 'ViteHub',",
@@ -378,7 +375,6 @@ describe("hubAuth", () => {
         .map(diagnostic => ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n"))
     }
 
-    // Without the generated registry, the instance has no plugin endpoints, and the user has no plugin fields.
     const withoutRegistry = diagnosticsFor([join(root, "server/route.ts")]).join("\n")
     expect(withoutRegistry).toMatch(/banUser/)
     expect(withoutRegistry).toMatch(/Type 'unknown' is not assignable/)
@@ -430,7 +426,6 @@ describe("hubAuth", () => {
     await writeFile(client, "import { defineAuthClient } from '@vite-hub/auth/vue'\nexport default defineAuthClient({ plugins: [] })\n")
 
     const plugin = hubAuth()
-    // Nuxt runs Vite from `app/`.
     await resolvePluginConfig(plugin, appRoot)
 
     expect(resolveAuthModule(plugin, AUTH_CLIENT_ID)).toBe(client)
@@ -494,8 +489,6 @@ describe("hubAuth", () => {
     const config = (plugin: ReturnType<typeof hubAuth>) => (plugin.config as (config: { root: string }) => { optimizeDeps?: unknown })({ root })
 
     await writeFile(join(root, "auth.client.ts"), "export default {}\n")
-    // Vite prebundles without the plugin's resolveId, so `#vitehub/auth/client` would load the empty fallback in dev.
-    // Vite excludes the subpaths of an excluded package, such as `vite-hub/auth/vue`.
     expect(config(hubAuth()).optimizeDeps).toEqual({ exclude: ["@vite-hub/auth", "vite-hub/auth"], include: ["@vite-hub/auth > better-auth/vue"] })
   })
 
@@ -523,7 +516,6 @@ describe("hubAuth", () => {
     const plugin = hubAuth()
     await resolvePluginConfig(plugin, root, [{ name: "@vite-hub/env/vite" }])
 
-    // The definition module sets the resolver, so code that imports `@vite-hub/auth/server` before the lazy Auth route gets it.
     expect(loadAuthDefinition(plugin)).toContain("setAuthRuntimeEnvResolver(useServerEnv, definition)")
     expect(loadAuthDefinition(plugin)).toContain("from \"@vite-hub/auth/runtime/server\"")
     expect(loadAuthDefinition(plugin)).toContain("from \"#vitehub/env/server\"")
@@ -556,7 +548,6 @@ describe("hubAuth", () => {
     await mkdir(join(root, ".vitehub/env"), { recursive: true })
     await writeFile(join(root, ".vitehub/env/server.d.ts"), "export interface ServerEnv {}\n")
 
-    // The Env integration makes the generated Auth types a module, the case that a plain declaration cannot cover.
     await resolvePluginConfig(hubAuth(), root, [{ name: "@vite-hub/env/vite" }])
     await writeFile(join(root, ".vitehub/types.d.ts"), '/// <reference path="./types/auth.d.ts" />\n/// <reference path="./types/auth-server.d.ts" />\n\nexport {}\n')
     await writeFile(join(root, "probe.ts"), 'import { createAuthAccessHandler, useAuth } from "#vitehub/auth/server"\n// @ts-expect-error getAuth is private\nimport { getAuth } from "#vitehub/auth/server"\ncreateAuthAccessHandler()\nexport const value: "ok" = useAuth()\n')
@@ -582,7 +573,6 @@ describe("hubAuth", () => {
     await mkdir(join(root, ".vitehub/env"), { recursive: true })
     await writeFile(join(root, ".vitehub/env/server.d.ts"), "export interface ServerEnv {}\n")
 
-    // `vite-hub/auth` has no package export for the private entry, so the declaration names it by file path.
     await resolvePluginConfig(hubAuth(undefined, { importBase: "vite-hub/auth" }), root, [{ name: "@vite-hub/env/vite" }])
     const declaration = join(root, ".vitehub/types/auth-server.d.ts")
     const probe = join(root, "probe.ts")
@@ -904,7 +894,6 @@ describe("Auth tables in the app Database", () => {
     const root = await createTempProject()
     const file = join(root, "server", "auth.ts")
     await mkdir(dirname(file), { recursive: true })
-    // The shape of ViteHub Finance's and comark-ui's Definitions.
     await writeFile(file, [
       "import { apiKey } from '@better-auth/api-key'",
       "import { stripe } from '@better-auth/stripe'",
@@ -998,7 +987,6 @@ describe("Auth tables in the app Database", () => {
     await writeAuthDatabase(root, "authDatabase()")
     const migration = join(root, "server", "databases", "default", "migrations", "20260101000000_hand")
     await mkdir(migration, { recursive: true })
-    // The hand-written `organization` table of ViteHub Finance: a column default and a unique index, not a UNIQUE key.
     await writeFile(join(migration, "snapshot.json"), JSON.stringify({ dialect: "sqlite", ddl: [
       { entityType: "tables", name: "organization" },
       { entityType: "columns", table: "organization", name: "created_at", notNull: true, default: "(cast(unixepoch('subsecond') * 1000 as integer))" },

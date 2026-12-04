@@ -74,7 +74,6 @@ describe("Vite provider builds", () => {
     expect(loading.configureEnvironment("ssr", { command: "serve" })).toBe(false)
   })
 
-  // workerd cannot import a package file from the disk, so a `data:` module that re-exports it has no exports there.
   it("inlines ViteHub packages when the Nitro dev runner is not Node", () => {
     const loading = createNativePackageLoading()
     const previous = process.env.NITRO_DEV_RUNNER
@@ -117,7 +116,6 @@ describe("Vite provider builds", () => {
       const native = loading.load(registry, "nitro")
       const url = pathToFileURL(registry).href
       expect(native).toBe(`export * from ${JSON.stringify(`data:text/javascript,${encodeURIComponent(`export * from ${JSON.stringify(url)}`)}`)}\n`)
-      // Node evaluates the `data:` module, so its import of the file is the instance that the app's bare import loads.
       const { stdout } = await promisify(execFile)(process.execPath, ["--input-type=module", "--eval", `
         const viaDataUrl = await import(${native!.slice("export * from ".length).trim()})
         const direct = await import(${JSON.stringify(url)})
@@ -128,7 +126,6 @@ describe("Vite provider builds", () => {
 
       expect(loading.load(registry, "ssr")).toBeUndefined()
       expect(loading.load(registry, undefined)).toBeUndefined()
-      // A linked workspace package is outside `node_modules`, where Vite inlines the app's imports too.
       expect(loading.load(linked, "nitro")).toBeUndefined()
       expect(loading.load(join(root, "node_modules/@vite-hub/blob/dist/index.js"), "nitro")).toBeUndefined()
       loading.configureEnvironment("nitro", { command: "build" })

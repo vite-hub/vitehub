@@ -23,7 +23,6 @@ import type { AuthSchemaPlugin, AuthTableField, AuthTableSpec } from "../src/sch
 
 const shippedPlugins = () => [jwt(), oauthProvider({ consentPage: "/sign-in", loginPage: "/sign-in" }), organization(), passkey()]
 
-/** Better Auth's tables for `options`, in the shape of `authTableSpecs`. */
 function betterAuthTables(options: BetterAuthOptions = { plugins: shippedPlugins(), rateLimit: { storage: "database" } }): Record<string, AuthTableSpec> {
   const tables = getAuthTables(options)
   return Object.fromEntries(Object.entries(tables).map(([model, table]) => {
@@ -59,9 +58,7 @@ describe("Auth tables", () => {
   })
 
   it("match Better Auth's tables for jwt(), oauthProvider(), organization(), and passkey()", () => {
-    // A Better Auth upgrade that changes these tables fails here. Update `authTableSpecs` in src/schema.ts.
     const expected = betterAuthTables()
-    // Better Auth omits this storage flag, but Postgres needs bigint for unsigned 32-bit counters.
     const expectedPasskey = expected.passkey!
     expectedPasskey.fields = { ...expectedPasskey.fields, counter: { ...expectedPasskey.fields.counter!, bigint: true } }
     expect(normalized(authTableSpecs)).toEqual(normalized(expected))
@@ -135,7 +132,6 @@ describe("Auth tables", () => {
     }
   })
 
-  // Each plugin with every option that adds a table or a column turned on.
   const pluginFactories: Record<AuthSchemaPlugin, () => NonNullable<BetterAuthOptions["plugins"]>[number]> = {
     admin: () => admin(),
     anonymous: () => anonymous(),
@@ -148,11 +144,9 @@ describe("Auth tables", () => {
   }
 
   it.each(Object.keys(pluginFactories) as AuthSchemaPlugin[])("match Better Auth's tables and columns for %s()", (plugin) => {
-    // A Better Auth upgrade that changes a plugin's tables fails here. Update `authPluginSchemas` in src/table-specs.ts.
     const core = betterAuthTables({})
     const expected = betterAuthTables({ plugins: [pluginFactories[plugin]()] })
     if (plugin === "apiKey") {
-      // Millisecond durations can exceed Postgres's signed 32-bit integer range.
       const apikey = expected.apikey!
       apikey.fields = {
         ...apikey.fields,

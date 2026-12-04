@@ -15,7 +15,6 @@ import type { GitHubClient, GitHubComment } from "./github.ts"
 
 type LinkRow = typeof commentForge.$inferSelect
 
-/** How long a row that is being posted stays claimed, so a sync that died does not block the comment for good. */
 const claimTimeout = 60_000
 
 export interface ForgeSync {
@@ -25,7 +24,6 @@ export interface ForgeSync {
   attach(threads: CommentThread[]): Promise<CommentThread[]>
 }
 
-/** Change detection only: two FNV-1a passes, as `commentRoom()` hashes pages. */
 function digest(text: string): string {
   let a = 0x811C9DC5
   let b = 0x01000193 ^ 0x5BD1E995
@@ -70,7 +68,6 @@ function authorizationFailed(error: unknown): boolean {
   return status === 401 || status === 403 || status === 404
 }
 
-/** Runs tasks with the same key one after another, so two syncs of a thread or a pull request never interleave. */
 function serial(): <T>(key: string, task: () => Promise<T>) => Promise<T> {
   const tails = new Map<string, Promise<unknown>>()
   return (key, task) => {
@@ -87,7 +84,6 @@ export function createForgeSync(options: CommentsForgeOptions, input: { database
   const { database } = input
   const logOptions = (thread?: string) => ({ ...(thread ? { thread } : {}), ...(input.waitUntil ? { waitUntil: input.waitUntil } : {}) })
   const links = input.table ?? commentForge
-  // The sync reads threads by id and finds the thread of a message.
   const store = {
     get: async (id: string) => await input.store.getById(id) ?? undefined,
     threadOf: async (messageId: string) => (await input.store.getByMessage(messageId))?.id,
@@ -181,7 +177,6 @@ export function createForgeSync(options: CommentsForgeOptions, input: { database
     let current = await row(existing.id)
     if (!current) return
     if (!current.remoteId) {
-      // Keep an active creator's row until it can observe deletion itself.
       const claimedAt = await claim(current.id, current, current)
       if (claimedAt === undefined) return
       try {
@@ -191,7 +186,6 @@ export function createForgeSync(options: CommentsForgeOptions, input: { database
         await savePending(current.id, claimedAt, { error: message(error) })
         throw error
       }
-      // Either delete an empty row atomically, or consume the identity a late creator just saved.
       const removed = await database.delete(links).where(and(eq(links.id, current.id), isNull(links.remoteId))).returning({ id: links.id })
       if (removed.length) return
       current = await row(current.id)
@@ -245,7 +239,6 @@ export function createForgeSync(options: CommentsForgeOptions, input: { database
         await save(comment.id, { error: message(error) })
         return
       }
-      // A PATCH from an older isolate may finish last. Repair from the database before finishing this sync.
       const latest = await store.get(thread.id)
       const edited = latest?.messages.find(item => item.id === comment.id)
       if (latest && edited && renderComment(latest, edited, existing.postedAs ?? "app") !== body) {
@@ -271,7 +264,6 @@ export function createForgeSync(options: CommentsForgeOptions, input: { database
         posted = await github.createComment(token, at.repository, at.pullRequest, body)
       }
       catch (error) {
-        // A revoked or narrow user token: post for them instead.
         if (!own || !authorizationFailed(error)) throw error
         postedAs = "app"
         body = renderComment(thread, comment, postedAs)
@@ -311,7 +303,6 @@ export function createForgeSync(options: CommentsForgeOptions, input: { database
       const id = `summary:${at.repository}#${at.pullRequest}`
       let appToken: string | undefined
       const token = async () => appToken ??= await github.appToken(at.repository)
-      // Recompute after each request so an overlapping, older PATCH cannot leave a stale summary either.
       while (true) {
         const existing = await row(id)
         const body = await summaryBody(at, extra?.id)
@@ -358,7 +349,6 @@ export function createForgeSync(options: CommentsForgeOptions, input: { database
     let appToken: string | undefined
     const token = async () => appToken ??= await github.appToken(at.repository)
 
-    // A failed or in-flight initial summary must never let a thread take its place above it.
     let delay = 10
     try {
       while (thread && !(await row(`summary:${at.repository}#${at.pullRequest}`))?.remoteId) {
@@ -379,7 +369,6 @@ export function createForgeSync(options: CommentsForgeOptions, input: { database
       return
     }
 
-    // Another isolate may have removed the thread while the summary was being posted.
     thread = await store.get(threadId)
     const live = new Set(thread?.messages.map(comment => comment.id) ?? [])
     for (const gone of rows.filter(item => !live.has(item.id))) {
@@ -390,8 +379,6 @@ export function createForgeSync(options: CommentsForgeOptions, input: { database
         if (await store.threadOf(comment.id) !== threadId) continue
         await syncComment(thread, comment, rows.find(item => item.id === comment.id), at, token)
       }
-      // GitHub has no resolved state for a pull request comment, so a resolved thread hides its first comment.
-      // Recheck after every request: another isolate may have changed the status while it was in flight.
       while (true) {
         const latest = await store.get(threadId)
         if (!latest) break
@@ -409,7 +396,6 @@ export function createForgeSync(options: CommentsForgeOptions, input: { database
         }
       }
     }
-    // A deletion in another isolate can arrive while a comment POST is in flight. Its claim was retained above.
     const latest = await store.get(threadId)
     const remaining = new Set(latest?.messages.map(comment => comment.id) ?? [])
     for (const gone of (await rowsOfThread(threadId)).filter(item => !remaining.has(item.id))) {

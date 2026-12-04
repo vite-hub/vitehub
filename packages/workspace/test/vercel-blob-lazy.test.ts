@@ -40,6 +40,5 @@ it("loads @vercel/blob with the first Vercel Blob Workspace call, not with the h
   })
 
   expect(result.status, result.stderr).toBe(0)
-  // The stubbed fetch answers 404, so the read reaches @vercel/blob and finds no file.
   expect(JSON.parse(result.stdout)).toEqual({ atInstall: false, afterRead: true, file: null, requests: true })
 })

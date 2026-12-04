@@ -25,7 +25,6 @@ const examples = [
 
 async function fixtures() {
   await write("fixtures/kv/package.json", JSON.stringify({ name: "kv", dependencies: { "vite-hub": "^1.0.0", "@vite-hub/kv": "^1.0.0" } }))
-  // Same dependencies as the lesson in another order, and other scripts: it shares the snapshot of the lesson.
   await write("fixtures/kv-example/package.json", JSON.stringify({ name: "kv-example", scripts: { dev: "vite" }, dependencies: { "@vite-hub/kv": "^1.0.0", "vite-hub": "^1.0.0" } }))
   await write("fixtures/kv-example/server/api/kv.get.ts", "export default () => 1\n")
   await write("fixtures/blob/package.json", JSON.stringify({ name: "blob", dependencies: { "vite-hub": "^1.0.0", "@vite-hub/blob": "^1.0.0" } }))
@@ -40,7 +39,6 @@ describe("playground examples", () => {
     expect(templates[0]).toMatchObject({ label: "KV", description: "Store a value.", open: "server/api/kv.get.ts", preview: "/api/kv" })
     expect(templates[0]!.files["server/api/kv.get.ts"]).toBe("export default () => 1\n")
 
-    // Each distinct install needs its own snapshot.
     expect(snapshotSources(lessons, examples, templates)).toEqual([
       ...lessons,
       { slug: "playground-blob", page: "/playground", fixture: "blob" },

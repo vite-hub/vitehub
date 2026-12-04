@@ -18,7 +18,6 @@ afterEach(async () => {
   await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true })));
 });
 
-/** A base repository and a fork with one PR branch, reached through https://github.com URLs. */
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), "vitehub-pr-workspaces-"));
   roots.push(root);
@@ -47,7 +46,6 @@ async function fixture() {
   vi.stubEnv("GIT_ALLOW_PROTOCOL", "file");
   const github = createGitHubHost({ credentials: () => ({ token: "test-token" }) });
   const workspaces = createPullRequestWorkspaces({ root: join(root, "data", "pr-workspaces") });
-  /** One pass as the Babysitter runs it: lock, decide, check out, prepare, then record. */
   const pass = async (head: string, work: (entry: PullRequestWorkspaceEntry, push: (target: string) => Promise<string>) => Promise<Partial<PullRequestWorkspaceRecord> | void>, record = true) => {
     const entry = await workspaces.acquire("acme/app", 12);
     try {
@@ -71,7 +69,6 @@ async function fixture() {
     await mkdir(join(work, ".git", "vitehub-install-home", "store"), { recursive: true });
     await writeFile(join(work, ".git", "vitehub-install-home", "store", "package"), "cached");
   };
-  /** Pushes to the fork from outside the Babysitter, like a person or a bot. */
   const foreignPush = async (content: string) => {
     await writeFile(join(source, "file"), content);
     await git(source, "commit", "-am", content);
@@ -100,7 +97,6 @@ describe("Babysitter PR workspaces", () => {
       expect(await readFile(join(entry.work, "file"), "utf8")).toBe("repaired");
     });
     expect([second.reused, second.reason]).toEqual([true, "warm"]);
-    // The host clone was fetched again, not cloned.
     expect(existsSync(join(second.entry.checkout, ".git", "clone-marker"))).toBe(true);
     const third = await f.pass(pushed, async () => {});
     expect([third.reused, third.reason]).toEqual([true, "warm"]);
@@ -125,7 +121,6 @@ describe("Babysitter PR workspaces", () => {
     const failed = await f.pass(f.head, async entry => { expect(existsSync(join(entry.work, "node_modules"))).toBe(false); });
     expect([failed.reused, failed.reason]).toEqual([false, "failed-pass"]);
     await f.pass(f.head, async entry => { await f.install(entry.work); });
-    // A crash or an OOM kill ends the pass without a record. Its dependencies may be half-written.
     await f.pass(f.head, async entry => {
       await writeFile(join(entry.work, "node_modules", "dep", "index.js"), "incomplete");
     }, false);
@@ -185,13 +180,10 @@ describe("Babysitter PR workspaces", () => {
       await entry.record({ head: "a".repeat(40), ok: true, ...result });
       await entry.release();
     };
-    // A pass that waits can be resumed, so its session stays.
     await pass({ resumable: true, session: "run-1" });
     expect(deleted).toEqual([]);
-    // A pass that resumed it keeps the same session.
     await pass({ resumable: true, session: "run-1" });
     expect(deleted).toEqual([]);
-    // A new thread ends the previous one, and a pass that cannot be resumed ends its own.
     await pass({ resumable: false, session: "run-2" });
     expect(deleted).toEqual(["acme/app#7:run-1", "acme/app#7:run-2"]);
     await pass({ resumable: true, session: "run-3" });

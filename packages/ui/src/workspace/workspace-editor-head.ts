@@ -11,10 +11,8 @@ import { icon } from "./icons.ts";
 export const WorkspaceEditorHead = defineComponent({
   name: "WorkspaceEditorHead",
   props: {
-    /** The path of the open file, such as `src/components/Greeting.vue`. */
     path: { required: true, type: String },
     readonly: { default: false, type: Boolean },
-    /** Whether the editor wraps long lines. Use `v-model:wrap`, and give the same value to `WorkspaceEditor`. */
     wrap: { default: false, type: Boolean },
   },
   emits: {

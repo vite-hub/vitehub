@@ -6,7 +6,6 @@ import { describe, expect, it, vi } from "vitest";
 
 import { CodeBlockContent, CodeBlockLine, useHighlightedCode } from "../src/index.ts";
 
-// Shiki fails to load once, as a chunk can fail to arrive on a flaky network.
 const shiki = vi.hoisted(() => ({ failures: 1 }));
 
 vi.mock("shiki/core", async (importOriginal) => {

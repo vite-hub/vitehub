@@ -23,11 +23,8 @@ export interface PgliteOptions {
   migrationsDir: string
 }
 
-/** Methods that wait for the migrations of an app test database. */
 const queryMethods = new Set<PropertyKey>(["exec", "query", "sql", "transaction"])
 
-// PGlite must open a folder only once per process. `vite dev` evaluates the databases module again after a Definition
-// changes, so the open clients stay in the process and the new module uses them.
 const folderClientsKey = Symbol.for("vitehub.database.pglite")
 const runtimeGlobal = globalThis as typeof globalThis & Record<symbol, unknown>
 const folderClients = (runtimeGlobal[folderClientsKey] ||= new Map<string, PgliteClient>()) as Map<string, PgliteClient>
@@ -57,28 +54,21 @@ function createPgliteDatabase<TSchema extends Record<string, unknown>, TRelation
   if (!runsOnPglite(definition.driver, resolveConfigValue(definition.connection?.url ?? url))) return
   const always = definition.driver === "pglite"
 
-  // The same relations as the postgres.js client, so `db.query.<table>` works.
   const { relations } = definition
 
-  // Drizzle's queries count in the request stats. `db.$client` stays the client that Drizzle got.
   function open(drizzle: typeof import("drizzle-orm/pglite").drizzle, client: PgliteClient): PostgresDrizzle<TRelations> {
     return keepOwnClient(drizzle({ client: trackPgliteClient(client), relations }), client)
   }
 
-  // In app tests, each reset gives an empty in-memory database with the migrations of the Definition.
   function openTestDatabase({ drizzle, PGlite }: Exclude<PgliteModules, { error: unknown }>) {
     const client = new PGlite("memory://")
-    // The migrator of `vitehub database migrate`. The database is new, so no migration can lose data.
     const ready = existsSync(options.migrationsDir)
       ? Promise.resolve().then(() => migratePostgres(
           [{ client: toPgliteMigrationClient(client), createSchema: true, database: { migrations: readStartMigrations(options.migrationsDir, "postgresql", definition.name), migrationsSchema: definition.migrationsSchema, name: definition.name } }],
           { allowDataLoss: true, log: () => {} },
         ))
       : Promise.resolve()
-    // A failed migration rejects each query. Without a query, it is not an unhandled rejection.
     ready.catch(() => {})
-    // Drizzle gets the client with query methods that wait for the migrations. PGlite has private fields, so each
-    // method runs on the client itself.
     const db = open(drizzle, new Proxy(client, {
       get(target, property) {
         const value: unknown = Reflect.get(target, property, target)

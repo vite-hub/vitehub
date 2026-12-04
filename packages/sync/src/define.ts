@@ -48,10 +48,6 @@ export function describeSyncTable(table: unknown): SyncTable {
   return { table, name, key, columns, defaults: staticDefaults(columns) }
 }
 
-/**
- * The `.default()` value of each column when it is a plain value, as JSON. A nullable column without a default gets
- * `null`. SQL defaults and `$defaultFn()` are left out: only the server knows their value.
- */
 function staticDefaults(columns: Record<string, SQLiteColumn>): SyncRow {
   const defaults: SyncRow = {}
   for (const [name, column] of Object.entries(columns)) {

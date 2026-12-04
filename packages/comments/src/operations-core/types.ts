@@ -337,7 +337,6 @@ export interface CommentAttachment {
 export type CommentEvent =
   | { type: "thread", thread: CommentThread }
   | { type: "deleted", threadId: string }
-  // The transport lost its connection and has it again. The events in between are gone, so the client lists the threads again.
   | { type: "reconnected" }
 
 /**

@@ -44,24 +44,17 @@ import type {
   AuthSessionOptions,
 } from "./types.ts"
 
-/** `true` or `{ name, dedicated }`: the removed placement form, which is not a Better Auth adapter. */
 function isAuthDatabasePlacement(value: unknown): boolean {
   return typeof value === "boolean"
     || (isPlainObject(value) && Object.keys(value).length > 0 && Object.keys(value).every(key => key === "dedicated" || key === "name"))
 }
 
-/** `true` or `{ store }`: the removed placement form, which is not a Better Auth adapter. */
 function isAuthSecondaryStoragePlacement(value: unknown): boolean {
   return typeof value === "boolean" || (isPlainObject(value) && Object.hasOwn(value, "store") && Object.keys(value).every(key => key === "store"))
 }
 
-/**
- * Without a database, Better Auth keeps users and sessions in the memory of one instance. Auth creates an instance for
- * each set of resolved options, so the instances of one Auth Definition share these tables. A restart still removes them.
- */
 function sharedMemoryDatabase(definition: AuthDefinition): NonNullable<BetterAuthOptions["database"]> {
   const state = getAuthRuntimeState()
-  // In app tests, `reset()` empties the tables and drops the instances that hold them.
   const databases = getViteHubTestMode()?.backend("auth", () => new WeakMap<object, Record<string, unknown[]>>(), resetAuth)
     ?? (state.memoryDatabases ??= new WeakMap())
   const tables = databases.get(definition) ?? {}
@@ -81,17 +74,10 @@ declare const __VITEHUB_AUTH_DEV__: boolean | undefined
 export function isDevelopmentServer(): boolean {
   if (typeof __VITEHUB_AUTH_DEV__ === "boolean") return __VITEHUB_AUTH_DEV__
   if (getViteHubTestMode()) return true
-  // Code that a ViteHub build did not bundle, such as a test runner, has no flag.
   const mode = globalThis.process?.env?.NODE_ENV
   return mode === "development" || mode === "test"
 }
 
-/**
- * Better Auth turns its limiter on only when `NODE_ENV` is `production`, and keeps its counters in the memory of the
- * process unless a `secondaryStorage` is set. Auth turns it on outside a development server, and keeps the counters in
- * the app Database of `authDatabase()`, where every instance and every Auth built for a request sees them. It counts
- * only requests to the endpoints of the instance.
- */
 function withRateLimitDefaults(
   options: Pick<BetterAuthOptions, "rateLimit" | "secondaryStorage">,
   ownsDatabase: boolean,
@@ -106,23 +92,12 @@ function withRateLimitDefaults(
   }
 }
 
-/**
- * Better Auth reads the client IP from `X-Forwarded-For` by default, which a client can set and Cloudflare does not
- * send. Auth gives it the address that the host reports instead, also with `trustedProxyHeaders`: on the Node host behind a proxy,
- * `vitehub({ trustProxy: true })` makes that address the last `X-Forwarded-For` value, which the proxy adds.
- * Better Auth also turns off its Origin and CSRF checks when `TEST` or `NODE_ENV=test` is set, such as in a server that
- * a Vitest run starts. Auth serves real requests, so only `advanced.disableOriginCheck` turns them off.
- */
 function withAdvancedDefaults(advanced: BetterAuthOptions["advanced"]): NonNullable<BetterAuthOptions["advanced"]> {
   const disableOriginCheck = advanced?.disableOriginCheck ?? false
   if (advanced?.ipAddress?.ipAddressHeaders) return { ...advanced, disableOriginCheck }
   return { ...advanced, disableOriginCheck, ipAddress: { ...advanced?.ipAddress, ipAddressHeaders: [clientAddressHeader] } }
 }
 
-/**
- * The environment values that an instance for these options uses. Auth reads a value only when the options use it, so
- * the instance key and the instance read the same values, and a value that the options replace cannot fail a request.
- */
 function readProviderEnvironment(options: AuthRuntimeOptions & Record<string, unknown>, event?: ViteHubContext) {
   const bindings = authCloudflareEnv(event)
   return {
@@ -168,13 +143,11 @@ function stripViteHubOptions(
   }
   if (authDatabaseName(database) !== undefined) {
     assertAuthDatabaseIdStrategy(rest.advanced?.database?.generateId)
-    // The adapter compares the tables and columns with the Database when it opens it.
     assertAuthDatabaseNames(rest)
   }
   validateAuthEvents(events)
   validateAuthComponents(components)
   const sessionRefresh = withSessionRefresh(rest, Boolean(storage.database || storage.secondaryStorage))
-  // `stateless()` keeps everything in cookies and must stay without a database.
   if (!storage.database && options.preset === undefined) {
     if (!memory && !isDevelopmentServer()) throw authMemoryDatabaseError()
     storage.database = sharedMemoryDatabase(definition)
@@ -186,7 +159,6 @@ function stripViteHubOptions(
     throw authErrorDiagnostics.AUTH_C0066({ message: "`defineAuth()` access.policy needs a Better Auth `database` or `secondaryStorage` adapter. A session that lives only in a cookie cannot be ended." })
   }
   const declaredPlugins = sessionRefresh.plugins ?? rest.plugins ?? []
-  // Bounds the admin plugin's impersonation sessions, which the app or the Console can start.
   const impersonation = declaredPlugins.some(plugin => plugin.id === "admin")
   const { admins, adminClaim, members } = environment
   assertMembersSessionStore(members, Boolean(storage.database || storage.secondaryStorage))
@@ -214,7 +186,6 @@ function stripViteHubOptions(
     ...sessionRefresh,
     ...(accountDeletion ? { user: { ...rest.user, deleteUser: accountDeletion.deleteUser } } : {}),
     ...(membersGate ? { socialProviders: withMemberScopes(members, rest.socialProviders) } : {}),
-    // Claim reservations need the database's primary key, including when sessions use secondary storage.
     ...(adminClaimPlugin ? { verification: { ...rest.verification, storeInDatabase: true } } : {}),
     ...(databaseHooks ? { databaseHooks } : {}),
     plugins: [...plugins, ...(eventPlugin ? [eventPlugin] : []), createRequestLogPlugin()],
@@ -223,17 +194,14 @@ function stripViteHubOptions(
     rateLimit,
     ...(eventPlugin ? {
       hooks: { ...rest.hooks, after: Object.assign(async (...args: Parameters<typeof after>) => {
-        // Capture the endpoint outcome before application/plugin after-hooks replace it.
         eventPlugin.captureOutcome(args[0])
         return after(...args)
       }, after) },
     } : {}),
-    // Better Auth appends this path to an origin `baseURL`, so the app base path keeps routes and callbacks below it.
     basePath: resolveAuthMountPath(normalizeAuthBasePath(typeof options.basePath === "string" ? options.basePath : undefined)),
   } as AuthBetterAuthRuntimeOptions
 }
 
-/** Moves `session.onRefresh` into a Better Auth plugin, because Better Auth does not read it. */
 function withSessionRefresh(options: Pick<AuthRuntimeOptions, "plugins" | "session">, hasSessionStore: boolean) {
   const session: AuthSessionOptions | undefined = options.session
   if (!session?.onRefresh) return {}
@@ -293,19 +261,15 @@ export function resolveAuthOptions(
     if (callback) assertNoRuntimeOption(declared)
     return { declared, trusted: trustsProxyHeaders(declared) }
   }
-  // Determine trust without exposing forwarded headers to a callback. Only options that trust proxy headers may select
-  // a forwarded origin for callbacks and links.
   let resolved = resolveAt(clientUrlOrigin)
   if (request && callback && resolved.trusted && proxiedOrigin !== clientUrlOrigin) {
     const forwarded = resolveAt(proxiedOrigin)
-    // If the callback revokes trust with the forwarded context, discard that snapshot and keep URL-derived values.
     resolved = forwarded.trusted ? forwarded : {
       trusted: false,
       declared: { ...resolved.declared, advanced: { ...resolved.declared.advanced, trustedProxyHeaders: false } },
     }
   }
   const { declared, trusted } = resolved
-  // A callback result is request-scoped as a whole. A static Definition adds only the request defaults below.
   let requestRuntimeOptions = (callback ? declared : {}) as AuthRuntimeOptions & Record<string, unknown>
   if (client) {
     const requestOrigin = trusted && proxiedOrigin ? proxiedOrigin : client.url
@@ -331,11 +295,8 @@ export function resolveAuthOptions(
       const environment = resolveEnvironment()
       return withResolvedSecrets(withPasswordHasher(stripViteHubOptions(definition, options, environment)), environment)
     },
-    /** Equal for two resolutions of this Definition that give Better Auth equal options, else `undefined`. */
     get providerKey() {
       const snapshot = resolveSnapshot()
-      // `authDatabase(name)` returns a new adapter on each call, but each one uses the Database of the current request,
-      // so adapters of one name are equal. A callback that calls it on each request can then share its instance.
       const database = authDatabaseName(snapshot.database)
       const keyed = database === undefined ? snapshot : { ...snapshot, database: undefined }
       return optionsKey([keyed, database ?? null, resolveEnvironment()])

@@ -15,7 +15,6 @@ import { rewriteWorkflows } from "./workflow.ts"
 import type { Codemod, CodemodContext, CodemodResult, FileEdit, FollowUp } from "../types.ts"
 import type { SourceFile } from "./shared.ts"
 
-/** Files that name Database paths but that the codemod does not parse. */
 const configPatterns = ["**/{package.json,wrangler.json,wrangler.jsonc,wrangler.toml,netlify.toml,vercel.json}"]
 
 async function databaseFiles(cwd: string): Promise<string[]> {
@@ -37,7 +36,6 @@ function emptyCounts(): Counts {
   return { queues: 0, queueFollowUps: 0, schedules: 0, sandboxTasks: 0, contentFiles: 0, contentImports: 0, workflows: 0, workflowFollowUps: 0 }
 }
 
-/** Rewrites the define calls and Content exports of one file. */
 function rewriteCode(file: SourceFile, contentFiles: ReadonlySet<string>, counts: Counts, followUps: FollowUp[], migratedContentFiles?: Set<string>): string {
   let parsed = parseSource(file)
   if (!("program" in parsed)) {
@@ -83,10 +81,8 @@ async function migrate({ cwd }: CodemodContext): Promise<CodemodResult> {
   const counts = emptyCounts()
   const contentFiles = new Set(sources.filter(file => contentFilePattern.test(file.path)).map(file => file.path))
 
-  // The define forms first, then the Database moves on the result, so a moved file keeps both changes.
   const migratedContentFiles = new Set<string>()
   const code = new Map(sources.map(file => [file.path, rewriteCode(file, contentFiles, counts, followUps, migratedContentFiles)]))
-  // Only redirect consumers once their named runtime has become the default export.
   for (const file of sources) {
     if (!migratedContentFiles.size) break
     const current = { path: file.path, code: code.get(file.path)! }
@@ -115,7 +111,6 @@ async function migrate({ cwd }: CodemodContext): Promise<CodemodResult> {
       edits.push({ path: file.path, before: file.code, after })
     }
   }
-  // Migrations and other files that are not source code move as they are.
   for (const [from, to] of plan.files) {
     if (original.has(from)) continue
     const text = await readFile(join(cwd, from), "utf8")
@@ -144,7 +139,6 @@ async function migrate({ cwd }: CodemodContext): Promise<CodemodResult> {
   }
 }
 
-/** Lines in config files that name the former Database paths. */
 async function configFollowUps(cwd: string): Promise<FollowUp[]> {
   const files = (await glob(configPatterns, { cwd, ignore: ignoredPatterns, dot: false })).sort()
   const followUps: FollowUp[] = []
@@ -159,7 +153,6 @@ async function configFollowUps(cwd: string): Promise<FollowUp[]> {
   return followUps
 }
 
-/** The first file that uses a former form, for detection. */
 async function detectFormerForm(cwd: string): Promise<string | undefined> {
   const plan = planDatabaseMoves(await databaseFiles(cwd), () => true)
   const [moved] = plan.files.keys()

@@ -44,9 +44,7 @@ describe("standalone primitive operation transport", () => {
       const environment = findViteHubNitroDevEnvironment(server)
       expect(environment).toBeDefined()
       const url = `${new URL(server.resolvedUrls!.local[0]!).origin}${baseURL}`
-      // Forms alone also proves that the plugin publishes the server for CLI discovery.
       const env = selection === "forms" ? {} : { VITEHUB_DEV_SERVER_URL: url }
-      // HTTP must pass through the front dev handler so it can sign the real loopback socket.
       const call = (operation: string, input: unknown) => callOperationFromCli({
         rootDir: root, env,
       }, operation, input)

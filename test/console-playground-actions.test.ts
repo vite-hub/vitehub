@@ -6,9 +6,7 @@ import { consoleMockAPI } from "../playground/console/mock-api.ts"
 
 async function requestConsole(url: string, method: "GET" | "POST", body: string): Promise<{ body: unknown, status: number }> {
   let middleware: ((request: IncomingMessage, response: ServerResponse, next: () => void) => Promise<void>) | undefined
-  // SAFETY: The local plugin defines configureServer as a callable hook.
   const configureServer = consoleMockAPI().configureServer as (server: { middlewares: { use: (handler: NonNullable<typeof middleware>) => void } }) => void
-  // SAFETY: The hook reads only the middleware registration boundary in this test.
   configureServer({ middlewares: { use: (handler) => { middleware = handler } } })
   const request = Object.assign(Readable.from([body]), { method, url })
   let value: unknown
@@ -17,7 +15,6 @@ async function requestConsole(url: string, method: "GET" | "POST", body: string)
     setHeader() {},
     end(body: string) { value = JSON.parse(body) },
   }
-  // SAFETY: The middleware consumes a request stream and the three response methods supplied above.
   await middleware!(request as IncomingMessage, response as unknown as ServerResponse, () => { throw new Error("Unexpected next") })
   return { body: value, status: response.statusCode }
 }

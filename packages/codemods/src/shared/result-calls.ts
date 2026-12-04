@@ -53,7 +53,6 @@ export interface ResultCall {
   responseHelper?: (freeName: (base: string) => string) => string
 }
 
-/** Names that a declaration, parameter, or import in `program` binds. */
 function declaredNames(program: File): Set<string> {
   const names = new Set<string>()
   walk(program, (node) => {
@@ -62,7 +61,6 @@ function declaredNames(program: File): Set<string> {
   return names
 }
 
-/** Whether `child` is the part of `parent` that runs first, so the code can read it in a statement before. */
 function runsFirst(parent: Node, child: Node): boolean {
   switch (parent.type) {
     case "UnaryExpression":
@@ -84,7 +82,6 @@ function runsFirst(parent: Node, child: Node): boolean {
   }
 }
 
-/** The statement that runs `node` before anything else, when it is in a statement list. */
 function leadingStatement(node: Node, ancestors: readonly Node[]): Node | undefined {
   let child = node
   for (let index = ancestors.length - 1; index >= 0; index--) {
@@ -112,7 +109,6 @@ function leadingStatement(node: Node, ancestors: readonly Node[]): Node | undefi
   return undefined
 }
 
-/** Whether the code already reads the Result, as in `const [error, run] = await call(...)`. */
 function readsResult(awaited: Node, parent: Node | undefined): boolean {
   if (parent?.type === "VariableDeclarator") return parent.init === awaited && parent.id.type === "ArrayPattern"
   if (parent?.type === "AssignmentExpression") return parent.right === awaited && parent.left.type === "ArrayPattern"
@@ -137,7 +133,6 @@ export function enclosingFunction(ancestors: readonly Node[]): Node | undefined 
   return ancestors.findLast(node => functionTypes.has(node.type))
 }
 
-/** Adding an await must not make a catch see the rejection or delay a finally. */
 function canAwaitBareReturn(ancestors: readonly Node[]): boolean {
   for (const node of [...ancestors].reverse()) {
     if (node.type === "TryStatement") return false
@@ -146,10 +141,6 @@ function canAwaitBareReturn(ancestors: readonly Node[]): boolean {
   return false
 }
 
-/**
- * The source range of `node`, with one pair of parentheses around it, such as `(await checkRateLimit(...))`. Other
- * parentheses, or a comment beside them, stay: an identifier in their place is valid code too.
- */
 function rangeWithParentheses(code: string, node: Node): [number, number] {
   const extra = node.extra as { parenthesized?: boolean, parenStart?: number } | undefined
   const close = /^\s*\)/.exec(code.slice(end(node)))
@@ -206,14 +197,11 @@ export function rewriteResultCalls(
     const indent = indentAt(block.code, start(statement))
     const check = `if (${error}) throw ${error}${semicolon}`
     const awaitedCode = `${awaited === node ? "await " : ""}${block.code.slice(start(awaited), end(awaited))}`
-    // A pattern such as `const { id } = ...` would read the value before the error check, so it takes the last branch.
     if (named && statement.type === "VariableDeclaration" && statement.kind === "const") {
-      // `const value = await call(...)` keeps its statement.
       output.overwrite(block.offset + start(id), block.offset + end(id), `[${error}, ${block.code.slice(start(id), end(id))}]`)
       output.appendLeft(block.offset + end(statement), `\n${indent}${check}`)
     }
     else if (statement.type === "ExpressionStatement" && statement.expression === awaited) {
-      // A call whose value nobody reads only throws its error.
       output.overwrite(block.offset + start(statement), block.offset + end(statement), `const [${error}] = ${awaitedCode}${semicolon}\n${indent}${check}`)
     }
     else {

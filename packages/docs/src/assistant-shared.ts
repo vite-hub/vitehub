@@ -29,7 +29,6 @@ A page URL is its file path without \`pages\` and \`.md\`. An \`index.md\` file 
 
 {{{ instructions }}}`
 
-/** Page paths only: the value goes into the instructions, so it must not carry Markdown or template syntax. */
 const pagePathPattern = /^\/[\w\-./~%]{0,299}$/
 
 /** Returns the page path from a chat request body, or an empty string when it is missing or not a plain path. */
@@ -107,7 +106,6 @@ export function defineDocsAssistant(driver: NonNullable<AgentSettings["driver"]>
     driver,
     workspace: {
       mode: "read",
-      // The root of a `glob()` Source that replaces the pages.
       sourceRootDir: process.cwd(),
       sources: { pages: docsPagesSource() },
     },
@@ -125,7 +123,6 @@ export function defineDocsAssistant(driver: NonNullable<AgentSettings["driver"]>
     },
     capabilities: [docsRateLimit(), ...capabilities],
     budget: {
-      // Usage is known when an answer finishes, so this records expensive answers. It does not stop one.
       tokens: 200_000,
       capacity: { concurrency: 2, queue: { maxPending: 8, timeout: 120_000 } },
     },

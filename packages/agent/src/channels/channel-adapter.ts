@@ -58,9 +58,7 @@ type AgentChannelDefinitionOptions<
   THistoryItem = unknown,
 > = Omit<AgentChannelDefinition<TRuntimeConfig>, "history" | "kind" | "message"> & {
   effects?: AgentChannelDeliveryEffects<TRuntimeConfig>
-  /** Past messages that `replayChannel()` sends through a trigger. */
   history?: AgentChannelHistory<THistoryItem>
-  /** Message data and the methods that hooks call through `event.message`. */
   message?: AgentChannelMessageDefinition<TRuntimeConfig, TData, TMethods>
 }
 
@@ -151,10 +149,6 @@ export function channelAdapter<
   return channel as AgentChannelDefinitionOf<TRuntimeConfig, TKind, TData, TMethods>
 }
 
-/**
- * A simulated chat Channel keeps its kind, instructions, and message settings, and swaps its provider for the
- * simulated chat: no credentials, no webhook verification, no polling or Gateway listener.
- */
 function simulatedChannelOptions<
   TRuntimeConfig extends AgentRuntimeConfig,
   TData,
@@ -174,12 +168,6 @@ function simulatedChannelOptions<
   }
 }
 
-/**
- * Every webhook registration of a Channel that ViteHub verifies must declare how: a secret, a secret header, or a
- * signature. `secret: false` accepts unsigned requests on purpose. A Chat SDK adapter verifies its own message
- * webhooks, so the Channel's `webhooks` are checked only with `messages: false`. A trigger's own `webhooks` never
- * reach a Chat SDK adapter, so they are always checked.
- */
 function assertChannelWebhookVerification<TRuntimeConfig extends AgentRuntimeConfig>(
   kind: string,
   options: Pick<AgentChannelDefinitionOptions<TRuntimeConfig, unknown, never, unknown>, "messages" | "triggers" | "webhooks">,
@@ -192,17 +180,14 @@ function assertChannelWebhookVerification<TRuntimeConfig extends AgentRuntimeCon
       throw agentDiagnostics.AGENT_R1044({ registration: registration.id || owner })
     }
   }
-  // An old option name explains more than "does not verify", so it fails first.
   assertWebhookRegistrationNames(kind, options.webhooks)
   for (const [name, trigger] of Object.entries(options.triggers || {})) assertWebhookRegistrationNames(`${kind}.${name}`, trigger.webhooks)
   if (options.messages === false) check(kind, options.webhooks)
   for (const [name, trigger] of Object.entries(options.triggers || {})) check(`${kind}.${name}`, trigger.webhooks)
 }
 
-/** A server variable name, as Webhooks and Channels accept it in `secret`. */
 const webhookSecretVariableName = /^[A-Z_][A-Z0-9_]*$/i
 
-/** Signature names before they followed `defineWebhook({ signature })`. */
 const renamedWebhookSignatures: Record<string, string> = { "github-sha256": "`signature: \"github\"`", "stripe-sha256": "`signature: \"stripe\"`" }
 
 /**
@@ -221,7 +206,6 @@ export function assertWebhookRegistrationNames(owner: string, webhooks: unknown)
     if (isRuntimeRecord(signature) && Object.hasOwn(signature, "preset")) throw renamed("`signature: { preset }`", "`signature: { type }`")
     if (isRuntimeRecord(signature) && Object.hasOwn(signature, "toleranceSeconds")) throw renamed("`toleranceSeconds`", "`tolerance`, a duration such as `\"5m\"`")
     if (isRuntimeRecord(signature) && signature.type === "stripe" && signature.tolerance !== undefined) parseDuration(signature.tolerance as Duration, "signature.tolerance")
-    // Do not print the string: it can be a secret value from before `secret` named a variable.
     if (typeof registration.secret === "string" && !webhookSecretVariableName.test(registration.secret)) {
       throw agentDiagnostics.AGENT_WEBHOOK_SECRET_NAME_INVALID({ registration: id })
     }

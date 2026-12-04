@@ -4,15 +4,11 @@ const dynamicError = {
   why: ({ message }: { message?: unknown }) => message === undefined ? "" : String(message),
 }
 
-/** A code whose call site passes the message as `why`, with the fix that the reader applies. */
 const withFix = (fix: string) => ({ ...dynamicError, fix })
 
-// Each code identifies one ViteHub failure site. Keep published codes stable.
 export const authErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
   docsBase: "https://vitehub.dev/docs/auth/diagnostics",
   codes: {
-    // Account deletion errors. `defineAuth()` throws them for its options, and a user deletion for the rows of a
-    // Server Primitive.
     AUTH_DELETE_ACCOUNT_FAILED: {
       why: ({ owner }: { owner: string }) => `Auth could not delete the ${owner} data of the user, so it kept the account.`,
       fix: "Read `error.cause` for the error of the Server Primitive, such as a missing table or a Database that does not answer. Fix it, then let the user delete the account again. Rows that Auth already deleted stay deleted.",
@@ -34,8 +30,6 @@ export const authErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Move the options to `deleteAccount`, without `enabled`: `user: { deleteUser: { enabled: true, beforeDelete } }` becomes `deleteAccount: { beforeDelete }`.",
     },
 
-    // Event, password, secret, and sign-out errors. The event store, the events route, the password verifier, Auth, and
-    // `signOut()` throw them. `listAuthEvents()` and `aggregateAuthEvents()` return the event read errors as `[error, undefined]`.
     AUTH_EVENT_CALLBACK_FAILED: {
       why: ({ type }: { type: string }) => `\`events.onEvent\` failed for the ${JSON.stringify(type)} auth event. Auth kept the change and the stored event.`,
       fix: "Read `error.cause` for the error of your callback. Catch errors inside `events.onEvent`, and retry the outside call there if it can fail.",
@@ -69,7 +63,6 @@ export const authErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Pass a path that starts with one `/`, for example `signOut(event, { redirectTo: '/login' })`. A value from the query string can point to another site, so check it against your own pages first.",
     },
 
-    // Page guard and component config errors. `defineAuth()`, `hubAuth()`, and the Nuxt module throw them.
     AUTH_ACCESS_ROLE_INVALID: withFix("Set `role` to a role name or a non-empty list of role names without commas, as Better Auth's `admin()` plugin stores them in `user.role`, for example `{ route: '/api/**', role: ['team', 'admin'] }` or `pages: { '/dashboard/**': { role: 'team' } }`."),
     AUTH_AFTER_SIGN_IN_INVALID: {
       why: "`defineAuth()` access.afterSignIn must be an inline path of the app that starts with one `/`.",
@@ -131,7 +124,6 @@ export const authErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Move the value to `access.afterSignIn`, for example `access: { signIn: { provider: 'github' }, afterSignIn: '/dashboard' }`. The page guard also sends signed-in users there from `auth: 'guest'` pages. `vitehub migrate` moves it.",
     },
 
-    // Test errors. `signIn()` of `@vite-hub/auth/test` throws them.
     AUTH_TEST_SIGN_IN_STATELESS: {
       why: "`signIn()` writes the user and the session to the Auth database, and a Definition with the `stateless()` preset has none.",
       fix: "Test the routes of a `stateless()` Definition through its social sign-in flow, or give the test app `database: authDatabase()` with `import { authDatabase } from 'vite-hub/auth/database'`.",
@@ -223,7 +215,6 @@ export const authErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     AUTH_R0022: withFix("Send the request to an origin that `vitehub({ publicUrl })` returns for one of your Agents, or set `baseURL` in the Auth Definition. The request Host cannot choose the Auth origin."),
     AUTH_R0023: withFix("Return `null` from `verify` to ignore the header, or an object with `providerId`, `accountId`, `email`, `name`, and `emailVerified`, for example `{ providerId: 'github', accountId: String(user.id), email, name: user.login, emailVerified: true }`."),
 
-    // CLI errors. `vitehub auth events` prints them with the fix.
     AUTH_EVENTS_OPTION_INVALID: {
       why: ({ option, problem }: { option: string, problem: "unknown" | "value" }) => problem === "unknown" ? `[vitehub] Unknown auth events option: ${option}` : `[vitehub] Missing value for ${option}.`,
       fix: "Pass only the options that `vitehub auth events --help` lists, each followed by its value.",

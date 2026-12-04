@@ -5,7 +5,6 @@ import { computed, ref } from "vue";
 
 import Icon from "./console-icon.vue";
 
-/** The control of a schema form date field: a date, or a UTC date and time with `kind: "date-time"`. */
 const props = defineProps<{
   disabled?: boolean;
   id: string;
@@ -16,10 +15,8 @@ const props = defineProps<{
 
 const model = defineModel<unknown>();
 
-// Date and time segments size to their digits instead of fixed cells, so `9/1/2026 00:00` reads as one value.
 const segment = "px-0.5 tabular-nums data-[segment=day]:w-auto data-[segment=month]:w-auto data-[segment=year]:w-auto data-[segment=hour]:w-auto data-[segment=minute]:w-auto data-[segment=literal]:px-0";
 
-// Dates are stored as ISO strings. A date field keeps `YYYY-MM-DD`; a date-time field edits the UTC date and time.
 function stored(): string {
   return String(model.value) === model.value ? model.value : "";
 }

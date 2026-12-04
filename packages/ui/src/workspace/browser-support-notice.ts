@@ -21,15 +21,10 @@ export function detectUnsupportedBrowser(userAgent: string): UnsupportedBrowser 
 export const BrowserSupportNotice = defineComponent({
   name: "BrowserSupportNotice",
   props: {
-    /** The support result, such as `workspace.support.value?.supported`. The notice shows only when it is `false`. */
     supported: { default: undefined, type: Boolean as PropType<boolean | undefined> },
-    /** Pass the support check's reason to distinguish page configuration from browser limitations. */
     reason: { default: undefined, type: String },
-    /** Overrides the browser that the notice names. Detected from the user agent by default. */
     browser: { default: undefined, type: String as PropType<UnsupportedBrowser> },
-    /** What the reader can do instead, when the browser is the cause. Defaults to the text for a tutorial. */
     description: { default: "This tutorial still works as text. To edit and run the code next to each step, open this page in Chrome, Edge, or Firefox on a desktop.", type: String },
-    /** The link that Copy link copies. Defaults to the current page. */
     url: { default: undefined, type: String },
   },
   emits: {
@@ -39,7 +34,6 @@ export const BrowserSupportNotice = defineComponent({
     const mounted = ref(false);
     const detected = ref<UnsupportedBrowser>("unknown");
     const why = ref(false);
-    // The notice keeps its own buttons, so it shares only the clipboard logic of CopyButton.
     const { copied, copy: copyText } = useCopy();
     const whyId = useId();
     const root = ref<HTMLElement | null>(null);
@@ -57,7 +51,6 @@ export const BrowserSupportNotice = defineComponent({
     async function copy(event: MouseEvent) {
       const button = event.currentTarget;
       const url = props.url ?? location.href;
-      // Some browsers block the clipboard. The link is still in the address bar.
       if (!await copyText(url)) return;
       emit("copied", url);
       if (button instanceof HTMLElement) ring(button);

@@ -98,7 +98,6 @@ async function reconcileAgentWorkflowInvocation<TRuntimeConfig extends AgentRunt
   )
   if (!journal) return
   const { getWorkflowRun } = await loadAgentWorkflowModule()
-  // Recovery is bounded to one day; add provider events or re-enqueueing if runs routinely exceed it.
   for (let attempt = 0; attempt < 166; attempt++) {
     try {
       const [error, run] = await getWorkflowRun(recovery.workflowName, recovery.runId)
@@ -453,8 +452,6 @@ export async function runAgentWorkflowDefinition<TRuntimeConfig extends AgentRun
     while (backgroundTasks.length || agentInvocationRecoveryTasks(runtimeContext).length) {
       await Promise.allSettled([...backgroundTasks.splice(0), ...agentInvocationRecoveryTasks(runtimeContext)])
     }
-    // Recovery must establish replacement custody before terminal settlement
-    // can acknowledge the owner-fenced pending claim.
     if (workflowRetryTasks.length) await Promise.all(workflowRetryTasks)
     if (channelDeliveryJournaled) {
       await channelOwnership?.settle(channelDeliveryStatus).catch((error) => {
@@ -463,8 +460,6 @@ export async function runAgentWorkflowDefinition<TRuntimeConfig extends AgentRun
     } else {
       await channelOwnership?.releaseExecutionCustody?.()
     }
-    // Settlement can register a successor start after the first retry drain.
-    // Keep that retry inside the durable Workflow completion boundary too.
     if (workflowRetryTasks.length) await Promise.all(workflowRetryTasks)
   }
 }

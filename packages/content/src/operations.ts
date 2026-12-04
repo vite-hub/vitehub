@@ -26,7 +26,6 @@ import type { ContentCheckResult } from "./check.ts"
 import type { ContentFieldIssue } from "./documents.ts"
 import type { ContentAction, ContentDocumentsRuntime } from "./index.ts"
 
-/** The Content actions that target one collection. */
 type CollectionAction = Exclude<ContentAction, "read">
 import type { ContentScheduleStatus } from "./schedules.ts"
 import type { ContentSourceHead, ContentSourceHeads } from "./source-heads.ts"
@@ -50,7 +49,6 @@ import type {
   ContentDevUnscheduleResult,
 } from "./results.ts"
 
-/** The parts of a `defineContent()` runtime that the operations use. */
 type ContentOperationsRuntime = Pick<ContentDocumentsRuntime, "can" | "collection" | "collections" | "hasPolicy" | "head" | "publish" | "revisions" | "schedule" | "schedules" | "sitemap" | "unschedule"> & Partial<Pick<ContentDocumentsRuntime, "preview" | "seo">>
 
 const runtimeMembers = ["can", "collection", "collections", "publish", "revisions", "schedule", "schedules", "sitemap", "unschedule"]
@@ -71,10 +69,6 @@ function isRuntime(value: unknown): value is ContentOperationsRuntime {
   return value !== null && Object(value) === value && runtimeMembers.every(member => Reflect.get(Object(value), member) instanceof Function)
 }
 
-/**
- * Gives an operation error its HTTP status, and the fix of the call site when it names more than the code. The codes
- * that the Content pages document, such as `CONTENT_NOT_FOUND`, stay the `ViteHubError` codes of the runtime.
- */
 function withStatus<TError extends Error>(error: TError, status: number, fix?: string): TError {
   return Object.defineProperties(error, {
     ...(fix ? { fix: { configurable: true, enumerable: false, value: fix, writable: true } } : {}),
@@ -90,12 +84,10 @@ const errorStatus = new Map([
   ["CONTENT_R0009", 400],
   ["CONTENT_R0011", 400],
   ["CONTENT_R0013", 409],
-  // A commit that fails validation, a Source without a head, and a failing KV store. Below 500, so every surface shows the fix.
   ["CONTENT_R0019", 422],
   ["CONTENT_R0020", 409],
   ["CONTENT_R0021", 409],
   ["CONTENT_R0022", 424],
-  // A check that cannot run, such as for an unknown Source or a SHA of a Source without commits.
   ["CONTENT_R0069", 400],
   ["WORKSPACE_CONFLICT", 409],
 ])
@@ -105,7 +97,6 @@ function errorCode(error: unknown): string | undefined {
   return String(code) === code ? code : undefined
 }
 
-/** Run Content work and give the errors of the runtime the status that every surface reports. */
 async function attempt<T>(work: () => Promise<T>): Promise<T> {
   try {
     return await work()
@@ -130,20 +121,13 @@ async function contentRuntime(): Promise<ContentOperationsRuntime> {
   return content
 }
 
-/**
- * `vite dev` has no sign-in for the CLI (the `local` access, or `open` when the app sets `console.auth: false`), so
- * `defineContent({ authorize })` cannot name a user. The dev RPC serves only loopback requests, and a production server
- * never gets this trust.
- */
 function trusted(context: OperationContext): boolean {
   return context.surface === "cli" && (context.access.mode === "local" || context.access.mode === "open") && context.development === true
 }
 
 interface Guard {
-  /** Throws `CONTENT_FORBIDDEN` when the policy denies the action. */
   allow(action: CollectionAction, collection: string, id?: string): Promise<void>
   can(action: CollectionAction, collection: string, id?: string): Promise<boolean>
-  /** The ids the user may read. */
   readable(collection: string, ids: Iterable<string>): Promise<Set<string>>
 }
 
@@ -173,12 +157,10 @@ function guard(content: ContentOperationsRuntime, context: OperationContext): Gu
   }
 }
 
-/** An Agent tool or an MCP client: a model decides the call, for the person it works for. */
 function modelSurface(context: OperationContext): boolean {
   return context.surface === "agent" || context.surface === "mcp"
 }
 
-/** The `lease` write option. A model may not take over a document that a person is editing, unless the developer allowed it. */
 function leaseOption(lease: "override" | undefined, context: OperationContext): Pick<ContentWriteOptions, "lease"> {
   if (lease === undefined) return {}
   if (modelSurface(context) && !context.overrideLeases) {
@@ -187,10 +169,6 @@ function leaseOption(lease: "override" | undefined, context: OperationContext): 
   return { lease }
 }
 
-/**
- * Run a write. For a model, a held lease names the person and says to wait, because the runtime error tells a
- * developer how to override it.
- */
 async function write<T>(context: OperationContext, work: () => Promise<T>): Promise<T> {
   try {
     return await attempt(work)
@@ -206,7 +184,6 @@ async function write<T>(context: OperationContext, work: () => Promise<T>): Prom
   }
 }
 
-/** Revisions carry the surface and the person or Agent that made them, as Console writes do. */
 function metadata(context: OperationContext): Record<string, unknown> {
   const author = Object.fromEntries(["id", "name", "email"].flatMap((key) => {
     const value = context.user?.[key]
@@ -219,7 +196,6 @@ function metadata(context: OperationContext): Record<string, unknown> {
   }
 }
 
-/** Every document status of a collection, or the one status of a singleton. */
 async function statusesOf(collection: AnyContentCollection): Promise<ContentDocumentStatus[]> {
   if (collection.kind === "documents") return await collection.status()
   const status = await collection.status()
@@ -240,7 +216,6 @@ function invalid(message: string, fix?: string): Error {
   return withStatus(contentErrorDiagnostics.CONTENT_R0014({ message }), 400, fix)
 }
 
-/** The document id of the input. A singleton has one document, so its id may be omitted. */
 function documentId(collection: AnyContentCollection, id: string | undefined, operation: string): string {
   if (id !== undefined) return id
   if (collection.kind === "singleton") return collection.id
@@ -354,16 +329,11 @@ const list = defineOperation({
   section: "content",
 })
 
-/** `/blog/hello/` and `/blog/hello` are the same page. */
 function normalizeUrl(value: string): string {
   const path = value.split(/[?#]/, 1)[0] ?? value
   return path.length > 1 ? path.replace(/\/+$/, "") || "/" : path
 }
 
-/**
- * A conservative prefilter over normalized paths. Tokens may be empty or contain slashes, so only the literal prefix
- * before the first token is safe to require; the generated URL index decides the match. Functions can produce any path.
- */
 function routePattern(collection: AnyContentCollection): RegExp | null {
   if (collection.urlPattern === undefined) return null
   const pattern = normalizeUrl(collection.urlPattern)
@@ -373,7 +343,6 @@ function routePattern(collection: AnyContentCollection): RegExp | null {
   return new RegExp(`^${source}${token ? "" : "$"}`)
 }
 
-/** Paths of the documents of one collection and ref. Rebuilt only when that ref's head moves. */
 interface PathIndex {
   byPath: Map<string, string>
   head: string
@@ -381,9 +350,7 @@ interface PathIndex {
 
 const pathIndexes = new WeakMap<object, Map<string, PathIndex>>()
 
-/** Every document of the collection with a URL, from full pages of summaries (no bodies). One list per head. */
 async function pathIndexOf(content: ContentOperationsRuntime, collection: AnyContentCollection, selectedRef: "draft" | "published"): Promise<Map<string, string>> {
-  // A stand-in runtime without head() builds the index each time.
   const head = await (content as Partial<Pick<ContentOperationsRuntime, "head">>).head?.(selectedRef) ?? null
   if (selectedRef === "published" && head === null && typeof content.head === "function") return new Map()
   const key = `${selectedRef}:${collection.name}`
@@ -414,9 +381,7 @@ const resolveDocument = defineOperation({
     const content = await contentRuntime()
     const access = guard(content, context)
     const wanted = normalizeUrl(input.path)
-    // A collection whose `url` pattern cannot produce the path is not listed at all.
     const candidates = content.collections().filter(collection => collection.routable && (routePattern(collection)?.test(wanted) ?? true))
-    // Match the ref serving this request; another ref can assign the same URL to a different document.
     const selectedRef = content.preview?.active() ? "draft" : "published"
     for (const collection of candidates) {
       const id = (await pathIndexOf(content, collection, selectedRef)).get(wanted)
@@ -427,7 +392,6 @@ const resolveDocument = defineOperation({
   section: "content",
 })
 
-/** The field issues of a stored document: `issues` of a draft, or the `CONTENT_INVALID` details of any other read. */
 async function issuesOf(collection: AnyContentCollection, id: string, selectedRef: "draft" | "published"): Promise<ContentFieldIssue[] | undefined> {
   try {
     return (await collection.get(id, { ref: selectedRef }))?.issues
@@ -440,11 +404,9 @@ async function issuesOf(collection: AnyContentCollection, id: string, selectedRe
   }
 }
 
-/** The file a new document gets: every field as null. Drafts accept it, and the save reports what to fill in. */
 function documentTemplate(collection: AnyContentCollection, id: string): { path: string, text: string } {
   const path = collection.kind === "singleton"
     ? collection.path
-    // A collection with locales lists the globs of each locale, source locale first: a new document starts there.
     : (({ base, extension }) => `${base}${id}${extension}`)(compileDocumentsPath(collection.paths.slice(0, collection.paths.length / (collection.locales?.length ?? 1))))
   return { path, text: renderDocumentFile(Object.fromEntries(collection.fields.map(field => [field, null])), "", collection.format) }
 }
@@ -520,7 +482,6 @@ const diff = defineOperation({
     const collection = content.collection(input.collection)
     const id = documentId(collection, input.id, "diff")
     await access.allow("read-draft", collection.name, id)
-    // raw() returns the stored file even when it no longer validates, so a diff can show what to repair.
     const [state, published, draft] = await Promise.all([
       collection.status(id),
       collection.raw(id, { ref: "published" }),
@@ -702,10 +663,6 @@ const restore = defineOperation({
   section: "content",
 })
 
-/**
- * A dry run selects documents by `collection` and `ids` and lists each pending change with its draft digest. A publish
- * takes those digests back as `expect`, so it publishes exactly what the user confirmed, or nothing.
- */
 const publish = defineOperation({
   cli: { command: "publish" },
   description: "Publish draft documents in two steps. First call it with dryRun to list the changes and their draft digests: add collection to list one collection, and ids, which need collection, to list some of its documents. Then call it with only expect, the confirmed digests, and an optional message: collection and ids are not allowed then. Publishes in one revision; a draft saved after the dry run fails the publish.",
@@ -788,7 +745,6 @@ const unschedule = defineOperation({
     const access = guard(content, context)
     const found = (await content.schedules()).find(entry => entry.id === input.schedule)
     if (!found) throw withStatus(new ViteHubError("CONTENT_NOT_FOUND", `No schedule ${JSON.stringify(input.schedule)}. It already ran or was cancelled.`), 404)
-    // Cancelling decides what gets published, so it needs publish access to every document of the schedule.
     for (const document of found.expect) await access.allow("publish", document.collection, document.id)
     await content.unschedule(input.schedule, { metadata: metadata(context) })
     return { schedule: input.schedule }
@@ -813,7 +769,6 @@ const schedules = defineOperation({
       ...(id === undefined ? {} : { id }),
       ...(input.status === undefined ? {} : { status: input.status }),
     })
-    // Show a schedule only when the user may enumerate each collection and read every document it publishes.
     const readable = new Map<string, Set<string>>()
     for (const name of new Set(found.flatMap(entry => entry.expect.map(document => document.collection)))) {
       if (!await access.can("read-draft", name)) continue
@@ -834,7 +789,6 @@ const sitemap = defineOperation({
     const content = await contentRuntime()
     const access = guard(content, context)
     const entries = await content.sitemap(input.site === undefined ? {} : { site: input.site })
-    // Entries of read-only Sources are public and have no collection policy.
     const collections = new Set(content.collections().map(collection => collection.name))
     const allowed = await Promise.all(entries.map(async entry => !collections.has(entry.collection) || (await access.can("read-draft", entry.collection) && await access.can("read-draft", entry.collection, entry.id))))
     return { entries: entries.filter((_entry, index) => allowed[index]) }
@@ -842,7 +796,6 @@ const sitemap = defineOperation({
   section: "content",
 })
 
-/** `content.sources` of the runtime. A runtime from before `sources` has no head to show. */
 function sourceHeads(content: ContentOperationsRuntime): ContentSourceHeads {
   const heads: unknown = Reflect.get(Object(content), "sources")
   const runtime = typeof heads === "object" && heads !== null ? contentSourceHeadsRuntime(heads) : undefined
@@ -850,12 +803,10 @@ function sourceHeads(content: ContentOperationsRuntime): ContentSourceHeads {
   return runtime.api
 }
 
-/** The names of the `github()` Sources. */
 function headNames(heads: ContentSourceHeads): string[] {
   return contentSourceHeadsRuntime(heads)?.names() ?? []
 }
 
-/** The Source that a call names. Without a name, the only `github()` Source. A call that moves a head names one of many. */
 function headSource(heads: ContentSourceHeads, source: string | undefined): string | undefined {
   if (source !== undefined) return source
   const names = headNames(heads)
@@ -865,8 +816,6 @@ function headSource(heads: ContentSourceHeads, source: string | undefined): stri
 
 const sourceName = v.optional(text)
 
-// Heads belong to read-only Sources, which `defineContent({ authorize })` does not cover. The `content` section of the
-// Console access is the grant: `content:read` shows heads, and the whole section moves them.
 const head = defineOperation({
   cli: { command: "head", positional: ["source"] },
   description: "Show the commit that each github() Source serves, the rejected commit, the last webhook delivery, and what holds the head back.",
@@ -920,8 +869,6 @@ const unpin = defineOperation({
   section: "content",
 })
 
-// A private pull request gets signed links, which open its drafts. So the operation needs the whole `content` section,
-// as moving a head does, and not only `content:read`.
 const previews = defineOperation({
   cli: { command: "previews" },
   description: "List the /pr/<number>/<path> preview links of the pages that a pull request adds or changes. A private pull request, such as a CMS publish, gets signed links.",
@@ -945,7 +892,6 @@ const previews = defineOperation({
   section: "content",
 })
 
-/** `content.check()` of the runtime. A runtime from before `check` cannot run it. */
 function contentChecker(content: ContentOperationsRuntime): (options: { source?: string, sha?: string }) => Promise<ContentCheckResult> {
   const method: unknown = Reflect.get(Object(content), "check")
   if (typeof method !== "function") throw invalid("This Content runtime has no check(). Update @vite-hub/content.")

@@ -36,7 +36,6 @@ function createNuxt() {
   }
 }
 
-/** Runs every handler registered for a hook, in registration order, as Nuxt does. */
 async function runHook(nuxt: ReturnType<typeof createNuxt>, name: string, input: Record<string, unknown>) {
   for (const [index, hook] of nuxt.hooks.entries()) {
     if (nuxt.hookNames[index] === name) await (hook as (config: Record<string, unknown>) => Promise<void>)(input)
@@ -86,9 +85,7 @@ describe("Auth Nuxt integration", () => {
     const nuxt = { ...createNuxt(), hook: (name: string, handler: (manifest: Manifest) => void) => hooks.set(name, handler) }
     const root = "/tmp/vitehub-auth-nuxt/app"
     hubAuthNuxt({ env: false }, { ...nuxt, options: { ...nuxt.options, srcDir: "/tmp/vitehub-auth-nuxt/other", vite: { root } } } as never)
-    // Vite writes manifest keys relative to its root, from the real path of each module.
     const client = relative(root, realpathSync(fileURLToPath(import.meta.resolve("better-auth/vue"))))
-    // The built composables sit next to the built module. This test runs the source, so `src/vue.js` is a stand-in.
     const composables = relative(root, fileURLToPath(new URL("../src/vue.js", import.meta.url)))
     const manifest: Manifest = {
       "entry.js": { isEntry: true, dynamicImports: [client, composables, "pages/index.vue"] },
@@ -119,7 +116,6 @@ describe("Auth Nuxt integration", () => {
     expect(() => hubAuthNuxt({ env: false, auth: { redirects: { login: "/sign-in" } } } as never, nuxt)).toThrow(expect.objectContaining({ code: "AUTH_REDIRECTS_MOVED" }))
   })
 
-  /** Runs the module on an app whose `server/auth.ts` sets `access.pages`, and returns the Nuxt route rules. */
   function guardAccessPages(pages: Record<string, unknown>, routeRules: Record<string, Record<string, unknown>> = {}) {
     const rootDir = mkdtempSync(join(tmpdir(), "vitehub-auth-nuxt-pages-"))
     try {
@@ -159,7 +155,6 @@ describe("Auth Nuxt integration", () => {
     })
   })
 
-  /** Runs the module twice, as Nuxt does with layers, on an app with this `server/auth.ts`, and returns its Nuxt options. */
   function runModule(source: string) {
     const rootDir = mkdtempSync(join(tmpdir(), "vitehub-auth-nuxt-pages-"))
     try {
@@ -176,7 +171,6 @@ describe("Auth Nuxt integration", () => {
   }
 
   it("adds no server middleware to an app without access.pages, so a public page needs no Env", () => {
-    // Without deploy credentials, a middleware that resolves the Env of this callback fails each prerendered page.
     expect(runModule("export default defineAuth(({ env }) => ({ secret: env.AUTH_SECRET }))").nitro ?? {}).not.toHaveProperty("handlers")
   })
 
@@ -188,12 +182,10 @@ describe("Auth Nuxt integration", () => {
     expect(() => guardAccessPages({ "/account": "user", "/account/:id?": false })).toThrow(expect.objectContaining({ code: "AUTH_PAGE_ROUTES_INVALID", message: expect.stringContaining('"/account/:id?": false') }))
   })
 
-  /** Resolves the Auth mode of a page like Nuxt 5: all matching route rules, less specific first, with later rules winning. */
   function resolveAuthMode(pages: Record<`/${string}`, "user" | "guest" | false>, existing: Record<string, Record<string, unknown>> = {}) {
     return authModeOf(guardAccessPages(pages, existing))
   }
 
-  /** The `appMiddleware` flags that the Nuxt 5 matcher merges on a path, least specific pattern first. */
   function middlewareOf(routeRules: Record<string, Record<string, unknown>>) {
     const router = createRouter<Record<string, unknown>>()
     for (const [pattern, rule] of Object.entries(routeRules)) addRoute(router, "", pattern, rule)
@@ -217,14 +209,9 @@ describe("Auth Nuxt integration", () => {
   type Rule = Record<string, unknown>
   type InlinePage = { path: string, rules?: Rule, children?: InlinePage[] }
 
-  /**
-   * What Nuxt does with the `defineRouteRules()` of the pages after `pages:resolved`: it keys each page by its rou3
-   * pattern, merges it over the route rule of that pattern with `defu`, then expands a middleware name or list.
-   */
   async function mergeInlineRouteRules(pages: InlinePage[], routeRules: Record<string, Rule>) {
     const { vueRouterToRou3 } = await import("unrouting")
     const isRule = (value: unknown): value is Rule => typeof value === "object" && value !== null && !Array.isArray(value)
-    // `defu` concatenates two lists, merges two objects, and otherwise keeps the value of the page.
     const defu = (inline: Rule, base: Rule = {}): Rule => Object.fromEntries([...new Set([...Object.keys(inline), ...Object.keys(base)])].map((key) => {
       const value = inline[key]
       const fallback = base[key]
@@ -245,7 +232,6 @@ describe("Auth Nuxt integration", () => {
     }
   }
 
-  /** Runs the Auth Nuxt module with `server/auth.ts`, then Nuxt's `pages:resolved` hooks and inline rule merge. */
   async function resolveInlineRouteRules(auth: string, routeRules: Record<string, Rule>, pages: InlinePage[]) {
     const rootDir = mkdtempSync(join(tmpdir(), "vitehub-auth-nuxt-inline-"))
     try {
@@ -308,9 +294,6 @@ describe("Auth Nuxt integration", () => {
   })
 
   it("keeps the app middleware on the unguarded pattern of a page with an optional parameter", async () => {
-    // `/team/:id?` has the rou3 patterns `/team` and `/team/:_0`, and access.pages guards only `/team/:_0`. Nuxt merges
-    // the inline rules of the page over the rule of each pattern, so the record that keeps the guard on `/team/:_0` must
-    // not replace the list of the app on `/team`.
     const middleware = await resolveInlineRouteRules("{ access: { pages: { '/team/:_0': 'user' } } }", { "/team": { appMiddleware: ["require-member"] } }, [
       { path: "/team/:id?", rules: { appMiddleware: ["audit"] } },
     ])
@@ -374,12 +357,9 @@ describe("Auth Nuxt integration", () => {
       expect.objectContaining({ name: "@vite-hub/env/vite" }),
       expect.objectContaining({ name: "@vite-hub/auth/vite" }),
     ])
-    // nitro:config, modules:done, prepare:types for the definePageMeta({ auth }) type, build:manifest, and pages:resolved
-    // and nitro:init for the check of cached guarded pages. The app has no abilities, so no components:extend for <AuthPermission>.
     expect(nuxt.hookNames.toSorted()).toEqual(["build:manifest", "imports:context", "modules:done", "nitro:config", "nitro:init", "pages:resolved", "prepare:types"])
   })
 
-  /** Runs the module on a temporary app with an Auth Definition, and returns the components that it registers. */
   async function registeredComponents(files: Record<string, string>, options: Parameters<typeof hubAuthNuxt>[0] = {}, existing: Array<Record<string, unknown>> = []) {
     const root = await mkdtemp(join(tmpdir(), "vitehub-auth-nuxt-components-"))
     try {
@@ -432,10 +412,7 @@ describe("Auth Nuxt integration", () => {
     expect((await registeredComponents({ "shared/abilities.ts": "export default {}\n" }, {}, [own])).components).toEqual([own])
   })
 
-  // Each pair of names is what Nuxt gives `AuthPermission.vue` in a components directory with the same prefix,
-  // `components: [{ path, prefix }]`.
   it.each([
-    // Nuxt drops the prefix words that the component name starts with.
     ["Auth", "AuthPermission", "auth-permission"],
     ["auth", "AuthPermission", "auth-permission"],
     ["my-auth", "MyAuthPermission", "my-auth-permission"],
@@ -445,16 +422,13 @@ describe("Auth Nuxt integration", () => {
     ["Custom", "CustomAuthPermission", "custom-auth-permission"],
     ["UI", "UIAuthPermission", "ui-auth-permission"],
     ["MonÉquipe", "MonÉquipeAuthPermission", "mon-équipe-auth-permission"],
-    // Letters without case.
     ["日本", "日本AuthPermission", "日本-auth-permission"],
-    // A combining mark: `e` followed by U+0301.
     ["équipe", "ÉquipeAuthPermission", "équipe-auth-permission"],
   ])("registers <AuthPermission> under the prefix %j as %s", async (prefix, pascalName, kebabName) => {
     const { components } = await registeredComponents({
       "server/auth.ts": `export default defineAuth({ components: { prefix: ${JSON.stringify(prefix)} } })\n`,
       "shared/abilities.ts": "export default {}\n",
     })
-    // The export stays `AuthPermission`, so the generated component types read `typeof import("vite-hub/auth/vue")["AuthPermission"]`.
     expect(components).toEqual([
       expect.objectContaining({ chunkName: `components/${kebabName}`, export: "AuthPermission", filePath: "vite-hub/auth/vue", kebabName, pascalName }),
     ])

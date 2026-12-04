@@ -49,16 +49,13 @@ async function mockHost(host: ForgeKind, options: ForgeOptionsBase & { auth?: { 
           files: [{ path: "a.ts", patch: "0123456789" }],
           checks: [{ name: "test", state: "success" }],
         },
-        // The fake rejects a write to a merged or closed pull request, so repeated writes use this one.
         { repo: "acme/app", kind: "pull_request", number: 2, title: "Second", head: { sha: "a".repeat(40) } },
       ],
       files: [{ repo: "acme/app", path: "a.ts", content: "0123456789" }],
       runs: [{ repo: "acme/app", name: "test", jobs: [{ name: "build", log: "0123456789" }] }],
     },
   })
-  // Reuse the fake provider for writes and reads in one test. Discovery gets a separate read guard.
   if (options.auth?.token !== "capability-discovery" && store && lastProvider) return lastProvider
-  // The library fake omits rerun. Use the real support check and HTTP verb for this operation.
   provider.can = real.can
   provider.checks.rerun = real.checks.rerun
   if (options.auth?.token !== "capability-discovery") {
@@ -209,7 +206,6 @@ describe("Forge capability", () => {
       })
       await run(set, "read_thread", { number: 1 })
       const enterprise = baseUrl?.includes("example.com")
-      // The access is asked first. A token without a baseUrl is for github.com, so an enterprise API reads Server Env.
       expect(access).toHaveBeenCalledOnce()
       expect(requests.at(-1)?.options.auth?.token).toBe(enterprise ? "github-token" : "identity-token")
     },

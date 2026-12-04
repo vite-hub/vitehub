@@ -2,7 +2,6 @@ import { defineErrors } from "@vite-hub/runtime"
 
 const message = ({ message }: { message: string }) => message
 
-// Keep published codes stable. Each code has a page at https://vitehub.dev/docs/sync/diagnostics/<code>.
 const syncDocs = "https://vitehub.dev/docs/sync/diagnostics"
 
 /** The docs page of a Sync code, such as a wire code that the client got from the server. */
@@ -13,7 +12,6 @@ export function syncDocsPage(code: string): string {
 export const syncErrors = /*#__PURE__*/ defineErrors({
   docs: syncDocs,
   codes: {
-    // Wire errors. The client acts on these codes.
     SYNC_ACCOUNT_CHANGED: {
       why: "The writes were made for another account, such as before a sign-in as another user. The server wrote nothing.",
       fix: "Keep the writes for their account and send them when that account signs in again. Call `clearSync()` on sign-out to drop them.",
@@ -69,7 +67,6 @@ export const syncErrors = /*#__PURE__*/ defineErrors({
       fix: "Sign in, then pull again. To make the table public, return `{}` from `where`.",
     },
 
-    // Browser errors. The server never sends them.
     SYNC_BROWSER_ONLY: {
       why: "Sync writes run in the browser only, and this write ran on the server.",
       fix: "Call `insert`, `update`, `delete`, and `retry` from an event handler or after mount.",
@@ -99,7 +96,6 @@ export const syncErrors = /*#__PURE__*/ defineErrors({
       fix: "Pass a failure from the current `failures` of the store.",
     },
 
-    // Definition and setup errors. They stop the build or the server start, or fail the request with 500.
     SYNC_INVALID_DEFINITION: {
       why: message,
       fix: "Export `defineSync({ table, where })` from `server/sync/<name>.ts`, with a Drizzle table and a `where` function.",

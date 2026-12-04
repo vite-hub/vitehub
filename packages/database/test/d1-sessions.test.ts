@@ -22,7 +22,6 @@ const schema = {
   }),
 }
 
-/** A D1 binding that records which client ran each query and which constraint opened each session. */
 function createReplicatedD1() {
   const queries: string[] = []
   const constraints: string[] = []

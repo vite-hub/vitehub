@@ -212,31 +212,26 @@ function isChannelDefinitionValue(value: unknown): value is ChannelDefinition {
   return isRuntimeRecord(value) && (value as Record<PropertyKey, unknown>)[channelDefinitionBrand] === true
 }
 
-/** An adapter from `webhook()` or `stripe()`. */
 function isWebhookAdapter(adapter: ChannelAdapter<never, never>): adapter is WebhookChannelAdapter {
   return isRuntimeRecord((adapter as { webhook?: unknown }).webhook)
 }
 
-/** A built-in adapter such as `slack()`, which is already an Agent Channel. */
 function isAgentChannelAdapter(adapter: ChannelAdapter<never, never>): adapter is ChannelAdapter<never, never> & AgentChannelDefinition {
   return "messages" in adapter
 }
 
-/** The header that each signature reads when `header` is unset. */
 function defaultSignatureHeader(signature: WebhookChannelAdapter["webhook"]["signature"]): string | undefined {
   if (signature === "github") return "x-hub-signature-256"
   if (signature === "stripe" || (isRuntimeRecord(signature) && "type" in signature && signature.type === "stripe")) return "stripe-signature"
   return undefined
 }
 
-/** `webhook()` and Agent webhook registrations share `secret` and the signature names, so they pass through. */
 function webhookAdapterRegistration<TRuntimeConfig extends AgentRuntimeConfig>(webhook: WebhookChannelAdapter["webhook"]): AgentChannelWebhookRegistrationDefinition<TRuntimeConfig> {
   const signature = webhook.signature
   const header = webhook.header ?? defaultSignatureHeader(signature)
   return {
     ...(webhook.path === undefined ? {} : { path: webhook.path }),
     ...(webhook.aliases === undefined ? {} : { aliases: [...webhook.aliases] }),
-    // `token` compares the header with the secret, which a registration without `signature` does.
     ...(signature === undefined || signature === "token" ? {} : { signature }),
     ...(webhook.secret === undefined ? {} : { secret: webhook.secret as AgentWebhookSecret<TRuntimeConfig> }),
     ...(header === undefined ? {} : { secretHeader: header }),
@@ -248,24 +243,17 @@ function webhookAdapterRegistration<TRuntimeConfig extends AgentRuntimeConfig>(w
 
 interface ChannelWebhookTriggerInput {
   body?: string
-  /** Set by `sendChannelTrigger()`, which names the event instead of the adapter. */
   event?: string
   payload?: unknown
   request?: { headers?: Record<string, string>, method?: string, url?: string }
 }
 
-/** `[error, undefined]` with an error: the failed form of a `Result`. */
 function failedResultError(value: unknown): unknown {
   if (!Array.isArray(value) || value.length !== 2 || value[1] !== undefined) return undefined
   const error: unknown = value[0]
   return error !== null && typeof error === "object" ? error : undefined
 }
 
-/**
- * The trigger that receives the webhook of a Channel with `on` handlers. It names the event, deduplicates it by
- * delivery ID, and runs the handler as a task: through the durable webhook queue when the State has one, otherwise
- * before the webhook answers.
- */
 function channelHandlerTrigger<TRuntimeConfig extends AgentRuntimeConfig>(
   webhook: WebhookChannelAdapter["webhook"],
   handlers: Record<string, ChannelHandler>,
@@ -295,7 +283,6 @@ function channelHandlerTrigger<TRuntimeConfig extends AgentRuntimeConfig>(
         task: name,
         input: { data: event },
         run: { origin: name, runId: `${context.trigger.channelId}:${id}` },
-        // The queue stores the delivery and retries the handler. Without it, the delivery ID still drops repeats.
         ...(mode === "queue" ? { webhook: { concurrencyGroup: `on:${name}`, concurrencyLimit: 1, deliveryId: id } } : {}),
         ...(mode === "dedupe" ? { webhook: { deliveryId: id } } : {}),
       }
@@ -315,7 +302,6 @@ export function agentChannelFromDefinition<TRuntimeConfig extends AgentRuntimeCo
     if (typeof target !== "function") assertWebhookRegistrationNames(`${adapter.kind}.${name}`, (target as AgentChannelTriggerDefinition<TRuntimeConfig>).webhooks)
     if (typeof target === "function") handlers[name] = target as ChannelHandler
     else if (isWebhookAdapter(adapter) && (target as AgentChannelTriggerDefinition<TRuntimeConfig>).webhooks === undefined) {
-      // Event names can contain dots and other characters that Agent trigger IDs cannot use.
       let key = /^[a-z][a-z0-9-_]*$/i.test(name) ? name : `on-${Buffer.from(name).toString("hex")}`
       while (key !== name && (Object.hasOwn(on, key) || Object.hasOwn(triggers, key))) key += "-"
       const trigger = target as AgentChannelTriggerDefinition<TRuntimeConfig>

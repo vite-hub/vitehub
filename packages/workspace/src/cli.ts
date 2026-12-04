@@ -245,7 +245,6 @@ function parseWorkspaceDevArgs(args: string[], env: NodeJS.ProcessEnv, rootDir: 
     }
     throw workspaceErrorDiagnostics.WORKSPACE_R0009({ message: `Unexpected argument: ${arg}. Use exec <command...> for one-shot commands.` })
   }
-  // Help needs no server. Without --url, the command uses the dev server of this project and never guesses a port.
   return { ...parsed, url: parsed.url ?? (parsed.help ? "" : requireViteHubDevServerUrl([...new Set([rootDir, resolveViteHubProjectRoot(rootDir)])], env, "workspace dev")) }
 }
 

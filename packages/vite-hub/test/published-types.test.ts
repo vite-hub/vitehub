@@ -90,7 +90,6 @@ it("keeps installed Console sections independent of optional Auth packages", asy
       if (error instanceof Error && "stdout" in error) return { stdout: String(error.stdout) }
       throw error
     })
-    // Check the consumer and framework declarations, excluding unrelated third-party diagnostics.
     const ownDiagnostics = result.stdout.split("\n").filter(line => line.includes("error TS") && (
       line.includes("consumer.ts(") || line.includes(`${consumerRoot.split("/").at(-1)}/node_modules/vite-hub/`)
     ))
@@ -172,8 +171,6 @@ it.each(["evlog", "ai"])("keeps installed framework declarations independent of 
       if (error instanceof Error && "stdout" in error) return { stdout: String(error.stdout) }
       throw error
     })
-    // Installed third-party packages have unrelated strict declaration errors. Check
-    // the isolated consumer and all copied ViteHub declarations with library checks enabled.
     const ownDiagnostics = result.stdout.split("\n").filter(line => line.includes("error TS") && (
       line.includes("consumer.ts(") || line.includes(`${consumerRoot.split("/").at(-1)}/node_modules/vite-hub/`)
     ))

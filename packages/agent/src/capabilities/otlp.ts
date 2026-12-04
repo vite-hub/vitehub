@@ -25,7 +25,6 @@ export function otlp<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeCon
   }
   try {
     const endpoint = new URL(options.endpoint)
-    // Internal invariant: the catch below reports this protocol error as AGENT_R0152.
     if (endpoint.protocol !== "http:" && endpoint.protocol !== "https:") throw new Error("[vitehub] otlp({ endpoint }) must use http or https.")
   }
   catch {

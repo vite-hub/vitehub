@@ -1,5 +1,4 @@
 <script setup lang="ts">
-// `::correct`: an example titled Correct, such as Markdown that a lint rule accepts. `title` or the `#title` slot renames it.
 import Example from "./Example.vue"
 
 defineOptions({ inheritAttrs: false })

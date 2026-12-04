@@ -36,7 +36,6 @@ describe("vitehub migrate", () => {
   async function migrate(args: string[], cwd: string) {
     const stdout = stream()
     const stderr = stream()
-    // The command does not load the project config, so this loader must not run.
     const loadConfig = async () => { throw new Error("migrate loaded the project config") }
     const code = await runViteHubCli({ args: ["migrate", ...args], cwd, loadConfig, runtimeNamespaces: [createMigrateCliNamespace()], stderr, stdout })
     return { code, stderr: stderr.output(), stdout: stdout.output() }

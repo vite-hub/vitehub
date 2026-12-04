@@ -148,7 +148,6 @@ function serverWorkspaceSource(rootDir: string, serverDir = resolve(rootDir, "se
     }),
     createDirectoryDefinitionSource("server-workspaces", [serverDir], "workspaces", {
       normalizeName: normalizeFlatName,
-      // Application flat files use the project root; layers keep their colocated Source root.
       createDefinition: ({ file, name }) => createWorkspaceDefinition("server-workspaces", file, name, isApplication ? resolve(rootDir) : undefined),
     }),
   ]

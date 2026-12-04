@@ -14,7 +14,6 @@ import type { ResultCall, ResultCallContext } from "../shared/result-calls.ts"
 import type { Codemod, CodemodContext, CodemodResult, FileEdit, FollowUp } from "../types.ts"
 
 const workflowModules = new Set(["vite-hub/workflow", "@vite-hub/workflow"])
-// `root-accessors` moves the `/runtime` imports to the root in the same `vitehub migrate` run.
 const scheduleModules = new Set(["vite-hub/schedule", "@vite-hub/schedule", "vite-hub/schedule/runtime", "@vite-hub/schedule/runtime"])
 const authModules = new Set(["vite-hub/auth/server", "@vite-hub/auth/server", "vite-hub/auth/runtime/console", "@vite-hub/auth/runtime/console"])
 const browserModules = new Set(["vite-hub/browser", "@vite-hub/browser"])
@@ -24,15 +23,11 @@ const modules = [workflowModules, scheduleModules, authModules, browserModules, 
 
 interface ResultFunction {
   modules: ReadonlySet<string>
-  /** The name of the value variable. */
   value: string
-  /** `vite-hub/nuxt` auto-imports the function in server code. */
   autoImport?: boolean
-  /** The call returned a `Response` before. Code that read the `Response` cannot become a Result read. */
   returnedResponse?: boolean
 }
 
-/** Functions that return `[error, data]` now, with the modules that export them. They threw or returned a `Response` before. */
 const resultFunctions = new Map<string, ResultFunction>([
   ["startWorkflow", { modules: workflowModules, value: "run", autoImport: true }],
   ["getWorkflowRun", { modules: workflowModules, value: "run", autoImport: true }],
@@ -48,10 +43,8 @@ const resultFunctions = new Map<string, ResultFunction>([
 
 type HandleKind = "workflow" | "gateway"
 
-/** Functions that return a handle, and the methods of the handle that return `[error, data]` now, with their value names. */
 const handleFactories = new Map<string, { modules: ReadonlySet<string>, kind: HandleKind, autoImport?: boolean }>([
   ["createWorkflow", { modules: workflowModules, kind: "workflow", autoImport: true }],
-  // Only these gateways have `ask()`.
   ["typesafe", { modules: gatewayModules, kind: "gateway" }],
   ["vercel", { modules: gatewayModules, kind: "gateway" }],
   ["cloudflare", { modules: gatewayModules, kind: "gateway" }],
@@ -75,7 +68,6 @@ function importedName(specifier: ImportDeclaration["specifiers"][number]): strin
   return specifier.imported.type === "Identifier" ? specifier.imported.name : specifier.imported.value
 }
 
-/** Local bindings of the imports that this codemod reads in this block, by their exported name. */
 function resultImports(program: File): Map<Identifier, { name: string, source: string }> {
   const bindings = new Map<Identifier, { name: string, source: string }>()
   for (const statement of program.program.body) {
@@ -91,7 +83,6 @@ function resultImports(program: File): Map<Identifier, { name: string, source: s
   return bindings
 }
 
-/** The callee of a call as the code writes it, such as `startWorkflow` or `onboard.start`. */
 function calleeText(call: CallExpression, code: string): string {
   return code.slice(start(call.callee), end(call.callee))
 }
@@ -99,9 +90,7 @@ function calleeText(call: CallExpression, code: string): string {
 interface BlockContext extends ResultCallContext {
   file: string
   followUps: FollowUp[]
-  /** Nuxt auto-imports the Workflow, Browser, and Sandbox helpers in server code, so a name that the file does not declare counts there. */
   autoImports: boolean
-  /** A Nitro route file, where a returned value is the response. */
   route: boolean
 }
 
@@ -123,7 +112,6 @@ function migrateBlock(context: BlockContext): number {
     if (binding) return imports.get(binding)?.name
     return autoImports && (resultFunctions.get(node.name)?.autoImport || handleFactories.get(node.name)?.autoImport) ? node.name : undefined
   }
-  // `const onboard = createWorkflow(...)` makes `onboard` a Workflow handle, and `const gateway = typesafe()` a gateway.
   const handles = new Map<Identifier, HandleKind>()
   const handleKind = (node: Node): HandleKind | undefined => {
     if (node.type === "CallExpression") {
@@ -219,7 +207,6 @@ function responseFollowUp(callee: string, unbound = false): string {
   return `${read} returns \`[error, data]\` now, not a \`Response\`. Read \`const [error, data] = await ${callee}(...)\`. Keep the HTTP response with \`toResponse(error ?? data)\` from \`vite-hub/runtime\`, or handle the error and use \`data\` directly.`
 }
 
-/** A default-exported handler, either bare or passed directly to a known H3 or Nitro wrapper. */
 function directRouteHandler(program: File): Node | undefined {
   const declaration = program.program.body.find(statement => statement.type === "ExportDefaultDeclaration")?.declaration
   if (!declaration) return undefined
@@ -234,7 +221,6 @@ function directRouteHandler(program: File): Node | undefined {
   }
 }
 
-/** Whether the code already reads the call as a Result, as in `const [error, data] = await runBrowser(...)`. */
 function readsTuple(call: CallExpression, program: File): boolean {
   let found = false
   walk(program, (node) => {

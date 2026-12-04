@@ -16,7 +16,6 @@ import type { Codemod, CodemodContext, CodemodResult, FileEdit, FollowUp } from 
 const sourcePatterns = ["**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs,vue}"]
 const ignoredPatterns = ["**/node_modules/**", "**/.nuxt/**", "**/.output/**", "**/.data/**", "**/.vitehub/**", "**/dist/**", "**/coverage/**"]
 
-/** The script of a file, or of each script block of a Vue file, with its offset in the file. */
 function scripts(file: string, code: string): Array<{ code: string, offset: number, lineOffset: number, typescript: boolean, jsx: boolean }> {
   if (!file.endsWith(".vue")) return [{ code, offset: 0, lineOffset: 0, typescript: !/\.(?:c|m)?jsx?$/.test(file), jsx: /\.[jt]sx$/.test(file) }]
   const { descriptor } = parseSfc(code, { filename: file })

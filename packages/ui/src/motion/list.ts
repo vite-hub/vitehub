@@ -203,9 +203,7 @@ export function createMotionList(container: HTMLElement, options: MotionListOpti
       snapshot = new Map();
       for (const element of items(container)) {
         const rect = element.getBoundingClientRect();
-        // An item that is not laid out, such as one with `display: none`, has no place yet: it grows in when it shows.
         if (!rect.width && !rect.height) continue;
-        // The place without the motion, so `measure()` can also run while items still move, such as right after `play()`.
         const now = center(rect);
         const shift = offset(motions.get(element));
         snapshot.set(element, { x: now.x - shift.x, y: now.y - shift.y, rect });

@@ -66,7 +66,6 @@ export interface InputCommandConsole {
 }
 
 interface InputCommandRuntimeContext extends AgentCapabilityRuntimeContext {
-  /** Present when the app enables the ViteHub Console. */
   console?: InputCommandConsole
   invocation: AgentCapabilityRuntimeContext["invocation"] & { id?: string }
   reply: (body: string) => Promise<Response>
@@ -328,9 +327,6 @@ function commandReplacementText(targetText: string, invocation: InputCommandInvo
   return invocation.text
 }
 
-// An empty replacement also removes the whitespace after the command, or before
-// it at the end of the text. Otherwise each removed command leaves a separator,
-// and a long expansion grows the text that every later step must copy and scan.
 function commandReplacementRange(targetText: string, invocation: InputCommandInvocation, replacement: string): { start: number, end: number } {
   if (replacement) return { start: invocation.start, end: invocation.end }
   let end = invocation.end
@@ -486,8 +482,6 @@ function inputCommandNumericDepth(args: string | undefined): number | undefined 
   return Number.isSafeInteger(depth) ? depth : undefined
 }
 
-// Keep a finite resource bound for numeric chains, while allowing chains whose
-// decreasing measure is larger than the ordinary command budget.
 const MAX_NUMERIC_EXPANSION_DEPTH = 1_000_000
 const MAX_NUMERIC_EXPANSION_WORK = 1_000_000
 
@@ -497,7 +491,6 @@ export function inputCommands(options: InputCommandsOptions): AgentCapabilityDef
     throw agentDiagnostics.AGENT_R1034({ message: "[vitehub] inputCommands({ debug }) must be true or false." })
   }
   const configured: unknown = options?.commands
-  // Leave an invalid command map unchanged so that normalizeInputCommands() reports it.
   const mergeable = configured === undefined || (!Array.isArray(configured) && Object(configured) === configured)
   const commands = normalizeInputCommands(debug && mergeable
     ? { ...options, commands: { debug: debugInputCommand, ...options.commands } }
@@ -538,7 +531,6 @@ export function inputCommands(options: InputCommandsOptions): AgentCapabilityDef
       const invocationCounts = new Map<string, InputCommandInvocationCounts>()
       const cacheInvocationCounts = (value: string, counts: InputCommandInvocationCounts): void => {
         invocationCounts.set(value, counts)
-        // Keep the budget, current, and next snapshots available for reuse.
         if (invocationCounts.size > 3) invocationCounts.delete(invocationCounts.keys().next().value!)
       }
       const getInvocationCounts = (value: string): InputCommandInvocationCounts => {
@@ -558,8 +550,6 @@ export function inputCommands(options: InputCommandsOptions): AgentCapabilityDef
           previousEnd--
           nextEnd--
         }
-        // A changed slice can split a token when a mutation edits inside a
-        // command. Fall back to a complete count in that case.
         const boundarySafe = (value: string, begin: number, end: number): boolean =>
           (begin === 0 || /\s/.test(value[begin - 1]!))
           && (end === value.length || /\s/.test(value[end]!))
@@ -590,8 +580,6 @@ export function inputCommands(options: InputCommandsOptions): AgentCapabilityDef
         return false
       }
       while (cursor <= text.length) {
-        // Each registered command can credit growth or a new rewrite stage only once.
-        // Repeated or alternating recursive handlers cannot keep raising the allowance.
         if (budgetText !== undefined && text !== budgetText) {
           const nextCounts = getInvocationCounts(text)
           const previousCounts = getInvocationCounts(budgetText)
@@ -604,10 +592,7 @@ export function inputCommands(options: InputCommandsOptions): AgentCapabilityDef
             const advancesStage = nextOwnRuns < previousOwnRuns && nextRuns - nextOwnRuns > previousRuns - previousOwnRuns
             const finiteStage = nextOwnRuns === 0 && addedRuns > 0
             const ownGrowth = nextOwnRuns > previousOwnRuns && !creditedGrowth.has(budgetCommand)
-            // Only record transitions into rewritten command tokens. Unchanged
-            // siblings can move when a replacement changes the prompt length.
             let nextInvocation = findInputCommandInvocation(text, trigger, commands, cursor)
-            // Channel-skipped tokens must not hide the next executable rewrite.
             // SAFETY: Parsed invocations are registered command names.
             while (nextInvocation && !commandAllowsCurrentChannel(commands[nextInvocation.name]!, context as AgentCapabilityRuntimeContext)) {
               nextInvocation = findInputCommandInvocation(text, trigger, commands, nextInvocation.end)
@@ -624,12 +609,9 @@ export function inputCommands(options: InputCommandsOptions): AgentCapabilityDef
                 end--
               }
               changedRange = { start, end }
-              // The changed separator can reveal a command in the unchanged suffix.
               revealsBoundaryCommand = previousEnd > 0 && !/\s/.test(budgetText[previousEnd - 1]!)
                 && end > 0 && /\s/.test(text[end - 1]!)
             }
-            // Every generated child must decrease the numeric measure. Checking
-            // only the first child misses a recursive sibling with unchanged depth.
             let finiteSameCommandGrowth = false
             const depth = inputCommandNumericDepth(budgetArgs)
             if (depth !== undefined && budgetCommand === nextInvocation?.name && budgetInvocationRange) {
@@ -641,7 +623,6 @@ export function inputCommands(options: InputCommandsOptions): AgentCapabilityDef
                   replacementRange = { start: prefix.length, end: text.length - suffix.length }
                 }
               }
-              // For broader input mutations, check the whole input conservatively.
               const replacement = replacementRange ? text.slice(replacementRange.start, replacementRange.end) : text
               let child = findInputCommandInvocation(replacement, trigger, commands)
               finiteSameCommandGrowth = child !== undefined
@@ -665,11 +646,8 @@ export function inputCommands(options: InputCommandsOptions): AgentCapabilityDef
             const nextDepth = inputCommandNumericDepth(nextInvocation?.args)
             let advancesNumericStage = Boolean(
               budgetDepth !== undefined && nextDepth !== undefined && nextDepth < budgetDepth
-              // Same-command fan-out must decrease every child, including siblings.
               && (nextInvocation?.name !== budgetCommand || finiteSameCommandGrowth || generatedNumericDecrease),
             )
-            // Keep every generated edge after leading commands finish and are removed.
-            // A cyclic edge can receive credit once, but cannot renew it indefinitely.
             let graphCreditBlocked = false
             if (budgetDepth !== undefined && budgetDepth > MAX_NUMERIC_EXPANSION_DEPTH) {
               graphCreditBlocked = true
@@ -746,7 +724,6 @@ export function inputCommands(options: InputCommandsOptions): AgentCapabilityDef
             if (!graphCreditBlocked && !numericTransitionBlocked && (!nextInvocation || cycleDetected || advancesNumericStage
               || !blockedTransitions.has(`${budgetCommand}->${nextInvocation.name}`))
               && (finiteStage || advancesStage || ownGrowth || finiteSameCommandGrowth || advancesNumericStage)) {
-              // Credit the rewritten invocation too, which may consume the base allowance.
               maxRuns += (addedRuns > 0 ? addedRuns : nextRuns) + 1
               if (ownGrowth) creditedGrowth.add(budgetCommand)
             }
@@ -805,8 +782,6 @@ export function inputCommands(options: InputCommandsOptions): AgentCapabilityDef
           const nextText = `${text.slice(0, range.start)}${replacement}${text.slice(range.end)}`
           if (budgetText === text && nextText !== text) {
             budgetReplacementRange = { start: range.start, end: range.start + replacement.length }
-            // The invocation has whitespace boundaries, so only its replacement
-            // can add or remove commands. Preserve counts for unchanged siblings.
             const previousCounts = getInvocationCounts(text)
             const replacementCounts = countInputCommandInvocations(replacement, trigger, commands)
             const byName = new Map(previousCounts.byName)
@@ -874,9 +849,6 @@ export function inputCommands(options: InputCommandsOptions): AgentCapabilityDef
           target = getInputCommandTarget(input)
           if (!target) return
           text = target.text
-          // Preserve recursive tracking while a remaining sibling can re-enter
-          // the active lineage. Reset only at a proven independent boundary,
-          // after the hook has had a chance to mutate the input.
           if (!canReenterLineage(text)) {
             transitionLineage = []
             blockedTransitions.clear()

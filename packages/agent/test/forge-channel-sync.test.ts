@@ -83,7 +83,6 @@ const url = "https://app.example.com/_vitehub/agents/reviewer/webhooks/code"
 const fetcher = vi.fn<typeof fetch>(async () => { throw new Error("Unexpected network request") })
 const context = createRuntimeContext({ capabilities: {}, runtime: "unknown", runtimeConfig: {} }) as AgentCallbackContext
 const events: EventKind[] = ["comment", "review", "review_comment", "state_change"]
-// Forgejo options are the subset that both Channels accept.
 const options: ForgejoChannelOptions = {
   token, webhookSecret: secret, sync: { repositories: ["platform/api", "platform/web"] },
   pullRequest: { reconcile: { mentions: ["@review-bot"] } },
@@ -303,11 +302,9 @@ it.each(hosts)("round trips %s subscriptions through the real client and CLI tra
     requests.push(request.clone())
     if (request.method === "GET") return Response.json(stored ? [stored] : [])
     const body = await request.json() as Record<string, unknown>
-    // GitLab enables push events by default when the create request does not set the flag.
     const defaults = host === "gitlab" && request.method === "POST" ? { push_events: true } : {}
     if (host === "forgejo") {
       const requested = body.events as string[]
-      // The host accepts a review group, not individual review delivery names.
       body.events = expandForgejo(requested.filter(event => !subscriptions.forgejo.review.includes(event)))
     }
     stored = { id: 1, ...defaults, ...stored, ...body }
@@ -369,7 +366,6 @@ it("repairs Forgejo form hooks and verifies the content type after applying", as
   const update = factory.webhooks.update
   factory.webhooks.update = async (ref, input) => {
     const hook = await update(ref, input)
-    // The fake returns copies, so change the stored hook that the next read returns.
     factory.store.webhooks[0]!.contentType = "form"
     return { ...hook, contentType: "form" }
   }

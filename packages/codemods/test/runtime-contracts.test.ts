@@ -19,7 +19,6 @@ describe("runtime-contracts", () => {
     expect(ownerEntries).toContain('import { invalidateWorkspaceStore } from "@vite-hub/workspace/runtime"')
     for (const edit of run.result.edits) {
       const { after } = edit
-      // This codemod edits files and never deletes one.
       if (after === null) throw new Error(`runtime-contracts deleted ${edit.path}`)
       expect(edit.before).toBe(await readFile(join(input, edit.path), "utf8"))
       await expect(after).toMatchFileSnapshot(join(fixture, "output", edit.path))

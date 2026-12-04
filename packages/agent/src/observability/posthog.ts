@@ -57,8 +57,6 @@ export function posthog(options: PostHogExporterOptions): ObservabilityExporter 
     }
   }
 
-  // captureImmediate in SDK 6 reports transport failures only as events. Preserve its
-  // exception parser while requiring an acknowledgement for durable reports.
   class AcknowledgedPostHog extends PostHog {
     override captureImmediate(message: Parameters<PostHog["captureImmediate"]>[0]) { return acknowledged(message) }
   }

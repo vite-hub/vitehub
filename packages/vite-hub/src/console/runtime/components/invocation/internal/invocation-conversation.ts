@@ -72,8 +72,6 @@ export function buildInvocationConversation(activities: readonly InvocationActiv
   };
 }
 
-// The input snapshot and the first driver input event use independent IDs.
-// Match only that initial pair, before any response or subsequent user turn.
 function withoutInitialDriverEcho(activities: readonly InvocationActivity[]): readonly InvocationActivity[] {
   const lastInput = activities.findLastIndex(activity => activity.attributes["message.origin"] === "invocation-input");
   const prompt = activities.find(activity => activity.attributes["message.trigger"] === true) ?? activities[lastInput];
@@ -165,7 +163,6 @@ function deliveryReceipt(activity: InvocationActivity): InvocationActivity {
   return {
     ...activity,
     attributes: Object.fromEntries(Object.entries(activity.attributes).filter(([key]) => key !== "channel.effect.content")),
-    // Unnamed journal records keep their generic notice; named notices follow the retained values.
     ...(truncatedAttributes ? { truncated: activity.truncated && truncatedAttributes.length > 0, truncatedAttributes } : {}),
   };
 }

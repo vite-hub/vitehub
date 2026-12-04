@@ -64,7 +64,6 @@ describe("mcp capability", () => {
       new Error("Invalid network configuration"),
       Object.assign(new Error("MCP client initialization was aborted", { cause: new TypeError("fetch failed") }), { name: "MCPClientError" }),
       Object.assign(new Error("Request timed out after 5ms"), { name: "MCPClientError", code: -32602 }),
-      // Configuration errors are the app's to fix, so they still stop the run.
       Object.assign(new Error("Access denied"), { code: "CONNECTIONS_DENIED" }),
       Object.assign(new Error("Unknown connection"), { code: "AGENT_R0082" }),
     ])("preserves hard rejection %#", async (error) => {

@@ -78,7 +78,6 @@ async function seed(): Promise<void> {
   for (const [index, id] of terminalIds.entries()) await store.create(invocation(id, index + 2))
 }
 
-/** Waits for writes that the store queued, including background size retention. */
 async function settled(store: AgentInvocationStore): Promise<void> {
   await store.release("missing", "missing")
 }

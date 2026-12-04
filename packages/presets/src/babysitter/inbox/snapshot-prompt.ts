@@ -17,7 +17,6 @@ const commentProjection = (value: GitHubEvidence, head: unknown) => ({
   headRelation: headRelation(value.commit_id ?? value.commit?.oid, head),
 })
 
-/** Whitelist useful fields while retaining every comment and review body. */
 function projectSnapshotContext(snapshot: Snapshot) {
   const pr: Partial<GitHubPullRequestRecord> = snapshot.pr ?? {}
   const head = pr.head?.sha
@@ -33,7 +32,6 @@ function projectSnapshotContext(snapshot: Snapshot) {
     const state = thread.isResolved === true ? 'resolved' : thread.isResolved === false ? 'unresolved' : 'unknown'
     for (const value of commentsOf(thread)) {
       for (const id of ids(value)) resolution.set(id, { state, thread })
-      // GraphQL comment ids may differ from REST ids. Link either shape.
       const identities = ids(value)
       if (!identities.some(id => knownCommentIds.has(id))) {
         reviewComments.set(identities[0] ?? `thread:${reviewComments.size}`, value)
@@ -51,7 +49,6 @@ function projectSnapshotContext(snapshot: Snapshot) {
   }).sort((left, right) => resolutionPriority[left.resolution] - resolutionPriority[right.resolution]
     || currentHeadFirst(left, right)
     || timestamp(right.updatedAt ?? right.createdAt) - timestamp(left.updatedAt ?? left.createdAt))
-  // Only the newest run of each check is current. A passing check needs no output text; ciEvidence carries failure logs.
   const newestChecks = new Map<string, GitHubEvidence>()
   for (const value of Object.values(snapshot.checks)) {
     if (value.deleted || !head || value.head_sha !== head) continue
@@ -91,7 +88,6 @@ function projectSnapshotContext(snapshot: Snapshot) {
   }
 }
 
-/** Escape both element content and identifiers; repository data cannot create XML tags. */
 function escapeSnapshotXml(value: unknown): string {
   return String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;')
 }
@@ -101,8 +97,6 @@ function xmlElement(name: string, value: unknown): string {
   if (value === undefined || value === null) return `<${name} unknown="true"/>`
   if (Array.isArray(value)) return `<${name}>${value.map(item => xmlElement(collectionItems[name] ?? 'item', item)).join('')}</${name}>`
   if (typeof value === 'object') return `<${name}>${Object.entries(value).map(([key, item]) => xmlElement(key, item)).join('')}</${name}>`
-  // XML 1.0 cannot contain control codes or lone surrogates. Preserve them
-  // reversibly as a JSON string instead of stripping repository text.
   // eslint-disable-next-line no-control-regex
   if (typeof value === 'string' && /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uD800-\uDFFF\uFFFE\uFFFF]/u.test(value)) {
     return `<${name} encoding="json-string">${escapeSnapshotXml(JSON.stringify(value))}</${name}>`

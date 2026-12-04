@@ -1,9 +1,3 @@
-/**
- * Removed docs pages and the page that now owns their content.
- * Keep each entry: published package versions and external sites link to these URLs.
- */
-
-/** Server Primitive pages that moved from `/docs/server-primitives/<id>` to their own product section. */
 const movedServerPrimitives = [
   "auth",
   "blob",
@@ -26,7 +20,6 @@ const movedServerPrimitives = [
   "realtime",
 ];
 
-/** Capability pages that now live inside the product section of the primitive they expose. */
 const primitiveCapabilities = {
   "blob": "blob",
   "browser": "browser",
@@ -40,7 +33,6 @@ const primitiveCapabilities = {
   "workspace-shell": "workspace",
 } satisfies Record<string, string>;
 
-/** Concept and AI resource pages that moved into the Start section as groups. */
 const startGroups = {
   "ai-resources": ["agent-instructions-skills", "markdown-pages", "mcp-server"],
   "concepts": [
@@ -54,7 +46,6 @@ const startGroups = {
   ],
 } satisfies Record<string, string[]>;
 
-/** Capability pages that have no primitive and moved under the Agents section. */
 const agentCapabilities = {
   "access": "access",
   "chat": "chat",
@@ -96,7 +87,6 @@ const movedLearningPages = new Map(Object.entries({
   "/docs/getting-started/ai-resources/agent-instructions-skills": "/docs/getting-started/ai-resources",
 }));
 
-/** Diagnostic code pages that moved with their package to its own section. Published packages link to the old pages. */
 const movedDiagnostics = {
   gateways: { from: "agents", codes: Array.from({ length: 12 }, (_, index) => `gateways_r${String(index + 1).padStart(4, "0")}`) },
   forge: {
@@ -178,14 +168,12 @@ export const docsPageRedirects = {
   "/docs/server-primitives/env-bridge": "/docs/env/bridge",
   "/docs/ui/chat-prompt": "/docs/ui/prompt-input",
   "/docs/ui/session": "/docs/ui/chat-session",
-  // The Agent Invocation views moved from @vite-hub/ui into the Console.
   ...Object.fromEntries(["capability-inspector", "invocation", "invocation-inspector", "invocation-list", "timeline", "blocks/invocation-dashboard"].map(page => [`/docs/ui/${page}`, "/docs/console/agents"])),
   ...Object.fromEntries(movedServerPrimitives.map(id => [`/docs/server-primitives/${id}`, `/docs/${id}`])),
   ...Object.fromEntries(Object.entries(primitiveCapabilities).map(([id, section]) => [`/docs/capabilities/${id}`, id === "schedule" ? "/docs/schedule" : `/docs/${section}/agent-capability`])),
   ...Object.fromEntries(Object.entries(agentCapabilities).map(([id, page]) => [`/docs/capabilities/${id}`, `/docs/agents/capabilities/${page}`])),
   ...Object.fromEntries(Object.entries(startGroups).flatMap(([dir, pages]) => pages.map(page => [`/docs/${dir}/${page}`, movedLearningPages.get(`/docs/getting-started/${dir}/${page}`) || `/docs/getting-started/${dir}/${page}`]))),
   ...Object.fromEntries(movedLearningPages),
-  // Decisions was renamed to Choices.
   ...Object.fromEntries(["", "/get-started", "/concepts", "/client", "/recipes", "/server-api", "/limits-and-errors", "/diagnostics"].map(page => [`/docs/decisions${page}`, `/docs/choices${page}`])),
   ...Object.fromEntries(Object.entries(movedDiagnostics).flatMap(([section, { from, codes }]) => codes.map(code => [`/docs/${from}/diagnostics/${code}`, `/docs/${section}/diagnostics/${code}`]))),
 } satisfies Record<string, string>;
@@ -300,7 +288,6 @@ export const docsLegacyFragmentRedirects = {
     "connect-an-agent": "/docs/mcp/get-started#connect-an-agent",
     "inspect-the-tools": "/docs/mcp/get-started#inspect-the-tools",
   },
-  // The CLI page moved to its own section and split into one page per command group. The old page redirect keeps the hash.
   "/docs/cli": {
     "sign-in-to-a-console": "/docs/cli/project",
     "pull-env-values-from-a-console": "/docs/cli/project",
@@ -637,7 +624,6 @@ export function createDocsRedirectRouteRules(redirects: Record<string, string> =
   for (const [from, to] of Object.entries({
     "/blog": "/learn",
     "/guides": "/learn",
-    // Decisions was renamed to Choices.
     "/learn/decisions": "/learn/choices",
   })) {
     routeRules[from] = { redirect: { status: 301, to } };

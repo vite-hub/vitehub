@@ -1,7 +1,3 @@
-// Exports the ViteHub icon of each landing primitive to a standalone SVG file and writes the
-// README primitives table from the same landing data, so the README shows the icons of the docs and the Console.
-// Run `node docs/scripts/primitive-svgs.mjs` after you change an icon or a primitive.
-// `--check` fails when the committed files are out of date.
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,13 +13,11 @@ const tableStart = "<!-- primitives:start -->";
 const tableEnd = "<!-- primitives:end -->";
 const columns = 4;
 
-// GitHub's muted text, so the icons match the README in both themes.
 const themeStyle = `<style>
 svg { color: #59636e; }
 @media (prefers-color-scheme: dark) { svg { color: #9198a1; } }
 </style>`;
 
-/** Returns the SVG file contents for each primitive, keyed by repository path. */
 export async function renderPrimitiveSvgs() {
   const files = new Map();
   for (const primitive of landingPrimitives) {
@@ -38,7 +32,6 @@ export async function renderPrimitiveSvgs() {
   return files;
 }
 
-/** Returns the README table of primitives, between its start and end markers. */
 export function renderPrimitivesTable() {
   const cells = landingPrimitives.map((primitive) =>
     `    <td width="${100 / columns}%" valign="top"><a href="https://vitehub.dev${primitive.to}"><img src="${svgDirectory}/${primitive.id}.svg" alt="" height="24"><br><b>${primitive.name}</b></a><br>${primitive.description}</td>`);

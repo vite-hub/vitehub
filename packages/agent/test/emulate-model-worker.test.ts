@@ -9,7 +9,6 @@ import { expect, it } from "vitest"
 
 const handler = fileURLToPath(new URL("./fixtures/emulate-production/check.ts", import.meta.url))
 
-// A Cloudflare Worker sets no NODE_ENV, so the guard must read the build mode that Nitro writes into the bundle.
 it("fails VITEHUB_MODELS=emulate in a production Worker without NODE_ENV", async () => {
   const root = await mkdtemp(join(tmpdir(), "vitehub-emulate-worker-"))
   try {

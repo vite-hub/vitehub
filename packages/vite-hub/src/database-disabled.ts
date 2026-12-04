@@ -10,7 +10,6 @@ const databasePluginName = "@vite-hub/database/vite"
 const disabledWorkspaceDatabaseId = "\0vite-hub/workspace-database-disabled"
 
 interface DisabledDatabaseState {
-  /** Another integration, such as a direct hubDatabase() or the Database Nuxt module, provides Database. */
   databasePlugin?: DatabasePlugin
   databaseOption?: unknown
   explicitlyDisabled: boolean
@@ -103,14 +102,12 @@ function hasDatabasePlugin(state: DisabledDatabaseState): boolean {
 }
 
 function hasDatabaseDefinitions(state: DisabledDatabaseState): boolean {
-  // Without the Database package, the app has no Database Definitions to ignore.
   const databaseConfig = ownerModules.databaseConfig
   if (!databaseConfig) return false
   try {
     return databaseConfig.discoverDatabaseDefinitions(state.root, { serverDirs: state.serverDirs }).length > 0
   }
   catch {
-    // Invalid Definition layouts still show that the project defines a Database.
     return true
   }
 }

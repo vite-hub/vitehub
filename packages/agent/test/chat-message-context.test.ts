@@ -12,7 +12,6 @@ import type { AgentChannelDefinition } from "../src/index.ts"
 type Prompt = Array<{ content: string | Array<{ text?: string, type: string }>, role: string }>
 type MessageOptions = NonNullable<Parameters<typeof telegram>[0]>["messages"]
 
-// 18:06:29 in Stockholm on 13 October 2026 is 16:06:29 UTC.
 const at = (hour: number, minute: number, second = 0) => Date.UTC(2026, 9, 13, hour - 2, minute, second) / 1_000
 const user = { first_name: "Max", id: 42, is_bot: false }
 const bot = { first_name: "Calories", id: 7, is_bot: true }
@@ -28,7 +27,6 @@ function turns(prompt: Prompt, role = "user") {
   })
 }
 
-// Chat state outlives each handler, so every harness uses its own chat and update ids.
 let nextChatId = 1_000
 let nextUpdateId = 1
 let nextBotMessageId = 200_000
@@ -52,7 +50,6 @@ function promptModel(prompts: Prompt[], answer: (prompt: Prompt) => string = () 
       const parts = [
         { type: "stream-start", warnings: [] },
         { id: "text-1", type: "text-start" },
-        // One character per chunk, so a header line arrives in many pieces.
         ...[...answer(options.prompt)].map(delta => ({ delta, id: "text-1", type: "text-delta" })),
         { id: "text-1", type: "text-end" },
         {
@@ -110,7 +107,6 @@ function telegramHarness(messages: MessageOptions = {}, answer?: (prompt: Prompt
     if (url.includes("/sendMessage") || url.includes("/sendRichMessage") || url.includes("/editMessage") || url.includes("/editRichMessage")) {
       const body = JSON.parse(String(init?.body)) as Record<string, unknown>
       const rich = body.rich_message as { markdown?: string } | undefined
-      // A streamed reply edits the message that it sent first.
       if (url.includes("/edit")) replies.pop()
       replies.push(String(rich?.markdown ?? body.text))
       return Response.json({
@@ -215,7 +211,6 @@ describe("chat trigger message context", () => {
   })
 
   it.each(["\n", " "])("removes the header and reply line that the model copies into its answer (separator %j)", async (separator) => {
-    // The model starts its answer with the lines it read before the user message.
     const echo = (answer: string) => (prompt: Prompt) => {
       const lines = turns(prompt).at(-1)!.text.split("\n")
       return `${lines.filter(line => line.startsWith("[") || line.startsWith("↪")).join("\n")}${separator}${answer}`
@@ -255,7 +250,6 @@ describe("chat trigger message context", () => {
   })
 
   it("sends the newest history photos to a provider Driver when maxImages is not set", async () => {
-    // A provider Driver that records the messages of each turn instead of starting Codex.
     const turnMessages: Array<Array<{ parts?: Array<{ type: string }>, role: string }>> = []
     const driver = {
       ...codexDriver(),
@@ -281,7 +275,6 @@ describe("chat trigger message context", () => {
     }
 
     expect(await historyImages()).toEqual([0, 1, 1, 1, 1, 0])
-    // An explicit value still wins.
     expect(await historyImages(0)).toEqual([0, 0, 0, 0, 0, 0])
   })
 

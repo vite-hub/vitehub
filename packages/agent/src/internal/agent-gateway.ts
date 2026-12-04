@@ -15,9 +15,6 @@ import type { AgentProviderCredentialContext, BuiltInAgentDriverName } from "../
 const codexProviderId = "vitehub"
 const codexApiKeyEnvironment = "VITEHUB_GATEWAY_API_KEY"
 const gatewayProviderId = "vitehub"
-// A gateway can answer 200 and then relay an upstream error, such as `server_is_overloaded`.
-// Codex then sees a stream that closes before `response.completed`, and only Codex can retry it.
-// Its default of 5 retries backs off for about 6 seconds in total; 10 backs off for about 3.5 minutes.
 const codexGatewayStreamRetries = 10
 
 export interface ResolvedAgentDriverGateway {
@@ -127,11 +124,9 @@ function claudeGateway({ apiKey, auth, baseURL, headers }: AiGatewayResolvedRout
   return {
     environment: {
       ANTHROPIC_BASE_URL: baseURL,
-      // Claude Code prefers ANTHROPIC_API_KEY when it is non-empty, so set only the variable for the selected header.
       ...(auth === "x-api-key"
         ? { ANTHROPIC_API_KEY: apiKey, ANTHROPIC_AUTH_TOKEN: "" }
         : { ANTHROPIC_API_KEY: "", ANTHROPIC_AUTH_TOKEN: apiKey }),
-      // Own this variable even without extra headers, just like the authentication variables.
       ANTHROPIC_CUSTOM_HEADERS: headers.map(([name, value]) => `${name}: ${value}`).join("\n"),
     },
   }

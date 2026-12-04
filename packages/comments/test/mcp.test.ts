@@ -16,7 +16,6 @@ import type { H3Event } from "h3"
 
 function event(headers: Record<string, string> = {}): H3Event {
   const event = { req: new Request("http://site.test/_vitehub/comments/session", { headers }), res: { headers: new Headers() } }
-  // The Console sets Standard Context before it passes the event to a tool, as the ViteHub Nitro plugin does.
   installStandardContext(event)
   return event as unknown as H3Event
 }
@@ -219,7 +218,6 @@ describe("Comments MCP tools", () => {
     const request = event({ "x-person": "ada" })
     await api.fetch(request.req)
     expect((await tool.call({}, { user: { id: "other" }, event: request })).isError).toBeUndefined()
-    // The HTTP session checks read, comment, resolve, and delete; the tool checks read again.
     expect(seen).toEqual([ada, ada, ada, ada, ada])
     expect((await tool.call({}, { user: ada, event: event() })).isError).toBe(true)
   })
@@ -302,7 +300,6 @@ describe("Comments MCP tools", () => {
     expect(read.text).toContain("Files: app/components/PricingCard.vue")
     expect(read.text).toContain("Ada, ")
 
-    // An agent learns which part of the element an area marks, and which files a message carries.
     const [, area] = await comments.create({ page: "/pricing", anchor: { kind: "area", selector: "iframe", x: 5, y: 4, width: 973, height: 977 }, body: "Too busy", attachments: ["comments/shot.png"], author: ada })
     const areaText = (await call("comments_get_thread", { id: area!.id })).text
     expect(areaText).toContain("Anchor: an area of iframe, 97.3% wide and 97.7% high, from 0.5% left and 0.4% top of its box")

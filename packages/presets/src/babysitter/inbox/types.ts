@@ -9,7 +9,6 @@ const timestampFields = {
 }
 const reference = v.object({
   sha: v.optional(v.string()), ref: v.optional(v.string()),
-  // Keep owner and default_branch: stack and merge decisions read them.
   repo: v.nullish(v.looseObject({ full_name: v.string(), default_branch: v.optional(v.string()), owner: v.nullish(v.looseObject({ login: v.optional(v.string()) })) })),
 })
 const pullRequestSchema = v.looseObject({
@@ -64,12 +63,10 @@ const evidenceSchema = v.looseObject({
   head_sha: v.optional(v.string()), sha: v.optional(v.string()), context: v.optional(v.string()),
   description: v.nullish(v.string()), details_url: v.nullish(v.string()), target_url: v.nullish(v.string()),
   performed_via_github_app: v.nullish(v.looseObject({ id: v.number() })),
-  // Required checks can bind a context to an app ID.
   app: v.nullish(v.looseObject({ slug: v.optional(v.string()), id: v.optional(v.number()) })),
   output: v.optional(v.object({ summary: v.nullish(v.string()), text: v.nullish(v.string()) })),
   pull_requests: v.optional(v.array(v.object({ number: v.pipe(v.number(), v.integer(), v.minValue(1)) }))),
   commit_id: v.optional(v.string()), original_commit_id: v.optional(v.string()),
-  // A GraphQL review names its commit by `oid`. A status delivery carries the REST commit, with `sha` and no `oid`.
   commit: v.nullish(v.looseObject({ oid: v.optional(v.string()) })),
   pull_request_review_id: v.optional(v.number()), in_reply_to_id: v.optional(v.number()),
   path: v.optional(v.string()), line: v.nullish(v.number()), original_line: v.nullish(v.number()),

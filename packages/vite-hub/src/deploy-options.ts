@@ -23,7 +23,6 @@ export interface DeployOptions {
 }
 
 function checkPath(path: string): string {
-  // A path on the deployed origin: no other origin, no protocol-relative URL, and no white space.
   if (!path.startsWith("/") || path.startsWith("//") || /\s/u.test(path)) throw viteHubErrorDiagnostics.VITE_HUB_DEPLOY_CHECK_INVALID({ value: JSON.stringify(path) })
   return path
 }

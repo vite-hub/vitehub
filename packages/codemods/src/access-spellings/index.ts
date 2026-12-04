@@ -14,13 +14,11 @@ import type { Codemod, CodemodContext, CodemodResult, FileEdit, FollowUp } from 
 
 type Kind = "mcp" | "realtime"
 
-/** The define functions whose options object changed its access key, by the modules that export them. */
 const defines = new Map<string, { kind: Kind, sources: readonly string[] }>([
   ["defineRealtime", { kind: "realtime", sources: ["vite-hub/realtime", "@vite-hub/realtime"] }],
   ...["defineMcpTool", "defineMcpPrompt", "defineMcpResource"].map(name => [name, { kind: "mcp" as const, sources: ["vite-hub/mcp", "@vite-hub/mcp"] }] as const),
 ])
 
-/** Files whose default export is a definition, also as a plain object. */
 const definitionFiles: ReadonlyArray<readonly [RegExp, Kind]> = [
   [/(?:^|\/)server\/realtime\/.+$/, "realtime"],
   [/(?:^|\/)server\/mcp\/(?:tools|prompts|resources)\/.+$/, "mcp"],
@@ -39,7 +37,6 @@ interface FileContext {
   changed: number
 }
 
-/** The local names of the define functions that the file imports. Nuxt auto-imports `defineRealtime`, so a free name counts too. */
 function defineOf(program: File, resolve: (node: Identifier) => Identifier | undefined): (callee: Node) => Kind | undefined {
   const imported = new Map<Identifier, Kind>()
   for (const statement of program.program.body) {
@@ -74,7 +71,6 @@ function readRule(context: FileContext, object: ObjectExpression, legacy: "auth"
   return rule
 }
 
-/** Removes one property and the comma that separates it from its neighbor. */
 function remove(context: FileContext, object: ObjectExpression, entry: ObjectProperty) {
   const index = object.properties.indexOf(entry)
   const next = object.properties[index + 1]
@@ -85,13 +81,11 @@ function remove(context: FileContext, object: ObjectExpression, entry: ObjectPro
   context.changed++
 }
 
-/** `auth: true` becomes `authorize: true`. Next to `authorize()`, `auth: true` needs a person: the callback now also runs signed out. */
 function rewriteRealtime(context: FileContext, object: ObjectExpression) {
   const auth = readRule(context, object, "auth", "authorize")
   if (!auth) return
   const value = auth.value
   if (value.type === "BooleanLiteral" && !value.value) {
-    // `auth: false` was the default. An `authorize()` callback already ran for signed-out callers with it.
     remove(context, object, auth)
     return
   }
@@ -110,7 +104,6 @@ function rewriteRealtime(context: FileContext, object: ObjectExpression) {
   context.changed++
 }
 
-/** `public: true` becomes `access: "public"`, and `public: false` goes away. */
 function rewriteMcp(context: FileContext, object: ObjectExpression) {
   const flag = readRule(context, object, "public", "access")
   if (!flag) return

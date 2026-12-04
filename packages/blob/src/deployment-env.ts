@@ -11,7 +11,6 @@ function entry(names: readonly string[], required: boolean, secret = true): Depl
   return { names, required, secret, hasDefault: false, owners }
 }
 
-// The names that the drivers read when the config left a credential to the env. They match `config.ts` and the drivers.
 export const r2CredentialNames = {
   accountId: ["R2_ACCOUNT_ID", "CLOUDFLARE_R2_ACCOUNT_ID", "CLOUDFLARE_ACCOUNT_ID"],
   accessKeyId: ["R2_ACCESS_KEY_ID", "CLOUDFLARE_R2_ACCESS_KEY_ID"],
@@ -27,11 +26,9 @@ function storeEntries(store: ResolvedBlobStoreConfig, host: DeploymentEnvContext
   switch (store.driver) {
     case "vercel": {
       if (!isMaskedBlobRuntimeValue(store.token)) return []
-      // A token in the config reads only `BLOB_READ_WRITE_TOKEN`. Else Vercel OIDC with `BLOB_STORE_ID` comes first.
       return [entry(store.tokenFromConfig ? ["BLOB_READ_WRITE_TOKEN"] : ["BLOB_STORE_ID", "BLOB_READ_WRITE_TOKEN"], true)]
     }
     case "cloudflare": {
-      // The binding does not use the HTTP credentials. The driver reads them for signed URLs, or without a binding.
       const required = host !== "cloudflare"
       return [
         ...(!store.accountId || isMaskedBlobRuntimeValue(store.accountId) ? [entry(r2CredentialNames.accountId, required)] : []),
@@ -43,10 +40,8 @@ function storeEntries(store: ResolvedBlobStoreConfig, host: DeploymentEnvContext
         ? [entry([secretEnv[option]], true)]
         : isMaskedBlobRuntimeValue(store[option]) ? [entry(minioCredentialNames[option], true)] : [])
     case "fs":
-      // Signed links of an `fs` store use a key derived from `VITEHUB_SECRET`.
       return [entry(["VITEHUB_SECRET"], false)]
     default:
-      // A credential that the config read from env is in `secretEnv`, and the driver needs it.
       return Object.values(secretEnv).map(name => entry([name], true))
   }
 }

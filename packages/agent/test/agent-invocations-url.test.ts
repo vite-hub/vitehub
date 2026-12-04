@@ -25,10 +25,6 @@ interface Call {
   url: string
 }
 
-/**
- * A local app. `console` answers the Console RPC at `<app>/_vitehub/rpc`. Without it, the app has no Console, as with a
- * standalone `hubAgent()` dev server, and only the old local endpoints answer.
- */
 function localApp(options: { console?: (operation: string) => unknown, root?: string, serverId?: string } = {}) {
   const calls: Call[] = []
   const fetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {

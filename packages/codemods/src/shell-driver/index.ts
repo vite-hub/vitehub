@@ -16,7 +16,6 @@ const shellModules = ["@vite-hub/shell", "vite-hub/shell"]
 const justBashModules = ["@vite-hub/shell/providers/just-bash", "vite-hub/shell/providers/just-bash"]
 const workspaceModules = ["@vite-hub/workspace", "vite-hub/workspace"]
 
-/** Shell exports that say driver now, by the module that exports them. */
 const renamedExports = new Map<string, ReadonlyMap<string, string>>([
   ...shellModules.map(source => [source, new Map([["ShellExecutionProvider", "ShellDriver"]])] as const),
   ...justBashModules.map(source => [source, new Map([
@@ -28,13 +27,11 @@ const renamedExports = new Map<string, ReadonlyMap<string, string>>([
 interface RenamedKey {
   name: string
   sources: readonly string[]
-  /** The index of the options object in the call. */
   argument: number
   from: string
   to: string
 }
 
-/** Calls whose options object renamed the key that selects the Shell driver. */
 const renamedKeys: readonly RenamedKey[] = [
   { name: "createShellRuntime", sources: shellModules, argument: 0, from: "provider", to: "driver" },
   { name: "createWorkspaceTools", sources: workspaceModules, argument: 1, from: "executionProvider", to: "shellDriver" },
@@ -46,7 +43,6 @@ const needle = /\bShellExecutionProvider\b|\bcreateJustBashProvider\b|\bJustBash
 
 interface Imported {
   source: string
-  /** The exported name, or `undefined` for a namespace import. */
   name?: string
 }
 
@@ -57,9 +53,7 @@ interface FileContext {
   output: MagicString
   program: File
   resolve: ReturnType<typeof bindingResolver>
-  /** The import of each local declaration, by its declaring identifier. */
   imports: Map<Identifier, Imported>
-  /** Every name that the file declares, in any scope. A new name that is in it keeps the old local name. */
   declared: Set<string>
   changed: number
 }
@@ -76,7 +70,6 @@ function importSource(node: Node | null | undefined): string | undefined {
   return undefined
 }
 
-/** Static imports, and `const { name } = await import(...)` or `const module = await import(...)`. */
 function collectImports(program: File): Map<Identifier, Imported> {
   const imports = new Map<Identifier, Imported>()
   for (const statement of program.program.body) {
@@ -110,7 +103,6 @@ function declaredNames(program: File): Set<string> {
   return names
 }
 
-/** Renames every reference that resolves to `binding`. Shorthand properties and local exports keep their old names. */
 function renameReferences(context: FileContext, binding: Identifier, to: string) {
   const from = binding.name
   walk(context.program, (node, ancestors) => {
@@ -123,7 +115,6 @@ function renameReferences(context: FileContext, binding: Identifier, to: string)
   })
 }
 
-/** Renames imports, re-exports, namespace reads, and destructured dynamic imports of the renamed Shell exports. */
 function rewriteExports(context: FileContext) {
   const { program } = context
   for (const statement of program.program.body) {
@@ -150,7 +141,6 @@ function rewriteExports(context: FileContext) {
         overwrite(context, specifier.imported, to)
         continue
       }
-      // The imported and local names share one range. Overwrite it once, after the `type` modifier.
       const from = specifier.local.name
       context.output.overwrite(start(specifier.local), end(specifier.local), context.declared.has(to) ? `${to} as ${from}` : to)
       context.changed++
@@ -159,7 +149,6 @@ function rewriteExports(context: FileContext) {
   }
 
   walk(program, (node) => {
-    // `shell.createJustBashProvider()` and `Shell.ShellExecutionProvider` through a namespace import.
     const namespace = node.type === "MemberExpression" && !node.computed && node.object.type === "Identifier" ? { object: node.object, property: node.property }
       : node.type === "TSQualifiedName" && node.left.type === "Identifier" ? { object: node.left, property: node.right }
         : undefined
@@ -170,7 +159,6 @@ function rewriteExports(context: FileContext) {
       if (to) overwrite(context, namespace.property, to)
       return
     }
-    // `const { createJustBashProvider } = await import("vite-hub/shell/providers/just-bash")`.
     if (node.type === "VariableDeclarator" && node.id.type === "ObjectPattern") {
       const source = importSource(node.init)
       const renames = source ? renamedExports.get(source) : undefined
@@ -197,7 +185,6 @@ function rewritePattern(context: FileContext, pattern: ObjectPattern, renames: R
   }
 }
 
-/** The renamed-key entry of a call to an imported `createShellRuntime()` or `createWorkspaceTools()`. */
 function renamedKeyOf(context: FileContext, callee: Node): RenamedKey | undefined {
   const local = callee.type === "Identifier" ? callee
     : callee.type === "MemberExpression" && !callee.computed && callee.object.type === "Identifier" ? callee.object : undefined
@@ -208,7 +195,6 @@ function renamedKeyOf(context: FileContext, callee: Node): RenamedKey | undefine
   return renamedKeys.find(entry => entry.name === name && entry.sources.includes(imported.source))
 }
 
-/** Renames `provider` in `createShellRuntime({ provider })` and `executionProvider` in `createWorkspaceTools(input, { executionProvider })`. */
 function rewriteKeys(context: FileContext) {
   walk(context.program, (node) => {
     if (node.type !== "CallExpression") return
@@ -227,7 +213,6 @@ function rewriteKeys(context: FileContext) {
       }
       if (property.type !== "ObjectProperty" || keyName(property.key, property.computed) !== entry.from) continue
       if (property.shorthand) overwrite(context, property, `${entry.to}: ${context.code.slice(start(property.value), end(property.value))}`)
-      // `{ ["provider"]: driver }` and `{ "provider": driver }` keep their quotes, so the key stays a string.
       else if (property.key.type === "StringLiteral") overwrite(context, property.key, `${context.code[start(property.key)]}${entry.to}${context.code[start(property.key)]}`)
       else overwrite(context, property.key, entry.to)
     }

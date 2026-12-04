@@ -151,7 +151,6 @@ export function isAgentInvocationCancellationError(error: unknown, id?: string):
       const reasonId = errors.reasons.get(current)
       if (reasonId !== undefined && (id === undefined || reasonId === id)) return true
       pending.push(current.cause)
-      // Wrappers and aggregates may come from another realm; only the matched reason needs our identity.
       const children: unknown = current.errors
       if (Array.isArray(children)) pending.push(...children)
     } catch {

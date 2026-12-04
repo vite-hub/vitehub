@@ -145,15 +145,10 @@ function feature<TId extends FeatureId>(definition: Omit<FeatureDefinition<TId>,
 
 const sourceExtensions = ["ts", "mts", "js", "mjs", "cts", "cjs"] as const
 
-/** `<base>.<ext>` for each source extension. */
 function sourceFiles(base: string): string[] {
   return sourceExtensions.map(extension => `${base}.${extension}`)
 }
 
-/**
- * A starter for Definitions in `dir`, one `<name>.ts` file each. With `suffix`, the owner also discovers the Vite
- * form `src/<name>.<suffix>.ts`, and a Definition folder `<dir>/<name>/` when `folder` names its entry file.
- */
 function starter(dir: string, template: (name: string) => string, options: { suffix?: string, folder?: string } = {}): FeatureStarter {
   return {
     conflicts: name => [
@@ -279,14 +274,12 @@ export default defineAgent({
     docs: "/docs/console",
     hosts: everywhere("nitro", "Nitro"),
     id: "console",
-    // The Console app is hosted at console.vitehub.dev. The app serves only its Operations endpoint and MCP.
     packages: [],
     summary: "The Operations endpoint and MCP at `/_vitehub`, which the hosted Console at console.vitehub.dev and the CLI call.",
     title: "Console",
   }),
   database: feature({
     definition: {
-      // `src/database.ts` is also the Default Definition, and the owner rejects it beside Named Definitions.
       conflicts: name => [
         ...sourceFiles(`server/databases/${name}`).slice(1),
         ...sourceFiles(`server/databases/${name}/index`),
@@ -569,13 +562,10 @@ export function featurePackages(id: FeatureId, value: unknown, host: ViteHubHost
     const choice: unknown = value && typeof value === "object" && !Array.isArray(value) ? Reflect.get(value, key) : undefined
     return typeof choice === "string" ? choices[choice] ?? [] : []
   }))
-  // `observability.service` installs `useObservability()`, which `@vite-hub/agent` provides.
   if (id === "observability" && typeof options?.service === "string") selected.push("@vite-hub/agent")
   if (id === "observability" && options?.posthog) selected.push("posthog-node")
-  // A Sandbox Task loads its driver SDK at build time (Cloudflare) or at run time (Vercel). An explicit `driver` wins over the host's.
   const sandboxDriver = typeof options?.driver === "string" ? options.driver : host
   if (id === "sandboxTask" && (sandboxDriver === "vercel" || sandboxDriver === "cloudflare")) selected.push(sandboxDriverPackages[sandboxDriver])
-  // On Vercel, Queue and Workflow use the Vercel driver unless the app sets another `driver`.
   if ((id === "queue" || id === "workflow") && host === "vercel" && (options?.driver ?? "vercel") === "vercel") selected.push(...vercelProviderPackages[id])
   if (id === "email" && options?.driver === "smtp" && host !== "cloudflare") selected.push(...ownerCheckedPackages.email ?? [])
   if (id === "console" && enabled.includes("agent")) selected.push(...consoleFeaturePackages.agents)
@@ -594,10 +584,6 @@ export function isOwnerCheckedPackage(id: FeatureId, name: string): boolean {
 
 const sandboxDriverPackages = { cloudflare: "@cloudflare/sandbox", vercel: "@vercel/sandbox" } as const
 
-/**
- * The SDKs of the Vercel provider. Native Vercel Workflows also need `workflow` and `@workflow/builders`, but only
- * `@vite-hub/workflow` knows when a Workflow is native, so it checks those two itself.
- */
 const vercelProviderPackages = {
   queue: ["@vercel/queue", "@vercel/functions"],
   workflow: ["@vercel/functions"],

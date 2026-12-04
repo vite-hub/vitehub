@@ -51,7 +51,6 @@ function isAppPath(value: string): boolean {
   return /^\/(?![/\\])/.test(value)
 }
 
-/** The `auth` options of `vitehub()`: the `vitehub` key of a Nuxt config, the argument of `vitehub()`, or inline module options. */
 function authOptionProperties(program: File): ObjectProperty[] {
   const found: ObjectProperty[] = []
   const take = (object: Node | undefined) => {
@@ -68,7 +67,6 @@ function authOptionProperties(program: File): ObjectProperty[] {
   return found
 }
 
-/** Inserts `text` as the last property of `object`, on its own line when the object spans lines. */
 function appendProperties(output: MagicString, code: string, object: ObjectExpression, entries: string[]) {
   if (!entries.length) return
   const last = object.properties.at(-1)
@@ -104,7 +102,6 @@ function callbackOptions(callback: Extract<Node, { type: "ArrowFunctionExpressio
   return returns === 1 ? value : undefined
 }
 
-/** The options object of `defineAuth()`, or the one object its callback returns. */
 function definitionOptions(program: File): { object?: ObjectExpression, callback: boolean } {
   let result: { object?: ObjectExpression, callback: boolean } = { callback: false }
   walk(program, (node) => {
@@ -122,7 +119,6 @@ interface DefinitionEdit {
   signIn?: string
 }
 
-/** Moves `signIn.callbackURL` to `afterSignIn`, and writes `signIn` and `afterSignIn` from `redirects`. */
 function editDefinition(file: string, parsed: Parsed, moved: DefinitionEdit, followUps: FollowUp[]): string | undefined {
   const { code, program } = parsed
   const style = detectStyle(code, program)

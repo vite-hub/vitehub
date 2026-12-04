@@ -39,12 +39,7 @@ export interface AgentJournalPostgres {
 interface AgentInvocationsCliContext {
   env: NodeJS.ProcessEnv
   journalPostgres?: () => Promise<AgentJournalPostgres | undefined>
-  /** Project root that the Compatible Vite Development Server must serve. Defaults to the current directory. */
   rootDir?: string
-  /**
-   * The `file:` Agent State URL of the app config. Without `--database` and `VITEHUB_AGENT_INVOCATIONS_DATABASE_URL`,
-   * the journal is `agent-invocations.sqlite` next to it, as on the server.
-   */
   stateUrl?: string
   stderr: { write: (chunk: string | Uint8Array) => unknown }
   stdout: { write: (chunk: string | Uint8Array) => unknown }
@@ -63,14 +58,12 @@ export interface AgentInvocationsCliOptions {
 type Action = "capabilities" | "compact" | "delete" | "export" | "get" | "list" | "prune" | "tail" | "undo" | "usage" | "wait-idle" | "workspace"
 
 const actions = new Set<string>(["capabilities", "compact", "delete", "export", "get", "list", "prune", "tail", "undo", "usage", "wait-idle", "workspace"] satisfies Action[])
-/** Actions that read or rebuild the whole journal instead of one record. */
 const journalActions = new Set<string | undefined>(["capabilities", "compact", "export", "list", "prune", "usage", "wait-idle"])
 const consoleActions = new Set<string | undefined>(["capabilities", "workspace"])
 function isAction(value: string): value is Action {
   return actions.has(value)
 }
 
-/** Actions that can read the journal file selected by --database. */
 const fileActions = new Set<string | undefined>(["export", "get", "list", "tail", "usage", "wait-idle"])
 
 function readsJournalFile(parsed: ParsedArgs): boolean {
@@ -79,16 +72,10 @@ function readsJournalFile(parsed: ParsedArgs): boolean {
 
 interface ParsedArgs {
   action?: Action | "cancel"
-  /** export adds a compact activity trace. */
   activity: boolean
-  /** wait-idle only waits on this Agent's Invocations. */
-  /** export only prints this Agent's Invocations. */
   agent?: string
-  /** undo puts back this page change. */
   change?: string
-  /** The app URL from `--url`. Commands use the Console RPC under it. */
   console?: URL
-  /** cancel on a localhost app URL. When no Console answers there, the command uses the dev endpoint of that dev server. */
   consoleFallback?: boolean
   database?: string
   dryRun: boolean
@@ -98,26 +85,19 @@ interface ParsedArgs {
   interval: number
   json: boolean
   limit?: number
-  /** export includes every observation. */
   observations: boolean
-  /** Size limit for prune. Set by --max-size. */
   maxSize?: RetentionSizeLimit
-  /** Count limit for prune. Set by --max-records. */
   maxRecords?: number
   olderThanMs?: number
-  /** export only prints Invocations with this origin. */
   origin?: string
-  /** export only prints Invocations created at or after this ISO time. */
   since?: string
   status?: string
   tablePrefix?: string
   timeout?: number
   url: string
   search?: string
-  /** wait-idle ignores pending or running records last updated before this age. */
   staleAfter: number
   urlSet: boolean
-  /** How long wait-idle waits. `timeout` stays the request timeout. */
   waitTimeout: number
   window?: string
   workspace: { cursor?: string, history?: boolean, path?: string, ref?: string, revision?: string }
@@ -247,14 +227,12 @@ function duration(value: string, flag: string): number {
 }
 
 function size(value: string, flag: string): RetentionSizeLimit {
-  // A bare integer is a number of bytes, as in the maxSize option.
   const bytes = /^\d+$/.test(value.trim()) ? Number(value) : undefined
   const result = bytes !== undefined && Number.isSafeInteger(bytes) && bytes >= 1 ? { bytes } : parseRetentionSize(value)
   if (result === undefined) throw agentDiagnostics.AGENT_INVOCATIONS_SIZE_INVALID({ flag })
   return result
 }
 
-/** A positive duration. A bare integer is milliseconds, so `--interval 500` keeps working. */
 function milliseconds(value: string, flag: string): number {
   const result = /^\d+$/.test(value.trim()) ? Number(value) : duration(value, flag)
   if (!Number.isSafeInteger(result) || result <= 0) throw agentDiagnostics.AGENT_R0503({ message: `${flag} requires a positive duration such as 500, 5s, or 30m.` })
@@ -269,7 +247,6 @@ function formatDuration(value: number): string {
   return `${value}ms`
 }
 
-/** An age such as 7d, or an ISO date such as 2026-10-01. Returns the ISO time it selects. */
 function sinceTime(value: string): string {
   const time = /^\d+(?:ms|s|m|h|d|w)$/.test(value.trim())
     ? Date.now() - duration(value, "--since")
@@ -306,14 +283,12 @@ function parse(args: string[], env: NodeJS.ProcessEnv): ParsedArgs {
     json: false,
     observations: false,
     staleAfter: waitIdleDefaults.staleAfter,
-    // Without --url or this variable, useProjectDevServer() reads the dev server of the project.
     url: env.VITEHUB_AGENT_INVOCATIONS_URL || "",
     urlSet: false,
     waitTimeout: waitIdleDefaults.timeout,
     workspace: {},
   }
   const target: { timeout?: number, url: string } = { url: parsed.url }
-  // --timeout is the request timeout, except for wait-idle, where it is how long to wait.
   const actionOptionsWithValues = new Set(["--agent", "--url", "--server", "--database", "--table-prefix", "--older-than", "--max-size", "--max-records", "--status", "--timeout", "--interval", "--stale-after", "--origin", "--since", "--cursor", "--path", "--ref", "--revision", "--window", "--search"])
   let actionFromPositionals: Action | "cancel" | undefined
   for (let index = 0; index < args.length; index += 1) {
@@ -467,10 +442,6 @@ function isLoopbackHost(hostname: string): boolean {
   return hostname === "localhost" || hostname.endsWith(".localhost") || hostname === "127.0.0.1" || hostname === "[::1]"
 }
 
-/**
- * `--url` is the app URL, as in every `vitehub` command, so the command calls the Console RPC under it. A Console URL
- * (a `/_vitehub` path) fails with the app URL to pass instead.
- */
 function appUrl(value: string): { base: URL, loopback: boolean } {
   let url: URL
   try {
@@ -487,14 +458,12 @@ function appUrl(value: string): { base: URL, loopback: boolean } {
     throw agentDiagnostics.AGENT_R0503({ message: "--url must not contain credentials, a query, or a fragment. Set VITEHUB_CONSOLE_PRIVATE_KEY_<NAME> to sign the calls." })
   }
   const consolePath = /(?:^|\/)_vitehub(?:\/|$)/.exec(url.pathname)
-  // The RPC endpoint is under the app base.
   const base = consolePath ? url.pathname.slice(0, consolePath.index) : url.pathname
   url.pathname = base.endsWith("/") ? base : `${base}/`
   if (consolePath) throw agentDiagnostics.AGENT_R0503({ message: `--url is the app URL, not the Console URL. Pass --url ${displayUrl(url)}.` })
   return { base: url, loopback }
 }
 
-/** A URL without credentials, a query, or a fragment, for messages. */
 function displayUrl(value: string | URL): string {
   try {
     const url = new URL(value)
@@ -525,8 +494,6 @@ function parseInvocationDetail(value: unknown): AgentInvocationDetailResult {
     : agentDiagnostics.AGENT_R0509({ message: "Invocation inspection returned an invalid detail response." }))
 }
 
-/** Console RPC contract owned by `vite-hub/console`. Its tests drive this client against the real handler. */
-/** The Console returns at most 100 records per page. */
 const consolePageLimit = 100
 const consoleDefaultListLimit = 50
 
@@ -541,7 +508,6 @@ function hasConsoleCredentials(env: NodeJS.ProcessEnv): boolean {
   return Object.keys(env).some(name => name.startsWith("VITEHUB_CONSOLE_PRIVATE_KEY_") && Boolean(env[name]))
 }
 
-/** Send one Console RPC call. A failure becomes an error with the HTTP status and the Console message. */
 async function consoleCall<T>(target: ConsoleTarget, operation: string, input: Record<string, unknown>, parseResponse: ResponseParser<T>): Promise<T> {
   const url = new URL(operationRpcPath.slice(1), target.base)
   let outcome: OperationRpcOutcome<{ body: unknown, response: Response }>
@@ -570,7 +536,6 @@ async function consoleCall<T>(target: ConsoleTarget, operation: string, input: R
   }
   if (outcome.ok) return parseResponse(outcome.value)
   const { body: json, response } = outcome.answer
-  // Host middleware, such as the Console sign-in check, answers with the diagnostic body and no birpc reply.
   const failure: unknown = outcome.error ?? json
   const answered = outcome.error !== undefined || (isRuntimeRecord(json) && json.ok === false)
   const message = isRuntimeRecord(failure) && typeof failure.message === "string" && failure.message ? failure.message.replace(/\.$/, "") : undefined
@@ -581,7 +546,6 @@ async function consoleCall<T>(target: ConsoleTarget, operation: string, input: R
   if (status === 403) {
     throw agentDiagnostics.AGENT_R0511({ message: `Console denied the request with HTTP 403${message ? `: ${message}` : ""}.${hasConsoleCredentials(target.env) ? "" : ` ${operationCredentialHint}`}` })
   }
-  // A page, another JSON endpoint, or a missing route, not a Console reply. On localhost, cancel asks the dev endpoint instead.
   if (!answered && (!isRuntimeRecord(json) || status < 300 || status === 404 || status === 405)) {
     const error = agentDiagnostics.AGENT_R0511({ message: `${url.origin}${target.base.pathname} did not answer as a ViteHub app (HTTP ${status}). A production build answers only when \`vitehub()\` sets \`console\`. Pass the app URL of such a deployment.` })
     notConsoleAnswers.add(error)
@@ -595,13 +559,8 @@ async function consoleCall<T>(target: ConsoleTarget, operation: string, input: R
 
 type InvocationSummary = AgentInvocationListResult["invocations"][number]
 
-/** Errors of a URL where no ViteHub Console answered. */
 const notConsoleAnswers = new WeakSet<Error>()
 
-/**
- * cancel on a localhost app URL: its Console. When no Console answers, the command asks the dev endpoint of that dev
- * server, as it does without --url.
- */
 function appInvocationsTarget(consoleTarget: InvocationsTarget, local: () => InvocationsTarget): InvocationsTarget {
   let chosen: InvocationsTarget | undefined
   async function use<T>(call: (target: InvocationsTarget) => Promise<T>): Promise<T> {
@@ -626,7 +585,6 @@ function appInvocationsTarget(consoleTarget: InvocationsTarget, local: () => Inv
   }
 }
 
-/** Follow list cursors until `wanted` records pass `keep` or the pages end. A repeated cursor ends the read. */
 async function collectPages(
   readPage: (cursor: string | undefined, collected: number) => Promise<AgentInvocationListResult>,
   keep: (record: InvocationSummary) => boolean,
@@ -650,7 +608,6 @@ async function collectPages(
   return invocations.slice(0, wanted)
 }
 
-/** List through the Console. The Console has no status filter, so the CLI filters and follows cursors until it has enough records. */
 async function listConsoleInvocations(target: ConsoleTarget, wanted: number, statuses?: ReadonlySet<string>, agent?: string): Promise<InvocationSummary[]> {
   return await collectPages(async (cursor, collected) => {
     const input: Record<string, unknown> = { limit: Math.min(consolePageLimit, statuses ? consolePageLimit : wanted - collected) }
@@ -662,10 +619,8 @@ async function listConsoleInvocations(target: ConsoleTarget, wanted: number, sta
 
 interface InvocationsTarget {
   cancel: (id: string) => Promise<AgentInvocationCancelResult | undefined>
-  /** Read one record. Pass the previous count and cursor to receive only new observations when the server supports it. */
   detail: (id: string, observations?: { count: number, cursor: string }) => Promise<AgentInvocationDetailResult>
   list: () => Promise<AgentInvocationListResult>
-  /** Every record with one of these statuses, following list cursors to the end. */
   scan: (statuses: readonly string[], timeout?: number) => Promise<InvocationSummary[]>
   usage?: (query: AgentUsageQuery, period: AgentUsagePeriod) => Promise<AgentUsageSummary>
 }
@@ -680,7 +635,6 @@ function consoleInvocationsTarget(target: ConsoleTarget, parsed: ParsedArgs): In
     list: async () => ({
       invocations: await listConsoleInvocations(target, parsed.limit ?? consoleDefaultListLimit, parsed.status ? new Set([parsed.status]) : undefined, parsed.agent),
     }),
-    // One pass over the Console pages serves every status.
     scan: async (statuses, timeout) => {
       const requestTarget = timeout === undefined ? target : { ...target, timeout }
       return await listConsoleInvocations(requestTarget, Number.POSITIVE_INFINITY, new Set(statuses))
@@ -702,7 +656,6 @@ function parseUsageSummary(value: unknown): AgentUsageSummary {
   return value as unknown as AgentUsageSummary
 }
 
-/** Read a journal file through the same response parsers as an endpoint, so every target prints the same records. */
 async function journalFileTarget(parsed: ParsedArgs, context: AgentInvocationsCliContext): Promise<InvocationsTarget & { close: () => void }> {
   const database = journalDatabase(parsed, context)
   if (database.path === undefined) {
@@ -883,7 +836,6 @@ async function requestCancel(parsed: ParsedArgs, id: string, context: AgentInvoc
   if (!server) return
   const { url } = server
   const discovery = parseCancelDiscovery(server.discovery)
-  // Nuxt and plain Vite do not run Nitro in the Vite process, so the cancel cannot reach the application runtime.
   if (discovery.runtime !== "nitro") {
     context.stderr.write(`${typeof discovery.message === "string" ? discovery.message : agentInvocationsDevRuntimeUnavailableMessage}\n`)
     return
@@ -928,7 +880,6 @@ function cancelMessage(result: AgentInvocationCancelResult): string {
   return `${result.id} cancel requested`
 }
 
-/** What `invocations.undo` answers: the page put the value back, or why not. */
 interface PageUndoResult {
   ok: boolean
   change: string
@@ -974,7 +925,6 @@ function summary(record: AgentInvocationRecord | AgentInvocationListResult["invo
 }
 
 function writeRecord(context: AgentInvocationsCliContext, record: AgentInvocationRecord, json: boolean): void {
-  // The changes the Agent made on a person's page, from the `agent.page.change` observations.
   const { approvals, pageChanges } = invocationPageChanges(record.observations)
   if (json) context.stdout.write(`${JSON.stringify(pageChanges.length || approvals.length ? { ...record, approvals, pageChanges } : record, null, 2)}\n`)
   else {
@@ -988,10 +938,8 @@ function writeRecord(context: AgentInvocationsCliContext, record: AgentInvocatio
 
 interface JournalDatabase {
   authToken?: string
-  /** Location without credentials, query, or fragment. Safe to print. */
   label: string
   path?: string
-  /** Credentials from the URL and environment. Removed from every printed error. */
   secrets: string[]
   url: string
 }
@@ -1028,9 +976,7 @@ function journalDatabase(parsed: ParsedArgs, context: AgentInvocationsCliContext
     }
     return { ...token, label: `${location.protocol}//${location.host}${location.pathname === "/" ? "" : location.pathname}`, secrets, url: configured }
   }
-  // Without a URL of its own, the server puts the journal next to a `file:` State, which resolves from the working directory.
   const beside = configured ? undefined : agentJournalBesideState(context.stateUrl, context.env)
-  // Keep the URL encoded, so `%23` and `%3F` in the path stay path characters when the query and fragment split below.
   const besideUrl = beside && (beside.cwd ? new URL(beside.url.slice("file:".length), pathToFileURL(`${context.rootDir ?? process.cwd()}/`)).href : beside.url)
   const target = configured || besideUrl || resolve(root, defaultAgentInvocationsPath)
   const withoutFragment = target.split("#", 1)[0]!
@@ -1079,7 +1025,6 @@ async function withJournalStore<T>(parsed: ParsedArgs, context: AgentInvocations
   }
 }
 
-// Database clients can echo the connection URL or token. Print only the redacted location.
 function redactedJournalError(error: unknown, database: JournalDatabase): unknown {
   if (!(error instanceof Error)) return error
   let message = error.message.split(database.url).join(database.label)
@@ -1124,10 +1069,6 @@ function activeLine(record: InvocationSummary): string {
   return `${record.id} ${record.status} ${record.agentName || "-"} ${record.updatedAt}`
 }
 
-/**
- * Poll until no Invocation is pending or running. Records not updated for --stale-after are reported once and
- * do not block, because a crashed owner can leave a record running. A failed read after the first one is retried.
- */
 async function waitIdle(parsed: ParsedArgs, context: AgentInvocationsCliContext, target: InvocationsTarget, sleep: (milliseconds: number) => Promise<void>): Promise<number> {
   const deadline = Date.now() + parsed.waitTimeout
   const printed = { active: "", stale: "" }
@@ -1164,7 +1105,6 @@ async function waitIdle(parsed: ParsedArgs, context: AgentInvocationsCliContext,
           : `Idle: ${stale.length ? `only ${stale.length} stale Agent Invocation(s) remain pending or running` : "no pending or running Agent Invocations"}.\n`)
         return 0
       }
-      // Print when the set of active records or their status changes, not on every poll.
       const activeKey = active.map(record => `${record.id}:${record.status}`).join(" ")
       if (activeKey !== printed.active) {
         printed.active = activeKey
@@ -1188,11 +1128,6 @@ function observationAttributes(observations: readonly Observation[], name: strin
   return observations.flatMap(observation => observation.name === name ? [observation.attributes ?? {}] : [])
 }
 
-/**
- * One export line: the record without observations, plus the prompt, the final assistant text, and each Channel
- * delivery that the observations carry. `final` is the finish result text, or the final message deltas before finish.
- * `--activity` adds the compact activity trace, and `--observations` every observation.
- */
 function exportLine(record: AgentInvocationRecord, options: { activity: boolean, observations: boolean }) {
   const { cursor: _cursor, observations, ...invocation } = record
   const start = observationAttributes(observations, "agent.invocation.start")[0] ?? {}
@@ -1226,7 +1161,6 @@ function exportLine(record: AgentInvocationRecord, options: { activity: boolean,
   }
 }
 
-/** Print the matching Invocations as JSON Lines, oldest first. Filters run on the summaries before any record is read. */
 async function exportInvocations(parsed: ParsedArgs, context: AgentInvocationsCliContext, target: InvocationsTarget): Promise<number> {
   const records = (await target.scan(parsed.status ? [parsed.status] : [...invocationStatuses]))
     .filter(record => (parsed.origin === undefined || record.origin === parsed.origin)
@@ -1274,7 +1208,6 @@ function usageText(result: AgentUsageSummary): string {
   ].join("")
 }
 
-/** Applies --max-size and --max-records, and --older-than when it is given, with the store's own retention. */
 async function pruneByLimits(parsed: ParsedArgs, context: AgentInvocationsCliContext): Promise<number> {
   const retention: AgentRetentionPolicy = {
     maxAge: parsed.olderThanMs ?? false,
@@ -1300,7 +1233,6 @@ async function pruneByLimits(parsed: ParsedArgs, context: AgentInvocationsCliCon
 
 const defaultCompactBusyTimeoutMs = 5_000
 
-/** Rebuilds a local SQLite journal file with VACUUM. Remote and in-memory databases have no file to compact. */
 async function compactInvocations(parsed: ParsedArgs, context: AgentInvocationsCliContext, options: AgentInvocationsCliOptions): Promise<number> {
   const database = journalDatabase(parsed, context)
   if (database.path === undefined) {
@@ -1377,11 +1309,6 @@ function detailRecord(result: AgentInvocationDetailResult): AgentInvocationRecor
   return { ...result.invocation, observations: result.observations }
 }
 
-/**
- * Without --url or --database, list, get, tail, export, wait-idle, and cancel use the dev server that wrote
- * `.vitehub/dev-server.json` in this project, as every `vitehub` command does. Reads go through its Console. It never
- * guesses a port, since another project may use it. Returns false when no dev server runs.
- */
 function useProjectDevServer(parsed: ParsedArgs, context: AgentInvocationsCliContext): boolean {
   if (parsed.database !== undefined && fileActions.has(parsed.action)) return true
   if (parsed.action !== "cancel" && (parsed.urlSet || (!consoleActions.has(parsed.action) && (!fileActions.has(parsed.action) || context.env.VITEHUB_AGENT_INVOCATIONS_URL)))) return true
@@ -1395,7 +1322,6 @@ function useProjectDevServer(parsed: ParsedArgs, context: AgentInvocationsCliCon
     return true
   }
   const found = findViteHubDevServerUrl(roots, context.env)
-  // cancel asks the Nitro runtime of the dev server, not its Console.
   if (parsed.action === "cancel") {
     if (!found) return false
     parsed.url = found
@@ -1505,7 +1431,6 @@ export async function runAgentInvocationsCli(
     let observations: { count: number, cursor: string } | undefined
     for (;;) {
       const detail = await target.detail(parsed.id!, observations)
-      // An appended response holds only the observations after the previous count.
       const count = detail.appendObservations && observations ? observations.count + detail.observations.length : detail.observations.length
       observations = detail.observationCursor === undefined ? undefined : { count, cursor: detail.observationCursor }
       const record = detailRecord(detail)

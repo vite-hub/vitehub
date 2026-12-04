@@ -73,7 +73,6 @@ describe("threads on subjects of the app", () => {
   })
 
   it("shows threads on other subjects through the Comments API only as authorize allows, and keeps them out of the MCP page tools", async () => {
-    // The policy keeps documents to their app routes: no access through the Comments API.
     const comments = await withDocs({ identify: () => ({ id: "ada", name: "Ada" }), authorize: ({ subject }) => subject?.kind !== "doc" })
     const [, scoped] = await comments.create({ subject: doc("1"), body: "Private to the app", author: ada })
     await comments.create({ page: "/", anchor, body: "On the page", author: ada })
@@ -85,7 +84,6 @@ describe("threads on subjects of the app", () => {
     expect((await call(`/threads/${scoped!.id}`, { method: "DELETE" })).error?.code).toBe("COMMENTS_NOT_FOUND")
     expect((await call(`/threads/${scoped!.id}`)).data).toBeNull()
 
-    // A policy that lets people read documents opens them through the same routes, for an app's own UI.
     const open = await withDocs({ identify: () => ({ id: "ada", name: "Ada" }), authorize: () => true })
     const [, doc1] = await open.create({ subject: doc("1"), body: "Shared", author: ada })
     const openApp = new H3().all("/_vitehub/comments/**", createCommentsHandler({ comments: open, realtime: false }))

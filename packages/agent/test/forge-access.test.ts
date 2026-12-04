@@ -65,7 +65,7 @@ describe("Agent forge access", () => {
     })
 
     const stream = await streamAgentInline(agent, runtime(), {}) as AsyncIterable<unknown>
-    for await (const _event of stream) { /* consume the stream */ }
+    for await (const _event of stream) {  }
 
     expect(seen).toHaveLength(2)
     expect(seen[0]).toBeTypeOf("function")

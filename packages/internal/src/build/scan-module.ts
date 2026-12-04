@@ -132,7 +132,6 @@ export function findDefaultExportCall(module: ScannedModule, names: readonly str
   const name = call.callee.name
   const first = argumentExpression(call.arguments[0])
   if (first?.type === "ObjectExpression") return { call, name, options: first }
-  // The positional form has more than one argument, such as `defineThing(cron, handler, options)`.
   if (options.positionalOptionsIndex === undefined || first === undefined || call.arguments.length < 2) return
   const positional = call.arguments[options.positionalOptionsIndex]
   if (positional === undefined) return { call, name }
@@ -171,7 +170,6 @@ export function findProperty(object: ObjectExpression, name: string): StaticProp
   return objectProperties(object).findLast(property => property.key === name)
 }
 
-/** The value of a template literal without substitutions. */
 function staticTemplate(node: TemplateLiteral): string | Dynamic {
   if (node.expressions.length) return dynamic
   return node.quasis[0]?.value.cooked ?? dynamic
@@ -179,10 +177,6 @@ function staticTemplate(node: TemplateLiteral): string | Dynamic {
 
 const escapePattern = /\\(u\{[^}]*\}?|u[\s\S]{0,4}|x[\s\S]{0,2}|0\d|[\s\S])/g
 
-/**
- * True when a string literal has an escape that strict mode code rejects. The parser recovers from some bad escapes
- * and accepts legacy octal escapes, so the scanner checks them again.
- */
 function hasInvalidEscape(raw: string): boolean {
   for (const [, escape = ""] of raw.matchAll(escapePattern)) {
     if (escape.startsWith("u{")) {
@@ -258,12 +252,10 @@ function isLineTerminator(char: string): boolean {
 
 interface Span {
   end: number
-  /** Comments and JSX text are not code tokens. */
   inert: boolean
   start: number
 }
 
-/** Comments, JSX text, and string, template, and regular expression literals, sorted by position. Templates are not split. */
 function literalSpans(module: ScannedModule): Span[] {
   const spans: Span[] = module.comments.map(comment => ({ end: comment.end, inert: true, start: comment.start }))
   walk(module.program, (node) => {
@@ -354,6 +346,5 @@ export function templateExpressionSources(template: string): string[] {
   const expression = unwrapExpression(statement.expression)
   const literal = expression.type === "TaggedTemplateExpression" ? expression.quasi : expression
   if (literal.type !== "TemplateLiteral") return []
-  // Template element spans include the `${` and `}` delimiters. Keep the whitespace and comments between them.
   return literal.expressions.map((_node, index) => module.source.slice(literal.quasis[index]?.end ?? 0, literal.quasis[index + 1]?.start ?? 0))
 }

@@ -25,13 +25,10 @@ import type {
   WorkspaceStaleList,
 } from "../results.ts"
 
-/** A code of the Workspace catalog or of a Workspace `ViteHubError`. The operations read both. */
 type WorkspaceCode = InferDiagnosticCodes<typeof workspaceErrorDiagnostics> | WorkspaceErrorCode
 
-// Invalid paths, refs, cursors, and limits.
 const invalidRequestCodes: ReadonlySet<string> = new Set<WorkspaceCode>(["WORKSPACE_HISTORY_INVALID", "WORKSPACE_PATH_INVALID", "WORKSPACE_R0070", "WORKSPACE_R0071"])
 
-/** Gives an operation error the HTTP status and the redacted message that the CLI and the Console report. */
 function withStatus<TError extends Error>(error: TError, status: number, message = error.message): TError {
   return Object.defineProperties(error, {
     status: { configurable: true, enumerable: false, value: status, writable: true },
@@ -39,7 +36,6 @@ function withStatus<TError extends Error>(error: TError, status: number, message
   })
 }
 
-/** The status of each Workspace code that the operations throw. A failure that sets its own client status keeps it. */
 const operationStatus: Readonly<Record<string, number>> = {
   WORKSPACE_CONFLICT: 409,
   WORKSPACE_FORBIDDEN: 403,
@@ -48,7 +44,6 @@ const operationStatus: Readonly<Record<string, number>> = {
   WORKSPACE_SOURCE_READ_ONLY: 403,
 } satisfies Partial<Record<WorkspaceCode, number>>
 
-/** Reads the code of a ViteHub error or a Workspace diagnostic. */
 function errorCode(error: unknown): string | undefined {
   const code: unknown = Object(error) === error ? Reflect.get(Object(error), "code") : undefined
   return typeof code === "string" ? code : undefined
@@ -59,7 +54,6 @@ function isoTime(value: string): string {
   return Number.isNaN(time) ? value : new Date(time).toISOString()
 }
 
-/** The author of a revision: a string, or a person `{ id, name, email }` as Content and `vitehub push` record it. */
 function authorName(author: unknown): string | undefined {
   if (typeof author === "string") return author || undefined
   if (Object(author) !== author) return undefined
@@ -112,7 +106,6 @@ async function listHistory(workspace: string, history: WorkspaceHistoryReader, r
       more: Boolean(page.cursor),
     }
   }
-  // The newest `limit` revisions across refs are inside the newest `limit` revisions of each ref.
   const pages = await Promise.all((await history.refs()).map(async ref => await history.list({ limit, ref: ref.name })))
   const revisions = pages.flatMap(page => page.revisions).map(describeRevision)
     .sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt))
@@ -120,7 +113,6 @@ async function listHistory(workspace: string, history: WorkspaceHistoryReader, r
 }
 
 async function showRevision(workspace: string, history: WorkspaceHistoryReader, request: WorkspaceShowInput): Promise<WorkspaceHistoryDetails> {
-  // A ref name wins over a revision id with the same text.
   const ref = (await history.refs()).find(entry => entry.name === request.target)
   let view
   try {
@@ -197,7 +189,6 @@ function decodeContent(file: { content: string, encoding: "base64" | "utf8" }): 
   return Uint8Array.from(atob(file.content), character => character.charCodeAt(0))
 }
 
-/** The files of a revision by path, with the digest of each. */
 async function filesOf(view: WorkspaceRevisionView): Promise<Map<string, WorkspaceEntry>> {
   const files = new Map<string, WorkspaceEntry>()
   for (const entry of await view.list("", { recursive: true })) if (entry.type === "file") files.set(entry.path, entry)
@@ -247,16 +238,13 @@ async function listChanges(workspace: string, history: WorkspaceHistoryReader, r
   return result
 }
 
-/** The new content of a file. A file that exists at the base revision keeps its media type and metadata. */
 function replacement(content: string | Uint8Array, before: WorkspaceEntry | undefined): WorkspaceHistoryFileInput {
   const file: WorkspaceHistoryFileInput = { content }
   if (before?.mediaType) file.mediaType = before.mediaType
-  // `source` marks a file that a Source wrote. An edited file is no longer the Source's file.
   if (before?.metadata) file.metadata = Object.fromEntries(Object.entries(before.metadata).filter(([key]) => key !== "source"))
   return file
 }
 
-/** The caller of a commit in the shape that Content records: the surface, the person, and the Agent Actor. */
 function callerMetadata(context: OperationContext): Record<string, unknown> {
   const author = Object.fromEntries(["id", "name", "email"].flatMap((key) => {
     const value = context.user?.[key]
@@ -269,7 +257,6 @@ function callerMetadata(context: OperationContext): Record<string, unknown> {
   }
 }
 
-/** An Agent tool or an MCP client: a model decides the call, for the person it works for. */
 function modelSurface(context: OperationContext): boolean {
   return context.surface === "agent" || context.surface === "mcp"
 }
@@ -284,7 +271,6 @@ async function commitChanges(workspace: string, request: WorkspaceCommitInput, c
   const ref = request.ref ?? "main"
   const forkRef = request.ifHead === null ? await history.forksFrom?.(ref) : undefined
   const startFrom = forkRef ? (await history.head({ ref: forkRef }))?.id : undefined
-  // Pin a first fork to the seed whose attributes we read, just as ifHead pins an existing ref.
   const baseId = request.ifHead ?? startFrom
   const base = baseId ? await filesOf(await openOrMissing(history, baseId)) : new Map<string, WorkspaceEntry>()
   const put = Object.fromEntries(Object.entries(request.put ?? {}).map(([path, file]) => [path, replacement(decodeContent(file), base.get(normalizeHistoryPath(path)))]))
@@ -313,7 +299,6 @@ async function commitChanges(workspace: string, request: WorkspaceCommitInput, c
   }
 }
 
-// Files that can carry `derivedFrom`. Other files are read only when a derived file names them as its source.
 const derivedExtensions = /\.(?:json|markdown|md|mdx|ya?ml)$/i
 
 async function listStale(workspace: string, history: WorkspaceHistoryReader, ref: string): Promise<WorkspaceStaleList> {
@@ -323,7 +308,6 @@ async function listStale(workspace: string, history: WorkspaceHistoryReader, ref
   const paths = new Set((await view.list("", { recursive: true })).filter(entry => entry.type === "file").map(entry => entry.path))
   const files = new Map<string, Uint8Array>()
   for (const path of paths) if (derivedExtensions.test(path)) files.set(path, await view.readFile(path, { encoding: "binary" }))
-  // Sources added here are visited too, so a file derived from a derived file also finds its source.
   for (const [path, bytes] of files) {
     const source = readDerivedFrom(path, bytes)?.path
     if (source && !files.has(source) && paths.has(source)) files.set(source, await view.readFile(source, { encoding: "binary" }))
@@ -389,11 +373,9 @@ function describeFailure(workspace: string, error: unknown): Error {
   if (code === "WORKSPACE_R0069") {
     return withStatus(error, 409, `Workspace "${workspace}" has no retained history because its Store does not keep revisions. Use the Blob + Database Store, createBlobDatabaseWorkspaceStore() from @vite-hub/workspace/blob-database, to keep refs and revisions.`)
   }
-  // A Workspace that is not registered fails before any history read.
   if (code === "WORKSPACE_NOT_FOUND" && error.message.includes(`Workspace "${workspace}" is not registered.`)) {
     return withStatus(workspaceErrorDiagnostics.WORKSPACE_NOT_FOUND({ problem: "workspace", workspace, cause: error }), 404)
   }
-  // A plugin hook that refuses the write, such as a held edit lease, sets its own client status, fix, and details.
   const own: unknown = Reflect.get(error, "status")
   if (typeof own === "number" && own >= 400 && own < 500) return withStatus(error, own)
   const status = operationStatus[code] ?? (invalidRequestCodes.has(code) ? 400 : 500)

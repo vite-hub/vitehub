@@ -17,7 +17,6 @@ function isFunction(node: Node | undefined | null): node is FunctionNode {
   return node?.type === "ArrowFunctionExpression" || node?.type === "FunctionExpression"
 }
 
-/** The fields of the one object that a Workflow handler receives. */
 const contextFields: ReadonlySet<string> = new Set(["id", "name", "payload", "provider", "sleep", "step", "steps"])
 
 function propertyName(property: Node & { key: Node, computed?: boolean }): string | undefined {
@@ -39,18 +38,11 @@ function payloadAnnotation(param: FunctionNode["params"][number] | undefined) {
     : undefined
 }
 
-/** The old handler takes `(payload, context)`. The new handler takes one object. */
 interface HandlerRewrite {
-  /** The new handler text. */
   text: string
-  /** The type of `payload` that the old handler annotated, to move to the type argument. */
   payloadType?: string
 }
 
-/**
- * Rewrites `(payload: T, { steps })` to `({ payload, steps })` and returns the payload type `T`. Returns `undefined`
- * when the parameters use a form that the codemod does not rewrite, such as a rest parameter or a context default.
- */
 function rewriteHandlerParams(code: string, handler: FunctionNode): HandlerRewrite | undefined {
   const text = (node: Node) => code.slice(start(node), end(node))
   const base = start(handler)
@@ -100,19 +92,16 @@ function rewriteHandlerParams(code: string, handler: FunctionNode): HandlerRewri
   const before = code.slice(base, start(payloadParam))
   const after = code.slice(end(last), end(handler))
   const pattern = `{ ${fields.join(", ")} }`
-  // `payload => ...` has no parentheses around its parameter.
   const params = before.includes("(") ? pattern : `(${pattern})`
   return { text: `${before}${params}${after}`, payloadType }
 }
 
-/** The type arguments of a call, such as `<"onboard", Payload>`, as text. */
 function typeArguments(code: string, call: CallExpression): { node: Node, params: string[] } | undefined {
   const node = call.typeArguments
   if (!node) return undefined
   return { node, params: node.params.map(param => code.slice(start(param), end(param))) }
 }
 
-/** Rewrites one handler, or wraps a handler that a name references, such as `onboard`. */
 function rewriteHandler(file: SourceFile, handler: Node, followUps: FollowUp[], local?: FunctionNode | FunctionDeclaration): HandlerRewrite | undefined {
   const text = file.code.slice(start(handler), end(handler))
   if (isFunction(handler)) {
@@ -167,7 +156,6 @@ export function rewriteWorkflows(file: SourceFile, parsed: ParsedFile, output: M
         followUps.push(followUpAt(file.path, node, "`defineWorkflow(name, handler, options)` was removed. Rewrite this call as `defineWorkflow({ handler, ...options })` by hand."))
         return
       }
-      // `defineWorkflow(handler, options)` came before `defineWorkflow(name, handler, options)`, and its handler took one object.
       const firstBinding = first.type === "Identifier" ? resolveBinding(first) : undefined
       const oldest = isFunction(first) || args.length <= 2 && (
         firstBinding !== undefined && handlers.has(firstBinding)
@@ -193,7 +181,6 @@ export function rewriteWorkflows(file: SourceFile, parsed: ParsedFile, output: M
       }
       output.overwrite(start(first), end(args.at(-1)!), `{ ${fields.join(", ")} }`)
 
-      // The old type arguments were `<Name, Payload, Result>`. The name goes away.
       const types = typeArguments(file.code, node)
       if (types && !oldest) {
         const kept = types.params.slice(1)
@@ -208,7 +195,6 @@ export function rewriteWorkflows(file: SourceFile, parsed: ParsedFile, output: M
     }
 
     if (!createNames.has(node.callee.name)) return
-    // `createWorkflow(name, handler, options)`, `createWorkflow(name, { handler })`, and `createWorkflow({ name, handler })`.
     const [first, second] = node.arguments
     if (!second && first?.type !== "ObjectExpression") return
     const options = first?.type === "ObjectExpression" ? first : second?.type === "ObjectExpression" ? second : undefined

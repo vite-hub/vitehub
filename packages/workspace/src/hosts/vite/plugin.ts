@@ -49,9 +49,7 @@ const WORKSPACE_REGISTRY_ID = "#vitehub-workspace-registry"
 const RESOLVED_WORKSPACES_ID = `\0${WORKSPACES_ID}`
 const RESOLVED_WORKSPACE_PREFIX = `\0${WORKSPACE_PREFIX}`
 const RESOLVED_WORKSPACE_REGISTRY_ID = `\0${WORKSPACE_REGISTRY_ID}`
-// Skip unrelated ids while retaining native package loading in the Nitro dev environment.
 const WORKSPACE_ID_PATTERN = /^#vitehub(?:-workspace-(?:assets-)?registry$|\/workspaces(?:$|\/))/
-// The native loader decodes file: URLs before checking their package paths.
 const WORKSPACE_LOAD_ID_PATTERN = /(?:^\0#vitehub(?:-workspace-registry$|\/workspaces(?:$|\/))|^file:|[/\\]node_modules[/\\]@vite-hub[/\\](?:agent|connections|runtime|workspace)[/\\]dist[/\\].+\.js$)/
 const generatedNitroWorkspacePlugin = ".vitehub/nitro/workspace/plugin.ts"
 const generatedNitroWorkspaceRegistry = ".vitehub/nitro/workspace/registry.js"
@@ -172,17 +170,11 @@ function babelStaticObjectProperties(node: BabelNode | undefined): BabelNode[] |
   return node.properties
 }
 
-/**
- * Reads a store from the source of a Definition's default export when its driver cannot change when the module runs
- * again: `{}` for no store or a custom Store, `{ driver }` for a hosted store, and `undefined` when the source does not
- * show it. Comments do not count, because this reads the syntax tree.
- */
 async function readStaticWorkspaceStore(
   file: string,
   loader: ReturnType<typeof createWorkspaceDefinitionLoader>,
   exportedName = "default",
 ): Promise<{ driver?: string, usage?: "default" | "implicit" } | undefined> {
-  // Indirect and contributed exports keep every loader unless we can establish their store contract here.
   if (exportedName !== "default") return
   const loaded = await readSourceModule(file)
   if (!loaded) return
@@ -210,7 +202,6 @@ async function readStaticWorkspaceStore(
             if (storeProperty.type !== "ObjectProperty") return
             // SAFETY: An ObjectProperty's value is an expression node.
             const store = unwrapBabelExpression(storeProperty.value as BabelNode)
-            // This public factory always returns a custom Store, independent of its runtime arguments.
             if (babelCallsWorkspaceImport(store, path, "createBlobDatabaseWorkspaceStore", "/blob-database")) {
               staticStore = {}
               return
@@ -223,7 +214,6 @@ async function readStaticWorkspaceStore(
             }
             const readFile = storeProperties.findLast(property => (property.key?.name ?? property.key?.value) === "readFile")
             if (readFile) {
-              // A custom Store must remain a custom Store when the module is evaluated in production.
               if (readFile.type === "ObjectMethod" && readFile.kind === "method") staticStore = {}
               return
             }
@@ -239,11 +229,6 @@ async function readStaticWorkspaceStore(
   return staticStore
 }
 
-/**
- * Reads each Definition's store by loading the Definition, as the runtime does. When the build cannot load a Definition,
- * it skips it only if the source shows that its store needs no Artifacts binding. Otherwise the build cannot write the
- * binding that the store may need, so it fails and tells the developer to set the store in the `workspace` config.
- */
 async function resolveDefinitionCloudflareArtifactsConfigs(
   definitions: DiscoveredWorkspaceDefinition[],
   rootDir: string,
@@ -300,12 +285,6 @@ async function resolveDefinitionCloudflareArtifactsConfigs(
   return configs
 }
 
-/**
- * The Definitions that the config loads to find their Cloudflare Artifacts stores. A build loads all of them to learn
- * which stores it bundles. `vite dev` and CLI calls (`serve`) load them only on the Cloudflare host, because only a
- * Cloudflare server binds Artifacts. Loading runs app code outside Nitro, so its Nitro runtime imports would print
- * Nitro's "stub implementation" warning on every command.
- */
 function definitionsToLoad(definitions: DiscoveredWorkspaceDefinition[], command: string | undefined, hosting: string | undefined): DiscoveredWorkspaceDefinition[] {
   return command !== "serve" || getHostingProvider(hosting) === "cloudflare" ? definitions : []
 }
@@ -472,20 +451,12 @@ type HostedWorkspaceStoreDriver = "cloudflare" | "github" | "vercel"
 
 const hostedWorkspaceStoreDrivers: readonly HostedWorkspaceStoreDriver[] = ["cloudflare", "github", "vercel"]
 
-/**
- * What a build learned about the stores of the discovered definitions: a hosted driver, `default` for a definition
- * without a store, or `unknown` for a definition the build could not load or whose store may change at runtime.
- */
 type WorkspaceDefinitionStoreUsage = Set<HostedWorkspaceStoreDriver | "default" | "implicit" | "unknown">
 
 function isHostedWorkspaceStore(store: ResolvedWorkspaceModuleOptions["store"]): store is Extract<ResolvedWorkspaceModuleOptions["store"], { driver: HostedWorkspaceStoreDriver }> {
   return store.driver === "cloudflare" || store.driver === "github" || store.driver === "vercel"
 }
 
-/**
- * The hosted stores the Nitro plugin installs. Each store pulls its client into the server startup, so a build installs
- * only the stores that its definitions use. Without `storeUsage` (dev) it installs every store.
- */
 function resolveNitroHostedStoreProviders(
   config: false | ResolvedWorkspaceModuleOptions,
   definitionCount: number,
@@ -497,7 +468,6 @@ function resolveNitroHostedStoreProviders(
   const providers = new Set<HostedWorkspaceStoreDriver>(configProvider ? [configProvider] : [])
   for (const usage of storeUsage) {
     if (usage === "unknown" || usage === "implicit") continue
-    // A definition without a store uses the runtime config. Without one, `BLOB_STORE_ID` at runtime selects Vercel Blob.
     if (usage === "default") {
       if (!config) providers.add("vercel")
       continue
@@ -621,7 +591,6 @@ async function handleWorkspaceDevRequest(server: ViteDevServer, req: IncomingMes
   const args = command.args as string[] | undefined
   const paths = command.paths as string[] | undefined
   const timeout = typeof command.timeout === "number" && Number.isFinite(command.timeout) ? command.timeout : undefined
-  // Keep the dev-only runtime out of provider output tracing.
   const { resolveSandbox } = await import("@vite-hub/" + "sandbox") as typeof import("@vite-hub/sandbox")
   const host = await (await resolveSandbox({ runtime: "trusted-host" }, {})).open({ signal: abortSignal })
   const input = {
@@ -670,7 +639,6 @@ function shouldInstallNitroWorkspacePlugin(
 function mergeNitroWorkspaceConfig(value: unknown, root: string, dev: boolean): NitroConfig {
   const nitro: NitroConfig = isObject(value) ? { ...value } : {}
   const kit = createNitroServerKit(nitro)
-  // Nitro resolves a relative plugin from its own rootDir, which is not the project root when `projectRoot` is set.
   const pluginFile = resolve(root, generatedNitroWorkspacePlugin)
   kit.addPlugin(pluginFile, dev ? "start" : "end")
   if (!dev) {
@@ -697,17 +665,12 @@ function mergeNitroWorkspaceConfig(value: unknown, root: string, dev: boolean): 
       },
     }]
   }
-  // A failed request drops the cached Stores that hold only its staged writes.
   kit.addHandler({ handler: ownModule(import.meta.url, "runtime/request"), middleware: true, route: "/**" }, "start")
   // SAFETY: The kit preserves the Nitro config object shape while adding the generated plugin.
   return kit.config as NitroConfig
 }
 
 function configureNitroWorkspaceAssets(nitro: NitroConfig, root: string): void {
-  // Nitro can bundle the server outside Vite (Nuxt with `experimental.nitroViteEnvironment: false`), so `resolveId`
-  // below never sees the assets registry. The alias gives that bundle the files that `buildStart` writes, for hosts
-  // without a file system.
-  // The Nitro types of the host decide the alias type, so read it as a plain record.
   const alias: unknown = nitro.alias
   nitro.alias = { ...(alias && typeof alias === "object" ? alias : {}), [WORKSPACE_ASSETS_REGISTRY_ID]: resolve(root, workspaceAssetsRegistryPath) }
 }
@@ -761,7 +724,6 @@ function runtimeWorkspaceConfig(
     if (typeof store[key] === "function") {
       runtimeStore[key] = store[key]
     }
-    // `root: ""` is the repository root, a value and not a missing option.
     else if (isAbsent(store[key]) && !(key === "root" && store.root === "")) {
       delete runtimeStore[key]
     }
@@ -781,7 +743,6 @@ function renderNitroWorkspacePlugin(
   hostedStores: ReadonlySet<HostedWorkspaceStoreDriver>,
   cloudflareRuntime: boolean,
 ): string {
-  // A light module: the Workspace core loads on the first Workspace call, not at server startup.
   const runtimeImport = ownModule(import.meta.url, "runtime/registry")
   const hostedConfig = config && isHostedWorkspaceStore(config.store) ? config : undefined
   const isVercelBlobStore = hostedConfig?.store.driver === "vercel"
@@ -790,7 +751,6 @@ function renderNitroWorkspacePlugin(
       ? { entry: "hosted-vercel-blob", name: "configureHostedVercelBlobWorkspaceRuntime" }
       : { entry: "hosted", name: "configureHostedWorkspaceRuntime" }
     : undefined
-  // `configure*` installs the store of the runtime config itself.
   const installers = hostedWorkspaceStoreDrivers
     .filter(driver => hostedStores.has(driver) && driver !== hostedConfig?.store.driver)
     .map(driver => hostedStoreInstallers[driver])
@@ -821,7 +781,6 @@ function renderNitroWorkspacePlugin(
     "setWorkspaceRuntimeRegistry(registry)",
     "",
     "export default function vitehubWorkspacePlugin() {",
-    // `Cloudflare.Env` from `cloudflare:workers` has no index signature.
     ...(cloudflareRuntime ? ["  setActiveCloudflareEnv(vitehubEnv as unknown as Record<string, unknown>)"] : []),
     ...runtimeSetup,
     "}",
@@ -842,7 +801,6 @@ async function writeNitroWorkspacePlugin(
   const registryFile = resolve(root, generatedNitroWorkspaceRegistry)
   const runtimeConfig = runtimeWorkspaceConfig(config, options, cloudflareRuntime)
   await writeFileIfChanged(registryFile, createWorkspaceRegistryContents(registryFile, definitions, definitionOverrides))
-  // Durability reads Definitions synchronously at boot. Awaited imports here can cycle back through `nitro/app`.
   const durabilityRegistryFile = resolve(root, generatedNitroWorkspaceDurabilityRegistry)
   await writeFileIfChanged(durabilityRegistryFile, createWorkspaceRegistryContents(durabilityRegistryFile, definitions, definitionOverrides, true))
   const fallbackFile = resolve(root, generatedNitroWorkspaceDurabilityFallback)
@@ -973,7 +931,6 @@ export function hubWorkspace(options?: WorkspaceOptions | false): WorkspaceViteP
   function invalidateVirtualWorkspaceModules() {
     if (!server) return
     const ids = [RESOLVED_WORKSPACE_REGISTRY_ID, RESOLVED_WORKSPACES_ID, ...manifest.workspaces.map(w => `${RESOLVED_WORKSPACE_PREFIX}${w.name}`)]
-    // `server.moduleGraph` covers only `client` and `ssr`. Nuxt 5 loads these modules in the `nitro` environment.
     for (const { moduleGraph } of Object.values(server.environments)) {
       for (const id of ids) {
         const mod = moduleGraph.getModuleById(id)
@@ -1040,7 +997,6 @@ export function hubWorkspace(options?: WorkspaceOptions | false): WorkspaceViteP
         const runtimeConfig = shouldConfigureRuntime(runtimeOptions, normalized) ? normalized : false
         const definitionOverrides = new Map<string, ResolvedWorkspaceModuleOptions>()
         const aliases = config.resolve?.alias ? workspaceDefinitionLoaderAliases(config.resolve.alias) : undefined
-        // Dev regenerates the plugin when definitions change, so it keeps every hosted store.
         const storeUsage: WorkspaceDefinitionStoreUsage | undefined = env?.command === "build" ? new Set() : undefined
         const artifacts = await resolveCloudflareArtifactsConfigs(normalized, definitionsToLoad(definitions, env?.command, resolvedHosting), roots.projectRoot, {
           aliases,
@@ -1080,7 +1036,6 @@ export function hubWorkspace(options?: WorkspaceOptions | false): WorkspaceViteP
             },
           }]
         }
-        // Replace the Nitro config in place. A returned Nitro config would repeat its arrays when Vite merges it.
         ;(config as ViteConfigWithWorkspaceNitro).nitro = nitro
       }
       return viteConfig
@@ -1232,7 +1187,6 @@ export function hubWorkspace(options?: WorkspaceOptions | false): WorkspaceViteP
         ].join("\n"))
         return [{ export: "workspaceDurability", input: {}, module, primitive: "workspace" }]
       },
-      // The Console, `vitehub workspace history|refs|show`, and agents run these. The app imports them through `vite-hub`.
       operations: [{ export: "workspaceOperations", load: async () => workspaceOperations, module: ownModule(import.meta.url, "operations") }],
       cli: async () => {
         return createWorkspaceCliContributor()
@@ -1295,7 +1249,6 @@ export function hubWorkspace(options?: WorkspaceOptions | false): WorkspaceViteP
           const workspace = manifest.workspaces.find(item => item.name === name)
           return `const manifest = ${JSON.stringify(workspace ? { ...workspace, entries: [] } : { name, entries: [] })};\nexport default manifest;\n`
         }
-        // The generated Nitro plugin imports Workspace files by path. In `vite dev`, Node loads them, as it loads the app's imports.
         return packageLoading.load(id, this.environment?.name)
       },
     },

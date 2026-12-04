@@ -4,13 +4,11 @@ import { defineDiagnostics } from "nostics"
 import type { BlobOperation } from "./types.ts"
 
 interface BlobErrorParams {
-  /** A more precise reason, such as the pathname that already exists. */
   detail?: string
   operation: BlobOperation
   store: string
 }
 
-// Runtime errors. Blob operations return them as `[error, undefined]`. Each code has a heading on the docs page.
 export const blobErrors = /*#__PURE__*/ defineErrors({
   docs: "https://vitehub.dev/docs/blob/diagnostics",
   codes: {
@@ -42,14 +40,11 @@ const dynamicError = {
   why: ({ message }: { message?: unknown }) => message === undefined ? "" : String(message),
 }
 
-/** A code whose call site passes the message as `why`, with the fix that the reader applies. */
 const withFix = (fix: string) => ({ ...dynamicError, fix })
 
-// Thrown errors. Each code identifies one ViteHub failure site. Keep published codes stable.
 export const blobErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
   docsBase: "https://vitehub.dev/docs/blob/diagnostics",
   codes: {
-    // Operation errors. The CLI, the Console, and Agents call the `blob.*` operations. `runBlobOperation()` gives each code an HTTP status.
     BLOB_DISABLED: {
       why: "Blob is disabled in this runtime.",
       fix: "Set `blob` in `vitehub()` to `true` or to a Blob config. With `@vite-hub/blob` alone, add `hubBlob()` to the Vite plugins and do not pass `false` to it.",
@@ -100,7 +95,6 @@ export const blobErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ limit, size }: { limit: number, size: number }) => `The file is ${size} bytes. The blob operations accept at most ${limit} bytes.`,
       fix: "Upload larger files from the application or with the tools of the provider.",
     },
-    // Option errors. `sign()` and `handleUpload()` throw them before they call the provider or read the request.
     BLOB_SIGN_CONTENT_LENGTH_INVALID: {
       why: "`contentLength` of `blob.sign()` must be a non-negative safe integer in bytes.",
       fix: "Pass the exact size of the file in bytes, such as `blob.sign(pathname, { method: \"PUT\", contentLength: file.size, expiresIn: \"15m\" })`, or omit `contentLength`.",

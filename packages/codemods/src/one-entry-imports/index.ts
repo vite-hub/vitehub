@@ -12,7 +12,6 @@ import type { File, ImportDeclaration, StringLiteral } from "@babel/types"
 import type { CodeStyle, Node } from "@vite-hub/internal/ast"
 import type { Codemod, CodemodContext, CodemodResult, FileEdit, FollowUp } from "../types.ts"
 
-/** Subpaths that moved into another entry of the same package, without `vite-hub/` or `@vite-hub/`. */
 const subpathMoves: ReadonlyArray<readonly [from: string, to: string]> = [
   ...["file", "files", "github", "glob", "markdown"].map(name => [`source/${name}`, "source"] as const),
   ...["presets", "provider", "schema", "secret"].map(name => [`env/${name}`, "env"] as const),
@@ -30,13 +29,11 @@ const movedPaths = new Map(subpathMoves.flatMap(([from, to]) => [
   [`@vite-hub/${from}`, `@vite-hub/${to}`],
 ]))
 
-/** `vite-hub/task` re-exported Nitro's task API. Values come from `nitro/task`, types from `nitro/types`. */
 const taskPath = "vite-hub/task"
 const taskValuesPath = "nitro/task"
 const taskTypesPath = "nitro/types"
 const taskTypeNames = new Set(["Task", "TaskContext", "TaskEvent", "TaskMeta", "TaskPayload", "TaskResult"])
 
-/** Calls whose first argument names a module, such as `vi.mock("vite-hub/browser/actions")`. */
 const moduleCalls = new Set(["mock", "doMock", "unmock", "doUnmock", "importActual", "importMock"])
 
 const sourcePatterns = ["**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs,vue}"]
@@ -74,10 +71,8 @@ interface FileContext {
   followUps: FollowUp[]
   output: MagicString
   program: File
-  /** String literals that the codemod rewrote. */
   rewritten: Set<Node>
   style: CodeStyle
-  /** The block named `vite-hub/task`, which moves to the `nitro` package. */
   task: boolean
 }
 
@@ -98,30 +93,22 @@ function replaceSource(context: FileContext, source: StringLiteral, to: string) 
   context.rewritten.add(source)
 }
 
-/** `detectContentType` also has a browser entry. Browser code moves to it, not to the server root. */
 const clientMoves = new Map([
   ["vite-hub/blob/content-type", "vite-hub/blob/client"],
   ["@vite-hub/blob/content-type", "@vite-hub/blob/client"],
 ])
 
-/** Server code: a file in a `server/` directory, or a `server*` or `*.server.*` file such as `src/server.ts`. */
 function isServerFile(file: string): boolean {
   const segments = file.split("/")
   const name = segments.at(-1) ?? ""
   return segments.includes("server") || /^server\b/.test(name) || /\.server\.[^/]+$/.test(name)
 }
 
-/** The path that replaces `from` in `file`, or undefined when `from` did not move. */
 function movedTo(from: string, file: string): string | undefined {
   if (from === taskPath) return taskValuesPath
-  // The signature helper is portable. Keep shared and unclassified files safe for browser consumers.
   return (!isServerFile(file) ? clientMoves.get(from) : undefined) ?? movedPaths.get(from)
 }
 
-/**
- * Joins a moved import with an earlier import of the same path, so a file that imported `createSource` from
- * `vite-hub/source` and `glob` from `vite-hub/source/glob` ends with one import.
- */
 class ImportMerger {
   private readonly context: FileContext
   private readonly targets = new Map<string, ImportDeclaration>()
@@ -140,7 +127,6 @@ class ImportMerger {
     if (key && !this.targets.has(key)) this.targets.set(key, statement)
   }
 
-  /** Adds `specifiers` to an earlier import of `source`. Removes `statement` when all of its names move there. */
   merge(statement: ImportDeclaration, specifiers: readonly Specifier[], source: string): boolean {
     const key = this.key(statement, source)
     const target = key ? this.targets.get(key) : undefined
@@ -156,7 +142,6 @@ class ImportMerger {
   }
 }
 
-/** Moves one import of a moved path, and joins it with an earlier import of the new path. */
 function moveImport(context: FileContext, statement: ImportDeclaration, to: string, imports: ImportMerger) {
   if (!imports.merge(statement, statement.specifiers, to)) {
     replaceSource(context, statement.source, to)
@@ -164,7 +149,6 @@ function moveImport(context: FileContext, statement: ImportDeclaration, to: stri
   }
 }
 
-/** Splits an import of `vite-hub/task`: values go to `nitro/task`, types to `nitro/types`. */
 function moveTaskImport(context: FileContext, statement: ImportDeclaration, imports: ImportMerger) {
   const { block, output, style } = context
   if (statement.specifiers.some(specifier => specifier.type !== "ImportSpecifier")) {
@@ -191,13 +175,11 @@ function moveTaskImport(context: FileContext, statement: ImportDeclaration, impo
   output.appendLeft(block.offset + end(statement), `\nimport type { ${names} } from ${quoteString(taskTypesPath, style)}${semicolon}`)
 }
 
-/** Rewrites one script block. Returns true when it changed. */
 function rewriteBlock(context: FileContext): boolean {
   const { program } = context
   const before = context.output.toString()
   const imports = new ImportMerger(context)
 
-  // Imports of paths that stay, so a moved import joins one even when it comes later in the file.
   for (const statement of program.program.body) {
     if (statement.type === "ImportDeclaration" && !movedTo(statement.source.value, context.file)) imports.register(statement, statement.source.value)
   }
@@ -228,7 +210,6 @@ function rewriteBlock(context: FileContext): boolean {
   }
 
   walk(program, (node) => {
-    // `declare module "vite-hub/env/presets"`, `import("vite-hub/source/glob")`, and `vi.mock("vite-hub/browser/actions")`.
     let source: Node | undefined
     if (node.type === "TSModuleDeclaration" && node.id.type === "StringLiteral") source = node.id
     else if (node.type === "ImportExpression") source = node.source
@@ -246,7 +227,6 @@ function rewriteBlock(context: FileContext): boolean {
     replaceSource(context, source, to)
   })
 
-  // Aliases, test stubs, and `runtimeImports` options name module paths as plain strings.
   walk(program, (node) => {
     if (node.type !== "StringLiteral" || context.rewritten.has(node)) return
     const to = movedTo(node.value, context.file)

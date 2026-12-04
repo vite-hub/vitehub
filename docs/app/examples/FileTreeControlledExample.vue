@@ -18,10 +18,8 @@ const tree = useFileTree({
   ],
 });
 
-// A reactive copy of the model's selection. It updates when the viewer selects a row.
 const selectedPaths = useFileTreeSelection(tree);
 
-// Drive the same model from application code.
 function selectOnly(path: string) {
   for (const selected of tree.getSelectedPaths()) tree.getItem(selected)?.deselect();
   tree.getItem(path)?.select();

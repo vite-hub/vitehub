@@ -459,7 +459,6 @@ export async function deliverChannel(
       tasks.push(Promise.resolve(task))
     },
   })
-  // A task can start more tasks, so the loop reads the length again after each one.
   for (let index = 0; index < tasks.length; index += 1) await tasks[index]
   return response
 }

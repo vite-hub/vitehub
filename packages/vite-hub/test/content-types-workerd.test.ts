@@ -90,7 +90,6 @@ it("closes the writer once when Nuxt and the CLI both close Nitro", async () => 
     await writeFile(join(root, "server/content.ts"), "export default defineContent({})")
     const handlers = await hubSource().api.prepareSources({ projectRoot: root })
     const host = await createNitro({ ...mergeGeneratedSourceNitroConfig({}, handlers) as NitroConfig, dev: true, rootDir: root, logLevel: 0 })
-    // CLI discovery closes Nitro, then `nuxt.close()` calls the Nitro close hook again.
     await host.close()
     await expect(host.hooks.callHook("close")).resolves.toBeUndefined()
   }

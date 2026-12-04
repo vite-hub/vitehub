@@ -278,7 +278,6 @@ export function githubPullRequestRunContextFromUnknown(input: unknown): GitHubPu
 
 export const forgeDisplayName = { gitlab: "GitLab", forgejo: "Forgejo" } as const
 
-/** The GitHub host of a pull request, for example github.com or a GitHub Enterprise Server host. */
 function githubInstance(htmlUrl: string | undefined): string {
   try {
     return htmlUrl ? new URL(htmlUrl).host : "github.com"
@@ -293,9 +292,6 @@ export const pullRequest = {
     const context = githubPullRequestRunContextFromUnknown(invocation.context.get("pullRequest"))
     if (!context) throw agentDiagnostics.AGENT_R0343({ message: "[vitehub] pullRequest.read() requires pull request invocation context." })
     const value = context.pullRequest
-    // Queued invocations persisted before the Forge rename used `host` on
-    // the pull-request context. Keep those deliveries tied to their
-    // original provider while new invocations use `forge`.
     const legacyHost: unknown = Reflect.get(context, "host")
     return {
       ...(context.trigger.actor.login ? { actor: context.trigger.actor.login } : {}),
@@ -454,7 +450,6 @@ export function githubPullRequestTrigger<TRuntimeConfig extends AgentRuntimeConf
 ): GitHubPullRequestTriggerDefinition<TRuntimeConfig> {
   return {
     invoke: options.invoke,
-    // The `webhook` trigger of the Channel receives the GitHub webhook and selects this trigger.
     webhooks: [],
     [githubPullRequestTriggerKey]: options,
   }

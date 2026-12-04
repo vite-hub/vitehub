@@ -21,7 +21,6 @@ const cleanup: Array<() => Promise<void> | void> = []
 let fake: FakeGitHub
 
 const page = (title: string) => `---\ntitle: ${title}\n---\nBody\n`
-/** Frontmatter that YAML cannot parse. */
 const broken = "---\ntitle: [unclosed\n---\nBody\n"
 
 beforeEach(async () => {
@@ -59,7 +58,6 @@ async function title(view: Pick<ContentSourceView, "get">, path: string) {
   return (await view.get(path))?.data.title
 }
 
-/** The GitHub archives that the fake served. */
 function downloads() {
   return fake.requests.filter(request => /\/tarball\/|\/tar\.gz\//.test(request.path)).length
 }
@@ -76,7 +74,6 @@ describe("content.sources.at()", () => {
     expect((await view.list()).map(item => item.path).sort()).toEqual(["/guide", "/old"])
     expect((await view.navigation()).length).toBe(2)
 
-    // The head instance reads its own commit and its own cache entries.
     expect((await content.get("/guide"))?.data.title).toBe("Guide v2")
     expect(await content.get("/old")).toBeFalsy()
     expect(await title(view, "/old")).toBe("Old")
@@ -99,7 +96,6 @@ describe("content.sources.at()", () => {
     const moved = await content.sources.at("feat/new-guide", "docs")
     expect(moved.sha).toBe(second)
     expect(await title(moved, "/guide")).toBe("Draft guide v2")
-    // A view keeps its commit after the branch moves.
     expect(await title(view, "/guide")).toBe("Draft guide")
   })
 
@@ -129,7 +125,6 @@ describe("content.sources.at()", () => {
     for (const ref of ["missing", "feat", "pr/99", fakeSha("missing commit")]) {
       await expect(content.sources.at(ref, "docs")).rejects.toMatchObject({ code: "CONTENT_R0028", message: expect.stringContaining(JSON.stringify(ref)) })
     }
-    // A failed lookup is not held: the branch opens once it exists.
     fake.commit("missing", { "guide.md": page("Now here") })
     expect(await title(await content.sources.at("missing", "docs"), "/guide")).toBe("Now here")
   })
@@ -192,7 +187,6 @@ describe("content.sources.at()", () => {
     }
     expect((await content.sources.head("docs")).views).toEqual(shas.slice(1))
 
-    // A view that left the pool opens again from the commit cache, and the pool stays bounded.
     const before = downloads()
     expect(await title(opened[0]!, "/guide")).toBe("Guide 0")
     const { views } = await content.sources.head("docs")
@@ -212,7 +206,6 @@ describe("content.sources.at()", () => {
       expect(await view.search("Guide")).not.toHaveLength(0)
       await view.list()
     }
-    // Eviction closes views in the background.
     await vi.waitFor(async () => expect(await sources()).toBe(MAX_SOURCE_VIEWS))
     expect(await tables()).toBe(MAX_SOURCE_VIEWS)
     await content.dispose()
@@ -285,7 +278,6 @@ describe("content.sources.at()", () => {
         await reopened.list()
         return reopened
       })
-      // Wait for the commit to load, then let the open attempt run while cleanup is paused.
       await vi.waitFor(async () => {
         const hits = (await content.sources.head("docs")).cache.hits
         expect(hits.memory + hits.kv).toBeGreaterThan(before.memory + before.kv)

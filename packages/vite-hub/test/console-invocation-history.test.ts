@@ -147,7 +147,6 @@ describe("Console invocation history", () => {
     "rejects valid tool and approval parts inside $role history: $parts",
     async ({ role, parts }) => {
       const fixture = setup()
-      // createMessage validates each sequence as a valid Message before it reaches the Console.
       const message = createMessage({ role, text: "Prior conversation.", parts })
       expect(await fixture.request({ messages: [message], prompt: "Follow up." })).toMatchObject({ ok: false, status: 400 })
       expect(fixture.run).not.toHaveBeenCalled()

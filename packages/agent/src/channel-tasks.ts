@@ -5,7 +5,6 @@ import { agentDiagnostics } from "./agent-diagnostics.ts"
 import type { Result, ResultError } from "@vite-hub/runtime"
 import type { AgentRunInput, AgentRunMetadata } from "./types.ts"
 
-// Errors that `enqueueChannelTask()` and `cancelChannelTask()` return as `[error, undefined]`. Each code has a heading on the docs page.
 const channelTaskErrors = /*#__PURE__*/ defineErrors({
   docs: "https://vitehub.dev/docs/agents/diagnostics",
   codes: {
@@ -23,7 +22,6 @@ const channelTaskErrors = /*#__PURE__*/ defineErrors({
 /** Codes of the errors that `enqueueChannelTask()` and `cancelChannelTask()` return. */
 export type ChannelTaskErrorCode = "CHANNEL_TASK_FAILED" | "CHANNEL_TASK_REJECTED"
 
-// The Agent codes of a call that cannot run as written. `CHANNEL_TASK_REJECTED` keeps the code with its fix as `cause`.
 const channelTaskRejections = new Set([
   "AGENT_CHANNEL_STATE_QUEUE_UNSUPPORTED",
   "AGENT_CHANNEL_TASK_AGENT_AMBIGUOUS",
@@ -94,7 +92,6 @@ interface ChannelTaskRegistry {
 
 const registryKey = Symbol.for("vitehub.agent.channelTaskQueues")
 
-// The route chunk and the public entry can load as separate module instances in dev, so they share one registry.
 function channelTaskRegistry(): ChannelTaskRegistry {
   const holder = globalThis as typeof globalThis & { [registryKey]?: ChannelTaskRegistry }
   return holder[registryKey] ??= { queues: new Map(), starting: new Set() }
@@ -221,8 +218,6 @@ export function channelTaskDebounceKey(trigger: string, task: string, key: strin
   return `task:${JSON.stringify([trigger, task, key])}`
 }
 
-// `sendChannelTrigger()` in `@vite-hub/channels` calls the Agent delivery core through this global, because the
-// Channels package does not depend on the Agent package.
 const triggerDispatcherKey = Symbol.for("vitehub.channels.triggerDispatcher")
 
 async function dispatchChannelTrigger(channel: string, trigger: string, input: unknown): Promise<{ deliveryId: string, queued: boolean }> {

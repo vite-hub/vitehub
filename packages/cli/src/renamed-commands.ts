@@ -1,14 +1,7 @@
-/**
- * Commands that ViteHub renamed or removed. The old spelling does not run: it fails with the command to use, before the
- * project config loads. `vitehub migrate` rewrites the old spellings in scripts and CI.
- */
 interface RenamedCommand {
-  /** The old command words, such as `["content", "show"]`. */
   from: readonly string[]
-  /** The command to run now, such as `vitehub content get`. */
   now: string
   migration?: string
-  /** Matches only when the word after `from` passes, such as `schedule runs <id>` without `list` or `get`. */
   next?: (word: string | undefined) => boolean
 }
 

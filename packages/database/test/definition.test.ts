@@ -31,7 +31,6 @@ describe("defineDatabase result", () => {
     try {
       const definition = defineDatabase({ connection: { url: `file:${join(root, "data/app.sqlite")}` }, schema: {} })
       expect(Object.keys(definition).toSorted()).toEqual(["connection", "name", "relations", "schema"])
-      // Queries go through `useDatabase(name).db`, which has the merged relations and the build's migrations.
       for (const key of ["select", "run", "query", "batch", "$client", "then"]) expect(Reflect.get(definition, key)).toBeUndefined()
       await expect(Promise.resolve(definition)).resolves.toBe(definition)
       expect(existsSync(join(root, "data"))).toBe(false)

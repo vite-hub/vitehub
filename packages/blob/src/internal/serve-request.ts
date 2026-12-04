@@ -25,12 +25,10 @@ export function parseByteRange(header: string | null): BlobDriverByteRange | und
  * or a malformed header. Browsers need ranges to seek media, and Safari does not play video without them.
  */
 export function selectByteRange(request: Request, etag: string | undefined, size: number): { start: number, end: number } | "unsatisfiable" | undefined {
-  // RFC 9110 section 14.2 requires ignoring Range on methods other than GET.
   if (request.method !== "GET") return
   const range = parseByteRange(request.headers.get("range"))
   if (!range) return
   const ifRange = request.headers.get("if-range")
-  // Only a strong ETag can validate If-Range. Without a match, send the current whole body.
   if (ifRange !== null && (!etag || ifRange !== etag)) return
   return byteRangeBounds(range, size) ?? "unsatisfiable"
 }

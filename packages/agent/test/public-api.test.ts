@@ -9,7 +9,6 @@ function moduleSpecifiers(source: string): string[] {
   return [...source.matchAll(moduleSpecifierPattern)].map(match => match[1]!)
 }
 
-// The build bundles the provider runtime with its own Effect copy. Check only the Agent's own code.
 function withoutBundledDependencies(source: string): string {
   let bundled = false
   return source.split("\n").filter((line) => {
@@ -31,7 +30,6 @@ async function readBundleGraph(entry: URL): Promise<string> {
   async function visit(file: URL): Promise<void> {
     if (visited.has(file.href)) return
     visited.add(file.href)
-    // A missing entry fails the check; a missing relative chunk is skipped.
     const source = await readFile(file, "utf8").catch((error: NodeJS.ErrnoException) => {
       if (error.code === "ENOENT" && file !== entry) return undefined
       throw error

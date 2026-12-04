@@ -64,7 +64,6 @@ export function withForgeAccess<TContext extends object>(channels: Readonly<Reco
 const sealedEnvSchema = v.looseObject({ unseal: v.function() })
 const envTextSchema = v.pipe(v.string(), v.trim(), v.minLength(1))
 
-/** Server Env values can be plain strings or sealed secrets. Empty values count as missing. */
 function envString(value: unknown): string | undefined {
   const parsed = v.safeParse(envTextSchema, v.is(sealedEnvSchema, value) ? value.unseal() : value)
   return parsed.success ? parsed.output : undefined
@@ -94,7 +93,6 @@ export async function forgeConnection(
 ): Promise<{ forge: ForgeKind, baseUrl?: string, token: string }> {
   const { forge: kind, repository, baseUrl, signal } = input
   const specs = forgeEnv[kind]
-  // Keep the capability context object: Server Env is cached by its identity for one Invocation.
   const readEnv = () => abortable(signal, "Reading the Forge Server Env was aborted.", () => readBuiltInEnv(kind, specs, Object.keys(specs), context))
   const env = baseUrl === undefined ? await readEnv() : undefined
   const resolvedBaseUrl = baseUrl ?? envString(env?.baseUrl)
@@ -107,7 +105,6 @@ export async function forgeConnection(
   const { useForge } = await loadForge()
   let forge
   try {
-    // useForge() reads the App before the token, and routes the repository owner to its installation.
     forge = useForge({
       forge: kind,
       env: Object.fromEntries(Object.entries(specs).map(([field, spec]) => [spec.names[0], envString(credentials[field])])),
@@ -175,13 +172,8 @@ export function forgeGitScope(
   return repositories.length ? { repositories } : undefined
 }
 
-/**
- * GitHub App installation tokens last one hour. `git` and `gh` keep the token for the whole run,
- * so a run gets a token that stays valid for most of that hour, not a cached one about to expire.
- */
 const forgeGitTokenLifetime = 55 * 60_000
 
-/** `GIT_CONFIG_*` entries that send the token only to this repository, with and without the `.git` suffix. */
 function gitAuthEntries(forge: typeof import("@vite-hub/forge"), repository: string, token: string, baseUrl?: string): { key: string, value: string }[] {
   const header = forge.forgeGitAuthHeader(forge.forgeGitCredentials({ forge: "github", repository, token, baseUrl }))
   if (!header) return []
@@ -222,7 +214,6 @@ export async function forgeGitEnvironment(
   }
   else {
     for (const repository of scope.repositories || []) {
-      // One Source outside the App installation must not fail the run.
       const result = await request(repository).catch((error: unknown) => {
         if (signal?.aborted) throw error
         return undefined
@@ -237,8 +228,6 @@ export async function forgeGitEnvironment(
   const publicGitHub = isGitHubDotCom(baseUrl)
   const env: Record<string, string> = {
     GH_HOST: publicGitHub ? "github.com" : new URL(baseUrl!).hostname,
-    // Ignore ambient system and global Git configuration. The scoped entries
-    // above are the only credentials a run is allowed to use.
     GIT_CONFIG_NOSYSTEM: "1",
     GIT_CONFIG_GLOBAL: "/dev/null",
     GIT_CONFIG_COUNT: String(entries.length),
@@ -256,7 +245,6 @@ export async function forgeGitEnvironment(
     env[`GIT_CONFIG_KEY_${index}`] = entry.key
     env[`GIT_CONFIG_VALUE_${index}`] = entry.value
   }
-  // `GIT_CONFIG_GLOBAL` above hides `user.name` and `user.email`, so commits use the forge identity.
   const login = primary.identity?.login.trim()
   const email = primary.identity?.email?.trim()
   if (login) {

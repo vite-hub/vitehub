@@ -11,21 +11,12 @@ import Icon from "./console-icon.vue";
 
 import type { ConsoleSeoFallbacks, ConsoleSeoHint } from "../client/documents";
 
-/**
- * Edits a `seo()` field as a group of property rows under the document fields: title and description with character
- * counters, the social image, the canonical URL, and noindex. Empty inputs show what `contentHead()` falls back to as
- * placeholders, and the previews show the result in a search listing and on a social card. The group folds while the
- * field is empty and opens on its own when one of its values has an issue.
- */
 const props = defineProps<{
   disabled?: boolean;
-  /** Server issues keyed by dotted field path, such as `seo.title`. */
   errors: Readonly<Record<string, string[]>>;
   fallbacks: ConsoleSeoFallbacks;
   hint: ConsoleSeoHint;
-  /** Name of the `seo()` field, such as `seo`. */
   name: string;
-  /** JSON Schema of the `seo()` field. */
   schema: Record<string, unknown>;
 }>();
 
@@ -50,7 +41,6 @@ function update(key: string, value: unknown): void {
   const next = { ...values.value };
   if (value === undefined || value === "" || value === false) delete next[key];
   else next[key] = value;
-  // An SEO field without values is absent, so it falls back to the document entirely.
   model.value = Object.keys(next).length ? next : undefined;
 }
 
@@ -65,7 +55,6 @@ const breadcrumb = computed(() => {
   const segments = (url ? url.pathname : path.value).split("/").filter(Boolean);
   return [url?.host ?? host.value, ...segments].join(" › ");
 });
-// The media library knows the served URL of a Blob reference; without it, the default serve route is assumed.
 const picker = useConsoleMediaPicker();
 const imageUrl = computed(() => {
   const image = values.value.image ?? props.fallbacks.image;
@@ -96,8 +85,6 @@ const descriptionCount = computed(() => text(values.value.description).length);
 const titleLong = computed(() => titleCount.value > props.hint.title.recommended);
 const descriptionOff = computed(() => descriptionCount.value > props.hint.description.recommended || (descriptionCount.value > 0 && descriptionCount.value < props.hint.description.min));
 
-// Autoresize measures the value, not the placeholder. An empty description gets as many rows as its fallback needs at
-// the current width, so the placeholder is never cut off.
 const descriptionBox = ref<HTMLElement>();
 const descriptionWidth = ref(0);
 const descriptionFont = ref(14);
@@ -114,7 +101,6 @@ onBeforeUnmount(() => observer?.disconnect());
 const placeholderRows = computed(() => {
   const fallback = props.fallbacks.description || "Search engines pick text from the page";
   if (text(values.value.description) || !fallback || !descriptionWidth.value) return 1;
-  // Geist averages a little over half its size per character. The padding and the counter take about 84px.
   const perRow = Math.max(12, Math.floor((descriptionWidth.value - 84) / (descriptionFont.value * 0.54)));
   return Math.min(6, Math.ceil(fallback.length / perRow));
 });

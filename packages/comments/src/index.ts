@@ -83,13 +83,11 @@ export interface Comments {
   flush(): Promise<void>
 }
 
-/** A thread that someone deleted during the change: the store reads it again and finds nothing. */
 function gone(error: unknown): undefined {
   if (error instanceof Error && Reflect.get(error, "code") === "COMMENTS_R0002") return undefined
   throw error
 }
 
-/** Diagnostics of the shared core, as the `[error, data]` codes of the server API. */
 function resultError(error: unknown, id: string): ReturnType<typeof commentsErrors.COMMENTS_NOT_FOUND> | ReturnType<typeof commentsErrors.COMMENTS_INVALID_INPUT> | ReturnType<typeof commentsErrors.COMMENTS_RESOLVED> {
   const code = error instanceof Error ? Reflect.get(error, "code") : undefined
   if (code === "COMMENTS_R0002" || code === "COMMENTS_R0003") return commentsErrors.COMMENTS_NOT_FOUND({ id })
@@ -97,7 +95,6 @@ function resultError(error: unknown, id: string): ReturnType<typeof commentsErro
   return invalidInput(error)
 }
 
-/** A diagnostic of the shared core about the input, as `COMMENTS_INVALID_INPUT`. Any other error is thrown again. */
 function invalidInput(error: unknown): ReturnType<typeof commentsErrors.COMMENTS_INVALID_INPUT> {
   const code = error instanceof Error ? Reflect.get(error, "code") : undefined
   if (typeof code === "string" && ["COMMENTS_R0005", "COMMENTS_R0007", "COMMENTS_R0008", "COMMENTS_R0017", "COMMENTS_R0018", "COMMENTS_R0022"].includes(code)) {
@@ -135,7 +132,6 @@ export function defineComments(options: DefineCommentsOptions = {}): Comments {
         return [undefined, await withForge(current, await current.store.list({ ...rest, ...(subject ? { subject } : {}), limit }))]
       }
       catch (error) {
-        // Tables that a migration must move first are not an input problem.
         if (Reflect.get(Object(error), "code") === "COMMENTS_R0019") throw error
         return [commentsErrors.COMMENTS_INVALID_INPUT({ issue: error instanceof Error ? error.message : String(error) }), undefined]
       }

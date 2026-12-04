@@ -5,7 +5,6 @@ import { checkoutFailure } from "../src/checkout.ts"
 import { workspaceErrorDiagnostics } from "../src/error-diagnostics.ts"
 import { runWorkspaceOperation } from "../src/runtime/operations.ts"
 
-/** A diagnostic from another bundled copy of Nostics: the same fields, but not an instance of this copy's `Diagnostic`. */
 class OtherCopyDiagnostic extends Error {
   readonly code: string
   readonly fix: string

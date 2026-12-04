@@ -320,7 +320,6 @@ async function createTeamsConnectorAdapterFromEnv(options: TeamsConnectorAdapter
 
 const connectorLocks = new Map<string, Promise<unknown>>()
 
-/** Runs sends with the same key one after another. This holds within one process only. */
 async function withConnectorLock<T>(key: string, run: () => Promise<T>): Promise<T> {
   const task = (connectorLocks.get(key) ?? Promise.resolve()).catch(() => undefined).then(run)
   connectorLocks.set(key, task)
@@ -336,12 +335,9 @@ function connectorHash(value: string): string {
   return createHash("sha256").update(value).digest("hex")
 }
 
-/** The part of the @vite-hub/kv storage that Chat connectors use for thread roots and receipts. */
 type ConnectorKV = Pick<import("@vite-hub/kv").KVStorage, "delete" | "get" | "set">
 
 function connectorKV(name: string): Promise<ConnectorKV> {
-  // @vite-hub/kv is optional and loaded only when a Chat connector runs.
-  // Resolve it for each operation so a native dev reload can replace or remove the installed store.
   return importOptionalKV().then(module => module.kv, (error: unknown) => {
     throw agentDiagnostics.AGENT_R0365({ message: `[vitehub] Sending with ${name}() requires @vite-hub/kv to be installed and configured.`, cause: error })
   })
@@ -358,10 +354,6 @@ async function connectorKVSet(kv: ConnectorKV, key: string, value: ConnectorRece
   if (error) throw error
 }
 
-/**
- * The stored result of a send with `idempotencyKey`. `{ posted: true }` is a message that the platform posted without
- * returning its ID, such as a Teams message with an image URL that Teams cannot load. A repeated key does not post it again.
- */
 type ConnectorReceipt = { id: string } | { posted: true }
 
 function storedReceipt(value: Record<string, unknown> | undefined): ConnectorReceipt | undefined {
@@ -370,7 +362,6 @@ function storedReceipt(value: Record<string, unknown> | undefined): ConnectorRec
   return undefined
 }
 
-/** A post that resolved is in the conversation, with or without an ID. */
 function postReceipt(sent: { id?: string }): ConnectorReceipt {
   return sent.id ? { id: sent.id } : { posted: true }
 }
@@ -384,25 +375,17 @@ function requireReceiptId(receipt: ConnectorReceipt, label: string): string {
   throw agentDiagnostics.AGENT_CHANNEL_MESSAGE_ID_MISSING({ label, root: false })
 }
 
-/** What a Chat connector must know about one platform. Everything else uses the Chat SDK adapter API. */
 interface ChatConnectorPlatform {
-  /** The Channel name. It is the prefix of every KV key. */
   name: "discord" | "slack" | "teams" | "telegram"
   label: string
-  /** Channel threads. Without it, a send with `thread` throws a TypeError. */
   thread?: {
-    /** True when the recipient is a channel, not a thread or message in it. */
     isChannel: (adapter: Adapter, recipient: string) => boolean
-    /** The thread ID for replies under a root message that `postChannelMessage()` returned. */
     rootThreadId: (adapter: Adapter, recipient: string, root: { id: string, threadId: string }) => string
-    /** The root message ID of a thread ID from `rootThreadId()`. */
     rootMessageId: (adapter: Adapter, threadId: string) => string | undefined
   }
-  /** True when a delete failed because the platform no longer has the message. */
   isNotFound: (error: unknown) => boolean
 }
 
-/** Deletes the message stored under `receiptKey`, then its receipt. Without a stored receipt, it does nothing. */
 async function deleteConnectorReceipt(platform: ChatConnectorPlatform, adapter: Adapter, kv: ConnectorKV, receiptKey: string, threadId: string): Promise<void> {
   const stored = storedReceipt(await connectorKVGet(kv, receiptKey))
   if (!stored) return
@@ -411,26 +394,17 @@ async function deleteConnectorReceipt(platform: ChatConnectorPlatform, adapter: 
     await adapter.deleteMessage(threadId, id)
   }
   catch (error) {
-    // The Chat SDK reports a missing resource as a ResourceNotFoundError with code NOT_FOUND.
     if (!(isRuntimeRecord(error) && error.code === "NOT_FOUND") && !platform.isNotFound(error)) throw error
   }
   const [error] = await kv.delete(receiptKey)
   if (error) throw error
 }
 
-/**
- * Text is Markdown. The Chat SDK reads a plain string as raw text, so wrap it. A platform message, such as a raw Teams
- * Adaptive Card, goes to its own adapter as is.
- */
 function chatPostable(message: TeamsChatMessage): AdapterPostableMessage {
   // SAFETY: Only `teams()` sends `TeamsAdaptiveCardMessage`, and the Teams adapter takes it in place of a Chat SDK message.
   return typeof message === "string" ? { markdown: message } : message as AdapterPostableMessage
 }
 
-/**
- * An outbound connector that sends through one Chat SDK adapter.
- * Thread roots and idempotent receipts are stored in `@vite-hub/kv` under `<channel>:`.
- */
 function chatConnector(platform: ChatConnectorPlatform, createAdapter: () => MaybePromise<Adapter>): ChatConnector<TeamsChatMessage> {
   const { label, name } = platform
   let adapter: Promise<Adapter> | undefined
@@ -502,7 +476,6 @@ function chatConnector(platform: ChatConnectorPlatform, createAdapter: () => May
           }
         }
         if (stored) {
-          // Inside a channel thread, edit a message through the root thread ID, also when the message is the root.
           if (update && threadId) await chat.editMessage(threadId, requireReceiptId(stored, label), chatPostable(message))
           return stored
         }
@@ -523,7 +496,6 @@ function chatConnector(platform: ChatConnectorPlatform, createAdapter: () => May
       if (replacedKey) {
         await withConnectorLock(key, async () => {
           const savedRoot = await connectorKVGet(kv, `${key}:root`)
-          // Delete a message in a channel thread through the root thread ID, like an edit.
           if (typeof savedRoot?.threadId === "string") await deleteConnectorReceipt(platform, chat, kv, replacedKey, savedRoot.threadId)
         })
       }
@@ -537,7 +509,6 @@ export type ChatChannelAdapter<TChannel, TMessage = ChatMessage> = TChannel & {
   send: (message: TMessage, options: ChatSendOptions) => Promise<{ id?: string }>
 }
 
-/** Adds `send` to a chat adapter. The connector is built on the first send, from the adapter's own options. */
 function withChatSend<TChannel extends object, TMessage = ChatMessage>(channel: TChannel, createConnector: () => ChatConnector<TMessage>): ChatChannelAdapter<TChannel, TMessage> {
   let connector: ChatConnector<TMessage> | undefined
   return Object.assign(channel, {
@@ -545,11 +516,9 @@ function withChatSend<TChannel extends object, TMessage = ChatMessage>(channel: 
   })
 }
 
-/** The adapter option of a chat adapter, as its connector takes it. `true` builds the adapter from Server Env. */
 // doctor-disable-next-line typescript/evidence/no-caller-chosen-result-type -- Each chat connector names the adapter option type it takes, and the developer passed this value for that adapter.
 function chatSendAdapterInput<TInput>(adapter: unknown): TInput | undefined {
   if (adapter === undefined || adapter === true) return undefined
-  // A `{ resolve(context) }` resolver: the connector has no Agent context.
   if (isResolver(adapter)) return (() => adapter.resolve({} as AgentCallbackContext)) as TInput
   return adapter as TInput
 }
@@ -568,14 +537,12 @@ function decodeTeamsThread(adapter: Adapter, threadId: string): Record<string, u
   return { ...data, conversationId: data.conversationId }
 }
 
-/** The Chat SDK thread ID of a channel root message: the channel conversation with `;messageid=<root>`. */
 function teamsRootThreadId(adapter: Adapter, recipient: string, root: { id: string, threadId: string }): string {
   if (root.threadId !== recipient && /;messageid=\d+/.test(decodeTeamsThread(adapter, root.threadId).conversationId)) return root.threadId
   const target = decodeTeamsThread(adapter, recipient)
   return adapter.encodeThreadId({ ...target, conversationId: `${target.conversationId};messageid=${root.id}` })
 }
 
-/** The Teams 404 is a NetworkError that keeps the Teams API error as `originalError`. */
 function isTeamsNotFound(error: unknown): boolean {
   const cause = isRuntimeRecord(error) ? error.originalError : undefined
   if (!isRuntimeRecord(cause)) return false
@@ -594,7 +561,6 @@ const teamsConnectorPlatform: ChatConnectorPlatform = {
   isNotFound: isTeamsNotFound,
 }
 
-/** Sends Markdown to Microsoft Teams. It builds one adapter like `teams()`. Roots and receipts live in KV under `teams:`. */
 function teamsConnector(options: TeamsConnectorOptions = {}): ChatConnector<TeamsChatMessage> {
   return chatConnector(teamsConnectorPlatform, connectorAdapter(options.adapter, input => createTeamsConnectorAdapterFromEnv(input ?? {})))
 }
@@ -610,14 +576,12 @@ const slackConnectorPlatform: ChatConnectorPlatform = {
   label: "Slack",
   thread: {
     isChannel: (adapter, recipient) => !decodeSlackThread(adapter, recipient).threadTs,
-    // A Slack thread is the channel with the `ts` of its root message, which is the message ID.
     rootThreadId: (adapter, recipient, root) => adapter.encodeThreadId({ channel: decodeSlackThread(adapter, recipient).channel, threadTs: root.id }),
     rootMessageId: (adapter, threadId) => decodeSlackThread(adapter, threadId).threadTs || undefined,
   },
   isNotFound: error => isRuntimeRecord(error) && isRuntimeRecord(error.data) && error.data.error === "message_not_found",
 }
 
-/** Sends Markdown to Slack through your Slack adapter. Roots and receipts live in KV under `slack:`. */
 function slackConnector(options: SlackConnectorOptions): ChatConnector {
   const input = isRuntimeRecord(options) ? options.adapter : undefined
   if (!isAdapter(input) && typeof input !== "function") throw agentDiagnostics.AGENT_SLACK_CONNECTOR_ADAPTER_MISSING()
@@ -627,11 +591,9 @@ function slackConnector(options: SlackConnectorOptions): ChatConnector {
 const discordConnectorPlatform: ChatConnectorPlatform = {
   name: "discord",
   label: "Discord",
-  // The Discord adapter keeps the HTTP status of a failed request on `originalError`.
   isNotFound: error => isRuntimeRecord(error) && isRuntimeRecord(error.originalError) && error.originalError.status === 404,
 }
 
-/** Sends Markdown to Discord. It builds one adapter like `discord({ adapter: true })`. Receipts live in KV under `discord:`. */
 function discordConnector(options: DiscordConnectorOptions = {}): ChatConnector {
   return chatConnector(discordConnectorPlatform, connectorAdapter(options.adapter, input => createDiscordAdapterFromEnv(input ?? {}, {})))
 }
@@ -639,11 +601,9 @@ function discordConnector(options: DiscordConnectorOptions = {}): ChatConnector 
 const telegramConnectorPlatform: ChatConnectorPlatform = {
   name: "telegram",
   label: "Telegram",
-  // Telegram answers a delete of a missing message with 400 "message to delete not found".
   isNotFound: error => error instanceof Error && /message to delete not found/i.test(error.message),
 }
 
-/** Sends Markdown to Telegram. It builds one adapter from `env.server.telegram`. Receipts live in KV under `telegram:`. */
 function telegramConnector(options: TelegramConnectorOptions = {}): ChatConnector {
   return chatConnector(telegramConnectorPlatform, connectorAdapter(options.adapter, createTelegramConnectorAdapterFromEnv))
 }
@@ -758,7 +718,6 @@ function telegramChannel<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntim
     adapter: options.adapter
       ? chatSendAdapterInput<TelegramConnectorOptions["adapter"]>(options.adapter)
       : async () => {
-          // Outbound sends have no Agent Invocation context, as for adapter resolvers.
           const context = {} as AgentCallbackContext<TRuntimeConfig>
           const [apiBaseUrl, apiUrl, botToken, userName] = await Promise.all([
             resolveRuntimeValue(options.apiBaseUrl, context),
@@ -794,7 +753,6 @@ function telegramChannel<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntim
         options.apiBaseUrl === undefined ? undefined : resolveRuntimeValue(options.apiBaseUrl, context),
         options.apiUrl === undefined ? undefined : resolveRuntimeValue(options.apiUrl, context),
         options.botToken === undefined ? undefined : resolveRuntimeValue(options.botToken, context),
-        // A string `secret` names the server variable that holds the secret.
         secret === undefined ? undefined : typeof secret === "string" ? serverVariable(secret) : resolveRuntimeValue(secret, context),
       ])
       const resolvedBotToken = cleanSecret(botToken) || cleanSecret(await channelEnvValue("telegram", "botToken", context))

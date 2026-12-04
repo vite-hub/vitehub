@@ -8,10 +8,6 @@ import { consoleBytes } from "../client/format";
 import type { ConsoleMediaUploadEntry, ConsoleMediaUploads } from "../client/media-uploads";
 import Icon from "./console-icon.vue";
 
-/**
- * The upload queue: one row per file with its progress, then a check, a duplicate note, or the reason it failed with a
- * retry. It sits in the corner of the library and folds away once everything is done and dismissed.
- */
 const props = defineProps<{ uploads: ConsoleMediaUploads }>();
 
 const entries = computed(() => props.uploads.entries.value);

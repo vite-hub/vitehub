@@ -92,7 +92,6 @@ type AgentDriverCallOptions<CALL_OPTIONS> = {
   readonly [agentDriverCallOptions]?: (options: CALL_OPTIONS) => CALL_OPTIONS
 }
 
-/** The provider runtime loader that only `codexDriver()` and `claudeCodeDriver()` attach. */
 type ProviderAgentRuntimeCarrier = {
   readonly [providerAgentRuntime]: ProviderAgentRuntimeLoader
 }

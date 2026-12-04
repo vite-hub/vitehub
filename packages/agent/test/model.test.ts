@@ -29,7 +29,6 @@ const runtime = {
   waitUntil: vi.fn(),
 }
 
-// Agents create AI Gateway models with the `createGateway` that `ai` re-exports, so the bundle keeps one gateway copy.
 function mockCreateGateway(createGateway: unknown) {
   vi.doMock("ai", async importOriginal => ({ ...await importOriginal<typeof import("ai")>(), createGateway }))
 }

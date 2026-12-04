@@ -30,7 +30,6 @@ const activity = sqliteTable("activity", {
   text: text("text").notNull(),
 })
 
-/** The same SQL table as `cards`, with fewer columns, for a second definition. */
 const cardTitles = sqliteTable("cards", {
   id: text("id").primaryKey(),
   teamId: text("team_id").notNull(),
@@ -59,14 +58,12 @@ function definition(write?: false) {
     where: ({ user }) => user ? { teamId: teamsOf(user) } : false,
     ...(write === false ? { write } : {}),
     actions: {
-      /** Rates a card and counts the review. Returns the new average for the caller. */
       rate: async ({ get, update }, { id, rating }: { id: string, rating: number }) => {
         const card = await get(id)
         if (!card) throw new HttpError(404, "No such card.")
         update(id, { rating: card.rating + rating, reviews: card.reviews + 1 })
         return { average: (card.rating + rating) / (card.reviews + 1) }
       },
-      /** Splits a card into two: inserts the copies and deletes the card. */
       split: async ({ get, insert, delete: remove }, { id, copies }: { id: string, copies: { teamId: string, title: string }[] }) => {
         const card = await get(id)
         if (!card) throw new HttpError(404, "No such card.")
@@ -128,7 +125,6 @@ describe("actions", () => {
     const { body } = await app.push(dave, { ...as(held), cursor: held.cursor, mutations: [action("m1", "rate", { id: "c1", rating: 2 })] })
     expect(body.results).toEqual([{ id: "m1", status: "applied", result: { average: 3 } }])
     expect(body.pull).toMatchObject({ reset: false, rows: [{ id: "c1", rating: 6, reviews: 2 }] })
-    // A return value that is not JSON is left out.
     expect((await app.push(dave, { ...as(held), mutations: [action("m2", "nothing")] })).body.results).toEqual([{ id: "m2", status: "applied" }])
   })
 
@@ -141,7 +137,6 @@ describe("actions", () => {
     expect((await app.rows()).map(row => [row.title, row.teamId])).toEqual([["Left", "b"], ["Right", "b"]])
     expect(body.pull).toMatchObject({ rows: [{ title: "Left" }, { title: "Right" }], deleted: ["c1"] })
 
-    // The second copy goes to a team that Dave is not in: nothing of the action applies, also not the first copy.
     await app.db.insert(cards).values({ id: "c2", teamId: "a", title: "Keep" })
     const before = await app.db.select().from(syncChanges)
     const refused = await app.push(dave, { ...as(held), mutations: [action("m2", "split", { id: "c2", copies: [{ teamId: "a", title: "Fine" }, { teamId: "c", title: "Elsewhere" }] })] })
@@ -157,7 +152,6 @@ describe("actions", () => {
     const held = await app.start(dave)
     const push = async () => (await app.push(dave, { ...as(held), mutations: [action("m1", "rate", { id: "c1", rating: 2 })] })).body.results
     expect(await push()).toEqual([{ id: "m1", status: "applied", result: { average: 3 } }])
-    // The answer was lost, and the client sends the action again.
     expect(await push()).toEqual([{ id: "m1", status: "duplicate", result: { average: 3 } }])
     expect(await app.rows()).toMatchObject([{ rating: 6, reviews: 2 }])
   })
@@ -170,7 +164,6 @@ describe("actions", () => {
     const again = await app.push(dave, { ...as(held), mutations: [action("m1", "create", { id: "k1", title: "One" })] })
     expect(again.body.results).toEqual([{ id: "m1", status: "duplicate" }])
     expect((await app.rows()).map(row => row.id)).toEqual(["k1"])
-    // Another id with the same key is a write like any other.
     const exists = await app.push(dave, { ...as(held), mutations: [action("m2", "create", { id: "k1", title: "Two" })] })
     expect(exists.body.results[0]).toMatchObject({ status: "rejected", error: { code: "SYNC_KEY_EXISTS" } })
   })
@@ -216,10 +209,6 @@ describe("actions", () => {
 })
 
 describe("actions across definitions", () => {
-  /**
-   * Activity rows of the caller's teams, written by the caller. Eve may not see activity. `write` runs `race` once.
-   * `readOnly` gives both definitions `write: false`.
-   */
   async function crossSetup({ readOnly = false } = {}) {
     let race: (() => Promise<void>) | undefined
     const activityDefinition = defineSync({
@@ -240,14 +229,12 @@ describe("actions across definitions", () => {
       where: ({ user }) => user ? { teamId: teamsOf(user) } : false,
       ...(readOnly ? { write: false } : {}),
       actions: {
-        /** Moves a card to another team and logs it in the same batch. */
         move: async ({ get, update, sync, refuse }, { id, teamId, noteId, text, by }: { id: string, teamId: string, noteId: string, text: string, by?: string }) => {
           const card = await get(id)
           if (!card) refuse("No such card.")
           update(id, { teamId })
           return sync("activity").insert({ id: noteId, teamId, cardId: id, text, ...(by ? { by } : {}) })
         },
-        /** Adds `!` to a note, from the note as the action read it. */
         shout: async ({ sync, refuse }, { id }: { id: string }) => {
           const note = await sync("activity").get(id)
           if (!note) refuse("No such note.")
@@ -257,16 +244,13 @@ describe("actions across definitions", () => {
           // @ts-expect-error The app has no Sync definition with this name.
           sync("nope").delete("x")
         },
-        /** Renames a card through its own definition, by both ways. */
         rename: ({ update, sync }, { id, title }: { id: string, title: string }) => {
           update(id, { title })
           sync("cards").update(id, { reviews: 1 })
         },
-        /** Adds a note when the caller sees no note with this key. */
         note: async ({ sync }, { id, cardId }: { id: string, cardId: string }) => {
           if (!await sync("activity").get(id)) sync("activity").insert({ id, teamId: "a", cardId, text: "Once" })
         },
-        /** Reads each card and each note of `ids`, and counts the read. */
         bulk: async ({ get, update, sync }, { ids }: { ids: string[] }) => {
           for (const id of ids) {
             const card = await get(id)
@@ -303,10 +287,8 @@ describe("actions across definitions", () => {
     const { body } = await app.push(dave, { ...as(held), cursor: held.cursor, mutations: [action("m1", "move", { id: "c1", teamId: "b", noteId: "n1", text: "Moved to b" })] })
     expect(body.results).toEqual([{ id: "m1", status: "applied", result: "n1" }])
     expect(await app.rows()).toMatchObject([{ id: "c1", teamId: "b" }])
-    // `where` of activity stamps `by`, as for a write from the browser.
     expect(await app.activity()).toEqual([{ id: "n1", teamId: "b", cardId: "c1", by: "dave", text: "Moved to b" }])
     expect((await app.db.select().from(syncMutations)).map(row => [row.id, row.name])).toEqual([["m1", "cards"]])
-    // The triggers of activity logged the row, so its browsers get it, here at once on the live stream.
     const event = await events.next(2000)
     expect(event).toMatchObject({ event: "pull", data: { name: "activity", pull: { rows: [{ id: "n1", text: "Moved to b" }] } } })
     stream.abort()
@@ -338,11 +320,9 @@ describe("actions across definitions", () => {
     expect(body.results).toEqual([
       { id: "m1", status: "rejected", error: expect.objectContaining({ code: "SYNC_FORBIDDEN" }) },
       { id: "m2", status: "rejected", error: expect.objectContaining({ code: "SYNC_INVALID", issues: [{ path: "text", message: "Write at least 2 letters." }] }) },
-      // `where` of activity sets `by` to the caller.
       { id: "m3", status: "rejected", error: expect.objectContaining({ code: "SYNC_OUT_OF_SCOPE" }) },
       { id: "m4", status: "rejected", error: expect.objectContaining({ code: "SYNC_ACTION_REFUSED", message: expect.stringContaining("\"nope\"") }) },
     ])
-    // Eve may move cards, and `where` of activity refuses her.
     const eve = { user: "eve", teams: ["a", "b"] }
     const eveHeld = await app.start(eve)
     expect((await app.push(eve, { ...as(eveHeld), mutations: [move("m5", "b", "Moved")] })).body.results).toEqual([
@@ -358,7 +338,6 @@ describe("actions across definitions", () => {
     const app = await crossSetup()
     await app.db.insert(activity).values({ id: "n1", teamId: "a", cardId: "c1", by: "dave", text: "Hello" })
     const held = await app.start(dave)
-    // After the action read the note, and before its batch applies, someone edits the note.
     app.race(async () => {
       await app.db.update(activity).set({ text: "Edited" }).where(eq(activity.id, "n1"))
     })
@@ -399,7 +378,6 @@ describe("actions across definitions", () => {
     await app.db.insert(activity).values(ids.map(id => ({ id, teamId: "b", cardId: id, by: "dave", text: "Hi" })))
     const held = await app.start(dave)
     const start = app.parameters.length
-    // 200 rows that are there, and 2 keys of each table that are not.
     const { body } = await app.push(dave, { ...as(held), mutations: [action("m1", "bulk", { ids: [...ids, "gone", "lost"] })] })
     expect(body.results).toEqual([{ id: "m1", status: "applied" }])
     expect((await app.rows()).every(row => row.reviews === 1)).toBe(true)

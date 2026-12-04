@@ -52,8 +52,6 @@ export interface ViteHubHintsConfig {
   [VITEHUB_NUXT_HINTS]?: true | ((diagnostic: Diagnostic) => void)
 }
 
-// Each feature package bundles its own copy of this module, so every copy shares one map through the global. Runs
-// are keyed by the report file: a Vite environment has its own config object, but the same project root.
 const runsKey = Symbol.for("vitehub.hints.runs")
 const shared = globalThis as typeof globalThis & { [runsKey]?: Map<string, HintsRun> }
 const runs = shared[runsKey] ??= new Map<string, HintsRun>()
@@ -61,10 +59,6 @@ const startedKey = Symbol.for("vitehub.hints.started")
 const startedShared = globalThis as typeof globalThis & { [startedKey]?: WeakSet<object> }
 const started = startedShared[startedKey] ??= new WeakSet<object>()
 
-/**
- * The report of the ViteHub project root, where the other generated files go. A Nuxt app with `srcDir: "app"` has its
- * Vite root in `app/`, one folder below.
- */
 function hintsFile(config: ViteHubHintsConfig): string {
   const projectRoot: unknown = Reflect.get(config, VITEHUB_PROJECT_ROOT)
   return resolve(typeof projectRoot === "string" ? projectRoot : resolveViteHubProjectRoot(config.root), viteHubHintsFile)

@@ -15,7 +15,6 @@ export function inspectBlobResources(
   input: { env?: Record<string, string | undefined>, hosting?: string } = {},
 ): ViteHubResourceSummary[] {
   const env = input.env ?? process.env
-  // `hosting` is the host that `hubBlob()` resolved, for example from a Cloudflare `nitro.preset`.
   const config = resolveBlobViteConfig(options, { env, hosting: input.hosting })
   if (config.blob === false) return []
   const resources: ViteHubResourceSummary[] = []

@@ -12,17 +12,13 @@ import type { File, Identifier, ImportDeclaration, ImportNamespaceSpecifier, Imp
 import type { Node } from "@vite-hub/internal/ast"
 import type { Codemod, CodemodContext, CodemodResult, FileEdit, FollowUp } from "../types.ts"
 
-/** The modules that exported `auth` and `getAuth`. */
 const serverModules = new Set(["vite-hub/auth/server", "@vite-hub/auth/server", "#vitehub/auth/server"])
-/** The modules that exported `isGitHubOrgMember`. */
 const rootModules = new Set(["vite-hub/auth", "@vite-hub/auth"])
-/** The modules that exported `useSession`. */
 const vueModules = new Set(["vite-hub/auth/vue", "@vite-hub/auth/vue"])
 
 const sourcePatterns = ["**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs,vue}"]
 const ignoredPatterns = ["**/node_modules/**", "**/.nuxt/**", "**/.output/**", "**/.data/**", "**/.vitehub/**", "**/dist/**", "**/coverage/**"]
 const needle = /\bgetAuth\b|\bauth\b|\bisGitHubOrgMember\b|\buseSession\b/
-/** Nitro auto-imports the Auth server helpers in these files. */
 const serverFile = /(?:^|\/)server\//
 
 const useSessionMessage = "`useSession()` was removed. Use `useUserSession()`: `data.value`, `pending.value`, `error.value`, and `refresh()` replace `.value.data`, `.value.isPending`, `.value.error`, and `.value.refetch()`. Better Auth's own ref is `useUserSession().client.useSession()`."
@@ -72,7 +68,6 @@ function importedName(specifier: ImportDeclaration["specifiers"][number]): strin
   return specifier.imported.type === "Identifier" ? specifier.imported.name : specifier.imported.value
 }
 
-/** The named imports of `name` from `modules`, and the namespace imports of `modules`. */
 function importsOf(program: File, modules: ReadonlySet<string>, name: string): { named: ImportSpecifier[], namespaces: ImportNamespaceSpecifier[] } {
   const named: ImportSpecifier[] = []
   const namespaces: ImportNamespaceSpecifier[] = []
@@ -86,7 +81,6 @@ function importsOf(program: File, modules: ReadonlySet<string>, name: string): {
   return { named, namespaces }
 }
 
-/** Every reference to the binding `local`, or to the free name `free` when `local` is undefined. */
 function references(context: FileContext, local: Identifier | undefined, free?: string) {
   const found: Array<{ node: Identifier, parent: Node | undefined, grandparent: Node | undefined }> = []
   walk(context.program, (node, ancestors) => {
@@ -162,7 +156,6 @@ function removeImports(context: FileContext) {
   }
 }
 
-/** `getAuth()` becomes `useAuth()`, and every use of the `auth` proxy becomes `useAuth()`. */
 function rewriteServer(context: FileContext) {
   const { program } = context
   for (const name of ["getAuth", "auth"] as const) {
@@ -208,7 +201,6 @@ function nonemptyOrganization(node: Node | undefined): boolean {
   return false
 }
 
-/** `await isGitHubOrgMember(...)` becomes `!(await checkGitHubOrgMember(...))[0]`. */
 function rewriteGitHub(context: FileContext) {
   const { program, block } = context
   const { named } = importsOf(program, rootModules, "isGitHubOrgMember")
@@ -233,11 +225,9 @@ function rewriteGitHub(context: FileContext) {
   }
 }
 
-/** `useSession()` has no mechanical rewrite: `useUserSession()` names its refs differently. */
 function reportSession(context: FileContext) {
   const { named } = importsOf(context.program, vueModules, "useSession")
   for (const specifier of named) followUp(context, specifier, useSessionMessage)
-  // Nuxt auto-imports `useSession()` from ViteHub in app code. On the server, the free name is H3's.
   if (named.length || serverFile.test(context.file)) return
   const [free] = references(context, undefined, "useSession").filter(({ node, parent }) => parent?.type === "CallExpression" && parent.callee === node)
   if (free) followUp(context, free.node, useSessionMessage)

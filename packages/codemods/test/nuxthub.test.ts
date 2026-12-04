@@ -41,7 +41,6 @@ describe.each([
       if (edit.before !== undefined) expect(edit.before).toBe(await readFile(join(input, edit.path), "utf8"))
       if (edit.after !== null) await expect(withVersionPlaceholder(edit.after)).toMatchFileSnapshot(join(output, edit.path))
     }
-    // The output folder holds exactly the written files and the report.
     const written = run.result.edits.filter(edit => edit.after !== null).map(edit => edit.path)
     expect((await glob(["**/*"], { cwd: output, dot: true })).filter(file => file !== "report.txt").sort()).toEqual(written.sort())
     await expect(formatReport(run)).toMatchFileSnapshot(join(output, "report.txt"))
@@ -106,7 +105,6 @@ describe("nuxthub", () => {
     const manifest = JSON.parse(run.result.edits.find(edit => edit.path === "package.json")?.after ?? "{}")
     for (const name of ["drizzle-orm", "drizzle-kit"] as const) {
       const selected = manifest.dependencies[name]
-      // Every version the app can install is one that Database accepts, snapshot builds such as 1.0.0-rc.5-ab785fc too.
       expect(subset(selected, databasePackage.peerDependencies[name], { includePrerelease: true })).toBe(true)
       expect(selected).toBe(version === "1.0.0-rc.5" || version === "^1.0.0" ? version : "1.0.0-rc.5 || 1.0.0-rc.6 || ^1.0.0")
     }
@@ -121,7 +119,6 @@ describe("nuxthub", () => {
       "modules/history.ts": hook("hub:db:migrations:dirs"),
       "layers/reports/nuxt.config.ts": "export default defineNuxtConfig({ hooks: { [`hub:db:queries:paths`]: () => {} } })\n",
       "base/modules/nested/tables.mjs": hook("hub:db:schema:extend"),
-      // Not a module or layer config: the codemod does not run it as a Nuxt hook.
       "server/utils/names.ts": "export const name = 'hub:db:schema:extend'\n",
       "node_modules/@evlog/nuxthub/package.json": JSON.stringify({ name: "@evlog/nuxthub", peerDependencies: { "@nuxthub/core": "^0.10.12" } }),
       "node_modules/@evlog/nuxthub/modules/x.ts": hook("hub:db:schema:extend"),
@@ -178,7 +175,6 @@ describe("nuxthub", () => {
       "})",
       "",
     ].join("\n"))
-    // NuxtHub switched to Turso only when both variables were set.
     expect(await definition(urlOnly)).not.toContain("connection")
   })
 
@@ -465,7 +461,6 @@ describe("nuxthub", () => {
     expect((await migrate("config-reference", { "nuxt.config.ts": `${config("true")}// queue: process.env.REDIS_URL\n` })).config).toContain("kv: { driver: 'redis' }")
     expect((await migrate("driver", { "nuxt.config.ts": config("{ driver: 'redis' }") })).config).toContain("kv: { driver: 'redis' }")
 
-    // NuxtHub selected Upstash before Redis, a plain KV_URL is not Redis, and Workers have no Redis client.
     expect((await migrate("upstash-first", { "nuxt.config.ts": config("true"), ".env": "REDIS_URL=redis://localhost:6379\nKV_REST_API_URL=https://example.upstash.io\nKV_REST_API_TOKEN=token\n" })).config).toContain("kv: true")
     expect((await migrate("plain-kv-url", { "nuxt.config.ts": config("true"), ".env": "KV_URL=redis://localhost:6379\n" })).config).toContain("kv: true")
     expect((await migrate("redis-cloudflare", { "nuxt.config.ts": config("true"), ".env": "REDIS_URL=redis://localhost:6379\n", "wrangler.jsonc": "{}" })).config).not.toContain("redis")

@@ -42,8 +42,6 @@ export function ensureBlobSize(size: number, options: BlobEnsureOptions): void {
 /** Throws the `ensureBlob()` type error when `type` is not in `options.types`. */
 export function ensureBlobType(type: string, options: BlobEnsureOptions): void {
   requireEnsureOptions(options)
-  // A broad type such as `image` or `text` does not accept a type that a browser opens as a page, such as SVG or HTML.
-  // The app must list that type exactly.
   const shortType = isActiveContentType(type) ? undefined : type.split("/")[0]
   if (
     options.types?.length

@@ -1,5 +1,3 @@
-// Each case as kit markup: the HTML that a Console page writes in place of the Nuxt UI tag, on the kit family. The
-// classes are the Console's, except where `kitClass` says otherwise (see cases.ts).
 import { Icon } from "@iconify/vue";
 import { Avatar, AvatarFallback, AvatarImage } from "@ui-sdk/vue/avatar";
 import { h } from "vue";
@@ -13,7 +11,6 @@ function icon(name: string): VNode {
   return h(Icon, { icon: name.replace(/^i-/, ""), "aria-hidden": "true" });
 }
 
-// A stand-in of the size of the Console's button. The check masks buttons; the Button move is its own unit.
 function button(action: Action, size: "xs" | "sm"): VNode {
   return h("button", { type: "button", class: "fixture-button", "data-size": size }, [action.icon ? icon(action.icon) : null, action.label]);
 }
@@ -62,7 +59,6 @@ export function render(item: Case): VNode {
           h("div", { class: "grid gap-1" }, [h("dt", { class: "text-xs text-muted" }, label), h("dd", { class: "text-2xl font-semibold tabular-nums text-highlighted" }, value)]))),
       ]);
     case "avatar-group":
-      // Each avatar sits in a span, as each sits in a tooltip trigger in the Console.
       return h("span", { "data-slot": "vh-avatar-group", "data-size": item.size, role: "img", "aria-label": "Ana · Editing" }, [
         ...item.people.map(person =>
           h("span", { class: person.viewing ? "opacity-60" : undefined }, [h(Avatar, () => [

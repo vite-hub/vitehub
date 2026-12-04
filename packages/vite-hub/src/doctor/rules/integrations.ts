@@ -7,8 +7,6 @@ import { diagnostics } from "../diagnostics.ts"
 import { viteHubInventory } from "../inventory.ts"
 import { closestViteHubOptionKey, isViteHubOptionKey, removedViteHubOptions } from "../../removed-options.ts"
 
-// Local helpers.
-
 const dependencyFields = ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"]
 
 /** True when the project `package.json` lists `name` in any dependency field. */
@@ -26,7 +24,6 @@ function programBody(ctx: RuleContext): unknown[] {
   return isNode(program) && Array.isArray(program.body) ? program.body : []
 }
 
-/** Import declarations at the top of the file, with the imported name for each local binding. */
 function importsOf(ctx: RuleContext): { source: string, node: AstNode, specifiers: { imported: string, local: string, typeOnly: boolean, node: AstNode }[], typeOnly: boolean }[] {
   return programBody(ctx).flatMap((statement) => {
     if (!isNodeType(statement, "ImportDeclaration") || !isNode(statement.source) || typeof statement.source.value !== "string") return []
@@ -41,13 +38,11 @@ function importsOf(ctx: RuleContext): { source: string, node: AstNode, specifier
   })
 }
 
-/** The ViteHub export that a call or `new` expression calls, when it is `name` from one of `modules`. */
 function calls(r: Resolver, node: unknown, modules: readonly string[], name: string): boolean {
   const reference = r.callee(node)
   return Boolean(reference && reference.path.length === 0 && modules.includes(reference.module) && reference.name === name)
 }
 
-/** True when `node` calls `vitehub()` imported from the `vite-hub` root. */
 function isViteHubPluginCall(r: Resolver, node: unknown): boolean {
   const target = unwrap(node)
   if (!isNodeType(target, "CallExpression")) return false
@@ -58,14 +53,12 @@ function isViteHubPluginCall(r: Resolver, node: unknown): boolean {
 const nuxtConfigFile = /(?:^|\/)nuxt\.config\.[cm]?[jt]s$/
 const viteConfigFile = /(?:^|\/)vite\.config\.[cm]?[jt]s$/
 
-/** The object literal that a config file exports, through `defineNuxtConfig()` or `defineConfig()`. */
 function configObject(ctx: RuleContext): AstNode | undefined {
   const exported = unwrap(defaultExport(ctx)?.value)
   const value = isNodeType(exported, "CallExpression") ? unwrap(callArguments(exported)[0]) : exported
   return isNodeType(value, "ObjectExpression") ? value : undefined
 }
 
-/** The entries of `modules` in a Nuxt config, with the name and inline options of each. */
 function nuxtModules(config: AstNode, importedViteHub = new Set<string>()): { name: string, options?: unknown, node: unknown }[] {
   const modules = unwrap(objectValue(config, "modules"))
   if (!isNodeType(modules, "ArrayExpression") || !Array.isArray(modules.elements)) return []
@@ -88,7 +81,6 @@ function arrayElements(node: unknown): unknown[] {
   return isNodeType(target, "ArrayExpression") && Array.isArray(target.elements) ? target.elements : []
 }
 
-/** A property value that is present and is not the literal `undefined`. */
 function hasValue(object: unknown, name: string): boolean {
   const property = objectProperty(object, name)
   return Boolean(property && !isIdentifier(unwrap(property.value), "undefined"))
@@ -106,7 +98,6 @@ export const realtimeCarets: DoctorRule = createRule({
     requires: { script: true },
   },
   create(ctx) {
-    // Only an editor that ViteHub Realtime syncs is affected, so the rule checks files that import Realtime.
     const usesRealtime = importsOf(ctx).some(declaration => vitehubModule(declaration.source)?.startsWith("realtime")
       && !declaration.typeOnly && declaration.specifiers.some(specifier => !specifier.typeOnly))
     if (!usesRealtime) return
@@ -313,10 +304,8 @@ export const noViteHubPluginInNuxt: DoctorRule = createRule({
 })
 
 
-/** Feature keys that owner plugins no longer read from the top level of a Vite config. */
 const topLevelFeatureKeys = ["agent", "auth", "blob", "browser", "database", "kv", "queue", "rateLimit", "sandboxTask", "workflow", "workspace"]
 
-/** Option objects, such as `cloudflare`, that hold a removed nested key. */
 const nestedRemovedParents = new Set(Object.keys(removedViteHubOptions).flatMap(key => key.includes(".") ? [key.slice(0, key.indexOf("."))] : []))
 
 function literalOptionProperties(options: unknown, properties = new Map<string, AstNode>()): Map<string, AstNode> {
@@ -412,7 +401,6 @@ export const validViteHubOptions: DoctorRule = createRule({
 
 
 const nuxtHubImport = /^(?:hub:(?:db(?::schema)?|kv|blob)|@nuxthub\/.+)$/
-/** Server helpers that NuxtHub auto-imports. ViteHub registers none of them. */
 const nuxtHubHelpers = new Map([
   ["hubAI", "ViteHub has no AI binding helper. Call the AI SDK from a route or an Agent."],
   ["hubBlob", "Use `blob` from `vite-hub/blob`. Its methods return `[error, value]` tuples."],
@@ -480,7 +468,6 @@ export const noNuxtHubLeftovers: DoctorRule = createRule({
 })
 
 
-/** Import paths that ViteHub removed, with the path that replaces each one. */
 const removedPaths = new Map([
   ["vite-hub/box", { replacement: "vite-hub/sandbox", note: "Box was renamed to Sandbox." }],
   ["vite-hub/sandbox-task", { replacement: "vite-hub/sandbox/task", note: "Sandbox Task moved into the Sandbox package." }],
@@ -496,7 +483,6 @@ const removedPaths = new Map([
   ...oneEntryPerConcept(),
 ])
 
-/** Subpaths that moved into the root of their primitive, or into `env/bridge`. `npx @vite-hub/codemods one-entry-imports` moves them. */
 function oneEntryPerConcept(): [string, { replacement: string, note: string }][] {
   const moves: [string, string][] = [
     ...["file", "files", "github", "glob", "markdown"].map((name): [string, string] => [`source/${name}`, "source"]),
@@ -519,7 +505,6 @@ function oneEntryPerConcept(): [string, { replacement: string, note: string }][]
   ]
 }
 
-/** Exports that ViteHub renamed, by module name from `vitehubModule()`. */
 const renamedExports: { modules: (module: string) => boolean, renames: Map<string, string> }[] = [
   {
     modules: module => module === "ui" || module.startsWith("ui/"),
@@ -547,7 +532,6 @@ const renamedExports: { modules: (module: string) => boolean, renames: Map<strin
     renames: new Map([["cost", "usage"]]),
   },
   {
-    // Runtime Schedules: `schedules.create()` became `startSchedule()`, and a target is a Definition without `cron`.
     modules: module => module === "schedule" || module === "schedule/runtime",
     renames: new Map([["defineScheduleTarget", "defineSchedule"], ["schedules", "startSchedule"]]),
   },
@@ -641,7 +625,6 @@ export const markdownFilePath: DoctorRule = createRule({
 
 const commentsEntryFile = /(?:^|\/)server\/comments\.m?[jt]s$/
 
-/** The exported names of the entry, and the export statement of each name. */
 function namedExports(ctx: RuleContext): Map<string, AstNode> {
   const names = new Map<string, AstNode>()
   for (const statement of programBody(ctx)) {
@@ -694,7 +677,6 @@ export const commentsEntry: DoctorRule = createRule({
             fix: `Rename the export to \`comments\`: \`export const comments = defineComments({ ... })\`.`,
           }), { range: ctx.range(node) })
         }
-        // Comment operations, selected by a default export, have no `database` option.
         const database = hasDefault ? undefined : objectProperty(callArguments(node)[0], "database")
         if (database && stringValue(database.value) === undefined) {
           ctx.report(diagnostics.VHUB0035({

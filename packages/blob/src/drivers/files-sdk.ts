@@ -113,8 +113,6 @@ function unsupportedSign(driver: string, reason: string) {
   return blobErrorDiagnostics.BLOB_R0025({ message: `Blob driver "${driver}" cannot sign this request: ${reason}.` })
 }
 
-// files-sdk reports per instance whether `url()` and `signedUploadUrl()` mint expiring links,
-// so one implementation serves every files-sdk driver without a permanent-link fallback.
 async function signRequest(client: FilesInstance, driver: string, pathname: string, signOptions: BlobDriverSignOptions): Promise<BlobSignedRequest> {
   const { signedUpload, signedUrl } = client.capabilities
   if (signOptions.method === "GET") {
@@ -168,7 +166,6 @@ export function createFilesSdkDriver<TOptions extends ResolvedBlobStoreConfig>(
   }
 
   async function files() {
-    // A failed creation lets the next call try again.
     filesPromise ||= createFiles().catch((error: unknown) => {
       filesPromise = undefined
       throw error
@@ -183,7 +180,6 @@ export function createFilesSdkDriver<TOptions extends ResolvedBlobStoreConfig>(
       contentType,
       metadata: putOptions.customMetadata,
     }
-    // A conditional upload sends one request with a known body, so it takes no `contentLength`.
     const result = condition
       ? await client.upload(pathname, body as never, { condition, contentType, metadata: putOptions.customMetadata })
       : await client.upload(pathname, body as never, uploadOptions)
@@ -239,10 +235,8 @@ export function createFilesSdkDriver<TOptions extends ResolvedBlobStoreConfig>(
     async list(listOptions: BlobListOptions = {}): Promise<BlobListResult> {
       if (listOptions.folded) {
         const client = await files()
-        // Providers with folders return them as common prefixes, so each page is one request.
         if (client.capabilities.delimiter !== false) {
           const prefix = listOptions.prefix || ""
-          // Directory buckets require a folder prefix; filter partial names within their parent.
           const providerPrefix = prefix && !prefix.endsWith("/") ? prefix.slice(0, prefix.lastIndexOf("/") + 1) : listOptions.prefix
           const limit = listOptions.limit ?? 1000
           const result = await listPage(client, {
@@ -358,13 +352,11 @@ export function createFilesSdkDriver<TOptions extends ResolvedBlobStoreConfig>(
         hasMore: heldBlob || Boolean(result.cursor),
       }
     },
-    // The provider copies the object on its side, with its content type and metadata.
     async copy(from, to) {
       try {
         await (await files()).copy(from, to)
       }
       catch (error) {
-        // Providers report a missing source in different ways. Azure wraps the source 404 in `CannotVerifyCopySource`.
         if (isNotFound(error) || !await driver.head(from)) return null
         throw error
       }
@@ -375,10 +367,8 @@ export function createFilesSdkDriver<TOptions extends ResolvedBlobStoreConfig>(
     },
     async putIf(pathname, body, putOptions, condition) {
       const client = await files()
-      // files-sdk turns conditions off where the provider may not honor them, such as an S3-compatible endpoint.
       if (!client.capabilities.conditional[condition.type]) throw unsupportedCondition(options.driver)
       try {
-        // A conditional upload refuses a stream body.
         const bytes = body instanceof ReadableStream ? await new Response(body as ReadableStream<Uint8Array>).arrayBuffer() : body
         return await upload(client, pathname, bytes, putOptions, condition.type === "create" ? condition : { etag: bareETag(condition.etag), type: "replace" })
       }
@@ -386,7 +376,6 @@ export function createFilesSdkDriver<TOptions extends ResolvedBlobStoreConfig>(
         const code = (error as { code?: unknown } | null)?.code
         const cause = (error as { cause?: { name?: string, Code?: string } } | null)?.cause
         const providerCode = cause?.name ?? cause?.Code
-        // S3 also maps a missing bucket's 404 to NotFound. Only a missing key refuses a replacement.
         const missingTarget = code === "NotFound" && (!providerCode || providerCode === "NoSuchKey" || providerCode === "NotFound")
         if (code === "Conflict" || (condition.type === "replace" && missingTarget)) return null
         if (code === "Unsupported") throw unsupportedCondition(options.driver, error)

@@ -10,20 +10,14 @@ import { isRecord } from "@vite-hub/internal/object"
 
 import type { Result, ResultError } from "@vite-hub/runtime"
 
-// The token check and cleanup of `vite-hub/auth/mcp`, apart from `mcpOAuth()`, so `requireCaller()` loads them without
-// `@better-auth/oauth-provider`, an optional peer dependency.
-
-// Keep published codes stable. Each code has a heading on the docs page.
 const mcpErrors = /*#__PURE__*/ defineErrors({
   docs: "https://vitehub.dev/docs/auth/diagnostics",
   codes: {
-    // Config errors. They throw because the Auth must change.
     AUTH_MCP_OAUTH_MISSING: {
       why: "The Auth has no MCP OAuth: its plugins do not include `jwt()` and `oauthProvider()` with `resources`.",
       fix: "Add `...mcpOAuth({ resource, loginPage })` from `vite-hub/auth/mcp` to the `plugins` of `defineAuth()`.",
     },
 
-    // Runtime errors. `verifyMcpRequest()` and `deleteUnusedMcpClients()` return them as `[error, undefined]`.
     AUTH_MCP_TOKEN_MISSING: {
       why: "The request has no `Authorization: Bearer` access token.",
       fix: "Answer `401` with `WWW-Authenticate: Bearer resource_metadata=\"…\"`, so the MCP client starts the OAuth flow.",
@@ -179,7 +173,6 @@ export async function verifyMcpRequest(request: Pick<Request, "headers" | "url">
   return await verifyToken(token, auth, state, resource, url.pathname)
 }
 
-/** The token of an `Authorization: Bearer` header. */
 const bearerToken = (headers: Pick<Headers, "get">): string | undefined => /^Bearer\s+(\S+)$/i.exec(headers.get("authorization") ?? "")?.[1]
 
 /**

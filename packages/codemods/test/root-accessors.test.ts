@@ -9,8 +9,6 @@ import { detectCodemods, formatReport, runCodemod } from "../src/index.ts"
 
 const fixtures = fileURLToPath(new URL("./fixtures/", import.meta.url))
 
-// Inputs are files copied from public apps that pin a ViteHub preview: Drop and Finance (consumer group B), calories
-// (group D), and the Schedule server API page before this release.
 describe.each([
   ["root-accessors-drop", "Drop: db from vite-hub/database/drizzle beside #vitehub/env/server"],
   ["root-accessors-finance", "Finance: email from vite-hub/email/server and Server Env in auth and schedules"],

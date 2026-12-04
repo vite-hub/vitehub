@@ -13,16 +13,11 @@ import type { Codemod, CodemodContext, CodemodResult, FileEdit, FollowUp } from 
 
 const queueModules = new Set(["vite-hub/queue", "@vite-hub/queue"])
 
-/**
- * Queue exports by what they do. The old verbs are here too: `vitehub migrate` detects every codemod before
- * `queue-workflow-verbs` renames them.
- */
 const sendFunctions = new Set(["deferQueue", "runQueue", "sendQueue"])
 const clientFunctions = new Set(["createQueueClient", "getQueue", "useQueue"])
 const dynamicSendMethods = new Set(["defer", "run", "send"])
 const dynamicClientMethods = new Set(["get", "use"])
 
-/** Nuxt auto-imports these in server code, so a file can call them without an import. */
 const autoImports = new Set(["defineQueue", ...sendFunctions, "getQueue", "useQueue"])
 
 const sourcePatterns = ["**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}"]
@@ -38,11 +33,8 @@ interface FileContext {
   output: MagicString
   program: File
   resolve: (node: Identifier) => Identifier | undefined
-  /** The exported name of each Queue import, by its local identifier. `undefined` for a namespace import. */
   imports: Map<Identifier, string | undefined>
-  /** Variables that hold a Queue client, such as `const queue = await useQueue("welcome")`. */
   clients: Set<Identifier>
-  /** Properties and calls that the codemod rewrote or must keep. */
   handled: Set<Node>
   style: CodeStyle
   changed: number
@@ -77,7 +69,6 @@ function unwrap(node: Node | null | undefined): Node | null | undefined {
   return current
 }
 
-/** The Queue export that `node` names: an explicit import, or a property of a namespace import. */
 function queueExport(context: FileContext, node: Node): string | undefined {
   if (node.type === "Identifier") {
     const binding = context.resolve(node)
@@ -90,7 +81,6 @@ function queueExport(context: FileContext, node: Node): string | undefined {
   return undefined
 }
 
-/** `dynamicQueue.<method>`, through an import or a namespace import. */
 function dynamicQueueMethod(context: FileContext, callee: Node): string | undefined {
   if ((callee.type !== "MemberExpression" && callee.type !== "OptionalMemberExpression") || callee.computed) return undefined
   return queueExport(context, callee.object) === "dynamicQueue" ? keyName(callee.property) : undefined
@@ -113,7 +103,6 @@ function isClient(context: FileContext, node: Node): boolean {
   return Boolean(binding && context.clients.has(binding))
 }
 
-/** Variables whose value is a Queue client. Revisits declarations so simple alias chains work in either order. */
 function collectClients(context: FileContext) {
   let added = true
   while (added) {
@@ -129,7 +118,6 @@ function collectClients(context: FileContext) {
   }
 }
 
-/** The value of a number literal or of arithmetic on number literals, such as `24 * 60 * 60`. */
 function constantNumber(node: Node): number | undefined {
   const value = unwrap(node)
   if (!value) return undefined
@@ -146,7 +134,6 @@ function constantNumber(node: Node): number | undefined {
   return undefined
 }
 
-/** True for code that always gives a number: arithmetic other than `+`, a sign, or a `Math` or `Number` call. */
 function isNumberExpression(context: FileContext, node: Node): boolean {
   const value = unwrap(node)
   if (!value) return false
@@ -167,7 +154,6 @@ function oldKey(property: ObjectExpression["properties"][number]): property is O
     && Object.hasOwn(renamed, keyName(property.key) ?? "")
 }
 
-/** Renames `delaySeconds` to `delay` and `retentionSeconds` to `retention` in one options object of a Queue call. */
 function rewriteOptions(context: FileContext, options: Node | null | undefined) {
   const object = unwrap(options)
   if (object?.type !== "ObjectExpression") return
@@ -176,11 +162,9 @@ function rewriteOptions(context: FileContext, options: Node | null | undefined) 
     context.handled.add(property)
     const from = keyName(property.key)!
     const to = renamed[from]!
-    // `{ "delaySeconds": 60 }` keeps its quotes, so the key stays a string.
     const key = property.key.type === "StringLiteral" ? quoteString(to, { quote: context.code[start(property.key)] === "'" ? "'" : "\"" }) : to
     const valueCode = context.code.slice(start(property.value), end(property.value))
     if (to === "retention") {
-      // A lifetime still takes a number of seconds, so the value stays.
       overwrite(context, property, property.shorthand ? `${key}: ${valueCode}` : `${key}${context.code.slice(end(property.key), end(property))}`)
       continue
     }
@@ -195,7 +179,6 @@ function rewriteOptions(context: FileContext, options: Node | null | undefined) 
       continue
     }
     if (isNumberExpression(context, property.value)) {
-      // The same number of seconds, as a duration string.
       overwrite(context, property, `${key}: \`\${${valueCode}}s\``)
       continue
     }
@@ -204,10 +187,6 @@ function rewriteOptions(context: FileContext, options: Node | null | undefined) 
   }
 }
 
-/**
- * `{ retry: { delaySeconds: 30 } }` that `onError` of `defineQueue()` returns. The options are the first argument, or
- * the second in the old `defineQueue(handler, options)` form, which `define-forms` moves.
- */
 function rewriteRetryActions(context: FileContext, definition: CallExpression) {
   for (const argument of definition.arguments.slice(0, 2)) {
     const options = unwrap(argument)
@@ -269,7 +248,6 @@ function rewriteCalls(context: FileContext) {
   })
 }
 
-/** The native Cloudflare `message.retry()` and `batch.retryAll()` keep `delaySeconds`. */
 function keepNativeRetries(context: FileContext) {
   walk(context.program, (node) => {
     if (node.type !== "CallExpression" || (node.callee.type !== "MemberExpression" && node.callee.type !== "OptionalMemberExpression") || node.callee.computed) return
@@ -280,7 +258,6 @@ function keepNativeRetries(context: FileContext) {
   })
 }
 
-/** Old names that are left, such as options built in a variable or read from an object. */
 function reportLeftovers(context: FileContext) {
   walk(context.program, (node, ancestors) => {
     if (context.handled.has(node)) return
@@ -289,7 +266,6 @@ function reportLeftovers(context: FileContext) {
     else if ((node.type === "MemberExpression" || node.type === "OptionalMemberExpression") && !node.computed) key = node.property
     const name = key ? keyName(key) : undefined
     if (!name || !Object.hasOwn(renamed, name)) return
-    // A destructured `{ delaySeconds }` names a local value, not a Queue option.
     if (node.type === "ObjectProperty" && ancestors.at(-1)?.type === "ObjectPattern") return
     followUp(context, node, `This still names \`${name}\`. If it is a ViteHub Queue option, rename it to \`${renamed[name]}\` and write ${name === "delaySeconds" ? "a duration string such as \"60s\"" : "a duration such as \"1h\" or a number of seconds"}. Cloudflare's native \`message.retry()\` and the \`@vercel/queue\` SDK keep \`${name}\`.`)
   })
@@ -334,7 +310,6 @@ async function migrate({ cwd }: CodemodContext): Promise<CodemodResult> {
       resolve: bindingResolver(program),
       style: detectStyle(code, program),
     }
-    // A file with no Queue import and no auto-imported Queue call can use the native Cloudflare or Vercel API.
     if (!usesQueue(context)) continue
     collectClients(context)
     keepNativeRetries(context)

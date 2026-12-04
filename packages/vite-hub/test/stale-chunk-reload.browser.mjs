@@ -1,11 +1,3 @@
-// A deploy while a tab is open: the tab runs build A, the server now runs build B, and the tab asks for a lazy chunk that
-// only build A had. The check builds a Vite app and a Nuxt 5 app twice for Node, opens build A in headless Chromium,
-// swaps the server to build B, and checks:
-// - the failed chunk reloads the page once, into build B, and the lazy part then loads;
-// - a chunk that build B misses too, within 10 seconds, does not reload again, so the page cannot loop;
-// - a deploy that changes only the receipt's stylesheet reloads too. Nuxt cancels the event of a missing stylesheet
-//   itself, and that is not an opt-out of the app.
-// Run: pnpm --filter vite-hub exec node --test test/stale-chunk-reload.browser.mjs   (STALE_CHUNK_CASES=vite picks cases)
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises"
@@ -26,10 +18,6 @@ const cases = [
 
 const colors = { C: "rgb(200, 0, 0)", D: "rgb(0, 0, 200)" }
 
-/**
- * The page shows its build, and the receipt view loads as a lazy chunk on a click. Builds C and D change only the
- * receipt's stylesheet: its JavaScript stays the same file.
- */
 function appFiles(item, build) {
   const page = `<script setup lang="ts">\nimport { defineAsyncComponent, ref } from "vue"\n\nconst Receipt = defineAsyncComponent(() => import("./Receipt.vue"))\nconst open = ref(false)\n</script>\n\n<template>\n  <main>\n    <p id="build">Build ${build}</p>\n    <button id="open" @click="open = true">Show receipt</button>\n    <Receipt v-if="open" />\n  </main>\n</template>\n`
   const receipt = colors[build]
@@ -77,7 +65,6 @@ async function buildApp(item, root, build) {
   return output
 }
 
-/** Starts a built app on the case's port. Resolves a function that stops it. */
 async function start(item, output) {
   const origin = `http://127.0.0.1:${item.port}`
   const server = spawn(process.execPath, [join(output, "server/index.mjs")], {
@@ -99,12 +86,10 @@ async function start(item, output) {
   return { origin, stop: () => new Promise(resolve => server.once("exit", resolve).kill()) }
 }
 
-/** The public files of a build, by extension. */
 async function publicFiles(output, extension) {
   return (await readdir(join(output, "public"), { recursive: true })).filter(file => file.endsWith(extension)).sort()
 }
 
-/** The public file that holds the receipt of a build. */
 async function receiptChunk(output, build) {
   const files = (await readdir(join(output, "public"), { recursive: true })).filter(file => file.endsWith(".js"))
   for (const file of files) {
@@ -130,23 +115,18 @@ for (const item of cases) {
     try {
       await page.goto(server.origin, { waitUntil: "networkidle" })
       await page.locator("#build").getByText("Build A").waitFor()
-      // Nuxt prefetches lazy chunks, and a prefetched chunk stays in the HTTP cache. A tab that stays open for hours, or
-      // an app with more chunks than it prefetches, asks the server again. Clear the cache to be that tab.
       await (await page.context().newCDPSession(page)).send("Network.clearBrowserCache")
 
-      // The deploy: build B replaces build A behind the same address. The tab still runs build A.
       await server.stop()
       server = await start(item, buildB)
 
       await page.locator("#open").click()
       await page.locator("#build").getByText("Build B").waitFor({ timeout: 15_000 })
-      // Server-rendered HTML shows the new build before its load event.
       await page.waitForLoadState("load")
       assert.equal(loads, 2)
       await page.locator("#open").click()
       await page.locator("#receipt").getByText("Receipt from build B").waitFor()
 
-      // A chunk that the new build misses too must not reload again within 10 seconds.
       await page.reload()
       await page.locator("#build").getByText("Build B").waitFor()
       await rm(await receiptChunk(buildB, "B"))
@@ -168,8 +148,6 @@ for (const item of cases) {
     await rm(root, { force: true, recursive: true })
     const buildC = await buildApp(item, root, "C")
     const buildD = await buildApp(item, root, "D")
-    // The JavaScript of the receipt changes with its stylesheet. Serve the old JavaScript after the deploy too, so that
-    // only the stylesheet fails.
     const scriptsC = await publicFiles(buildC, ".js")
     const [cssC, cssD] = await Promise.all([publicFiles(buildC, ".css"), publicFiles(buildD, ".css")])
     assert.notDeepEqual(cssC, cssD)
@@ -191,7 +169,6 @@ for (const item of cases) {
       })
       await page.locator("#open").click()
       await page.locator("#build").getByText("Build D").waitFor({ timeout: 15_000 })
-      // Server-rendered HTML shows the new build before its load event.
       await page.waitForLoadState("load")
       assert.equal(loads, 2)
       await page.locator("#open").click()

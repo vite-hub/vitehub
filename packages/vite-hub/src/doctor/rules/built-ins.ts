@@ -11,8 +11,6 @@ import { diagnostics } from "../diagnostics.ts"
 import { viteHubInventory } from "../inventory.ts"
 import { generatedFile, viteHubPackage } from "./imports.ts"
 
-// Each built-in that these rules point to: what it is called and where its docs are.
-
 const docs = "https://vitehub.dev/docs"
 
 const builtIns = {
@@ -47,13 +45,11 @@ function readManifest(ctx: RuleContext, root: string): Record<string, unknown> |
   return manifest && typeof manifest === "object" ? Object.fromEntries(Object.entries(manifest)) : undefined
 }
 
-/** A workspace root as a path prefix: `""` for the run root, else `apps/web/`. */
 function rootPrefix(root: string): string {
   const path = root.replaceAll("\\", "/").replace(/^\.\/?/, "").replace(/\/$/, "")
   return path ? `${path}/` : ""
 }
 
-/** The workspace package that owns the file: the longest workspace root that contains it, else the run root. */
 function owningPackage(ctx: RuleContext): { prefix: string, manifest: Record<string, unknown> | undefined } {
   const prefix = (ctx.project.workspacePackages ?? [])
     .map(item => rootPrefix(item.root))
@@ -62,7 +58,6 @@ function owningPackage(ctx: RuleContext): { prefix: string, manifest: Record<str
   return { prefix, manifest: readManifest(ctx, prefix || ".") }
 }
 
-/** True for files of a package that uses `vite-hub`: not ViteHub itself, generated files, or tests. */
 function appFile(ctx: RuleContext): boolean {
   if (generatedFile.test(ctx.file.relativePath) || isTestFile(ctx.file.relativePath)) return false
   const { manifest } = owningPackage(ctx)
@@ -70,29 +65,24 @@ function appFile(ctx: RuleContext): boolean {
   return !(typeof manifest.name === "string" && viteHubPackage.test(manifest.name)) && dependencyNames(manifest).has("vite-hub")
 }
 
-/** Server directories as path prefixes: the ones in the ViteHub Project Inventory, and `server/` of the owning package. */
 function serverDirPrefixes(ctx: RuleContext): string[] {
   const { prefix } = owningPackage(ctx)
   return [...new Set([...(viteHubInventory(ctx).serverDirs ?? []).map(rootPrefix), `${prefix}server/`])]
 }
 
-/** The file's path inside its server directory, or `undefined` outside one. */
 function serverPath(ctx: RuleContext): string | undefined {
   const dir = serverDirPrefixes(ctx).find(dir => ctx.file.relativePath.startsWith(dir))
   return dir === undefined ? undefined : ctx.file.relativePath.slice(dir.length)
 }
 
-/** The build's Wrangler config, which `vitehub deploy` deploys. */
 const generatedWranglerConfig = /^(?:\.\/)?\.output\/server\/wrangler\.json$/
 
-/** True when a Wrangler command targets the build's Worker: `--config` names the build's config, without `--env`. */
 function targetsGeneratedWorker(args: string[]): boolean {
   if (args.some(arg => /^(?:--env|-e|--name|--cwd)(?:=|$)/.test(arg))) return false
   const config = flagValue(args, ["--config", "-c"])
   return config !== undefined && generatedWranglerConfig.test(config)
 }
 
-/** The text of a string or template literal, with `${}` placeholders for template expressions. */
 function literalText(node: unknown): string | undefined {
   const value = stringValue(node)
   if (value !== undefined) return value
@@ -100,19 +90,15 @@ function literalText(node: unknown): string | undefined {
   return node.quasis.map(cookedText).join("${}")
 }
 
-/** The text of a template element. Its `value` is `{ raw, cooked }`, which has no `type`. */
 function cookedText(quasi: unknown): string {
   const value: unknown = isNode(quasi) ? quasi.value : undefined
   const cooked: unknown = value && typeof value === "object" ? Reflect.get(value, "cooked") : undefined
   return typeof cooked === "string" ? cooked : ""
 }
 
-/** The source text of a node, to compare two expressions such as storage keys. */
 function sourceOf(ctx: RuleContext, node: unknown): string | undefined {
   return isNode(node) && typeof node.start === "number" && typeof node.end === "number" ? ctx.file.text.slice(node.start, node.end) : undefined
 }
-
-// vitehub/prefer-built-ins (VHUB0037): code that a ViteHub built-in replaces.
 
 const drizzleConfigFile = /(?:^|\/)drizzle\.config\.[cm]?[jt]s$/
 const viteConfigNames = ["ts", "mts", "cts", "js", "mjs", "cjs"].map(extension => `vite.config.${extension}`)
@@ -173,7 +159,6 @@ const proxyIdentityHeaders = [
   /^cf-access-(?:jwt-assertion|authenticated-user-email)$/i,
   /^tailscale-user-(?:login|name|profile-pic)$/i,
 ]
-/** D1 binds 100 parameters per statement, and SQLite builds before 3.32 bound 999. */
 const parameterLimits = new Set([100, 999, 32766])
 
 function isParameterLimitName(name: string): boolean {
@@ -183,7 +168,6 @@ function isParameterLimitName(name: string): boolean {
 const storageReads = new Set(["get", "getItem", "has", "hasItem"])
 const storageWrites = new Set(["set", "setItem"])
 
-/** The receiver, method, and key of `await receiver.method(key, ...)`. */
 function awaitedStorageCall(ctx: RuleContext, node: unknown, methods: Set<string>): { receiver: string, key: string, call: AstNode } | undefined {
   const awaited = unwrap(node)
   if (!isNodeType(awaited, "AwaitExpression")) return
@@ -195,7 +179,6 @@ function awaitedStorageCall(ctx: RuleContext, node: unknown, methods: Set<string
   return receiver && key ? { receiver, key, call } : undefined
 }
 
-/** True for `return`, `return false`, or `throw`, alone or as the only statement of a block. */
 function exits(node: unknown): boolean {
   const statement = isNodeType(node, "BlockStatement") && Array.isArray(node.body) && node.body.length === 1 ? node.body[0] : node
   return isNodeType(statement, "ReturnStatement") || isNodeType(statement, "ThrowStatement")
@@ -219,7 +202,6 @@ export const preferBuiltIns: DoctorRule = createRule({
     }
 
     if (drizzleConfigFile.test(ctx.file.relativePath)) {
-      // Config paths are relative to the package root. Database Definitions live in `databases/` of a server directory.
       const { prefix } = owningPackage(ctx)
       const databaseDirs = serverDirPrefixes(ctx).filter(dir => dir.startsWith(prefix)).map(dir => `${dir.slice(prefix.length)}databases/`)
       const target = drizzleTarget(ctx.file.text, databaseDirs)
@@ -285,19 +267,14 @@ export const preferBuiltIns: DoctorRule = createRule({
   },
 })
 
-// vitehub/prefer-built-in-commands (VHUB0038): package.json scripts that a ViteHub command replaces.
-
-/** The package whose scripts a command runs in. `databaseDirs` are its `databases/` folders of server directories. */
 type ScriptPackage = { manifest: Record<string, unknown>, read: (path: string) => string | undefined, databaseDirs: string[] }
 
 const changesScriptDirectory = /(?:^|[;&|(\n])\s*(?:cd|pushd|popd)(?=\s|[;&|)]|$)/
 
-/** The words of one command in a script, from the match to the next `&&`, `||`, `|`, or `;`. */
 function commandArgs(command: string, index: number): string[] {
   return (command.slice(index).split(/&&|\|\||[|;]/)[0] ?? "").trim().split(/\s+/)
 }
 
-/** The value of `--name value` or `--name=value`. */
 function flagValue(args: string[], names: string[]): string | undefined {
   for (const [index, arg] of args.entries()) {
     const [name = "", value] = arg.split("=", 2)
@@ -311,7 +288,6 @@ const nuxtConfigNames = ["ts", "mts", "js", "mjs"].map(extension => `nuxt.config
 const scriptCommands: { pattern: RegExp, builtIn: (match: RegExpExecArray, args: string[], pkg: ScriptPackage) => { why: string, fix: string } | undefined }[] = [
   {
     pattern: /\bdrizzle-kit\s+(generate|migrate|up)\b/,
-    // Only a config whose paths point into the ViteHub Database Definitions.
     builtIn: (match, args, pkg) => {
       const config = flagValue(args, ["--config"])
       const text = config ? pkg.read(config) : drizzleConfigNames.map(pkg.read).find(text => text !== undefined)
@@ -342,7 +318,6 @@ const scriptCommands: { pattern: RegExp, builtIn: (match: RegExpExecArray, args:
   },
   {
     pattern: /\bvitehub\s+types\s+prepare\b/,
-    // Only when the package's Nuxt config registers the ViteHub Nuxt module, which `nuxt prepare` runs.
     builtIn: (_match, _args, pkg) => dependencyNames(pkg.manifest).has("nuxt") && nuxtConfigNames.some(name => registersViteHubNuxt(pkg.read(name)))
       ? {
           why: "In a Nuxt app, the ViteHub Nuxt module writes its types during `nuxt prepare`, so `vitehub types prepare` does the same work twice.",
@@ -352,7 +327,6 @@ const scriptCommands: { pattern: RegExp, builtIn: (match: RegExpExecArray, args:
   },
 ]
 
-/** Offsets of `"name": "command"` inside the `scripts` object of a package.json. */
 function scriptOffsets(text: string, name: string): [number, number] | undefined {
   const scripts = /"scripts"\s*:\s*\{/.exec(text)
   if (!scripts) return
@@ -419,21 +393,15 @@ export const preferBuiltInCommands: DoctorRule = createRule({
   },
 })
 
-// vitehub/no-owned-table-writes (VHUB0039): writes to tables that a ViteHub feature owns.
-
-/** ViteHub modules that export the tables of a feature. Auth tables are left out: Better Auth and the app share them. */
 const ownedTableModule = /^(?!auth\/)([\w-]+)(?:\/[\w-]+)*\/(?:database|blob-database)(?:\/postgres)?$/
 const serverApiPages = new Set(["comments", "content", "env", "forms", "sync", "webhooks"])
 const docsFolders: Record<string, string> = { agent: "agents" }
 const sqlWrite = String.raw`\b(?:insert\s+(?:or\s+\w+\s+)?into|replace\s+into|update(?:\s+or\s+\w+)?|delete\s+from)\s+`
 const sqlSchema = "(?:(?:\\w+|\"[^\"]+\"|`[^`]+`|\\[[^\\]]+\\])\\s*\\.\\s*)?"
-/** A write whose target is a `vitehub_` table, with an optional schema: `DELETE FROM "public"."vitehub_comment_threads"`. */
 const ownedTableSql = new RegExp(`${sqlWrite}${sqlSchema}(?:"(vitehub_\\w+)"|\`(vitehub_\\w+)\`|\\[(vitehub_\\w+)\\]|(vitehub_\\w+)(?![\\w$]))(?!\\s*\\.)`, "i")
-/** A write that ends where a Drizzle `sql` template interpolates its target table. */
 const sqlWriteBeforeTable = new RegExp(`${sqlWrite}${sqlSchema}$`, "i")
 const drizzleWrites = new Set(["insert", "update", "delete"])
 
-/** Mask SQL data and comments without changing offsets. Keep quoted identifiers but mask their punctuation and spaces. */
 function sqlCode(text: string): string {
   return text.replace(/--[^\r\n]*|\/\*[\s\S]*?(?:\*\/|$)|'(?:''|[^'])*'|(?<![\w$])(\$(?:[A-Za-z_]\w*)?\$)[\s\S]*?\1|"(?:""|[^"])*"|`(?:``|[^`])*`|\[[^\]]*\]/g, (token) => {
     if (token.startsWith("--") || token.startsWith("/*")) return " ".repeat(token.length)
@@ -456,7 +424,6 @@ export const noOwnedTableWrites: DoctorRule = createRule({
     requires: { script: true },
   },
   create(ctx) {
-    // Request-time code only. Migrations, seeds, and scripts that write migration files move data on purpose.
     if (!appFile(ctx)) return
     const path = serverPath(ctx)
     if (path === undefined || path.startsWith("databases/")) return

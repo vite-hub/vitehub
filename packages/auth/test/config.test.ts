@@ -49,7 +49,6 @@ describe("discoverAuthAbilities", () => {
     const file = await writeAuthSource(rootDir, "shared/abilities.ts", ["export default {}"])
 
     expect(discoverAuthAbilities(rootDir)).toBe(file)
-    // Nuxt passes its server directory. The shared/ folder sits next to it, not in the Vite root (app/).
     expect(discoverAuthAbilities(join(rootDir, "app"), { serverDirs: [join(rootDir, "server")] })).toBe(file)
     expect(resolveAuthViteConfig(undefined, rootDir)).toBeUndefined()
     await writeAuth(rootDir, "server/auth.ts", [])
@@ -319,7 +318,6 @@ describe("resolveAuthViteConfig", () => {
     "pages: { '/dashboard/**': mode }",
     "pages: { '/dashboard/**': 'admin' }",
     "pages: { '/account/:id?': 'user' }",
-    // A spread or a computed key in `access` can hide `pages` from the build.
     "...pageAccess",
     "['pages']: { '/dashboard/**': 'user' }",
   ])("rejects access.%s", async (value) => {
@@ -369,7 +367,6 @@ describe("resolveAuthViteConfig", () => {
   it("stops the server when the Definition has access.pages that the build did not read", async () => {
     const rootDir = await createTempProject()
     await writeAuth(rootDir, "server/auth.ts", [])
-    // The server loads the generated Definition module at startup.
     expect(await readFile(await writeNuxtAuthDefinition(rootDir, resolveAuthViteConfig(undefined, rootDir)!), "utf8")).toContain("checkBuiltAuthPages(definition, {})")
 
     const sharedAccess = { pages: { "/dashboard/**": "user" } } as const
@@ -917,7 +914,6 @@ describe("resolveAuthViteConfig", () => {
     ])
     expect(resolveAuthViteConfig(undefined, rootDir)?.tables).toEqual({ database: "content" })
 
-    // A function with the same name from another module is not the Auth adapter.
     await writeAuthSource(rootDir, "server/auth.ts", [
       "import { defineAuth } from '@vite-hub/auth'",
       "import { authDatabase } from './database'",

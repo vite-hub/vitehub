@@ -12,7 +12,6 @@ const configFile = /^config\.(?:c|m)?[jt]s$/
 const indexFile = /^index\.(?:c|m)?[jt]s$/
 const scriptFile = /\.(?:c|m)?[jt]sx?$/
 const declarationFile = /\.d\.(?:c|m)?ts$/
-/** Calls whose first argument names a module, such as `vi.mock("../databases/config")`. */
 const moduleCalls = new Set(["mock", "doMock", "unmock", "doUnmock", "importActual", "importMock"])
 
 export interface DatabasePlan {
@@ -29,7 +28,6 @@ function folderOf(path: string): string {
   return folder === "." ? "" : folder
 }
 
-/** The `server/databases` folder that holds `path`, or undefined. */
 function databasesRoot(path: string): string | undefined {
   const match = /^(?:(.*)\/)?server\/databases\//.exec(path)
   if (!match) return undefined
@@ -90,11 +88,6 @@ export function planDatabaseMoves(paths: readonly string[], isDefinition: (path:
   return plan
 }
 
-/**
- * Source files that the new discovery reads as Database Definitions but that were helpers before, such as
- * `server/databases/shared.ts` beside named Databases. A folder with an `index.ts` is one Database, so helpers belong
- * in it.
- */
 function strayDefinitions(paths: readonly string[], plan: DatabasePlan, isDefinition: (path: string) => boolean): FollowUp[] {
   const final = paths.filter(path => !isDefinition(path)).map(path => plan.files.get(path) ?? path)
   const indexFolders = new Set(paths.map(path => plan.files.get(path) ?? path).filter(path => indexFile.test(posix.basename(path)) && databasesRoot(path)).map(folderOf))
@@ -113,7 +106,6 @@ function strayDefinitions(paths: readonly string[], plan: DatabasePlan, isDefini
   return followUps
 }
 
-/** The project path without extension that an import path names, for relative paths and Nuxt and Vite aliases. */
 function resolveSpecifier(from: string, specifier: string): { base: string, alias?: string, path: string } | undefined {
   if (specifier.startsWith("./") || specifier.startsWith("../")) {
     return { base: folderOf(from), path: posix.normalize(posix.join(folderOf(from), specifier)) }
@@ -126,7 +118,6 @@ function resolveSpecifier(from: string, specifier: string): { base: string, alia
 
 const extensionPattern = /\.(?:c|m)?[jt]sx?$/
 
-/** Builds the lookup from an import target, with or without extension, to its moved path. */
 function moveIndex(plan: DatabasePlan) {
   const byPath = new Map<string, string>()
   for (const [from, to] of plan.files) {
@@ -141,17 +132,12 @@ function relativeSpecifier(fromFolder: string, target: string): string {
   return path.startsWith(".") ? path : `./${path}`
 }
 
-/** The new import path of `specifier` in `file`, which moves to `newFile`. Undefined when it stays the same. */
 function rewriteSpecifier(file: string, newFile: string, specifier: string, moves: ReadonlyMap<string, string>, folderImport: boolean): string | undefined {
   const resolved = resolveSpecifier(file, specifier)
   if (!resolved) return undefined
-  // `./drops.js` can name `drops.ts`, so a path with an extension also matches the moved path without one.
   const extension = extensionPattern.exec(resolved.path)?.[0]
   const withoutExtension = extension ? moves.get(resolved.path.slice(0, -extension.length)) : undefined
   const moved = moves.get(resolved.path) ?? (withoutExtension === undefined ? resolved.path : `${withoutExtension}${extension}`)
-  // An import of `../databases/config` becomes `../databases/default`, not `../databases/default/index`: Vite and
-  // TypeScript load the `index` file of a folder. Node's `require()` does not for TypeScript files, and a file in that
-  // folder keeps `./index`.
   const target = folderImport && !extension && moved !== resolved.path && posix.basename(moved) === "index" && posix.dirname(moved) !== folderOf(newFile)
     ? posix.dirname(moved)
     : moved
@@ -197,7 +183,6 @@ export function rewriteDatabaseReferences(file: SourceFile, plan: DatabasePlan, 
       replace(source as { value: string }, !required)
     }
   })
-  // Paths in config, such as `out: "./server/databases/migrations"` in drizzle.config.ts.
   walk(parsed.program, (node) => {
     if (node.type !== "StringLiteral" || sources.has(node)) return
     const raw = node.value

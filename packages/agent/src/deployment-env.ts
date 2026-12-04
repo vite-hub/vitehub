@@ -10,7 +10,6 @@ function entry(names: readonly string[], required: boolean, secret: boolean, has
   return { names, required, secret, hasDefault, owners }
 }
 
-/** Agent state in a Durable Object reads no variable: an explicit Cloudflare driver, or `auto` on Cloudflare without a URL. */
 function usesCloudflareState(options: ResolvedAgentModuleOptions, host: DeploymentEnvContext["host"]): boolean {
   const state = options.providers.state
   if (state.driver === "cloudflare") return true

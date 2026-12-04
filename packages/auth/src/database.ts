@@ -1,5 +1,3 @@
-// `authDatabase()` connects Better Auth to a ViteHub Database. The Auth Vite plugin finds the call in the Auth
-// Definition and adds the Better Auth tables to that Database, so `vitehub database generate` writes their migration.
 import { drizzleAdapter } from "better-auth/adapters/drizzle"
 import { databases } from "@vite-hub/database/runtime/registry"
 import { getAuthTables } from "better-auth/db"
@@ -15,11 +13,6 @@ import type { AuthAppDatabase } from "./types.ts"
 
 export type { AuthAppDatabase } from "./types.ts"
 
-/**
- * Compares the tables and fields that the options need, with the plugins and additional fields, against the Drizzle
- * tables of the Database. On Postgres, it compares the declared ID column type against the ID strategy. It does not
- * query the live database.
- */
 function assertAuthDatabaseSchema(options: BetterAuthOptions, schema: Readonly<Record<string, unknown>>, database: string, postgres: boolean): void {
   const uuidIds = options.advanced?.database?.generateId === "uuid"
   const fix = "Import the plugin by name from its package, such as `import { admin } from \"better-auth/plugins\"`, and call it in `server/auth.ts` or in a file that it imports with a relative path. Auth does not read a default import of the plugin, or a namespace that a local file re-exports. Write `additionalFields` inline in `server/auth.ts`, so that the Auth Vite plugin adds the columns. Then run `vitehub database generate` and apply the migration"

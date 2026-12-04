@@ -16,21 +16,17 @@ const defaultMaxAge = 60 * 60
 const minimumMaxAge = 60
 const maximumMaxAge = 24 * 60 * 60
 const tokenVersion = "v1"
-// Domain separation: the key may sign other Content values later.
 const tokenPurpose = "vitehub.content.preview"
 const tokenPattern = /^v1\.(\d{1,12})\.([\w-]{43})$/
-// A frame token signs one document with its own purpose and shape, so it never passes as a cookie token or the reverse.
 const frameTokenVersion = "f1"
 const frameTokenPurpose = "vitehub.content.preview.frame"
 const frameTokenPattern = /^f1\.(\d{1,12})\.([\w-]{1,1400})\.([\w-]{43})$/
 
-// A ref token signs one ref of one Source. Its purpose and shape differ from the other tokens, so none passes as another.
 const refTokenVersion = "r1"
 const refTokenPurpose = "vitehub.content.preview.ref"
 const refTokenPattern = /^r1\.(\d{1,12})\.([\w-]{1,600})\.([\w-]{43})$/
 
 export { contentPreviewFrameParameter, contentPreviewPublishedParameter, contentRefTokenParameter } from "./preview-parameters.ts"
-/** The largest preview frame form, in bytes. It carries a whole Markdown document. */
 const maximumFrameBytes = 1024 * 1024
 
 type HmacKey = Awaited<ReturnType<typeof crypto.subtle.importKey>>
@@ -161,7 +157,6 @@ function requestHeader(event: ContentPreviewEvent, name: string): string | undef
   return readHeader(eventParts(event).headers, name)
 }
 
-/** HTTPS unless the request says it is plain HTTP. An unknown protocol keeps `Secure`. */
 function secureRequest(event: ContentPreviewEvent): boolean {
   const forwarded = requestHeader(event, "x-forwarded-proto")?.split(",", 1)[0]?.trim().toLowerCase()
   if (forwarded) return forwarded !== "http"
@@ -196,8 +191,6 @@ function taggedResponse<TResult>(result: TResult, tag: string): TResult {
 function isResponseLike(value: unknown): value is Response {
   if (!isObjectOrFunction(value) || !isObjectOrFunction(value.headers)) return false
   const headers = value.headers
-  // Use the Web Response shape instead of instanceof so responses from another
-  // realm (or a host Web API implementation) are handled too.
   return headers.set instanceof Function && typeof value.status === "number" && "body" in value
 }
 
@@ -208,7 +201,6 @@ function privateResponse<TResult>(result: TResult): TResult {
     return result
   }
   catch {
-    // Immutable headers, such as a fetch() response: copy it.
     const copy = new Response(result.body, result)
     for (const [name, value] of privateHeaders) copy.headers.set(name, value)
     // SAFETY: The copy is a Response, the same type as the result it replaces.
@@ -273,10 +265,6 @@ function importKey(id: string, bytes: Uint8Array<ArrayBuffer>): Promise<HmacKey>
   return key
 }
 
-/**
- * The HMAC key from `VITEHUB_CONTENT_KEY`. In development and tests without one, a random key for this process,
- * so tokens stop working after a restart. Otherwise `undefined`: preview is off and `enable()` throws.
- */
 async function signingKey(): Promise<HmacKey | undefined> {
   const value = configuredKey()
   if (value !== undefined) {
@@ -322,7 +310,6 @@ function unexpired(expires: number): boolean {
   return expires * 1000 > now && expires * 1000 <= now + (maximumMaxAge + 60) * 1000
 }
 
-/** Return the expiry in seconds of a valid, unexpired token, or undefined. The HMAC check is constant-time. */
 async function verifyToken(key: HmacKey, token: string): Promise<number | undefined> {
   const match = tokenPattern.exec(token)
   if (!match) return
@@ -333,7 +320,6 @@ async function verifyToken(key: HmacKey, token: string): Promise<number | undefi
   return unexpired(expires) ? expires : undefined
 }
 
-/** Return the expiry and document of a valid, unexpired frame token, or undefined. The HMAC check is constant-time. */
 async function verifyFrameToken(key: HmacKey, token: string): Promise<{ expires: number, collection: string, id: string } | undefined> {
   const match = frameTokenPattern.exec(token)
   if (!match) return
@@ -442,17 +428,12 @@ function createScope<T>(enabled: boolean): Scope<T> {
   const Constructor = runtimeGlobal.AsyncLocalStorage
     ?? runtimeGlobal.process?.getBuiltinModule?.("node:async_hooks")?.AsyncLocalStorage
   if (Constructor) return new Constructor<T>()
-  // Preview state must survive Promise continuations and remain isolated between
-  // concurrent requests. There is no safe synchronous fallback for that contract.
-  // Fail while the Content runtime is created so unsupported hosts are detected at
-  // startup/build time, instead of turning the first preview request into a 500.
   throw contentErrorDiagnostics.CONTENT_PREVIEW_ASYNC_CONTEXT_MISSING()
 }
 
 /** Create the preview grant and request scope for one Content runtime. */
 export function createContentPreview(options: { enabled: boolean, draftDigest?: (collection: string, id: string) => Promise<string | null> }): ContentPreview {
   const tagFor = (collection: string, id: string) => draftTag(options.draftDigest, collection, id)
-  // Proof that one request carried a valid token. Only this runtime issues and checks it.
   const previewGrant = defineGrant("vitehub.content.preview", (expires: number) => expires)
   type Grant = ReturnType<typeof previewGrant.issue>
   /**
@@ -556,8 +537,6 @@ export function createContentPreview(options: { enabled: boolean, draftDigest?: 
     },
     async run(event, callback) {
       if (!options.enabled || !isObjectOrFunction(event)) return await callback()
-      // A nested run in the same request, such as /api/content inside the generated plugin's scope, keeps its grant
-      // and the documents of a preview frame, or its published reads.
       let state: State | undefined = scope.getStore()
       if (state && "grant" in state && previewGrant.check(state.grant) === undefined) state = undefined
       if (!state && publishedRequest(event)) state = { published: true }
@@ -573,7 +552,6 @@ export function createContentPreview(options: { enabled: boolean, draftDigest?: 
       if (!state) return await callback()
       markPrivate(event)
       const result = await scope.run(state, callback)
-      // Set again after the handler so route headers cannot make a draft response public.
       markPrivate(event)
       return privateResponse(result)
     },
@@ -596,7 +574,6 @@ export function createContentPreview(options: { enabled: boolean, draftDigest?: 
       const verified = await frameForToken(form.token)
       if (!verified) return
       const { grant, collection, id } = verified
-      // The token signs one document: a form that posts any other document is refused, not partly applied.
       if (form.document && (form.document.collection !== collection || form.document.id !== id)) return
       const tag = form.document ? undefined : await tagFor(collection, id)
       if (!form.document && ifNoneMatch !== null) {
@@ -616,12 +593,7 @@ interface ContentPreviewFrameForm {
 
 interface ContentPreviewFrames {
   tagFor(collection: string, id: string): Promise<string | undefined>
-  /** Whether the current request reads `published` only. */
   published(): boolean
-  /**
-   * Runs a preview frame request with the grant of its token. Undefined when the token is not valid. A form without a
-   * posted document gets the `tag` of the stored draft. A conditional form does not run the page.
-   */
   run<TResult>(form: ContentPreviewFrameForm, callback: () => TResult | Promise<TResult>, ifNoneMatch: string | null): Promise<{ result: Awaited<TResult> | Response, tag?: string } | undefined>
 }
 
@@ -670,10 +642,6 @@ function forbidden(message: string): Response {
   return frameError(403, message)
 }
 
-/**
- * A request that may come from another site cannot use a preview frame. Browsers send `Sec-Fetch-Site` and `Origin`
- * with a form POST; a request without them, such as from a server, still needs a valid token.
- */
 function crossSite(headers: unknown, url: URL): boolean {
   const site = readHeader(headers, "sec-fetch-site")
   if (site !== undefined && site !== "same-origin") return true
@@ -681,11 +649,6 @@ function crossSite(headers: unknown, url: URL): boolean {
   return origin !== undefined && origin !== "null" && origin !== url.origin
 }
 
-/**
- * The public URL of a request. A URL that is only a path takes its origin from the Host header and its protocol from
- * `secureRequest()`. A cross-site form cannot set these headers, so `crossSite()` still refuses it. The `Origin` header
- * is never used to build this URL.
- */
 function frameUrl(value: unknown, headers: unknown, secure: boolean): URL | undefined {
   if (String(value) !== value) return
   try {
@@ -696,17 +659,11 @@ function frameUrl(value: unknown, headers: unknown, secure: boolean): URL | unde
   }
 }
 
-/** Whether a URL can carry `name` in its query. A `%` counts, since percent-encoding can spell the name another way. */
 function mayCarryParameter(url: string, name: string): boolean {
   return url.includes(name) || url.includes("%")
 }
 
-/**
- * Whether a request asks for published reads: its URL has `?vitehub-content-published`, or its `Referer` is a page of
- * the same origin with it, such as a fetch from the page in the Published view. It only takes draft access away.
- */
 function publishedRequest(event: ContentPreviewEvent): boolean {
-  // Most requests carry the parameter in neither their URL nor their referer, so they skip parsing both.
   const raw = eventParts(event).url
   const text = raw instanceof URL ? raw.href : raw
   const referer = requestHeader(event, "referer")
@@ -725,7 +682,6 @@ function publishedRequest(event: ContentPreviewEvent): boolean {
   }
 }
 
-/** Whether a request carries `?vitehub-content-token`, the signed link of `content.sources.sign()`. */
 function signedRefRequest(event: ContentPreviewEvent): boolean {
   const raw = eventParts(event).url
   const text = raw instanceof URL ? raw.href : raw
@@ -735,16 +691,9 @@ function signedRefRequest(event: ContentPreviewEvent): boolean {
 
 function requestUrl(event: ContentPreviewEvent): URL | undefined {
   const parts = eventParts(event)
-  // An H3 event has a URL object; a Request has text.
   return frameUrl(parts.url instanceof URL ? parts.url.href : parts.url, parts.headers, secureRequest(event))
 }
 
-/**
- * The `Location` of a redirect from a published request, with `?vitehub-content-published` added when the browser
- * sends the preview cookie to it: the same host name as the request, from its URL or `X-Forwarded-Host`. The browser
- * then follows the redirect with published reads too, and so does each later redirect. The rest of the URL stays as
- * it is. A `Location` to another host, or one that has the parameter, is not changed.
- */
 function publishedLocation(location: string, event: ContentPreviewEvent): string {
   const url = requestUrl(event)
   if (!url) return location
@@ -770,7 +719,6 @@ function isRedirect(status: unknown): boolean {
   return typeof status === "number" && status >= 300 && status < 400
 }
 
-/** A Web redirect response of a published request, with its `Location` marked by `publishedLocation()`. */
 function publishedRedirect<TResult>(result: TResult, event: ContentPreviewEvent): TResult {
   if (!isResponseLike(result) || !isRedirect(result.status)) return result
   const location = result.headers.get("location")
@@ -820,7 +768,6 @@ async function readRequestBody(request: Request): Promise<string | undefined> {
   return decodeChunks(chunks, size)
 }
 
-/** Cancels a request body that is not read, such as a frame form from another site. */
 function discardRequestBody(request: Request): void {
   if (request.body && !request.body.locked) request.body.cancel().catch(() => undefined)
 }
@@ -844,13 +791,10 @@ export interface ContentPreviewHost {
 export type ContentPreviewHostLoader = () => Promise<ContentPreviewHost>
 
 interface PreviewSource {
-  /** The preview, loading the Content runtime first when `content` is a loader. */
   load(): ContentPreview | undefined | Promise<ContentPreview | undefined>
-  /** The preview when the runtime is loaded. Before that, no request runs in a preview scope. */
   loaded(): ContentPreview | undefined
 }
 
-/** A loader runs once, and again only after it fails. */
 function previewSource(content: ContentPreviewHost | ContentPreviewHostLoader): PreviewSource {
   if (!(content instanceof Function)) return { load: () => content.preview, loaded: () => content.preview }
   let host: ContentPreviewHost | undefined
@@ -913,13 +857,11 @@ export function defineContentPreviewPlugin(content: ContentPreviewHost | Content
       if (preview instanceof Promise) return preview.then(loaded => loaded ? callback(loaded) : fallback())
       return preview ? callback(preview) : fallback()
     }
-    // ViteHub routes Nitro's cache module through this check (nitroCacheBypass); the grant scope is the request's.
     const previewing = () => {
       const preview = source.loaded()
       return preview !== undefined && (preview.active() || preview.frame() !== undefined || frames.get(preview)?.published() === true)
     }
     const removeCacheBypass = addCacheBypass(previewing)
-    // A request with a signed ref link can read a private ref until its token expires. Nitro must not keep that answer.
     let signedScope: Scope<true> | undefined
     try {
       signedScope = createScope<true>(true)
@@ -954,7 +896,6 @@ export function defineContentPreviewPlugin(content: ContentPreviewHost | Content
         return hasPreviewCookie(event) ? withPreview(next, preview => preview.run(event, next)) : next()
       }
       return withPreview(next, (preview) => {
-        // A redirect keeps the request published: the browser follows it with the cookie, but without this URL.
         return preview.run(event, next).then(result => publishedRedirect(result, event))
       })
     }
@@ -969,17 +910,14 @@ export function defineContentPreviewPlugin(content: ContentPreviewHost | Content
       if (!ran) return forbidden("The preview expired. Open the preview again.")
       return ran.tag ? taggedResponse(privateResponse(ran.result), ran.tag) : privateResponse(ran.result)
     }
-    // The Web fetch entry that every preset and internal fetch calls.
     if (nitroApp.fetch instanceof Function) {
       const fetch = nitroApp.fetch
       nitroApp.fetch = (request: unknown, ...rest: unknown[]) => {
-        // Only a POST can be a preview frame, so other requests skip parsing their URL.
         const url = request instanceof Request && String(request.method).toUpperCase() === "POST" ? frameUrl(request.url, request.headers, secureRequest(request)) : undefined
         if (!(request instanceof Request) || !isFrameRequest(request.method, url)) {
           return scoped(request, () => Reflect.apply(fetch, nitroApp, [request, ...rest]))
         }
         return (async () => {
-          // A form from another site is refused before its body is read.
           const blocked = crossSite(request.headers, url)
           if (blocked) discardRequestBody(request)
           const body = blocked ? undefined : await readRequestBody(request)
@@ -987,7 +925,6 @@ export function defineContentPreviewPlugin(content: ContentPreviewHost | Content
           const headers = new Headers(request.headers)
           headers.delete("content-type")
           headers.delete("content-length")
-          // The page runs as a GET of its own URL, with the cookies the browser sent for it.
           const next = new Request(page, { method: "GET", headers, signal: request.signal })
           return await runFrame(blocked, body, request.headers.get("if-none-match"), async () => frameAnswer(await scoped(next, () => Reflect.apply(fetch, nitroApp, [next, ...rest])), page, frameHop(url)))
         })()

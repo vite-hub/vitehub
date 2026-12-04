@@ -2,14 +2,10 @@ interface RenderDatabaseRuntimeModuleOptions {
   chunkParametersImport: string
   createAgentDatabaseImport: string
   databaseEntries: string[]
-  /** Module that exports `ensureDatabaseMigrations()`. */
   ensureMigrationsImport: string
   imports: string[]
-  /** The module that exports `readPostgresConnectionUrl()`, for `getPostgresConnectionUrl()`. */
   postgresConnectionImport: string
-  /** Statements that read the Database Definitions. They run on the first Database access, not when the module loads. */
   setup?: string[]
-  /** The module of shipped migrations, or why this build cannot apply migrations in the server process. */
   migrations: { import: string } | { unsupported: string }
   shareWithNodeCopy?: boolean
   useDatabaseImport: string
@@ -79,7 +75,6 @@ export function renderDatabaseRuntimeModule(options: RenderDatabaseRuntimeModule
     "export const schema = deferred(() => resolved().default.schema)",
     "export function getPostgresConnectionUrl(name = \"default\") { return readPostgresConnectionUrl(databases, name) }",
     "import" in options.migrations
-      // A dynamic import keeps the migration SQL out of the server start until a call needs it.
       ? `const loadMigrations = () => import(${JSON.stringify(options.migrations.import)}).then(module => module.default)`
       : `const loadMigrations = async () => (${JSON.stringify({ allowDataLoss: false, databases: {}, unsupported: options.migrations.unsupported })})`,
     "export function ensureMigrations(name) { return ensureDatabaseMigrations({ databases, load: loadMigrations }, name === undefined ? undefined : [name]) }",

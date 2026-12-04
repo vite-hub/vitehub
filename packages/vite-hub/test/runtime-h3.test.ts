@@ -8,14 +8,12 @@ import { getRuntimeContext, installStandardContext } from "../src/_internal/runt
 
 const url = "https://example.test/path"
 
-/** An H3 2 event with extra context, as Nitro creates it. */
 function h3Event(context: Record<string, unknown> = {}, request: Request = new Request(url)): H3Event {
   const event = new H3Event(request)
   Object.assign(event.context, context)
   return event
 }
 
-/** A host event without H3 2's request forwarder for waitUntil. */
 function hostEvent<T extends object>(fields: T, request: Request = new Request(url)) {
   const event = { context: {}, req: request, res: { headers: new Headers() }, ...fields }
   installStandardContext(event)
@@ -90,7 +88,6 @@ describe("H3 Runtime Context", () => {
   })
 
   it("accepts a host Request class that only shares the Fetch prototype", async () => {
-    // srvx builds its Node request this way: own accessors, with Request.prototype as the prototype.
     class HostRequest {
       get headers() { return new Headers({ host: "example.test" }) }
       get method() { return "GET" }

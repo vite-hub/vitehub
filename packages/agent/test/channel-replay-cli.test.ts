@@ -25,7 +25,6 @@ function output() {
 }
 
 const serverId = "replay-test-server"
-/** The dev server of the project. The command never guesses a port. */
 const devServer = { VITEHUB_DEV_SERVER_URL: "http://localhost:5173" }
 let rootDir = ""
 let devToken = ""
@@ -39,7 +38,6 @@ afterAll(async () => {
   await rm(rootDir, { recursive: true, force: true })
 })
 
-/** Answers the Agent Dev Loop discovery `GET` with the server root and the token server ID. */
 function discovery(init?: RequestInit, root = rootDir): Response | undefined {
   return init?.method === "POST" ? undefined : Response.json({ agents: [{ name: "labeller" }], root, workspaceDevTokenServerId: serverId })
 }
@@ -227,7 +225,6 @@ describe("vitehub channels replay", () => {
       { input: { agent: "labeller", channel: "mailbox", dryRun: true, limit: 10, query: { folder: "inbox" } }, operation: "channels.replay" },
     ])
     expect(requests[1]?.url).toBe(`${origin}/app/_vitehub/rpc`)
-    // A bearer token is not a Console credential: the call carries only the signature.
     expect(requests[1]?.headers.has("authorization")).toBe(false)
     expect(requests[1]?.headers.get("x-vitehub-signature")).toContain("key=CI")
     expect(stdout.chunks.join("")).toContain("failed    m1: Invalid input")

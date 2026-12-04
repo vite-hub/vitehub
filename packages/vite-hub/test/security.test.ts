@@ -151,7 +151,6 @@ describe("security.maxBodySize on a fetch host", () => {
   it("still answers 413 for a form over the limit", async () => {
     const big = new FormData()
     big.set("file", new File(["x".repeat(2048)], "big.txt"))
-    // Streamed without Content-Length, so the limiter counts the bytes while the route reads them.
     const serialized = new Response(big)
     const bytes = await serialized.text()
     const headers = { "content-type": serialized.headers.get("content-type") ?? "" }

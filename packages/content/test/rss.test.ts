@@ -48,7 +48,6 @@ afterEach(async () => {
   for (const dispose of cleanup.splice(0).reverse()) await dispose()
 })
 
-/** Tag names of a document in order, or an error when tags do not nest or an `&` starts no entity. */
 function wellFormed(xml: string): string[] {
   const body = xml.replace(/^<\?xml[^>]*\?>\n/, "")
   if (/&(?!(?:amp|lt|gt|quot|apos);)/.test(body)) throw new Error("A bare & in the XML.")
@@ -64,7 +63,6 @@ function wellFormed(xml: string): string[] {
     }
   }
   if (stack.length) throw new Error(`<${stack.at(-1)}> is not closed.`)
-  // Text between tags holds no markup.
   if (/[<>]/.test(body.replace(/<\/?[\w:]+(?:\s+[\w:]+="[^"<]*")*\s*\/?>/g, ""))) throw new Error("Markup in text.")
   return names
 }
@@ -101,7 +99,6 @@ describe("seo.rss for github() Sources", () => {
     expect(xml).toContain(`<title>example.com</title>`)
     expect(fileHistories()).toHaveLength(1)
 
-    // The sitemap reads the same cached dates.
     expect(await content.sitemap()).toEqual([
       { collection: "docs", id: "a", loc: "https://example.com/docs/a", lastmod: at(3) },
       { collection: "docs", id: "b", loc: "https://example.com/docs/b", lastmod: at(1) },
@@ -109,11 +106,9 @@ describe("seo.rss for github() Sources", () => {
     ])
     expect(await content.rss()).toBe(xml)
     expect(fileHistories()).toHaveLength(1)
-    // Another server instance reads the dates from KV.
     expect(await sourceSite().rss()).toBe(xml)
     expect(fileHistories()).toHaveLength(1)
 
-    // A new head asks GitHub for the changed page only.
     fake.commit("main", { "content/b.md": page("B v2") }, { author: { date: at(4), name: "Ada" } })
     await content.sources.advance("docs")
     const before = compares().length
@@ -131,7 +126,6 @@ describe("seo.rss for github() Sources", () => {
     fake.commit("main", files, { author: { date: at(1), name: "Ada" } })
     fake.commit("main", { "content/p7.md": page("P7 v2") }, { author: { date: at(2), name: "Ada" } })
     const content = sourceSite()
-    // Read the head and the commit first, so the counts below are the dates only.
     await content.list("docs")
     const start = fake.requests.length
 
@@ -144,7 +138,6 @@ describe("seo.rss for github() Sources", () => {
     expect((await content.sitemap()).filter(entry => entry.lastmod)).toHaveLength(2600)
     expect(fake.requests).toHaveLength(start + 18)
 
-    // A push that changes 2 pages: 1 compare and 1 GraphQL request, on top of the head move.
     fake.commit("main", { "content/p1.md": page("P1 v2"), "content/p2.md": page("P2 v2"), "content/p2599.md": null }, { author: { date: at(3), name: "Ada" } })
     await content.sources.advance("docs")
     await content.list("docs")
@@ -172,7 +165,6 @@ describe("seo.rss for github() Sources", () => {
       { collection: "docs", id: "guide", loc: "https://example.com/docs/guide", lastmod: at(3) },
       { collection: "docs", id: "other", loc: "https://example.com/docs/other", lastmod: at(3) },
     ])
-    // One compare, the files of its 2 commits, and one GraphQL request for both pages.
     const requests = fake.requests.slice(start, start + 4).map(request => request.operation ?? request.path.replace(/\/(compare|commits)\/.*/, "/$1"))
     expect(requests).toEqual(["/repos/acme/docs/compare", "/repos/acme/docs/commits", "/repos/acme/docs/commits", "FileHistory"])
   })
@@ -189,7 +181,6 @@ describe("seo.rss for github() Sources", () => {
     expect(await response.text()).toContain("<loc>https://example.com/docs/a</loc>")
     expect(warn.mock.calls.some(([message]) => String(message).includes("could not read the page dates"))).toBe(true)
 
-    // The failed dates are not kept, so the next request asks again.
     failing = false
     expect(await content.sitemap()).toEqual([{ collection: "docs", id: "a", loc: "https://example.com/docs/a", lastmod: at(1) }])
   })
@@ -198,7 +189,6 @@ describe("seo.rss for github() Sources", () => {
     const files: Record<string, string> = {}
     for (let index = 0; index < 150; index++) files[`content/p${index}.md`] = page(`P${index}`)
     fake.commit("main", files, { author: { date: at(1), name: "Ada" } })
-    // GitHub answers 502 when a GraphQL request runs past 10 seconds.
     fake.respond(request => request.operation === "FileHistory" && Object.keys(Object(request.body?.variables)).length > 100
       ? new Response(JSON.stringify({ message: "We couldn't respond to your request in time." }), { status: 502 })
       : undefined)
@@ -224,7 +214,6 @@ describe("seo.rss for github() Sources", () => {
 })
 
 describe("page dates after a head move", () => {
-  /** Hold GitHub GraphQL requests until `open()`, and count the ones that wait. */
   function gateGraphQL() {
     let open!: () => void
     const gate = new Promise<void>((resolve) => { open = resolve })
@@ -239,7 +228,6 @@ describe("page dates after a head move", () => {
     return { open, waiting }
   }
 
-  /** A request with `waitUntil`, as a Worker or Vercel gives it, and the work it collects. */
   function hostRequest(url: string) {
     const tasks: Promise<unknown>[] = []
     const request = new Request(url)
@@ -257,13 +245,11 @@ describe("page dates after a head move", () => {
 
     const cold = hostRequest("https://example.com/rss.xml")
     const response = await rss.fetch(cold.request)
-    // GitHub has not answered, so the request did not wait for it.
     expect(fileHistories()).toHaveLength(0)
     expect(cold.tasks).toHaveLength(1)
     expect(response.headers.get("cache-control")).toBe("no-store")
     const xml = await response.text()
     wellFormed(xml)
-    // No dates yet: b has its date field, a has none.
     expect(itemLinks(xml)).toEqual(["https://example.com/docs/b", "https://example.com/docs/a"])
     expect(xml.match(/<pubDate>/g)).toHaveLength(1)
 
@@ -295,7 +281,6 @@ describe("page dates after a head move", () => {
     const xml = await response.text()
     expect(xml).toContain(`<loc>https://example.com/docs/a</loc>\n    <lastmod>${at(1)}</lastmod>`)
     expect(xml).toContain(`<loc>https://example.com/docs/b</loc>\n    <lastmod>${at(2)}</lastmod>`)
-    // A new page has no lastmod until the dates of the new head are ready.
     expect(xml).toMatch(/<loc>https:\/\/example\.com\/docs\/c<\/loc>\n {2}<\/url>/)
 
     gate.open()
@@ -314,7 +299,6 @@ describe("page dates after a head move", () => {
     const second = sourceSite({ rss: true, dateLeases })
     await first.list("docs")
     await second.list("docs")
-    // Both replicas can miss an eventually consistent KV cache, even after another replica writes it.
     registerContentKV({
       get: <T>(key: string) => key.startsWith("content:dates:") ? Promise.resolve([undefined, undefined] as const) : kv.get<T>(key),
       set: (key, value) => kv.set(key, value),
@@ -331,7 +315,6 @@ describe("page dates after a head move", () => {
     await Promise.all([...one.tasks, ...two.tasks])
     expect(gate.waiting.count).toBe(1)
     expect(fileHistories()).toHaveLength(1)
-    // The second instance reads the set that the first one stored.
     registerContentKV(kv)
     expect(await second.rss()).toContain(`<pubDate>${new Date(at(1)).toUTCString()}</pubDate>`)
     expect(fileHistories()).toHaveLength(1)
@@ -452,7 +435,6 @@ describe("seo.rss for collections", () => {
     await tick()
     await posts.save("old", { data: { title: "Old v2" }, body: "One v2\n" })
     await content.publish({ collection: "posts", ids: ["old"] })
-    // A draft change after the publish does not move the date.
     await tick()
     await posts.save("new", { data: { title: "Draft title" }, body: "Two v2\n" })
 

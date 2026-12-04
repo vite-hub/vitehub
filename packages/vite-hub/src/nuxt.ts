@@ -73,7 +73,6 @@ type ViteHubNuxtOptions = Omit<ViteHubOptions, "database"> & {
   database?: boolean | Exclude<DatabaseNuxtIntegrationOptions, false>
 }
 
-/** True when the app names a Blob driver or stores, which works on hosts without a default Blob store. */
 function explicitBlobOption(value: ViteHubOptions["blob"]): boolean {
   return Boolean(value && value !== true && ("driver" in value || "stores" in value))
 }
@@ -116,10 +115,6 @@ function configuredScanDirs(value: unknown): string[] | undefined {
     : undefined
 }
 
-/**
- * Tell `vitehub` commands where `nuxt dev` listens: `.vitehub/dev-server.json` in the root, removed when Nuxt closes.
- * Nuxt runs Vite in middleware mode, so the Vite plugin cannot see the listener.
- */
 function publishNuxtDevServer(nuxt: NuxtLike): void {
   const root = resolve(nuxt.options.rootDir || process.cwd())
   nuxt.hook?.("listen", (_server, listener) => {
@@ -153,7 +148,6 @@ type NuxtPrepareTypesContext = {
 }
 
 type NuxtLike = {
-  /** The installed Nuxt version, such as `5.0.0-2611052317-a04317f`. */
   _version?: string
   callHook?: (name: "restart") => Promise<void>
   hook?: {
@@ -173,7 +167,6 @@ type NuxtLike = {
     _installedModules?: Array<{ meta: { name?: string } }>
     _layers?: NuxtServerDirOptions["_layers"]
     _nitroMajor?: number
-    /** True for `nuxt prepare`, which loads Nuxt with `dev: false` and writes types without a build. */
     _prepare?: boolean
     alias?: Record<string, string>
     app?: {
@@ -245,12 +238,6 @@ function isExternalId(external: RollupExternal, id: string, importer: string | u
   return [external].flat().some(entry => typeof entry === "string" ? entry === id : entry.test(id))
 }
 
-/**
- * `nuxt dev` with the Cloudflare preset runs the server on Node, where ViteHub aliases `cloudflare:workers` and
- * `cloudflare:email` to Node stubs. ViteHub's generated Nitro plugins list those schemes as external for the Worker
- * build, and the bundler asks `external` before it applies aliases, so the dev bundle would keep an import that Node
- * cannot load.
- */
 const nitroCloudflareWorkersDev = {
   name: "vite-hub/nitro-cloudflare-workers-dev",
   options(options: { external?: RollupExternal }) {
@@ -259,10 +246,6 @@ const nitroCloudflareWorkersDev = {
   },
 }
 
-/**
- * Keep ViteHub's own `h3` imports on H3 2. Nuxt's Nitro v2 compatibility layer resolves `h3` to an H3 1 shim for
- * server code that it marks as legacy.
- */
 function nitroViteHubH3(generatedRoots: string[]) {
   const roots = generatedRoots.map(root => `${root.replaceAll("\\", "/").replace(/\/+$/, "")}/`)
   const owners = new Map<string, boolean>()
@@ -278,14 +261,12 @@ function nitroViteHubH3(generatedRoots: string[]) {
           try {
             const manifest = findPackageJSON(pathToFileURL(path), import.meta.url)
             const pkg: unknown = manifest ? JSON.parse(readFileSync(manifest, "utf8")) : undefined
-            // A ViteHub package that lists h3 only for development, such as the `@vite-hub/docs` Nuxt module, writes
-            // its handlers for the host's Nitro through `#imports`, so they keep the host's H3.
             const hostH3 = isRecord(pkg) && isRecord(pkg.devDependencies) && "h3" in pkg.devDependencies && !(isRecord(pkg.dependencies) && "h3" in pkg.dependencies)
             owned = isRecord(pkg) && !hostH3 && (pkg.name === "vite-hub" || (typeof pkg.name === "string" && pkg.name.startsWith("@vite-hub/"))
               || (pkg.name === "nitro" && typeof pkg.version === "string" && pkg.version.startsWith("3."))
               || (pkg.name === "h3" && typeof pkg.version === "string" && pkg.version.startsWith("2.")))
           }
-          catch { owned = false } // Virtual modules without a package retain the host's resolution.
+          catch { owned = false }
           owners.set(directory, owned)
         }
         if (!owned) return
@@ -295,7 +276,6 @@ function nitroViteHubH3(generatedRoots: string[]) {
   }
 }
 
-/** Node development uses request bindings without importing the production Cloudflare runtime. */
 async function writeCloudflareDevShims(buildDir: string, alias: Record<string, string>): Promise<void> {
   for (const [id, shim] of Object.entries(cloudflareDevShims)) {
     if (alias[id] !== undefined) continue
@@ -310,10 +290,6 @@ function normalizeGeneratedNitroPlugins(config: Record<string, unknown>, root: s
   config.plugins = config.plugins.map(plugin => typeof plugin === "string" && /^\.vitehub[\\/]/.test(plugin) && !isAbsolute(plugin) ? resolve(root, plugin) : plugin)
 }
 
-/**
- * Put these plugins before Nitro's own resolvers, so they see generated and cache imports first. Each one goes first, so
- * in a build the Forge and Drizzle checks can see imports before Nitro resolves them.
- */
 function installNitroBuildPlugins(config: Record<string, unknown>, generatedRoots: string[], dev = false, sections: readonly string[] = [], build = false, documents?: () => boolean | undefined, development?: boolean): void {
   const rollupConfig = (config.rollupConfig ??= {}) as Record<string, unknown>
   const plugins = (rollupConfig.plugins ??= []) as Array<{ name?: string }>
@@ -342,8 +318,6 @@ function asReplayResolvedConfig(config: UserConfig): ResolvedConfig {
 }
 
 async function finalizeNitroReplayPlugins(plugins: Plugin[], config: UserConfig, command: ConfigEnv["command"], nitroOnly: boolean): Promise<void> {
-  // Nuxt can reuse its Vite build cache and only build Nitro. Resolve the Database owner first so consumers such as
-  // KV can read its Definitions, layers, and contributions without waiting for Vite's configResolved or buildStart.
   const databaseOwners = plugins.filter(plugin => plugin.name === "@vite-hub/database/vite")
   const agentOwners = command === "build" ? plugins.filter(plugin => plugin.name === "@vite-hub/agent/vite") : []
   const consumers = plugins.filter(plugin => plugin.name !== "@vite-hub/database/vite" && replaysNitroConfigResolved(plugin.name, nitroOnly))
@@ -403,17 +377,9 @@ function configuredProjectRoots(options: ViteHubOptions, rootDir: string, viteRo
     .map(([name, value]) => resolve(name === "database" ? rootDir : viteRoot, value.projectRoot))
 }
 
-/**
- * Adds the client plugin that opens `@vite-hub/device`. On a page that the server rendered, it opens the device after
- * hydration, so the first render matches the server HTML. Without server HTML, it opens the device before the app
- * mounts, so the first render shows the stored copies. With Auth, it names the account of `useUserSession()`, and
- * `signOut()` waits until the copies are gone. The plugin goes to `.vitehub/device/`, because Nuxt clears its build
- * directory after modules run.
- */
 async function addDevicePlugin(nuxt: NuxtLike, projectRoot: string, options: { version: string | undefined, auth: boolean }): Promise<void> {
   const src = join(projectRoot, ".vitehub/device/nuxt-plugin.mjs")
   const open = `openDevice(${options.version === undefined ? "" : JSON.stringify({ version: options.version })})`
-  // The session read, and the copies that go before `signOut()` opens the next page.
   const account = `
     const report = ([error]) => error && console.warn(error)
     const session = useUserSession()
@@ -461,10 +427,6 @@ export default defineNuxtPlugin({
   if (!plugins.some(plugin => (typeof plugin === "string" ? plugin : plugin.src) === src)) plugins.push({ src, mode: "client" })
 }
 
-/**
- * Restarts the dev server when a file of `server/sync/` comes or goes. Sync reads the folder when the server starts, for
- * the routes and the types of `useSync()`, so a new definition answers `SYNC_UNKNOWN_NAME` until a restart.
- */
 function restartOnSyncDefinitions(nuxt: NuxtLike, projectRoot: string): void {
   const folders = (resolveNuxtServerDirs(nuxt.options) ?? ["server"]).map(directory => resolve(projectRoot, directory, "sync"))
   // SAFETY: Nuxt's hook overload includes builder:watch with this callback contract.
@@ -472,18 +434,11 @@ function restartOnSyncDefinitions(nuxt: NuxtLike, projectRoot: string): void {
   hookBuilderWatch?.("builder:watch", async (event, path) => {
     if (event !== "add" && event !== "unlink" && event !== "addDir" && event !== "unlinkDir") return
     const file = resolve(projectRoot, path)
-    // Sync reads `<name>.ts`, `.mts`, `.js`, and `.mjs` files, not declarations.
     const definition = event.endsWith("Dir") ? folders.includes(file) : folders.includes(dirname(file)) && /\.m?[jt]s$/.test(file) && !file.endsWith(".d.ts")
     if (definition) await nuxt.callHook?.("restart")
   })
 }
 
-/**
- * Adds the client plugin that names the user of ViteHub Auth to Sync, and forgets the synced rows after a sign-out, so
- * the next person on the device does not see them. The queued writes stay for the account that made them, and go out
- * when it signs in again. `signOut()` waits for the plugin. The plugin goes to `.vitehub/sync/`, because Nuxt clears its
- * build directory after modules run.
- */
 async function addSyncSignOutPlugin(nuxt: NuxtLike, projectRoot: string): Promise<void> {
   const src = join(projectRoot, ".vitehub/sync/nuxt-sign-out.mjs")
   await writeFileIfChanged(src, `import { defineNuxtPlugin, watch } from "#imports"
@@ -513,19 +468,14 @@ export default defineNuxtPlugin({
 interface NuxtConsoleInstallOptions {
   nuxt: NuxtLike
   projectRoot: string
-  /** The `name` option of `vitehub`, which `project.get` reports. */
   name?: string
   sections: readonly ConsoleSectionId[]
-  /** Where Console discovery reads Agents, Schedules, Databases, and contributed sections. */
   discovery: Omit<Parameters<typeof discoverConsoleBuildCatalog>[0], "projectRoot" | "sections">
-  /** Write the generated app module at setup and on development changes. CLI discovery writes nothing. */
   writeGeneratedApp: boolean
-  /** Whether Nitro config is resolved, so discovery can read Database and contributed section definitions. */
   canDiscoverDefinitions: () => boolean
   access?: ConsoleAccessBuild
   siteAccess: boolean
   hostedComments: boolean
-  /** Writes the generated Console app module. The `nitro:config` hook writes it with the same writer. */
   writeApp: (file: string, catalog: ConsoleBuildCatalog) => Promise<unknown>
 }
 
@@ -546,12 +496,9 @@ async function installConsole({
   const app = resolveGeneratedConsoleApp(projectRoot, nuxt.options.dev === true)
   installConsoleProjectName(projectRoot, resolveConsoleProjectName(projectRoot, name))
   if (nuxt.options.dev && nuxt.hook) {
-    // Nuxt runs Nitro's app in a worker that never sees the client's address. The Nuxt process signs
-    // loopback requests before Nitro forwards them.
     Reflect.apply(nuxt.hook, nuxt, ["nitro:init", (nitro: { options: { devHandlers: Array<{ handler?: unknown, route?: string }> } }) => {
       addViteHubDevPeerDevHandler(nitro.options.devHandlers)
     }])
-    // WebSocket upgrades, such as Realtime rooms of the Console, skip Nitro's dev handlers. Sign them on the listener.
     Reflect.apply(nuxt.hook, nuxt, ["listen", (server: ViteHubDevPeerUpgradeServer & { address?: () => { address: string, port?: number } | string | null }) => {
       addViteHubDevPeerUpgradeSigner(server)
       const notice = consoleDevAccessNotice(access?.mode, server.address?.())
@@ -562,11 +509,9 @@ async function installConsole({
     const entry = await consoleContributedSections.get(section)?.documents?.entry({ discoveryRoot, projectRoot, serverDirs })
     return entry ? [section] : []
   }))).flat()
-  // Record table sections that an application module turns on, such as Comments with server/comments.ts.
   const entrySections = (await discoverConsoleEntrySections({ discoveryRoot, projectRoot, serverDirs })).filter(section => !sections.includes(section))
   installConsoleSections(projectRoot, [...sections, ...entrySections, ...documentEditorSections])
   const nitro = (nuxt.options.nitro ??= {}) as Parameters<typeof addConsoleRpcHandler>[0] & { alias?: Record<string, string> }
-  // Nitro adds its `baseURL`, which Nuxt sets to `app.baseURL`, to every route, asset, and route rule.
   addConsoleRpcHandler(nitro, consoleRuntimeRoot, undefined, { siteAccess, hostedComments })
   nitro.alias = { ...nitro.alias, [consoleAppModuleId]: app }
   const refreshAgentDefinitions = serializeConsoleRefresh(async () => {
@@ -704,15 +649,10 @@ function withoutDeploymentOutput(options: readonly PluginOption[]): PluginOption
   })
 }
 
-/** Vite config hooks can replace an explicit `noExternals` boolean with a package list. Keep the boolean. */
 function restoreNoExternals(config: Record<string, unknown>, incomingNoExternals: boolean | undefined): void {
   if (incomingNoExternals !== undefined) config.noExternals = incomingNoExternals
 }
 
-/**
- * A workspace links ViteHub packages from their source folders, so their real paths do not contain `@vite-hub/`.
- * Nitro loads such a package from Node, which cannot read the generated aliases.
- */
 function linkedViteHubPackageRoots(projectRoot: string): string[] {
   const nodeModules = join(projectRoot, "node_modules")
   const scope = join(nodeModules, "@vite-hub")
@@ -723,11 +663,6 @@ function linkedViteHubPackageRoots(projectRoot: string): string[] {
 const viteHubPackages = /(?:^|[\\/]node_modules[\\/])(?:vite-hub|@vite-hub[\\/][^\\/]+)(?:[\\/](?!(?:.*[\\/])?node_modules[\\/])|$)/
 const viteHubPackageStrings = /^(?:vite-hub|@vite-hub\/[^/]*)$/
 
-/**
- * Nitro reads a string entry as an unanchored path pattern, so `"vite-hub"` (which Nuxt also adds from `build.transpile`)
- * matches a project folder such as `~/vite-hub-shop`. Nitro then bundles every dependency of that app, and native packages
- * such as libSQL fail to load. Replace those strings with a pattern for the installed ViteHub packages only.
- */
 function addNoExternals(config: Record<string, unknown>, entries: Array<string | RegExp>): void {
   if (config.noExternals === true) return
   const current: unknown[] = Array.isArray(config.noExternals) ? config.noExternals : []
@@ -771,7 +706,6 @@ async function applyNitroConfig(
     vitehubNodeTest?: true
   }
   config.root = resolve(nuxt.options.rootDir || process.cwd(), config.root || ".")
-  // Filter command-only plugins from both lists without re-evaluating Vite's functional `apply` selection.
   const applies = (plugin: Plugin) => typeof plugin.apply !== "string" || plugin.apply === environment.command
   plugins = plugins.filter(applies)
   config.plugins = filterPluginOptions(config.plugins ?? [], applies)
@@ -783,10 +717,7 @@ async function applyNitroConfig(
     config[VITEHUB_APP_BASE_URL] = nuxt.options.app?.baseURL || "/"
     if (serverDirs) config[VITEHUB_SERVER_DIRS] = serverDirs
     config[VITEHUB_NUXT_AUTH_DISCOVERY] = resolveNuxtAuthDiscovery(nuxt.options)
-    // `nuxt prepare` replays the hooks as a build so the types match it, but it builds nothing.
     if (nuxt.options._prepare) config[VITEHUB_PREPARE] = true
-    // A CLI command or the Node test runner loads the project while its dev server may run. Plugins that see these
-    // flags write generated code into their own root, as they do when the CLI resolves a plain Vite config.
     if (nuxt.options.vitehubCliDiscovery) config.vitehubCliDiscovery = true
     if (nuxt.options.vitehubNodeTest) config.vitehubNodeTest = true
   }
@@ -809,7 +740,6 @@ async function applyNitroConfig(
     if (handler) {
       const previousDatabaseProjectRoot = configuredProjectRootOption(getResolvedFeatureOptions(config, "database"))
       const result = await handler.call({} as never, config, environment)
-      // The Database options that this hook returned, before Vite merges them into the earlier ones.
       const returnedDatabase = result ? getResolvedFeatureOptions(result, "database") : undefined
       if (result) {
         // SAFETY: Vite config hooks return Vite's UserConfig shape extended by Nitro's `nitro` key.
@@ -837,7 +767,6 @@ async function applyNitroConfig(
         projectRoot,
         root: projectRoot,
         serverDirs: resolveNuxtServerDirs(nuxt.options),
-        // The replayed config holds the Cloudflare provider output that the deployment output plugin composes last.
         viteConfig: config,
       })
     }
@@ -889,7 +818,6 @@ function resolvedKVFromPlugin(plugin: Plugin | undefined, configured: ViteHubOpt
   return configured ? requireOptionalOwner(ownerModules.kvVite, "kv").resolveKVViteConfig(configured === true ? undefined : configured).kv : false
 }
 
-/** Matches Nuxt's `NuxtModule` contract, so `modules: [viteHubNuxt]` type-checks. */
 type ViteHubNuxtModule = {
   (inlineOptions: Partial<ViteHubNuxtOptions> | undefined, nuxt?: unknown): Promise<void>
   getModuleDependencies: (nuxt?: unknown) => Promise<Record<string, { optional?: boolean; defaults?: Record<string, unknown>; overrides?: Record<string, unknown> }>>
@@ -900,12 +828,6 @@ type ViteHubNuxtModule = {
   }>
 }
 
-/**
- * An app that imports `vite-hub/ui` parts gets their runtime without adding `@vite-hub/ui/nuxt`: the plugin that gives
- * them Nuxt UI's Nuxt icon, their icons in the `@nuxt/icon` client bundle, the Shiki WebAssembly alias, and component
- * auto-imports. `@vite-hub/ui` owns all of them. Headless apps do not need the optional Nuxt UI peer or its module, so
- * they must not receive a plugin that imports it.
- */
 async function installViteHubUIRuntime(nuxt: NuxtLike): Promise<void> {
   if (!nuxt.hook) return
   const ui = await importOptionalOwner("@vite-hub/ui", () => import("@vite-hub/ui/nuxt"))
@@ -920,7 +842,6 @@ async function installViteHubUIRuntime(nuxt: NuxtLike): Promise<void> {
         vite: (nuxt.options.vite ??= {}),
       },
     })
-    // Auto-import the components, as the UI module did. The app still imports `@vite-hub/ui/styles.css` itself.
     ui.addViteHubUIComponents(nuxt)
   })
 }
@@ -944,7 +865,6 @@ function assertSupportedNuxt(nuxt: NuxtLike): void {
   })
 }
 
-/** Merges `inline` into `config` one leaf at a time. The inline value wins; arrays and other values are replaced. */
 function mergeOptionLeaves(inline: Record<string, unknown>, config: Record<string, unknown>): Record<string, unknown> {
   const merged: Record<string, unknown> = { ...config }
   for (const [key, value] of Object.entries(inline)) {
@@ -955,11 +875,6 @@ function mergeOptionLeaves(inline: Record<string, unknown>, config: Record<strin
   return merged
 }
 
-/**
- * Merges the inline options of a `modules` entry into the `vitehub` key of nuxt.config.ts, one leaf at a time, as in
- * `defineNuxtModule`. A top-level feature switch set to `true` turns the feature on with its defaults, so it keeps the
- * options object that the other form gives. Deeper `true` values, such as Env values, replace like any other leaf.
- */
 function mergeNuxtModuleOptions(inline: unknown, config: unknown): Record<string, unknown> {
   const configured = isPlainRecord(config) ? config : {}
   if (!isPlainRecord(inline)) return { ...configured }
@@ -972,7 +887,6 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
   // SAFETY: Nuxt supplies this module callback with its instance; NuxtLike describes only the members this integration uses.
   const nuxt = nuxtInstance as NuxtLike
   assertSupportedNuxt(nuxt)
-  // Nuxt does not run the Vite Doctor plugin, so `vite-doctor/nuxt` receives the extension through its hook.
   if (nuxt.hook) {
     Reflect.apply(nuxt.hook, nuxt, ["doctor:extendExtensions", (entries: string[]) => {
       entries.push(doctorExtensionEntry)
@@ -988,11 +902,8 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
   const viteRoot = resolve(rootDir, typeof nuxt.options.vite?.root === "string" ? nuxt.options.vite.root : rootDir)
   const discoveryProject = resolveNuxtCmsDiscoveryProject(nuxt.options, viteRoot)
   const { projectRoot } = discoveryProject
-  // Definition files, such as `server/auth.ts`, turn their features on, and the `cms` preset turns on Workspace,
-  // Database, and Blob. Nuxt knows the root here, so resolve them once.
   const options = markCmsPresetFeaturesResolved(withConnectionsDatabase(withDataDir(resolveCmsPresetFeatures(withComments(resolveDefinitionFeatures({
     ...moduleOptions,
-    // `vitehub()` reads `false` as "off" and unset as "development operation RPC only".
     console: moduleOptions.console === false ? false : resolveConsoleOptions(moduleOptions.console),
   } as ViteHubOptions, discoveryProject)), discoveryProject))))
   const consoleOptions = resolveConsoleOptions(options.console)
@@ -1010,7 +921,6 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
       !requireOptionalOwner(ownerModules.databaseConfig, "database").discoverDatabaseDefinitions(databaseDefinitionRoot, { serverDirs: databaseDefinitionDirs }).length,
     )
     : options.database
-  // Explicit Database roots are relative to Nuxt's rootDir; automatic discovery uses the ViteHub project root.
   const journalDatabaseRoot = options.database && options.database !== true && options.database.projectRoot !== undefined
     ? rootDir
     : projectRoot
@@ -1022,7 +932,6 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
    */
   const writeNuxtAgentJournal = async (database: typeof options.database, databaseRoot: string) => {
     if (!options.agent || nuxt.options.dev || nuxt.options.vitehubCliDiscovery || !isDefaultAgentJournal(agentJournal)) return
-    // An explicit `databaseUrl` keeps libSQL.
     const definitions = { implicitDefault: true, provisionRoot: viteRoot, root: databaseRoot, serverDirs: resolveNuxtServerDirs(nuxt.options) }
     const d1Binding = agentJournal?.databaseUrl ? undefined : defaultDatabaseD1Binding(plan.host, database, definitions)
     assertAgentInvocationsRetention(agentJournal?.retention, { d1: d1Binding }, agentJournal?.databaseUrl)
@@ -1079,11 +988,8 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
           },
         ]);
     }
-    // Nitro 3 resolves the Cloudflare preset to `cloudflare-dev` in development, which runs the server in workerd.
-    // ViteHub's Cloudflare development shims bindings on Node, so keep Nitro's Node runner unless the app picks one.
     if (nuxt.options.dev) {
       const devServer = (nitro.devServer ??= {}) as Record<string, unknown>
-      // Copy the environment choice before Nitro's preset can fill in its own runner default.
       devServer.runner ??= process.env.NITRO_DEV_RUNNER || "node-worker"
     }
   }
@@ -1116,9 +1022,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
     console: consoleOptions ? generatedModules.consoleAgent : false,
     db: options.database ? "@vite-hub/database/runtime/registry" : false,
     i18n: options.i18n ? "vite-hub/i18n/server" : false,
-    // The `page()` Capability reaches the page through Realtime.
     realtime: options.realtime ? "vite-hub/realtime/agent" : false,
-    // The Email capability exists only when the app configures Email, and KV only when the app installed its package.
     ...ownerModules.emailVite && options.email ? { email: "vite-hub/email" } : {},
     ...ownerModules.kvVite ? { kv: "vite-hub/kv" } : {},
   } satisfies Record<string, false | string>
@@ -1127,7 +1031,6 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
   let generatedConsoleAppPath: string | undefined
   let consoleWorkflowConfigResolved = false
   const effectiveAuth = options.auth
-  // With Nuxt's server auto-imports on, every enabled feature adds its server helpers. The table is in `nuxt-server-imports.ts`.
   const serverAutoImports = resolveViteHubServerImports({
     ...options,
     auth: effectiveAuth,
@@ -1159,14 +1062,12 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
       if (!appAuth && authIndex !== -1) consoleSections.splice(authIndex, 1);
       if (appAuth && authIndex === -1) consoleSections.push("auth");
       assertConsoleAccess(configuredConsole, { auth: appAuth })
-      // `console.authorize` is a path in nuxt.config.ts, so it resolves from rootDir, not from the Vite root (srcDir).
       consoleAccess = resolveConsoleAccessBuild(configuredConsole, { root: rootDir })
       if (!nuxt.options.dev && !nuxt.options._prepare) assertConsoleProductionAuth(configuredConsole)
     }
   }
   const consoleSiteAccess = resolveConsoleSiteAccess(options.comments, { projectRoot, serverDirs: resolveNuxtServerDirs(nuxt.options) })
   const consoleHostedComments = resolveConsoleHostedComments(options.comments, { projectRoot, serverDirs: resolveNuxtServerDirs(nuxt.options) })
-  // Module setup and the `nitro:config` hook write the same Console app module. Only the file and the catalog differ.
   let consoleDocumentEditors: boolean | undefined
   const writeNuxtConsoleApp = (file: string, catalog: ConsoleBuildCatalog) => {
     const appModule: ConsoleAppModuleOptions = {
@@ -1209,7 +1110,6 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
   const generatedData = secondaryProjectRoots
     .map(root => relative(nuxt.options.buildDir, join(root, ".vitehub/data/**/*.d.ts")))
   addTypeScriptDefaults(nuxt.options, generatedTypes, generatedData)
-  // The generated declarations load server files, such as server/auth.ts, into the shared project, which Nuxt gives no Nitro auto-imports.
   addTypeScriptDefaults(nuxt.options, generatedTypes, generatedData, "sharedTsConfig")
   nuxt.hook?.("ready", () => {
     nuxt.hook?.("prepare:types", ({ sharedReferences, tsConfig, sharedTsConfig }) => {
@@ -1224,8 +1124,6 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
     })
   })
   addTypeScriptDefaults((nuxt.options.nitro ??= {}), generatedTypes, generatedData)
-  // Nuxt excludes `node_modules`, so it drops these declarations from `include` in an installed app.
-  // A `/// <reference>` in the declaration files that Nuxt writes loads them anyway.
   if (plan.host === "cloudflare") {
     const hasWorkerTypes = isPackageInstalled("@cloudflare/workers-types")
     const appTypes = { path: hasWorkerTypes ? cloudflareAppTypes : cloudflareWorkersDeclaration }
@@ -1257,11 +1155,9 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
     ...options,
     ...(effectiveKV !== undefined ? { kv: effectiveKV } : {}),
   } as ViteHubOptions), true, discoveryProject.layerAliases))
-    // Nuxt runs its own Nitro.
     .filter(plugin => !isIncludedNitroPlugin(plugin))
     .filter(plugin => !(options.database && plugin.name === "@vite-hub/database/vite"))
     .filter(plugin => !consoleOptions || !["vite-hub/console", "vite-hub/console-invocation-root"].includes(plugin.name))
-    // Nuxt renders its own HTML. `installStaleChunkReloadNuxt()` adds the Nuxt plugin.
     .filter(plugin => plugin.name !== staleChunkReloadPluginName)
   const plugins = [
     ...installedPlugins.filter(plugin => plugin.name !== "vite-hub/deployment-output"),
@@ -1275,8 +1171,6 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
         },
       },
     }] : []),
-    // Nuxt runs the Console in its own Nitro, without the Console Vite plugin. The CLI and `vitehub inspect` read the
-    // Console operations from this plugin, as they read them from the Console Vite plugin in a Vite app.
     ...(consoleOptions ? [{
       name: "vite-hub/console-operations",
       vitehub: { operations: () => consoleOperationContributions(() => consoleSections) },
@@ -1298,14 +1192,11 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
       && !plugins.some(candidate => candidate.name === plugin.name),
     ),
   ]
-  // Nuxt runs separate Vite builds and then Nitro; all phases belong to this build command.
   const bundlePlugin = replayPlugins.find(plugin => plugin.name === "@vite-hub/bundle/vite") as BundleVitePlugin | undefined
   if (bundlePlugin && !nuxt.options.dev) {
     nuxt.hook?.("build:before", () => { bundlePlugin.api.startBuild() })
     let routerOptions: { files: Array<{ path: string, optional?: boolean }> } | undefined
-    // Keep the context so files added by later hooks are also visible after templates are generated.
     nuxt.hook?.("pages:routerOptions", (context) => { routerOptions = context })
-    // Nuxt resolves pages and layouts before the client build, so the client report can say what each route loads.
     nuxt.hook?.("app:templatesGenerated", (app) => {
       const customOptions = routerOptions?.files.find(file => !file.optional)
       const layoutComponent = app.components.find(component => component.pascalName === "NuxtLayout")?.filePath
@@ -1316,17 +1207,13 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
       })
     })
   }
-  // `seo: { sitemap }` lists the Nuxt pages without a dynamic part. Nuxt resolves pages after Nitro's config, and again
-  // in development when a page is added or removed.
   // SAFETY: The plugin name identifies the ViteHub SEO plugin and its public page API.
   const seoPlugin = replayPlugins.find(plugin => plugin.name === "vite-hub/seo") as (Plugin & { api: { setPages(paths: readonly string[]): Promise<void> } }) | undefined
   if (seoPlugin) nuxt.hook?.("app:templatesGenerated", app => seoPlugin.api.setPages(nuxtPageRoutes(app.pages ?? []).filter(route => !route.unavailable).map(route => route.path)))
-  // Nuxt rewrites production component names using its resolved registry, including directory prefixes and modes.
   // SAFETY: The plugin name identifies the Comments plugin and its public component registry API.
   const commentsPlugin = replayPlugins.find(plugin => plugin.name === "@vite-hub/comments/vite") as CommentsVitePlugin | undefined
   if (commentsPlugin) {
     await commentsPlugin.api.setComponents([])
-    // Templates are generated after the entire components:extend chain, including later modules and dev rescans.
     nuxt.hook?.("app:templatesGenerated", app => commentsPlugin.api.setComponents(app.components))
   }
   const retainedKVPlugin = replayPlugins.find(plugin => plugin.name === "@vite-hub/kv/vite")
@@ -1498,9 +1385,6 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
       ? { "#vitehub/emails": join(projectRoot, ".vitehub/email/templates") }
       : {}),
   }
-  // Registered after every module's own hook. @nuxtjs/mcp-toolkit points `h3` at nitropack's H3 1 on every Nitro, and
-  // Nitro 3's runtime then cannot import `h3/rules`. Nuxt 5 gives Nitro 2 modules H3 1 through its compatibility layer.
-  // Remove when @nuxtjs/mcp-toolkit releases https://github.com/nuxt-modules/mcp-toolkit/pull/416.
   nuxt.hook?.("modules:done", () => {
     nuxt.hook?.("nitro:config", async (config) => {
       const alias = isRecord(config.alias) ? config.alias : undefined
@@ -1513,7 +1397,6 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
   const nitro3ExternalLists = new WeakMap<object, readonly unknown[]>()
   nuxt.hook?.("nitro:config", async (config) => {
     if (consoleUrl !== undefined) config.replace = { ...isRecord(config.replace) ? config.replace : {}, ...consoleUrlDefine }
-    // An explicit false becomes a selective list below; retain its policy when the same config is replayed.
     const previousExternalList = nitro3ExternalLists.get(config)
     if (previousExternalList && config.noExternals === previousExternalList) config.noExternals = false
     const incomingNoExternals = config.noExternals
@@ -1524,11 +1407,8 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
       replayedDatabaseDiscoveryRoot,
     } = await applyNitroConfig(replayPlugins, config, nuxt, projectRoot, hint => nextHints.push(hint))
     if (options.env !== false) await envPlugin?.api?.prepareTypes?.(envPlugin.api.resolveDeclarations?.(replayConfig), viteRoot, generatedOwner)
-    // The replayed hooks can write declarations, such as the Blob store names. `nuxt prepare` builds nothing after this
-    // hook, so reference them in `.vitehub/types.d.ts` now.
     await typesPlugin?.api?.prepareTypes?.({ projectRoot })
     consoleWorkflowConfigResolved = true
-    // Replayed Vite plugins can change the Database configuration and its discovery root.
     const replayedDatabase = hasReplayedDatabaseDiscoveryRoot
       ? getResolvedFeatureOptions<typeof options.database>(replayConfig, "database") ?? journalDatabase
       : journalDatabase
@@ -1578,8 +1458,6 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
       installConsoleSections(projectRoot, consoleSections)
       installConsoleProjectName(projectRoot, resolveConsoleProjectName(projectRoot, options.name))
       addConsoleRpcHandler(config, consoleRuntimeRoot, undefined, { siteAccess: consoleSiteAccess, hostedComments: consoleHostedComments })
-      // CLI discovery resolves no Console access, so its plugin would differ from the running dev server's and make
-      // that server rebuild. The Vite Console plugin skips this write in CLI discovery too.
       if (!nuxt.options.vitehubCliDiscovery) {
         const consoleCatalog = await discoverConsoleBuildCatalog({
           contentImportBase: "vite-hub/content",
@@ -1605,12 +1483,9 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
       }
     }
     Object.assign(config, mergeGeneratedSourceNitroConfig(config, generatedSourceHandlers))
-    // Facade exports, owner runtimes, and generated `.vitehub` modules must resolve generated aliases and virtual modules
-    // inside Nitro. Node, which loads external modules, cannot read those aliases.
     addNoExternals(config, [join(projectRoot, ".vitehub"), h3RuntimeRoot, ...linkedViteHubPackageRoots(projectRoot)])
     if (incomingNoExternals === false && Array.isArray(config.noExternals)) nitro3ExternalLists.set(config, config.noExternals)
     else nitro3ExternalLists.delete(config)
-    // When Nuxt builds Nitro in a Vite environment, the ViteHub plugins already run there.
     if (!nuxt.options.experimental?.nitroViteEnvironment) {
       installNitroRuntimeResolvers(config, replayPlugins, {
         root: replayConfig.root || viteRoot,
@@ -1626,7 +1501,6 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
     }
     if (plan.host === "cloudflare") {
       if (!nuxt.options.dev) {
-        // Nitro 3 reloads its config before the production build.
         const handler = await writeCloudflareAssetsMiddleware(projectRoot);
         const handlers = Array.isArray(config.handlers) ? config.handlers : [];
         if (!handlers.some((entry) => isRecord(entry) && entry.handler === handler))
@@ -1640,16 +1514,11 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
     }
     const alias = (config.alias ??= {}) as Record<string, string>
     for (const [name, path] of Object.entries(generatedAliases)) alias[name] ??= path
-    // The Console and Agents bundle KV operations even with KV off, and Nitro refuses their unresolved imports. With KV
-    // off, the config says so. vitehub() stubs only the Upstash driver; there a missing config makes the KV runtime fall
-    // back to environment defaults.
     const kv = resolvedKVFromPlugin(retainedKVPlugin, effectiveKV)
     if (!kv) {
       const virtual = (config.virtual ??= {}) as Record<string, string>
       if (virtual["#vitehub/kv/config"] === undefined || virtual["#vitehub/kv/config"] === disabledKVConfigModule) {
         virtual["#vitehub/kv/config"] = disabledKVConfigModule
-        // Nitro's final Vite environment must also resolve imports from linked workspace packages. Its virtual
-        // config alone is not available to Nuxt's bare import resolver in that environment.
         const disabledConfig = join(projectRoot, ".vitehub/nuxt/disabled-kv-config.mjs")
         await writeFileIfChanged(disabledConfig, disabledKVConfigModule)
         alias["#vitehub/kv/config"] ??= disabledConfig
@@ -1671,13 +1540,11 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
     if (isPackageInstalled("@formisch/vue")) addNuxtVueImports(nuxt, "vite-hub/forms/formisch", ["useFormSubmit"])
   }
   if (options.device !== false && isPackageInstalled("@vite-hub/device")) {
-    // `openDevice()` belongs to the plugin, so it is not auto-imported.
     addNuxtVueImports(nuxt, "vite-hub/device/vue", ["useStoredData", "useStoredFetch"])
     addNuxtVueImports(nuxt, "vite-hub/device", ["setDeviceAccount", "clearDevice", "inspectDevice"])
     await addDevicePlugin(nuxt, projectRoot, { version: options.device?.version, auth: Boolean(effectiveAuth) && options.device?.account !== false })
   }
   if (options.webContainer) await addWebContainerBoundaryPlugin(nuxt, projectRoot, options.webContainer.routes)
-  // `server/sync/` turns Sync on, so `useSync()` is imported only then.
   if (isPackageInstalled("@vite-hub/sync") && hasSyncDirectory(projectRoot, resolveNuxtServerDirs(nuxt.options))) {
     addNuxtVueImports(nuxt, "vite-hub/sync/vue", ["useSync"])
     addNuxtVueImports(nuxt, "vite-hub/sync/client", ["clearSync"])
@@ -1746,16 +1613,12 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
 }
 
 viteHubNuxtModule.getMeta = async () => ({
-  // Nuxt 5 then skips its Nitro 2 compatibility scan of this package, which parses every file that the
-  // module's server entries import.
   compatibility: { server: "nitro3" },
   configKey: "vitehub",
   name: "vite-hub/nuxt",
 })
 
 viteHubNuxtModule.getModuleDependencies = async (nuxt) => {
-  // Nuxt asks for the dependencies first on each start of the app, also after a start that failed before Vite closed
-  // its plugins. Forget the package checks of an earlier start, so a reload sees the packages installed since then.
   startPackageChecks()
   const image = nuxtImageProviderDependency((nuxt as { options?: Parameters<typeof nuxtImageProviderDependency>[0] } | undefined)?.options ?? {})
   const content = await resolveNuxtContentDatabaseDependencies(nuxt)
@@ -1763,11 +1626,6 @@ viteHubNuxtModule.getModuleDependencies = async (nuxt) => {
   return { ...ui?.viteHubUIIconDependencies, ...content, ...image }
 }
 
-/**
- * The Nuxt Content `database` default that the default Database gives, such as Postgres or remote libSQL. Nuxt applies
- * dependency defaults before it sets up any module, so Content reads it in any module order. A Database with an explicit
- * `driver` keeps its own Content wiring, and Cloudflare keeps Content on D1.
- */
 async function resolveNuxtContentDatabaseDependencies(nuxtInstance: unknown) {
   // SAFETY: Nuxt passes its instance to `getModuleDependencies`; NuxtLike describes only the options read here.
   const nuxtOptions = (nuxtInstance as NuxtLike | undefined)?.options
@@ -1781,7 +1639,6 @@ async function resolveNuxtContentDatabaseDependencies(nuxtInstance: unknown) {
   return owner?.hubDatabase(database === true ? {} : { ...database }).getModuleDependencies(nuxtInstance) ?? {}
 }
 
-/** Without a `host` option, a Nuxt app that sets `nitro.preset`, such as `cloudflare-module`, builds for that host. */
 function resolveNuxtBuildHost(host: ViteHubNuxtOptions["host"], nitro: Record<string, unknown> | undefined) {
   const preset = nitro?.preset
   return resolveBuildHost(host ?? hostFromNitroPreset(typeof preset === "string" ? preset : undefined))

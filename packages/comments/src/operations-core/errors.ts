@@ -2,7 +2,6 @@ import { defineDiagnostics } from "nostics"
 
 import { commentsClientCodes } from "../client-diagnostics.ts"
 
-// Each code identifies one failure site. Keep published codes stable.
 export const commentsErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
   docsBase: "https://vitehub.dev/docs/comments/diagnostics",
   codes: {
@@ -105,7 +104,6 @@ export const commentsErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ file }: { file: string }) => `The \`database\` option of defineComments() in ${file} is not a string literal. The build reads it without running the file, so Comments would use the default Database.`,
       fix: "Write the Database name as a string literal, such as `defineComments({ database: \"content\" })`, and put no spread after it. Remove the option to use the default or only Database.",
     },
-    // Named errors. Keep these codes in alphabetical order.
     COMMENTS_DATABASE_TOKEN_IN_BUILD: {
       why: "The `database` option of `comments()` has an `authToken` in its URL, so the token ends up in the build output.",
       fix: "Put the URL with its token in a variable, and pass the variable: `comments({ database: \"env:COMMENTS_DATABASE_URL\" })`.",

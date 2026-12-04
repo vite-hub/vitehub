@@ -88,7 +88,6 @@ describe("GitHub history commit", () => {
     const stale = fakeSha("stale")
     await expect(history().commit({ ref: "main", ifHead: stale, changes: { put: { "posts/b.md": file("posts/b.md", "b") } } }))
       .rejects.toMatchObject({ code: "WORKSPACE_CONFLICT", details: { ref: "main", expected: stale, actual: fake.head("main") } })
-    // A first commit on a branch that exists is stale as well.
     await expect(history().commit({ ref: "main", ifHead: null, changes: { put: { "posts/b.md": file("posts/b.md", "b") } } }))
       .rejects.toMatchObject({ code: "WORKSPACE_CONFLICT", details: { expected: null } })
     expect(fake.writes()).toHaveLength(0)
@@ -154,7 +153,6 @@ describe("GitHub history commit", () => {
     expect(revision).toMatchObject({ message: "Save posts/b", metadata })
     expect(fake.commits.get(revision.id)!.message).toBe(`Save posts/b\n\nVitehub-Metadata: ${JSON.stringify(metadata)}`)
 
-    // A new history has no cache, so it reads the trailer from the commit.
     const reader = history()
     const [listed] = (await reader.list({ ref: "main", limit: 1 })).revisions
     expect(listed).toMatchObject({ id: revision.id, message: "Save posts/b", metadata })
@@ -190,7 +188,6 @@ describe("GitHub history commit", () => {
     await expect(target.list({ ref: "draft" })).resolves.toMatchObject({ revisions: [{ id: draft, ref: "draft" }] })
     await expect(target.list({ ref: "published", limit: 1 })).resolves.toMatchObject({ revisions: [{ id: published, ref: "published" }] })
     await expect(target.open(draft)).resolves.toMatchObject({ revision: { id: draft, ref: "draft" } })
-    // A branch named like an alias is hidden, so no ref shows twice.
     const refs = await target.refs()
     expect(refs.map(ref => ref.name)).toEqual(["draft", "literal", "published"])
     expect(refs.find(ref => ref.name === "draft")!.head.id).toBe(draft)
@@ -289,7 +286,6 @@ describe("GitHub history commit", () => {
     vi.advanceTimersByTime(5_001)
     await expect(target.head({ ref: "main" })).resolves.toMatchObject({ id: moved })
     expect(reads()).toBe(2)
-    // A commit through this history replaces the head at once.
     const revision = await target.commit({ ref: "main", ifHead: moved, changes: { put: { "posts/c.md": file("posts/c.md", "c") } } })
     await expect(target.head({ ref: "main" })).resolves.toMatchObject({ id: revision.id })
   })
@@ -342,7 +338,6 @@ describe("GitHub history commit", () => {
     expect(revision.metadata).toMatchObject({ author: "Ada Lovelace", authorEmail: "ada@example.com" })
     expect((await target.list({ path: "posts/a.md" })).revisions[0]).toMatchObject({ id: revision.id, metadata: { author: "Ada Lovelace" } })
 
-    // Without a name and an email, the account of the token stays the author.
     const next = await target.commit({ ifHead: revision.id, changes: { put: { "posts/a.md": file("posts/a.md", "again") } }, metadata: { author: { id: "u2" } } })
     expect(fake.commits.get(next.id)?.author).toMatchObject({ name: "Bot" })
   })
@@ -395,7 +390,6 @@ describe("GitHub history commit", () => {
     await expect(target.commit({ ref: "main", ifHead: published, changes: { put } })).rejects.toMatchObject({ code: "WORKSPACE_R0071" })
     await expect(target.commit({ ref: "published", ifHead: published, ifHeads: { "vitehub/content": null }, changes: { put } })).rejects.toMatchObject({ code: "WORKSPACE_R0071" })
     expect(fake.writes()).toHaveLength(0)
-    // A call without ref uses main, which is the published ref here.
     await expect(target.head()).resolves.toMatchObject({ id: published, ref: "published" })
   })
 
@@ -502,7 +496,6 @@ describe("GitHub history commit", () => {
     expect(fake.commits.get(merged!.id)!.parents).toEqual([draft.id, added])
     expect(fake.tree("vitehub/content").map(entry => entry.path).sort()).toEqual(["posts/a.md", "posts/b.md", "posts/c.md"])
     await expect(target.head({ ref: "draft" })).resolves.toMatchObject({ id: merged!.id })
-    // Nothing is left to merge.
     await expect(target.merge!({ from: "published", into: "draft" })).resolves.toBeNull()
     expect(fake.head("main")).toBe(added)
   })
@@ -549,7 +542,6 @@ describe("GitHub history commit", () => {
     expect(onConflict).toHaveBeenCalledWith([{ path: "posts/a.md", ours: textSha("a draft"), theirs: textSha("a main"), base: textSha("a") }], { read: expect.any(Function) })
     expect(fake.commits.get(merged!.id)!.parents).toEqual([draft.id, main])
     const tree = new Map(fake.tree("vitehub/content").map(entry => [entry.path, entry.sha]))
-    // The draft keeps its own file, takes what only main changed, and keeps what only it changed.
     expect(Object.fromEntries(tree)).toEqual({
       "README.md": textSha("r main"),
       "posts/a.md": textSha("a draft"),
@@ -558,7 +550,6 @@ describe("GitHub history commit", () => {
     })
     expect(merged).toMatchObject({ ref: "draft", metadata: { content: { conflicts: ["posts/a.md"] } } })
     await expect(target.head({ ref: "draft" })).resolves.toMatchObject({ id: merged!.id })
-    // Main is now part of the draft's history.
     await expect(target.merge!({ from: "published", into: "draft" })).resolves.toBeNull()
   })
 
@@ -579,7 +570,6 @@ describe("GitHub history commit", () => {
     expect(read).toEqual(["one two three", "b"])
     const tree = new Map(fake.tree("vitehub/content").map(entry => [entry.path, entry.sha]))
     expect(tree.get("posts/a.md")).toBe(textSha("ONE two THREE"))
-    // A file that onConflict leaves out keeps the draft's version.
     expect(tree.get("posts/b.md")).toBe(textSha("b draft"))
     expect(merged).toMatchObject({ metadata: { resolved: ["posts/a.md"] } })
 
@@ -600,7 +590,6 @@ describe("GitHub history commit", () => {
       : undefined)
     await expect(target.merge!({ from: "published", into: "draft", onConflict: () => ({}) })).resolves.toMatchObject({ ref: "draft" })
     expect(raced).toBe(2)
-    // A second lost race is an error, and not a conflict.
     fake.commit("main", { "posts/d.md": "d" })
     fake.respond(request => request.method === "POST" && request.path.endsWith("/merges")
       ? Response.json({ message: "Head branch was modified. Review and try the merge again." }, { status: 409 })
@@ -617,7 +606,6 @@ describe("GitHub history commit", () => {
     fake.respond(request => request.method === "POST" && request.path.endsWith("/pulls") ? Response.json({ message: "Validation Failed: no commits between" }, { status: 422 }) : undefined)
     await expect(target.openPullRequest!({ head: "vitehub/publish/abc1234-1", base: "published", title: "T", deleteHeadOnFailure: true })).rejects.toThrow("422")
     expect(fake.head("vitehub/publish/abc1234-1")).toBeUndefined()
-    // Without the option the branch stays.
     await target.commit({ ref: "vitehub/publish/abc1234-2", ifHead: null, startFrom: published, changes: { put: { "posts/b.md": file("posts/b.md", "b") } } })
     await expect(target.openPullRequest!({ head: "vitehub/publish/abc1234-2", base: "published", title: "T" })).rejects.toThrow()
     expect(fake.head("vitehub/publish/abc1234-2")).toBeDefined()

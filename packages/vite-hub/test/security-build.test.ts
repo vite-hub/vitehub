@@ -13,7 +13,6 @@ import type { ViteHubOptions } from "../src/index.ts"
 const routes = {
   "server/routes/__vitehub_fixture_ready.ts": "export default () => 'ok'\n",
   "server/routes/api/page.ts": "export default () => ({ ok: true })\n",
-  // A route that sets a stricter value than the default keeps it.
   "server/routes/embed.ts": "export default () => new Response('embed', { headers: { 'x-frame-options': 'DENY' } })\n",
   "server/routes/api/notes.post.ts": "import { defineHandler, readBody } from 'h3'\nexport default defineHandler(async event => ({ size: String(await readBody(event, { type: 'text' })).length }))\n",
   "public/robots.txt": "User-agent: *\n",
@@ -59,7 +58,6 @@ describe("security in a built Node server", () => {
       const streamed = await server.fetch("/api/notes", { method: "POST", body: chunks("a".repeat(4096)), duplex: "half" } as RequestInit)
       expect(streamed.status).toBe(413)
 
-      // `security` wraps the request policy, so its 403 also carries the headers.
       const foreign = await server.fetch("/api/notes", { method: "POST", body: "a", headers: { cookie: "session=1", origin: "https://evil.test" } })
       expect(foreign.status).toBe(403)
       expect(foreign.headers.get("x-robots-tag")).toBe("noindex")

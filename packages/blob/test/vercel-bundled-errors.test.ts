@@ -25,7 +25,6 @@ const options = { access: "private", driver: "vercel", token: "token" } as const
 
 describe("Vercel Blob missing errors", () => {
   it.each(["head", "get", "getArrayBuffer"] as const)("treats the SDK BlobNotFoundError as a missing object in %s", async operation => {
-    // The SDK keeps the name "Error". Only the class says that the blob is missing.
     expect(new BlobNotFoundError().name).toBe("Error")
     vercel.head.mockRejectedValue(new BlobNotFoundError())
     const driver = createDriver(options)

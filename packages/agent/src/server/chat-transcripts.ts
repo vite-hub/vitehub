@@ -18,7 +18,6 @@ import { Chat } from "chat"
 import { isRuntimeRecord } from "../internal/runtime-type.ts"
 import type { Adapter, Message as ChatSdkMessage, MessageContext, StateAdapter, Thread } from "chat"
 
-/** Appends the messages of a chat Channel to Chat SDK's transcript store, for the people who wrote them. */
 interface TranscriptRecorder {
   chat?: Chat
   inbound(thread: Thread, message: ChatSdkMessage, context?: MessageContext): Promise<void>
@@ -39,11 +38,9 @@ export function createTranscriptRecorder(state: StateAdapter, keyPrefix: string)
       const history = recorder.chat?.history.user
       if (!history) return
       for (const entry of [...(context?.skipped ?? []), message]) {
-        // A transcript failure never stops a delivery.
         try {
           const saved = await history.append(thread, entry)
           if (saved?.userKey) {
-            // Keep the lookup as long as the transcripts. Atomic appends may race into duplicates, never lost keys.
             const index = channelTranscriptParticipantsKey(keyPrefix, thread.id)
             const participants = await state.getList<string>(index)
             if (!participants.includes(saved.userKey)) await state.appendToList(index, saved.userKey)
@@ -70,14 +67,12 @@ export function createTranscriptRecorder(state: StateAdapter, keyPrefix: string)
 
 export const transcriptRecorders = new WeakMap<Chat, TranscriptRecorder>()
 
-// Deadline-bound fallback posts defer recording until the provider delivery is accepted.
 export const transcriptThreads = new WeakMap<Thread, { thread: Thread, recorder: TranscriptRecorder, userKey: string | null }>()
 
 function sentText(sent: unknown): string {
   return isRuntimeRecord(sent) && typeof sent.text === "string" ? sent.text : ""
 }
 
-/** A message that the thread sent. Editing it records the new text under the same id. */
 function recordTranscriptsOfSent<T>(sent: T, adapter: Adapter, threadId: string, recorder: TranscriptRecorder, userKey: string | null): T {
   if (!isRuntimeRecord(sent) || typeof sent.edit !== "function") return sent
   return new Proxy(sent as object, {
@@ -126,12 +121,7 @@ function postableText(message: unknown): string {
   return ""
 }
 
-/**
- * The adapter, recording each message that it posts or edits as an assistant message of the thread. An edit appends the
- * message again with the same id, and the reader keeps the last one. A stream is recorded when it ends.
- */
 function recordTranscriptsOfAdapter(adapter: Adapter, sourceThreadId: string, recorder: TranscriptRecorder, userKey: string | null): Adapter {
-  // The captured participant belongs to the wrapped thread; a different destination establishes no ownership.
   return new Proxy(adapter, {
     get(target, property) {
       const value = Reflect.get(target, property, target)

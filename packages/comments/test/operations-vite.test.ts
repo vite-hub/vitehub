@@ -159,7 +159,6 @@ describe("hubComments", () => {
     expect(source).toContain("attachments: blob")
     expect(source).toContain('import { commentsPostgresSchema as schema } from "vite-hub/comments/database/postgres"')
     expect(source).toContain('dialect: "postgresql"')
-    // The page tool stays unless the app turns the overlay off.
     expect(source).toContain('overlay: "/_vitehub/comments/assets/overlay.js')
     const off = hubComments({ overlay: false })
     await configHook(off)({ nitro: { plugins: [] }, root })
@@ -204,7 +203,6 @@ describe("hubComments", () => {
       expect(error).toMatchObject({ code: "COMMENTS_B0001", fix: expect.stringContaining("database: false") })
     }
     await expect(resolve([{ name: "@vite-hub/database/vite" }])).resolves.toBeUndefined()
-    // An app without the file needs nothing.
     const plain = hubComments()
     await configHook(plain)({ root: await project(false) })
     expect(() => (plain.configResolved as unknown as (config: ResolvedConfig) => void)({ plugins: [] } as unknown as ResolvedConfig)).not.toThrow()

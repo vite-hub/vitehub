@@ -1,5 +1,3 @@
-// The Better Auth tables that Auth adds to the app Database, built with Drizzle from the specs of `table-specs.ts`. The
-// generated Database schema imports it when the server starts, and Drizzle Kit loads it to write migrations.
 import { sql } from "drizzle-orm"
 import { bigint as pgBigint, boolean, foreignKey as pgForeignKey, index as pgIndex, integer as pgInteger, jsonb, pgTable, text as pgText, timestamp, uniqueIndex as pgUniqueIndex, uuid } from "drizzle-orm/pg-core"
 import { foreignKey as sqliteForeignKey, index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core"
@@ -15,7 +13,6 @@ import type { $Type, BuildColumns, HasDefault, IsPrimaryKey, NotNull } from "dri
 import type { PgBigInt53Builder, PgBooleanBuilder, PgBuildColumns, PgColumn, PgIntegerBuilder, PgJsonbBuilder, PgTableWithColumns, PgTextBuilder, PgTimestampBuilder, PgUUIDBuilder } from "drizzle-orm/pg-core"
 import type { SQLiteBooleanBuilder, SQLiteColumn, SQLiteIntegerBuilder, SQLiteTableWithColumns, SQLiteTextBuilder, SQLiteTextJsonBuilder, SQLiteTimestampBuilder } from "drizzle-orm/sqlite-core"
 
-// The column builders of both dialects share these methods. Each builder returns itself, so the chain keeps one type.
 interface ColumnChain<TColumn> {
   notNull(): ColumnChain<TColumn>
   unique(name?: string): ColumnChain<TColumn>
@@ -29,9 +26,7 @@ type ForeignKeyAction = "cascade" | "no action" | "restrict" | "set default" | "
 interface Dialect<TColumn, TTable> {
   column(name: string, field: AuthTableField): ColumnChain<TColumn>
   now: unknown
-  /** The current time in milliseconds, for a `number` column. */
   nowMs: unknown
-  /** A column default from its SQL text. */
   raw(sqlText: string): unknown
   table(name: string, columns: Record<string, ColumnChain<TColumn>>, extras: (table: Record<string, TColumn>) => unknown[]): TTable
   index(name: string, unique: boolean, columns: TColumn[]): unknown
@@ -50,12 +45,10 @@ function buildTables<TColumn, TTable>(dialect: Dialect<TColumn, TTable>, specs: 
   }
   const modelBySqlName = new Map(Object.keys(specs).map(model => [authSqlName(model), model]))
   for (const [model, spec] of Object.entries(specs)) {
-    // A table that the Database has already keeps what only a table rebuild could change. See `existing-tables.ts`.
     const current = existing && Object.hasOwn(existing, authSqlName(model)) ? existing[authSqlName(model)] : undefined
     const columns: Record<string, ColumnChain<TColumn>> = {}
     const indexed: { name: string, unique: boolean, fields: readonly string[] }[] = []
     const foreignKeys: { name: string, fields: readonly string[], model: string, foreignFields: readonly string[], onDelete: ForeignKeyAction, onUpdate: ForeignKeyAction }[] = []
-    // The name of an index that the table has on the same columns, so that the index is not dropped and created again.
     const indexName = (fields: readonly string[], unique: boolean, name: string) =>
       current?.indexes.find(entry => entry.unique === unique && sameColumns(entry.columns, fields.map(authSqlName)))?.name ?? name
     for (const [key, field] of Object.entries(spec.fields)) {
@@ -69,12 +62,9 @@ function buildTables<TColumn, TTable>(dialect: Dialect<TColumn, TTable>, specs: 
         builder = builder.default(field.defaultValue === "now" && field.type !== "string" ? field.type === "number" ? dialect.nowMs : dialect.now : field.defaultValue)
       }
       if (field.onUpdate) builder = builder.$onUpdate(() => new Date())
-      // Existing columns keep their nullability, including optional Auth fields. SQLite adds a new NOT NULL column
-      // only with a default; Better Auth writes required fields, so other additions can stay nullable.
       if (column ? column.notNull : field.required && (!current || field.defaultValue !== undefined)) builder = builder.notNull()
       if (field.unique) {
         const constraint = current?.uniques.find(entry => sameColumns(entry.columns, [name]))
-        // A unique index is added and dropped without a rebuild; a UNIQUE constraint is not.
         if (!current || constraint) builder = builder.unique(constraint?.name)
         else if (!field.index) indexed.push({ name: indexName([key], true, `${model}_${key}_uidx`), unique: true, fields: [key] })
       }
@@ -91,13 +81,11 @@ function buildTables<TColumn, TTable>(dialect: Dialect<TColumn, TTable>, specs: 
         else if (foreignKey) {
           builder = builder.references(() => tableColumns(reference.model)[reference.field]!, { onDelete: foreignKeyAction(foreignKey.onDelete), onUpdate: foreignKeyAction(foreignKey.onUpdate) })
         }
-        // Without a foreign key on the column, the table stays without one: adding it needs a rebuild.
       }
       if (field.index) indexed.push({ name: indexName([key], Boolean(field.unique), `${model}_${key}_${field.unique ? "uidx" : "idx"}`), unique: Boolean(field.unique), fields: [key] })
       columns[key] = builder
     }
     for (const fields of spec.unique ?? []) indexed.unshift({ name: indexName(fields, true, `${model}_${fields.join("_")}_uidx`), unique: true, fields })
-    // Other indexes of the table stay too, such as a unique index that the app added, so the migration drops no index.
     const fieldOf = (column: string) => column === "id" ? "id" : Object.keys(spec.fields).find(key => authSqlName(key) === column)
     for (const index of current?.indexes ?? []) {
       const fields = index.columns.map(fieldOf)
@@ -105,7 +93,6 @@ function buildTables<TColumn, TTable>(dialect: Dialect<TColumn, TTable>, specs: 
       const constraint = index.unique && fields.length === 1 && current?.uniques.some(entry => sameColumns(entry.columns, index.columns))
       if (!constraint) indexed.push({ name: index.name, unique: index.unique, fields: fields as string[] })
     }
-    // Foreign keys of the table on other columns, to another Auth table, stay too.
     for (const foreignKey of current?.foreignKeys ?? []) {
       const fields = foreignKey.columns.map(fieldOf)
       const target = modelBySqlName.get(foreignKey.tableTo)
@@ -129,8 +116,6 @@ export type AuthSqliteTable = SQLiteTableWithColumns<{ name: string, schema: und
 /** A Better Auth table in a Postgres Database, with untyped columns. */
 export type AuthPostgresTable = PgTableWithColumns<{ name: string, schema: undefined, columns: Record<string, PgColumn>, dialect: "pg", isAlias: false }>
 
-// The column types of the core tables come from the literal of `authTableSpecs`, so app queries and app foreign keys to
-// `user` or `organization` are typed.
 type FieldData<F> = F extends { type: "boolean" } ? boolean
   : F extends { type: "date" } ? Date
     : F extends { type: "number" } ? number
@@ -208,14 +193,8 @@ export type AuthSqliteSchema = { readonly [TModel in AuthTableName]: AuthSqliteC
 /** The Better Auth tables for Postgres. Auth adds them to the app Database. */
 export type AuthPostgresSchema = { readonly [TModel in AuthTableName]: AuthPostgresCoreTable<TModel> }
 
-// The tables of `createAuthSqliteSchema(options)` and `createAuthPostgresSchema(options)`, typed from the literal of
-// `options` as the Auth Vite plugin writes it: the plugin tables, and the plugin and additional columns of each table.
-// Options with a wide type, such as a variable of type `AuthSchemaOptions`, give the core tables.
-
-/** The fields of a union of field records, keyed by every key of the union. */
 type MergeFields<TUnion> = { [K in TUnion extends unknown ? keyof TUnion : never]: TUnion extends { readonly [P in K]: infer TField } ? TField : never }
 
-/** `TFirst` wins a key that both have, as `resolveAuthTableSpecs()` keeps the column that a table has already. */
 type Prefer<TFirst, TSecond> = TFirst & Omit<TSecond, keyof TFirst>
 
 type HasPlugin<TPlugins, TPlugin> = TPlugins extends readonly [infer TFirst, ...infer TRest]
@@ -260,7 +239,6 @@ type Lower = "a" | "b" | "c" | "d" | "e" | "f" | "g" | "h" | "i" | "j" | "k" | "
 type Upper = Uppercase<Lower>
 type Digit = "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9"
 
-/** The same word boundaries as `authSqlName()`, for lookup in a migration snapshot. */
 type SqlName<TName extends string, TPrevious extends string = "", TResult extends string = ""> =
   TName extends `${infer TChar}${infer TRest}`
     ? SqlName<TRest, TChar, `${TResult}${TChar extends Upper

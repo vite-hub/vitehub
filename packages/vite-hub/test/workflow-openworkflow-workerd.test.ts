@@ -7,8 +7,6 @@ import { expect, it } from "vitest"
 import type { Rollup } from "vite"
 
 it("loads the OpenWorkflow runtime during a request in workerd", async () => {
-  // `runAgent()` imports `@vite-hub/workflow` on its first Workflow dispatch, so this module first loads inside a request.
-  // workerd allows code generation from strings only while the Worker starts.
   const entry = fileURLToPath(import.meta.resolve("@vite-hub/workflow/runtime/openworkflow"))
   const output = await build({
     build: { minify: false, rollupOptions: { output: { codeSplitting: false } }, ssr: entry, write: false },

@@ -30,7 +30,6 @@ export interface MigrationEntry {
   when: number
 }
 
-/** The UTC time of the `YYYYMMDDHHmmss` prefix of a migration folder, as Drizzle's migrator reads it. */
 function folderMillis(tag: string): number {
   const part = (start: number, end: number) => Number.parseInt(tag.slice(start, end), 10)
   return Date.UTC(part(0, 4), part(4, 6) - 1, part(6, 8), part(8, 10), part(10, 12), part(12, 14))
@@ -51,7 +50,6 @@ export function readMigrations(migrationsDir: string, database?: string, options
   const layout = readOldMigrationsLayout(migrationsDir, { existsSync, readdirSync })
   if (layout && !(layout === "flat" && options.flat)) throw databaseErrorDiagnostics.DATABASE_MIGRATIONS_OLD_LAYOUT({ database, dir: migrationsDir, layout })
   return readdirSync(migrationsDir, { withFileTypes: true })
-    // A generated folder without its SQL is incomplete history, even though Drizzle 1.0 silently skips it.
     .filter(entry => entry.isDirectory() && (/^\d{14}_/.test(entry.name) || existsSync(join(migrationsDir, entry.name, "migration.sql"))))
     .map(entry => entry.name)
     .sort((a, b) => a.localeCompare(b))
@@ -62,7 +60,6 @@ export function readMigrations(migrationsDir: string, database?: string, options
     }))
 }
 
-/** Reads the table columns and the foreign keys with an ON DELETE action from the Drizzle snapshot of a migration folder. */
 function readSnapshotTables(migrationsDir: string, tag: string): { columns: TableColumns, references: TableReferences } | undefined {
   const file = join(migrationsDir, tag, "snapshot.json")
   if (!existsSync(file)) return
@@ -100,7 +97,6 @@ export function readPendingMigration(migrationsDir: string, tag: string, entries
   const sql = readFileSync(migrationSqlFile(migrationsDir, tag), "utf8")
   const noTransaction = dialect === "postgresql" && isNoTransactionMigration(sql)
   const statements = noTransaction ? splitSqlStatements(sql, dialect) : migrationParts(sql, dialect)
-  // A hand-written D1 migration has no folder, so there is no previous snapshot to compare a rebuild with.
   const index = entries.findIndex(entry => entry.tag === tag)
   let before: TableColumns | undefined = index < 0 ? undefined : new Map<string, string[]>()
   let references: TableReferences | undefined
@@ -109,8 +105,6 @@ export function readPendingMigration(migrationsDir: string, tag: string, entries
     before = snapshot?.columns
     references = snapshot?.references
     if (before) break
-    // Index-only SQL cannot change table columns. Anything else leaves the schema unknown;
-    // never carry a stale snapshot across arbitrary contributed DDL.
     const intervening = splitSqlStatements(readFileSync(migrationSqlFile(migrationsDir, entries[previous]!.tag), "utf8"), dialect)
     if (!intervening.every(statement => /^\s*(?:CREATE\s+(?:UNIQUE\s+)?INDEX\s|DROP\s+INDEX\s)/i.test(statement))) break
     before = new Map<string, string[]>()

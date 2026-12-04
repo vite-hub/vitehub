@@ -6,12 +6,10 @@ import { agentDiagnosticOptions } from "../../packages/agent/src/agent-diagnosti
 import { readDiagnosticCodes } from "../modules/diagnostics/catalog"
 import { diagnosticPath, diagnosticSection } from "../modules/diagnostics/pages"
 
-// Console codes link to the section of the Console or MCP guide that the Console opens from its error state.
 const consoleCatalog = "packages/vite-hub/src/console/runtime/diagnostics.ts"
 const codes = readDiagnosticCodes(resolve(import.meta.dirname, "../..")).filter(code => code.file !== consoleCatalog)
 
 it("links each diagnostic code to its own page", () => {
-  // A per-code `docs` URL takes precedence over the catalog base.
   const wrong = codes
     .map(code => ({ code: code.code, docs: code.docs ?? `${code.docsBase ?? agentDiagnosticOptions.docsBase}/${code.code.toLowerCase()}`, page: `https://vitehub.dev${diagnosticPath(diagnosticSection(code)!, code.code)}` }))
     .filter(entry => entry.docs !== entry.page)

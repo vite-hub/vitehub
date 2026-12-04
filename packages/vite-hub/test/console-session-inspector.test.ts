@@ -21,7 +21,6 @@ vi.mock("../src/console/runtime/components/console-session-trace.vue", () => ({ 
 
 import Inspector from "../src/console/runtime/components/console-session-inspector.vue"
 
-// Run the real component setup and watchers without the presentation components.
 const renderer = createRenderer({
   createComment: () => ({}),
   createElement: () => ({}),
@@ -73,7 +72,6 @@ describe("Console inspector initialization", () => {
     }
     const html = await renderToString(app)
     expect(html).not.toContain("<kbd")
-    // A session without recorded capabilities has no Capabilities tab to offer.
     expect(menuItems.map(item => item.label)).toEqual(["Details", "Trace"])
     expect(menuItems.filter(item => "kbds" in item)).toEqual([])
   })

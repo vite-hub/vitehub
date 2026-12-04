@@ -12,7 +12,6 @@ import type { CallExpression, File, Identifier, ImportDeclaration, MemberExpress
 import type { Node } from "@vite-hub/internal/ast"
 import type { Codemod, CodemodContext, CodemodResult, FileEdit, FollowUp } from "../types.ts"
 
-/** Exports that ViteHub renamed, by the module that exports them. */
 const renamedExports = new Map<string, ReadonlyMap<string, string>>([
   ["@vite-hub/database/vite", new Map([["hubDb", "hubDatabase"]])],
   ["@vite-hub/database/nuxt", new Map([["hubDb", "hubDatabase"]])],
@@ -25,11 +24,9 @@ const renamedExports = new Map<string, ReadonlyMap<string, string>>([
   ["@vite-hub/source", new Map([["createSource", "useSource"]])],
 ])
 
-/** Source registry exports that ViteHub removed. A file in `server/sources/` replaces them. */
 const removedSourceExports = new Set(["clearSources", "registerSource", "registerSources"])
 const sourceModules = new Set(["vite-hub/source", "@vite-hub/source"])
 
-/** Modules that export `kv` or `blob`, whose `del()` became `delete()`. */
 const storageModules = new Map([
   ["vite-hub/kv", "kv"],
   ["@vite-hub/kv", "kv"],
@@ -37,10 +34,8 @@ const storageModules = new Map([
   ["@vite-hub/blob", "blob"],
 ])
 
-/** Modules that export `deriveSecret()`. */
 const secretModules = new Set(["#vitehub/env/server", "@vite-hub/env/server", "vite-hub/env/server", "vite-hub/env", "@vite-hub/env"])
 
-/** Operation and Console MCP tool names that follow the method rename. */
 const renamedStrings = new Map([
   ["kv.del", "kv.delete"],
   ["blob.del", "blob.delete"],
@@ -110,7 +105,6 @@ function importedName(specifier: ImportDeclaration["specifiers"][number]): strin
   return specifier.imported.type === "Identifier" ? specifier.imported.name : specifier.imported.value
 }
 
-/** Names that a variable, function, class, parameter, or catch clause declares in the block, except `binding`. */
 function localDeclarations(program: File, binding?: Node): Set<string> {
   const declared = new Set<string>()
   const add = (pattern: Node | null | undefined) => {
@@ -136,7 +130,6 @@ function localDeclarations(program: File, binding?: Node): Set<string> {
   return declared
 }
 
-/** The module of `import("x")` or `await import("x")`, or `undefined`. */
 function importSource(node: Node | null | undefined): string | undefined {
   const value = node?.type === "AwaitExpression" ? node.argument : node
   if (value?.type === "ImportExpression" && value.source.type === "StringLiteral") return value.source.value
@@ -144,10 +137,6 @@ function importSource(node: Node | null | undefined): string | undefined {
   return undefined
 }
 
-/**
- * Renames every reference to a local binding. `binding` is the identifier that declares it in a destructuring
- * pattern. Returns false when the block declares the name again, so the codemod cannot tell the uses apart.
- */
 function renameReferences(context: FileContext, from: string, to: string, declaration: Node, binding?: Node): boolean {
   let newNameInUse = false
   walk(context.program, (node) => {
@@ -161,7 +150,6 @@ function renameReferences(context: FileContext, from: string, to: string, declar
   walk(context.program, (node, ancestors) => {
     const parent = ancestors.at(-1)
     if (node === binding || !isReference(node, parent) || node.name !== from) return
-    // `{ hubKv }` in an object literal and `export { hubKv }` keep their public names.
     if (parent?.type === "ObjectProperty" && parent.shorthand) overwrite(context, parent, `${from}: ${to}`)
     else if (parent?.type === "ExportSpecifier" && start(parent.exported) === start(node)) overwrite(context, parent, `${to} as ${from}`)
     else overwrite(context, node, to)
@@ -169,7 +157,6 @@ function renameReferences(context: FileContext, from: string, to: string, declar
   return true
 }
 
-/** Renames the imports and destructured dynamic imports of renamed exports. */
 function rewriteExports(context: FileContext) {
   const { block, program } = context
   for (const statement of program.program.body) {
@@ -181,7 +168,6 @@ function rewriteExports(context: FileContext) {
         const to = renames.get(specifier.local.name)
         if (!to) continue
         const exported = specifier.exported.type === "Identifier" ? specifier.exported.name : specifier.exported.value
-        // Keep the public name of the re-export, and read the renamed export.
         overwrite(context, specifier, exported === specifier.local.name ? `${to} as ${exported}` : `${to} as ${block.code.slice(start(specifier.exported), end(specifier.exported))}`)
         context.counts.exports++
       }
@@ -208,14 +194,12 @@ function rewriteExports(context: FileContext) {
     }
   }
 
-  // `const { hubKv } = await import("@vite-hub/kv/vite")`, as a Vite config that loads a plugin on demand does.
   walk(program, (node) => {
     if (node.type !== "VariableDeclarator" || node.id.type !== "ObjectPattern") return
     const source = importSource(node.init)
     const renames = source ? renamedExports.get(source) : undefined
     if (renames) rewritePattern(context, node.id, renames)
   })
-  // `Promise.all([import(...), ...])` destructured as `[{ hubKv }, ...]`.
   walk(program, (node) => {
     if (node.type !== "VariableDeclarator" || node.id.type !== "ArrayPattern") return
     const init = node.init?.type === "AwaitExpression" ? node.init.argument : node.init
@@ -253,7 +237,6 @@ function rewritePattern(context: FileContext, pattern: ObjectPattern, renames: R
   }
 }
 
-/** Declarations of `kv` and `blob` imports in the block. */
 function storageBindings(program: File): Set<Identifier> {
   const names = new Set<Identifier>()
   for (const statement of program.program.body) {
@@ -267,7 +250,6 @@ function storageBindings(program: File): Set<Identifier> {
   return names
 }
 
-/** True for `kv`, `blob`, or a `kv.store(...)` handle of an imported binding. */
 function isStorage(node: Node, names: ReadonlySet<Identifier>, resolveBinding: FileContext["resolveBinding"]): boolean {
   if (node.type === "Identifier") {
     const binding = resolveBinding(node)
@@ -283,7 +265,6 @@ function isDelMember(node: Node): node is MemberExpression {
     && node.property.type === "Identifier" && node.property.name === "del"
 }
 
-/** Renames `kv.del()`, `blob.del()`, and `kv.store(name).del()`. Lists other `.del()` calls in a file that uses them. */
 function rewriteDeletes(context: FileContext) {
   const names = storageBindings(context.program)
   if (!names.size) return
@@ -298,7 +279,6 @@ function rewriteDeletes(context: FileContext) {
   })
 }
 
-/** Turns `deriveSecret(purpose, event)` into `deriveSecret(purpose, { event })`. */
 function rewriteSecrets(context: FileContext) {
   const names = new Set<Identifier>()
   for (const statement of context.program.program.body) {
@@ -333,7 +313,6 @@ function rewriteSecretCall(context: FileContext, call: CallExpression) {
   overwrite(context, second, second.type === "Identifier" && second.name === "event" ? "{ event }" : `{ event: ${source} }`)
 }
 
-/** Lists imports of the removed Source registry. Moving each Source to its own file is not mechanical. */
 function sourceRegistryFollowUps(context: FileContext) {
   for (const statement of context.program.program.body) {
     if (statement.type !== "ImportDeclaration" || !sourceModules.has(statement.source.value)) continue
@@ -361,7 +340,6 @@ function sourceFileFollowUp(context: FileContext) {
   context.followUps.push({ file: context.file, message: "Each file under `server/sources/` must now default-export a Source. Add a default export and keep any named exports that other files import, or move the file outside `server/sources/` if you only use it directly." })
 }
 
-/** Renames the operation and Console MCP tool names in string literals, such as a client allowlist. */
 function rewriteStrings(context: FileContext) {
   const { block } = context
   walk(context.program, (node) => {
@@ -374,10 +352,6 @@ function rewriteStrings(context: FileContext) {
   })
 }
 
-/**
- * Lists env and Wrangler files that set `NUXT_APP_SECRET` without `VITEHUB_SECRET`. ViteHub read it implicitly, so app code
- * cannot show whether ViteHub used it, and other modules such as nuxt-og-image read it too. It never prints values.
- */
 async function appSecretFollowUps(cwd: string): Promise<FollowUp[]> {
   const files = (await glob(envPatterns, { cwd, ignore: ignoredPatterns, dot: true })).sort()
   const followUps: FollowUp[] = []
@@ -395,7 +369,6 @@ async function appSecretFollowUps(cwd: string): Promise<FollowUp[]> {
   return followUps
 }
 
-/** Lists `package.json` scripts that call `vitehub kv del` or `vitehub blob del`. */
 async function scriptFollowUps(cwd: string): Promise<FollowUp[]> {
   const text = await readFile(join(cwd, "package.json"), "utf8").catch(() => "")
   return text.split("\n").flatMap((value, index) => /\bvitehub (?:kv|blob) del\b/.test(value)
@@ -465,7 +438,6 @@ export const renamedApis: Codemod = {
   description: "Rename hubDb, hubKv, createWorkspaceDriver, the Workspace fetch() Source to url(), createSource, kv.del(), blob.del(), and the positional deriveSecret() event, and list registerSources() calls to move to server/sources/",
   usage: "[dir]",
   async detect({ cwd }) {
-    // Reuse the edit planner so detection covers every supported migration form.
     const result = await migrate({ cwd })
     const [edit] = result.edits
     if (edit) {

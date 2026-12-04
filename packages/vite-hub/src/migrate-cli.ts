@@ -7,10 +7,8 @@ import type { ViteHubCliCommandNamespace, ViteHubCliContext } from "@vite-hub/in
 
 const usage = "vitehub migrate [dir] [--dry-run]"
 
-/** Silent Result failures are not syntax, so no codemod finds them. The Doctor rule does. */
 const resultCheck = "Run Vite Doctor. Rule VHUB0003 lists Result calls whose error the code drops, such as `await email.send(...)` as a statement."
 
-/** Runs every upgrade codemod of `@vite-hub/codemods` that applies to one app folder, in release order. */
 async function runMigrate(args: string[], context: ViteHubCliContext): Promise<number> {
   const { positionals, values } = parseArgs({ args, allowPositionals: true, options: { "dry-run": { type: "boolean" }, "help": { type: "boolean", short: "h" } } })
   if (values.help) {

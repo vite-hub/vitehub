@@ -6,23 +6,18 @@ import type { WorkspaceCursor } from "./workspace-status.ts";
 export const WorkspaceEditor = defineComponent({
   name: "WorkspaceEditor",
   props: {
-    /** The file path. It picks the language. */
     path: { required: true, type: String },
-    /** The file contents. Use `v-model`. */
     modelValue: { default: "", type: String },
     readonly: { default: false, type: Boolean },
-    /** Whether long lines wrap. Use `v-model:wrap`: Alt+Z toggles it, as in VS Code. */
     wrap: { default: false, type: Boolean },
   },
   emits: {
     "update:modelValue": (value: string) => typeof value === "string",
     "update:wrap": (wrap: boolean) => typeof wrap === "boolean",
-    /** The cursor moved. Give it to `WorkspaceStatus`. */
     cursor: (cursor: WorkspaceCursor) => typeof cursor.line === "number",
   },
   setup(props, { emit, expose }) {
     const host = ref<HTMLElement | null>(null);
-    // Alt+Z works without `v-model:wrap` too: the editor keeps its own state, and a bound value replaces it.
     const wrap = ref(props.wrap);
     let editor: CodeEditor | undefined;
     let disposed = false;
@@ -57,7 +52,6 @@ export const WorkspaceEditor = defineComponent({
     });
     expose({ focus: () => editor?.focus(), toggleWrap: () => setWrap(!wrap.value) });
 
-    // The plain text shows until CodeMirror loads, and during server rendering.
     return () => h("div", { class: "vh-ws-editor", "data-path": props.path, "data-wrap": wrap.value ? "" : undefined, ref: host }, [
       h("pre", { class: "vh-ws-editor-fallback" }, props.modelValue),
     ]);

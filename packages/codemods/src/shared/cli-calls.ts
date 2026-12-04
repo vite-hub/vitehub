@@ -8,7 +8,6 @@ import { isMap, isScalar, isSeq, parseDocument } from "yaml"
 import type { FileEdit, FollowUp } from "../types.ts"
 import { isRecord } from "@vite-hub/internal/object"
 
-/** Files that call the `vitehub` CLI: package scripts, CI workflows, and shell scripts. */
 const callerPatterns = ["**/package.json", ".github/workflows/*.{yml,yaml}", "**/*.sh"]
 const ignoredPatterns = ["**/node_modules/**", "**/.nuxt/**", "**/.output/**", "**/.data/**", "**/.vitehub/**", "**/dist/**", "**/coverage/**"]
 
@@ -26,7 +25,6 @@ export interface CliCall {
 
 type Rewrite = (call: CliCall) => string
 
-/** Recognizes only simple commands with literal shell words. */
 function commands(source: string, posix: boolean): Word[][] | undefined {
   const token = /[ \t]+|\r?\n|&&|\|\||;|#[^\r\n]*|[\w./:@=+,-]*"[\w ./:'@=+,!-]*"|[\w./:@=+,-]*'[\w ./:"@=+,!-]*'|[\w./:@=+,-]+/gy
   const result: Word[][] = []

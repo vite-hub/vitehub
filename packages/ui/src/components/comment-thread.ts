@@ -108,8 +108,6 @@ function attachmentHref(value: string | undefined): string | undefined {
   }
 }
 
-// Shows the attachments of a message: images as a mosaic that opens full size, and other files as chips. An attachment
-// is an image when its media type says so, or, without one, when its name has an image extension or none.
 function attachmentList(message: CommentMessage, url: CommentAttachmentUrl | undefined, icon: Component, fileIcon: string) {
   if (message.attachments.length === 0) return null;
   const items = message.attachments.map((key) => {
@@ -142,34 +140,21 @@ function attachmentList(message: CommentMessage, url: CommentAttachmentUrl | und
   ];
 }
 
-// One message of a thread. The first message is the comment, and the rest are replies.
-// Its author edits and deletes it. Editing opens a composer in place, and it closes when the edit has been saved.
-// The handlers may return a promise: the part waits for it, and on a failure it keeps the text and shows the error.
 export const CommentReply = defineComponent({
   name: "CommentReply",
   props: {
     message: { required: true, type: Object as PropType<CommentMessage> },
-    /** The signed-in user. A mention of them looks different. Defaults to the user of the comments state. */
     user: { type: Object as PropType<CommentUser> },
-    /** The signed-in user may edit this message. */
     editable: { default: false, type: Boolean },
-    /** The signed-in user may delete this message. Defaults to `editable`. */
     deletable: { default: undefined, type: Boolean },
-    /** The message, and its author, show in one line without actions. */
     compact: { default: false, type: Boolean },
-    /** Deleting asks first. Deleting the first message of a thread deletes the whole thread, so a thread sets it there. */
     confirmDelete: { default: false, type: Boolean },
-    /** `sm` sets 14px text and shows Edit and Delete over the end of the name's row. The edit box gets the same size. */
     // SAFETY: Vue's runtime constructor cannot express this string literal union.
     size: { default: "md", type: String as PropType<CommentComposerSize> },
-    /** People whose `@name` the message may hold, so an edit keeps their mentions and the body marks them. */
     people: { default: () => [], type: Array as PropType<CommentUser[]> },
     users: { type: Function as PropType<(query: string) => Promise<CommentUser[]>> },
-    /** Gives the URL of an attachment key. With it, image attachments show as thumbnails. */
     attachmentUrl: { type: Function as PropType<CommentAttachmentUrl> },
-    /** Saves an edit. Gets `(messageId, body, mentions)`. */
     onEdit: { type: Function as PropType<(messageId: string, body: string, mentions: string[]) => Done> },
-    /** Deletes the message. Gets `(messageId)`. */
     onDelete: { type: Function as PropType<(messageId: string) => Done> },
   },
   // SAFETY: Vue uses Object as its runtime slots marker.
@@ -187,7 +172,6 @@ export const CommentReply = defineComponent({
     const mentions = ref<string[]>([]);
 
     const self = () => props.user?.id ?? comments?.user.value?.id;
-    // A mention chip. It marks only a person that the message really mentions, so typed component syntax stays text.
     const MentionChip = defineComponent({
       props: { label: { default: "", type: String }, user: { default: "", type: String } },
       setup(chip) {
@@ -232,7 +216,6 @@ export const CommentReply = defineComponent({
       if (!props.onEdit) return;
       const submitted = draft.value;
       const submittedMentions = mentions.value;
-      // An unchanged edit cannot remove a mention whose name was not supplied in `people`.
       const savedMentions = submit.body === props.message.body
         ? [...new Set([...props.message.mentions, ...submit.mentions])]
         : submit.mentions;
@@ -339,7 +322,6 @@ export const CommentReply = defineComponent({
   },
 });
 
-/** "Resolved by Ana", or "Resolved by Claude (Ana)" when her agent did, as a line across the thread. */
 const resolvedMarker = (thread: CommentThreadModel) =>
   h(Marker, { key: "resolved", variant: "separator" }, () =>
     h(
@@ -351,50 +333,29 @@ const resolvedMarker = (thread: CommentThreadModel) =>
 
 export { messagesSinceResolved } from "../../registry/comments/status.ts";
 
-// The thread of one pin: the comment and its replies, a reply box, Resolve or Reopen, and Close.
-// With `preview` it is the hover card of a pin: the comment, the reply count, and no controls.
-// A reply clears its box only after `onReply` has succeeded. On a failure the text stays and the error shows.
 export const CommentThread = defineComponent({
   name: "CommentThread",
   props: {
     thread: { required: true, type: Object as PropType<CommentThreadModel> },
-    /** The signed-in user. Their messages can be edited and deleted. */
     user: { type: Object as PropType<CommentUser> },
-    /** A read-only card for hovering a pin. */
     preview: { default: false, type: Boolean },
-    /** Keep the full thread readable without reply, edit, delete, or status controls. */
     readOnly: { default: false, type: Boolean },
-    /** What the signed-in user may do: reply, resolve, edit, or delete. Defaults to the `can` of the comments state. */
     can: { type: Function as PropType<CommentCan> },
-    /** Show a reply as being sent, on top of the thread's own tracking. */
     busy: { default: false, type: Boolean },
-    /** An error to show, on top of the ones from the handlers. */
     error: { type: String },
-    /** The thread is no longer on the page, so no pin shows where it was. */
     detached: { default: false, type: Boolean },
-    /** People that messages may mention, on top of the authors of the thread. Their mentions show as chips. */
     people: { default: () => [], type: Array as PropType<CommentUser[]> },
-    /** Finds people for `@mentions`. Defaults to the comments state, searching the people who may be mentioned in this thread. */
     users: { type: Function as PropType<(query: string) => Promise<CommentUser[]>> },
-    /** The reply box takes files. `onReply` gets them. */
     attachments: { default: true, type: Boolean },
-    /** The file types that the reply box takes, such as `image/*`. */
     accept: { type: String },
-    /** Gives the URL of an attachment key. With it, image attachments show as thumbnails. */
     attachmentUrl: { type: Function as PropType<CommentAttachmentUrl> },
-    /** `"back"` shows a Back button at the start of the header instead of Close, for a thread inside a list. Both emit `close`. */
     // SAFETY: Vue's runtime constructor cannot express this string literal union.
     navigation: { default: "close", type: String as PropType<"close" | "back"> },
-    /** A click outside the thread closes it. Turn it off when the thread is part of a panel. */
     dismissible: { default: true, type: Boolean },
-    /** `sm` is a compact thread for a small floating card: 14px text, tighter rows, and a compact reply box. */
     // SAFETY: Vue's runtime constructor cannot express this string literal union.
     size: { default: "md", type: String as PropType<CommentComposerSize> },
-    /** Sends a reply. Gets `(body, mentions, files)`. */
     onReply: { type: Function as PropType<(body: string, mentions: string[], files: File[]) => Done> },
-    /** Saves an edited message. Gets `(messageId, body, mentions)`. */
     onEdit: { type: Function as PropType<(messageId: string, body: string, mentions: string[]) => Done> },
-    /** Deletes a message. Gets `(messageId)`. Deleting the first message deletes the thread. */
     onDelete: { type: Function as PropType<(messageId: string) => Done> },
     onResolve: { type: Function as PropType<() => Done> },
     onReopen: { type: Function as PropType<() => Done> },
@@ -417,7 +378,6 @@ export const CommentThread = defineComponent({
     provide(commentThreadPortals, portals);
 
     const user = computed(() => props.user ?? comments?.user.value);
-    // Mentions in a reply or an edit go in this thread, so the search asks for the people that may be mentioned there.
     const users = computed(() => props.users ?? (comments ? (query: string) => comments.users(query, props.thread.id) : undefined));
     const allowed = (action: CommentThreadAction, message?: CommentMessage) =>
       !props.readOnly && (props.can ?? comments?.can ?? defaultCommentCan(user.value))(action, { message, thread: props.thread });
@@ -430,7 +390,6 @@ export const CommentThread = defineComponent({
     });
     const participants = computed(() => [...new Set([props.thread.author.id, ...props.thread.messages.map((message) => message.author.id)])]);
 
-    // A click outside closes the thread, unless a reply is half written: then that box shakes.
     useDocumentPointerDown((event) => {
       const path = pathOf(event);
       if (props.preview || !props.dismissible || !root.value || path.includes(root.value)) return;
@@ -465,7 +424,6 @@ export const CommentThread = defineComponent({
         sending.value = false;
       }
     }
-    // Resolve and Reopen show their failure too.
     async function act(task: (() => Done) | undefined) {
       if (root.value && shakeDirtyComposers(root.value)) return;
       failure.value = undefined;
@@ -480,7 +438,6 @@ export const CommentThread = defineComponent({
       if (root.value && shakeDirtyComposers(root.value)) return;
       emit("close");
     }
-    // Containers route their own dismissal through the same guard as the header button.
     expose({ close });
 
     const replySlots = () => ({
@@ -540,14 +497,12 @@ export const CommentThread = defineComponent({
             }),
             back ? null : h(UButton, { "aria-label": "Close", color: "neutral", icon: icons.value.close, onClick: close, size: "xs", variant: "ghost" }),
           ]),
-          // The list keeps the slot name of the thread, so the render slot sets the element.
           h(MotionList, null, { render: ({ props: list, children }: MotionRenderProps) => h("div", { ...list, "data-slot": "comment-thread-messages" }, [children]), default: () => [
             anchor,
             props.detached
               ? h("p", { "data-slot": "comment-thread-detached", role: "status" }, "The place of this comment is no longer on the page.")
               : null,
             ...thread.messages.flatMap((message, index) => [
-              // The marker sits where the thread was resolved, so a later reply shows below it.
               resolved && message === later[0] ? resolvedMarker(thread) : null,
               h(CommentReply, {
                 attachmentUrl: props.attachmentUrl,

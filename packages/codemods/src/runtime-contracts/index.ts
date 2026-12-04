@@ -14,21 +14,14 @@ import type { CodeStyle, Node } from "@vite-hub/internal/ast"
 import type { ScriptBlock } from "../shared/result-calls.ts"
 import type { Codemod, CodemodContext, CodemodResult, FileEdit, FollowUp } from "../types.ts"
 
-/** The exports of one import path that moved, or that are no longer public. */
 interface Move {
   from: string
-  /** The new path of the names that move. Without it, no name moves. */
   to?: string
-  /** Only these names move. */
   names?: ReadonlySet<string>
   additional?: { to: string, names: ReadonlySet<string> }
-  /** Every name moves except these. */
   keep?: ReadonlySet<string>
-  /** Names that have another name at `to`. The local name stays. */
   renames?: ReadonlyMap<string, string>
-  /** Names that are no longer public, with the follow-up for each. They stay in the import. */
   removed?: ReadonlyMap<string, string>
-  /** The whole path is no longer public. */
   privatePath?: string
 }
 
@@ -64,7 +57,6 @@ const authRemoved = new Map<string, string>([
 ].map(([name, fix]) => [name, `\`${name}\` is no longer public. ${fix}`]))
 const authPrivate = "ViteHub imports it in generated code. Remove the import."
 
-/** `[name, fix]` pairs for exports that moved to an `internal/*` entry that only ViteHub packages import. */
 function internalNames(entries: ReadonlyArray<readonly [names: readonly string[], fix: string]>): Map<string, string> {
   return new Map(entries.flatMap(([names, fix]) => names.map(name => [name, `\`${name}\` is no longer public. ${fix}`] as const)))
 }
@@ -124,7 +116,6 @@ function moves(): Move[] {
 }
 
 const rateLimitModules = new Set(["vite-hub/rate-limit", "@vite-hub/rate-limit"])
-/** Calls whose first argument names a module, such as `vi.mock("vite-hub/runtime/h3")`. */
 const moduleCalls = new Set(["mock", "doMock", "unmock", "doUnmock", "importActual", "importMock"])
 const sourcePatterns = ["**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs,vue}"]
 const ignoredPatterns = ["**/node_modules/**", "**/.nuxt/**", "**/.output/**", "**/.data/**", "**/.vitehub/**", "**/dist/**", "**/coverage/**"]
@@ -136,7 +127,6 @@ interface FileContext {
   output: MagicString
   program: File
   style: CodeStyle
-  /** Moved names per target path, for the report. */
   moved: Set<string>
 }
 
@@ -158,7 +148,6 @@ function destination(move: Move, name: string | undefined): string | undefined {
   return move.to
 }
 
-/** The text of a moved specifier, with the new name when it was renamed. */
 function specifierText(context: FileContext, specifier: Specifier, move: Move): string {
   const original = context.block.code.slice(start(specifier), end(specifier))
   const imported = importedName(specifier)
@@ -175,7 +164,6 @@ function replaceSource(context: FileContext, source: StringLiteral, to: string) 
   output.overwrite(block.offset + start(source), block.offset + end(source), quoteString(to, style))
 }
 
-/** An import of `to` with named imports in the same file. The moved names join it. */
 function joinedImport(context: FileContext, statement: ImportDeclaration, to: string): ImportDeclaration | undefined {
   if (hasImportComments(context, statement)) return undefined
   return context.program.program.body.find((other): other is ImportDeclaration => other.type === "ImportDeclaration"
@@ -228,7 +216,6 @@ function splitNamedImports(context: FileContext, statement: ImportDeclaration, m
   return { prefixEnd, open, close, kept, moved }
 }
 
-/** Rewrites one import of a moved path. */
 function rewriteImport(context: FileContext, statement: ImportDeclaration, move: Move) {
   const { block, output, style } = context
   if (move.privatePath) {
@@ -274,7 +261,6 @@ function rewriteImport(context: FileContext, statement: ImportDeclaration, move:
   }
   else if (kept.length) output.overwrite(block.offset + open + 1, block.offset + close, ` ${kept.join(", ")} `)
   else output.remove(block.offset + prefixEnd, block.offset + close + 1)
-  // Join an import of the same path, such as `diagnostics` from `vite-hub/agent/capabilities`.
   const typeOnly = statement.importKind === "type" ? "type " : ""
   const semicolon = style.semicolons ? ";" : ""
   for (const [to, items] of moved) {
@@ -293,7 +279,6 @@ function describeMove(move: Move): string {
   return `its exports moved to \`${move.to}\`.`
 }
 
-/** Import bindings of `checkRateLimit` in this block. */
 function checkRateLimitBindings(program: File): Set<Identifier> {
   const bindings = new Set<Identifier>()
   for (const statement of program.program.body) {
@@ -305,10 +290,6 @@ function checkRateLimitBindings(program: File): Set<Identifier> {
   return bindings
 }
 
-/**
- * `checkRateLimit()` returns `[error, decision]` now. It threw before, so each call becomes a Result read that throws
- * the error, which keeps the behavior of the code. Other calls get a follow-up.
- */
 function rewriteCheckRateLimit(context: FileContext): number {
   const bindings = checkRateLimitBindings(context.program)
   if (!bindings.size) return 0
@@ -324,7 +305,6 @@ function rewriteCheckRateLimit(context: FileContext): number {
   )
 }
 
-/** Rewrites one script block. Returns true when it changed. */
 function rewriteBlock(context: FileContext, movesBySource: ReadonlyMap<string, Move>): boolean {
   const { output, program } = context
   const before = output.toString()
@@ -408,7 +388,6 @@ export const runtimeContracts: Codemod = {
     const files = (await glob(sourcePatterns, { cwd, ignore: ignoredPatterns, dot: false })).sort()
     for (const file of files) {
       const source = await readFile(join(cwd, file), "utf8")
-      // An import of `vite-hub/auth/server` counts only when it names an export that moved or is no longer public.
       const move = moves().find(move => (source.includes(`"${move.from}"`) || source.includes(`'${move.from}'`))
         && ((move.to && !move.names) || move.privatePath || [...move.names ?? [], ...move.removed?.keys() ?? []].some(name => new RegExp(`\\b${name}\\b`).test(source))))
       if (move) return { reason: `${file} imports ${move.from}` }

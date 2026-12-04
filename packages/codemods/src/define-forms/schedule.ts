@@ -9,7 +9,6 @@ import type { ParsedFile, SourceFile } from "./shared.ts"
 
 const scheduleModules: ReadonlySet<string> = new Set(["vite-hub/schedule", "@vite-hub/schedule"])
 
-/** The text of a property: `cron` for `cron: cron`, else `cron: <value>`. */
 function property(key: string, value: string): string {
   return value === key ? key : `${key}: ${value}`
 }

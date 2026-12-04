@@ -131,7 +131,6 @@ async function deliveryArtifactFiles<TRuntimeConfig extends AgentRuntimeConfig>(
   return files
 }
 
-/** A Chat SDK card is a plain object with `type: "card"`. The adapter draws or rejects its children. */
 function isCardElement(value: unknown): value is CardElement {
   return isRuntimeRecord(value) && value.type === "card" && Array.isArray(value.children)
 }
@@ -176,7 +175,6 @@ async function messageChannelReplyEffect<TRuntimeConfig extends AgentRuntimeConf
   }
   let body = messageChannelReplyBody(context)
   if (body !== undefined) body = formatChannelCitationText(body)
-  // ViteHub posts the final text once. A finish hook reply with the same text is skipped.
   const originalFinalText = context.effect.intent === chatFinalReplyIntent ? undefined : chatFinalReplyText(context.context)
   const finalText = originalFinalText === undefined ? undefined : formatChannelCitationText(originalFinalText)
   const payload = context.effect.payload

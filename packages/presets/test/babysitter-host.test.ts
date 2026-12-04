@@ -114,7 +114,6 @@ it("cleans only the owning process host pool before reading credentials", async 
   vi.stubEnv("VITEHUB_GITHUB_PRIVATE_KEY", "");
   vi.stubEnv("VITEHUB_GITHUB_PRIVATE_KEY_PATH", "");
   vi.stubEnv("VITEHUB_GITHUB_WEBHOOK_SECRET", "");
-  // Cleanup runs before credentials and before process state is accessed.
   await expect(createBabysitterProcessHost({
     agent: { options: { filter: { repository: { allow: ["acme/repo"] } }, concurrency: 1 } },
     dataDir,
@@ -132,7 +131,6 @@ it("starts without a repository allow list and reaches the GitHub App setup", as
   vi.stubEnv("VITEHUB_GITHUB_APP_ID", "");
   vi.stubEnv("VITEHUB_GITHUB_PRIVATE_KEY", "");
   vi.stubEnv("VITEHUB_GITHUB_PRIVATE_KEY_PATH", "");
-  // Without `repository.allow` the host serves the App's installed repositories, so it needs the App, not a list.
   await expect(createBabysitterProcessHost({
     agent: { options: { filter: { repository: { deny: ["acme/private"] } }, concurrency: 1 } },
     dataDir,

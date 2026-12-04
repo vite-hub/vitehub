@@ -3,20 +3,9 @@ import { parseYAML } from "confbox/yaml"
 
 import type { Result } from "@vite-hub/runtime"
 
-/**
- * Agent Skills that an app gives to coding agents. One list feeds every surface:
- *
- * - Agent Skills Discovery v0.2.0 at `/.well-known/agent-skills/`: an index with digests, and an archive for a skill
- *   with more than one file.
- * - Discovery v0.1.0 at `/.well-known/skills/`, which `npx skills add <origin>` reads.
- * - The MCP Skills extension (`io.modelcontextprotocol/skills`): `skills/list`, `skills/get`, and `skill://` resources.
- */
-
-// Keep published codes stable. Each code has a heading on the docs page.
 const skillErrors = /*#__PURE__*/ defineErrors({
   docs: "https://vitehub.dev/docs/development/diagnostics",
   codes: {
-    // Definition errors. `defineSkill()` and `defineSkills()` throw them.
     SKILL_FILE_MISSING: {
       why: ({ root }: { root: string }) => `The skill${root ? ` in ${JSON.stringify(root)}` : ""} has no \`SKILL.md\`.`,
       fix: "Add a `SKILL.md` file with `name` and `description` in its frontmatter.",
@@ -34,7 +23,6 @@ const skillErrors = /*#__PURE__*/ defineErrors({
       fix: "Give each skill a unique `name` in its frontmatter and folder.",
     },
 
-    // Runtime errors. `skillsMcp()` returns them as `[error, undefined]`.
     SKILL_NOT_FOUND: {
       why: ({ uri }: { uri: string }) => `No skill or skill file at ${uri}.`,
       fix: "Read `skills/list` or `resources/list` for the current URIs, or run `vitehub served-skills list` for the names. A skill that the list function leaves out is not readable.",
@@ -110,11 +98,9 @@ function isSafePath(path: string): boolean {
   return path !== "" && !path.includes("\\") && !path.includes("\0") && path.split("/").every(segment => segment !== "" && segment !== "." && segment !== "..")
 }
 
-/** The ustar `prefix` (155 bytes) and `name` (100 bytes) of a path. The `skills` CLI reads both, but no PAX or GNU long names. */
 function ustarPath(path: string): { prefix: Uint8Array, name: Uint8Array } | undefined {
   const bytes = encoder.encode(path)
   if (bytes.length <= 100) return { name: bytes, prefix: new Uint8Array() }
-  // UTF-8 never uses the byte of `/` inside another character.
   for (let slash = bytes.indexOf(0x2F); slash !== -1 && slash <= 155; slash = bytes.indexOf(0x2F, slash + 1)) {
     if (bytes.length - slash - 1 <= 100) return { name: bytes.subarray(slash + 1), prefix: bytes.subarray(0, slash) }
   }
@@ -124,11 +110,9 @@ function ustarPath(path: string): { prefix: Uint8Array, name: Uint8Array } | und
 function toFile(path: string, content: string | Uint8Array): SkillFile {
   if (!isSafePath(path) || !ustarPath(path)) throw skillErrors.SKILL_INVALID_PATH({ path })
   let text = typeof content === "string" ? content : undefined
-  // Copied into a plain ArrayBuffer, which Response and crypto.subtle take.
   const bytes = typeof content === "string" ? encoder.encode(content) : new Uint8Array(content)
   if (text === undefined && (path === skillFile || path.endsWith(`/${skillFile}`))) {
     try {
-      // Preserve a BOM so the text encodes to the same bytes as the manifest digest.
       text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes)
     }
     catch (error) {
@@ -209,7 +193,6 @@ export function defineSkill(files: SkillFiles): Skill {
  * ```
  */
 export function defineSkills(files: SkillFiles): Skill[] {
-  // Visit enclosing roots first; nested files also belong to every enclosing skill.
   const roots = Object.keys(files)
     .filter(key => key === skillFile || key.endsWith(`/${skillFile}`))
     .map(key => key.slice(0, -skillFile.length))
@@ -256,15 +239,12 @@ function octal(value: number, length: number): Uint8Array {
   return encoder.encode(value.toString(8).padStart(length - 1, "0"))
 }
 
-/** A ustar archive of regular files, with mode `644`, owner `0`, and modification time `0`. */
 function tar(files: readonly SkillFile[]): Uint8Array<ArrayBuffer> {
   const blocks = (size: number) => Math.ceil(size / blockSize) * blockSize
-  // Two zero blocks end the archive.
   const archive = new Uint8Array(files.reduce((total, file) => total + blockSize + blocks(file.bytes.byteLength), 2 * blockSize))
   let offset = 0
   for (const file of files) {
     const path = ustarPath(file.path)
-    // A skill object built without `defineSkill()` can still have such a path.
     if (!isSafePath(file.path) || !path) throw skillErrors.SKILL_INVALID_PATH({ path: file.path })
     const header = archive.subarray(offset, offset + blockSize)
     header.set(path.name, 0)
@@ -273,7 +253,6 @@ function tar(files: readonly SkillFile[]): Uint8Array<ArrayBuffer> {
     header.set(octal(0, 8), 116)
     header.set(octal(file.bytes.byteLength, 12), 124)
     header.set(octal(0, 12), 136)
-    // The checksum counts its own field as spaces. Type `0` is a regular file.
     header.set(encoder.encode("        0"), 148)
     header.set(encoder.encode("ustar\u000000"), 257)
     header.set(path.prefix, 345)
@@ -348,7 +327,6 @@ export async function serveSkills(request: Request, skills: SkillList, options: 
   const v2 = pathname.startsWith(`${base}${discoveryV2}`)
   if (!v2 && !pathname.startsWith(`${base}${discoveryV1}`)) return undefined
 
-  // Skill files can come from people other than the app's authors. Never let a browser run one as a page on this origin.
   const headers = { "cache-control": options.cacheControl ?? "public, max-age=60", "content-security-policy": "default-src 'none'; sandbox", "x-content-type-options": "nosniff" }
   const head = request.method === "HEAD"
   const respond = (body: string | Uint8Array<ArrayBuffer>, type: string) => new Response(head ? null : body, { headers: { ...headers, "content-type": type } })
@@ -381,7 +359,6 @@ export async function serveSkills(request: Request, skills: SkillList, options: 
             description: skill.description,
             files: skill.files.map(file => file.path),
             name: skill.name,
-            // Changes whenever a file does, so a client such as Executor reloads the files only then.
             version: (await skillDigest(skill)).slice("sha256:".length, "sha256:".length + 12),
           }))),
         }
@@ -396,7 +373,6 @@ export async function serveSkills(request: Request, skills: SkillList, options: 
   const name = path.slice(0, slash)
   const file = slash > 0 ? list.find(skill => skill.name === name)?.files.find(entry => entry.path === path.slice(slash + 1)) : undefined
   if (!file) return new Response(null, { headers, status: 404 })
-  // Installers write the bytes as they are, so the type only tells a browser to show text, not to run HTML or SVG.
   return respond(file.bytes, file.mimeType === "text/markdown" ? "text/markdown; charset=utf-8" : "text/plain; charset=utf-8")
 }
 
@@ -491,7 +467,6 @@ export function skillsMcp(skills: SkillList): SkillsMcp {
       for (const skill of await resolveSkills(skills)) {
         for (const file of skill.files) {
           const uri = uriOf(skill, file.path)
-          // Prefer a nested skill's own metadata over its enclosing skill's supporting file.
           if (resources.has(uri) && file.path !== skillFile) continue
           resources.set(uri, {
             ...(file.path === skillFile ? { description: skill.description } : {}),
@@ -589,7 +564,6 @@ export function skillSettings<TSkill extends Skill>(skills: SkillList<TSkill>, o
     if (cached && Date.now() - cached.at < ttlMs) return cached.disabled
     const current = { at: Date.now(), disabled: read() }
     cached = current
-    // A failed read must not stay for `ttlMs`: the next call tries again.
     void current.disabled.then(([error]) => {
       if (error && cached === current) cached = undefined
     })
@@ -614,7 +588,6 @@ export function skillSettings<TSkill extends Skill>(skills: SkillList<TSkill>, o
       const update = updates.then(async (): ReturnType<SkillSettings<TSkill>["set"]> => {
         const skill = (await resolveSkills(skills)).find(entry => entry.name === name)
         if (!skill) return [skillErrors.SKILL_NOT_FOUND({ uri: `skill://${name}` }), undefined]
-        // Read the store, not the cache, so a change from another instance in the last `ttlMs` stays.
         const [readError, off] = await read()
         if (readError) return [readError, undefined]
         if (enabled) off.delete(name)
@@ -624,7 +597,6 @@ export function skillSettings<TSkill extends Skill>(skills: SkillList<TSkill>, o
         cached = { at: Date.now(), disabled: Promise.resolve([undefined, off]) }
         return [undefined, { enabled, skill }]
       })
-      // A rejected update must not prevent the next queued update from running.
       updates = update.then(() => {}, () => {})
       return update
     },

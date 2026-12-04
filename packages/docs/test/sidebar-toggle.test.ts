@@ -6,7 +6,6 @@ import { ModuleKind, ScriptTarget, transpileModule } from "typescript"
 import { afterEach, expect, it, vi } from "vitest"
 import { nextTick, ref, watchEffect, type Ref } from "vue"
 
-// App auto-imports are supplied by Nuxt, outside the package's server-only TypeScript declarations.
 const source = readFileSync(resolve(import.meta.dirname, "../runtime/app/composables/tutorial.ts"), "utf8")
 const script = transpileModule(source, { compilerOptions: { module: ModuleKind.CommonJS, target: ScriptTarget.ESNext } }).outputText
 const state = new Map<string, Ref<unknown>>()
@@ -40,7 +39,6 @@ afterEach(() => {
 it("focuses the opposite toggle after a mounted rail updates, in both directions", async () => {
   const { expanded, toggle } = useDocsSidebarToggle()
   let button = { id: "", focus: vi.fn() }
-  // The rail stays mounted while Vue updates its toggle prop and button id.
   const stop = watchEffect(() => {
     button = { id: docsSidebarToggleIds[expanded.value ? "hide" : "show"], focus: vi.fn() }
   })
@@ -65,7 +63,6 @@ it("does not carry a missing focus target into a later unrelated mount", async (
   toggle(true)
   await nextTick()
   expect(getElementById).toHaveBeenCalledWith(docsSidebarToggleIds.hide)
-  // A subsequent composable instance must have no pending focus request.
   useDocsSidebarToggle().focusMounted()
   await nextTick()
   expect(getElementById).toHaveBeenCalledTimes(1)

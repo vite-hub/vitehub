@@ -16,7 +16,6 @@ import type { Codemod, CodemodContext, CodemodResult, FileEdit, FollowUp } from 
 
 const roots = new Set(["vite-hub/agent", "@vite-hub/agent"])
 
-/** Agent subpaths that merged into one entry. */
 const movedSubpaths = new Map([
   ["process-host", "process"],
   ["runtime/process", "process"],
@@ -25,7 +24,6 @@ const movedSubpaths = new Map([
   ["state/sqlite", "state"],
 ])
 
-/** Root exports with a new name. */
 const renamedExports = new Map([
   ["AgentActor", "AgentInvoker"],
   ["AgentInvokerProfile", "AgentInvoker"],
@@ -54,7 +52,6 @@ const removedSubpaths = new Map([
   ["invocations/default", "`@vite-hub/agent/invocations/default` is private now. Agents get the default Invocation Journal from `vitehub({ agent })`; pick a store from `vite-hub/agent/invocations` to replace it."],
 ])
 
-/** `defineAgent()` callbacks whose first parameter had an `actor` field. */
 const definitionCalls = new Set(["defineAgent", "defineCapability", "defineAgentInvoker"])
 const providerKinds = new Set(["state", "scheduler", "sandbox"])
 
@@ -111,7 +108,6 @@ function importedName(specifier: ImportDeclaration["specifiers"][number]): strin
   return keyName(specifier.imported)
 }
 
-/** The new module path of an old Agent subpath, such as `vite-hub/agent/state/sqlite` to `vite-hub/agent/state`. */
 function movedSource(source: string): string | undefined {
   for (const root of roots) {
     if (!source.startsWith(`${root}/`)) continue
@@ -128,10 +124,6 @@ function removedSource(source: string): string | undefined {
   return undefined
 }
 
-/**
- * Renames reads of an imported binding. Returns false when the file declares either name elsewhere, so a manual check is
- * safer. `importsTarget` is true when the same import already brings in `to`.
- */
 function renameReferences(context: FileContext, from: string, to: string, bindings: Map<string, Node[]>, importsTarget: boolean): boolean {
   if ((bindings.get(from)?.length ?? 0) > 1 || (bindings.get(to)?.length ?? 0) > (importsTarget ? 1 : 0)) return false
   walk(context.program, (node, ancestors) => {
@@ -144,7 +136,6 @@ function renameReferences(context: FileContext, from: string, to: string, bindin
   return true
 }
 
-/** Rewrites the imports and re-exports of one block. Returns the local names of `defineAgent`-like calls. */
 function rewriteImports(context: FileContext, bindings: Map<string, Node[]>): { definitionLocals: Set<string>, hubAgentLocals: Set<string>, importsAgent: boolean } {
   const definitionLocals = new Set<string>()
   const hubAgentLocals = new Set<string>()
@@ -159,7 +150,6 @@ function rewriteImports(context: FileContext, bindings: Map<string, Node[]>): { 
       const moved = movedSource(source.value)
       if (moved && statement.type === "ImportDeclaration") {
         importsAgent = true
-        // Two old paths, such as `invocations/d1` and `invocations/sqlite`, can land on the same entry.
         const key = `${statement.importKind ?? "value"}:${moved}`
         const target = merged.get(key)
         if (target && statement.specifiers.every(specifier => specifier.type === "ImportSpecifier")) {
@@ -216,7 +206,6 @@ function rewriteRootImport(context: FileContext, statement: ImportDeclaration, b
     if (!renamed) continue
     const typePrefix = specifier.importKind === "type" ? "type " : ""
     if (specifier.local.name !== name) {
-      // `workflow as agentWorkflow` keeps its local name.
       overwrite(context, specifier, specifier.local.name === renamed ? `${typePrefix}${renamed}` : `${typePrefix}${renamed} as ${specifier.local.name}`)
       continue
     }
@@ -269,7 +258,6 @@ function propertyNamed(object: ObjectExpression, name: string): ObjectProperty |
   return findProperty(object, name)
 }
 
-/** `defineAgent({ preset: "x", presets: { x } })` becomes `defineAgent({ extends: x })`. */
 function rewritePresetSelection(context: FileContext, definitionLocals: ReadonlySet<string>) {
   walk(context.program, (node) => {
     if (!isCallTo(context, node, definitionLocals)) return
@@ -294,7 +282,6 @@ function rewritePresetSelection(context: FileContext, definitionLocals: Readonly
   })
 }
 
-/** `providers: { state: { provider: "libsql" } }` becomes `providers: { state: { driver: "libsql" } }` in Agent options. */
 function rewriteProviderKeys(context: FileContext, hubAgentLocals: ReadonlySet<string>) {
   walk(context.program, (node, ancestors) => {
     if (node.type !== "ObjectProperty" || keyName(node.key, node.computed) !== "providers" || node.value.type !== "ObjectExpression") return
@@ -323,7 +310,6 @@ function rewriteProviderKeys(context: FileContext, hubAgentLocals: ReadonlySet<s
 const agentContextKeys = new Set(["capabilities", "capability", "context", "input", "invoker", "messages", "run", "runtime", "trigger", "workspace"])
 const callbackNames = new Set(["run", "prepare", "resolve", "input", "output", "intercept", "instructions", "capabilities", "workspace", "tools", "finish"])
 
-/** Only direct callback properties of a Definition receive its context. Nested application functions do not. */
 function agentCallback(context: FileContext, ancestors: readonly Node[], definitionLocals: ReadonlySet<string>) {
   for (let index = ancestors.length - 1; index >= 0; index--) {
     const fn = ancestors[index]!
@@ -351,7 +337,6 @@ function callbackContext(context: FileContext, object: Node, first: Node | undef
     && callbackContext(context, object.object, first, true)
 }
 
-/** The `actor` field of Agent contexts and inputs is now `invoker`. */
 function rewriteActor(context: FileContext, definitionLocals: ReadonlySet<string>) {
   walk(context.program, (node, ancestors) => {
     const callback = agentCallback(context, ancestors, definitionLocals)
@@ -395,7 +380,6 @@ function rewriteActor(context: FileContext, definitionLocals: ReadonlySet<string
   })
 }
 
-/** Old subpaths in `vi.mock()`, dynamic imports, and `declare module`. */
 function rewriteModuleStrings(context: FileContext) {
   walk(context.program, (node, ancestors) => {
     if (node.type !== "StringLiteral") return
@@ -407,7 +391,6 @@ function rewriteModuleStrings(context: FileContext) {
         && (parent.callee.type === "Import" || (imported?.source === "vitest" && ["mock", "doMock", "unmock", "doUnmock", "importActual", "importMock"].includes(imported.name ?? ""))))
     const moved = movedSource(node.value)
     if (moved && !moduleSource) {
-      // Static import and export sources are handled by rewriteImports().
       if (parent?.type !== "ImportDeclaration" && parent?.type !== "ExportNamedDeclaration" && parent?.type !== "ExportAllDeclaration") {
         followUp(context, node, `If this string is a module path, replace it with \`${moved}\`; the codemod kept the data literal unchanged.`)
       }
@@ -457,7 +440,6 @@ async function migrate({ cwd }: CodemodContext): Promise<CodemodResult> {
         for (const specifier of statement.specifiers) imports.set(specifier.local, { source: statement.source.value, name: importedName(specifier) })
       }
       const context: FileContext = { block, file, followUps, output, program, imports, resolveBinding: bindingResolver(program), style: detectStyle(block.code, program) }
-      // MagicString rejects two edits of the same range. One failed rewrite must not stop the other files.
       try {
         if (rewriteBlock(context)) changed = true
       }

@@ -2,9 +2,6 @@ import { computed, defineComponent, h, onBeforeUnmount, type PropType, watch } f
 import { FileTree, useFileTree } from "../components/file-tree.ts";
 import { fileTreeIcons } from "./file-icons.ts";
 
-// Pierre draws its rows in a shadow DOM, so the styles of the rows go in through `unsafeCSS`. The custom properties of
-// styles.css reach in through the host. Pierre marks an edited file with the letter M and a folder that holds one with
-// a dot: draw one accent dot at the end of the file row, and none on folders.
 const treeCSS = `
 [data-type="item"][data-item-selected="true"] { box-shadow: inset 1px 0 0 var(--vh-ws-accent); }
 [data-type="item"][data-item-type="folder"] > [data-item-section="content"] { color: var(--vh-highlighted); }
@@ -23,9 +20,7 @@ export const WorkspaceFileTree = defineComponent({
   name: "WorkspaceFileTree",
   props: {
     paths: { required: true, type: Array as PropType<readonly string[]> },
-    /** Paths that differ from the original files, such as `workspace.modified`. A list or a set. */
     edited: { default: () => [], type: [Array, Set] as PropType<readonly string[] | ReadonlySet<string>> },
-    /** The open file. Use `v-model:selected`. */
     selected: { default: undefined, type: String },
     label: { default: "Project files", type: String },
   },

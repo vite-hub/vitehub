@@ -154,7 +154,6 @@ export async function verifyViteHubStripeSignature(
   payload.set(prefix)
   payload.set(body, prefix.length)
   const expected = hex((await viteHubHmacSha256(secret, payload)).buffer)
-  // Compare with every signature, so the time does not show which one matched.
   let verified = false
   for (const signature of signatures) verified = isViteHubSecretEqual(signature, expected) || verified
   return verified

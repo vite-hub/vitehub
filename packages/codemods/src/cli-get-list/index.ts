@@ -3,7 +3,6 @@ import { rewriteCliCalls } from "./cli-calls.ts"
 import type { ShellWord } from "./cli-calls.ts"
 import type { Codemod, CodemodContext, CodemodResult } from "../types.ts"
 
-/** `get` reads one record and `list` reads many. Each entry rewrites the start of the arguments after `vitehub `. */
 const renames: ReadonlyArray<[RegExp, string]> = [
   [/^agent\s+invocations\s+show(?=\s|$)/, "agent invocations get"],
   [/^content\s+show(?=\s|$)/, "content get"],

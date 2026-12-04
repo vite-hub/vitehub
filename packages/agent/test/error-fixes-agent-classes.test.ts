@@ -12,7 +12,6 @@ import { agentChannelOperations } from "../src/operations.ts"
 
 import type { OperationContext } from "@vite-hub/internal/operations"
 
-// The codes that replace the Agent error classes.
 const codes = [
   "AGENT_CONVERSATIONS_EXPORT_ARGUMENTS_INVALID",
   "AGENT_CONVERSATIONS_EXPORT_DEV_SERVER_MISSING",

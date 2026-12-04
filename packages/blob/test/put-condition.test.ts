@@ -224,7 +224,6 @@ describe("put() with a condition through files-sdk", () => {
     const { storage, upload } = filesStorage({ create: true, replace: true })
     const [, object] = await storage.put("a.txt", new Blob(["a"]).stream(), { ifMatch: "\"current\"" })
     expect(object).toMatchObject({ httpEtag: "next" })
-    // A conditional upload refuses a stream, so the driver reads it first.
     expect(upload).toHaveBeenLastCalledWith("a.txt", expect.any(ArrayBuffer), expect.objectContaining({ condition: { etag: "current", type: "replace" } }))
 
     const [conflict] = await storage.put("a.txt", "a", { ifMatch: "old" })

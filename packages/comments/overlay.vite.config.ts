@@ -24,12 +24,7 @@ function lazyDiagnostics(): Plugin {
   }
 }
 
-// The overlay that the page tools loader imports, at `/_vitehub/comments/assets/overlay.js`, with Vue, the comment
-// parts of `@vite-hub/ui`, and their styles. Presence loads the Realtime client, a lazy chunk with its own `nostics`:
-// a module shared with `overlay.js` would be a chunk it imports first, one more round trip before the overlay runs.
 export default defineConfig({
-  // Nitro serves the overlay below the app base, such as `/portal/_vitehub/comments/assets/`. A relative base makes
-  // Vite resolve the chunks it preloads against `import.meta.url` of the overlay, not against the site root.
   base: "./",
   configFile: false,
   define: {
@@ -41,13 +36,11 @@ export default defineConfig({
   plugins: [lazyDiagnostics(), standaloneUI(), standaloneStyles()],
   resolve: { alias: overlayAliases, dedupe: ["vue"] },
   build: {
-    // Only this build writes here, so old chunks go.
     emptyOutDir: true,
     minify: true,
     outDir: resolve(root, "dist/overlay"),
     rolldownOptions: {
       input: { overlay: resolve(root, "src/overlay/index.ts") },
-      // The loader imports the default export.
       preserveEntrySignatures: "exports-only",
       output: { chunkFileNames: "[name]-[hash].js", entryFileNames: "[name].js" },
     },

@@ -1,5 +1,4 @@
 import type { AccessAuthorizationContext, AccessAuthorize, AccessAuthorizeResult, AnonymousAccessAuthorizationContext, AnonymousAccessAuthorize, Duration } from "@vite-hub/runtime"
-// From the H3 entry, so the declarations also carry its `H3Event` augmentation and an H3 2 event is an `AuthRequestInput`.
 import type { ViteHubContext } from "@vite-hub/runtime/internal/h3"
 import type { Auth, BetterAuthOptions, DBAdapter, Session, User } from "better-auth"
 import type { AuthEventsConfiguration } from "./events.ts"
@@ -11,7 +10,6 @@ import type { AuthSchemaOptions } from "./table-specs.ts"
 declare global {
   namespace ViteHub {
     interface AuthRuntimeEnv extends Record<string, unknown> {}
-    /** Generated declarations set `definition` to the type of the app's Auth Definition. */
     interface AuthRegistry {}
   }
 }
@@ -109,7 +107,6 @@ export type AuthAccessAuthorizationContext<TEvent = ViteHubContext> = AccessAuth
 export type AuthAccessAuthorizeResult = AccessAuthorizeResult
 export type AuthAccessAuthorize<TEvent = ViteHubContext> = AccessAuthorize<TEvent, false>
 
-/** The Session and user that the app's Auth Definition returns, with the fields of its plugins and `additionalFields`. */
 type RegisteredSession<TRegistry> = RegisteredAuth<TRegistry>["$Infer"]["Session"]
 type GuardSession<TSession> = TSession extends object
   ? Pick<TSession, Extract<keyof TSession, keyof Session>> & Partial<Omit<TSession, keyof Session>>
@@ -234,7 +231,6 @@ export type AuthRuntimeOnlyOptions = {
 }
 
 export type AuthDefinitionOptions<TOptions extends AuthBetterAuthOptions = AuthBetterAuthOptions> =
-  // An inferred `database` replaces the declared union, because `AuthAppDatabase & "memory"` does not reduce to `never`.
   TOptions & Omit<AuthViteHubOptions, Extract<keyof TOptions, "database">> & AuthRuntimeOnlyOptions
 
 export type AuthResolvedDefinitionOptions<TOptions extends AuthBetterAuthOptions = AuthBetterAuthOptions> =

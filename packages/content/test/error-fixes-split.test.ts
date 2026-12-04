@@ -6,7 +6,6 @@ import { contentErrorDiagnostics } from "../src/error-diagnostics.ts"
 import { contentSource, defineContent, defineContentPreset, seo } from "../src/index.ts"
 import { contentDefinitionErrorCodes, contentInputErrorCodes } from "../src/input-errors.ts"
 
-// The causes that CONTENT_R0006 and CONTENT_R0008 covered, each with its own code and fix.
 const splitCodes = [...contentDefinitionErrorCodes, ...contentInputErrorCodes].sort()
 
 const guide = { async items() { return [{ key: "guide", path: "guide.md", content: "# Guide" }] } }

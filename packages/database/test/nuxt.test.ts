@@ -45,7 +45,6 @@ vi.mock("@vite-hub/database/runtime/state", () => ({
   },
 }))
 
-// Each run gets its own fixture directories, so two runs at the same time do not overwrite each other.
 const tmp = await mkdtemp(join(tmpdir(), "vitehub-db-nuxt-test-"))
 afterAll(async () => await rm(tmp, { force: true, recursive: true }))
 
@@ -377,7 +376,6 @@ describe("Database Nuxt integration", () => {
     const nitroConfig: { handlers?: Array<{ handler: string }> } = {}
     await callHook(hooks, "nitro:config", nitroConfig)
 
-    // Nitro resolves a relative handler against its own rootDir, which Nuxt sets to its rootDir.
     const resolvedByNitro = nitroConfig.handlers!.map(({ handler }) => resolve(rootDir, handler))
     expect(resolvedByNitro).toEqual([
       join(projectRoot, ".vitehub/nitro/database/request-stats.ts"),
@@ -483,9 +481,7 @@ describe("Database Nuxt integration", () => {
     }
   })
 
-  // The first test also imports the Nitro builder, which can take longer than the default timeout.
   describe("a D1 binding that the project's wrangler.json also declares", { timeout: 30_000 }, () => {
-    /** Runs the Database module, then Nitro's real Cloudflare preset, which merges the project file into its output. */
     async function writeWrangler(project: Record<string, unknown>, wrangler: Record<string, unknown> = {}, database: Record<string, unknown> = {}) {
       const rootDir = await mkdtemp(join(tmpdir(), "vitehub-db-nuxt-wrangler-"))
       const definition = join(rootDir, "server/databases/default.ts")
@@ -663,7 +659,6 @@ describe("Database Nuxt integration", () => {
   ])("projects the D1 Definition at %s before Vite builds and stages its SQL", async (path, name) => {
     const rootDir = await mkdtemp(join(process.cwd(), ".vitest-nuxt-d1-definition-"))
     const definition = join(rootDir, path)
-    // `server/databases/<name>.ts` keeps its migrations in `server/databases/<name>/migrations/`.
     const migrationsDir = path.startsWith("server/") ? join(rootDir, "server/databases", name, "migrations") : join(dirname(definition), "migrations")
     try {
       await writeFile(join(rootDir, "package.json"), '{"private":true,"type":"module"}')
@@ -784,7 +779,6 @@ describe("Database Nuxt integration", () => {
       await writeFile(definition, `export default defineDatabase({ ${owned ? "cloudflare: { databaseName: 'existing' }," : ""} schema: {} })`)
       ;(nuxt.options.vite as { plugins: unknown[] }).plugins.push({ name: "late-module", vitehub: { databases: [{ name: "default", definition }] } })
       await writeFile(join(directory, "migrations/0001.sql"), "SELECT 1;")
-      // Drizzle Kit 1.0 writes a folder per migration. Wrangler reads flat files, so the build writes `0000_init.sql`, the name that Drizzle Kit 0.x gave it.
       await mkdir(join(directory, "migrations/20261109120000_init"), { recursive: true })
       await writeFile(join(directory, "migrations/20261109120000_init/migration.sql"), "CREATE TABLE notes (id integer);")
       await writeFile(join(directory, "migrations/20261109120000_init/snapshot.json"), "{}")
@@ -832,7 +826,6 @@ describe("Database Nuxt integration", () => {
         return commands.deploy
       }
       await expect(buildBefore("cloudflare_module")).resolves.toBe("npx wrangler d1 migrations apply DB --remote --config ./server/wrangler.json && npx wrangler deploy --config ./server/wrangler.json")
-      // Nuxt's prerender build has its own Nitro, with the same modules.
       await expect(buildBefore("nitro-prerender")).resolves.toBe("npx wrangler deploy --config ./server/wrangler.json")
     }
     finally {
@@ -868,7 +861,6 @@ describe("Database Nuxt integration", () => {
       await writeFile(join(rootDir, "server/databases/default.ts"), "export default defineDatabase({ dialect: 'postgresql', schema: {} })")
       const { hooks, nuxt } = createNuxt({ dev: false, rootDir, modules: ["@nuxt/content"], vite: {} })
       await hubDatabase()(undefined, nuxt)
-      // Content's Cloudflare preset turns its default SQLite store into the DB binding.
       nuxt.options.content = { database: { type: "d1", bindingName: "DB" } }
       await expect(callHook(hooks, "nitro:config", { preset: "cloudflare_module" })).rejects.toThrow("Nuxt Content on Cloudflare requires")
       const config = { preset: "cloudflare_module", cloudflare: { wrangler: { d1_databases: [{ binding: "DB", database_id: "content-id", database_name: "content" }] } } }
@@ -889,7 +881,6 @@ describe("Database Nuxt integration", () => {
       const runModules = async (preset: string) => {
         const { hooks, nuxt } = createNuxt({ dev: false, rootDir, vite: {} })
         await hubDatabase()(undefined, nuxt)
-        // No preset yet: Nitro autodetects the host after nitro:config.
         const nitroConfig: Record<string, unknown> = {}
         await callHook(hooks, "nitro:config", nitroConfig)
         for (const module of nitroConfig.modules as Array<(nitro: unknown) => unknown>) {
@@ -1060,7 +1051,6 @@ describe("Database Nuxt integration", () => {
 
         await expect(callHook(prepare.hooks, "nitro:config", { alias: {}, preset: "cloudflare_module" })).resolves.toBeUndefined()
         await expect(readFile(join(rootDir, ".vitehub/types/database.d.ts"), "utf8")).resolves.toContain("@vite-hub/database")
-        // `tsconfig.server.json` points `@vite-hub/database/runtime/registry` to this module.
         await expect(readFile(join(rootDir, ".vitehub/database/cloudflare-runtime.mjs"), "utf8")).resolves.toContain("createHostedDrizzleDb")
 
         const build = createNuxt({ dev: false, rootDir, vite: {} })
@@ -1157,7 +1147,6 @@ describe("Database Nuxt integration", () => {
     try {
       await writeFile(join(rootDir, "package.json"), '{"private":true,"type":"module"}')
       const { hooks, nuxt } = createNuxt({ dev: false, rootDir, vite: { plugins: plugin ? [plugin] : [] } })
-      // With D1 module options, the module D1 resource check covers the implicit default before this one.
       await hubDatabase()(undefined, nuxt)
       const config = { alias: {}, preset: "cloudflare_module" }
       const result = callHook(hooks, "nitro:config", config)
@@ -1326,7 +1315,6 @@ describe("Database Nuxt integration", () => {
       expect(code).not.toContain("await createDevPostgresDatabase")
       expect(code).toContain(`{"dataDir":${JSON.stringify(join(rootDir, ".vitehub/data/database/pglite"))},"migrationsDir":${JSON.stringify(join(rootDir, "server/databases/default/migrations"))}}`)
       expect(code).toContain("const relations_0 = mergeDatabaseRelations(\"default\", definition_0.schema, [definition_0.relations])")
-      // The Nuxt alias of `@vite-hub/database` has the same exports, so Workflow can import from it.
       expect(code).toContain("export function getPostgresConnectionUrl(name = \"default\")")
     }
     finally {
@@ -1465,7 +1453,6 @@ describe("Database Nuxt integration", () => {
       await writeFile(join(rootDir, "node_modules/history-tables/schema.mjs"), "export const historySchema = { historyRefs: {} }\n")
       await writeFile(definition, "export default defineDatabase({ schema: {} })\n")
       await hubDatabase()(undefined, nuxt)
-      // A Nuxt module that runs after the Database module adds its Vite plugin during setup.
       const contexts: unknown[] = []
       const vite = nuxt.options.vite as { plugins: unknown[] }
       vite.plugins.push({
@@ -2058,7 +2045,6 @@ describe("Database Nuxt integration", () => {
         format: "esm",
         outfile: output,
         platform: "node",
-        // `vite-hub/nuxt` inlines the ViteHub packages in Nitro, so the alias also applies to the import in the Database root.
         plugins: [{
           name: "external-dependencies",
           setup(build) {
@@ -2292,7 +2278,6 @@ describe("Database Nuxt integration", () => {
         "@vite-hub/database/runtime/registry": join(projectRoot, ".vitehub/database/cloudflare-runtime.mjs"),
       })
       expect(nitroConfig.modules).toHaveLength(2)
-      // The last module tells `@vite-hub/bundle` that this D1 Worker never runs libSQL at startup.
       const rules: Array<{ owner: string, packages: string[] }> = []
       const bundleModule = (nitroConfig.modules as Array<(nitro: unknown) => void>).at(-1)!
       bundleModule({

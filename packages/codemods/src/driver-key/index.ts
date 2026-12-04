@@ -13,7 +13,6 @@ import type { File, ObjectExpression, ObjectProperty } from "@babel/types"
 import type { CodeStyle, Node } from "@vite-hub/internal/ast"
 import type { Codemod, CodemodContext, CodemodResult, FileEdit, FollowUp } from "../types.ts"
 
-/** The old key that picked the backend of a feature. The new key is always `driver`. */
 const renamedKeys = {
   queue: "provider",
   rateLimit: "provider",
@@ -22,7 +21,6 @@ const renamedKeys = {
   workflow: "provider",
 } as const
 
-/** Driver values that now name the host. A value that is not listed stays. */
 const renamedValues = {
   blob: { "cloudflare-r2": "cloudflare", "vercel-blob": "vercel" },
   cache: { "cloudflare-kv-binding": "cloudflare", "vercel-runtime-cache": "vercel" },
@@ -36,12 +34,10 @@ type KeyFeature = keyof typeof renamedKeys
 type ValueFeature = keyof typeof renamedValues
 type Feature = KeyFeature | ValueFeature
 
-/** Driver names accepted by the old Workspace Store options. */
 const workspaceStoreDrivers = new Set(["local", "memory", "github", "cloudflare-artifacts", "vercel-blob"])
 
 type Api = Feature | "agent" | "browser" | "workspace" | "config" | "nuxt-module"
 
-/** Match both the exported name and the module that owns the API. */
 const apiCalls = new Map<string, { kind: Api, sources: readonly string[] }>([
   ["default", { kind: "nuxt-module", sources: ["vite-hub/nuxt"] }],
   ["createBrowser", { kind: "browser", sources: ["@vite-hub/browser", "vite-hub/browser"] }],
@@ -136,7 +132,6 @@ function resolveApis(program: File) {
       : callee.type === "MemberExpression" && callee.object.type === "Identifier" ? callee.object.name : undefined
     if (!local) return undefined
     const binding = imports.get(local)
-    // A second declaration can shadow the import. Leave this name unchanged throughout the file.
     if (!binding) return callee.type === "Identifier" && local === implicitConfig && !declarations.has(local) ? "config" : undefined
     if (declarations.get(local) !== 1) return undefined
     const name = callee.type === "Identifier" ? binding.name
@@ -146,7 +141,6 @@ function resolveApis(program: File) {
   }
 }
 
-/** Renames the key of `property` to `driver`. A shorthand `{ provider }` becomes `{ driver: provider }`. */
 function renameKey(context: FileContext, property: ObjectProperty) {
   if (property.shorthand) context.output.appendLeft(start(property), "driver: ")
   else context.output.overwrite(start(property.key), end(property.key), property.computed ? quoteString("driver", context.style) : "driver")
@@ -180,7 +174,6 @@ function renameValue(context: FileContext, property: ObjectProperty, values: Rea
   return false
 }
 
-/** Rewrites the options object of one feature: the old key becomes `driver`, and old driver values get the new name. */
 function rewriteFeature(context: FileContext, feature: Feature | "browser", object: ObjectExpression) {
   const properties = objectProperties(object)
   if (feature === "browser" || isKeyFeature(feature)) {
@@ -197,7 +190,6 @@ function rewriteFeature(context: FileContext, feature: Feature | "browser", obje
   for (const property of properties) {
     const name = propertyName(property)
     if (name === "driver") renameValue(context, property, renamedValues[feature], `${feature}.driver`)
-    // Blob and KV stores each select their own driver.
     if (name === "stores" && (feature === "blob" || feature === "kv") && property.value.type === "ObjectExpression") {
       for (const store of objectProperties(property.value)) {
         if (store.value.type === "ObjectExpression") rewriteFeature(context, feature, store.value)
@@ -206,7 +198,6 @@ function rewriteFeature(context: FileContext, feature: Feature | "browser", obje
   }
 }
 
-/** A `store: { provider: "memory" }` object of a Workspace: `provider` becomes `driver`, and the host values get the host name. */
 function rewriteWorkspaceStore(context: FileContext, object: ObjectExpression) {
   const properties = objectProperties(object)
   const provider = properties.find(entry => propertyName(entry) === "provider")

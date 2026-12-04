@@ -9,10 +9,6 @@ import { detectCodemods, formatReport, runCodemod } from "../src/index.ts"
 
 const fixtures = fileURLToPath(new URL("./fixtures/", import.meta.url))
 
-// `define-forms-drop` copies files from Drop (consumer group B), which pins a ViteHub preview: the default Database in
-// `server/databases/config.ts` with sibling schema files and migrations, and a named `content` export. Its Schedule uses
-// the removed `defineSchedule(cron, handler)` form. `define-forms-named` copies the named Databases of the Vite
-// playground and the Sandbox Task example from before this release.
 describe.each([
   ["define-forms-drop", "Drop: the default Database, a Content file, and a positional Schedule"],
   ["define-forms-named", "named Databases, Sandbox Tasks with `run`, and positional Schedules"],

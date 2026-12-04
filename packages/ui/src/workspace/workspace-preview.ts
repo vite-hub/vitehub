@@ -47,7 +47,6 @@ export const workspacePreviewScript = `(() => {
   report();
 })();`;
 
-/** Where the preview page is, as `workspacePreviewScript` reports it. */
 interface PreviewLocation {
   path: string;
   back: boolean;
@@ -61,12 +60,10 @@ function readLocation(data: unknown): PreviewLocation | undefined {
   return { path, back: back === true, forward: forward === true };
 }
 
-/** Whether `source` is `frame` or a frame inside it. The preview origin wraps the app in frames of its own. */
 function isInside(source: MessageEventSource | null, frame: Window | null | undefined): boolean {
   let current: unknown = source;
   for (let depth = 0; frame && current && typeof current === "object" && depth < 8; depth++) {
     if (current === frame) return true;
-    // A cross-origin window exposes `parent`. The top window is its own parent.
     const parent: unknown = Reflect.get(current, "parent");
     if (parent === current) return false;
     current = parent;
@@ -82,7 +79,6 @@ const devices: { id: WorkspacePreviewDevice, label: string, icon: WorkspaceIconN
   { id: "tablet", label: "Tablet", icon: "tablet" },
   { id: "phone", label: "Phone", icon: "smartphone" },
 ];
-// Chrome's Tablet breakpoint and a common phone, in CSS pixels.
 const presets: readonly DeviceFramePreset[] = [
   { id: "tablet", label: "Tablet", kind: "tablet", width: 768, height: 1024 },
   { id: "phone", label: "Phone", kind: "phone", width: 390, height: 844 },
@@ -114,12 +110,9 @@ function storedDevice(): WorkspacePreviewDevice {
 export const WorkspacePreview = defineComponent({
   name: "WorkspacePreview",
   props: {
-    /** The preview URL, such as `workspace.previewUrl`. Unset until the dev server is ready. */
     url: { default: undefined, type: String },
-    /** The path that the frame opens. Use `v-model:path`. */
     path: { default: "/", type: String },
     title: { default: "App preview", type: String },
-    /** The width of the page. Use `v-model:device`. Defaults to the last width that the reader picked. */
     device: { default: undefined, type: String as PropType<WorkspacePreviewDevice> },
   },
   emits: {
@@ -132,7 +125,6 @@ export const WorkspacePreview = defineComponent({
     const reloads = ref(0);
     const src = computed(() => props.url ? join(props.url, props.path) : undefined);
 
-    // The page that the frame shows, while the preview script reports it. A new frame starts without it.
     const live = shallowRef<PreviewLocation>();
     const port = shallowRef<MessagePort>();
     let appWindow: Window | undefined;
@@ -152,8 +144,6 @@ export const WorkspacePreview = defineComponent({
       if (!data || typeof data !== "object" || Reflect.get(data, "type") !== "vitehub:preview") return;
       const next = event.ports[0];
       if (!next || !isInside(event.source, frame.value?.contentWindow)) return;
-      // The injected script also runs in app-owned iframes. Keep the outermost app connection,
-      // regardless of which document announces first; WebContainer wrappers do not announce.
       if (appWindow && event.source !== appWindow && !isInside(appWindow, event.source as Window)) {
         next.close();
         return;
@@ -179,7 +169,6 @@ export const WorkspacePreview = defineComponent({
       if (path === props.path) reloads.value++;
       else emit("update:path", path);
     }
-    // Reload the page where it is. Without the script, mount a new frame: the page cannot reach into the cross-origin frame.
     function reload() {
       if (port.value) port.value.postMessage("reload");
       else reloads.value++;
@@ -188,13 +177,11 @@ export const WorkspacePreview = defineComponent({
     expose({ reload });
 
     const picked = ref<WorkspacePreviewDevice>(props.device ?? "desktop");
-    // DeviceFrame takes any size: a drag on its edge changes it, and the switch sets it back to a device.
     const size = ref<DeviceFrameSize>(sizeOf(picked.value));
     function show(device: WorkspacePreviewDevice) {
       picked.value = device;
       size.value = sizeOf(device);
     }
-    // Read after mount, so the first client render matches the server, which cannot read storage.
     onMounted(() => { if (!props.device) show(storedDevice()); });
     watch(() => props.device, (device) => { if (device && device !== picked.value) show(device); });
     function pick(device: WorkspacePreviewDevice) {
@@ -263,7 +250,6 @@ export const WorkspacePreview = defineComponent({
               presets,
               "onUpdate:modelValue": (next: DeviceFrameSize) => { size.value = next; },
             }, { toolbar: () => [], default: () => h("iframe", {
-              // Reload by mounting a new frame when the preview script is not there.
               allow: "cross-origin-isolated; clipboard-read; clipboard-write",
               class: "vh-ws-preview-frame",
               key: `${src.value}#${reloads.value}`,

@@ -225,8 +225,6 @@ describe("local workspace store", () => {
         await paused
       }
       if (String(args[0]) === `${root}/docs/b.txt` && ++secondReads === 2 && !removed) {
-        // A second slow entry would exhaust the writer's fixed ten-second
-        // deadline if the batch retained its common ancestor lease.
         now = startedAt + 10_001
         await removing
       }
@@ -283,7 +281,7 @@ describe("local workspace store", () => {
         const count = (reads.get(path) ?? 0) + 1
         reads.set(path, count)
         if (count === 2) {
-          now += 1_001 // Each entry exhausts a batch; twelve batches exceed the writer budget.
+          now += 1_001
           if (path === paths[0]) {
             observed()
             await paused
@@ -297,7 +295,6 @@ describe("local workspace store", () => {
     let removing: Promise<void> | undefined
     try {
       await reached
-      // Make the writer enter its polling delay while the first batch is held.
       await mkdir(parentGate)
       externalGateHeld = true
       vi.mocked(lstat).mockImplementation(async (...args) => {
@@ -912,7 +909,6 @@ describe("local workspace store", () => {
     })
     try {
       await store.writeFile("file.txt", { path: "file.txt", content: "after" })
-      // Simulate process exit: the scheduled retry is never executed.
       expect(retryCallbacks).toHaveLength(1)
     } finally {
       timeout.mockRestore()
@@ -1032,7 +1028,6 @@ describe("local workspace store", () => {
     const store = await createStore()
     const root = tempDirs.at(-1)!
     await chmod(root, 0o770)
-    // Also repair directories left by an earlier process with a restrictive umask.
     await mkdir(`${root}/.vitehub/locks`, { recursive: true, mode: 0o700 })
     let release!: () => void
     const blocked = new Promise<void>((resolve) => { release = resolve })
@@ -1138,7 +1133,6 @@ describe("local workspace store", () => {
       await expect(store.readFile(path)).resolves.toMatchObject({ metadata: undefined })
       await store.rm(path)
       await expect(store.stat(path)).resolves.toBeUndefined()
-      // A denied restriction must still fail if existing permissions expose data.
       await actual.chmod(directories[0]!, 0o775)
       await expect(store.writeFile(path, { path, content: "unsafe", metadata: { source: "private" } })).rejects.toThrow(failure)
     }
@@ -1352,8 +1346,6 @@ describe("local workspace store", () => {
       await started
       await vi.advanceTimersByTimeAsync(30_000)
       expect(settled).toBe(false)
-      // Expire the marker without a successful renewal, while leaving I/O
-      // and contention polling real. Neither gate nor reader may be stolen.
       vi.setSystemTime(Date.now() + 360_000)
       if (kind === "writer") await expect(stat(`${gate}/owner`)).resolves.toBeDefined()
       let completed = false
@@ -1416,7 +1408,6 @@ describe("local workspace store", () => {
     let contender: Promise<unknown> | undefined
     try {
       await started
-      // Advance lease time while keeping filesystem I/O and contention waits real.
       await vi.advanceTimersByTimeAsync(360_000)
       const key = createHash("sha256").update(path).digest("hex")
       const lock = `${root}/.vitehub/locks/${key}`
@@ -1524,7 +1515,6 @@ describe("local workspace store", () => {
     try {
       await Promise.all(entered.map(item => item.promise))
       releases[0]!.resolve()
-      // Either invocation can acquire its marker first.
       await Promise.race([first, second])
       const parts = path.split("/")
       for (let index = 1; index <= parts.length; index++) {
@@ -1604,7 +1594,6 @@ describe("local workspace store", () => {
     vi.mocked(rename).mockImplementation(async (from, to) => {
       if (String(from).endsWith(".tmp") && String(to) === join(root, "file.txt")) {
         observed = true
-        // Raw filesystem readers still see the old inode until publication.
         await expect(actual.readFile(join(root, "file.txt"), "utf8")).resolves.toBe("before")
       }
       await actual.rename(from, to)
@@ -1651,7 +1640,6 @@ describe("local workspace store", () => {
     }
   })
 
-  // Creating 1025 files and validating their sidecars three times can exceed the default timeout on CI.
   it("revalidates sidecars across large repeated listings", async () => {
     const store = await createStore()
     const root = tempDirs.at(-1)!
@@ -1879,7 +1867,6 @@ describe("local workspace store", () => {
       metadata: { source: "new" },
     })
 
-    // Attribute-only writes must invalidate the cache even when file bytes stay unchanged.
     await writer.writeFile("file.txt", { path: "file.txt", content: "new", metadata: { source: "updated" } })
     await expect(reader.stat("file.txt")).resolves.toMatchObject({ metadata: { source: "updated" } })
     await writer.writeFile("file.txt", { path: "file.txt", content: "new" })
@@ -2075,8 +2062,6 @@ describe("local workspace store", () => {
       metadata: { source: "stream" },
     })
     try {
-      // Observe bytes on disk before the source permits completion. Buffering
-      // the entire input before opening the writer cannot satisfy this check.
       await vi.waitFor(async () => {
         const entries = await readdir(`${root}/.vitehub/tmp`)
         const temporary = entries.find(entry => entry.endsWith(".tmp"))

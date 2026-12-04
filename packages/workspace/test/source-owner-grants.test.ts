@@ -94,7 +94,6 @@ describe("Source Sync owner grants", () => {
     const b = await useRegisteredWorkspace("sync-owner-b")
 
     await expect(a.sync({ sources: ["docs"] })).resolves.toMatchObject({ status: "ready" })
-    // Both Workspaces share the sync state key of the Source.
     await expect(b.sync({ details: "paths", sources: ["docs"] })).resolves.toMatchObject({
       sources: [expect.objectContaining({ counts: expect.objectContaining({ removed: 0 }), status: "ready" })],
     })
@@ -156,7 +155,6 @@ describe("Source materialization owner grants", () => {
 describe("history.rebase owner grants", () => {
   function rebasingStore() {
     const store = createMemoryWorkspaceStore()
-    // Simulates remote history that takes the remote version of each takeRemote path.
     const rebase = vi.fn(async (options?: WorkspaceRebaseOptions) => {
       for (const path of options?.takeRemote ?? []) await store.writeFile(path, { path, content: "remote" })
     })

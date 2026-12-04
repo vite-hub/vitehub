@@ -4,15 +4,11 @@ const dynamicError = {
   why: ({ message }: { message?: unknown }) => message === undefined ? "" : String(message),
 }
 
-/** A code whose call site passes the message as `why`, with the fix that the reader applies. */
 const withFix = (fix: string) => ({ ...dynamicError, fix })
 
-// Each code identifies one ViteHub failure site. Keep published codes stable.
-// Retired codes. Do not reuse them: WORKSPACE_R0010, WORKSPACE_R0011, WORKSPACE_R0030 to WORKSPACE_R0032, WORKSPACE_R0062, and WORKSPACE_R0068.
 export const workspaceErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
   docsBase: "https://vitehub.dev/docs/workspace/diagnostics",
   codes: {
-    // Operation errors. The file API and the `workspace.*` operations of the CLI, the Console, and Agents throw them. The operations add an HTTP status.
     WORKSPACE_CONFLICT: {
       ...dynamicError,
       fix: ({ conditionalRemovalUnsupported }: { conditionalRemovalUnsupported?: boolean, message: string }) => conditionalRemovalUnsupported
@@ -57,7 +53,6 @@ export const workspaceErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Write the file outside the Source mount, for example under `drafts/`. To change a Source file, change it where the Source reads it, such as its GitHub repository, its URL, or its local files. For a Source with `sync: true`, run `workspace.sync({ sources: ['handbook'] })` with its Source key in place of `handbook`.",
     },
 
-    // Checkout errors. `vitehub pull`, `push`, `resolve`, `status`, and the Git hooks print them with the code and the fix.
     WORKSPACE_CHECKOUT_CONFLICT: {
       why: ({ conflicted, workspace }: { conflicted: string, workspace: string }) => `Workspace "${workspace}" has unresolved conflicts: ${conflicted}.`,
       fix: "Edit each file and remove the conflict markers, or run `vitehub resolve` for a binary file. Then push again.",
@@ -123,7 +118,6 @@ export const workspaceErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Fix the conflict in `vitehub.lock`, or delete the entry and pull again.",
     },
 
-    // Config errors. The Vite plugin and the runtime throw them because the `store` option must change.
     WORKSPACE_RENAMED_STORE_PROVIDER_KEY: {
       why: ({ provider }: { driver: string, provider: string }) => `The Workspace \`store\` sets \`provider: ${provider}\`. ViteHub renamed this key to \`driver\`, and it does not read \`provider\`, so the Store would not be the one you chose.`,
       fix: ({ driver }: { driver: string, provider: string }) => `Set \`store: { driver: ${driver} }\`, or run \`npx @vite-hub/codemods driver-key\` to rename it in every config file.`,
@@ -149,7 +143,6 @@ export const workspaceErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: "The Postgres Database for this Workspace is missing its history catalog table.",
       fix: "Apply the migrations for `workspaceHistorySchema` from `vite-hub/workspace/blob-database/postgres`. For a ViteHub Database, add the schema to its Definition and run `vitehub database generate` and `vitehub database migrate`. With PGlite, stop the dev server before running `vitehub database migrate` and start it again afterward, because only one process can open the local PGlite folder at a time.",
     },
-    // Registry errors. The generated Workspace registry loads each Definition module when the app first uses it.
     WORKSPACE_REGISTRY_LOAD_FAILED: {
       why: ({ reason, workspace }: { reason: string, workspace: string }) => `The module of Workspace "${workspace}" did not load: ${reason}`,
       fix: "Read `error.cause` for the first error. Make sure that the module of the Workspace loads without errors and exports its Definition: the default export of a file in `server/workspaces/`, or the export that the Vite plugin names in its Workspace contribution. Then restart the dev server or build again.",
@@ -159,7 +152,6 @@ export const workspaceErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Set `workspace: { store: { driver: \"cloudflare\" } }` in `vitehub()` to keep the files in Cloudflare Artifacts, or use `{ driver: \"github\" }`. To keep the memory Store on purpose, set `store: { driver: \"memory\" }`, and the build does not print this notice.",
     },
 
-    // Source errors. The build checks the Sources that the app reads after deploy.
     WORKSPACE_SOURCE_ACCESS_FAILED: {
       why: ({ source, workspace }: { source: string, workspace: string }) => `Source "${source}" of Workspace "${workspace}" cannot reach its data with the credentials of the build. The deployed app would fail on its first read.`,
       fix: "Read `error.cause` for the response of the provider. For a GitHub Source, check that `repo` and `ref` exist and that the token of the build (`auth`, `VITEHUB_GITHUB_TOKEN`, or `gh auth token`) can read the repository. Then build again.",

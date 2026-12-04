@@ -9,7 +9,6 @@ import { loadConsolePageTools } from "../src/console/runtime/client/page-tools.t
 
 describe("page tools of the account Console page", () => {
   it("gets no loader from the server, so the page tools do not load next to the Console's boot", async () => {
-    // A commenter's request has the hint, so the server adds the loader to a page without the page tools marker.
     const page = await readFile(new URL("../src/console/hosted/account.html", import.meta.url), "utf8")
     const response = injectPageToolsLoader(new Response(page, { headers: { "content-type": "text/html; charset=utf-8" } }))
     const html = await response.text()

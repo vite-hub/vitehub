@@ -12,7 +12,6 @@ import type { Codemod, CodemodContext, CodemodResult, FileEdit, FollowUp } from 
 const tsconfigPatterns = ["**/tsconfig.json", "**/tsconfig.*.json"]
 const ignored = ["**/node_modules/**", "**/.nuxt/**", "**/.output/**", "**/.data/**", "**/.vitehub/**", "**/dist/**", "**/coverage/**"]
 
-/** Folders that ViteHub and Nuxt write. A `#vitehub/*` path into them maps an alias that ViteHub now types and resolves itself. */
 const generatedFolder = /(?:^|\/)\.(?:vitehub|nuxt)\//
 
 interface PathsPlan {
@@ -35,13 +34,11 @@ function targets(property: ObjectProperty): string[] | undefined {
   return values
 }
 
-/** Plans the removal of the `#vitehub/*` entries of one tsconfig file's `compilerOptions.paths`. */
 function planPaths(file: string, code: string): PathsPlan {
   const plan: PathsPlan = { followUps: [], removed: [] }
   if (!code.includes("#vitehub/")) return plan
   let root: ObjectExpression | undefined
   try {
-    // tsconfig files are JSON with comments and trailing commas, which a JavaScript expression accepts too.
     root = objectValue(parseExpression(code))
   }
   catch {
@@ -68,7 +65,6 @@ function planPaths(file: string, code: string): PathsPlan {
     }
   }
   if (!plan.removed.length) return plan
-  // An empty `paths` would replace the paths of an extended tsconfig, such as `.nuxt/tsconfig.json`, with nothing.
   if (plan.removed.length === paths.properties.length) {
     const [from, to] = listItemRemoval(code, pathsProperty)
     return { ...plan, edit: { path: file, before: code, after: `${code.slice(0, from)}${code.slice(to)}` } }

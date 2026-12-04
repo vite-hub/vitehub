@@ -2,12 +2,7 @@
 import { CopyButton } from "@vite-hub/ui"
 import { buildFileTree } from "../utils/file-tree"
 
-// The sticky code panel beside a tutorial. It reads the code blocks of the article body in order.
-// While the reader scrolls, the tree lists every file seen so far and the panel shows the file being read.
-// Shell blocks (`bash`, or a `commands/` name) are steps to run, not project files, so the panel skips them.
-// On wide screens each file block in the prose shrinks to its name bar, which opens the file in the panel.
 const props = defineProps<{
-  /** The rendered article body that holds the code blocks. */
   body: HTMLElement | null | undefined
 }>()
 
@@ -19,7 +14,6 @@ const selectedPath = ref<string>()
 const code = useTemplateRef<HTMLElement>("code")
 const panel = useTemplateRef<HTMLElement>("panel")
 const codeId = useId()
-// Only a deliberate choice is announced. The file that changes while the reader scrolls stays quiet.
 const announcement = ref("")
 
 function filenameFor(pre: HTMLPreElement): string {
@@ -36,7 +30,6 @@ function collectBlocks(body: HTMLElement): Block[] {
   })
 }
 
-// The file being read is the last block whose top crossed 40% of the viewport. Before the first one, it is the first block.
 function updateReached() {
   const line = window.innerHeight * 0.4
   let index = 0
@@ -49,7 +42,6 @@ function updateReached() {
   }
 }
 
-// One entry per path, in order of first appearance. A later block with the same path replaces the earlier code.
 const seenFiles = computed(() => {
   const latest = new Map<string, Block>()
   for (const block of blocks.value.slice(0, reached.value + 1)) latest.set(block.path, block)
@@ -58,7 +50,6 @@ const seenFiles = computed(() => {
 const rows = computed(() => buildFileTree(seenFiles.value.map((file) => file.path)))
 const selected = computed(() => seenFiles.value.find((file) => file.path === selectedPath.value))
 
-// The panel reuses the highlighted markup the article already rendered, so both copies look the same.
 watch([selected, code], ([file, container]) => {
   if (!container) return
   container.replaceChildren(...(file ? [file.pre.cloneNode(true)] : []))
@@ -68,8 +59,6 @@ watch([selected, code], ([file, container]) => {
 let frame = 0
 let rescanTimer = 0
 let observer: MutationObserver | undefined
-// The panel sticks below the header, but at the top of the page the banner pushes it down. Its height is the
-// viewport below its top edge, so the file tree under the code stays in view at every scroll position.
 let panelTop = -1
 function fitPanel() {
   const element = panel.value
@@ -98,21 +87,15 @@ function selectBlock(index: number) {
   selectFile(blocks.value[index]?.path)
 }
 
-// Each source block gets a class for the wide-screen styles and a click on its name bar.
 const releases: (() => void)[] = []
 function releaseSources() {
   for (const release of releases.splice(0)) release()
 }
 function markSources(list: Block[]) {
   list.forEach((block, index) => {
-    // Filename metadata lives on the `<pre>` for collection, but that node is
-    // hidden on wide screens. Bind the selection handler to the visible header
-    // sibling instead of the hidden code element.
     const bar = [...block.wrapper.children].find(
       (child) => child !== block.pre && !child.matches("button"),
     ) as HTMLElement | undefined
-    // Keep the original filename bar as text. Add a native button for keyboard readers. A click anywhere on the bar,
-    // the button included, opens the file, so the whole bar that highlights on hover works.
     const trigger = document.createElement("button")
     trigger.type = "button"
     trigger.className = "vh-code-panel-trigger"
@@ -145,8 +128,6 @@ watch(() => props.body, (body) => {
   scan(body)
   if (!body) return
   observer = new MutationObserver((records) => {
-    // Our native filename buttons are presentation only. Rescanning for their
-    // insertion/removal would trigger another scan indefinitely.
     const contentChanged = records.some(record =>
       [...record.addedNodes, ...record.removedNodes].some(node =>
         !(node instanceof HTMLElement && node.classList.contains("vh-code-panel-trigger")),

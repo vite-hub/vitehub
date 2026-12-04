@@ -1,10 +1,8 @@
 import { defineDiagnostics } from "nostics"
 
-// Each code identifies one ViteHub failure site. Keep published codes stable.
 export const docsErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
   docsBase: "https://vitehub.dev/docs/docs-site/diagnostics",
   codes: {
-    // Named errors. Keep these codes in alphabetical order.
     DOCS_ASSISTANT_AGENTS_MISSING: {
       why: ({ agent }: { agent: string }) => `[@vite-hub/docs] docs.assistant needs ViteHub Agents to answer from the "${agent}" Agent.`,
       fix: "Add `vite-hub/nuxt` to modules and set `vitehub: { agent: true, connections: true }` in nuxt.config.ts, or set `docs: { assistant: false }`.",

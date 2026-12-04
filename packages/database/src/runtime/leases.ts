@@ -9,7 +9,6 @@ import type { LeaseSqlClient, LeaseSqlParam, LeaseStore } from "@vite-hub/runtim
 import type { SQL } from "drizzle-orm"
 import type { IdempotencyDatabase } from "./idempotency.ts"
 
-/** Turns lease SQL with `?` or `$1` placeholders into a Drizzle query, so each driver binds the values its own way. */
 function toQuery(text: string, params: LeaseSqlParam[]): SQL {
   const chunks: SQL[] = []
   let last = 0
@@ -26,8 +25,6 @@ function toQuery(text: string, params: LeaseSqlParam[]): SQL {
 let localFileWarned = false
 
 function leaseClient(db: IdempotencyDatabase): LeaseSqlClient {
-  // A Postgres Database answers the connection URL symbol without opening a client. Other Postgres Drizzle databases
-  // have `execute()`, SQLite ones have `all()`.
   const dialect = typeof Reflect.get(db, postgresConnectionUrl) === "function" || db.execute ? "postgresql" : "sqlite"
   if (dialect === "sqlite" && !localFileWarned && !getViteHubTestMode() && Reflect.get(Object(Reflect.get(db, "$client")), "protocol") === "file") {
     localFileWarned = true

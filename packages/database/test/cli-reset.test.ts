@@ -35,7 +35,6 @@ const schemas = {
 const sqliteFile = ".vitehub/data/database/sqlite.db"
 const pgliteDir = ".vitehub/data/database/pglite"
 
-// The package root has drizzle-kit, @libsql/client, and PGlite in its dependencies, like a project that uses `vitehub database`.
 async function createProject(dialect: "postgresql" | "sqlite", io: DbCliIo = {}) {
   const rootDir = await mkdtemp(join(import.meta.dirname, ".db-reset-"))
   tempDirs.push(rootDir)
@@ -69,7 +68,6 @@ async function createProject(dialect: "postgresql" | "sqlite", io: DbCliIo = {})
     return { exitCode, stderr: text(stderr.write), stdout: text(stdout.write) }
   }
 
-  /** Runs SQL on the local database and returns the rows of the last statement. */
   async function query(sql: string): Promise<Record<string, unknown>[]> {
     if (dialect === "sqlite") {
       const client = createClient({ url: `file:${join(rootDir, sqliteFile)}` })
@@ -95,7 +93,6 @@ async function createProject(dialect: "postgresql" | "sqlite", io: DbCliIo = {})
     ? "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
     : "SELECT table_schema || '.' || table_name AS name FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog', 'information_schema') ORDER BY name")).map(row => row.name)
 
-  /** Adds a second database to the resolved config. */
   const addDatabase = (added: ResolvedDrizzleDatabaseConfig) => { databases[added.name] = added }
 
   return { addDatabase, database, query, rootDir, run, tables }
@@ -123,7 +120,6 @@ describe.each(["sqlite", "postgresql"] as const)("vitehub database reset on %s",
     const reset = await project.run("reset")
     expect(reset).toMatchObject({ exitCode: 0, stderr: "" })
     expect(reset.stdout).toMatch(/dropped .*notes/)
-    // The migrated tables are back and empty, and the table that no migration creates is gone.
     expect(await project.tables()).toEqual(before.filter(name => !String(name).endsWith("scratch")))
     expect(await project.query("SELECT title FROM notes")).toEqual([])
   }, 120_000)
@@ -152,7 +148,6 @@ describe.each(["sqlite", "postgresql"] as const)("vitehub database reset on %s",
     await expect(project.run("migrate")).resolves.toMatchObject({ exitCode: 0 })
     await project.query("INSERT INTO notes (id, title) VALUES (1, 'Groceries')")
 
-    // Vitest has no terminal on stdin, so nothing can confirm.
     const refused = await project.run("reset")
     expect(refused.exitCode).toBe(1)
     expect(refused.stderr).toContain("add `--yes`")
@@ -210,7 +205,6 @@ describe("vitehub database reset refusals", () => {
     await expect(project.run("generate", ["--name", "init"])).resolves.toMatchObject({ exitCode: 0 })
     await expect(project.run("migrate")).resolves.toMatchObject({ exitCode: 0 })
     await project.query("INSERT INTO notes (id, title) VALUES (1, 'Groceries')")
-    // A migration folder without its SQL file is incomplete history.
     await mkdir(join(project.database.migrationsDir, "20990101000000_broken"))
 
     const result = await project.run("reset", ["--yes"])
@@ -234,7 +228,6 @@ describe("vitehub database reset refusals", () => {
     expect(reset).toMatchObject({ exitCode: 0, stderr: "" })
     expect(await project.query("SELECT title FROM notes")).toEqual([])
 
-    // The 0.x folder of the database that `reset` rebuilds stops it before the drop.
     const refused = await project.run("reset", ["--database", "legacy", "--yes"])
     expect(refused.exitCode).toBe(1)
     expect(refused.stderr).toContain("DATABASE_MIGRATIONS_OLD_LAYOUT")

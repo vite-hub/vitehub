@@ -15,7 +15,6 @@ const checklist: readonly { stage: ChecklistStage, label: string }[] = [
   { label: "Start dev server", stage: "starting" },
 ];
 
-/** The install hint shows after this many milliseconds. */
 const slowInstallMs = 20_000;
 
 export interface BootStepView {
@@ -82,13 +81,9 @@ export const WorkspaceBootStatus = defineComponent({
     online: { default: true, type: Boolean },
   },
   emits: {
-    /** Boot again after `failure.kind` is `boot`. */
     retry: () => true,
-    /** Run the install again after `failure.kind` is `install`. */
     "retry-install": () => true,
-    /** Start the dev server again after `failure.kind` is `server`. */
     restart: () => true,
-    /** Show the terminal output. */
     "show-output": () => true,
   },
   setup(props, { emit }) {

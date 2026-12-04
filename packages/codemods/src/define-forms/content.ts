@@ -43,8 +43,6 @@ export function rewriteContentFile(file: SourceFile, parsed: ParsedFile, output:
         followUps.push(followUpAt(file.path, statement, "Export the `defineContent()` result of this file as the default export by hand."))
         return false
       }
-      // `export const content = defineContent()` becomes `export default defineContent()`. When the file reads
-      // `content` itself, it keeps the constant and exports it.
       if (countReferences(program, "content") === 0) {
         output.overwrite(start(statement), start(declarator.init), "export default ")
       }
@@ -59,7 +57,6 @@ export function rewriteContentFile(file: SourceFile, parsed: ParsedFile, output:
       output.overwrite(start(statement), end(statement), `export default content${parsed.style.semicolons ? ";" : ""}`)
     }
     else {
-      // `export { content }` has one name for both sides, and `export { runtime as content }` has two.
       const sameName = start(specifier.local) === start(specifier.exported)
       output.overwrite(start(specifier.exported), end(specifier.exported), sameName ? "content as default" : "default")
     }
@@ -68,7 +65,6 @@ export function rewriteContentFile(file: SourceFile, parsed: ParsedFile, output:
   return false
 }
 
-/** Resolves an import path to a project path without extension, for the aliases that Nuxt and Vite apps use. */
 function resolveImport(from: string, specifier: string): string[] {
   const strip = (path: string) => posix.normalize(path).replace(/\.(?:c|m)?[jt]s$/, "")
   if (specifier.startsWith("./") || specifier.startsWith("../")) return [strip(posix.join(posix.dirname(from), specifier))]
@@ -76,7 +72,6 @@ function resolveImport(from: string, specifier: string): string[] {
   if (!alias) return []
   const [, prefix, rest = ""] = alias
   if (prefix === "#server") return [strip(posix.join("server", rest))]
-  // `~` and `@` point at the source directory, which is the root in Vite and `app/` in Nuxt 4 and later.
   return prefix === "~" || prefix === "@" ? [strip(rest), strip(posix.join("app", rest))] : [strip(rest)]
 }
 

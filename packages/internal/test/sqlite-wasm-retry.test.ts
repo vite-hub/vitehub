@@ -6,7 +6,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { createWasmSqliteClient } from "../src/runtime/sqlite-wasm.ts"
 
-// SQLite WASM fails to load once, as an import can fail when a dependency is reinstalled during development.
 const sqliteWasm = vi.hoisted(() => ({ failures: 1 }))
 
 vi.mock("@sqlite.org/sqlite-wasm", async (importOriginal) => {

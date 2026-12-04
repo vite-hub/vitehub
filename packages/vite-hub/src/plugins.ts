@@ -178,14 +178,12 @@ const generatedOwnerPackageAccess = {
   "@vite-hub/channels": true,
   "@vite-hub/cli": false,
   "@vite-hub/cms": true,
-  // `vitehub migrate` tooling: generated server code never imports it.
   "@vite-hub/codemods": false,
   "@vite-hub/comments": true,
   "@vite-hub/connections": true,
   "@vite-hub/content": true,
   "@vite-hub/database": true,
   "@vite-hub/choices": true,
-  // Browser-only: generated server code never imports it.
   "@vite-hub/device": false,
   "@vite-hub/docs": true,
   "@vite-hub/email": true,
@@ -207,7 +205,6 @@ const generatedOwnerPackageAccess = {
   "@vite-hub/source": true,
   "@vite-hub/sync": true,
   "@vite-hub/ui": true,
-  // Browser-only: generated server code never imports it.
   "@vite-hub/web-container": false,
   "@vite-hub/webhooks": true,
   "@vite-hub/workflow": true,
@@ -276,12 +273,6 @@ function frameworkWorkspaceDependencyRuntimeImports(sandboxTaskRuntimeState: str
   }
 }
 
-/**
- * Workspace shell commands need `@vite-hub/shell`, an optional peer that the app installs. Its loader pulls just-bash
- * (about 2 MB) into every Agent server, so keep it only when the app resolves the package from its own root. The Agent,
- * Workflow, and Sandbox Task plugins read `imports` when they generate code. Code generated before this hook keeps
- * the loader, as before.
- */
 function workspaceShellPlugin(imports: FrameworkWorkspaceDependencyRuntimeImports): Plugin {
   return {
     name: "vite-hub/workspace-shell",
@@ -298,17 +289,11 @@ function workspaceShellPlugin(imports: FrameworkWorkspaceDependencyRuntimeImport
   }
 }
 
-/**
- * ViteHub writes generated files to `.vitehub/` while the dev server runs, such as the dev server address, Env types,
- * and generated Nitro plugins. The dev watcher must not see them, or each write starts a reload. The Workspace, Agent,
- * and Auth plugins add the same pattern, so an app that uses none of them gets it here.
- */
 function generatedFilesWatchPlugin(): Plugin {
   return {
     name: "vite-hub/generated-files-watch",
     apply: "serve",
     config(config) {
-      // `watch: null` turns the watcher off. Leave it off.
       if (config.server?.watch === null) return
       const ignored = generatedViteHubWatchIgnoredAddition(config.server?.watch?.ignored)
       return ignored && { server: { watch: { ignored } } }
@@ -316,11 +301,9 @@ function generatedFilesWatchPlugin(): Plugin {
   }
 }
 
-// One resolve for the package root. A resolve per export (about 240) took 130 ms of every `vite` start.
 const frameworkPackageRoot = new URL(".", import.meta.resolve(`${frameworkPackageName}/package.json`))
 const envServerRuntimeImport = fileURLToPath(import.meta.resolve("@vite-hub/env/internal/server"))
 
-/** A pattern that matches `specifier` and nothing under it. */
 function exactSpecifier(specifier: string): RegExp {
   return new RegExp(`^${specifier.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`)
 }
@@ -337,15 +320,12 @@ const frameworkProviderImportAliases = Object.fromEntries(
   frameworkExportAliases(importTarget => importTarget.endsWith(".js"))
     .sort(([left], [right]) => right.length - left.length),
 )
-// Exports that are not JavaScript, such as `vite-hub/ui/styles.css`.
 const frameworkAssetImportAliases = Object.fromEntries(frameworkExportAliases(importTarget => !importTarget.endsWith(".js")))
 
 function escapeRegExp(value: string): string {
   return value.replace(/[$()*+.?[\\\]^{|}]/g, "\\$&")
 }
 
-// The dependency resolver answers bare specifiers, such as `vite-hub/kv`, `#vitehub/env/server` and `nitro/app`, and the
-// `vite-hub` files that framework aliases point to. It never answers a relative import or a virtual module.
 const frameworkDependencyIds = [/^[^./\0]/, new RegExp(`^${escapeRegExp(fileURLToPath(frameworkPackageRoot))}`)]
 const blobImports = new RegExp(`^(?:${["vite-hub/blob", frameworkProviderImportAliases["vite-hub/blob"]].filter(id => id !== undefined).map(escapeRegExp).join("|")})$`)
 const disabledWorkspaceBlobId = "\0vite-hub/workspace-blob-disabled"
@@ -356,8 +336,6 @@ function workspaceStoreEntry() {
   return isPackageInstalled("@vite-hub/workspace") ? fileURLToPath(import.meta.resolve("@vite-hub/workspace/blob-database")).replace(/\\/g, "/") : undefined
 }
 
-// Generated server modules import Nitro and H3 by name. An app that lists only vite-hub cannot resolve them from its
-// root without hoisting, so these imports fall back to the Nitro that vite-hub installs, and to that Nitro's H3.
 const nitroImport = /^nitro(?:\/|$)/
 const h3Import = /^h3(?:\/|$)/
 let nitroFallbackImporters: { h3: string, nitro: string } | undefined
@@ -376,7 +354,6 @@ function isGeneratedImporter(importer: string | undefined) {
   return Boolean(normalized && (/(?:^|\/)\.vitehub(?:\/|$)/.test(normalized) || frameworkVirtualImporters.has(normalized)))
 }
 
-/** Stubs the provider drivers that no KV store can use, so a build does not bundle their SDKs. */
 function configureProviderOptionalImportAliases(
   aliases: Record<string, string>,
   options: ViteHubOptions,
@@ -412,23 +389,16 @@ function frameworkDependencyResolver(
     config() {
       const aliases: Record<string, string> = { ...frameworkProviderImportAliases, ...frameworkAssetImportAliases }
       if (!blobEnabled) delete aliases["vite-hub/blob"]
-      // A Vite alias resolves before any plugin. Without one, the import of a facade whose package the app did not
-      // install reaches the optional owner imports plugin, which names the package to install.
       for (const specifier of Object.keys(aliases)) {
         const feature = ownerFacadeFeature(specifier)
         if (feature && !optionalFeaturePackages[feature].every(isPackageInstalled)) delete aliases[specifier]
       }
-      // Each alias matches its specifier alone. A Vite alias given as a string also matches the subpaths under it, so
-      // a subpath the package doesn't export, such as `vite-hub/realtime/nope`, would load `dist/realtime.js/nope`
-      // instead of failing as not exported.
       return {
         resolve: {
           alias: Object.entries(aliases).map(([specifier, replacement]) => ({ find: exactSpecifier(specifier), replacement })),
         },
       }
     },
-    // Vite closes the plugins when the dev server stops and when a build ends. Nuxt closes its Vite server before it
-    // reloads the app. The next start must see the packages that the app installed or removed in the meantime.
     closeBundle() {
       forgetPackageChecks()
     },
@@ -461,7 +431,6 @@ function frameworkDependencyResolver(
         if (!isGeneratedImporter(importer)) return
         const nitroFallbackImporter = getNitroFallbackImporter(id)
         if (nitroFallbackImporter) {
-          // Only this branch is asynchronous, so the other imports keep resolving, and throwing, synchronously.
           const options = { ...resolveOptions, skipSelf: true }
           return this.resolve(id, importer, options).then(resolved => resolved ?? this.resolve(id, nitroFallbackImporter, options))
         }
@@ -766,7 +735,6 @@ function queueConfigObject(queue: ViteHubOptions["queue"]): Exclude<QueueOptions
   return isPlainObject(queue) ? queue : undefined
 }
 
-/** The local and Postgres drivers run only on the Node host. */
 function assertNodeQueueDriver(driver: string | undefined, host: ViteHubHost): void {
   if ((driver === "local" || driver === "postgres") && host !== "node") {
     throw viteHubErrorDiagnostics.VITE_HUB_R0141({ message: `[vitehub] queue.driver "${driver}" works with the "node" host only. The "${host}" host uses its own Queue. Remove queue.driver, or use the "node" host.` })
@@ -848,7 +816,6 @@ function requiredCloudflareSecretNames(registry: EnvRuntimeRegistry): string[] {
     const entry = cloneRecord(value)
     const source = cloneRecord(entry.source)
     if (source.kind === "env" && typeof source.name === "string") {
-      // Wrangler cannot express alternatives, including canonical and conventional names.
       const sources = Array.isArray(source.names) ? source.names : [source.name]
       if (
         entry.required === true
@@ -866,7 +833,6 @@ function requiredCloudflareSecretNames(registry: EnvRuntimeRegistry): string[] {
   return [...names]
 }
 
-/** The host variable names of each env-backed Server Env declaration, for `deployment.json`. Never values. */
 function deploymentEnvEntries(registry: EnvRuntimeRegistry): DeploymentEnvEntry[] {
   return describeServerEnv(deploymentServerEnvRegistry(registry)).entries.flatMap(entry => entry.source === "env" && entry.names
     ? [{ ...(entry.path ? { path: entry.path } : {}), names: entry.names, required: entry.required, secret: entry.secret, hasDefault: entry.hasDefault }]
@@ -919,7 +885,6 @@ function shellQuote(value: string): string {
   return `'${value.replaceAll("'", `'\\''`)}'`
 }
 
-/** A path relative to the output directory, starting with `./` outside shell quotes so Nitro's deploy --prebuilt rewrite can rebase it. */
 function outputRelativeArgument(outputDir: string, file: string): string {
   const path = relative(outputDir, file).replaceAll("\\", "/")
   return /^[\w./-]+$/.test(path) ? `./${path}` : `./${shellQuote(path)}`
@@ -995,9 +960,6 @@ function deploymentNitroModule(
       applyCloudflareNodeCompatOptOut(nitro.options.cloudflare ??= {}, nitro.options.rootDir)
     }
     if (plan.host === "cloudflare" && nitro.options.cloudflare?.deployConfig !== false && !isDeployCommandOwned()) {
-      // Nitro's `--cwd ./` relies on the `.wrangler/deploy` redirect in the project root, which a copied output lacks and a parent Wrangler config breaks.
-      // `--cwd` into the server directory fails once that redirect exists, so name the config file.
-      // Remove when Nitro fixes its deploy command (https://github.com/nitrojs/nitro/issues/5147).
       const config = outputRelativeArgument(nitro.options.output.dir, join(nitro.options.output.serverDir, "wrangler.json"))
       nitro.options.commands.deploy = `npx wrangler deploy --config ${config}${sandboxTaskRequested ? " --containers-rollout=gradual" : ""}`
     }
@@ -1008,7 +970,6 @@ function deploymentNitroModule(
         const plugins = Array.isArray(bundler.plugins) ? bundler.plugins : bundler.plugins ? [bundler.plugins] : []
         bundler.plugins = [...plugins, denoServerPackagesPlugin((packages) => { serverPackages = packages })]
       }
-      // Nitro passes the configuration for its resolved builder.
       nitro.hooks.hook("build:config", (_nitro, config) => addPackagesPlugin(config.rolldown ?? config.rollup))
     }
     if (plan.host === "cloudflare") {
@@ -1025,7 +986,6 @@ function deploymentNitroModule(
     nitro.hooks.hook("compiled", async () => {
       const outputDir = nitro.options.output.dir
       const rootDir = nitro.options.rootDir
-      // Nitro concatenates the project's Wrangler arrays with the generated ones, so a binding both declare appears twice.
       if (plan.host === "cloudflare") {
         await addCloudflareVars(nitro.options.output.serverDir, cloudflareVars())
         await collapseWranglerConfigFile(nitro.options.output.serverDir)
@@ -1053,8 +1013,6 @@ function deploymentNitroModule(
 }
 
 function afterApplicationConfig<T extends Plugin>(plugin: T): T {
-  // Deployment defaults use the root returned by ordinary application config hooks.
-  // Keep the owned primitives after those defaults and before Nitro reads their output.
   const hook = plugin.config
   if (hook) plugin.config = typeof hook === "function"
     ? { handler: hook, order: "post" }
@@ -1062,34 +1020,23 @@ function afterApplicationConfig<T extends Plugin>(plugin: T): T {
   return plugin
 }
 
-/** The `agent.shutdown.drainMs` default of the shutdown budget, which the generated server applies. */
 function agentDrainMs(agent: ViteHubOptions["agent"]): number {
   const drainMs = agent && agent !== true && agent.shutdown ? agent.shutdown.drainMs : undefined
   return typeof drainMs === "number" && Number.isFinite(drainMs) && drainMs >= 0 ? drainMs : 0
 }
 
-/**
- * A Node server has no host cron, so its Schedules run in the Process Runtime unless the app sets `runtime` or chooses
- * another `providerOutput` itself.
- */
 function scheduleOptionsForHost(host: DeploymentPlan["host"], schedule: true | ScheduleOptions): ScheduleOptions {
   const options = schedule === true ? {} : schedule
   if (host !== "node" || options.runtime !== undefined || (options.providerOutput ?? "auto") !== "auto") return options
   return { ...options, runtime: { driver: "process" } }
 }
 
-/** `nitro` and `standalone` hand the wake to the host cron, which a Node server does not have. */
 function assertNodeScheduleWake(schedule: ViteHubOptions["schedule"]): void {
   if (!schedule || schedule === true) return
   if (schedule.providerOutput !== "nitro" && schedule.providerOutput !== "standalone") return
   throw viteHubErrorDiagnostics.VITE_HUB_R0137({ message: `[vitehub] schedule.providerOutput "${schedule.providerOutput}" writes host cron output, but the "node" host has no cron, so this build would never run its Schedules. Remove providerOutput to run them in the server process, or set providerOutput: false to wake them yourself.` })
 }
 
-/**
- * Rejects the former `provider` key of the features whose driver `vitehub()` picks from the host. The host checks run
- * before the owner packages read their options, so without this check a host that has no such service would stop with
- * a host error, and a host that has one would hide the old key.
- */
 function assertNoProviderKey(options: ViteHubOptions): void {
   for (const key of ["queue", "rateLimit", "sandboxTask"] as const) {
     const feature: unknown = options[key]
@@ -1099,18 +1046,11 @@ function assertNoProviderKey(options: ViteHubOptions): void {
   }
 }
 
-/**
- * The Rate Limit driver of a build. On Node, Rate Limit counts in KV when the app enables KV, because KV can use Redis
- * or a Postgres Database that every instance shares. When ViteHub selects `kv` itself, a store that cannot share counts
- * falls back to memory with a warning. An explicit `driver: "kv"` on such a store fails the build.
- */
 function buildRateLimitDriver(plan: DeploymentPlan, options: ViteHubOptions): { driver: "cloudflare" | "kv" | "memory", memoryFallback?: true } {
   const configured = options.rateLimit && options.rateLimit !== true ? options.rateLimit.driver : undefined
-  // Node and Vercel have a KV store with a shared atomic increment (Redis, Postgres, or Upstash). Cloudflare KV has none.
   if (configured === "kv" && plan.host !== "node" && plan.host !== "vercel") {
     throw viteHubErrorDiagnostics.VITE_HUB_R0144({ message: `[vitehub] rateLimit.driver "kv" works with the "node" and "vercel" hosts only. The "${plan.host}" host uses its own Rate Limit. Remove rateLimit.driver, or use the "node" or "vercel" host.` })
   }
-  // An app that sets the driver chooses it itself, also when the host has another one.
   const explicit = explicitRateLimitDriver(options.rateLimit)
   if (explicit) return { driver: explicit }
   const policy = plan.services.rateLimit
@@ -1138,9 +1078,7 @@ function deploymentPlugins(
   const providerOutputGenerations = createProviderDeploymentOutputGenerationState()
   const deploymentEnvPlugin = { current: envPlugin }
   let resolvedPlugins: readonly unknown[] | undefined
-  // Vite's resolved envDir, for `deployment.json`. The CLI reads the stage env files there.
   let resolvedEnvDir: string | false | undefined
-  // The names that primitives read outside Server Env, for `deployment.json`. The Console belongs to this package.
   const contributedEnv = () => [
     ...collectDeploymentEnv(resolvedPlugins, { host: plan.host }),
     ...consoleDeploymentEnv(resolveConsoleOptions(options.console)),
@@ -1172,8 +1110,6 @@ function deploymentPlugins(
         order: "pre",
         handler(config, environment) {
           Reflect.set(config, VITEHUB_DEPLOYMENT_HOST, plan.host)
-          // Owners such as KV need the host before their early config hooks run.
-          // Resource names wait until ordinary plugins have configured the root.
           const nitro = cloneRecord((config as { nitro?: unknown }).nitro)
           if (environment.command === "build" && nitro.preset === undefined) nitro.preset = nitroPreset
           if (environment.command === "build" && plan.host === "cloudflare") nitro.exportConditions = cloudflareExportConditions(nitro.exportConditions)
@@ -1186,16 +1122,12 @@ function deploymentPlugins(
       enforce: "pre",
       nitro: {
         async setup(nitro) {
-          // Keep Nitro's single config load (including dotenv) authoritative.
           const configured = nitro.options._c12.layers?.some(layer =>
             layer.config?.serverDir !== undefined || layer.config?.srcDir !== undefined)
           if (configured) return
           const serverDir = resolve(nitro.options.rootDir, "server") + "/"
           nitro.options.serverDir = serverDir
           if (!nitro.options.scanDirs.includes(serverDir)) nitro.options.scanDirs.unshift(serverDir)
-          // Nitro has already scanned plugins, tasks and modules at this point.
-          // Reuse the pinned Nitro version's scanners to preserve its ignore rules,
-          // task precedence and module loading/deduplication semantics.
           const builderUrl = import.meta.resolve("nitro/builder")
           const { scanAndSyncOptions } = await import(new URL("./_chunks/nitro2.mjs", builderUrl).href)
           const { installModules } = await import(new URL("./_chunks/nitro.mjs", builderUrl).href)
@@ -1214,14 +1146,12 @@ function deploymentPlugins(
         },
       },
       config: {
-        // Resolve identity after ordinary plugins configure the application root.
         order: "post",
         handler(config, environment) {
           const building = environment.command === "build"
           if (isProductionBuild(config, environment)) assertEmailBuildDriver(plan.host, options.email)
           Reflect.set(config, VITEHUB_DEPLOYMENT_HOST, plan.host)
           for (const service of requestedServices) assertHostService(plan, service)
-          // The dev server keeps manual runs working without a wake owner.
           if (building && plan.host === "node") assertNodeScheduleWake(options.schedule)
           const workersBuildsName = plan.host === "cloudflare" ? process.env.WRANGLER_CI_OVERRIDE_NAME : undefined
           const identity = resolveDeploymentIdentity(
@@ -1259,8 +1189,6 @@ function deploymentPlugins(
             setResolvedFeatureOptions(config, "rateLimit", {
               ...rateLimitOptions,
               namespace: name,
-              // Cloudflare Rate Limit bindings exist only in the built wrangler.json, so the dev server keeps the owner
-              // default for `serve`: one in-memory limiter.
               ...building ? buildRateLimitDriver(plan, options) : { driver: "memory" },
             })
           }
@@ -1286,8 +1214,6 @@ function deploymentPlugins(
             const wasm = cloneRecord(nitro.wasm)
             if (wasm.lazy === undefined) wasm.lazy = true
             nitro.wasm = wasm
-            // workerd reads every export of the Worker entry as a handler and refuses to start on a shared value, such as
-            // a number that another chunk imports from the entry. Keep shared values in internal chunks.
             const rollupConfig = cloneRecord(nitro.rollupConfig)
             if (rollupConfig.preserveEntrySignatures === undefined) nitro.rollupConfig = { ...rollupConfig, preserveEntrySignatures: "strict" }
             if (building) nitro.modules = [...(Array.isArray(nitro.modules) ? nitro.modules : []), cloudflareEntryExportsModule]
@@ -1295,9 +1221,7 @@ function deploymentPlugins(
             const wrangler = cloneRecord(cloudflare.wrangler)
             if (cloudflareNames?.worker) wrangler.name = cloudflareNames.worker
             else if (typeof wrangler.name !== "string") wrangler.name = cloudflareResourceScope(name)
-            // Nitro reads the project wrangler file from its root, which is the Vite root. Its keys lose to this config.
             const project = readProjectWranglerConfig(resolve(config.root ?? process.cwd()))
-            // Workers keep no logs without `observability`. An explicit value in either config wins, also `enabled: false`.
             if (wrangler.observability === undefined && project?.observability === undefined) wrangler.observability = { enabled: true }
             if (building && typeof options.publicUrl === "string") {
               Object.assign(wrangler, cloudflareCustomDomainConfig(normalizePublicUrl(options.publicUrl), wrangler, project))
@@ -1332,7 +1256,6 @@ function deploymentPlugins(
           const providerConflict = findProviderHostConflict(plan.host)
           if (providerConflict) {
             const diagnostic = viteHubErrorDiagnostics.VITE_HUB_HOST_PROVIDER_CONFLICT({ detected: providerConflict.host, host: plan.host, variable: providerConflict.variable })
-            // A production build for the wrong host deploys output that the provider cannot run.
             if (building) throw diagnostic
             if (!providerConflictWarned) console.warn(formatDiagnostic(diagnostic))
             providerConflictWarned = true
@@ -1353,7 +1276,6 @@ function deploymentPlugins(
                 conditions: [],
                 define: {},
                 extensions: [],
-                // Nuxt does not run the deployment output plugin's configResolved hook, so read the plugins here.
                 hasScheduleIntegration: (config.plugins as readonly unknown[] | undefined)?.flat(Infinity)
                   .some(plugin => isRecordOrFunction(plugin) && plugin.name === "@vite-hub/schedule/vite") ?? false,
                 mainFields: [],
@@ -1377,13 +1299,11 @@ function deploymentPlugins(
             const cloudflareVars = () => {
               const envPlugin = deploymentEnvPlugin.current
               if (plan.host !== "cloudflare" || !options.cloudflare?.vars || !envPlugin) return []
-              // Read the build environment the way the Env plugin does, so `.env.development` never applies.
               const buildEnv = { ...loadAllEnv(loadEnv, environment.mode, envPlugin.api.resolveProjectRoot(viteRoot)), ...process.env }
               return cloudflareServerEnvVars(deploymentServerEnvRegistry(envPlugin.api.getServerEnvRegistry()), buildEnv)
             }
             const deploy = resolveDeployManifest({ deploy: options.deploy, health: options.health, publicUrl: typeof options.publicUrl === "string" ? normalizePublicUrl(options.publicUrl) : undefined })
             if (deploy?.indexNow) {
-              // The key file is a static file at the site root, such as `/3f2a....txt`.
               const dir = writeIndexNowKeyFile(resolveViteHubGeneratedRoot(config), deploy.indexNow.key)
               const publicAssets = Array.isArray(nitro.publicAssets) ? nitro.publicAssets : []
               nitro.publicAssets = [...publicAssets.filter(asset => cloneRecord(asset).dir !== dir), { baseURL: "/", dir, maxAge: 3600 }]
@@ -1442,9 +1362,7 @@ function deploymentPlugins(
         }),
       },
       config(config) {
-        // Nuxt replays config for separate Nitro builds without running Vite configResolved.
         if ((config as { [VITEHUB_NITRO_CONFIG_CONTEXT]?: boolean })[VITEHUB_NITRO_CONFIG_CONTEXT] === true) {
-          // Widen first: flattening Vite's recursive PluginOption type is too deep for TypeScript.
           const plugins: readonly unknown[] | undefined = config.plugins
           resolvedPlugins = plugins?.flat(Infinity)
         }
@@ -1516,7 +1434,6 @@ function deploymentPlugins(
   ]
 }
 
-/** The Rate Limit driver that the app sets, or `undefined` when ViteHub selects it from the host. */
 function explicitRateLimitDriver(options: unknown): "cloudflare" | "memory" | undefined {
   const driver = cloneRecord(options).driver
   return driver === "cloudflare" || driver === "memory" ? driver : undefined
@@ -1535,7 +1452,6 @@ function hostBlobOptions(
 ): BlobOptions {
   if (hasExplicitBlobStore(options)) return options as BlobOptions
   const configured = options && typeof options === "object" ? options : {}
-  // NuxtHub's `S3_*` variables select a bucket before the host, so Blob infers the store from env.
   if (requireOptionalOwner(ownerModules.blobVite, "blob").hasS3BlobEnv(process.env)) return configured
   const fromHost = (blob: Exclude<BlobOptions, false>) => {
     hostBlobConfigs.add(blob)
@@ -1567,10 +1483,8 @@ function publicUrlPlugin(publicUrl: ViteHubOptions["publicUrl"], signedConsole: 
   return {
     name: "vite-hub/public-url",
     nitro: packageLoading.nitro,
-    // `channels sync` and `channels history` use one public origin as their default `--url`.
     ...(typeof publicUrl === "string" ? { vitehub: { cli: () => ({ namespaces: [], publicUrl: normalizePublicUrl(publicUrl) }) } } : {}),
     config(config, { command }) {
-      // A development server uses the request origin, never `VITEHUB_PUBLIC_URL`, unless a signed Console needs the configured one.
       const development = command !== "build"
       if (publicUrl === undefined && !development) return
       let resolved: PublicUrlConfig
@@ -1583,8 +1497,6 @@ function publicUrlPlugin(publicUrl: ViteHubOptions["publicUrl"], signedConsole: 
       }
       else resolved = { url: normalizePublicUrl(publicUrl) }
       const define = JSON.stringify(resolved)
-      // Nuxt can build Nitro outside Vite (`experimental.nitroViteEnvironment: false`). That build reads Nitro
-      // `replace`, not Vite `define`. Change the replayed Nitro config in place, as Vite concatenates returned arrays.
       if ((config as { [VITEHUB_NITRO_CONFIG_CONTEXT]?: boolean })[VITEHUB_NITRO_CONFIG_CONTEXT] === true) {
         const host = config as { nitro?: Record<string, unknown> }
         const nitro = host.nitro ?? {}
@@ -1595,8 +1507,6 @@ function publicUrlPlugin(publicUrl: ViteHubOptions["publicUrl"], signedConsole: 
       return { define: { __VITEHUB_PUBLIC_URL__: define } }
     },
     configEnvironment(name, config, env) {
-      // The shared URL helper reads the public URL and app base defines, so server code must inline it.
-      // In `vite dev`, Nitro loads it with Node, and the dev defines plugin sets the same values as globals.
       if (!isServerEnvironment(name, config) || packageLoading.configureEnvironment(name, env)) return
       const noExternal = addRuntimeNoExternal(config.resolve?.noExternal)
       if (noExternal) return { resolve: { noExternal } }
@@ -1604,7 +1514,6 @@ function publicUrlPlugin(publicUrl: ViteHubOptions["publicUrl"], signedConsole: 
   }
 }
 
-// Vite Doctor reads `api.doctor` from installed plugins and loads the extension only during a Doctor Run.
 function doctorPlugin(): Plugin {
   return {
     name: "vite-hub/doctor",
@@ -1616,24 +1525,13 @@ function doctorPlugin(): Plugin {
   }
 }
 
-/**
- * The ViteHub plugin list. When `server/content.ts` selects the `cms` preset of `@vite-hub/cms` and `database`,
- * `blob`, or `workspace` is unset, ViteHub turns that feature on. When it imports `github()` and `kv` is unset, ViteHub
- * turns KV on for the head commits of the Sources. See `withCmsPresetPlugins()`.
- */
-/** Builds the ViteHub plugin list for one resolved feature configuration. */
 function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boolean, layerAliases?: Readonly<Record<string, string>>): PluginOption[] {
   if (!options || typeof options !== "object") throw viteHubErrorDiagnostics.VITE_HUB_R0085({ message: "vitehub() requires an options object." })
   assertNoProviderKey(options)
   const host = resolveBuildHost(options.host)
-  // Keep `false`: it turns the Console off, and unset keeps the development operation RPC.
   options = withConnectionsDatabase(withDataDir({ ...options, host, console: options.console === false ? false : resolveConsoleOptions(options.console) }))
   const configuredConsole = resolveConsoleOptions(options.console)
   const plan = resolveDeploymentPlan(host)
-  // Cloudflare has no durable local filesystem. Treat the shorthand database
-  // option as the host-native D1 driver so implicit databases (for example,
-  // the one enabled by Connections) are provisioned and bound like explicit
-  // D1 configurations.
   if (plan.host === "cloudflare" && options.database === true) options = { ...options, database: { driver: "cloudflare" } }
   if (plan.host === "vercel" && options.rateLimit && !explicitRateLimitDriver(options.rateLimit)) {
     if (options.kv === false) {
@@ -1668,8 +1566,6 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
   const logs = options.logs === true ? {} : options.logs || undefined
   const telemetry = Boolean(observabilityOptions.service)
   const workflowEnabled = Boolean(options.workflow)
-  // The packages of these features are optional peers. One error lists every package that the app must add, also the
-  // SDKs that the host or a provider adds, such as `@vercel/functions` for Workflow on Vercel.
   const enabledFeatures = ([
     ["agent", options.agent || telemetry],
     ["auth", options.auth],
@@ -1679,11 +1575,9 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
     ["comments", options.comments],
     ["console agents", configuredConsole && options.agent],
     ["connections", options.connections],
-    // `withConnectionsDatabase()` turns `database` on for Connections, so name the feature that the app enabled.
     ["database", options.database && !options.connections],
     ["email", options.email],
     ["i18n", options.i18n],
-    // `cache: { driver: "kv" }` stores the cache in KV.
     ["kv", options.kv || (options.cache && options.cache !== true && options.cache.driver === "kv")],
     ["queue", queueEnabled && plan.services.queue.supported],
     ["rateLimit", options.rateLimit],
@@ -1705,14 +1599,11 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
     ? Object.keys(resolvedConsoleBlob.stores || { default: resolvedConsoleBlob.store })
     : []
   const consoleSections = resolveConsoleSectionIds({ ...options, env: options.env !== false, blob: blobEnabled, sandboxTask: sandboxTaskEnabled })
-  // `.template.md` imports work when the app installed `@vite-hub/markdown-template`.
   const plugins: unknown[] = [nuxtLayersPlugin(), doctorPlugin(), viteHubHintsPlugin(), ...markdownTemplateVite ? [markdownTemplateVite.hubMarkdownTemplate()] : []]
   const requestedServices: HostSelectedService[] = []
   if (options.blob !== undefined && options.blob !== false && !hasExplicitBlobStore(options.blob)) requestedServices.push("blob")
   if (queueEnabled) requestedServices.push("queue")
-  // An app that sets `rateLimit.driver` chooses the driver itself, so the host does not need to provide one.
   if (options.rateLimit && !explicitRateLimitDriver(options.rateLimit)) requestedServices.push("rateLimit")
-  // The host selects the Sandbox, unless an explicit driver is not the host's own, such as Vercel Sandbox on Node.
   const hostSandbox = plan.services.sandbox
   if (options.sandboxTask && (options.sandboxTask === true || !options.sandboxTask.driver || (hostSandbox.supported && options.sandboxTask.driver === hostSandbox.driver))) requestedServices.push("sandbox")
   const manifestServices = hasExplicitBlobStore(options.blob)
@@ -1728,7 +1619,6 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
     ? undefined
     : hubEnv({
         ...options.env,
-        // Declared here so the Console Env page shows it, and the observability plugin reads it at startup.
         ...(observabilityOptions.posthog ? { server: { ...options.env ? options.env.server : undefined, observability: { posthog: { apiKey: observabilityOptions.posthog.apiKey } } } } : {}),
         runtimeImports: {
           secret: "vite-hub/env",
@@ -1752,7 +1642,6 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
   if (envPlugin) plugins.push(forgeServerEnvPlugin())
   const providerImportAliases: Record<string, string> = {}
   const configuredKV = options.kv && options.kv !== true ? options.kv : undefined
-  // hubKV() gets the preset only when `kv` is enabled; through the cache alone, it infers the host from env.
   const kvHosting = options.kv ? plan.nitroPreset : undefined
   configureProviderOptionalImportAliases(providerImportAliases, options, configuredKV, kvHosting)
   const workspaceDependencyRuntimeImports = frameworkWorkspaceDependencyRuntimeImports(
@@ -1766,7 +1655,6 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
     const databaseRuntimeImports = new Map<string, string>()
     for (const specifier of ["vite-hub/database", "@vite-hub/database", "@vite-hub/database/runtime/registry"]) {
       databaseRuntimeImports.set(specifier, specifier)
-      // Vite applies the framework alias first, so resolveId can receive the facade path.
       const facade = frameworkProviderImportAliases[specifier]
       if (facade) databaseRuntimeImports.set(facade, specifier)
     }
@@ -1776,7 +1664,6 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
   if (plan.host === "cloudflare") plugins.push(cloudflareShSyntaxPlugin(), cloudflarePkceChallengePlugin(), cloudflareRedirectsFileVitePlugin())
   plugins.push(frameworkDependencyResolver(options, envPlugin, providerImportAliases, blobEnabled, configuredKV, kvHosting))
 
-  // `logs: true` fills its buffer from Evlog. `logs: { source }` reads an existing pipeline, so it starts no logger.
   const evlogRegistered = Boolean(observability) || Boolean(logs && !("source" in logs))
   if (observabilityOptions.papercuts && !(configuredConsole && options.agent)) {
     throw viteHubErrorDiagnostics.VITE_HUB_R0127({ message: "[vitehub] observability.papercuts stores reports in the Console invocation journal. Enable agent and console." })
@@ -1803,8 +1690,6 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
   if (options.webContainer) plugins.push(requireOptionalOwner(ownerModules.webContainerVite, "webContainer").webContainerVitePlugin(options.webContainer))
   plugins.push(staleChunkReloadVitePlugin())
 
-  // Without a `console` option, `vite dev` serves the operation RPC and the development Setup page.
-  // `console: false` turns the RPC off.
   const devOperationsOnly = options.console === undefined
   const runtimeCapabilityImports = {
     blob: blobEnabled ? "vite-hub/blob" : false,
@@ -1812,9 +1697,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
     console: configuredConsole || devOperationsOnly ? generatedModules.consoleAgent : false,
     db: options.database ? "@vite-hub/database/runtime/registry" : false,
     i18n: options.i18n ? "vite-hub/i18n/server" : false,
-    // The `page()` Capability reaches the page through Realtime.
     realtime: options.realtime ? "vite-hub/realtime/agent" : false,
-    // The Email capability exists only when the app configures Email, and KV only when the app installed its package.
     ...emailVite && options.email ? { email: "vite-hub/email" } : {},
     ...kvVite ? { kv: "vite-hub/kv" } : {},
   } satisfies Record<string, false | string>
@@ -1878,7 +1761,6 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
 
   if (options.auth) {
     plugins.push(requireOptionalOwner(ownerModules.authVite, "auth").hubAuth(
-      // `true` comes from `server/auth.ts`. `hubAuth()` fails for the removed object form with its move fix.
       options.auth === true ? undefined : options.auth,
       {
         databaseDisabled: options.database === false,
@@ -1898,7 +1780,6 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
     plugins.push(afterApplicationConfig(requireOptionalOwner(sandboxTaskVite, "sandboxTask").hubSandboxTask(sandboxTaskPluginOptions as SandboxTaskOptions)))
   }
   if (options.agent) {
-    // The generated plugin installs the journal, with the Console on or off, so the Console only reads it.
     const { invocations: _invocations, ...agentOptions } = options.agent === true ? {} : options.agent
     if (defaultInvocations !== false || options.database) {
       plugins.push(afterApplicationConfig(agentInvocationsVitePlugin({
@@ -1918,7 +1799,6 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
       providerImportAliases,
       runtimeCapabilityImports: {
         ...runtimeCapabilityImports,
-        // Present only with the Auth plugin. It reads users only for Actors that authenticated() resolved.
         auth: "vite-hub/auth/agent",
       },
       workflowModules: workflowEnabled ? { index: "vite-hub/workflow", state: requireOptionalOwner(workflowVite, "workflow").workflowRuntimeModule("state") } : false,
@@ -1938,7 +1818,6 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
     plugins.push(afterApplicationConfig(requireOptionalOwner(blobVite, "blob").hubBlob(configuredBlob, { importBase: "vite-hub/blob", presetDriver: blob => Boolean(blob && hostBlobConfigs.has(blob)) })))
   }
   if (options.email) {
-    // `email: true` uses the host provider, or `log` in `vite dev` on a host without one.
     const emailOptions = options.email === true ? { driver: defaultEmailDriver(plan.host) } : options.email
     plugins.push(requireOptionalOwner(emailVite, "email").hubEmail({
       ...emailOptions,
@@ -1949,9 +1828,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
     } as EmailOptions))
   }
   else if (emailVite) plugins.push(emailVite.hubEmailOptionalPeerResolver())
-  // A KV cache also needs the owner plugin when no KV options were set.
   if (options.kv || (options.cache && options.cache !== true && options.cache.driver === "kv")) {
-    // hubKV() infers the driver itself, because development keeps inferred stores local unless they set `remote: true`.
     plugins.push(requireOptionalOwner(kvVite, "kv").hubKV(configuredKV, { ...(kvHosting ? { hosting: kvHosting } : {}), databaseImport: "@vite-hub/database/runtime/registry" }))
   }
   else if (kvVite) plugins.push(kvVite.hubKVOptionalPeerResolver())
@@ -1987,16 +1864,11 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
       kvImport: "vite-hub/kv",
     } as RateLimitOptions & { kvImport: string })))
   }
-  // Comments in `server/comments.ts`, or with the `comments` option: threads in the Database, the overlay on pages in
-  // comment mode, and page presence rooms where Realtime has an authority. Inert without either, and absent without its
-  // package.
   const commentsPlugin = options.comments === false ? undefined : ownerModules.commentsVite?.hubComments({
     ...options.comments === true ? {} : options.comments,
     enabled: Boolean(options.comments),
     auth: Boolean(options.auth),
-    // Attachments go to the app's Blob store.
     blob: blobEnabled,
-    // Guest writes count in Rate Limit when its KV store is shared, as Forms messages do.
     rateLimit: Boolean(options.rateLimit) && buildRateLimitDriver(plan, options).driver === "kv",
     imports: {
       auth: generatedModules.commentsRuntimeAuth,
@@ -2013,15 +1885,10 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
   })
   if (options.realtime) {
     plugins.push(requireOptionalOwner(ownerModules.realtimeVite, "realtime").hubRealtime({
-      // Rooms of this app stay apart from other apps on the same Redis or Postgres.
       ...(options.name ? { namespace: options.name } : {}),
       ...(options.realtime === true ? {} : options.realtime),
-      // The Postgres bus borrows the client of a Postgres Default Database.
       databaseImport: "@vite-hub/database/runtime/registry",
       importBase: "vite-hub/realtime",
-      // Content edits Markdown documents live, and Comments shows who is on a page, where Realtime has a room authority.
-      // Other hosts keep one Content editor at a time and show comments without presence. Agents get a room for each
-      // page, which the `page()` Capability asks.
       contribute: async (context) => {
         const [content, comments, agentPages] = await Promise.all([
           ownerModules.contentVite?.contributeContentRealtime({
@@ -2060,7 +1927,6 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
       providerImportAliases,
       includeUserAppEntry: true,
       workspaceDependencyRuntimeImports,
-      // With the Agent, Workspace may be installed only as an Agent dependency, so the Agent hands out its path.
       workspaceRuntimeModule: options.agent ? requireOptionalOwner(ownerModules.agentVite, "agent").agentRuntimeModule("internal/workspace/runtime") : "vite-hub/workspace/runtime",
       },
     ))
@@ -2088,21 +1954,14 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
       : false,
     contentImportBase: "vite-hub/content",
     importBase: "vite-hub/source",
-    // A `github()` Source prewarms the pages of each push through the `vitehub-content-prewarm` Queue.
     queue: Boolean(options.queue) && plan.services.queue.supported && plan.host !== "vercel",
     queueImport: "vite-hub/queue",
   })
   plugins.push(sourcePlugin)
-  // Adds the `vitehub content` commands, the Content operations, and the Content inspector. Inert without server/content.ts.
-  // The app installs only `vite-hub`, so the KV and snapshot registrations that it adds to server/content.ts import
-  // `vite-hub/content` and `vite-hub/kv`. `kvImport` is an internal Content option.
   if (ownerModules.contentVite) {
     const contentOptions = { importBase: "vite-hub/content", kvImport: "vite-hub/kv" }
     plugins.push(ownerModules.contentVite.hubContent(contentOptions))
   }
-  // Forms in `server/forms/<name>.ts`: one route for each, submissions in the Database, email with Email, the user
-  // with Auth, and the message counts in Rate Limit when its KV store is shared. Inert without the folder, and absent
-  // without its package.
   if (ownerModules.formsVite) plugins.push(ownerModules.formsVite.hubForms({
     database: Boolean(options.database),
     email: Boolean(options.email),
@@ -2118,8 +1977,6 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
       rateLimit: "vite-hub/rate-limit",
     },
   }))
-  // Sync in `server/sync/<name>.ts`: one route for each, the change log in the Database, and the user with Auth. Inert
-  // without the folder, and absent without its package.
   if (ownerModules.syncVite) plugins.push(ownerModules.syncVite.hubSync({
     database: Boolean(options.database),
     auth: Boolean(options.auth),
@@ -2131,8 +1988,6 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
       auth: "vite-hub/auth/server",
     },
   }))
-  // Reads the `cms` preset and contributes its Workspace, Database tables, and, when the app has none, the default
-  // Database. Inert without the preset.
   if (ownerModules.cmsVite) plugins.push(ownerModules.cmsVite.hubCms({
     imports: {
       blobDatabase: "vite-hub/workspace/blob-database",
@@ -2143,8 +1998,6 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
   }))
   if (commentsPlugin) plugins.push(commentsPlugin)
   else if (options.comments === false) plugins.push(commentsOffPlugin())
-  // Webhooks in `server/webhooks/<name>.ts`: deliveries in the Default Database, sent through the `vitehub-webhooks`
-  // Queue that the plugin contributes. Inert without the folder, and absent without its package.
   if (ownerModules.webhooksVite) plugins.push(ownerModules.webhooksVite.hubWebhooks({
     database: Boolean(options.database),
     queue: Boolean(options.queue) && plan.services.queue.supported,
@@ -2161,16 +2014,11 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
   }))
   if (!ownerModules.commentsVite || !ownerModules.contentVite || !ownerModules.cmsVite || !ownerModules.formsVite || !ownerModules.webhooksVite || !ownerModules.syncVite) plugins.push(optionalOwnerEntriesPlugin({ database: options.database !== false }))
   plugins.push(optionalOwnerImportsPlugin())
-  // Nitro tasks in `server/tasks/`, listed and run with `vitehub task`.
   plugins.push(viteHubTaskPlugin())
-  // `vitehub cache` and the Console Cache section read Nitro's `cache` mount.
   if (options.cache) plugins.push(viteHubCachePlugin())
-  // The skills of `server/skills.ts`, listed and turned on and off with `vitehub served-skills` and the Console.
   plugins.push(viteHubServedSkillsPlugin())
-  // A Node server prints where each primitive keeps its state, and fails at boot when several instances would split it.
   if (plan.host === "node") plugins.push(viteHubDurabilityPlugin(options.node))
   if (plan.host === "node" && options.node?.eventLoopWarning !== false) plugins.push(viteHubEventLoopPlugin(options.node?.eventLoopWarning))
-  // Lets request-scoped checks, such as Content preview, keep a request out of Nitro's cache.
   plugins.push(nitroCacheBypass())
   plugins.push(viteHubTypesPlugin({
     additionalProjectRoots: [options.connections, options.schedule]
@@ -2183,8 +2031,6 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
     ],
     prepareSources: sourcePlugin.api.prepareSources,
   }))
-  // Nitro is the host output. These plugins run its config hooks after ViteHub's, whether `vitehub()` includes Nitro
-  // or the app adds `nitro()` itself.
   if (envPlugin) plugins.push(afterApplicationConfig(envPlugin))
   plugins.push(...nitroOrderPlugins())
   // SAFETY: Each branch above contributes Vite-compatible plugins or nested plugin options.
@@ -2197,9 +2043,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
  */
 export function viteHubPlugins(options: ViteHubOptions, reportVersionError = true, layerAliases?: Readonly<Record<string, string>>): PluginOption[] {
   assertViteHubOptions(options, "`vitehub()`")
-  // Wrap each plugin list before the CMS preset variants switch between them, so every selected variant prints.
   const create = (resolved: ViteHubOptions) => withCmsPresetPlugins(withComments(resolved), variant => withPrintedDiagnostics(createViteHubPlugins(variant, reportVersionError, layerAliases)))
-  // A framework integration that knows the project root, such as Nuxt, resolves the Definition features itself.
   if (featureOptionsResolved(options)) return create(options)
   const project = { projectRoot: resolveViteHubProjectRoot(process.cwd()), viteRoot: process.cwd() }
   const earlyOptions = { ...options, database: false as const }

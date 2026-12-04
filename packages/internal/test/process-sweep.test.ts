@@ -6,10 +6,8 @@ import { describe, expect, it } from "vitest"
 
 import { stopMarkedProcesses } from "../src/process-sweep.ts"
 
-// A killed orphan can stay a zombie until its new parent reaps it.
 const running = (pid: number) => readFile(`/proc/${pid}/stat`, "utf8").then(stat => !/\) Z /.test(stat), () => false)
 
-// The sleep runs in its own session, outside the process group of the shell that started it.
 async function startDetachedSleep(env: NodeJS.ProcessEnv): Promise<number> {
   const child = spawn("sh", ["-c", "setsid sh -c 'echo $$; exec sleep 600 >/dev/null' &"], { env, stdio: ["ignore", "pipe", "ignore"] })
   let output = ""

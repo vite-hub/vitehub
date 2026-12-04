@@ -9,7 +9,6 @@ import type { Plugin } from "vite"
 
 import { vitehub } from "../src/index.ts"
 
-/** The management handler that the Connections plugin writes for one `vitehub()` config in `vite dev`. */
 async function developmentHandler(options: Parameters<typeof vitehub>[0]): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), "vitehub-connections-api-"))
   try {

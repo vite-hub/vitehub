@@ -104,7 +104,6 @@ describe("Logs host integration", () => {
   it("keeps the plugin file untouched when a CLI command loads the same config", async () => {
     const root = await mkdtemp(resolve(".logs-vite-test-"));
     try {
-      // The dev server writes the plugin first. A `vitehub` command then loads the same project while the server watches it.
       const config = await configure(root, {}, "serve");
       const plugin = config.nitro.plugins[0]!;
       const written = new Date("2020-01-01T00:00:00Z");
@@ -153,7 +152,6 @@ describe("Logs host integration", () => {
       const config = await resolveConfig(input, "serve");
       expect(Reflect.get(config, "nitro")).toMatchObject({
         modules: [expect.objectContaining({ name: "evlog" })],
-        // No service: only the Logs plugin, and no `useObservability()` plugin.
         plugins: [resolve(root, ".vitehub/nitro/logs/plugin.mjs")],
       });
       expect(evlog).toHaveBeenLastCalledWith({ redact: true });

@@ -1055,7 +1055,6 @@ describe("Workspace Source Resolution", () => {
     await base.materializeSources?.({ sources: ["docs"] })
     getItem.mockRejectedValue(new Error("provider unavailable"))
 
-    // A pre-migration snapshot has no local file metadata version in its hash.
     const baseFacade = facade(base)
     provideWorkspaceStoreTarget(baseFacade, () => ({ provider }))
     const { workspace } = await createWorkspaceSourceResolutionFacade(baseFacade, definition, {
@@ -1064,7 +1063,6 @@ describe("Workspace Source Resolution", () => {
     })
 
     await expect(workspace.fs.readFile("docs/ready.md")).resolves.toBe("prepared\n")
-    // Local snapshots must attempt replay to persist ownership before reuse.
     expect(getItem).toHaveBeenCalledTimes(provider === "local" ? 2 : 1)
   })
 

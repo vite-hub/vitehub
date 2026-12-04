@@ -1,8 +1,6 @@
 import * as v from "valibot"
 import { isVitehubOwnedPath } from "@vite-hub/internal/owned-paths"
 import { redactInspectionText, redactInspectionValue } from "@vite-hub/internal/inspect"
-// The package imports keep the Nitro module graph on the storage and runtime config that the generated Nitro plugin
-// sets. Relative imports would load a second copy of the runtime state.
 import { blob } from "@vite-hub/blob"
 import { getBlobRuntimeConfig } from "@vite-hub/blob/runtime/state"
 
@@ -120,7 +118,6 @@ export interface BlobOperationInput {
   store?: string
 }
 
-/** The HTTP status that the CLI, the Console, and Agents report for each code of a failed operation. */
 const blobOperationStatus: Readonly<Record<string, number>> = {
   BLOB_CONFLICT: 409,
   BLOB_DISABLED: 409,
@@ -138,7 +135,6 @@ const blobOperationStatus: Readonly<Record<string, number>> = {
 
 const maximumPathnameLength = 1_024
 const base64Pattern = /^[A-Za-z0-9+/]*={0,2}$/
-// Bounds provider calls when many ViteHub-owned objects precede visible ones.
 const maximumListPages = 10
 
 function resolvedStores(config: false | ResolvedBlobModuleOptions): BlobDevStore[] {
@@ -186,7 +182,6 @@ function unwrap<TResult>(result: Result<TResult, BlobErrorCode>): TResult {
   return value
 }
 
-/** Reads the metadata of one blob. Returns `undefined` when the blob does not exist. */
 async function headOrUndefined(storage: BlobStorage, pathname: string): Promise<BlobObject | undefined> {
   return unwrap(await storage.head(pathname)) ?? undefined
 }
@@ -207,9 +202,7 @@ function requirePathname(operation: string, input: BlobOperationInput): string {
   return input.pathname
 }
 
-/** The objects that ViteHub writes for itself, such as media records and Console attachments, are read-only here. */
 function requireWritablePath(operation: string, pathname: string): void {
-  // Match storage normalization: decode once, keeping malformed escapes literal.
   try { pathname = decodeURIComponent(pathname) }
   catch { /* Storage also keeps the original pathname when decoding fails. */ }
   if (!isVitehubOwnedPath(pathname)) return
@@ -219,7 +212,6 @@ function requireWritablePath(operation: string, pathname: string): void {
 function decodeUpload(data: string | undefined): Uint8Array {
   if (data === undefined) throw blobErrorDiagnostics.BLOB_INVALID_INPUT({ problem: "data" })
   if (data.length % 4 !== 0 || !base64Pattern.test(data)) throw blobErrorDiagnostics.BLOB_INVALID_INPUT({ problem: "base64" })
-  // Check the size before decoding, so an oversized request does not allocate the decoded file.
   const size = data.length / 4 * 3 - (data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0)
   if (size > blobDevMaximumUploadBytes) {
     throw blobErrorDiagnostics.BLOB_UPLOAD_TOO_LARGE({ limit: blobDevMaximumUploadBytes, size })
@@ -243,11 +235,8 @@ export async function runBlobOperation(operation: BlobDevOperation, input: BlobO
   }
   catch (error) {
     const code: unknown = Reflect.get(Object(error), "code")
-    // A Result error can come from the copy of nostics in @vite-hub/runtime, so match the code, not the class.
     const status = typeof code === "string" ? blobOperationStatus[code] : undefined
     if (!status || !(error instanceof Error)) throw error
-    // The CLI and the Console read `status` and `statusMessage`. The message names the provider error of a failed
-    // call, and loses the values under secret names.
     const cause = error.cause instanceof Error ? ` ${error.cause.message}` : ""
     throw Object.assign(error, { status, statusMessage: redactInspectionText(`${error.message}${cause}`) })
   }
@@ -270,7 +259,6 @@ async function runOperation(operation: BlobDevOperation, input: BlobOperationInp
       let page = unwrap(await selected.storage.list(listOptions(input.cursor, limit)))
       const blobs = page.blobs.filter(object => visible(object.pathname))
       const folders = new Set((page.folders ?? []).filter(visible))
-      // Hidden entries can leave a page short. Count visible files and folders toward the requested limit.
       for (let pages = 1; input.showVitehub !== true && blobs.length + folders.size < limit && page.hasMore && page.cursor && pages < maximumListPages; pages++) {
         page = unwrap(await selected.storage.list(listOptions(page.cursor, limit - blobs.length - folders.size)))
         blobs.push(...page.blobs.filter(object => visible(object.pathname)))
@@ -304,12 +292,10 @@ async function runOperation(operation: BlobDevOperation, input: BlobOperationInp
       }
       const file = unwrap(await selected.storage.get(pathname))
       if (!file) throw notFound(pathname, selected.name)
-      // A Blob has its own byte size even when the driver's head metadata is missing or stale.
       if (file.size > blobDevMaximumUploadBytes) {
         throw blobErrorDiagnostics.BLOB_DOWNLOAD_TOO_LARGE({ limit: blobDevMaximumUploadBytes, pathname, size: file.size })
       }
       const bytes = new Uint8Array(await file.arrayBuffer())
-      // The head size can be missing or stale, so the bytes that were read have the last word.
       if (bytes.byteLength > blobDevMaximumUploadBytes) {
         throw blobErrorDiagnostics.BLOB_DOWNLOAD_TOO_LARGE({ limit: blobDevMaximumUploadBytes, pathname, size: bytes.byteLength })
       }
