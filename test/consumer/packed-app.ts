@@ -22,7 +22,7 @@ export const consumerNuxt = process.env.VITEHUB_CONSUMER_NUXT === "4.7"
   ? {
       dependencies: { nitro: "3.0.261103-rc", nuxt: "4.7.0" },
       devDependencies: {},
-      overrides: { nitro: "3.0.261103-rc", rolldown: "1.2.19", vite: "8.3.8" },
+      overrides: { nitro: "3.0.261103-rc", rolldown: "1.2.19", rollup: "4.68.8", vite: "8.3.8" },
     }
   : {
       dependencies: { nitro: "3.0.261102-rc", nuxt: "npm:nuxt-nightly@5.0.0-2611031025-9496b7e" },
