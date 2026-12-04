@@ -786,6 +786,59 @@ describe("Realtime writes while a room waits for bus updates", () => {
     return updates
   }
 
+  it("accepts a sync reply with a duplicate pending struct and a browser edit", () => {
+    const [first, second] = remoteUpdates(text => text.insert(0, "a"), text => text.insert(1, "b"))
+    const remote = new Y.Doc()
+    Y.applyUpdate(remote, first!)
+    Y.applyUpdate(remote, second!)
+    const before = Y.encodeStateVector(remote)
+    remote.getText("body").insert(2, "c")
+    const room = new Y.Doc()
+    Y.applyUpdate(room, Y.encodeStateAsUpdate(remote, before))
+    const browser = new Y.Doc()
+    Y.applyUpdate(browser, Y.encodeStateAsUpdate(room))
+    Y.applyUpdate(browser, first!)
+    browser.getText("notes").insert(0, "mine")
+    const encoder = encoding.createEncoder()
+    encoding.writeVarUint(encoder, 0)
+    syncProtocol.writeSyncStep2(encoder, browser, Y.encodeStateVector(room))
+
+    applyRealtimeSyncMessage(encoding.toUint8Array(encoder), room, "browser")
+    expect(room.getText("notes").toString()).toBe("mine")
+    expect(room.getText("body").toString()).toBe("a")
+    Y.applyUpdate(room, second!)
+    expect(room.getText("body").toString()).toBe("abc")
+  })
+
+  it("accepts an update that satisfies only part of a pending delete range", () => {
+    const [first, second, remove] = remoteUpdates(text => text.insert(0, "ab"), text => text.insert(2, "c"), text => text.delete(1, 2))
+    const room = new Y.Doc()
+    Y.applyUpdate(room, remove!)
+    const frame = encodeSyncUpdate(first!)
+
+    expect(() => applyRealtimeSyncMessage(frame, room, "browser", { readOnly: true })).toThrow("read-only")
+    applyRealtimeSyncMessage(frame, room, "browser")
+    expect(room.getText("body").toString()).toBe("a")
+    expect(room.store.pendingDs).not.toBeNull()
+    Y.applyUpdate(room, second!)
+    expect(room.getText("body").toString()).toBe("a")
+    expect(room.store.pendingDs).toBeNull()
+  })
+
+  it("rejects new pending structs inside a gap but accepts updates that resolve existing structs", () => {
+    const updates = remoteUpdates(...["a", "b", "c", "d"].map((char, index) => (text: Y.Text) => text.insert(index, char)))
+    const room = new Y.Doc()
+    Y.applyUpdate(room, Y.mergeUpdates([updates[1]!, updates[3]!]))
+    const gap = encodeSyncUpdate(updates[2]!)
+
+    expect(() => applyRealtimeSyncMessage(gap, room, "browser")).toThrow("depends on state")
+    applyRealtimeSyncMessage(encodeSyncUpdate(updates[0]!), room, "browser")
+    expect(room.getText("body").toString()).toBe("ab")
+    expect(room.store.pendingStructs).not.toBeNull()
+    applyRealtimeSyncMessage(gap, room, "browser")
+    expect(room.getText("body").toString()).toBe("abcd")
+  })
+
   it.each([true, false])("rejects a later update from another instance while the room waits for an earlier one (readOnly %s)", (readOnly) => {
     const updates = remoteUpdates(text => text.insert(0, "a"), text => text.insert(1, "b"), text => text.insert(2, "c"))
     const room = new Y.Doc()

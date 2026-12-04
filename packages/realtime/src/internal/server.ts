@@ -211,9 +211,37 @@ export interface RealtimeSyncOptions {
   protectStatus?: boolean
 }
 
-function pendingState(document: Y.Doc) {
-  const { pendingDs, pendingStructs } = document.store
-  return { ds: pendingDs, structs: pendingStructs && { update: pendingStructs.update, missing: new Map(pendingStructs.missing) } }
+function pendingStructRanges(update: Uint8Array) {
+  const ranges = Y.createDeleteSet()
+  for (const struct of Y.decodeUpdateV2(update).structs) {
+    if (struct instanceof Y.Skip) continue
+    const { client, clock } = struct.id
+    const range = { clock, len: struct.length }
+    const clientRanges = ranges.clients.get(client)
+    if (clientRanges) clientRanges.push(range)
+    else ranges.clients.set(client, [range])
+  }
+  return Y.mergeDeleteSets([ranges]).clients
+}
+
+function hasNewPendingRanges(
+  before: Uint8Array | undefined | null,
+  after: Uint8Array | undefined | null,
+  rangesOf: typeof pendingStructRanges,
+): boolean {
+  if (!after || equalityDeep(before, after)) return false
+  if (!before) return true
+  const existing = rangesOf(before)
+  for (const [client, ranges] of rangesOf(after)) {
+    const known = existing.get(client) ?? []
+    let index = 0
+    for (const { clock, len } of ranges) {
+      let range = known[index]
+      while (range && range.clock + range.len <= clock) range = known[++index]
+      if (!range || range.clock > clock || range.clock + range.len < clock + len) return true
+    }
+  }
+  return false
 }
 
 export function applyRealtimeSyncMessage(data: Uint8Array, document: Y.Doc, origin: unknown, options: RealtimeSyncOptions = {}): Uint8Array | undefined {
@@ -233,10 +261,17 @@ export function applyRealtimeSyncMessage(data: Uint8Array, document: Y.Doc, orig
   try {
     Y.applyUpdate(candidate, Y.encodeStateAsUpdate(document))
     const before = Y.snapshot(candidate)
-    const pending = pendingState(candidate)
+    const pendingDeletes = candidate.store.pendingDs
+    const pendingStructs = candidate.store.pendingStructs?.update
+    const integratedUpdates: Uint8Array[] = []
+    if (pendingStructs || pendingDeletes) {
+      candidate.on("update", (update: Uint8Array) => integratedUpdates.push(update))
+    }
     apply(candidate)
-    const after = pendingState(candidate)
-    if ((after.ds && !equalityDeep(after.ds, pending.ds)) || (after.structs && !equalityDeep(after.structs, pending.structs))) {
+    if (
+      hasNewPendingRanges(pendingStructs, candidate.store.pendingStructs?.update, pendingStructRanges)
+      || hasNewPendingRanges(pendingDeletes, candidate.store.pendingDs, update => Y.decodeUpdateV2(update).ds.clients)
+    ) {
       throw realtimeErrorDiagnostics.REALTIME_WRITE_REJECTED({ problem: "missing-state" })
     }
     if (options.readOnly && !Y.equalSnapshots(before, Y.snapshot(candidate))) {
@@ -247,6 +282,10 @@ export function applyRealtimeSyncMessage(data: Uint8Array, document: Y.Doc, orig
     }
     if (Y.encodeStateAsUpdate(candidate).byteLength > (options.maxStateBytes ?? maxRoomStateBytes)) {
       throw realtimeErrorDiagnostics.REALTIME_DOCUMENT_TOO_LARGE()
+    }
+    if (pendingStructs || pendingDeletes) {
+      if (integratedUpdates.length) Y.applyUpdate(document, Y.mergeUpdates(integratedUpdates), origin)
+      return
     }
   }
   finally {
