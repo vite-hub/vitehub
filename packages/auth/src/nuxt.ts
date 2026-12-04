@@ -7,7 +7,7 @@ import { createEnvImportAliases, hubEnv } from "@vite-hub/env/vite"
 import { addNuxtVueImports, resolveNuxtAuthDiscovery, resolveNuxtServerDirs, resolveViteHubProjectRoot, VITEHUB_NUXT_AUTH_DISCOVERY, VITEHUB_SERVER_DIRS, type NuxtServerDirOptions, type NuxtVueImportContext } from "@vite-hub/internal/build/vite"
 
 import { assertNoCachedPageGuards, assertSignInPagesOpen, type NuxtPageLike } from "./page-guard-cache.ts"
-import { AUTH_VITE_PLUGIN_NAME, createAuthNitroConfig, hubAuth, resolveAuthViteConfig, writeNuxtAuthDefinition } from "./vite.ts"
+import { AUTH_VITE_PLUGIN_NAME, authSchemaModule, authSchemaSpecifiers, createAuthNitroConfig, hubAuth, resolveAuthViteConfig, writeNuxtAuthDefinition } from "./vite.ts"
 
 import { authAbilitiesCandidates } from "./discovery.ts"
 
@@ -213,12 +213,12 @@ export default function hubAuthNuxt(options: AuthNuxtModuleOptions = {}, nuxt?: 
 
   const resolveAuthOptions = () => options.auth
   const resolveAuthConfig = () => {
-    const configRoot = resolve(viteRoot)
-    const serverDirs = resolveNuxtServerDirs(nuxt.options)
-    const authOptions = resolveAuthOptions()
-    const discovery = { serverDirs, layerAliases: nuxtDiscovery.layerAliases }
-    return resolveAuthViteConfig(authOptions, configRoot, discovery)
-      ?? resolveAuthViteConfig(authOptions, resolveViteHubProjectRoot(configRoot), discovery)
+    const root = resolve(nuxt.options.rootDir || process.cwd())
+    return resolveAuthViteConfig(resolveAuthOptions(), resolve(root, viteRoot), {
+      projectRoot: resolveViteHubProjectRoot(root),
+      serverDirs: resolveNuxtServerDirs(nuxt.options),
+      layerAliases: nuxtDiscovery.layerAliases,
+    })
   }
 
   if (options.nitro !== false && !nitroRegistered.has(nuxt)) {
@@ -255,6 +255,11 @@ export default function hubAuthNuxt(options: AuthNuxtModuleOptions = {}, nuxt?: 
 
   // The session bridge and page guard share the discovered Auth path and the sign-in pages of `access`.
   const authConfig = resolveAuthOptions() === false ? undefined : resolveAuthConfig()
+  if (authConfig?.tables) {
+    const schemaAliases = Object.fromEntries(authSchemaSpecifiers.map(specifier => [specifier, authSchemaModule(authConfig)]))
+    nuxt.options.alias = { ...nuxt.options.alias, ...schemaAliases }
+    nuxt.options.nitro = { ...nuxt.options.nitro, alias: { ...nuxt.options.nitro?.alias, ...schemaAliases } }
+  }
   const signIn = authConfig?.access.signIn
   const signInPage = signIn && "provider" in signIn ? null : signIn?.page ?? "/login"
   nuxt.options.runtimeConfig ??= {}

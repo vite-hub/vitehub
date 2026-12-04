@@ -239,7 +239,7 @@ The options of `defineDatabase()`, or an object in them such as `schema`, `cloud
 
 ### DATABASE_INVALID_RELATIONS
 
-The `relations` of a Definition, a Nuxt layer, or a table contribution name a table that the merged database does not hold, or a table that a later Nuxt layer replaced. Drizzle builds SQL from the table objects in the relations, so they must be the tables of the database. Pass `defineRelations()` the same table objects as `schema`. When a layer replaces a table, define the relations of that table in the same layer.
+The `relations` of a Definition, a Nuxt layer, or a table contribution name a table that the merged database does not hold, or a table that a later Nuxt layer replaced. Drizzle builds SQL from the table objects in the relations, so they must be the tables of the database. Pass `defineRelations()` the same table objects as `schema`. When a layer replaces a table, define the relations of that table in the same layer. For a table that a plugin adds, such as an Auth table, pass the table that the plugin exports, not a copy.
 
 ### DATABASE_INVALID_REMOTE
 

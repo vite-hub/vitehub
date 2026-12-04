@@ -129,6 +129,20 @@ describe("mergeDatabaseRelations", () => {
     }))
   })
 
+  it("names the plugin tables when a relation holds a copy of a table that a plugin adds", () => {
+    const copy = sqliteTable("users", { id: integer("id").primaryKey(), name: text("name").notNull() })
+    const part = defineRelationsPart({ posts, users: copy }, r => ({ posts: { author: r.one.users({ from: r.posts.authorId, to: r.users.id }) } }))
+
+    expect(() => mergeDatabaseRelations("default", { posts, users }, [part], [{ users }])).toThrow(expect.objectContaining({
+      code: "DATABASE_INVALID_RELATIONS",
+      fix: "Pass `defineRelations()` the table object that the plugin exports, not a copy that you build.",
+      why: "The relation \"posts.author\" of the database \"default\" targets the table \"users\", but a plugin adds that table to the database, and the relations hold another table object for that key.",
+    }))
+    expect(() => mergeDatabaseRelations("default", { posts, users }, [part], [{ posts }])).toThrow(expect.objectContaining({
+      why: "The relation \"posts.author\" of the database \"default\" targets the table \"users\", but the merged schema holds another table object for that key. A later Nuxt layer replaced the table.",
+    }))
+  })
+
   it("rejects a many-to-many relation whose junction table a later layer replaced", () => {
     const tags = sqliteTable("tags", { id: integer("id").primaryKey() })
     const postTags = sqliteTable("post_tags", { postId: integer("post_id").notNull(), tagId: integer("tag_id").notNull() })
