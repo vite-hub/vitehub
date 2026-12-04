@@ -20478,14 +20478,16 @@ describe("server helpers", () => {
     vi.useFakeTimers()
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined)
     const adapter = createTestChatAdapter()
-    let adapterStarted = false
+    const adapterStarted = deferred<void>()
+    const streamStarted = deferred<void>()
+    const waitUntilTasks: Promise<unknown>[] = []
     let invocationAbortSignal: AbortSignal | undefined
     let invocationTimeout = 18_000
     const agent = defineAgent({
       channels: {
         telegram: telegram({
           adapter: async () => {
-            adapterStarted = true
+            adapterStarted.resolve()
             await new Promise((resolve) => setTimeout(resolve, 10_000))
             return adapter as never
           },
@@ -20504,6 +20506,7 @@ describe("server helpers", () => {
           invocationAbortSignal = input.abortSignal
           return {
             stream: (async function* () {
+              streamStarted.resolve()
               await new Promise(() => undefined)
               yield* []
             })(),
@@ -20514,16 +20517,15 @@ describe("server helpers", () => {
     const handler = createChannelWebhookRouteHandler(agent as never)
 
     try {
-      const response = handler(chatWebhookRequest(91_022), "telegram", {
+      const responseError = handler(chatWebhookRequest(91_022), "telegram", {
         cloudflare: { env: {} },
-        waitUntil: () => undefined,
-      })
-      await vi.waitFor(() => expect(adapterStarted).toBe(true), { interval: 0 })
-      const responseError = response.catch((error) => error)
+        waitUntil: (task) => waitUntilTasks.push(task),
+      }).catch((error) => error)
+      await adapterStarted.promise
 
       await vi.advanceTimersByTimeAsync(10_000)
-      await vi.waitFor(() => expect(invocationAbortSignal).toBeDefined(), { interval: 0 })
-      await vi.advanceTimersByTimeAsync(invocationTimeout)
+      await streamStarted.promise
+      vi.advanceTimersByTime(invocationTimeout)
 
       await expect(responseError).resolves.toMatchObject({
         message: "Chat invocation timed out after 28000ms.",
@@ -20534,6 +20536,7 @@ describe("server helpers", () => {
           message: `Chat invocation timed out after ${invocationTimeout}ms.`,
         }),
       })
+      await Promise.all(waitUntilTasks)
       expect(adapter.postMessage).toHaveBeenCalledWith("telegram:456", timeoutFallbackText)
     } finally {
       consoleError.mockRestore()
