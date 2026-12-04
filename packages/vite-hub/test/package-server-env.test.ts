@@ -119,7 +119,6 @@ describe("Server Env of the provider keys that ViteHub packages read", () => {
     const envPlugin = hubEnv({ server: { email: { apiKey: env({ secret: true, description: "The key of the app.", source: env.source("APP_RESEND_KEY") }) } } })
     const root = await mkdtemp(join(tmpdir(), "vitehub-package-server-env-"))
     roots.push(root)
-    // SAFETY: Vite does not type framework fields such as `nitro`, which ViteHub packages read to find the host.
     const inline = { root, configFile: false, logLevel: "silent", nitro: { preset: "node-server" }, plugins: [hubEmail({ driver: "resend", options: { apiKey: env({ secret: true, source: env.source("RESEND_API_KEY") }) } }), envPlugin as Plugin] } as Parameters<typeof resolveConfig>[0]
     await resolveConfig(inline, "build")
     const registry = envPlugin.api.getServerEnvRegistry()

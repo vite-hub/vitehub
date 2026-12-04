@@ -13,7 +13,6 @@ function publicUrlPlugin(publicUrl: ViteHubOptions["publicUrl"], consoleOptions?
 }
 
 function define(plugin: Plugin, root: string, command: "build" | "serve") {
-  // SAFETY: The plugin reads only the config root and command, which this fixture supplies.
   const hook = plugin.config as (config: { root: string }, env: { command: string }) => { define?: Record<string, string> } | undefined
   return hook({ root }, { command })?.define
 }
@@ -67,7 +66,6 @@ describe("vitehub({ publicUrl })", () => {
   })
 
   it("keeps an existing noExternal: true for server environments", () => {
-    // SAFETY: The hook reads only the environment consumer, resolve options, and command, which this fixture supplies.
     const configEnvironment = publicUrlPlugin(undefined).configEnvironment as (name: string, config: { consumer: string, resolve?: { noExternal?: true | string[] } }, env: { command: string }) => { resolve: { noExternal: unknown } } | undefined
     const hook = (name: string, config: { consumer: string, resolve?: { noExternal?: true | string[] } }) => configEnvironment(name, config, { command: "build" })
     expect(hook("nitro", { consumer: "server", resolve: { noExternal: true } })).toBeUndefined()
@@ -80,7 +78,6 @@ describe("vitehub({ publicUrl })", () => {
   })
 
   it("lets Node load the runtime package in the Nitro environment of vite dev", () => {
-    // SAFETY: The hook reads only the environment consumer, resolve options, and command, which this fixture supplies.
     const configEnvironment = publicUrlPlugin(undefined).configEnvironment as (name: string, config: { consumer: string }, env: { command: string }) => unknown
     expect(configEnvironment("nitro", { consumer: "server" }, { command: "serve" })).toBeUndefined()
     expect(configEnvironment("ssr", { consumer: "server" }, { command: "serve" })).toEqual({ resolve: { noExternal: ["@vite-hub/runtime"] } })

@@ -432,7 +432,6 @@ describe("seo.rss for collections", () => {
         posts: documents({ path: "posts/*.md", url: "/blog/:id", fields: { title: z.string(), description: z.string().optional(), seo: seo() } }),
         data: documents({ path: "data/*.json", url: "/data/:id", fields: { title: z.string() } }),
       },
-      // SAFETY: Some tests pass an invalid option on purpose.
       seo: { site: "https://example.com", rss } as never,
     })
     cleanup.push(() => content.dispose())

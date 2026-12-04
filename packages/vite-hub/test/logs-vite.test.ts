@@ -30,12 +30,10 @@ async function configure(
   const hook = logsVitePlugin(input).config;
   if (typeof hook !== "function") throw new Error("Expected config hook");
   const config = { root, nitro, [VITEHUB_PROJECT_ROOT]: root };
-  // SAFETY: This hook does not read the Vite hook context. Reflect.apply avoids a fictitious host implementation.
   const result = await Reflect.apply(hook, undefined, [
     config,
     { command, mode: command === "build" ? "production" : "development" } satisfies ConfigEnv,
   ]);
-  // SAFETY: The hook installs these Nitro keys; Vite merges any returned config into the mutated input.
   return mergeConfig(config, result ?? {}) as LogsConfig;
 }
 

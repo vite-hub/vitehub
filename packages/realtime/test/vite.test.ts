@@ -13,7 +13,6 @@ const tempDirs: string[] = []
 function hookHandler(hook: unknown): (id: string) => string {
   const handler: unknown = typeof hook === "function" ? hook : Reflect.get(Object(hook), "handler")
   if (typeof handler !== "function") throw new TypeError("Expected a Vite hook.")
-  // SAFETY: The Realtime availability hooks take an id and return module source or a resolved id.
   return handler as (id: string) => string
 }
 
@@ -24,7 +23,6 @@ afterEach(async () => {
 describe("hubRealtime", () => {
   it("rejects the former authority key instead of picking the host driver", async () => {
     const { hubRealtime } = await import("../src/vite.ts")
-    // SAFETY: An app config without types still passes the former key.
     expect(() => hubRealtime({ authority: "redis" } as never)).toThrow(expect.objectContaining({
       code: "REALTIME_RENAMED_AUTHORITY_KEY",
       fix: expect.stringContaining('`realtime: { driver: "redis" }`'),

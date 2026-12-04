@@ -452,7 +452,6 @@ describe("GitHub history commit", () => {
     const base = useWorkspace("content", { mode: "write", definition })
     const invocation = { context: { entries: () => new Map<string, unknown>().entries(), get: () => undefined, has: () => false } }
     const resolved = await createWorkspaceSourceResolutionFacade(base, definition, { invocation, overlay: true })
-    // SAFETY: Source resolution preserves the writable input facade.
     const workspace = resolved.workspace as WritableWorkspaceFacade
     const result = await workspace.history.merge!({ from: "incoming", into: "main" })
     expect(result?.ref).toBe("main")

@@ -25,32 +25,18 @@ export function isWorkflowBoundaryError(error: unknown): boolean {
   if (getViteHubErrorShape(error)) return true
   if (typeof error !== "object" || error === null) return false
 
-  try {
-    return "name" in error && error.name === "AbortError"
-  }
-  catch {
-    return false
-  }
+  return "name" in error && error.name === "AbortError"
 }
 
 export function getWorkflowProviderStatus(error: unknown): number | undefined {
   if (typeof error !== "object" || error === null) return undefined
 
-  try {
-    // SAFETY: The object guard above permits reading only optional unknown status fields.
-    const value = error as { response?: unknown, status?: unknown, statusCode?: unknown }
-    const response = typeof value.response === "object" && value.response !== null
-      // SAFETY: The response object guard above permits reading only its optional unknown status field.
-      ? value.response as { status?: unknown }
-      : undefined
-    const status = value.status ?? value.statusCode ?? response?.status
-    return typeof status === "number" && Number.isInteger(status) && status >= 400 && status <= 599
-      ? status
-      : undefined
-  }
-  catch {
-    return undefined
-  }
+  const status = ("status" in error ? error.status : undefined)
+    ?? ("statusCode" in error ? error.statusCode : undefined)
+    ?? ("response" in error && typeof error.response === "object" && error.response !== null && "status" in error.response ? error.response.status : undefined)
+  return typeof status === "number" && Number.isInteger(status) && status >= 400 && status <= 599
+    ? status
+    : undefined
 }
 
 const maxReasonLength = 200
@@ -61,15 +47,8 @@ const maxReasonLength = 200
  */
 export function getWorkflowProviderReason(error: unknown): string | undefined {
   if (typeof error !== "object" || error === null) return undefined
-  let name: unknown
-  let message: unknown
-  try {
-    name = Reflect.get(error, "name")
-    message = Reflect.get(error, "message")
-  }
-  catch {
-    return undefined
-  }
+  const name = "name" in error ? error.name : undefined
+  const message = "message" in error ? error.message : undefined
   const firstLine = typeof message === "string" ? message.split(/\r?\n/, 1)[0]!.trim() : ""
   const safeName = typeof name === "string" && /^[A-Za-z][\w$]{0,63}$/.test(name) ? name : undefined
   if (!firstLine) return safeName
