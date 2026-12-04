@@ -19,7 +19,6 @@
   "packages/agent/src/server/webhook-queue.ts": 1600,
   "packages/agent/src/sessions.ts": 1100,
   "packages/agent/src/state/sqlite.ts": 1300,
-  "packages/agent/src/types.ts": 3600,
   "packages/agent/src/vite.ts": 4100,
   "packages/agent/src/workspace-agent.ts": 2300
 }
