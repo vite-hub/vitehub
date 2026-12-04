@@ -265,6 +265,7 @@ fi
     "checks",
     "consumer-select",
     "schedule-os-select",
+    "formal-select",
     "workflow-lint",
     "doctor",
     "contract-tests",
@@ -287,8 +288,31 @@ fi
     const results = Object.fromEntries(jobNames.map(name => [name, {
       result: [...pullRequestJobs, "contracts-examples"].includes(name) ? "success" : "skipped",
     }]))
-    expect(runGate(results).status).toBe(0)
+    const skipped = runGate(results)
+    expect(skipped.status, skipped.stderr || skipped.stdout).toBe(0)
     expect(runGate(results, "push").status).not.toBe(0)
+  })
+
+  it("requires formal verification when formal-select selects specs", () => {
+    const result = runGate({
+      ...successfulJobs,
+      "formal-select": { result: "success", outputs: { run: "true" } },
+      formal: { result: "skipped" },
+    })
+    expect(result.status).not.toBe(0)
+    expect(result.stderr).toContain("formal: skipped")
+  })
+
+  it("fails formal selection when the base ref is missing", () => {
+    const command = workflow.jobs["formal-select"]?.steps.find(step => step.name === "Select the specs")?.run
+    if (!command) throw new Error("formal-select must select the specs")
+    const output = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", command], {
+      encoding: "utf8",
+      env: { ...process.env, FULL_SUITE: "false", BASE_REF: "refs/heads/vitehub-formal-missing-test", GITHUB_OUTPUT: "/dev/stdout" },
+    })
+    expect(output.status).toBe(1)
+    expect(output.stderr).toContain("git merge-base")
+    expect(output.stdout).not.toContain("run=false")
   })
 
   it.each(["consumer-nuxt-4-7", "node-floor", "prepublish-contracts"])("requires %s on pushes, manual dispatches and repair-main pull requests", (name) => {

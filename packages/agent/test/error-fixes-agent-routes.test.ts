@@ -43,7 +43,6 @@ const params = { channelId: "c", deliveryId: "d", expected: "a", id: "r", key: "
 
 it("gives each Channel route, trigger, and host route code a fix and its own docs page", () => {
   for (const code of codes) {
-    // SAFETY: each code reads only the params it declares from this shared object.
     const error = (agentDiagnostics[code] as (input: typeof params) => Error & { fix?: string, docs?: string })(params)
     expect(error.message, code).toMatch(/\S/)
     expect(error.fix, code).toMatch(/\S/)
@@ -75,7 +74,6 @@ it("reports an undeclared trigger task with a code and a fix", () => {
 
 it("reports a relative processAgentHost() drain route with a code and a fix", async () => {
   const plugin = processAgentHost({ entry: "server/host.ts", drainRoute: "api/drain" })
-  // SAFETY: the config hook is a plain async function in this plugin.
   await expect((plugin.config as (config: object) => Promise<unknown>)({ root: "/tmp/vitehub-process-host-check" })).rejects.toMatchObject({
     code: "AGENT_PROCESS_HOST_DRAIN_ROUTE_INVALID",
     fix: expect.stringContaining("processAgentHost({ drainRoute })"),
@@ -84,7 +82,6 @@ it("reports a relative processAgentHost() drain route with a code and a fix", as
 
 it("reports an agentHostRoutes() export that is not an identifier with a code and a fix", async () => {
   const plugin = agentHostRoutes({ entry: "server/host.ts", health: "not-valid" })
-  // SAFETY: the config hook is a plain async function in this plugin.
   await expect((plugin.config as (config: object) => Promise<unknown>)({ root: "/tmp/vitehub-host-routes-check" })).rejects.toMatchObject({
     code: "AGENT_HOST_ROUTE_EXPORT_NAME_INVALID",
     fix: expect.stringContaining("agentHostRoutes("),

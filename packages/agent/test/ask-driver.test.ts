@@ -50,16 +50,12 @@ beforeEach(() => {
 describe("ask Driver", () => {
   it("requires exactly one of model, run, or ask", () => {
     expect(normalizeAgentDriver({ driver: { ask: { label: ask.choice("Pick", ["a", "b"]) } } })).toMatchObject({ kind: "ask" })
-    // SAFETY: This fixture deliberately combines driver fields to verify runtime rejection.
     expect(() => normalizeAgentDriver({ driver: { ask: {}, run: () => "ok" } } as never))
       .toThrow("exactly one of driver.model, driver.run, or driver.ask")
-    // SAFETY: This fixture deliberately omits every driver field to verify runtime rejection.
     expect(() => normalizeAgentDriver({ driver: {} } as never))
       .toThrow("exactly one of driver.model, driver.run, or driver.ask")
-    // SAFETY: This fixture deliberately supplies an invalid question map to verify runtime rejection.
     expect(() => normalizeAgentDriver({ driver: { ask: "label" } } as never))
       .toThrow("driver.ask }) must be an object of Jev questions or a function")
-    // SAFETY: This fixture deliberately adds an output schema to verify runtime rejection.
     expect(() => normalizeAgentDriver({ driver: { ask: {}, output: {} } } as never))
       .toThrow("does not support option: output")
   })
@@ -79,7 +75,6 @@ describe("ask Driver", () => {
     })
     expect(() => ask.each(["a", "a"], { key: item => item, question: () => ask.if("Spam?") })).toThrow("duplicate key")
     expect(() => ask.each(["a"], { key: () => " ", question: () => ask.if("Spam?") })).toThrow("non-empty")
-    // SAFETY: Simulate a JavaScript callback returning a non-string key.
     expect(() => ask.each(["a"], { key: () => 42 as never, question: () => ask.if("Spam?") })).toThrow("non-empty strings")
     expect(() => ask.if("Is it spam?", { threshold: Number.NaN })).toThrow("ask.if threshold must be a finite number")
     expect(() => ask.if("Is it spam?", { threshold: Number.POSITIVE_INFINITY })).toThrow("ask.if threshold must be a finite number")
@@ -228,7 +223,6 @@ describe("ask Driver", () => {
   })
 
   it("rejects a driver.ask gateway that cannot answer Jev questions", () => {
-    // SAFETY: The types reject this gateway; the call checks the runtime diagnostic.
     expect(() => defineAgent({ driver: { ask: { spam: ask.if("Is it spam?") }, gateway: cliproxy({ apiKey: "k", url: "https://proxy.example" }) as never } })).toThrow(
       expect.objectContaining({ code: "AGENT_R1013", message: expect.stringContaining('Gateway "cliproxy" does not') }),
     )
@@ -246,7 +240,6 @@ describe("ask Driver", () => {
   })
 
   it("rejects values that are not Jev questions", async () => {
-    // SAFETY: This fixture deliberately returns an invalid question to verify runtime rejection.
     const agent = defineAgent({ driver: { ask: () => ({ spam: "Is it spam?" }) } as never, runtime: false })
 
     await expect(runAgentWithContext(agent, runtime(), { prompt: "Win money" })).rejects.toMatchObject({
