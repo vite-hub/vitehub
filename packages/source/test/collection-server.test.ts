@@ -63,7 +63,6 @@ describe("defineCollectionHandler", () => {
     })
 
     it("refuses authorize: false with a fix that names access: \"public\"", () => {
-      // SAFETY: The test deliberately violates the input contract to prove the runtime guard.
       expect(() => defineCollection(load, { authorize: false as never, cursor: item => item.id, cursorSchema: v.number() }))
         .toThrow(expect.objectContaining({ code: "SOURCE_COLLECTION_AUTHORIZE_FALSE", fix: expect.stringContaining('access: "public"') }))
       const collection = defineCollection(load, { cursor: item => item.id, cursorSchema: v.number(), route: false })
@@ -73,10 +72,8 @@ describe("defineCollectionHandler", () => {
     })
 
     it("refuses access: \"public\" together with authorize", () => {
-      // SAFETY: The test deliberately violates the input contract to prove the runtime guard.
       expect(() => defineCollection(load, { access: "public", authorize: true as never, cursor: item => item.id, cursorSchema: v.number() }))
         .toThrow(expect.objectContaining({ code: "SOURCE_COLLECTION_ACCESS_CONFLICT" }))
-      // SAFETY: Same as above.
       expect(() => defineCollection(load, { access: "everyone" as never, cursor: item => item.id, cursorSchema: v.number() }))
         .toThrow(expect.objectContaining({ code: "SOURCE_R0024" }))
     })
@@ -160,7 +157,6 @@ describe("defineCollectionHandler", () => {
   })
 
   it("rejects a non-Collection before accepting requests", () => {
-    // SAFETY: The test deliberately violates the input contract to prove the runtime guard.
     expect(() => defineCollectionHandler({} as never)).toThrow("defineCollectionHandler() requires a Collection")
   })
 

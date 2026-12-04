@@ -64,12 +64,10 @@ function processOf<TTable, TRow, TArgs>(definition: SyncDefinition<TTable, TRow,
       if (held.scope) url.searchParams.set("scope", held.scope)
       if (held.version) url.searchParams.set("version", held.version)
       if (held.where) url.searchParams.set("where", JSON.stringify(held.where))
-      // SAFETY: the test reads the documented answer of a pull.
       return await (await handleSyncRequest(name, definition, new Request(url, { headers: headers(caller) }), services)).json() as SyncPullResponse
     },
     async push(caller: { user: string, teams: string[] }, account: string, mutations: unknown[]) {
       const request = new Request(new URL(route, origin), { method: "POST", headers: { "content-type": "application/json", origin, ...headers(caller) }, body: JSON.stringify({ account, mutations }) })
-      // SAFETY: the test reads the documented answer of a push.
       return await (await handleSyncRequest(name, definition, request, services)).json() as SyncPushResponse
     },
   }
@@ -172,7 +170,6 @@ it("streams a change of 50 stores on D1, where one batch of 200 statements pulls
   while (streamed.size < teams.length) {
     const event = await events.next(10_000)
     if (typeof event !== "object") throw new Error(`The stream sent ${streamed.size} of ${teams.length} pulls, then: ${event}`)
-    // SAFETY: the test reads the documented data of a `pull` event.
     const { where, pull } = event.data as { where: { teamId: string }, pull: SyncPullResponse }
     expect(pull.rows).toEqual([{ id: `x-${where.teamId}`, teamId: where.teamId, title: "New" }])
     streamed.add(where.teamId)

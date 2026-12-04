@@ -24,7 +24,6 @@ afterEach(async () => {
 
 type UntypedSend = (message: Record<string, unknown>) => ReturnType<EmailClient<EmailSendMessage>["send"]>
 
-// SAFETY: these tests send templates of their own temp project, which the typed registry of this package does not list.
 const untyped = (email: EmailClient<EmailSendMessage>) => email.send as UntypedSend
 
 const envelope = { from: "hello@example.com", subject: "Welcome", to: "ada@example.com" }
@@ -45,7 +44,6 @@ async function loadDevEmail(): Promise<{ email: EmailClient<EmailSendMessage>, e
   await writeFile(join(root, "server", "emails", "invite.md"), "---\nsubject: Join {{ data.team }}\n---\n\nHi {{ data.name }}, join {{ data.team }}.\n")
   await writeFile(join(root, "server", "emails", "_layout.md"), "Layout {{ data.name }}\n")
   const plugin = hubEmail({ driver: "resend" })
-  // SAFETY: the hooks are functions in hubEmail. The test calls them the way Vite does.
   await (plugin.config as ConfigHook)({ root }, { command: "serve", mode: "development" })
   await (plugin.configResolved as ConfigResolvedHook)({ root })
   const definition = plugin.api.getDefinition()?.handler

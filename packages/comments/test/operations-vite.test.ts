@@ -41,7 +41,6 @@ type ConfigHook = (config: Record<string, unknown>) => Promise<void>
 
 function configHook(plugin: ReturnType<typeof hubComments>): ConfigHook {
   const hook = plugin.config
-  // SAFETY: The test calls the concrete hook with the Vite config fields that it reads.
   const handler = (hook && "handler" in hook ? hook.handler : hook) as unknown as (config: Record<string, unknown>, env: { command: "build", mode: string }) => Promise<void>
   return config => handler(config, { command: "build", mode: "production" })
 }
@@ -224,7 +223,6 @@ describe("hubComments", () => {
     await writeFile(join(root, "server/comments.ts"), `import { defineComments } from ${JSON.stringify(new URL("../src/index.ts", import.meta.url).href)}\n${source}`)
     const plugin = hubComments()
     await configHook(plugin)({ root })
-    // SAFETY: The hook only reads the Database plugin from this partial resolved config.
     const resolve = plugin.configResolved as unknown as (config: Pick<ResolvedConfig, "plugins">) => Promise<void>
     await expect(resolve({ plugins: [{ name: "@vite-hub/database/vite" }] })).rejects.toMatchObject({ code: "COMMENTS_B0002" })
   })

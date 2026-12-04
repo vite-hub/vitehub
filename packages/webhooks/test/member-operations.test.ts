@@ -44,7 +44,6 @@ const cli: OperationContext = { access: { ...access, via: "cli" }, surface: "cli
 
 async function call<T = unknown>(context: OperationContext, name: string, input: unknown = {}) {
   const result = await runOperation(registry, name, input, context)
-  // SAFETY: each test reads the output of the operation that it named.
   return result as { ok: true, value: T } | { ok: false, code: string, status: number }
 }
 

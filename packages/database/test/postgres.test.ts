@@ -277,6 +277,21 @@ describe("Postgres build configuration", () => {
     expect(drizzleConfig).toContain("  ...(postgresEnv ? { dbCredentials: { host: process.env[\"PGHOST\"], database: process.env[\"PGDATABASE\"] } } : { driver: \"pglite\", dbCredentials: { url: \".vitehub/data/database/pglite\" } }),\n")
   })
 
+  it.each(["drizzle-postgres", "node-postgres"])("gives Drizzle Kit no PGlite folder for `driver: \"%s\"`, and inspection names the server", async (driver) => {
+    const rootDir = await createLoadableProject()
+    await writePostgresDefinition(rootDir, "server/databases/default.ts", ["  dialect: 'postgresql',", `  driver: '${driver}',`])
+    const config = resolveDBViteConfig(undefined, rootDir)!
+
+    await writeGeneratedDatabaseArtifacts(config)
+
+    const drizzleConfig = await readFile(config.generatedDrizzleConfigFile, "utf8")
+    expect(drizzleConfig).toContain("  ...(postgresEnv ? { dbCredentials: { host: process.env[\"PGHOST\"], database: process.env[\"PGDATABASE\"] } } : {}),")
+    expect((await inspectDatabaseDefinitions({ projectRoot: rootDir, rootDir }))[0]?.fields).toContainEqual({
+      label: "Development",
+      value: `A Postgres server, because the Definition sets \`driver: "${driver}"\`. It needs \`connection.url\` or the PG* variables.`,
+    })
+  })
+
   it("gives Drizzle Kit the PGlite folder for `driver: \"pglite\"`, even with a URL", async () => {
     const rootDir = await createLoadableProject()
     await writePostgresDefinition(rootDir, "server/databases/reports.ts", [
@@ -323,11 +338,8 @@ describe("Postgres build configuration", () => {
     const rootDir = await createLoadableProject()
     await writePostgresDefinition(rootDir, "server/databases/default.ts", ["  dialect: 'postgresql',"])
     const plugin = hubDatabase()
-    // SAFETY: These are Vite hook handlers returned by hubDatabase.
     await (plugin.configResolved as (config: unknown) => Promise<void>)({ root: rootDir })
-    // SAFETY: These are Vite hook handlers returned by hubDatabase.
     const resolveId = (plugin.resolveId as { handler: (id: string) => string | undefined | Promise<string | undefined> }).handler
-    // SAFETY: These are Vite hook handlers returned by hubDatabase.
     const load = (plugin.load as { handler: (id: string) => string | undefined | Promise<string | undefined> }).handler
 
     const code = await load((await resolveId("#vitehub/database/databases"))!)
@@ -381,11 +393,8 @@ describe("Postgres build configuration", () => {
     }
 
     const plugin = hubDatabase()
-    // SAFETY: These are Vite hook handlers returned by hubDatabase.
     await (plugin.configResolved as (config: unknown) => Promise<void>)({ root: rootDir })
-    // SAFETY: These are Vite hook handlers returned by hubDatabase.
     const resolveId = (plugin.resolveId as { handler: (id: string) => string | undefined | Promise<string | undefined> }).handler
-    // SAFETY: These are Vite hook handlers returned by hubDatabase.
     const load = (plugin.load as { handler: (id: string) => string | undefined | Promise<string | undefined> }).handler
     const code = await load((await resolveId("#vitehub/database/databases"))!)
     expect(code).toContain("runtime/node-postgres")

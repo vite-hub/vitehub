@@ -1852,6 +1852,9 @@ importers:
       diff:
         specifier: catalog:runtime
         version: 9.0.0
+      exsolve:
+        specifier: catalog:unjs
+        version: 1.2.0
       jiti:
         specifier: catalog:unjs
         version: 2.7.0
@@ -3488,6 +3491,9 @@ importers:
       '@vite-hub/internal':
         specifier: workspace:*
         version: link:../internal
+      fast-check:
+        specifier: catalog:tooling
+        version: 4.11.0
       postgres:
         specifier: catalog:database
         version: 3.4.9
@@ -4021,6 +4027,9 @@ importers:
       drizzle-orm:
         specifier: catalog:database
         version: 1.0.0-rc.6(@cloudflare/workers-types@5.20261123.1)(@electric-sql/pglite@0.5.17)(@libsql/client@0.18.0)(@opentelemetry/api@1.9.1)(@types/pg@8.23.1)(better-sqlite3@12.9.0)(bun-types@1.4.5)(effect@4.1.5)(pg@8.23.1)(postgres@3.4.9)(sql.js@1.14.2)(valibot@1.5.0(typescript@6.0.3))(zod@4.6.7)
+      fast-check:
+        specifier: catalog:tooling
+        version: 4.11.0
       happy-dom:
         specifier: 21.0.4
         version: 21.0.4

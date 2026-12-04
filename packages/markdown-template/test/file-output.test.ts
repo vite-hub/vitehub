@@ -32,7 +32,6 @@ it("renders shipped Markdown files from a Vite server build without a template p
     await cp(join(source, "templates"), join(output, "templates"), { recursive: true })
     await rm(source, { recursive: true })
     expect(await readFile(join(output, "entry.mjs"), "utf8")).not.toContain("Review {{ data.repository }}.")
-    // SAFETY: This test builds the fixture's declared default render function above.
     const deployed = await import(pathToFileURL(join(output, "entry.mjs")).href) as { default: () => Promise<string> }
     await expect(deployed.default()).resolves.toBe("Review ViteHub.\n\n@./policy.md")
     await rm(join(output, "templates/policy.md"))

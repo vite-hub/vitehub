@@ -11,7 +11,8 @@ import {
   normalizeSuffixDefinitionName,
   resolveDefinitionScanRoots,
 } from "@vite-hub/internal/definition-catalog"
-import { findCalls, findDefaultExportCall, findProperty, objectProperties, scanModule, staticString } from "@vite-hub/internal/build/scan-module"
+import { findCalls, findDefaultExportCall, findProperty, objectProperties, scanModuleText, staticString } from "@vite-hub/internal/build/scan-module"
+import { readSourceText } from "@vite-hub/internal/source-files"
 
 import { describeScheduleContribution, duplicateScheduleError } from "./contributions.ts"
 import { assertScheduleCronFields, parseScheduleCronExpression } from "./cron.ts"
@@ -39,8 +40,8 @@ function cronLocation(file: string, source: string, offset: number): string {
 }
 
 export function assertStaticScheduleCron(file: string): void {
-  const source = readFileSync(file, "utf8")
-  const definition = findDefaultExportCall(scanModule(source, file), ["defineSchedule"])
+  const source = readSourceText(file)
+  const definition = findDefaultExportCall(scanModuleText(source, file), ["defineSchedule"])
   const property = definition?.options && findProperty(definition.options, "cron")
   if (!property) return
   const cron = staticString(property.value)
@@ -48,8 +49,8 @@ export function assertStaticScheduleCron(file: string): void {
 }
 
 function readScheduleDiscoveryMetadata(file: string, contribution?: string): Pick<DiscoveredScheduleDefinition, "manual" | "startable"> {
-  const source = readFileSync(file, "utf8")
-  const module = scanModule(source, file)
+  const source = readSourceText(file)
+  const module = scanModuleText(source, file)
   const definition = findDefaultExportCall(module, ["defineSchedule"])
   const unsupported = (offset: number, message: string): never => {
     const line = source.slice(0, offset).split("\n").length

@@ -293,7 +293,6 @@ export async function commentsAuthSession() { calls.push(true); throw new Error(
     expect(await response.json()).toMatchObject({ data: { user: { id: "custom", name: "Custom" }, can: { read: true } } })
 
     const { default: room } = await import(pathToFileURL(join(directory, "comments.mjs")).href) as { default: ReturnType<typeof commentsRealtime> }
-    // SAFETY: the room only keys access by this event; the Auth reader must never run.
     const event = new H3Event(new Request("http://site.test/"))
     const context = { event, definition: "comments", request: new Request("http://site.test?page=%2F") }
     const user = await room.identify!(context)

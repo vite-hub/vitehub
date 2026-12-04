@@ -4,6 +4,8 @@ import type { GitHubEvidence } from "./inbox/types.ts";
 export interface HostHead {
   head: string;
   parent: string;
+  /** A pass pushed this head. A base update that the host asked GitHub for has no flag. */
+  repair?: true;
 }
 
 /** Author and reviewer associations that GitHub gives to people with write access to the repository. */

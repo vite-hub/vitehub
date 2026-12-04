@@ -68,7 +68,6 @@ describe("Source mount grants", () => {
     const store = createMemoryWorkspaceStore()
     const issued = authority.grant({ key: "docs", mountPath: "docs" })
     const GrantClass = issued.constructor as new (source: string, mountPath: string) => WorkspaceSourceMountGrant
-    // SAFETY: These values simulate JavaScript callers that bypass the TypeScript contract.
     const forged = [
       { mountPath: "", source: "docs" },
       Object.freeze({ mountPath: "docs", source: "docs" }),
@@ -196,7 +195,6 @@ describe("history.rebase owner grants", () => {
     const guarded = view.requireRebaseGrants(rebase)
     const grant = await view.assertWritable("notes/a.md")
     const takeRemote = { takeRemote: ["notes/a.md"] }
-    // SAFETY: These values simulate JavaScript callers that bypass the TypeScript contract.
     const forged = [
       [],
       [{ path: "notes/a.md" }],

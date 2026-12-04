@@ -1,4 +1,4 @@
-import type { ForgeProvider } from "forges"
+import type { AnonymousAuth, ForgeOptionsBase, ForgeProvider, TokenAuth } from "forges"
 import type { GitHubProvider } from "forges/github"
 
 import { conditionalFetch } from "./conditional.ts"
@@ -31,6 +31,25 @@ export interface ForgeConnection {
   conditionalRequests?: boolean | ForgeConditionalRequests
 }
 
+/** The `forges` options of one connection, for a provider made without the dynamic import of `forgeProvider()`. */
+export function forgeProviderOptions(connection: ForgeConnection): ForgeOptionsBase & { auth: TokenAuth | AnonymousAuth } {
+  const auth = connection.token
+    ? { type: "token" as const, token: connection.token }
+    : { type: "anonymous" as const }
+  const conditional = connection.conditionalRequests ?? connection.forge === "github"
+  const fetcher = conditional
+    ? conditionalFetch(connection.fetch ?? ((input, init) => globalThis.fetch(input, init)), conditional === true ? {} : conditional)
+    : connection.fetch
+  return {
+    ...(connection.baseUrl ? { baseUrl: connection.baseUrl } : {}),
+    ...(fetcher ? { fetch: fetcher } : {}),
+    userAgent: connection.userAgent ?? "vitehub",
+    ...(connection.timeout === undefined ? {} : { timeout: connection.timeout }),
+    ...(connection.readOnly === undefined ? {} : { readOnly: connection.readOnly }),
+    auth,
+  }
+}
+
 /**
  * Create the library provider for one Forge. Internal to ViteHub packages: return it from a public API only
  * where the API owns the Forge credentials, such as `GitHubHost.forge()` in `@vite-hub/agent`.
@@ -39,21 +58,7 @@ export interface ForgeConnection {
 export async function forgeProvider(connection: ForgeConnection & { forge: "github" }): Promise<GitHubProvider>
 export async function forgeProvider(connection: ForgeConnection): Promise<ForgeProvider>
 export async function forgeProvider(connection: ForgeConnection): Promise<ForgeProvider> {
-  const auth = connection.token
-    ? { type: "token" as const, token: connection.token }
-    : { type: "anonymous" as const }
-  const conditional = connection.conditionalRequests ?? connection.forge === "github"
-  const fetcher = conditional
-    ? conditionalFetch(connection.fetch ?? ((input, init) => globalThis.fetch(input, init)), conditional === true ? {} : conditional)
-    : connection.fetch
-  const options = {
-    ...(connection.baseUrl ? { baseUrl: connection.baseUrl } : {}),
-    ...(fetcher ? { fetch: fetcher } : {}),
-    userAgent: connection.userAgent ?? "vitehub",
-    ...(connection.timeout === undefined ? {} : { timeout: connection.timeout }),
-    ...(connection.readOnly === undefined ? {} : { readOnly: connection.readOnly }),
-    auth,
-  }
+  const options = forgeProviderOptions(connection)
   switch (connection.forge) {
     case "github": {
       const { github } = await import("forges/github")

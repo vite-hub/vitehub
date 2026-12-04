@@ -98,7 +98,7 @@ function parseSnapshot(value: unknown): Snapshot {
   }
   if (input.prospectivePush !== undefined) v.parse(v.object({ token: v.string(), heads: v.array(v.pipe(v.string(), v.regex(/^[a-f\d]{40}$/i))) }), input.prospectivePush)
   if (input.hostUpdates !== undefined) v.parse(v.array(v.pipe(v.string(), v.regex(/^[a-f\d]{40}$/i))), input.hostUpdates)
-  if (input.hostHeads !== undefined) v.parse(v.array(v.object({ head: v.pipe(v.string(), v.regex(/^[a-f\d]{40}$/i)), parent: v.pipe(v.string(), v.regex(/^[a-f\d]{40}$/i)) })), input.hostHeads)
+  if (input.hostHeads !== undefined) v.parse(v.array(v.object({ head: v.pipe(v.string(), v.regex(/^[a-f\d]{40}$/i)), parent: v.pipe(v.string(), v.regex(/^[a-f\d]{40}$/i)), repair: v.optional(v.literal(true)) })), input.hostHeads)
   if (input.threadReopens !== undefined) v.parse(v.record(v.string(), v.pipe(v.number(), v.integer(), v.minValue(0))), input.threadReopens)
   if (input.sourcePushHeads !== undefined) v.parse(v.array(v.string()), input.sourcePushHeads)
   if (input.sourcePushOverflow !== undefined) v.parse(v.boolean(), input.sourcePushOverflow)
@@ -1408,7 +1408,7 @@ export class PullRequestInbox {
         heads.push(head)
       }
       s.prospectivePush = { token: claim.token, heads }
-      if (lineage?.hostOnly && /^[a-f\d]{40}$/i.test(lineage.parent)) this.addHostHead(s, head, lineage.parent)
+      if (lineage?.hostOnly && /^[a-f\d]{40}$/i.test(lineage.parent)) this.addHostHead(s, head, lineage.parent, true)
       s.revision = (s.revision ?? 0) + 1
       await this.put(tx, s)
       return true
@@ -1431,10 +1431,10 @@ export class PullRequestInbox {
       await this.put(tx, s)
     })
   }
-  private addHostHead(s: Snapshot, head: string, parent: string): void {
+  private addHostHead(s: Snapshot, head: string, parent: string, repair = false): void {
     if (s.hostHeads?.some(entry => entry.head === head)) return
     // The newest 64 are enough: each approval needs only the chain since it, and push budgets keep that short.
-    s.hostHeads = [...s.hostHeads ?? [], { head, parent }].slice(-64)
+    s.hostHeads = [...s.hostHeads ?? [], { head, parent, ...repair && { repair: true as const } }].slice(-64)
   }
   /**
    * A webhook head move ends every pending update. Only the host's own move from a registered head carries an

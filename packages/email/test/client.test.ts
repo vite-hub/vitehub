@@ -136,7 +136,6 @@ describe("createEmail", () => {
   ])("rejects the removed %s field before the driver runs", async (field, extra, fix) => {
     const initialize = vi.fn()
     const driver = { ...fixtureDriver(), initialize }
-    // SAFETY: JavaScript callers can still pass fields that EmailMessage does not have.
     const input = { ...message, ...extra } as EmailMessage
     const error = await sendError(createEmail({ driver }), input)
 
@@ -157,7 +156,6 @@ describe("createEmail", () => {
   it("rejects a message without a body before the driver runs", async () => {
     const driver = fixtureDriver()
     const { html: _html, text: _text, ...withoutBody } = message
-    // SAFETY: JavaScript callers can omit both body fields.
     const error = await sendError(createEmail({ driver }), withoutBody as EmailMessage)
 
     expect(error).toMatchObject({ code: "EMAIL_INVALID_MESSAGE" })
