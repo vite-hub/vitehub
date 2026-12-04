@@ -213,7 +213,6 @@ describe("Babysitter PR workspaces", () => {
   it("validates warmWorkspaces", () => {
     expect(() => defineAgent({ extends: babysitter, options: { warmWorkspaces: { resumeThreads: true, budgetGb: 10 } } })).not.toThrow();
     for (const warmWorkspaces of [{ budgetGb: -1 }, { resumeThreads: "yes" }, { minFreePercent: 101 }, { unknown: 1 }]) {
-      // SAFETY: invalid values on purpose.
       expect(() => defineAgent({ extends: babysitter, options: { warmWorkspaces: warmWorkspaces as never } })).toThrow(/warmWorkspaces must be/);
     }
   });

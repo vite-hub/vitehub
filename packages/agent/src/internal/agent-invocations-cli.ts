@@ -3,7 +3,7 @@ import { createRequire } from "node:module"
 import { basename, resolve } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { resolveViteHubProjectRoot } from "@vite-hub/internal/build/vite"
-import { asUnknownBoundary, isRuntimeRecord } from "./runtime-type.ts"
+import { isRuntimeRecord } from "./runtime-type.ts"
 import { askOnTerminal, discoverViteHubDevServer, fetchViteHubDevEndpoint, findViteHubDevServerUrl, isViteHubDevServerUrl, readViteHubDevTargetOption } from "@vite-hub/internal/cli"
 import { callOperationRpc, type OperationRpcOutcome } from "@vite-hub/internal/operation-rpc"
 import { invocationOperationNames, operationCredentialHint, operationRpcPath, signedOperationHeaders } from "@vite-hub/internal/operations"
@@ -12,7 +12,7 @@ import { readWorkspaceDevToken, workspaceDevTokenHeader } from "@vite-hub/worksp
 import { isCompatibleAgentDevServerRoot } from "./agent-dev-loop-cli.ts"
 import type { AgentInvocationCancelResult, AgentInvocationListResult, AgentInvocationRecord, AgentInvocationRecordStatus, AgentInvocationStore } from "../invocations.ts"
 import type { AgentInvocationsDevRequestBody } from "../invocations-dev.ts"
-import type { AgentInvocationDetailResult } from "../invocations-vue.ts"
+import { parseInvocationDetailResponse, parseInvocationListResponse, type AgentInvocationDetailResult } from "../invocation-response.ts"
 import { formatRuntimeDiagnosticError, type RuntimeDiagnosticError } from "@vite-hub/runtime"
 import { agentDiagnostics } from "../agent-diagnostics.ts"
 import { openAgentInvocationJournalFile } from "./agent-invocations-journal-file.ts"
@@ -515,38 +515,14 @@ function endpoint(parsed: ParsedArgs, id?: string): URL {
 
 type ResponseParser<T> = (value: unknown) => T
 
-function isInvocationSummary(value: unknown): boolean {
-  return isRuntimeRecord(value)
-    && typeof value.createdAt === "string"
-    && typeof value.cursor === "string"
-    && typeof value.id === "string"
-    && typeof value.status === "string"
-    && typeof value.traceId === "string"
-    && typeof value.updatedAt === "string"
-    && (value.error === undefined || isRuntimeRecord(value.error))
-}
-
 function parseInvocationList(value: unknown): AgentInvocationListResult {
-  if (!isRuntimeRecord(value) || !Array.isArray(value.invocations) || value.invocations.some(record => !isInvocationSummary(record)) || value.cursor !== undefined && typeof value.cursor !== "string") {
-    throw agentDiagnostics.AGENT_R0508({ message: "Invocation inspection returned an invalid list response." })
-  }
-  // SAFETY: The list parser validates its cursor and every summary field consumed by the CLI.
-  return asUnknownBoundary(value) as AgentInvocationListResult
+  return parseInvocationListResponse(value, () => agentDiagnostics.AGENT_R0508({ message: "Invocation inspection returned an invalid list response." }))
 }
 
 function parseInvocationDetail(value: unknown): AgentInvocationDetailResult {
-  if (!isRuntimeRecord(value) || !isInvocationSummary(value.invocation) || !Array.isArray(value.observations)
-    || (value.observationCursor !== undefined && typeof value.observationCursor !== "string")
-    || (value.appendObservations !== undefined && typeof value.appendObservations !== "boolean")) {
-    throw agentDiagnostics.AGENT_R0509({ message: "Invocation inspection returned an invalid detail response." })
-  }
-  for (const observation of value.observations) {
-    if (!isRuntimeRecord(observation) || typeof observation.name !== "string" || typeof observation.sequence !== "number" || typeof observation.timestamp !== "string") {
-      throw agentDiagnostics.AGENT_R0510({ message: "Invocation inspection returned an invalid observation." })
-    }
-  }
-  // SAFETY: The detail parser validates the invocation summary and each observation field consumed by the CLI.
-  return asUnknownBoundary(value) as AgentInvocationDetailResult
+  return parseInvocationDetailResponse(value, failure => failure === "observation"
+    ? agentDiagnostics.AGENT_R0510({ message: "Invocation inspection returned an invalid observation." })
+    : agentDiagnostics.AGENT_R0509({ message: "Invocation inspection returned an invalid detail response." }))
 }
 
 /** Console RPC contract owned by `vite-hub/console`. Its tests drive this client against the real handler. */
@@ -867,21 +843,29 @@ async function request<T>(url: URL, fetchImpl: typeof fetch, timeout: number, pa
   return parseResponse(value)
 }
 
-const cancelOutcomes = new Set<unknown>(["not-found", "requested", "terminal", "unavailable"])
+function isCancelOutcome(value: unknown): value is AgentInvocationCancelResult["outcome"] {
+  return value === "not-found" || value === "requested" || value === "terminal" || value === "unavailable"
+}
 
 function parseCancelResult(value: unknown): AgentInvocationCancelResult {
   if (
     !isRuntimeRecord(value)
     || typeof value.id !== "string"
-    || !cancelOutcomes.has(value.outcome)
-    || (value.status !== undefined && typeof value.status !== "string")
+    || !isCancelOutcome(value.outcome)
+    || (value.status !== undefined && (typeof value.status !== "string" || !isInvocationStatus(value.status)))
     || (value.notEnforcedBy !== undefined && typeof value.notEnforcedBy !== "string")
     || (value.delivery !== undefined && value.delivery !== "journal" && value.delivery !== "local")
   ) {
     throw agentDiagnostics.AGENT_R0971({ message: "Invocation cancel returned an invalid response." })
   }
-  // SAFETY: The parser validates every cancel result field consumed by the CLI.
-  return asUnknownBoundary(value) as AgentInvocationCancelResult
+  return {
+    ...value,
+    id: value.id,
+    outcome: value.outcome,
+    ...(value.status === undefined ? {} : { status: value.status }),
+    ...(value.notEnforcedBy === undefined ? {} : { notEnforcedBy: value.notEnforcedBy }),
+    ...(value.delivery === undefined ? {} : { delivery: value.delivery }),
+  }
 }
 
 async function requestCancel(parsed: ParsedArgs, id: string, context: AgentInvocationsCliContext, fetchImpl: typeof fetch, timeout: number): Promise<AgentInvocationCancelResult | undefined> {

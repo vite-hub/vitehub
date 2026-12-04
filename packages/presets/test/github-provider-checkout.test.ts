@@ -5,7 +5,6 @@ import { join } from "node:path"
 
 import { describe, expect, it, vi } from "vitest"
 
-// SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
 const providerRuntimes = vi.hoisted(() => [] as Array<Record<string, unknown>>)
 const durableProviderSessionCursors = vi.hoisted(() => new Map<string, Map<string, unknown>>())
 interface MockProviderSessionStore {
@@ -142,7 +141,6 @@ function context(threadId: string, overrides: Record<string, unknown> = {}) {
 
 async function collect(value: unknown) {
   const events = []
-  // SAFETY: This test fixture intentionally constructs the exact asserted runtime contract.
   for await (const item of value as AsyncIterable<unknown>) events.push(item)
   return events
 }

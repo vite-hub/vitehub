@@ -27,7 +27,6 @@ vi.mock("nitro/cache", async () => {
   const ocache = await import("ocache")
   const { defineHandler, toResponse } = await import("nitro/h3")
   const storage = (): StorageInterface => ({
-    // SAFETY: Nitro's adapter returns what unstorage parsed. The cache checks the entry shape when it reads it.
     get: <T>(key: string) => root().getItem(key) as Promise<T | null>,
     set: (key, value, opts) => root().setItem(key, JSON.parse(JSON.stringify(value)), opts?.ttl ? { ttl: opts.ttl } : undefined),
   })

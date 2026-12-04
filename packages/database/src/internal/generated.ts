@@ -151,7 +151,8 @@ async function writeGeneratedDrizzleSchema(config: ResolvedDBViteConfig, definit
 
 /**
  * Drizzle Kit connects to a Postgres Database like `vite dev`: with the URL, else with the PG* variables, else to the
- * PGlite folder. `driver: "pglite"` always uses the folder. The preamble goes before `export default`.
+ * PGlite folder. `driver: "pglite"` always uses the folder, and a server `driver` never does. The preamble goes before
+ * `export default`.
  */
 function renderPostgresKitConfig(database: ResolvedDrizzleDatabaseConfig): { entries: string[], preamble: string[] } {
   const pglite = `{ driver: "pglite", dbCredentials: { url: ${JSON.stringify(localPgliteDir(database.name))} } }`
@@ -160,7 +161,7 @@ function renderPostgresKitConfig(database: ResolvedDrizzleDatabaseConfig): { ent
   if (literal) return { entries: ["  dbCredentials: {", `    url: ${JSON.stringify(literal)},`, "  },"], preamble: [] }
   const url = literal === undefined ? renderConfigValueExpression(database.connection?.url) : undefined
   // Without a URL, Drizzle Kit needs `host` and `database`. Its Postgres driver reads the other PG* variables.
-  const server = `postgresEnv ? { dbCredentials: { host: process.env["PGHOST"], database: process.env["PGDATABASE"] } } : ${pglite}`
+  const server = `postgresEnv ? { dbCredentials: { host: process.env["PGHOST"], database: process.env["PGDATABASE"] } } : ${database.driver ? "{}" : pglite}`
   return {
     entries: [`  ...(${url ? `url ? { dbCredentials: { url } } : ` : ""}${server}),`],
     preamble: [
@@ -263,7 +264,7 @@ function postgresClientType(database: ResolvedDrizzleDatabaseConfig, definition:
   const client = database.driver === "node-postgres"
     ? 'import("pg").Pool'
     : database.driver === "drizzle-postgres" ? 'import("drizzle-orm/postgres/client").Pool' : 'import("postgres").Sql'
-  if (!fallback) return client
+  if (!fallback || database.driver) return client
   const url = database.connection?.url
   const fixedUrl = typeof url === "string" && url.trim() && readDatabaseDefinitionConnectionIsStatic(definition.handler)
   return fixedUrl ? client : `${client} | ${fallback}`

@@ -41,7 +41,6 @@ const handler = createMcpHandler({
 
 async function serve(input: string | URL | Request, init?: RequestInit, handle = handler): Promise<Response> {
   const req = new Request(input, init)
-  // SAFETY: The handler reads only `req` and `url` and passes the event to the tools.
   return await handle({ req, url: new URL(req.url) } as unknown as H3Event)
 }
 

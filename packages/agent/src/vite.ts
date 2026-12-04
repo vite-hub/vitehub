@@ -5,7 +5,7 @@ import { channelSimulationEnv } from "./internal/channel-simulation.ts"
 import { closeViteDevModuleRunners } from "./vite/dev-module-runners.ts"
 import { randomUUID } from "node:crypto"
 import { createRequire } from "node:module"
-import { existsSync, readFileSync } from "node:fs"
+import { existsSync } from "node:fs"
 import { cp, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
@@ -16,7 +16,7 @@ import { contributeProviderDeploymentOutput, createDefaultNetlifyOutputRoot, cre
 import { resolveDurabilityModule } from "@vite-hub/internal/durability"
 import { sqliteUrlInput } from "@vite-hub/runtime/durability"
 import { encodeProviderOutputAliases, resolveViteHubBundleDefines } from "@vite-hub/internal/build/bundle-options"
-import { scanModule } from "@vite-hub/internal/build/scan-module"
+import { scanModuleText } from "@vite-hub/internal/build/scan-module"
 import { flatAgentSourceSnapshotDir, resolveColocatedAgentWorkspaceRoot, resolveDiscoveredAgentSourceRoot, snapshotFlatAgentSources } from "@vite-hub/internal/build/colocated-agent-files"
 import { providerOutputAliasSources, rebasePublishedProviderSourceLinks, removeProviderOutputArtifactDir, retainProviderOutputAliases, retainProviderOutputSources, rewriteRetainedProviderSourcePaths } from "@vite-hub/internal/build/provider-output-sources"
 import { copyNodeRuntimePackages } from "@vite-hub/internal/build/vercel-runtime-packages"
@@ -24,6 +24,7 @@ import { hostFromNitroPreset } from "@vite-hub/internal/deployment"
 import { registerViteHubNitroDevEndpoint, renderViteHubNitroDevHandler } from "@vite-hub/internal/dev-endpoint"
 import { ownModule } from "@vite-hub/internal/build/paths"
 import { writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
+import { readSourceText } from "@vite-hub/internal/source-files"
 import type { DBVitePlugin } from "@vite-hub/database/vite"
 import type { DeploymentEnvContribution } from "@vite-hub/internal/build/deployment-plan-output"
 import type { DurabilityPluginMetadata } from "@vite-hub/internal/durability"
@@ -805,7 +806,7 @@ function warnOpenChannelAuthority(config: ViteHubHintsConfig, serverDirs = [join
   const definitions = discoverProjectAgentDefinitions(config.root, serverDirs)
   const channels = new Map(discoverAgentChannelModules(serverDirs).map(({ name, handler }) => [name, handler]))
   for (const definition of definitions) {
-    const capabilities = discoverOpenChannelAuthority(readFileSync(definition.handler, "utf8"), definition.handler, channels)
+    const capabilities = discoverOpenChannelAuthority(readSourceText(definition.handler), definition.handler, channels)
     if (capabilities.length) reportViteHubHint(config, agentDiagnostics.AGENT_CHANNELS_REFUSE_ALL_AUTHORS({
       agent: definition.name,
       capabilities: capabilities.map(name => `${name}()`).join(", "),
@@ -1326,15 +1327,15 @@ function inlineChannelNames(program: unknown, code: string, file: string): strin
 function inlineAgentChannelNames(definitions: ReadonlyArray<{ handler: string }>, channelFiles: ReadonlyArray<{ name: string }>): string[] {
   const files = new Set(channelFiles.map(channel => channel.name))
   return [...new Set(definitions.flatMap((definition) => {
-    const code = readFileSync(definition.handler, "utf8")
-    return inlineChannelNames(scanModule(code, definition.handler).program, code, definition.handler)
+    const code = readSourceText(definition.handler)
+    return inlineChannelNames(scanModuleText(code, definition.handler).program, code, definition.handler)
   }))].filter(name => !files.has(name))
 }
 
 function listedAgentChannelNames(definitions: DiscoveredAgentDefinition[]): Set<string> {
   return new Set(definitions.flatMap((definition) => {
-    const code = readFileSync(definition.handler, "utf8")
-    return listedChannelNames(scanModule(code, definition.handler).program, code, definition.handler)
+    const code = readSourceText(definition.handler)
+    return listedChannelNames(scanModuleText(code, definition.handler).program, code, definition.handler)
   }))
 }
 
@@ -1463,8 +1464,8 @@ async function assertNamedChannelImportAcyclic(
     if (file === agent) return true
     if (visited.has(file) || !isAbsolute(file) || file.includes("/node_modules/") || !/\.(?:c|m)?[jt]sx?$/.test(file) || !existsSync(file)) return false
     visited.add(file)
-    const code = readFileSync(file, "utf8")
-    const { program } = scanModule(code, file)
+    const code = readSourceText(file)
+    const { program } = scanModuleText(code, file)
     if (!isPositionedNode(program) || !Array.isArray(program.body)) return false
     for (const statement of program.body) {
       if (!isPositionedNode(statement) || !["ImportDeclaration", "ExportNamedDeclaration", "ExportAllDeclaration"].includes(statement.type)) continue

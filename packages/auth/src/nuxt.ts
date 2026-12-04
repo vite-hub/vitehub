@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url"
 import { kebabCase, pascalCase, splitByCase } from "scule"
 
 import { createEnvImportAliases, hubEnv } from "@vite-hub/env/vite"
-import { addNuxtVueImports, resolveNuxtServerDirs, resolveViteHubProjectRoot, type NuxtServerDirOptions, type NuxtVueImportContext } from "@vite-hub/internal/build/vite"
+import { addNuxtVueImports, resolveNuxtAuthDiscovery, resolveNuxtServerDirs, resolveViteHubProjectRoot, VITEHUB_NUXT_AUTH_DISCOVERY, VITEHUB_SERVER_DIRS, type NuxtServerDirOptions, type NuxtVueImportContext } from "@vite-hub/internal/build/vite"
 
 import { assertNoCachedPageGuards, assertSignInPagesOpen, type NuxtPageLike } from "./page-guard-cache.ts"
 import { AUTH_VITE_PLUGIN_NAME, authSchemaModule, authSchemaSpecifiers, createAuthNitroConfig, hubAuth, resolveAuthViteConfig, writeNuxtAuthDefinition } from "./vite.ts"
@@ -58,6 +58,8 @@ type NuxtLike = {
     srcDir?: string
     ssr?: boolean
     vite?: {
+      [VITEHUB_NUXT_AUTH_DISCOVERY]?: ReturnType<typeof resolveNuxtAuthDiscovery>
+      [VITEHUB_SERVER_DIRS]?: string[]
       define?: Record<string, unknown>
       plugins?: unknown[]
       root?: string
@@ -186,6 +188,9 @@ export default function hubAuthNuxt(options: AuthNuxtModuleOptions = {}, nuxt?: 
 
   nuxt.options.vite ??= {}
   nuxt.options.vite.plugins ??= []
+  const nuxtDiscovery = resolveNuxtAuthDiscovery(nuxt.options)
+  nuxt.options.vite[VITEHUB_NUXT_AUTH_DISCOVERY] = nuxtDiscovery
+  nuxt.options.vite[VITEHUB_SERVER_DIRS] ??= resolveNuxtServerDirs(nuxt.options)
   const vitePlugins = nuxt.options.vite.plugins.flat(Infinity) as Array<{ name?: string }>
   const viteRoot = nuxt.options.vite.root || nuxt.options.rootDir || process.cwd()
   const configuredEnvProjectRoot = resolve(viteRoot, options.env === false ? "." : options.env?.projectRoot || ".")
@@ -203,7 +208,7 @@ export default function hubAuthNuxt(options: AuthNuxtModuleOptions = {}, nuxt?: 
     ...nuxt.options.vite.define,
     __VITEHUB_AUTH_APP_BASE_URL__: JSON.stringify(nuxt.options.app?.baseURL || "/"),
   }
-  const authPlugin = vitePlugins.find(plugin => plugin?.name === AUTH_VITE_PLUGIN_NAME) || hubAuth(options.auth)
+  const authPlugin = vitePlugins.find(plugin => plugin?.name === AUTH_VITE_PLUGIN_NAME) || hubAuth(options.auth, { layerAliases: nuxtDiscovery.layerAliases })
   if (!vitePlugins.some(plugin => plugin?.name === AUTH_VITE_PLUGIN_NAME)) nuxt.options.vite.plugins.push(authPlugin)
 
   const resolveAuthOptions = () => options.auth
@@ -212,6 +217,7 @@ export default function hubAuthNuxt(options: AuthNuxtModuleOptions = {}, nuxt?: 
     return resolveAuthViteConfig(resolveAuthOptions(), resolve(root, viteRoot), {
       projectRoot: resolveViteHubProjectRoot(root),
       serverDirs: resolveNuxtServerDirs(nuxt.options),
+      layerAliases: nuxtDiscovery.layerAliases,
     })
   }
 
@@ -233,6 +239,7 @@ export default function hubAuthNuxt(options: AuthNuxtModuleOptions = {}, nuxt?: 
         nitro: nitroConfig,
         projectRoot: viteRoot,
         serverDirs: resolveNuxtServerDirs(nuxt.options),
+        nuxtDiscovery,
       }))
     })
   }

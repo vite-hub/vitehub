@@ -12,7 +12,6 @@ import type { Result } from "@vite-hub/runtime"
 function expectKVSuccess<TResult>(result: Result<TResult>): TResult {
   const [error, value] = result
   expect(error).toBeUndefined()
-  // SAFETY: The preceding assertion verifies the success branch of Result.
   return value as TResult
 }
 
@@ -28,7 +27,6 @@ let upstashEval: ReturnType<typeof vi.fn<(...args: unknown[]) => Promise<unknown
 let upstashGetdel: ReturnType<typeof vi.fn<(key: string) => Promise<unknown>>> | undefined
 let upstashScan: ReturnType<typeof vi.fn> | undefined
 let upstashSetIfAbsent: ReturnType<typeof vi.fn<(key: string, value: string, ttl?: number) => Promise<boolean>>> | undefined
-// SAFETY: Tests install and restore an optional Deno runtime shim on globalThis.
 const originalDeno = (globalThis as typeof globalThis & { Deno?: unknown }).Deno
 
 function resetStorage() {
@@ -64,7 +62,6 @@ function createInspectableDriver(name: "upstash") {
 function createDriverWithoutOptionalMethods(): Driver {
   const data = new Map<string, unknown>()
 
-  // SAFETY: This fixture implements every required Driver method below.
   return {
     name: "minimal",
     options: {},
@@ -100,14 +97,12 @@ function createDenoOpenKvMock() {
       data.delete(key)
     },
     get: async ([key]: [string]) => ({
-      // SAFETY: The mock accepts and returns the single-string key shape used by this adapter.
       key: [key] as [string],
       value: data.has(key) ? data.get(key) : null,
       versionstamp: data.has(key) ? "00000000000000010000" : null,
     }),
     list: async function* () {
       for (const [key, value] of data) {
-        // SAFETY: Mock data keys are strings and the adapter reads a one-element Deno tuple.
         yield { key: [key] as [string], value }
       }
     },
@@ -149,7 +144,6 @@ describe("kv runtime", () => {
   beforeEach(async () => {
     vi.resetModules()
     resetStorage()
-    // SAFETY: Tests install and restore an optional Deno runtime shim on globalThis.
     ;(globalThis as typeof globalThis & { Deno?: unknown }).Deno = originalDeno
   })
 
@@ -157,7 +151,6 @@ describe("kv runtime", () => {
     delete process.env.KV_REST_API_URL
     delete process.env.KV_REST_API_TOKEN
     delete process.env.VITEHUB_HOST
-    // SAFETY: Tests install and restore an optional Deno runtime shim on globalThis.
     ;(globalThis as typeof globalThis & { Deno?: unknown }).Deno = originalDeno
   })
 
@@ -171,7 +164,6 @@ describe("kv runtime", () => {
   it("returns provider failures as KV results", async () => {
     process.env.VITEHUB_HOST = "local"
     const cause = new Error("provider unavailable")
-    // SAFETY: The fixture extends a complete minimal Driver with the optional methods under test.
     fsLiteDriver = {
       ...memoryDriver(),
       async getItem() { throw cause },
@@ -352,7 +344,6 @@ describe("kv runtime", () => {
     expectKVSuccess(await kv.set("session", "value", { ttl: 60 }))
     expectKVSuccess(await kv.set("session", "value", { ttl: "1h" }))
     for (const ttl of [0, -1, Number.NaN, "0s", "60", "soon"]) expect((await kv.set("session", "value", { ttl: ttl as never }))[0]).toMatchObject({ code: "KV_INVALID_TTL" })
-    // SAFETY: A JavaScript caller can pass options that the type rejects.
     const cloudflareOptions = { expirationTtl: 60 } as { ttl?: number }
     expect((await kv.set("session", "value", cloudflareOptions))[0]).toMatchObject({
       code: "KV_INVALID_OPTION",
@@ -431,7 +422,6 @@ describe("kv runtime", () => {
   it("honors explicit hosting before ambient Deno KV detection", async () => {
     process.env.VITEHUB_HOST = "local"
     const { openKv } = createDenoOpenKvMock()
-    // SAFETY: This test provides the only Deno API used by the runtime adapter.
     ;(globalThis as typeof globalThis & { Deno?: unknown }).Deno = { openKv }
 
     const { kv } = await import("../src/runtime/storage.ts")
@@ -447,7 +437,6 @@ describe("kv runtime", () => {
 
   it("does not make the lazy driver thenable", async () => {
     const { createLazyKVRuntimeDriver } = await import("../src/runtime/driver.ts")
-    // SAFETY: The test inspects optional Driver properties that are intentionally outside the lazy driver's declared contract.
     const driver = createLazyKVRuntimeDriver({
       store: {
         binding: "KV",
@@ -490,7 +479,6 @@ describe("kv runtime", () => {
     cloudflareDriver = createDriverWithoutOptionalMethods()
 
     const { createLazyKVRuntimeDriver } = await import("../src/runtime/driver.ts")
-    // SAFETY: The test exercises optional Driver methods through their standard unstorage types.
     const driver = createLazyKVRuntimeDriver({
       store: {
         binding: "KV",
@@ -514,7 +502,6 @@ describe("kv runtime", () => {
       mtime: new Date("2026-01-01T00:00:00.000Z"),
       size: 5,
     }
-    // SAFETY: The fixture extends a complete minimal Driver with the optional methods under test.
     fsLiteDriver = {
       ...createDriverWithoutOptionalMethods(),
       getItemRaw: vi.fn(async () => Buffer.from("hello")),
@@ -523,7 +510,6 @@ describe("kv runtime", () => {
     } as Driver
 
     const { createLazyKVRuntimeDriver } = await import("../src/runtime/driver.ts")
-    // SAFETY: The test inspects optional Driver properties that are intentionally outside the lazy driver's declared contract.
     const driver = createLazyKVRuntimeDriver({
       store: {
         base: ".vitehub/data/kv",
@@ -545,7 +531,6 @@ describe("kv runtime", () => {
   it("reads a stored Deno undefined as null, as kv.get() documents for no value", async () => {
     const { data, openKv } = createDenoOpenKvMock()
     data.set("native-undefined", undefined)
-    // SAFETY: This test provides the only Deno API used by the runtime adapter.
     ;(globalThis as typeof globalThis & { Deno?: unknown }).Deno = { openKv }
     const { createHostedKVStorage } = await import("../src/runtime/hosted-storage.ts")
     const storage = createHostedKVStorage({ store: { driver: "deno-kv" } })
@@ -556,7 +541,6 @@ describe("kv runtime", () => {
 
   it("rejects empty keys and dot segments before they reach the provider", async () => {
     const { data, openKv } = createDenoOpenKvMock()
-    // SAFETY: This test provides the only Deno API used by the runtime adapter.
     ;(globalThis as typeof globalThis & { Deno?: unknown }).Deno = { openKv }
     process.env.VITEHUB_HOST = "deno"
     const { kv } = await import("../src/runtime/storage.ts")
@@ -572,7 +556,6 @@ describe("kv runtime", () => {
 
   it("loads Deno KV through the lazy KV Store driver", async () => {
     const { openKv } = createDenoOpenKvMock()
-    // SAFETY: This test provides the only Deno API used by the runtime adapter.
     ;(globalThis as typeof globalThis & { Deno?: unknown }).Deno = { openKv }
 
     const { createLazyKVRuntimeDriver } = await import("../src/runtime/driver.ts")
@@ -592,11 +575,9 @@ describe("kv runtime", () => {
 
   it("maps the KV Store surface onto native Deno KV without exposing queue or watch handles", async () => {
     const { close, data, openKv } = createDenoOpenKvMock()
-    // SAFETY: This test provides the only Deno API used by the runtime adapter.
     ;(globalThis as typeof globalThis & { Deno?: unknown }).Deno = { openKv }
 
     const { default: createDenoKVDriver } = await import("../src/runtime/deno-kv.ts")
-    // SAFETY: The adapter implements Driver and the record intersection permits checks for deliberately omitted Deno APIs.
     const driver = createDenoKVDriver({ driver: "deno-kv", path: ":memory:" }) as Driver & Record<string, unknown>
     const storage = createStorage({ driver })
 
@@ -626,7 +607,6 @@ describe("kv runtime", () => {
 
   it("passes write TTLs to Deno KV in milliseconds", async () => {
     const { openKv } = createDenoOpenKvMock()
-    // SAFETY: This test provides the Deno API used by the runtime adapter.
     ;(globalThis as typeof globalThis & { Deno?: unknown }).Deno = { openKv }
     const { createHostedKVStorage } = await import("../src/runtime/hosted-storage.ts")
     const storage = createHostedKVStorage({ store: { driver: "deno-kv" } })
@@ -641,7 +621,6 @@ describe("kv runtime", () => {
 
   it.each([0, -1])("keeps Deno KV writes persistent for non-positive TTL %s", async (ttl) => {
     const { openKv } = createDenoOpenKvMock()
-    // SAFETY: This test provides the Deno API used by the runtime adapter.
     ;(globalThis as typeof globalThis & { Deno?: unknown }).Deno = { openKv }
     const { createHostedKVStorage } = await import("../src/runtime/hosted-storage.ts")
     const storage = createHostedKVStorage({ store: { driver: "deno-kv" } })
@@ -654,7 +633,6 @@ describe("kv runtime", () => {
 
   it("normalizes fractional and non-finite Deno TTLs", async () => {
     const { openKv } = createDenoOpenKvMock()
-    // SAFETY: This test provides the Deno API used by the runtime adapter.
     ;(globalThis as typeof globalThis & { Deno?: unknown }).Deno = { openKv }
     const { createHostedKVStorage } = await import("../src/runtime/hosted-storage.ts")
     const storage = createHostedKVStorage({ store: { driver: "deno-kv" } })
@@ -678,7 +656,6 @@ describe("kv runtime", () => {
   it("retries a failed Deno connection and shares concurrent opens", async () => {
     const { openKv } = createDenoOpenKvMock()
     openKv.mockRejectedValueOnce(new Error("temporarily unavailable"))
-    // SAFETY: This test provides the Deno API used by the runtime adapter.
     ;(globalThis as typeof globalThis & { Deno?: unknown }).Deno = { openKv }
     const { createHostedKVStorage } = await import("../src/runtime/hosted-storage.ts")
     const storage = createHostedKVStorage({ store: { driver: "deno-kv" } })
@@ -891,7 +868,6 @@ describe("kv runtime", () => {
       })()
       return Object.assign(iterator, { cursor: options.cursor ? "deno-after" : "deno-next" })
     })
-    // SAFETY: This test provides the only Deno API used by the runtime adapter.
     ;(globalThis as typeof globalThis & { Deno?: unknown }).Deno = {
       openKv: async () => ({
         delete: vi.fn(),
@@ -953,7 +929,6 @@ describe("kv runtime", () => {
       })()
       return Object.assign(iterator, { cursor: options.cursor || "deno-next" })
     })
-    // SAFETY: This test provides the only Deno API used by the runtime adapter.
     ;(globalThis as typeof globalThis & { Deno?: unknown }).Deno = {
       openKv: async () => ({
         delete: vi.fn(),

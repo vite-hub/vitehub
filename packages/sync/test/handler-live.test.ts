@@ -43,7 +43,6 @@ async function opened(events: { next: (ms: number) => Promise<ParsedEvent | "tim
 
 function dataOf<T>(event: ParsedEvent | "timeout" | "end"): T {
   if (typeof event !== "object") throw new Error(`No event: ${event}`)
-  // SAFETY: the tests read the documented data of `SyncLiveEvent`.
   return event.data as T
 }
 

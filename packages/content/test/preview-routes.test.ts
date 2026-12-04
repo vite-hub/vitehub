@@ -383,7 +383,6 @@ describe("content.sources.route()", () => {
   it("reads the commit of the ref from from() and getSource() too", async () => {
     const { pulls } = repository()
     const content = server()
-    // SAFETY: The test Source has no generated registry, so the typed `from()` cannot name it.
     const from = content.from as unknown as (name: string) => { get(path: string): Promise<{ data: { title?: unknown } } | null | undefined> }
     const response = await content.sources.route(new Request(`https://docs.example/pr/${pulls.open}/guide`), async () => {
       const direct = await from("docs").get("/guide")

@@ -72,7 +72,6 @@ vi.mock("node:module", async (importOriginal) => {
 })
 const { default: setup } = await import("../src/nuxt.ts")
 const { extendPages } = await import("@nuxt/kit")
-// SAFETY: the @nuxt/kit mock above keeps the module definition's moduleDependencies on the setup function.
 const moduleDependencies = (setup as unknown as { moduleDependencies: (nuxt: unknown) => Promise<Record<string, unknown>> }).moduleDependencies
 const roots: string[] = []
 /** The `callHook` of the fake Nuxt that `setupDocs` creates. */

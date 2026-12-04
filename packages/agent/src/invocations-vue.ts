@@ -7,8 +7,9 @@ import type {
   AgentInvocationRecordStatus,
   AgentInvocationSummary,
 } from "./invocations.ts";
+import type { AgentInvocationDetailResult, InvocationResponseFailure } from "./invocation-response.ts";
 import { invocationDiagnostics } from "./invocation-diagnostics.ts"
-import { isRecord } from "@vite-hub/internal/object"
+import { isInvocationStatus, parseInvocationDetailResponse, parseInvocationListResponse } from "./invocation-response.ts";
 
 export interface AgentInvocationRequestOptions {
   signal?: AbortSignal;
@@ -46,12 +47,7 @@ export interface UseAgentInvocationsReturn {
   stop: () => void;
 }
 
-export interface AgentInvocationDetailResult {
-  appendObservations?: boolean;
-  invocation: AgentInvocationSummary;
-  observationCursor?: string;
-  observations: readonly TraceEventLogEntry[];
-}
+export type { AgentInvocationDetailResult } from "./invocation-response.ts";
 
 export interface UseAgentInvocationOptions {
   baseURL?: MaybeRefOrGetter<string>;
@@ -75,91 +71,27 @@ const defaultBaseURL = "/api/invocations";
 const maximumPaginationRequestsPerLoad = 2;
 const retainedReconciliationLimit = 20;
 
-function isInvocationStatus(value: unknown): value is AgentInvocationRecordStatus {
-  return value === "pending" || value === "running" || value === "completed" || value === "failed" || value === "cancelled";
-}
+const invalidInvocationResponse: Record<InvocationResponseFailure, () => Error> = {
+  "detail": () => invocationDiagnostics.AGENT_R0613({ message: "Invalid Agent Invocation detail response." }),
+  "list": () => invocationDiagnostics.AGENT_R0610({ message: "Invalid Agent Invocation list response." }),
+  "list-cursor": () => invocationDiagnostics.AGENT_R0611({ message: "Invalid Agent Invocation list cursor." }),
+  "observation": () => invocationDiagnostics.AGENT_R0614({ message: "Invalid Agent Invocation observation." }),
+  "observation-cursor": () => invocationDiagnostics.AGENT_R0616({ message: "Invalid Agent Invocation observation cursor." }),
+  "observation-page": () => invocationDiagnostics.AGENT_R0615({ message: "Invalid Agent Invocation observation page." }),
+  "remaining-statuses": () => invocationDiagnostics.AGENT_R0612({ message: "Invalid Agent Invocation remaining statuses." }),
+  "summary": () => invocationDiagnostics.AGENT_R0609({ message: "Invalid Agent Invocation response." }),
+};
 
-function isTraceEventType(value: unknown): value is TraceEventLogEntry["type"] {
-  return value === "approval" || value === "capability" || value === "error" || value === "lifecycle" || value === "policy" || value === "run";
-}
-
-function parseInvocationSummary(value: unknown): AgentInvocationSummary {
-  if (
-    !isRecord(value) ||
-    typeof value.id !== "string" ||
-    typeof value.createdAt !== "string" ||
-    typeof value.cursor !== "string" ||
-    !isInvocationStatus(value.status) ||
-    typeof value.traceId !== "string" ||
-    typeof value.updatedAt !== "string"
-  ) {
-    throw invocationDiagnostics.AGENT_R0609({ message: "Invalid Agent Invocation response." });
-  }
-  return {
-    ...value,
-    createdAt: value.createdAt,
-    cursor: value.cursor,
-    id: value.id,
-    status: value.status,
-    traceId: value.traceId,
-    updatedAt: value.updatedAt,
-  };
+function failInvocationResponse(failure: InvocationResponseFailure): Error {
+  return invalidInvocationResponse[failure]();
 }
 
 function parseInvocationListResult(value: unknown): AgentInvocationListResult {
-  if (!isRecord(value) || !Array.isArray(value.invocations)) {
-    throw invocationDiagnostics.AGENT_R0610({ message: "Invalid Agent Invocation list response." });
-  }
-  if (value.cursor !== undefined && typeof value.cursor !== "string") {
-    throw invocationDiagnostics.AGENT_R0611({ message: "Invalid Agent Invocation list cursor." });
-  }
-  if (value.remainingStatuses !== undefined && (!Array.isArray(value.remainingStatuses)
-    || !value.remainingStatuses.every(isInvocationStatus))) {
-    throw invocationDiagnostics.AGENT_R0612({ message: "Invalid Agent Invocation remaining statuses." });
-  }
-  return {
-    ...(typeof value.cursor === "string" ? { cursor: value.cursor } : {}),
-    invocations: value.invocations.map(parseInvocationSummary),
-    ...(Array.isArray(value.remainingStatuses) ? { remainingStatuses: value.remainingStatuses.filter(isInvocationStatus) } : {}),
-  };
+  return parseInvocationListResponse(value, failInvocationResponse);
 }
 
 function parseAgentInvocationDetailResult(value: unknown): AgentInvocationDetailResult {
-  if (!isRecord(value) || !Array.isArray(value.observations)) {
-    throw invocationDiagnostics.AGENT_R0613({ message: "Invalid Agent Invocation detail response." });
-  }
-  const observations = value.observations.map((observation) => {
-    if (
-      !isRecord(observation) ||
-      typeof observation.name !== "string" ||
-      typeof observation.sequence !== "number" ||
-      typeof observation.timestamp !== "string" ||
-      !isTraceEventType(observation.type)
-    ) {
-      throw invocationDiagnostics.AGENT_R0614({ message: "Invalid Agent Invocation observation." });
-    }
-    return {
-      ...observation,
-      name: observation.name,
-      sequence: observation.sequence,
-      timestamp: observation.timestamp,
-      type: observation.type,
-    };
-  });
-  if (value.appendObservations !== undefined && typeof value.appendObservations !== "boolean") {
-    throw invocationDiagnostics.AGENT_R0615({ message: "Invalid Agent Invocation observation page." });
-  }
-  const observationCursor = value.observationCursor;
-  if (observationCursor !== undefined && typeof observationCursor !== "string") {
-    throw invocationDiagnostics.AGENT_R0616({ message: "Invalid Agent Invocation observation cursor." });
-  }
-  const result: AgentInvocationDetailResult = {
-    invocation: parseInvocationSummary(value.invocation),
-    observations,
-  };
-  if (value.appendObservations === true) result.appendObservations = true;
-  if (observationCursor !== undefined) result.observationCursor = observationCursor;
-  return result;
+  return parseInvocationDetailResponse(value, failInvocationResponse);
 }
 
 function isAbortError(error: unknown): boolean {

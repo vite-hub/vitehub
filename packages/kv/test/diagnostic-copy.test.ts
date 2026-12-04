@@ -72,7 +72,6 @@ it("preserves config throws and allowed operation errors from a separately bundl
 
 it("preserves separately bundled defineErrors results and their metadata", async () => {
   const source = `export { defineErrors } from ${JSON.stringify(fileURLToPath(new URL("../../runtime/src/result.ts", import.meta.url)))}`
-  // SAFETY: The fixture re-exports this exact Runtime catalog factory from a separate bundle.
   const copy = await loadBundledCopy(new URL("../", import.meta.url), source) as { defineErrors: typeof defineErrors }
   const data = { token: "private catalog metadata" }
   const cause = new Error("private catalog cause")

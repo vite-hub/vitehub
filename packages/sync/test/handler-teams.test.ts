@@ -242,7 +242,6 @@ describe("rows that leave a scope", () => {
     const extra = Array.from({ length: 130 }, (_, index) => `c${index}`)
     const wide = sqliteTable("wide", { id: text("id").primaryKey(), teamId: text("team_id").notNull(), flag: integer("flag", { mode: "boolean" }), ...Object.fromEntries(extra.map(name => [name, text(name)])) })
     // Every extra column is a subset column, so an exit holds 132 columns: more than 127 arguments of `json_object()`.
-    // SAFETY: `extra` names text columns of `wide`. Its row type does not list them, because `Object.fromEntries()` makes them.
     const definition = defineSync({ table: wide, where: ({ user }) => user ? { teamId: teamsOf(user) } : false, subsets: extra as never[] })
     const app = await createHarness({ name: "wide", definition, ddl: [`CREATE TABLE \`wide\` (\`id\` text PRIMARY KEY NOT NULL, \`team_id\` text NOT NULL, \`flag\` integer, ${extra.map(name => `\`${name}\` text`).join(", ")})`] })
     const held = await app.start(dave)

@@ -100,7 +100,6 @@ describe("installOpenWorkflow", () => {
     let loaded: Partial<Record<"default" | "named", WorkflowHandle<unknown, string>>> | undefined
     const loader = vi.fn(async () => loaded ??= { [exportName]: createWorkflow("welcome", async () => "ok") })
     setWorkflowRuntimeConfig(config)
-    // SAFETY: Discovered modules can export handles, which the runtime resolves to their registered definitions.
     setWorkflowRuntimeRegistry({ welcome: loader as unknown as WorkflowDefinitionRegistry[string] })
     const app = createApp()
     try {
@@ -123,7 +122,6 @@ describe("installOpenWorkflow", () => {
       return { default: createWorkflow("welcome", async () => "ok") }
     })
     setWorkflowRuntimeConfig(config)
-    // SAFETY: Exercise a discovered handle export at the runtime module boundary.
     setWorkflowRuntimeRegistry({ welcome: loader as unknown as WorkflowDefinitionRegistry[string] })
     const definition = loadWorkflowDefinition("welcome")
     const app = createApp()

@@ -169,7 +169,6 @@ it("shares the Databases with the Node-loaded registry at Nitro dev startup", as
     vi.resetModules()
     vi.doMock("#vitehub/database/databases", () => import("../src/runtime/virtual-databases.ts"))
     const nodeCopy = await import("../src/runtime/registry.ts")
-    // SAFETY: The test app has no generated registry types, so look the Database up by its runtime name, as Workspace does.
     const useDatabase = nodeCopy.useDatabase as unknown as (name: string) => { schema: Record<string, unknown> }
     expect(Object.keys(useDatabase("default").schema)).toEqual(["notes"])
   }

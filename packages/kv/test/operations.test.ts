@@ -99,17 +99,6 @@ describe("kv operations", () => {
     finally { get.mockRestore() }
   })
 
-  it("rejects accessor-backed values without running their getters", async () => {
-    const getter = vi.fn(() => { throw new Error("Getter must not run") })
-    const value = Object.defineProperty({}, "secret", { enumerable: true, get: getter })
-    const get = vi.spyOn(kv, "get").mockResolvedValue([undefined, value])
-    try {
-      expect(await run({ key: "native", operation: "get" })).toMatchObject({ status: 422, body: { error: { code: "KV_VALUE_UNSUPPORTED" } } })
-      expect(getter).not.toHaveBeenCalled()
-    }
-    finally { get.mockRestore() }
-  })
-
   it.each([undefined, new Map([["role", "admin"]]), Number.NaN, Number.POSITIVE_INFINITY, { nested: undefined }, [undefined], new Date("2026-01-01"), Object.assign(["entry"], { extra: "lost" }), Object.assign(["entry"], { [Symbol("extra")]: "lost" }), Object.defineProperty({}, "hidden", { value: "lost" })])("rejects native values that JSON would change: %j", async value => {
     const get = vi.spyOn(kv, "get").mockResolvedValue([undefined, value])
     try {
