@@ -54,10 +54,6 @@ export type ConsoleOperationGroup<Group extends string> = Pick<ConsoleOperationH
 
 const teamRequired = "CONSOLE_TEAM_REQUIRED"
 
-/**
- * The team that an operation acts on, and the caller's role there. `team` is the only way to name a team. A key that you
- * made in the Console acts only on its own team, and an account-wide key of `vitehub login` acts on any team of the person.
- */
 export async function consoleOperationMember(identity: ConsoleOperationIdentity, team?: string): Promise<ConsoleMember> {
   if ("key" in identity) {
     const caller = await consoleKeyCallerOn(identity.key, team?.trim() || undefined)

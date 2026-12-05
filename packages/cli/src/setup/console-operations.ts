@@ -27,7 +27,6 @@ function consoleOperationOf(operation: AnyOperation) {
   return findConsoleOperation(operation.name) as NonNullable<ReturnType<typeof findConsoleOperation>>
 }
 
-/** `--team` and `VITEHUB_CONSOLE_TEAM` fill the `team` input of an operation that has one, unless the call names a team. */
 function withTeam(operation: AnyOperation, input: Record<string, unknown>, env: NodeJS.ProcessEnv): Record<string, unknown> {
   const team = env[consoleTeamVariable]?.trim()
   if (!team || input.team !== undefined) return input

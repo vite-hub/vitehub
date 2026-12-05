@@ -89,11 +89,6 @@ export async function consoleKeyHolder(request: Request): Promise<ConsoleApiKeyC
   return found
 }
 
-/**
- * The caller of a key on one team. Without `asked`, it is the default team of the key. An account-wide key may name any
- * team that its person is in, by id or slug. A key made in the Console is refused for any other team, and a team that does
- * not exist or that the person is not in gets the same answer.
- */
 export async function consoleKeyCallerOn(found: ConsoleApiKeyCaller, asked?: string): Promise<ConsoleKeyCaller | Response> {
   let team = { id: found.teamId, name: found.teamName }
   let roles = found.roles
@@ -119,7 +114,6 @@ export async function consoleKeyCallerOn(found: ConsoleApiKeyCaller, asked?: str
   }
 }
 
-/** The caller of a key on the team of the `x-vitehub-team` header. Only the routes that are not account operations read the header. */
 export async function consoleKeyCaller(request: Request): Promise<ConsoleKeyCaller | Response | undefined> {
   const found = await consoleKeyHolder(request)
   if (!found || found instanceof Response) return found
@@ -197,7 +191,6 @@ export function consoleTeamOf(teams: readonly ConsoleTeam[], ref: string): Conso
   return teams.find(team => team.id === ref) ?? teams.find(team => team.slug === ref)
 }
 
-/** The teams that a key lists: every team of the person for an account-wide key, with its own team as the default, and only its own team for a key made in the Console. */
 export function consoleKeyTeams(key: { accountWide: boolean, teamId: string, user: { id: string } }): Promise<ConsoleTeam[]> {
   return consoleTeams(key.user.id, key.accountWide ? { defaultId: key.teamId } : { teamId: key.teamId })
 }

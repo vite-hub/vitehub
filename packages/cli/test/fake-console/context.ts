@@ -6,7 +6,6 @@ export interface FakeCall {
   body: Record<string, string | boolean | undefined>
   origin: string
   role: string
-  /** The team that the call acts on: the `team` input of the call, else the default team of the key. */
   team: { id: string, name: string }
   options: FakeConsoleOptions
 }
