@@ -27,6 +27,7 @@ import type { Plugin as EsbuildPlugin } from "esbuild"
 import { normalizeWorkflowOptions } from "../config.ts"
 import { discoverWorkflowDefinitions } from "../discovery.ts"
 import { transformVercelWorkflowSource } from "./vercel-step-transform.ts"
+import { checkWorkflowSource } from "./workflow-rules.ts"
 import { createCloudflareWorkflowBindings, getCloudflareWorkflowClassName, getLegacyCloudflareWorkflowClassName } from "../integrations/cloudflare.ts"
 import { cloudflareConcurrencyBinding, cloudflareConcurrencyClassName, cloudflareConcurrencyMigrationTag } from "../runtime/cloudflare-concurrency-counter.ts"
 import { vercelNativeRegistryKey } from "../runtime/delay.ts"
@@ -1352,6 +1353,15 @@ function renderProviderEntry(
   ].filter(Boolean).join("\n")
 }
 
+function checkableWorkflowDefinitions(definitions: DiscoveredWorkflowDefinition[]): DiscoveredWorkflowDefinition[] {
+  return definitions.filter(definition => !isAgentWorkflowDefinition(definition) && /\.(?:c|m)?[jt]sx?$/i.test(definition.handler))
+}
+
+/** Checks each Workflow file against the rules that every driver shares. The Vercel build checks them in its transform. */
+async function checkWorkflowDefinitions(definitions: DiscoveredWorkflowDefinition[]): Promise<void> {
+  await Promise.all(checkableWorkflowDefinitions(definitions).map(async definition => checkWorkflowSource(await readFile(definition.handler, "utf8"), definition.handler)))
+}
+
 /**
  * Compiles each discovered Workflow file for Workflow DevKit into `<generatedDir>/vercel-native`, with
  * `transformVercelWorkflowSource()`. It returns the entry file of each Workflow name. Agent Workflows run inline, so
@@ -1360,7 +1370,7 @@ function renderProviderEntry(
 export async function writeVercelNativeWorkflowFiles(generatedDir: string, definitions: DiscoveredWorkflowDefinition[]): Promise<Record<string, string>> {
   const vercelNativeDir = resolve(generatedDir, "vercel-native")
   await rm(vercelNativeDir, { force: true, recursive: true })
-  const nativeDefinitions = definitions.filter(definition => !isAgentWorkflowDefinition(definition) && /\.(?:c|m)?[jt]sx?$/i.test(definition.handler))
+  const nativeDefinitions = checkableWorkflowDefinitions(definitions)
   if (nativeDefinitions.length) await mkdir(vercelNativeDir, { recursive: true })
   const files = await Promise.all(nativeDefinitions.map(async (definition) => {
     const extension = /\.(?:c|m)?ts$/i.test(definition.handler) ? ".ts" : /\.tsx$/i.test(definition.handler) ? ".tsx" : /\.jsx$/i.test(definition.handler) ? ".jsx" : ".mjs"
@@ -1408,7 +1418,9 @@ export async function writeProviderEntries(
   const userAppEntry = includeUserAppEntry ? resolveWorkflowUserAppEntry(definitionRootDir, includeUserAppEntry) : undefined
   const cloudflareWorkflowConfig = resolveWorkflowConfig(workflow, "cloudflare")
 
-  const vercelNativeFiles = await writeVercelNativeWorkflowFiles(generatedDir, requireVercelNative || (workflow && workflow.driver === "vercel") ? definitions : [])
+  const compileForVercel = requireVercelNative || (workflow && workflow.driver === "vercel")
+  if (!compileForVercel) await checkWorkflowDefinitions(definitions)
+  const vercelNativeFiles = await writeVercelNativeWorkflowFiles(generatedDir, compileForVercel ? definitions : [])
   const registryRuntimeFile = resolve(generatedDir, generatedRegistryRuntimeFileName)
   const agentModules = importBases.agent ?? (providerDefinitions.some(definition => definition.source === "agent-workflow")
     ? await installedAgentWorkflowModules(rootDir)
