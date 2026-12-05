@@ -36,7 +36,7 @@ afterAll(async () => {
 })
 
 const validPaths = ["a", "b", "a/b", "a/c.txt", "a/b/c", "b/a", "A", "x y", "\u00E9", "e\u0301", "a. ", "a:b"] as const
-const edgePaths = ["../a", "a/../b", "/a", "a/", "./a", "a//b", "a\\b", ".git/x", ".vitehub/x", "", "C:/a", "a\u0000", "a/.", "a/..", ".. /a", "...", "%2e%2e/a"] as const
+const edgePaths = ["../a", "a/../b", "/a", "a/", "./a", "a//b", "a\\b", ".git/x", ".vitehub/x", "", "C:/a", "a\u0000", "a/.", "a/..", ".. /a", "...", "%2e%2e/a", "../outside/secret.txt", "a/../../outside/secret.txt"] as const
 
 const path = fc.oneof(
   { arbitrary: fc.constantFrom(...validPaths), weight: 8 },
@@ -186,6 +186,10 @@ describe("Local Workspace Store paths", () => {
         await outcome(() => store.stat(path))
         await outcome(() => store.readFile(path))
         await outcome(() => store.list(path, { recursive: true }))
+        for (const escape of [`../outside/secret.txt`, `${path}/../../outside/secret.txt`, `${at.outside}/secret.txt`]) {
+          expect(await outcome(() => store.readFile(escape)), `read ${JSON.stringify(escape)}`).not.toMatchObject({ value: expect.anything() })
+          expect(await outcome(() => store.stat(escape)), `stat ${JSON.stringify(escape)}`).not.toMatchObject({ value: expect.anything() })
+        }
         await outcome(() => store.writeFileConditional!(path, { path, content }, null))
         await outcome(() => store.rm(path, { recursive: true, force: true }))
         await outcome(() => store.removeEmptyDirectory!(path))
