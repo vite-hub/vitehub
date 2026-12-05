@@ -14,7 +14,7 @@ Import the ViteHub read contract and local buffer (`createLogBuffer()`, `logCurs
 
 ## Fields that ViteHub adds
 
-With the evlog Nitro module, ViteHub primitives add their own fields to the wide event of each request. Each package owns one top-level key and writes ids and counts only, never a message, a path, or a value. Without evlog, they add nothing.
+With the evlog Nitro module, ViteHub primitives add their own fields to the wide event of each request. Each package owns one top-level key and writes short facts such as ids, codes, and counts. Without evlog, they add nothing.
 
 | Field | Added by | Read more |
 | --- | --- | --- |
@@ -38,9 +38,9 @@ Work outside a request gets an evlog event of its own, `{ action, message, [fiel
 | `blob` | A Blob cache failure outside `serve()` | [Blob](/docs/blob/limits-and-errors#see-cache-failures-in-logs) |
 | `kv` | A failed delete of expired KV rows, lock release, or configuration read | [KV](/docs/kv/limits-and-errors#see-expiry-failures-in-logs) |
 | `schedule` | Schedule runs and runtime failures inside Nitro, not standalone provider wakes | [Schedule](/docs/schedule/server-api#see-schedule-runs-in-logs) |
-| `comments` | A failed `onMention` or pull request sync |
+| `comments` | A failed `onMention` or pull request sync | [Comments](/docs/comments/limits-and-errors#see-hook-and-sync-failures-in-logs) |
 | `database` | A failed delete of expired idempotency keys | [Database](/docs/database/server-api#see-database-work-on-each-request) |
-| `connections` | A Connection Definition that cannot load | [Connections](/docs/connections/server-api#management-routes) | [Comments](/docs/comments/limits-and-errors#see-hook-and-sync-failures-in-logs) |
+| `connections` | A Connection Definition that cannot load | [Connections](/docs/connections/server-api#management-routes) |
 
 ViteHub sends these events only when the app installs evlog and registers its Nitro module. Each event has a fixed message and the `code` of the error, never its message, which can hold a path or a value. A failed Schedule handler is the exception: its event has the error, as a request's wide event has a route's error. Without evlog, or with evlog's `enabled: false`, the same failures go to the server console.
 
