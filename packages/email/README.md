@@ -7,7 +7,7 @@
 
 `@vite-hub/email` connects declaratively configured provider drivers to ViteHub runtime delivery, normalized errors, Dynamic Markdown, and deterministic test capture.
 
-Applications that install the `vite-hub` framework distribution can use `vite-hub/email` and `vite-hub/email/markdown`. Import built-in provider drivers from `@vite-hub/email/drivers/*`; test utilities and direct Vite Integration control stay on this owner package.
+Apps turn Email on with `vitehub({ email })` and use `vite-hub/email` and `vite-hub/email/markdown`. Import built-in provider drivers from `@vite-hub/email/drivers/*`; test utilities stay on this owner package. `@vite-hub/email/vite` exports `hubEmail()`, the plugin that `vitehub({ email })` adds. It is for `vitehub()` and library authors. An app that adds it to `plugins` gets Doctor rule [VHUB0040](https://vitehub.dev/docs/reference/doctor-rules#vhub0040).
 
 ## Requirements
 
@@ -24,22 +24,24 @@ The Vite integration composes one provider driver from a built-in name or an app
 Install the package:
 
 ```bash
-pnpm add @vite-hub/email @vite-hub/env
+pnpm add vite-hub @vite-hub/email @vite-hub/env
 ```
 
 Configure the provider with Vite:
 
 ```ts
 // vite.config.ts
-import { hubEmail } from "@vite-hub/email/vite"
 import { env } from "@vite-hub/env"
+import { vitehub } from "vite-hub"
 import { defineConfig } from "vite"
 
 export default defineConfig({
-  plugins: [hubEmail({
-    driver: "resend",
-    options: {
-      apiKey: env({ secret: true, source: env.source("RESEND_API_KEY") }),
+  plugins: [vitehub({
+    email: {
+      driver: "resend",
+      options: {
+        apiKey: env({ secret: true, source: env.source("RESEND_API_KEY") }),
+      },
     },
   })],
 })
@@ -188,20 +190,22 @@ Captured messages are cloned before storage. `clear()` empties the mailbox and r
 
 ## Inspect development sends
 
-In `vite dev`, `hubEmail()` wraps the provider driver with a development outbox. Each `email.send()` call records the headers, recipients, subject, text and HTML bodies, attachment metadata, provider name, and delivery result in the memory of the server runtime. Build output never contains the outbox.
+In `vite dev`, Email wraps the provider driver with a development outbox. Each `email.send()` call records the headers, recipients, subject, text and HTML bodies, attachment metadata, provider name, and delivery result in the memory of the server runtime. Build output never contains the outbox.
 
 By default a dev send stays in the outbox. The provider gets no request, and `email.send()` returns an `outbox-<n>` id with `driver: "outbox"`. Set `remote: true` to send real email from `vite dev`: the outbox records each message and then sends it through the provider. Pending sends appear as Sending. The first remote send prints `` [vitehub] Email is remote: `vite dev` sends real email through <provider>. `` Builds ignore `remote`. Each development runtime has separate messages, limits, and outbox IDs.
 
 ```ts
 import { env } from "@vite-hub/env"
-import { hubEmail } from "@vite-hub/email/vite"
+import { vitehub } from "vite-hub"
 
-hubEmail({
-  driver: "resend",
-  options: { apiKey: env({ secret: true, source: env.source("RESEND_API_KEY") }) },
-  // Send real email from `vite dev`. Keep the newest 100 messages.
-  remote: true,
-  outbox: { limit: 100 },
+vitehub({
+  email: {
+    driver: "resend",
+    options: { apiKey: env({ secret: true, source: env.source("RESEND_API_KEY") }) },
+    // Send real email from `vite dev`. Keep the newest 100 messages.
+    remote: true,
+    outbox: { limit: 100 },
+  },
 })
 ```
 
@@ -235,7 +239,7 @@ Pass this identity to each reader to inspect this application's configured Email
 
 ## Use another provider
 
-Set `driver` to `resend`, `smtp`, or `cloudflare` and declare its options in `hubEmail({ driver, options })`. The `smtp` driver reads `host`, `port`, `secure`, `user`, and `pass`, sends with the optional `nodemailer` peer, and runs on Node hosts only. For another provider, set `driver` to the path of a driver module, such as `"./server/email-driver.ts"`. The path is relative to the project root. The module default-exports a function that gets `options`, with each `env()` value read, and returns an `EmailDriver`. The host compiles it with the app. Set `driver` to `log` for a build without a provider: `email.send()` prints each message with `console.info` and sends nothing, and `email.canSend` is `false`. `email.canSend` is also `false` without Email, and while a required driver option, such as the API key, is not set on the host, so the app can show a link on the page instead. ViteHub reads `env()` options at runtime, so one build sends when the host sets the key. Programmatic clients can implement the exported `EmailDriver` interface or import a built-in driver from `@vite-hub/email/drivers/*`. A driver's `send()` returns `[error, data]`, the same order as `email.send()`.
+Set `driver` to `resend`, `smtp`, or `cloudflare` and declare its options in `vitehub({ email: { driver, options } })`. The `smtp` driver reads `host`, `port`, `secure`, `user`, and `pass`, sends with the optional `nodemailer` peer, and runs on Node hosts only. For another provider, set `driver` to the path of a driver module, such as `"./server/email-driver.ts"`. The path is relative to the project root. The module default-exports a function that gets `options`, with each `env()` value read, and returns an `EmailDriver`. The host compiles it with the app. Set `driver` to `log` for a build without a provider: `email.send()` prints each message with `console.info` and sends nothing, and `email.canSend` is `false`. `email.canSend` is also `false` without Email, and while a required driver option, such as the API key, is not set on the host, so the app can show a link on the page instead. ViteHub reads `env()` options at runtime, so one build sends when the host sets the key. Programmatic clients can implement the exported `EmailDriver` interface or import a built-in driver from `@vite-hub/email/drivers/*`. A driver's `send()` returns `[error, data]`, the same order as `email.send()`.
 
 `createEmail()` initializes a driver object once per client, shares pending initialization across concurrent sends, and retries after initialization fails. A driver factory resolves and initializes a driver for each send so request-scoped provider options stay current. The development outbox preserves these lifecycle rules.
 

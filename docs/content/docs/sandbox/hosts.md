@@ -48,8 +48,6 @@ export default defineConfig({
 :::
 ::
 
-Apps that do not use `vite-hub` pass the same object to `hubSandboxTask()` from `@vite-hub/sandbox/task/vite`. Do not add `hubSandboxTask()` next to `vitehub()`: the `vite-hub` app then has no Sandbox Tasks.
-
 ### Development
 
 The Vite or Nuxt dev server runs each Sandbox Task in a new Docker container on your computer, on every host, and removes the container after the run. You need Docker and no provider account. `executionAuthority` reports `isolation: 'container'`. The container uses the `node:24-bookworm` image and the [container options](#container-options). The first run pulls the image.
@@ -173,19 +171,41 @@ For a custom image, give your container a complete Dockerfile that copies `/usr/
 
 Every driver takes the same `networkPolicy`. The container driver, also in `vite dev`, turns it into the container egress: `'allow-all'` has no limit for any protocol or port, `'deny-all'` has no network exit, and `{ allow }` lets the broker reach only those hosts. `'deny-all'` and `{ allow }` need rootful Docker Engine on native Linux. Docker Desktop, OrbStack, WSL, and rootless Docker have host routes outside the container network, so the driver rejects these policies there before it starts a container. The container driver rejects Vercel `subnets`. To develop with a restrictive policy on another Docker, use `remote: true` on Vercel or the Wrangler setup above on Cloudflare.
 
+::tabs{sync="framework"}
+:::tabs-item{label="Nuxt"}
+```ts [nuxt.config.ts]
+export default defineNuxtConfig({
+  modules: ['vite-hub/nuxt'],
+  vitehub: {
+    host: 'cloudflare',
+    sandboxTask: {
+      driver: 'cloudflare',
+      networkPolicy: { allow: ['registry.npmjs.org', '*.github.com'] },
+    },
+  },
+})
+```
+:::
+
+:::tabs-item{label="Vite"}
 ```ts [vite.config.ts]
-import { hubSandboxTask } from '@vite-hub/sandbox/task/vite'
 import { defineConfig } from 'vite'
+import { vitehub } from 'vite-hub'
 
 export default defineConfig({
   plugins: [
-    hubSandboxTask({
-      driver: 'cloudflare',
-      networkPolicy: { allow: ['registry.npmjs.org', '*.github.com'] },
+    vitehub({
+      host: 'cloudflare',
+      sandboxTask: {
+        driver: 'cloudflare',
+        networkPolicy: { allow: ['registry.npmjs.org', '*.github.com'] },
+      },
     }),
   ],
 })
 ```
+:::
+::
 
 | Value | Outbound traffic | `executionAuthority.network` |
 | --- | --- | --- |

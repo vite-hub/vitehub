@@ -17,10 +17,10 @@ const framework = useFramework();
 const frameworkKey = computed(() => (framework.value === "Nuxt" ? "nuxt" : "vite"));
 const configPath = computed(() => (framework.value === "Nuxt" ? "nuxt.config.ts" : "vite.config.ts"));
 
-interface Pane { id: string; tab: number; code: string; path: string; framework?: "nuxt" | "nitro" | "vite" }
+interface Pane { id: string; tab: number; code: string; path: string; framework?: "nuxt" | "vite" }
 const panes = tabs.flatMap((tab, index): Pane[] => tab.kind === "file"
   ? [{ id: `${index}`, tab: index, code: tab.code, path: tab.path }]
-  : (["nuxt", "nitro", "vite"] as const).map((key) => ({ id: `${index}:${key}`, tab: index, code: tab.config[key], path: key === "nuxt" ? "nuxt.config.ts" : "vite.config.ts", framework: key })));
+  : (["nuxt", "vite"] as const).map((key) => ({ id: `${index}:${key}`, tab: index, code: tab.config[key], path: key === "nuxt" ? "nuxt.config.ts" : "vite.config.ts", framework: key })));
 const { data: highlighted } = await useAsyncData(`landing-demo-${props.name}`, async () =>
   Object.fromEntries(await Promise.all(panes.map(async (pane) => [pane.id, await highlightLines(pane.code, langOfPath(pane.path))] as const))));
 const linesOf = (id: string, code: string) => highlighted.value?.[id] ?? plainLines(code);

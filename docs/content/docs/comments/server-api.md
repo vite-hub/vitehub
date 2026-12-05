@@ -20,7 +20,7 @@ icon: i-lucide-code-2
 | `contentField`, `formatContentField`, `parseContentField` from `vite-hub/content/client` | Write and read [Content field addresses](#content-field-addresses). |
 | `connectRealtimeRoom` from `vite-hub/realtime/client` | Join a Realtime room for presence, as the overlay does for [presence rooms](#presence-rooms). |
 
-`@vite-hub/comments/vite` also exports `hubComments()`, the build integration that `vitehub()` adds for you.
+`@vite-hub/comments/vite` also exports the build integration that `vitehub({ comments })` adds, for library authors.
 
 ## `comments()` options
 

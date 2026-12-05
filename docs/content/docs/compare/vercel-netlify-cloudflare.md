@@ -32,7 +32,7 @@ The ViteHub column in each table comes from the
 | Host | Host service | From the host docs | ViteHub on this host |
 | --- | --- | --- | --- |
 | Vercel | [Vercel Queues](https://vercel.com/docs/queues) | Beta on all plans. At-least-once delivery with automatic retries. | Vercel Queues is the default Queue provider. |
-| Netlify | [Async Workloads](https://docs.netlify.com/build/async-workloads/overview/) | An extension for event-driven work with retries and steps. | No Netlify Queue provider. `queue: true` fails the build. Set the Cloudflare or Vercel provider explicitly. |
+| Netlify | [Async Workloads](https://docs.netlify.com/build/async-workloads/overview/) | An extension for event-driven work with retries and steps. | No Netlify Queue provider. `queue` fails the build, also with `queue.driver`, because Cloudflare and Vercel Queues deliver jobs only to their own platform. |
 | Cloudflare | [Cloudflare Queues](https://developers.cloudflare.com/queues/platform/pricing/) | Workers Free and Paid plans. Cloudflare bills each 64 KB that a queue writes, reads, or deletes. | Cloudflare Queues is the default Queue provider. |
 
 Read [Queue hosts](/docs/queue/hosts) for the generated consumer output, and
