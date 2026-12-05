@@ -78,7 +78,7 @@ export const consoleFeatureOperations = {
   },
   mediaConsoleOperations: {
     fix: `Set \`blob\` ${inViteHub}, and add a document editor owner, such as Content with document collections in \`server/content.ts\`.`,
-    operations: { media: ["action", "upload"] },
+    operations: { media: ["action", "crop", "upload"] },
   },
   queueOperations: {
     fix: setFeature("queue"),
