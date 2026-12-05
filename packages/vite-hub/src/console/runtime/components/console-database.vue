@@ -378,7 +378,6 @@ onBeforeUnmount(() => {
                 <span v-if="!collapsed" class="min-w-0 flex-1 truncate text-start font-mono text-xs">{{ table.name }}</span>
               </button>
             </ConsoleTooltip>
-            <ConsoleEmpty v-if="!collapsed && !database.tables.length" variant="naked" size="xs" icon="i-lucide-table" title="No tables yet" description="Tables show here after a migration creates them." />
           </template>
         </nav>
       </template>
@@ -407,6 +406,15 @@ onBeforeUnmount(() => {
         <div data-slot="skeleton" aria-hidden="true" class="h-8 w-64" />
         <div v-for="index in 8" :key="index" data-slot="skeleton" aria-hidden="true" class="h-9 w-full" />
       </div>
+
+      <ConsoleEmpty
+        v-else-if="database && !database.tables.length"
+        variant="naked"
+        icon="i-lucide-table"
+        title="No tables yet"
+        description="Tables show here after a migration creates them."
+        class="min-h-0 flex-1"
+      />
 
       <main
         v-else-if="database && view === 'data' && selectedTable"

@@ -59,6 +59,15 @@ describe("Agent Invocation session thread", () => {
       expect(wrapper.get(".vh-invocation-work__details").attributes("open")).toBeUndefined();
       expect(wrapper.find(".vh-invocation-work__activities").exists()).toBe(false);
     });
+
+    it("stops the timer when preparation failed but the status is still running", () => {
+      const wrapper = show(invocation([
+        message("user", "Run it.", { "message.id": "user" }),
+        event("vitehub.workspace.error", { "vitehub.activity.kind": "preparation", "vitehub.activity.title": "Workspace failed" }),
+      ], { startedAt: timestamp, status: "running", updatedAt: "2026-08-22T00:00:09.000Z" }));
+      expect(wrapper.find(".vh-invocation-work__elapsed").exists()).toBe(false);
+      expect(workTitle(wrapper)).not.toBe("Working…");
+    });
   });
 
   describe("messages", () => {

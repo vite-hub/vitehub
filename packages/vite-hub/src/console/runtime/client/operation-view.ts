@@ -33,6 +33,14 @@ export function operationCell(item: unknown, column: ConsoleOperationColumn): st
   return column.format === "excerpt" && line.length > excerptLength ? `${line.slice(0, excerptLength - 1)}…` : line
 }
 
+/** The whole text of a cell, for the `title` of an excerpt that the table cut. Undefined when the cell shows all of it. */
+export function operationCellTitle(item: unknown, column: ConsoleOperationColumn): string | undefined {
+  if (column.format !== "excerpt") return undefined
+  const value = operationValue(item, column.key)
+  const full = (typeof value === "string" ? value : String(value ?? "")).replaceAll(/\s+/g, " ").trim()
+  return full !== operationCell(item, column) ? full : undefined
+}
+
 const pagePath = /^\/(?![/\\])[^\s\\?#]*$/
 const pageHref = /^\/(?![/\\])[^\s\\#]*$/
 
