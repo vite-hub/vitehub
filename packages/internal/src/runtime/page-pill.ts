@@ -108,8 +108,33 @@ button{flex-shrink:0;padding:0;justify-content:center}
 :host([fold=mark]) .mark{transition:background-color 150ms ease-out,color 150ms ease-out}
 :host([fold=mark]) .mark svg{transition:none}
 :host([fold=mark][collapsed]) .mark svg{opacity:1;transform:scale(1.5)}
+:host([keyboard]) [role=toolbar]{opacity:0;visibility:hidden;transition:opacity 120ms ease-out,visibility 0s 120ms}
 @media(any-pointer:coarse){:host{--vitehub-hex-h:40px}:host([fold=mark][collapsed]) .mark svg{transform:scale(2.5)}}
-@media(prefers-reduced-motion:reduce){:host,div,::slotted(*),.exit,.mark svg,:host([fold=mark]) :is(div,.mark){transition:none}}`
+@media(prefers-reduced-motion:reduce){:host,:host([keyboard]) [role=toolbar],div,::slotted(*),.exit,.mark svg,:host([fold=mark]) :is(div,.mark){transition:none}}`
+
+/**
+ * Calls `change` with whether a soft keyboard is up, and again each time that changes. The keyboard shows as a visual
+ * viewport much shorter than the tallest one it has had at this width, on a touch screen. A pinch zoom shrinks it too,
+ * so a zoomed page doesn't count. The pill's bar goes; its tabs stay, as one may hold the field being typed in. A page
+ * that sits in a closed shadow root or an iframe still counts, which a check of the focused element would miss.
+ */
+export function watchViteHubPageKeyboard(change: (open: boolean) => void, signal: AbortSignal): void {
+  const viewport = window.visualViewport
+  if (!viewport) return
+  const touch = matchMedia("(any-pointer: coarse)")
+  let tallest = 0
+  let width = 0
+  let open = false
+  const read = () => {
+    if (viewport.scale > 1) return
+    if (viewport.width !== width) [width, tallest] = [viewport.width, 0]
+    tallest = Math.max(tallest, viewport.height)
+    const next = touch.matches && viewport.height < tallest * 0.75
+    if (next !== open) change(open = next)
+  }
+  viewport.addEventListener("resize", read, { signal })
+  read()
+}
 
 /** An SVG icon with one path, hidden from assistive technology. */
 export function viteHubPageSvgIcon(viewBox: string, path: string, attributes: Record<string, string>): SVGSVGElement {
@@ -558,6 +583,7 @@ export function mountViteHubPagePill(options: ViteHubPagePillOptions): HTMLEleme
       place(dock)
       refit()
     }, { signal })
+    watchViteHubPageKeyboard(open => pill.toggleAttribute("keyboard", open), signal)
     options.windows?.watch(refit, signal)
     options.markOnly?.watch(() => {
       opened = false
