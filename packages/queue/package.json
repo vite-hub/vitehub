@@ -7,6 +7,7 @@
     "cloudflare",
     "h3",
     "job-queue",
+    "netlify",
     "nuxt",
     "postgres",
     "queue",

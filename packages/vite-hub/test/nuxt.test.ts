@@ -5142,7 +5142,10 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     await viteHubNuxtModule({ env: false, host: "netlify", queue: true }, netlify.nuxt)
     const netlifyConfig: Record<string, unknown> = { imports: { imports: [] } }
     await netlify.runNitroConfigHook(netlifyConfig)
-    expect(netlifyConfig).toHaveProperty("imports.imports", [{ from: "vite-hub/source", name: "useSource", priority: -1 }])
+    expect(netlifyConfig).toHaveProperty("imports.imports", [
+      ...["defineQueue", "deferQueue", "useQueue", "sendQueue"].map(name => ({ from: "vite-hub/queue", name, priority: -1 })),
+      { from: "vite-hub/source", name: "useSource", priority: -1 },
+    ])
   })
 
   it.each([

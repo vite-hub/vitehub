@@ -35,7 +35,7 @@ select different providers. The Nitro and UnJS column describes generic Nitro ou
 | Database | SQLite | D1 | libSQL / D1 / Postgres | libSQL / D1 / Postgres | libSQL / D1 / Postgres | Nuxt D1 | SQLite / libSQL / Postgres |
 | Email | Log | Cloudflare Email | Resend | Resend | Resend | Host driver | Resend / SMTP / custom |
 | KV | fs-lite | Workers KV | Upstash | Upstash / Redis | Deno KV | Host driver | Redis / Postgres / fs-lite |
-| Queue | Local driver | Queues | Vercel Queues | — | — | Cloudflare / Vercel | Postgres / local driver |
+| Queue | Local driver | Queues | Vercel Queues | Async Workloads | — | Cloudflare / Netlify / Vercel | Postgres / local driver |
 | Rate Limit | memory | Cloudflare | KV (Upstash) | — | — | Cloudflare / KV | memory, or KV |
 | Realtime | memory | Durable Objects | Redis or Postgres | — | — | Host driver | Postgres or Redis |
 | Sandbox | Docker | CF Sandbox | Vercel Sandbox | Vercel Sandbox | — | Cloudflare / Vercel / Docker | Docker |
