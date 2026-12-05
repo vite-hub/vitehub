@@ -1474,9 +1474,8 @@ function emptyModelStep(activity: InvocationActivity): boolean {
     && !activity.truncated;
 }
 
-function invocationInProgress(invocation: AgentInvocationView, activities: readonly InvocationActivity[]): boolean {
-  return (invocation.status === "pending" || invocation.status === "running")
-    && !activities.some(activity => activity.kind === "preparation" && activity.status === "failed");
+function invocationInProgress(invocation: AgentInvocationView): boolean {
+  return invocation.status === "pending" || invocation.status === "running";
 }
 
 function renderWorkSummary(
@@ -1492,7 +1491,7 @@ function renderWorkSummary(
   setActivityOpen: (id: string, open: boolean) => void,
 ) {
   if (!activities.length) return null;
-  const active = invocationInProgress(invocation, activities);
+  const active = invocationInProgress(invocation);
   const detailsOpen = active || open;
   const endedAt = invocation.completedAt ?? invocation.failedAt ?? invocation.cancelledAt ?? invocation.updatedAt;
   const duration = formatDuration(invocation.startedAt, endedAt);
@@ -1714,7 +1713,7 @@ const agentInvocation = defineComponent({
       if ((previousStatus === "pending" || previousStatus === "running")
         && status !== "pending" && status !== "running") workOpen.value = false;
     });
-    watch([() => invocationInProgress(props.invocation, activities.value), mounted], ([live, isMounted]) => {
+    watch([() => invocationInProgress(props.invocation), mounted], ([live, isMounted]) => {
       if (liveClock) clearInterval(liveClock);
       liveClock = undefined;
       liveNow.value = live && isMounted ? new Date() : undefined;

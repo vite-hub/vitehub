@@ -50,7 +50,7 @@ it("keeps the detail column only when the server lists an item", async () => {
   app.provide(ssrContextKey, {})
   try {
     const instance = app.mount({})
-    const setup = (instance.$ as unknown as { setupState: { items: Record<string, unknown>[], split: boolean } }).setupState
+    const setup = (instance.$ as unknown as { setupState: { items: Record<string, unknown>[], hasEntries: boolean } }).setupState
     await vi.waitFor(() => expect(mocks.request).toHaveBeenCalled())
     expect(setup.hasEntries).toBe(false)
     setup.items = [{ name: "echo" }]
