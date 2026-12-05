@@ -1139,7 +1139,7 @@ import { blob } from 'vite-hub/blob'
 import { memoryRateLimitDriver } from 'vite-hub/rate-limit/drivers/memory'
 ```
 
-The rule also reports imports from `h3` and `nitro/h3`, type-only imports too, and names `vite-hub/server`. That path re-exports the H3 API of Nitro 3, so the app does not install `h3`. In Nuxt 5, a bare `h3` import also loads the legacy Nitro compatibility layer.
+The rule also reports imports from `h3` and `nitro/h3`, type-only imports too, and names `vite-hub/server`. That path re-exports the H3 API of Nitro 3, so the app does not install `h3`.
 
 ```ts [server/api/notes/[id].get.ts] fragment
 // Invalid

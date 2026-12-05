@@ -245,7 +245,7 @@ Vite config resolution and builds also refresh the entry. Defining `files` in th
 
 ## Write server routes
 
-`vite-hub/server` re-exports the H3 API of Nitro 3 (`nitro/h3`). Import route helpers from it, not from `h3`. The app does not install `h3`, and its routes keep the same imports when ViteHub moves to a new Nitro major. In Nuxt 5, a bare `h3` import also loads the Nitro 2 compatibility layer.
+`vite-hub/server` re-exports the H3 API of Nitro 3 (`nitro/h3`). Import route helpers from it, not from `h3`. The app does not install `h3`, and its routes keep the same imports when ViteHub moves to a new Nitro major.
 
 ```ts
 // server/api/notes/[id].get.ts
