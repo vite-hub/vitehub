@@ -740,7 +740,6 @@ vitehub teams list
 ```txt [Output]
 id         name  slug  roles   default
 team_a1b2  Acme  acme  owner   yes
-team_c3d4  Beta  beta  member
 ```
 
 ## Link an app to a Console

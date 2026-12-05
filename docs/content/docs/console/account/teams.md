@@ -1,6 +1,6 @@
 ---
 title: Team operations
-description: The ViteHub MCP tools and `vitehub` CLI commands that do what the Console does for teams: create, rename, set the logo, leave, switch, and list.
+description: The ViteHub MCP tools and `vitehub` CLI commands that do what the Console does for teams, such as create, rename, set the logo, leave, switch, and list.
 navigation: false
 ---
 

@@ -1,4 +1,4 @@
-import { consoleActiveTeam, consoleKeyCallerOn, consoleTeamCaller, consoleTeamOf, consoleTeams } from "../utils/console.ts"
+import { consoleActiveTeam, consoleKeyCallerOn, consoleKeyTeams, consoleTeamCaller, consoleTeamOf, consoleTeams } from "../utils/console.ts"
 
 import type { ConsoleOperationInput, ConsoleOperationName, ConsoleOperationOutput } from "@vite-hub/internal/console-operations"
 import type { ConsoleCallerUser } from "@vite-hub/internal/console-signature"
@@ -75,6 +75,6 @@ export async function consoleOperationMember(identity: ConsoleOperationIdentity,
 }
 
 export async function consoleOperationTeams(identity: ConsoleOperationIdentity): Promise<ConsoleTeam[]> {
-  if ("key" in identity) return consoleTeams(identity.key.user.id, identity.key.teamId)
-  return consoleTeams(identity.user.id, identity.team || (await consoleActiveTeam(identity.user.id))?.id)
+  if ("key" in identity) return consoleKeyTeams(identity.key)
+  return consoleTeams(identity.user.id, { defaultId: identity.team || (await consoleActiveTeam(identity.user.id))?.id })
 }

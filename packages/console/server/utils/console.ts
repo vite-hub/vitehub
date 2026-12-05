@@ -197,11 +197,17 @@ export function consoleTeamOf(teams: readonly ConsoleTeam[], ref: string): Conso
   return teams.find(team => team.id === ref) ?? teams.find(team => team.slug === ref)
 }
 
-export async function consoleTeams(userId: string, defaultId?: string): Promise<ConsoleTeam[]> {
+/** The teams that a key lists: every team of the person for an account-wide key, with its own team as the default, and only its own team for a key made in the Console. */
+export function consoleKeyTeams(key: { accountWide: boolean, teamId: string, user: { id: string } }): Promise<ConsoleTeam[]> {
+  return consoleTeams(key.user.id, key.accountWide ? { defaultId: key.teamId } : { teamId: key.teamId })
+}
+
+export async function consoleTeams(userId: string, scope: { defaultId?: string } | { teamId: string } = {}): Promise<ConsoleTeam[]> {
   const { db } = useDatabase("default")
+  const defaultId = "teamId" in scope ? scope.teamId : scope.defaultId
   const rows = await db.select({ id: organization.id, logo: organization.logo, name: organization.name, role: member.role, slug: organization.slug }).from(member)
     .innerJoin(organization, eq(organization.id, member.organizationId))
-    .where(eq(member.userId, userId))
+    .where(and(eq(member.userId, userId), "teamId" in scope ? eq(member.organizationId, scope.teamId) : undefined))
     .orderBy(member.createdAt, member.id)
   return rows.map(row => ({ default: row.id === defaultId, id: row.id, logo: row.logo ?? null, name: row.name, roles: String(row.role).split(",").map(role => role.trim()), slug: row.slug }))
 }
