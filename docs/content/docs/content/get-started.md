@@ -30,13 +30,11 @@ pnpm vitehub add content
 It installs `@vite-hub/content`, `@vite-hub/cms`, `zod`, and the Database, Workspace, and Blob packages. It edits no config file: ViteHub finds the `server/content.ts` file that it writes and turns on what Content needs. The file looks like this:
 
 ```ts [server/content.ts]
-import { cms } from 'vite-hub/cms'
 import { defineContent } from 'vite-hub/content'
 import { documents } from 'vite-hub/content/collections'
 import { z } from 'zod'
 
 export default defineContent({
-  extends: cms,
   collections: {
     posts: documents({
       path: 'posts/**/*.md',
@@ -49,7 +47,7 @@ export default defineContent({
 })
 ```
 
-- `extends: cms` makes this content a CMS. `vitehub()` then turns on `workspace`, `database`, and `blob` for you. Do not set `workspace` yourself.
+- `collections` with no `workspace` use the default store: Blob and Database. Because `@vite-hub/cms` is installed, `vitehub()` turns on `workspace`, `database`, and `blob` for you. Do not set `workspace` yourself.
 - A collection is a group of documents of the same kind. `posts` stores Markdown files under `posts/` and requires a `title` and `date` on each post.
 
 ::

@@ -469,7 +469,7 @@ Comments opens the file with Node's built-in `node:sqlite`, so you need no drive
 
 ### A ViteHub Database
 
-In a [ViteHub app](/docs/comments/with-vite-hub), Comments adds four tables to a Database at build time: `vitehub_comment_threads`, `vitehub_comment_messages`, `vitehub_comment_counters`, and `vitehub_comment_forge`. By default, it uses the Database named `default`, else the only one. `vitehub({ database: true })` or the [CMS](/docs/cms) gives an app without a Database Definition a `default` Database.
+In a [ViteHub app](/docs/comments/with-vite-hub), Comments adds four tables to a Database at build time: `vitehub_comment_threads`, `vitehub_comment_messages`, `vitehub_comment_counters`, and `vitehub_comment_forge`. By default, it uses the Database named `default`, else the only one. `vitehub({ database: true })` or Content [collections](/docs/cms) give an app without a Database Definition a `default` Database.
 
 To use another Database, give its name:
 

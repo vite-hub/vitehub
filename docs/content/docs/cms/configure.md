@@ -1,49 +1,49 @@
 ---
 title: CMS configuration
-description: "Choose the Database, Blob store, and Workspace of the cms preset, keep documents in GitHub, publish through pull requests, and decide who may edit."
+description: "Choose the Database, Blob store, and Workspace of the content store, keep documents in GitHub, publish through pull requests, and decide who may edit."
 navigation.title: Configure
 navigation.order: 3
 icon: i-lucide-sliders-horizontal
 ---
 
-The `cms` preset works without options. Pass a tuple to pick another Database, Blob store, Workspace name, or the GitHub store:
+`collections` without a `workspace` use the default store: Blob and Database. It needs no options. Set `store` to pick another Database, Blob store, or Workspace name, or the GitHub store:
 
 ```ts [server/content.ts] fragment
 import { defineContent } from 'vite-hub/content'
-import { cms } from 'vite-hub/cms'
 
 export default defineContent({
-  extends: [cms, { database: 'content', blob: 'media', workspace: 'site' }],
+  store: { database: 'content', blob: 'media', workspace: 'site' },
   collections: { posts },
 })
 ```
 
 ## Options
 
+`store` is a plain object. Each key is optional.
+
 | Option | Default | Description |
 | --- | --- | --- |
-| `roles` | No policy | `true` turns on the CMS role policy. Your own `authorize` overrides it. |
-| `database` | The Database named `default`, else the only Database, else a `default` Database that the preset adds | Database that gets the history tables and the editor sessions table. Required when the app has several Databases and none is named `default`. |
+| `database` | The Database named `default`, else the only Database, else a `default` Database that ViteHub adds | Database that gets the history tables and the editor sessions table. Required when the app has several Databases and none is named `default`. |
 | `blob` | `default` | Blob store for file contents. Not for the GitHub store. |
 | `workspace` | `content` | Name and store identity of the Workspace. It must not match a Workspace in `server/workspaces/`. |
-| `store` | `github` with `repo`, else `blob-database` | Where documents live. `github` keeps them in a repository ([GitHub store](#github-store)). |
+| `type` | `github` with `repo`, else `blob-database` | Where documents live. `github` keeps them in a repository ([GitHub store](#github-store)). Set it only for a GitHub store without `repo`. |
 | `repo` | `VITEHUB_WORKSPACE_GITHUB_REPOSITORY` | GitHub store: the repository, as `owner/name`. Setting it picks the GitHub store. |
 | `branch` | `main` | GitHub store: the published branch. `content.publish()` commits here. |
 | `draftBranch` | `vitehub/content` | GitHub store: the draft branch. The first save creates it from `branch`. It must differ from `branch`. |
 | `root` | `''` | GitHub store: the repository folder that collection paths start from. `''` is the root. |
 | `publish` | `commit` | GitHub store: how a publish reaches `branch`. `commit` commits to it. `pr` opens a pull request ([Pull request mode](#pull-request-mode)). |
 
-The build reads `server/content.ts` without running it. Import the preset from `vite-hub/cms` or `@vite-hub/cms`, pass it directly as `extends: cms` or `extends: [cms, { ... }]`, and use literal options. Use the boolean literal `true` for `roles`. The [Server API](/docs/cms/server-api#option-values) lists the accepted values.
+The build reads `server/content.ts` without running it, so write `store` as an object of literal values. The [Server API](/docs/cms/server-api#option-values) lists the accepted values.
 
-The preset sets `workspace` in `defineContent()`, so do not pass `workspace` next to `extends`.
+`store` and a top-level `workspace` together are an error. Use `workspace` when the app keeps its own [Workspace with retained history](/docs/content/configure#document-collections). Then ViteHub adds no store.
 
 ## Turn the features on
 
-ViteHub needs no settings for the preset. When `server/content.ts` uses it, ViteHub turns on `workspace`, `database`, and `blob` if you left them unset. The GitHub store needs no Blob.
+ViteHub needs no settings for the store. When `@vite-hub/cms` is installed and `server/content.ts` has `collections` without a `workspace`, ViteHub turns on `workspace`, `database`, and `blob` if you left them unset. `vitehub add content` installs the package. The GitHub store needs no Blob.
 
 A setting you pass wins. `blob: { stores: { media: ... } }` configures Blob. `workspace: false` keeps Workspace off and fails the build with [`CONTENT_B0002`](/docs/cms/limits-and-errors#errors).
 
-## What the preset adds
+## What the store adds
 
 | Piece | Value | Inspect it |
 | --- | --- | --- |
@@ -52,19 +52,27 @@ A setting you pass wins. `blob: { stores: { media: ... } }` configures Blob. `wo
 | Database tables | `workspaceHistorySchema` from `vite-hub/workspace/blob-database` and `contentSessionsSchema` from `vite-hub/content/database`, added to the `default` Database or the only Database | `vitehub inspect` and the Console Database section show a `Contributed tables` field. |
 | Features | `workspace`, `database`, and `blob`, when the ViteHub options leave them unset | The `@vite-hub/workspace/vite`, `@vite-hub/database/vite`, and `@vite-hub/blob/vite` plugins are in the resolved Vite config. |
 | Blob store | `default` | Files live under `vitehub/workspace-history/` in that store. |
-| `defineContent()` | `workspace: 'content'`. With `roles: true`, also the CMS roles as `authorize` when the app sets none | `content.collection(name)` reads and writes that Workspace. `vitehub inspect definitions --kind cms` shows what decides access. |
+| `defineContent()` | The Workspace `content`, or the name in `store.workspace` | `content.collection(name)` reads and writes that Workspace. `vitehub inspect definitions --kind cms` shows what decides access. |
 
 The collections work as in [Document collections](/docs/content/configure#document-collections): saves go to the `draft` ref, `publish()` copies documents to `published`, and `/api/content/**` serves only published documents.
 
 ## Access
 
-Turn on CMS roles with `extends: [cms, { roles: true }]`. Install the Better Auth `admin` plugin with `admin(cmsAccess)` from `vite-hub/cms/access`, and give each user a role: `viewer`, `commenter`, `editor`, or `publisher`. `admin` can do everything. `user`, the role of new users, can do nothing. Without `roles: true` or `authorize`, every action is denied. [Roles and access](/docs/cms/access) explains the setup.
+Set `authorize: cmsContentAuthorize` from `vite-hub/cms/access` to use the CMS roles. Install the Better Auth `admin` plugin with `admin(cmsAccess)` from the same import, and give each user a role: `viewer`, `commenter`, `editor`, or `publisher`. `admin` can do everything. `user`, the role of new users, can do nothing. Without `authorize`, every action is denied. [Roles and access](/docs/cms/access) explains the setup.
 
-The [Console editor](/docs/content/console) and the [Content Agent Capability](/docs/content/agent-capability) check access through `content.can()`. To use your own policy instead, set `authorize` in `defineContent()`:
+```ts [server/content.ts] fragment
+import { cmsContentAuthorize } from 'vite-hub/cms/access'
+
+export default defineContent({
+  authorize: cmsContentAuthorize,
+  collections: { posts },
+})
+```
+
+The [Console editor](/docs/content/console) and the [Content Agent Capability](/docs/content/agent-capability) check access through `content.can()`. To use your own policy instead, write your own `authorize`:
 
 ```ts [server/content.ts] fragment
 export default defineContent({
-  extends: cms,
   collections: { posts },
   // Everyone reads /api/content/**. Editors do everything. Other signed-in users read drafts.
   authorize: ({ user, action }) => action === 'read' || user?.role === 'editor' || (action === 'read-draft' && Boolean(user)),
@@ -82,18 +90,17 @@ Set `repo` to keep documents in a Git repository instead of Blob and the Databas
 
 ```ts [server/content.ts]
 import { z } from 'zod'
-import { cms } from 'vite-hub/cms'
 import { defineContent } from 'vite-hub/content'
 import { documents } from 'vite-hub/content/collections'
 
 export default defineContent({
-  extends: [cms, {
+  store: {
     repo: 'acme/docs',
     branch: 'main',
     draftBranch: 'vitehub/content',
     root: '',
     publish: 'commit',
-  }],
+  },
   collections: {
     posts: documents({ path: 'content/posts/**/*.md', fields: { title: z.string() } }),
   },
@@ -103,7 +110,7 @@ export default defineContent({
 Set `VITEHUB_GITHUB_TOKEN` to a token that can read and write the repository. ViteHub reads it at the first request, not at build time. To keep the store off your personal rate limit, use a GitHub App instead: set `VITEHUB_GITHUB_APP_ID` and `VITEHUB_GITHUB_PRIVATE_KEY` ([GitHub Store](/docs/workspace/configure#github-store)).
 
 - `repo`, `branch`, `draftBranch`, `root`, and `publish` work only with the GitHub store. `blob` does not.
-- Set `store: 'github'` without `repo` only when the repository comes from `VITEHUB_WORKSPACE_GITHUB_REPOSITORY`.
+- Set `type: 'github'` without `repo` only when the repository comes from `VITEHUB_WORKSPACE_GITHUB_REPOSITORY`.
 - The store comes only from these options, never from the environment, so every build reads content from the same place.
 
 ### What is stored where
@@ -117,7 +124,7 @@ Set `VITEHUB_GITHUB_TOKEN` to a token that can read and write the repository. Vi
 | Editor sessions and leases | The Database table `vitehub_content_sessions`. |
 | Schedules | Not supported. |
 
-The preset adds `contentSessionsSchema` to the Database, but not `workspaceHistorySchema`. It needs Workspace and Database, and no Blob. ViteHub generates the Content Workspace with the `github` store, `refs: { published: branch, draft: draftBranch }`, and your Database.
+ViteHub adds `contentSessionsSchema` to the Database, but not `workspaceHistorySchema`. It needs Workspace and Database, and no Blob. ViteHub generates the Content Workspace with the `github` store, `refs: { published: branch, draft: draftBranch }`, and your Database.
 
 ### Reads on serverless hosts
 
@@ -158,7 +165,7 @@ It is a normal pull request: review it, wait for checks, and merge it any way. M
 
 ## Take over the Database
 
-To set the Database yourself, for example its connection URL or Cloudflare D1 options, add `server/databases/default.ts`. The preset's tables then go to your Definition instead of the implicit `default` Database. It keeps `server/databases/default/migrations/`, so existing migrations still apply.
+To set the Database yourself, for example its connection URL or Cloudflare D1 options, add `server/databases/default.ts`. The store's tables then go to your Definition instead of the implicit `default` Database. It keeps `server/databases/default/migrations/`, so existing migrations still apply.
 
 ```ts [server/databases/default.ts]
 import { defineDatabase } from 'vite-hub/database'
@@ -188,9 +195,9 @@ A new environment then starts with an empty Workspace. To copy documents into it
 
 ## Migrate from manual wiring
 
-With the earlier setup, the app has a Database Definition that lists `workspaceHistorySchema` and a Workspace Definition on `createBlobDatabaseWorkspaceStore()`. To keep your history, point the preset at the same Database, Blob store, and Workspace identity:
+With the earlier setup, the app has a Database Definition that lists `workspaceHistorySchema` and a Workspace Definition on `createBlobDatabaseWorkspaceStore()`. To keep your history, point `store` at the same Database, Blob store, and Workspace identity:
 
-1. Remove `workspaceHistorySchema` and `contentSessionsSchema` from the Database Definition. The preset adds them, and listing them twice fails with `DATABASE_DUPLICATE_TABLE`.
+1. Remove `workspaceHistorySchema` and `contentSessionsSchema` from the Database Definition. ViteHub adds them, and listing them twice fails with `DATABASE_DUPLICATE_TABLE`.
 
    ```ts [server/databases/content/index.ts]
    import { defineDatabase } from 'vite-hub/database'
@@ -199,15 +206,36 @@ With the earlier setup, the app has a Database Definition that lists `workspaceH
    ```
 
 2. Delete the Workspace Definition, such as `server/workspaces/site.ts`.
-3. Use the preset with the old names. `workspace` must equal the old `createBlobDatabaseWorkspaceStore({ workspace })` identity, because the identity picks the stored history.
+3. Set `store` with the old names. `workspace` must equal the old `createBlobDatabaseWorkspaceStore({ workspace })` identity, because the identity picks the stored history.
 
    ```ts [server/content.ts] fragment
    export default defineContent({
-     extends: [cms, { database: 'content', blob: 'content', workspace: 'site' }],
+     store: { database: 'content', blob: 'content', workspace: 'site' },
      collections: { posts },
    })
    ```
 
 4. Run `pnpm vitehub database generate`. The tables are unchanged, so it writes no new migration.
 
-If the old Workspace name and its store identity differ, the preset cannot use both. Keep the manual setup with `defineContent({ workspace })`.
+If the old Workspace name and its store identity differ, the store cannot use both. Keep the manual setup with `defineContent({ workspace })`.
+
+## Migrate from `extends: cms`
+
+An app that still has `extends` fails the build with `CONTENT_EXTENDS_REMOVED`. `defineContentPreset` and the `ContentPreset*` types are gone. Change `server/content.ts`:
+
+1. Remove `extends: cms` and the `cms` import.
+2. Change `extends: [cms, { ... }]` to `store: { ... }`, with the same keys.
+3. Change `roles: true` to `authorize: cmsContentAuthorize`, imported from `vite-hub/cms/access`. `admin(cmsAccess)` in the auth config does not change.
+4. Rename the inner `store` option to `type`.
+
+```diff [server/content.ts]
+-import { cms } from 'vite-hub/cms'
++import { cmsContentAuthorize } from 'vite-hub/cms/access'
+
+ export default defineContent({
+-  extends: [cms, { repo: 'owner/name', store: 'github', roles: true }],
++  store: { repo: 'owner/name', type: 'github' },
++  authorize: cmsContentAuthorize,
+   collections: { posts },
+ })
+```

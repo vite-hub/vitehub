@@ -1,17 +1,17 @@
 ---
 title: CMS limits and errors
-description: Limits of the GitHub store, how to publish a document that changed on both sides, and the fix for each error code of the cms preset.
+description: Limits of the GitHub store, how to publish a document that changed on both sides, and the fix for each error code of the CMS store.
 navigation.title: Limits and errors
 navigation.order: 7
 icon: i-lucide-circle-alert
 ---
 
-Both stores follow the [Content limits](/docs/content/limits-and-errors#collections). This page lists what the `cms` preset adds.
+Both stores follow the [Content limits](/docs/content/limits-and-errors#collections). This page lists what the CMS store adds.
 
 ## Limits
 
-- The build reads the preset from `server/content.ts` without running it. Use literal options, including the boolean literal `true` for `roles` ([Select the preset](/docs/cms/server-api#select-the-preset)).
-- The preset's Workspace name must not match a Workspace in `server/workspaces/`.
+- The build reads `store` from `server/content.ts` without running it. Use an object of literal values ([Select the store](/docs/cms/server-api#select-the-store)).
+- The store's Workspace name must not match a Workspace in `server/workspaces/`.
 
 On the GitHub store:
 
@@ -49,12 +49,13 @@ With `publish: 'pr'`, each instance reserves the selected documents on GitHub be
 
 | Code | Cause | What to do |
 | --- | --- | --- |
-| `CONTENT_B0001` | The build cannot read the preset: `extends` is missing or built at runtime, the tuple is not `[cms, { ... }]`, an option is unknown, a value is not a valid literal for its option, or a GitHub option is used without `repo` or `store: 'github'`, or with `store: 'blob-database'`. | Pass `extends: cms` or `extends: [cms, { ... }]` with literal options that the message accepts ([Option values](/docs/cms/server-api#option-values)). |
-| `CONTENT_B0002` | The app lacks something the preset needs: Workspace, Database, or Blob (not with `store: 'github'`) is `false`, several Databases match and none is `default`, or the named Database or Blob store does not exist. | The message names the `vitehub()` setting or preset option to set. |
+| `CONTENT_B0001` | The build cannot read `store`: it is built at runtime, a key is unknown, a value is not a valid literal for its key, or a GitHub key is used without `repo` or `type: 'github'`, or with `type: 'blob-database'`. | Write `store` as an object with literal values that the message accepts ([Option values](/docs/cms/server-api#option-values)). |
+| `CONTENT_EXTENDS_REMOVED` | `defineContent()` has `extends`, such as `extends: cms`. | Follow [Migrate from `extends: cms`](/docs/cms/configure#migrate-from-extends-cms). |
+| `CONTENT_B0002` | The app lacks something the store needs: Workspace, Database, or Blob (not with the GitHub store) is `false`, several Databases match and none is `default`, or the named Database or Blob store does not exist. | The message names the `vitehub()` setting or `store` key to set. |
 | `CONTENT_R0016` | `content.schedule()` ran on a Workspace on the GitHub store. | Use `content.publish()`, or the Blob + Database store. |
 | `CONTENT_R0017` | `publish()` with `publish: 'pr'` named a document that an open publish pull request already covers. | Merge or close the pull request in the message, then publish again. |
 | `WORKSPACE_R0072` | The GitHub store has no repository or no token at its first request. | Set `repo` or `VITEHUB_WORKSPACE_GITHUB_REPOSITORY`, and `VITEHUB_GITHUB_TOKEN`. |
-| `WORKSPACE_B0003` | Another Workspace already uses the preset's Workspace name. | Rename one, or pass `[cms, { workspace }]`. |
+| `WORKSPACE_B0003` | Another Workspace already uses the store's Workspace name. | Rename one, or set `store: { workspace }`. |
 | `DATABASE_DUPLICATE_TABLE` | The Database Definition already lists the history tables. | Remove them from the Definition ([Migrate from manual wiring](/docs/cms/configure#migrate-from-manual-wiring)). |
 
 [Content errors](/docs/content/limits-and-errors#errors) lists the other codes, such as `CONTENT_INVALID` and `CONTENT_LEASE_HELD`. For a publish conflict, see [Workspace conflicts](/docs/workspace/diagnostics/workspace_conflict#content-and-cms).
