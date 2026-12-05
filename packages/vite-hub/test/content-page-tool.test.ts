@@ -5,11 +5,6 @@ import start from "../src/page/content.ts"
 
 import type { ViteHubPageToolContext } from "@vite-hub/internal/runtime/page-tools-loader"
 
-vi.mock("../src/page/console-link.ts", async importOriginal => ({
-  ...await importOriginal<typeof import("../src/page/console-link.ts")>(),
-  consoleScriptSource: () => ({ base: "", consoleOrigin: "https://console.vitehub.dev" }),
-}))
-
 function page(search = "") {
   const window = new Window({ url: `https://example.com/blog/hello${search}` })
   vi.stubGlobal("document", window.document)
@@ -20,7 +15,22 @@ function page(search = "") {
 function run(linked: boolean) {
   const tab = document.createElement("vitehub-tab")
   const createTab = vi.fn(() => tab)
-  void start({ linked, createTab } as unknown as ViteHubPageToolContext)
+  const script = "https://console.vitehub.dev/page/content.js"
+  const context: ViteHubPageToolContext = {
+    tool: { id: "content", label: "Content", icon: "", script },
+    bar: document.createElement("vitehub-tool"),
+    signal: new AbortController().signal,
+    open: linked,
+    linked,
+    createTab,
+    createWindow: vi.fn(),
+    openTool: vi.fn(),
+    menu: vi.fn(),
+    onOpen: vi.fn(),
+    beforeExit: vi.fn(),
+    exit: vi.fn(),
+  }
+  start(context, script)
   return { tab, createTab }
 }
 

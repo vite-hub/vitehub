@@ -4,7 +4,7 @@ import { contentDraftSessionKey, viteHubPillButtonStyles } from "@vite-hub/inter
 import { consoleScriptSource } from "./console-link.ts"
 import { asksForPublished, contentDraftUrl, contentPageView, contentPublishedUrl, readContentDraftCheck, readContentDraftSession } from "./content-view.ts"
 
-import type { ViteHubPageToolModule } from "@vite-hub/internal/runtime/page-tools-loader"
+import type { ViteHubPageToolContext } from "@vite-hub/internal/runtime/page-tools-loader"
 import type { ContentDraftSession, ContentPageView } from "./content-view.ts"
 
 const tabStyles = `:host{display:flex;flex-direction:var(--vitehub-pill-flow,row);gap:2px}${viteHubPillButtonStyles}`
@@ -127,8 +127,8 @@ function showMissingMarks(tab: HTMLElement): void {
   shadow.append(style, "This page has no content marks. Bind contentField() on the elements that show the document. ", link)
 }
 
-const start: ViteHubPageToolModule["default"] = ({ createTab, linked }) => {
-  const { base, consoleOrigin } = consoleScriptSource(import.meta.url)
+function start({ createTab, linked }: ViteHubPageToolContext, scriptUrl = import.meta.url): void {
+  const { base, consoleOrigin } = consoleScriptSource(scriptUrl)
   const fields = [...document.querySelectorAll("[data-content-field]")].map(element => element.getAttribute("data-content-field") ?? "")
   const draft = contentDraftUrl(location.origin, base, fields, consoleOrigin)
   const view = contentPageView(location.search)
