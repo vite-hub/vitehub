@@ -76,13 +76,13 @@ On Cloudflare, ViteHub cannot tell the delay from other sleeps, so the run repor
 
 ## See started runs on each request
 
-With the evlog Nitro module, added through `vitehub({ observability })` or by hand, each request that starts runs on Cloudflare gets a `workflow` field on its wide event:
+With the evlog Nitro module, added through `vitehub({ observability })` or by hand, each request that starts runs gets a `workflow` field on its wide event:
 
 ```json
 { "path": "/api/signup", "status": 200, "workflow": { "started": 1, "runIds": ["reminder-42"] } }
 ```
 
-`started` counts each run ID once. `runIds` lists the first 20. `deferWorkflow()` and `handle.defer()` start the run after the response, so they add nothing. Only Cloudflare builds give Workflow the request today, so other hosts do not add the field yet.
+`started` counts each run ID once. `runIds` lists the first 20. `deferWorkflow()` and `handle.defer()` start the run after the response, so they add nothing.
 
 ## Runtime helpers
 

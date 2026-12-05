@@ -3,7 +3,7 @@ import { afterAll, beforeEach, expect, it, vi } from "vitest"
 import { enableViteHubTestMode } from "@vite-hub/runtime/internal/test-mode-setup"
 
 import { createWorkflow, deferWorkflow, startWorkflow } from "../src/runtime/client.ts"
-import { enterWorkflowRuntimeEvent, runWithWorkflowRuntimeEvent, setWorkflowRuntimeConfig, setWorkflowRuntimeRegistry } from "../src/runtime/state.ts"
+import { enterWorkflowRequestEvent, enterWorkflowRuntimeEvent, getWorkflowRuntimeEvent, runWithWorkflowRuntimeEvent, setWorkflowRuntimeConfig, setWorkflowRuntimeRegistry } from "../src/runtime/state.ts"
 import { unwrap } from "./unwrap.ts"
 
 const mode = enableViteHubTestMode()
@@ -44,6 +44,18 @@ it("names the runs that a request starts on its wide event, once each", async ()
     [{ workflow: { started: 1, runIds: ["run-1"] } }],
     [{ workflow: { started: 2, runIds: ["run-2"] } }],
   ])
+})
+
+it("names the runs of a request that the Workflow middleware entered, and keeps the provider event", async () => {
+  const { event, log } = requestEvent()
+
+  const providerEvent = await new Promise<unknown>((resolve, reject) => setImmediate(() => {
+    enterWorkflowRequestEvent(event)
+    unwrap(startWorkflow("onboarding", { userId: 1 }, { id: "run-3" })).then(() => resolve(getWorkflowRuntimeEvent()), reject)
+  }))
+
+  expect(log.set.mock.calls).toEqual([[{ workflow: { started: 1, runIds: ["run-3"] } }]])
+  expect(providerEvent).not.toBe(event)
 })
 
 it("sets nothing without a request log, or for the event of an earlier request", async () => {

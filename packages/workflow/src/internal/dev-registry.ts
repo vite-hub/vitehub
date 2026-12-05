@@ -144,8 +144,23 @@ export interface WorkflowDevRegistryFilesOptions {
 export interface WorkflowDevRegistryFiles {
   /** Files whose contents changed. */
   changed: string[]
+  /** Nitro middleware that gives `startWorkflow()` the request for its wide event. */
+  middleware: string
   /** Nitro plugin that installs the registry and runtime configuration. */
   plugin: string
+}
+
+/** The same file for every command and driver, so `vite dev` and a build in one project can share it. */
+function createWorkflowRequestMiddlewareModule(): string {
+  return [
+    "import { defineMiddleware } from \"nitro\"",
+    `import { enterWorkflowRequestEvent } from ${JSON.stringify(workflowRuntimeModule("state"))}`,
+    "",
+    "export default defineMiddleware((event) => {",
+    "  enterWorkflowRequestEvent(event)",
+    "})",
+    "",
+  ].join("\n")
 }
 
 /**
@@ -159,6 +174,7 @@ export async function writeWorkflowDevRegistryFiles(options: WorkflowDevRegistry
   const names = generatedFilesSeparatePerCommand[options.dev ? "dev" : "build"]
   const registry = resolve(directory, names.registry)
   const plugin = resolve(directory, names.plugin)
+  const middleware = resolve(directory, "request-middleware.mjs")
   let registryContents = createWorkflowRegistryContents(registry, options.definitions, {
     agent: options.definitions.some(definition => definition.source === "agent-workflow")
       ? options.agentModules ?? await installedAgentWorkflowModules(options.projectRoot)
@@ -171,6 +187,7 @@ export async function writeWorkflowDevRegistryFiles(options: WorkflowDevRegistry
     [plugin, options.vercel && options.workflow
       ? createWorkflowVercelNitroPluginModule(plugin, options.vercel, options.workflow)
       : createWorkflowDevPluginModule(options.workflow, options.dev, options.databaseImport)],
+    [middleware, createWorkflowRequestMiddlewareModule()],
   ]
   if (process.env.VITEST) {
     files.push([resolve(directory, workflowTestSetupFile), [
@@ -189,5 +206,5 @@ export async function writeWorkflowDevRegistryFiles(options: WorkflowDevRegistry
   for (const [file, contents] of files) {
     if (await writeIfChanged(file, contents)) changed.push(file)
   }
-  return { changed, plugin: options.pluginPath ?? plugin }
+  return { changed, middleware, plugin: options.pluginPath ?? plugin }
 }

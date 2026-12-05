@@ -16,6 +16,7 @@ const loadedRegistryEntries = new Map<string, WorkflowDefinition | undefined>()
 let runtimeRegistryGeneration = 0
 let fallbackEvent: unknown
 const eventStorage = new AsyncLocalStorage<unknown>()
+const requestStorage = new AsyncLocalStorage<unknown>()
 const loadingRegistryStorage = new AsyncLocalStorage<Set<string>>()
 const loadingInlineRegistryStorage = new AsyncLocalStorage<Map<string, WorkflowDefinition>>()
 const loadingGenerationStorage = new AsyncLocalStorage<number>()
@@ -180,11 +181,23 @@ export function getWorkflowRuntimeEvent(): unknown {
 }
 
 /**
+ * Enters the request for `getWorkflowRequestEvent()` only. The generated Workflow middleware calls it on every host.
+ * Provider adapters keep reading `getWorkflowRuntimeEvent()`, so this does not change their `waitUntil` or env.
+ */
+export function enterWorkflowRequestEvent(event: unknown): void {
+  try {
+    requestStorage.enterWith(event)
+  }
+  // workerd can lack `enterWith()`. The request then adds no `workflow` field, and the request goes on.
+  catch {}
+}
+
+/**
  * The event of the request that runs this code, without the fallback of `getWorkflowRuntimeEvent()`: where
  * `AsyncLocalStorage` cannot enter a request, the fallback can be the event of another request.
  */
 export function getWorkflowRequestEvent(): unknown {
-  return eventStorage.getStore()
+  return requestStorage.getStore() ?? eventStorage.getStore()
 }
 
 export async function runWithWorkflowRuntimeEvent<T>(event: unknown, run: () => T | Promise<T>): Promise<T> {
