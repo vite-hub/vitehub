@@ -21,6 +21,8 @@ icon: i-lucide-cloud-cog
 
 On every Node host, `BROWSER_CDP_URL` wins over the local Chromium. Use it to share one Chromium between servers.
 
+Only local Chromium loads Chromium extensions. See [Load extensions](/docs/browser/server-api#load-extensions). A Definition that sets `extensions` makes the build warn on Cloudflare, Vercel, Netlify, and Deno.
+
 Local Chromium checks these paths in order:
 
 1. `BROWSER_EXECUTABLE_PATH`.
