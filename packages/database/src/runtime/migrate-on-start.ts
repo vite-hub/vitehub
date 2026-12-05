@@ -14,6 +14,8 @@ import type { DataLossStatement } from "../internal/migration-sql.ts"
 import type { PostgresLedgerEntry } from "../internal/postgres-ledger.ts"
 import type { D1HttpClient } from "./d1-http.ts"
 
+export { readMigrationStatus } from "./migration-status.ts"
+
 /** A Drizzle Kit migration, read at build time so the server output does not need the migrations folder. */
 export interface StartMigration {
   dataLoss: DataLossStatement[]

@@ -314,6 +314,17 @@ pnpm vitehub database rows users --database analytics --offset 20 --url https://
 
 `database rows` reads at most 100 rows at a time and cuts cells at 32 KiB. `--offset` pages, `--sort <column>` and `--direction asc|desc` sort, and `--search <text>` matches any column. Without a table, it reads the tables only. A table that does not exist fails with `CONSOLE_NOT_FOUND`. `--database` picks a named database. Access needs the `databases` section, and `databases:read` is enough.
 
+## Check Database migrations
+
+`database migrations` runs `databases.migrations`. It lists the migrations that the app ships, and says for each one whether the live database has applied it or it is still pending. A pending migration lists the data loss that `vitehub database migrate` and `migrateOnStart` would refuse, such as a dropped column. It reads the migrations table of the running app's database and never writes, so it works on D1 and Postgres where the Console runs, without Wrangler or `psql`.
+
+```bash [Terminal]
+pnpm vitehub database migrations
+pnpm vitehub database migrations --database analytics --json --url https://app.example.com
+```
+
+A Database that cannot be read has a `problem` and no migrations. A build for a hosted provider ships the migration names and their data loss findings, so the status works there too, but it still cannot apply migrations. See [Migrations](/docs/database/migrations#check-what-is-applied).
+
 ## Read and invalidate the cache
 
 With `cache` set in `vitehub()`, `vitehub cache` reads Nitro's `cache` mount, where `defineCachedFunction()` and `defineCachedHandler()` keep their entries. The commands run the `cache.*` [operations](/docs/console/operations) of the Console Cache section, on the dev server or with `--url` on a deployed app.

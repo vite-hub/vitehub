@@ -8,6 +8,7 @@ import { isUnsetRuntimeEnvValue, resolveConfigValue, unsetConfigValueEnvNames, w
 import { definitionMayUseUnreadD1Http, isImplicitDefaultDatabase, isStaticD1HttpDefinition, mayUseRemoteLibsql, readDatabaseDefinitionConnectionIsStatic, serializeGeneratedRegistry } from "../config.ts"
 import { implicitDefaultDatabaseContributions } from "../contributions.ts"
 import { resolveCloudflareD1Bindings } from "./cloudflare.ts"
+import { renderShippedMigrationsModule } from "./migrate-on-start.ts"
 import { renderDatabaseRuntimeModule } from "./runtime-module.ts"
 import { renderDatabaseConfigExpression, renderPostgresDatabaseExpression, renderPostgresRuntimeImports, usesSqlite } from "./runtime-config-expression.ts"
 
@@ -51,7 +52,7 @@ export function usesRemoteLibsql(runtimeConfig: ResolvedDBViteConfig): boolean {
   })
 }
 
-function renderRuntimeModule(file: string, runtimeConfig: ResolvedDBViteConfig, provider: DBProvider, shippedMigrations?: string) {
+function renderRuntimeModule(file: string, runtimeConfig: ResolvedDBViteConfig, shippedMigrations: string) {
   const imports = runtimeConfig.definitions.flatMap((definition, index) => [
     `import definition_${index} from ${JSON.stringify(createImportPath(file, definition.handler))}`,
     `import schema_${index}, { relations as relations_${index} } from ${JSON.stringify(createImportPath(file, runtimeConfig.generatedSchemaFilesByDatabase[definition.name]!))}`,
@@ -78,7 +79,7 @@ function renderRuntimeModule(file: string, runtimeConfig: ResolvedDBViteConfig, 
       "",
       ...imports,
     ],
-    migrations: shippedMigrations ? { import: createImportPath(file, shippedMigrations) } : { unsupported: `The build targets ${provider}.` },
+    migrations: { import: createImportPath(file, shippedMigrations) },
     useDatabaseImport: createImportPath(file, resolveRuntimeModule("runtime/use-database")),
   })
 }
@@ -122,7 +123,9 @@ export async function writeHostedDatabaseRuntimeModules(
     writeFile(definitionDefaultsFile, `export default ${serializeGeneratedRegistry(definitionDefaults)}\n`, "utf8"),
     ...providers.map(async (provider) => {
       const file = resolve(generatedDir, `${provider}-runtime.mjs`)
-      await writeFile(file, renderRuntimeModule(file, normalizedRuntimeConfig, provider, shippedMigrations), "utf8")
+      const migrationsFile = shippedMigrations ?? resolve(generatedDir, `${provider}-migrations.mjs`)
+      if (!shippedMigrations) await writeFile(migrationsFile, renderShippedMigrationsModule(runtimeConfig, undefined, `The build targets ${provider}.`), "utf8")
+      await writeFile(file, renderRuntimeModule(file, normalizedRuntimeConfig, migrationsFile), "utf8")
     }),
   ])
   return definitionDefaultsFile

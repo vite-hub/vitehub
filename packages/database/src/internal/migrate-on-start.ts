@@ -105,15 +105,18 @@ interface RenderMigrateOnStartOptions {
 /**
  * Renders the module of migrations that the server build ships, for the start plugin and `ensureMigrations()`. The
  * migrations are read now, so the server output does not need the migrations folder. A folder that cannot be read
- * fails only the call that needs it, so a build that never migrates in the server does not fail.
+ * fails only the call that needs it, so a build that never migrates in the server does not fail. `unsupported` marks a
+ * build that cannot apply migrations in the server, such as one for a hosted provider. That build still ships the
+ * migrations for the migration status, without the D1 SQL text that only applying needs.
  */
-export function renderShippedMigrationsModule(config: ResolvedDBViteConfig | undefined, settings: Pick<MigrateOnStartSettings, "allowDataLoss" | "backup"> | undefined): string {
+export function renderShippedMigrationsModule(config: ResolvedDBViteConfig | undefined, settings: Pick<MigrateOnStartSettings, "allowDataLoss" | "backup"> | undefined, unsupported?: string): string {
   const databases: ShippedMigrations["databases"] = {}
   for (const name of config?.databaseNames ?? []) {
     const database = readShippedDatabaseMigrations(config!, name, false)
-    if (database) databases[name] = database
+    if (!database) continue
+    databases[name] = unsupported && "d1" in database && database.d1 ? { ...database, d1: { files: database.d1.files.map(file => ({ ...file, sql: "" })) } } : database
   }
-  return `export default ${JSON.stringify({ allowDataLoss: settings?.allowDataLoss ?? false, ...settings?.backup && { backup: settings.backup }, databases })}\n`
+  return `export default ${JSON.stringify({ allowDataLoss: settings?.allowDataLoss ?? false, ...settings?.backup && { backup: settings.backup }, databases, ...unsupported && { unsupported } })}\n`
 }
 
 /**

@@ -65,6 +65,7 @@ describe("database operations", () => {
     const paths = databaseConsoleOperations.filter(operation => operation.name.startsWith("databases.")).map(operation => ({ name: operation.name, ...operationCliPath(operation) }))
     expect(paths).toEqual([
       { command: "rows", name: "databases.browse", namespace: "database" },
+      { command: "migrations", name: "databases.migrations", namespace: "database" },
       { command: "tables", name: "databases.tables", namespace: "database" },
     ])
   })
@@ -95,6 +96,38 @@ describe("database operations", () => {
       relationships: [{ from: { column: "author_id", table: "posts" }, to: { column: "id", table: "users" } }],
     })
     expect((value.tables as Array<{ name: string }>).map(table => table.name)).toEqual(["posts", "users"])
+  })
+
+  it("lists the migration status of each database, or one, and reads it under a read-only grant", async () => {
+    await install()
+    const status = [{ allowDataLoss: false, database: "default", dialect: "sqlite", migrations: [{ name: "0000_init", state: "applied" }, { dataLoss: [{ reason: "drops a column", statement: "ALTER TABLE `users` DROP COLUMN `nickname`" }], name: "0001_drop", state: "pending" }] }]
+    const asked: Array<string | undefined> = []
+    installConsoleDatabase("/project", consoleState().database!.databases, ["default"], async (name) => {
+      asked.push(name)
+      return status
+    })
+
+    const all = await call("databases.migrations")
+    expect(all.status).toBe(200)
+    await expect(operationRpcResponseResult(all)).resolves.toMatchObject({ ok: true, value: { databases: status } })
+    expect((await call("databases.migrations", { database: "default" })).status).toBe(200)
+    expect(asked).toEqual([undefined, "default"])
+
+    const missing = await call("databases.migrations", { database: "other" })
+    expect(missing.status).toBe(404)
+    await expect(operationRpcResponseResult(missing)).resolves.toMatchObject({ message: 'The app has no database "other".', ok: false })
+
+    installConsoleAccess({ authorize: () => ({ sections: ["databases:read"] }), mode: "open" })
+    expect((await call("databases.migrations")).status).toBe(200)
+    installConsoleAccess({ authorize: () => ({ sections: ["env"] }), mode: "open" })
+    expect((await call("databases.migrations")).status).toBe(403)
+  })
+
+  it("says so when the build does not report migrations", async () => {
+    await install()
+    const response = await call("databases.migrations")
+    expect(response.status).toBe(404)
+    await expect(operationRpcResponseResult(response)).resolves.toMatchObject({ message: "This build does not report migrations.", ok: false })
   })
 
   it("reads one page of rows, sorted and searched, and caps the limit", async () => {
