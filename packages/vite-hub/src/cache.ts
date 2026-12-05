@@ -124,13 +124,16 @@ function defineTaggedFunction<T, ArgsT extends unknown[]>(
   const { tags, validate, ...options } = opts
   if (!tags) return defineNitroCachedFunction(fn, opts)
   const startedAt = new WeakMap<object, number>()
-  const create = () => defineNitroCachedFunction(fn, {
+  const create = (times: readonly unknown[] = []) => defineNitroCachedFunction(fn, {
     ...options,
     validate: async (entry, context) => {
       let start = startedAt.get(context)
-      if (start === undefined) startedAt.set(context, start = Date.now())
+      const first = start === undefined
+      if (first) startedAt.set(context, start = Date.now())
       const valid = validate ? await validate(entry, context) !== false : entry.value !== undefined
-      return valid && await isNewerThanTags(await resolveTags(tags, context.args), Math.min(entry.mtime ?? start, start))
+      if (!valid) return false
+      const since = Math.min(entry.mtime ?? start!, start!)
+      return first ? isNewer(times, since) : isNewerThanTags(await resolveTags(tags, context.args), since)
     },
   })
   const select = tagGeneration(create)
@@ -207,7 +210,10 @@ function tagKey(tag: string): string {
 async function isNewerThanTags(tags: readonly string[], since: number): Promise<boolean> {
   if (tags.length === 0) return true
   const storage = await tagStorage()
-  const times = await Promise.all(tags.map(tag => storage.getItem(tagKey(tag))))
+  return isNewer(await Promise.all(tags.map(tag => storage.getItem(tagKey(tag)))), since)
+}
+
+function isNewer(times: readonly unknown[], since: number): boolean {
   return times.every(time => typeof time !== "number" || time < since)
 }
 
@@ -244,17 +250,20 @@ function readTagHeader(value: string | undefined): { start: number, tags: string
   return { start: Number(start), tags: tags ? tags.split(",").map(decodeURIComponent) : [] }
 }
 
-function tagGeneration<T>(create: () => T): (tags: readonly string[]) => Promise<T> {
-  let generation: string | undefined
-  let current: T
+const maxTagLists = 1000
+
+function tagGeneration<T>(create: (times: readonly unknown[]) => T): (tags: readonly string[]) => Promise<T> {
+  const generations = new Map<string, { times: string, instance: T }>()
   return async (tags) => {
     const storage = await tagStorage()
     const times = await Promise.all(tags.map(tag => storage.getItem(tagKey(tag))))
-    const next = JSON.stringify([tags, times])
-    if (next !== generation) {
-      current = create()
-      generation = next
-    }
-    return current
+    const key = JSON.stringify(tags)
+    const stamp = JSON.stringify(times)
+    let generation = generations.get(key)
+    generations.delete(key)
+    if (generation?.times !== stamp) generation = { times: stamp, instance: create(times) }
+    generations.set(key, generation)
+    if (generations.size > maxTagLists) generations.delete(generations.keys().next().value!)
+    return generation.instance
   }
 }

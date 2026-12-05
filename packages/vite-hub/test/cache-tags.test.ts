@@ -243,6 +243,48 @@ describe.each([
     expect(await get("/about")).toBe("about v1")
   })
 
+  it("shares in-flight runs across interleaved dynamic tags", async () => {
+    const runs: Record<string, number> = {}
+    const getPost = defineCachedFunction(async (id: string) => {
+      runs[id] = (runs[id] ?? 0) + 1
+      await new Promise(resolve => setTimeout(resolve, 20))
+      return `post ${id}`
+    }, { getKey: id => id, maxAge: 3600, name: "post-inflight", tags: id => ["posts", `post:${id}`], waitUntil })
+
+    await Promise.all(["1", "2", "1", "2", "1"].map(id => getPost(id)))
+
+    expect(runs).toEqual({ 1: 1, 2: 1 })
+  })
+
+  it("shares in-flight handler runs across interleaved dynamic tags", async () => {
+    const runs: Record<string, number> = {}
+    const app = new H3().get("/posts/:id", defineCachedHandler(async (event) => {
+      const id = String(event.context.params?.id)
+      runs[id] = (runs[id] ?? 0) + 1
+      await new Promise(resolve => setTimeout(resolve, 20))
+      return `post ${id}`
+    }, { maxAge: 3600, name: "post-inflight", tags: event => ["posts", `post:${event.context.params?.id}`], waitUntil }))
+
+    await Promise.all(["1", "2", "1", "2", "1"].map(id => app.fetch(new Request(`http://localhost/posts/${id}`))))
+
+    expect(runs).toEqual({ 1: 1, 2: 1 })
+  })
+
+  it("reads each tag record once on a warm hit", async () => {
+    const getPost = defineCachedFunction(async (id: string) => `post ${id}`, { getKey: id => id, maxAge: 3600, name: "post-reads", tags: id => ["posts", `post:${id}`], waitUntil })
+
+    await getPost("1")
+    await settle()
+    tick()
+
+    const spy = vi.spyOn(root(), "getItem")
+    expect(await getPost("1")).toBe("post 1")
+    const tagReads = spy.mock.calls.filter(([key]) => String(key).includes("tags:")).length
+    spy.mockRestore()
+
+    expect(tagReads).toBe(2)
+  })
+
   it("rejects empty tags with a diagnostic", async () => {
     await expect(invalidateTag("")).rejects.toThrow("Cache tags must be non-empty strings")
     const broken = defineCachedFunction(async () => 1, { name: "broken", tags: () => [""], waitUntil })
