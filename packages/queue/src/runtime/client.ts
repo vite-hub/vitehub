@@ -1,4 +1,5 @@
 import { getCloudflareEnv, resolveWaitUntil } from "@vite-hub/internal/runtime/cloudflare-env"
+import { logStartedWork } from "@vite-hub/internal/runtime/request-log"
 import { getViteHubTestMode } from "@vite-hub/runtime/internal/test-mode"
 
 import { normalizeQueueOptions } from "../config.ts"
@@ -118,10 +119,20 @@ async function loadQueueClientForSend(name: string): Promise<Result<QueueClient,
   }
 }
 
-async function sendDynamicQueue(name: string, payload: unknown, options?: QueueEnqueueOptions): Promise<Result<QueueSendResult, QueueErrorCode>> {
+async function sendQueueJob(name: string, payload: unknown, options?: QueueEnqueueOptions): Promise<Result<QueueSendResult, QueueErrorCode>> {
   const [error, queue] = await loadQueueClientForSend(name)
   if (error) return [error, undefined]
   return await queue.send(payload, options)
+}
+
+function logEnqueuedJobs(results: readonly QueueSendResult[]): void {
+  logStartedWork(getQueueRuntimeEvent(), "queue", { count: "enqueued", ids: "jobIds" }, results.map(result => result.messageId))
+}
+
+async function sendDynamicQueue(name: string, payload: unknown, options?: QueueEnqueueOptions): Promise<Result<QueueSendResult, QueueErrorCode>> {
+  const result = await sendQueueJob(name, payload, options)
+  if (result[1]) logEnqueuedJobs([result[1]])
+  return result
 }
 
 type SendBatch = (items: unknown[], options?: unknown) => Promise<Result<QueueSendResult[], QueueErrorCode>>
@@ -131,7 +142,9 @@ async function sendDynamicQueueBatch(name: string, items: unknown[], options?: u
   if (error) return [error, undefined]
   // SAFETY: each provider checks its own batch items and options, and the NamedQueueClient type picks the provider's batch signature.
   const sendBatch = queue.sendBatch as SendBatch
-  return await sendBatch(items, options)
+  const result = await sendBatch(items, options)
+  if (result[1]) logEnqueuedJobs(result[1])
+  return result
 }
 
 function namedQueueProvider(): QueueDriver {
@@ -169,7 +182,7 @@ function deferDynamicQueue(name: string, payload: unknown, options?: QueueDeferO
     if (options && "transaction" in options && options.transaction !== undefined) {
       throw queueErrorDiagnostics.QUEUE_UNSUPPORTED_OPTION({ options: formatQueueOptionNames(["transaction"]), provider: namedQueueProvider() })
     }
-    const [error] = await runWithQueueRuntimeEvent(request, () => sendDynamicQueue(name, payload, options))
+    const [error] = await runWithQueueRuntimeEvent(request, () => sendQueueJob(name, payload, options))
     if (error) throw error
   }
   const handleError = async (error: unknown) => {
