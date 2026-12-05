@@ -38,6 +38,7 @@ import type {
   ContentDevListResult,
   ContentDevPreviewsResult,
   ContentDevPublishResult,
+  ContentDevRenderResult,
   ContentDevRemoveResult,
   ContentDevRevisionsResult,
   ContentDevSaveResult,
@@ -63,6 +64,18 @@ type ContentModuleLoader = () => Promise<Record<string, unknown>>
  */
 export function installContentModule(load: ContentModuleLoader): void {
   Reflect.set(globalThis, contentModuleKey, load)
+}
+
+type ContentPageRender = (request: Request) => Promise<Response>
+
+const contentRenderKey = Symbol.for("vitehub.content.render")
+
+/**
+ * Installs the in-process fetch of the app, which `content.render` uses to render a page. The generated operations
+ * module passes Nitro's `serverFetch`, so the request goes through the same plugins as a visitor's request.
+ */
+export function installContentRender(render: ContentPageRender): void {
+  Reflect.set(globalThis, contentRenderKey, render)
 }
 
 function isRuntime(value: unknown): value is ContentOperationsRuntime {
@@ -544,6 +557,64 @@ const share = defineOperation({
   section: "content",
 })
 
+const maximumRenderBytes = 256 * 1_024
+
+function renderUrl(path: string, site: string | undefined): URL {
+  const origin = site === undefined ? undefined : new URL(site).origin
+  const url = origin === undefined ? undefined : new URL(path, origin)
+  if (!origin || !url || !path.startsWith("/") || path.startsWith("//") || path.includes("\\") || url.origin !== origin) {
+    throw withStatus(new ViteHubError("CONTENT_INVALID", `content.render takes a path of this site that starts with one "/", not ${JSON.stringify(path)}.`), 400, "Pass a path such as /blog/hello, with no host.")
+  }
+  return url
+}
+
+async function readCapped(response: Response): Promise<{ text: string, truncated: boolean }> {
+  if (!response.body) return { text: "", truncated: false }
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let text = ""
+  let bytes = 0
+  for (;;) {
+    const chunk = await reader.read()
+    if (chunk.done) return { text: text + decoder.decode(), truncated: false }
+    const room = maximumRenderBytes - bytes
+    bytes += chunk.value.byteLength
+    text += decoder.decode(chunk.value.subarray(0, room), { stream: true })
+    if (bytes > maximumRenderBytes) {
+      await reader.cancel()
+      return { text: text + decoder.decode(), truncated: true }
+    }
+  }
+}
+
+const render = defineOperation({
+  description: "Render one page of the site in the app and return its HTML, from the draft or from the published content, so you can check a saved draft without a browser. Give a path such as /blog/hello. A redirect is not followed: `location` says where it goes. The page renders without a user, and the HTML stops at 256 KiB. Needs `read-draft` access to every collection.",
+  cli: false,
+  input: v.strictObject({ path: text, ref: v.optional(ref) }),
+  kind: "read",
+  name: "content.render",
+  run: async (input, context): Promise<ContentDevRenderResult> => attempt(async () => {
+    const content = await contentRuntime()
+    const access = guard(content, context)
+    const renderPage = Reflect.get(globalThis, contentRenderKey) as ContentPageRender | undefined
+    if (!renderPage) throw withStatus(new ViteHubError("CONTENT_UNDEFINED", "This app cannot render pages in process."), 409, "Run the app on Nitro 3 with ViteHub, and build it again.")
+    const selectedRef = input.ref ?? "draft"
+    const url = renderUrl(input.path, requestSite(context.request))
+    const headers = new Headers({ accept: "text/html" })
+    if (selectedRef === "draft") {
+      if (!content.preview) throw withStatus(new ViteHubError("CONTENT_UNDEFINED", "This Content has no draft preview."), 409, "Turn on preview in defineContent().")
+      await Promise.all(content.collections().map(collection => access.allow("read-draft", collection.name)))
+      const { setCookie } = await content.preview.enable(new Request(url), { maxAge: 60 })
+      headers.set("cookie", setCookie.split(";", 1)[0])
+    }
+    const response = await renderPage(new Request(url, { headers, redirect: "manual" }))
+    const { text, truncated } = await readCapped(response)
+    const location = response.headers.get("location")
+    return { ref: selectedRef, path: input.path, status: response.status, contentType: response.headers.get("content-type"), ...(location === null ? {} : { location }), html: text, truncated }
+  }),
+  section: "content",
+})
+
 const revisions = defineOperation({
   cli: { command: "revisions", positional: ["collection", "id"] },
   description: "List the revisions that saved, removed, restored, or published one document, newest first.",
@@ -912,4 +983,4 @@ const check = defineOperation({
 })
 
 /** The Content operations. The Console, `vitehub content`, and agents call them. `content.can()` is the policy. */
-export const contentOperations: readonly AnyOperation[] = [collections, list, resolveDocument, show, status, diff, share, revisions, save, remove, restore, publish, schedule, unschedule, schedules, sitemap, previews, head, advance, pin, unpin, check]
+export const contentOperations: readonly AnyOperation[] = [collections, list, resolveDocument, show, status, diff, share, render, revisions, save, remove, restore, publish, schedule, unschedule, schedules, sitemap, previews, head, advance, pin, unpin, check]
