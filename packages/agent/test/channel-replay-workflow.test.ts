@@ -9,6 +9,7 @@ import { defineAgent, agentWorkflow } from "../src/index.ts"
 import { setAgentWorkflowRuntimeLoaders } from "../src/internal/workflow-runtime-loaders.ts"
 import { bindAgentInvocations, createMemoryAgentInvocationStore, defineAgentInvocations, pendingAgentInvocationAnnotation, pendingAgentInvocationAnnotations, workflowDispatchAttemptedAnnotation } from "../src/invocations.ts"
 import { runAgentWorkflowDefinition } from "../src/runtime/workflow.ts"
+import { portableAgentWorkflowRunId } from "../src/invocation/workflow-binding.ts"
 import { channelMessageRunId, replayChannel } from "../src/channel-replay.ts"
 
 const recoveryWorkflowPrefix = "vitehub-agent-invocation-recovery-"
@@ -33,7 +34,7 @@ it.each(["openworkflow", "vercel"] as const)("loads the cold host before reconci
   const run = vi.fn(() => "unused")
   const agent = defineAgent({ channels: { mailbox: channel }, driver: { run }, invocations, name, runtime: agentWorkflow(name) })
   const runId = channelMessageRunId("mailbox", "m1")
-  const providerId = provider === "vercel" ? "wrun_existing" : runId
+  const providerId = provider === "vercel" ? "wrun_existing" : await portableAgentWorkflowRunId(runId)
   const reservation = await bindAgentInvocations(invocations, { ...runtime, run: { runId, annotations: pendingAgentInvocationAnnotations({}) } }, { agentName: name })
   expect(await reservation?.prepareWorkflowDispatch({ id: providerId, name, provider })).toBe(true)
   await reservation?.releaseClaim()

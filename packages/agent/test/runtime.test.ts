@@ -12347,7 +12347,7 @@ describe("agent message protocol", () => {
 
       expect(run).toMatchObject({
         driver: "vercel",
-        status: "queued",
+        status: "running",
       })
       await expect(invocations.getByRunId(run.id, "support-agent")).resolves.toBeUndefined()
       await Promise.all(waitUntilTasks)
@@ -12663,14 +12663,14 @@ describe("agent message protocol", () => {
           runtime: agentWorkflow("ambiguous-start-agent"),
         }), {
           memo: vi.fn(),
-          run: { runId: "accepted/workflow" },
+          run: { runId: "accepted-workflow" },
           runtime: "unknown",
           waitUntil: vi.fn(),
         }, {})).rejects.toBe(failure)
 
-        expect(providerRunId).toBe("accepted/workflow")
-        await expect(invocations.getByRunId("accepted/workflow")).resolves.toMatchObject({ status: "pending" })
-        const record = await invocations.getByRunId("accepted/workflow")
+        expect(providerRunId).toBe("accepted-workflow")
+        await expect(invocations.getByRunId("accepted-workflow")).resolves.toMatchObject({ status: "pending" })
+        const record = await invocations.getByRunId("accepted-workflow")
         expect(record && await store.claim(record.id, "accepted-worker", 30_000)).toBe(true)
       }
       finally {
@@ -13061,7 +13061,7 @@ describe("agent message protocol", () => {
         })
 
         expect(payloadRunId).toBe("telegram:42")
-        expect(providerRunId).toMatch(/^telegram:42:claim-42:/)
+        expect(providerRunId).toMatch(/^vitehub-invalid-[0-9a-f]{64}$/)
       }
       finally {
         setAgentWorkflowRuntimeLoaders({
@@ -16102,7 +16102,7 @@ describe("agent message protocol", () => {
             message: {
               invoke: (_context, input: { text: string }) => ({
                 input: { prompt: input.text },
-                run: { origin: "portal", runId: "portal:run" },
+                run: { origin: "portal", runId: "portal-run" },
               }),
             },
           },
@@ -16117,12 +16117,12 @@ describe("agent message protocol", () => {
       }, "portal.message", { text: "hello" }) as { id: string }
 
       expect(run).toMatchObject({
-        id: "portal:run",
+        id: "portal-run",
         driver: "vercel",
-        status: "queued",
+        status: "running",
       })
       await Promise.all(waitUntilTasks)
-      const [completedRunError, completedRun] = await useWorkflow("portal-agent").get("portal:run")
+      const [completedRunError, completedRun] = await useWorkflow("portal-agent").get("portal-run")
       if (completedRunError) throw completedRunError
       expect(completedRun).toMatchObject({
         status: "completed",
@@ -16229,7 +16229,7 @@ describe("agent message protocol", () => {
 
         expect(run).toMatchObject({
           driver: "cloudflare",
-          status: "queued",
+          status: "running",
         })
         await Promise.all(waitUntilTasks)
         const [completedRunError, completedRun] = await useWorkflow("cloudflare-agent").get(run.id)
