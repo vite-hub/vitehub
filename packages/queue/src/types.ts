@@ -248,11 +248,24 @@ export interface QueueJob<TPayload = unknown> {
   metadata?: unknown
   payload: TPayload
   /**
+   * Runs this job again after `delay`, with no error. Return it from the handler: `return job.retry({ delay: "5m" })`.
+   * ViteHub ignores the handler's result. The attempt counts against `retries.limit`, and `onError` does not run. When
+   * the job has no attempts left, it fails with `QUEUE_RETRY_EXHAUSTED`. A delay above 1 hour throws
+   * `QUEUE_RETRY_DELAY_TOO_LONG`, because 1 hour is the longest wait on Vercel.
+   */
+  retry: (options: QueueJobRetryOptions) => void
+  /**
    * Aborts when ViteHub enforces the attempt's `timeout` (`QUEUE_JOB_TIMEOUT`), or when the postgres provider finds that
    * another worker took the job's claim (`QUEUE_CLAIM_LOST`). A host can stop the attempt first. Pass it to `fetch()`
    * and other calls.
    */
   signal: AbortSignal
+}
+
+/** Options of `job.retry()`. */
+export interface QueueJobRetryOptions {
+  /** How long to wait before the next attempt: a number of seconds, or a duration such as `"5m"`. At most 1 hour. */
+  delay: number | Duration
 }
 
 export type QueueHandler<TPayload = unknown, TResult = unknown> = (job: QueueJob<TPayload>) => TResult
@@ -276,6 +289,12 @@ export interface QueueRetries {
 export interface QueueDefinitionOptions {
   cache?: boolean
   callbackOptions?: VercelQueueCallbackOptions
+  /**
+   * The most jobs of this queue that run at the same time, a whole number of 1 or more. On Cloudflare and Vercel the
+   * limit holds for the whole deployment. On local and postgres it holds per server process. Unset: the host default
+   * on Cloudflare and Vercel, `1` on local and postgres. Write it as a number literal, because the build reads it from
+   * the file to configure the Cloudflare consumer and the Vercel trigger.
+   */
   concurrency?: number
   /**
    * Cloudflare: the most messages in one batch, from 1 to 100. Cloudflare's default is 10. Write it as a number literal,

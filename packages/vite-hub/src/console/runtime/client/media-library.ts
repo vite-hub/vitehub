@@ -158,9 +158,9 @@ async function fileBase64(file: Blob): Promise<string> {
   return btoa(binary)
 }
 
-async function uploadRequest(input: Record<string, string>, options: ConsoleMediaUploadOptions): Promise<unknown> {
+async function uploadRequest(operation: "media.crop" | "media.upload", input: Record<string, unknown>, options: ConsoleMediaUploadOptions): Promise<unknown> {
   const { url, headers } = projectRequest(operationRpcPath, { "content-type": "application/json", [consoleRpcHeader]: "1" })
-  const outcome = await callOperationRpc("media.upload", input, body => sendUpload(url, headers, body, options))
+  const outcome = await callOperationRpc(operation, input, body => sendUpload(url, headers, body, options))
   if (outcome.ok) return outcome.value
   const failure = outcome.error ?? (outcome.answer.body instanceof Object && !Array.isArray(outcome.answer.body) ? outcome.answer.body : undefined)
   const message: unknown = failure ? Reflect.get(failure, "message") : undefined
@@ -220,15 +220,16 @@ export function createConsoleMediaClient(base: string, section: string): Console
     removeFolder: (path, force = false) => typed(call("removeFolder", { force, path })),
     update: (pathname, patch) => typed(call("update", { ...patch, pathname })),
     async upload(file, options = {}) {
-      const input: Record<string, string> = { data: await fileBase64(file), filename: file.name || "file", section }
-      if (file.type) input.contentType = file.type
+      const entry: Record<string, string> = { data: await fileBase64(file), filename: file.name || "file" }
+      if (file.type) entry.contentType = file.type
       if (options.crop) {
-        input.crop = options.crop.name
-        input.pathname = options.crop.pathname
+        const crop = await uploadRequest("media.crop", { ...entry, crop: options.crop.name, pathname: options.crop.pathname, section }, options)
+        // SAFETY: The `media.crop` operation returns the stored file.
+        return { duplicate: false, file: crop as ConsoleMediaFile }
       }
-      else if (options.folder) input.folder = options.folder
-      // SAFETY: The `media.upload` operation returns `{ duplicate, file }`.
-      return await uploadRequest(input, options) as ConsoleMediaUploadResult
+      const upload = await uploadRequest("media.upload", { files: [entry], section, ...(options.folder ? { folder: options.folder } : {}) }, options)
+      // SAFETY: The `media.upload` operation returns `{ uploads: [{ duplicate, file }] }`, one entry for the one file.
+      return (upload as { uploads: [ConsoleMediaUploadResult] }).uploads[0]
     },
     async usage(pathnames) {
       const result = await call("usage", { pathnames: [...pathnames] })

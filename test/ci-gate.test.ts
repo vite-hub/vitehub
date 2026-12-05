@@ -128,6 +128,47 @@ fi
     expect(runGate({ ...successfulJobs, [deploy]: { result: "skipped" } }).status).toBe(0)
   })
 
+  it.each([
+    { first: "success", second: "success", calls: "d1\ndeploy\n", status: 0 },
+    { first: "upload", second: "success", calls: "d1\ndeploy\ndeploy\n", status: 0 },
+    { first: "upload", second: "upload", calls: "d1\ndeploy\ndeploy\n", status: 7 },
+    { first: "other", second: "success", calls: "d1\ndeploy\n", status: 7 },
+    { first: "after-upload", second: "success", calls: "d1\ndeploy\n", status: 7 },
+  ])("deploys docs after a $first response followed by $second, with status $status", ({ first, second, calls, status }) => {
+    const command = workflow.jobs["docs-deploy"]?.steps.find(step => step.name === "Deploy vitehub.dev")?.run
+    if (!command) throw new Error("The docs deploy job must deploy the Worker")
+    const directory = mkdtempSync(join(tmpdir(), "vitehub-docs-deploy-"))
+    try {
+      const bin = join(directory, "node_modules", ".bin")
+      mkdirSync(bin, { recursive: true })
+      writeFileSync(join(bin, "wrangler"), `#!/bin/bash
+echo "$1" >> calls
+if [[ "$1" == d1 ]]; then exit 0; fi
+if [[ -f attempted ]]; then
+  outcome=$SECOND_DEPLOY
+else
+  touch attempted
+  outcome=$FIRST_DEPLOY
+fi
+if [[ "$outcome" == success ]]; then exit 0; fi
+if [[ "$outcome" == upload || "$outcome" == after-upload ]]; then echo 'Asset upload failed. Retrying... 5 of 5 attempts.'; fi
+if [[ "$outcome" == after-upload ]]; then echo 'Success! Uploaded 668 files'; fi
+echo 'Received a malformed response from the API' >&2
+exit 7
+`, { mode: 0o755 })
+      const run = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", command], {
+        cwd: directory,
+        encoding: "utf8",
+        env: { ...process.env, CLOUDFLARE_ACCOUNT_ID: "test", CLOUDFLARE_API_TOKEN: "test", FIRST_DEPLOY: first, SECOND_DEPLOY: second },
+      })
+      expect(run.status, run.stdout + run.stderr).toBe(status)
+      expect(readFileSync(join(directory, "calls"), "utf8")).toBe(calls)
+    }
+    finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+
   it("reads current pixel acceptance on every rerun and fails closed on API errors", () => {
     const directory = mkdtempSync(join(tmpdir(), "vitehub-console-pixels-"))
     const pixels = workflow.jobs["console-pixels"]
@@ -277,6 +318,7 @@ fi
     "service-tests",
     "agent-codex-emulator",
     "codemods-node-22",
+    "dev-start",
     "docs",
     "docs-snippets",
     "docs-demo",
@@ -334,6 +376,37 @@ fi
   it.each(["consumer-contracts", "consumer-nuxt-4-7"])("runs %s when consumer-select selects it", (name) => {
     expect(workflow.jobs[name]?.needs).toEqual(["consumer-select"])
     expect(workflow.jobs[name]?.if).toBe("${{ needs.consumer-select.outputs.run == 'true' }}")
+  })
+
+  it.each([
+    ["packages/rate-limit/src/discovery.ts", "true"],
+    ["packages/workspace/src/index.ts", "true"],
+    ["packages/vite-hub/src/plugins.ts", "true"],
+    ["pnpm-lock.yaml", "true"],
+    ["scripts/bench/dev-start.mjs", "true"],
+    ["docs/app/app.vue", "false"],
+    ["packages/codemods/src/cli.ts", "false"],
+  ])("selects the dev-start budget for %s: %s", (file, run) => {
+    const command = workflow.jobs["dev-start"]?.steps.find(step => step.name === "Select the check")?.run
+    if (!command) throw new Error("dev-start must select its check")
+    const directory = mkdtempSync(join(tmpdir(), "vitehub-dev-start-selection-"))
+    try {
+      const bin = join(directory, "bin")
+      mkdirSync(bin)
+      writeFileSync(join(bin, "git"), `#!/bin/sh\nprintf '%s\\0' "$CHANGED_FILE"\n`)
+      chmodSync(join(bin, "git"), 0o755)
+      const output = join(directory, "output")
+      const result = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", command], {
+        cwd: fileURLToPath(new URL("..", import.meta.url)),
+        encoding: "utf8",
+        env: { ...process.env, BASE_REF: "origin/main", CHANGED_FILE: file, EVENT_NAME: "pull_request", GITHUB_OUTPUT: output, PATH: `${bin}:${process.env.PATH}` },
+      })
+      expect(result.status, result.stderr).toBe(0)
+      expect(readFileSync(output, "utf8")).toBe(`run=${run}\n`)
+    }
+    finally {
+      rmSync(directory, { force: true, recursive: true })
+    }
   })
 
   it("selects consumer contracts for harness files, shared build inputs, and every packed package", async () => {
