@@ -3,7 +3,7 @@ import * as v from "valibot"
 import { getAgentInvocationRecoveryWorkflowName } from "@vite-hub/internal/agent-workflow"
 import { defineCollection } from "../../source/src/index.ts"
 import { runAgentInline } from "../src/internal/agent-run.ts"
-import { createWorkflow } from "../../workflow/src/index.ts"
+import { useWorkflow } from "../../workflow/src/index.ts"
 import { setWorkflowRuntimeConfig, setWorkflowRuntimeRegistry } from "../../workflow/src/runtime/state.ts"
 import { setVercelWorkflowRuntimeLoader, type VercelRun, type VercelWorkflowRuntime } from "../../workflow/src/runtime/vercel.ts"
 import { channelAdapter, defineChannelTrigger } from "../src/channels.ts"
@@ -67,12 +67,12 @@ function fixture(options: { rejectAcknowledgement?: boolean, failConfirmation?: 
   const getRun = vi.fn((id: string) => runs.get(id) || makeRun(id, native.workflowId, false))
   setVercelWorkflowRuntimeLoader(async () => {
     if (options.failRuntimeLoad) throw new Error("Native SDK unavailable before submission")
-    return { start, getRun, listSteps: async () => [], resumeHook: async () => ({ runId: "unused" }) }
+    return { start, getRun, listEvents: async () => [], listSteps: async () => [], resumeHook: async () => ({ runId: "unused" }) }
   })
   setWorkflowRuntimeConfig({ driver: "vercel" })
   setWorkflowRuntimeRegistry({
-    [name]: async () => ({ default: { handler: native, native } }),
-    [getAgentInvocationRecoveryWorkflowName(name)]: async () => ({ default: { internalAgentInvocationRecovery: true, handler: recoveryNative, native: recoveryNative } }),
+    [name]: async () => ({ default: { run: native, native } }),
+    [getAgentInvocationRecoveryWorkflowName(name)]: async () => ({ default: { internalAgentInvocationRecovery: true, run: recoveryNative, native: recoveryNative } }),
   })
   setAgentWorkflowRuntimeLoaders({ state: () => import("../../workflow/src/runtime/state.ts"), workflow: () => import("../../workflow/src/index.ts") })
   const primaryStarts = () => vi.mocked(start).mock.calls.filter(([handler]) => handler === native)
@@ -81,7 +81,7 @@ function fixture(options: { rejectAcknowledgement?: boolean, failConfirmation?: 
 
 it("uses provider IDs with the real native Vercel adapter and omits caller IDs for primary and recovery starts", async () => {
   const test = fixture()
-  expect(await createWorkflow(test.name).start({}, { id: "logical-id" })).toMatchObject([{ code: "WORKFLOW_RUN_ID_UNSUPPORTED" }, undefined])
+  expect(await useWorkflow(test.name).start({}, { id: "logical-id" })).toMatchObject([{ code: "WORKFLOW_RUN_ID_UNSUPPORTED" }, undefined])
   expect(test.start).not.toHaveBeenCalled()
   expect(await replayChannel(test.agent, "mailbox", { runtime: test.runtime })).toMatchObject({ processed: 1, failed: 0 })
   expect(test.primaryStarts()).toHaveLength(1)
@@ -134,7 +134,7 @@ it("fails before SDK submission if dispatch intent cannot be persisted", async (
 it("cancels the physical provider run and reconciles the logical journal through native recovery", async () => {
   const test = fixture()
   expect(await replayChannel(test.agent, "mailbox", { runtime: test.runtime })).toMatchObject({ processed: 1 })
-  expect(await createWorkflow(test.name).cancel("wrun_1")).toMatchObject([undefined, { id: "wrun_1", status: "cancelled" }])
+  expect(await useWorkflow(test.name).cancel("wrun_1")).toMatchObject([undefined, { id: "wrun_1", status: "cancelled" }])
   expect(test.cancel).toHaveBeenCalledWith("wrun_1")
   const recoveryContext = vi.mocked(test.start).mock.calls[1]![1][0] as Parameters<typeof runAgentWorkflowDefinition>[1]
   await runAgentWorkflowDefinition(test.agent, { ...recoveryContext, id: "wrun_2", provider: "vercel" }, (definition, runtime, input) => runAgentInline(definition, runtime, input))

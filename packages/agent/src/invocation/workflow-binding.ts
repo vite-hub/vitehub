@@ -62,7 +62,7 @@ export interface AgentWorkflowRun<TOutput = unknown> {
   id: string
   metadata?: unknown
   payload?: unknown
-  provider: string
+  driver: string
   result?: TOutput
   status: "cancelled" | "completed" | "failed" | "queued" | "running" | "unknown"
 }
