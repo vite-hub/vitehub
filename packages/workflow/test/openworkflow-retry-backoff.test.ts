@@ -11,10 +11,10 @@ const config = { driver: "openworkflow", sqlite: { path: ":memory:" } } as const
 const day = 86_400_000
 let attempts = 0
 
-function failing(limit: number, delay?: WorkflowDuration) {
+function failing(limit: number, delay?: WorkflowDuration, backoff?: "constant" | "linear" | "exponential") {
   return defineWorkflow({
     async run(_event, step) {
-      return await step.do("call-service", { retries: { limit, ...(delay === undefined ? {} : { delay }) } }, () => {
+      return await step.do("call-service", { retries: { limit, ...(delay === undefined ? {} : { delay }), ...(backoff === undefined ? {} : { backoff }) } }, () => {
         attempts++
         throw new Error("The service is down.")
       })
@@ -81,6 +81,29 @@ it("caps later retries at 365 days and runs them when due", async () => {
   vi.setSystemTime(start + 565 * day)
   await tickAndDrain()
   expect(attempts).toBe(3)
+})
+
+it("spaces linear retries by delay times the retry number", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] })
+  const start = Date.now()
+  setWorkflowRuntimeRegistry({ flaky: async () => ({ default: failing(2, "100 days", "linear") }) })
+  const started = await unwrap(useWorkflow("flaky").start({}))
+
+  await tickAndDrain()
+  expect(attempts).toBe(1)
+
+  vi.setSystemTime(start + 100 * day)
+  await tickAndDrain()
+  expect(attempts).toBe(2)
+
+  vi.setSystemTime(start + 200 * day)
+  await tickAndDrain()
+  expect(attempts).toBe(2)
+
+  vi.setSystemTime(start + 300 * day)
+  await tickAndDrain()
+  expect(attempts).toBe(3)
+  expect((await unwrap(useWorkflow("flaky").get(started.id))).status).toBe("failed")
 })
 
 async function tickAndDrain() {

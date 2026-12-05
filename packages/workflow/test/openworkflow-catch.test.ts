@@ -174,15 +174,15 @@ it("waits in sleep-in-try when the Workflow catches the sleep", async () => {
 
   const run = await runUntilSettled("sleep-in-try", started.id, 3)
 
-  expect(run.status).toBe("running")
+  expect(run.status).toBe("waiting")
   expect(calls).toEqual([])
 })
 
-it.skip("waits in event-in-try when the Workflow catches the event wait (TODO(U4))", async () => {
+it("waits in event-in-try when the Workflow catches the event wait", async () => {
   const started = await unwrap(useWorkflow("event-in-try").start({}))
 
   const run = await runUntilSettled("event-in-try", started.id, 3)
 
-  expect(run.status).toBe("running")
+  expect(run.status).toBe("waiting")
   expect(calls).toEqual([])
 })

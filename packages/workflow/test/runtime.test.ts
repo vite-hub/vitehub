@@ -1881,11 +1881,12 @@ describe("workflow runtime", () => {
     const run = await unwrap(useWorkflow("welcome").start({}, { id: "existing-run" }))
 
     expect(run).toMatchObject({
-      ...(error ? { error: { message: error.message } } : { result: output }),
+      ...(error ? { error: { message: error.message } } : status === "completed" ? { result: output } : {}),
       id: "existing-run",
       provider: "openworkflow",
       status,
     })
+    if (status !== "completed") expect(run.result).toBeUndefined()
   })
 
   it("narrows malformed OpenWorkflow run results at the public boundary", async () => {
