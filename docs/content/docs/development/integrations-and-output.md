@@ -23,21 +23,6 @@ export default defineNuxtConfig({
 ```
 :::
 
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { nitro } from 'nitro/vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [
-    vitehub({ agent: true, kv: true }),
-    nitro(),
-  ],
-})
-```
-:::
-
 :::tabs-item{label="Vite"}
 ```ts [vite.config.ts]
 import { defineConfig } from 'vite'
@@ -85,29 +70,6 @@ export default defineNuxtConfig({
     blob: true,
     workspace: true,
   },
-})
-```
-:::
-
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { nitro } from 'nitro/vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [
-    vitehub({
-      host: "node",
-      dataDir: "/var/lib/app",
-      agent: true,
-      console: { authorize: "./server/console-authorize.ts" },
-      kv: true,
-      blob: true,
-      workspace: true,
-    }),
-    nitro(),
-  ],
 })
 ```
 :::
@@ -160,23 +122,6 @@ export default defineNuxtConfig({
 ```
 :::
 
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { nitro } from 'nitro/vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [
-    vitehub({
-      publicUrl: "https://agents.example.com",
-    }),
-    nitro(),
-  ],
-})
-```
-:::
-
 :::tabs-item{label="Vite"}
 ```ts [vite.config.ts]
 import { defineConfig } from 'vite'
@@ -203,23 +148,6 @@ export default defineNuxtConfig({
   vitehub: {
     publicUrl: agent => agent === "bot" ? "https://agent.example.com" : "https://agent-dev.example.com",
   },
-})
-```
-:::
-
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { nitro } from 'nitro/vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [
-    vitehub({
-      publicUrl: agent => agent === "bot" ? "https://agent.example.com" : "https://agent-dev.example.com",
-    }),
-    nitro(),
-  ],
 })
 ```
 :::
@@ -288,24 +216,6 @@ export default defineNuxtConfig({
     host: "cloudflare",
     publicUrl: process.env.APP_URL, // https://calories.example.com
   },
-})
-```
-:::
-
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { nitro } from 'nitro/vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [
-    vitehub({
-      host: "cloudflare",
-      publicUrl: process.env.APP_URL, // https://calories.example.com
-    }),
-    nitro(),
-  ],
 })
 ```
 :::

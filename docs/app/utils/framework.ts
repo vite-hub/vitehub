@@ -1,4 +1,4 @@
-export const frameworks = ["Nuxt", "Nitro", "Vite"] as const
+export const frameworks = ["Nuxt", "Vite"] as const
 export type Framework = typeof frameworks[number]
 
 const comarkKey = "comark-tabs:framework"
@@ -9,8 +9,24 @@ export function isFramework(value: unknown): value is Framework {
   return frameworks.some(framework => framework === value)
 }
 
+export function migrateSavedFramework() {
+  try {
+    const label = localStorage.getItem(comarkKey)
+    const index = localStorage.getItem(nuxtUiKey)
+    if (!isFramework(label)) {
+      if (label === "Nitro" || index === "1" || index === "2") localStorage.setItem(comarkKey, "Vite")
+      else if (index === "0") localStorage.setItem(comarkKey, "Nuxt")
+    }
+    if (index === "2") localStorage.setItem(nuxtUiKey, "1")
+  }
+  catch {
+    // The choice still applies to this page.
+  }
+}
+
 function readSaved(): Framework | undefined {
   try {
+    migrateSavedFramework()
     const label = localStorage.getItem(comarkKey)
     if (isFramework(label)) return label
     const index = Number(localStorage.getItem(nuxtUiKey))

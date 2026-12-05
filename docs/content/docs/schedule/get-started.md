@@ -38,23 +38,6 @@ export default defineNuxtConfig({
 ```
 ::::
 
-::::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { nitro } from 'nitro/vite'
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [
-    vitehub({
-      host: 'node',
-      kv: true,
-    }), nitro(),
-  ],
-})
-```
-::::
-
 ::::tabs-item{label="Vite"}
 ```ts [vite.config.ts]
 import { defineConfig } from 'vite'
@@ -177,18 +160,6 @@ For example, on Vercel:
 export default defineNuxtConfig({
   modules: ['vite-hub/nuxt'],
   vitehub: { host: 'vercel' },
-})
-```
-:::
-
-:::tabs-item{label="Nitro"}
-```ts [vercel/vite.config.ts]
-import { nitro } from 'nitro/vite'
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [vitehub({ host: 'vercel' }), nitro()],
 })
 ```
 :::

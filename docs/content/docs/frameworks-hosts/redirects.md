@@ -25,27 +25,6 @@ export default defineNuxtConfig({
 ```
 :::
 
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { nitro } from 'nitro/vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [
-    vitehub({
-      redirects: {
-        host: 'example.com',
-        https: true,
-        trailingSlash: 'remove',
-      },
-    }),
-    nitro(),
-  ],
-})
-```
-:::
-
 :::tabs-item{label="Vite"}
 ```ts [vite.config.ts]
 import { defineConfig } from 'vite'
@@ -101,27 +80,6 @@ export default defineNuxtConfig({
 ```
 :::
 
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { nitro } from 'nitro/vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [
-    vitehub({
-      redirects: {
-        host: 'example.com',
-        https: true,
-        previewHosts: ['staging.example.com', '*.preview.example.com'],
-      },
-    }),
-    nitro(),
-  ],
-})
-```
-:::
-
 :::tabs-item{label="Vite"}
 ```ts [vite.config.ts]
 import { defineConfig } from 'vite'
@@ -171,27 +129,6 @@ export default defineNuxtConfig({
     '/getting-started': { redirect: { to: '/guide/installation', status: 301 } },
     '/blog/**': { redirect: { to: '/posts/**', status: 301 } },
   },
-})
-```
-:::
-
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { nitro } from 'nitro/vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  nitro: {
-    routeRules: {
-      '/getting-started': { redirect: { to: '/guide/installation', status: 301 } },
-      '/blog/**': { redirect: { to: '/posts/**', status: 301 } },
-    },
-  },
-  plugins: [
-    vitehub(),
-    nitro(),
-  ],
 })
 ```
 :::

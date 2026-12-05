@@ -32,27 +32,6 @@ export default defineNuxtConfig({
 ```
 :::
 
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { nitro } from 'nitro/vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [
-    vitehub({
-      host: 'node',
-      kv: {
-        driver: 'fs-lite',
-        base: '.vitehub/data/kv',
-      },
-    }),
-    nitro(),
-  ],
-})
-```
-:::
-
 :::tabs-item{label="Vite"}
 ```ts [vite.config.ts]
 import { defineConfig } from 'vite'
@@ -151,25 +130,6 @@ export default defineNuxtConfig({
 ```
 :::
 
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { nitro } from 'nitro/vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [
-    vitehub({
-      host: 'node',
-      trustProxy: true,
-      sameOriginWrites: true,
-    }),
-    nitro(),
-  ],
-})
-```
-:::
-
 :::tabs-item{label="Vite"}
 ```ts [vite.config.ts]
 import { defineConfig } from 'vite'
@@ -256,7 +216,7 @@ HEALTHCHECK --interval=30s --timeout=5s \
 To check only some primitives, list them in `checks`. For example, if the app
 already enables Database and KV, but its S3 credential cannot list the bucket,
 add this option to `vitehub` in `nuxt.config.ts` or to the `vitehub()` options
-in `vite.config.ts` for Nitro and Vite:
+in `vite.config.ts` for Vite:
 
 ```ts fragment
 health: { checks: ['database', 'kv'] },

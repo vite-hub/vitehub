@@ -32,18 +32,6 @@ export default defineNuxtConfig({
 ```
 :::
 
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { nitro } from 'nitro/vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [vitehub({ host: 'vercel', blob: true }), nitro()],
-})
-```
-:::
-
 :::tabs-item{label="Vite"}
 ```ts [vite.config.ts]
 import { defineConfig } from 'vite'
@@ -67,24 +55,6 @@ export default defineNuxtConfig({
     host: 'vercel',
     blob: { driver: 'vercel', access: 'public' },
   },
-})
-```
-:::
-
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { nitro } from 'nitro/vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [
-    vitehub({
-      host: 'vercel',
-      blob: { driver: 'vercel', access: 'public' },
-    }),
-    nitro(),
-  ],
 })
 ```
 :::
@@ -184,29 +154,6 @@ export default defineNuxtConfig({
       serve: { route: '/files', authorize: true },
     },
   },
-})
-```
-:::
-
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { nitro } from 'nitro/vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [
-    vitehub({
-      host: 'vercel',
-      auth: true,
-      blob: {
-        driver: 'vercel',
-        access: 'private',
-        serve: { route: '/files', authorize: true },
-      },
-    }),
-    nitro(),
-  ],
 })
 ```
 :::

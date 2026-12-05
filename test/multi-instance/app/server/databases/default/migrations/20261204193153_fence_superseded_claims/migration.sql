@@ -1,0 +1,1 @@
+ALTER TABLE "vitehub_agent_invocations" ADD COLUMN "superseded_claim_ids" jsonb DEFAULT '[]' NOT NULL;

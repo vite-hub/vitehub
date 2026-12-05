@@ -19,18 +19,6 @@ export default defineNuxtConfig({
 ```
 :::
 
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { nitro } from 'nitro/vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [vitehub({ publicUrl: 'https://shop.example.com', seo: { sitemap: true } }), nitro()],
-})
-```
-:::
-
 :::tabs-item{label="Vite"}
 ```ts [vite.config.ts]
 import { defineConfig } from 'vite'
@@ -100,18 +88,6 @@ export default defineNuxtConfig({
 ```
 :::
 
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { nitro } from 'nitro/vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [vitehub({ publicUrl: 'https://shop.example.com', seo: { sitemap: { exclude: ['/admin', '/account'] } } }), nitro()],
-})
-```
-:::
-
 :::tabs-item{label="Vite"}
 ```ts [vite.config.ts]
 import { defineConfig } from 'vite'
@@ -150,18 +126,6 @@ The function form runs on each request, so it can read runtime config, such as a
 export default defineNuxtConfig({
   modules: ['vite-hub/nuxt'],
   vitehub: { seo: { sitemap: { pages: false }, robots: { disallow: ['/api/'] } } },
-})
-```
-:::
-
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { nitro } from 'nitro/vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [vitehub({ seo: { sitemap: { pages: false }, robots: { disallow: ['/api/'] } } }), nitro()],
 })
 ```
 :::

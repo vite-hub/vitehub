@@ -478,21 +478,6 @@ export default defineNuxtConfig({
 ```
 :::
 
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { defineConfig } from "vite"
-import { nitro } from "nitro/vite"
-import { vitehub } from "vite-hub"
-
-export default defineConfig({
-  plugins: [vitehub({
-    health: true,
-    deploy: { check: ["/", "/api/products"] },
-  }), nitro()],
-})
-```
-:::
-
 :::tabs-item{label="Vite"}
 ```ts [vite.config.ts]
 import { defineConfig } from "vite"
@@ -562,21 +547,6 @@ export default defineNuxtConfig({
     publicUrl: "https://shop.example.com",
     deploy: { indexNow: true },
   },
-})
-```
-:::
-
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { defineConfig } from "vite"
-import { nitro } from "nitro/vite"
-import { vitehub } from "vite-hub"
-
-export default defineConfig({
-  plugins: [vitehub({
-    publicUrl: "https://shop.example.com",
-    deploy: { indexNow: true },
-  }), nitro()],
 })
 ```
 :::

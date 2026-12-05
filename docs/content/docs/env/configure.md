@@ -36,33 +36,6 @@ export default defineNuxtConfig({
 ```
 :::
 
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { nitro } from 'nitro/vite'
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-import { env } from 'vite-hub/env'
-
-export default defineConfig({
-  plugins: [vitehub({
-    env: {
-      public: {
-        appName: env({ default: 'Acme' }),
-      },
-      define: {
-        __BUILD_TARGET__: env({ default: 'preview' }),
-      },
-      server: {
-        github: {
-          token: env({ secret: true, source: env.source('GITHUB_TOKEN') }),
-        },
-      },
-    },
-  }), nitro()],
-})
-```
-:::
-
 :::tabs-item{label="Vite"}
 ```ts [vite.config.ts]
 import { defineConfig } from 'vite'
@@ -161,30 +134,6 @@ export default defineNuxtConfig({
       },
     },
   },
-})
-```
-:::
-
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { nitro } from 'nitro/vite'
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-import { env } from 'vite-hub/env'
-
-export default defineConfig({
-  plugins: [vitehub({
-    env: {
-      server: {
-        labeller: {
-          dryRun: env.boolean({ default: true }),
-          minConfidence: env.number({ default: 0.6 }),
-          mode: env.enum(['draft', 'send'], { default: 'draft' }),
-          apiKey: env({ secret: true }),
-        },
-      },
-    },
-  }), nitro()],
 })
 ```
 :::
@@ -299,28 +248,6 @@ export default defineNuxtConfig({
 ```
 :::
 
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { nitro } from 'nitro/vite'
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-import { env } from 'vite-hub/env'
-
-export default defineConfig({
-  plugins: [vitehub({
-    env: {
-      server: {
-        apiUrl: env({ schema: env.schemaFrom('./server/env.schema.ts', 'apiUrl') }),
-        retries: env({ default: '2', schema: env.schemaFrom('./server/env.schema.ts', 'retries') }),
-        tags: env({ schema: env.schemaFrom('./server/env.schema.ts', 'tags') }),
-        token: env({ secret: true, schema: env.schemaFrom('./server/env.schema.ts', 'token') }),
-      },
-    },
-  }), nitro()],
-})
-```
-:::
-
 :::tabs-item{label="Vite"}
 ```ts [vite.config.ts]
 import { defineConfig } from 'vite'
@@ -366,21 +293,6 @@ export default defineNuxtConfig({
   vitehub: {
     env: envSchema(new URL('./.env.example', import.meta.url)),
   },
-})
-```
-:::
-
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { nitro } from 'nitro/vite'
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-import { envSchema } from 'vite-hub/env/vite'
-
-export default defineConfig({
-  plugins: [vitehub({
-    env: envSchema(new URL('./.env.example', import.meta.url)),
-  }), nitro()],
 })
 ```
 :::
@@ -467,28 +379,6 @@ export default defineNuxtConfig({
       },
     },
   },
-})
-```
-:::
-
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { nitro } from 'nitro/vite'
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-import { env } from 'vite-hub/env'
-
-export default defineConfig({
-  plugins: [vitehub({
-    env: {
-      server: {
-        // Reads VITEHUB_GITHUB_TOKEN, then GITHUB_TOKEN.
-        github: { token: env({ secret: true, source: env.source('GITHUB_TOKEN') }) },
-        // Reads VITEHUB_LOG_LEVEL, then LOG_LEVEL.
-        logLevel: env({ default: 'info' }),
-      },
-    },
-  }), nitro()],
 })
 ```
 :::
