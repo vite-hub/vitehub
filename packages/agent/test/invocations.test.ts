@@ -6188,18 +6188,20 @@ describe("Agent Invocations", () => {
     try {
       await createLibsqlAgentInvocationStore({ client }).list()
       const timestamp = "2026-01-01T00:00:00.000Z"
-      await client.batch(Array.from({ length: 205 }, (_, index) => ({
-        args: [`unindexed-${index}`, JSON.stringify({
+      await client.batch(Array.from({ length: 205 }, (_, index) => {
+        const summary = {
           annotations: { repository: `repository-${index}` },
           createdAt: timestamp,
           id: `unindexed-${index}`,
-          observations: [],
           status: "completed",
           traceId: `trace-${index}`,
           updatedAt: timestamp,
-        })],
-        sql: "INSERT INTO vitehub_agent_invocations (id, status, record) VALUES (?, 'completed', ?)",
-      })), "write")
+        }
+        return {
+          args: [summary.id, JSON.stringify(summary), timestamp, JSON.stringify({ ...summary, observations: [] })],
+          sql: "INSERT INTO vitehub_agent_invocations (id, status, agent_name, search, search_version, summary, updated_at, record) VALUES (?, 'completed', '', NULL, 0, ?, ?, ?)",
+        }
+      }), "write")
 
       const pageSizes: number[] = []
       let failPage = 2
