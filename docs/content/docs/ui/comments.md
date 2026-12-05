@@ -565,7 +565,7 @@ The reply draft is the thread's own until you bind it. Use `v-model:reply`, `v-m
 
 ```vue
 <script setup lang="ts">
-import type { CommentThread as Thread } from "@vite-hub/comments/client";
+import type { CommentThread as Thread } from "vite-hub/comments/client";
 
 const { thread } = defineProps<{ thread: Thread }>();
 const draft = ref("");

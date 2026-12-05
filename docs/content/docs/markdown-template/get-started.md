@@ -71,7 +71,7 @@ Status: ready
 - Preview checked
 ```
 
-To keep a template in its own file, import a `*.template.md` file. In a framework app, `vitehub()` loads it automatically. In a modular Vite config, add `hubMarkdownTemplate()` from `@vite-hub/markdown-template/vite`.
+To keep a template in its own file, import a `*.template.md` file. `vitehub()` loads it automatically.
 
 Next, read [Markdown templates](/docs/markdown-template) for conditions, file imports, and migration. [Agent Instructions](/docs/agents/instructions) shows how to use rendered Markdown as lasting Agent guidance.
 ::

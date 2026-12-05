@@ -28,19 +28,22 @@ The build declares each variable in Server Env as `env.server.webhooks.<name>.ur
 To change a description or make a variable required, override only that field in `env.server`. Other fields stay in Server Env. For `feedback.ts`, this `env.server` config makes the signing secret required. Use the same variable name as `defineWebhook()` because the override replaces the whole field, not the name that delivery reads.
 
 ```ts [vite.config.ts]
-import { env, hubEnv } from "@vite-hub/env/vite"
+import { env } from "@vite-hub/env/vite"
+import { vitehub } from "vite-hub"
 import { defineConfig } from "vite"
 
 export default defineConfig({
-  plugins: [hubEnv({
-    server: {
-      webhooks: {
-        feedback: {
-          secret: env({
-            secret: true,
-            source: env.source("FEEDBACK_WEBHOOK_SECRET", { canonical: false }),
-            description: "Signs feedback sent to the receiver.",
-          }),
+  plugins: [vitehub({
+    env: {
+      server: {
+        webhooks: {
+          feedback: {
+            secret: env({
+              secret: true,
+              source: env.source("FEEDBACK_WEBHOOK_SECRET", { canonical: false }),
+              description: "Signs feedback sent to the receiver.",
+            }),
+          },
         },
       },
     },
@@ -177,6 +180,6 @@ The Webhooks section of the Console shows each webhook with its host, signature,
 | `@vite-hub/webhooks/runtime` | The delivery functions above, `installWebhooks()` for tests, and the Queue handler |
 | `@vite-hub/webhooks/operations` | `webhooksOperations`, the operations of the Console, `vitehub webhooks`, and MCP |
 | `@vite-hub/webhooks/database` | The tables as `webhooksSchema` and `webhookEndpointsSchema`, as SQL in `webhooksTables`, `createDrizzleWebhookStore(db)`, and `createDrizzleWebhookEndpointStore(db)` |
-| `@vite-hub/webhooks/vite` | `hubWebhooks()`, which `vite-hub` adds for you, and `webhooksConsoleSection` |
+| `@vite-hub/webhooks/vite` | `hubWebhooks()`, which `vitehub()` adds for you, and `webhooksConsoleSection`. An app that adds it to `plugins` gets Doctor rule [VHUB0040](https://vitehub.dev/docs/reference/doctor-rules#vhub0040). |
 
 In a ViteHub app, import the same functions from `vite-hub/webhooks`.

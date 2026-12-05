@@ -12,7 +12,7 @@ icon: i-lucide-code-2
 | --- | --- |
 | `env` from `vite-hub/env` or `@vite-hub/env/vite` | Declare values and sources. `env.boolean()`, `env.number()`, `env.enum()`, `env.list()`, and `env.json()` declare typed values. |
 | `getViteHubErrorShape` from `vite-hub/runtime` | Read Env failures by `ENV_*` code. |
-| `hubEnv` from `@vite-hub/env/vite` | Add the Vite plugin. |
+| `hubEnv` from `@vite-hub/env/vite` | The plugin that `vitehub({ env })` adds, for `vitehub()` and library authors. |
 | `defineEnvProvider` from `vite-hub/env` | Define a read-only provider for outside Env storage. |
 | `loadServerEnv` from `vite-hub/env` | Load one frozen Server Env snapshot, with provider values. |
 | `describeServerEnv` from `vite-hub/env` | List declaration metadata. Reads no values and calls no provider. |

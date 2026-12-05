@@ -17,7 +17,6 @@ const spec: CodeResultSpec = {
   ],
   "config": {
     "nuxt": "import { env } from 'vite-hub/env'\n\nexport default defineNuxtConfig({\n  modules: ['vite-hub/nuxt'],\n  vitehub: {\n    host: 'node',\n    // Resend sends the email\n    email: {\n      driver: 'resend',\n      // The server reads the key when it sends\n      options: {\n        apiKey: env({\n          secret: true,\n          source: env.source('RESEND_API_KEY'),\n        }),\n      },\n    },\n  },\n})",
-    "nitro": "import { vitehub } from 'vite-hub'\nimport { env } from 'vite-hub/env'\nimport { defineConfig } from 'vite'\nimport { nitro } from 'nitro/vite'\n\nexport default defineConfig({\n  plugins: [vitehub({\n    host: 'node',\n    // Resend sends the email\n    email: {\n      driver: 'resend',\n      // The server reads the key when it sends\n      options: {\n        apiKey: env({\n          secret: true,\n          source: env.source('RESEND_API_KEY'),\n        }),\n      },\n    },\n  }), nitro()],\n})",
     "vite": "import { vitehub } from 'vite-hub'\nimport { env } from 'vite-hub/env'\nimport { defineConfig } from 'vite'\n\nexport default defineConfig({\n  plugins: [vitehub({\n    host: 'node',\n    // Resend sends the email\n    email: {\n      driver: 'resend',\n      // The server reads the key when it sends\n      options: {\n        apiKey: env({\n          secret: true,\n          source: env.source('RESEND_API_KEY'),\n        }),\n      },\n    },\n  })],\n})"
   },
   "code": [

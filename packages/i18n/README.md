@@ -25,7 +25,6 @@ In a Vite app, add `vitehub()` after the Vue plugin:
 
 ```ts [vite.config.ts]
 import vue from "@vitejs/plugin-vue"
-import { nitro } from "nitro/vite"
 import { defineConfig } from "vite"
 import { vitehub } from "vite-hub"
 
@@ -33,7 +32,6 @@ export default defineConfig({
   plugins: [
     vue(),
     vitehub({ host: "node", i18n: { locales: ["en", "es"] } }),
-    nitro(),
   ],
 })
 ```
@@ -89,6 +87,6 @@ pnpm vitehub i18n import es es.po
 | `@vite-hub/i18n` | `t`, `plural`, `select`, `selectOrdinal`, `msg`, `translate()`, `getLocale()`, `getLocales()`, and `setLocale()` |
 | `@vite-hub/i18n/vue` | `createI18n()`, `i18nPlugin()`, and `useLocale()` for Vue apps |
 | `@vite-hub/i18n/server` | `useTranslations()`, which saves and publishes translations in a Workspace, and `agentI18n` for the `i18n()` Agent Capability |
-| `@vite-hub/i18n/vite` | `hubI18n()`, which `vite-hub` adds for you |
+| `@vite-hub/i18n/vite` | `hubI18n()`, the plugin that `vitehub({ i18n })` adds. It is for `vitehub()` and library authors. An app that adds it to `plugins` gets Doctor rule [VHUB0040](https://vitehub.dev/docs/reference/doctor-rules#vhub0040). |
 
 In a ViteHub app, import the same functions from `vite-hub/i18n`, `vite-hub/i18n/vue`, and `vite-hub/i18n/server`.

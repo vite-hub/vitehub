@@ -19,6 +19,8 @@ The root export only sets up the framework plugin. Import Runtime Helpers, Defin
 
 ## Independent owner packages
 
+The `/vite` path of an owner package exports the plugin that `vitehub({ key })` adds, for `vitehub()` and library authors. An app does not add it to `plugins`.
+
 | Package | Owns | Primary imports |
 | --- | --- | --- |
 | `@vite-hub/agent` | Agent Definitions, Invocations, Drivers, Capabilities, Evals, and Triggers | `@vite-hub/agent`, `@vite-hub/agent/capabilities`, `@vite-hub/agent/channels`, `@vite-hub/agent/eval`, `@vite-hub/agent/vite` |

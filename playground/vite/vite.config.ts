@@ -108,37 +108,6 @@ export default defineConfig(async ({ mode }) => {
     }
   }
 
-  if (buildMode === VITEHUB_MODES.blob) {
-    const { hubBlob } = await import("@vite-hub/blob/vite")
-    return {
-      ...baseConfig,
-      plugins: [hubBlob({})],
-    }
-  }
-
-  if (buildMode === VITEHUB_MODES.chat) {
-    const { hubAgent } = await import("@vite-hub/agent/vite")
-    return {
-      ...baseConfig,
-      plugins: [hubAgent()],
-    }
-  }
-
-  if (buildMode === VITEHUB_MODES.env) {
-    const { env, hubEnv } = await import("@vite-hub/env/vite")
-    return {
-      ...baseConfig,
-      plugins: [hubEnv({
-        define: {
-          __VITEHUB_PLAYGROUND_ENV__: env({ default: "enabled" }),
-        },
-        public: {
-          appName: env({ default: "Vite playground" }),
-        },
-      })],
-    }
-  }
-
   if (buildMode === VITEHUB_MODES.workflow) {
     const { hubWorkflow } = await import("@vite-hub/workflow/vite")
     return {
@@ -147,53 +116,40 @@ export default defineConfig(async ({ mode }) => {
     }
   }
 
-  if (buildMode === VITEHUB_MODES.schedule) {
-    const [{ hubKV }, { hubSchedule }] = await Promise.all([
-      import("@vite-hub/kv/vite"),
-      import("@vite-hub/schedule/vite"),
-    ])
+  const { vitehub } = await import("vite-hub")
+
+  if (buildMode === VITEHUB_MODES.env) {
+    const { env } = await import("vite-hub/env")
     return {
       ...baseConfig,
-      build: {
-        ...baseConfig.build,
-        ssr: true,
-      },
-      plugins: [hubSchedule(), hubKV({})],
+      plugins: [vitehub({
+        env: {
+          define: {
+            __VITEHUB_PLAYGROUND_ENV__: env({ default: "enabled" }),
+          },
+          public: {
+            appName: env({ default: "Vite playground" }),
+          },
+        },
+      })],
     }
   }
 
-  if (buildMode === VITEHUB_MODES.workspace) {
-    const { hubWorkspace } = await import("@vite-hub/workspace/vite")
-    return {
-      ...baseConfig,
-      plugins: [hubWorkspace({})],
-    }
-  }
-
-  if (buildMode === VITEHUB_MODES.db) {
-    const { hubDatabase } = await import("@vite-hub/database/vite")
-    return {
-      ...baseConfig,
-      plugins: [hubDatabase()],
-    }
-  }
-
-  if (buildMode === VITEHUB_MODES.sandbox) {
-    const { hubSandboxTask } = await import("@vite-hub/sandbox/task/vite")
-    return {
-      ...baseConfig,
-      plugins: [hubSandboxTask()],
-      sandboxTask: {},
-    }
-  }
-
-  const [{ hubKV }, { hubQueue }] = await Promise.all([
-    import("@vite-hub/kv/vite"),
-    import("@vite-hub/queue/vite"),
-  ])
+  const features = {
+    blob: { blob: {} },
+    chat: { agent: true },
+    db: { database: true },
+    kv: { kv: {}, queue: {} },
+    queue: { kv: {}, queue: {} },
+    sandbox: { sandboxTask: {} },
+    schedule: { kv: {}, schedule: true },
+    workspace: { workspace: {} },
+  } as const
+  const ssr = buildMode === VITEHUB_MODES.schedule
 
   return {
     ...baseConfig,
-    plugins: [hubQueue({}), hubKV({})],
+    ...(ssr ? { build: { ...baseConfig.build, ssr } } : {}),
+    plugins: [vitehub(features[buildMode])],
   }
 })

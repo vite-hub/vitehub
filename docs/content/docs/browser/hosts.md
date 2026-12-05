@@ -41,7 +41,7 @@ Off Cloudflare, `runBrowserContent()` accepts a URL or `{ url, timeout }` and re
 
 ## Cloudflare
 
-The Cloudflare host writes the Browser Run binding, a default `compatibility_date`, and the `nodejs_compat` flag to the generated `wrangler.json`. `vitehub()` and `hubBrowser()` keep your other Wrangler fields.
+The Cloudflare host writes the Browser Run binding, a default `compatibility_date`, and the `nodejs_compat` flag to the generated `wrangler.json`. `vitehub()` keeps your other Wrangler fields.
 
 If `vite dev` runs Nitro on Node, Browser Definitions can use local Chromium. If Nitro runs in Miniflare, set `browser: { remote: true }` to use Browser Run, or set Nitro's `devServer.runner` to `node-worker` to use local Chromium. Browser Run needs a Cloudflare account and network access in development.
 

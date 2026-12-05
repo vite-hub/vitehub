@@ -9,12 +9,12 @@
 
 `@vite-hub/auth` defines one server-owned Auth Definition and turns it into a Better Auth server for ViteHub apps.
 
-Most applications install `vite-hub`, `@vite-hub/auth`, and `better-auth`, and enable Auth through the framework preset. Use this owner package alone when a focused Vite integration, library, or manual host needs Auth without the rest of ViteHub. Better Auth still owns providers, client plugins, adapters, and sign-in UI.
+Apps install `vite-hub`, `@vite-hub/auth`, and `better-auth`, and turn Auth on with `vitehub({ auth: true })`. Better Auth still owns providers, client plugins, adapters, and sign-in UI. `@vite-hub/auth/vite` exports `hubAuth()`, the plugin that `vitehub({ auth })` adds. It is for `vitehub()` and library authors. An app that adds it to `plugins` gets Doctor rule [VHUB0040](https://vitehub.dev/docs/reference/doctor-rules#vhub0040).
 
 ## Install
 
 ```sh
-pnpm add @vite-hub/auth better-auth drizzle-orm@1.0.0-rc.6 nitro
+pnpm add vite-hub @vite-hub/auth better-auth drizzle-orm@1.0.0-rc.6 nitro
 pnpm add -D vite
 ```
 
@@ -32,12 +32,11 @@ export default defineAuth({
 
 ```ts
 // vite.config.ts
-import { hubAuth } from "@vite-hub/auth/vite";
-import { nitro } from "nitro/vite";
+import { vitehub } from "vite-hub";
 import { defineConfig } from "vite";
 
 export default defineConfig({
-  plugins: [hubAuth(), nitro()],
+  plugins: [vitehub({ auth: true })],
 });
 ```
 
@@ -53,7 +52,7 @@ curl -i http://localhost:5173/api/auth/sign-up/email \
   --data '{"name":"Local User","email":"local@example.com","password":"passwordpassword"}'
 ```
 
-Successful output has status `200`, a `better-auth.session_token` cookie, and the new user's email. `hubAuth()` discovers `server/auth.ts` and generates the Nitro route handler for `/api/auth/**`. Nitro serves it in development and in production builds.
+Successful output has status `200`, a `better-auth.session_token` cookie, and the new user's email. Auth discovers `server/auth.ts` and generates the Nitro route handler for `/api/auth/**`. Nitro serves it in development and in production builds.
 
 This default proves discovery and the session route locally. Without `database`, a development server keeps users and sessions in the memory of its process, so a user who signs up can sign in until the process restarts. A production build without `database` or `preset` fails with `AUTH_C0063`. Use `authDatabase()` to keep users across restarts and replicas, or the `stateless()` preset for social sign-in without a database. Set `database: "memory"` only when one server process may lose its users when it restarts.
 
@@ -156,23 +155,25 @@ For host routes that need runtime secrets, provider credentials, request-derived
 
 ```ts
 // vite.config.ts
-import { hubAuth } from "@vite-hub/auth/vite";
-import { env, hubEnv } from "@vite-hub/env/vite";
-import { nitro } from "nitro/vite";
+import { env } from "@vite-hub/env/vite";
+import { vitehub } from "vite-hub";
 import { defineConfig } from "vite";
 
 export default defineConfig({
-  plugins: [hubEnv({
-    server: {
-      auth: {
-        github: {
-          clientId: env({ source: env.source("GITHUB_CLIENT_ID") }),
-          clientSecret: env({ secret: true, source: env.source("GITHUB_CLIENT_SECRET") }),
+  plugins: [vitehub({
+    auth: true,
+    env: {
+      server: {
+        auth: {
+          github: {
+            clientId: env({ source: env.source("GITHUB_CLIENT_ID") }),
+            clientSecret: env({ secret: true, source: env.source("GITHUB_CLIENT_SECRET") }),
+          },
+          secret: env({ secret: true, source: env.source("BETTER_AUTH_SECRET") }),
         },
-        secret: env({ secret: true, source: env.source("BETTER_AUTH_SECRET") }),
       },
     },
-  }), hubAuth(), nitro()],
+  })],
 });
 ```
 
@@ -453,7 +454,7 @@ export const authClient = createAuthClient({
 export const userSession = useUserSession(authClient);
 ```
 
-To add Better Auth client plugins to the default client, export its options from `auth.client.ts` in the Vite root, which is `app/auth.client.ts` in a Nuxt app. `hubAuth()` finds the file. The default client loads it together with `better-auth/vue` on first use, and `useUserSession()`, `useAuthClient()`, and the Nuxt page guard share that one client. The generated `.vitehub/types/auth.d.ts` registers the type of the file, so `client.admin` is typed. Restart the dev server after you add or remove the file.
+To add Better Auth client plugins to the default client, export its options from `auth.client.ts` in the Vite root, which is `app/auth.client.ts` in a Nuxt app. Auth finds the file. The default client loads it together with `better-auth/vue` on first use, and `useUserSession()`, `useAuthClient()`, and the Nuxt page guard share that one client. The generated `.vitehub/types/auth.d.ts` registers the type of the file, so `client.admin` is typed. Restart the dev server after you add or remove the file.
 
 ```ts
 // app/auth.client.ts
@@ -504,7 +505,7 @@ export default extendAuthClient({
 - `server/auth.extend.ts` without an Auth Definition fails with `AUTH_EXTENSION_WITHOUT_DEFINITION`. Two sources with one plugin id fail with `AUTH_DUPLICATE_PLUGIN`. Two declarations of one `user` field with different attributes fail with `AUTH_FIELD_CONFLICT`.
 - The runtime, the generated schema of `authDatabase()`, `.vitehub/types/auth.d.ts`, and `vitehub inspect definitions` read the same list of files.
 
-The exported `createAuthClient` keeps Better Auth's option and plugin inference for a second client with its own base path or plugins. Without `basePath`, it uses the same path as the default client. The zero-config composables use ViteHub's shared default client. Its type is `RegisteredAuthClient`: `hubAuth()` writes the type of the Auth Definition to `.vitehub/types/auth.d.ts`, so `user` and `session` have the fields that `additionalFields`, server plugins such as `admin()`, and `customSession()` add. The client imports only this type, not server code. A client from `createAuthClient()` needs Better Auth's client plugins, such as `customSessionClient<RegisteredAuth>()`, and `inferAdditionalFields<RegisteredAuth>()` for the same fields. React, Svelte, Solid, and other framework clients remain available from Better Auth's framework entrypoints.
+The exported `createAuthClient` keeps Better Auth's option and plugin inference for a second client with its own base path or plugins. Without `basePath`, it uses the same path as the default client. The zero-config composables use ViteHub's shared default client. Its type is `RegisteredAuthClient`: Auth writes the type of the Auth Definition to `.vitehub/types/auth.d.ts`, so `user` and `session` have the fields that `additionalFields`, server plugins such as `admin()`, and `customSession()` add. The client imports only this type, not server code. A client from `createAuthClient()` needs Better Auth's client plugins, such as `customSessionClient<RegisteredAuth>()`, and `inferAdditionalFields<RegisteredAuth>()` for the same fields. React, Svelte, Solid, and other framework clients remain available from Better Auth's framework entrypoints.
 
 The client loads `better-auth/vue` the first time you use it, not when you create it. An app can create its client in a plugin, and only the pages that sign in or read the session download Better Auth. Calls such as `signIn.social()` wait for the load. `useUserSession()` returns its refs at once: they are pending until the client loads in the browser. In Nuxt, a call in a component starts with the session that the server read for the request, so it is settled during server rendering and hydration. The browser then does not load Better Auth or read the session again until the session can change: a call such as `signOut()`, `refresh()`, the tab shows again, the network comes back, another tab signs out or updates the user, Better Auth's `refetchInterval` passes, or the session expires. Like Better Auth, it waits while the browser is offline. Better Auth then starts with the server's session, so a read that fails does not sign the page out. So without a page guard, a page that only shows the user reads the session once, on the server. When the server's session is unknown, such as on a prerendered page, the browser loads Better Auth at once. For a member that is not a call or a hook, such as `$store`, get Better Auth's own client with `loadAuthClient()`:
 

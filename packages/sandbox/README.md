@@ -10,7 +10,7 @@
 ## Install
 
 ```sh
-pnpm add @vite-hub/sandbox
+pnpm add vite-hub @vite-hub/sandbox
 ```
 
 ## Prepare a trusted-host Sandbox
@@ -19,14 +19,17 @@ The Sandbox below reads two secrets of the app's Server Env:
 
 ```ts
 // vite.config.ts
-import { env, hubEnv } from "@vite-hub/env/vite";
+import { env } from "@vite-hub/env/vite";
+import { vitehub } from "vite-hub";
 import { defineConfig } from "vite";
 
 export default defineConfig({
-  plugins: [hubEnv({
-    server: {
-      githubToken: env({ secret: true, source: env.source("GITHUB_TOKEN") }),
-      codexAuthJson: env({ secret: true, source: env.source("CODEX_AUTH_JSON") }),
+  plugins: [vitehub({
+    env: {
+      server: {
+        githubToken: env({ secret: true, source: env.source("GITHUB_TOKEN") }),
+        codexAuthJson: env({ secret: true, source: env.source("CODEX_AUTH_JSON") }),
+      },
     },
   })],
 });
@@ -357,14 +360,14 @@ This transport grants arbitrary command execution as the configured user. It is 
 
 A Sandbox Task is one job that runs inside one Sandbox. `@vite-hub/sandbox/task` runs a discovered Sandbox Task Definition inside a provider-backed Sandbox. It owns discovery, package staging, typed invocation, timeouts, and result transport. The rest of this package owns the Sandbox: the execution environment and its isolation.
 
-Most applications should install [`vite-hub`](https://vitehub.dev/docs/getting-started/installation) and import APIs such as `runSandboxTask` from `vite-hub/sandbox/task`. Import `@vite-hub/sandbox/task` directly when you are building a library, a custom Vite composition, or package-level tooling.
+Apps install [`vite-hub`](https://vitehub.dev/docs/getting-started/installation), turn Sandbox Tasks on with `vitehub({ sandboxTask })`, and import APIs such as `runSandboxTask` from `vite-hub/sandbox/task`. Import `@vite-hub/sandbox/task` directly in a library. `@vite-hub/sandbox/task/vite` exports `hubSandboxTask()`, the plugin that `vitehub({ sandboxTask })` adds. It is for `vitehub()` and library authors. An app that adds it to `plugins` gets Doctor rule [VHUB0040](https://vitehub.dev/docs/reference/doctor-rules#vhub0040).
 
 ### Install
 
 Install Sandbox, TypeScript, Vite, and the Sandbox provider used by your deployment. Sandbox Tasks read their Definitions with TypeScript at build time. This first run uses Vercel Sandbox:
 
 ```sh
-pnpm add @vite-hub/sandbox typescript @vercel/sandbox vite
+pnpm add vite-hub @vite-hub/sandbox typescript @vercel/sandbox vite
 ```
 
 Sandbox Task requires Node.js 24.15 or newer. The Vercel provider accepts `@vercel/sandbox` 3.9 and 4. Vercel execution also requires a Vercel project with Sandbox access. On Vercel, the deployment's OIDC token signs in. Anywhere else, set `VERCEL_TOKEN`, `VERCEL_TEAM_ID`, and `VERCEL_PROJECT_ID`, or run `npx vercel link` and `npx vercel env pull` and load `.env.local`. A build that finds no credentials prints `SANDBOX_TASK_VERCEL_CREDENTIALS_NOT_AT_BUILD`, and a run without them fails with `SANDBOX_TASK_VERCEL_CREDENTIALS_MISSING` in `error.data.code`.
@@ -376,9 +379,9 @@ For Cloudflare, install `@cloudflare/sandbox` 1.x instead and use the ViteHub Cl
 `vite dev` runs each Sandbox Task in a new local Docker container, on every host, with no provider account. The Node host uses the same `container` driver in production. It needs no package other than `@vite-hub/sandbox`, only a `docker` CLI that reaches a Docker daemon:
 
 ```ts fragment
-hubSandboxTask({ driver: "container" })
-// or, with the vite-hub distribution on the node host:
 vitehub({ host: "node", sandboxTask: true })
+// or, to set the driver explicitly:
+vitehub({ sandboxTask: { driver: "container" } })
 ```
 
 The container driver uses the [caged container runtime](#run-in-a-caged-container) with the `node:24-bookworm` image. Set `image` for another image with `sh` and `node`, `cpu` and `memory` (MiB) for the `docker run` limits, and `docker` for another Docker CLI. `networkPolicy` maps to the runtime's `egress`: `"allow-all"` (default) is `"direct"`, so a task can open any TCP or UDP connection, such as to a database. `"deny-all"` is `"none"`, and `{ allow }` is the HTTP(S) allowlist through the broker. A policy other than `"allow-all"` needs rootful Docker Engine on native Linux. With `"allow-all"`, the driver also runs on Docker Desktop, OrbStack, WSL, and rootless Docker. On those daemons the container can reach more host routes, so the `executionAuthority` says `network: "unrestricted"`.
@@ -396,18 +399,15 @@ With rootless Docker, mount `$XDG_RUNTIME_DIR/docker.sock` and use `--user root`
 
 ### Run one Sandbox Task
 
-Register discovery and select the driver in Vite:
+Select the driver in `vitehub()`:
 
 ```ts
 // vite.config.ts
-import { hubSandboxTask } from "@vite-hub/sandbox/task/vite";
+import { vitehub } from "vite-hub";
 import { defineConfig } from "vite";
 
 export default defineConfig({
-  plugins: [hubSandboxTask({ driver: "vercel" })],
-  build: {
-    ssr: "src/server.ts",
-  },
+  plugins: [vitehub({ sandboxTask: { driver: "vercel" } })],
 });
 ```
 
@@ -439,26 +439,30 @@ export default async function releaseNotes(payload: ReleaseNotesPayload = {}) {
 Invoke the discovered name from server code. `runSandboxTask()` returns `[error, data]` and infers its payload and decoded result from the Definition. For example, a `Date` result becomes an ISO string or `null`. A registered handler with a required payload requires that argument at invocation; optional and zero-argument handlers can be invoked without it. The handler's context defaults to `{}` when omitted:
 
 ```ts
-// src/server.ts
-import { runSandboxTask } from "@vite-hub/sandbox/task";
+// server/api/release-notes.get.ts
+import { defineEventHandler } from "vite-hub/server";
+import { runSandboxTask } from "vite-hub/sandbox/task";
 
-const [error, notes] = await runSandboxTask("release-notes", {
-  notes: "ship it\nadd tests",
+export default defineEventHandler(async () => {
+  const [error, notes] = await runSandboxTask("release-notes", {
+    notes: "ship it\nadd tests",
+  });
+
+  if (error) throw error;
+
+  return notes;
 });
-
-if (error) throw error;
-
-console.log(JSON.stringify(notes));
 ```
 
-Build through Vite so discovery and the runtime registry are generated, then run the server entry:
+Build through Vite so discovery and the runtime registry are generated, then start the server and request the route:
 
 ```sh
 pnpm vite build
-node dist/server.js
+node .output/server/index.mjs &
+curl http://localhost:3000/api/release-notes
 ```
 
-The process prints:
+The response is:
 
 ```json
 { "summary": "ship it" }
@@ -472,8 +476,8 @@ Pass `onOutput` to get each stdout and stderr line of the handler while it runs:
 
 ### Provider and lifecycle limits
 
-- Set `cpu` (vCPUs) and `memory` (MiB) next to `driver`, such as `hubSandboxTask({ driver: "cloudflare", cpu: 1, memory: 4096 })`. They are minimums, and ViteHub picks the smallest driver size that fits both. Vercel gets `resources.vcpus`: 1 or an even number up to 32, with 2048 MiB for each vCPU. Cloudflare gets the smallest instance type from `lite` to `standard-4`, and the default is `standard-1` (1/2 vCPU, 4096 MiB). On Cloudflare the size belongs to the Container class, so it applies to every task of the app. ViteHub keeps the `instance_type` of your own `containers` entry and fails the build when it is smaller than `cpu` or `memory`. `maxInstances` sets the Cloudflare Container limit (default 12).
-- Driver selection belongs to application or host configuration, not to a Definition. `hubSandboxTask({ driver: "vercel" })`, `hubSandboxTask({ driver: "cloudflare" })`, and `hubSandboxTask({ driver: "container" })` are the direct-package forms. The Node Nitro preset infers `container`. The `vite-hub` distribution infers the driver from its Vercel, Cloudflare, and Node hosts, and takes the same options in `vitehub({ sandboxTask: { ... } })`.
+- Set `cpu` (vCPUs) and `memory` (MiB) next to `driver`, such as `vitehub({ sandboxTask: { driver: "cloudflare", cpu: 1, memory: 4096 } })`. They are minimums, and ViteHub picks the smallest driver size that fits both. Vercel gets `resources.vcpus`: 1 or an even number up to 32, with 2048 MiB for each vCPU. Cloudflare gets the smallest instance type from `lite` to `standard-4`, and the default is `standard-1` (1/2 vCPU, 4096 MiB). On Cloudflare the size belongs to the Container class, so it applies to every task of the app. ViteHub keeps the `instance_type` of your own `containers` entry and fails the build when it is smaller than `cpu` or `memory`. `maxInstances` sets the Cloudflare Container limit (default 12).
+- Driver selection belongs to application or host configuration, not to a Definition. `vitehub({ sandboxTask: { driver: "vercel" } })`, `"cloudflare"`, and `"container"` select a driver. The Node host infers `container`. `vitehub()` infers the driver from its Vercel, Cloudflare, and Node hosts.
 - The container driver starts and removes one container for each run. It runs on the daemon of one host, so its concurrency is the capacity of that daemon.
 - `vitehub.sandboxTask.timeout` must be a positive integer no greater than `2_147_483_647`. Without it, a run stops after 5 minutes on every driver. It bounds one execution attempt after driver startup, including staging and execution. The package install of a project task has its own 5 minute limit, outside the task timeout, and returns `SANDBOX_TASK_PREPARATION_TIMEOUT` with status 504 when it reaches it. Queueing, Sandbox startup, and retry delays can make the complete `runSandboxTask()` call take longer. An elapsed attempt timeout sends an internal abort signal to cancellable driver operations and returns `SANDBOX_TASK_RUN_FAILED` with `error.data.code` set to `SANDBOX_TASK_TIMEOUT` and status 504. On Vercel, the Sandbox session gets the task timeout plus 30 seconds because its clock starts before Sandbox setup. ViteHub asks for 5 more minutes when the task installs packages. If the plan does not allow that extra time, ViteHub retries with less time for the install.
 - `vitehub.sandboxTask.transfer` accepts the same transfer limits as `defineSandboxTask()`.

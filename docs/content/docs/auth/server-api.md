@@ -15,7 +15,7 @@ icon: i-lucide-code-2
 | `defineAuth` from `vite-hub/auth` | Declare the Primary Auth Definition. |
 | `checkGitHubOrgMember` from `vite-hub/auth` | Check that a GitHub token belongs to an active [organization member](#github-organization-membership). It returns `[error]` with the reason when it fails. |
 | `stateless` from `vite-hub/auth/presets` | Keep sessions in encrypted cookies, [with no database](/docs/auth/configure#sessions-without-a-database). |
-| `hubAuth` from `@vite-hub/auth/vite` | Add Auth discovery, the route, and generated server aliases. |
+| `hubAuth` from `@vite-hub/auth/vite` | The plugin that `vitehub({ auth })` adds, for `vitehub()` and library authors. It adds Auth discovery, the route, and generated server aliases. |
 | `useAuth` from `vite-hub/auth/server` | Use the Better Auth instance in server code. |
 | Default export of `vite-hub/auth/server` | The Auth route as a Fetchable, `{ fetch(request) }`. Mount it when you set `route: false`. |
 | `handleAuth`, `createAuthHandler` from `vite-hub/auth/server` | Mount or call the Auth handler manually. |

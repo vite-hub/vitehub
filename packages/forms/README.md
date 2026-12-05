@@ -14,7 +14,7 @@
 | `@vite-hub/forms/database` | `formsSchema`, `formsTables`, `formsTableNames`, `createDrizzleFormsStore()` |
 | `@vite-hub/forms/runtime` | `createFormsHandler()`, `installedForms()` |
 | `@vite-hub/forms/operations` | `formsOperations` for `forms.list`, `forms.get`, and `forms.mark` |
-| `@vite-hub/forms/vite` | `hubForms()`, `discoverForms()`, `formsConsoleSection` |
+| `@vite-hub/forms/vite` | `hubForms()`, which `vitehub()` adds for you, `discoverForms()`, `formsConsoleSection`. An app that adds it to `plugins` gets Doctor rule [VHUB0040](https://vitehub.dev/docs/reference/doctor-rules#vhub0040). |
 
 ## Server
 
@@ -64,7 +64,7 @@ An array of these values, such as a checkbox group or a `<select multiple>`, dec
 
 ### Services
 
-`handleFormRequest()` uses only the services in its fourth argument. `hubForms()` passes them automatically in a ViteHub app.
+`handleFormRequest()` uses only the services in its fourth argument. ViteHub passes them automatically in an app.
 
 | Service | Purpose | When omitted |
 | --- | --- | --- |

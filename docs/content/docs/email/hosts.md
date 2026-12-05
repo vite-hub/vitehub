@@ -12,7 +12,7 @@ Use the quick-start config, `vitehub({ email: { driver: 'resend', options } })`.
 
 ## Development outbox
 
-In `vite dev`, `hubEmail()` wraps the provider driver with a development outbox. Each `email.send()` records one message in server memory. `vite build` generates only the provider driver, never the outbox.
+In `vite dev`, `vitehub({ email })` wraps the provider driver with a development outbox. Each `email.send()` records one message in server memory. `vite build` generates only the provider driver, never the outbox.
 
 The outbox records:
 
