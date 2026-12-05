@@ -1419,6 +1419,9 @@ importers:
       evlog:
         specifier: 2.37.1
         version: 2.37.1(5036f59edfa34f7e74618c700e02bf0e)
+      fast-check:
+        specifier: catalog:tooling
+        version: 4.11.0
       happy-dom:
         specifier: 21.0.4
         version: 21.0.4
