@@ -78,6 +78,14 @@ export function installContentRender(render: ContentPageRender): void {
   Reflect.set(globalThis, contentRenderKey, render)
 }
 
+async function renderPage(request: Request): Promise<Response | undefined> {
+  const render: unknown = Reflect.get(globalThis, contentRenderKey)
+  if (!(render instanceof Function)) return undefined
+  const response: unknown = await Reflect.apply(render, undefined, [request])
+  if (!(response instanceof Response)) throw withStatus(new ViteHubError("CONTENT_INVALID", "The app render did not return a Response."), 500)
+  return response
+}
+
 function isRuntime(value: unknown): value is ContentOperationsRuntime {
   return value !== null && Object(value) === value && runtimeMembers.every(member => Reflect.get(Object(value), member) instanceof Function)
 }
@@ -596,8 +604,6 @@ const render = defineOperation({
   run: async (input, context): Promise<ContentDevRenderResult> => attempt(async () => {
     const content = await contentRuntime()
     const access = guard(content, context)
-    const renderPage = Reflect.get(globalThis, contentRenderKey) as ContentPageRender | undefined
-    if (!renderPage) throw withStatus(new ViteHubError("CONTENT_UNDEFINED", "This app cannot render pages in process."), 409, "Run the app on Nitro 3 with ViteHub, and build it again.")
     const selectedRef = input.ref ?? "draft"
     const url = renderUrl(input.path, requestSite(context.request))
     const headers = new Headers({ accept: "text/html" })
@@ -608,6 +614,7 @@ const render = defineOperation({
       headers.set("cookie", setCookie.split(";", 1)[0])
     }
     const response = await renderPage(new Request(url, { headers, redirect: "manual" }))
+    if (!response) throw withStatus(new ViteHubError("CONTENT_UNDEFINED", "This app cannot render pages in process."), 409, "Run the app on Nitro 3 with ViteHub, and build it again.")
     const { text, truncated } = await readCapped(response)
     const location = response.headers.get("location")
     return { ref: selectedRef, path: input.path, status: response.status, contentType: response.headers.get("content-type"), ...(location === null ? {} : { location }), html: text, truncated }
