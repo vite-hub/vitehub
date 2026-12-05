@@ -152,7 +152,7 @@ for (const name of Object.keys(browsers)) {
       const { context, tab } = await open(name, "published", { scheme })
       try {
         const opened = await read(tab)
-        assert.deepEqual(opened.buttons.map(button => [button.text, button.pressed, button.dot]), [["Draft", "false", null], ["Published", "true", null]])
+        assert.deepEqual(opened.buttons.map(button => [button.text, button.pressed, button.dot]), [["Draft", "false", "rgba(0, 0, 0, 0)"], ["Published", "true", null]])
         assert.equal(opened.mark.label, "Hide ViteHub tools")
         if (screenshots) await tab.screenshot({ path: join(screenshots, `${name}-${scheme}-published-open.png`) })
         await fold(tab, true)
@@ -174,6 +174,8 @@ for (const name of Object.keys(browsers)) {
       const [inDraft, inPublished] = [await read(draft.tab), await read(published.tab)]
       assert.equal(inDraft.bar[3], inPublished.bar[3])
       assert.equal(inDraft.bar[1], inPublished.bar[1])
+      assert.equal(inDraft.bar[2], inPublished.bar[2])
+      assert.equal(inDraft.bar[0], inPublished.bar[0])
     }
     finally {
       await draft.context.close()

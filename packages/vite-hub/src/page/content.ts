@@ -10,7 +10,8 @@ import type { ContentDraftSession, ContentPageView } from "./content-view.ts"
 type ContextOfAnyLoaderVersion = Omit<ViteHubPageToolContext, "notice"> & Partial<Pick<ViteHubPageToolContext, "notice">>
 
 const switchStyles = `${viteHubPillButtonStyles}
-i{flex:none;width:6px;height:6px;margin-right:2px;border-radius:50%;background:${viteHubPillNoticeColor}}`
+i{flex:none;width:6px;height:6px;margin-right:2px;border-radius:50%}
+button[data-chosen] i{background:${viteHubPillNoticeColor}}`
 
 const labels: Record<ContentPageView, { text: string, title: string }> = {
   draft: { text: "Draft", title: "Show the saved draft of this page. Only people with access to the draft see it." },
@@ -118,12 +119,29 @@ function watchDraft(session: ContentDraftSession, reopen: string): void {
   timer = setTimeout(check, checkInterval)
 }
 
-function start({ bar, linked, notice }: ContextOfAnyLoaderVersion, scriptUrl = import.meta.url): void {
+const marksDocs = "https://vitehub.dev/docs/content/server-api#field-addresses"
+
+function showMissingMarks(tab: HTMLElement): void {
+  const shadow = tab.attachShadow({ mode: "open" })
+  const style = document.createElement("style")
+  style.textContent = ":host{display:block;max-width:min(32rem,90vw);padding:0 8px;white-space:normal}a{color:inherit;text-decoration:underline}"
+  const link = document.createElement("a")
+  link.href = marksDocs
+  link.target = "_blank"
+  link.rel = "noopener"
+  link.textContent = "Read how"
+  shadow.append(style, "This page has no content marks. Bind contentField() on the elements that show the document. ", link)
+}
+
+function start({ bar, createTab, linked, notice }: ContextOfAnyLoaderVersion, scriptUrl = import.meta.url): void {
   const { base, consoleOrigin } = consoleScriptSource(scriptUrl)
   const fields = [...document.querySelectorAll("[data-content-field]")].map(element => element.getAttribute("data-content-field") ?? "")
   const draft = contentDraftUrl(location.origin, base, fields, consoleOrigin)
-  if (!draft) return
   const view = contentPageView(location.search)
+  if (!draft) {
+    if (fields.length === 0 && (linked || view === "draft")) showMissingMarks(createTab())
+    return
+  }
   if (linked && view === "published" && !asksForPublished(location.search)) {
     location.assign(draft)
     return
@@ -144,7 +162,7 @@ function start({ bar, linked, notice }: ContextOfAnyLoaderVersion, scriptUrl = i
   const button = (target: ContentPageView, go: () => void) => {
     const element = document.createElement("button")
     element.type = "button"
-    if (view === target && target === "draft") element.append(document.createElement("i"))
+    if (target === "draft") element.append(document.createElement("i"))
     element.append(labels[target].text)
     element.title = labels[target].title
     element.dataset.motionPress = ""

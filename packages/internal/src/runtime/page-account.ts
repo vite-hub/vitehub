@@ -61,7 +61,7 @@ export interface ViteHubPageMenu {
   update: () => void
 }
 
-const menuStyles = `[role=menu]{position:fixed;inset:auto;box-sizing:border-box;width:max-content;min-width:min(220px,var(--menu-width));max-width:min(300px,var(--menu-width));margin:0;padding:4px;overflow:auto;overscroll-behavior:contain;border:1px solid var(--vitehub-pill-line);border-radius:var(--vitehub-pill-radius);background:var(--vitehub-pill-glass);color:var(--vitehub-pill-text);line-height:1.3;box-shadow:var(--vitehub-pill-shadow);color-scheme:dark;pointer-events:auto}
+const menuStyles = `[role=menu]{position:fixed;inset:auto;box-sizing:border-box;width:max-content;min-width:min(220px,var(--menu-width));max-width:min(300px,var(--menu-width));margin:0;padding:4px;overflow:auto;overscroll-behavior:contain;border:1px solid var(--vitehub-pill-line);border-radius:var(--vitehub-pill-radius,12px);background:var(--vitehub-pill-glass,#171717);color:var(--vitehub-pill-text);line-height:1.3;box-shadow:var(--vitehub-pill-shadow,0 16px 40px rgb(0 0 0/30%));color-scheme:dark;pointer-events:auto}
 [role^=menuitem]{display:flex;width:100%;height:32px;justify-content:flex-start;gap:8px}
 [role^=menuitem] svg{width:15px;height:15px;flex:none;color:var(--vitehub-pill-muted)}
 [role^=menuitem] span{overflow:hidden;text-overflow:ellipsis}

@@ -123,10 +123,8 @@ async function cloudflareSocket(
 async function localSocket(
   connection: Extract<PlaywrightBrowserConnection, { kind: "cdp" }>,
 ): Promise<CDPSocket> {
-  if (connection.headers && Object.keys(connection.headers).length > 0) {
-    throw browserProviderError("cdp", "connect with authenticated WebSocket headers")
-  }
-  const socket = new WebSocket(connection.endpoint)
+  // SAFETY: Node's WebSocket takes request headers in an options object, which the DOM type does not list.
+  const socket = new (WebSocket as unknown as new (url: string, options?: { headers?: Record<string, string> }) => WebSocket)(connection.endpoint, connection.headers ? { headers: connection.headers } : undefined)
   await new Promise<void>((resolve, reject) => {
     let setupTimer: ReturnType<typeof setTimeout> | undefined
     let settled = false

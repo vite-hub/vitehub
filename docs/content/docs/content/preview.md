@@ -141,6 +141,8 @@ In an app with Comments and a [ViteHub Console](/docs/console), the page tools p
 - **Published** loads the page with `?vitehub-content-published`, as a guest sees it.
 - **Draft** opens the document in the Console. The Console signs the person in, checks that they may read the draft, and sends the browser back to the page with the stored draft. The page shows the saved draft, not edits that are not saved yet.
 
+A page that renders content with its own components, such as a Markdown AST that a route fetches on the server, has no `data-content-field` elements, so the tool has no document to open. It shows no **Draft** and **Published** switch. On a page opened with `?vitehub=content` or in a draft preview, the pill says that the page has no content marks. Bind [`contentField()`](/docs/content/server-api#field-addresses) on the elements that show the document, such as the title and the body.
+
 The Draft view is live. When the stored draft changes, from a save in the Console, from an Agent through the CLI or the MCP, or from a Realtime room, the page loads the new draft and keeps its scroll position. Your app does not change:
 
 - The Console keeps the frame token of the document in `sessionStorage` of the tab. The Content tool sends it with the tag of the draft on screen every 3 seconds, as a frame form with `If-None-Match`. The check does not run the page. An unchanged draft gets `304`. A new tag in a `204` response makes the tool post the form again to load the page.

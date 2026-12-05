@@ -69,11 +69,11 @@ describe("the Draft and Published switch of the Content tool", () => {
     expect(notice.mock.calls).toEqual([["This page shows a draft"]])
   })
 
-  it("has no dot and no notice in the published view", () => {
+  it("reserves space for the Draft dot but sends no notice in the published view", () => {
     open("?vitehub-content-published=")
     const { bar, notice, value } = context()
     start(value, script)
-    expect(views(bar).state).toEqual([["Draft", "false", false, false], ["Published", "true", true, false]])
+    expect(views(bar).state).toEqual([["Draft", "false", false, true], ["Published", "true", true, false]])
     expect(notice).not.toHaveBeenCalled()
   })
 
@@ -104,8 +104,8 @@ describe("the Draft and Published switch of the Content tool", () => {
     for (const print of printed) expect(print).not.toHaveBeenCalled()
   })
 
-  it("draws nothing on a page that shows no single document", () => {
-    document.body.innerHTML = ""
+  it("draws nothing on a page with marks for multiple documents", () => {
+    document.body.insertAdjacentHTML("beforeend", '<h2 data-content-field="posts:other#title">Other</h2>')
     open("?vitehub-content-preview=")
     const { bar, notice, value } = context()
     start(value, script)
