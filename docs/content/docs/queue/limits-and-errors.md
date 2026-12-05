@@ -232,6 +232,13 @@ The postgres provider keeps jobs in the `vitehub_queue_jobs` table of a Postgres
 - `sendQueue(name, payload, { transaction: tx })` saves the job in your Drizzle transaction, so a rollback removes it. See [Postgres options](/docs/queue/server-api#postgres-options).
 - Delivery is at least once. Make side effects safe to repeat.
 
+The provider does not add indexes to an existing table at startup. To speed up job listings on a table created by an earlier version, run this once, outside a transaction:
+
+```sql
+create index concurrently if not exists vitehub_queue_jobs_listing
+  on vitehub_queue_jobs (created_at desc, id desc);
+```
+
 ## Dev delivery
 
 In `vite dev` and `nuxt dev`, every app runs its jobs in the dev server with the local provider, for any build provider. Jobs go to the project's `.vitehub/data/queue`, with the limits of the build's provider. Retries follow `retries` of the Queue Definition, as on every host. The build output does not change.

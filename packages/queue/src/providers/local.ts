@@ -294,7 +294,8 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
       return Number.POSITIVE_INFINITY
     }
     if (job.availableAt > now) return Math.min(job.availableAt, job.expiresAt ?? Number.POSITIVE_INFINITY)
-    if ((running.get(job.queue) ?? 0) < (concurrency.get(job.queue) ?? 1)) void deliver(job)
+    if ((running.get(job.queue) ?? 0) >= (concurrency.get(job.queue) ?? 1)) return job.expiresAt ?? Number.POSITIVE_INFINITY
+    void deliver(job)
     return Number.POSITIVE_INFINITY
   }
 

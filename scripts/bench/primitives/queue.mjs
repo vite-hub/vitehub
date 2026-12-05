@@ -113,7 +113,7 @@ async function runPostgres(n) {
       vitehub: async index => (await engine.job(`seed-${pick(index)}`))?.id,
     },
     "postgres jobs(limit 20)": {
-      raw: async () => (await sql.unsafe(`select id from "${table}" where queue = 'bench' order by created_at desc, id desc limit 20`)).length,
+      raw: async () => (await sql.unsafe(`select id from "${table}" order by created_at desc, id desc limit 20`)).length,
       vitehub: async () => (await engine.jobs({ limit: 20 })).length,
     },
     "postgres status (raw: count(*))": {
