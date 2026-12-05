@@ -71,7 +71,7 @@ export const supportMatrixHosts: SupportMatrixHost[] = [
     id: "nitro",
     label: "Nitro / UnJS",
     icon: "i-unjs-nitro-mark",
-    to: "/docs/frameworks-hosts/nitro-unjs",
+    to: "/docs/frameworks/nitro",
   },
   {
     id: "node",
