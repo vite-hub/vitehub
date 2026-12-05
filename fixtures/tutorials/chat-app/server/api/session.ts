@@ -1,4 +1,4 @@
-import { defineEventHandler, HTTPError, readValidatedBody } from "vite-hub/server";
+import { defineEventHandler, HTTPError, readValidatedBody } from "h3";
 import { z } from "zod";
 import { ownerSession, validPassword } from "../utils/session";
 

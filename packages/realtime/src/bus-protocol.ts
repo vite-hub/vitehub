@@ -47,8 +47,8 @@ export interface RealtimeBus {
   /** Sends a message to the other instances. */
   publish(message: Omit<RealtimeBusMessage, "instance">): Promise<void>
   /**
-   * Delivers the messages of the other instances in order. `resubscribed` runs after the connection came back, because
-   * the bus can lose messages while it is down.
+   * Delivers the messages of the other instances in the order each instance published them; presence relies on it.
+   * `resubscribed` runs after the connection came back, because the bus can lose messages while it is down.
    */
   subscribe(listener: (message: RealtimeBusMessage) => void | Promise<void>, resubscribed?: () => void): Promise<void>
   readRoom(room: string): Promise<RealtimeRoomRecord | undefined>

@@ -74,7 +74,7 @@ auto-imports without the switch.
 export default defineEventHandler(async (event) => {
   const body = await readBody<{ email?: unknown }>(event)
   const email = typeof body?.email === 'string' ? body.email.trim() : ''
-  if (!email) throw new HTTPError({ status: 400, message: 'Email is required.' })
+  if (!email) throw createError({ statusCode: 400, statusMessage: 'Email is required.' })
   const [queueError] = await sendQueue('welcome-email', { email })
   if (queueError) throw queueError
   try {
