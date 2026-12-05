@@ -90,7 +90,7 @@ const bundledInternal: Record<string, string[]> = {
   agent: ["@sqlite.org/sqlite-wasm", "@valibot/to-json-schema", "@vercel/nft", "birpc"],
   blob: ["@valibot/to-json-schema", "birpc"],
   bundle: ["@valibot/to-json-schema"],
-  cli: ["@babel/parser", "birpc"],
+  cli: ["@valibot/to-json-schema", "birpc"],
   comments: ["@valibot/to-json-schema", "birpc"],
   connections: ["@valibot/to-json-schema"],
   content: ["@valibot/to-json-schema", "birpc"],
