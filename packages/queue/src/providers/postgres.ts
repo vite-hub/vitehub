@@ -18,6 +18,7 @@ import { delayMs, localQueueDeliveryRules, retryDeadBatchSize } from "./local.ts
 import type { LocalQueueClearFilter, LocalQueueDeliveryRules, LocalQueueJob, LocalQueueJobDetail, LocalQueueStatus, PostgresQueueClient, QueueDefinition, QueueDeliveryErrorDetails, QueueJobsFilter, QueueJobStore, QueueRetryDeadResult, QueueTransaction } from "../types.ts"
 import type { LocalQueueEntry } from "./local.ts"
 import type { QueueRetryPolicy } from "../internal/retries.ts"
+import type { QueueRetryLater } from "../internal/retry-later.ts"
 
 /** The table of the jobs. All Queue Definitions of the app share it. */
 export const postgresQueueTable = "vitehub_queue_jobs"
@@ -336,10 +337,11 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
     renewals.add(renew)
     renew.unref?.()
     let failure: { error: unknown } | undefined
+    let retryLater: QueueRetryLater | undefined
     try {
       const definition = await options.load(row.queue)
       if (!definition) throw options.missing(row.queue)
-      await runQueueJob(definition, { attempts: row.attempts, id: row.message_id, payload: row.no_payload ? undefined : row.payload }, row.queue, claim.signal)
+      retryLater = await runQueueJob(definition, { attempts: row.attempts, id: row.message_id, payload: row.no_payload ? undefined : row.payload }, row.queue, claim.signal)
     }
     catch (error) {
       failure = { error }
@@ -350,6 +352,11 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
       renewals.delete(renew)
     }
     try {
+      if (retryLater) {
+        await sql`update ${t} set status = 'pending', run_at = now() + make_interval(secs => ${retryLater.delaySeconds}), locked_by = null,
+          locked_until = null, updated_at = now() where id = ${row.id} and locked_by = ${workerId} and attempts = ${row.attempts}`
+        return
+      }
       if (!failure) {
         await sql`delete from ${t} where id = ${row.id} and locked_by = ${workerId} and attempts = ${row.attempts}`
         return

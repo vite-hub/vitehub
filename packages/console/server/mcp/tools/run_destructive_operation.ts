@@ -1,3 +1,4 @@
+import { promptFreeMcpWriteList } from "@vite-hub/internal/operations"
 import { defineMcpTool } from "vite-hub/mcp"
 import { z } from "zod"
 
@@ -5,7 +6,7 @@ import { projectOperation, teamInput } from "../../utils/mcp.ts"
 
 export default defineMcpTool({
   title: "Run a destructive operation",
-  description: "Run a change on a linked app other than comments.reply or comments.resolve. This includes operations of kind write that can replace existing data, such as kv.set and blob.put. Use read_operation for dry runs, including content.publish with dryRun: true. Explain the change to the user and pass confirm: true only after they agree.",
+  description: `Run a change that requires confirmation, including writes such as kv.set and blob.put. Use run_operation for ${promptFreeMcpWriteList}, except when an older app still requires confirmation for content.save. Use read_operation for dry runs, including content.publish with dryRun: true. Explain the change to the user and pass confirm: true only after they agree.`,
   input: z.object({
     team: teamInput,
     id: z.string().describe("The app id from list_apps"),

@@ -11,7 +11,7 @@ describe("vitehub teams", () => {
     const list = await runSetup<{ teams: Array<{ default: boolean, id: string }> }>(["teams", "list", "--json"], home, env(home), { fetch: console.fetch })
     expect(list.exitCode).toBe(0)
     expect(list.json).toMatchObject({ console: consoleUrl, schemaVersion: 1, teams: [{ default: true, id: "t1", roles: ["owner"], slug: "acme" }, { default: false, id: "t2", roles: ["member"], slug: "beta" }] })
-    expect(console.requests.at(-1)).toMatchObject({ method: "GET", path: "/api/teams" })
+    expect(console.requests.at(-1)).toMatchObject({ method: "POST", path: "/api/operations/teams.list" })
 
     const text = await runSetup(["teams", "list"], home, env(home), { fetch: console.fetch })
     expect(text.stdout).toMatch(/^id\s+name\s+slug\s+roles\s+default\nt1\s+Acme\s+acme\s+owner\s+yes\nt2\s+Beta\s+beta\s+member\n$/)
@@ -29,30 +29,30 @@ describe("vitehub teams", () => {
     expect(console.requests).toEqual([])
   })
 
-  it("takes --team before or after a command, or VITEHUB_CONSOLE_TEAM, and --team wins", async () => {
+  it("fills the team input from --team or VITEHUB_CONSOLE_TEAM, and --team wins", async () => {
     const home = await createProject()
     const console = fakeConsole({ accountWide: true })
-    const teamsOf = (from: number) => console.requests.slice(from).map(request => request.team)
+    const teamsOf = (from: number) => console.requests.slice(from).map(request => (request.body as { team?: string }).team)
 
     const after = await runSetup(["apps", "list", "--team", "t2", "--json"], home, env(home), { fetch: console.fetch })
     expect(after.exitCode, after.stderr).toBe(0)
     expect(after.json).toMatchObject({ team: { id: "t2", name: "Beta", role: "member" } })
-    expect(console.requests.map(request => [request.path, request.team])).toEqual([["/api/projects", "t2"], ["/api/whoami", "t2"]])
+    expect(console.requests.map(request => [request.path, request.body])).toEqual([["/api/operations/apps.list", { team: "t2" }]])
 
     const before = console.requests.length
     await runSetup(["--team=beta", "apps", "list"], home, env(home), { fetch: console.fetch })
-    expect(teamsOf(before)).toEqual(["beta", "beta"])
+    expect(teamsOf(before)).toEqual(["beta"])
 
     const fromEnv = console.requests.length
     await runSetup(["apps", "list"], home, { ...env(home), VITEHUB_CONSOLE_TEAM: "acme" }, { fetch: console.fetch })
-    expect(teamsOf(fromEnv)).toEqual(["acme", "acme"])
+    expect(teamsOf(fromEnv)).toEqual(["acme"])
     const flag = console.requests.length
     await runSetup(["apps", "list", "--team", "beta"], home, { ...env(home), VITEHUB_CONSOLE_TEAM: "acme" }, { fetch: console.fetch })
-    expect(teamsOf(flag)).toEqual(["beta", "beta"])
+    expect(teamsOf(flag)).toEqual(["beta"])
 
     const none = console.requests.length
     await runSetup(["apps", "list"], home, env(home), { fetch: console.fetch })
-    expect(teamsOf(none)).toEqual([null, null])
+    expect(teamsOf(none)).toEqual([undefined])
   })
 
   it("asks for a value after --team", async () => {
@@ -91,6 +91,11 @@ describe("vitehub teams", () => {
     const apps = await runSetup(["apps", "list", "--team", "beta"], home, env(home), { fetch: console.fetch })
     expect(apps.exitCode).toBe(1)
     expect(apps.stderr).toContain("acts only on its own team")
+    const unknown = await runSetup(["apps", "list", "--team", "nowhere"], home, env(home), { fetch: console.fetch })
+    expect(unknown.stderr).toContain("acts only on its own team")
+    const wide = await runSetup(["apps", "list", "--team", "nowhere"], home, env(home), { fetch: fakeConsole({ accountWide: true }).fetch })
+    expect(wide.exitCode).toBe(1)
+    expect(wide.stderr).toContain("Choose a team that you are a member of.")
     expect((await runSetup(["apps", "list", "--team", "acme"], home, env(home), { fetch: console.fetch })).exitCode).toBe(0)
   })
 })
