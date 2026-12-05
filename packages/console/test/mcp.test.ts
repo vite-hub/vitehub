@@ -210,6 +210,23 @@ describe("ViteHub MCP at /mcp", () => {
 })
 
 describe("ViteHub MCP at /mcp/account", () => {
+  it("caps the full JSON-RPC request for media uploads at 2 MiB", async () => {
+    const upload = (bytes: number) => call("run_destructive_operation", {
+      confirm: true,
+      id: "unused-app-id",
+      input: { files: [{ data: Buffer.alloc(bytes).toString("base64"), filename: "cover.jpg" }], section: "content" },
+      operation: "media.upload",
+    }, tokens.bob)
+
+    const accepted = await upload(1024 * 1024)
+    expect(accepted.response.status).toBe(200)
+    expect(accepted.body!.result).toMatchObject({ content: [{ text: expect.stringContaining("CONSOLE_PROJECT_NOT_FOUND") }], isError: true })
+
+    const rejected = await upload(1536 * 1024)
+    expect(rejected.response.status).toBe(413)
+    await expect(rejected.response.text()).resolves.toContain("2097152 bytes")
+  })
+
   it("answers 401 with the resource metadata without a token", async () => {
     const { response } = await rpc(accountServer, "/mcp/account", "tools/list")
     expect(response.status).toBe(401)
@@ -357,6 +374,7 @@ describe("ViteHub MCP at /mcp/account", () => {
     expect(runs.map(entry => entry.caller.via === "console" && [entry.operation, entry.caller.surface, entry.caller.confirmed])).toEqual([
       ["comments.reply", "mcp", undefined],
       ["comments.resolve", "mcp", undefined],
+      ["content.save", "mcp", undefined],
       ["kv.del", "mcp", true],
       ["kv.set", "mcp", true],
       ["documents.action", "mcp", true],

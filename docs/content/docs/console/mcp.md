@@ -159,7 +159,7 @@ With the account address, the agent works on the apps of the team that you opene
 | `list_operations` | Lists the [operations](/docs/console/operations) of an app that you may call, each with its kind, description, and input JSON Schema. |
 | `read_operation` | Runs a read or dry run, such as `kv.list` or `content.publish` with `dryRun: true`. The app refuses a call that changes data. |
 | `run_operation` | Runs `comments.reply`, `comments.resolve`, or `content.save` without confirmation. |
-| `run_destructive_operation` | Runs any other change, including operations of kind `write` such as `kv.set` and `blob.put`. Requires `confirm: true`. |
+| `run_destructive_operation` | Runs any other change, including operations of kind `write` such as `kv.set`, `blob.put` and `media.upload`. `media.upload` stores up to 20 files in one call, so one confirmation covers a batch; see [Upload media from an agent](/docs/content/console#upload-media-from-an-agent). Requires `confirm: true`. |
 
 To link an app, have the agent call `link_app` with its URL, set the returned line in the app's environment with `console: true`, and deploy. `check_app` then answers `linked: true`. A [supported production deploy with `vitehub deploy`](/docs/cli/project#link-the-app-in-the-console) can link the app and set the key for you. Before skipping manual setup, check that `console: true` is set, `--no-console` is not set, and `vitehub whoami` shows an owner or admin login for the same Console and team as MCP `whoami`. Check that deploy reports the expected app link and `linked: true`.
 
@@ -189,7 +189,7 @@ The MCP and the CLI share an operation catalog, but listing an operation is not 
 | Agents | `channels.replay` |
 | Comments | `comments.upload`, `comments.attachment` |
 | Content | `documents.action`, `documents.preview` |
-| Blob | `media.action`, `media.upload` |
+| Blob | `media.action`, `media.crop` |
 
 **Confirmation.** The CLI requires confirmation for `destructive` operations that make changes. Confirm at the prompt or pass `--yes`. It runs `write` operations such as `kv.set` without a prompt. For MCP changes, use `run_destructive_operation` with `confirm: true`, even for `write` operations. The tool rejects a missing or false `confirm` before it contacts the app. The exceptions are `comments.reply`, `comments.resolve`, and `content.save`, which use `run_operation` without confirmation. `content.save` writes only the draft and needs `ifDigest` on MCP, so a stale write fails. Visitors keep the published version until `content.publish`, which still needs confirmation, like `content.remove`.
 
