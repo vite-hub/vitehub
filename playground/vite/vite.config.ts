@@ -118,9 +118,14 @@ export default defineConfig(async ({ mode }) => {
 
   const { vitehub } = await import("vite-hub")
   const { env } = await import("vite-hub/env")
+  const { detectHost } = await import("@vite-hub/internal/deployment")
+  const host = detectHost()
   const features = {
     blob: { blob: {} },
-    chat: { agent: true },
+    chat: {
+      agent: host === "netlify" || host === "deno" ? { invocations: false } : true,
+      ...(host === "netlify" ? { queue: false, workflow: false } : {}),
+    },
     db: { database: true },
     env: {
       env: {
@@ -139,6 +144,6 @@ export default defineConfig(async ({ mode }) => {
     appType: "custom" as const,
     build: { outDir: "dist/client" },
     nitro: { serverEntry: `./${input}` },
-    plugins: [vitehub({ host: "node", ...features[buildMode] })],
+    plugins: [vitehub(features[buildMode])],
   }
 })

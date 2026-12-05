@@ -71,6 +71,71 @@ describe("owner-plugins", () => {
     expect(run.result.followUps).toContainEqual(expect.objectContaining({ line: 4, message: expect.stringContaining("already sets `kv`") }))
   })
 
+  it("removes a whole wrapped item and keeps a grouped argument", async () => {
+    const { config } = await migrateConfig([
+      `import { hubKV } from "@vite-hub/kv/vite"`,
+      `import { vitehub } from "vite-hub"`,
+      `export default { plugins: [vitehub(), (hubKV((0, { driver: "redis" })) as unknown)] }`,
+    ].join("\n"))
+    expect(config).toBe(`import { vitehub } from "vite-hub"\nexport default { plugins: [vitehub({ kv: (0, { driver: "redis" }) })] }`)
+  })
+
+  it("does not introduce a second vitehub() when the existing result is indirect", async () => {
+    const source = [
+      `import { hubKV } from "@vite-hub/kv/vite"`,
+      `import { vitehub as framework } from "vite-hub"`,
+      `const hostPlugins = framework({ host: "cloudflare" })`,
+      `export default { plugins: [hostPlugins, hubKV()] }`,
+    ].join("\n")
+    const { config, run } = await migrateConfig(source)
+    expect(config).toBe(source)
+    expect(run.result.followUps[0]?.message).toContain("existing `vitehub()` configuration")
+  })
+
+  it("uses a fresh binding when vitehub is already a local name", async () => {
+    const { config } = await migrateConfig([
+      `import { hubKV } from "@vite-hub/kv/vite"`,
+      `const vitehub = { driver: "redis" }`,
+      `export default { plugins: [hubKV(vitehub)] }`,
+    ].join("\n"))
+    expect(config).toContain(`import { vitehub as vitehub2 } from "vite-hub"`)
+    expect(config).toContain(`plugins: [vitehub2({ kv: vitehub })]`)
+  })
+
+  it.each([
+    `...[kvPlugin({ driver: "redis" })]`,
+    `kvPlugin({ driver: "redis" })`,
+    `makeKV()`,
+  ])("retains imports used by surviving references: %s", async (item) => {
+    const { config } = await migrateConfig([
+      `import { hubKV as kvPlugin } from "@vite-hub/kv/vite"`,
+      ...(item === "makeKV()" ? [`const makeKV = kvPlugin`] : []),
+      `export default { plugins: [kvPlugin(), ${item}] }`,
+    ].join("\n"))
+    expect(config).toContain(`import { hubKV as kvPlugin } from "@vite-hub/kv/vite"`)
+    expect(config).toContain(`plugins: [vitehub({ kv: true }), ${item}]`)
+  })
+
+  it("preserves a static Cloudflare Nitro preset", async () => {
+    const { config } = await migrateConfig([
+      `import { hubQueue } from "@vite-hub/queue/vite"`,
+      `export default { nitro: { preset: "cloudflare-module" }, plugins: [hubQueue()] }`,
+    ].join("\n"))
+    expect(config).toContain(`nitro: { preset: "cloudflare-module" }, plugins: [vitehub({ host: "cloudflare", queue: true })]`)
+  })
+
+  it.each([
+    ["hubQueue", "queue", "", `nitro: { preset: process.env.NITRO_PRESET }, `, "cannot preserve the Nitro preset"],
+    ["hubQueue", "queue", `{ driver: "vercel" }`, `nitro: { preset: "netlify" }, `, "does not support Queue on Netlify"],
+    ["hubRateLimit", "rate-limit", `{ namespace: "existing" }`, `nitro: { preset: "cloudflare-module" }, `, "sets the Rate Limit namespace"],
+    ["hubForms", "forms", "", "", "can require Database"],
+  ])("leaves %s intact when the migration could change behavior", async (name, pkg, args, settings, reason) => {
+    const source = `import { ${name} } from "@vite-hub/${pkg}/vite"\nexport default { ${settings}plugins: [${name}(${args})] }\n`
+    const { config, run } = await migrateConfig(source)
+    expect(config).toBe(source)
+    expect(run.result.followUps[0]?.message).toContain(reason)
+  })
+
   it("reports owner plugins in nuxt.config", async () => {
     const source = `import { hubKV } from "@vite-hub/kv/vite"\n\nexport default defineNuxtConfig({ vite: { plugins: [hubKV()] } })\n`
     const { run, config } = await migrateConfig(source, "nuxt.config.ts")
