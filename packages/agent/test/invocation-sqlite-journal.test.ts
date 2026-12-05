@@ -376,38 +376,6 @@ describe("SQLite invocation journal", () => {
     expect((await client.execute("SELECT count(*) AS count FROM vitehub_agent_invocations_observations")).rows[0]?.count).toBe(0)
   })
 
-  it("reads and continues records written in the previous format", async () => {
-    await client.execute(`CREATE TABLE vitehub_agent_invocations (
-      sequence INTEGER PRIMARY KEY AUTOINCREMENT,
-      id TEXT NOT NULL UNIQUE,
-      status TEXT NOT NULL,
-      agent_name TEXT NOT NULL DEFAULT '',
-      search TEXT,
-      search_version INTEGER NOT NULL DEFAULT 0,
-      summary TEXT,
-      capability_ids TEXT,
-      updated_at TEXT NOT NULL DEFAULT '',
-      record TEXT NOT NULL
-    )`)
-    const legacy = { ...invocation("legacy", { observations: [step(1), step(2)] }), updatedAt: at(2) }
-    const { observations: _observations, ...summary } = legacy
-    await client.execute({
-      args: [legacy.id, legacy.status, "review", JSON.stringify(summary), legacy.updatedAt, JSON.stringify(legacy)],
-      sql: `INSERT INTO vitehub_agent_invocations (id, status, agent_name, search, search_version, summary, updated_at, record)
-        VALUES (?, ?, ?, NULL, 0, ?, ?, ?)`,
-    })
-    const store = createLibsqlAgentInvocationStore({ client, maxAge: false, maxRecords: false })
-    expect(withoutCursor(await store.get("legacy"))).toEqual(legacy)
-    expect((await store.list({ search: "step 2" })).invocations.map(entry => entry.id)).toEqual(["legacy"])
-
-    await store.update("legacy", { observation: step(3), timestamp: at(3) })
-    const row = (await client.execute("SELECT json_array_length(record, '$.observations') AS count FROM vitehub_agent_invocations WHERE id = 'legacy'")).rows[0]
-    expect(row?.count).toBe(2)
-    expect((await store.get("legacy"))?.observations.map(observation => observation.sequence)).toEqual([1, 2, 3])
-    await store.update("legacy", { status: "completed", timestamp: at(4) })
-    expect((await client.execute("SELECT json_array_length(record, '$.observations') AS count FROM vitehub_agent_invocations WHERE id = 'legacy'")).rows[0]?.count).toBe(3)
-  })
-
   it("matches the memory store for appends, reordering, eviction, and terminal evidence", async () => {
     const limits = { ...observationLimits(), maxCount: 6 }
     const create = invocation("run", { observationLimits: limits, observations: [step(2)] })

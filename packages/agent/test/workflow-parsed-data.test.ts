@@ -28,7 +28,7 @@ afterEach(() => {
 })
 
 describe("durable Agent data handoff", () => {
-  it.each((["legacy", "restored-caller", "runtime-owned"] as const).flatMap(source =>
+  it.each((["restored-caller", "runtime-owned"] as const).flatMap(source =>
     [false, true].map(resolvedInvoker => ({ source, resolvedInvoker })),
   ))("preserves $source signal provenance through durable dispatch with resolved invoker $resolvedInvoker", async ({ source, resolvedInvoker }) => {
     const invocations = defineAgentInvocations({ metadataContent: ["input.prompt"], store: createMemoryAgentInvocationStore() })
@@ -51,13 +51,12 @@ describe("durable Agent data handoff", () => {
     })
     const baseInput = { ...(source === "runtime-owned" ? { abortSignal: new AbortController().signal } : {}), prompt: "Original request." }
     const input = resolvedInvoker ? withResolvedAgentInvokerInput(baseInput, { id: "owner", kind: "person" }) : baseInput
-    if (source !== "legacy") markAgentInvocationCallerAbortSignal(input, source === "restored-caller")
+    markAgentInvocationCallerAbortSignal(input, source === "restored-caller")
     await startAgentInvocation(createAgent(), { memo: vi.fn(), runtime: "unknown", waitUntil: vi.fn() }, input)
     if (!payload) throw new Error("Expected the dispatched Workflow payload.")
     expect(payload.input).not.toHaveProperty("abortSignal")
     expect(payload.callerAbortSignal).toBe(source === "restored-caller")
-    expect(payload.resolvedInvoker === true).toBe(resolvedInvoker)
-    if (source === "legacy") delete payload.callerAbortSignal
+    expect(payload.resolvedInvokerReplay !== undefined).toBe(resolvedInvoker)
     await expect(runAgentWorkflowDefinition(createAgent(), {
       id: `signal-${source}`, name: `signal-${source}`, payload, provider: "openworkflow",
     }, async (agent, context, restoredInput) => {
@@ -69,22 +68,20 @@ describe("durable Agent data handoff", () => {
     const record = await invocations.get(summary.id)
     if (!record) throw new Error("Expected the worker Invocation record.")
     const start = record.observations.find(observation => observation.name === "agent.invocation.start")
-    expect(start?.attributes?.["input.hasAbortSignal"]).toBe(source === "legacy" ? undefined : source === "restored-caller")
+    expect(start?.attributes?.["input.hasAbortSignal"]).toBe(source === "restored-caller")
     if (resolvedInvoker) {
       expect(start?.attributes).toMatchObject({ "input.hasInvoker": false, "input.hasContext": false, "input.hasResolvedInvoker": true })
-      expect(agentInvocationRerunInput(record)).toEqual({ available: false, reason: source === "legacy" ? "replay-metadata-unavailable" : "input-has-invoker" })
+      expect(agentInvocationRerunInput(record)).toEqual({ available: false, reason: "input-has-invoker" })
     }
     const signalRecord = { observations: record.observations.map(observation => observation.name === "agent.invocation.start"
       ? { ...observation, attributes: { ...observation.attributes, "input.hasRunMetadata": false, "input.hasInvoker": false, "input.hasResolvedInvoker": false, "input.hasContext": false } }
       : observation) }
-    expect(agentInvocationRerunInput(signalRecord)).toEqual(source === "legacy"
-      ? { available: false, reason: "replay-metadata-unavailable" }
-      : source === "restored-caller"
-        ? { available: false, reason: "input-has-abort-signal" }
-        : { available: true, prompt: "Original request." })
+    expect(agentInvocationRerunInput(signalRecord)).toEqual(source === "restored-caller"
+      ? { available: false, reason: "input-has-abort-signal" }
+      : { available: true, prompt: "Original request." })
   })
 
-  it.each(["profile", "invoker", "custom", "legacy"])("preserves prepared %s caller provenance through serialized Workflow dispatch", async source => {
+  it.each(["profile", "invoker", "custom"])("preserves prepared %s caller provenance through serialized Workflow dispatch", async source => {
     const invocations = defineAgentInvocations({ metadataContent: ["input.prompt"], store: createMemoryAgentInvocationStore() })
     const createAgent = () => defineAgent({
       driver: { run: () => "completed" }, invocations,
@@ -107,7 +104,6 @@ describe("durable Agent data handoff", () => {
     } }, { id: "request-owner", kind: "user" })
     await startAgentInvocation(createAgent(), { memo: vi.fn(), runtime: "unknown", waitUntil: vi.fn() }, input)
     if (!payload) throw new Error("Expected a dispatched Workflow payload.")
-    if (source === "legacy") delete payload.resolvedInvokerReplay
     await expect(runAgentWorkflowDefinition(createAgent(), {
       id: "prepared-profile", name: "prepared-profile", payload, provider: "openworkflow",
     }, runAgentInline)).resolves.toBe("completed")
@@ -117,7 +113,7 @@ describe("durable Agent data handoff", () => {
     if (!record) throw new Error("Expected the worker record.")
     expect(record.observations.find(observation => observation.name === "agent.invocation.start")?.attributes).toMatchObject({
       "agent.invoker.profile.id": "reviewer",
-      "input.hasInvoker": ["invoker", "legacy"].includes(source),
+      "input.hasInvoker": source === "invoker",
       "input.hasContext": source !== "profile",
       "input.hasResolvedInvoker": false,
     })
@@ -308,15 +304,15 @@ describe("durable Agent data handoff", () => {
     expect(run).toHaveBeenCalledOnce()
   })
 
-  it("validates older payloads and ignores caller-supplied input context", async () => {
+  it("validates payloads without parsed data and ignores caller-supplied input context", async () => {
     const validate = vi.fn((value: string) => Number(value))
     const data = v.object({ count: v.pipe(v.string(), v.transform(validate)) })
     const agent = defineAgent({ data, driver: { run: ({ input }) => input.data }, runtime: false })
     const marker = "vitehub.agent.workflow.parsedInputData"
     const input = { context: { [marker]: true }, data: { count: "3" } }
     const result = await runAgentWorkflowDefinition(agent, {
-      id: "legacy-data",
-      name: "legacy-data",
+      id: "unparsed-data",
+      name: "unparsed-data",
       payload: { input },
       provider: "cloudflare",
     }, async (definition, context, workflowInput) => {
@@ -440,7 +436,7 @@ describe("durable Agent data handoff", () => {
         input: { data: parsedData, context: { channel: { meta: { label: "parsed" } } } },
         parsedInputData: true,
         ...(restoration !== "invoker" ? { parsedMessageMeta: { revision: "data-v1" } } : {}),
-        ...(restoration !== "metadata" ? { resolvedInvoker: true } : {}),
+        ...(restoration !== "metadata" ? { resolvedInvokerReplay: { hasContext: false, hasInvoker: false } } : {}),
       },
       provider: "cloudflare",
     }, runAgentInline)

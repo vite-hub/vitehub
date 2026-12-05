@@ -55,6 +55,7 @@ export interface AgentWorkflowInvocationPayload<CALL_OPTIONS = unknown> {
   agentIdentity?: AgentHostIdentity
   capabilities?: Record<string, boolean>
   input?: AgentRunInput<CALL_OPTIONS>
+  /** Whether the caller passed an abortSignal. A recovery payload leaves it out. */
   callerAbortSignal?: boolean
   invocationRecovery?: {
     agentName?: string
@@ -65,7 +66,7 @@ export interface AgentWorkflowInvocationPayload<CALL_OPTIONS = unknown> {
   requestUrl?: string
   parsedInputData?: boolean
   parsedMessageMeta?: ParsedAgentMessageMetaState
-  resolvedInvoker?: boolean
+  /** Set when the input had a resolved Invoker. */
   resolvedInvokerReplay?: ReturnType<typeof agentInvokerInputReplayProvenance>
   run?: Partial<AgentRunMetadata>
   trace?: AgentRuntimeContext["trace"]
@@ -403,14 +404,13 @@ export async function runAgentWorkflowDefinition<TRuntimeConfig extends AgentRun
     }
     const derivedInvokerNeedsResolution = payload.parsedMessageMeta?.derivedInvoker
       && !hasParsedAgentMessageMeta(agent, restoredWorkflowInput, runtimeContext.run)
-    if (payload.resolvedInvoker && !derivedInvokerNeedsResolution) {
+    if (payload.resolvedInvokerReplay && !derivedInvokerNeedsResolution) {
       restoredWorkflowInput = restoreResolvedAgentInvokerInput(restoredWorkflowInput, payload.resolvedInvokerReplay)
     }
     if (payload.parsedInputData === true) {
       markParsedAgentWorkflowInput(restoredWorkflowInput, agent)
     }
-    markAgentInvocationCallerAbortSignal(restoredWorkflowInput,
-      typeof payload.callerAbortSignal === "boolean" ? payload.callerAbortSignal : undefined)
+    markAgentInvocationCallerAbortSignal(restoredWorkflowInput, payload.callerAbortSignal === true)
     const inlineResult = await runAgentInline(
       agent,
       runtimeContext,

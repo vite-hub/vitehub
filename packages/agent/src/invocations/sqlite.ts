@@ -151,9 +151,8 @@ function capabilityIdsProjection(table: string) {
 }
 
 function triggeredByProjection() {
-  const source = "CASE WHEN json_valid(summary) THEN summary ELSE record END"
-  return `CASE WHEN json_type(${source}, '$.annotations.triggeredBy') = 'text'
-    THEN json_extract(${source}, '$.annotations.triggeredBy') END`
+  return `CASE WHEN json_type(summary, '$.annotations.triggeredBy') = 'text'
+    THEN json_extract(summary, '$.annotations.triggeredBy') END`
 }
 
 function journalSchema(table: string) {
@@ -194,65 +193,17 @@ function journalSchema(table: string) {
       `CREATE TABLE IF NOT EXISTS ${table}_schema (id INTEGER PRIMARY KEY CHECK (id = 1), fingerprint TEXT NOT NULL)`,
     ],
     triggers: [
-      `CREATE TRIGGER IF NOT EXISTS ${table}_capability_ids_update_v2
-        AFTER UPDATE OF record ON ${table}
-        WHEN NEW.capability_ids IS NOT NULL
-        BEGIN
-          UPDATE ${table} SET capability_ids = NULL WHERE sequence = NEW.sequence;
-        END`,
-      `CREATE TRIGGER IF NOT EXISTS ${table}_legacy_updated_at_insert
-        AFTER INSERT ON ${table}
-        WHEN NEW.updated_at = '' OR NEW.updated_at IS NULL
-        BEGIN
-          UPDATE ${table} SET updated_at = COALESCE(json_extract(NEW.record, '$.updatedAt'), '') WHERE sequence = NEW.sequence;
-        END`,
-      `CREATE TRIGGER IF NOT EXISTS ${table}_legacy_lifecycle_update_v2
-        AFTER UPDATE OF record ON ${table}
-        WHEN NEW.updated_at IS OLD.updated_at
-        BEGIN
-          UPDATE ${table} SET
-            status = COALESCE(json_extract(NEW.record, '$.status'), NEW.status),
-            updated_at = COALESCE(json_extract(NEW.record, '$.updatedAt'), '')
-          WHERE sequence = NEW.sequence;
-        END`,
-      `CREATE TRIGGER IF NOT EXISTS ${table}_stale_legacy_search_update_v2
+      `CREATE TRIGGER IF NOT EXISTS ${table}_stale_search_update
         AFTER UPDATE OF search, record ON ${table}
         WHEN NEW.search_version = OLD.search_version AND NEW.search_version <> 0
         BEGIN
           UPDATE ${table} SET search_version = 0 WHERE sequence = NEW.sequence;
-        END`,
-      `CREATE TRIGGER IF NOT EXISTS ${table}_legacy_summary_insert
-        AFTER INSERT ON ${table}
-        WHEN NEW.summary IS NULL
-        BEGIN
-          UPDATE ${table} SET summary = CASE WHEN json_valid(NEW.record)
-            THEN json_remove(NEW.record, '$.observations') END WHERE sequence = NEW.sequence;
-        END`,
-      `CREATE TRIGGER IF NOT EXISTS ${table}_legacy_summary_update
-        AFTER UPDATE OF record ON ${table}
-        WHEN NEW.summary IS OLD.summary
-        BEGIN
-          UPDATE ${table} SET summary = CASE WHEN json_valid(NEW.record)
-            THEN json_remove(NEW.record, '$.observations') END WHERE sequence = NEW.sequence;
-        END`,
-      `CREATE INDEX IF NOT EXISTS ${table}_missing_updated_at_sequence
-        ON ${table} (sequence) WHERE updated_at = '' OR updated_at IS NULL`,
-      `CREATE TRIGGER IF NOT EXISTS ${table}_refresh_legacy_claim
-        AFTER UPDATE OF expires_at ON ${claimsTable}
-        WHEN NEW.claimed_at = OLD.claimed_at AND NEW.claim_token = OLD.claim_token
-        BEGIN
-          UPDATE ${claimsTable}
-          SET claimed_at = CAST(unixepoch('subsec') * 1000 AS INTEGER), claim_token = lower(hex(randomblob(16)))
-          WHERE id = NEW.id;
         END`,
     ],
     indexes: [
       `CREATE INDEX IF NOT EXISTS ${table}_status_sequence ON ${table} (status, sequence DESC)`,
       `CREATE INDEX IF NOT EXISTS ${table}_status_updated_at ON ${table} (status, updated_at)`,
       `CREATE INDEX IF NOT EXISTS ${table}_agent_name_sequence ON ${table} (agent_name, sequence DESC)`,
-      `CREATE INDEX IF NOT EXISTS ${table}_legacy_agent_name_sequence
-        ON ${table} (json_extract(record, '$.agentName'), sequence DESC)
-        WHERE agent_name IS NULL OR agent_name = ''`,
       `CREATE INDEX IF NOT EXISTS ${table}_agent_name_capability_ids
         ON ${table} (agent_name, capability_ids) WHERE capability_ids IS NOT NULL`,
       `CREATE INDEX IF NOT EXISTS ${table}_sequence_capability_ids
@@ -661,8 +612,7 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
     await initialize()
     const result = await client.execute({
       args: [id],
-      sql: `SELECT sequence, COALESCE(summary, CASE WHEN json_valid(record)
-        THEN json_remove(record, '$.observations') END) AS summary FROM ${table} WHERE id = ? LIMIT 1`,
+      sql: `SELECT sequence, summary FROM ${table} WHERE id = ? LIMIT 1`,
     })
     const row = result.rows[0]
     return row ? deserializeSummary(row.summary, row.sequence) : undefined
@@ -939,8 +889,8 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
       }
       const agentName = listOptions.agentName?.trim()
       if (agentName) {
-        filters.push("(agent_name = ? OR ((agent_name IS NULL OR agent_name = '') AND json_extract(record, '$.agentName') = ?))")
-        args.push(agentName, agentName)
+        filters.push("agent_name = ?")
+        args.push(agentName)
       }
       const capabilityId = listOptions.capabilityId?.trim()
       if (capabilityId) {
@@ -961,7 +911,7 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
       }
       const triggeredBy = listOptions.triggeredBy?.trim()
       if (triggeredBy) {
-        filters.push("json_type(CASE WHEN json_valid(summary) THEN summary ELSE record END, '$.annotations.triggeredBy') = 'text' AND trim(json_extract(CASE WHEN json_valid(summary) THEN summary ELSE record END, '$.annotations.triggeredBy'), ?) = ?")
+        filters.push("json_type(summary, '$.annotations.triggeredBy') = 'text' AND trim(json_extract(summary, '$.annotations.triggeredBy'), ?) = ?")
         args.push(sqlTrimWhitespace, triggeredBy)
       }
       if (search) {
@@ -974,8 +924,7 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
       const selectedTable = capabilityId && updatedSince === undefined ? `${table} INDEXED BY ${table}_sequence_capability_ids` : table
       const result = await client.execute({
         args,
-        sql: `SELECT sequence, COALESCE(summary, CASE WHEN json_valid(record)
-          THEN json_remove(record, '$.observations') END) AS summary
+        sql: `SELECT sequence, summary
           FROM ${selectedTable}${updatedSince === undefined
             ? `${where} ORDER BY sequence DESC LIMIT ?`
             : ` WHERE sequence IN (SELECT sequence FROM ${table}${where} ORDER BY sequence DESC LIMIT ?) ORDER BY sequence DESC`}`,
@@ -991,26 +940,14 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
     },
     async listAgentNames() {
       await initialize()
-      const result = await client.execute(`SELECT DISTINCT name FROM (
-        SELECT agent_name AS name FROM ${table} WHERE agent_name <> ''
-        UNION ALL
-        SELECT json_extract(record, '$.agentName') AS name FROM ${table}
-          WHERE agent_name IS NULL OR agent_name = ''
-      ) WHERE typeof(name) = 'text' AND name <> '' ORDER BY name`)
-      return result.rows.flatMap((row) => {
-        return typeof row.name === "string" ? [row.name] : []
-      })
+      const result = await client.execute(`SELECT DISTINCT agent_name FROM ${table} WHERE agent_name <> '' ORDER BY agent_name`)
+      return result.rows.flatMap(row => typeof row.agent_name === "string" ? [row.agent_name] : [])
     },
     async listCapabilityIds(agentName) {
       await initialize()
       const selectedAgent = agentName?.trim()
-      const args: string[] = []
-      if (selectedAgent) {
-        args.push(selectedAgent, selectedAgent)
-      }
-      const filter = selectedAgent
-        ? "(agent_name = ? OR ((agent_name IS NULL OR agent_name = '') AND json_extract(record, '$.agentName') = ?))"
-        : "1 = 1"
+      const args = selectedAgent ? [selectedAgent] : []
+      const filter = selectedAgent ? "agent_name = ?" : "1 = 1"
       await write(async () => await retrySqliteBusy(async () => await executeWrite({
         args,
         sql: `UPDATE ${table} SET capability_ids = ${capabilityIdsProjection(table)}
@@ -1018,13 +955,11 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
       })))
       const rows = selectedAgent
         ? `SELECT capability_ids AS ids FROM ${table} WHERE agent_name = ? AND capability_ids IS NOT NULL
-          UNION ALL SELECT ${capabilityIdsProjection(table)} FROM ${table} WHERE agent_name = ? AND capability_ids IS NULL
-          UNION ALL SELECT COALESCE(capability_ids, ${capabilityIdsProjection(table)}) FROM ${table}
-            WHERE (agent_name IS NULL OR agent_name = '') AND json_extract(record, '$.agentName') = ?`
+          UNION ALL SELECT ${capabilityIdsProjection(table)} FROM ${table} WHERE agent_name = ? AND capability_ids IS NULL`
         : `SELECT capability_ids AS ids FROM ${table} WHERE capability_ids IS NOT NULL
           UNION ALL SELECT ${capabilityIdsProjection(table)} FROM ${table} WHERE capability_ids IS NULL`
       const result = await client.execute({
-        args: selectedAgent ? [selectedAgent, selectedAgent, selectedAgent] : [],
+        args: selectedAgent ? [selectedAgent, selectedAgent] : [],
         sql: `SELECT DISTINCT capability.value AS capability_id
           FROM (${rows}) AS invocation, json_each(invocation.ids) AS capability ORDER BY capability_id`,
       })
@@ -1038,13 +973,9 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
       const triggeredBy = triggeredByProjection()
       const labels = `SELECT ${triggeredBy} AS triggered_by FROM ${table} INDEXED BY ${table}_triggered_by_agent_name
         WHERE ${triggeredBy} IS NOT NULL`
-      const rows = selectedAgent
-        ? `${labels} AND agent_name = ?
-          UNION ALL SELECT ${triggeredBy} FROM ${table}
-            WHERE (agent_name IS NULL OR agent_name = '') AND json_extract(record, '$.agentName') = ?`
-        : labels
+      const rows = selectedAgent ? `${labels} AND agent_name = ?` : labels
       const result = await client.execute({
-        args: selectedAgent ? [selectedAgent, selectedAgent] : [],
+        args: selectedAgent ? [selectedAgent] : [],
         sql: `SELECT DISTINCT triggered_by FROM (${rows}) WHERE trim(triggered_by) <> '' ORDER BY triggered_by`,
       })
       return result.rows.flatMap(row => typeof row.triggered_by === "string" ? [row.triggered_by] : [])

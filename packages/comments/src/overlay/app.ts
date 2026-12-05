@@ -1,4 +1,3 @@
-import { mountViteHubPageAccount } from "@vite-hub/internal/runtime/page-account"
 import { viteHubPageToolsQuery } from "@vite-hub/internal/runtime/page-tools-shared"
 import { CommentLayer, CommentPanel, CommentSelectionBar } from "@vite-hub/ui/comments"
 import { useComments } from "@vite-hub/ui/headless"
@@ -672,7 +671,7 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
       const theme = () => {
         panelHost.classList.toggle("dark", dark())
         target.classList.toggle("dark", dark())
-        opened.syncColorScheme?.()
+        opened.syncColorScheme()
       }
       theme()
       const themes = new MutationObserver(theme)
@@ -843,19 +842,7 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
       }, { immediate: true })
       watch(() => state.counts.value.open, () => tick.value++)
       const menuItems = computed(collectMenuItems)
-      if (context?.menu) watch(menuItems, items => context.menu(items), { immediate: true })
-      const LegacyMenu = defineComponent({
-        setup() {
-          const bar = ref<HTMLElement>()
-          const lifetime = new AbortController()
-          onMounted(() => {
-            const menu = mountViteHubPageAccount({ bar: bar.value!, pill: context?.bar.parentElement ?? null, items: () => [menuItems.value], signal: lifetime.signal })
-            watch(menuItems, menu.update)
-          })
-          onBeforeUnmount(() => lifetime.abort())
-          return () => h("span", { ref: bar, "data-slot": "legacy-comments-menu" })
-        },
-      })
+      if (context) watch(menuItems, items => context.menu(items), { immediate: true })
       let cursorList: { element: HTMLElement; motion: MotionList } | undefined
       const moveCursors = () => {
         const element = cursorLayer.value
@@ -940,7 +927,7 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
             }, { status: delivery, actions: threadActions, "list-actions": listActions })))
           }
         }
-        if (pageCan.value?.read && options.toolbar) nodes.push(h(Teleport, { to: options.toolbar }, toolbar(context?.menu ? null : h(LegacyMenu))))
+        if (pageCan.value?.read && options.toolbar) nodes.push(h(Teleport, { to: options.toolbar }, toolbar()))
         if (naming.value) nodes.push(h(NameCard))
         const current = toast.value
         nodes.push(h("section", { role: "region", "aria-label": "Comments notifications" }, h("ol", { class: "toasts" }, current
@@ -993,7 +980,7 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
     ])
   }
 
-  function toolbar(legacyMenu: VNode | null): VNode {
+  function toolbar(): VNode {
     void tick.value
     if (marking.value) return markerToolbar()
     const people = showPresence ? others(room?.people() ?? [], me.value?.id) : []
@@ -1038,7 +1025,6 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
           ]))
         : null,
       avatars.length > 0 ? h("span", { "aria-label": peopleLabel, class: "people" }, avatars) : null,
-      legacyMenu,
     ])
   }
 

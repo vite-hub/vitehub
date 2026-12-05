@@ -1502,7 +1502,7 @@ async function resumeInterruptedChatInvocations(
       })
       if (!claimed) return
       const accepted = await resumeInterruptedChatInvocation({
-        adapter, adapterName, agent, agentName, chat, chatOptions, record, waitUntil: context.waitUntil,
+        adapter, agent, agentName, chat, chatOptions, record, waitUntil: context.waitUntil,
         async persistNotice(messageId) {
           record.recoveryNoticeId = messageId
           await updateInterruptedChatIndex(state.state, state.titleKeyPrefix, (current) => {

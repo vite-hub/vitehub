@@ -63,30 +63,7 @@ describe("SQLite invocation Capability projection", () => {
     expect(await journal.listCapabilityIds!()).toEqual(["first", "other", "second"])
   })
 
-  it("invalidates cached IDs for older writers", async () => {
-    const journal = store()
-    await journal.list()
-    const legacy = invocation("legacy", { observations: [observation("legacy-only")] })
-    await client.execute({ args: [legacy.id, legacy.status, JSON.stringify(legacy)], sql: "INSERT INTO vitehub_agent_invocations (id, status, record) VALUES (?, ?, ?)" })
-    expect(await journal.listCapabilityIds!("review")).toEqual(["legacy-only"])
-    await client.execute({
-      args: [JSON.stringify({ ...legacy, observations: [observation("replacement")] })],
-      sql: "UPDATE vitehub_agent_invocations SET record = ? WHERE id = 'legacy'",
-    })
-    expect(await projection("legacy")).toBeNull()
-    expect(await journal.listCapabilityIds!("review")).toEqual(["replacement"])
-    await client.execute("DELETE FROM vitehub_agent_invocations WHERE id = 'legacy'")
-    expect(await journal.listCapabilityIds!()).toEqual([])
-  })
-
-  it("reads filter values from indexes when legacy tables store them after record", async () => {
-    await client.execute(`CREATE TABLE vitehub_agent_invocations (
-      sequence INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE,
-      status TEXT NOT NULL, record TEXT NOT NULL, search TEXT, agent_name TEXT,
-      search_version INTEGER NOT NULL DEFAULT 0, updated_at TEXT, summary TEXT, capability_ids TEXT
-    )`)
-    const unnamed = invocation("unnamed", { annotations: { triggeredBy: "Legacy" }, observations: [observation("legacy-only")] })
-    await client.execute({ args: [unnamed.id, unnamed.status, JSON.stringify(unnamed)], sql: "INSERT INTO vitehub_agent_invocations (id, status, record, agent_name) VALUES (?, ?, ?, '')" })
+  it("reads filter values from indexes", async () => {
     const journal = store()
     await journal.create(invocation("review", { annotations: { triggeredBy: " Alice " }, observations: [observation("first")] }))
     await journal.create(invocation("other", { agentName: "other", annotations: { triggeredBy: "Bob" }, capabilityIds: ["other"] }))
@@ -98,10 +75,10 @@ describe("SQLite invocation Capability projection", () => {
       return await execute(statement)
     })
 
-    expect(await journal.listCapabilityIds!("review")).toEqual(["first", "legacy-only"])
-    expect(await journal.listCapabilityIds!()).toEqual(["first", "legacy-only", "other"])
-    expect(await journal.listTriggeredBy!("review")).toEqual([" Alice ", "Legacy"])
-    expect(await journal.listTriggeredBy!()).toEqual([" Alice ", "Bob", "Legacy"])
+    expect(await journal.listCapabilityIds!("review")).toEqual(["first"])
+    expect(await journal.listCapabilityIds!()).toEqual(["first", "other"])
+    expect(await journal.listTriggeredBy!("review")).toEqual([" Alice "])
+    expect(await journal.listTriggeredBy!()).toEqual([" Alice ", "Bob"])
 
     const plans = await Promise.all(statements.map(async sql => (await execute({
       args: sql.includes("?") ? Array.from({ length: sql.split("?").length - 1 }, () => "review") : [],

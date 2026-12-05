@@ -2,7 +2,7 @@ import { createMessage } from "../src/messages.ts"
 import { describe, expect, it, vi } from "vitest"
 import * as v from "valibot"
 import { agentInvocationCallerAbortSignal, markAgentInvocationCallerAbortSignal } from "../src/internal/invocation-input.ts"
-import { portableResolvedAgentInvokerInput, restoreResolvedAgentInvokerInput, withResolvedAgentInvokerInput } from "../src/invoker.ts"
+import { agentInvokerInputReplayProvenance, portableResolvedAgentInvokerInput, restoreResolvedAgentInvokerInput, withResolvedAgentInvokerInput } from "../src/invoker.ts"
 
 import { agentInvocationRerunInput, defineAgent, defineCapability, startAgentInvocation } from "../src/index.ts"
 import { runAgentWithContext } from "../src/internal/agent-run.ts"
@@ -281,7 +281,7 @@ describe("agentInvocationRerunInput", () => {
 
   it.each([false, true])("preserves a selected profile for a prepared invoker with portable restore %s", async portable => {
     let input = withResolvedAgentInvokerInput({ context: { invokerProfileId: "reviewer" }, prompt: "Hi" }, { id: "request-owner", kind: "user" })
-    if (portable) input = restoreResolvedAgentInvokerInput(portableResolvedAgentInvokerInput(input))
+    if (portable) input = restoreResolvedAgentInvokerInput(portableResolvedAgentInvokerInput(input), agentInvokerInputReplayProvenance(input))
     const record = await journaled(input)
     expect(record.observations.find(observation => observation.name === "agent.invocation.start")?.attributes)
       .toMatchObject({ "input.hasInvoker": false, "input.hasContext": false, "input.hasResolvedInvoker": false })
@@ -435,10 +435,11 @@ describe("agentInvocationRerunInput", () => {
   })
 
   it("retains restored invokers after the selected profile is removed", async () => {
-    const input = restoreResolvedAgentInvokerInput(portableResolvedAgentInvokerInput(withResolvedAgentInvokerInput(
+    const prepared = withResolvedAgentInvokerInput(
       { context: { invokerProfileId: "removed-profile" }, prompt: "Hi" },
       { id: "resolved-user", kind: "user" },
-    )))
+    )
+    const input = restoreResolvedAgentInvokerInput(portableResolvedAgentInvokerInput(prepared), agentInvokerInputReplayProvenance(prepared))
     const record = await journaled(input)
     expect(record.observations.find(observation => observation.name === "agent.invocation.start")?.attributes)
       .toMatchObject({

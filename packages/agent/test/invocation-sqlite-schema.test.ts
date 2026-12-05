@@ -106,7 +106,7 @@ describe("SQLite Agent Invocation schema setup", () => {
   it.each([false, true])("opens an unmarked read-only journal only if its schema is current (missing index: %s)", async (missingIndex) => {
     const writer = createLibsqlAgentInvocationStore({ client, maxAge: false, maxRecords: false })
     await writer.create({
-      agentName: "review", createdAt: timestamp, id: "legacy", observations: [], status: "completed", traceId: "trace", updatedAt: timestamp,
+      agentName: "review", createdAt: timestamp, id: "done", observations: [], status: "completed", traceId: "trace", updatedAt: timestamp,
     })
     await client.execute("DROP TABLE vitehub_agent_invocations_schema")
     if (missingIndex) await client.execute("DROP INDEX vitehub_agent_invocations_status_sequence")
@@ -117,8 +117,8 @@ describe("SQLite Agent Invocation schema setup", () => {
       await expect(reader.open()).rejects.toMatchObject({ code: "SQLITE_READONLY" })
     }
     else {
-      expect(await reader.get("legacy")).toMatchObject({ id: "legacy" })
-      expect((await reader.list()).invocations.map(invocation => invocation.id)).toEqual(["legacy"])
+      expect(await reader.get("done")).toMatchObject({ id: "done" })
+      expect((await reader.list()).invocations.map(invocation => invocation.id)).toEqual(["done"])
       expect((await client.execute("SELECT name FROM sqlite_master WHERE name = 'vitehub_agent_invocations_schema'")).rows).toEqual([])
     }
   })

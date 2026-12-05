@@ -976,7 +976,7 @@ describe("Agent Invocations", () => {
     const timestamp = new Date().toISOString()
     try {
       for (const [index, store] of stores.entries()) {
-        for (const [record, agentName] of ["review", "support", "review", "legacy"].entries()) {
+        for (const [record, agentName] of ["review", "support", "review", "triage"].entries()) {
           await store.create({
             agentName,
             createdAt: timestamp,
@@ -987,17 +987,10 @@ describe("Agent Invocations", () => {
             updatedAt: timestamp,
           })
         }
-        if (index === 1) {
-          await client.execute({
-            args: [`${index}-3`],
-            sql: "UPDATE vitehub_agent_invocations SET agent_name = '' WHERE id = ?",
-          })
-        }
-
         await expect(defineAgentInvocations({ store }).listAgentNames()).resolves.toEqual([
-          "legacy",
           "review",
           "support",
+          "triage",
         ])
       }
     }
@@ -5667,19 +5660,6 @@ describe("Agent Invocations", () => {
       expect(agentQueryPlan.rows.map(row => String(row.detail))).toContainEqual(
         expect.stringContaining("vitehub_agent_invocations_agent_name_sequence"),
       )
-      const compatibleAgentQueryPlan = await readerClient.execute({
-        args: ["review", "review"],
-        sql: `EXPLAIN QUERY PLAN SELECT sequence, record FROM vitehub_agent_invocations
-          WHERE agent_name = ? OR ((agent_name IS NULL OR agent_name = '') AND json_extract(record, '$.agentName') = ?)
-          ORDER BY sequence DESC LIMIT 51`,
-      })
-      const compatibleAgentPlanDetails = compatibleAgentQueryPlan.rows.map(row => String(row.detail))
-      expect(compatibleAgentPlanDetails).toContainEqual(
-        expect.stringContaining("vitehub_agent_invocations_agent_name_sequence"),
-      )
-      expect(compatibleAgentPlanDetails).toContainEqual(
-        expect.stringContaining("vitehub_agent_invocations_legacy_agent_name_sequence"),
-      )
       const localeLowercase = vi.spyOn(String.prototype, "toLocaleLowerCase").mockImplementation(function (this: string) {
         return String(this).replaceAll("I", "ı").toLowerCase()
       })
@@ -6202,83 +6182,6 @@ describe("Agent Invocations", () => {
     }
   })
 
-  it("filters old-shape writes in fresh libSQL journals", async () => {
-    const directory = await mkdtemp(join(tmpdir(), "vitehub-agent-invocations-fresh-overlap-"))
-    const client = createClient({ url: `file:${join(directory, "invocations.sqlite")}` })
-    try {
-      const store = createLibsqlAgentInvocationStore({ client, maxAge: false, maxRecords: false })
-      await store.list()
-      await client.execute({
-        args: ["review completed", JSON.stringify({
-          agentName: "review",
-          createdAt: "2026-01-01T00:00:00.000Z",
-          id: "fresh-overlapping-legacy-writer",
-          observations: [{
-            attributes: { result: "fresh observation-only text" },
-            name: "legacy",
-            timestamp: "2026-01-01T00:00:00.000Z",
-            type: "run",
-          }],
-          status: "completed",
-          traceId: "fresh-overlapping-legacy-trace",
-          updatedAt: "2026-01-01T00:00:00.000Z",
-        })],
-        sql: "INSERT INTO vitehub_agent_invocations (id, status, search, record) VALUES ('fresh-overlapping-legacy-writer', 'completed', ?, ?)",
-      })
-
-      await expect(store.list({ agentName: "review" })).resolves.toMatchObject({
-        invocations: [expect.objectContaining({ id: "fresh-overlapping-legacy-writer" })],
-      })
-      await expect(store.list({ search: "fresh observation-only" })).resolves.toMatchObject({
-        invocations: [expect.objectContaining({ id: "fresh-overlapping-legacy-writer" })],
-      })
-      await expect(createLibsqlAgentInvocationStore({ client, maxAge: false, maxRecords: false }).list({ search: "fresh observation-only" }))
-        .resolves.toMatchObject({ invocations: [expect.objectContaining({ id: "fresh-overlapping-legacy-writer" })] })
-
-      await store.update("fresh-overlapping-legacy-writer", {
-        status: "running",
-        timestamp: "2026-01-01T00:01:00.000Z",
-      })
-      await client.execute({
-        args: ["review completed", JSON.stringify({
-          agentName: "review",
-          annotations: { writer: "legacy" },
-          createdAt: "2026-01-01T00:00:00.000Z",
-          id: "fresh-overlapping-legacy-writer",
-          observations: [{
-            attributes: { result: "updated observation-only text" },
-            name: "legacy",
-            timestamp: "2026-01-01T00:02:00.000Z",
-            type: "run",
-          }],
-          status: "completed",
-          traceId: "fresh-overlapping-legacy-trace",
-          updatedAt: "2026-01-01T00:02:00.000Z",
-        }), "fresh-overlapping-legacy-writer"],
-        sql: "UPDATE vitehub_agent_invocations SET search = ?, record = ? WHERE id = ?",
-      })
-      const overlappingUpdate = await client.execute(
-        "SELECT status, summary, updated_at FROM vitehub_agent_invocations WHERE id = 'fresh-overlapping-legacy-writer'",
-      )
-      expect(overlappingUpdate.rows[0]?.status).toBe("completed")
-      expect(overlappingUpdate.rows[0]?.updated_at).toBe("2026-01-01T00:02:00.000Z")
-      expect(JSON.parse(String(overlappingUpdate.rows[0]?.summary))).toMatchObject({
-        annotations: { writer: "legacy" },
-        status: "completed",
-      })
-      expect(JSON.parse(String(overlappingUpdate.rows[0]?.summary))).not.toHaveProperty("observations")
-      await expect(store.list({ search: "updated observation-only" })).resolves.toMatchObject({
-        invocations: [expect.objectContaining({ id: "fresh-overlapping-legacy-writer" })],
-      })
-      await expect(createLibsqlAgentInvocationStore({ client, maxAge: false, maxRecords: false }).list({ search: "updated observation-only" }))
-        .resolves.toMatchObject({ invocations: [expect.objectContaining({ id: "fresh-overlapping-legacy-writer" })] })
-    }
-    finally {
-      client.close()
-      await rm(directory, { force: true, recursive: true })
-    }
-  })
-
   it("backfills libSQL search in retryable bounded pages", async () => {
     const directory = await mkdtemp(join(tmpdir(), "vitehub-agent-invocations-paged-search-"))
     const client = createClient({ url: `file:${join(directory, "invocations.sqlite")}` })
@@ -6286,10 +6189,10 @@ describe("Agent Invocations", () => {
       await createLibsqlAgentInvocationStore({ client }).list()
       const timestamp = "2026-01-01T00:00:00.000Z"
       await client.batch(Array.from({ length: 205 }, (_, index) => ({
-        args: [`legacy-${index}`, JSON.stringify({
+        args: [`unindexed-${index}`, JSON.stringify({
           annotations: { repository: `repository-${index}` },
           createdAt: timestamp,
-          id: `legacy-${index}`,
+          id: `unindexed-${index}`,
           observations: [],
           status: "completed",
           traceId: `trace-${index}`,
@@ -6326,7 +6229,7 @@ describe("Agent Invocations", () => {
 
       failPage = -1
       await expect(store.list({ search: "repository-204" })).resolves.toMatchObject({
-        invocations: [expect.objectContaining({ id: "legacy-204" })],
+        invocations: [expect.objectContaining({ id: "unindexed-204" })],
       })
       expect(pageSizes).toEqual([100, 100, 100, 5])
       const remaining = await client.execute("SELECT count(*) AS count FROM vitehub_agent_invocations WHERE search IS NULL")
@@ -6352,23 +6255,6 @@ describe("Agent Invocations", () => {
         traceId: "trace-1",
         updatedAt: createdAt,
       })
-      await store.create({
-        createdAt,
-        id: "legacy-writer",
-        observations: [],
-        status: "pending",
-        traceId: "legacy-writer-trace",
-        updatedAt: createdAt,
-      })
-      await expect(client.execute({
-        args: ["legacy-writer", "legacy", Date.now() + 30_000],
-        sql: `INSERT INTO vitehub_agent_invocations_claims (id, claim_id, expires_at)
-          VALUES (?, ?, ?)`,
-      })).resolves.toMatchObject({ rowsAffected: 1 })
-      await expect(client.execute({
-        args: ["legacy-writer"],
-        sql: `SELECT claimed_at, claim_token FROM vitehub_agent_invocations_claims WHERE id = ?`,
-      })).resolves.toMatchObject({ rows: [{ claimed_at: 0, claim_token: "" }] })
       await expect(store.claim("invocation-1", "first", 30_000)).resolves.toBe(true)
       await client.execute({
         args: ["invocation-1"],
