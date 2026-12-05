@@ -489,7 +489,7 @@ has the type of the binding.
 This route uses the `VIDEOS` R2 binding and the generated `Cloudflare.Env` types.
 
 ```ts [server/routes/videos/[file].ts] fragment
-import { defineEventHandler, getRouterParam } from "nitro/h3";
+import { defineEventHandler, getRouterParam } from "vite-hub/server";
 import { getHostBinding } from "vite-hub/runtime";
 
 export default defineEventHandler(async (event) => {

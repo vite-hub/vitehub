@@ -16,7 +16,7 @@ const spec: CodeResultSpec = {
     },
     {
       "path": "server/api/pixels.post.ts",
-      "code": "import { defineEventHandler, readBody } from 'nitro/h3'\nimport { toResponse } from 'vite-hub/runtime'\nimport { runSandboxTask } from 'vite-hub/sandbox/task'\n\ntype ImageSize = { width: number, height: number }\n\n// Run the pixels package and return its result\nexport default defineEventHandler(async (event) => {\n  const input = await readBody<ImageSize>(event)\n  const [error, pixels] = await runSandboxTask('pixels', input)\n\n  // A failed or timed-out run answers with an error status\n  if (error)\n    return toResponse(error)\n  return pixels\n})"
+      "code": "import { defineEventHandler, readBody } from 'vite-hub/server'\nimport { toResponse } from 'vite-hub/runtime'\nimport { runSandboxTask } from 'vite-hub/sandbox/task'\n\ntype ImageSize = { width: number, height: number }\n\n// Run the pixels package and return its result\nexport default defineEventHandler(async (event) => {\n  const input = await readBody<ImageSize>(event)\n  const [error, pixels] = await runSandboxTask('pixels', input)\n\n  // A failed or timed-out run answers with an error status\n  if (error)\n    return toResponse(error)\n  return pixels\n})"
     }
   ],
   "code": [

@@ -106,7 +106,7 @@ Create `server/api/welcome.post.ts` and update the two addresses:
 Every request to this route sends a real email.
 
 ```ts [server/api/welcome.post.ts]
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import { email } from 'vite-hub/email'
 
 export default defineEventHandler(async () => {

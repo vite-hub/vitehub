@@ -178,7 +178,7 @@ describe("documentation tutorials", () => {
       start: "node .output/server/index.mjs",
     });
     expect(manifest.scripts).toMatchObject(setup.scripts);
-    expect(Object.keys(manifest.dependencies)).toEqual(expect.arrayContaining(["vite-hub", "vite", "nitro", "h3"]));
+    expect(Object.keys(manifest.dependencies)).toEqual(expect.arrayContaining(["vite-hub", "vite", "nitro"]));
 
     await expectPageToUseFixture("content/docs/getting-started/installation.md", fixture, [
       "server/api/health.get.ts",

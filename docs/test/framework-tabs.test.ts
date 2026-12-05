@@ -13,6 +13,15 @@ const pagesAllowingNitroPlugin: Record<string, string> = {
   "agents/sandbox-tutorial.md": "The tutorial runs @vite-hub/sandbox alone with plain Nitro.",
 }
 
+const pagesAllowingH3Imports: Record<string, string> = {
+  "agents/build-a-chat-app.md": "The pinned chat preview does not export vite-hub/server.",
+  "agents/sandbox-tutorial.md": "The tutorial runs @vite-hub/sandbox alone with plain Nitro.",
+  "channels/server-api.md": "The demo route installs @vite-hub/channels and h3 without vite-hub.",
+  "codemods/nuxt-modules.md": "The diff shows an H3 import that the codemod does not change.",
+  "getting-started/installation.md": "The existing Nitro app section keeps the Nitro import of the health route.",
+  "reference/doctor-rules.md": "The import rule shows the h3 import that it reports.",
+}
+
 const singleFramework: Record<string, string> = {
   "development/testing.md vite.config.ts": "Vitest reads a Vite plugin config, including when the app uses Nuxt.",
   "frameworks-hosts/node-self-hosted.md vite.config.ts": "The systemd unit is checked for vitehub() in vite.config.ts builds only, not for the Nuxt module yet.",
@@ -236,6 +245,11 @@ describe("framework tabs", async () => {
   it("imports nitro/vite only on the allowlisted pages", async () => {
     const found = (await Promise.all((await markdownFiles(contentRoot)).map(async path => (await readFile(path, "utf8")).includes("nitro/vite") ? relative(contentRoot, path) : undefined))).filter(Boolean)
     expect(found.sort()).toEqual(Object.keys(pagesAllowingNitroPlugin).sort())
+  })
+
+  it("imports H3 helpers from vite-hub/server except on the allowlisted pages", async () => {
+    const found = (await Promise.all((await markdownFiles(contentRoot)).map(async path => /from\s+['"](?:nitro\/h3|h3)['"]/.test(await readFile(path, "utf8")) ? relative(contentRoot, path) : undefined))).filter(Boolean)
+    expect(found.sort()).toEqual(Object.keys(pagesAllowingH3Imports).sort())
   })
 
   it("names the config file of every config snippet", () => {

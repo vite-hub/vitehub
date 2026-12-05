@@ -67,7 +67,7 @@ Return nothing, so Forms stores the message and answers as usual. See [Run code 
 `onCompleted` of `handleUpload()` runs after each file is stored:
 
 ```ts [server/api/files.post.ts]
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import { blob } from 'vite-hub/blob'
 import { sendWebhook } from 'vite-hub/webhooks'
 

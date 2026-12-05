@@ -127,7 +127,7 @@ In production, use the deployed callback URL you registered in Google Cloud. Set
 Create `server/api/labels.get.ts`. This route calls Gmail as the connected account:
 
 ```ts [server/api/labels.get.ts]
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import { useConnection } from 'vite-hub/connections'
 
 export default defineEventHandler(async () => {

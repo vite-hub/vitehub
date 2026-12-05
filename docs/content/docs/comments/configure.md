@@ -350,9 +350,9 @@ export const comments = defineComments({
 The route below uses two helpers of the app: the signed-in user, and the app's own rule for who may comment on a document.
 
 ```ts [server/utils/docs.ts]
-import { HTTPError } from 'nitro/h3'
+import { HTTPError } from 'vite-hub/server'
 import { useAuth } from 'vite-hub/auth/server'
-import type { H3Event } from 'h3'
+import type { H3Event } from 'vite-hub/server'
 
 export async function requireUser(event: H3Event) {
   const session = await useAuth(event).api.getSession({ headers: event.req.headers })
@@ -367,7 +367,7 @@ export async function canComment(user: { id: string }, documentId: string) {
 ```
 
 ```ts [server/api/docs/[id]/comments.post.ts]
-import { defineEventHandler, getRouterParam, readValidatedBody } from 'nitro/h3'
+import { defineEventHandler, getRouterParam, readValidatedBody } from 'vite-hub/server'
 import * as v from 'valibot'
 import { comments } from '../../../comments'
 import { canComment, requireUser } from '../../../utils/docs'
@@ -536,7 +536,7 @@ Until the tables move, every Comments request fails with [`COMMENTS_R0019`](/doc
 ```ts [scripts/migrate-comments.ts]
 import { createClient } from '@libsql/client'
 import { drizzle } from 'drizzle-orm/libsql'
-import { migrateComments } from '@vite-hub/comments/database'
+import { migrateComments } from 'vite-hub/comments/database'
 
 const db = drizzle({ client: createClient({ url: process.env.TURSO_DATABASE_URL!, authToken: process.env.TURSO_AUTH_TOKEN }) })
 console.log(await migrateComments(db))

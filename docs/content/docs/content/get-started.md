@@ -61,7 +61,7 @@ This page came from a local Source.
 Create an API route that reads it:
 
 ```ts [server/api/guide.get.ts]
-import { defineEventHandler, HTTPError } from 'nitro/h3'
+import { defineEventHandler, HTTPError } from 'vite-hub/server'
 import content from '../content'
 
 export default defineEventHandler(async () => {

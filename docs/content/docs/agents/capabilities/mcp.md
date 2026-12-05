@@ -239,7 +239,7 @@ mcp({
 Outside an Agent, `callMcpTool()` from `vite-hub/agent/mcp` calls one tool through the Connection as the `server` actor. Allow it with `access: { server: { read: true, write: ['fetch'] } }`. It returns a `Result` from `vite-hub/runtime`, `[error, undefined]` or `[undefined, value]`, and does not reject for a failed call. `value` is the tool's `structuredContent`, or its text content parsed as JSON when possible.
 
 ```ts [server/api/crm/search.get.ts]
-import { defineEventHandler, getQuery, HTTPError } from 'nitro/h3'
+import { defineEventHandler, getQuery, HTTPError } from 'vite-hub/server'
 import { callMcpTool } from 'vite-hub/agent/mcp'
 
 export default defineEventHandler(async (event) => {

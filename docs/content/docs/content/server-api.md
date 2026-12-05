@@ -102,7 +102,7 @@ Comark Content owns the parsed document cache. ViteHub sends each cache call to 
 `vite dev` types the `data` of `content.get()`, `content.list()`, and `content.query()` for you. When the server starts, and again after Content changes, ViteHub writes `.vitehub/types/content.d.ts` from the schema of each Source and collection. A collection uses its fields. Comark infers the schema of a Source from its documents.
 
 ```ts [server/api/about.get.ts] fragment
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import content from '../content'
 
 export default defineEventHandler(async () => {
@@ -124,7 +124,7 @@ In development, Content lists a new or renamed Source file after a restart or `c
 `content.collection(name)` opens a collection from [`defineContent({ collections })`](/docs/content/configure#document-collections). These methods are trusted server API and skip `authorize`. When a route acts for a user, check [`content.can()`](#access) first.
 
 ```ts [server/api/posts/[id].put.ts]
-import { defineEventHandler, getRouterParam, readValidatedBody } from 'nitro/h3'
+import { defineEventHandler, getRouterParam, readValidatedBody } from 'vite-hub/server'
 import * as v from 'valibot'
 import content from '../../content'
 
@@ -359,7 +359,7 @@ export async function recentPublishes() {
 ### Access
 
 ```ts [server/api/posts/publish.post.ts]
-import { defineEventHandler, HTTPError } from 'nitro/h3'
+import { defineEventHandler, HTTPError } from 'vite-hub/server'
 import { withAuth } from 'vite-hub/auth/server'
 import content from '../../content'
 

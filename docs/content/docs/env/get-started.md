@@ -72,7 +72,7 @@ export default defineConfig({
 Create `server/api/app-name.get.ts` to handle `GET /api/app-name`. It reads `appName` and returns it as JSON:
 
 ```ts [server/api/app-name.get.ts]
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import { usePublicEnv } from 'vite-hub/env'
 
 export default defineEventHandler(() => {

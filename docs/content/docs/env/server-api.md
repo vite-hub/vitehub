@@ -227,7 +227,7 @@ For a host-variable checklist, call this server utility only after the setup rou
 
 ```ts [server/utils/setup-checklist.ts]
 import { inspectServerEnv } from "vite-hub/env"
-import type { H3Event } from "h3"
+import type { H3Event } from "vite-hub/server"
 
 export async function getSetupChecklist(event: H3Event) {
   const { entries } = await inspectServerEnv(event)

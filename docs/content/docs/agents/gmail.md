@@ -362,7 +362,7 @@ Errors never contain a message body; they are redacted and cut to 500 characters
 Server code reads the same status with `gmailChannelStatus()`, for example for a health route that an uptime check calls:
 
 ```ts [server/api/health.get.ts]
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import { gmailChannelStatus } from 'vite-hub/channels/adapters'
 import { inbox } from '../agents/labeller'
 
@@ -403,7 +403,7 @@ See [Replay Channel history](/docs/agents/channel-replay#replay-channel-history)
 `gmailClient(channel)` returns the Gmail REST client of a Channel, with the same credentials. Use it for a request that the Channel does not make, such as a search. Paths are relative to `users/me/`:
 
 ```ts [server/api/old-promotions.get.ts]
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import { gmailClient } from 'vite-hub/channels/adapters'
 import { getRuntimeContext } from 'vite-hub/runtime'
 import { inbox } from '../agents/labeller'
