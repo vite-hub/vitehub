@@ -45,7 +45,7 @@ it.each(["queued", "running", "waiting", "paused"])("terminates a %s run and rep
   await expect(unwrap(cancelWorkflow("checkout", "checkout-1"))).resolves.toMatchObject({
     id: "checkout-1",
     metadata: { status: "terminated" },
-    provider: "cloudflare",
+    driver: "cloudflare",
     status: "cancelled",
   })
   expect(terminate).toHaveBeenCalledOnce()
