@@ -110,8 +110,6 @@ it("checks dispatch against the selected Queue Definition", async () => {
   await sendQueue("welcome", { email: "ada@example.test" }, { retention: "1 hour" })
   // @ts-expect-error `delay` is a duration string such as "1m". A number of seconds is only for a lifetime.
   await sendQueue("welcome", { email: "ada@example.test" }, { delay: 60 })
-  // @ts-expect-error `delaySeconds` is now `delay`.
-  await sendQueue("welcome", { email: "ada@example.test" }, { delaySeconds: 60 })
   deferQueue("audit", { payload: "event", region: "business", id: "row-1" })
   const tx = { _: { session: {} }, rollback: (): never => { throw new Error("rollback") } }
   await sendQueue("welcome", { email: "ada@example.test" }, { transaction: tx })

@@ -411,26 +411,10 @@ describe("Netlify Blobs driver", () => {
     expect(result?.type).toBe("application/json")
   })
 
-  it("preserves direct Netlify custom metadata without exposing provider fields", async () => {
-    store.getMetadata.mockResolvedValue({
-      etag: "etag",
-      metadata: {
-        contentType: "text/plain",
-        owner: "external-client",
-        size: 7,
-        uploadedAt: "2026-08-27T12:34:56.000Z",
-      },
-    })
-
-    const result = await createDriver(options).head("external.txt")
-
-    expect(result?.customMetadata).toEqual({ owner: "external-client" })
-  })
-
   it("preserves prototype-named custom metadata from Netlify", async () => {
     store.getMetadata.mockResolvedValue({
       etag: "etag",
-      metadata: { customMetadata: JSON.parse('{"__proto__":"kept"}') },
+      metadata: { __user: JSON.parse('{"__proto__":"kept"}') },
     })
 
     const result = await createDriver(options).head("prototype.txt")

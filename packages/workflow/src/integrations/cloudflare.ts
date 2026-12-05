@@ -25,15 +25,6 @@ function shortHash(value: string): string {
   return hash.toString(16).padStart(16, "0")
 }
 
-function legacyShortHash(value: string): string {
-  let hash = 0x811c9dc5
-  for (const char of value) {
-    hash ^= char.codePointAt(0) || 0
-    hash = Math.imul(hash, 0x01000193)
-  }
-  return (hash >>> 0).toString(16).padStart(8, "0")
-}
-
 function workflowClassPrefix(name: string): string {
   return name
     .split(/[^a-z0-9]+/i)
@@ -61,11 +52,6 @@ export function getCloudflareWorkflowName(name: string): string {
 
 export function getCloudflareWorkflowClassName(name: string): string {
   return `ViteHub${workflowClassPrefix(name)}${shortHash(name)}Workflow`
-}
-
-/** The pre-64-bit class export kept for existing Cloudflare Workflow instances. */
-export function getLegacyCloudflareWorkflowClassName(name: string): string {
-  return `ViteHub${workflowClassPrefix(name)}${legacyShortHash(name)}Workflow`
 }
 
 interface CloudflareWorkflowBindingDescriptor {

@@ -26,7 +26,7 @@ import type { ScheduleDefinition, ScheduleDefinitionRegistry, ScheduleRunStore }
 export interface ProcessScheduleRuntimeOptions {
   /**
    * How far back, in milliseconds, the runtime runs due minutes that it did not check, such as minutes during a
-   * restart. It catches up Schedules with a prior cron-triggered run, or indeterminate legacy history.
+   * restart. It catches up Schedules with a prior cron-triggered run.
    * Defaults to one hour. `0` disables it.
    */
   catchUpMs?: number
@@ -153,7 +153,7 @@ function resolveLeaseTtlMs(value: unknown): number {
 /**
  * Runs Static Schedule Definitions on their cron, in their `timeZone` (UTC by default), in this long-running process. It checks every minute, runs each
  * due minute once, and records each run in `scheduleRunStore`. After a restart it runs the minutes that no process
- * checked, within `catchUpMs`, for Schedules with a prior cron-triggered run or indeterminate legacy history.
+ * checked, within `catchUpMs`, for Schedules with a prior cron-triggered run.
  * Processes that share `leases` run each occurrence once between them. Call `close()` during host shutdown.
  */
 export function installProcessScheduleRuntime(options: ProcessScheduleRuntimeOptions): Promise<ScheduleRuntimeController> {

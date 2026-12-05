@@ -15,7 +15,7 @@ afterEach(() => {
   setQueueRuntimeRegistry(undefined)
 })
 
-it.each(["cloudflare", "local", "postgres", "vercel"] as const)("rejects removed timing keys before dispatching a %s batch", async (provider) => {
+it.each(["cloudflare", "local", "postgres", "vercel"] as const)("rejects transactions before dispatching a %s batch", async (provider) => {
   const dispatch = vi.fn()
   const client = provider === "cloudflare"
     ? createCloudflareQueueClient({ driver: provider, binding: { send: vi.fn(), sendBatch: dispatch } })
@@ -25,13 +25,6 @@ it.each(["cloudflare", "local", "postgres", "vercel"] as const)("rejects removed
         ? createPostgresQueueClient({ enqueue: dispatch } as unknown as PostgresQueueEngine, "audit")
         : createLocalQueueClient({ enqueue: dispatch, rules: localQueueDeliveryRules.local } as unknown as LocalQueueEngine, "audit")
 
-  for (const key of ["delaySeconds", "retentionSeconds"]) {
-    const item = { body: {}, [key]: 60 }
-    const options = { delay: "1m" as const, [key]: 60 }
-    for (const result of [await client.sendBatch([{ body: {} }, item]), await client.sendBatch([{ body: {} }], options)]) {
-      expect(result).toMatchObject([{ code: "QUEUE_UNSUPPORTED_OPTION", fix: expect.stringContaining("Rename `delaySeconds` to `delay`"), why: expect.stringContaining(key) }, undefined])
-    }
-  }
   const item = { body: {}, transaction }
   const options = { delay: "1m", transaction }
   for (const result of [await Reflect.apply(client.sendBatch, client, [[item]]), await Reflect.apply(client.sendBatch, client, [[{ body: {} }], options])]) {
@@ -84,21 +77,6 @@ it.each(["cloudflare", "vercel"] as const)("preserves business option names thro
   else {
     await expect(client.send(payloads[0], { region: "iad1" })).resolves.toMatchObject([{ code: "QUEUE_UNSUPPORTED_OPTION" }, undefined])
   }
-})
-
-it.each(["cloudflare", "vercel"] as const)("rejects a caller message id through %s before the provider call", async (provider) => {
-  const send = vi.fn(async () => ({ messageId: "provider-id" }))
-  const client = provider === "cloudflare"
-    ? createCloudflareQueueClient({ driver: provider, binding: { send, sendBatch: vi.fn(async () => {}) } })
-    : await createVercelQueueClient({ driver: provider, topic: "audit", client: { send, handleCallback: vi.fn() } })
-
-  const [error, result] = await client.send("event", { id: "own-id" } as QueueEnqueueOptions)
-  expect(result).toBeUndefined()
-  expect(error).toMatchObject({
-    code: "QUEUE_UNSUPPORTED_OPTION",
-    fix: "Remove `id`. ViteHub generates the message ID. To deduplicate sends, pass `idempotencyKey` on a provider that supports it.",
-  })
-  expect(send).not.toHaveBeenCalled()
 })
 
 it("returns no message id from Cloudflare, which assigns the id that the handler gets", async () => {

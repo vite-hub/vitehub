@@ -3,8 +3,6 @@ import { queueErrorDiagnostics } from "../error-diagnostics.ts"
 
 const cloudflareQueueNamePrefix = "queue--"
 const cloudflareQueueNamePattern = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/i
-const cloudflareLegacyQueueDefinitionNamePattern = /^[a-z0-9]+-[a-z0-9]+$/
-const cloudflareQueueDigestSuffixPattern = /-[0-9a-f]{32}$/
 const maxCloudflareQueueNameLength = 63
 const digestLength = 32
 
@@ -17,19 +15,10 @@ function digestCloudflareQueueName(name: string, namePrefix: string): string {
 }
 
 function createBoundedCloudflareQueueName(name: string, namePrefix: string): string {
-  const legacyName = `${namePrefix}${name}`
-  if (
-    namePrefix.endsWith("-")
-    && cloudflareLegacyQueueDefinitionNamePattern.test(name)
-    && !cloudflareQueueDigestSuffixPattern.test(name)
-    && legacyName.length <= maxCloudflareQueueNameLength
-  ) {
-    return legacyName
-  }
-
+  const joined = `${namePrefix}${name}`
   const digest = digestCloudflareQueueName(name, namePrefix)
   const readableLength = maxCloudflareQueueNameLength - digest.length - 1
-  const readable = legacyName
+  const readable = joined
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-|-$/g, "")

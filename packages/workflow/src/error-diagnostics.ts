@@ -155,7 +155,7 @@ export const workflowErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Run the Workflow on Cloudflare or OpenWorkflow to keep the limit. On Vercel, remove `concurrency` and limit the work inside the steps, for example with a Queue consumer that starts fewer runs.",
     },
     WORKFLOW_OPENWORKFLOW_DATABASE_URL_IGNORED: {
-      why: "DATABASE_URL contains a Postgres URL, but OpenWorkflow no longer selects storage from DATABASE_URL alone. Falling back to a local SQLite file would leave existing Postgres runs behind and stop sharing runs between servers.",
+      why: "DATABASE_URL contains a Postgres URL, but OpenWorkflow does not select storage from DATABASE_URL alone. It falls back to a local SQLite file, so servers do not share runs.",
       fix: "Set OPENWORKFLOW_POSTGRES_URL or `workflow.postgres.url` to the same Postgres URL, or add a Postgres Default Database. To choose local storage intentionally, set `workflow.sqlite.path` or OPENWORKFLOW_SQLITE_PATH.",
     },
     WORKFLOW_OPENWORKFLOW_DATABASE_URL_MISSING: {
@@ -293,10 +293,6 @@ export const workflowErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     WORKFLOW_B0003: {
       why: "[vitehub] Agent Workflows need the Agent package, and the project does not resolve `@vite-hub/agent`.",
       fix: "Install `@vite-hub/agent`, or turn the Agent on with `vitehub({ agent: true })`.",
-    },
-    WORKFLOW_RENAMED_PROVIDER_KEY: {
-      why: ({ value }: { value: string }) => `\`workflow.provider\` is ${value}. ViteHub renamed this key to \`driver\`, and it does not read \`provider\`, so Workflow would not use the driver you chose.`,
-      fix: ({ value }: { value: string }) => `Set \`workflow: { driver: ${value} }\`.`,
     },
     WORKFLOW_ROOT_STEP_SIGNAL: {
       why: ({ name }: { name: string }) => `[vitehub] The Workflow ${JSON.stringify(name)} called \`signal.wait()\` in its root step. Only a folder Workflow can wait for a signal: move it to \`server/workflows/${name}/index.ts\` and put the work in numbered step files.`,

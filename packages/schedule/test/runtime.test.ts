@@ -1009,23 +1009,6 @@ describe("KV Schedule Run Store", () => {
     expect(await store.listAttempts("run-2")).toEqual([expect.objectContaining({ id: attempt.id })])
   })
 
-  it("retries a failed legacy upgrade and does not rescan after success", async () => {
-    const kvStore = createTestKVStore()
-    const store = createKVScheduleRunStore({ kvStore })
-    const at = "2026-07-11T09:00:00.000Z"
-    await kvStore.set("vitehub:schedule/schedule-runs/legacy", {
-      id: "legacy", scheduleId: "daily", target: "daily", scheduledAt: at,
-      createdAt: at, updatedAt: at, status: "running", attemptCount: 1,
-    })
-    const set = vi.spyOn(kvStore, "set").mockRejectedValueOnce(new Error("index unavailable"))
-    await expect(store.listRuns()).rejects.toThrow("index unavailable")
-    expect(await kvStore.has("vitehub:schedule/indexes-v3")).toBe(false)
-    expect(await store.listRuns()).toEqual([expect.objectContaining({ id: "legacy" })])
-    set.mockClear()
-    expect(await createKVScheduleRunStore({ kvStore }).listRuns()).toHaveLength(1)
-    expect(set).not.toHaveBeenCalled()
-  })
-
   it("matches the ScheduleRunStore run and attempt contract and round-trips dates and errors", async () => {
     const store = createKVScheduleRunStore({ kvStore: createTestKVStore(), prefix: "tests/runs" })
     const createdAt = new Date("2026-05-23T09:00:00.000Z")

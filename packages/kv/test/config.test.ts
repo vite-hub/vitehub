@@ -547,18 +547,8 @@ describe("warnVercelKVFallback", () => {
   })
 })
 
-describe("renamed KV drivers", () => {
-  it("names the new driver for the former cloudflare-kv-binding", () => {
-    const expected = expect.objectContaining({
-      code: "KV_INVALID_DRIVER",
-      fix: expect.stringContaining("kv: { driver: \"cloudflare\" }"),
-      why: expect.stringContaining("renamed this driver to \"cloudflare\""),
-    })
-    expect(() => normalizeKVOptions({ driver: "cloudflare-kv-binding" } as never, { env: {}, hosting: "cloudflare" })).toThrow(expected)
-    expect(() => normalizeKVOptions({ stores: { default: { driver: "cloudflare-kv-binding" } } } as never, { env: {}, hosting: "cloudflare" })).toThrow(expected)
-  })
-
-  it("keeps the driver list for a name that was never a driver", () => {
+describe("unknown KV drivers", () => {
+  it("lists the drivers for an unknown name", () => {
     expect(() => normalizeKVOptions({ driver: "toString" } as never, { env: {}, hosting: "" })).toThrow(expect.objectContaining({
       code: "KV_INVALID_DRIVER",
       fix: expect.stringContaining("\"upstash\""),

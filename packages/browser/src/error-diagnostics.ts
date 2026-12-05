@@ -52,9 +52,5 @@ export const browserErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     BROWSER_R0009: { ...dynamicError, fix: "Default-export `defineBrowser()` from the Browser Definition file that the message names, in `server/browsers/` or a `*.browser.ts` file." },
     BROWSER_R0010: { ...dynamicError, fix: "Pass a handler function to `defineBrowser()`, for example `defineBrowser(async (input, { browser }) => ...)`." },
     BROWSER_R0011: { ...dynamicError, fix: "In Workers, connect through a Cloudflare Browser binding. Run CDP providers, such as `localBrowser()`, on a Node.js host." },
-    BROWSER_RENAMED_PROVIDER_KEY: {
-      why: "`createBrowser()` got a `provider` option. ViteHub renamed this option to `driver`, and it does not read `provider`.",
-      fix: "Pass the driver as `createBrowser({ driver: localBrowser() })`.",
-    },
   },
 })

@@ -25,13 +25,6 @@ describe("Browser runtime error fixes", () => {
     }))
   })
 
-  it("names `driver` for the former provider option of createBrowser()", () => {
-    expect(() => createBrowser({ provider: localBrowser({ executablePath: "/usr/bin/chromium" }) } as never)).toThrow(expect.objectContaining({
-      code: "BROWSER_RENAMED_PROVIDER_KEY",
-      fix: expect.stringContaining("`createBrowser({ driver:"),
-    }))
-  })
-
   it("asks for a Chromium path string in localBrowser()", () => {
     expect(() => localBrowser({ executablePath: "" })).toThrow(expect.objectContaining({
       code: "BROWSER_R0007",

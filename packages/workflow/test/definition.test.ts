@@ -17,7 +17,6 @@ afterEach(async () => {
 
 describe("workflow definitions", () => {
   it("takes one object with a handler and no name", () => {
-    expect(() => defineWorkflow("onboard" as never, (async () => ({ ok: true })) as never)).toThrow(expect.objectContaining({ code: "WORKFLOW_C0015", message: expect.stringContaining("The file path is the Workflow name") }))
     expect(() => defineWorkflow((async () => ({ ok: true })) as never)).toThrow(expect.objectContaining({ code: "WORKFLOW_C0015" }))
     expect(() => defineWorkflow({ handler: async () => undefined, name: "onboard" } as never)).toThrow(/does not support the "name" option/)
     expect(() => defineWorkflow({} as never)).toThrow(expect.objectContaining({ code: "WORKFLOW_C0014" }))

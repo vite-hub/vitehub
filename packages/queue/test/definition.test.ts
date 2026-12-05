@@ -9,8 +9,7 @@ describe("defineQueue", () => {
   })
 
   it.each([
-    ["the removed handler argument", [async () => {}], "`defineQueue(handler, options)` was removed."],
-    ["the removed options argument", [{ handler: async () => {} }, { concurrency: 2 }], "`defineQueue(handler, options)` was removed."],
+    ["a handler function", [async () => {}], "`defineQueue()` expects one object with `handler`."],
     ["no object", [undefined], "`defineQueue()` expects one object with `handler`."],
     ["no handler", [{ concurrency: 2 }], "`defineQueue()` needs a `handler` function."],
     ["an unknown option", [{ handler: async () => {}, priority: 3 }], "`defineQueue()` does not support the \"priority\" option."],

@@ -18,16 +18,7 @@ const unsupportedEnqueueOptions = {
   vercel: vercelUnsupportedEnqueueOptions,
 } as const
 
-const removedEnqueueOptions = ["delaySeconds", "id", "retentionSeconds"] as const
-
-export function queueRemovedOptionsError(provider: QueueDriver, options?: object, items: readonly object[] = []): ResultError<"QUEUE_UNSUPPORTED_OPTION"> | undefined {
-  const removed = removedEnqueueOptions.filter(name => (options && Object.hasOwn(options, name)) || items.some(item => Object.hasOwn(item, name)))
-  if (removed.length) return queueErrorDiagnostics.QUEUE_UNSUPPORTED_OPTION({ options: formatQueueOptionNames(removed), provider })
-}
-
 export function queueBatchOptionsError(provider: QueueDriver, options: { transaction?: unknown } | undefined, items: readonly { transaction?: unknown }[]): ResultError<"QUEUE_UNSUPPORTED_OPTION"> | undefined {
-  const removed = queueRemovedOptionsError(provider, options, items)
-  if (removed) return removed
   if (options?.transaction !== undefined || items.some(item => item.transaction !== undefined)) {
     return queueErrorDiagnostics.QUEUE_UNSUPPORTED_OPTION({ options: "`transaction`", provider })
   }
@@ -35,7 +26,7 @@ export function queueBatchOptionsError(provider: QueueDriver, options: { transac
 
 /** Shared pre-dispatch option validation for provider clients and the test backend. */
 export function queueUnsupportedOptionsError(options: QueueEnqueueOptions, provider: QueueDriver, names: readonly (keyof QueueEnqueueOptions)[] = unsupportedEnqueueOptions[provider]): ResultError<"QUEUE_UNSUPPORTED_OPTION"> | undefined {
-  const unsupported = [...removedEnqueueOptions.filter(option => Object.hasOwn(options, option)), ...names.filter(option => options[option] !== undefined)]
+  const unsupported = names.filter(option => options[option] !== undefined)
   return unsupported.length
     ? queueErrorDiagnostics.QUEUE_UNSUPPORTED_OPTION({ options: formatQueueOptionNames(unsupported), provider })
     : undefined

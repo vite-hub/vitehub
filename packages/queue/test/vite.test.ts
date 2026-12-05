@@ -537,28 +537,6 @@ describe("hubQueue", () => {
     }
   }, 45_000)
 
-  it("maps the long Drop deployment to its existing legacy Queue", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-queue-nitro-legacy-"))
-    roots.push(root)
-    await writeFile(join(root, "image-optimization.queue.ts"), "export default { handler: async () => undefined }\n")
-
-    const namePrefix = "vitehub-drop-pm-20260719-"
-    const plugin = hubQueue({ namePrefix, driver: "cloudflare" })
-    const userConfig = { nitro: { preset: "cloudflare_module" }, root }
-    await (plugin.config as unknown as (config: Record<string, unknown>) => Promise<void>)(userConfig)
-    expect(userConfig).toHaveProperty("nitro.cloudflare.wrangler.queues", {
-      consumers: [{ queue: "vitehub-drop-pm-20260719-image-optimization" }],
-      producers: [{ binding: "QUEUE_696D6167652D6F7074696D697A6174696F6E", queue: "vitehub-drop-pm-20260719-image-optimization" }],
-    })
-
-    await (plugin.configResolved as (config: unknown) => Promise<void>)({
-      ...userConfig,
-      queue: { namePrefix, driver: "cloudflare" },
-    } as never)
-    const nitroPlugin = await readFile(join(root, ".vitehub", "nitro", "queue", "plugin.ts"), "utf8")
-    expect(nitroPlugin).toContain('"vitehub-drop-pm-20260719-image-optimization": "image-optimization"')
-  })
-
   it("uses only the Vite root for Cloudflare Queue discovery and provisioning in plain Vite builds", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-queue-provision-prefix-"))
     roots.push(root)

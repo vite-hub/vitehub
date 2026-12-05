@@ -134,8 +134,8 @@ async function assertNoSymlinkPath(root: string, path: string) {
   }
 }
 
-function resolveMetaPath(root: string, pathname: string, directory = "blob-meta") {
-  return resolve(root, ".vitehub", directory, `${encodeMetaKey(normalizedPathname(root, pathname))}.json`)
+function resolveHashPath(root: string, pathname: string) {
+  return resolve(root, ".vitehub", "blob-hashes", `${encodeMetaKey(normalizedPathname(root, pathname))}.json`)
 }
 
 function normalizedPathname(root: string, pathname: string) {
@@ -289,7 +289,7 @@ async function readMetadata(root: string, pathname: string, path: string, stats:
   try {
     const sidecar: unknown = JSON.parse(await readFile(generation, "utf8"))
     const recorded = parse(fsBlobGenerationSchema, sidecar)
-    if (recorded.contentHash === undefined || (recorded.size === Number(stats.size) && recorded.contentHash === await contentHash())) {
+    if (recorded.size === Number(stats.size) && recorded.contentHash === await contentHash()) {
       return parse(fsBlobMetadataSchema, sidecar)
     }
   }
@@ -297,17 +297,7 @@ async function readMetadata(root: string, pathname: string, path: string, stats:
     if (!isNotFound(error)) throw error
   }
   const copied = await readCopiedMetadata(root, pathname, path, stats, contentHash, sidecars)
-  if (copied) return copied
-  try {
-    const metaPath = resolveMetaPath(root, pathname)
-    await assertNoSymlinkPath(root, metaPath)
-    const metadata: unknown = JSON.parse(await readFile(metaPath, "utf8"))
-    return parse(fsBlobMetadataSchema, metadata)
-  }
-  catch (error) {
-    if (isNotFound(error)) return {}
-    throw error
-  }
+  return copied ?? {}
 }
 
 type AtomicContent = Uint8Array | string | ((temporary: string) => Promise<void>)
@@ -374,15 +364,13 @@ async function removeMetadata(root: string, pathname: string, generation?: BigIn
     await assertNoSymlinkPath(root, path)
     await rm(path, { force: true })
   }
-  for (const directory of ["blob-meta", "blob-hashes"]) {
-    const path = resolveMetaPath(root, pathname, directory)
-    await assertNoSymlinkPath(root, path)
-    await rm(path, { force: true })
-  }
+  const hashPath = resolveHashPath(root, pathname)
+  await assertNoSymlinkPath(root, hashPath)
+  await rm(hashPath, { force: true })
 }
 
 async function readHash(root: string, pathname: string) {
-  const path = resolveMetaPath(root, pathname, "blob-hashes")
+  const path = resolveHashPath(root, pathname)
   await assertNoSymlinkPath(root, path)
   try {
     const value: unknown = JSON.parse(await readFile(path, "utf8"))
@@ -396,7 +384,7 @@ async function readHash(root: string, pathname: string) {
 }
 
 async function writeHash(root: string, pathname: string, hash: { contentHash: string, fileVersion: string }) {
-  const path = resolveMetaPath(root, pathname, "blob-hashes")
+  const path = resolveHashPath(root, pathname)
   await assertNoSymlinkPath(root, path)
   await mkdir(dirname(path), { recursive: true })
   await writeAtomic(root, path, JSON.stringify(hash))
@@ -575,7 +563,6 @@ export function createDriver(options: ResolvedFsBlobStoreConfig): BlobDriverAdap
   async function publish(pathname: string, write: (temporary: string) => Promise<string>, metadata: FsBlobMetadata) {
     const path = resolveBlobPath(root, pathname)
     await assertNoSymlinkPath(root, path)
-    await assertNoSymlinkPath(root, resolveMetaPath(root, pathname))
     await ensureFolders(root, dirname(path))
     let contentHash = ""
     let written: BigIntStats | undefined
@@ -671,7 +658,6 @@ export function createDriver(options: ResolvedFsBlobStoreConfig): BlobDriverAdap
 
   async function put(pathname: string, body: BlobPutBody, putOptions: BlobPutOptions) {
     await assertNoSymlinkPath(root, resolveBlobPath(root, pathname))
-    await assertNoSymlinkPath(root, resolveMetaPath(root, pathname))
     const bytes = await bodyToBytes(body)
     return await publish(pathname, async (temporary) => {
       await writeFile(temporary, bytes, { flag: "wx" })

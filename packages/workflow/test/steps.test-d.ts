@@ -45,8 +45,6 @@ it("does not give Vercel native entries a step runner", () => {
 it("rejects a name and unknown options", () => {
   // @ts-expect-error The file path is the Workflow name.
   defineWorkflow({ handler: async () => undefined, name: "onboard-user" })
-  // @ts-expect-error `defineWorkflow()` takes one object.
-  defineWorkflow("onboard-user", async () => undefined)
 })
 
 it("calls a step that reads the step context with its input only", () => {

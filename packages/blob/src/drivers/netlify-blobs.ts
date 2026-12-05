@@ -11,10 +11,6 @@ type StoredMetadata = {
   __lastModified?: number
   __size?: number
   __user?: Record<string, string>
-  contentType?: string
-  customMetadata?: Record<string, string>
-  size?: number
-  uploadedAt?: string
   [key: string]: unknown
 }
 
@@ -70,35 +66,17 @@ function isStringRecord(value: unknown): value is Record<string, string> {
     && Object.values(value).every(isString)
 }
 
-function isValidDateString(value: unknown): value is string {
-  return isString(value) && !Number.isNaN(Date.parse(value))
-}
-
-function metadataEnvelope(metadata: StoredMetadata): "files-sdk" | "legacy" | undefined {
-  if (
-    isString(metadata.__contentType)
+function isFilesSdkEnvelope(metadata: StoredMetadata): boolean {
+  return isString(metadata.__contentType)
     && isNumber(metadata.__lastModified)
     && Number.isFinite(metadata.__lastModified)
     && isNumber(metadata.__size)
     && Number.isFinite(metadata.__size)
     && metadata.__size >= 0
-  ) return "files-sdk"
-  if (
-    isString(metadata.contentType)
-    && isNumber(metadata.size)
-    && Number.isFinite(metadata.size)
-    && metadata.size >= 0
-    && isValidDateString(metadata.uploadedAt)
-  ) return "legacy"
-  return undefined
 }
 
-function rawCustomMetadata(metadata: StoredMetadata, envelope = metadataEnvelope(metadata)): Record<string, string> {
-  const reservedFields = envelope === "files-sdk"
-    ? new Set(["__contentType", "__lastModified", "__size", "__user"])
-    : envelope === "legacy"
-      ? new Set(["contentType", "customMetadata", "size", "uploadedAt"])
-      : new Set<string>()
+function rawCustomMetadata(metadata: StoredMetadata, envelope = isFilesSdkEnvelope(metadata)): Record<string, string> {
+  const reservedFields = envelope ? new Set(["__contentType", "__lastModified", "__size", "__user"]) : new Set<string>()
   return Object.fromEntries(Object.entries(metadata).flatMap(([key, value]): [string, string][] =>
     !reservedFields.has(key) && isString(value) ? [[key, value]] : [],
   ))
@@ -345,20 +323,12 @@ function toBlobObject(
   etag: string | undefined,
   metadata: StoredMetadata = {},
 ): BlobObject {
-  const envelope = metadataEnvelope(metadata)
-  const contentType = envelope === "files-sdk"
-    ? metadata.__contentType
-    : envelope === "legacy" ? metadata.contentType : undefined
+  const envelope = isFilesSdkEnvelope(metadata)
+  const contentType = envelope ? metadata.__contentType : undefined
   let customMetadata = rawCustomMetadata(metadata, envelope)
-  if (isStringRecord(metadata.customMetadata)) customMetadata = { ...customMetadata, ...metadata.customMetadata }
   if (isStringRecord(metadata.__user)) customMetadata = { ...customMetadata, ...metadata.__user }
-  const metadataSize = envelope === "files-sdk"
-    ? metadata.__size
-    : envelope === "legacy" ? metadata.size : undefined
-  const size = metadataSize ?? 0
-  const uploadedAt = envelope === "files-sdk"
-    ? new Date(metadata.__lastModified!)
-    : envelope === "legacy" ? new Date(metadata.uploadedAt!) : new Date(0)
+  const size = envelope ? metadata.__size ?? 0 : 0
+  const uploadedAt = envelope ? new Date(metadata.__lastModified!) : new Date(0)
   return {
     contentType,
     customMetadata,
@@ -427,10 +397,7 @@ export function createDriver(options: NetlifyBlobsStoreConfig): BlobDriverAdapte
       const result = await store.getWithMetadata(pathname, { consistency: options.consistency, type: "blob" })
       if (!result) return null
       const metadata = result.metadata as StoredMetadata
-      const envelope = metadataEnvelope(metadata)
-      const contentType = envelope === "files-sdk"
-        ? metadata.__contentType
-        : envelope === "legacy" ? metadata.contentType : undefined
+      const contentType = isFilesSdkEnvelope(metadata) ? metadata.__contentType : undefined
       return new Blob([result.data], { type: contentType ?? result.data.type })
     },
     async getArrayBuffer(pathname) {

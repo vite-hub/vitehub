@@ -1025,21 +1025,8 @@ describe("NuxtHub S3 env", () => {
   })
 })
 
-describe("renamed Blob drivers", () => {
-  it.each([
-    ["cloudflare-r2", "cloudflare"],
-    ["vercel-blob", "vercel"],
-  ])("names the new driver for the former %s", (driver, renamed) => {
-    const expected = expect.objectContaining({
-      code: "BLOB_C0001",
-      fix: expect.stringContaining(`blob: { driver: "${renamed}" }`),
-      why: expect.stringContaining(`renamed this driver to "${renamed}"`),
-    })
-    expect(() => normalizeBlobOptions({ driver } as never, { env: {} })).toThrow(expected)
-    expect(() => normalizeBlobOptions({ stores: { default: { driver } } } as never, { env: {} })).toThrow(expected)
-  })
-
-  it("keeps the driver list for a name that was never a driver", () => {
+describe("unknown Blob drivers", () => {
+  it("lists the drivers for an unknown name", () => {
     expect(() => normalizeBlobOptions({ driver: "toString" } as never, { env: {} })).toThrow(expect.objectContaining({
       code: "BLOB_C0001",
       fix: expect.stringContaining("Check the spelling"),

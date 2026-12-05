@@ -20,16 +20,6 @@ describe("defineSchedule", () => {
     expect(() => defineSchedule({ cron: "0 9 * * *", manual: "yes", handler } as never)).toThrow(/manual must be a boolean/)
   })
 
-  it("names the object form when a caller passes the removed positional form", () => {
-    const removed = defineSchedule as unknown as (...args: unknown[]) => unknown
-    for (const args of [["0 9 * * *", () => "ok"], ["0 9 * * *", () => "ok", { manual: true }], [{ cron: "0 9 * * *", handler: () => "ok" }, { manual: true }]]) {
-      expect(() => removed(...args)).toThrow(expect.objectContaining({
-        code: "SCHEDULE_C0007",
-        message: expect.stringContaining("`defineSchedule({ cron: \"0 9 * * *\", handler })`"),
-      }))
-    }
-  })
-
   it("rejects invalid definition inputs", () => {
     expect(() => defineSchedule(undefined as never)).toThrow(/expects an object/)
     expect(() => defineSchedule({ cron: "", handler: () => {} })).toThrow(/cron string/)
