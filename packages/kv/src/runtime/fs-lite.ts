@@ -281,10 +281,17 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
     }
     for await (const entry of entries) {
       if (entry.name === basename(layout) || layoutRecord.test(entry.name)) continue
-      const key = entry.isFile() ? keyOf(entry.name) : undefined
-      yield key !== undefined && await synchronized(() => live(key)) ? key : undefined
+      yield entry.isFile() ? keyOf(entry.name) : undefined
     }
   }
+
+  const liveKeys = (candidates: readonly (string | undefined)[]): Promise<string[]> => synchronized(async () => {
+    const keys: string[] = []
+    for (const key of candidates) {
+      if (key !== undefined && await live(key)) keys.push(key)
+    }
+    return keys
+  })
 
   const expired = () => kvErrorDiagnostics.KV_INVALID_CURSOR({ problem: "expired" })
   const continuations = createKVContinuations<AsyncGenerator<string | undefined>>({
@@ -383,9 +390,14 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
     }),
     getKeys: async () => {
       const keys: string[] = []
+      let candidates: (string | undefined)[] = []
       for await (const key of walk()) {
-        if (key !== undefined) keys.push(key)
+        candidates.push(key)
+        if (candidates.length < maxTasksPerLock) continue
+        keys.push(...await liveKeys(candidates))
+        candidates = []
       }
+      keys.push(...await liveKeys(candidates))
       return keys
     },
     dispose: async () => {
@@ -393,18 +405,20 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
       finally { await base.dispose?.() }
     },
     listKeys: async ({ cursor, limit, prefix = "" }: KVPageOptions) => {
-      const keys: string[] = []
       const iterator = cursor ? continuations.take(cursor) : walk()
       if (!iterator) throw expired()
-      let scanned = 0
-      while (scanned < limit) {
+      const candidates: (string | undefined)[] = []
+      let finished = false
+      while (candidates.length < limit) {
         const entry = await iterator.next()
-        if (entry.done) return { keys }
-        scanned++
-        const key = entry.value
-        if (key !== undefined && key.startsWith(prefix)) keys.push(key)
+        if (entry.done) {
+          finished = true
+          break
+        }
+        candidates.push(entry.value)
       }
-      return { keys, cursor: await continuations.retain(iterator) }
+      const keys = (await liveKeys(candidates)).filter(key => key.startsWith(prefix))
+      return finished ? { keys } : { keys, cursor: await continuations.retain(iterator) }
     },
   }
   return driver
