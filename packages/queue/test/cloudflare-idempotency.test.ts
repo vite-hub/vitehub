@@ -4,17 +4,14 @@ import { drizzle as drizzlePglite } from "drizzle-orm/pglite"
 import { Miniflare } from "miniflare"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 
-import { withIdempotency } from "../../database/src/idempotency.ts"
+import { runIdempotent } from "../../database/src/runtime/idempotency.ts"
 import { createCloudflareQueueClient } from "../src/providers/cloudflare.ts"
 
 import type { IdempotencyDatabase } from "../../database/src/runtime/idempotency.ts"
 import type { CloudflareQueueIdempotency } from "../src/types.ts"
 
-const registry = vi.hoisted(() => ({ db: undefined as unknown }))
-vi.mock("@vite-hub/database/runtime/registry", () => ({ useDatabase: () => ({ db: registry.db }) }))
-
-// Same wiring as the generated Nitro plugin.
-const idempotency: CloudflareQueueIdempotency = async (key, send) => { await withIdempotency(key, send, { ttl: 86_400 }) }
+const registry = {} as { db: IdempotencyDatabase }
+const idempotency: CloudflareQueueIdempotency = async (key, send) => { await runIdempotent(registry.db, key, send, { ttl: 86_400 }) }
 
 const worker = new Miniflare({ compatibilityDate: "2026-07-14", d1Databases: ["DB"], modules: true, script: "export default { fetch() { return new Response('queue idempotency test') } }" })
 const pglite = new PGlite()
