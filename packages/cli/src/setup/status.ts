@@ -1,4 +1,5 @@
-import { cmsStore } from "@vite-hub/cms/vite"
+import { parse } from "@babel/parser"
+import { cmsPresetStoreSync } from "@vite-hub/cms/preset-discovery"
 import { hasDefinitionFiles, hasServerDatabaseDefinitions } from "@vite-hub/internal/definition-catalog"
 import { hostFromNitroPreset, detectHost } from "@vite-hub/internal/deployment"
 import { featureIds, featurePackages, features, featureSupport, formatInstallArgument, impliedFeatures, installSpecifier } from "@vite-hub/internal/features"
@@ -103,10 +104,13 @@ function readEnabled(project: SetupProject, id: FeatureId, withoutDefinitions: R
   return { enabled: discovered ? "on" : "off", reason: "default" }
 }
 
-export function setupContentStore(project: SetupProject): ReturnType<typeof cmsStore> {
+export function setupContentStore(project: SetupProject): ReturnType<typeof cmsPresetStoreSync> {
   if (project.framework === "nuxt" && !project.serverDirs?.length) return
   try {
-    return cmsStore({ projectRoot: project.root, serverDirs: project.serverDirs })
+    return cmsPresetStoreSync({ projectRoot: project.root, serverDirs: project.serverDirs }, (source, { lang }) => parse(source, {
+      sourceType: "unambiguous",
+      plugins: ["estree", ...(lang === "ts" || lang === "tsx" ? ["typescript" as const] : []), ...(lang === "jsx" || lang === "tsx" ? ["jsx" as const] : [])],
+    }).program)
   }
   catch {
     return undefined
