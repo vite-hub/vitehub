@@ -23,22 +23,6 @@ export default defineNuxtConfig({
 })
 ```
 :::
-:::framework{name="Nitro"}
-```ts [vite.config.ts]
-import { nitro } from 'nitro/vite'
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig(({ command }) => ({
-  plugins: [
-    vitehub({
-      logs: command === 'serve' ? true : { source: './server/logs.ts' },
-    }),
-    nitro(),
-  ],
-}))
-```
-:::
 :::framework{name="Vite"}
 ```ts [vite.config.ts]
 import { defineConfig } from 'vite'

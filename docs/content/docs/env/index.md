@@ -39,35 +39,6 @@ export default defineNuxtConfig({
 })
 ```
 :::
-:::framework{name="Nitro"}
-```ts [vite.config.ts]
-import { nitro } from 'nitro/vite'
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-import { env } from 'vite-hub/env'
-
-export default defineConfig({
-  plugins: [vitehub({
-    env: {
-      // Safe to show in the browser
-      public: {
-        appName: env({ default: 'Acme' }),
-      },
-      // Only server code can read these
-      server: {
-        github: {
-          token: env({
-            secret: true,
-            source: env.source('GITHUB_TOKEN'),
-          }),
-        },
-        dryRun: env.boolean({ default: true }),
-      },
-    },
-  }), nitro()],
-})
-```
-:::
 :::framework{name="Vite"}
 ```ts [vite.config.ts]
 import { defineConfig } from 'vite'

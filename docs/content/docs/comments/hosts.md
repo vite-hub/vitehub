@@ -56,25 +56,6 @@ export default defineNuxtConfig({
 ```
 :::
 
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { nitro } from 'nitro/vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [
-    vitehub({
-      host: 'node',
-      database: true,
-      realtime: { driver: 'memory' },
-    }),
-    nitro(),
-  ],
-})
-```
-:::
-
 :::tabs-item{label="Vite"}
 ```ts [vite.config.ts]
 import { vitehub } from 'vite-hub'
@@ -109,25 +90,6 @@ export default defineNuxtConfig({
     database: { driver: 'cloudflare', databaseName: 'site' },
     realtime: true,
   },
-})
-```
-:::
-
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { nitro } from 'nitro/vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [
-    vitehub({
-      host: 'cloudflare',
-      database: { driver: 'cloudflare', databaseName: 'site' },
-      realtime: true,
-    }),
-    nitro(),
-  ],
 })
 ```
 :::

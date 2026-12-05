@@ -35,25 +35,6 @@ export default defineNuxtConfig({
 ```
 :::
 
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { nitro } from 'nitro/vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-	plugins: [vitehub({
-		host: 'cloudflare',
-		blob: {
-			driver: 'cloudflare',
-			binding: 'BLOB',
-			bucketName: 'your-existing-bucket',
-		},
-	}), nitro()],
-})
-```
-:::
-
 :::tabs-item{label="Vite"}
 ```ts [vite.config.ts]
 import { defineConfig } from 'vite'

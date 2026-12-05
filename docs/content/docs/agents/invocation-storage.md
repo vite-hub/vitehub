@@ -85,26 +85,6 @@ export default defineNuxtConfig({
 ```
 :::
 
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-import { nitro } from 'nitro/vite'
-
-export default defineConfig({
-  plugins: [vitehub({
-    agent: {
-      invocations: {
-        databaseUrl: 'file:/var/lib/my-app/agent-invocations.sqlite',
-        retention: { maxAge: '14d', maxSize: '30%' },
-        observations: { maxCount: 1024, flushTimeoutMs: 10000 },
-      },
-    },
-  }), nitro()],
-})
-```
-:::
-
 :::tabs-item{label="Vite"}
 ```ts [vite.config.ts]
 import { defineConfig } from 'vite'
@@ -189,22 +169,6 @@ export default defineNuxtConfig({
     database: { driver: 'cloudflare' },
     agent: { invocations: 'database' },
   },
-})
-```
-:::
-
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { nitro } from 'nitro/vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [vitehub({
-    host: 'cloudflare',
-    database: { driver: 'cloudflare' },
-    agent: { invocations: 'database' },
-  }), nitro()],
 })
 ```
 :::

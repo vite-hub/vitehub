@@ -27,30 +27,6 @@ export default defineNuxtConfig({
 ```
 :::
 
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { nitro } from 'nitro/vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [
-    vitehub({
-      host: 'node',
-      kv: true,
-      schedule: {
-        runtime: {
-          driver: 'process',
-          prefix: 'my-app:schedule',
-        },
-      },
-    }),
-    nitro(),
-  ],
-})
-```
-:::
-
 :::tabs-item{label="Vite"}
 ```ts [vite.config.ts]
 import { defineConfig } from 'vite'
@@ -107,25 +83,6 @@ export default defineNuxtConfig({
     kv: true,
     schedule: { retention: '7 days' },
   },
-})
-```
-:::
-
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { nitro } from 'nitro/vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [
-    vitehub({
-      host: 'node',
-      kv: true,
-      schedule: { retention: '7 days' },
-    }),
-    nitro(),
-  ],
 })
 ```
 :::
@@ -194,25 +151,6 @@ export default defineNuxtConfig({
     // server/schedules/cleanup.ts declares cron: '0 * * * *'
     schedule: { cron: { cleanup: '0 0 * * *' } },
   },
-})
-```
-:::
-
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { nitro } from 'nitro/vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [
-    vitehub({
-      host: 'vercel',
-      // server/schedules/cleanup.ts declares cron: '0 * * * *'
-      schedule: { cron: { cleanup: '0 0 * * *' } },
-    }),
-    nitro(),
-  ],
 })
 ```
 :::

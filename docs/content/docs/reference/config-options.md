@@ -117,30 +117,6 @@ export default defineNuxtConfig({
 ```
 :::
 
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { nitro } from 'nitro/vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [
-    vitehub({
-      agent: {
-        eval: {
-          cache: true,
-          maxConcurrency: 2,
-          scoreThreshold: 85,
-          testTimeout: 60_000,
-        },
-      },
-    }),
-    nitro(),
-  ],
-})
-```
-:::
-
 :::tabs-item{label="Vite"}
 ```ts [vite.config.ts]
 import { defineConfig } from 'vite'
@@ -188,31 +164,6 @@ export default defineNuxtConfig({
       },
     },
   },
-})
-```
-:::
-
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { nitro } from 'nitro/vite'
-import { vitehub } from 'vite-hub'
-import { env } from 'vite-hub/env'
-
-export default defineConfig({
-  plugins: [vitehub({
-    env: {
-      diagnostics: 'summary',
-      providers: { credentials: './server/env/credentials.ts' },
-      public: {
-        appName: env({ default: 'Acme' }),
-      },
-      server: {
-        apiToken: env({ secret: true, source: env.source('API_TOKEN') }),
-        githubToken: env({ secret: true, source: env.provider('credentials', 'github/token') }),
-      },
-    },
-  }), nitro()],
 })
 ```
 :::

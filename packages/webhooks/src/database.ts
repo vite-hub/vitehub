@@ -360,7 +360,7 @@ export function createDrizzleWebhookStore(database: WebhooksDatabase | (() => We
     sent: (claim, result, now) => guarded("mark a delivery sent", async () => {
       await db().update(t)
         .set({ state: "sent", lastStatus: result.status, lastError: null, sentAt: now, updatedAt: now })
-        .where(and(eq(t.id, claim.id), eq(t.state, "sending"), eq(t.attempts, claim.attempts)))
+        .where(and(eq(t.id, claim.id), eq(t.revision, claim.revision), eq(t.state, "sending"), eq(t.attempts, claim.attempts)))
     }),
     failed: (claim, result, now, dead) => guarded("mark a failed attempt", async () => {
       const next = dead
@@ -368,7 +368,7 @@ export function createDrizzleWebhookStore(database: WebhooksDatabase | (() => We
         : sql<WebhookDeliveryState>`CASE WHEN ${t.key} IS NOT NULL AND EXISTS (SELECT 1 FROM vitehub_webhook_deliveries AS newer WHERE newer.webhook = ${t.webhook} AND newer.key = ${t.key} AND newer.state = 'pending') THEN 'cancelled' ELSE 'pending' END`
       const [row] = await db().update(t)
         .set({ state: next, lastStatus: result.status, lastError: result.error, updatedAt: now })
-        .where(and(eq(t.id, claim.id), eq(t.state, "sending"), eq(t.attempts, claim.attempts)))
+        .where(and(eq(t.id, claim.id), eq(t.revision, claim.revision), eq(t.state, "sending"), eq(t.attempts, claim.attempts)))
         .returning({ state: t.state })
       if (row?.state === "cancelled") {
         await db().update(t).set({ count: sql`${t.count} + ${claim.count}` }).where(and(eq(t.webhook, claim.webhook), eq(t.key, claim.key ?? ""), eq(t.state, "pending")))
