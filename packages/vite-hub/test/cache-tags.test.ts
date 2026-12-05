@@ -145,7 +145,7 @@ describe.each([
     expect(await getPage()).toBe(2)
   })
 
-  it("keeps a result out of the cache when its tag is invalidated while the function runs", async () => {
+  it.each([false, true])("keeps a result out of the cache when its tag is invalidated during a run (swr: %s)", async (swr) => {
     let version = 0
     let release = () => {}
     let started = () => {}
@@ -157,7 +157,7 @@ describe.each([
         await new Promise<void>(done => (release = done))
       }
       return value
-    }, { maxAge: 3600, name: "slow", tags: ["posts"], waitUntil })
+    }, { maxAge: 3600, name: "slow", swr, tags: ["posts"], waitUntil })
 
     const first = getPost()
     await running
@@ -270,8 +270,8 @@ describe.each([
     expect(runs).toEqual({ 1: 1, 2: 1 })
   })
 
-  it("reads each tag record once on a warm hit", async () => {
-    const getPost = defineCachedFunction(async (id: string) => `post ${id}`, { getKey: id => id, maxAge: 3600, name: "post-reads", tags: id => ["posts", `post:${id}`], waitUntil })
+  it.each([false, true])("reads each tag record once on a warm hit (swr: %s)", async (swr) => {
+    const getPost = defineCachedFunction(async (id: string) => `post ${id}`, { getKey: id => id, maxAge: 3600, name: "post-reads", swr, tags: id => ["posts", `post:${id}`], waitUntil })
 
     await getPost("1")
     await settle()

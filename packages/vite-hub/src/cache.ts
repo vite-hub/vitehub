@@ -130,10 +130,11 @@ function defineTaggedFunction<T, ArgsT extends unknown[]>(
       let start = startedAt.get(context)
       const first = start === undefined
       if (first) startedAt.set(context, start = Date.now())
+      const useSnapshot = first || entry.status === "hit"
       const valid = validate ? await validate(entry, context) !== false : entry.value !== undefined
       if (!valid) return false
       const since = Math.min(entry.mtime ?? start!, start!)
-      return first ? isNewer(times, since) : isNewerThanTags(await resolveTags(tags, context.args), since)
+      return useSnapshot ? isNewer(times, since) : isNewerThanTags(await resolveTags(tags, context.args), since)
     },
   })
   const select = tagGeneration(create)
