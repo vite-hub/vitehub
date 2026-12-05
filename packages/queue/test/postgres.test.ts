@@ -172,7 +172,7 @@ describe.skipIf(!url)("postgres Queue provider", () => {
     const [, nullSent] = await client.send(null)
     const [, emptySent] = await client.send(undefined)
     await until(async () => ran.length, count => count === 3)
-    expect(ran.find(job => job.id === sent?.messageId)).toEqual({ attempts: 1, id: sent?.messageId, payload: { hello: "world" }, signal: expect.any(AbortSignal) })
+    expect(ran.find(job => job.id === sent?.messageId)).toEqual({ attempts: 1, id: sent?.messageId, payload: { hello: "world" }, retry: expect.any(Function), signal: expect.any(AbortSignal) })
     expect(ran.find(job => job.id === nullSent!.messageId)?.payload).toBeNull()
     expect(ran.find(job => job.id === emptySent!.messageId)?.payload).toBeUndefined()
     await until(() => consumer.jobs(), jobs => jobs.length === 0)
@@ -501,6 +501,44 @@ describe.skipIf(!url)("postgres Queue provider", () => {
     const [job] = await until(() => consumer.jobs(), jobs => jobs[0]?.attempts === 1 && jobs[0].state === "pending", 10_000)
     expect(Date.parse(job!.availableAt)).toBeGreaterThanOrEqual(failed + 9_000)
     expect(await consumer.job(sent!.messageId!)).toMatchObject({ attempts: 1, state: "pending" })
+  }, 20_000)
+
+  it("caps the retry wait at retries.maxDelay", async () => {
+    const consumer = engine({ definition: { retries: { delay: "1h", maxDelay: "3s" } }, handler: () => { throw new Error("boom") }, table: table() })
+    await consumer.start()
+    const failed = Date.now()
+    await createPostgresQueueClient(consumer, "jobs").send({})
+    const [job] = await until(() => consumer.jobs(), jobs => jobs[0]?.attempts === 1 && jobs[0].state === "pending", 10_000)
+    expect(Date.parse(job!.availableAt)).toBeGreaterThanOrEqual(failed + 2_000)
+    expect(Date.parse(job!.availableAt)).toBeLessThan(failed + 10_000)
+  }, 20_000)
+
+  it("runs a job again after the job.retry delay and counts the attempt", async () => {
+    const report = vi.spyOn(console, "error").mockImplementation(() => {})
+    const attempts: number[] = []
+    const consumer = engine({ handler: (job) => { attempts.push(job.attempts); return job.attempts === 1 ? job.retry({ delay: "2s" }) : undefined }, table: table() })
+    await consumer.start()
+    const started = Date.now()
+    const [, sent] = await createPostgresQueueClient(consumer, "jobs").send({})
+    const [job] = await until(() => consumer.jobs(), jobs => jobs[0]?.attempts === 1 && jobs[0].state === "pending", 10_000)
+    expect(Date.parse(job!.availableAt)).toBeGreaterThanOrEqual(started + 1_000)
+    expect(job!.error).toBeUndefined()
+    await until(() => consumer.job(sent!.messageId!), found => found === undefined, 10_000)
+    expect(attempts).toEqual([1, 2])
+    expect(Date.now() - started).toBeGreaterThanOrEqual(2_000)
+    expect(report).not.toHaveBeenCalledWith("[vitehub:queue] Queue Delivery failed.", expect.anything())
+  }, 20_000)
+
+  it.each([
+    ["QUEUE_RETRY_EXHAUSTED", { delay: 0 }, 2],
+    ["QUEUE_RETRY_DELAY_TOO_LONG", { delay: "2h" }, 1],
+  ] as const)("keeps a job as a dead job with %s after job.retry(%j)", async (code, options, attempts) => {
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    const consumer = engine({ definition: { retries: { limit: 1 } }, handler: job => job.retry(options), table: table() })
+    await consumer.start()
+    await createPostgresQueueClient(consumer, "jobs").send({})
+    const [job] = await until(() => consumer.jobs(), jobs => jobs[0]?.state === "dead", 10_000)
+    expect(job).toMatchObject({ attempts, error: { code } })
   }, 20_000)
 
   it("fails a job at its timeout, aborts its signal, and runs the next job in the freed slot", async () => {

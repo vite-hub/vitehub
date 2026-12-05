@@ -134,10 +134,12 @@ A browser with a preview cookie reads drafts on every page. A request with `?vit
 
 ## Draft and Published on the page
 
-In an app with Comments and a [ViteHub Console](/docs/console), the page tools pill has a **Content** tool. On a page that shows one document with `contentField()`, the tool shows a tab with **Draft** and **Published**:
+In an app with Comments and a [ViteHub Console](/docs/console), the page tools pill has a **Content** tool. On a page that shows one document with `contentField()`, the pill has a switch with **Draft** and **Published**:
 
 - **Published** loads the page with `?vitehub-content-published`, as a guest sees it.
 - **Draft** opens the document in the Console. The Console signs the person in, checks that they may read the draft, and sends the browser back to the page with the stored draft. The page shows the saved draft, not edits that are not saved yet.
+
+A page that renders content with its own components, such as a Markdown AST that a route fetches on the server, has no `data-content-field` elements, so the tool has no document to open. It shows no **Draft** and **Published** switch. On a page opened with `?vitehub=content` or in a draft preview, the pill says that the page has no content marks. Bind [`contentField()`](/docs/content/server-api#field-addresses) on the elements that show the document, such as the title and the body.
 
 The Draft view is live. When the stored draft changes, from a save in the Console, from an Agent through the CLI or the MCP, or from a Realtime room, the page loads the new draft and keeps its scroll position. Your app does not change:
 

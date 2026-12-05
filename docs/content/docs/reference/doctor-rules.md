@@ -104,6 +104,31 @@ Some rules read the whole project:
 | [`VHUB0039`](#vhub0039) | `vitehub/no-owned-table-writes` | Warning |
 | [`VHUB0040`](#vhub0040) | `vitehub/no-owner-plugins` | Error |
 
+## Use Doctor output in an Agent or CI
+
+Add `--format` to choose who reads the report. Each command reports the ViteHub rules when the `doctor.config.ts` above is loaded.
+
+```bash
+pnpm vite-doctor . --config doctor.config.ts --format agent
+pnpm vite-doctor . --config doctor.config.ts --format json
+pnpm vite-doctor . --config doctor.config.ts --format sarif > doctor.sarif
+```
+
+- `agent`: a coding Agent reads it. It is one line of JSON with the schema `vite-doctor.agent/v3`. Its `commands` field has the `explain`, `verify`, and `rerun` commands to run next.
+- `json`: scripts read the full report, with `summary`, `diagnostics`, and `score`.
+- `sarif`: GitHub code scanning reads it. Upload the file with `github/codeql-action/upload-sarif`.
+
+The `agent` format keeps the report short: the default limit is 8000 characters. Add `--full` to print all of it, or `--max-chars <count>` to set another limit. When Doctor finds errors, the command exits with a nonzero code, so a CI job fails. Add `--max-warnings <count>` to fail on warnings too.
+
+To list the rules and explain one, use the same `--format` flag. These two commands support `text`, `json`, and `agent`, not `sarif`:
+
+```bash
+pnpm vite-doctor rules --config doctor.config.ts --format agent
+pnpm vite-doctor explain VHUB0001 --config doctor.config.ts --format agent
+```
+
+`explain` takes a Diagnostic code or a rule id. Its result says why the rule exists.
+
 ## VHUB0001
 
 **Import ViteHub through its public paths.** Rule `vitehub/no-internal-imports`.
