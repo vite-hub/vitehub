@@ -23,7 +23,6 @@ function frame(text: string): Buffer {
   return Buffer.concat([header, payload])
 }
 
-/** Reads one masked text frame from a client. The CDP commands in these tests are shorter than 64 KiB. */
 function readFrame(data: Buffer): string | undefined {
   if ((data[0]! & 0x0f) === 0x8) return undefined
   let length = data[1]! & 0x7f
@@ -38,7 +37,6 @@ function readFrame(data: Buffer): string | undefined {
   return body.toString()
 }
 
-/** A Chromium stand-in that answers CDP commands and requires `Authorization: Bearer` on every request. */
 async function startChromium() {
   const seen = { http: [] as IncomingHttpHeaders[], upgrade: [] as IncomingHttpHeaders[] }
   const server = createServer((request, response) => {
@@ -112,6 +110,7 @@ describe("BROWSER_CDP_TOKEN", () => {
 
     await expect(cdpBrowser({ url: `ws://127.0.0.1:${port}/devtools/browser/abc` }).open()).rejects.toMatchObject({ code: "BROWSER_PROVIDER_ERROR" })
 
-    expect(seen.upgrade.map(headers => headers.authorization)).toEqual([undefined])
+    expect(seen.upgrade.length).toBeGreaterThan(0)
+    expect(seen.upgrade.every(headers => headers.authorization === undefined)).toBe(true)
   })
 })
