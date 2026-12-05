@@ -503,6 +503,16 @@ describe.skipIf(!url)("postgres Queue provider", () => {
     expect(await consumer.job(sent!.messageId!)).toMatchObject({ attempts: 1, state: "pending" })
   }, 20_000)
 
+  it("caps the retry wait at retries.maxDelay", async () => {
+    const consumer = engine({ definition: { retries: { delay: "1h", maxDelay: "3s" } }, handler: () => { throw new Error("boom") }, table: table() })
+    await consumer.start()
+    const failed = Date.now()
+    await createPostgresQueueClient(consumer, "jobs").send({})
+    const [job] = await until(() => consumer.jobs(), jobs => jobs[0]?.attempts === 1 && jobs[0].state === "pending", 10_000)
+    expect(Date.parse(job!.availableAt)).toBeGreaterThanOrEqual(failed + 2_000)
+    expect(Date.parse(job!.availableAt)).toBeLessThan(failed + 10_000)
+  }, 20_000)
+
   it("fails a job at its timeout, aborts its signal, and runs the next job in the freed slot", async () => {
     const name = table()
     const ran: unknown[] = []

@@ -866,6 +866,20 @@ describe("local queue delivery with hosted provider rules", () => {
     }
   })
 
+  it.each(["cloudflare", "local", "vercel"] as const)("caps the retry wait at retries.maxDelay with %s rules", async (rules) => {
+    const handler = vi.fn(async (_job: QueueJob) => { throw new Error("SMTP down") })
+    const engine = rulesEngine(rules, { welcome: { handler, retries: { delay: "1h", limit: 2, maxDelay: "20ms" } } })
+
+    try {
+      await engine.enqueue("welcome", [{ id: "job-1", payload: {} }])
+      await vi.waitFor(async () => expect((await engine.status()).queues.welcome).toEqual({ dead: 1, pending: 0, running: 0 }), { timeout: 5_000 })
+      expect(handler.mock.calls.map(([job]) => job.attempts)).toEqual([1, 2, 3])
+    }
+    finally {
+      engine.close()
+    }
+  })
+
   it.each(["0s", "12h"] as const)("retries job file writes independently of the handler delay %s", async (delay) => {
     const handler = vi.fn(async () => {})
     const engine = rulesEngine("cloudflare", { welcome: { handler, retries: { delay } } })
