@@ -4,7 +4,7 @@ import { consoleImpersonation } from "./access.ts"
 import { consoleRequestError, type ConsoleRequestEvent } from "./request.ts"
 import { loadConsoleRuntime } from "./runtime.ts"
 import { getConsoleSections } from "./sections.ts"
-import { html, seeOther, siteFailurePage, sitePageHeaders, siteProblemPage } from "./site-pages.ts"
+import { html, seeOther, siteFailurePage, siteIcon, siteIconPolicy, sitePageHeaders, siteProblemPage } from "./site-pages.ts"
 
 import type { AuthConsole } from "@vite-hub/auth/console-runtime"
 import type { SiteTokenMatch } from "@vite-hub/internal/site-token"
@@ -79,8 +79,8 @@ async function openPreview(match: SiteTokenMatch, headers: Headers): Promise<Res
   page.searchParams.set(parameter, "")
   const draft = String(etag) === etag ? ` data-draft="${html(JSON.stringify({ token, etag, collection, id, ...(singleton ? { singleton } : {}) }))}"` : ""
   const script = `const form=document.forms[0];try{form.dataset.draft?sessionStorage.setItem(${JSON.stringify(contentDraftSessionKey)},form.dataset.draft):sessionStorage.removeItem(${JSON.stringify(contentDraftSessionKey)})}catch{}form.submit()`
-  const body = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="referrer" content="no-referrer"><title>Opening the preview</title></head><body><form method="post" action="${html(page.href)}"${draft}><input type="hidden" name="${html(parameter)}" value="${html(JSON.stringify({ token }))}"><noscript><button>Open the preview</button></noscript></form><script>${script}</script></body></html>`
-  const out = new Headers({ ...sitePageHeaders, "content-security-policy": `default-src 'none'; script-src 'sha256-${await sha256Base64(script)}'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'` })
+  const body = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="referrer" content="no-referrer">${siteIcon}<title>Opening the preview</title></head><body><form method="post" action="${html(page.href)}"${draft}><input type="hidden" name="${html(parameter)}" value="${html(JSON.stringify({ token }))}"><noscript><button>Open the preview</button></noscript></form><script>${script}</script></body></html>`
+  const out = new Headers({ ...sitePageHeaders, "content-security-policy": `default-src 'none'; ${siteIconPolicy}; script-src 'sha256-${await sha256Base64(script)}'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'` })
   for (const cookie of headers.getSetCookie()) out.append("set-cookie", cookie)
   return new Response(body, { headers: out })
 }
