@@ -1,7 +1,7 @@
 import { relative, resolve } from "node:path"
 
 import { resolveViteHubProjectRoot, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
-import { hasDefinitionFiles, hasServerDatabaseDefinitions } from "@vite-hub/internal/definition-catalog"
+import { discoverDaemons, hasDefinitionFiles, hasServerDatabaseDefinitions } from "@vite-hub/internal/definition-catalog"
 import { features } from "@vite-hub/internal/features"
 
 import { viteHubErrorDiagnostics } from "../error-diagnostics.ts"
@@ -42,6 +42,11 @@ function discoverDefinitionFeatures(options: DefinitionFeatureOptions, project: 
   const found = new Map<DefinitionFeature, string>()
   for (const id of definitionFeatureIds) {
     if (options[id] !== undefined) continue
+    if (id === "daemon") {
+      const daemon = discoverDaemons({ rootDir: project.projectRoot, serverDirs })[0]
+      if (daemon) found.set(id, relative(project.projectRoot, daemon.handler))
+      continue
+    }
     const file = id === "auth" ? findAuthActivationFile(project) : serverDirs.flatMap(directory => (features[id].enabledByDiscovery ?? []).map(name => resolve(project.projectRoot, directory, name)))
       .find(id === "database" ? hasServerDatabaseDefinitions : hasDefinitionFiles)
     if (file) found.set(id, relative(project.projectRoot, file))

@@ -24,7 +24,7 @@ const host = startDaemonHost({
       print({ started: true, cursor: saved?.cursor })
       await state.set({ cursor: (saved?.cursor ?? 0) + 1 })
       onStop(async () => {
-        await new Promise(resolve => setTimeout(resolve, 100))
+        await new Promise(resolve => setTimeout(resolve, Number(leaseTtlMs) + 2 * Number(leaseIntervalMs)))
         print({ closed: true })
       })
       await new Promise(resolve => signal.aborted ? resolve() : signal.addEventListener("abort", resolve, { once: true }))

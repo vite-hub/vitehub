@@ -51,6 +51,26 @@ function build(host: ViteHubHost, options: Record<string, unknown>): void {
 }
 
 describe("feature catalog host checks", () => {
+  it("accepts explicit Daemon opt-in and opt-out", () => {
+    expect(findPlugin(vitehub({ daemon: true }), "@vite-hub/daemon/vite")).toBeDefined()
+    expect(() => findPlugin(vitehub({ daemon: false }), "@vite-hub/daemon/vite")).toThrow("Missing plugin")
+  })
+
+  it("activates a suffix-only Daemon and checks its deployment host", async () => {
+    const root = await mkdtemp(join(tmpdir(), "daemon-host-"))
+    const cwd = vi.spyOn(process, "cwd").mockReturnValue(root)
+    try {
+      await mkdir(join(root, "src"))
+      await writeFile(join(root, "src/reader.daemon.ts"), "export default defineDaemon({ run() {} })\n")
+      const daemon = findPlugin(vitehub({ host: "cloudflare" }), "@vite-hub/daemon/vite")
+      expect(() => runConfigHook(daemon, { root, nitro: { preset: "cloudflare-module" } })).toThrow(expect.objectContaining({ code: "DAEMON_HOST_NOT_YET" }))
+    }
+    finally {
+      cwd.mockRestore()
+      await rm(root, { force: true, recursive: true })
+    }
+  })
+
   it.each(["node", "cloudflare", "vercel"] as const)("generates the Content prewarm integration for %s", async (host) => {
     const projectRoot = await mkdtemp(join(tmpdir(), "content-prewarm-host-"))
     try {

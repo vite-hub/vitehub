@@ -1,4 +1,4 @@
-import type { Lease, LeaseStore } from "@vite-hub/runtime"
+import type { Lease, LeaseRecord, LeaseStore } from "@vite-hub/runtime"
 
 export interface LeaseLoopOptions {
   key: string
@@ -17,7 +17,7 @@ export interface LeaseLoopOptions {
 
 export interface LeaseLoop {
   /** Whether this server holds the Lease now. */
-  holds(): boolean
+  current(): LeaseRecord | undefined
   /** The owner of the Lease, when this server holds it or the last check saw another holder. */
   holder(): string | undefined
   /** Stops trying, demotes this server when it holds the Lease, and releases the Lease. */
@@ -28,6 +28,7 @@ interface Term {
   lease: Lease
   deadline: number
   expiry?: ReturnType<typeof setTimeout>
+  cleanup?: Promise<void>
 }
 
 /**
@@ -44,11 +45,16 @@ export function startLeaseLoop(options: LeaseLoopOptions): LeaseLoop {
   let pending: Promise<void> | undefined
   let retiring: Promise<void> | undefined
   let stopped = false
+  let stopping: Promise<void> | undefined
+
+  function demote(held: Term): Promise<void> {
+    return held.cleanup ??= options.demote().catch(options.onError)
+  }
 
   function retire(held: Term): Promise<void> {
     if (term === held) term = undefined
     clearTimeout(held.expiry)
-    retiring ??= options.demote().catch(options.onError).then(async () => {
+    retiring ??= demote(held).then(async () => {
       const [error] = await held.lease.release()
       if (error) options.onError(error)
     }).finally(() => {
@@ -96,7 +102,7 @@ export function startLeaseLoop(options: LeaseLoopOptions): LeaseLoop {
   }
 
   function tick(): void {
-    if (pending || retiring || stopped) return
+    if (pending || retiring || (stopped && !term)) return
     pending = (term ? keep(term) : take()).catch(options.onError).finally(() => {
       pending = undefined
     })
@@ -107,14 +113,19 @@ export function startLeaseLoop(options: LeaseLoopOptions): LeaseLoop {
   tick()
 
   return {
-    holds: () => term !== undefined,
+    current: () => term && performance.now() < term.deadline ? term.lease : undefined,
     holder: () => term ? options.owner : peer,
-    async stop() {
+    stop() {
       stopped = true
-      clearInterval(timer)
-      await pending
-      if (term) await retire(term)
-      else await retiring
+      return stopping ??= (async () => {
+        if (!term) await pending
+        const held = term
+        if (held) {
+          await demote(held)
+          if (term === held) await retire(held)
+        }
+        await retiring
+      })().finally(() => clearInterval(timer))
     },
   }
 }

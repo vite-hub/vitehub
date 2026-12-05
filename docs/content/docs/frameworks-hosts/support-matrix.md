@@ -140,6 +140,7 @@ The Nuxt module has its own check. CI packs the ViteHub packages, installs them 
 | `cache` | Tested | Tested | Tested | Tested |
 | `sync` | Tested | Tested | Tested | Tested |
 | `rate-limit` | Tested | Tested | Tested | Tested |
+| `daemon` | Tested | Tested | Not tested | Tested |
 | `queue` | Tested | Tested | Tested | Tested |
 | `schedule` | Tested | Tested | Tested | Tested |
 | `workflow` | Tested | Tested | Tested | Tested |
@@ -176,6 +177,7 @@ The Nuxt module has its own check. CI packs the ViteHub packages, installs them 
 
 Not tested:
 
+- `daemon`, Cloudflare build: Daemon does not support Cloudflare builds. The Daemon package tests check the build diagnostic.
 - `sandbox`, Cloudflare build: `wrangler dev` does not start the Sandbox Container on a local machine: workerd logs `kj/timer.c++:30: overloaded: operation timed out` and then `exec() cannot be called on a container that is not running`, with rootless Docker and with rootful Docker 29. The repository's local e2e also treats Sandbox as live-only, and the `Sandbox Task Live E2E` job in live-smoke.yml runs it on Cloudflare.
 
 Packages without a row:

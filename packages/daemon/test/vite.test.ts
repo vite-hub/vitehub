@@ -1,8 +1,9 @@
 import { existsSync, readFileSync } from "node:fs"
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
+import { createNitro, prepare, prerender } from "nitro/builder"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
 import { discoverDaemons, hubDaemon, readDaemonOptions } from "../src/vite.ts"
@@ -47,6 +48,32 @@ describe("discovery", () => {
 })
 
 describe("hubDaemon", () => {
+  it("does not run Daemons when Nitro prerenders a route", async () => {
+    const marker = join(root, "daemon-started")
+    await file("server/daemons/reader.ts", `export default { run() {} }`)
+    await file("runtime.mjs", `import { writeFileSync } from "node:fs"; export function startDaemons() { writeFileSync(${JSON.stringify(marker)}, "started") }`)
+    await file("route.mjs", `export default () => "prerendered"`)
+    const config: UserConfig & { nitro?: { plugins?: string[] } } = { root }
+    await configure(config, "build", { imports: { runtime: join(root, "runtime.mjs") } })
+    const nitro = await createNitro({
+      rootDir: root,
+      preset: "node-server",
+      logLevel: 0,
+      plugins: config.nitro?.plugins,
+      handlers: [{ route: "/", handler: join(root, "route.mjs") }],
+      prerender: { routes: ["/"], failOnError: true },
+    })
+    try {
+      await prepare(nitro)
+      await prerender(nitro)
+      expect(await readFile(join(root, ".output/public/index.html"), "utf8")).toBe("prerendered")
+      expect(existsSync(marker)).toBe(false)
+    }
+    finally {
+      await nitro.close()
+    }
+  })
+
   it("adds a Nitro plugin that starts the Daemons with the Database store and Leases", async () => {
     await file("server/daemons/reader.ts", "export default defineDaemon({ memory: \"512MB\", run() {} })\n")
     const config: UserConfig & { nitro?: { plugins?: string[] } } = { root }

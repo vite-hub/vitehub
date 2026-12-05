@@ -60,6 +60,7 @@
     "test": "vp run --cache -t @vite-hub/daemon#build && vp test"
   },
   "dependencies": {
+    "@valibot/to-json-schema": "catalog:runtime",
     "@vite-hub/runtime": "workspace:*",
     "valibot": "catalog:runtime"
   },

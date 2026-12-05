@@ -1,5 +1,7 @@
+import { leaseTable } from "@vite-hub/runtime"
 import { sql } from "drizzle-orm"
 
+import type { LeaseRecord } from "@vite-hub/runtime"
 import type { SQL } from "drizzle-orm"
 import type { DaemonRecord, DaemonRecordPatch, DaemonStore } from "./store.ts"
 
@@ -59,6 +61,8 @@ function toColumns(patch: DaemonRecordPatch): Map<string, string | number | null
   return values
 }
 
+const numericColumns = new Set(["started_at", "heartbeat_at", "restarts", "last_error_at", "restart_requested_at"])
+
 /**
  * Daemon records in the `vitehub_daemons` table of a Drizzle database, on Postgres and SQLite. Each write is one
  * upsert of the changed columns, so a restart request from another server does not overwrite the holder's heartbeat.
@@ -75,19 +79,33 @@ export function createDatabaseDaemonStore(database: () => DaemonDatabase): Daemo
     })
     return ready.then(() => db)
   }
+  async function write(name: string, patch: DaemonRecordPatch, lease?: LeaseRecord): Promise<boolean> {
+    const changed = toColumns(patch)
+    if (!changed.size) return true
+    const db = await open()
+    const inserted = new Map<string, string | number | null>([["status", "stopped"], ["restarts", 0], ...changed])
+    const names = sql.raw(["name", ...inserted.keys()].join(", "))
+    const values = sql.join([sql`cast(${name} as text)`, ...Array.from(inserted, ([column, value]) => {
+      const type = numericColumns.has(column) ? column === "restarts" ? "integer" : "bigint" : "text"
+      return sql`cast(${value} as ${sql.raw(type)})`
+    })], sql`, `)
+    const updates = sql.raw([...changed.keys()].map(column => `${column} = excluded.${column}`).join(", "))
+    const held = lease && sql`select expires_at from ${sql.raw(leaseTable)} where "key" = ${lease.key} and id = ${lease.id}`
+    const source = !held ? sql`values (${values})` : db.execute
+      ? sql`select ${values} from held where expires_at > (extract(epoch from clock_timestamp()) * 1000)::bigint`
+      : sql`select ${values} where exists (${held} and expires_at > cast((julianday('now') - 2440587.5) * 86400000 as integer))`
+    const lock = held && db.execute ? sql`with held as materialized (${held} for update)` : sql.empty()
+    const written = await rows(db, sql`${lock} insert into ${sql.raw(daemonTable)} (${names}) ${source} on conflict (name) do update set ${updates} returning name`)
+    return written.length !== 0
+  }
   return {
     async read(name) {
       const [row] = await rows(await open(), sql`select * from ${sql.raw(daemonTable)} where name = ${name}`)
       return row ? toRecord(row) : undefined
     },
     async write(name, patch) {
-      const changed = toColumns(patch)
-      if (!changed.size) return
-      const inserted = new Map<string, string | number | null>([["status", "stopped"], ["restarts", 0], ...changed])
-      const names = sql.raw(["name", ...inserted.keys()].join(", "))
-      const values = sql.join([sql`${name}`, ...[...inserted.values()].map(value => sql`${value}`)], sql`, `)
-      const updates = sql.raw([...changed.keys()].map(column => `${column} = excluded.${column}`).join(", "))
-      await rows(await open(), sql`insert into ${sql.raw(daemonTable)} (${names}) values (${values}) on conflict (name) do update set ${updates}`)
+      await write(name, patch)
     },
+    writeHeld: write,
   }
 }

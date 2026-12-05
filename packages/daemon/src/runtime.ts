@@ -126,8 +126,16 @@ export function startDaemonHost(options: DaemonHostOptions): DaemonHost {
   let stopping = false
   let restartSeenAt = 0
 
+  async function writeHeld(patch: Parameters<DaemonStore["write"]>[1]): Promise<boolean> {
+    const lease = loop?.current()
+    if (!lease) return false
+    if (store.writeHeld) return await store.writeHeld(name, patch, lease)
+    await store.write(name, patch)
+    return true
+  }
+
   async function write(patch: Parameters<DaemonStore["write"]>[1]): Promise<void> {
-    if (active) await store.write(name, patch).catch(report)
+    if (active) await writeHeld(patch).catch(report)
   }
 
   function stateOf(current: Attempt): DaemonState<unknown> {
@@ -150,9 +158,10 @@ export function startDaemonHost(options: DaemonHostOptions): DaemonHost {
         if (text === undefined) throw daemonErrors.DAEMON_STATE_INVALID({ name })
         const bytes = Buffer.byteLength(text)
         if (bytes > daemonStateLimit) throw daemonErrors.DAEMON_STATE_TOO_LARGE({ name, bytes })
-        await store.write(name, { state: text }).catch((cause: unknown) => {
+        const written = await writeHeld({ state: text }).catch((cause: unknown) => {
           throw daemonErrors.DAEMON_STORE_FAILED({ name, cause })
         })
+        if (!written) throw daemonErrors.DAEMON_STATE_CLOSED({ name })
       },
     }
   }
@@ -189,7 +198,7 @@ export function startDaemonHost(options: DaemonHostOptions): DaemonHost {
     attempt = current
     const startedAt = Date.now()
     await write({ status: "running", holder: owner, startedAt, heartbeatAt: startedAt, restarts })
-    if (controller.signal.aborted) {
+    if (controller.signal.aborted || !loop?.current()) {
       attempt = undefined
       return undefined
     }
@@ -214,7 +223,7 @@ export function startDaemonHost(options: DaemonHostOptions): DaemonHost {
     restartSeenAt = record?.restartRequestedAt ?? 0
     let restarts = record?.startedAt === undefined ? 0 : record.restarts + 1
     let backoff = timing.backoffMs
-    while (active) {
+    while (active && loop?.current()) {
       const startedAt = Date.now()
       const ended = await runOnce(restarts)
       if (!active) return
@@ -228,6 +237,7 @@ export function startDaemonHost(options: DaemonHostOptions): DaemonHost {
       const wait = backoff
       backoff = Math.min(backoff * 2, timing.maxBackoffMs)
       await write({ status: "restarting", lastError: { message: messageOf(ended.failure), at: Date.now() }, heartbeatAt: Date.now(), restarts })
+      if (!active) return
       pause = new AbortController()
       await delay(wait, pause.signal)
       pause = undefined
@@ -267,7 +277,7 @@ export function startDaemonHost(options: DaemonHostOptions): DaemonHost {
     pause?.abort()
     if (attempt) await stopAttempt(attempt)
     await supervising
-    if (stopping) await store.write(name, { status: "stopped", holder: null }).catch(report)
+    if (stopping) await writeHeld({ status: "stopped", holder: null }).catch(report)
   }
 
   const enabled = options.enabled !== false
@@ -284,7 +294,7 @@ export function startDaemonHost(options: DaemonHostOptions): DaemonHost {
     store,
     owner,
     heartbeatMs: timing.heartbeatMs,
-    role: () => !enabled ? "off" : active && loop?.holds() ? "holder" : "standby",
+    role: () => !enabled ? "off" : loop?.current() ? "holder" : "standby",
     holder: () => loop?.holder(),
     restart,
     async stop() {

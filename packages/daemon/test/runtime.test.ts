@@ -69,6 +69,82 @@ describe("one holder", () => {
     expect(await store.read("reader")).toMatchObject({ status: "running", holder: "b", restarts: 1 })
   })
 
+  it("renews through cleanup and hands the final cursor to the standby", async () => {
+    const clean = Promise.withResolvers<void>()
+    const finish = Promise.withResolvers<void>()
+    const cursor = vi.fn()
+    const first = host("a", defineDaemon<{ cursor: number }>({
+      async run({ signal, onStop, state }) {
+        onStop(async () => {
+          clean.resolve()
+          await finish.promise
+          await state.set({ cursor: 9 })
+        })
+        await untilAborted(signal)
+      },
+    }))
+    host("b", defineDaemon({
+      async run({ signal, state }) {
+        cursor(await state.get())
+        await untilAborted(signal)
+      },
+    }))
+    try {
+      await vi.waitFor(async () => expect(await store.read("reader")).toMatchObject({ holder: "a" }))
+      const stopped = first.stop()
+      await clean.promise
+      await sleep(timing.leaseTtlMs + 2 * timing.leaseIntervalMs)
+      expect(cursor).not.toHaveBeenCalled()
+      finish.resolve()
+      await stopped
+      await vi.waitFor(() => expect(cursor).toHaveBeenCalledWith({ cursor: 9 }))
+    }
+    finally {
+      finish.resolve()
+    }
+  })
+
+  it("rejects cleanup writes after ownership is taken away", async () => {
+    const cleanupStarted = Promise.withResolvers<void>()
+    const finish = Promise.withResolvers<void>()
+    const cleanupWrite = vi.fn()
+    const acquire = vi.spyOn(leases, "acquire")
+    const first = host("a", defineDaemon({
+      async run({ signal, onStop, state }) {
+        onStop(async () => {
+          cleanupStarted.resolve()
+          await finish.promise
+          await state.set("stale").catch(cleanupWrite)
+        })
+        await untilAborted(signal)
+      },
+    }))
+    host("b", defineDaemon({
+      async run({ signal, state }) {
+        await state.set("current")
+        await untilAborted(signal)
+      },
+    }))
+    try {
+      await vi.waitFor(async () => expect(await store.read("reader")).toMatchObject({ holder: "a" }))
+      const [, lease] = await acquire.mock.results[0]!.value
+      const stopped = first.stop()
+      await cleanupStarted.promise
+      await lease!.release()
+      await vi.waitFor(async () => {
+        expect(first.role()).toBe("standby")
+        expect(await store.read("reader")).toMatchObject({ holder: "b", status: "running", state: '"current"' })
+      })
+      finish.resolve()
+      await stopped
+      expect(cleanupWrite).toHaveBeenCalledWith(expect.objectContaining({ code: "DAEMON_STATE_CLOSED" }))
+      expect(await store.read("reader")).toMatchObject({ holder: "b", status: "running", state: '"current"' })
+    }
+    finally {
+      finish.resolve()
+    }
+  })
+
   it("never runs on a server with Daemons off", async () => {
     const run = vi.fn()
     const off = host("a", defineDaemon({ run }), { enabled: false })

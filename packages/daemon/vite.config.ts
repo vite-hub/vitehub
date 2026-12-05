@@ -6,7 +6,7 @@ export default defineConfig({
   pack: {
     ...packDefaults,
     deps: {
-      neverBundle: ["@vite-hub/runtime", "drizzle-orm", "valibot", "vite"],
+      neverBundle: ["@valibot/to-json-schema", /^@vite-hub\/runtime(?:\/|$)/, "drizzle-orm", "valibot", "vite"],
       alwaysBundle: [/^@vite-hub\/internal/],
       onlyBundle: false,
     },

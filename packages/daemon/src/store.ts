@@ -1,6 +1,8 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 
+import type { LeaseRecord } from "@vite-hub/runtime"
+
 /** The deployment-wide status of a Daemon, as its holder last wrote it. */
 export type DaemonStatus = "running" | "restarting" | "stopped"
 
@@ -26,6 +28,8 @@ export type DaemonRecordPatch = { [Key in keyof DaemonRecord]?: DaemonRecord[Key
 export interface DaemonStore {
   read(name: string): Promise<DaemonRecord | undefined>
   write(name: string, patch: DaemonRecordPatch): Promise<void>
+  /** Writes only if the given Lease still owns the record. Returns false if ownership was lost. */
+  writeHeld?(name: string, patch: DaemonRecordPatch, lease: LeaseRecord): Promise<boolean>
 }
 
 export function applyDaemonPatch(record: DaemonRecord | undefined, patch: DaemonRecordPatch): DaemonRecord {

@@ -3,11 +3,11 @@ import { dirname, join, relative, resolve } from "node:path"
 
 import { findDefaultExportCall, objectProperties, scanModule, staticString } from "@vite-hub/internal/build/scan-module"
 import { getDeploymentHost, resolveViteHubProjectRoot, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
+import { discoverDaemons } from "@vite-hub/internal/definition-catalog"
 import { resolveHost } from "@vite-hub/internal/hosting"
 import { relativeDefinitionFile } from "@vite-hub/internal/inspect"
 import { createNitroServerKit } from "@vite-hub/internal/nitro-kit"
 
-import { discoverDaemons } from "./discovery.ts"
 import { daemonErrors } from "./errors.ts"
 import { daemonMemoryBytes, defaultDaemonShutdownTimeout } from "./index.ts"
 
@@ -93,6 +93,7 @@ export function renderDaemonPlugin(daemons: readonly DiscoveredDefinition[], imp
     ...daemons.map((daemon, index) => `import daemon${index} from ${JSON.stringify(daemon.handler)}`),
     "",
     "export default definePlugin((nitroApp) => {",
+    "  if (import.meta.prerender) return",
     "  startDaemons(nitroApp, {",
     `    daemons: { ${daemons.map((daemon, index) => `${JSON.stringify(daemon.name)}: daemon${index}`).join(", ")} },`,
     ...database ? ["    database: () => ({ store: createDatabaseDaemonStore(() => useDatabase().db), leases: useLeases() }),"] : [],

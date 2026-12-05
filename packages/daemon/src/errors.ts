@@ -3,20 +3,18 @@ import { defineErrors } from "@vite-hub/runtime"
 export const daemonErrors = /*#__PURE__*/ defineErrors({
   docs: "https://vitehub.dev/docs/daemon/diagnostics",
   codes: {
-    // Definition and build errors.
     DAEMON_DEFINITION_INVALID: {
       why: ({ message }: { message: string }) => message,
       fix: "Default-export `defineDaemon({ run })` from each file of `server/daemons/` or each `*.daemon.ts` file. `run` is a function. `shutdownTimeout` is a duration such as `\"25s\"`. `memory` is a string literal such as `\"1GB\"` or `\"512MB\"`.",
-    },
-    DAEMON_HOST_UNSUPPORTED: {
-      why: ({ host, files }: { host: string, files: string }) => `The ${host} host cannot run a Daemon. It has no process that stays on, and no ViteHub output that keeps one on. These files define Daemons: ${files}.`,
-      fix: "Deploy the app to the node host, such as with Docker, or remove the Daemon files. Cloudflare and Vercel support is planned.",
     },
     DAEMON_HOST_NOT_YET: {
       why: ({ host, files }: { host: string, files: string }) => `ViteHub does not write Daemon output for the ${host} host yet. These files define Daemons: ${files}.`,
       fix: "Deploy the app to the node host, such as with Docker, until ViteHub supports Daemons on this host. `vite dev` runs Daemons on every host.",
     },
-    // Runtime errors.
+    DAEMON_HOST_UNSUPPORTED: {
+      why: ({ host, files }: { host: string, files: string }) => `The ${host} host cannot run a Daemon. It has no process that stays on, and no ViteHub output that keeps one on. These files define Daemons: ${files}.`,
+      fix: "Deploy the app to the node host, such as with Docker, or remove the Daemon files. Cloudflare and Vercel support is planned.",
+    },
     DAEMON_NOT_FOUND: {
       status: 404,
       why: ({ name }: { name: string }) => `No Daemon is named ${JSON.stringify(name)} in this server.`,
@@ -28,7 +26,7 @@ export const daemonErrors = /*#__PURE__*/ defineErrors({
     },
     DAEMON_STATE_CLOSED: {
       status: 409,
-      why: ({ name }: { name: string }) => `The Daemon ${JSON.stringify(name)} stopped, and its shutdownTimeout ended. A later state.set() could overwrite the state of the next holder.`,
+      why: ({ name }: { name: string }) => `The Daemon ${JSON.stringify(name)} finished stopping or lost its Lease. A later state.set() could overwrite the state of the next holder.`,
       fix: "Store state while run() runs or in an onStop() callback. Make the work after the stop shorter than `shutdownTimeout`, or set a longer `shutdownTimeout`.",
     },
     DAEMON_STATE_INVALID: {

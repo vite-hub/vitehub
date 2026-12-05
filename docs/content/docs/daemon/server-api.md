@@ -21,7 +21,7 @@ icon: i-lucide-code-2
 
 A file in `server/daemons/` or a `*.daemon.ts` file turns Daemon on. The path is the name, so `server/daemons/feeds/reader.ts` is `feeds/reader`. You can also set `daemon: true` in `vitehub()` for the same defaults.
 
-```ts [server/daemons/stream-reader.ts]
+```ts [server/daemons/stream-reader.ts] fragment
 import { defineDaemon } from 'vite-hub/daemon'
 
 export default defineDaemon<{ cursor: number }>({
@@ -79,7 +79,7 @@ Keep a cursor or a small summary in `state`. Keep large data in the Database, KV
 | --- | --- |
 | [`DAEMON_STATE_TOO_LARGE`](/docs/daemon/diagnostics/daemon_state_too_large) | The JSON text is more than 64 KB (65536 bytes). |
 | [`DAEMON_STATE_INVALID`](/docs/daemon/diagnostics/daemon_state_invalid) | The value is not JSON, such as a function, `undefined`, a BigInt, or a cycle. |
-| [`DAEMON_STATE_CLOSED`](/docs/daemon/diagnostics/daemon_state_closed) | The stop has ended. An old server cannot overwrite the state of the next one. |
+| [`DAEMON_STATE_CLOSED`](/docs/daemon/diagnostics/daemon_state_closed) | The stop has ended or the server lost its Lease. An old server cannot overwrite the state of the next one. |
 | [`DAEMON_STORE_FAILED`](/docs/daemon/diagnostics/daemon_store_failed) | ViteHub could not write the record. Read `cause`. |
 
 ## Stop a Daemon
