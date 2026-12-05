@@ -682,6 +682,19 @@ describe("hubQueue", () => {
     }
   }
 
+  it.each([["with", "sqlite", true], ["without", undefined, false]] as const)("wires Cloudflare idempotencyKey storage %s a Default Database", async (_name, dialect, wired) => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-queue-cloudflare-idempotency-"))
+    roots.push(root)
+    await writeFile(join(root, "welcome.queue.ts"), "export default { handler: async () => undefined }\n")
+    const plugin = hubQueue({ driver: "cloudflare" })
+    const config = { command: "build", nitro: { preset: "cloudflare_module" }, plugins: [databasePlugin(dialect)], root }
+    await (plugin.config as unknown as (config: Record<string, unknown>) => Promise<void>)(config)
+    await (plugin.configResolved as (config: unknown) => Promise<void>)(config)
+    const nitroPlugin = await readFile(join(root, ".vitehub", "nitro", "queue", "plugin.ts"), "utf8")
+    expect(nitroPlugin.includes("setQueueRuntimeIdempotency(")).toBe(wired)
+    expect(nitroPlugin.includes("from '@vite-hub/database'")).toBe(wired)
+  })
+
   it("runs Queue on Postgres on a Node preset with a Postgres Default Database", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-queue-nitro-node-postgres-"))
     roots.push(root)

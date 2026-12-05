@@ -16,6 +16,10 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
       why: ({ queue, timeout }: { queue: string, timeout: string }) => `A "${queue}" job ran longer than its timeout of ${timeout}. ViteHub aborted the job's signal and failed this attempt.`,
       fix: "Make the handler finish sooner, or set a longer `timeout` in `defineQueue()`. Pass `job.signal` to `fetch()` and other calls, so they stop when the attempt times out. A handler that ignores the signal keeps running and can overlap the retry.",
     },
+    QUEUE_IDEMPOTENCY_NEEDS_DATABASE: {
+      why: "The Cloudflare queue provider keeps `idempotencyKey` values in the Default Database, and this app has none. ViteHub sent nothing.",
+      fix: "Add a Default Database, for example a D1 binding in `server/databases/default.ts`, or remove `idempotencyKey` from the send.",
+    },
     QUEUE_PROVIDER_FAILED: {
       why: ({ operation, provider }: { operation: QueueProviderOperation, provider: QueueDriver }) => `The ${provider} queue provider failed during ${operation}.`,
       fix: "Read `error.cause` for the provider error. Retry when the provider is available again. Pass `idempotencyKey` on Vercel so that a retry does not enqueue the job two times.",

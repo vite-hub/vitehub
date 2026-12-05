@@ -76,6 +76,8 @@ export interface QueueDatabaseIntegration {
   import?: string
   /** The Default Database is on Postgres, as the Database integration resolved it. */
   postgres?: boolean
+  /** The app has a Default Database, on any dialect. Cloudflare stores `idempotencyKey` values in it. */
+  default?: boolean
 }
 
 export const defaultQueueDatabaseImport = "@vite-hub/database/runtime/registry"
@@ -194,7 +196,7 @@ export async function createCloudflareQueueBindings(definitions: DiscoveredQueue
   }
 }
 
-function renderNitroPlugin(pluginFile: string, registryFile: string, queueConfig: NormalizedQueueOptions, cloudflareQueues: boolean, queueDefinitions: Record<string, string>, development: boolean, databaseImport: string) {
+function renderNitroPlugin(pluginFile: string, registryFile: string, queueConfig: NormalizedQueueOptions, cloudflareQueues: boolean, queueDefinitions: Record<string, string>, development: boolean, databaseImport: string, defaultDatabase: boolean) {
   const cloudflareRuntime = queueConfig !== false && queueConfig.driver === "cloudflare"
   const vercelRuntime = queueConfig !== false && queueConfig.driver === "vercel"
   const localRuntime = queueConfig !== false && queueConfig.driver === "local"
@@ -202,6 +204,7 @@ function renderNitroPlugin(pluginFile: string, registryFile: string, queueConfig
   const postgresDatabase = queueConfig !== false && queueConfig.driver === "postgres" ? queueConfig.database : undefined
   const cloudflare = cloudflareQueues && cloudflareRuntime
   const cloudflareGlobals = cloudflareRuntime && !development
+  const cloudflareIdempotency = cloudflareRuntime && defaultDatabase
   const runtimeClientFactory = cloudflareRuntime
     ? "createCloudflareQueueRuntimeClient"
     : vercelRuntime
@@ -220,7 +223,8 @@ function renderNitroPlugin(pluginFile: string, registryFile: string, queueConfig
     ...(localRuntime ? [`import { closeLocalQueues, createLocalQueueRuntimeClient, startLocalQueue } from ${JSON.stringify(createImportPath(pluginFile, resolveRuntimeModule("internal/runtime/local-client")))}`] : []),
     ...(postgresRuntime ? [`import { closePostgresQueues, createPostgresQueueRuntimeClient, readQueueWorkers, startPostgresQueue } from ${JSON.stringify(createImportPath(pluginFile, resolveRuntimeModule("internal/runtime/postgres-client")))}`] : []),
     ...(vercelRuntime ? [`import { createVercelQueueRuntimeClient } from ${JSON.stringify(createImportPath(pluginFile, resolveRuntimeModule("internal/runtime/vercel-client")))}`] : []),
-    `import { setQueueRuntimeConfig, setQueueRuntimeEventDefaults, setQueueRuntimeRegistry } from ${JSON.stringify(createImportPath(pluginFile, resolveRuntimeModule("internal/runtime/state")))}`,
+    ...(cloudflareIdempotency ? ["import { withIdempotency as vitehubWithIdempotency } from '@vite-hub/database'"] : []),
+    `import { setQueueRuntimeConfig, setQueueRuntimeEventDefaults, setQueueRuntimeIdempotency, setQueueRuntimeRegistry } from ${JSON.stringify(createImportPath(pluginFile, resolveRuntimeModule("internal/runtime/state")))}`,
     `import queueRegistry from ${JSON.stringify(createImportPath(pluginFile, registryFile))}`,
     "",
     ...(cloudflareGlobals ? ["const { env: vitehubEnv, waitUntil: vitehubWaitUntil } = vitehubCloudflareWorkers as unknown as { env: Record<string, unknown>, waitUntil(promise: Promise<unknown>): void }", ""] : []),
@@ -232,6 +236,7 @@ function renderNitroPlugin(pluginFile: string, registryFile: string, queueConfig
     `export default definePlugin((${cloudflare || localRuntime || postgresRuntime ? "nitro" : ""}) => {`,
     `  setQueueRuntimeConfig(queueConfig${runtimeClientFactory ? `, ${runtimeClientFactory}` : ""})`,
     "  setQueueRuntimeRegistry(queueRegistry)",
+    ...(cloudflareIdempotency ? ["  setQueueRuntimeIdempotency(async (key, send) => { await vitehubWithIdempotency(key, send, { ttl: 86_400 }) })"] : []),
     ...(cloudflareGlobals ? ["  setQueueRuntimeEventDefaults({ env: vitehubEnv, waitUntil: vitehubWaitUntil })"] : []),
     ...(cloudflare ? ["  nitro.hooks.hook('cloudflare:queue', ({ batch, context, env }) => queueWorker.queue(batch, env, context))"] : []),
     ...(localRuntime ? ["  startLocalQueue(queueConfig)", "  nitro.hooks.hook('close', closeLocalQueues)"] : []),
@@ -293,7 +298,7 @@ export async function writeQueueNitroIntegration(rootDir: string, queue: QueueOp
   await Promise.all(staleVercelConsumerFiles.map((file) => rm(file, { force: true, recursive: true })))
   await Promise.all([
     writeFileIfChanged(registryFile, createRuntimeRegistryContents(registryFile, definitions)),
-    writeFileIfChanged(pluginFile, renderNitroPlugin(pluginFile, registryFile, runtimeConfig, cloudflareQueues, queueDefinitions, development, database.import ?? defaultQueueDatabaseImport)),
+    writeFileIfChanged(pluginFile, renderNitroPlugin(pluginFile, registryFile, runtimeConfig, cloudflareQueues, queueDefinitions, development, database.import ?? defaultQueueDatabaseImport, database.default === true)),
     writeFileIfChanged(middlewareFile, renderNitroMiddleware(middlewareFile, runtimeConfig, definitions.length > 0, development)),
     ...vercelConsumers.map(async (consumer) => {
       const file = resolve(rootDir, consumer.handler)

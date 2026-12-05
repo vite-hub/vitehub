@@ -312,7 +312,7 @@ export function hubQueue(options?: QueueOptions, internalOptions: QueueVitePlugi
   }
   let databasePlugin: DatabaseVitePlugin | undefined
   let postgresDatabase = false
-  const database = () => ({ import: internalOptions.databaseImport, postgres: postgresDatabase })
+  const database = () => ({ default: databasePlugin?.api?.getConfig?.()?.databases.default !== undefined, import: internalOptions.databaseImport, postgres: postgresDatabase })
   let generatedOwner: ViteHubGeneratedOwner = "app"
   const nodeWrites = new Map<string, {
     cloudflareQueues: boolean

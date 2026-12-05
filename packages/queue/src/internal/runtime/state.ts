@@ -3,7 +3,7 @@ import { AsyncLocalStorage } from "node:async_hooks"
 import { isPlainObject } from "@vite-hub/internal/object"
 import { getCloudflareEnv, setActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
 
-import type { QueueClient, QueueDefinition, QueueDefinitionRegistry, QueueJobStore } from "../../types.ts"
+import type { CloudflareQueueIdempotency, QueueClient, QueueDefinition, QueueDefinitionRegistry, QueueJobStore } from "../../types.ts"
 import type { QueueRuntimeOptions, QueueRuntimeDriverOptions } from "./types.ts"
 import { queueErrorDiagnostics } from "../../error-diagnostics.ts"
 
@@ -14,6 +14,7 @@ let runtimeClientFactory: QueueRuntimeClientFactory | undefined
 let registryOverride: QueueDefinitionRegistry | undefined
 let jobStore: (() => Promise<QueueJobStore> | QueueJobStore) | undefined
 let jobWorkers: boolean | undefined
+let cloudflareIdempotency: CloudflareQueueIdempotency | undefined
 
 const queueEventStorage = new AsyncLocalStorage<unknown>()
 let queueEventDefaults: unknown
@@ -46,6 +47,15 @@ export function getQueueRuntimeJobWorkers(): boolean | undefined {
 
 export async function getQueueRuntimeJobStore(): Promise<QueueJobStore | undefined> {
   return await jobStore?.()
+}
+
+/** The generated server sets it on Cloudflare when the app has a Default Database. It stores `idempotencyKey` values. */
+export function setQueueRuntimeIdempotency(idempotency: CloudflareQueueIdempotency | undefined): void {
+  cloudflareIdempotency = idempotency
+}
+
+export function getQueueRuntimeIdempotency(): CloudflareQueueIdempotency | undefined {
+  return cloudflareIdempotency
 }
 
 export function getQueueRuntimeConfig(): false | QueueRuntimeOptions | undefined {

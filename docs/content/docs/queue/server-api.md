@@ -206,7 +206,7 @@ export async function enqueueWelcome(email: string) {
 
 The local provider also accepts `idempotencyKey`. While a pending or running job has the same key, `sendQueue()` returns that job's message ID and stores nothing. A dead job frees its key. It rejects `region` and `retention`.
 
-Cloudflare rejects `idempotencyKey`, `region`, and `retention`. Vercel deduplication still does not make a handler run exactly once, so keep handlers safe to retry.
+Cloudflare accepts `idempotencyKey` when the app has a Default Database, on D1 or Postgres. ViteHub claims the key in the Database and sends only when the claim is new. A repeat returns `status: 'queued'` and sends nothing. A key holds for 24 hours, which is the portable window. A failed send frees the key. Without a Default Database, `sendQueue()` returns `QUEUE_IDEMPOTENCY_NEEDS_DATABASE`. Cloudflare rejects `region` and `retention`. Vercel deduplication still does not make a handler run exactly once, so keep handlers safe to retry.
 
 ### Postgres options
 
