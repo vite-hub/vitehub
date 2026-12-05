@@ -72,8 +72,18 @@ The merge follows these rules:
 - `true` in a later layer keeps the options object of an earlier layer.
 - A key that is `undefined` does not change the value of an earlier layer.
 
-For example, the file turns KV on, and the Vite config turns it off for this app:
+For example, the file turns KV on, and the framework config turns it off for this app:
 
+::tabs{sync="framework"}
+:::tabs-item{label="Nuxt"}
+```ts [nuxt.config.ts]
+export default defineNuxtConfig({
+  modules: ["vite-hub/nuxt"],
+  vitehub: { kv: false },
+})
+```
+:::
+:::tabs-item{label="Vite"}
 ```ts [vite.config.ts]
 import { defineConfig } from "vite"
 import { vitehub } from "vite-hub"
@@ -82,6 +92,8 @@ export default defineConfig({
   plugins: [vitehub({ kv: false })],
 })
 ```
+:::
+::
 
 ViteHub checks the options of the file with the same rules as inline options. An unknown key fails with `VITE_HUB_UNKNOWN_OPTION`. A file that throws, or that has no object as its default export, stops the build with [`VITE_HUB_CONFIG_FILE_INVALID`](/docs/development/diagnostics/vite_hub_config_file_invalid).
 

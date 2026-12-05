@@ -819,9 +819,11 @@ function resolvedKVFromPlugin(plugin: Plugin | undefined, configured: ViteHubOpt
   return configured ? requireOptionalOwner(ownerModules.kvVite, "kv").resolveKVViteConfig(configured === true ? undefined : configured).kv : false
 }
 
+type NuxtDependencyContext = { options?: Partial<NuxtLike["options"]> }
+
 type ViteHubNuxtModule = {
   (inlineOptions: Partial<ViteHubNuxtOptions> | undefined, nuxt?: unknown): Promise<void>
-  getModuleDependencies: (nuxt?: unknown) => Promise<Record<string, { optional?: boolean; defaults?: Record<string, unknown>; overrides?: Record<string, unknown> }>>
+  getModuleDependencies: (nuxt?: NuxtDependencyContext) => Promise<Record<string, { optional?: boolean; defaults?: Record<string, unknown>; overrides?: Record<string, unknown> }>>
   getMeta: () => Promise<{
     compatibility: { server: "nitro3" }
     configKey: "vitehub"
@@ -880,8 +882,9 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
   await installViteHubUIRuntime(nuxt)
 
   const rootDir = nuxt.options.rootDir || process.cwd()
-  const configFile = loadVitehubConfig(rootDir)
-  if (configFile.file) (nuxt.options.watch ??= []).push(configFile.file)
+  const configFile = nuxtConfigFiles.get(nuxt) ?? loadVitehubConfig(rootDir)
+  nuxtConfigFiles.delete(nuxt)
+  if (configFile.file) (nuxt.options.watch ??= []).push(configFile.file.replaceAll("\\", "/"))
   const layered = layerViteHubOptions(configFile.file, [["file", configFile.options], ["nuxt.config", nuxt.options.vitehub], ["inline", inlineOptions]])
   const configuredModuleOptions: ViteHubNuxtOptions = layered.options
   assertViteHubOptions(configuredModuleOptions, "the `vitehub` options of nuxt.config.ts")
@@ -1606,22 +1609,27 @@ viteHubNuxtModule.getMeta = async () => ({
   name: "vite-hub/nuxt",
 })
 
+const nuxtConfigFiles = new WeakMap<NuxtDependencyContext, ReturnType<typeof loadVitehubConfig>>()
+
 viteHubNuxtModule.getModuleDependencies = async (nuxt) => {
   startPackageChecks()
-  const image = nuxtImageProviderDependency((nuxt as { options?: Parameters<typeof nuxtImageProviderDependency>[0] } | undefined)?.options ?? {})
-  const content = await resolveNuxtContentDatabaseDependencies(nuxt)
+  const nuxtOptions = nuxt?.options
+  const file = nuxt && nuxtOptions ? nuxtConfigFiles.get(nuxt) ?? loadVitehubConfig(nuxtOptions.rootDir || process.cwd()) : undefined
+  if (nuxt && file) nuxtConfigFiles.set(nuxt, file)
+  const inline = nuxtOptions?.modules?.find(entry => Array.isArray(entry) && (entry[0] === "vite-hub/nuxt" || entry[0] === viteHubNuxtModule))
+  const { options } = layerViteHubOptions(file?.file, [["file", file?.options], ["nuxt.config", nuxtOptions?.vitehub], ["inline", Array.isArray(inline) ? inline[1] : undefined]])
+  const image = nuxtImageProviderDependency({ ...nuxtOptions, vitehub: options })
+  const content = await resolveNuxtContentDatabaseDependencies(nuxt, options)
   const ui = await importOptionalOwner("@vite-hub/ui", () => import("@vite-hub/ui/nuxt"))
   return { ...ui?.viteHubUIIconDependencies, ...content, ...image }
 }
 
-async function resolveNuxtContentDatabaseDependencies(nuxtInstance: unknown) {
-  // SAFETY: Nuxt passes its instance to `getModuleDependencies`; NuxtLike describes only the options read here.
-  const nuxtOptions = (nuxtInstance as NuxtLike | undefined)?.options
+async function resolveNuxtContentDatabaseDependencies(nuxtInstance: NuxtDependencyContext | undefined, configured: ViteHubOptions) {
+  const nuxtOptions = nuxtInstance?.options
   if (!nuxtOptions || nuxtOptions.dev) return {}
-  const configured = { ...nuxtOptions.vitehub } as ViteHubNuxtOptions
   if (resolveNuxtBuildHost(configured.host, nuxtOptions.nitro) === "cloudflare") return {}
   const project = resolveNuxtCmsDiscoveryProject(nuxtOptions)
-  const { database } = withConnectionsDatabase(resolveCmsPresetFeatures(withComments(configured as ViteHubOptions), project))
+  const { database } = withConnectionsDatabase(resolveCmsPresetFeatures(withComments(configured), project))
   if (!database || (database !== true && database.driver !== undefined)) return {}
   const owner = await importOptionalOwner("@vite-hub/database", () => import("@vite-hub/database/nuxt"))
   return owner?.hubDatabase(database === true ? {} : { ...database }).getModuleDependencies(nuxtInstance) ?? {}

@@ -1,12 +1,12 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 
+import { collectViteHubConfigInspection } from "@vite-hub/internal/inspect"
+import { resolveConfig } from "vite"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 
 import { layerViteHubOptions } from "../src/config-file.ts"
 import { loadVitehubConfig, vitehub } from "../src/index.ts"
-
-import type { Plugin } from "vite"
 
 let root: string
 
@@ -34,6 +34,14 @@ it("loads the default export of vitehub.config.ts", async () => {
 it("gives the file defineVitehubConfig from vite-hub", async () => {
   await writeFile(join(root, "vitehub.config.ts"), "import { defineVitehubConfig } from \"vite-hub\"\nexport default defineVitehubConfig({ kv: true })\n")
   expect(loadVitehubConfig(root).options).toEqual({ kv: true })
+})
+
+it.each(["ts", "mts", "js", "mjs"])("supports default imports and requires a real default export in .%s files", async (extension) => {
+  const file = join(root, `vitehub.config.${extension}`)
+  await writeFile(file, 'import path from "node:path"; export default { dataDir: path.join("a", "b") }\n')
+  expect(loadVitehubConfig(root).options).toEqual({ dataDir: join("a", "b") })
+  await writeFile(file, 'export const kv = true\n')
+  expect(() => loadVitehubConfig(root)).toThrow("it has no default export.")
 })
 
 it("reads a change to the file on the next load", async () => {
@@ -67,19 +75,23 @@ it("puts nuxt.config over the file and inline options over both, and records the
   expect(layered.sources).toEqual({ kv: "nuxt.config", queue: "inline", name: "nuxt.config", deploy: "inline" })
 })
 
-it("turns features on from the file in vitehub() and lets inline options turn them off", async () => {
-  await writeFile(join(root, "vitehub.config.ts"), "export default { kv: true, console: false }\n")
+it("uses the selected Vite root, not the workspace, and lets inline options turn off features", async () => {
+  const app = join(root, "app")
+  await mkdir(app)
+  await writeFile(join(root, "vitehub.config.ts"), "throw new Error('must not load the workspace config')\n")
+  const file = join(app, "vitehub.config.ts")
+  await writeFile(file, "export default { kv: true, console: false }\n")
   vi.spyOn(process, "cwd").mockReturnValue(root)
-  const inspect = (plugins: ReturnType<typeof vitehub>) => {
-    const plugin = plugins.flat().find((candidate): candidate is Plugin & { vitehub: { inspect: { config: unknown } } } => Boolean(candidate && typeof candidate === "object" && "name" in candidate && candidate.name === "vite-hub/config-file"))
-    return { config: plugin?.vitehub.inspect.config, kv: plugins.flat().some(candidate => Boolean(candidate && typeof candidate === "object" && "name" in candidate && candidate.name === "@vite-hub/kv/vite")) }
+  const inspect = async (plugins: ReturnType<typeof vitehub>) => {
+    const resolved = await resolveConfig({ configFile: false, logLevel: "silent", plugins, root: app }, "serve", undefined, undefined, true)
+    return { config: await collectViteHubConfigInspection(resolved.plugins), kv: resolved.plugins.some(plugin => plugin.name === "@vite-hub/kv/vite") }
   }
 
-  const fromFile = inspect(vitehub({ host: "node" }))
+  const fromFile = await inspect(vitehub({ host: "node" }))
   expect(fromFile.kv).toBe(true)
-  expect(fromFile.config).toEqual({ file: join(root, "vitehub.config.ts"), options: { kv: true, console: false, host: "node" }, sources: { kv: "file", console: "file", host: "inline" } })
+  expect(fromFile.config).toEqual({ file, options: { kv: true, console: false, host: "node" }, sources: { kv: "file", console: "file", host: "inline" } })
 
-  const off = inspect(vitehub({ kv: false }))
+  const off = await inspect(vitehub({ kv: false }))
   expect(off.kv).toBe(false)
   expect(off.config).toMatchObject({ options: { kv: false, host: "node" }, sources: { kv: "inline", host: "default" } })
 })

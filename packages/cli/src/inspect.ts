@@ -450,9 +450,10 @@ async function runConfig(args: string[], context: InspectContext, plugins: reado
     context.stderr.write("No ViteHub options found. Add vitehub() to the Vite plugins or vite-hub/nuxt to the Nuxt modules.\n")
     return 1
   }
-  const report = { file: config.file ? relative(context.rootDir, config.file) : null, options: config.options, sources: config.sources }
+  const options = Object.fromEntries(Object.entries(config.options).map(([key, value]) => [key, redactInspectionValue(value, key)]))
+  const report = { file: config.file ? relative(context.rootDir, config.file) : null, options, sources: config.sources }
   if (parsed.json) {
-    writeJson(context, report)
+    context.stdout.write(`${JSON.stringify(report, null, 2)}\n`)
     return 0
   }
   const keys = Object.keys(config.sources).sort()
@@ -460,7 +461,7 @@ async function runConfig(args: string[], context: InspectContext, plugins: reado
   const sourceWidth = Math.max(6, ...keys.map(key => config.sources[key]!.length))
   const lines = [`Config file: ${report.file ?? "none"}`, "", `${"OPTION".padEnd(keyWidth)}  ${"SOURCE".padEnd(sourceWidth)}  VALUE`]
   for (const key of keys) {
-    lines.push(`${key.padEnd(keyWidth)}  ${config.sources[key]!.padEnd(sourceWidth)}  ${JSON.stringify(redactInspectionValue(config.options[key], key))}`)
+    lines.push(`${key.padEnd(keyWidth)}  ${config.sources[key]!.padEnd(sourceWidth)}  ${JSON.stringify(options[key])}`)
   }
   lines.push("")
   context.stdout.write(lines.join("\n"))

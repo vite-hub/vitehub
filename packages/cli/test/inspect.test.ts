@@ -9,6 +9,7 @@ import { runViteHubCli } from "../src/index.ts"
 const directories: string[] = []
 
 afterEach(async () => {
+  vi.unstubAllEnvs()
   await Promise.all(directories.splice(0).map(dir => rm(dir, { force: true, recursive: true })))
 })
 
@@ -577,6 +578,29 @@ describe("vitehub inspect config", () => {
       options: { host: "node", kv: true, observability: { posthog: { apiKey: "[redacted]" } } },
       sources: { host: "default", kv: "file", observability: "inline" },
     })
+  })
+
+  it.each([false, true])("masks Blob credentials from both default and named stores (JSON: %s)", async (json) => {
+    vi.stubEnv("AZURE_STORAGE_KEY", "azure-fixture-value")
+    vi.stubEnv("R2_ACCESS_KEY_ID", "r2-fixture-value")
+    const rootDir = await createTempDir()
+    const plugin = configPlugin(rootDir)
+    const config = plugin.vitehub.inspect.config
+    const result = await runConfig(rootDir, json ? ["--json"] : [], [{ vitehub: { inspect: { config: {
+      ...config,
+      options: { ...config.options, blob: {
+        accountName: "public-account",
+        accountKey: process.env.AZURE_STORAGE_KEY,
+        stores: { images: { bucketName: "public-bucket", accessKeyId: process.env.R2_ACCESS_KEY_ID } },
+      } },
+      sources: { ...config.sources, blob: "file" },
+    } } } }])
+    expect(result.exitCode).toBe(0)
+    expect(result.stdout).not.toContain("fixture-value")
+    expect(result.stdout).toMatch(/"accountKey":\s*"\[redacted\]"/)
+    expect(result.stdout).toMatch(/"accessKeyId":\s*"\[redacted\]"/)
+    expect(result.stdout).toContain("public-account")
+    expect(result.stdout).toContain("public-bucket")
   })
 
   it("fails when the project does not use ViteHub", async () => {

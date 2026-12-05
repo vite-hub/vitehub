@@ -1,9 +1,6 @@
-import { resolveBuildHost } from "@vite-hub/internal/deployment"
-import { resolveViteHubProjectRoot } from "@vite-hub/internal/build/vite"
-
-import { configFilePlugin, layerViteHubOptions, loadVitehubConfig, withDefaultHost } from "./config-file.ts"
 import { withShortInspect } from "./hook-errors.ts"
 import { startPackageChecks } from "./internal/optional-owners.ts"
+import { viteConfigFilePlugins } from "./internal/vite-config-file.ts"
 import { includedNitro } from "./nitro-plugin.ts"
 import { viteHubPlugins } from "./plugins.ts"
 
@@ -64,9 +61,7 @@ export type {
 export function vitehub(options: ViteHubOptions = {}): PluginOption[] {
   try {
     startPackageChecks()
-    const config = loadVitehubConfig(resolveViteHubProjectRoot(process.cwd()))
-    const layered = layerViteHubOptions(config.file, [["file", config.options], ["inline", options]])
-    return [...viteHubPlugins(layered.options, false), configFilePlugin(withDefaultHost(layered, resolveBuildHost(layered.options.host)), true), includedNitro()]
+    return [...viteConfigFilePlugins(options, viteHubPlugins(options, false)), includedNitro()]
   }
   catch (error) {
     throw withShortInspect(error)

@@ -1,8 +1,8 @@
-import { existsSync } from "node:fs"
 import { createRequire } from "node:module"
 import { basename, resolve } from "node:path"
 
-import { isPlainRecord } from "@vite-hub/internal/object"
+import { findViteHubConfigFile } from "@vite-hub/internal/build/vite"
+import { isPlainRecord, isRecordOrFunction } from "@vite-hub/internal/object"
 
 import { viteHubErrorDiagnostics } from "./error-diagnostics.ts"
 import { assertViteHubOptions, supportsViteHubOptionTrueWithObject } from "./option-checks.ts"
@@ -11,8 +11,6 @@ import type { ViteHubConfigInspection, ViteHubOptionSource } from "@vite-hub/int
 import type { Plugin } from "vite"
 import type { ViteHubOptions } from "./plugins.ts"
 
-const configFileNames = ["vitehub.config.ts", "vitehub.config.mts", "vitehub.config.js", "vitehub.config.mjs"]
-
 /** Types the options of `vitehub.config.ts`. It returns its argument. */
 export function defineVitehubConfig(options: ViteHubOptions): ViteHubOptions {
   return options
@@ -20,12 +18,16 @@ export function defineVitehubConfig(options: ViteHubOptions): ViteHubOptions {
 
 /** Loads `vitehub.config.{ts,mts,js,mjs}` from `root`. `file` is undefined when the project has no config file. */
 export function loadVitehubConfig(root: string): { file: string | undefined, options: ViteHubOptions } {
-  const file = configFileNames.map(name => resolve(root, name)).find(path => existsSync(path))
+  const file = findViteHubConfigFile(root)
   if (!file) return { file: undefined, options: {} }
   let loaded: unknown
   try {
-    const { createJiti } = createRequire(import.meta.url)("jiti") as typeof import("jiti")
-    loaded = Reflect.get(Object(createJiti(file, { interopDefault: false, moduleCache: false, virtualModules: { "vite-hub": { defineVitehubConfig } } })(file)), "default")
+    const jiti: unknown = createRequire(import.meta.url)("jiti")
+    if (!isRecordOrFunction(jiti) || typeof jiti.createJiti !== "function") throw new TypeError("jiti does not export createJiti")
+    const load: unknown = jiti.createJiti(file, { interopDefault: true, moduleCache: false, virtualModules: { "vite-hub": { defineVitehubConfig } } })
+    if (typeof load !== "function") throw new TypeError("createJiti did not return a loader")
+    const exports: unknown = load(file)
+    if (exports != null && Object.hasOwn(Object(exports), "default")) loaded = Reflect.get(Object(exports), "default")
   }
   catch (error) {
     throw viteHubErrorDiagnostics.VITE_HUB_CONFIG_FILE_INVALID({ file, why: `it throws when it loads: ${error instanceof Error ? error.message : String(error)}` })
@@ -39,8 +41,11 @@ function mergeOptionLeaves(higher: Record<string, unknown>, lower: Record<string
   const merged: Record<string, unknown> = { ...lower }
   for (const [key, value] of Object.entries(higher)) {
     if (value === undefined) continue
-    const current = merged[key]
-    merged[key] = isPlainRecord(value) && isPlainRecord(current) ? mergeOptionLeaves(value, current) : value
+    const current = Object.hasOwn(merged, key) ? merged[key] : undefined
+    Object.defineProperty(merged, key, {
+      value: isPlainRecord(value) && isPlainRecord(current) ? mergeOptionLeaves(value, current) : value,
+      enumerable: true, configurable: true, writable: true,
+    })
   }
   return merged
 }
@@ -48,7 +53,7 @@ function mergeOptionLeaves(higher: Record<string, unknown>, lower: Record<string
 function mergeViteHubOptions(lower: unknown, higher: unknown): Record<string, unknown> {
   const base = isPlainRecord(lower) ? lower : {}
   if (!isPlainRecord(higher)) return { ...base }
-  const features = Object.fromEntries(Object.entries(higher).filter(([key, value]) => !(value === true && supportsViteHubOptionTrueWithObject(key) && isPlainRecord(base[key]))))
+  const features = Object.fromEntries(Object.entries(higher).filter(([key, value]) => !(value === true && supportsViteHubOptionTrueWithObject(key) && Object.hasOwn(base, key) && isPlainRecord(base[key]))))
   return mergeOptionLeaves(features, base)
 }
 
@@ -58,16 +63,16 @@ function mergeViteHubOptions(lower: unknown, higher: unknown): Record<string, un
  */
 export function layerViteHubOptions(file: string | undefined, layers: ReadonlyArray<readonly [ViteHubOptionSource, unknown]>): ViteHubConfigInspection & { options: ViteHubOptions & Record<string, unknown> } {
   let options: Record<string, unknown> = {}
-  const sources: Record<string, ViteHubOptionSource> = {}
+  const sources = new Map<string, ViteHubOptionSource>()
   for (const [source, layer] of layers) {
     options = mergeViteHubOptions(options, layer)
     if (!isPlainRecord(layer)) continue
     for (const [key, value] of Object.entries(layer)) {
-      if (value !== undefined) sources[key] = source
+      if (value !== undefined) sources.set(key, source)
     }
   }
   // SAFETY: Each layer is a checked ViteHubOptions object, and the merge keeps the form of each key.
-  return { file, options: options as ViteHubOptions & Record<string, unknown>, sources }
+  return { file, options: options as ViteHubOptions & Record<string, unknown>, sources: Object.fromEntries(sources) }
 }
 
 /** Adds the host that ViteHub picks when no layer sets `host`. */
@@ -88,7 +93,7 @@ export function configFilePlugin(inspection: ViteHubConfigInspection, watch: boo
           configureServer(server) {
             server.watcher.add(file)
             server.watcher.on("change", (changed) => {
-              if (resolve(changed) === file) void server.restart()
+              if (resolve(changed) === resolve(file)) void server.restart()
             })
           },
         }
