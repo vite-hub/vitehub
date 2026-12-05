@@ -808,7 +808,7 @@ async function reserveAgentChannelItem<TRuntimeConfig extends AgentRuntimeConfig
           throw agentDiagnostics.AGENT_WORKFLOW_REPLAY_UNSAFE({ reason: "Workflow dispatch acknowledgement is unknown" })
         }
       }
-      const providerId = (recoveryConfig && recoveryConfig.driver) === "vercel" && dispatch?.id ? dispatch.id : recoveryConfig && recoveryConfig.driver === "cloudflare" ? await portableAgentWorkflowRunId(stableId) : stableId
+      const providerId = (recoveryConfig && recoveryConfig.driver) === "vercel" && dispatch?.id ? dispatch.id : await portableAgentWorkflowRunId(stableId)
       const [acceptedError, accepted] = await handle.get(providerId)
       if (acceptedError) throw acceptedError
       if (accepted.status !== "unknown") {
@@ -1017,9 +1017,7 @@ async function runAgentAsWorkflow<
   const workflowRunId = context.run?.runId && (!options.fresh || durableChannelDelivery)
     ? exclusive && (workflowConfig && workflowConfig.driver) === "vercel"
       ? undefined
-      : workflowConfig && workflowConfig.driver === "cloudflare"
-      ? await portableAgentWorkflowRunId(workflowProviderRunId ?? context.run.runId)
-      : workflowProviderRunId ?? context.run.runId
+      : await portableAgentWorkflowRunId(workflowProviderRunId ?? context.run.runId)
     : undefined
   const deferRecovery = async (runId: string, sourceRunId: string): Promise<boolean> => {
     if (!hasAgentDefinition(agent)) return false

@@ -36,7 +36,7 @@ it.each(["runAgentWithContext", "startAgentInvocation"] as const)("loads the col
 
   if (method === "runAgentWithContext") {
     await expect(runAgentWithContext(agent, context, { prompt: "Run before any request" }))
-      .resolves.toMatchObject({ id: `workflow-${method}`, provider: "openworkflow" })
+      .resolves.toMatchObject({ id: `workflow-${method}`, driver: "openworkflow" })
   }
   else {
     const invocation = await startAgentInvocation(agent, context, { prompt: "Run before any request" })
