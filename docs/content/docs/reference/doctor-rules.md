@@ -101,6 +101,32 @@ Some rules read the whole project:
 | [`VHUB0037`](#vhub0037) | `vitehub/prefer-built-ins` | Warning |
 | [`VHUB0038`](#vhub0038) | `vitehub/prefer-built-in-commands` | Warning |
 | [`VHUB0039`](#vhub0039) | `vitehub/no-owned-table-writes` | Warning |
+| [`VHUB0040`](#vhub0040) | `vitehub/no-owner-plugins` | Error |
+
+## Use Doctor output in an Agent or CI
+
+Add `--format` to choose who reads the report. Each command reports the ViteHub rules when the `doctor.config.ts` above is loaded.
+
+```bash
+pnpm vite-doctor . --config doctor.config.ts --format agent
+pnpm vite-doctor . --config doctor.config.ts --format json
+pnpm vite-doctor . --config doctor.config.ts --format sarif > doctor.sarif
+```
+
+- `agent`: a coding Agent reads it. It is one line of JSON with the schema `vite-doctor.agent/v3`. Its `commands` field has the `explain`, `verify`, and `rerun` commands to run next.
+- `json`: scripts read the full report, with `summary`, `diagnostics`, and `score`.
+- `sarif`: GitHub code scanning reads it. Upload the file with `github/codeql-action/upload-sarif`.
+
+The `agent` format keeps the report short: the default limit is 8000 characters. Add `--full` to print all of it, or `--max-chars <count>` to set another limit. When Doctor finds errors, the command exits with a nonzero code, so a CI job fails. Add `--max-warnings <count>` to fail on warnings too.
+
+To list the rules and explain one, use the same `--format` flag. These two commands support `text`, `json`, and `agent`, not `sarif`:
+
+```bash
+pnpm vite-doctor rules --config doctor.config.ts --format agent
+pnpm vite-doctor explain VHUB0001 --config doctor.config.ts --format agent
+```
+
+`explain` takes a Diagnostic code or a rule id. Its result says why the rule exists.
 
 ## VHUB0001
 
@@ -191,7 +217,7 @@ It follows imports from `vite-hub/*` and `@vite-hub/*`, local aliases, and Nuxt 
 - returns from a route handler, so the client gets the tuple with status 200. A route handler is a function passed to `defineEventHandler()`, or the default export of a file under `api/`, `routes/`, or `middleware/` in `server/` or the Nuxt `serverDir` of the app and its layers
 
 ```ts [server/api/settings.get.ts]
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import { kv } from 'vite-hub/kv'
 
 export default defineEventHandler(async () => {
@@ -202,7 +228,7 @@ export default defineEventHandler(async () => {
 ```
 
 ```ts [server/api/settings.get.ts]
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import { kv } from 'vite-hub/kv'
 
 export default defineEventHandler(async () => {
@@ -270,7 +296,7 @@ export default defineConfig({
 ```
 
 ```ts [server/api/issues.get.ts]
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import { useServerEnv } from 'vite-hub/env'
 
 export default defineEventHandler(async (event) => {
@@ -283,7 +309,7 @@ export default defineEventHandler(async (event) => {
 ```
 
 ```ts [server/api/issues.get.ts]
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import { useServerEnv } from 'vite-hub/env'
 
 export default defineEventHandler(async (event) => {
@@ -358,7 +384,7 @@ It accepts literals for other keys, such as `logLevel: 'info'`, and runtime read
 The rule reports a guard used as a statement or condition without `await`. It reports `deriveSecret()` and `loadServerEnv()` in a string, a comparison, an object value, a destructuring pattern, or a property read, also through a variable that holds the promise. Returning the promise or passing it to `Promise.all()` or `.then()` is fine.
 
 ```ts [server/api/upload.post.ts]
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import { requireRateLimit } from 'vite-hub/rate-limit'
 
 export default defineEventHandler(async (event) => {
@@ -368,7 +394,7 @@ export default defineEventHandler(async (event) => {
 ```
 
 ```ts [server/api/upload.post.ts]
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import { requireRateLimit } from 'vite-hub/rate-limit'
 
 export default defineEventHandler(async (event) => {
@@ -415,7 +441,7 @@ export default defineConfig({
 ```
 
 ```ts [server/api/crm.get.ts]
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import { useServerEnv } from 'vite-hub/env'
 
 export default defineEventHandler((event) => {
@@ -426,7 +452,7 @@ export default defineEventHandler((event) => {
 ```
 
 ```ts [server/api/crm.get.ts]
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import { loadServerEnv } from 'vite-hub/env'
 
 export default defineEventHandler(async (event) => {
@@ -445,7 +471,7 @@ export default defineEventHandler(async (event) => {
 `checkRateLimit()` uses a token and returns an `[error, decision]` Result. The `consume()` method of a limiter from `createRateLimiter()` returns a decision object. They do not stop the request. A Result and a decision object are always truthy, so `if (await checkRateLimit(...))` never sees a reached limit. A Result that the code ignores lets the operation run.
 
 ```ts [server/api/og.get.ts]
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import { checkRateLimit } from 'vite-hub/rate-limit'
 
 export default defineEventHandler(async (event) => {
@@ -455,7 +481,7 @@ export default defineEventHandler(async (event) => {
 ```
 
 ```ts [server/api/og.get.ts]
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import { checkRateLimit } from 'vite-hub/rate-limit'
 
 export default defineEventHandler(async (event) => {
@@ -476,7 +502,7 @@ Use `requireRateLimit()` when the request must fail with status 429. Read [Rate 
 The rule reports `memoryRateLimitDriver()` from `vite-hub/rate-limit/drivers/memory` inside a route handler (see [VHUB0003](#vhub0003)). It skips a driver that the handler assigns to a name outside the handler, as in `limiter ??= createRateLimiter(...)`, and test files.
 
 ```ts [server/api/search.get.ts]
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import { createRateLimiter } from 'vite-hub/rate-limit'
 import { memoryRateLimitDriver } from 'vite-hub/rate-limit/drivers/memory'
 
@@ -488,7 +514,7 @@ export default defineEventHandler(async () => {
 ```
 
 ```ts [server/api/search.get.ts]
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import { createRateLimiter } from 'vite-hub/rate-limit'
 import { memoryRateLimitDriver } from 'vite-hub/rate-limit/drivers/memory'
 
@@ -540,7 +566,7 @@ export default defineConnection({
 ```
 
 ```ts [server/api/labels.get.ts]
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import { useConnection } from 'vite-hub/connections'
 
 // Invalid
@@ -548,7 +574,7 @@ export default defineEventHandler(() => useConnection('google', { actor: 'agent:
 ```
 
 ```ts [server/api/labels.get.ts]
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import { useConnection } from 'vite-hub/connections'
 
 // Valid
@@ -713,7 +739,7 @@ await sendQueue('warmup', {})
 ```
 
 ```ts [server/api/warmup.post.ts]
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import { sendQueue } from 'vite-hub/queue'
 
 // Valid
@@ -796,7 +822,7 @@ export default defineSchedule({ cron: '0 8 * * 1', handler })
 `runSchedule(name)` from `vite-hub/schedule` runs Static Schedule Definitions. A Static Schedule with `manual: false` throws `SCHEDULE_MANUAL_RUN_DISABLED`.
 
 ```ts [server/api/report.post.ts]
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import { runSchedule } from 'vite-hub/schedule'
 
 // Invalid: server/schedules/report.ts sets manual: false.
@@ -982,8 +1008,6 @@ export default defineNuxtConfig({
 })
 ```
 
-Plugins that add Database tables, such as `hubDatabase()`, can stay in `vite.plugins`.
-
 ## VHUB0031
 
 **Use ViteHub options that take effect.** Rule `vitehub/valid-vitehub-options`.
@@ -1105,6 +1129,16 @@ import { blob } from 'vite-hub/blob'
 import { memoryRateLimitDriver } from 'vite-hub/rate-limit/drivers/memory'
 ```
 
+The rule also reports imports from `h3` and `nitro/h3`, type-only imports too, and names `vite-hub/server`. That path re-exports the H3 API of Nitro 3, so the app does not install `h3`.
+
+```ts [server/api/notes/[id].get.ts] fragment
+// Invalid
+import { defineHandler, HTTPError } from 'h3'
+
+// Valid
+import { defineHandler, HTTPError } from 'vite-hub/server'
+```
+
 The fix names the `vite-hub/*` path. The rule reads the dependencies in the project `package.json`. It does not report:
 
 - an owner path that `vite-hub` does not export, such as `@vite-hub/blob/vite` or `@vite-hub/database/connect`
@@ -1129,6 +1163,9 @@ App code does work that a ViteHub built-in already does. The hand-written copy m
 | A `const` that hard-codes the bound parameter limit, such as `const D1_MAX_BINDINGS = 100` | [`chunkParameters()`](/docs/database/server-api#stay-under-the-bound-parameter-limit) |
 | `--secrets-file` in a file that runs `wrangler deploy --config .output/server/wrangler.json`, the build's Worker | [`vitehub deploy`](/docs/cli/project#check-env-before-a-deploy), which sends only the declared env |
 | `if (await storage.getItem(key)) return` followed by `await storage.setItem(key, <literal>)` | [`kv.setIfAbsent()`](/docs/kv/server-api#use-it-at-runtime), or [`withIdempotency()`](/docs/database/server-api#run-work-once-for-a-key) where KV has no atomic write |
+| A value import of `identifyUser`, `createAuthMiddleware`, or `createAuthIdentifier` from `evlog/better-auth`, in a project with an Auth Definition and no explicit `auth: false` | [The user on the Auth wide event](/docs/auth/server-api#see-auth-outcomes-on-each-request): Auth already sets `user.id`, `user.role`, and `session.impersonatedBy` when a guard reads the session |
+
+`identifyUser` uses a session the app already read. The other two helpers look up the session. Remove a helper only if Auth supplies all the fields and behavior the app needs on those routes. Keep the helper where the app needs extra fields such as `userId`, callbacks, or user logging on routes where no guard reads the session.
 
 ```ts [server/utils/uploads.ts] fragment
 // Invalid
@@ -1151,6 +1188,7 @@ The rule reports each kind once per file. It does not report:
 - a proxy header inside a file that imports `forwardAuth()` from `vite-hub/auth/forward`
 - `--secrets-file` for another Worker config, or with `--env`
 - a cache that stores a computed value, or a check on a `Map`, which has no `await`
+- an `evlog/better-auth` import in a project without an Auth Definition or with explicit `auth: false` in its Vite or Nuxt config, or a type-only import
 - test files, generated files under `.vitehub/`, the source of ViteHub, and packages that do not depend on `vite-hub`. In a workspace, the rule reads the `package.json` of the package that owns the file.
 
 ## VHUB0038
@@ -1196,6 +1234,28 @@ Use the server API of the feature. When it has no operation for the write, ask f
 - reads, such as `db.select().from(commentThreads)`
 - Auth tables from `vite-hub/auth/schema`, which Better Auth and the app share
 - files outside the server directory (`server/`, or the Nuxt `serverDir`), such as scripts that write migration files, and its `databases/` folder, which holds migrations and seeds
+
+## VHUB0040
+
+**Turn features on through `vitehub()` only.** Rule `vitehub/no-owner-plugins`.
+
+The Vite config, or `vite.plugins` in `nuxt.config.ts`, of an app that depends on `vite-hub` calls an owner plugin, such as `hubKV()` from `@vite-hub/kv/vite`. `vitehub()` composes these plugins. An owner plugin in the app is a second config place: `vitehub()` does not read its options, so the host checks, the Console, the CLI, and the features that depend on it do not see them.
+
+```ts [vite.config.ts] fragment
+// Invalid
+import { hubKV } from '@vite-hub/kv/vite'
+
+export default defineConfig({
+  plugins: [vitehub(), hubKV({ driver: 'redis' })],
+})
+
+// Valid
+export default defineConfig({
+  plugins: [vitehub({ kv: { driver: 'redis' } })],
+})
+```
+
+The fix names the `vitehub()` key. Run `npx @vite-hub/codemods owner-plugins` to move the plugins for you. Content, CMS, Forms, Sync, Webhooks, Source, and Markdown Template have no key: `vitehub()` adds them when the package is installed. A library without `vite-hub` can still use the owner plugins.
 
 ## Related
 

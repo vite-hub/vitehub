@@ -220,7 +220,9 @@ const rootEntry = fileURLToPath(new URL("../dist/index.js", import.meta.url))
 const restartScript = `
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import { mock } from "node:test"
 const [runtimeEntry, rootEntry, storeDir, phase, now] = process.argv.slice(2)
+mock.timers.enable({ apis: ["Date"], now: Date.parse(now) })
 const runtime = await import(runtimeEntry)
 const root = await import(rootEntry)
 const file = key => join(storeDir, encodeURIComponent(key))
@@ -257,7 +259,7 @@ describe("started Schedules across a process restart", () => {
     const storeDir = join(dir, "kv")
     const node = (phase: string, now: string) => execFileAsync(process.execPath, [script, runtimeEntry, rootEntry, storeDir, phase, now])
 
-    const now = new Date(Math.floor(Date.now() / 60_000) * 60_000)
+    const now = new Date("2026-12-05T10:37:00.000Z")
     await node("start", now.toISOString())
     const later = new Date(now.getTime() + 2 * 60_000)
     const { stdout } = await node("tick", later.toISOString())

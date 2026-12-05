@@ -1,6 +1,6 @@
 ---
 title: Content configuration
-description: Define read-only Sources and editable document collections with defineContent(), choose plugins, and set access.
+description: Define editable document collections and read-only Sources with defineContent(), choose plugins, and set access.
 navigation.title: Configure
 navigation.order: 3
 icon: i-lucide-sliders-horizontal
@@ -8,7 +8,7 @@ icon: i-lucide-sliders-horizontal
 
 ## Definition options
 
-`defineContent(options)` takes read-only Sources, editable collections, or both. Each one becomes a Comark instance, joined with Comark's `contentHub()`. A single `source` becomes the instance `default`.
+`defineContent(options)` takes editable collections, read-only Sources, or both. Start with collections: a publish goes live with no build and no deploy. [Collections and Sources](/docs/content/collections-and-sources) compares them. Each one becomes a Comark instance, joined with Comark's `contentHub()`. A single `source` becomes the instance `default`.
 
 | Option | Type | Description |
 | --- | --- | --- |
@@ -65,7 +65,7 @@ export default defineContent({
 })
 ```
 
-Run `vitehub database generate` and `vitehub database migrate` before the first save. ViteHub needs no feature settings for the preset.
+Run `vitehub database generate` once and commit the migration. The dev server applies it to the local database when it starts. For a hosted deploy, apply it as [Hosts](/docs/cms/hosts#provision-resources) shows. ViteHub needs no feature settings for the preset.
 
 To use your own Workspace, pass its name as `workspace` instead of `extends`. Its Store must keep history, such as the Blob + Database Store with `workspaceHistorySchema` in a Database Definition. For presence and edit leases, add `contentSessionsSchema` from `vite-hub/content/database` to that Database. A Workspace without retained history fails on first use with `CONTENT_R0007`.
 
@@ -180,7 +180,7 @@ await docs.status('guide') // { locale: 'en', translations: { es: 'current' }, .
 A catch-all page serves every locale with the calls a page already makes. `content.resolve(path)` gives the document and the locale of the path, and `get(id, { locale })` reads that locale:
 
 ```ts [server/api/page.get.ts] fragment
-import { defineEventHandler, getQuery, HTTPError } from 'nitro/h3'
+import { defineEventHandler, getQuery, HTTPError } from 'vite-hub/server'
 import content from '../content'
 
 export default defineEventHandler(async (event) => {
@@ -361,7 +361,7 @@ The hook starts when `server/content.ts` loads, through the generated Content ro
 
 ### Sources and collections together
 
-A runtime can combine read-only `sources` with `collections`. They share one namespace, so a collection cannot reuse a Source name. Use Sources for content you change in code, such as repository files, and collections for content edited at runtime.
+A runtime can combine read-only `sources` with `collections`. They share one namespace, so a collection cannot reuse a Source name. Use collections for content edited at runtime, and Sources for content you change in code, such as repository files.
 
 ## Access
 
@@ -452,7 +452,7 @@ export const pages = defineContent({ source: fs('pages') })
 A route file with the `.prerender` suffix, such as `server/routes/llms.txt.get.prerender.ts`, is part of the prerender build only. It can import Content directly. The server serves the prerendered file, and the server bundle has no code for the route. `vite dev` does not serve it either:
 
 ```ts [server/routes/llms.txt.get.prerender.ts]
-import { defineHandler } from 'nitro/h3'
+import { defineHandler } from 'vite-hub/server'
 import { pages } from '../pages'
 
 export default defineHandler(async () => {
@@ -464,7 +464,7 @@ export default defineHandler(async () => {
 A route that must also work in `vite dev` loads Content behind `import.meta.dev || import.meta.prerender`. Both values are `false` in the server build, so the bundler removes the `import()` and the server bundle leaves out Content, Comark, and their plugins:
 
 ```ts [server/routes/search.json.get.ts]
-import { defineHandler, HTTPError } from 'nitro/h3'
+import { defineHandler, HTTPError } from 'vite-hub/server'
 
 const loadPages = () => import.meta.dev || import.meta.prerender ? import('../pages') : undefined
 
@@ -520,7 +520,7 @@ A Worker can compile WebAssembly only while it starts, and Content loads on its 
 
 For client search, pass `searchClient()` from `comark-content/plugins/sqlite-full-text-search/client` to `createContentClient({ plugins: [searchClient()] })`. Review [Limits and errors](/docs/content/limits-and-errors) before running multiple server instances. Comark's own `comark-content/database/sqlite-node` and `comark-content/database/sqlite-wasm` adapters also work on Node runtimes, but not on Cloudflare Workers.
 
-The `vitehub()` Vite plugin and the Nuxt module generate the Content route for every host. Libraries that use owner packages get it from `hubSource()` in `@vite-hub/source/vite`. Each Source loader must also work on the host. `glob()` with literal options works everywhere, because the build bundles its files. See [Hosts without a file system](/docs/source/configure#hosts-without-a-file-system).
+The `vitehub()` Vite plugin and the Nuxt module generate the Content route for every host. Each Source loader must also work on the host. `glob()` with literal options works everywhere, because the build bundles its files. See [Hosts without a file system](/docs/source/configure#hosts-without-a-file-system).
 
 See [Limits and errors](/docs/content/limits-and-errors) before running Content in production.
 
@@ -551,7 +551,7 @@ Content's collaborative editor and the Console use `createContentEditorCodec()` 
 A server route without Vue renders a document with `renderContentHtml()` from `vite-hub/content`. It uses Content's Comark UI preset, so math and other preset components render as HTML. You do not install `@comark/html` or `comark-ui`.
 
 ```ts [server/routes/guides/[slug].get.ts]
-import { defineHandler, getRouterParam } from 'nitro/h3'
+import { defineHandler, getRouterParam } from 'vite-hub/server'
 import { renderContentHtml } from 'vite-hub/content'
 import content from '../../content'
 

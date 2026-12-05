@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { closeViteHubPagePill, mountViteHubPagePill, readViteHubPageDock, storedViteHubPageDock, viteHubPageSvgIcon, viteHubPageWindowRoom } from "../src/runtime/page-pill.ts"
+import { closeViteHubPagePill, mountViteHubPagePill, noteViteHubPagePill, readViteHubPageDock, storedViteHubPageDock, viteHubPageSvgIcon, viteHubPageWindowRoom } from "../src/runtime/page-pill.ts"
 
 import type { ViteHubPagePillOptions, ViteHubPagePillPlace } from "../src/runtime/page-pill.ts"
 
@@ -47,6 +47,20 @@ it("marks the pill as folding until the shape rests, so the hexagon's ring shows
 })
 
 describe("mountViteHubPagePill", () => {
+  it("marks a notice with a dot and names it on the mark, open and collapsed", () => {
+    const { element, mark } = mount()
+    expect(element.shadowRoot!.querySelector(".notice")).not.toBeNull()
+    noteViteHubPagePill(element, "This page shows a draft")
+    expect(element.getAttribute("notice")).toBe("This page shows a draft")
+    expect([mark.getAttribute("aria-label"), mark.title]).toEqual(["Hide review tools. This page shows a draft", "Hide review tools. This page shows a draft. Drag to move."])
+    mark.click()
+    expect(element.hasAttribute("collapsed")).toBe(true)
+    expect(mark.getAttribute("aria-label")).toBe("Show review tools. This page shows a draft")
+    noteViteHubPagePill(element, undefined)
+    expect(element.hasAttribute("notice")).toBe(false)
+    expect([mark.getAttribute("aria-label"), mark.title]).toEqual(["Show review tools", "Show review tools. Drag to move."])
+  })
+
   it("does not mount or observe when its signal is already aborted", () => {
     const controller = new AbortController()
     controller.abort()
@@ -351,6 +365,74 @@ describe("pill folds", () => {
     expect(element.inert).toBe(true)
     expect(mark.getAttribute("aria-expanded")).toBe("true")
     expect(localStorage.getItem(storage.collapsed)).toBeNull()
+  })
+})
+
+describe("pill while a soft keyboard is up", () => {
+  function phone(coarse = true) {
+    const viewport = Object.assign(new EventTarget(), { width: 390, height: 780, scale: 1 })
+    vi.stubGlobal("visualViewport", viewport)
+    const matchMedia = window.matchMedia.bind(window)
+    vi.stubGlobal("matchMedia", (query: string) => query.includes("any-pointer: coarse") ? { ...matchMedia(query), matches: coarse } : matchMedia(query))
+    const resize = (height: number, scale = 1, width = 390 / scale) => {
+      Object.assign(viewport, { height, scale, width })
+      viewport.dispatchEvent(new Event("resize"))
+    }
+    return { resize }
+  }
+
+  it("hides while the visual viewport is much shorter than before, and comes back with it", () => {
+    const { resize } = phone()
+    const { element } = mount()
+    expect(element.hasAttribute("keyboard")).toBe(false)
+    resize(440)
+    expect(element.hasAttribute("keyboard")).toBe(true)
+    resize(780)
+    expect(element.hasAttribute("keyboard")).toBe(false)
+  })
+
+  it("ignores a small change such as the address bar, and a pinch zoom", () => {
+    const { resize } = phone()
+    const { element } = mount()
+    resize(700)
+    expect(element.hasAttribute("keyboard")).toBe(false)
+    resize(350, 2)
+    expect(element.hasAttribute("keyboard")).toBe(false)
+  })
+
+  it("hides through focus zoom and returns when the keyboard closes at the same scale", () => {
+    const { resize } = phone()
+    const { element } = mount()
+    resize(294, 1.5, 259.9)
+    expect(element.hasAttribute("keyboard")).toBe(true)
+    resize(520, 1.5, 259.9)
+    expect(element.hasAttribute("keyboard")).toBe(false)
+  })
+
+  it("starts a new height baseline when the phone rotates while zoomed", () => {
+    const { resize } = phone()
+    const { element } = mount()
+    resize(220, 2)
+    expect(element.hasAttribute("keyboard")).toBe(true)
+    resize(195, 2, 390)
+    expect(element.hasAttribute("keyboard")).toBe(false)
+    resize(120, 2, 390)
+    expect(element.hasAttribute("keyboard")).toBe(true)
+  })
+
+  it("ignores a short viewport on a screen with no touch", () => {
+    const { resize } = phone(false)
+    const { element } = mount()
+    resize(440)
+    expect(element.hasAttribute("keyboard")).toBe(false)
+  })
+
+  it("stops listening when the pill goes away", () => {
+    const { resize } = phone()
+    const { element, controller } = mount()
+    controller.abort()
+    resize(440)
+    expect(element.hasAttribute("keyboard")).toBe(false)
   })
 })
 

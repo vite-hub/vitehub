@@ -62,7 +62,7 @@ export default defineDatabase({
 
 ```ts [server/api/users.get.ts]
 import { useDatabase } from 'vite-hub/database'
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 
 export default defineEventHandler(() => {
   const { db } = useDatabase('blog')
@@ -130,7 +130,7 @@ export default defineDatabase({
 Query it by name:
 
 ```ts [server/api/events.get.ts]
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import { useDatabase } from 'vite-hub/database'
 
 export default defineEventHandler(() => {
@@ -209,9 +209,9 @@ A Definition that owns a native D1 resource needs a nonblank database name at bu
 
 ## Configure the integration
 
-Pass these options to `database`. With `@vite-hub/database` alone, `hubDatabase()` accepts the same options. Do not add `hubDatabase()` next to `vitehub()`: the config then fails with `VITE_HUB_DATABASE_PLUGIN_CONFLICT`.
+Pass these options to `database`. A Database owner plugin next to `vitehub()` fails the config with `VITE_HUB_DATABASE_PLUGIN_CONFLICT`. Doctor rule [VHUB0040](/docs/reference/doctor-rules#vhub0040) also reports it.
 
-To migrate, remove `hubDatabase()` from the Vite plugins and move its options to `vitehub({ database: { ... } })`. If you have no options to move, set `database: true` to turn Database on explicitly, for example for a Definition in `src/database.ts`. A Definition in `server/databases/` turns Database on when `database` is unset.
+To migrate, run `npx @vite-hub/codemods owner-plugins`. It moves the plugin options to `vitehub({ database: { ... } })`. If you have no options to move, set `database: true` to turn Database on explicitly, for example for a Definition in `src/database.ts`. A Definition in `server/databases/` turns Database on when `database` is unset.
 
 ::tabs{sync="framework"}
 :::tabs-item{label="Nuxt"}

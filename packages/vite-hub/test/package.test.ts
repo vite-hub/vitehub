@@ -84,6 +84,7 @@ describe("Console Auth package exports", () => {
 const forwarderExportLine = /^export (?:type )?(?:\*|\{[^}]+\}) from "([^"]+)"$/;
 
 const consolidatedOwnerExports = new Set(["@vite-hub/docs/navigation"]);
+const peerForwarders = new Map([["./server", "nitro/h3"]]);
 
 const lowLevelOwnerExports = new Set([
   "@vite-hub/realtime/client/browser.js",
@@ -203,6 +204,7 @@ function ownerOnlyReason(packageName: string, subpath: string): string | undefin
 
   if (subpath === "./package.json") return "package metadata";
   if (specifier === "@vite-hub/channels/adapters") return "subset composed into the Agent adapter facade";
+  if (specifier === "@vite-hub/cms/preset-discovery") return "static CMS discovery for tools that do not load Vite";
   if (packageName === "@vite-hub/cli") return "framework tooling";
   if (/^(?:cli|nitro|nuxt|test|tsconfig|virtual|vite|task\/vite)(?:\/|$)/.test(path))
     return "integration or test tooling";
@@ -317,8 +319,8 @@ describe("framework package contract", () => {
     ]);
 
     for (const { subpath, targets } of manifestForwarders) {
-      const ownerSpecifier = ownerSpecifierForDistributionSubpath(subpath);
-      const ownerPackage = ownerSpecifier.split("/").slice(0, 2).join("/");
+      const ownerSpecifier = peerForwarders.get(subpath) ?? ownerSpecifierForDistributionSubpath(subpath);
+      const ownerPackage = ownerSpecifier.split("/").slice(0, ownerSpecifier.startsWith("@") ? 2 : 1).join("/");
       const ownTargets = [...new Set(targets)].filter(
         (target) => !(consolidatedOwnerExports.has(target) && target.startsWith(`${ownerSpecifier}/`)),
       );

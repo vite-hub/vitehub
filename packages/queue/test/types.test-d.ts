@@ -4,7 +4,7 @@ import type { Plugin } from "vite"
 import { deferQueue, dynamicQueue, sendQueue, useQueue } from "../src/runtime/client.ts"
 import { defineQueue } from "../src/definition.ts"
 import type { Result } from "@vite-hub/runtime"
-import type { CloudflareQueueClient, CloudflareQueueErrorCode, LocalQueueDriverOptions, QueueErrorCode, QueueJob, QueueSendResult, ResolvedLocalQueueOptions, VercelQueueClient, VercelQueueErrorCode } from "../src/index.ts"
+import type { CloudflareQueueClient, CloudflareQueueErrorCode, LocalQueueDriverOptions, QueueErrorCode, QueueJob, QueueJobRetryOptions, QueueSendResult, ResolvedLocalQueueOptions, VercelQueueClient, VercelQueueErrorCode } from "../src/index.ts"
 import { hubQueue } from "../src/vite.ts"
 import { startPostgresQueue } from "../src/internal/runtime/postgres-client.ts"
 
@@ -32,6 +32,7 @@ it("infers queue payload types", () => {
     id: string
     metadata?: unknown
     payload: { email: string }
+    retry: (options: QueueJobRetryOptions) => void
     signal: AbortSignal
   }]>()
 })

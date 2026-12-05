@@ -49,6 +49,7 @@ export type {
   BrowserAction,
   BrowserActionInput,
   BrowserContentOptions,
+  BrowserCookie,
   BrowserDefinition,
   BrowserDefinitionBrowser,
   BrowserDefinitionContext,
@@ -59,8 +60,11 @@ export type {
   BrowserLocatorWaitOptions,
   BrowserPage,
   BrowserPageGotoOptions,
+  BrowserPageOptions,
   BrowserPageSession,
   BrowserRunResult,
+  BrowserScreenshotOptions,
+  BrowserViewport,
 } from "./types.ts"
 
 const defaultFeatures: BrowserFeatures = {

@@ -68,11 +68,10 @@ Create `server/browsers/page-html.ts`. The file name is the name of the task: `p
 ```ts [server/browsers/page-html.ts]
 import { defineBrowser } from 'vite-hub/browser'
 
-export default defineBrowser(async (
-  input: { url: string },
-  { browser },
-) => {
-  return await browser.content(input.url)
+export default defineBrowser({
+  handler: async (input: { url: string }, { browser }) => {
+    return await browser.content(input.url)
+  },
 })
 ```
 
@@ -87,7 +86,7 @@ export default defineBrowser(async (
 Create `server/api/page-html.post.ts`. This route checks the request body and sends it to the `page-html` task:
 
 ```ts [server/api/page-html.post.ts]
-import { defineEventHandler, readValidatedBody } from 'nitro/h3'
+import { defineEventHandler, readValidatedBody } from 'vite-hub/server'
 import * as v from 'valibot'
 import { runBrowser } from 'vite-hub/browser'
 import { toResponse } from 'vite-hub/runtime'

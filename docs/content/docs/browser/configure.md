@@ -59,10 +59,11 @@ These variables configure the driver at runtime on Node, Docker, Vercel, and in 
 | Variable | Hosts | Description |
 | --- | --- | --- |
 | `BROWSER_CDP_URL` | Node, Vercel, dev | A remote Chromium. Required on Vercel. On Node, it wins over local Chromium. |
+| `BROWSER_CDP_TOKEN` | Node, Vercel, dev | A bearer token for the remote Chromium. ViteHub sends it as `Authorization: Bearer` on every request to it. |
 | `BROWSER_EXECUTABLE_PATH` | Node, dev | The Chromium binary. Without it, ViteHub finds one. |
 | `BROWSER_SANDBOX` | Node, dev | `false` runs local Chromium without its sandbox. Use it only on a trusted host. |
 
-`browser: false` disables Browser Provider Output. Without `vite-hub`, pass the same options to `hubBrowser()` from `@vite-hub/browser/vite`.
+`browser: false` disables Browser Provider Output.
 
 ## Choose a session engine
 

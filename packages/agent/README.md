@@ -17,12 +17,14 @@ Keep the three pieces separate:
 ## Install
 
 ```sh
-pnpm add @vite-hub/agent @vite-hub/env @vite-hub/workspace ai
+pnpm add vite-hub @vite-hub/agent @vite-hub/env @vite-hub/workspace ai
 ```
+
+Apps turn Agents on with `vitehub({ agent })`. `@vite-hub/agent/vite` exports `hubAgent()`, the plugin that it adds. It is for `vitehub()` and library authors. An app that adds it to `plugins` gets Doctor rule [VHUB0040](https://vitehub.dev/docs/reference/doctor-rules#vhub0040).
 
 `ai` is required for model-backed drivers and AI SDK-powered capabilities such as model-backed `title()` and `transcribe()`. Agents with `driver.run` can bundle without installing `ai`.
 
-`driver.ask` requires the optional peer `advocaat`. ViteHub imports it only when an ask Driver runs. When the application does not install it, the Agent Vite plugin keeps the import external, so other Agents still build.
+`driver.ask` requires the optional peer `advocaat`. ViteHub imports it only when an ask Driver runs. When the application does not install it, the build keeps the import external, so other Agents still build.
 
 Add the AI SDK model provider you pass to `model`.
 
@@ -208,20 +210,21 @@ The Agent reads the Codex `auth.json` from a Server Env secret:
 
 ```ts
 // vite.config.ts
-import { hubAgent } from "@vite-hub/agent/vite";
-import { env, hubEnv } from "@vite-hub/env/vite";
-import { hubWorkspace } from "@vite-hub/workspace/vite";
+import { env } from "@vite-hub/env/vite";
+import { vitehub } from "vite-hub";
 import { defineConfig } from "vite";
 
 export default defineConfig({
   plugins: [
-    hubEnv({
-      server: {
-        codexAuthJson: env({ secret: true, source: env.source("CODEX_AUTH_JSON") }),
+    vitehub({
+      agent: true,
+      workspace: true,
+      env: {
+        server: {
+          codexAuthJson: env({ secret: true, source: env.source("CODEX_AUTH_JSON") }),
+        },
       },
     }),
-    hubWorkspace(),
-    hubAgent(),
   ],
 });
 ```
@@ -351,7 +354,7 @@ For model-backed drivers, put free-form guidance for configured Sources, Capabil
 
 ## CLI inspection
 
-With `hubAgent()` active, start the Vite Development Server and run `vitehub agent get <name>`.
+With Agent on, start the Vite Development Server and run `vitehub agent get <name>`.
 The command reads the resolved Agent Definition metadata without invoking the Agent Driver, so use it to verify the selected Driver, tools, Workspace files and Sources, instructions, Agent Invoker Profiles, warnings, and metadata status before debugging model output.
 Pass `--json` for the structured inspection contract.
 
@@ -435,7 +438,7 @@ the Channel and its helpers. ViteHub reports cycles through local imports at bui
 
 ## Channel Env
 
-Built-in Channels read credentials from `env.server.<channel>.<field>`. They read the host variable names only when Server Env does not declare the field. `discoverAgentChannelEnv({ rootDir, serverDirs })` from `@vite-hub/agent/vite` finds built-in Channel factory calls in Agent files and returns the fields to declare, with their host names, `secret` flag, and `required` flag. `vitehub({ agent })` passes the result to Server Env before `hubEnv()` builds the registry; application declarations win field by field. Explicit Channel options always win over Env.
+Built-in Channels read credentials from `env.server.<channel>.<field>`. They read the host variable names only when Server Env does not declare the field. `discoverAgentChannelEnv({ rootDir, serverDirs })` from `@vite-hub/agent/vite` finds built-in Channel factory calls in Agent files and returns the fields to declare, with their host names, `secret` flag, and `required` flag. `vitehub({ agent })` passes the result to Server Env before Env builds the registry; application declarations win field by field. Explicit Channel options always win over Env.
 
 To give a built-in Channel Env, add its factory name and fields to `builtInChannelEnv` in `src/channel-env.ts`, then read each field with `channelEnvValue(channel, field, context)` when the option is omitted. Set `requiredUnless` to the option keys that make a field unnecessary; other fields stay optional. See the [Channel Env guide](https://vitehub.dev/docs/agents/channels#channel-env) for the current names.
 
@@ -569,14 +572,16 @@ Vercel, Netlify, and `agent.runtime: "deno"` output require `VITEHUB_AGENT_STATE
 ```ts
 // vite.config.ts
 import { defineConfig } from "vite"
-import { hubAgent } from "@vite-hub/agent/vite"
+import { vitehub } from "vite-hub"
 
 export default defineConfig({
-  plugins: [hubAgent({
-    providers: {
-      state: {
-        driver: "sqlite",
-        url: process.env.VITEHUB_AGENT_STATE_URL,
+  plugins: [vitehub({
+    agent: {
+      providers: {
+        state: {
+          driver: "sqlite",
+          url: process.env.VITEHUB_AGENT_STATE_URL,
+        },
       },
     },
   })],
@@ -590,15 +595,17 @@ The drivers are `auto`, `sqlite`, `libsql`, `cloudflare`, and `memory`. Only `au
 For hosted libSQL, declare the auth token with `env()`. ViteHub reads it at runtime and does not write it into the server bundle. `VITEHUB_AGENT_STATE_AUTH_TOKEN` wins when it is set.
 
 ```ts
-import { hubAgent } from "@vite-hub/agent/vite"
 import { env } from "@vite-hub/env"
+import { vitehub } from "vite-hub"
 
-hubAgent({
-  providers: {
-    state: {
-      driver: "libsql",
-      url: "libsql://agent-state.turso.io",
-      authToken: env({ secret: true, source: env.source("TURSO_AUTH_TOKEN") }),
+vitehub({
+  agent: {
+    providers: {
+      state: {
+        driver: "libsql",
+        url: "libsql://agent-state.turso.io",
+        authToken: env({ secret: true, source: env.source("TURSO_AUTH_TOKEN") }),
+      },
     },
   },
 })
@@ -999,12 +1006,14 @@ A webhook registration that sets no `secret`, `secretHeader`, or `signature` doe
 For an existing external webhook URL, Nitro hosts can route an alias directly to an Agent Channel:
 
 ```ts
-import { hubAgent } from "@vite-hub/agent/vite"
+import { vitehub } from "vite-hub"
 
-hubAgent({
-  routes: {
-    aliases: {
-      "/api/github/webhook": { agent: "support", webhook: "github" },
+vitehub({
+  agent: {
+    routes: {
+      aliases: {
+        "/api/github/webhook": { agent: "support", webhook: "github" },
+      },
     },
   },
 })

@@ -18,7 +18,7 @@ icon: i-lucide-code-2
 | Source resolution, request, and preparation helpers from `vite-hub/workspace/runtime` | Connect resolved Sources and process readiness to runtime facades. |
 | `defineWorkspaceFileHandler`, `readWorkspaceFileResponse` from `vite-hub/workspace/server` | Serve Workspace files from a route. `defineWorkspaceFileHandler({ base, workspace, baseURL? })` returns a Fetchable route, `{ fetch(request) }`. For a retained application prefix, pass Nitro's `baseURL`; `base` is the route path within it. The file path is the URL path after this combined prefix. A missing or unsafe path gets a `404` Response. |
 | `registerWorkspacePlugin` from `vite-hub/workspace` | [Add rules and hooks](#add-plugins-to-a-workspace) to a Workspace you do not define. |
-| `hubWorkspace` from `@vite-hub/workspace/vite` | Add discovery, generated types, assets, and runtime setup. |
+| `hubWorkspace` from `@vite-hub/workspace/vite` | The plugin that `vitehub({ workspace })` adds, for `vitehub()` and library authors. It adds discovery, generated types, assets, and runtime setup. |
 | `@vite-hub/workspace/loader`, `@vite-hub/workspace/test` | Add loaders, or register test Workspaces. |
 
 `vite-hub/workspace` exports the definition, Source Binding, rule, hook, store, sync, facade, and session types. `vite-hub/workspace/runtime` exports the Source resolution types.
@@ -42,7 +42,7 @@ This reuses the saved snapshots of Sources with `materialize: 'startup'` when th
 When a name comes from a request or a database row, check it with `isWorkspaceName()` first. It narrows a `string` to `ValidatedWorkspaceName`, which `useWorkspace()` and `useWorkspaceFiles()` accept alongside generated names. The check confirms runtime registration, not membership in the generated `WorkspaceName` union:
 
 ```ts [server/api/projects/[project]/files.get.ts]
-import { defineHandler, getRouterParam, HTTPError } from 'nitro/h3'
+import { defineHandler, getRouterParam, HTTPError } from 'vite-hub/server'
 import { isWorkspaceName, useWorkspace } from 'vite-hub/workspace'
 
 export default defineHandler(async (event) => {

@@ -24,8 +24,8 @@ pnpm vitehub --help
 
 `--help` lists the namespaces (command groups) that you have:
 
-- `agent` and `channels` when `hubAgent()` is active. With the Console on, `agent` also has `list` and `invoke`.
-- `blob`, `database`, `env`, `kv`, `rate-limit`, `schedule`, `workflow`, and `workspace`, each when its plugin is active (`hubBlob()`, `hubDb()`, `hubEnv()`, `hubKv()`, `hubRateLimit()`, `hubSchedule()`, `hubWorkflow()`, `hubWorkspace()`).
+- `agent` and `channels` when Agent is on. With the Console on, `agent` also has `list` and `invoke`.
+- `blob`, `database`, `env`, `kv`, `rate-limit`, `schedule`, `workflow`, and `workspace`, each when its feature is on in `vitehub()`.
 - `content` when the app defines `server/content.ts`.
 - `console` when `console` is enabled.
 - `types`, `task`, `choices`, and `sandbox` from the framework. `choices` and `sandbox` skip loading the project config, and `sandbox` also runs in a deployed container without Vite.
@@ -93,6 +93,7 @@ Available namespaces:
 | `vitehub login` | Available | ViteHub CLI | Sign in to a ViteHub Console with the device flow and save an API key for this machine. `--console` names a self-hosted Console. Does not load the project config. |
 | `vitehub logout` | Available | ViteHub CLI | Revoke the saved API key on the Console and remove it from this machine. Does not load the project config. |
 | `vitehub whoami` | Available | ViteHub CLI | Show the person, team, and projects of the Console API key. Does not load the project config. |
+| `vitehub teams` | Available | ViteHub CLI | [Show the team of your Console key](/docs/cli/project#list-your-teams). Does not load the project config. |
 | `vitehub apps` | Available | ViteHub CLI | [List, link, check, and unlink apps](/docs/cli/project#link-an-app-to-a-console) in the Console. Does not load the project config. |
 | `vitehub agent eval` | Opt-in tooling | Agent Package | Run discovered Agent Evals through ViteHub defaults. |
 | `vitehub agent get` | Available | Agent Package | Inspect one Agent by name through the running dev server, or a deployed app with `--url`. |

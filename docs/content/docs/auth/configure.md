@@ -506,7 +506,7 @@ Read and write the new columns through the tables of `useDatabase()`. ViteHub ty
 
 ```ts [server/api/settings.get.ts] fragment
 import { eq } from 'drizzle-orm'
-import { defineHandler } from 'nitro/h3'
+import { defineHandler } from 'vite-hub/server'
 import { requireAuth } from 'vite-hub/auth/server'
 import { useDatabase } from 'vite-hub/database'
 
@@ -781,7 +781,7 @@ Better Auth's `oauthProviderClient()` adds `oauth_query` to client requests for 
 MCP clients look for metadata at the origin root, but Better Auth serves issuer metadata only below its base path. `serveMcpOAuthDiscovery(request)` answers `/.well-known/oauth-protected-resource/mcp` (RFC 9728) for each resource, and `/.well-known/oauth-authorization-server/api/auth` and `/.well-known/openid-configuration/api/auth` for the issuer. The bare paths answer too. Other paths return `undefined`:
 
 ```ts [server/middleware/mcp-oauth.ts]
-import { defineHandler } from 'nitro/h3'
+import { defineHandler } from 'vite-hub/server'
 import { serveMcpOAuthDiscovery } from 'vite-hub/auth/mcp'
 
 export default defineHandler(event => serveMcpOAuthDiscovery(event.req, {
@@ -869,13 +869,26 @@ Use [`access.pages` or page meta](/docs/auth/protect-pages) to guard Nuxt pages.
 
 ## Vite Integration options
 
-`hubAuth(false)` turns the Auth integration off. Vite does not read a top-level `auth` key.
+`server/auth.ts` turns Auth on. `auth` in the ViteHub options takes only a boolean: `false` turns the Auth integration off.
 
-```ts [vite.config.ts]
-import { hubAuth } from '@vite-hub/auth/vite'
-import { defineConfig } from 'vite'
-
-export default defineConfig({
-  plugins: [hubAuth(false)],
+::tabs{sync="framework"}
+:::tabs-item{label="Nuxt"}
+```ts [nuxt.config.ts]
+export default defineNuxtConfig({
+  modules: ['vite-hub/nuxt'],
+  vitehub: { auth: false },
 })
 ```
+:::
+
+:::tabs-item{label="Vite"}
+```ts [vite.config.ts]
+import { defineConfig } from 'vite'
+import { vitehub } from 'vite-hub'
+
+export default defineConfig({
+  plugins: [vitehub({ auth: false })],
+})
+```
+:::
+::

@@ -72,6 +72,7 @@ export const consoleOperationRequestBytes = {
   "agents.invoke": consoleAttachmentRequestBytes + maximumConsoleRpcRequestBytes,
   "documents.action": maximumConsoleDocumentRequestBytes + maximumConsoleRpcRequestBytes,
   "media.action": maximumConsoleMediaRequestBytes + maximumConsoleRpcRequestBytes,
+  "media.crop": consoleMediaUploadRequestBytes,
   "media.upload": consoleMediaUploadRequestBytes,
 } as const
 

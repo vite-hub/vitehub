@@ -350,9 +350,9 @@ export const comments = defineComments({
 The route below uses two helpers of the app: the signed-in user, and the app's own rule for who may comment on a document.
 
 ```ts [server/utils/docs.ts]
-import { HTTPError } from 'nitro/h3'
+import { HTTPError } from 'vite-hub/server'
 import { useAuth } from 'vite-hub/auth/server'
-import type { H3Event } from 'h3'
+import type { H3Event } from 'vite-hub/server'
 
 export async function requireUser(event: H3Event) {
   const session = await useAuth(event).api.getSession({ headers: event.req.headers })
@@ -367,7 +367,7 @@ export async function canComment(user: { id: string }, documentId: string) {
 ```
 
 ```ts [server/api/docs/[id]/comments.post.ts]
-import { defineEventHandler, getRouterParam, readValidatedBody } from 'nitro/h3'
+import { defineEventHandler, getRouterParam, readValidatedBody } from 'vite-hub/server'
 import * as v from 'valibot'
 import { comments } from '../../../comments'
 import { canComment, requireUser } from '../../../utils/docs'
@@ -494,7 +494,7 @@ A Database that `comments()` opens itself needs no migration. Comments owns the 
 ```ts [scripts/migrate-comments.ts]
 import { createClient } from '@libsql/client'
 import { drizzle } from 'drizzle-orm/libsql'
-import { migrateComments } from '@vite-hub/comments/database'
+import { migrateComments } from 'vite-hub/comments/database'
 
 const db = drizzle({ client: createClient({ url: process.env.TURSO_DATABASE_URL!, authToken: process.env.TURSO_AUTH_TOKEN }) })
 await migrateComments(db)
@@ -697,7 +697,7 @@ With the pill open, letter shortcuts that Comments handles do not reach the page
 | Arrow | An arrow from where the drag starts to where it ends. Its shaft bows a little, and <kbd>Shift</kbd> draws it straight. |
 | Text | A click types a label there. A click on a label edits it, a drag moves it, and a label with no words goes. <kbd>Cmd</kbd> <kbd>Enter</kbd> or <kbd>Ctrl</kbd> <kbd>Enter</kbd> puts the label down and comments on the ink. |
 
-When Comments is on, every HTML page gets the page tools bootstrap, a short inline script before `</body>`. It is the same for every visitor, so the page keeps its cache headers. It loads the loader only with a hint: the `?vitehub` query, `vitehub-tools=1`, or the [Auth session marker](/docs/auth/configure#session-marker-cookie) of someone who just signed in. Without a hint, the page makes no request. With the hint, the server instead adds `<script type="module" src="/_vitehub/page/assets/loader.js?v=28">` and sends `cache-control: private, no-store`. The loader imports the overlay only for people the session route allows. With an application base such as `/portal/`, the loader and session URLs start with `/portal/_vitehub/page/`. Paths under `/_vitehub` and `/api` never get the page tools.
+When Comments is on, every HTML page gets the page tools bootstrap, a short inline script before `</body>`. It is the same for every visitor, so the page keeps its cache headers. It loads the loader only with a hint: the `?vitehub` query, `vitehub-tools=1`, or the [Auth session marker](/docs/auth/configure#session-marker-cookie) of someone who just signed in. Without a hint, the page makes no request. With the hint, the server instead adds `<script type="module" src="/_vitehub/page/assets/loader.js?v=29">` and sends `cache-control: private, no-store`. The loader imports the overlay only for people the session route allows. With an application base such as `/portal/`, the loader and session URLs start with `/portal/_vitehub/page/`. Paths under `/_vitehub` and `/api` never get the page tools.
 
 On Nitro, `defineComments({ pageToolsSessionHandoff: true })` lets the server ask the session route while it renders the page. If a complete answer is ready in time, the page passes it to the loader with its CSP nonce and the loader skips the request. Enable this only if every installed page tool and the account reader make the same decision from either request, and the host and CDN respect the page's private cache policy. Leave it off if, for example, a session cookie is scoped to the tools route, or an identity callback relies on credentials sent only by the browser's session request. The option defaults to `false`.
 
@@ -841,7 +841,7 @@ Fix each comment, then resolve it with run_operation, the app id, operation "com
 
 The app name is the label of the app in the Console, else the name that the app reports. Without a name, the prompt uses the domain. Other people get the full text, as **Copy** gives for one thread. Build the text with `commentsPagePrompt({ url, threads, agent })` from `@vite-hub/comments/client`.
 
-**Open in T3 Code** opens `https://app.t3.codes/new` with the prompt, and with `repo=owner/name` when Comments knows the GitHub repository of the app: `forge.repository`, else the repository of the build. On a Hosted Comments site, add `data-vitehub-repo="owner/name"` to the script tag. A link is at most 8,000 characters. A long prompt keeps its steps: first its messages and anchors get shorter, then each thread keeps only its ID and a short title. With MCP access, the link can keep just the IDs and instructions. If the link still does not fit, use **Copy** or **Copy prompt**. Build the full text with `commentsAgentPrompt({ url, threads, agent })` and the link with `commentsT3CodeLink(input, repository)` from `@vite-hub/comments/client`. The link function returns `undefined` when no link fits. `agent` is `{ mcp, project, resolve }`, where `project` is the linked app's `{ id, teamId, url, name? }`.
+**Open in T3 Code** opens `https://app.t3.codes/new` with the prompt, and with `repo=owner/name` when Comments knows the GitHub repository of the app: `forge.repository`, else the repository of the build. On a Hosted Comments site, add `data-vitehub-repo="owner/name"` to the script tag. A link is at most 8,000 characters. A long prompt keeps its steps: first its messages and anchors get shorter, then each thread keeps only its ID and a short title. With MCP access, the link can keep just the IDs and instructions. If the link still does not fit, use **Copy** or **Copy prompt**. Build the full text with `commentsAgentPrompt({ url, threads, agent })` and the link with `commentsT3CodeLink(input, repository)` from `vite-hub/comments/client`. The link function returns `undefined` when no link fits. `agent` is `{ mcp, project, resolve }`, where `project` is the linked app's `{ id, teamId, url, name? }`.
 
 ```txt [Prompt]
 Fix this comment on https://app.example.com/portal/pricing

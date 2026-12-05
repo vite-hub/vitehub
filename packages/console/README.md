@@ -113,8 +113,8 @@ The account tools act on the team that the person opened last in the Console, el
 - `check_app` calls `project.get`, and `list_operations` returns the sections and operations of the app.
 - The account tools call the app's Operations endpoint through the forward, signed with the key of the link for the person, with `surface: "mcp"` in the signed `x-vitehub-caller`. The Agent's access token never reaches the app. The app applies its MCP rules: it refuses operations with `mcp: false` (such as `documents.action`), runs the others with the `mcp` surface (so `content.save` needs `ifDigest`), and lists only those in `project.get`.
 - `read_operation` runs reads and dry runs, including `content.publish` with `dryRun: true`. The Console signs `readOnly: true`, and the app refuses any call that changes data.
-- `run_operation` runs only `comments.reply` and `comments.resolve`. It has `destructiveHint: false`, so a client that asks only before destructive tools runs it without asking.
-- `run_destructive_operation` runs every other change, including writes such as `kv.set` and `blob.put`. Clients can use `destructiveHint: true` to decide when to prompt. The Console signs `confirmed: true` only if the caller passes `confirm: true`. That input is a caller assertion, not proof of consent. The app refuses other changes on the signed MCP surface without signed confirmation.
+- `run_operation` runs only `comments.reply`, `comments.resolve`, and `content.save`. It has `destructiveHint: false`, so a client that asks only before destructive tools runs it without asking.
+- `run_destructive_operation` runs changes that require confirmation, including writes such as `kv.set` and `blob.put`. Clients can use `destructiveHint: true` to decide when to prompt. Ask the user before passing `confirm: true`. The Console then signs `confirmed: true`. That input is a caller assertion, not proof of consent. The app refuses changes that require confirmation on the signed MCP surface without signed confirmation.
 
 ## MCP client
 

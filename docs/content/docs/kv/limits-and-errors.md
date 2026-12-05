@@ -17,7 +17,7 @@ Each KV operation returns `[error, value]`. An error has these fields:
 - `cause`: the provider error.
 
 ```ts [server/api/settings.get.ts]
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import { kv } from 'vite-hub/kv'
 
 export default defineEventHandler(async () => {
@@ -135,11 +135,11 @@ The `deno-kv` driver needs `Deno.openKv()`. Run on Deno with KV enabled, or pick
 
 ### KV_DISABLED
 
-The runtime has no KV config. Set `kv` in `vitehub()` to `true` or to a KV config. With `@vite-hub/kv` alone, add `hubKV()` to the Vite plugins and do not pass `false` to it.
+The runtime has no KV config. Set `kv` in `vitehub()` to `true` or to a KV config.
 
 ### KV_INVALID_CONFIG
 
-In `vitehub()`, set `kv: true` for the default store, `kv: { driver: 'redis' }` to choose a driver, or `kv: false` to turn KV off. In a standalone app, call `hubKV()` for the default store, or pass an options object or `false`. When you configure named stores, `stores` must be an object.
+In `vitehub()`, set `kv: true` for the default store, `kv: { driver: 'redis' }` to choose a driver, or `kv: false` to turn KV off. When you configure named stores, `stores` must be an object.
 
 ### KV_INVALID_DRIVER
 

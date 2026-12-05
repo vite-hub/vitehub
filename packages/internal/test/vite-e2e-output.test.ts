@@ -156,7 +156,7 @@ afterAll(async () => {
 })
 
 beforeAll(async () => {
-  await execFileAsync(process.execPath, [vp, "run", "--cache", ...workspacePackages.flatMap(name => ["--filter", `@vite-hub/${name}...`]), "build"], {
+  await execFileAsync(process.execPath, [vp, "run", "--cache", "--filter", "vite-hub...", ...workspacePackages.flatMap(name => ["--filter", `@vite-hub/${name}...`]), "build"], {
     cwd: repoRoot,
     env: process.env,
     maxBuffer: execMaxBuffer,
@@ -362,6 +362,8 @@ describe("unified vite e2e hosted outputs", () => {
     expect(vercelScheduleContents).toContain("isScheduleCronAuthorized(authorization, cronSecret)")
     expect(vercelConsumerConfig.experimentalTriggers?.[0]).toEqual({
       consumer: "api_Svitehub_Squeues_Svercel_Swelcome-email_Swelcome-email_Dfunc",
+      maxConcurrency: 2,
+      maxDeliveries: 4,
       topic: "topic--77656c636f6d652d656d61696c",
       type: "queue/v2beta",
     })
@@ -392,12 +394,13 @@ describe("unified vite e2e hosted outputs", () => {
       cwd: envRoot,
       env: {
         ...process.env,
+        VITEHUB_HOST: "node",
         VITEHUB_VITE_MODE: "env",
       },
       maxBuffer: execMaxBuffer,
     })
 
-    const envOutput = await readGeneratedJavaScript(join(envRoot, "dist"))
+    const envOutput = await readGeneratedJavaScript(join(envRoot, ".output", "server"))
     expect(envOutput).toContain("Vite playground")
     expect(envOutput).toContain("enabled")
 
@@ -407,15 +410,16 @@ describe("unified vite e2e hosted outputs", () => {
       cwd: chatRoot,
       env: {
         ...process.env,
+        VITEHUB_HOST: "node",
         VITEHUB_VITE_MODE: "chat",
       },
       maxBuffer: execMaxBuffer,
     })
 
-    const chatOutput = await readGeneratedJavaScript(join(chatRoot, "dist"))
+    const chatOutput = await readGeneratedJavaScript(join(chatRoot, ".output", "server"))
     expect(chatOutput).toContain("playground-mock")
     expect(chatOutput).toContain("CLI Dev Agent")
-  }, 45_000)
+  }, 120_000)
 
   it("writes Netlify agent HTTP function output from the chat playground", async () => {
     const rootDir = await createPlaygroundCopy("vitehub-internal-vite-netlify-agent-")
@@ -432,7 +436,7 @@ describe("unified vite e2e hosted outputs", () => {
 
     const source = await readFile(join(rootDir, ".vitehub", "agent", "netlify-function.mjs"), "utf8")
     const functionFile = await readFile(join(rootDir, ".netlify", "v1", "functions", "vitehub-agent.mjs"), "utf8")
-    const config = JSON.parse(await readFile(join(rootDir, ".netlify", "v1", "config.json"), "utf8"))
+    const nitroFunction = await readFile(join(rootDir, ".netlify", "v1", "functions", "server", "server.mjs"), "utf8")
 
     expect(source).toContain("viteHubAgentNetlifyFunction")
     expect(functionFile).toMatch(/^export const config = \{|^export \{ vitehubNetlifyFunctionConfig\d* as config \}$/m)
@@ -440,6 +444,6 @@ describe("unified vite e2e hosted outputs", () => {
     expect(functionFile).toContain("\"nodeBundler\": \"esbuild\"")
     expect(functionFile).toContain("\"/_vitehub/agents/:agent/chat\"")
     expect(functionFile).toContain("\"/_vitehub/agents/:agent/webhooks/:webhook\"")
-    expect(config).toEqual({})
-  }, 45_000)
+    expect(nitroFunction).toContain('export { default } from "./main.mjs"')
+  }, 120_000)
 })

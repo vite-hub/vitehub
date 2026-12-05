@@ -194,7 +194,7 @@ it.each([true, false])("sends the pages of a push to the prewarm Queue when the 
     expect(webhook).toContain("import { dynamicQueue } from \"vite-hub/queue\"")
     const module = join(projectRoot, ".vitehub/content/prewarm-queue.mjs")
     expect(queues).toEqual([{ name: "vitehub-content-prewarm", definition: { module }, reason: expect.stringContaining("GitHub push") }])
-    expect(await readFile(module, "utf8")).toContain("export default defineQueue(job => prewarmContentPage(content, job.payload))")
+    expect(await readFile(module, "utf8")).toContain("export default defineQueue({ handler: job => prewarmContentPage(content, job.payload) })")
   }
   finally {
     await rm(projectRoot, { recursive: true, force: true })

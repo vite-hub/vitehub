@@ -52,6 +52,7 @@ function errorMessage(error: unknown): string | undefined {
 const setupErrors = [
   browserErrorDiagnostics.BROWSER_ATTACH_TIMEOUT,
   browserErrorDiagnostics.BROWSER_BINDING_MISSING,
+  browserErrorDiagnostics.BROWSER_CDP_TOKEN_INVALID,
   browserErrorDiagnostics.BROWSER_CDP_URL_INVALID,
   browserErrorDiagnostics.BROWSER_CDP_URL_REQUIRED,
   browserErrorDiagnostics.BROWSER_CHROMIUM_NOT_FOUND,

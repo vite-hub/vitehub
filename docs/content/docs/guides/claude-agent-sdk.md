@@ -102,7 +102,7 @@ To use another service, change the preset: `vercel()`, `openrouter()`, `litellm(
 ### Call the Agent from a route
 
 ```ts [server/api/code.post.ts]
-import { defineEventHandler, HTTPError, readBody } from 'nitro/h3'
+import { defineEventHandler, HTTPError, readBody } from 'vite-hub/server'
 import { runAgent } from 'vite-hub/agent'
 import coder from '../agents/coder'
 

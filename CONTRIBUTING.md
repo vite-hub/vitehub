@@ -101,7 +101,7 @@ Replace `vite-hub` with a manifest package name, such as `@vite-hub/agent`, and 
 | Console styles that must not move pixels | `node packages/vite-hub/test/console-pixels.browser.mjs capture <dir>` on the base and on the branch, then `compare <base> <head>` (see the [Console playground](playground/console/README.md)). CI runs it on a pull request that changes the Console, its playground, or the kit styles. Add the `console-pixels:expected` label when pixels change on purpose |
 | Headless UI parts, such as Tabs, Collapsible, Toast, or Dialog | `corepack pnpm --filter @vite-hub/ui test:parity` (needs Chromium as above, not in CI) |
 | What the Console adds to an app | `corepack pnpm exec vp run console:weight` after `vp run build` (not in CI, see below) |
-| Dev server start, and rediscovery after one change, at 10, 100 and 1000 Definitions | `heavy corepack pnpm exec vp run bench dev-start --runs 5`. Apps go in `.bench/dev-start`. It also counts the Definition files read and parsed in each phase |
+| Dev server start, and rediscovery after one change, at 10, 100 and 1000 Definitions | `heavy corepack pnpm exec vp run bench dev-start --runs 5`. Apps go in `.bench/dev-start`. It also counts the Definition files read and parsed in each phase. Add `--sizes 10,100 --budget scripts/bench/dev-start.budget.json` to compare with the [published target](docs/content/docs/development/performance.md); the budget has no 1000 size. The `dev-start budget` CI job runs it on a pull request when the package test selector, `node test/run-package-task.mjs test --affected <base> --packages vite-hub --list`, selects `vite-hub` |
 | Test time or speed of a command | `corepack pnpm exec vp run bench test-time --packages <name> --runs 2` or `vp run bench --runs 10 -- <command>` (not in CI, see below) |
 | Repository-wide impact | `corepack pnpm exec vp run verify` |
 
@@ -320,6 +320,7 @@ Do not move, delete, or create again a release tag. The publish job stops when t
 - Push each fix to the branch of the open pull request for that change. Open a new pull request only for a new concern.
 - Open a real pull request, not a draft.
 - Keep one concern per pull request unless the task asks to combine work.
+- When an issue shows app code that copies what a ViteHub built-in does, the fix pull request also adds a `VHUB0037` case to `vitehub/prefer-built-ins` that points to the built-in.
 - Use the repository's conventional title style, for example `fix(workspace): preserve source grants`.
 - Start the body with the problem, then explain the fix in plain language. Omit commit hashes and boilerplate sections unless they help the reviewer.
 - End the body with the model and harness used.

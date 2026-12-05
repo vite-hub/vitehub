@@ -14,7 +14,7 @@ A Trigger turns a product event, such as a new chat message or an opened ticket,
 When no Capability prepares the event, call `runAgent()` from a route.
 
 ```ts [server/api/support.post.ts]
-import { defineEventHandler, readValidatedBody } from 'nitro/h3'
+import { defineEventHandler, readValidatedBody } from 'vite-hub/server'
 import * as v from 'valibot'
 import { runAgent } from 'vite-hub/agent'
 import support from '../agents/support'
@@ -60,7 +60,7 @@ export default defineAgent({
 Call the Trigger from a server route:
 
 ```ts [server/api/support-chat.post.ts] fragment
-import { defineEventHandler, HTTPError, readBody } from 'nitro/h3'
+import { defineEventHandler, HTTPError, readBody } from 'vite-hub/server'
 import { streamAgentTrigger } from 'vite-hub/agent'
 import support from '../agents/support'
 import { loadAuthorizedSupportThreadMessages } from '../support-history'

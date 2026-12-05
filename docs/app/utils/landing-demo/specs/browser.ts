@@ -8,16 +8,15 @@ const spec: CodeResultSpec = {
   "files": [
     {
       "path": "server/browsers/page-html.ts",
-      "code": "import { defineBrowser } from 'vite-hub/browser'\n\n// Returns the HTML of a page after it renders\nexport default defineBrowser(async (\n  input: { url: string },\n  { browser },\n) => {\n  return await browser.content(input.url)\n})"
+      "code": "import { defineBrowser } from 'vite-hub/browser'\n\n// Returns the HTML of a page after it renders\nexport default defineBrowser({\n  handler: async (input: { url: string }, { browser }) => {\n    return await browser.content(input.url)\n  },\n})"
     },
     {
       "path": "server/api/page-html.post.ts",
-      "code": "import { defineEventHandler, readValidatedBody } from 'nitro/h3'\nimport * as v from 'valibot'\nimport { runBrowser } from 'vite-hub/browser'\nimport { toResponse } from 'vite-hub/runtime'\n\n// Run the page-html file by its name\nexport default defineEventHandler(async (event) => {\n  const input = await readValidatedBody(event, body => v.parse(v.object({ url: v.string() }), body))\n  const [error, html] = await runBrowser('page-html', input)\n  if (error) return toResponse(error)\n  return html\n})"
+      "code": "import { defineEventHandler, readValidatedBody } from 'vite-hub/server'\nimport * as v from 'valibot'\nimport { runBrowser } from 'vite-hub/browser'\nimport { toResponse } from 'vite-hub/runtime'\n\n// Run the page-html file by its name\nexport default defineEventHandler(async (event) => {\n  const input = await readValidatedBody(event, body => v.parse(v.object({ url: v.string() }), body))\n  const [error, html] = await runBrowser('page-html', input)\n  if (error) return toResponse(error)\n  return html\n})"
     }
   ],
   "config": {
     "nuxt": "// Adds the Cloudflare browser setting for you\n\nexport default defineNuxtConfig({\n  modules: ['vite-hub/nuxt'],\n  vitehub: { host: 'cloudflare', browser: true },\n})",
-    "nitro": "import { defineConfig } from 'vite'\nimport { nitro } from 'nitro/vite'\nimport { vitehub } from 'vite-hub'\n\n// Adds the Cloudflare browser setting for you\nexport default defineConfig({\n  plugins: [\n    vitehub({ host: 'cloudflare', browser: true }),\n    nitro(),\n  ],\n})",
     "vite": "import { defineConfig } from 'vite'\nimport { vitehub } from 'vite-hub'\n\n// Adds the Cloudflare browser setting for you\nexport default defineConfig({\n  plugins: [\n    vitehub({ host: 'cloudflare', browser: true }),\n  ],\n})"
   },
   "code": [

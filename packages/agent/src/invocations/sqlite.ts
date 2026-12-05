@@ -204,6 +204,8 @@ function journalSchema(table: string) {
       `CREATE INDEX IF NOT EXISTS ${table}_status_sequence ON ${table} (status, sequence DESC)`,
       `CREATE INDEX IF NOT EXISTS ${table}_status_updated_at ON ${table} (status, updated_at)`,
       `CREATE INDEX IF NOT EXISTS ${table}_agent_name_sequence ON ${table} (agent_name, sequence DESC)`,
+      `CREATE INDEX IF NOT EXISTS ${table}_stale_search_v${searchVersion}
+        ON ${table} (sequence) WHERE search IS NULL OR search_version < ${searchVersion}`,
       `CREATE INDEX IF NOT EXISTS ${table}_agent_name_capability_ids
         ON ${table} (agent_name, capability_ids) WHERE capability_ids IS NOT NULL`,
       `CREATE INDEX IF NOT EXISTS ${table}_sequence_capability_ids
@@ -496,9 +498,9 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
       let projected = false
       while (true) {
         const missingSearch = await client.execute({
-          args: [searchVersion, backfillSequence, backfillPageSize],
+          args: [backfillSequence, backfillPageSize],
           sql: `SELECT sequence, record FROM ${table}
-            WHERE (search IS NULL OR search_version < ?) AND sequence > ? ORDER BY sequence LIMIT ?`,
+            WHERE (search IS NULL OR search_version < ${searchVersion}) AND sequence > ? ORDER BY sequence LIMIT ?`,
         })
         if (!missingSearch.rows.length) break
         const appended = await client.execute({
@@ -940,7 +942,7 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
     },
     async listAgentNames() {
       await initialize()
-      const result = await client.execute(`SELECT DISTINCT agent_name FROM ${table} WHERE agent_name <> '' ORDER BY agent_name`)
+      const result = await client.execute(`SELECT DISTINCT agent_name FROM ${table} INDEXED BY ${table}_agent_name_sequence WHERE agent_name <> '' ORDER BY agent_name`)
       return result.rows.flatMap(row => typeof row.agent_name === "string" ? [row.agent_name] : [])
     },
     async listCapabilityIds(agentName) {

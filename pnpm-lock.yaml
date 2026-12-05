@@ -494,8 +494,8 @@ catalogs:
       specifier: ^0.3.2
       version: 0.3.2
     readerly:
-      specifier: 0.1.1
-      version: 0.1.1
+      specifier: 0.1.2
+      version: 0.1.2
     standard-context:
       specifier: 0.0.4
       version: 0.0.4
@@ -1419,6 +1419,9 @@ importers:
       evlog:
         specifier: 2.37.1
         version: 2.37.1(5036f59edfa34f7e74618c700e02bf0e)
+      fast-check:
+        specifier: catalog:tooling
+        version: 4.11.0
       happy-dom:
         specifier: 21.0.4
         version: 21.0.4
@@ -1721,6 +1724,9 @@ importers:
       '@noble/hashes':
         specifier: ^2.4.0
         version: 2.4.0
+      '@types/json-schema':
+        specifier: catalog:ai
+        version: 7.0.15
       '@vite-hub/runtime':
         specifier: workspace:*
         version: link:../runtime
@@ -1755,6 +1761,9 @@ importers:
       '@types/semver':
         specifier: ^7.8.0
         version: 7.8.0
+      '@vite-hub/cms':
+        specifier: workspace:*
+        version: link:../cms
       '@vite-hub/forge':
         specifier: workspace:*
         version: link:../forge
@@ -2774,6 +2783,9 @@ importers:
       drizzle-orm:
         specifier: catalog:database
         version: 1.0.0-rc.6(@cloudflare/workers-types@5.20261123.1)(@electric-sql/pglite@0.5.17)(@libsql/client@0.18.0)(@opentelemetry/api@1.9.1)(@types/pg@8.23.1)(better-sqlite3@12.9.0)(bun-types@1.4.5)(effect@4.1.5)(pg@8.23.1)(postgres@3.4.9)(sql.js@1.14.2)(valibot@1.5.0(typescript@6.0.3))(zod@4.6.7)
+      fast-check:
+        specifier: catalog:tooling
+        version: 4.11.0
       miniflare:
         specifier: 4.20260730.0
         version: 4.20260730.0
@@ -3280,6 +3292,9 @@ importers:
       '@vite-hub/internal':
         specifier: workspace:*
         version: link:../internal
+      fast-check:
+        specifier: catalog:tooling
+        version: 4.11.0
       miniflare:
         specifier: 4.20260730.0
         version: 4.20260730.0
@@ -3367,7 +3382,7 @@ importers:
         version: 2.0.3
       readerly:
         specifier: catalog:runtime
-        version: 0.1.1
+        version: 0.1.2
     devDependencies:
       '@ai-sdk/mcp':
         specifier: catalog:ai
@@ -17961,8 +17976,8 @@ packages:
     resolution: {integrity: sha512-Kko+Y5XQ6fM+Ce3dq3m9YGxnacYZYl9cA1wZjaF3Vbry2L3i1qVg8+CAgNPsXRArPMUMCaOR7oa9Nqntc43JKA==}
     engines: {node: '>= 20.19.0'}
 
-  readerly@0.1.1:
-    resolution: {integrity: sha512-QHEZif3d193n9W7LVl0WZZGJFKF2YtEFiddo7e3VPd4qtENUFce53cA7gZMuEF6Bs4r8VRtycfhibd+68MBWfA==}
+  readerly@0.1.2:
+    resolution: {integrity: sha512-uMPKOTGXHUxovz66M+4jhuZqXmcTkoKILUUzx+NuX4xv1GPGfRlLoKWl2aDh+uRqlTIqfft+2EffOzdphysgQQ==}
     engines: {node: '>=22.12.0'}
 
   real-require@1.0.0:
@@ -41605,7 +41620,7 @@ snapshots:
 
   readdirp@5.1.1: {}
 
-  readerly@0.1.1: {}
+  readerly@0.1.2: {}
 
   real-require@1.0.0: {}
 
@@ -43972,7 +43987,7 @@ snapshots:
       postcss: 8.5.33
       postcss-selector-parser: 7.2.1
       radix3: 1.1.2
-      readerly: 0.1.1
+      readerly: 0.1.2
       semver: 7.8.6
       std-env: 4.3.0
       tinyglobby: 0.2.17
@@ -44031,7 +44046,7 @@ snapshots:
       postcss: 8.5.33
       postcss-selector-parser: 7.2.1
       radix3: 1.1.2
-      readerly: 0.1.1
+      readerly: 0.1.2
       semver: 7.8.6
       std-env: 4.3.0
       tinyglobby: 0.2.17

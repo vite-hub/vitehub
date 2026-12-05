@@ -76,7 +76,7 @@ Vercel can deliver the same job twice. A handler that sends mail or charges a ca
 ### Send a job from a route
 
 ```ts [server/api/signup.post.ts]
-import { defineEventHandler, HTTPError, readBody } from 'nitro/h3'
+import { defineEventHandler, HTTPError, readBody } from 'vite-hub/server'
 import { sendQueue } from 'vite-hub/queue'
 
 export default defineEventHandler(async (event) => {
@@ -151,6 +151,8 @@ Vercel keeps queue messages in one region. ViteHub reads it from `queue.region`,
 ## How Vercel delivers a job
 
 The build adds one Nitro route per queue file under `/api/vitehub/queues/vercel/<name>`. ViteHub gives it a `queue/v2beta` trigger through Nitro's `vercel.functionRules`, so Nitro writes one Vercel Function per queue. The topic name is `topic--` plus the queue name in hexadecimal. Do not use it in your code; pass the queue name to `sendQueue()`.
+
+The build reads `concurrency` and `retries.limit` from the queue file and writes them on the trigger. `concurrency: 5` becomes `maxConcurrency: 5`, so at most 5 jobs of the queue run at once in the deployment. `maxDeliveries` is `retries.limit + 1`, 4 by default, so Vercel stops delivering a job after its last attempt. Write the options as literals in `export default defineQueue({ ... })`.
 
 Only Vercel's queue system calls a consumer function. It has no public URL. See [consumer function security](https://vercel.com/docs/queues/concepts#consumer-function-security).
 

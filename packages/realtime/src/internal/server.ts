@@ -862,6 +862,10 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
     }
     const room = openRooms.get(message.room)
     if (!room?.bus || (room.kind === "document" && room.destroyed)) return
+    if (message.type === "frame") {
+      for (const peer of room.peers) peer.send(message.data)
+      return
+    }
     if (message.epoch !== roomEpoch(room)) {
       if (message.type === "sync") requestSync(room)
       return
@@ -912,8 +916,6 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
         if (clients.length) publish(room, "awareness", awarenessProtocol.encodeAwarenessUpdate(room.awareness, clients))
         return
       }
-      case "frame":
-        for (const peer of room.peers) peer.send(message.data)
     }
   }
 
@@ -1819,10 +1821,11 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
 
   async function notifyRoom(definitionName: string, documentId: string, body: unknown, user: Parameters<LocalNotify>[3], durable?: DurableSockets): Promise<void> {
     const definition = await getDefinition(definitionName).catch(() => undefined)
-    if (definition?.document !== false) return
+    if (!definition) return
+    const perUser = definition.document === false && definition.scope === "user"
     const users = typeof user === "string" || user === null || user === undefined
-      ? definition.scope === "user" && user === undefined ? [] : [user ?? null]
-      : definition.scope === "user" ? [...new Set(user)] : []
+      ? perUser && user === undefined ? [] : [user ?? null]
+      : perUser ? [...new Set(user)] : []
     if (users.length === 0) return
     const keys = users.map(recipient => realtimeRoomKey(definitionName, documentId, roomScope(definition, recipient)))
     const frame = encodeRealtimeRequestFrame({ kind: "notice", body })

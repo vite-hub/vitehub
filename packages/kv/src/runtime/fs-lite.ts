@@ -17,12 +17,13 @@ const canonicalInteger = /^(?:0|-?[1-9]\d{0,15})$/
 const lockRetries = { retries: 100, minTimeout: 20, maxTimeout: 100 }
 
 function fileName(key: string): string {
-  return keyPrefix + key.replace(/[%:]/g, encodeURIComponent)
+  const name = keyPrefix + key.replace(/[%:]/g, encodeURIComponent)
+  return name.endsWith("..") ? `${name.slice(0, -1)}%2E` : name
 }
 
 function keyOf(name: string): string | undefined {
   if (!name.startsWith(keyPrefix)) return
-  const key = name.slice(keyPrefix.length).replace(/%(?:25|3A)/g, decodeURIComponent)
+  const key = name.slice(keyPrefix.length).replace(/%(?:25|3A|2E)/g, decodeURIComponent)
   return fileName(key) === name ? key : undefined
 }
 
@@ -187,9 +188,20 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
     }
     for await (const entry of entries) {
       if (entry.name === layoutName) continue
-      const key = entry.isFile() ? keyOf(entry.name) : undefined
-      yield key !== undefined && await synchronized(() => live(key)) ? key : undefined
+      yield entry.isFile() ? keyOf(entry.name) : undefined
     }
+  }
+
+  async function liveKeys(candidates: readonly (string | undefined)[]): Promise<string[]> {
+    const keys: string[] = []
+    for (let start = 0; start < candidates.length; start += maxTasksPerLock) {
+      await queueUnderFolderLock(layout, async () => {
+        for (const key of candidates.slice(start, start + maxTasksPerLock)) {
+          if (key !== undefined && await live(key)) keys.push(key)
+        }
+      }, "single")
+    }
+    return keys
   }
 
   const expired = () => kvErrorDiagnostics.KV_INVALID_CURSOR({ problem: "expired" })
@@ -288,29 +300,33 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
       return true
     }),
     getKeys: async () => {
-      const keys: string[] = []
-      for await (const key of walk()) {
-        if (key !== undefined) keys.push(key)
-      }
-      return keys
+      const candidates: (string | undefined)[] = []
+      for await (const key of walk()) candidates.push(key)
+      return await liveKeys(candidates)
     },
     dispose: async () => {
       try { await continuations.dispose() }
       finally { await base.dispose?.() }
     },
     listKeys: async ({ cursor, limit, prefix = "" }: KVPageOptions) => {
-      const keys: string[] = []
       const iterator = cursor ? continuations.take(cursor) : walk()
       if (!iterator) throw expired()
-      let scanned = 0
-      while (scanned < limit) {
+      const candidates: (string | undefined)[] = []
+      let finished = false
+      while (candidates.length < limit) {
         const entry = await iterator.next()
-        if (entry.done) return { keys }
-        scanned++
-        const key = entry.value
-        if (key !== undefined && key.startsWith(prefix)) keys.push(key)
+        if (entry.done) {
+          finished = true
+          break
+        }
+        candidates.push(entry.value)
       }
-      return { keys, cursor: await continuations.retain(iterator) }
+      const checked = await liveKeys(candidates).catch(async (error: unknown) => {
+        await iterator.return(undefined)
+        throw error
+      })
+      const keys = checked.filter(key => key.startsWith(prefix))
+      return finished ? { keys } : { keys, cursor: await continuations.retain(iterator) }
     },
   }
   return driver

@@ -12,7 +12,7 @@
 ## Install
 
 ```sh
-pnpm add @vite-hub/blob h3 valibot
+pnpm add vite-hub @vite-hub/blob h3 valibot
 pnpm add -D vite
 ```
 
@@ -40,15 +40,16 @@ export default defineEventHandler(async (event) => {
 
 ```ts
 // vite.config.ts
-import { hubBlob } from "@vite-hub/blob/vite"
-import { nitro } from "nitro/vite"
+import { vitehub } from "vite-hub"
 import { defineConfig } from "vite"
 
 export default defineConfig({
-  plugins: [hubBlob({
-    driver: "fs",
-    base: ".vitehub/data/blob",
-  }), nitro()],
+  plugins: [vitehub({
+    blob: {
+      driver: "fs",
+      base: ".vitehub/data/blob",
+    },
+  })],
 })
 ```
 
@@ -58,9 +59,9 @@ export default defineConfig({
 
 ## Vite Integration
 
-Use `hubBlob()` in Vite to resolve blob config and expose the `blob` runtime helper to server code. Nitro is the only host output. `hubBlob()` adds its runtime plugin to the Nitro config, and Nitro bundles it into the server output for each host. On a Cloudflare host, it also adds the R2 bucket bindings to Nitro's `wrangler.json`.
+`vitehub({ blob })` resolves blob config and exposes the `blob` runtime helper to server code. Nitro is the only host output. Blob adds its runtime plugin to the Nitro config, and Nitro bundles it into the server output for each host. On a Cloudflare host, it also adds the R2 bucket bindings to Nitro's `wrangler.json`. `@vite-hub/blob/vite` exports `hubBlob()`, the plugin that `vitehub({ blob })` adds. It is for `vitehub()` and library authors. An app that adds it to `plugins` gets Doctor rule [VHUB0040](https://vitehub.dev/docs/reference/doctor-rules#vhub0040).
 
-`hubBlob()` writes the keys of `blob.stores` to `.vitehub/types/blob.d.ts`. Include that file in your TypeScript project. `vite-hub` includes it through `.vitehub/types.d.ts`. With that file, a store name that is not configured is a type error in `blob.store()`, `file()`, and `image()`. Without it, any name type checks. At runtime, an unknown name throws `BLOB_R0027`, or `BLOB_R0028` in a generated host runtime, and the message lists the configured names.
+Blob writes the keys of `blob.stores` to `.vitehub/types/blob.d.ts`. Include that file in your TypeScript project. `vite-hub` includes it through `.vitehub/types.d.ts`. With that file, a store name that is not configured is a type error in `blob.store()`, `file()`, and `image()`. Without it, any name type checks. At runtime, an unknown name throws `BLOB_R0027`, or `BLOB_R0028` in a generated host runtime, and the message lists the configured names.
 
 For an R2 bucket in a [jurisdiction](https://developers.cloudflare.com/r2/reference/data-location/#jurisdictional-restrictions), set `jurisdiction: "eu"`, `"fedramp"`, or `"us"` on the `cloudflare` store, or set `R2_JURISDICTION` at build time. ViteHub adds it to the `r2_buckets` binding, sends the `cf-r2-jurisdiction` header when provisioning lists and creates buckets, and uses the `<account-id>.<jurisdiction>.r2.cloudflarestorage.com` host for HTTP fallback and signed URLs. A `wrangler` `r2_buckets` entry with the same `binding` and another jurisdiction fails the build.
 
@@ -90,12 +91,11 @@ On Vercel, the `vercel` driver uses OIDC when the project has `BLOB_STORE_ID`, w
 `vite dev` keeps Blob local unless a store sets `remote: true`. A store without a `driver` that ViteHub infers as S3 from the `S3_*` variables, or as Vercel Blob from `BLOB_STORE_ID`, `BLOB_READ_WRITE_TOKEN`, or the Vercel host, uses the local `fs` driver in `.vitehub/data/blob`. A `cloudflare` store, and a store without a `driver` on the Cloudflare host, uses the dev runner's emulated R2 binding. Without a binding, only the Node runner falls back to `fs`. With Miniflare, add a local `r2_buckets` entry to your Wrangler config with the same `binding` as the store.
 
 ```ts
-import { hubBlob } from "@vite-hub/blob/vite"
-import { nitro } from "nitro/vite"
+import { vitehub } from "vite-hub"
 import { defineConfig } from "vite"
 
 export default defineConfig({
-  plugins: [hubBlob({ remote: true }), nitro()],
+  plugins: [vitehub({ blob: { remote: true } })],
 })
 ```
 
@@ -126,18 +126,20 @@ export async function assertContentType(file: File) {
 
 ```ts
 // vite.config.ts
-import { hubBlob } from "@vite-hub/blob/vite"
+import { vitehub } from "vite-hub"
 import { defineConfig } from "vite"
 
 export default defineConfig({
-  plugins: [hubBlob({
-    driver: "fs",
-    serve: {
-      access: "public",
-      route: "/assets",
-      headers: {
-        "Cache-Control": "public, max-age=300",
-        "X-Content-Type-Options": "nosniff",
+  plugins: [vitehub({
+    blob: {
+      driver: "fs",
+      serve: {
+        access: "public",
+        route: "/assets",
+        headers: {
+          "Cache-Control": "public, max-age=300",
+          "X-Content-Type-Options": "nosniff",
+        },
       },
     },
   })],
@@ -292,16 +294,18 @@ pnpm add @aws-sdk/lib-storage
 
 ```ts
 // vite.config.ts
-import { hubBlob } from "@vite-hub/blob/vite"
+import { vitehub } from "vite-hub"
 import { defineConfig } from "vite"
 
 export default defineConfig({
-  plugins: [hubBlob({
-    driver: "s3",
-    bucket: "app-assets",
-    endpoint: process.env.S3_ENDPOINT,
-    region: process.env.S3_REGION,
-    publicBaseUrl: "https://assets.example.com",
+  plugins: [vitehub({
+    blob: {
+      driver: "s3",
+      bucket: "app-assets",
+      endpoint: process.env.S3_ENDPOINT,
+      region: process.env.S3_REGION,
+      publicBaseUrl: "https://assets.example.com",
+    },
   })],
 })
 ```
@@ -322,13 +326,11 @@ pnpm add @aws-sdk/client-s3 @aws-sdk/lib-storage @aws-sdk/s3-presigned-post @aws
 
 ```ts
 // vite.config.ts
-import { hubBlob } from "@vite-hub/blob/vite"
+import { vitehub } from "vite-hub"
 import { defineConfig } from "vite"
 
 export default defineConfig({
-  plugins: [hubBlob({
-    driver: "minio",
-  })],
+  plugins: [vitehub({ blob: { driver: "minio" } })],
 })
 ```
 
@@ -362,7 +364,7 @@ A failed cache read or write, derived file cleanup, media record write, or `fs` 
 
 ## CLI
 
-`hubBlob()` contributes the `vitehub blob` CLI namespace: `list [--prefix] [--limit] [--cursor]`, `head <pathname>`, `get <pathname> [--output <file>]`, `put <pathname> <file> [--content-type]`, `delete <pathname>`, `media <pathname>`, and `variants <pathname>`. Each command accepts `--store <name>` and `--json`. Write commands print what they changed. The `created` and `deleted` labels are best-effort metadata observations before each mutation. They can be stale with eventual consistency or concurrent writers. Deletion is unconditional and can remove an object replaced concurrently. There is no `sign` command.
+Blob contributes the `vitehub blob` CLI namespace: `list [--prefix] [--limit] [--cursor]`, `head <pathname>`, `get <pathname> [--output <file>]`, `put <pathname> <file> [--content-type]`, `delete <pathname>`, `media <pathname>`, and `variants <pathname>`. Each command accepts `--store <name>` and `--json`. Write commands print what they changed. The `created` and `deleted` labels are best-effort metadata observations before each mutation. They can be stale with eventual consistency or concurrent writers. Deletion is unconditional and can remove an object replaced concurrently. There is no `sign` command.
 
 `vitehub seed` uploads each file in `server/seed/blob/` to the default store, at its path in the folder.
 

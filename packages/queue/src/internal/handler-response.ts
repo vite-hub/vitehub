@@ -1,7 +1,9 @@
-import { toResponse } from "@vite-hub/runtime/internal/response"
+import { isResponse, toResponse } from "@vite-hub/runtime/internal/response"
+import { isNativeError } from "@vite-hub/runtime/internal/runtime-type"
 
 /** Queue deliveries use the handler's status and discard its response body. */
 export function checkQueueHandlerResponse(value: unknown): void {
+  if (!isResponse(value) && !isNativeError(value)) return
   const response = toResponse(value)
   discardUnreadBody(response.body)
   if (!response.ok) {

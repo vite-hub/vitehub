@@ -734,9 +734,12 @@ function queueConfigObject(queue: ViteHubOptions["queue"]): Exclude<QueueOptions
   return isPlainObject(queue) ? queue : undefined
 }
 
-function assertNodeQueueDriver(driver: string | undefined, host: ViteHubHost): void {
+function assertQueueDriverHost(driver: string | undefined, host: ViteHubHost): void {
   if ((driver === "local" || driver === "postgres") && host !== "node") {
     throw viteHubErrorDiagnostics.VITE_HUB_R0141({ message: `[vitehub] queue.driver "${driver}" works with the "node" host only. The "${host}" host uses its own Queue. Remove queue.driver, or use the "node" host.` })
+  }
+  if ((driver === "cloudflare" || driver === "vercel") && host !== "node" && host !== driver) {
+    throw viteHubErrorDiagnostics.VITE_HUB_QUEUE_DRIVER_HOST_UNSUPPORTED({ driver, host })
   }
 }
 
@@ -1549,7 +1552,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
   const blobEnabled = Boolean(options.blob) && (plan.services.blob.supported || hasExplicitBlobStore(options.blob))
   const queueEnabled = options.queue !== undefined && options.queue !== false
   const configuredQueue = queueConfigObject(options.queue)
-  assertNodeQueueDriver(configuredQueue?.driver, plan.host)
+  assertQueueDriverHost(configuredQueue?.driver, plan.host)
   const observability = options.observability === true ? {} : options.observability || undefined
   const { browserErrors, ...observabilityOptions } = observability ?? {}
   const logs = options.logs === true ? {} : options.logs || undefined

@@ -112,7 +112,7 @@ The button toggles between English and Spanish using `locale` and `setLocale()` 
 Create `server/api/greeting.ts`. In server code, import `t` and `plural` from `vite-hub/i18n`:
 
 ```ts [server/api/greeting.ts]
-import { defineEventHandler, getQuery } from "nitro/h3"
+import { defineEventHandler, getQuery } from "vite-hub/server"
 import { getLocale, plural, t } from "vite-hub/i18n"
 
 export default defineEventHandler((event) => {

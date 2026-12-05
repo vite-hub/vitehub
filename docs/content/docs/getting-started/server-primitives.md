@@ -55,7 +55,7 @@ Most primitives use the same import on every host. The build connects it to the 
 This example uses the Nitro or Nuxt app from Installation with KV turned on. Both serve the file at `PUT /api/settings`. Keep the explicit H3 imports when you copy it:
 
 ```ts [server/api/settings.put.ts]
-import { defineEventHandler, readBody } from 'nitro/h3'
+import { defineEventHandler, readBody } from 'vite-hub/server'
 import { kv } from 'vite-hub/kv'
 
 export default defineEventHandler(async (event) => {

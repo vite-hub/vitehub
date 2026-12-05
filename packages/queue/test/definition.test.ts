@@ -27,6 +27,10 @@ describe("defineQueue", () => {
     expect(() => defineQueue({ handler: async () => {}, maxBatchSize })).toThrow(expect.objectContaining({ code: "QUEUE_MAX_BATCH_SIZE_INVALID" }))
   })
 
+  it.each([0, -1, 1.5, Number.NaN])("rejects concurrency %s with QUEUE_CONCURRENCY_INVALID", (concurrency) => {
+    expect(() => defineQueue({ handler: async () => {}, concurrency })).toThrow(expect.objectContaining({ code: "QUEUE_CONCURRENCY_INVALID" }))
+  })
+
   it("accepts a timeout and rejects a zero or invalid one", () => {
     expect(defineQueue({ handler: async () => {}, timeout: "5 minutes" }).timeout).toBe("5 minutes")
     expect(() => defineQueue({ handler: async () => {}, timeout: "0s" })).toThrow(expect.objectContaining({ code: "QUEUE_INVALID_DEFINITION" }))
@@ -39,5 +43,8 @@ describe("defineQueue", () => {
     expect(defineQueue({ handler: async () => {}, retries }).retries).toBe(retries)
     // @ts-expect-error A number is not a Duration.
     expect(() => defineQueue({ handler: async () => {}, retries: { delay: 30 } })).toThrow(expect.objectContaining({ code: "RUNTIME_DURATION_INVALID" }))
+    expect(defineQueue({ handler: async () => {}, retries: { maxDelay: "5m" } }).retries).toEqual({ maxDelay: "5m" })
+    // @ts-expect-error A number is not a Duration.
+    expect(() => defineQueue({ handler: async () => {}, retries: { maxDelay: 300 } })).toThrow(expect.objectContaining({ code: "RUNTIME_DURATION_INVALID", message: expect.stringContaining("retries.maxDelay") }))
   })
 })

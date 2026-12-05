@@ -131,11 +131,34 @@ Images from the `/` menu, or pasted or dropped into the body, go through the [me
 | Browse | Folders and breadcrumbs, files in a grid or list. Thumbnails are small [variants](/docs/blob/media#image-variants) over the image's placeholder color. The URL holds the folder and open file, such as `?folder=posts&file=posts/cover.jpg`. |
 | Find | Search by file name in the open folder and its subfolders. Filter by type: images, videos, audio, documents, or other. |
 | Upload | Drop files on the library, or choose **Upload**. Files upload three at a time with progress. A failed file stays queued with its reason and **Retry**. Names become URL-safe (`Launch Day.PNG` is `launch-day.png`), and an existing name gets `-2`. Identical bytes reuse the stored file. |
+| Upload from an agent | `media.upload` takes up to 20 files in one call. See [Upload media from an agent](#upload-media-from-an-agent). |
 | Organize | **New folder**, and **Rename or move…** on a file or folder. Select files with their checkbox, <kbd>⌘</kbd>-click, or <kbd>Shift</kbd>-click for a range, then **Move…** or **Delete**. <kbd>Esc</kbd> clears the selection. |
 | Describe | Open a file for details. Alt text and caption save as you type. It shows dimensions, size, format, upload date, pathname, and a URL to copy. |
 | Set the focal point | Click or drag on the image, or focus the marker and use the arrow keys. Previews at 1:1, 4:5, 16:9, and 1.91:1 crop around it like the serve route. |
 | Art-direct | **Crops** lists named crops, such as `mobile` at 4:5. **Add crop** takes a name and an aspect. A crop cuts the original around the focal point until you **Upload replacement**, an image made for that size, such as a portrait version for phones. **Use the focal point** removes the replacement. Sites ask for a crop with `?crop=mobile` or [`responsiveImage({ art })`](/docs/blob/media#art-direction). |
 | See where a file is used | **Used in** lists and links the drafts and published documents whose fields or body use the file. Moving or deleting a used file first warns with this list. |
+
+### Upload media from an agent
+
+An agent that picks images for a document uploads them with `media.upload`, which the [Console MCP](/docs/console/mcp) runs. It is a write, so the agent calls it with `run_destructive_operation` and `confirm: true` after you agree. One confirmation covers the whole batch.
+
+```json [Input]
+{
+  "section": "content",
+  "folder": "posts/launch",
+  "files": [
+    { "filename": "cover.jpg", "data": "<base64>", "contentType": "image/jpeg", "alt": "The team at the launch" },
+    { "filename": "stage.jpg", "data": "<base64>" }
+  ]
+}
+```
+
+- A call takes 1 to 20 files. The account MCP endpoint accepts at most 2 MiB for the whole JSON-RPC request, including the base64 data and metadata. This leaves less than 1.5 MiB for the original file bytes. Split larger batches into more calls. The operation checks all files before it stores any.
+- `alt` is optional. A file that the store already held keeps its own alt text.
+- The result is `{ uploads: [{ duplicate, file }] }`, in the order of the request. `file` is the media record with `pathname`, `url`, `size`, `width`, `height`, and `alt`. Use `pathname` in the document.
+- Names and duplicates work as in the library: names become URL-safe, an existing name gets `-2`, and identical bytes reuse the stored file.
+- The files are public as soon as the store serves them. Check what the store serves before you let an agent upload.
+- The upload needs the same write access as the library. Replacing a crop image with `media.crop` stays in the Console.
 
 Moves and deletes do not rewrite documents. A document keeps the old pathname until someone picks the file again.
 
@@ -245,7 +268,7 @@ The Console passes the user that it signed:
 | --- | --- |
 | The Console | The person signed in to the Console, with `id`, `name`, and `email`. |
 | The CLI | `null`. Use `console.authorize` with `via: 'cli'` to decide which keys reach the section. |
-| `console: { auth: false }` in development | The local developer, `{ id: 'local', name: 'You' }`. |
+| `vite dev` with the default `local` access, or `console: { auth: false }` | The local developer, `{ id: 'local', name: 'You' }`. |
 
 Saves, restores, deletes, and publishes record the user's `name`, `email`, or `id` as the revision author, shown in History.
 
@@ -261,7 +284,7 @@ Saves, restores, deletes, and publishes record the user's `name`, `email`, or `i
 - Recent activity shows the last 20 revisions, from at most 1,000 scanned per ref.
 - The dashboard and search publish one collection at a time. If a draft moved after the page loaded, that collection publishes nothing and the Console asks you to refresh.
 - History shows a document's last 20 saves and last 20 publishes, then older saves on request. Content scans at most 1,000 revisions per page.
-- Uploads take files up to 32 MB per request. The file travels as base64 in the `media.upload` operation, so the request is a third larger than the file. The hosted Console sends files up to 9 MiB. Hosts can set a lower limit, such as 4.5 MB on Vercel Functions.
+- Uploads take files up to 32 MB per request. The file travels as base64 in the `media.upload` operation, so the request is a third larger than the file. A `media.upload` call that carries several files can hold 32 MB in total. The hosted Console sends files up to 9 MiB. Hosts can set a lower limit, such as 4.5 MB on Vercel Functions.
 - Media search scans at most 5,000 files below the open folder and shows at most 60 matches. Open a folder to narrow it.
 - **Used in** reads every document, on draft and published, of each collection the user may read. It finds bodies through the collection's [search fields](/docs/content/configure#define-collections), which include the body by default. It lists only documents the user may read, so the move or delete warning leaves out other documents that use the file. It does not tell which Blob Store a reference names.
 - Media edits are last-writer-wins, like [`blob.media`](/docs/blob/media#consistency).

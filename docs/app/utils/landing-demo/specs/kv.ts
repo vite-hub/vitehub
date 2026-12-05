@@ -8,16 +8,15 @@ const spec: CodeResultSpec = {
   "files": [
     {
       "path": "server/api/settings.get.ts",
-      "code": "import { defineEventHandler } from 'nitro/h3'\nimport { kv } from 'vite-hub/kv'\n\n// Read the value saved under \"settings\"\nexport default defineEventHandler(async () => {\n  const [error, settings] = await kv.get('settings')\n  if (error) throw error\n  return Response.json(settings)\n})"
+      "code": "import { defineEventHandler } from 'vite-hub/server'\nimport { kv } from 'vite-hub/kv'\n\n// Read the value saved under \"settings\"\nexport default defineEventHandler(async () => {\n  const [error, settings] = await kv.get('settings')\n  if (error) throw error\n  return Response.json(settings)\n})"
     },
     {
       "path": "server/api/settings.put.ts",
-      "code": "import { defineEventHandler, readBody } from 'nitro/h3'\nimport { kv } from 'vite-hub/kv'\n\n// Save the request body under \"settings\"\nexport default defineEventHandler(async (event) => {\n  const settings = await readBody(event)\n  const [error] = await kv.set('settings', settings)\n  if (error) throw error\n  return { ok: true }\n})"
+      "code": "import { defineEventHandler, readBody } from 'vite-hub/server'\nimport { kv } from 'vite-hub/kv'\n\n// Save the request body under \"settings\"\nexport default defineEventHandler(async (event) => {\n  const settings = await readBody(event)\n  const [error] = await kv.set('settings', settings)\n  if (error) throw error\n  return { ok: true }\n})"
     }
   ],
   "config": {
     "nuxt": "export default defineNuxtConfig({\n  modules: ['vite-hub/nuxt'],\n  vitehub: { host: 'node', kv: true },\n})",
-    "nitro": "import { nitro } from 'nitro/vite'\nimport { defineConfig } from 'vite'\nimport { vitehub } from 'vite-hub'\n\nexport default defineConfig({\n  plugins: [vitehub({ host: 'node', kv: true }), nitro()],\n})",
     "vite": "import { defineConfig } from 'vite'\nimport { vitehub } from 'vite-hub'\n\nexport default defineConfig({\n  plugins: [vitehub({ host: 'node', kv: true })],\n})"
   },
   "code": [

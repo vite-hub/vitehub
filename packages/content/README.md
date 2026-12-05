@@ -456,7 +456,7 @@ useHead(contentHead(post, { site: { url: "https://vitehub.dev", name: "ViteHub" 
 
 ## CLI
 
-`hubContent()` from `@vite-hub/content/vite` contributes `vitehub content` when the app defines `server/content.ts`. The `vite-hub` framework distribution adds it for you.
+Content contributes `vitehub content` when the app defines `server/content.ts`. `@vite-hub/content/vite` exports `hubContent()`, which `vitehub()` adds for you. An app that adds it to `plugins` gets Doctor rule [VHUB0040](https://vitehub.dev/docs/reference/doctor-rules#vhub0040).
 
 ```bash
 vitehub content collections

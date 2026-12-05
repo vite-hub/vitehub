@@ -20,6 +20,7 @@ the same behavior.
 | --- | --- |
 | `vite-hub` | `vitehub()`, the framework Vite plugin. |
 | `vite-hub` | `detectHost()`: the host `vitehub()` detects when `host` is omitted. Use it for host-specific config. |
+| `vite-hub/server` | The H3 server API of Nitro 3: `defineHandler()`, `HTTPError`, `readBody()`, and the rest of `nitro/h3`. Import route helpers from here, not from `h3`. |
 | `vite-hub/seo` | `defineSitemap()` for the pages of `server/sitemap.ts`. See [Sitemap and robots.txt](/docs/frameworks-hosts/sitemap). |
 | `vite-hub/skills` | Define and serve [Agent Skills](/docs/console/skills) through HTTP discovery and MCP. |
 | `vite-hub/agent/vite` | Process Agent host and generated health and Workspace routes for Vite. |
@@ -78,7 +79,7 @@ the same behavior.
 | `vite-hub/content/sqlite` | In-memory SQLite database for full-text search on Node and Cloudflare Workers. |
 | `vite-hub/cms` | The `cms` preset that stores document collections on a contributed Workspace. |
 | `vite-hub/cms/access` | The CMS roles for the Better Auth `admin` plugin, `admin(cmsAccess)`, and the policies from those roles: `cmsCan()`, `cmsContentAuthorize`, `cmsCommentsAuthorize`, and `cmsConsoleAuthorize`. |
-| `vite-hub/cms/vite` | `hubCms()`, the Vite plugin that adds the `cms` preset's Workspace, its tables, and a Database when the app has none. `vitehub()` registers it. |
+| `vite-hub/cms/vite` | The Vite plugin that adds the `cms` preset's Workspace, its tables, and a Database when the app has none. `vitehub()` adds it when the package is installed. |
 | `vite-hub/docs/nuxt` | The Nuxt module of a [docs site](/docs/docs-site): pages from a Markdown folder, the docs shell and theme, search, and agent resources. Re-exports `@vite-hub/docs/nuxt`. |
 | `vite-hub/docs` | Docs site frontmatter schema, manifest types, and navigation helpers. Re-exports `@vite-hub/docs`. |
 | `vite-hub/docs/assistant` | `docsAssistant`, the Agent preset that answers reader questions from the docs, and `docsRateLimit()`. Re-exports `@vite-hub/docs/assistant`. |
@@ -220,30 +221,32 @@ These paths have no `vite-hub` path:
 
 ## Integration imports
 
+The `@vite-hub/*/vite` paths export the plugins that `vitehub()` composes, for `vitehub()` and library authors. An app that adds one to `plugins` gets Doctor rule [`VHUB0040`](/docs/reference/doctor-rules#vhub0040).
+
 | Import path | Use |
 | --- | --- |
 | `vite-hub` | The app import for `vitehub()`. |
 | `vite-hub/nuxt` | The Nuxt module. It passes the Vite plugin config to Nitro. |
 | `vite-hub/doctor` | ViteHub [Doctor rules](/docs/reference/doctor-rules) for Vite Doctor. `vitehub()` and `vite-hub/nuxt` register it. |
-| `@vite-hub/auth/vite` | The Auth Vite plugin. |
-| `@vite-hub/blob/vite` | The Blob Vite plugin. |
-| `@vite-hub/browser/vite` | Cloudflare Browser Run Provider Output. |
-| `@vite-hub/channels/vite` | Channel discovery and generated runtime bindings. |
-| `@vite-hub/comments/vite` | Discovers `server/comments.ts`, then registers the live-site API or Comment operations, its Database tables, and the Console section. |
-| `@vite-hub/connections/vite` | Connection discovery and the generated runtime module. |
-| `@vite-hub/content/vite` | The `vitehub content` commands, Content operations, and the Content inspector. |
-| `@vite-hub/database/vite` | The Database Vite plugin. |
-| `@vite-hub/email/vite` | Sets up one built-in Email provider and its runtime binding. |
-| `@vite-hub/env/vite` | The Env Vite plugin and the `env()` declaration helper. |
-| `@vite-hub/kv/vite` | The KV Vite plugin. |
-| `@vite-hub/queue/vite` | The Queue Vite plugin. |
-| `@vite-hub/rate-limit/vite` | Rate Limit source collection and Provider Output. |
-| `@vite-hub/realtime/vite` | Realtime discovery and generated runtime wiring. |
-| `@vite-hub/sandbox/task/vite` | The Sandbox Task Vite plugin. |
-| `@vite-hub/schedule/vite` | The Schedule Vite plugin. |
-| `@vite-hub/webhooks/vite` | Discovers `server/webhooks/`, contributes the `vitehub-webhooks` Queue and the deliveries table, and writes the webhook name types. |
-| `@vite-hub/workflow/vite` | The Workflow Vite plugin. |
-| `@vite-hub/workspace/vite` | The Workspace Vite plugin. |
+| `@vite-hub/auth/vite` | The plugin that `vitehub({ auth })` adds. |
+| `@vite-hub/blob/vite` | The plugin that `vitehub({ blob })` adds. |
+| `@vite-hub/browser/vite` | The plugin that `vitehub({ browser })` adds, with Cloudflare Browser Run Provider Output. |
+| `@vite-hub/channels/vite` | The plugin that `vitehub({ channels })` adds. It adds Channel discovery and generated runtime bindings. |
+| `@vite-hub/comments/vite` | The `comments()` plugin for a site without `vite-hub`. It discovers `server/comments.ts`, then registers the live-site API or Comment operations, its Database tables, and the Console section. |
+| `@vite-hub/connections/vite` | The plugin that `vitehub({ connections })` adds. It adds Connection discovery and the generated runtime module. |
+| `@vite-hub/content/vite` | The plugin that `vitehub()` adds when the package is installed. It adds the `vitehub content` commands, Content operations, and the Content inspector. |
+| `@vite-hub/database/vite` | The plugin that `vitehub({ database })` adds. |
+| `@vite-hub/email/vite` | The plugin that `vitehub({ email })` adds. It sets up one built-in Email provider and its runtime binding. |
+| `@vite-hub/env/vite` | The plugin that `vitehub({ env })` adds, and the `env()` declaration helper. |
+| `@vite-hub/kv/vite` | The plugin that `vitehub({ kv })` adds. |
+| `@vite-hub/queue/vite` | The plugin that `vitehub({ queue })` adds. |
+| `@vite-hub/rate-limit/vite` | The plugin that `vitehub({ rateLimit })` adds. It adds Rate Limit source collection and Provider Output. |
+| `@vite-hub/realtime/vite` | The plugin that `vitehub({ realtime })` adds. It adds Realtime discovery and generated runtime wiring. |
+| `@vite-hub/sandbox/task/vite` | The plugin that `vitehub({ sandboxTask })` adds. |
+| `@vite-hub/schedule/vite` | The plugin that `vitehub({ schedule })` adds. |
+| `@vite-hub/webhooks/vite` | The plugin that `vitehub()` adds when the package is installed. It discovers `server/webhooks/`, contributes the `vitehub-webhooks` Queue and the deliveries table, and writes the webhook name types. |
+| `@vite-hub/workflow/vite` | The plugin that `vitehub({ workflow })` adds. |
+| `@vite-hub/workspace/vite` | The plugin that `vitehub({ workspace })` adds. |
 
 ## Generated and internal paths
 

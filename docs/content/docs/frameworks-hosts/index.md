@@ -102,8 +102,6 @@ export async function saveSettings(settings: Record<string, unknown>) {
 }
 ```
 
-Libraries can register one `hubX()` integration from its `@vite-hub/*/vite` package instead of `vitehub()`.
-
 ## Inspect the output
 
 Development checks discovery and local generation. A production build writes the output for the host. List the generated host files with the CLI:

@@ -118,19 +118,25 @@ describe("runMcpEval", () => {
     if (args[0] !== "--format") expect(JSON.parse(stdout())).toMatchObject({ status: "failed" })
   })
 
-  it("annotates dry-run diagnostics without inventing file locations", async () => {
+  it.each([
+    { agent: "", ci: "true" },
+    { agent: "claude-code", ci: "true" },
+    { agent: "", ci: "false" },
+  ])("annotates text diagnostics in GitHub Actions (AI_AGENT=$agent, CI=$ci)", async ({ agent, ci }) => {
     vi.stubEnv("GITHUB_ACTIONS", "true")
+    vi.stubEnv("AI_AGENT", agent)
+    vi.stubEnv("CI", ci)
     const missingTool = { ...cases[0]!, expect: { calls: [{ tool: "missing-tool" }] } }
     const check = () => [{ message: "Tool list warning: 50%\r\nCheck the schema." }]
 
     const report = await runMcpEval({ server: { url: "https://docs.example.com/mcp" }, cases: [missingTool], models: {}, check, argv: ["--dry-run", "--format", "text"] })
 
     expect(report.exitCode).toBe(1)
-    expect(stdout()).toMatch(/^::error::.*missing-tool/m)
-    expect(stdout()).toContain("\n::warning::Tool list warning: 50%25%0D%0ACheck the schema.\n")
+    expect(stderr()).toMatch(/^::error::.*missing-tool/m)
+    expect(stderr()).toContain("::warning title=tool-list::Tool list warning: 50%25%0D%0ACheck the schema.\n")
   })
 
-  it.each(["json", "jsonl"])("finalizes %s output when eval work throws", async (format) => {
+  it.each(["json", "jsonl"])("finalizes %s output without annotations when eval work throws", async (format) => {
     vi.stubEnv("GITHUB_ACTIONS", "true")
     vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
       const request = new Request(input, init)
@@ -146,6 +152,7 @@ describe("runMcpEval", () => {
     expect(report.exitCode).toBe(1)
     expect(process.exitCode).toBe(1)
     expect(report.problems).toEqual([expect.stringContaining("503")])
+    expect(stderr()).not.toMatch(/^::(?:error|warning)\b/m)
     const output = format === "json" ? JSON.parse(stdout()) : JSON.parse(stdout().trimEnd().split("\n").at(-1)!)
     expect(output).toMatchObject(format === "json" ? { status: "failed" } : { type: "result", status: "failed" })
   })
@@ -469,6 +476,10 @@ describe("runMcpEval", () => {
     expect(report.exitCode).toBe(1)
   })
 })
+
+function stderr(): string {
+  return vi.mocked(process.stderr.write).mock.calls.map(([chunk]) => String(chunk)).join("")
+}
 
 function stdout(): string {
   return vi.mocked(process.stdout.write).mock.calls.map(([chunk]) => String(chunk)).join("")

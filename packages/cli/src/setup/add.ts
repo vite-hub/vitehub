@@ -13,7 +13,7 @@ import { cliErrorDiagnostics } from "../error-diagnostics.ts"
 import { setupExitCodes, setupFailure, writeSetupError, writeSetupJson } from "./envelope.ts"
 import { declinedBuilds, installPackages, planPnpmBuilds, writePnpmBuilds } from "./install.ts"
 import { readSetupProject } from "./project.ts"
-import { installCommand, missingProviderOption, rateLimitUsesVercelKV, setupFeaturePackages, setupStatus, shellQuote } from "./status.ts"
+import { installCommand, missingProviderOption, rateLimitUsesVercelKV, setupContentRequirements, setupContentStore, setupFeaturePackages, setupImpliedFeatures, setupStatus, shellQuote } from "./status.ts"
 
 import type { ViteHubCliCommand, ViteHubCliContext } from "@vite-hub/internal/cli"
 import type { ConfigEdit, JsonValue } from "@vite-hub/internal/config-edit"
@@ -180,6 +180,7 @@ export function readAddArgs(args: readonly string[]): SetupAddArgs {
     const id = head ?? (parsed.features.length === 1 ? parsed.features[0] : undefined)
     const keys = head ? path.slice(1) : path
     if (!id || !keys.length || keys.some(key => !key)) throw invalid(`--option ${JSON.stringify(option)} must start with one of the features, such as \`${parsed.features[0] ?? "email"}.driver=resend\`.`)
+    if (features[id].configKey === false) throw invalid(`${id} has no options, because it has no key in vitehub().`)
     setPath(parsed.options[id] ??= {}, keys, optionValue(option.slice(separator + 1), `${id}.${keys.join(".")}`))
   }
   return parsed
@@ -281,7 +282,7 @@ export async function planSetupAdd(project: SetupProject, args: SetupAddArgs, en
   if (host === "unknown") {
     const file = project.configFile ?? "vite.config.ts"
     const reason = project.config && !project.config.ok ? project.config.reason : "dynamic-options"
-    const snippet = args.features.map(id => `${id}: ${toSource(mergeValue(true, args.options[id])!)},`).join("\n")
+    const snippet = args.features.filter(id => features[id].configKey !== false).map(id => `${id}: ${toSource(mergeValue(true, args.options[id])!)},`).join("\n")
     throw setupFailure(cliErrorDiagnostics.SETUP_CONFIG_MANUAL({ file, reason, snippet }), setupExitCodes.conflict, { data: { snippet } })
   }
 
@@ -310,7 +311,24 @@ export async function planSetupAdd(project: SetupProject, args: SetupAddArgs, en
     const current = project.config?.ok ? project.config.site.keys[id] : undefined
     return mergeValue(current?.kind === "literal" ? current.value : undefined, args.options[id])
   }
-  const inputFeatures = [...args.features, ...impliedFeatures(args.features, keep.filter(id => id !== "database"))]
+  const scaffoldContent = args.features.includes("content") && project.config?.ok && status.features.some(item => item.id === "content" && item.enabled === "off")
+  const contentStore = scaffoldContent ? "blob-database" : setupContentStore(project)
+  const contentRequirements = args.features.includes("content") ? setupContentRequirements(contentStore) : []
+  if (scaffoldContent) {
+    for (const id of contentRequirements) {
+      if (keep.includes(id) && !args.options[id]) {
+        const detail = `The editable Content starter requires ${features[id].title}. Remove \`${id}: false\` or add \`${id}\` to the same command.`
+        throw setupFailure(cliErrorDiagnostics.SETUP_FEATURE_UNSUPPORTED({ detail, feature: "content", host }), setupExitCodes.conflict)
+      }
+    }
+    const database = valueFor("database")
+    const connection = isRecord(database) && isRecord(database.connection) ? database.connection : undefined
+    if (typeof connection?.url === "string" && /^postgres(?:ql)?:/iu.test(connection.url)) {
+      const detail = "The editable Content starter requires SQLite, hosted libSQL, or D1. Select a SQLite-compatible Database instead of Postgres."
+      throw setupFailure(cliErrorDiagnostics.SETUP_FEATURE_UNSUPPORTED({ detail, feature: "content", host }), setupExitCodes.conflict)
+    }
+  }
+  const inputFeatures = [...args.features, ...setupImpliedFeatures(args.features, keep.filter(id => id !== "database"), contentStore)]
   if (inputFeatures.includes("database") && keep.includes("database")) requires.push("database")
   const requireFeature = (required: FeatureId) => {
     for (const id of [required, ...impliedFeatures([required], keep.filter(id => id !== "database"))]) {
@@ -319,7 +337,7 @@ export async function planSetupAdd(project: SetupProject, args: SetupAddArgs, en
     }
   }
   for (const id of inputFeatures) {
-    const support = featureSupport(id, host)
+    const support = featureSupport(id === "database" && contentRequirements.includes(id) ? "content" : id, host)
     const current = project.config?.ok ? project.config.site.keys[id] : undefined
     const value = valueFor(id)
     if (id === "observability" && isRecord(value) && value.papercuts) {
@@ -355,7 +373,8 @@ export async function planSetupAdd(project: SetupProject, args: SetupAddArgs, en
       requireFeature("database")
     }
     const storageSelected = id === "workflow" && host !== "netlify" && selectsProvider(id, value, host)
-    if (support.level === "explicit" && !storageSelected) {
+    const usesCmsWorkspace = id === "workspace" && contentRequirements.includes(id) && !args.features.includes(id) && !args.options.workspace
+    if (support.level === "explicit" && id !== "content" && !usesCmsWorkspace && !storageSelected) {
       const field = missingProviderOption(project, support.option, value)
       if (field) {
         const choices = optionChoices[support.option]
@@ -464,6 +483,7 @@ export async function planSetupAdd(project: SetupProject, args: SetupAddArgs, en
   let expression = false
   const addedFeatures = [...args.features, ...requires]
   for (const id of new Set([...addedFeatures, ...inputFeatures.filter(id => args.options[id])])) {
+    if (features[id].configKey === false) continue
     const next = nextValue(id, status, project, args.options[id])
     expression ||= next === "expression"
     if (next !== "expression" && next?.value === true && site && !site.spread && !site.keys[id] && args.name !== undefined && args.features.includes(id) && features[id].definition && features[id].enabledByDiscovery) continue
@@ -478,36 +498,50 @@ export async function planSetupAdd(project: SetupProject, args: SetupAddArgs, en
   const nuxtRoot = project.config?.ok ? project.config.site.nuxt?.keys.rootDir : undefined
   const definitionRoot = nuxtRoot?.kind === "literal" && typeof nuxtRoot.value === "string" ? resolve(project.root, nuxtRoot.value) : project.root
 
-  if (args.name !== undefined) {
-    const withStarter = args.features.filter(id => features[id].definition)
-    if (!withStarter.length) throw invalid(`${args.features.join(", ")} has no Definition files, so --name has no effect. Features with Definitions: ${featureIds.filter(id => features[id].definition).join(", ")}.`)
+  const hasName = (id: FeatureId) => features[id].definition !== undefined && features[id].definition.named !== false
+  if (args.name !== undefined && !args.features.some(hasName)) {
+    throw invalid(`${args.features.join(", ")} has no Definition files that take a name, so --name has no effect. Features with named Definitions: ${featureIds.filter(hasName).join(", ")}.`)
+  }
+  const withStarter = args.features.filter(id => features[id].definition && (args.name !== undefined || !hasName(id)))
+  const configName = project.configFile ?? (project.framework === "nuxt" ? "nuxt.config.ts" : "vite.config.ts")
+  if (withStarter.length) {
     if (project.framework === "nuxt" && !project.serverDirs?.length) {
       throw setupFailure(cliErrorDiagnostics.SETUP_SERVER_DIR_MANUAL(), setupExitCodes.conflict)
     }
+    if (!project.config?.ok && withStarter.some(id => features[id].configKey === false)) {
+      const reason = project.config ? project.config.reason : "no-vitehub"
+      throw setupFailure(cliErrorDiagnostics.SETUP_CONFIG_MANUAL({ file: configName, fix: "Add `vitehub()` to the Vite plugins, or `vite-hub/nuxt` to the Nuxt modules, then run the command again.", reason }), setupExitCodes.conflict)
+    }
     for (const id of withStarter) {
       const starter = features[id].definition!
-      const path = join(serverDir, relative("server", starter.file(args.name)))
-      const content = starter.template(args.name)
+      const fixed = starter.named === false
+      const name = args.name ?? ""
+      const path = join(serverDir, relative("server", starter.file(name)))
+      const content = starter.template(name)
       const file = join(project.root, path)
       if (existsSync(file)) {
-        if (await readFile(file, "utf8") === content) continue
+        if (fixed || await readFile(file, "utf8") === content) continue
         throw setupFailure(cliErrorDiagnostics.SETUP_FILE_EXISTS({ file: path }), setupExitCodes.conflict)
       }
-      const conflicts = starter.conflicts(args.name).flatMap(other => other.startsWith("server/")
+      const conflicts = starter.conflicts(name).flatMap(other => other.startsWith("server/")
         ? (project.serverDirs ?? [join(project.root, "server")]).map(directory => relative(project.root, join(directory, relative("server", other))))
         : [relative(project.root, join(definitionRoot, other))])
       const conflict = conflicts.find(other => existsSync(join(project.root, other)))
-      if (conflict) throw setupFailure(cliErrorDiagnostics.SETUP_FILE_EXISTS({ definition: features[id].title, file: conflict, starter: path }), setupExitCodes.conflict)
+      if (conflict) {
+        if (fixed) continue
+        throw setupFailure(cliErrorDiagnostics.SETUP_FILE_EXISTS({ definition: features[id].title, file: conflict, starter: path }), setupExitCodes.conflict)
+      }
       files.push({ content, path })
       changes.push({ after: content, diff: setupDiff(path, "", content), kind: "create", path })
       const previous = status.features.find(item => item.id === id)
-      if (features[id].enabledByDiscovery && site && !site.spread && !site.keys[id] && (previous?.enabled !== "on" || previous.reason === "implied")) addsDiscovery = true
+      const keyed = features[id].configKey !== false
+      if (features[id].enabledByDiscovery && (!keyed || (site && !site.spread && !site.keys[id])) && (previous?.enabled !== "on" || previous.reason === "implied")) addsDiscovery = true
     }
   }
 
   if (edits.length) {
     const manualReason = !project.config ? "no-vitehub" : !project.config.ok ? project.config.reason : expression ? "dynamic-options" : undefined
-    const file = project.configFile ?? (project.framework === "nuxt" ? "nuxt.config.ts" : "vite.config.ts")
+    const file = configName
     const snippet = edits.map(edit => edit.op === "set" ? `${edit.key}: ${toSource(edit.value)},` : "").join("\n")
     const manual = (reason: string) => setupFailure(cliErrorDiagnostics.SETUP_CONFIG_MANUAL({ file, reason, snippet }), setupExitCodes.conflict, { data: { snippet } })
     if (manualReason || !project.configFile) throw manual(manualReason ?? "no-vitehub")
@@ -519,7 +553,8 @@ export async function planSetupAdd(project: SetupProject, args: SetupAddArgs, en
   }
 
   const alreadyOn = new Set(status.features.filter(item => item.enabled === "on").map(item => item.id))
-  const implied = impliedFeatures([...new Set([...alreadyOn, ...addedFeatures])], keep.filter(id => !requires.includes(id))).filter(id => !addedFeatures.includes(id))
+  const keptOff = keep.filter(id => !requires.includes(id) && !args.options[id])
+  const implied = setupImpliedFeatures([...new Set([...alreadyOn, ...addedFeatures])], keptOff, contentStore)
   const enabled = new Set([...alreadyOn, ...addedFeatures, ...implied])
   const packageFeatures = [...new Set([...addedFeatures, ...implied, ...inputFeatures, ...(enabled.has("console") ? ["console" as const] : [])])]
   const plannedKV = edits.find(edit => edit.key === "kv")
@@ -552,6 +587,7 @@ export async function planSetupAdd(project: SetupProject, args: SetupAddArgs, en
   }
   if (command && !args.install) nextSteps.push(`Install the packages: ${command}`)
   for (const id of implied) {
+    if (id === "workspace" && contentRequirements.includes(id)) continue
     const support = featureSupport(id, host)
     if (support.level === "unsupported") nextSteps.push(`${id} is turned on by ${args.features.join(", ")} but is not supported on ${host}: ${support.detail} Set \`${id}: false\` to turn it off.`)
     else if (support.level === "explicit") {
@@ -560,6 +596,7 @@ export async function planSetupAdd(project: SetupProject, args: SetupAddArgs, en
     }
   }
   for (const id of [...addedFeatures, ...implied]) {
+    if (id === "workspace" && contentRequirements.includes(id) && !args.features.includes(id)) continue
     if (selectsProvider(id, valueFor(id))) continue
     const support = hostSupport(id, host, env)
     if (support.level === "native" && support.guarantee === "process-local") nextSteps.push(`${features[id].title} on ${host} uses ${support.display} by default. ${support.detail}`)
@@ -568,7 +605,7 @@ export async function planSetupAdd(project: SetupProject, args: SetupAddArgs, en
     nextSteps.push(`${join(serverDir, "workflows", `${args.name}.ts`)} has no \`native\` entry, so Vercel runs it inline. Add one for durable runs: https://vitehub.dev/docs/workflows/configure#add-a-durable-vercel-entry`)
   }
   if (args.name !== undefined && args.features.includes("realtime")) nextSteps.push(`${join(serverDir, "realtime", `${args.name}.ts`)} stores documents in the Workspace "${args.name}". Add a Workspace Definition in ${join(serverDir, "workspaces", `${args.name}.ts`)}.`)
-  for (const id of args.features) nextSteps.push(`${features[id].title}: https://vitehub.dev${features[id].docs}`)
+  for (const id of args.features) nextSteps.push(...(id === "content" && !contentStore ? [] : features[id].nextSteps ?? []), `${features[id].title}: https://vitehub.dev${features[id].docs}`)
   nextSteps.push("Run `vitehub status` to check the result.")
 
   const plan: SetupAddPlan = {

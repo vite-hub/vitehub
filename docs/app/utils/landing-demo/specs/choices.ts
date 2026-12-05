@@ -8,7 +8,7 @@ const spec: CodeResultSpec = {
   "files": [
     {
       "path": "server/api/choices.post.ts",
-      "code": "import { defineEventHandler, HTTPError, readValidatedBody } from 'nitro/h3'\nimport * as v from 'valibot'\nimport { forecast } from '../utils/forecast-choices'\n\n// The route is yours. Add auth and limits here.\nexport default defineEventHandler(async (event) => {\n  const { text } = await readValidatedBody(event, v.parser(v.object({ text: v.string() })))\n  const [error, selection] = await forecast.resolve(text)\n  if (error) throw new HTTPError({ status: 422, message: error.message })\n  return selection\n})"
+      "code": "import { defineEventHandler, HTTPError, readValidatedBody } from 'vite-hub/server'\nimport * as v from 'valibot'\nimport { forecast } from '../utils/forecast-choices'\n\n// The route is yours. Add auth and limits here.\nexport default defineEventHandler(async (event) => {\n  const { text } = await readValidatedBody(event, v.parser(v.object({ text: v.string() })))\n  const [error, selection] = await forecast.resolve(text)\n  if (error) throw new HTTPError({ status: 422, message: error.message })\n  return selection\n})"
     },
     {
       "path": "FilterBar.vue",

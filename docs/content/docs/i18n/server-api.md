@@ -35,7 +35,7 @@ A response that reads the locale, translates a message, or comes from such a cac
 Call `t` in a route. You do not pass the event. Nitro 3 runs each request in an async context, and `t` reads the locale of the request that runs it. Code that a route calls, such as a function in `server/utils/`, also gets the locale of that request.
 
 ```ts [server/api/receipt.ts]
-import { defineEventHandler } from "nitro/h3"
+import { defineEventHandler } from "vite-hub/server"
 import { getLocale, plural, t } from "vite-hub/i18n"
 
 export default defineEventHandler(() => {

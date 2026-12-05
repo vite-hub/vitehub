@@ -14,6 +14,7 @@ import { queueErrorDiagnostics } from "../error-diagnostics.ts"
 
 import type { Duration } from "@vite-hub/runtime"
 import type { QueueRetryPolicy } from "../internal/retries.ts"
+import type { QueueRetryLater } from "../internal/retry-later.ts"
 import type { LocalQueueClient, LocalQueueDeliveryRules, LocalQueueJob, LocalQueueRules, LocalQueueStatus, QueueDefinition, QueueDeliveryErrorDetails, QueueEnqueueOptions, QueueJobStore, QueueRetryDeadResult } from "../types.ts"
 
 export type { LocalQueueClearFilter, LocalQueueDeliveryRules, LocalQueueJob, LocalQueueJobDetail, LocalQueueStatus, QueueJobsFilter, QueueJobStore } from "../types.ts"
@@ -173,6 +174,56 @@ function checkBatch(entries: readonly LocalQueueEntry[], bytes: number, rules: L
   }
 }
 
+function idempotencyIndexKey(queue: string, idempotencyKey: string): string {
+  return `${queue}\u0000${idempotencyKey}`
+}
+
+class JobMap extends Map<string, StoredJob> {
+  readonly byId = new Map<string, Set<StoredJob>>()
+  readonly byIdempotency = new Map<string, Set<StoredJob>>()
+
+  private index(job: StoredJob) {
+    this.addTo(this.byId, job.id, job)
+    if (job.idempotencyKey !== undefined) this.addTo(this.byIdempotency, idempotencyIndexKey(job.queue, job.idempotencyKey), job)
+  }
+
+  private unindex(job: StoredJob) {
+    this.removeFrom(this.byId, job.id, job)
+    if (job.idempotencyKey !== undefined) this.removeFrom(this.byIdempotency, idempotencyIndexKey(job.queue, job.idempotencyKey), job)
+  }
+
+  private addTo(index: Map<string, Set<StoredJob>>, key: string, job: StoredJob) {
+    const set = index.get(key)
+    if (set) set.add(job)
+    else index.set(key, new Set([job]))
+  }
+
+  private removeFrom(index: Map<string, Set<StoredJob>>, key: string, job: StoredJob) {
+    const set = index.get(key)
+    set?.delete(job)
+    if (set?.size === 0) index.delete(key)
+  }
+
+  override set(key: string, job: StoredJob) {
+    const previous = super.get(key)
+    if (previous) this.unindex(previous)
+    this.index(job)
+    return super.set(key, job)
+  }
+
+  override delete(key: string) {
+    const previous = super.get(key)
+    if (previous) this.unindex(previous)
+    return super.delete(key)
+  }
+
+  override clear() {
+    this.byId.clear()
+    this.byIdempotency.clear()
+    super.clear()
+  }
+}
+
 const isoTime = (time: number) => new Date(time).toISOString()
 
 function toJobSummary(job: StoredJob, running: boolean): LocalQueueJob {
@@ -192,7 +243,7 @@ function toJobSummary(job: StoredJob, running: boolean): LocalQueueJob {
 export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQueueEngine {
   const base = resolve(options.base)
   const rules = options.rules ?? localQueueDeliveryRules.local
-  const jobs = new Map<string, StoredJob>()
+  const jobs = new JobMap()
   const running = new Map<string, number>()
   const runningKeys = new Set<string>()
   const writingKeys = new Set<string>()
@@ -202,12 +253,13 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
   let mutationTail = Promise.resolve()
   let started: Promise<void> | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
+  let armedAt = Number.POSITIVE_INFINITY
   let closed = false
 
   const file = (job: Pick<StoredJob, "key">) => join(base, `${job.key}.json`)
   const attemptInFlight = (job: Pick<StoredJob, "key">) => runningKeys.has(job.key) || expiringKeys.has(job.key)
-  const keyHeld = (job: StoredJob) => job.idempotencyKey !== undefined && [...jobs.values()].some(other => other.key !== job.key
-    && other.queue === job.queue && other.idempotencyKey === job.idempotencyKey && (other.state === "pending" || attemptInFlight(other)))
+  const keyHeld = (job: StoredJob) => job.idempotencyKey !== undefined && [...jobs.byIdempotency.get(idempotencyIndexKey(job.queue, job.idempotencyKey)) ?? []].some(other => other.key !== job.key
+    && (other.state === "pending" || attemptInFlight(other)))
 
   function mutate<T>(run: () => Promise<T>): Promise<T> {
     const result = mutationTail.then(run)
@@ -229,28 +281,39 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
   function arm(at: number) {
     if (timer) clearTimeout(timer)
     timer = undefined
+    armedAt = Number.POSITIVE_INFINITY
     if (closed || at === Number.POSITIVE_INFINITY) return
+    armedAt = at
     timer = setTimeout(schedule, Math.min(Math.max(0, at - Date.now()), maxTimerDelay))
     timer.unref?.()
+  }
+
+  function consider(job: StoredJob, now: number): number {
+    if (job.state !== "pending" || runningKeys.has(job.key) || writingKeys.has(job.key) || expiringKeys.has(job.key)) return Number.POSITIVE_INFINITY
+    if (job.expiresAt !== undefined && job.expiresAt <= now) {
+      void expire(job)
+      return Number.POSITIVE_INFINITY
+    }
+    if (job.availableAt > now) return Math.min(job.availableAt, job.expiresAt ?? Number.POSITIVE_INFINITY)
+    if ((running.get(job.queue) ?? 0) >= (concurrency.get(job.queue) ?? 1)) return job.expiresAt ?? Number.POSITIVE_INFINITY
+    void deliver(job)
+    return Number.POSITIVE_INFINITY
   }
 
   function schedule() {
     if (closed) return
     const now = Date.now()
     let next = Number.POSITIVE_INFINITY
-    for (const job of jobs.values()) {
-      if (job.state !== "pending" || runningKeys.has(job.key) || writingKeys.has(job.key) || expiringKeys.has(job.key)) continue
-      if (job.expiresAt !== undefined && job.expiresAt <= now) {
-        void expire(job)
-        continue
-      }
-      if (job.availableAt > now) {
-        next = Math.min(next, job.availableAt, job.expiresAt ?? Number.POSITIVE_INFINITY)
-        continue
-      }
-      if ((running.get(job.queue) ?? 0) < (concurrency.get(job.queue) ?? 1)) void deliver(job)
-    }
+    for (const job of jobs.values()) next = Math.min(next, consider(job, now))
     arm(next)
+  }
+
+  function scheduleNew(created: readonly StoredJob[]) {
+    if (closed) return
+    const now = Date.now()
+    let next = Number.POSITIVE_INFINITY
+    for (const job of created) next = Math.min(next, consider(job, now))
+    if (next < armedAt) arm(next)
   }
 
   async function pruneDead(queue: string) {
@@ -321,14 +384,15 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
       storeFailures.delete(job)
       job.attempts = attempts
       let handled = false
+      let retryLater: QueueRetryLater | undefined
       try {
         const definition = await options.load(job.queue)
         if (!definition) throw options.missing(job.queue)
         const limit = Number(definition.concurrency ?? 1)
         concurrency.set(job.queue, Number.isFinite(limit) ? Math.max(1, Math.floor(limit)) : 1)
         schedule()
-        await runQueueJob(definition, { attempts: job.attempts, id: job.id, payload: payload.payload }, job.queue)
-        handled = true
+        retryLater = await runQueueJob(definition, { attempts: job.attempts, id: job.id, payload: payload.payload }, job.queue)
+        handled = !retryLater
       }
       catch (error) {
         const context = { attempts: job.attempts, development: options.development, id: job.id, provider: "local", queue: job.queue } as const
@@ -341,6 +405,10 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
           job.error = createQueueDeliveryErrorReport(error, context).error
           await persist(job, payload)
         }
+      }
+      if (retryLater) {
+        job.availableAt = Date.now() + retryLater.delaySeconds * 1000
+        await persist(job, payload)
       }
       if (handled) await complete(job, payload)
     }
@@ -392,8 +460,8 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
 
   function findJob(id: string): StoredJob | undefined {
     let found: StoredJob | undefined
-    for (const job of jobs.values()) {
-      if (job.id !== id || job.state === "done" || writingKeys.has(job.key)) continue
+    for (const job of jobs.byId.get(id) ?? []) {
+      if (job.state === "done" || writingKeys.has(job.key)) continue
       if (!found || job.enqueuedAt >= found.enqueuedAt) found = job
     }
     return found
@@ -455,7 +523,7 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
         for (const { availableAt, entry, expiresAt, stored } of prepared) {
           const duplicate = entry.idempotencyKey === undefined
             ? undefined
-            : [...jobs.values(), ...created].find(job => job.queue === queue && job.idempotencyKey === entry.idempotencyKey
+            : [...jobs.byIdempotency.get(idempotencyIndexKey(queue, entry.idempotencyKey)) ?? [], ...created].find(job => job.queue === queue && job.idempotencyKey === entry.idempotencyKey
               && (job.state === "pending" || (job.state === "dead" && attemptInFlight(job))))
           if (duplicate) {
             ids.push(duplicate.id)
@@ -486,7 +554,7 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
           delete job.payload
           jobs.set(job.key, job)
         }
-        schedule()
+        scheduleNew(created)
         return ids
       })
     },

@@ -17,7 +17,6 @@ const spec: PinsSpec = {
   ],
   "config": {
     "nuxt": "export default defineNuxtConfig({\n  modules: ['vite-hub/nuxt'],\n  vitehub: {\n    host: 'node',\n    // Share rooms through Redis (REDIS_URL) or a Postgres Default Database\n    realtime: true,\n    workspace: true,\n  },\n})",
-    "nitro": "import vue from '@vitejs/plugin-vue'\nimport { nitro } from 'nitro/vite'\nimport { vitehub } from 'vite-hub'\nimport { defineConfig } from 'vite'\n\nexport default defineConfig({\n  plugins: [\n    vue(),\n    nitro(),\n    vitehub({\n      host: 'node',\n      // Share rooms through Redis (REDIS_URL) or a Postgres Default Database\n      realtime: true,\n      workspace: true,\n    }),\n  ],\n})",
     "vite": "import vue from '@vitejs/plugin-vue'\nimport { vitehub } from 'vite-hub'\nimport { defineConfig } from 'vite'\n\nexport default defineConfig({\n  plugins: [\n    vue(),\n    vitehub({\n      host: 'node',\n      // Share rooms through Redis (REDIS_URL) or a Postgres Default Database\n      realtime: true,\n      workspace: true,\n    }),\n  ],\n})"
   },
   "code": [

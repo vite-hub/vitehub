@@ -64,7 +64,7 @@ async function createLocalPackageSpecs(packDir) {
     if (!entry.isDirectory()) continue
     const packageDir = join(repoRoot, "packages", entry.name)
     const pkg = await readPackageJson(join(packageDir, "package.json"))
-    if (typeof pkg.name !== "string" || !pkg.name.startsWith("@vite-hub/")) continue
+    if (typeof pkg.name !== "string" || (pkg.name !== "vite-hub" && !pkg.name.startsWith("@vite-hub/"))) continue
     run("pnpm", ["--filter", pkg.name, "pack", "--pack-destination", packDir], { appendLog: true, cwd: repoRoot, logName: "pack.log" })
     specs[pkg.name] = `file:${join(packDir, packageTarballName(pkg.name, pkg.version))}`
   }
@@ -120,18 +120,19 @@ async function writeFixtureFiles(overrides) {
     "",
   ].join("\n"), "utf8")
   await writeFile(join(appDir, "vite.config.ts"), [
-    "import { hubAgent } from \"@vite-hub/agent/vite\"",
+    "import { vitehub } from \"vite-hub\"",
     "import { defineConfig } from \"vite-plus\"",
     "",
     "export default defineConfig({",
-    "  agent: {",
-    "    runtime: \"deno\",",
-    "    providers: { state: { driver: \"memory\" } },",
-    "  },",
     "  build: { outDir: \"dist/client\" },",
     "  fmt: {},",
     "  lint: { options: { typeAware: true, typeCheck: true } },",
-    "  plugins: [hubAgent()],",
+    "  plugins: [vitehub({",
+    "    agent: {",
+    "      runtime: \"deno\",",
+    "      providers: { state: { driver: \"memory\" } },",
+    "    },",
+    "  })],",
     "})",
     "",
   ].join("\n"), "utf8")
@@ -169,7 +170,7 @@ async function createProject({ packageSource, preview }) {
     : {}
   await writeFixtureFiles(overrides)
 
-  const proofPackages = ["@vite-hub/agent"]
+  const proofPackages = ["vite-hub", "@vite-hub/agent"]
   const packageSpecs = packageSource === "local"
     ? proofPackages.map(name => overrides[name])
     : proofPackages.map(name => previewSpec(name, preview))

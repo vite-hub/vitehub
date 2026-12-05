@@ -12,7 +12,7 @@ export const messageAwareness = 1
 /**
  * A JSON request from the server to the one browser in a room, that browser's answer, or a notice from the server to
  * every browser in a room. Requests go only to rooms of a presence Definition with `requests: true`; notices go to rooms
- * of any presence Definition. `kind` tells which one it is.
+ * of any Definition. `kind` tells which one it is.
  */
 export const messageRealtimeRequest = 6
 export const messageQueryAwareness = 3

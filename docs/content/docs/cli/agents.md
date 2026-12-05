@@ -6,7 +6,7 @@ navigation.group: Commands
 icon: i-lucide-bot
 ---
 
-The Agent package adds the `agent`, `channels`, and `conversations` namespaces when `hubAgent()` is active.
+The Agent package adds the `agent`, `channels`, and `conversations` namespaces when Agent is on.
 
 ## Run Agent Evals
 
@@ -42,7 +42,7 @@ The output shows the Driver (the code that runs the Agent), its execution author
 Execution authority is a snapshot of what the Agent can reach: filesystem, network, environment, credentials, processes, and isolation. `unknown` means the runtime or provider cannot prove that part during inspection. It does not mean restricted or denied. The snapshot describes the inspected context. It is not an enforcement decision or proof of safety.
 `--json` gives the structured contract at `config.driver.executionAuthority`. Without `--url`, the command uses the dev server of this project. It never guesses a port. Use `--dev --url <app>` to select a specific Dev Loop, including one behind a custom hostname.
 With more than one Agent, pass the name.
-`agent get` reads from the guarded Agent Dev Loop endpoint of `hubAgent()`. With `--url <app>`, it reads the `status.get` [operation](/docs/console/operations) of that app's Console instead, and prints JSON. This includes locally served production builds, such as `--url http://localhost:3000`.
+`agent get` reads from the guarded Agent Dev Loop endpoint of the Agent. With `--url <app>`, it reads the `status.get` [operation](/docs/console/operations) of that app's Console instead, and prints JSON. This includes locally served production builds, such as `--url http://localhost:3000`.
 
 `vitehub agent list` lists the Agents of the app, and `vitehub agent invoke <agent> --prompt <text>` starts an Invocation. On the dev server they work when you omit `console` or enable the Console with its Agents section. `console: false` turns off the endpoint. Both take `--url` for a deployed app, which must enable `console` in `vitehub()`.
 
@@ -91,7 +91,7 @@ pnpm vitehub agent invocations cancel ainv_0123 --json
 ainv_0123 cancel requested, not enforced by run
 ```
 
-`hubAgent()` adds a guarded `/__vitehub/agent/invocations/dev` endpoint to the dev server. It forwards the request into the Nitro dev environment, where the Agent Definitions and `invocations` journals are the same objects that run the app's Invocations. So the cancel reaches the running Invocation with any store, including `createMemoryAgentInvocationStore()`. The endpoint accepts only local hosts and same-origin requests. Without `--url`, the command uses the dev server of this project from `.vitehub/dev-server.json`, then `VITEHUB_DEV_SERVER_URL`, and fails with `AGENT_INVOCATIONS_NO_DEV_SERVER` when there is none. Use `--timeout` to change the timeout. An explicit `--url` that matches the discovered dev server also uses the guarded endpoint, even when Console invoke access is off.
+`vitehub({ agent })` adds a guarded `/__vitehub/agent/invocations/dev` endpoint to the dev server. It forwards the request into the Nitro dev environment, where the Agent Definitions and `invocations` journals are the same objects that run the app's Invocations. So the cancel reaches the running Invocation with any store, including `createMemoryAgentInvocationStore()`. The endpoint accepts only local hosts and same-origin requests. Without `--url`, the command uses the dev server of this project from `.vitehub/dev-server.json`, then `VITEHUB_DEV_SERVER_URL`, and fails with `AGENT_INVOCATIONS_NO_DEV_SERVER` when there is none. Use `--timeout` to change the timeout. An explicit `--url` that matches the discovered dev server also uses the guarded endpoint, even when Console invoke access is off.
 
 Nuxt runs Nitro outside the Vite process, and plain Vite has no Nitro. There the endpoint returns `501`, and the command prints the reason and exits with status 1.
 
