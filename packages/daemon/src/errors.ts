@@ -50,7 +50,7 @@ export const daemonErrors = /*#__PURE__*/ defineErrors({
     },
     DAEMON_VERCEL_DATABASE_REQUIRED: {
       why: ({ files }: { files: string }) => `On Vercel, a Daemon runs in its own container and the app runs in Functions. They share the Daemon records and Leases only through a Database. These files define Daemons: ${files}.`,
-      fix: "Add a Database, such as `database: true` in `vitehub()` with a Postgres `DATABASE_URL`. See https://vitehub.dev/docs/database/configure.",
+      fix: "Add a Database that every container reaches: `server/databases/default.ts` with `dialect: 'postgresql'` and `connection: { url: process.env.DATABASE_URL }`, or a remote libSQL in `TURSO_DATABASE_URL`. A local SQLite file is not shared. See https://vitehub.dev/docs/database/postgres.",
     },
   },
 })

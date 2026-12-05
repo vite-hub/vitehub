@@ -103,7 +103,7 @@ Vercel runs a Daemon in a container that stays on, next to the Functions of the 
 
 ### Set up
 
-1. Add a Database. The container and the Functions share the Daemon records and Leases only through it. Without a Database, the build fails with [`DAEMON_VERCEL_DATABASE_REQUIRED`](/docs/daemon/diagnostics/daemon_vercel_database_required). Use a Postgres `DATABASE_URL`. See [Database configuration](/docs/database/configure).
+1. Add a Database. The container and the Functions share the Daemon records and Leases only through it. Without a Database, the build fails with [`DAEMON_VERCEL_DATABASE_REQUIRED`](/docs/daemon/diagnostics/daemon_vercel_database_required). Use a Database that every container reaches: a [Postgres Database](/docs/database/postgres#define-a-postgres-database) with `dialect: 'postgresql'` and `connection: { url: process.env.DATABASE_URL }`, or a remote libSQL in `TURSO_DATABASE_URL`. The default Database is SQLite and skips a Postgres `DATABASE_URL`. A local SQLite file is not shared.
 2. Run `vitehub prepare`. If `vitehub()` sets no `host`, run `VITEHUB_HOST=vercel vitehub prepare`. The command writes these files in the project root:
    - `vercel.json`: one entry in `daemons` for each Daemon. ViteHub keeps the other keys and the `daemons` entries that it did not write.
    - `Dockerfile.vitehub`: a stage that builds the app, a stage that runs it with `ca-certificates`, and one stage for each Daemon.
