@@ -5,8 +5,18 @@ import { generatedNativeEntryKey, generatedNativeRootStepKey, workflowStartAtKey
 import { isWorkflowBoundaryError, runWorkflowProviderOperation, safeWorkflowName } from "./provider-operation.ts"
 import { toWorkflowRunError } from "./run-error.ts"
 
-import type { WorkflowDefinition, WorkflowDefinitionOptions, WorkflowProviderContext, WorkflowRun, WorkflowRunError, WorkflowRunStatus, WorkflowRunStep, WorkflowSignalResult } from "../types.ts"
+import type { WorkflowDefinition, WorkflowProviderContext, WorkflowRun, WorkflowRunError, WorkflowRunStatus, WorkflowRunStep } from "../types.ts"
 import { workflowErrorDiagnostics } from "../error-diagnostics.ts"
+
+type VercelNativeEntry = object & { [generatedNativeEntryKey]?: boolean, [generatedNativeRootStepKey]?: boolean, workflowId?: string }
+
+/** TODO(U5): replace the `native` entry of the Vercel build, and remove this type with `resumeVercelWorkflowSignal()`. */
+export interface WorkflowSignalResult { id: string, provider: "vercel" }
+
+function readNativeEntry(definition: object): VercelNativeEntry | undefined {
+  // SAFETY: Only the Vercel build sets `native`, and it sets the Workflow DevKit entry.
+  return "native" in definition ? definition.native as VercelNativeEntry | undefined : undefined
+}
 
 export interface VercelRun {
   cancel: () => Promise<void>
@@ -243,8 +253,7 @@ async function readVercelRunError(run: VercelRun): Promise<WorkflowRunError> {
 }
 
 function getNativeWorkflowName<TPayload, TResult>(name: string, definition: WorkflowDefinition<TPayload, TResult>): string {
-  // SAFETY: Vercel's transform attaches workflowId to the generated native handler.
-  const workflowName = (definition.native as NonNullable<WorkflowDefinitionOptions<TPayload, TResult>["native"]> & { workflowId?: string } | undefined)?.workflowId
+  const workflowName = readNativeEntry(definition)?.workflowId
   if (!workflowName) {
     throw createWorkflowError({
       code: "WORKFLOW_NATIVE_ENTRY_INVALID",
@@ -282,7 +291,7 @@ export async function inspectVercelWorkflowRun<TPayload = unknown, TResult = unk
   const output = snapshot.status === "completed"
     ? await runWorkflowProviderOperation("vercel", "get-run", () => run.returnValue)
     : undefined
-  const result = (definition.native && generatedNativeRootStepKey in definition.native && definition.native[generatedNativeRootStepKey] === true && isSerializedResponse(output)
+  const result = (readNativeEntry(definition)?.[generatedNativeRootStepKey] === true && isSerializedResponse(output)
     ? deserializeResponse(output)
     // SAFETY: A completed run's return value has the Workflow definition's declared result contract.
     : output) as TResult | undefined
@@ -310,14 +319,14 @@ export async function startVercelWorkflow<TPayload = unknown, TResult = unknown>
   onDispatch?: () => void,
   startAt?: number,
 ): Promise<WorkflowRun<TPayload, TResult>> {
-  const native = definition.native
+  const native = readNativeEntry(definition)
   if (!native) {
     throw createWorkflowError({
       code: "WORKFLOW_NATIVE_ENTRY_REQUIRED",
       details: { ...(safeWorkflowName(name) ? { name } : {}), provider: "vercel" },
     })
   }
-  if (startAt !== undefined && !(generatedNativeEntryKey in native && native[generatedNativeEntryKey] === true)) {
+  if (startAt !== undefined && native[generatedNativeEntryKey] !== true) {
     throw createWorkflowError({ code: "WORKFLOW_OPERATION_UNSUPPORTED", details: { operation: "delay", provider: "vercel" } })
   }
   const context: WorkflowProviderContext<TPayload> & { [workflowStartAtKey]?: number } = {

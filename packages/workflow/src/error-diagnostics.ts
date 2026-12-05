@@ -22,8 +22,8 @@ export const workflowErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       data: ({ acknowledgement, operation, provider, reason, status }: WorkflowProviderFailure): WorkflowProviderFailure => ({ acknowledgement, operation, provider, reason, status }),
     },
     WORKFLOW_RUN_ID_UNSUPPORTED: {
-      why: "A native Vercel Workflow assigns its own run ID, so `startWorkflow()` cannot use the `id` option.",
-      fix: "Remove `id` from the options of `startWorkflow()`. Store the `id` of the run that it returns.",
+      why: ({ provider }: { provider?: string }) => `The ${provider ?? "Workflow"} provider assigns its own run ID, so \`start()\` cannot use the \`id\` option.`,
+      fix: "Remove `id` from the options of `start()`. Store the `id` of the run that it returns.",
     },
 
     // Operation errors.
@@ -102,14 +102,6 @@ export const workflowErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       ...dynamicError,
       fix: "Set `workflow.driver` to `\"cloudflare\"`, `\"openworkflow\"`, or `\"vercel\"`, or remove it to let ViteHub select the driver of the host.",
     },
-    WORKFLOW_C0010: {
-      ...dynamicError,
-      fix: "Rename one of the two step files that the message names, so that each step file of the Workflow folder gives a different step name.",
-    },
-    WORKFLOW_C0011: {
-      ...dynamicError,
-      fix: "Rename the step file that the message names so that it has letters after its number prefix, such as `01.create-user.ts`.",
-    },
     WORKFLOW_C0012: {
       ...dynamicError,
       fix: "Set only one of `workflow.postgres.url` and `workflow.sqlite.path`, and remove the other.",
@@ -120,15 +112,11 @@ export const workflowErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     WORKFLOW_C0014: {
       ...dynamicError,
-      fix: "Set `handler` to a function in the object that you pass to `defineWorkflow()`, such as `defineWorkflow({ handler: async ({ payload, steps }) => { ... } })`.",
+      fix: "Set `run` to a function in the object that you pass to `defineWorkflow()`, such as `defineWorkflow({ async run(event, step) { ... } })`.",
     },
     WORKFLOW_C0015: {
       ...dynamicError,
-      fix: "Pass one object to `defineWorkflow()`, such as `defineWorkflow({ handler, native })`, with only `concurrency`, `handler`, `native`, and `rootStep`. The file path is the Workflow name, so do not pass a name.",
-    },
-    WORKFLOW_C0016: {
-      ...dynamicError,
-      fix: "Set `native` in the object that you pass to `defineWorkflow()` to a function, or remove it.",
+      fix: "Pass one object to `defineWorkflow()` with only `run`, `schema`, and `concurrency`, such as `defineWorkflow({ schema, async run(event, step) { ... } })`. `handler` is now `run(event, step)`: read the payload from `event.payload` and wrap each side effect in `step.do(name, fn)`. The file path is the Workflow name, so do not pass a name.",
     },
     WORKFLOW_C0017: {
       ...dynamicError,
@@ -198,14 +186,6 @@ export const workflowErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       ...dynamicError,
       fix: "Rename the Workflow that the message names. Names that start with `vitehub-agent-invocation-recovery-` are for the Workflows that ViteHub generates for Agents.",
     },
-    WORKFLOW_R0009: {
-      ...dynamicError,
-      fix: "Pass `createWorkflow()` a non-empty Workflow name, as `createWorkflow(\"welcome\", handler)` or `createWorkflow({ name, handler })`.",
-    },
-    WORKFLOW_R0010: {
-      ...dynamicError,
-      fix: "Pass `createWorkflow()` a handler function, as `createWorkflow(\"welcome\", handler)` or `createWorkflow({ name, handler })`.",
-    },
     WORKFLOW_R0011: {
       ...dynamicError,
       fix: "Pass `createWorkflow()` a non-empty Workflow name, as `createWorkflow(\"welcome\", handler)` or `createWorkflow({ name, handler })`.",
@@ -213,14 +193,6 @@ export const workflowErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     WORKFLOW_R0012: {
       ...dynamicError,
       fix: "Pass `createWorkflow()` a handler function, as `createWorkflow(\"welcome\", handler)` or `createWorkflow({ name, handler })`.",
-    },
-    WORKFLOW_R0013: {
-      ...dynamicError,
-      fix: "Pass the options of `createWorkflow(name, options)` as an object, such as `{ handler }`.",
-    },
-    WORKFLOW_R0014: {
-      ...dynamicError,
-      fix: "Pass `resumeWorkflow()` the signal token that the waiting step of the run received, as a non-empty string.",
     },
     WORKFLOW_R0015: {
       ...dynamicError,
@@ -298,43 +270,40 @@ export const workflowErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ value }: { value: string }) => `\`workflow.provider\` is ${value}. ViteHub renamed this key to \`driver\`, and it does not read \`provider\`, so Workflow would not use the driver you chose.`,
       fix: ({ value }: { value: string }) => `Set \`workflow: { driver: ${value} }\`.`,
     },
-    WORKFLOW_ROOT_STEP_SIGNAL: {
-      why: ({ name }: { name: string }) => `[vitehub] The Workflow ${JSON.stringify(name)} called \`signal.wait()\` in its root step. Only a folder Workflow can wait for a signal: move it to \`server/workflows/${name}/index.ts\` and put the work in numbered step files.`,
-      fix: "A single-file Workflow runs as one step, so a replay after the wait would run the code before the wait again. Move the handler to `server/workflows/<name>/index.ts`, put each side effect in a numbered step file such as `01.request-transcript.ts`, and call `signal.wait()` between the steps.",
-    },
-    WORKFLOW_ROOT_STEP_SLEEP: {
-      why: ({ name }: { name: string }) => `[vitehub] The Workflow ${JSON.stringify(name)} called \`context.sleep()\` in its root step. Only a folder Workflow can sleep: move it to \`server/workflows/${name}/index.ts\` and put the work in numbered step files.`,
-      fix: "A single-file Workflow runs as one step, so a replay after a sleep would run the code before the sleep again. Move the handler to `server/workflows/<name>/index.ts`, put each side effect in a numbered step file such as `01.charge.ts`, and call `context.sleep()` between the steps.",
-    },
-    WORKFLOW_SIGNAL_NOT_WAITING: {
-      why: ({ run }: { run: string }) => `[vitehub] No run waits for this signal token. The run ${JSON.stringify(run)} has not reached \`signal.wait()\` yet, it got the signal already, or it ended.`,
-      fix: "Retry later when the run can still be before its `signal.wait()`, for example by answering a webhook with a 5xx status so the sender retries. Check the run with `getWorkflowRun()`. An inline run in `vite dev` waits in memory, so a restart of the dev server loses it.",
+    WORKFLOW_EVENT_NOT_WAITING: {
+      why: ({ run }: { run: string }) => `[vitehub] The run ${JSON.stringify(run)} ended, so it cannot receive the event.`,
+      fix: "Send events only to a run that has not ended. Read the run with `get(id)` first when you do not know its status.",
       data: ({ run }: { run: string }): { run: string } => ({ run }),
     },
-    WORKFLOW_SIGNAL_TIMEOUT: {
-      why: ({ name }: { name: string }) => `[vitehub] The Workflow ${JSON.stringify(name)} waited one year for a signal, and no \`resumeWorkflow()\` call sent it.`,
-      fix: "Call `resumeWorkflow(signal.token, value)` within one year. To stop waiting sooner, cancel the run with `cancelWorkflow()`.",
+    WORKFLOW_PAYLOAD_INVALID: {
+      why: ({ issues, name }: { issues: string, name: string }) => `[vitehub] The payload does not match the \`schema\` of the Workflow ${JSON.stringify(name)}: ${issues}`,
+      fix: "Pass a payload that the `schema` of the Workflow accepts. `error.data.issues` lists each problem with its path.",
+      data: ({ issues, name, paths }: { issues: string, name: string, paths: Array<{ message: string, path: string }> }) => ({ issues: paths, message: issues, name }),
     },
-    WORKFLOW_SIGNAL_TOKEN_INVALID: {
-      why: ({ provider }: { provider: string }) => `[vitehub] \`resumeWorkflow()\` got a token that \`context.createSignal()\` did not make for the ${provider} Workflow provider of this app.`,
-      fix: "Pass the `token` of `context.createSignal()` from a run of this app, as it is. A token from another provider, such as an inline run in `vite dev`, does not resume a deployed run.",
-      data: ({ provider }: { provider: string }): { provider: string } => ({ provider }),
+    WORKFLOW_RUN_NOT_FOUND: {
+      why: ({ run }: { run: string }) => `[vitehub] No run of this Workflow has the ID ${JSON.stringify(run)}.`,
+      fix: "Pass the `id` that `start()` returned. An inline run lives in the memory of the process, so a restart of the server loses it.",
+      data: ({ run }: { run: string }): { run: string } => ({ run }),
     },
-    WORKFLOW_SIGNAL_VERCEL_UNSUPPORTED: {
-      why: ({ name }: { name: string }) => `[vitehub] The Workflow ${JSON.stringify(name)} called \`context.createSignal()\`. Signals do not work on Vercel yet.`,
-      fix: "Run the Workflow on Cloudflare or OpenWorkflow to wait for a signal. On Vercel, a `native` entry can wait with `defineHook()` from the Workflow DevKit, and `resumeWorkflow()` resumes its hook token.",
+    WORKFLOW_STEP_FILES_REMOVED: {
+      why: ({ files, name }: { files: string, name: string }) => `[vitehub] The Workflow folder ${JSON.stringify(name)} has numbered step files (${files}). ViteHub no longer runs step files.`,
+      fix: "Move the code of each numbered file into `step.do(name, fn)` in the `run` function of `server/workflows/<name>/index.ts` or `server/workflows/<name>.ts`, then delete the numbered files. For example `01.create-user.ts` becomes `await step.do(\"create user\", async () => createUser(event.payload))`.",
+    },
+    WORKFLOW_STEP_INVALID: {
+      why: ({ method, reason }: { method: string, reason: string }) => `[vitehub] \`step.${method}()\` ${reason}`,
+      fix: "Pass a non-empty step name first, such as `step.do(\"create user\", async () => { ... })`. `step.do()` takes the name, optional options, and a function.",
     },
     WORKFLOW_SLEEP_DURATION_INVALID: {
-      why: ({ name, value }: { name: string, value: string }) => `[vitehub] The Workflow ${JSON.stringify(name)} called \`context.sleep(${value})\`. A sleep takes a duration such as \`'30 seconds'\` or \`'1 day'\`, a number of milliseconds that is 0 or more, or a valid \`Date\`.`,
-      fix: "Write the duration as a number, one space, and a unit: second, minute, hour, day, week, month, or year, with or without a final `s`. For example `context.sleep('2 hours')`, `context.sleep(5_000)`, or `context.sleep(new Date(payload.remindAt))`.",
+      why: ({ name, value }: { name: string, value: string }) => `[vitehub] The Workflow step ${JSON.stringify(name)} got the duration ${value}. \`step.sleep()\` and the \`timeout\` of \`step.waitForEvent()\` take a duration such as \`'30 seconds'\` or \`'1 day'\`, or a number of milliseconds that is 0 or more. \`step.sleepUntil()\` takes a valid \`Date\`.`,
+      fix: "Write the duration as a number, one space, and a unit: second, minute, hour, day, week, month, or year, with or without a final `s`. For example `step.sleep('cool down', '2 hours')` or `step.sleepUntil('launch', new Date(event.payload.launchAt))`.",
     },
     WORKFLOW_START_DELAY_INVALID: {
-      why: ({ delay }: { delay: string }) => `[vitehub] \`startWorkflow()\` does not accept the delay ${JSON.stringify(delay)}. A delay is a duration such as \`"30m"\` or \`"3 days"\`, or a valid \`Date\`, that ends before the year 275760.`,
+      why: ({ delay }: { delay: string }) => `[vitehub] \`start()\` does not accept the delay ${JSON.stringify(delay)}. A delay is a duration such as \`"30m"\` or \`"3 days"\`, or a valid \`Date\`, that ends before the year 275760.`,
       fix: "Pass `{ delay: \"1h\" }`, `{ delay: \"3 days\" }`, or `{ delay: new Date(\"2026-12-01T09:00:00Z\") }`. For a month or a calendar time, pass a `Date`.",
     },
     WORKFLOW_STEP_OPTIONS_INVALID: {
       why: ({ option, step, value }: { option: string, step: string, value: string }) => `[vitehub] The Workflow step ${JSON.stringify(step)} sets \`${option}\` to ${value}. A step takes \`retries: { limit, delay, backoff }\` and \`timeout\`.`,
-      fix: "Set `retries.limit` to a whole number of 0 or more, `retries.delay` to a duration such as `'30 seconds'` or a number of milliseconds, `retries.backoff` to `'constant'` or `'exponential'`, and `timeout` to a duration that is more than 0. Remove other keys.",
+      fix: "Set `retries.limit` to a whole number of 0 or more, `retries.delay` to a duration such as `'30 seconds'` or a number of milliseconds, `retries.backoff` to `'constant'`, `'linear'`, or `'exponential'`, and `timeout` to a duration that is more than 0. Remove other keys.",
     },
     WORKFLOW_STEP_OPTIONS_NOT_STATIC: {
       why: ({ file, option }: { file: string, option: string }) => `[vitehub] The Workflow step file ${JSON.stringify(file)} exports \`${option}\`, and the build cannot read its value without running the file.`,
@@ -346,7 +315,7 @@ export const workflowErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     WORKFLOW_STEP_TIMEOUT: {
       why: ({ step, timeout }: { step: string, timeout: string }) => `[vitehub] The Workflow step ${JSON.stringify(step)} ran longer than its timeout of ${timeout}. ViteHub aborted the step's signal and failed this attempt.`,
-      fix: "Make the step finish sooner, or set a longer `timeout` in the step file. Pass the `signal` of the step to `fetch()` and other calls, so they stop when the attempt times out. The provider retries the step as its `retries` say.",
+      fix: "Make the step finish sooner, or set a longer `timeout` in the options of `step.do()`. Pass the `signal` of the step to `fetch()` and other calls, so they stop when the attempt times out. The provider retries the step as its `retries` say.",
     },
     WORKFLOW_VERCEL_DISCOVERED_NOT_NATIVE: {
       why: ({ name }: { name: string }) => `[vitehub] The discovered Workflow ${JSON.stringify(name)} has no runnable Workflow DevKit entry. ViteHub does not run discovered Workflows inline on Vercel.`,

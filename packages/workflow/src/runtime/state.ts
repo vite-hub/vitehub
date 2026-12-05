@@ -1,9 +1,9 @@
 import { AsyncLocalStorage } from "node:async_hooks"
 
-import type { ResolvedWorkflowOptions, WorkflowDefinition, WorkflowDefinitionRegistry } from "../types.ts"
+import type { ResolvedWorkflowOptions, WorkflowDefinition, WorkflowDefinitionRegistry, WorkflowHandler } from "../types.ts"
 import { workflowErrorDiagnostics } from "../error-diagnostics.ts"
 import { setWorkflowDevRecorder } from "./dev-recorder.ts"
-import { resetInlineWorkflowSignals } from "./signals.ts"
+import { resetInlineWorkflowRuns } from "./inline.ts"
 
 const RUNS_LIMIT = 1024
 const RUNS_TTL_MS = 5 * 60 * 1000
@@ -147,7 +147,27 @@ function consumeInlineWorkflowDefinition(name: string, expected?: WorkflowDefini
   return definition
 }
 
-export function registerInlineWorkflowDefinition(name: string, definition: WorkflowDefinition): void {
+/**
+ * @internal The handler shape that the Agent package registers. TODO(U6): the Agent package moves to
+ * `defineWorkflow({ run })`, then remove it.
+ */
+export interface LegacyInlineWorkflowDefinition extends Pick<WorkflowDefinition, "concurrency" | "internalAgentInvocationRecovery" | "internalAgentWorkflow"> {
+  handler: WorkflowHandler
+  rootStep?: false
+}
+
+function unusedRun(): never {
+  throw workflowErrorDiagnostics.WORKFLOW_C0014({ message: "This Workflow runs its internal handler." })
+}
+
+function toWorkflowDefinition(definition: WorkflowDefinition | LegacyInlineWorkflowDefinition): WorkflowDefinition {
+  if (!("handler" in definition)) return definition
+  const { handler, rootStep: _rootStep, ...rest } = definition
+  return { ...rest, internalHandler: handler, run: unusedRun }
+}
+
+export function registerInlineWorkflowDefinition(name: string, input: WorkflowDefinition | LegacyInlineWorkflowDefinition): void {
+  const definition = toWorkflowDefinition(input)
   if (!name || typeof name !== "string") {
     throw workflowErrorDiagnostics.WORKFLOW_R0023({ message: "`createWorkflow()` requires a workflow name." })
   }
@@ -233,7 +253,7 @@ export async function loadWorkflowDefinition(name: string): Promise<WorkflowDefi
     }
     // SAFETY: Registry module exports are validated as WorkflowDefinitions at this boundary.
     const definition = ("default" in loaded ? loaded.default : loaded) as WorkflowDefinition | undefined
-    if (definition && typeof definition.handler === "function") {
+    if (definition && (typeof definition.run === "function" || typeof definition.internalHandler === "function")) {
       return definition
     }
     if (registeredInlineDefinition) return registeredInlineDefinition
@@ -342,6 +362,6 @@ export function resetWorkflowRuntime(): void {
   inFlightRuns.clear()
   fallbackRunKeys.clear()
   completedRuns.clear()
-  resetInlineWorkflowSignals()
+  resetInlineWorkflowRuns()
   setWorkflowDevRecorder(undefined)
 }

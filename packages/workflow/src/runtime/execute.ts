@@ -1,18 +1,12 @@
-import type { WorkflowDefinition, WorkflowDuration, WorkflowDurationUnit, WorkflowExecutionContext, WorkflowProviderContext, WorkflowSignal, WorkflowStepContext, WorkflowStepFunction, WorkflowStepOptions, WorkflowStepRetries } from "../types.ts"
-import { invariantError } from "@vite-hub/internal/invariant"
-import { isResponse, serializeResponse, toResponse } from "@vite-hub/runtime/internal/response"
+import type { ResolvedWorkflowStepOptions, WorkflowDefinition, WorkflowDuration, WorkflowDurationUnit, WorkflowEvent, WorkflowProviderContext, WorkflowProviderStep, WorkflowStep, WorkflowStepContext, WorkflowStepRetries } from "../types.ts"
+import { isResponse, serializeResponse } from "@vite-hub/runtime/internal/response"
 import { workflowErrorDiagnostics } from "../error-diagnostics.ts"
-import { createWorkflowError, isNonRetryableError, NonRetryableError } from "../errors.ts"
+import { isNonRetryableError, NonRetryableError, unsupportedWorkflowOperation } from "../errors.ts"
 import { runInWorkflowPlace } from "./concurrency.ts"
 import { getWorkflowDevRecorder } from "./dev-recorder.ts"
-import { closeInlineWorkflowSignals, createWorkflowSignalToken, openInlineWorkflowSignal, waitForInlineWorkflowSignal } from "./signals.ts"
 import { isRecord } from "@vite-hub/internal/object"
 
-/** The options of a step with the default retries filled in. */
-export interface ResolvedWorkflowStepOptions {
-  retries: Required<WorkflowStepRetries>
-  timeout?: WorkflowDuration
-}
+export type { ResolvedWorkflowStepOptions }
 
 const defaultRetries = {
   backoff: "exponential",
@@ -22,10 +16,11 @@ const defaultRetries = {
 
 const stepOptionKeys = new Set(["retries", "timeout"])
 const retryOptionKeys = new Set(["backoff", "delay", "limit"])
+const backoffs = new Set(["constant", "exponential", "linear"])
 
 /**
- * Checks the options of a step and fills in the default retries. A step file, `context.step.do()`, and every provider
- * read the options through this function, so an invalid value fails the same way everywhere.
+ * Checks the options of a step and fills in the default retries. `step.do()` and every provider read the options
+ * through this function, so an invalid value fails the same way everywhere.
  */
 export function resolveWorkflowStepOptions(step: string, options: unknown): ResolvedWorkflowStepOptions {
   const invalid = (option: string, value: unknown) => workflowErrorDiagnostics.WORKFLOW_STEP_OPTIONS_INVALID({
@@ -43,13 +38,44 @@ export function resolveWorkflowStepOptions(step: string, options: unknown): Reso
   const { backoff = defaultRetries.backoff, delay = defaultRetries.delay, limit = defaultRetries.limit } = retries
   if (typeof limit !== "number" || !Number.isInteger(limit) || limit < 0) throw invalid("retries.limit", limit)
   if (toDurationMilliseconds(delay) === undefined) throw invalid("retries.delay", delay)
-  if (backoff !== "constant" && backoff !== "exponential") throw invalid("retries.backoff", backoff)
+  if (typeof backoff !== "string" || !backoffs.has(backoff)) throw invalid("retries.backoff", backoff)
 
   const timeout = options.timeout
   if (timeout !== undefined && !toDurationMilliseconds(timeout)) throw invalid("timeout", timeout)
-  // SAFETY: `toDurationMilliseconds` accepts only a number or a duration string, so `delay` and `timeout` are durations.
-  return { retries: { backoff, delay: delay as WorkflowDuration, limit }, ...(timeout === undefined ? {} : { timeout: timeout as WorkflowDuration }) }
+  // SAFETY: The checks above accept only a backoff name and durations.
+  return { retries: { backoff: backoff as Required<WorkflowStepRetries>["backoff"], delay: delay as WorkflowDuration, limit }, ...(timeout === undefined ? {} : { timeout: timeout as WorkflowDuration }) }
 }
+
+/** The wait in milliseconds before retry number `retry` (1 for the first retry). */
+export function workflowRetryDelay(retries: Required<WorkflowStepRetries>, retry: number): number {
+  // SAFETY: `resolveWorkflowStepOptions` accepted `delay`, so it is a valid duration.
+  const delay = toDurationMilliseconds(retries.delay)!
+  if (retries.backoff === "constant") return delay
+  if (retries.backoff === "linear") return delay * retry
+  return delay * 2 ** (retry - 1)
+}
+
+/**
+ * Runs `attempt` and retries it as `options.retries` says. A host without native retries calls it in its
+ * `WorkflowProviderStep.do()`. `wait` sleeps between attempts: a timer in memory, or a durable sleep.
+ */
+export async function runWithWorkflowRetries<TResult>(
+  options: ResolvedWorkflowStepOptions,
+  attempt: (attempt: number) => Promise<TResult>,
+  wait: (milliseconds: number, retry: number) => Promise<void>,
+): Promise<TResult> {
+  for (let number = 1; ; number++) {
+    try {
+      return await attempt(number)
+    }
+    catch (error) {
+      if (isNonRetryableError(error) || number > options.retries.limit) throw error
+      await wait(workflowRetryDelay(options.retries, number), number)
+    }
+  }
+}
+
+const maxTimerDelay = 2_147_483_647
 
 function onTimeout(milliseconds: number, callback: () => void): () => void {
   const deadline = Date.now() + milliseconds
@@ -63,38 +89,43 @@ function onTimeout(milliseconds: number, callback: () => void): () => void {
 
 /**
  * Runs one attempt of a step. When `timeout` passes, the step's `signal` aborts and the attempt fails with
- * `WORKFLOW_STEP_TIMEOUT`, so the provider retries it. A step that ignores the signal keeps running in the background:
- * JavaScript cannot stop a promise.
+ * `WORKFLOW_STEP_TIMEOUT`, so the host retries it. The signal also aborts when `runSignal` aborts. A step that ignores
+ * the signal keeps running in the background: JavaScript cannot stop a promise.
  */
 export async function runWorkflowStepAttempt<TResult>(
   step: string,
   timeout: WorkflowDuration | undefined,
   run: (context: WorkflowStepContext) => TResult | Promise<TResult>,
+  attempt = 1,
+  runSignal?: AbortSignal,
 ): Promise<TResult> {
   const controller = new AbortController()
+  const abortFromRun = () => controller.abort(runSignal?.reason)
+  if (runSignal?.aborted) abortFromRun()
+  runSignal?.addEventListener("abort", abortFromRun, { once: true })
   const milliseconds = timeout === undefined ? undefined : toDurationMilliseconds(timeout)
-  if (milliseconds === undefined) return await run({ signal: controller.signal })
-
-  const label = typeof timeout === "number" ? `${timeout} ms` : String(timeout)
   let cancel = () => {}
-  const expired = new Promise<never>((_resolve, reject) => {
-    cancel = onTimeout(milliseconds, () => {
-      const error = workflowErrorDiagnostics.WORKFLOW_STEP_TIMEOUT({ step, timeout: label })
-      controller.abort(error)
-      reject(error)
-    })
-  })
   try {
-    return await Promise.race([Promise.resolve().then(() => run({ signal: controller.signal })), expired])
+    if (milliseconds === undefined) return await run({ attempt, signal: controller.signal })
+    const label = typeof timeout === "number" ? `${timeout} ms` : String(timeout)
+    const expired = new Promise<never>((_resolve, reject) => {
+      cancel = onTimeout(milliseconds, () => {
+        const error = workflowErrorDiagnostics.WORKFLOW_STEP_TIMEOUT({ step, timeout: label })
+        controller.abort(error)
+        reject(error)
+      })
+    })
+    return await Promise.race([Promise.resolve().then(() => run({ attempt, signal: controller.signal })), expired])
   }
   finally {
     cancel()
+    runSignal?.removeEventListener("abort", abortFromRun)
   }
 }
 
-const timedAttempts = new WeakSet<() => unknown>()
+const timedAttempts = new WeakSet<(...args: never[]) => unknown>()
 
-/** Adds a timeout once, including when a provider receives an already wrapped folder step. */
+/** Adds a timeout once. The attempts that `step.do()` gives a host already have one, so this returns them as they are. */
 export function withWorkflowStepTimeout<TResult>(
   name: string,
   timeout: WorkflowDuration | undefined,
@@ -104,65 +135,6 @@ export function withWorkflowStepTimeout<TResult>(
   const attempt = () => runWorkflowStepAttempt(name, timeout, run)
   timedAttempts.add(attempt)
   return attempt
-}
-
-export async function runProviderStep<TResult>(
-  step: WorkflowProviderContext["step"],
-  name: string,
-  run: (context: WorkflowStepContext) => TResult | Promise<TResult>,
-  options?: WorkflowStepOptions,
-): Promise<TResult> {
-  const resolved = resolveWorkflowStepOptions(name, options)
-  const attempt = () => runWorkflowStepAttempt(name, resolved.timeout, run)
-  timedAttempts.add(attempt)
-  if (typeof step?.do === "function") {
-    return await step.do(name, resolved, attempt)
-  }
-
-  const recorder = getWorkflowDevRecorder()
-  return recorder ? await recorder.step(name, attempt) : await attempt()
-}
-
-/** `01.create-user.ts` becomes the `createUser` step. */
-export function toStepPropertyName(file: string): string {
-  const base = file
-    .split("/")
-    .pop()!
-    .replace(/\.(?:c|m)?[jt]s$/i, "")
-    .replace(/^\d+[.-]?/, "")
-
-  return base.replace(/[-_.]+([a-z0-9])/gi, (_, char: string) => char.toUpperCase())
-}
-
-export function createWorkflowSteps(
-  context: WorkflowProviderContext,
-  stepModules: Array<{ name: string, options?: WorkflowStepOptions, run: WorkflowStepFunction }>,
-): Record<string, (input: unknown) => Promise<unknown>> {
-  const names = new Map<string, string>()
-  return Object.fromEntries(stepModules.map((module) => {
-    const propertyName = toStepPropertyName(module.name)
-    if (!propertyName) {
-      throw workflowErrorDiagnostics.WORKFLOW_C0011({
-        message: `[vitehub] Workflow step file ${JSON.stringify(module.name)} normalizes to an empty step property. Rename the file so the step property is non-empty.`,
-      })
-    }
-    const previousName = names.get(propertyName)
-    if (previousName) {
-      throw workflowErrorDiagnostics.WORKFLOW_C0010({
-        message: `[vitehub] Workflow step files ${JSON.stringify(previousName)} and ${JSON.stringify(module.name)} both normalize to the \`${propertyName}\` step property. Rename one file so each step property is unique.`,
-      })
-    }
-    names.set(propertyName, module.name)
-    return [
-      propertyName,
-      async (input: unknown) => await runProviderStep(
-        context.step,
-        `${context.name}/${module.name}`,
-        stepContext => module.run(input, stepContext),
-        module.options,
-      ),
-    ]
-  }))
 }
 
 const durationUnits = {
@@ -186,84 +158,117 @@ export function toDurationMilliseconds(value: unknown): number | undefined {
   return match ? Number(match[1]) * durationUnits[match[2] as WorkflowDurationUnit] : undefined
 }
 
-function toSleepTarget(name: string, until: unknown): number | Date {
-  if (Object.prototype.toString.call(until) === "[object Date]") {
+function toDuration(step: string, value: unknown): number {
+  const milliseconds = toDurationMilliseconds(value)
+  if (milliseconds !== undefined) return milliseconds
+  throw workflowErrorDiagnostics.WORKFLOW_SLEEP_DURATION_INVALID({ name: step, value: typeof value === "string" ? JSON.stringify(value) : String(value) })
+}
+
+function toDate(step: string, value: unknown): Date {
+  if (Object.prototype.toString.call(value) === "[object Date]") {
     // SAFETY: The tag check above accepts a Date from any realm.
-    const date = new Date((until as Date).getTime())
+    const date = new Date((value as Date).getTime())
     if (Number.isFinite(date.getTime())) return date
   }
-  else {
-    const milliseconds = toDurationMilliseconds(until)
-    if (milliseconds !== undefined) return milliseconds
+  throw workflowErrorDiagnostics.WORKFLOW_SLEEP_DURATION_INVALID({ name: step, value: String(value) })
+}
+
+/** Waits for `milliseconds`, in slices that fit `setTimeout`. Rejects with the reason of `signal` when it aborts. */
+export async function waitInMemory(milliseconds: number, signal?: AbortSignal): Promise<void> {
+  const until = Date.now() + milliseconds
+  for (let left = milliseconds; left > 0; left = until - Date.now()) {
+    signal?.throwIfAborted()
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        signal?.removeEventListener("abort", abort)
+        resolve()
+      }, Math.min(left, maxTimerDelay))
+      const abort = () => {
+        clearTimeout(timer)
+        reject(signal?.reason)
+      }
+      signal?.addEventListener("abort", abort, { once: true })
+    })
   }
-  const value = typeof until === "string" ? JSON.stringify(until) : String(until)
-  throw workflowErrorDiagnostics.WORKFLOW_SLEEP_DURATION_INVALID({ name, value })
+  signal?.throwIfAborted()
 }
 
-const maxTimerDelay = 2_147_483_647
-
-async function waitUntil(time: number): Promise<void> {
-  for (let left = time - Date.now(); left > 0; left = time - Date.now()) {
-    await new Promise<void>(resolve => setTimeout(resolve, Math.min(left, maxTimerDelay)))
+/**
+ * A step runner that keeps results in memory. ViteHub uses it when a host gives no `step`, such as a Cloudflare
+ * runner without the Workflows binding in `vite dev`. A replay in another process runs the steps again.
+ */
+export function createMemoryWorkflowStep(memo: Map<string, unknown> = new Map(), signal?: AbortSignal): WorkflowProviderStep {
+  const once = async <T>(name: string, run: () => Promise<T>): Promise<T> => {
+    // SAFETY: Each name stores the result of the one call that wrote it.
+    if (memo.has(name)) return memo.get(name) as T
+    const value = await run()
+    memo.set(name, value)
+    return value
+  }
+  return {
+    do: async (name, options, attempt) => await once(name, async () => {
+      const recorder = getWorkflowDevRecorder()
+      const run = () => runWithWorkflowRetries(options, attempt, async milliseconds => await waitInMemory(milliseconds, signal))
+      return recorder ? await recorder.step(name, run) : await run()
+    }),
+    sleep: async (name, milliseconds) => await once(name, async () => await waitInMemory(milliseconds, signal)),
+    waitForEvent: async () => {
+      throw unsupportedWorkflowOperation("vercel", "wait-for-event")
+    },
   }
 }
 
-function createSleep(context: WorkflowProviderContext): WorkflowExecutionContext["sleep"] {
-  let count = 0
-  return async (until) => {
-    const target = toSleepTarget(context.name, until)
-    const name = `sleep-${++count}`
-    const step = context.step
-    if (step?.sleep) {
-      if (typeof target === "number") return await step.sleep(name, target)
-      if (step.sleepUntil) return await step.sleepUntil(name, target)
-      return await step.sleep(name, Math.max(0, target.getTime() - Date.now()))
-    }
-    const time = typeof target === "number" ? Date.now() + target : target.getTime()
-    await runProviderStep(undefined, name, async () => await waitUntil(time))
+function invalidStep(method: string, reason: string) {
+  return workflowErrorDiagnostics.WORKFLOW_STEP_INVALID({ method, reason })
+}
+
+/**
+ * Builds the `step` of `run(event, step)` on the primitives of one host. Each name gets a call-count suffix after its
+ * first use (`send`, `send#2`, `send#3`), so a loop can repeat a name and the host still stores each call apart.
+ */
+export function createWorkflowStep(provider: WorkflowProviderStep, context: Pick<WorkflowProviderContext, "provider" | "signal">): WorkflowStep {
+  const counts = new Map<string, number>()
+  const key = (method: string, name: unknown): string => {
+    if (typeof name !== "string" || !name) throw invalidStep(method, "needs a non-empty name as its first argument.")
+    const count = (counts.get(name) ?? 0) + 1
+    counts.set(name, count)
+    return count === 1 ? name : `${name}#${count}`
+  }
+  type StepFunction<T> = (context: WorkflowStepContext) => T | Promise<T>
+  async function runStep<T>(name: string, optionsOrRun: unknown, maybeRun?: StepFunction<T>): Promise<Awaited<T>> {
+    const stepName = key("do", name)
+    // SAFETY: The overloads of `WorkflowStep.do` give a function in the second or the third argument.
+    const run = (typeof optionsOrRun === "function" ? optionsOrRun : maybeRun) as StepFunction<T> | undefined
+    if (typeof run !== "function") throw invalidStep("do", "needs a function as its last argument.")
+    const options = resolveWorkflowStepOptions(stepName, typeof optionsOrRun === "function" ? undefined : optionsOrRun)
+    const attempt = async (number: number) => await runWorkflowStepAttempt(stepName, options.timeout, run, number, context.signal)
+    timedAttempts.add(attempt)
+    return await provider.do(stepName, options, attempt)
+  }
+  return {
+    do: runStep,
+    async sleep(name, duration) {
+      const stepName = key("sleep", name)
+      await provider.sleep(stepName, toDuration(stepName, duration))
+    },
+    async sleepUntil(name, date) {
+      const stepName = key("sleepUntil", name)
+      const until = toDate(stepName, date)
+      if (provider.sleepUntil) return await provider.sleepUntil(stepName, until)
+      await provider.sleep(stepName, Math.max(0, until.getTime() - Date.now()))
+    },
+    async waitForEvent<TPayload>(name: string, options: { timeout?: WorkflowDuration, type?: string } = {}) {
+      const stepName = key("waitForEvent", name)
+      if (!isRecord(options)) throw invalidStep("waitForEvent", "takes options as an object: `{ type, timeout }`.")
+      if (options.type !== undefined && (typeof options.type !== "string" || !options.type)) throw invalidStep("waitForEvent", "needs `type` to be a non-empty string.")
+      const timeout = options.timeout === undefined ? undefined : toDuration(stepName, options.timeout)
+      if (!provider.waitForEvent) throw unsupportedWorkflowOperation(context.provider, "wait-for-event")
+      const event = await provider.waitForEvent(stepName, { ...(options.type ? { type: options.type } : {}), ...(timeout === undefined ? {} : { timeout }) })
+      // SAFETY: `TPayload` is the payload type that the caller of `sendEvent()` sends for this event type.
+      return event as WorkflowEvent<TPayload> | null
+    },
   }
 }
-
-interface WorkflowSignals {
-  createSignal: WorkflowExecutionContext["createSignal"]
-  close: () => void
-}
-
-function createSignals(context: WorkflowProviderContext, wait?: () => Promise<never>): WorkflowSignals {
-  let count = 0
-  const inlineTokens: string[] = []
-  // doctor-disable-next-line typescript/evidence/no-caller-chosen-result-type -- The value comes from a resumeWorkflow() call in another request, so no input at this call site can type it.
-  const createSignal = <TValue>(): WorkflowSignal<TValue> => {
-    if (context.provider === "vercel") throw workflowErrorDiagnostics.WORKFLOW_SIGNAL_VERCEL_UNSUPPORTED({ name: context.name })
-    const step = context.step
-    if (step?.do && !step.waitForSignal) throw createWorkflowError({ code: "WORKFLOW_OPERATION_UNSUPPORTED", details: { operation: "signals", provider: context.provider } })
-    const name = `signal-${++count}`
-    const inline = !step?.waitForSignal
-    const token = createWorkflowSignalToken({ host: inline ? "inline" : context.provider, run: context.id ?? "", signal: name, workflow: context.name })
-    if (inline) {
-      openInlineWorkflowSignal(token)
-      inlineTokens.push(token)
-    }
-    let waiting: Promise<TValue> | undefined
-    return {
-      token,
-      // SAFETY: `TValue` is the type that the caller of `resumeWorkflow()` sends for this token.
-      wait: () => waiting ??= (wait ? wait() : inline
-        ? runProviderStep(undefined, name, async () => await waitForInlineWorkflowSignal(token))
-        : step!.waitForSignal!(name, token)) as Promise<TValue>,
-    }
-  }
-  return { close: () => closeInlineWorkflowSignals(inlineTokens), createSignal }
-}
-
-function toExecutionContext<TPayload>(context: WorkflowProviderContext<TPayload>, sleep: WorkflowExecutionContext["sleep"], createSignal: WorkflowExecutionContext["createSignal"]): WorkflowExecutionContext<TPayload> {
-  // SAFETY: `WorkflowSteps` types the steps of every folder Workflow. A Workflow without step files has none, and the
-  // generated entry of a folder Workflow replaces this object with its own steps.
-  return { ...context, createSignal, sleep, steps: {} as WorkflowExecutionContext["steps"] }
-}
-
-const rootStepSleepResult = { "~vitehubRootStepSleep": true } as const
-const rootStepSignalResult = { "~vitehubRootStepSignal": true } as const
 
 /**
  * The step result that says the step threw a `NonRetryableError`. A provider that retries every error, such as
@@ -289,80 +294,31 @@ export function readNonRetryableStepResult(value: unknown): NonRetryableError | 
   return code === undefined ? error : Object.assign(error, { code })
 }
 
-async function runInRootStep<TPayload, TResult, TOutput>(
-  context: WorkflowProviderContext<TPayload>,
-  definition: WorkflowDefinition<TPayload, TResult>,
-  encode: (value: TResult) => TOutput | Promise<TOutput>,
-): Promise<TOutput> {
-  return await runInWorkflowPlace(context, definition.concurrency, () => runHandler(context, definition, encode))
-}
-
-async function runHandler<TPayload, TResult, TOutput>(
-  context: WorkflowProviderContext<TPayload>,
-  definition: WorkflowDefinition<TPayload, TResult>,
-  encode: (value: TResult) => TOutput | Promise<TOutput>,
-): Promise<TOutput> {
-  if (definition.rootStep === false) {
-    const signals = createSignals(context)
-    try {
-      return await encode(await definition.handler(toExecutionContext(context, createSleep(context), signals.createSignal)))
-    }
-    finally {
-      signals.close()
-    }
-  }
-
-  let suspended: typeof rootStepSignalResult | typeof rootStepSleepResult | undefined
-  const sleepError = () => workflowErrorDiagnostics.WORKFLOW_ROOT_STEP_SLEEP({ name: context.name })
-  const signalError = () => workflowErrorDiagnostics.WORKFLOW_ROOT_STEP_SIGNAL({ name: context.name })
-  const sleep = async () => {
-    suspended = rootStepSleepResult
-    throw sleepError()
-  }
-  const signals = createSignals(context, async () => {
-    suspended = rootStepSignalResult
-    throw signalError()
-  })
-  const output = await runProviderStep(context.step, context.name, async () => {
-    try {
-      const value = await encode(await definition.handler(toExecutionContext(context, sleep, signals.createSignal)))
-      return suspended ?? value
-    }
-    catch (error) {
-      if (suspended) return suspended
-      throw error
-    }
-    finally {
-      signals.close()
-    }
-  })
-  if (typeof output === "object" && output !== null && "~vitehubRootStepSleep" in output) throw sleepError()
-  if (typeof output === "object" && output !== null && "~vitehubRootStepSignal" in output) throw signalError()
-  // SAFETY: Only a root step that waited returns a marker, and the checks above throw for it.
-  return output as TOutput
-}
-
-export async function runWorkflowHandler<TPayload, TResult>(
-  context: WorkflowProviderContext<TPayload>,
-  definition: WorkflowDefinition<TPayload, TResult>,
-): Promise<Response> {
-  return toResponse(await runInRootStep(context, definition, value => value))
-}
-
 /**
- * Runs the handler of a single-file Workflow as its root step. The generated Vercel native entry calls it inside its one
- * `"use step"`, so Workflow DevKit stores the result as the Cloudflare root step does.
+ * Runs one run of a Workflow Definition on the primitives in `context.step`. Every host calls it from its runner:
+ * the inline driver, the Cloudflare `WorkflowEntrypoint`, the OpenWorkflow worker, and the Workflow DevKit entry.
  */
-export async function runWorkflowRootStep<TPayload, TResult>(
+export async function executeWorkflow<TPayload, TResult>(
   context: WorkflowProviderContext<TPayload>,
   definition: WorkflowDefinition<TPayload, TResult>,
-): Promise<unknown> {
-  if (definition.concurrency !== undefined) throw workflowErrorDiagnostics.WORKFLOW_CONCURRENCY_VERCEL_UNSUPPORTED({ name: context.name })
-  return await runSerializedWorkflowHandler(context, { ...definition, rootStep: true })
-}
-
-export function rejectDirectGeneratedWorkflowCall(): never {
-  throw invariantError("Start generated Workflows with Workflow DevKit.")
+): Promise<TResult> {
+  const provider = context.step ?? createMemoryWorkflowStep(new Map(), context.signal)
+  const withStep = { ...context, step: provider }
+  return await runInWorkflowPlace(withStep, definition.concurrency, async () => {
+    const step = createWorkflowStep(provider, context)
+    if (definition.internalHandler) {
+      return await definition.internalHandler({
+        ...withStep,
+        sleep: async until => typeof until === "object" ? await step.sleepUntil("sleep", until) : await step.sleep("sleep", until),
+      })
+    }
+    return await definition.run({
+      id: context.id ?? "",
+      name: context.name,
+      payload: context.payload,
+      timestamp: context.timestamp ?? new Date(),
+    }, step)
+  })
 }
 
 async function toStoredWorkflowResult(value: unknown): Promise<unknown> {
@@ -371,10 +327,10 @@ async function toStoredWorkflowResult(value: unknown): Promise<unknown> {
   return json === undefined ? undefined : JSON.parse(json)
 }
 
-/** Encode inside the root step so both checkpoints and final outputs survive replay. */
+/** Runs the run and returns its result as the JSON value that a host stores. A `Response` becomes a serialized response. */
 export async function runSerializedWorkflowHandler<TPayload, TResult>(
   context: WorkflowProviderContext<TPayload>,
   definition: WorkflowDefinition<TPayload, TResult>,
 ): Promise<unknown> {
-  return await runInRootStep(context, definition, toStoredWorkflowResult)
+  return await toStoredWorkflowResult(await executeWorkflow(context, definition))
 }

@@ -516,7 +516,7 @@ function createOpenWorkflowExecution(step: OpenWorkflowStepApi, workflow: string
           }
           return await step.run({ name, retryPolicy: policy }, async () => {
             try {
-              return await withWorkflowStepTimeout(name, options.timeout, run)()
+              return await withWorkflowStepTimeout(name, options.timeout, () => run(failed + 1))()
             }
             catch (error) {
               const result = toNonRetryableStepResult(error)
@@ -534,12 +534,6 @@ function createOpenWorkflowExecution(step: OpenWorkflowStepApi, workflow: string
       sleep: async (name, milliseconds) => await control(async () => {
         names(name)
         await step.sleep(name, `${milliseconds}ms`)
-      }),
-      waitForSignal: async (name, token) => await control(async () => {
-        names(name)
-        const received = await step.waitForSignal({ name, signal: token })
-        if (received === null) throw workflowErrorDiagnostics.WORKFLOW_SIGNAL_TIMEOUT({ name: workflow })
-        return received.data
       }),
     },
   }
@@ -563,6 +557,12 @@ export async function resumeOpenWorkflowSignal(config: ResolvedWorkflowOptions, 
   })
 }
 
+/**
+ * Registers `definition` as an OpenWorkflow workflow.
+ *
+ * TODO(U4): map `waitForEvent()` to OpenWorkflow signals with a timeout and early events, and give `linear` backoff its
+ * own delays. It waits like `constant` now.
+ */
 export async function registerOpenWorkflowDefinition(
   runtime: OpenWorkflowRuntime,
   name: string,

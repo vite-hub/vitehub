@@ -10,7 +10,7 @@ import { resolveWorkflowStepOptions, runSerializedWorkflowHandler } from "./exec
 import { emitWorkflowFailed } from "./run-failed.ts"
 import { loadWorkflowDefinition, runWithWorkflowRuntimeEvent, setWorkflowRuntimeConfig, setWorkflowRuntimeRegistry } from "./state.ts"
 
-import type { ResolvedWorkflowOptions, WorkflowDefinitionRegistry, WorkflowProviderStep, WorkflowStepOptions } from "../types.ts"
+import type { ResolvedWorkflowOptions, ResolvedWorkflowStepOptions, WorkflowDefinitionRegistry, WorkflowProviderStep } from "../types.ts"
 import { workflowErrorDiagnostics } from "../error-diagnostics.ts"
 import { isNonRetryableError } from "../errors.ts"
 
@@ -20,8 +20,15 @@ export interface CloudflareWorkflowEvent {
   payload?: unknown
 }
 
-/** The `step` of a Cloudflare Workflow: the ViteHub step runner names, and `waitForEvent()`. */
-export interface CloudflareWorkflowStep extends Omit<WorkflowProviderStep, "waitForSignal"> {
+/**
+ * The `step` of a Cloudflare Workflow.
+ *
+ * TODO(U3): pass the native attempt number to `step.do()`, and map `waitForEvent()` with its timeout and event types.
+ */
+export interface CloudflareWorkflowStep {
+  do?: <TResult>(name: string, options: ResolvedWorkflowStepOptions, run: () => Promise<TResult>) => Promise<TResult>
+  sleep?: (name: string, milliseconds: number) => Promise<void>
+  sleepUntil?: (name: string, date: Date) => Promise<void>
   waitForEvent?: (name: string, options: { timeout?: string, type: string }) => Promise<{ payload?: unknown }>
 }
 
@@ -34,12 +41,6 @@ export interface RunCloudflareWorkflowOptions {
   registry: WorkflowDefinitionRegistry
   step?: CloudflareWorkflowStep
 }
-
-export function cloudflareSignalEventType(signal: string): string {
-  return `vitehub-${signal}`
-}
-
-const cloudflareSignalTimeout = "365 days"
 
 const cloudflareNonRetryableErrors = new WeakSet<object>()
 
@@ -59,23 +60,21 @@ function wrapCloudflareWorkflowStep(
   env: CloudflareWorkerEnv,
   runtimeEvent: () => unknown,
 ): WorkflowProviderStep | undefined {
-  if (!step?.do) return step
+  if (!step?.do || !step.sleep) return undefined
+  const sleep = step.sleep
   return {
-    async do<TResult>(name: string, options: WorkflowStepOptions, run: () => TResult | Promise<TResult>): Promise<TResult> {
-      return await step.do!(name, resolveWorkflowStepOptions(name, options), async () => await runWithActiveCloudflareEnv(env, async () => await runWithWorkflowRuntimeEvent(runtimeEvent(), async () => {
+    async do<TResult>(name: string, options: ResolvedWorkflowStepOptions, run: (attempt: number) => Promise<TResult>): Promise<TResult> {
+      return await step.do!(name, options, async () => await runWithActiveCloudflareEnv(env, async () => await runWithWorkflowRuntimeEvent(runtimeEvent(), async () => {
         try {
-          return await run()
+          return await run(1)
         }
         catch (error) {
           throw translateNonRetryableError(error, createNonRetryableError)
         }
       })))
     },
-    ...(step.sleep ? { sleep: async (name: string, milliseconds: number) => await step.sleep!(name, milliseconds) } : {}),
+    sleep: async (name: string, milliseconds: number) => await sleep(name, milliseconds),
     ...(step.sleepUntil ? { sleepUntil: async (name: string, date: Date) => await step.sleepUntil!(name, date) } : {}),
-    ...(step.waitForEvent
-      ? { waitForSignal: async (name: string) => (await step.waitForEvent!(name, { timeout: cloudflareSignalTimeout, type: cloudflareSignalEventType(name) })).payload }
-      : {}),
   }
 }
 
@@ -115,7 +114,7 @@ export async function runCloudflareWorkflow({ config, createNonRetryableError, e
       if (id && hasRunFailedListeners() && !definition.internalAgentWorkflow && !definition.internalAgentInvocationRecovery) {
         try {
           if (providerStep?.do) {
-            await providerStep.do("vitehub-notify-terminal-failure", { retries: { limit: 0 } }, async () => {
+            await providerStep.do("vitehub-notify-terminal-failure", resolveWorkflowStepOptions("vitehub-notify-terminal-failure", { retries: { limit: 0 } }), async () => {
               await emitWorkflowFailed(name, id, error, definition)
               return null
             })

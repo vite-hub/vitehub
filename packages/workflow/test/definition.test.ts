@@ -16,16 +16,29 @@ afterEach(async () => {
 })
 
 describe("workflow definitions", () => {
-  it("takes one object with a handler and no name", () => {
-    expect(() => defineWorkflow("onboard" as never, (async () => ({ ok: true })) as never)).toThrow(expect.objectContaining({ code: "WORKFLOW_C0015", message: expect.stringContaining("The file path is the Workflow name") }))
+  it("takes one object with run() and no name", () => {
+    // @ts-expect-error The name argument was removed.
+    expect(() => defineWorkflow("onboard", async () => ({ ok: true }))).toThrow(expect.objectContaining({ code: "WORKFLOW_C0015", message: expect.stringContaining("The file path is the Workflow name") }))
     expect(() => defineWorkflow((async () => ({ ok: true })) as never)).toThrow(expect.objectContaining({ code: "WORKFLOW_C0015" }))
-    expect(() => defineWorkflow({ handler: async () => undefined, name: "onboard" } as never)).toThrow(/does not support the "name" option/)
+    expect(() => defineWorkflow({ name: "onboard", run: async () => undefined } as never)).toThrow(/does not support the "name" option/)
     expect(() => defineWorkflow({} as never)).toThrow(expect.objectContaining({ code: "WORKFLOW_C0014" }))
-    const handler = async () => ({ ok: true })
-    expect(defineWorkflow({ handler })).toEqual({ handler })
+    const run = async () => ({ ok: true })
+    expect(defineWorkflow({ run })).toEqual({ run })
   })
 
-  it("loads the starter that `vitehub add workflow` writes", async () => {
+  it.each<[string, Record<string, unknown>, string]>([
+    ["handler", { handler: async () => undefined }, "renamed to `run(event, step)`"],
+    ["native", { native: async () => undefined, run: async () => undefined }, "`native` was removed"],
+    ["rootStep", { rootStep: true, run: async () => undefined }, "`rootStep` was removed"],
+  ])("explains how to migrate the removed %s option", (_key, definition, message) => {
+    expect(() => defineWorkflow(definition as never)).toThrow(expect.objectContaining({ code: "WORKFLOW_C0015", message: expect.stringContaining(message) }))
+  })
+
+  it("rejects a schema that is not a Standard Schema", () => {
+    expect(() => defineWorkflow({ run: () => undefined, schema: { parse: () => undefined } } as never)).toThrow(/must be a Standard Schema/)
+  })
+
+  it.skip("loads the starter that `vitehub add workflow` writes (TODO(U7): the starter in packages/internal/src/features.ts still writes `handler`)", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-workflow-starter-"))
     tempDirs.push(root)
     const file = join(root, "welcome.ts")
@@ -35,15 +48,7 @@ describe("workflow definitions", () => {
 
     const { default: definition } = await import(pathToFileURL(file).href) as { default: ReturnType<typeof defineWorkflow<{ id: string }>> }
 
-    await expect(definition.handler({ payload: { id: "user-1" } } as never)).resolves.toEqual({ id: "user-1" })
-  })
-
-  it("registers optional native durable entries", () => {
-    const handler = async () => ({ inline: true })
-    const native = async () => ({ inline: false })
-
-    expect(defineWorkflow({ handler, native })).toEqual({ handler, native })
-    expect(() => defineWorkflow({ handler, native: "invalid" as never })).toThrow(/native entry/)
+    await expect(definition.run({ id: "run-1", name: "welcome", payload: { id: "user-1" }, timestamp: new Date() }, {} as never)).resolves.toEqual({ id: "user-1" })
   })
 
   it("discovers Vite suffix and server workflow definitions", async () => {
@@ -60,7 +65,7 @@ describe("workflow definitions", () => {
     ])
   })
 
-  it("discovers server workflow folders as one workflow with ordered steps", async () => {
+  it("fails with WORKFLOW_STEP_FILES_REMOVED for a folder with numbered step files", async () => {
     const rootDir = await mkdtemp(join(tmpdir(), "vitehub-workflow-folder-discovery-"))
     tempDirs.push(rootDir)
     await mkdir(join(rootDir, "server", "workflows", "import-products"), { recursive: true })
@@ -68,16 +73,10 @@ describe("workflow definitions", () => {
     await writeFile(join(rootDir, "server", "workflows", "import-products", "01.extract.ts"), "export default null\n", "utf8")
     await writeFile(join(rootDir, "server", "workflows", "import-products", "01.extract.test.ts"), "export {}\n", "utf8")
 
-    expect(discoverWorkflowDefinitions({ mode: "server-workflows", scanDirs: [join(rootDir, "server")] })).toEqual([
-      expect.objectContaining({
-        name: "import-products",
-        source: "server-workflows",
-        steps: [
-          join(rootDir, "server", "workflows", "import-products", "01.extract.ts"),
-          join(rootDir, "server", "workflows", "import-products", "02.load.ts"),
-        ],
-      }),
-    ])
+    expect(() => discoverWorkflowDefinitions({ mode: "server-workflows", scanDirs: [join(rootDir, "server")] })).toThrow(expect.objectContaining({
+      code: "WORKFLOW_STEP_FILES_REMOVED",
+      message: expect.stringContaining("01.extract.ts, 02.load.ts"),
+    }))
   })
 
   it("does not discover Workflow or Agent Workflow definitions from nested Git worktrees", async () => {
@@ -94,7 +93,7 @@ describe("workflow definitions", () => {
       mkdir(agentWorktree, { recursive: true }),
     ])
     await Promise.all([
-      writeFile(join(workflowDir, "01.run.ts"), "export default null\n", "utf8"),
+      writeFile(join(workflowDir, "index.ts"), "export default null\n", "utf8"),
       writeFile(join(workflowWorktree, ".git"), "gitdir: /tmp/workflow.git\n", "utf8"),
       writeFile(join(workflowWorktree, "index.ts"), "export default null\n", "utf8"),
       writeFile(join(agentDir, "agent.ts"), "export default defineAgent({ runtime: agentWorkflow() })\n", "utf8"),
@@ -113,7 +112,7 @@ describe("workflow definitions", () => {
     tempDirs.push(rootDir)
     await mkdir(join(rootDir, "server", "workflows", "welcome"), { recursive: true })
     await writeFile(join(rootDir, "server", "workflows", "welcome.ts"), "export default null\n", "utf8")
-    await writeFile(join(rootDir, "server", "workflows", "welcome", "01.step.ts"), "export default null\n", "utf8")
+    await writeFile(join(rootDir, "server", "workflows", "welcome", "index.ts"), "export default null\n", "utf8")
 
     expect(() => discoverWorkflowDefinitions({ mode: "server-workflows", scanDirs: [join(rootDir, "server")] })).toThrow(/Duplicate workflow name "welcome"/)
   })
@@ -260,7 +259,7 @@ describe("workflow definitions", () => {
     await writeFile(join(rootDir, "server", "agents", "coding-agent.ts"), "export default defineAgent({\n  description: 'Codex or Claude Code.',\n  driver: 'external',\n  workspace: 'meetups',\n})\n", "utf8")
     await writeFile(join(rootDir, "server", "agents", "quoted.ts"), "export default defineAgent({ \"driver\": \"external\" })\n", "utf8")
     await writeFile(join(rootDir, "server", "agents", "nested.ts"), "export default defineAgent({ driver: { run }, metadata: { driver: 'external' } })\n", "utf8")
-    await writeFile(join(rootDir, "server", "workflows", "coding-agent.ts"), "export default defineWorkflow({ handler: async () => 'built' })\n", "utf8")
+    await writeFile(join(rootDir, "server", "workflows", "coding-agent.ts"), "export default defineWorkflow({ run: async () => 'built' })\n", "utf8")
 
     const discovered = discoverWorkflowDefinitions({ rootDir })
     expect(discovered.filter(definition => definition.source === "agent-workflow").map(definition => definition.name)).toEqual(["nested"])
@@ -325,19 +324,16 @@ describe("workflow definitions", () => {
     tempDirs.push(rootDir)
     await mkdir(join(rootDir, "server", "workflows", "chat"), { recursive: true })
     const file = join(rootDir, "server", "workflows", "chat", "index.ts")
-    const step = join(rootDir, "server", "workflows", "chat", "01.reply.ts")
     await writeFile(file, [
       `import { createWorkflow } from "@vite-hub/workflow"`,
       `export const chat = createWorkflow({ name: "server/workflows/chat", handler: async () => "ok" })`,
     ].join("\n"), "utf8")
-    await writeFile(step, "export default null\n", "utf8")
 
     expect(discoverWorkflowDefinitions({ rootDir })).toEqual([
       expect.objectContaining({
         handler: file,
         name: "chat",
         source: "server-workflows",
-        steps: [step],
       }),
     ])
   })

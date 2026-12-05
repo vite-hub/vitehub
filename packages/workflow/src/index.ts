@@ -8,7 +8,9 @@ export {
   type WorkflowProviderName,
 } from "./errors.ts"
 export { getCloudflareWorkflowBindingName } from "./integrations/cloudflare.ts"
-export { cancelWorkflow, createWorkflow, deferWorkflow, getWorkflowRun, resumeWorkflow, startWorkflow } from "./runtime/client.ts"
+export { useWorkflow } from "./runtime/client.ts"
+/** @internal TODO(U6): the Agent package moves to `useWorkflow()`, then remove these exports. */
+export { createWorkflow, getWorkflowRun } from "./runtime/client.ts"
 export { readRequestPayload, readValidatedPayload, validatePayload } from "./runtime/payload.ts"
 
 export type {
@@ -22,16 +24,21 @@ export type {
   OpenWorkflowDriverOptions,
   OpenWorkflowWorkerOptions,
   ResolvedWorkflowOptions,
+  StandardSchemaV1,
   VercelWorkflowDriverOptions,
+  WorkflowBatchItem,
+  WorkflowBatchResult,
+  WorkflowCapabilities,
+  WorkflowClient,
   WorkflowDefinition,
-  WorkflowDefinitionOptions,
   WorkflowDefinitionRegistry,
-  WorkflowCreateOptions,
   WorkflowDuration,
   WorkflowDurationUnit,
+  WorkflowEvent,
   WorkflowExecutionContext,
   WorkflowHandle,
   WorkflowHandler,
+  WorkflowHandleRun,
   WorkflowOptions,
   WorkflowModuleDriverOptions,
   WorkflowName,
@@ -43,21 +50,20 @@ export type {
   WorkflowRegistry,
   WorkflowRun,
   WorkflowRunError,
+  WorkflowRunEvent,
+  WorkflowRunName,
   WorkflowRunStep,
   WorkflowResult,
   WorkflowResultErrorCode,
   WorkflowRunStatus,
-  WorkflowSignal,
-  WorkflowSignalResult,
   WorkflowSharedOptions,
+  WorkflowStartArguments,
   WorkflowStepBackoff,
   WorkflowStepContext,
-  WorkflowStepFunction,
   WorkflowStepOptions,
   WorkflowStepRetries,
   WorkflowStep,
-  WorkflowStepRegistry,
-  WorkflowSteps,
   WorkflowStartDelay,
   WorkflowStartOptions,
+  WorkflowWaitForEventOptions,
 } from "./types.ts"

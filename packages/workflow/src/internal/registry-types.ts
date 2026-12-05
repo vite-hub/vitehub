@@ -1,8 +1,6 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { dirname, relative, resolve } from "pathe"
 
-import { toStepPropertyName } from "../runtime/execute.ts"
-
 import type { DiscoveredWorkflowDefinition } from "../types.ts"
 
 export const workflowTypesFile = ".vitehub/workflow.d.ts"
@@ -16,10 +14,7 @@ function importSpecifier(file: string, target: string): string {
   return path.startsWith(".") ? path : `./${path}`
 }
 
-/**
- * Types `startWorkflow()` with the name and payload of each Workflow Definition (`WorkflowRegistry`), and `steps` with
- * the step files of each folder Workflow (`WorkflowStepRegistry`).
- */
+/** Types `useWorkflow()` with the name, payload and result of each Workflow Definition (`WorkflowRegistry`). */
 export function createWorkflowTypes(file: string, definitions: DiscoveredWorkflowDefinition[], importBase = "@vite-hub/workflow"): string {
   const agentEntries = definitions.filter(isAgentWorkflow).map(definition => `    ${JSON.stringify(definition.name)}: unknown`)
   const standalone = definitions.filter(definition => !isAgentWorkflow(definition))
@@ -31,17 +26,6 @@ export function createWorkflowTypes(file: string, definitions: DiscoveredWorkflo
       `    ${JSON.stringify(definition.name)}: ${moduleType} extends { default: infer TDefault } ? TDefault : unknown`,
     ]
   })
-  const stepEntries = standalone.filter(definition => definition.steps?.length).flatMap((definition) => {
-    const directory = sourceFilePattern.test(definition.handler) ? dirname(definition.handler) : definition.handler
-    return [
-      `    ${JSON.stringify(definition.name)}: {`,
-      ...definition.steps!.flatMap(step => [
-        ...(javaScriptFilePattern.test(step) ? [`      ${ignoreJavaScriptTypes}`] : []),
-        `      ${JSON.stringify(toStepPropertyName(relative(directory, step)))}: typeof import(${JSON.stringify(importSpecifier(file, step))}).default`,
-      ]),
-      "    }",
-    ]
-  })
   return [
     `import ${JSON.stringify(importBase)}`,
     `declare module ${JSON.stringify(importBase)} {`,
@@ -49,9 +33,6 @@ export function createWorkflowTypes(file: string, definitions: DiscoveredWorkflo
     ...registryEntries,
     "  }",
     ...(agentEntries.length ? ["  interface AgentWorkflowRegistry {", ...agentEntries, "  }"] : []),
-    "  interface WorkflowStepRegistry {",
-    ...stepEntries,
-    "  }",
     "}",
     "",
   ].join("\n")
@@ -61,10 +42,7 @@ function isAgentWorkflow(definition: DiscoveredWorkflowDefinition): boolean {
   return definition.source === "agent-workflow" || definition.source === "agent-workflow-recovery"
 }
 
-/**
- * Writes `.vitehub/workflow.d.ts` when its contents change. Keep an empty declaration before the first
- * folder step so ViteHub's types entry can reference it throughout a development session.
- */
+/** Writes `.vitehub/workflow.d.ts` when its contents change. */
 export async function writeWorkflowTypes(root: string, definitions: DiscoveredWorkflowDefinition[], importBase = "@vite-hub/workflow"): Promise<void> {
   const file = resolve(root, workflowTypesFile)
   const contents = createWorkflowTypes(file, definitions, importBase)

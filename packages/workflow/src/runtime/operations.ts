@@ -6,7 +6,8 @@ import { getViteHubTestMode } from "@vite-hub/runtime/internal/test-mode"
 
 import { workflowErrorDiagnostics } from "../error-diagnostics.ts"
 import { resolveWorkflowOperationSupport } from "../results.ts"
-import { cancelWorkflow, getWorkflowRun, resumeWorkflow, startWorkflow } from "./client.ts"
+import { useWorkflow } from "./client.ts"
+import { unsupportedWorkflowOperation } from "../errors.ts"
 import { getWorkflowDevRecorder, workflowDevRunLimit } from "./dev-recorder.ts"
 import { cancelOpenWorkflowRun, findOpenWorkflowRuns, getOpenWorkflowRun, listOpenWorkflowRuns } from "./openworkflow.ts"
 import { toWorkflowRunError } from "./run-error.ts"
@@ -188,6 +189,8 @@ export interface WorkflowOperationResults {
 /**
  * Runs one Workflow operation in the runtime of the app, so it uses the same Workflow state and registry as the app.
  * It redacts credentials in run data and error messages. Failures are catalog errors with an HTTP `status`.
+ *
+ * TODO(U7): replace `workflow.resume` with a `workflow.sendEvent` operation. Signal tokens were removed.
  */
 export async function runWorkflowOperation<Name extends WorkflowOperationName>(operation: Name, input: WorkflowOperationInputs[Name]): Promise<WorkflowOperationResults[Name]> {
   const runtimeConfig = getWorkflowRuntimeConfig()
@@ -219,16 +222,13 @@ async function run(operation: WorkflowOperationName, input: WorkflowOperationInp
       const available = workflows.length ? ` Available Workflows: ${workflows.join(", ")}.` : " The Workflow registry of the runtime is empty."
       throw failure(workflowErrorDiagnostics.WORKFLOW_DEFINITION_NOT_FOUND({ available, workflow }))
     }
-    const [error, started] = await startWorkflow(workflow, payload)
+    const [error, started] = await useWorkflow(workflow).start(payload)
     if (error) throw error
     rememberRun(started.id, workflow)
     return { run: await toWorkflowRunView(started, workflow) }
   }
   if (operation === "resume") {
-    const { payload, token } = input as WorkflowOperationInputs["resume"]
-    const [error, signal] = await resumeWorkflow(token, payload)
-    if (error) throw error
-    return { signal: { id: signal.id, provider: signal.provider } }
+    throw unsupportedWorkflowOperation((getWorkflowRuntimeConfig() || undefined)?.driver ?? "vercel", "resume-signal")
   }
   const { runId, workflow: named } = input as WorkflowOperationInputs["get"]
   const config = getWorkflowRuntimeConfig()
@@ -280,7 +280,8 @@ async function inspectRuntimeRun(operation: "get" | "cancel", runId: string, nam
   if (!workflow) {
     throw failure(workflowErrorDiagnostics.WORKFLOW_RUN_UNKNOWN({ operation, runId, stored }))
   }
-  const [error, found] = operation === "get" ? await getWorkflowRun(workflow, runId) : await cancelWorkflow(workflow, runId)
+  const client = useWorkflow(workflow)
+  const [error, found] = operation === "get" ? await client.get(runId) : await client.cancel(runId)
   if (error) throw error
   return { run: await toWorkflowRunView(found, workflow) }
 }
