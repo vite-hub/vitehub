@@ -179,6 +179,20 @@ describe("Console media library", () => {
     await expect(media("list")).resolves.toMatchObject({ body: { value: { items: [] } } })
   })
 
+  it.each(["📷", "_vitehub"])("refuses filename %j before storing any file in the batch", async (filename) => {
+    await expect(uploadMany([{ file: file("cover.jpg", "cover") }, { file: file(filename, "invalid") }])).resolves.toMatchObject({ body: { code: "MEDIA_INPUT" }, status: 400 })
+    await expect(media("list")).resolves.toMatchObject({ body: { value: { items: [] } } })
+  })
+
+  it.each([undefined, ""])("keeps existing alt text %j unchanged on duplicate uploads", async (alt) => {
+    await upload({ file: file("original.txt", "original") })
+    if (alt !== undefined) await expect(storage.media.update("original.txt", { alt })).resolves.toMatchObject([undefined, { alt }])
+    await expect(uploadMany([{ alt: "New description", file: file("duplicate.txt", "original") }])).resolves.toMatchObject({ status: 200, body: { value: { uploads: [{ duplicate: true, file: { pathname: "original.txt" } }] } } })
+    const [error, record] = await storage.media.get("original.txt")
+    expect(error).toBeFalsy()
+    expect(record?.alt).toBe(alt)
+  })
+
   it("runs media.crop for a crop image, and refuses a file that is not an image", async () => {
     await upload({ file: file("a.txt", "a") })
     await media("update", { crops: { phone: { aspect: "9:16" } }, pathname: "a.txt" })

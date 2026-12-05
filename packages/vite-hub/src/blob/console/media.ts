@@ -507,15 +507,22 @@ export async function uploadConsoleMedia(input: ConsoleMediaUploadInput, access:
   if (total > maximumConsoleMediaUploadBytes) throw failure(413, "MEDIA_TOO_LARGE", `The files of one call must total less than ${maximumConsoleMediaUploadBytes / 1024 / 1024} MB. Send them in more calls.`)
   const rawFolder = folderPath(input.folder ?? "")
   const folder = rawFolder ? mediaPath(rawFolder, "folder") : ""
+  const entries = files.map((entry) => {
+    const name = fileName(entry.filename || "file")
+    if (isReservedPath(joinPath(folder, name))) throw failure(400, "MEDIA_INPUT", "The filename is reserved for ViteHub.")
+    return { entry, name }
+  })
   return await withUploadLock(context.storage, folder, async () => {
     const uploads: ConsoleMediaUpload[] = []
-    for (const entry of files) {
+    for (const { entry, name } of entries) {
       const file = uploadedFile(entry)
-      const target = await freePathname(context.storage, folder, fileName(file.name || "file"))
-      let record = await blobCall(() => context.storage.media.put(target, file, { dedupe: true, ...(file.type ? { contentType: file.type } : {}) }))
-      const duplicate = record.pathname !== target
-      if (entry.alt?.trim() && !record.alt) record = await blobCall(() => context.storage.media.update(record.pathname, { alt: entry.alt! }))
-      uploads.push({ duplicate, file: mediaFile(record) })
+      const target = await freePathname(context.storage, folder, name)
+      const record = await blobCall(() => context.storage.media.put(target, file, {
+        ...(entry.alt?.trim() ? { alt: entry.alt } : {}),
+        ...(file.type ? { contentType: file.type } : {}),
+        dedupe: true,
+      }))
+      uploads.push({ duplicate: record.pathname !== target, file: mediaFile(record) })
     }
     return { uploads }
   })

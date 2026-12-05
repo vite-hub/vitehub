@@ -142,7 +142,7 @@ Images from the `/` menu, or pasted or dropped into the body, go through the [me
 
 ### Upload media from an agent
 
-An agent that picks images for a document uploads them with `media.upload`, which the [Console MCP](/docs/console/mcp) runs. It is a write, so the agent calls it with `run_destructive_operation` and `confirm: true`, and the client asks you once for the whole batch.
+An agent that picks images for a document uploads them with `media.upload`, which the [Console MCP](/docs/console/mcp) runs. It is a write, so the agent calls it with `run_destructive_operation` and `confirm: true` after you agree. One confirmation covers the whole batch.
 
 ```json [Input]
 {
@@ -155,7 +155,7 @@ An agent that picks images for a document uploads them with `media.upload`, whic
 }
 ```
 
-- A call takes 1 to 20 files, and their total size stays under 32 MB. A hosted Console accepts 9 MiB per request, so send larger batches in more calls. The call checks all files before it stores any.
+- A call takes 1 to 20 files. The account MCP endpoint accepts at most 2 MiB for the whole JSON-RPC request, including the base64 data and metadata. This leaves less than 1.5 MiB for the original file bytes. Split larger batches into more calls. The operation checks all files before it stores any.
 - `alt` is optional. A file that the store already held keeps its own alt text.
 - The result is `{ uploads: [{ duplicate, file }] }`, in the order of the request. `file` is the media record with `pathname`, `url`, `size`, `width`, `height`, and `alt`. Use `pathname` in the document.
 - Names and duplicates work as in the library: names become URL-safe, an existing name gets `-2`, and identical bytes reuse the stored file.

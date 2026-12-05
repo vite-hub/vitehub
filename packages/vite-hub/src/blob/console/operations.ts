@@ -22,7 +22,7 @@ const mediaAction = defineConsoleOperation({
 })
 
 const mediaUpload = defineConsoleOperation({
-  description: "Upload up to 20 files, given as base64, to the media library of a Console section. The files of one call total at most 32 MB, and a hosted Console accepts 9 MiB. Each result has the file's pathname, public url, size, and media record.",
+  description: "Upload up to 20 files, given as base64, to the media library of a Console section. The app allows 32 MiB of file bytes. For MCP, the whole JSON-RPC request must fit in 2 MiB, including base64 and metadata, so file bytes must total less than 1.5 MiB. Each result has the file's pathname, public URL, size, and media record.",
   input: v.strictObject({
     files: v.pipe(v.array(v.strictObject({
       alt: optionalText,
