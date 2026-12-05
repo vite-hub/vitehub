@@ -20,7 +20,7 @@ With the evlog Nitro module, ViteHub primitives add their own fields to the wide
 | --- | --- | --- |
 | `database` | A request that calls a database, once its handler settles: `calls`, `ms`, `maxConcurrent` | [Database](/docs/database/server-api#see-database-work-on-each-request) |
 | `auth` | A sign-in, a Better Auth error, or a refusal of an Auth guard | [Auth](/docs/auth/server-api#see-auth-outcomes-on-each-request) |
-| `user` | A guard such as `requireAuth()` reads a session: `id`, and `role` when the user has one | [Auth](/docs/auth/server-api#see-auth-outcomes-on-each-request) |
+| `user` | A guard such as `requireAuth()` finds a signed-in user, or `requireCaller()` accepts an Agent's MCP access token: `id`, and `role` when the user has one | [Auth](/docs/auth/server-api#see-auth-outcomes-on-each-request) |
 | `session` | The same read, during an impersonation: `impersonatedBy` | [Auth](/docs/auth/server-api#see-auth-outcomes-on-each-request) |
 | `rateLimit` | A request that a Rate Limit refuses, or that it cannot check | [Rate Limit](/docs/rate-limit/server-api#see-refusals-on-each-request) |
 | `realtime` | A Realtime connection or document request that Realtime refuses | [Realtime](/docs/realtime/limits-and-errors#see-refusals-and-failures-in-logs) |
