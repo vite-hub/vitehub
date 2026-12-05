@@ -164,6 +164,11 @@ const serverPrimitives: SupportMatrixGroup = {
       "Uses the cache driver selected for the deployment host.",
       "Host driver",
     )),
+    featureRow("daemon", "Long-running server work", cell(
+      "package",
+      "ViteHub generates a Nitro startup plugin for Node servers.",
+      "Nitro plugin",
+    )),
     featureRow("database", "Named SQL databases", cell(
       "available",
       "Nuxt can wire one Cloudflare D1 host resource for Nuxt Content and Nitro.",

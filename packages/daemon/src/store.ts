@@ -1,6 +1,8 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 
+import { literal, number, object, optional, parse, string, union } from "valibot"
+
 import type { LeaseRecord } from "@vite-hub/runtime"
 
 /** The deployment-wide status of a Daemon, as its holder last wrote it. */
@@ -20,6 +22,17 @@ export interface DaemonRecord {
   /** When `vitehub daemon restart` asked the holder on another server to restart. */
   restartRequestedAt?: number
 }
+
+const daemonRecordSchema = object({
+  state: optional(string()),
+  holder: optional(string()),
+  status: union([literal("running"), literal("restarting"), literal("stopped")]),
+  startedAt: optional(number()),
+  heartbeatAt: optional(number()),
+  restarts: number(),
+  lastError: optional(object({ message: string(), at: number() })),
+  restartRequestedAt: optional(number()),
+})
 
 /** A change to a record. `null` clears a field. */
 export type DaemonRecordPatch = { [Key in keyof DaemonRecord]?: DaemonRecord[Key] | (Key extends "status" | "restarts" ? never : null) }
@@ -54,8 +67,7 @@ export function createFileDaemonStore(directory = resolve(daemonDataDirectory)):
   const file = (name: string) => join(directory, `${encodeURIComponent(name)}.json`)
   async function read(name: string): Promise<DaemonRecord | undefined> {
     try {
-      const value: DaemonRecord = JSON.parse(await readFile(file(name), "utf8"))
-      return value
+      return parse(daemonRecordSchema, JSON.parse(await readFile(file(name), "utf8")))
     }
     catch (error) {
       if (error instanceof Error && Reflect.get(error, "code") === "ENOENT") return undefined

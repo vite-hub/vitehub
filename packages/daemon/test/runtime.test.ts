@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -36,6 +36,11 @@ beforeEach(async () => {
 afterEach(async () => {
   await Promise.all(hosts.splice(0).map(started => started.stop()))
   await rm(directory, { force: true, recursive: true })
+})
+
+it("rejects a malformed Daemon record from disk", async () => {
+  await writeFile(join(directory, "reader.json"), '{"status":"running","restarts":"0"}')
+  await expect(store.read("reader")).rejects.toThrow()
 })
 
 describe("one holder", () => {

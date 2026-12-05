@@ -15,14 +15,14 @@ A file in `server/daemons/` or a `*.daemon.ts` file turns Daemons on. The path i
 ```ts
 // server/daemons/reader.ts
 import { defineDaemon } from "vite-hub/daemon";
+import { setInterval } from "node:timers/promises";
 
-export default defineDaemon<{ cursor: number }>({
-  async run({ signal, state, onStop }) {
-    const saved = await state.get();
-    const reader = openStream({ cursor: saved?.cursor, signal });
-    reader.on("batch", (batch) => state.set({ cursor: batch.cursor }));
-    onStop(() => reader.flush());
-    await reader.closed;
+export default defineDaemon<number>({
+  async run({ signal, state }) {
+    let count = (await state.get()) ?? 0;
+    for await (const _ of setInterval(60_000, undefined, { signal })) {
+      await state.set(++count);
+    }
   },
 });
 ```
