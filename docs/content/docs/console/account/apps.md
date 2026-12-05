@@ -1,6 +1,6 @@
 ---
 title: App operations
-description: The ViteHub MCP tools and `vitehub` CLI commands that do what the Console does for the apps of a team, such as list, link, check, unlink, rename, and move between teams.
+description: The ViteHub MCP tools and `vitehub` CLI commands for the apps of a team, such as list, link, check, unlink, rename, and move between teams.
 navigation: false
 ---
 

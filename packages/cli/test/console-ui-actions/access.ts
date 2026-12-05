@@ -2,7 +2,6 @@ import { browser } from "./reasons.ts"
 
 import type { ConsoleUiActions } from "./types.ts"
 
-/** The Console UI actions of site access and comments access. Replace `"pending"` with `{ operation }` when the operation exists. */
 export const accessUiActions: ConsoleUiActions = {
   "comments-invite-guest": "pending",
   "comments-open-page": { uiOnly: browser },

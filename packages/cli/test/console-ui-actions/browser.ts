@@ -2,7 +2,6 @@ import { appSide, browser, signIn } from "./reasons.ts"
 
 import type { ConsoleUiActions } from "./types.ts"
 
-/** The Console UI actions of the browser only: sign-in, theme, and the MCP client of the app. They have no account operation. */
 export const browserUiActions: ConsoleUiActions = {
   "mcp-client-call": { uiOnly: appSide },
   "mcp-client-connect": { uiOnly: appSide },

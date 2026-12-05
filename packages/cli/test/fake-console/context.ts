@@ -2,10 +2,8 @@ export interface FakeApp { id: string, teamId: string, url: string, label: strin
 
 export interface FakeConsoleOptions { role?: string, appKnowsKey?: boolean, unlinkResponse?: Response }
 
-/** One call of an operation that the fake Console answers. */
 export interface FakeCall {
   body: Record<string, string | boolean | undefined>
-  /** The origin of the request, such as `https://console.example.com`. */
   origin: string
   role: string
   options: FakeConsoleOptions
@@ -13,7 +11,6 @@ export interface FakeCall {
 
 export type FakeHandlers = Record<string, (call: FakeCall) => Response>
 
-/** The handlers of one group, and the state that the handlers keep for the test to read. */
 export interface FakeGroup<State extends object = object> {
   handlers: FakeHandlers
   state: State

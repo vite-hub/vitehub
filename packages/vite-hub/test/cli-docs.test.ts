@@ -136,7 +136,6 @@ describe("CLI documentation contract", () => {
     }
 
     const projectCommands = helpNames(rootHelp.output().split("Available namespaces:\n", 1)[0]!, "Project:");
-    // Each Console namespace with an operation is a project command. The ones without an operation yet are reserved only.
     const consoleCommands = [...new Set(consoleOperations.flatMap(({ cli }) => (cli ? [cli.namespace] : [])))];
     expect(projectCommands).toEqual(["init", "add", "remove", "update", "catalog", "status", "link", "unlink", "deploy", "deployments", "login", "logout", ...consoleCommands, "drain"]);
     expect(setupCommandNames).toEqual(expect.arrayContaining(["whoami", "apps", "teams", "members", "invitations", "keys", "mcp-connections", "account", "app-env", "access"]));

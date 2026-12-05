@@ -2,7 +2,6 @@ import { browser } from "./reasons.ts"
 
 import type { ConsoleUiActions } from "./types.ts"
 
-/** The Console UI actions of apps. Replace `"pending"` with `{ operation }` when the operation exists. */
 export const appsUiActions: ConsoleUiActions = {
   "app-check": { operation: "apps.check" },
   "app-copy-link": { uiOnly: browser },
