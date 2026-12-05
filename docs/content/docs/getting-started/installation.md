@@ -38,18 +38,12 @@ Use these steps to add ViteHub to an app that you already have, or to see each s
 
 ::tabs{sync="framework"}
 :::tabs-item{label="Nuxt"}
-In your Nuxt 4.7 or Nuxt 5 app, install ViteHub, H3, and Valibot for request validation. The tutorials import H3 helpers explicitly.
+In your Nuxt 4.7 or Nuxt 5 app, install ViteHub, H3, and Valibot for request validation.
 
-For Nuxt 4.7, use ViteHub 0.5.1 or newer. ViteHub 0.5.0 stops on Nuxt 4.7.
-
-```bash pm [commands/install-nuxt-47]
-pnpm add 'vite-hub@>=0.5.1 <1' h3@^2.0.8 valibot
-```
-
-For Nuxt 5, install ViteHub from npm without a minimum version:
+Use the latest release for both Nuxt versions. The tutorials require a release that exports `vite-hub/server`.
 
 ```bash pm [commands/install-nuxt]
-pnpm add vite-hub h3@^2.0.8 valibot
+pnpm add vite-hub@latest h3@^2.0.8 valibot
 ```
 
 Add `vite-hub/nuxt` to `nuxt.config.ts` and put its options under `vitehub`. Keep your other options.
@@ -326,7 +320,7 @@ Do not commit `.vitehub`, `.output`, `.nuxt`, `node_modules`, or `.env`. Local d
 
 ## Install one package without `vite-hub`
 
-To build a library or wire the server yourself, install individual `@vite-hub/*` packages. For example, `@vite-hub/kv` exports `hubKV()` from `@vite-hub/kv/vite`. You then own the server entry and host setup. The tutorials do not use this path. Read the package README for it.
+To build a library or wire the server yourself, install individual `@vite-hub/*` packages. You then own the server entry and host setup. The tutorials do not use this path. Read the package README for it.
 
 This install is smaller. For a Blob and Queue app with Nitro, H3, and Vite, using pnpm 12 on Linux:
 

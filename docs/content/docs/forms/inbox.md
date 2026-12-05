@@ -118,7 +118,7 @@ export async function listAllContactMessages() {
 When a client sends `_page` and `_anchor`, the submission stores `page` (the app path) and `anchor` (`{ selector, exact, prefix, suffix }`). The shape matches a [Comments](/docs/comments) text anchor, so `resolveAnchor()` from `@vite-hub/comments/client` locates the exact text on the page again:
 
 ```ts [app/lib/highlight-anchor.ts]
-import { resolveAnchor } from '@vite-hub/comments/client'
+import { resolveAnchor } from 'vite-hub/comments/client'
 import type { FormAnchor } from 'vite-hub/forms/client'
 
 export function locateFeedback(anchor: FormAnchor) {

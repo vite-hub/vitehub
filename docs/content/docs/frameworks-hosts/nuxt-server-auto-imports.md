@@ -12,17 +12,17 @@ Server auto-imports are off by default, as they are for the Nitro and H3
 helpers. On Nuxt 4.7, they are on by default. See
 [Turn server auto-imports on](#turn-server-auto-imports-on).
 
-This route imports H3 helpers from Nitro 3. Nuxt 5 includes Nitro 3. On Nuxt 4.7, install `nitro` as shown in [Installation](/docs/getting-started/installation).
+This route imports H3 helpers from `vite-hub/server`, which re-exports Nitro 3. Nuxt 5 includes Nitro 3. On Nuxt 4.7, install `nitro` as shown in [Installation](/docs/getting-started/installation).
 
 ```ts [server/api/welcome.post.ts] fragment
 import { kv } from 'vite-hub/kv'
 import { sendQueue } from 'vite-hub/queue'
-import { createError, defineEventHandler, readBody } from 'nitro/h3'
+import { defineEventHandler, HTTPError, readBody } from 'vite-hub/server'
 
 export default defineEventHandler(async (event) => {
   const body = await readBody<{ email?: unknown }>(event)
   const email = typeof body?.email === 'string' ? body.email.trim() : ''
-  if (!email) throw createError({ status: 400, message: 'Email is required.' })
+  if (!email) throw new HTTPError({ status: 400, message: 'Email is required.' })
   const [queueError] = await sendQueue('welcome-email', { email })
   if (queueError) throw queueError
   try {
@@ -74,7 +74,7 @@ auto-imports without the switch.
 export default defineEventHandler(async (event) => {
   const body = await readBody<{ email?: unknown }>(event)
   const email = typeof body?.email === 'string' ? body.email.trim() : ''
-  if (!email) throw createError({ status: 400, message: 'Email is required.' })
+  if (!email) throw createError({ statusCode: 400, statusMessage: 'Email is required.' })
   const [queueError] = await sendQueue('welcome-email', { email })
   if (queueError) throw queueError
   try {

@@ -15,9 +15,9 @@ provider or are not available.
 
 | Surface | Current contract |
 | --- | --- |
-| Blob | `hubBlob()` selects the `netlify-blobs` driver when the build reports Netlify hosting. Your code still uses `vite-hub/blob`. |
-| Agent routes | `hubAgent()` writes one `vitehub-agent` function when hosted Agent Definitions exist. It mounts the standard chat dispatcher and webhook route. Route-enabled Channels pick which Agents answer chat requests. `routes.discordGateway` stays explicit. |
-| Static schedules | `hubSchedule()` writes one scheduled Netlify function per static Schedule Definition. |
+| Blob | `vitehub({ blob })` selects the `netlify-blobs` driver when the build reports Netlify hosting. Your code still uses `vite-hub/blob`. |
+| Agent routes | When Agent is on, `vitehub()` writes one `vitehub-agent` function when hosted Agent Definitions exist. It mounts the standard chat dispatcher and webhook route. Route-enabled Channels pick which Agents answer chat requests. `routes.discordGateway` stays explicit. |
+| Static schedules | `vitehub({ schedule })` writes one scheduled Netlify function per static Schedule Definition. |
 | Local proof | Pull-request CI runs a real-project fixture through Netlify CLI. |
 
 The Agent function goes to `.netlify/v1/functions`, and its source wrapper to `.vitehub/agent/netlify-function.mjs`. Both are Provider Output (generated host files), not public imports.

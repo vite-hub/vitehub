@@ -59,7 +59,7 @@ const markdown = ref("# Release notes\n");
 ```
 
 ```ts [server/api/uploads.post.ts]
-import { defineEventHandler } from "nitro/h3";
+import { defineEventHandler } from "vite-hub/server";
 import { blob } from "vite-hub/blob";
 
 // Check who may upload before this call

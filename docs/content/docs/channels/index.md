@@ -63,7 +63,7 @@ export default defineAgent({
 ```
 
 ```ts [server/api/deploys.post.ts] fragment
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import { useChannel } from 'vite-hub/channels/server'
 
 export default defineEventHandler(async () => {

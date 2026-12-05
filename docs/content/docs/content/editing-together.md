@@ -48,7 +48,7 @@ Without the table, `content.sessions` throws `CONTENT_R0012` with this fix. Save
 A session is a token you make per tab or client, such as `crypto.randomUUID()`, not per user. Two tabs of one person are two sessions, so the second tab sees the first one's lease and does not overwrite it.
 
 ```ts [server/api/editor/session.post.ts]
-import { defineEventHandler, readValidatedBody } from 'nitro/h3'
+import { defineEventHandler, readValidatedBody } from 'vite-hub/server'
 import * as v from 'valibot'
 import content from '../../content'
 

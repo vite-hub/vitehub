@@ -7,33 +7,29 @@
   <img alt="Vite" src="https://img.shields.io/static/v1?label=Vite&amp;message=discovery&amp;color=blue">
 </p>
 
-`@vite-hub/realtime` synchronizes TipTap editors through Yjs while a ViteHub Workspace owns the canonical Markdown files. Use the package directly when you compose ViteHub's modular Vite integrations. Use [`vite-hub`](https://www.npmjs.com/package/vite-hub) when you want the combined distribution.
+`@vite-hub/realtime` synchronizes TipTap editors through Yjs while a ViteHub Workspace owns the canonical Markdown files. Apps turn it on with `vitehub({ realtime })` from [`vite-hub`](https://www.npmjs.com/package/vite-hub).
 
 Realtime is for collaborative documents, presence, explicit Workspace checkpoints, and requests from the server to one browser in a room. It is not a general-purpose WebSocket or event-broadcasting API.
 
 ## Install
 
 ```sh
-pnpm add @vite-hub/realtime @vite-hub/workspace @tiptap/vue-3 drizzle-orm@1.0.0-rc.6 h3 nitro vite vue
+pnpm add vite-hub @vite-hub/realtime @vite-hub/workspace @tiptap/vue-3 drizzle-orm@1.0.0-rc.6 h3 nitro vite vue
 ```
 
 ViteHub Realtime requires Node.js 24.15 or newer. The published client adapter is for Vue. The package declares `vite` and `vue` as optional peers so server-only integrations do not install unused framework tooling; this walkthrough uses both. It also declares `drizzle-orm` as a peer: Realtime depends on Auth, and Auth uses the app's copy of Drizzle.
 
 ## Connect one document
 
-Register Workspace before Realtime. This local setup keeps both the room and its Workspace in memory.
+This local setup keeps both the room and its Workspace in memory.
 
 ```ts
 // vite.config.ts
-import { hubRealtime } from "@vite-hub/realtime/vite"
-import { hubWorkspace } from "@vite-hub/workspace/vite"
+import { vitehub } from "vite-hub"
 import { defineConfig } from "vite"
 
 export default defineConfig({
-  plugins: [
-    hubWorkspace(),
-    hubRealtime({ driver: "memory" }),
-  ],
+  plugins: [vitehub({ workspace: true, realtime: { driver: "memory" } })],
 })
 ```
 
@@ -175,7 +171,7 @@ For `scope: "user"`, pass `{ user: "user-id" }` or `{ user: ["first-id", "second
 - Durable rooms do not make Workspace files durable. Production checkpoints need a durable Workspace Store with conditional writes; memory Workspace Stores are rejected for durable checkpoints.
 - Each Realtime Definition must set `authorize: true`, `authorize()`, or `access: "public"`. Otherwise the server rejects it with `REALTIME_MISSING_ACCESS`. `authorize()` allows only when it returns `true`; `undefined` and `false` deny. It also runs for signed-out callers, with `user: null`. Without `identify()`, its `user` has the same fields and values as the `user` of `requireAuth(event)`, such as `role` and `image: null`. With `identify()`, the callback gets its result unchanged and types it as `RealtimeUser`. Narrow extra fields before you use them. Presence, room holds, and checkpoints get only `id`, `name`, `email`, and `image`. `authorize: true` needs ViteHub Auth or `identify()`; it verifies the user and replaces client-supplied presence identity. `access: "public"` lets each person read and write each Realtime. Presence in a public definition is untrusted and must not authorize application actions.
 - Requests with an `Origin` other than the app's get 403 on each definition, unless `origins()` accepts the origin.
-- Other packages can contribute definitions through `hubRealtime({ contribute })`, such as Content live editing. Realtime adds them only when the build has a Realtime driver and leaves them out without an error otherwise. A file in `server/realtime` with the same name wins.
+- Other packages, such as Content live editing, can contribute definitions. Realtime adds them only when the build has a Realtime driver and leaves them out without an error otherwise. A file in `server/realtime` with the same name wins.
 - Realtime routes follow the app base, including a Nuxt `app.baseURL`. With Vite `base: "/portal/"`, connections use `/portal/_vitehub/realtime/**`; Nitro's own `baseURL` is counted once.
 - `refreshRealtimeDocument(definition, id)` tells an open room that its stored copy changed outside it. Document adapters may implement `hold()` and `release()` to keep a lease while writers are in a room.
 - One WebSocket message is limited to 1 MiB. Document state and awareness state are each limited to 8 MiB per room, and one peer can own at most 1,024 awareness clients.
@@ -190,7 +186,7 @@ With the evlog Nitro module registered, a refused connection, save, checkpoint, 
 | Import | Purpose |
 | --- | --- |
 | `@vite-hub/realtime` | `defineRealtime()` and portable Realtime types. |
-| `@vite-hub/realtime/vite` | `hubRealtime()` definition discovery and generated server wiring. |
+| `@vite-hub/realtime/vite` | `hubRealtime()`, the plugin that `vitehub({ realtime })` adds. It discovers definitions and generates the server wiring. It is for `vitehub()` and library authors. An app that adds it to `plugins` gets Doctor rule [VHUB0040](https://vitehub.dev/docs/reference/doctor-rules#vhub0040). |
 | `@vite-hub/realtime/vue` | `useRealtimeTiptap()` for Vue, TipTap, presence, status, and checkpoints. |
 | `@vite-hub/realtime/agent` | `agentRealtime`, the handle that ViteHub passes to the Agent `page()` Capability. Apps do not import it. |
 | `@vite-hub/realtime/client` | `connectRealtimeRoom()` to share presence without an editor, in any framework. |

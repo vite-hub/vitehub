@@ -7,16 +7,16 @@
 
 `@vite-hub/queue` discovers background job handlers during a Vite build and connects `sendQueue()` to Cloudflare Queues, Vercel Queues, or a Node server that runs the jobs from Postgres or from local files. In `vite dev`, every app runs its jobs in the dev server, so you can test a handler without an account. A successful enqueue means the provider accepted the job. It does not mean the handler finished.
 
-Applications that already use the `vite-hub` framework distribution should enable Queue in `vitehub()` and import from `vite-hub/queue`. Install this owner package directly when you are building a custom composition, another framework integration, or package-level tooling. The [Queue guide](https://vitehub.dev/docs/queue) covers the framework-distribution setup.
+Apps turn on Queue in `vitehub()` and import from `vite-hub/queue`. The [Queue guide](https://vitehub.dev/docs/queue) covers that setup.
 
-## Install the owner package
+## Install
 
 ```sh
-pnpm add @vite-hub/queue
-pnpm add -D @vite-hub/cli vite
+pnpm add vite-hub @vite-hub/queue
+pnpm add -D vite
 ```
 
-The package requires Node.js 24.15 or newer. Vite is an optional peer dependency and is required for definition discovery and provider output. The ViteHub CLI provides the `vitehub provision` command used by the host guides.
+The package requires Node.js 24.15 or newer. Vite is an optional peer dependency and is required for definition discovery and provider output. The `vitehub` CLI, which `vite-hub` installs, provides the `vitehub provision` command used by the host guides.
 
 For Vercel Queues, also install the provider package and the ambient types used by generated functions:
 
@@ -45,31 +45,28 @@ export default defineQueue<{ email: string }>({
 Enqueue it by its discovered name:
 
 ```ts
-// src/server.ts
-import { sendQueue } from "@vite-hub/queue";
+// server/api/welcome.post.ts
+import { sendQueue } from "vite-hub/queue";
+import { defineEventHandler, readBody } from "vite-hub/server";
 
-export async function enqueueWelcomeEmail(email: string) {
-  const [error, result] = await sendQueue("welcome-email", { email });
+export default defineEventHandler(async (event) => {
+  const body = await readBody<{ email?: string }>(event);
+  if (!body?.email) return new Response("Missing email", { status: 400 });
+  const [error, result] = await sendQueue("welcome-email", { email: body.email });
   if (error) throw error;
   return result;
-}
-
-export default function handleRequest() {
-  return new Response("Queue producer ready");
-}
+});
 ```
 
-Register the Vite integration with the Nitro Vite plugin. Nitro is the only host output:
+Turn Queue on in `vitehub()`. Nitro is the only host output:
 
 ```ts
 // vite.config.ts
-import { hubQueue } from "@vite-hub/queue/vite";
-import { nitro } from "nitro/vite";
+import { vitehub } from "vite-hub";
 import { defineConfig } from "vite";
 
 export default defineConfig({
-  nitro: { preset: "cloudflare-module", serverEntry: "./src/server.ts" },
-  plugins: [hubQueue({ driver: "cloudflare" }), nitro()],
+  plugins: [vitehub({ host: "cloudflare", queue: { driver: "cloudflare" } })],
 });
 ```
 
@@ -92,7 +89,7 @@ That build proves discovery and generated output only. In the built Worker, `sen
 | Local      | One Node server runs the jobs: `node .output/server/index.mjs`, Docker, or a WebContainer               | A Nitro plugin that runs stored jobs in the server process         | `delay`, `idempotencyKey`                                      |
 | Postgres   | One or more Node servers share a Postgres database                                                    | A Nitro plugin that starts workers in each server process           | `delay`, `idempotencyKey`, `transaction`                       |
 
-The ViteHub framework host selects Cloudflare for `host: "cloudflare"` and Vercel for `host: "vercel"`. For `host: "node"` and a Nitro `node-server` preset, it selects the postgres driver when the app has a Postgres Default Database, else the local driver. `vitehub({ queue: { driver: "postgres" } })` or `{ driver: "local" }` picks one on Node. Set `driver` explicitly when host inference would be ambiguous. Netlify cannot infer one. ViteHub provides no Queue driver for Deno. Check the [runtime and host support matrix](https://vitehub.dev/docs/frameworks-hosts/support-matrix) before choosing a deployment target.
+The ViteHub framework host selects Cloudflare for `host: "cloudflare"` and Vercel for `host: "vercel"`. For `host: "node"` and a Nitro `node-server` preset, it selects the postgres driver when the app has a Postgres Default Database, else the local driver. `vitehub({ queue: { driver: "postgres" } })` or `{ driver: "local" }` picks one on Node. The `cloudflare` and `vercel` drivers work only on their own host, because their Queues deliver jobs only to that platform. ViteHub provides no Queue driver for Netlify or Deno, so `vitehub({ queue })` fails there, also with `driver`. Set `queue: false` on those hosts. Check the [runtime and host support matrix](https://vitehub.dev/docs/frameworks-hosts/support-matrix) before choosing a deployment target.
 
 Cloudflare needs a concrete request-scoped binding at runtime. Its generated queue resources can be created through the ViteHub Cloudflare provision step when the required account credentials are present. Cloudflare rejects Vercel-only options such as `idempotencyKey`, `region`, and `retention`.
 
@@ -104,17 +101,15 @@ The local provider stores each accepted job as a file in `.vitehub/data/queue`, 
 
 ```ts
 // vite.config.ts
-import { nitro } from "nitro/vite"
-import { hubQueue } from "@vite-hub/queue/vite"
+import { vitehub } from "vite-hub"
 import { defineConfig } from "vite"
 
 export default defineConfig({
-  nitro: { preset: "node-server", serverEntry: "./src/server.ts" },
-  plugins: [hubQueue(), nitro()],
+  plugins: [vitehub({ host: "node", queue: true })],
 })
 ```
 
-`hubQueue({ driver: "local", base: "data/queue" })` selects it explicitly and changes the directory.
+`vitehub({ queue: { driver: "local", base: "data/queue" } })` selects it explicitly and changes the directory.
 
 Direct clients from `createQueueClient()` always redact plain handler errors. They cannot share a directory with the generated dev engine, which reports error details: that fails with `QUEUE_LOCAL_MODE_MISMATCH`. Use `useQueue()` in the dev server, or give the direct client a separate `base` directory.
 
@@ -135,13 +130,11 @@ The postgres driver keeps the jobs in the `vitehub_queue_jobs` table, and every 
 
 ```ts
 // vite.config.ts
-import { hubQueue } from "@vite-hub/queue/vite"
-import { nitro } from "nitro/vite"
+import { vitehub } from "vite-hub"
 import { defineConfig } from "vite"
 
 export default defineConfig({
-  nitro: { preset: "node-server", serverEntry: "./src/server.ts" },
-  plugins: [hubQueue({ driver: "postgres" }), nitro()],
+  plugins: [vitehub({ host: "node", queue: { driver: "postgres" } })],
 })
 ```
 
@@ -250,7 +243,7 @@ export function webhooks(): Plugin & QueueContributingPlugin {
 | Import                           | Purpose                                                                             |
 | -------------------------------- | ----------------------------------------------------------------------------------- |
 | `@vite-hub/queue`                | Queue Definitions, enqueue helpers, direct clients, host adapters, and public types |
-| `@vite-hub/queue/vite`           | Vite discovery and Cloudflare, Vercel, local, or postgres Nitro configuration       |
+| `@vite-hub/queue/vite`           | `hubQueue()`, the plugin that `vitehub({ queue })` adds. It is for `vitehub()` and library authors. An app that adds it to `plugins` gets Doctor rule [VHUB0040](https://vitehub.dev/docs/reference/doctor-rules#vhub0040). |
 | `@vite-hub/queue/runtime/hosted` | Advanced hosted Vercel callback adapter                                             |
 
 `@vite-hub/queue/internal/*` exists for generated framework integration. Application code should not import it.

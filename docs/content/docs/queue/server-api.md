@@ -23,7 +23,7 @@ Set `queue: true` in your ViteHub config, then import from `vite-hub/queue`. Rou
 | `ViteHubError` and `getViteHubErrorShape` from `vite-hub/runtime` | Throw app failures from a handler and read their code. |
 | `handleHostedVercelQueueCallback` from `@vite-hub/queue/runtime/hosted` | Host helper for generated output. Install `@vercel/functions` if you import the Vercel runtime. |
 
-`vite-hub/queue` also exports the option, client, job, provider, registry, and result types. `@vite-hub/queue` has the same APIs for owner packages, with `hubQueue` from `@vite-hub/queue/vite`. `vite-hub` sets these up for apps. Nuxt apps use `vite-hub/nuxt`. Generated output imports the Queue runtime modules by file path. They are not package exports.
+`vite-hub/queue` also exports the option, client, job, provider, registry, and result types. `@vite-hub/queue` has the same APIs for owner packages. Its `@vite-hub/queue/vite` path exports the plugin that `vitehub({ queue })` adds. `vite-hub` sets these up for apps. Nuxt apps use `vite-hub/nuxt`. Generated output imports the Queue runtime modules by file path. They are not package exports.
 
 ## Queue job
 
@@ -143,7 +143,7 @@ Error codes and details are public. Keep credentials, provider responses, and pr
 Call `sendQueue()` in server code, with the payload and the options as separate arguments. This example delays delivery by 60 seconds on any provider.
 
 ```ts [server/api/signup.post.ts]
-import { defineEventHandler, HTTPError, readBody } from 'nitro/h3'
+import { defineEventHandler, HTTPError, readBody } from 'vite-hub/server'
 import { sendQueue } from 'vite-hub/queue'
 
 export default defineEventHandler(async (event) => {
@@ -220,7 +220,7 @@ Postgres only. The app needs `driver: 'postgres'`. See [Postgres delivery](/docs
 Pass `transaction` when a job must exist only if your own rows are saved:
 
 ```ts [server/api/orders.post.ts] fragment
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import { useDatabase } from 'vite-hub/database'
 import { sendQueue } from 'vite-hub/queue'
 

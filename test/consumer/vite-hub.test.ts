@@ -188,6 +188,71 @@ export default defineEval({
     }
   }, 120_000)
 
+  it("serves vite-hub/server routes in packed Vite and Nuxt apps that do not install h3", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vite-hub-server-consumer-"))
+    const packDir = join(root, "packs")
+    const route = `
+      import { defineHandler, HTTPError } from "vite-hub/server"
+
+      export default defineHandler((event) => {
+        throw new HTTPError({ status: 404, message: \`Note \${event.context.params?.id} not found\` })
+      })
+    `
+    async function expectNotFound(appDir: string) {
+      expect(existsSync(join(appDir, "node_modules/h3")), "the app must not install h3").toBe(false)
+      await withNodeServer(join(appDir, ".output/server/index.mjs"), appDir, async (origin) => {
+        const response = await fetch(`${origin}/api/notes/42`)
+        expect(response.status).toBe(404)
+        expect(await response.text()).toContain("Note 42 not found")
+      })
+    }
+
+    try {
+      await mkdir(packDir, { recursive: true })
+      const specs = await packWorkspacePackages(packDir, new Set(["vite-hub"]))
+
+      const viteApp = join(root, "vite")
+      await mkdir(join(viteApp, "server/api/notes"), { recursive: true })
+      await Promise.all([
+        writeFile(join(viteApp, "vite.config.ts"), "import { defineConfig } from \"vite\"\nimport { vitehub } from \"vite-hub\"\n\nexport default defineConfig({ plugins: [vitehub()] })\n"),
+        writeFile(join(viteApp, "server/api/notes/[id].get.ts"), route),
+        writeFile(join(viteApp, "package.json"), JSON.stringify({
+          dependencies: { nitro: "3.0.261103-rc", vite: "8.3.5", "vite-hub": specs["vite-hub"] },
+          private: true,
+          type: "module",
+        })),
+        writeFile(join(viteApp, "pnpm-workspace.yaml"), workspaceConfig(specs)),
+      ])
+      await installApp(viteApp, "--strict-peer-dependencies")
+      await run("pnpm", ["exec", "vite", "build"], viteApp)
+      await expectNotFound(viteApp)
+
+      const nuxtApp = join(root, "nuxt")
+      await mkdir(join(nuxtApp, "server/api/notes"), { recursive: true })
+      await mkdir(join(nuxtApp, "app"), { recursive: true })
+      await Promise.all([
+        writeFile(join(nuxtApp, "app/app.vue"), "<template><main>vite-hub/server</main></template>\n"),
+        writeFile(join(nuxtApp, "nuxt.config.ts"), `export default defineNuxtConfig({ modules: ["vite-hub/nuxt"], nitro: { preset: "node-server" }, vitehub: { agent: false, host: "node" } })\n`),
+        writeFile(join(nuxtApp, "server/api/notes/[id].get.ts"), route),
+        writeFile(join(nuxtApp, "package.json"), JSON.stringify({
+          dependencies: { ...consumerNuxt.dependencies, vite: consumerNuxt.overrides.vite, "vite-hub": specs["vite-hub"] },
+          devDependencies: consumerNuxt.devDependencies,
+          packageManager: "pnpm@10.33.0",
+          private: true,
+          type: "module",
+        }, null, 2)),
+        writeFile(join(nuxtApp, "pnpm-workspace.yaml"), workspaceConfig(specs, { "oxc-parser": "0.140.0", ...consumerNuxt.overrides })),
+      ])
+      await installApp(nuxtApp, "--no-strict-peer-dependencies")
+      const build = await run("pnpm", ["exec", "nuxt", "build"], nuxtApp, { ...process.env, CI: "1", NO_COLOR: "1", NUXT_TELEMETRY_DISABLED: "1" })
+      expect(`${build.stdout}${build.stderr}`, "a bare h3 import turns on the Nitro 2 layer of Nuxt 5").not.toContain("B9003")
+      await expectNotFound(nuxtApp)
+    }
+    finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  }, 900_000)
+
   it("serves the local KV tutorial without installing unstorage in the app", async () => {
     const root = await mkdtemp(join(tmpdir(), "vite-hub-kv-consumer-"))
     const appDir = join(root, "app")

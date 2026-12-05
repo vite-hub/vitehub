@@ -200,6 +200,7 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
         await tx`create unique index if not exists ${sql(`${table}_idempotency`)} on ${t} (queue, idempotency_key) where idempotency_key is not null and status <> 'dead'`
         await tx`create index if not exists ${sql(`${table}_due`)} on ${t} (queue, run_at) where status <> 'dead'`
         await tx`create index if not exists ${sql(`${table}_message`)} on ${t} (message_id)`
+        await tx`create index if not exists ${sql(`${table}_listing`)} on ${t} (created_at desc, id desc)`
       })
     })().catch((error: unknown) => {
       ready = undefined

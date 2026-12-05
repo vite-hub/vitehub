@@ -16,7 +16,7 @@ const spec: CodeResultSpec = {
     },
     {
       "path": "server/api/greeting.ts",
-      "code": "import { defineEventHandler, getQuery } from 'nitro/h3'\nimport { getLocale, plural, t } from 'vite-hub/i18n'\n\n// No event to pass: `t` reads the locale of this request.\nexport default defineEventHandler((event) => {\n  const count = Number(getQuery(event).count ?? 1)\n  return {\n    locale: getLocale(),\n    message: t`Payment received`,\n    items: plural(count, { one: '# item', other: '# items' }),\n  }\n})"
+      "code": "import { defineEventHandler, getQuery } from 'vite-hub/server'\nimport { getLocale, plural, t } from 'vite-hub/i18n'\n\n// No event to pass: `t` reads the locale of this request.\nexport default defineEventHandler((event) => {\n  const count = Number(getQuery(event).count ?? 1)\n  return {\n    locale: getLocale(),\n    message: t`Payment received`,\n    items: plural(count, { one: '# item', other: '# items' }),\n  }\n})"
     }
   ],
   "code": [

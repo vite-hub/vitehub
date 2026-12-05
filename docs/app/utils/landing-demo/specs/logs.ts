@@ -8,12 +8,11 @@ const spec: CodeResultSpec = {
   "files": [
     {
       "path": "server/api/status.get.ts",
-      "code": "import { useLogger } from 'evlog/nitro/v3'\nimport { defineHandler } from 'nitro/h3'\n\nexport default defineHandler((event) => {\n  useLogger(event).set({ message: 'Status checked', deployment: { environment: 'development' } })\n  return { ok: true }\n})"
+      "code": "import { useLogger } from 'evlog/nitro/v3'\nimport { defineHandler } from 'vite-hub/server'\n\nexport default defineHandler((event) => {\n  useLogger(event).set({ message: 'Status checked', deployment: { environment: 'development' } })\n  return { ok: true }\n})"
     }
   ],
   "config": {
     "nuxt": "export default defineNuxtConfig({\n  modules: ['vite-hub/nuxt'],\n  vitehub: { logs: { source: './server/logs.ts' } },\n  $development: {\n    vitehub: { logs: true },\n  },\n})",
-    "nitro": "import { nitro } from 'nitro/vite'\nimport { defineConfig } from 'vite'\nimport { vitehub } from 'vite-hub'\n\nexport default defineConfig(({ command }) => ({\n  plugins: [\n    vitehub({\n      logs: command === 'serve' ? true : { source: './server/logs.ts' },\n    }),\n    nitro(),\n  ],\n}))",
     "vite": "import { defineConfig } from 'vite'\nimport { vitehub } from 'vite-hub'\n\nexport default defineConfig(({ command }) => ({\n  plugins: [\n    vitehub({\n      logs: command === 'serve' ? true : { source: './server/logs.ts' },\n    }),\n  ],\n}))"
   },
   "code": [

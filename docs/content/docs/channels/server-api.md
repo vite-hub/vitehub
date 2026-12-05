@@ -47,7 +47,7 @@ Clients share one definition load per runtime registry. A failed load retries on
 `useChannel(name)` first looks for `server/channels/<name>.ts`. When no file has the name, it uses the Channel that an Agent defines inline under that name, such as `defineAgent({ channels: { slack: slack() } })`. Two Agents cannot define the same inline name. If neither exists, `send()` returns `CHANNEL_DEFINITION_FAILED`. The Agent plugin writes the inline names to `.vitehub/types/agents.d.ts`, so `useChannel('slack')` type checks with the Chat SDK send options.
 
 ```ts [server/api/build-finished.post.ts]
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import { useChannel } from 'vite-hub/channels/server'
 
 export default defineEventHandler(async () => {
