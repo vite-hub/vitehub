@@ -101,11 +101,11 @@ A queue file threw when it loaded. `error.cause` holds the import error.
 
 ### QUEUE_DEFINITION_NOT_FOUND
 
-No queue has this name, or a Cloudflare queue maps to no Queue Definition. `error.why` names the queue only when the name is a safe identifier. The generated server output loads the queues, so a script outside it, or an app built without Queue, finds none. In Vitest, with `hubQueue(false)`, `sendQueue()` reports [`QUEUE_DISABLED`](#queue_disabled) instead.
+No queue has this name, or a Cloudflare queue maps to no Queue Definition. `error.why` names the queue only when the name is a safe identifier. The generated server output loads the queues, so a script outside it, or an app built without Queue, finds none. In Vitest, with `queue: false`, `sendQueue()` reports [`QUEUE_DISABLED`](#queue_disabled) instead.
 
 ### QUEUE_DISABLED
 
-The Queue config that this runtime installed is `false`. The generated Vitest setup installs `false` when `hubQueue()` gets `false`, or when `queue.driver` does not match the host. A dev or built server registers no Queue runtime in these cases, so Queue calls throw [`QUEUE_DEFINITION_NOT_FOUND`](#queue_definition_not_found) there.
+The Queue config that this runtime installed is `false`. The generated Vitest setup installs `false` when `queue` is `false`. A dev or built server registers no Queue runtime in these cases, so Queue calls throw [`QUEUE_DEFINITION_NOT_FOUND`](#queue_definition_not_found) there.
 
 ### QUEUE_INVALID_BINDING
 
@@ -145,7 +145,7 @@ The generated runtime got another driver. Set `queue.driver` to match the deploy
 
 ### QUEUE_RUNTIME_NOT_INSTALLED
 
-The Queue runtime is not installed yet. The generated server plugin installs it when the server starts. A client from `useQueue()` can exist before that, but its `provider`, `send()` and `sendBatch()` throw this error until then. Use them inside a request handler or a hook, not at the top level of a module or a Nitro plugin. If the error stays, set `queue` in `vitehub()`, or add `hubQueue()` to the Vite plugins when you use `@vite-hub/queue` alone. Then build and run the built server.
+The Queue runtime is not installed yet. The generated server plugin installs it when the server starts. A client from `useQueue()` can exist before that, but its `provider`, `send()` and `sendBatch()` throw this error until then. Use them inside a request handler or a hook, not at the top level of a module or a Nitro plugin. If the error stays, set `queue` in `vitehub()`. Then build and run the built server.
 
 ### QUEUE_VERCEL_SDK_INVALID
 
@@ -171,7 +171,7 @@ Queue files changed after Vite resolved the config. Generate them before that.
 
 ### QUEUE_INVALID_CONFIG
 
-In `vitehub()`, set `queue: true` for the default driver, `queue: { driver: 'cloudflare' }` to choose a driver, or `queue: false` to turn Queue off. In a standalone app, call `hubQueue()` for the default driver, or pass an options object or `false`.
+In `vitehub()`, set `queue: true` for the default driver, `queue: { driver: 'cloudflare' }` to choose a driver, or `queue: false` to turn Queue off.
 
 ### QUEUE_INVALID_DEFINITION
 
@@ -187,7 +187,7 @@ The generated Cloudflare queue name has characters that Cloudflare rejects. Use 
 
 ### QUEUE_MISSING_DRIVER
 
-ViteHub cannot pick a driver for the host, such as Netlify or Deno. Set `queue.driver`, use the Cloudflare, Vercel, or Node host, or set `queue: false`.
+The Queue runtime got a hosting value that maps to no driver. `vitehub()` stops before this on Netlify and Deno, also with `queue.driver`, because these hosts have no Queue. Set `queue.driver`, use the Cloudflare, Vercel, or Node host, or set `queue: false`.
 
 ### QUEUE_NAME_COLLISION
 
@@ -195,7 +195,7 @@ Two queues get the same Cloudflare queue name or Vercel route. Rename one file.
 
 ### QUEUE_PLUGIN_INCOMPATIBLE
 
-The `hubQueue()` plugin does not expose the Queue Nitro config, because the app has two versions of `@vite-hub/queue`. Install one.
+`vitehub({ queue })` does not expose the Queue Nitro config, because the app has two versions of `@vite-hub/queue`. Install one.
 
 ### QUEUE_PROVISION_FAILED
 
@@ -231,6 +231,13 @@ The postgres provider keeps jobs in the `vitehub_queue_jobs` table of a Postgres
 - Completed jobs are deleted. Dead jobs stay in the table, with no limit, until you retry or clear them. `vitehub queue jobs clear --state dead` deletes them. `vitehub queue jobs list` shows the newest 1,000 jobs, and prints `Next page: --cursor <cursor>` when more exist. Pass the cursor and keep any `--queue` and `--state` filters unchanged for the next page. Use `--limit` for a smaller page. `vitehub queue jobs retry --queue <name> --state dead` runs the eligible dead jobs of a queue, also those that the list does not show, and reports the jobs that it skips.
 - `sendQueue(name, payload, { transaction: tx })` saves the job in your Drizzle transaction, so a rollback removes it. See [Postgres options](/docs/queue/server-api#postgres-options).
 - Delivery is at least once. Make side effects safe to repeat.
+
+The provider does not add indexes to an existing table at startup. To speed up job listings on a table created by an earlier version, run this once, outside a transaction:
+
+```sql
+create index concurrently if not exists vitehub_queue_jobs_listing
+  on vitehub_queue_jobs (created_at desc, id desc);
+```
 
 ## Dev delivery
 

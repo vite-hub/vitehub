@@ -17,7 +17,6 @@ const spec: CodeResultSpec = {
   ],
   "config": {
     "nuxt": "// Adds the Cloudflare browser setting for you\n\nexport default defineNuxtConfig({\n  modules: ['vite-hub/nuxt'],\n  vitehub: { host: 'cloudflare', browser: true },\n})",
-    "nitro": "import { defineConfig } from 'vite'\nimport { nitro } from 'nitro/vite'\nimport { vitehub } from 'vite-hub'\n\n// Adds the Cloudflare browser setting for you\nexport default defineConfig({\n  plugins: [\n    vitehub({ host: 'cloudflare', browser: true }),\n    nitro(),\n  ],\n})",
     "vite": "import { defineConfig } from 'vite'\nimport { vitehub } from 'vite-hub'\n\n// Adds the Cloudflare browser setting for you\nexport default defineConfig({\n  plugins: [\n    vitehub({ host: 'cloudflare', browser: true }),\n  ],\n})"
   },
   "code": [

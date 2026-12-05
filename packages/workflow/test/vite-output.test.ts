@@ -10,7 +10,7 @@ import { execFile } from "node:child_process"
 import { promisify } from "node:util"
 
 import { build, buildSync } from "esbuild"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest"
 import { getRun } from "workflow/api"
 import { createWorld, setWorld } from "workflow/runtime"
 import { isRuntimeRecord } from "../src/internal/runtime-type.ts"
@@ -1609,6 +1609,10 @@ async function listOutputEntries(dir: string): Promise<string[]> {
 }
 
 describe("Vite workflow provider outputs", () => {
+  beforeAll(async () => {
+    await execFileAsync(vp, ["run", "--cache", "-t", "vite-hub#build"], { cwd: resolve(playgroundDir, "../.."), maxBuffer: 16 * 1024 * 1024 })
+  }, 240_000)
+
   it("copies only the files the Workflow runtime needs into deployment outputs", async () => {
     const rootDir = await createPlaygroundCopy("vitehub-workflow-output-files-")
     const workspaceDir = dirname(rootDir)

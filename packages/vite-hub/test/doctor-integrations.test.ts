@@ -5,6 +5,7 @@ import {
   forgeErrorImports,
   markdownFilePath,
   noNuxtHubLeftovers,
+  noOwnerPlugins,
   noRemovedApis,
   noViteHubPluginInNuxt,
   rateLimitCapabilityLimiter,
@@ -180,13 +181,69 @@ describe("vitehub/no-vitehub-plugin-in-nuxt", () => {
     }, "nuxt")).toEqual(["VHUB0030"])
   })
 
-  it("accepts module options and contributed plugins", async () => {
+  it("accepts module options and other plugins", async () => {
     expect(await codes(noViteHubPluginInNuxt, {
       "nuxt.config.ts": lines(
-        "import { hubDatabase } from \"@vite-hub/database/vite\"",
-        "export default defineNuxtConfig({ modules: [[\"vite-hub/nuxt\", { host: \"node\" }]], vite: { plugins: [hubDatabase()] } })",
+        "import vue from \"@vitejs/plugin-vue\"",
+        "export default defineNuxtConfig({ modules: [[\"vite-hub/nuxt\", { host: \"node\" }]], vite: { plugins: [vue()] } })",
       ),
     }, "nuxt")).toEqual([])
+  })
+})
+
+describe("vitehub/no-owner-plugins", () => {
+  const app = manifest({ "vite-hub": "*", "@vite-hub/kv": "*", "@vite-hub/queue": "*" })
+
+  it("reports owner plugins in a vite-hub app and names the vitehub() key", async () => {
+    const result = await runRuleFixture({
+      rule: noOwnerPlugins,
+      framework: "vite",
+      files: {
+        "package.json": app,
+        "vite.config.ts": lines(
+          "import { hubKV } from \"@vite-hub/kv/vite\"",
+          "import { hubQueue as queue } from \"@vite-hub/queue/vite\"",
+          "import { hubEnv } from \"vite-hub/env/vite\"",
+          "import { hubContent } from \"@vite-hub/content/vite\"",
+          "import { vitehub } from \"vite-hub\"",
+          "export default { plugins: [vitehub(), hubKV({ driver: \"redis\" }), queue(), hubEnv({}), hubContent()] }",
+        ),
+      },
+    })
+    expect(result.diagnostics.map(diagnostic => diagnostic.code)).toEqual(Array(4).fill("VHUB0040"))
+    const fixes = result.diagnostics.map(diagnostic => diagnostic.suggestion ?? "")
+    expect(fixes[0]).toContain("`vitehub({ kv: ... })`")
+    expect(fixes[0]).toContain("set `kv: true`")
+    expect(fixes[1]).toContain("`vitehub({ queue: ... })`")
+    expect(fixes[2]).toContain("`vitehub()` turns env on by default")
+    expect(fixes[3]).toContain("`vitehub()` adds it when the package is installed")
+  })
+
+  it("reports owner plugins in nuxt vite.plugins", async () => {
+    expect(await codes(noOwnerPlugins, {
+      "package.json": app,
+      "nuxt.config.ts": lines(
+        "import { hubDatabase } from \"@vite-hub/database/vite\"",
+        "export default defineNuxtConfig({ modules: [\"vite-hub/nuxt\"], vite: { plugins: [hubDatabase()] } })",
+      ),
+    }, "nuxt")).toEqual(["VHUB0040"])
+  })
+
+  it("accepts libraries without vite-hub, other files, and other hub names", async () => {
+    const config = lines(
+      "import { hubKV } from \"@vite-hub/kv/vite\"",
+      "export default { plugins: [hubKV()] }",
+    )
+    expect(await codes(noOwnerPlugins, { "package.json": manifest({ "@vite-hub/kv": "*" }), "vite.config.ts": config })).toEqual([])
+    expect(await codes(noOwnerPlugins, { "package.json": app, "src/plugin.ts": config })).toEqual([])
+    expect(await codes(noOwnerPlugins, {
+      "package.json": app,
+      "vite.config.ts": lines(
+        "import { hubKVOptionalPeerResolver } from \"@vite-hub/kv/vite\"",
+        "import { hubKV } from \"./local-plugin\"",
+        "export default { plugins: [hubKVOptionalPeerResolver(), hubKV()] }",
+      ),
+    })).toEqual([])
   })
 })
 

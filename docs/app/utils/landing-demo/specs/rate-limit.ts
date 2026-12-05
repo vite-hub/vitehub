@@ -13,7 +13,6 @@ const spec: RuleSpec = {
   ],
   "config": {
     "nuxt": "export default defineNuxtConfig({\n  modules: ['vite-hub/nuxt'],\n  vitehub: {\n    host: 'node',\n    // On Node, counts stay in memory. Turn on shared KV to share them.\n    rateLimit: true,\n  },\n})",
-    "nitro": "import { vitehub } from 'vite-hub'\nimport { defineConfig } from 'vite'\nimport { nitro } from 'nitro/vite'\n\nexport default defineConfig({\n  plugins: [\n    vitehub({\n      host: 'node',\n      // On Node, counts stay in memory. Turn on shared KV to share them.\n      rateLimit: true,\n    }),\n    nitro(),\n  ],\n})",
     "vite": "import { vitehub } from 'vite-hub'\nimport { defineConfig } from 'vite'\n\nexport default defineConfig({\n  plugins: [\n    vitehub({\n      host: 'node',\n      // On Node, counts stay in memory. Turn on shared KV to share them.\n      rateLimit: true,\n    }),\n  ],\n})"
   },
   "code": [

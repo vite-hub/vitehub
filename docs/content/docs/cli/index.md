@@ -24,8 +24,8 @@ pnpm vitehub --help
 
 `--help` lists the namespaces (command groups) that you have:
 
-- `agent` and `channels` when `hubAgent()` is active. With the Console on, `agent` also has `list` and `invoke`.
-- `blob`, `database`, `env`, `kv`, `rate-limit`, `schedule`, `workflow`, and `workspace`, each when its plugin is active (`hubBlob()`, `hubDb()`, `hubEnv()`, `hubKv()`, `hubRateLimit()`, `hubSchedule()`, `hubWorkflow()`, `hubWorkspace()`).
+- `agent` and `channels` when Agent is on. With the Console on, `agent` also has `list` and `invoke`.
+- `blob`, `database`, `env`, `kv`, `rate-limit`, `schedule`, `workflow`, and `workspace`, each when its feature is on in `vitehub()`.
 - `content` when the app defines `server/content.ts`.
 - `console` when `console` is enabled.
 - `types`, `task`, `choices`, and `sandbox` from the framework. `choices` and `sandbox` skip loading the project config, and `sandbox` also runs in a deployed container without Vite.

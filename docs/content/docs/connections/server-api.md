@@ -15,7 +15,7 @@ icon: i-lucide-code-2
 | `useConnection` from `vite-hub/connections` | Call a Connection from server code. |
 | `createConnectionsRuntime`, `getConnectionsRuntime`, `setConnectionsRuntime` from `vite-hub/connections/server` | Runtime access for hosts and tests. |
 | `createConnectionsHandler` from `vite-hub/connections` | Management, connect, and callback routes. `connections.management` mounts them. It requires an `actor` access policy. |
-| `hubConnections` from `@vite-hub/connections/vite` | Standalone Vite integration. |
+| `hubConnections` from `@vite-hub/connections/vite` | The plugin that `vitehub({ connections })` adds, for `vitehub()` and library authors. |
 
 Existing imports of `useConnection` from `vite-hub/connections/server` still work.
 

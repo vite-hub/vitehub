@@ -380,7 +380,12 @@ export async function deliverWebhookWake(payload: unknown): Promise<void> {
   const { store } = installed
   const now = Date.now()
   await pruneWebhookDeliveries(installed, now)
-  const claim = await store.claim(payload.id, payload.revision, now, now - claimLeaseMs)
+  const takeOver = await store.claimExpired?.(payload.id, payload.revision, now, now - claimLeaseMs)
+  const claim = takeOver ?? await store.claim(payload.id, payload.revision, now, now - claimLeaseMs)
+  if (takeOver) {
+    const error = await wake(installed, takeOver, claimLeaseMs + 1)
+    if (error) throw error
+  }
   if (!claim) {
     const current = await store.get(payload.id)
     if (current?.revision === payload.revision && (current.state === "sending" || current.state === "pending")) {

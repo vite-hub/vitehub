@@ -7,12 +7,12 @@
 
 `@vite-hub/connections` stores one OAuth grant or API key per Connection and lets server code call the provider API with typed methods. Each call applies the Connection access rules, can wait for approval, and is recorded as Env Bridge activity. Application code never reads the token.
 
-Install this owner package alongside `vite-hub` and use `@vite-hub/connections` imports. The owner plugin provides Connection discovery and management for Vite applications.
+Install this owner package alongside `vite-hub`, turn it on with `vitehub({ connections })`, and use `@vite-hub/connections` imports.
 
 ## Install the owner package
 
 ```sh
-pnpm add @vite-hub/connections drizzle-orm@1.0.0-rc.6
+pnpm add vite-hub @vite-hub/connections drizzle-orm@1.0.0-rc.6
 ```
 
 The package requires Node.js 24.15 or newer. Vite is an optional peer and is needed only for Connection Definition discovery. The default store needs `drizzle-orm` and a SQLite Drizzle database.
@@ -179,7 +179,9 @@ A custom Connections store must supply the token revision as the second `bridge.
 
 ## Vite integration
 
-`hubConnections()` from `@vite-hub/connections/vite` discovers `server/connections/*.ts` and `*.connection.ts`, generates the registry and types, mounts the management API in development, and adds the `vitehub connections` CLI.
+`vitehub({ connections })` discovers `server/connections/*.ts` and `*.connection.ts`, generates the registry and types, mounts the management API in development, and adds the `vitehub connections` CLI. `@vite-hub/connections/vite` exports `hubConnections()`, the plugin that it adds. It is for `vitehub()` and library authors. An app that adds it to `plugins` gets Doctor rule [VHUB0040](https://vitehub.dev/docs/reference/doctor-rules#vhub0040).
+
+These are the options of `connections`:
 
 | Option | Default | Meaning |
 | --- | --- | --- |
@@ -196,15 +198,9 @@ The actor module default-exports one of these policies:
 
 Without an actor module, the development server uses `"development"`. `management: true` in a production build without an actor module fails.
 
-The management API belongs to the app, not to the Console. With `vite-hub`, set `connections: { management: { actor: "./server/connections-auth.ts" } }` to mount it in production. It does not need the Console.
+The management API belongs to the app, not to the Console. Set `connections: { management: { actor: "./server/connections-auth.ts" } }` in `vitehub()` to mount it in production. It does not need the Console.
 
 Without `management`, a production build mounts only `GET /_vitehub/connections/callback`. It finishes the sign-ins that the ViteHub Console starts with the `connections.connect` operation, from `@vite-hub/connections/operations`: the signed Console call names the manager, and the callback needs no app session. The Console's Connections section lists, connects, reconnects, and revokes Connections with `connections.list`, `connections.connect`, and `connections.revoke`.
-
-```ts
-import { hubConnections } from "@vite-hub/connections/vite";
-
-hubConnections({ management: { actor: "./server/connections-auth.ts" } });
-```
 
 ### Management routes
 
