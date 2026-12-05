@@ -14,12 +14,6 @@ export interface WorkflowRunView {
   workflow: string
 }
 
-/** The signal that `workflow.resume` delivered. */
-export interface WorkflowSignalView {
-  id: string
-  provider: WorkflowDriver
-}
-
 export interface WorkflowRunResult {
   /** `workflow.get` adds the steps of a run that `vite dev` recorded. */
   run: WorkflowRunView | WorkflowRunDetailView
@@ -51,10 +45,6 @@ export interface WorkflowRunsListResult {
 /** Result of `workflow.runs-clear`: the number of recorded runs that it removed. */
 export interface WorkflowRunsClearResult {
   cleared: number
-}
-
-export interface WorkflowSignalResult {
-  signal: WorkflowSignalView
 }
 
 export type WorkflowOperationName = "cancel" | "get" | "resume" | "start"

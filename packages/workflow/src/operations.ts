@@ -2,7 +2,7 @@ import { defineOperation, table } from "@vite-hub/internal/operations"
 import * as v from "valibot"
 
 import type { AnyOperation, OperationDefinition } from "@vite-hub/internal/operations"
-import type { WorkflowRunDetailView, WorkflowRunResult, WorkflowRunsClearResult, WorkflowRunsListResult, WorkflowRunsListStatus, WorkflowRunView, WorkflowSignalResult } from "./results.ts"
+import type { WorkflowRunDetailView, WorkflowRunResult, WorkflowRunsClearResult, WorkflowRunsListResult, WorkflowRunsListStatus, WorkflowRunView } from "./results.ts"
 
 const runtime = () => import("./runtime/operations.ts")
 
@@ -43,7 +43,7 @@ const cancel = defineWorkflowOperation<{ runId: string, workflow?: string }, Wor
   run: async input => (await runtime()).runWorkflowOperation("cancel", input),
 })
 
-const resume = defineWorkflowOperation<{ payload?: unknown, token: string }, WorkflowSignalResult>({
+const resume = defineWorkflowOperation<{ payload?: unknown, token: string }, never>({
   cli: { positional: ["token", "payload"] },
   description: "Resume a Workflow signal with its opaque token. The payload is any JSON value.",
   input: v.object({ payload: v.optional(v.unknown()), token: v.pipe(v.string(), v.check(value => value.trim() !== "", "Pass the signal token.")) }),
@@ -119,4 +119,4 @@ const runsClear = defineWorkflowOperation<Record<string, never>, WorkflowRunsCle
  */
 export const workflowOperations: readonly AnyOperation[] = [start, get, cancel, resume, runsList, runsClear]
 
-export type { WorkflowRunDetailView, WorkflowRunResult, WorkflowRunsClearResult, WorkflowRunsListResult, WorkflowRunsListStatus, WorkflowRunStepView, WorkflowRunView, WorkflowSignalResult, WorkflowSignalView } from "./results.ts"
+export type { WorkflowRunDetailView, WorkflowRunResult, WorkflowRunsClearResult, WorkflowRunsListResult, WorkflowRunsListStatus, WorkflowRunStepView, WorkflowRunView } from "./results.ts"

@@ -13,11 +13,11 @@ import { cancelOpenWorkflowRun, findOpenWorkflowRuns, getOpenWorkflowRun, listOp
 import { toWorkflowRunError } from "./run-error.ts"
 import { getInlineWorkflowDefinitions, getWorkflowRuntimeConfig, getWorkflowRuntimeRegistry } from "./state.ts"
 
-import type { WorkflowOperationName, WorkflowRunResult, WorkflowRunsClearResult, WorkflowRunsListResult, WorkflowRunsListStatus, WorkflowRunStepView, WorkflowRunView, WorkflowSignalResult } from "../results.ts"
+import type { WorkflowOperationName, WorkflowRunResult, WorkflowRunsClearResult, WorkflowRunsListResult, WorkflowRunsListStatus, WorkflowRunStepView, WorkflowRunView } from "../results.ts"
 import type { ResolvedWorkflowOptions, WorkflowRun } from "../types.ts"
 import type { WorkflowDevRecorder, WorkflowDevRunRecord } from "./dev-recorder.ts"
 
-export type { WorkflowRunResult, WorkflowRunsClearResult, WorkflowRunsListResult, WorkflowRunView, WorkflowSignalResult }
+export type { WorkflowRunResult, WorkflowRunsClearResult, WorkflowRunsListResult, WorkflowRunView }
 
 const maxRememberedRuns = 1024
 
@@ -25,8 +25,6 @@ const operationStatus: Readonly<Record<string, number>> = {
   VERCEL_WORKFLOW_SDK_LOAD_FAILED: 501,
   WORKFLOW_DEFINITION_NOT_FOUND: 404,
   WORKFLOW_DISABLED: 409,
-  WORKFLOW_NATIVE_ENTRY_INVALID: 501,
-  WORKFLOW_NATIVE_ENTRY_REQUIRED: 501,
   WORKFLOW_OPERATION_FAILED: 500,
   WORKFLOW_OPERATION_UNSUPPORTED: 501,
   WORKFLOW_PROVIDER_OPERATION_FAILED: 502,
@@ -131,7 +129,7 @@ export async function toWorkflowRunView(run: WorkflowRun<unknown, unknown>, work
     ...(error ? { error } : {}),
     id: run.id,
     ...(metadata === undefined ? {} : { metadata }),
-    provider: run.provider,
+    provider: run.driver,
     ...(result === undefined ? {} : { result }),
     ...(startedAt ? { startedAt } : {}),
     status: run.status,
@@ -145,7 +143,7 @@ function runtimeFailure(operation: WorkflowOperationName, provider: string, erro
   if (code === "WORKFLOW_OPERATION_UNSUPPORTED") return failure(workflowErrorDiagnostics.WORKFLOW_OPERATION_UNSUPPORTED({ cause: error, operation, provider }))
   if (code === "WORKFLOW_DISABLED") return failure(workflowErrorDiagnostics.WORKFLOW_DISABLED({ cause: error }))
   if (code === "WORKFLOW_DEFINITION_NOT_FOUND") return failure(workflowErrorDiagnostics.WORKFLOW_DEFINITION_NOT_FOUND({ cause: error }))
-  if (error instanceof Error && (code === "VERCEL_WORKFLOW_SDK_LOAD_FAILED" || code === "WORKFLOW_NATIVE_ENTRY_INVALID" || code === "WORKFLOW_NATIVE_ENTRY_REQUIRED")) {
+  if (error instanceof Error && code === "VERCEL_WORKFLOW_SDK_LOAD_FAILED") {
     return failure(error, `workflow ${operation} needs the Vercel Workflow DevKit runtime, which the runtime could not load.`)
   }
   if (error instanceof Error && code === "WORKFLOW_PROVIDER_OPERATION_FAILED") {
@@ -182,7 +180,7 @@ export interface WorkflowOperationInputs {
 export interface WorkflowOperationResults {
   cancel: WorkflowRunResult
   get: WorkflowRunResult
-  resume: WorkflowSignalResult
+  resume: never
   start: WorkflowRunResult
 }
 
@@ -211,7 +209,7 @@ export async function runWorkflowOperation<Name extends WorkflowOperationName>(o
   }
 }
 
-async function run(operation: WorkflowOperationName, input: WorkflowOperationInputs[WorkflowOperationName]): Promise<WorkflowRunResult | WorkflowSignalResult> {
+async function run(operation: WorkflowOperationName, input: WorkflowOperationInputs[WorkflowOperationName]): Promise<WorkflowRunResult> {
   if (operation === "start") {
     const { payload, workflow } = input as WorkflowOperationInputs["start"]
     const workflows = startableWorkflows()
@@ -309,7 +307,7 @@ function devRunView(record: WorkflowDevRunRecord): WorkflowRun<unknown, unknown>
     createdAt: record.createdAt,
     id: record.id,
     ...(record.status === "failed" ? { error: toWorkflowRunError(record.error) } : {}),
-    provider: record.provider,
+    driver: record.provider,
     ...(record.status === "completed" ? { result: isSerializedResponse(record.result) ? deserializeResponse(record.result) : record.result } : {}),
     ...(record.startedAt ? { startedAt: record.startedAt } : {}),
     status: record.status,
