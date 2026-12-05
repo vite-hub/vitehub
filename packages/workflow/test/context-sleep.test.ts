@@ -52,7 +52,7 @@ describe("Cloudflare", () => {
 
   it("rejects a duration that no provider reads the same way", async () => {
     const sleep = vi.fn(async () => {})
-    for (const value of ["5s", "1 fortnight", "-1 day", "", -1, Number.NaN, Number.POSITIVE_INFINITY, new Date(Number.NaN)]) {
+    for (const value of ["1 fortnight", "-1 day", "", -1, Number.NaN, Number.POSITIVE_INFINITY, new Date(Number.NaN)]) {
       const definition = defineWorkflow({ run: async (_event, step) => await step.sleep("nap", value as never) })
       await expect(runOnCloudflare(definition, { do: async (_name, _options, run) => await run(), sleep }), String(value)).rejects.toMatchObject({ code: "WORKFLOW_SLEEP_DURATION_INVALID" })
     }
@@ -89,6 +89,14 @@ describe("Cloudflare", () => {
 
     expect(sleep).toHaveBeenCalledWith("nap", 1_000)
     expect(calls).toEqual(["before", "after"])
+  })
+
+  it("reads the short unit form of a duration", async () => {
+    const sleep = vi.fn(async () => {})
+
+    await runOnCloudflare(defineWorkflow({ run: async (_event, step) => await step.sleep("nap", "5s") }), { do: async (_name, _options, run) => await run(), sleep })
+
+    expect(sleep).toHaveBeenCalledWith("nap", 5_000)
   })
 })
 
@@ -139,7 +147,7 @@ describe("OpenWorkflow (SQLite)", () => {
 
     await tick()
     const sleeping = await unwrap(workflow.get(started.id))
-    expect(sleeping).toMatchObject({ status: "running", steps: [{ name: "nap", status: "running", sleepUntil: expect.any(Date) }] })
+    expect(sleeping).toMatchObject({ status: "waiting", steps: [{ name: "nap", status: "running", sleepUntil: expect.any(Date) }] })
 
     await delay(1100)
     await tick()
@@ -160,7 +168,7 @@ describe("OpenWorkflow (SQLite)", () => {
     await delay(1_100)
     await tick()
     const sleeping = await unwrap(workflow.get(started.id))
-    expect(sleeping).toMatchObject({ status: "running", steps: [{ name: "first", status: "completed" }, { name: "second", status: "running" }] })
+    expect(sleeping).toMatchObject({ status: "waiting", steps: [{ name: "first", status: "completed" }, { name: "second", status: "running" }] })
     expect(Math.abs(sleeping.steps![1]!.sleepUntil!.getTime() - until.getTime())).toBeLessThan(50)
 
     await delay(Math.max(0, until.getTime() - Date.now()) + 100)

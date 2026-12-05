@@ -195,7 +195,7 @@ describe("OpenWorkflow (SQLite)", () => {
     const started = await unwrap(useWorkflow("refund").start())
 
     await tick()
-    await expect(unwrap(useWorkflow("refund").get(started.id))).resolves.toMatchObject({ status: "running" })
+    await expect(unwrap(useWorkflow("refund").get(started.id))).resolves.toMatchObject({ status: "waiting" })
 
     await delay(300)
     await tick()
