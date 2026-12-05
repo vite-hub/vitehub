@@ -277,6 +277,7 @@ fi
     "service-tests",
     "agent-codex-emulator",
     "codemods-node-22",
+    "dev-start",
     "docs",
     "docs-snippets",
     "docs-demo",

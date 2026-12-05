@@ -43,6 +43,7 @@ jobs:
       - consumer-nuxt-4-7
       - node-floor
       - codemods-node-22
+      - dev-start
       - docs
       - docs-snippets
       - docs-deploy
@@ -766,6 +767,44 @@ jobs:
           cat "$RUNNER_TEMP/current-report.txt"
           grep -F "Nothing to migrate" "$RUNNER_TEMP/current-report.txt"
           grep -F "vite-hub needs Node 24.15+; this shell runs 22.12.0." "$RUNNER_TEMP/current-report.txt"
+
+  # docs/content/docs/development/performance.md publishes the dev-start target. A pull request that changes the code
+  # the dev server runs, or the bench, must keep the medians under scripts/bench/dev-start.budget.json.
+  dev-start:
+    name: dev-start budget
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Select the check
+        id: changed
+        env:
+          BASE_REF: origin/${{ github.base_ref }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT_NAME" != "pull_request" ]; then
+            echo "The dev-start budget gates pull requests only."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          elif git diff --quiet "$BASE_REF...HEAD" -- packages/vite-hub packages/internal scripts/bench; then
+            echo "This change does not touch vite-hub, @vite-hub/internal, or the bench."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: ${{ steps.changed.outputs.run == 'true' }}
+        uses: ./.github/actions/setup
+        with:
+          prepare-docs: "false"
+      - if: ${{ steps.changed.outputs.run == 'true' }}
+        run: vp run --cache -t vite-hub#build
+      - name: Compare dev-start medians with the budget
+        if: ${{ steps.changed.outputs.run == 'true' }}
+        run: vp run bench dev-start --sizes 10,100 --runs 5 --warmup 1 --budget scripts/bench/dev-start.budget.json
 
   # The workspace and every package except @vite-hub/codemods require Node.js
   # 24.15. Other jobs run the newest Node.js 24. This job runs the tests for built-ins that change between
