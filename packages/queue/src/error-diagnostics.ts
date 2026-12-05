@@ -24,6 +24,14 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
       why: "The Vercel queue provider accepted the job, but returned an invalid `messageId`.",
       fix: "Do not send the job again without an `idempotencyKey`, because the provider can have it. Check the installed `@vercel/queue` version.",
     },
+    QUEUE_RETRY_DELAY_TOO_LONG: {
+      why: ({ delay, queue }: { delay: string, queue: string }) => `A "${queue}" job called \`job.retry()\` with a delay of ${delay}. The longest delay is 1 hour, the Vercel limit, so a job waits the same time on every host.`,
+      fix: "Pass a delay of 1 hour (`\"1h\"`) or less. To wait longer, call `job.retry()` again in the next attempt.",
+    },
+    QUEUE_RETRY_EXHAUSTED: {
+      why: ({ attempts, queue }: { attempts: number, queue: string }) => `A "${queue}" job called \`job.retry()\` in attempt ${attempts}, its last attempt. ViteHub failed the job.`,
+      fix: "Set a higher `retries.limit` in `defineQueue()`, or read `job.attempts` and handle the last attempt before you call `job.retry()`.",
+    },
     QUEUE_TRANSACTION_DATABASE_MISMATCH: {
       why: ({ reason }: { reason: "database" | "driver" | "scope" }) => ({
         database: "The transaction runs on another database or cannot reach the Queue jobs table. ViteHub sent nothing.",
