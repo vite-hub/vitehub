@@ -71,13 +71,13 @@ a { color: var(--highlighted); text-decoration-color: var(--border-accented); te
 @media (pointer: coarse) { button:not(.link), input, select { min-height: 44px; } }
 `
 
-const mark = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 18" aria-hidden="true"><path fill="currentColor" d="M19.734 8.156 15.576.844A1.66 1.66 0 0 0 14.135 0H5.819C5.226 0 4.677.32 4.38.844L.222 8.156a1.71 1.71 0 0 0 0 1.688l4.158 7.312c.297.523.846.844 1.439.844h8.316c.593 0 1.142-.32 1.438-.844l4.158-7.312c.3-.523.3-1.165.003-1.688Z"/></svg>`
+export const mark = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 18" aria-hidden="true"><path fill="currentColor" d="M19.734 8.156 15.576.844A1.66 1.66 0 0 0 14.135 0H5.819C5.226 0 4.677.32 4.38.844L.222 8.156a1.71 1.71 0 0 0 0 1.688l4.158 7.312c.297.523.846.844 1.439.844h8.316c.593 0 1.142-.32 1.438-.844l4.158-7.312c.3-.523.3-1.165.003-1.688Z"/></svg>`
 
 /**
  * A small page of the Console outside the Console app, such as `/oauth` and `/device`: the mark, `body`, and `script`.
  * The script runs with a nonce, and the page sends requests only to the Console origin.
  */
-export function renderStandalonePage(input: { title: string, body: string, script: string, styles?: string }): Response {
+export function renderStandalonePage(input: { title: string, body: string, script: string, styles?: string, images?: string }): Response {
   const nonce = crypto.randomUUID()
   const page = `<!doctype html>
 <html lang="en">
@@ -100,7 +100,7 @@ ${input.body}
   return new Response(page, {
     headers: {
       "cache-control": "no-store",
-      "content-security-policy": `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
+      "content-security-policy": `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; font-src 'self'; ${input.images ? `img-src ${input.images}; ` : ""}connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
       "content-type": "text/html; charset=utf-8",
       "referrer-policy": "no-referrer",
       "x-content-type-options": "nosniff",

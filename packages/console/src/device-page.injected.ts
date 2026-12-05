@@ -58,6 +58,27 @@ function finish(title, message) {
   buttons.classList.remove("pair");
   heading.focus();
 }
+let signedIn = null;
+const onboard = $("#onboard");
+let copied = 0;
+function authorized() {
+  finish("Device Authorized", "Return to the ViteHub CLI to continue. You can close this tab.");
+  const name = (signedIn && signedIn.name) || "";
+  const avatar = $("#avatar");
+  avatar.textContent = (name.trim()[0] || "?").toUpperCase();
+  const image = signedIn && typeof signedIn.image === "string" && signedIn.image.startsWith("https://avatars.githubusercontent.com/") ? signedIn.image : "";
+  if (image) { const photo = new Image(); photo.alt = ""; photo.addEventListener("load", () => avatar.replaceChildren(photo)); photo.src = image; }
+  document.body.classList.add("authorized");
+  $("#done").hidden = false;
+  onboard.hidden = false;
+  after.hidden = false;
+}
+onboard.addEventListener("click", async () => {
+  try { await navigator.clipboard.writeText(onboard.dataset.prompt); } catch { return show("Copy failed. Select the prompt and copy it by hand."); }
+  onboard.dataset.state = "copied";
+  clearTimeout(copied);
+  copied = setTimeout(() => { onboard.dataset.state = "idle"; }, 2400);
+});
 async function review(code) {
   const answer = await call("/device?user_code=" + encodeURIComponent(code), { method: "GET" });
   if (answer.status !== "pending") return finish("This code was used", "Run vitehub login again for a new code.");
@@ -83,8 +104,7 @@ async function review(code) {
   }, true, "Denying…");
   button("Approve", async () => {
     await call("/cli/approve", { method: "POST", body: JSON.stringify({ userCode: answer.user_code, teamId: select.value }) });
-    finish("CLI access approved", "Go back to your terminal. You can close this tab.");
-    after.hidden = false;
+    authorized();
   }, false, "Approving…");
 }
 async function main() {
@@ -106,6 +126,7 @@ async function main() {
     signIn.hidden = false;
     return;
   }
+  signedIn = session.user;
   heading.textContent = "Connect the ViteHub CLI";
   text.textContent = "Type the code that the CLI printed in your terminal.";
   form.hidden = false;

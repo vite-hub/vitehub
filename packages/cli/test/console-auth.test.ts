@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest"
 
 import { createProject, pnpmManifest, runSetup, viteConfig } from "./setup-helpers.ts"
 
+import type { ViteHubCliSpawn } from "@vite-hub/internal/cli"
 import type { ConsoleCredential } from "../src/setup/console-auth.ts"
 
 const consoleUrl = "https://console.example.com"
@@ -55,6 +56,7 @@ describe("vitehub login, whoami, and logout", () => {
     expect(login.stdout).toContain(`Open ${consoleUrl}/device and enter the code WDJB-MJHT`)
     expect(login.stdout).toContain(`Signed in to ${consoleUrl} as Ada (ada@example.com) in team Ada's team.`)
     expect(login.stdout + login.stderr).not.toContain(token)
+    expect(login.stdout).toContain("Next, paste this into your coding agent:\n  Set up ViteHub for me. Fetch https://vitehub.dev/docs/console/agent-setup.md and follow it.\n")
     expect(console.requests.filter(request => request.path === "/api/auth/cli/token")).toHaveLength(2)
     expect(console.requests[0]!.body).toMatchObject({ client_id: "vitehub-cli", client_name: expect.stringMatching(/^vitehub CLI on /) })
 
@@ -102,6 +104,30 @@ describe("vitehub login, whoami, and logout", () => {
     expect(whoami.stdout).toBe(`Ada in team Ada's team (owner) on ${consoleUrl}\nKey from ${file}, for every project of the team, expires on 13 Feb 2027.\n`)
     const json = await runSetup<{ user: ConsoleCredential["user"] }>(["whoami", "--json"], home, env, { fetch: console.fetch })
     expect(json.json.user).toEqual(passkeyUser)
+  })
+
+  it("opens the approval page in an interactive terminal, unless --no-open", async () => {
+    const tty = [process.stdin, process.stderr].map(stream => ({ descriptor: Object.getOwnPropertyDescriptor(stream, "isTTY"), stream }))
+    for (const { stream } of tty) Object.defineProperty(stream, "isTTY", { configurable: true, value: true })
+    try {
+      const home = await createProject()
+      const opened: string[][] = []
+      const spawn: ViteHubCliSpawn = async (_command, args) => {
+        opened.push(args)
+        return { exitCode: 0 }
+      }
+      const env = { XDG_CONFIG_HOME: home }
+      await runSetup(["login", "--console", consoleUrl], home, env, { fetch: fakeConsole().fetch, spawn })
+      expect(opened).toEqual([[`${consoleUrl}/device?user_code=WDJBMJHT`]])
+      await runSetup(["login", "--console", consoleUrl, "--no-open"], home, env, { fetch: fakeConsole().fetch, spawn })
+      expect(opened).toHaveLength(1)
+    }
+    finally {
+      for (const { descriptor, stream } of tty) {
+        if (descriptor) Object.defineProperty(stream, "isTTY", descriptor)
+        else Reflect.deleteProperty(stream, "isTTY")
+      }
+    }
   })
 
   it("keeps the code prompt off stdout with --json", async () => {
