@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import type { AuthContext } from "better-auth"
 
 import { crossRealmValue, hostileJson, hostileKey, propertyRuns } from "../../internal/test-utils/property.ts"
-import { deny, guest } from "../src/abilities.ts"
+import { deny, guest, type AbilityVerdict } from "../src/abilities.ts"
 import { checkAbility } from "../src/ability-check.ts"
 import { createAccessPolicyPlugin } from "../src/access-policy.ts"
 import { readAdmins } from "../src/admins.ts"
@@ -99,7 +99,7 @@ let run = 0
 const tokens = new Map<string, Linked>()
 
 function stubGitHub() {
-  vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+  vi.stubGlobal("fetch", async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
     const url = new URL(input instanceof Request ? input.url : String(input))
     const org = /^\/user\/memberships\/orgs\/(.+)$/.exec(url.pathname)?.[1]
     const authorization = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined)).get("authorization") ?? ""
@@ -222,7 +222,7 @@ describe("access.policy with VITEHUB_MEMBERS", () => {
         members: entries && gateOf(entries, []),
         policy: { allow: async () => verdict as boolean, recheck: "0s" },
       })
-      plugin.init(contextFor(person))
+      plugin.init?.(contextFor(person))
       const members = entries ? expected(entries, [], person) : "member"
       const allowed = plugin.allows({ ...userOf(person), name: "", image: null, createdAt: new Date(0), updatedAt: new Date(0) }, `session:${run}`)
       if (members === "AUTH_GITHUB_UNAVAILABLE") await expect(allowed).rejects.toMatchObject({ statusCode: 503 })
@@ -250,9 +250,9 @@ describe("ability verdicts", () => {
     const guestMark = fc.constantFrom<"guest()" | "none" | "fake">("guest()", "none", "fake")
     fc.assert(fc.property(ruleVerdictArb, user, guestMark, fc.array(hostileJson, { maxLength: 2 }), (verdict, signedIn, mark, args) => {
       let calls = 0
-      const plain = () => {
+      const plain = (): AbilityVerdict => {
         calls += 1
-        return verdict
+        return verdict as AbilityVerdict
       }
       const rule = mark === "guest()" ? guest(plain) : mark === "fake" ? Object.assign(() => plain(), { guest: "true" }) : plain
       const refusal = checkAbility({ rule }, signedIn, "rule", args)
