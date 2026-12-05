@@ -354,6 +354,74 @@ describe("pill folds", () => {
   })
 })
 
+describe("pill while a soft keyboard is up", () => {
+  function phone(coarse = true) {
+    const viewport = Object.assign(new EventTarget(), { width: 390, height: 780, scale: 1 })
+    vi.stubGlobal("visualViewport", viewport)
+    const matchMedia = window.matchMedia.bind(window)
+    vi.stubGlobal("matchMedia", (query: string) => query.includes("any-pointer: coarse") ? { ...matchMedia(query), matches: coarse } : matchMedia(query))
+    const resize = (height: number, scale = 1, width = 390 / scale) => {
+      Object.assign(viewport, { height, scale, width })
+      viewport.dispatchEvent(new Event("resize"))
+    }
+    return { resize }
+  }
+
+  it("hides while the visual viewport is much shorter than before, and comes back with it", () => {
+    const { resize } = phone()
+    const { element } = mount()
+    expect(element.hasAttribute("keyboard")).toBe(false)
+    resize(440)
+    expect(element.hasAttribute("keyboard")).toBe(true)
+    resize(780)
+    expect(element.hasAttribute("keyboard")).toBe(false)
+  })
+
+  it("ignores a small change such as the address bar, and a pinch zoom", () => {
+    const { resize } = phone()
+    const { element } = mount()
+    resize(700)
+    expect(element.hasAttribute("keyboard")).toBe(false)
+    resize(350, 2)
+    expect(element.hasAttribute("keyboard")).toBe(false)
+  })
+
+  it("hides through focus zoom and returns when the keyboard closes at the same scale", () => {
+    const { resize } = phone()
+    const { element } = mount()
+    resize(294, 1.5, 259.9)
+    expect(element.hasAttribute("keyboard")).toBe(true)
+    resize(520, 1.5, 259.9)
+    expect(element.hasAttribute("keyboard")).toBe(false)
+  })
+
+  it("starts a new height baseline when the phone rotates while zoomed", () => {
+    const { resize } = phone()
+    const { element } = mount()
+    resize(220, 2)
+    expect(element.hasAttribute("keyboard")).toBe(true)
+    resize(195, 2, 390)
+    expect(element.hasAttribute("keyboard")).toBe(false)
+    resize(120, 2, 390)
+    expect(element.hasAttribute("keyboard")).toBe(true)
+  })
+
+  it("ignores a short viewport on a screen with no touch", () => {
+    const { resize } = phone(false)
+    const { element } = mount()
+    resize(440)
+    expect(element.hasAttribute("keyboard")).toBe(false)
+  })
+
+  it("stops listening when the pill goes away", () => {
+    const { resize } = phone()
+    const { element, controller } = mount()
+    controller.abort()
+    resize(440)
+    expect(element.hasAttribute("keyboard")).toBe(false)
+  })
+})
+
 describe("viteHubPageWindowRoom", () => {
   const none = { top: 0, right: 0, bottom: 0, left: 0 }
 

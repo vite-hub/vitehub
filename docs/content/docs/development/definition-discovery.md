@@ -44,7 +44,6 @@ A folder counts when it has at least one source file. In Nuxt, the server direct
 - Set the key to an object only to change options, for example `queue: { driver: 'memory' }`.
 - Features without Definition files, such as `kv`, `blob`, `database`, `email`, and `mcp`, still need their key.
 - A Definition with a file suffix, such as `src/welcome-email.queue.ts`, does not turn its feature on. Set the key for it.
-- When you add an owner plugin, such as `hubQueue()`, next to `vitehub()`, set `queue: false` in `vitehub()`, so the feature loads one time.
 
 When the package of the feature is not installed, the build fails with [`VITE_HUB_DEFINITION_PACKAGE_MISSING`](/docs/development/diagnostics/vite_hub_definition_package_missing). The message shows the `pnpm add` command.
 

@@ -576,7 +576,7 @@ The output redacts URLs with credentials, bearer tokens, and secret assignments 
 
 ## Run Workflows in development
 
-Turn on `hubWorkflow()` and start the dev server.
+Turn on Workflow and start the dev server.
 
 ```bash [Terminal]
 pnpm vitehub workflow start welcome '{"name":"Ada"}'
@@ -607,7 +607,7 @@ pnpm vitehub workspace dev --timeout 180000 docs exec "npm run lint"
 pnpm vitehub workspace dev --path guides --path examples docs exec pnpm test
 ```
 
-The command runs through the Workspace dev endpoint of `hubWorkspace()` on the Compatible Vite Development Server.
+The command runs through the Workspace dev endpoint on the Compatible Vite Development Server.
 ViteHub creates a Workspace Session, runs the command, prints stdout and stderr, and commits the session when the command succeeds.
 Put options before the Workspace target, and `exec` before one-shot command args.
 Repeat `--path <path>` to load only those paths into the session.

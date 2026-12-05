@@ -17,13 +17,14 @@ export function kvClearOptionsError(options: unknown): ResultError<"KV_INVALID_C
 }
 
 /**
- * `KV_INVALID_KEY` for the first string key that is empty or has a `.` or `..` segment, which every store rejects.
+ * `KV_INVALID_KEY` for the first string key with a NUL character or whose normalized form is empty or has a `.` or `..` segment.
  * A value that is not a list of keys passes, so the store reports its own batch error.
  */
 export function kvInvalidKeyError(keys: unknown): ResultError<"KV_INVALID_KEY"> | undefined {
   if (!Array.isArray(keys)) return
   for (const key of keys) {
     if (typeof key !== "string") continue
+    if (key.includes("\u0000")) return kvErrorDiagnostics.KV_INVALID_KEY({ key })
     const normalized = normalizeKey(key)
     if (!normalized || normalized.split(":").some(segment => segment === "." || segment === "..")) return kvErrorDiagnostics.KV_INVALID_KEY({ key })
   }

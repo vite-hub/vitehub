@@ -143,6 +143,11 @@
       "import": "./dist/nuxt-server-imports.js",
       "default": "./dist/nuxt-server-imports.js"
     },
+    "./owner-plugins": {
+      "types": "./dist/owner-plugins.d.ts",
+      "import": "./dist/owner-plugins.js",
+      "default": "./dist/owner-plugins.js"
+    },
     "./object": {
       "types": "./dist/object.d.ts",
       "import": "./dist/object.js",

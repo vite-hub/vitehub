@@ -14,7 +14,7 @@ icon: i-lucide-waypoints
 ::code-tree
 ```ts [server/api/answer.get.ts]
 import { generateText } from 'ai'
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import { openrouter } from 'vite-hub/gateways'
 import { languageModel } from 'vite-hub/gateways/ai-sdk'
 

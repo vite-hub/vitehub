@@ -13,7 +13,7 @@ icon: i-lucide-code-2
 | `kv` from `vite-hub/kv` | Read and write the default store or a named store. |
 | `disposeKVStores` from `vite-hub/kv` | Close all cached stores in a shutdown hook. |
 | `getKVStoreDriver` from `vite-hub/kv` | Name the configured driver that a store uses in this server process. Driver selection occurs at build time; Rate Limit reads it at boot without opening a store connection. App tests return `fs-lite`. |
-| `hubKV` from `@vite-hub/kv/vite` | Register KV in the Vite config. |
+| `hubKV` from `@vite-hub/kv/vite` | The plugin that `vitehub({ kv })` adds, for `vitehub()` and library authors. |
 | `kvStorageDriver` from `@vite-hub/kv/vite` | The unstorage driver over a KV store, for a module that takes a driver name. |
 | `resolveKVViteConfig` from `@vite-hub/kv/vite` | Resolve the KV config by hand. |
 
@@ -24,7 +24,7 @@ icon: i-lucide-code-2
 Import `kv` in server code to save and read values.
 
 ```ts [server/api/settings.put.ts]
-import { defineEventHandler, readBody } from 'nitro/h3'
+import { defineEventHandler, readBody } from 'vite-hub/server'
 import { kv } from 'vite-hub/kv'
 
 export default defineEventHandler(async (event) => {
@@ -35,7 +35,7 @@ export default defineEventHandler(async (event) => {
 ```
 
 ```ts [server/api/settings.get.ts]
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import { kv } from 'vite-hub/kv'
 
 export default defineEventHandler(async () => {
@@ -89,7 +89,7 @@ The options work as in `get()` and `set()` and apply to every key. In `setMany()
 Pass `{ mode: 'read' }` to `kv.store()` for code that only reads. The handle has `get()`, `getMany()`, `has()`, and `list()`. Write methods (`set()`, `setMany()`, `setIfAbsent()`, `delete()`, `deleteIfEquals()`, `clear()`, `increment()`, `getAndDelete()`, `lock()`) are type errors and absent at runtime. The default store is `kv.store('default', { mode: 'read' })`.
 
 ```ts [server/api/flags.get.ts]
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import { kv } from 'vite-hub/kv'
 
 const flags = kv.store('default', { mode: 'read' })
@@ -222,7 +222,7 @@ The type `KVDriversWith<'deleteIfEquals'>` lists the drivers that support `lock(
 
 Every async method returns `[error, value]`, so you need no `try/catch`. `error.code` is typed per method, and `why`, `fix`, and `docs` explain it. Provider failures are `KV_OPERATION_FAILED`, with the provider error in `cause`. Configuration errors, such as an unknown store, throw. Read [Limits and errors](/docs/kv/limits-and-errors) for each code.
 
-Keys are strings such as `users:alice` or `users/alice`. Both `/` and `:` separate segments. A key needs at least one segment and no `.` or `..` segment, so `''`, `':'`, and `'a/../b'` return `KV_INVALID_KEY` before any provider call. On Cloudflare KV, a key above 512 UTF-8 bytes returns `KV_KEY_TOO_LONG` ([Limits](/docs/kv/limits-and-errors#limits)).
+Keys are strings such as `users:alice` or `users/alice`. Both `/` and `:` separate segments. A key needs at least one segment, no `.` or `..` segment, and no NUL character, so `''`, `':'`, `'a/../b'`, and `'a\u0000b'` return `KV_INVALID_KEY` before any provider call. On Cloudflare KV, a key above 512 UTF-8 bytes returns `KV_KEY_TOO_LONG` ([Limits](/docs/kv/limits-and-errors#limits)).
 
 ## Typed reads
 

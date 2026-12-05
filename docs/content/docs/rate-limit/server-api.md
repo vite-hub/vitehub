@@ -25,7 +25,7 @@ await requireRateLimit(event, 'image-upload', {
 The ID, `limit`, `window`, `enforcement`, and `failure` must be literals, or a `const` with a literal value in the same file, because ViteHub writes the provider config before runtime. `event`, `key`, `message`, and `code` are runtime values, so the identity can change per request.
 
 ```ts [server/utils/publish-burst.ts]
-import type { H3Event } from 'h3'
+import type { H3Event } from 'vite-hub/server'
 import { checkRateLimit } from 'vite-hub/rate-limit'
 
 /** The quota page shows the same number. */
@@ -56,7 +56,7 @@ export async function publishBurst(event: H3Event, ownerId: string) {
 The default `429` says `Rate limit exceeded.`. Pass `message` to tell the user what to do, and `code` when the client translates errors by code:
 
 ```ts [server/api/demo/session.post.ts]
-import { defineHandler } from 'nitro/h3'
+import { defineHandler } from 'vite-hub/server'
 import { requireRateLimit } from 'vite-hub/rate-limit'
 
 export default defineHandler(async (event) => {
@@ -79,7 +79,7 @@ An app error handler that builds its own response must copy `error.headers`, or 
 `checkRateLimit(event, id, options)` takes the same arguments, without `message` and `code`, and consumes the same counters as `requireRateLimit()`, but it returns an `[error, decision]` Result instead of throwing. Use it when a limited request still gets an answer, such as a cached or cheaper result.
 
 ```ts [server/api/og.get.ts]
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import { checkRateLimit } from 'vite-hub/rate-limit'
 
 export default defineEventHandler(async (event) => {
@@ -98,7 +98,7 @@ export default defineEventHandler(async (event) => {
 `requireRateLimit()` returns the decision of an allowed request, and `checkRateLimit()` returns it in its Result. `decision.refund()` gives back that request, for example when the work that the request paid for failed:
 
 ```ts [server/api/tutor.post.ts]
-import { defineHandler, HTTPError } from 'nitro/h3'
+import { defineHandler, HTTPError } from 'vite-hub/server'
 import { requireRateLimit } from 'vite-hub/rate-limit'
 
 export default defineHandler(async (event) => {
@@ -137,7 +137,7 @@ export default defineHandler(async (event) => {
 | `memoryRateLimitDriver` from `vite-hub/rate-limit/drivers/memory` | Fixed windows in one process. |
 | `kvRateLimitDriver` from `vite-hub/rate-limit/drivers/kv` | Fixed windows in a KV store that every process shares, with `kv` from `vite-hub/kv`. |
 | `cloudflareRateLimitDriver` from `vite-hub/rate-limit/drivers/cloudflare` | Use a Cloudflare Rate Limiting binding directly. |
-| `hubRateLimit` from `@vite-hub/rate-limit/vite` | Add call discovery, runtime setup, and Provider Output without the framework integration. |
+| `hubRateLimit` from `@vite-hub/rate-limit/vite` | The plugin that `vitehub({ rateLimit })` adds, for `vitehub()` and library authors. It adds call discovery, runtime setup, and Provider Output. |
 
 `@vite-hub/rate-limit/runtime` is for framework integrations only. Apps call `requireRateLimit()` or build a direct limiter.
 

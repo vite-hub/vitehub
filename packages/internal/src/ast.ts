@@ -7,11 +7,11 @@ import type { Expression, File, Identifier, Node, ObjectExpression, ObjectProper
 export type { Node }
 
 /** Parses JavaScript or TypeScript. `jsx` adds JSX syntax. */
-export function parseProgram(code: string, options: { jsx?: boolean, typescript?: boolean } = {}): File {
+export function parseProgram(code: string, options: { jsx?: boolean, typescript?: boolean, createParenthesizedExpressions?: boolean } = {}): File {
   const plugins: ParserPlugin[] = []
   if (options.typescript !== false) plugins.push("typescript")
   if (options.jsx) plugins.push("jsx")
-  return parse(code, { sourceType: "module", plugins, allowAwaitOutsideFunction: true, allowReturnOutsideFunction: true })
+  return parse(code, { sourceType: "module", plugins, allowAwaitOutsideFunction: true, allowReturnOutsideFunction: true, createParenthesizedExpressions: options.createParenthesizedExpressions })
 }
 
 export function isNode(value: unknown): value is Node {

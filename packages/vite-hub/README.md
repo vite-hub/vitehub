@@ -7,7 +7,7 @@
 
 `vite-hub` is the ViteHub application distribution. It registers enabled integrations through one `vitehub()` call and exposes application APIs on explicit `vite-hub/*` feature imports.
 
-Use it for a Vite or Nuxt application that needs Server Primitives, Agents, or both. Install an `@vite-hub/*` owner package directly when you are building a library, another framework integration, or a custom package composition.
+Use it for a Vite or Nuxt application that needs Server Primitives, Agents, or both. Install an `@vite-hub/*` owner package directly when you are building a library.
 
 `VITEHUB_HOST` selects the deployment host and is reserved. For an application Env field named `host`, use `env.source("APP_HOST", { canonical: false })` or a custom Env prefix.
 
@@ -132,7 +132,7 @@ vitehub({
 
 See [Runtime and host support](https://vitehub.dev/docs/frameworks-hosts/support-matrix) for the providers, limitations, and proof available on each host.
 
-A Database Definition in `server/databases/` turns Database on when `database` is unset. `database: false` keeps it off. With Database off, importing `vite-hub/database` or `@vite-hub/database` fails the build, and `vitehub database` reports that Database is disabled. Database has one owner: a separate `hubDatabase()` next to `vitehub()` fails the config with `VITE_HUB_DATABASE_PLUGIN_CONFLICT`. Remove it, and pass its options as `vitehub({ database: { ... } })`. If you have no options to move, set `database: true` to turn Database on explicitly, for example for a Definition in `src/database.ts`.
+A Database Definition in `server/databases/` turns Database on when `database` is unset. `database: false` keeps it off. With Database off, importing `vite-hub/database` or `@vite-hub/database` fails the build, and `vitehub database` reports that Database is disabled. Pass Database options as `vitehub({ database: { ... } })`. A separate `hubDatabase()` in `plugins` fails the config with `VITE_HUB_DATABASE_PLUGIN_CONFLICT`. To turn Database on without options, set `database: true` to turn Database on explicitly, for example for a Definition in `src/database.ts`.
 
 If a build reports `INTERNAL_R0002`, the fix names the hosts that provide the capability and tells you how to turn it off or which import to remove. It also lists a driver option when one is available, such as `sandboxTask: { driver: "vercel" }` on Node or `blob: { driver: "s3", bucket: "my-bucket" }` on Deno.
 
@@ -242,6 +242,21 @@ Run `vitehub types prepare` after installation so editors have `.vitehub/types.d
 ```
 
 Vite config resolution and builds also refresh the entry. Defining `files` in the application config replaces the inherited entry, so include `.vitehub/types.d.ts` there when taking ownership of `files`.
+
+## Write server routes
+
+`vite-hub/server` re-exports the H3 API of Nitro 3 (`nitro/h3`). Import route helpers from it, not from `h3`. The app does not install `h3`, and its routes keep the same imports when ViteHub moves to a new Nitro major.
+
+```ts
+// server/api/notes/[id].get.ts
+import { defineHandler, HTTPError } from "vite-hub/server";
+
+export default defineHandler((event) => {
+  throw new HTTPError({ status: 404, message: `Note ${event.context.params?.id} not found` });
+});
+```
+
+The ViteHub Doctor Extension (`vite-hub/doctor`) warns on `h3` and `nitro/h3` imports in apps that depend on `vite-hub` (rule `vitehub/prefer-vite-hub-imports`).
 
 ## Use feature APIs
 
@@ -374,7 +389,7 @@ With the Cloudflare host, ViteHub defaults the generated Wrangler configuration 
 
 ```ts
 // server/middleware/skills.ts
-import { defineHandler } from "nitro/h3"
+import { defineHandler } from "vite-hub/server"
 import { defineSkills, serveSkills } from "vite-hub/skills"
 
 const skills = defineSkills(import.meta.glob("../../skills/**", { query: "?raw", import: "default", eager: true }))

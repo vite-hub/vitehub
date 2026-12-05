@@ -64,7 +64,7 @@ export default defineChannel({
 Create an API route that sends a message to `alerts`:
 
 ```ts [server/api/build-finished.post.ts] fragment
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import { useChannel } from 'vite-hub/channels/server'
 
 export default defineEventHandler(async () => {

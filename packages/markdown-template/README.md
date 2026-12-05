@@ -133,4 +133,4 @@ References such as `@./policy.md` and `@workspace.policy` remain literal text. R
 
 ## Vite module resolution
 
-`hubMarkdownTemplate()` from `@vite-hub/markdown-template/vite` turns plain resolved template file paths into renderer modules. It preserves virtual IDs and resolver-provided queries or fragments so their owning plugins can load them. The exact `?markdown-template` suffix selects this package’s file renderer.
+`@vite-hub/markdown-template/vite` exports `hubMarkdownTemplate()`, which `vitehub()` adds when this package is installed. An app that adds it to `plugins` gets Doctor rule [VHUB0040](https://vitehub.dev/docs/reference/doctor-rules#vhub0040). The plugin turns plain resolved template file paths into renderer modules. It preserves virtual IDs and resolver-provided queries or fragments so their owning plugins can load them. The exact `?markdown-template` suffix selects this package’s file renderer.

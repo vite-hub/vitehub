@@ -29,7 +29,7 @@ icon: i-lucide-code-2
 | `contentField`, `formatContentField`, `parseContentField` from `vite-hub/content/client` | Mark the element that renders a field, and read its [field address](#field-addresses). |
 | `comark-content/database/*`, `comark-content/plugins/*`, `comark-content/sources/*` | Optional Comark databases, plugins, and native Sources. Install `comark-content` to import these. |
 
-Libraries can install `@vite-hub/content` and import from `@vite-hub/content` and `@vite-hub/content/client`. `documents` and `optional` come from `@vite-hub/content/collections`, which needs `@vite-hub/workspace`. Read-only Content needs no Workspace or Database. Without `vitehub()`, add `hubContent()` from `@vite-hub/content/vite`. For the `cms` preset, also install `@vite-hub/cms` and add `hubCms()` from `@vite-hub/cms/vite` next to the Workspace, Database, and Blob plugins. See [Without vitehub()](/docs/cms/server-api#without-vitehub). Only `vitehub()` turns these plugins on for you.
+Libraries can install `@vite-hub/content` and import from `@vite-hub/content` and `@vite-hub/content/client`. `documents` and `optional` come from `@vite-hub/content/collections`, which needs `@vite-hub/workspace`. Read-only Content needs no Workspace or Database. `vitehub()` adds the Content plugin when the package is installed.
 
 ## Runtime API
 
@@ -102,7 +102,7 @@ Comark Content owns the parsed document cache. ViteHub sends each cache call to 
 `vite dev` types the `data` of `content.get()`, `content.list()`, and `content.query()` for you. When the server starts, and again after Content changes, ViteHub writes `.vitehub/types/content.d.ts` from the schema of each Source and collection. A collection uses its fields. Comark infers the schema of a Source from its documents.
 
 ```ts [server/api/about.get.ts] fragment
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import content from '../content'
 
 export default defineEventHandler(async () => {
@@ -124,7 +124,7 @@ In development, Content lists a new or renamed Source file after a restart or `c
 `content.collection(name)` opens a collection from [`defineContent({ collections })`](/docs/content/configure#document-collections). These methods are trusted server API and skip `authorize`. When a route acts for a user, check [`content.can()`](#access) first.
 
 ```ts [server/api/posts/[id].put.ts]
-import { defineEventHandler, getRouterParam, readValidatedBody } from 'nitro/h3'
+import { defineEventHandler, getRouterParam, readValidatedBody } from 'vite-hub/server'
 import * as v from 'valibot'
 import content from '../../content'
 
@@ -359,7 +359,7 @@ export async function recentPublishes() {
 ### Access
 
 ```ts [server/api/posts/publish.post.ts]
-import { defineEventHandler, HTTPError } from 'nitro/h3'
+import { defineEventHandler, HTTPError } from 'vite-hub/server'
 import { withAuth } from 'vite-hub/auth/server'
 import content from '../../content'
 

@@ -30,6 +30,7 @@
     "h3": "catalog:unjs",
     "valibot": "catalog:runtime",
     "vite": "catalog:vite",
+    "vite-hub": "workspace:*",
     "workflow": "catalog:workflow"
   },
   "devDependencies": {

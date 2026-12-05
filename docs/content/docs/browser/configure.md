@@ -62,7 +62,7 @@ These variables configure the driver at runtime on Node, Docker, Vercel, and in 
 | `BROWSER_EXECUTABLE_PATH` | Node, dev | The Chromium binary. Without it, ViteHub finds one. |
 | `BROWSER_SANDBOX` | Node, dev | `false` runs local Chromium without its sandbox. Use it only on a trusted host. |
 
-`browser: false` disables Browser Provider Output. Without `vite-hub`, pass the same options to `hubBrowser()` from `@vite-hub/browser/vite`.
+`browser: false` disables Browser Provider Output.
 
 ## Choose a session engine
 

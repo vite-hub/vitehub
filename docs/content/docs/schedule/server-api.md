@@ -20,7 +20,7 @@ icon: i-lucide-code-2
 | `createScheduleKVStorage` from `vite-hub/schedule/runtime` | Adapt a ViteHub KV store to Schedule storage. |
 | `installStartedSchedules`, `runStartedSchedules`, `createKVStartedScheduleStore`, `createMemoryStartedScheduleStore` from `vite-hub/schedule/runtime` | Wire the store and the tick of started Schedules yourself. The generated Nitro plugin does it for you. |
 | `discoverScheduleDefinitions`, `discoverStartableScheduleDefinitions` from `@vite-hub/schedule/vite` | Discover Schedule Definitions in a build integration. |
-| `hubSchedule`, `createScheduleNitroConfig` from `@vite-hub/schedule/vite` | Register discovery and generated provider output. |
+| `hubSchedule`, `createScheduleNitroConfig` from `@vite-hub/schedule/vite` | The plugin that `vitehub({ schedule })` adds, for `vitehub()` and library authors. It registers discovery and generated provider output. |
 | `installOsSchedule`, `osScheduleStatus`, `uninstallOsSchedule` from `@vite-hub/schedule/os` | [Run a Schedule from an OS timer](/docs/schedule/os-timers) on Linux, macOS, or Windows. |
 
 `vite-hub/schedule` exports the Definition, Run, and Store types. Framework apps import runtime helpers from `vite-hub/schedule/runtime`. The main entry does not load file discovery or its build dependencies.
@@ -42,7 +42,7 @@ export default defineSchedule({
 The route uses Valibot to validate the request body (`pnpm add valibot`):
 
 ```ts [server/api/reminders.post.ts]
-import { defineEventHandler, readValidatedBody } from 'nitro/h3'
+import { defineEventHandler, readValidatedBody } from 'vite-hub/server'
 import { object, parse, string } from 'valibot'
 import { startSchedule } from 'vite-hub/schedule'
 
@@ -116,7 +116,7 @@ KV failed. `error.cause` has the KV error.
 `runSchedule(name)` runs one Static Schedule Definition immediately. It reads the Static Schedule Definitions that ViteHub discovered. A Definition with `manual: false` cannot run this way. Each call creates a new Schedule Run with a `srun_manual_` id, so a manual run never collides with a cron occurrence.
 
 ```ts [server/api/reports/run.post.ts]
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import { runSchedule } from 'vite-hub/schedule'
 
 export default defineEventHandler(async () => {

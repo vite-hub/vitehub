@@ -1,0 +1,16 @@
+owner-plugins: moved 4 owner plugin(s) into vitehub()
+Dry run: no files were written.
+
+Files to change (2):
+  vite.config.ts
+  package.json
+
+Manual follow-ups (1):
+  1. vite.config.ts:15 `vitehub({ auth })` takes only `true` or `false`, and `hubAuth()` gets `{ session: true }`. Remove it and use `vitehub({ auth })`.
+
+Notes:
+  - `vitehub()` includes Nitro. If the config also calls `nitro()`, keep it only when the app sets Nitro options there.
+
+Next steps:
+  - Run `pnpm install` to install vite-hub.
+  - Register `vite-hub/doctor` in your Vite Doctor config, then run `pnpm vite-doctor . --config doctor.config.ts`.

@@ -13,7 +13,6 @@ const spec: ChatSpec = {
   ],
   "config": {
     "nuxt": "export default defineNuxtConfig({\n  modules: ['vite-hub/nuxt'],\n})",
-    "nitro": "import { defineConfig } from \"vite\"\nimport { nitro } from 'nitro/vite'\nimport { vitehub } from \"vite-hub\"\n\nexport default defineConfig({\n  plugins: [\n    vitehub(),\n    nitro(),\n  ],\n})",
     "vite": "import { defineConfig } from \"vite\"\nimport { vitehub } from \"vite-hub\"\n\nexport default defineConfig({\n  plugins: [vitehub()],\n})"
   },
   "code": [

@@ -371,28 +371,12 @@ See [Deploy from your machine](/docs/cli/project#deploy-from-your-machine) for t
 
 With `vitehub({ host: 'cloudflare', rateLimit: true })`, ViteHub selects the Cloudflare driver and uses the app name as the namespace. Each `requireRateLimit()` policy in a handler adds one `ratelimits` entry to Nitro's Wrangler config. Do not repeat those bindings in `nitro.cloudflare.wrangler`.
 
-To use the Rate Limit integration directly, add the Nitro plugin with a Cloudflare preset and set the namespace yourself. The preset selects the Cloudflare provider, and Nitro writes the bindings to `wrangler.json`.
-
-```ts [vite.config.ts]
-import { hubRateLimit } from '@vite-hub/rate-limit/vite'
-import { nitro } from 'nitro/vite'
-import { defineConfig } from 'vite'
-
-export default defineConfig({
-  nitro: { preset: 'cloudflare-module' },
-  plugins: [
-    hubRateLimit({ namespace: 'acme-image-service-production' }),
-    nitro(),
-  ],
-})
-```
-
 Cloudflare enforcement is best-effort, with 10-second or 60-second fixed windows. The build rejects `enforcement: 'strict'` on these windows rather than weaken a policy silently. A Rate Limit with another window counts in the default KV store, which needs a shared atomic `increment`, such as Upstash. See [Windows longer than one minute](/docs/rate-limit/hosts#windows-longer-than-one-minute). Inspection reports per-location counters, unknown rejected-attempt behavior, and `availability: 'never'` for all quota metadata. The binding only allows or rejects.
 
 The binding is request-scoped. If it is missing at runtime, the handle's `failure` policy decides whether to deny or allow the request. Rate Limiting bindings do not use Cloudflare KV and need no provisioning.
 
 ::warning
-Give each Worker and environment its own namespace. Cloudflare shares counters across all Workers in an account that use the same namespace id.
+Give each Worker and environment its own app name. ViteHub uses it as the namespace, and Cloudflare shares counters across all Workers in an account that use the same namespace id.
 ::
 
 Workspace adds an Artifacts binding when its Store selects Cloudflare Artifacts:
@@ -489,7 +473,7 @@ has the type of the binding.
 This route uses the `VIDEOS` R2 binding and the generated `Cloudflare.Env` types.
 
 ```ts [server/routes/videos/[file].ts] fragment
-import { defineEventHandler, getRouterParam } from "nitro/h3";
+import { defineEventHandler, getRouterParam } from "vite-hub/server";
 import { getHostBinding } from "vite-hub/runtime";
 
 export default defineEventHandler(async (event) => {

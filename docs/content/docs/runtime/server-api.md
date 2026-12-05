@@ -15,9 +15,10 @@ This page lists the functions of `vite-hub/runtime` that server code calls. Apps
 
 ```ts [server/api/review.post.ts] fragment
 import { getHostBinding } from 'vite-hub/runtime'
+import { HTTPError } from 'vite-hub/server'
 
 const [error, email] = getHostBinding('REVIEW_EMAIL', event)
-if (error) throw createError({ statusCode: 503, statusMessage: error.why })
+if (error) throw new HTTPError({ status: 503, message: error.why })
 await email.send(message)
 ```
 
