@@ -823,7 +823,7 @@ type NuxtDependencyContext = { options?: Partial<NuxtLike["options"]> }
 
 type ViteHubNuxtModule = {
   (inlineOptions: Partial<ViteHubNuxtOptions> | undefined, nuxt?: unknown): Promise<void>
-  getModuleDependencies: (nuxt?: NuxtDependencyContext) => Promise<Record<string, { optional?: boolean; defaults?: Record<string, unknown>; overrides?: Record<string, unknown> }>>
+  getModuleDependencies: (nuxt?: unknown) => Promise<Record<string, { optional?: boolean; defaults?: Record<string, unknown>; overrides?: Record<string, unknown> }>>
   getMeta: () => Promise<{
     compatibility: { server: "nitro3" }
     configKey: "vitehub"
@@ -1609,10 +1609,12 @@ viteHubNuxtModule.getMeta = async () => ({
   name: "vite-hub/nuxt",
 })
 
-const nuxtConfigFiles = new WeakMap<NuxtDependencyContext, ReturnType<typeof loadVitehubConfig>>()
+const nuxtConfigFiles = new WeakMap<object, ReturnType<typeof loadVitehubConfig>>()
 
-viteHubNuxtModule.getModuleDependencies = async (nuxt) => {
+viteHubNuxtModule.getModuleDependencies = async (nuxtInstance) => {
   startPackageChecks()
+  // SAFETY: Nuxt passes its instance to `getModuleDependencies`; NuxtDependencyContext describes only the options read here.
+  const nuxt = nuxtInstance as NuxtDependencyContext | undefined
   const nuxtOptions = nuxt?.options
   const file = nuxt && nuxtOptions ? nuxtConfigFiles.get(nuxt) ?? loadVitehubConfig(nuxtOptions.rootDir || process.cwd()) : undefined
   if (nuxt && file) nuxtConfigFiles.set(nuxt, file)

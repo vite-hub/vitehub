@@ -2,7 +2,7 @@ import { createRequire } from "node:module"
 import { basename, resolve } from "node:path"
 
 import { findViteHubConfigFile } from "@vite-hub/internal/build/vite"
-import { isPlainRecord, isRecordOrFunction } from "@vite-hub/internal/object"
+import { isPlainRecord } from "@vite-hub/internal/object"
 
 import { viteHubErrorDiagnostics } from "./error-diagnostics.ts"
 import { assertViteHubOptions, supportsViteHubOptionTrueWithObject } from "./option-checks.ts"
@@ -22,11 +22,9 @@ export function loadVitehubConfig(root: string): { file: string | undefined, opt
   if (!file) return { file: undefined, options: {} }
   let loaded: unknown
   try {
-    const jiti: unknown = createRequire(import.meta.url)("jiti")
-    if (!isRecordOrFunction(jiti) || typeof jiti.createJiti !== "function") throw new TypeError("jiti does not export createJiti")
-    const load: unknown = jiti.createJiti(file, { interopDefault: true, moduleCache: false, virtualModules: { "vite-hub": { defineVitehubConfig } } })
-    if (typeof load !== "function") throw new TypeError("createJiti did not return a loader")
-    const exports: unknown = load(file)
+    // SAFETY: The CommonJS entry of jiti exports the same `createJiti` as its typed ESM entry.
+    const { createJiti } = createRequire(import.meta.url)("jiti") as typeof import("jiti")
+    const exports: unknown = createJiti(file, { interopDefault: true, moduleCache: false, virtualModules: { "vite-hub": { defineVitehubConfig } } })(file)
     if (exports != null && Object.hasOwn(Object(exports), "default")) loaded = Reflect.get(Object(exports), "default")
   }
   catch (error) {

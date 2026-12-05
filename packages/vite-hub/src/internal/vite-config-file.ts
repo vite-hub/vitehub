@@ -2,6 +2,7 @@ import { resolve } from "node:path"
 
 import { findViteHubConfigFile } from "@vite-hub/internal/build/vite"
 import { resolveBuildHost } from "@vite-hub/internal/deployment"
+import { isRecord } from "@vite-hub/internal/object"
 import { mergeConfig } from "vite"
 
 import { configFilePlugin, layerViteHubOptions, loadVitehubConfig, withDefaultHost } from "../config-file.ts"
@@ -26,12 +27,13 @@ function ordered<T>(items: readonly T[], order: (item: T) => "pre" | "post" | un
   return [...items.filter(item => order(item) === "pre"), ...items.filter(item => !order(item)), ...items.filter(item => order(item) === "post")]
 }
 
-function hooks<Key extends "config" | "configEnvironment" | "configResolved">(plugins: readonly Plugin[], key: Key) {
-  const entries = plugins.flatMap(plugin => {
-    const hook = plugin[key]
-    return hook ? [hook] : []
-  })
-  return ordered(entries, hook => typeof hook === "function" ? undefined : hook.order).map(hook => typeof hook === "function" ? hook : hook.handler)
+function hookOrder(hook: unknown): "pre" | "post" | undefined {
+  const order: unknown = isRecord(hook) ? hook.order : undefined
+  return order === "pre" || order === "post" ? order : undefined
+}
+
+function withHook(plugins: readonly Plugin[], key: "config" | "configEnvironment" | "configResolved"): Plugin[] {
+  return ordered(plugins.filter(plugin => plugin[key]), plugin => hookOrder(plugin[key]))
 }
 
 function isNitroOrderPlugin(plugin: Plugin): boolean {
@@ -42,10 +44,11 @@ function configureWithoutFile(option: PluginOption, hasFile: (config: UserConfig
   if (Array.isArray(option)) return option.map(item => configureWithoutFile(item, hasFile))
   if (!option) return option
   if (!("name" in option)) return option.then(item => configureWithoutFile(item, hasFile))
-  if (isNitroOrderPlugin(option)) return option
-  const apply = option.apply
-  option.apply = (config, env) => !hasFile(config, env) && (typeof apply === "function" ? apply(config, env) : !apply || apply === env.command)
-  return option
+  const plugin: Plugin = option
+  if (isNitroOrderPlugin(plugin)) return plugin
+  const apply = plugin.apply
+  plugin.apply = (config, env) => !hasFile(config, env) && (typeof apply === "function" ? apply(config, env) : !apply || apply === env.command)
+  return plugin
 }
 
 /** Use Vite's normal pipeline when no file exists; otherwise configure the feature set once Vite supplies the root. */
@@ -76,8 +79,9 @@ export function viteConfigFilePlugins(options: ViteHubOptions, defaults: PluginO
           selected = ordered(plugins.filter(plugin => !isNitroOrderPlugin(plugin) && applies(plugin, config, env)), plugin => plugin.enforce)
           selected.push(configFilePlugin(withDefaultHost(layered, resolveBuildHost(layered.options.host)), true))
           config.plugins = [...config.plugins ?? [], ...selected]
-          for (const hook of hooks(selected, "config")) {
-            const result = await hook.call(this, config, env)
+          for (const { config: hook } of withHook(selected, "config")) {
+            if (!hook) continue
+            const result = await (typeof hook === "function" ? hook : hook.handler).call(this, config, env)
             if (result && result !== config) Object.assign(config, mergeConfig(config, result))
           }
         }
@@ -87,17 +91,20 @@ export function viteConfigFilePlugins(options: ViteHubOptions, defaults: PluginO
       },
     },
     async configEnvironment(name, config, env) {
-      for (const hook of hooks(selected, "configEnvironment")) {
-        const result = await hook.call(this, name, config, env)
+      for (const { configEnvironment: hook } of withHook(selected, "configEnvironment")) {
+        if (!hook) continue
+        const result = await (typeof hook === "function" ? hook : hook.handler).call(this, name, config, env)
         if (result && result !== config) Object.assign(config, mergeConfig(config, result))
       }
     },
     configResolved: {
       order: "pre",
       async handler(config) {
-        const index = config.plugins.indexOf(loader)
-        if (index >= 0) config.plugins.splice(index, 1, ...selected)
-        await Promise.all(hooks(selected, "configResolved").map(hook => hook.call(this, config)))
+        // SAFETY: Vite keeps the resolved plugins in a plain array and sorts each later hook from it when the hook first runs.
+        const plugins = config.plugins as Plugin[]
+        const index = plugins.indexOf(loader)
+        if (index >= 0) plugins.splice(index, 1, ...selected)
+        await Promise.all(withHook(selected, "configResolved").map(({ configResolved: hook }) => hook && (typeof hook === "function" ? hook : hook.handler).call(this, config)))
       },
     },
   }
