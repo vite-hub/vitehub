@@ -1,3 +1,4 @@
+import { consoleOAuthScopes } from "@vite-hub/internal/console-operations"
 import { describe, expect, it } from "vitest"
 
 import { renderOAuthPage } from "../src/oauth-page.ts"
@@ -15,5 +16,9 @@ describe("renderOAuthPage", () => {
     expect(html).toContain('key === "sig" || key === "ba_param" || names.has(key)')
     for (const path of ["/passkey/verify-authentication", "/sign-in/social", "/oauth2/consent", "/oauth2/public-client-prelogin"]) expect(html).toContain(path)
     expect(renderOAuthPage().headers.get("content-security-policy")).not.toBe(policy)
+  })
+
+  it("lists the scopes that the agent asks for on the consent screen", async () => {
+    expect(await renderOAuthPage().text()).toContain(consoleOAuthScopes["teams:write"])
   })
 })

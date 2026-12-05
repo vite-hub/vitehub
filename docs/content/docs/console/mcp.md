@@ -169,7 +169,7 @@ The CLI covers these tasks, but a Console login and a direct app signing key giv
 | Tool | CLI |
 | --- | --- |
 | `whoami` | `vitehub whoami` shows the team of the CLI key, not the last team you opened in the Console. |
-| `list_teams` | `vitehub teams list` lists your teams and marks the team of the CLI key. The key acts only on that team, so the CLI has no `team` input. |
+| `list_teams` | `vitehub teams list` lists your teams and marks the team of the CLI key. The key acts only on that team, so the CLI refuses `--team` with another team. |
 | `list_apps` | `vitehub apps list` |
 | `link_app` | `vitehub apps link <url>` |
 | `check_app` | `vitehub apps check <id>` |
@@ -178,6 +178,23 @@ The CLI covers these tasks, but a Console login and a direct app signing key giv
 | `read_operation`, `run_operation`, `run_destructive_operation` | `vitehub <namespace> <operation> --url <app>` runs an operation that has a CLI command. For a destructive change, the CLI prompts interactively or accepts `--yes` for non-interactive use. |
 
 The `--url` commands above call the app directly. Give the CLI [its own app signing key](/docs/console/signed-requests#make-a-key-for-the-cli). `vitehub login` alone does not sign direct app requests.
+
+### One list of account operations
+
+`whoami`, `list_teams`, `list_apps`, `link_app`, `check_app`, and `unlink_app` come from one list of Console account operations, such as `apps.list`. Their CLI commands come from the same list, so the two cannot drift. The Console runs each operation at `POST /api/operations/<name>` for a Console session or a CLI key. Send the input as JSON. The answer is `{ "ok": true, "value": ... }`.
+
+Every surface refuses a destructive operation until its confirm key is `true`. For `apps.unlink`, the key is `deleteHostedComments`. The CLI sets it when you confirm at the prompt or pass `--yes`.
+
+The other tools are not in the list. `list_operations`, `read_operation`, `run_operation`, and `run_destructive_operation` send a call to an app operation by its name, with any input. The docs tools read vitehub.dev.
+
+To add an account operation to the ViteHub repository:
+
+1. Add an entry with `defineConsoleOperation()` in `packages/internal/src/console-operations/<group>.ts`. Give its name (`<group>.<verb>`), kind, input schema, description, MCP tool (`mcp: { name, title }`, with a snake case name), and CLI command (`cli: { namespace, command }`). Use `mcp: false` or `cli: false` only with a `reason`. Set `oauthScope` when an agent needs a scope to call it.
+2. Add its handler in `packages/console/server/console-operations/<group>.ts`. The Console typecheck fails until each entry has a handler.
+3. Add `packages/console/server/mcp/tools/<tool>.ts` with one line: `export default consoleMcpTool(<entry>)`.
+4. Map its Console UI action to the operation in `packages/cli/test/console-ui-actions.ts`.
+
+The CLI builds the command from the entry. `packages/cli/test/console-mcp-parity.test.ts` fails when an entry has no MCP tool or no CLI command.
 
 ### Where the MCP and the CLI differ
 

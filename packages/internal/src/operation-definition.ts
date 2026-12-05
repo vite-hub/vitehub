@@ -211,15 +211,17 @@ export const reservedOperationFlags: readonly string[] = ["input", "json", "time
 
 /**
  * Define one operation. The Console, the CLI, MCP, and agent tools call the same definition. Contribute it with
- * `vitehub: { operations: [{ module, export }] }` on a Vite plugin.
+ * `vitehub: { operations: [{ module, export }] }` on a Vite plugin. `flags` are the CLI flags that an input key cannot
+ * use; they default to `reservedOperationFlags`.
  */
-export function defineOperation<Input, Output>(definition: OperationDefinition<Input, Output>): OperationDefinition<Input, Output> {
+export function defineOperation<Input, Output>(definition: OperationDefinition<Input, Output>, options: { flags?: readonly string[] } = {}): OperationDefinition<Input, Output> {
+  const { flags = reservedOperationFlags } = options
   checkDefinition(definition)
   const defined = { ...definition, input: withValibotJsonSchema(definition.input) }
   const properties = operationInputJsonSchema(defined as unknown as AnyOperation).properties
-  const clashes = isObject(properties) ? Object.keys(properties).filter(key => reservedOperationFlags.includes(key)) : []
+  const clashes = isObject(properties) ? Object.keys(properties).filter(key => flags.includes(key)) : []
   if (clashes.length) {
-    throw invalidDefinition(definition.name, `the input key ${clashes.map(key => JSON.stringify(key)).join(", ")} is a CLI flag of every command (${reservedOperationFlags.join(", ")}). Rename it.`)
+    throw invalidDefinition(definition.name, `the input key ${clashes.map(key => JSON.stringify(key)).join(", ")} is a CLI flag of every command (${flags.join(", ")}). Rename it.`)
   }
   return defined
 }

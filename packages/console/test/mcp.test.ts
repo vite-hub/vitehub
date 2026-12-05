@@ -12,14 +12,17 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { authSqliteSchema } from "vite-hub/auth/schema"
 import { mcpOAuth, serveMcpOAuthDiscovery, verifyMcpRequest } from "vite-hub/auth/mcp"
 import { createMcpHandler } from "@vite-hub/mcp/runtime"
+import { defineConsoleOperation, teamsList } from "@vite-hub/internal/console-operations"
 import { readConsolePublicKeys, verifyConsoleSignature } from "@vite-hub/internal/console-signature"
 
 import { authorizeHostedComments, handleHostedCommentsApi, redeemHostedComments } from "../src/hosted-comments.ts"
 import { consoleSchema } from "../src/projects.ts"
+import { consoleMcpTool } from "../server/utils/mcp.ts"
 import { operationRpcRequest, operationRpcResponse } from "../../internal/test-utils/operation-rpc.ts"
 
 import type { ConsoleCaller } from "@vite-hub/internal/console-signature"
 import type { McpOAuthAuth } from "vite-hub/auth/mcp"
+import type { McpVerifyResult } from "@vite-hub/mcp/runtime"
 import type { McpToolDefinition } from "vite-hub/mcp"
 import type { H3Event } from "h3"
 
@@ -238,10 +241,10 @@ describe("ViteHub MCP at /mcp/account", () => {
     expect(linked.variable).toMatch(/^VITEHUB_CONSOLE_KEY_CONSOLE_[0-9A-F]{8}=[\w-]{43}$/)
     expect(linked.next).toContain("owner or admin of the same team in this Console")
 
-    const kept = await call("unlink_app", { id: linked.app.id }, tokens.bob)
+    const kept = await call("unlink_app", { id: linked.app.id, deleteHostedComments: true }, tokens.bob)
     expect(kept.body!.result).toMatchObject({ content: [{ text: "CONSOLE_PROJECT_FORBIDDEN: Only owners and admins of the team unlink projects." }], isError: true })
     const unconfirmed = await call("unlink_app", { id: linked.app.id }, tokens.ada)
-    expect(unconfirmed.body!.result).toMatchObject({ isError: true })
+    expect(unconfirmed.body!.result).toMatchObject({ content: [{ text: expect.stringMatching(/^CONSOLE_OPERATION_UNCONFIRMED: apps\.unlink .* Fix: .*deleteHostedComments: true/) }], isError: true })
     expect((await call("list_apps", {}, tokens.ada)).body!.result.structuredContent).toMatchObject({ apps: [{ id: linked.app.id }] })
     const removed = await call("unlink_app", { id: linked.app.id, deleteHostedComments: true }, tokens.ada)
     expect(removed.body!.result.structuredContent).toMatchObject({ unlinked: linked.app.id })
@@ -449,5 +452,24 @@ describe("ViteHub MCP at /mcp/account", () => {
     expect(notMember.body!.result).toEqual(unknown.body!.result)
     expect((await call("list_apps", { team: "team-own" }, tokens.ada)).body!.result).toEqual(notMember.body!.result)
     expect((await call("link_app", { team: "bob", url: "https://other.example.com" }, tokens.ada)).body!.result).toEqual(notMember.body!.result)
+  })
+})
+
+describe("OAuth scopes of account operations", () => {
+  const scoped = { list_teams: consoleMcpTool(defineConsoleOperation<{ teams: unknown[] }>()({ ...teamsList, oauthScope: "teams:write" })) }
+  const callerWith = (scopes: string[]) => async (request: Request): Promise<McpVerifyResult> => {
+    const [refused, caller] = await verifyMcpRequest(request, { auth })
+    return refused ? [refused, undefined] : [undefined, { ...caller, scopes: [...caller.scopes, ...scopes] }]
+  }
+
+  it("hides and refuses a tool when the grant lacks the scope of its operation", async () => {
+    const server = createMcpHandler({ name: "ViteHub", route: "/mcp/account", tools: scoped, verify: callerWith([]) })
+    const listed = await rpc(server, "/mcp/account", "tools/list", undefined, tokens.ada)
+    expect(listed.body!.result.tools).toEqual([])
+    const refused = await rpc(server, "/mcp/account", "tools/call", { arguments: {}, name: "list_teams" }, tokens.ada)
+    expect(refused.response.status).toBe(403)
+    expect(refused.response.headers.get("www-authenticate")).toContain("insufficient_scope")
+    const allowed = createMcpHandler({ name: "ViteHub", route: "/mcp/account", tools: scoped, verify: callerWith(["teams:write"]) })
+    expect((await rpc(allowed, "/mcp/account", "tools/call", { arguments: {}, name: "list_teams" }, tokens.ada)).body!.result.structuredContent).toMatchObject({ teams: [{ id: teamId }] })
   })
 })

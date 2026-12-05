@@ -92,7 +92,8 @@ export async function readConsoleCredential(env: NodeJS.ProcessEnv, console?: st
   return (await resolveConsole(env, console ?? env[consoleUrlVariable], undefined, signal)).credential
 }
 
-type ResolvedCredential = { origin: string, token: string, source: "env" | "file", saved?: ConsoleCredential }
+/** The key of a Console, with where it came from. `saved` is the login that `vitehub login` wrote. */
+export type ResolvedCredential = { origin: string, token: string, source: "env" | "file", saved?: ConsoleCredential }
 
 async function resolveConsole(env: NodeJS.ProcessEnv, explicit: string | undefined, app: string | undefined, signal?: AbortSignal): Promise<{ origin: string, credential?: ResolvedCredential }> {
   const file = await readCredentials(consoleCredentialsFile(env), signal)
@@ -150,7 +151,8 @@ function loginFailed(origin: string, message: string) {
 
 const wait = (seconds: number) => new Promise(resolve => setTimeout(resolve, seconds * 1000))
 
-const dateFormat = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" })
+/** A date as `13 Feb 2027`, in UTC. */
+export const dateFormat = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" })
 
 function groupCode(code: string): string {
   return code.length === 8 ? `${code.slice(0, 4)}-${code.slice(4)}` : code
@@ -218,43 +220,6 @@ export const loginCommand: ViteHubCliCommand = {
       if (json) writeSetupJson(context, result)
       else context.stdout.write(`Signed in to ${origin} as ${credential.user.name}${credential.user.email ? ` (${credential.user.email})` : ""} in team ${credential.team.name}.\nThe API key expires on ${dateFormat.format(new Date(credential.expiresAt))}. Saved in ${file}.\n`)
       if (context.env[consoleTokenVariable]) context.stderr.write(`[vitehub] ${consoleTokenVariable} is set, so commands use it instead of this key.\n`)
-      return setupExitCodes.done
-    }
-    catch (error: unknown) {
-      return writeSetupError(context, json, error)
-    }
-  },
-}
-
-const whoamiUsage = "vitehub whoami [--console <url>] [--json]"
-
-export const whoamiCommand: ViteHubCliCommand = {
-  description: `Show the person and the team of the Console API key: ${consoleTokenVariable}, else the key of \`vitehub login\`.`,
-  name: "whoami",
-  usage: whoamiUsage,
-  run: async (args, context) => {
-    const json = args.includes("--json")
-    try {
-      const values = readArgs(args, whoamiUsage, { console: true })
-      if (values.help) {
-        context.stdout.write(`Usage: ${whoamiUsage}\n\n${whoamiCommand.description}\n`)
-        return setupExitCodes.done
-      }
-      const { origin, credential } = await selectConsole(context, values.console)
-      if (!credential) throw cliErrorDiagnostics.CLI_CONSOLE_SIGNED_OUT({ console: origin })
-      const response = await (context.fetch ?? fetch)(`${credential.origin}/api/whoami`, { headers: { accept: "application/json", authorization: `Bearer ${credential.token}` } })
-      if (response.status === 401) throw cliErrorDiagnostics.CLI_CONSOLE_SIGNED_OUT({ console: credential.origin })
-      if (!response.ok) throw cliErrorDiagnostics.CLI_R0001({ message: `[vitehub] ${credential.origin} answered ${response.status} to /api/whoami.` })
-      // SAFETY: The Console's `/api/whoami` answer.
-      const me = await response.json() as { user: ConsoleCredential["user"], team: { id: string, name: string }, roles: string[], projectIds: string[] | null, key: { id: string, expiresAt: number } }
-      const source = credential.source === "env" ? consoleTokenVariable : consoleCredentialsFile(context.env)
-      if (json) {
-        writeSetupJson(context, { console: credential.origin, expiresAt: new Date(me.key.expiresAt).toISOString(), projectIds: me.projectIds, roles: me.roles, source, team: me.team, user: me.user })
-      }
-      else {
-        context.stdout.write(`${me.user.name}${me.user.email ? ` (${me.user.email})` : ""} in team ${me.team.name} (${me.roles.join(", ")}) on ${credential.origin}\n`)
-        context.stdout.write(`Key from ${source}, for ${me.projectIds ? `${me.projectIds.length} project${me.projectIds.length === 1 ? "" : "s"}` : "every project of the team"}, expires on ${dateFormat.format(new Date(me.key.expiresAt))}.\n`)
-      }
       return setupExitCodes.done
     }
     catch (error: unknown) {

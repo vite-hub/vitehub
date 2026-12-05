@@ -31,9 +31,9 @@ function fakeConsole(options: { deny?: boolean, pending?: number, user?: Console
       if (pending-- > 0) return Response.json({ error: "authorization_pending" }, { status: 400 })
       return Response.json({ access_token: token, expires_in: 90 * 86_400, key_id: "key-1", scope: "", team: { id: "t1", name: "Ada's team" }, token_type: "Bearer", user })
     }
-    if (url.pathname === "/api/whoami") {
+    if (url.pathname === "/api/operations/account.whoami") {
       if (revoked || headers.get("authorization") !== `Bearer ${token}`) return Response.json({ code: "CONSOLE_API_KEY_INVALID" }, { status: 401 })
-      return Response.json({ key: { expiresAt: Date.UTC(2027, 1, 13), id: "key-1" }, projectIds: null, roles: ["owner"], team: { id: "t1", name: "Ada's team" }, user })
+      return Response.json({ ok: true, value: { key: { expiresAt: Date.UTC(2027, 1, 13), id: "key-1" }, projectIds: null, roles: ["owner"], team: { id: "t1", name: "Ada's team" }, user } })
     }
     if (url.pathname === "/api/api-keys/current" && init?.method === "DELETE") {
       revoked = true
@@ -69,7 +69,7 @@ describe("vitehub login, whoami, and logout", () => {
     const whoami = await runSetup(["whoami"], home, env, { fetch: console.fetch })
     expect(whoami.exitCode).toBe(0)
     expect(whoami.stdout).toBe(`Ada (ada@example.com) in team Ada's team (owner) on ${consoleUrl}\nKey from ${file}, for every project of the team, expires on 13 Feb 2027.\n`)
-    expect(console.requests.at(-1)).toMatchObject({ authorization: `Bearer ${token}`, path: "/api/whoami" })
+    expect(console.requests.at(-1)).toMatchObject({ authorization: `Bearer ${token}`, method: "POST", path: "/api/operations/account.whoami" })
 
     const json = await runSetup<{ user: { name: string }, source: string }>(["whoami", "--json"], home, env, { fetch: console.fetch })
     expect(json.json).toMatchObject({ console: consoleUrl, schemaVersion: 1, source: file, user: { name: "Ada" } })
@@ -148,7 +148,7 @@ describe("vitehub login, whoami, and logout", () => {
       const url = new URL(String(input))
       calls.push(url.origin)
       if (new Headers(init?.headers).get("authorization") !== `Bearer ${keys[url.origin]}`) return Response.json({ code: "CONSOLE_API_KEY_INVALID" }, { status: 401 })
-      return Response.json({ key: { expiresAt: Date.UTC(2027, 1, 13), id: "key-1" }, projectIds: null, roles: ["owner"], team: { id: "t1", name: "Ada's team" }, user: { email: "ada@example.com", id: "u1", name: "Ada" } })
+      return Response.json({ ok: true, value: { key: { expiresAt: Date.UTC(2027, 1, 13), id: "key-1" }, projectIds: null, roles: ["owner"], team: { id: "t1", name: "Ada's team" }, user: { email: "ada@example.com", id: "u1", name: "Ada" } } })
     }) as typeof globalThis.fetch
     const env = { XDG_CONFIG_HOME: join(root, "xdg") }
 
