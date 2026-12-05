@@ -145,7 +145,7 @@ describe.each([
     expect(await getPage()).toBe(2)
   })
 
-  it("keeps a result out of the cache when its tag is invalidated while the function runs", async () => {
+  it.each([false, true])("keeps a result out of the cache when its tag is invalidated during a run (swr: %s)", async (swr) => {
     let version = 0
     let release = () => {}
     let started = () => {}
@@ -157,7 +157,7 @@ describe.each([
         await new Promise<void>(done => (release = done))
       }
       return value
-    }, { maxAge: 3600, name: "slow", tags: ["posts"], waitUntil })
+    }, { maxAge: 3600, name: "slow", swr, tags: ["posts"], waitUntil })
 
     const first = getPost()
     await running
@@ -241,6 +241,48 @@ describe.each([
     tick()
     expect(await get("/posts/2")).toBe("post 2 v4")
     expect(await get("/about")).toBe("about v1")
+  })
+
+  it("shares in-flight runs across interleaved dynamic tags", async () => {
+    const runs: Record<string, number> = {}
+    const getPost = defineCachedFunction(async (id: string) => {
+      runs[id] = (runs[id] ?? 0) + 1
+      await new Promise(resolve => setTimeout(resolve, 20))
+      return `post ${id}`
+    }, { getKey: id => id, maxAge: 3600, name: "post-inflight", tags: id => ["posts", `post:${id}`], waitUntil })
+
+    await Promise.all(["1", "2", "1", "2", "1"].map(id => getPost(id)))
+
+    expect(runs).toEqual({ 1: 1, 2: 1 })
+  })
+
+  it("shares in-flight handler runs across interleaved dynamic tags", async () => {
+    const runs: Record<string, number> = {}
+    const app = new H3().get("/posts/:id", defineCachedHandler(async (event) => {
+      const id = String(event.context.params?.id)
+      runs[id] = (runs[id] ?? 0) + 1
+      await new Promise(resolve => setTimeout(resolve, 20))
+      return `post ${id}`
+    }, { maxAge: 3600, name: "post-inflight", tags: event => ["posts", `post:${event.context.params?.id}`], waitUntil }))
+
+    await Promise.all(["1", "2", "1", "2", "1"].map(id => app.fetch(new Request(`http://localhost/posts/${id}`))))
+
+    expect(runs).toEqual({ 1: 1, 2: 1 })
+  })
+
+  it.each([false, true])("reads each tag record once on a warm hit (swr: %s)", async (swr) => {
+    const getPost = defineCachedFunction(async (id: string) => `post ${id}`, { getKey: id => id, maxAge: 3600, name: "post-reads", swr, tags: id => ["posts", `post:${id}`], waitUntil })
+
+    await getPost("1")
+    await settle()
+    tick()
+
+    const spy = vi.spyOn(root(), "getItem")
+    expect(await getPost("1")).toBe("post 1")
+    const tagReads = spy.mock.calls.filter(([key]) => String(key).includes("tags:")).length
+    spy.mockRestore()
+
+    expect(tagReads).toBe(2)
   })
 
   it("rejects empty tags with a diagnostic", async () => {
