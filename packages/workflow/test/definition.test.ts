@@ -117,15 +117,14 @@ describe("workflow definitions", () => {
     expect(() => discoverWorkflowDefinitions({ mode: "server-workflows", scanDirs: [join(rootDir, "server")] })).toThrow(/Duplicate workflow name "welcome"/)
   })
 
-  it("does not discover createWorkflow calls outside workflow definition locations", async () => {
+  it("does not discover defineWorkflow calls outside workflow definition locations", async () => {
     const rootDir = await mkdtemp(join(tmpdir(), "vitehub-workflow-runtime-helper-"))
     tempDirs.push(rootDir)
     await mkdir(join(rootDir, "server"), { recursive: true })
     await writeFile(join(rootDir, "server", "chat.ts"), [
-      `import { createWorkflow } from "@vite-hub/workflow"`,
-      `export const chatReply = createWorkflow({`,
-      `  name: "chat-reply",`,
-      `  handler: async () => ({ ok: true }),`,
+      `import { defineWorkflow } from "@vite-hub/workflow"`,
+      `export const chatReply = defineWorkflow({`,
+      `  run: async () => ({ ok: true }),`,
       `})`,
     ].join("\n"), "utf8")
 
@@ -298,43 +297,5 @@ describe("workflow definitions", () => {
     expect(discoverWorkflowDefinitions({ mode: "server-workflows", scanDirs: [join(rootDir, "server")] })).toContainEqual(
       expect.objectContaining({ name: "welcome", source: "server-workflows" }),
     )
-  })
-
-  it("uses suffix identity even when a workflow file calls createWorkflow with another name", async () => {
-    const rootDir = await mkdtemp(join(tmpdir(), "vitehub-workflow-suffix-identity-"))
-    tempDirs.push(rootDir)
-    await mkdir(join(rootDir, "server"), { recursive: true })
-    const file = join(rootDir, "server", "chat.workflow.ts")
-    await writeFile(file, [
-      `import { createWorkflow } from "@vite-hub/workflow"`,
-      `export const chat = createWorkflow({ name: "server/workflows/chat", handler: async () => "ok" })`,
-    ].join("\n"), "utf8")
-
-    expect(discoverWorkflowDefinitions({ rootDir })).toEqual([
-      expect.objectContaining({
-        handler: file,
-        name: "server/chat",
-        source: "vite-suffix",
-      }),
-    ])
-  })
-
-  it("uses folder identity even when the folder index calls createWorkflow with another name", async () => {
-    const rootDir = await mkdtemp(join(tmpdir(), "vitehub-workflow-folder-identity-"))
-    tempDirs.push(rootDir)
-    await mkdir(join(rootDir, "server", "workflows", "chat"), { recursive: true })
-    const file = join(rootDir, "server", "workflows", "chat", "index.ts")
-    await writeFile(file, [
-      `import { createWorkflow } from "@vite-hub/workflow"`,
-      `export const chat = createWorkflow({ name: "server/workflows/chat", handler: async () => "ok" })`,
-    ].join("\n"), "utf8")
-
-    expect(discoverWorkflowDefinitions({ rootDir })).toEqual([
-      expect.objectContaining({
-        handler: file,
-        name: "chat",
-        source: "server-workflows",
-      }),
-    ])
   })
 })

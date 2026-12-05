@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest"
 
 import { workflowErrorDiagnostics } from "../src/error-diagnostics.ts"
-import { createWorkflow } from "../src/index.ts"
+import { useWorkflow } from "../src/index.ts"
 import { createOpenWorkflowWorker } from "../src/runtime/openworkflow-worker.ts"
 import { validatePayload } from "../src/runtime/payload.ts"
 
 const runtimeCodes = [
   "WORKFLOW_R0001", "WORKFLOW_R0003", "WORKFLOW_R0004", "WORKFLOW_R0005", "WORKFLOW_R0006",
-  "WORKFLOW_R0008", "WORKFLOW_R0011", "WORKFLOW_R0012",
+  "WORKFLOW_R0008", "WORKFLOW_R0011",
   "WORKFLOW_R0015", "WORKFLOW_R0017",
   "WORKFLOW_R0018", "WORKFLOW_R0019", "WORKFLOW_R0020", "WORKFLOW_R0021", "WORKFLOW_R0022",
   "WORKFLOW_R0023", "WORKFLOW_R0024", "WORKFLOW_R0025", "WORKFLOW_R0026", "WORKFLOW_R0027",
@@ -21,10 +21,10 @@ describe("Workflow runtime error fixes", () => {
     expect(error.docs).toBe(`https://vitehub.dev/docs/workflows/diagnostics/${code.toLowerCase()}`)
   })
 
-  it("shows how to call createWorkflow() without a name", () => {
-    expect(() => createWorkflow({ handler: async () => {} } as never)).toThrow(expect.objectContaining({
+  it("shows how to call useWorkflow() without a name", () => {
+    expect(() => useWorkflow("" as never)).toThrow(expect.objectContaining({
       code: "WORKFLOW_R0011",
-      fix: expect.stringContaining("createWorkflow({ name, handler })"),
+      fix: expect.stringContaining("useWorkflow(\"welcome\")"),
     }))
   })
 

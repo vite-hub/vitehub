@@ -9,7 +9,7 @@ import { expect, it } from "vitest"
 
 const execFileAsync = promisify(execFile)
 
-it("resolves the startup plugin, dispatches handles and executes step.do() without src", async () => {
+it("resolves the startup plugin, dispatches definitions and executes step.do() without src", async () => {
   const root = await mkdtemp(join(tmpdir(), "vitehub-workflow-package-"))
   const packageRoot = join(import.meta.dirname, "..")
   const installed = join(root, "node_modules/@vite-hub/workflow")
@@ -20,8 +20,7 @@ it("resolves the startup plugin, dispatches handles and executes step.do() witho
     await symlink(join(packageRoot, "node_modules"), join(installed, "node_modules"), "dir")
     await writeFile(join(root, "package.json"), '{"type":"module"}')
     await mkdir(join(root, "server/workflows"), { recursive: true })
-    await writeFile(join(root, "server/workflows/demo.mjs"), 'import { createWorkflow } from "@vite-hub/workflow"; export default createWorkflow("demo", async () => "ok")')
-    await writeFile(join(root, "server/workflows/named.mjs"), 'import { createWorkflow } from "@vite-hub/workflow"; export const workflow = createWorkflow("named", async () => "ok")')
+    await writeFile(join(root, "server/workflows/demo.mjs"), 'import { defineWorkflow } from "@vite-hub/workflow"; export default defineWorkflow({ run: async () => "ok" })')
     await writeFile(join(root, "server/workflows/pipeline.mjs"), 'import { defineWorkflow } from "@vite-hub/workflow"; export default defineWorkflow({ run: async (event, step) => await step.do("first", () => event.payload + 1) })')
     const script = join(root, "check.mjs")
     await writeFile(script, `
@@ -61,7 +60,7 @@ try {
     await worker.stop()
   }
   assert.equal(await installOpenWorkflow(app), true)
-  for (const name of ["demo", "named"]) {
+  for (const name of ["demo"]) {
     const [error, run] = await useWorkflow(name).start()
     assert.equal(error, undefined)
     assert.equal(run.status, "queued")

@@ -130,7 +130,7 @@ it("serves the named app entry in place of src/server.ts", async () => {
   await mkdir(join(rootDir, "server", "workflows"), { recursive: true })
   await writeFile(join(rootDir, "src", "server.ts"), "export default { fetch: () => new Response('default') }\n")
   await writeFile(join(rootDir, "src", "server-workflow.ts"), "export default { fetch: () => new Response('workflow') }\n")
-  await writeFile(join(rootDir, "server", "workflows", "welcome.ts"), "export default async function welcome() {}\n")
+  await writeFile(join(rootDir, "server", "workflows", "welcome.ts"), "export default { run: async () => undefined }\n")
 
   const defaultEntry = await writeProviderEntries(rootDir, false)
   await expect(readFile(defaultEntry.cloudflareWorkerFile, "utf8")).resolves.toMatch(/import workflowApp from ".*\/src\/server\.ts"/)
@@ -310,7 +310,7 @@ it("publishes staged generated Workflow entries during Provider Output finalizat
   const workflowRuntimeStub = join(rootDir, "workflow-runtime-stub.mjs")
   await writeFile(cloudflareViteStub, "export const createWorkflowCloudflareWorker = options => options\nexport const installWorkflowCloudflareRuntime = () => undefined\n")
   await writeFile(cloudflareRunnerStub, "export const runCloudflareWorkflow = async () => undefined\n")
-  await writeFile(workflowRuntimeStub, "export const createWorkflowSteps = () => []\nexport const takeInlineWorkflowDefinitionForModule = () => undefined\n")
+  await writeFile(workflowRuntimeStub, "export const createWorkflowSteps = () => []\n")
   const runtimeStubs: Record<string, string> = {
     [workflowRuntimeModule("cloudflare-runner")]: cloudflareRunnerStub,
     [workflowRuntimeModule("cloudflare-vite")]: cloudflareViteStub,
@@ -1154,7 +1154,7 @@ it("rolls back partial Vercel output when the server bundle fails", async () => 
   const rootDir = await createWorkspaceTempDir("vitehub-workflow-vercel-error-")
   const workflowDir = join(rootDir, "server", "workflows")
   await mkdir(workflowDir, { recursive: true })
-  await writeFile(join(workflowDir, "broken.workflow.ts"), `import "./missing.js"\nexport default async function broken() {}\n`)
+  await writeFile(join(workflowDir, "broken.workflow.ts"), `import "./missing.js"\nexport default { run: async () => undefined }\n`)
 
   await expect(generateWorkflowProviderOutputs({
     clientOutDir: join(rootDir, "dist"),

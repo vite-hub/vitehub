@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import type { WorkflowDefinition } from "../src/types.ts"
-import { createWorkflow, useWorkflow } from "../src/runtime/client.ts"
-import { getInlineWorkflowDefinitions, loadWorkflowDefinition, resetWorkflowRuntime, setWorkflowRuntimeConfig, setWorkflowRuntimeRegistry } from "../src/runtime/state.ts"
+import { useWorkflow } from "../src/runtime/client.ts"
+import { loadWorkflowDefinition, registerInlineWorkflowDefinition, resetWorkflowRuntime, setWorkflowRuntimeConfig, setWorkflowRuntimeRegistry } from "../src/runtime/state.ts"
 import { unwrap } from "./unwrap.ts"
 
 afterEach(resetWorkflowRuntime)
@@ -21,12 +21,13 @@ describe("Workflow registry entries", () => {
   it.each(["constructor", "toString", "__proto__"])("allows an inline Workflow named %s with an empty registry", async (name) => {
     setWorkflowRuntimeConfig({ driver: "vercel" })
     setWorkflowRuntimeRegistry({})
-    const workflow = createWorkflow(name, async () => "inline")
+    registerInlineWorkflowDefinition(name, { run: async () => "inline" })
+    const workflow = useWorkflow(name)
 
     const run = await unwrap(workflow.start())
     expect(run).toMatchObject({ provider: "vercel", status: "running" })
     await vi.waitFor(async () => {
-      await expect(unwrap(workflow.getRun(run.id))).resolves.toMatchObject({ result: "inline", status: "completed" })
+      await expect(unwrap(workflow.get(run.id))).resolves.toMatchObject({ result: "inline", status: "completed" })
     })
   })
 
@@ -81,31 +82,6 @@ describe("Workflow registry replacement", () => {
     setWorkflowRuntimeRegistry(registry)
     await expect(loadWorkflowDefinition("report")).resolves.toBe(second)
     expect(loader).toHaveBeenCalledTimes(2)
-  })
-
-  it("shares an inline handle from a pending module when installing the same registry", async () => {
-    const pending = deferredDefinition()
-    const handler = async () => "current"
-    const importModule = vi.fn(async () => {
-      await pending.promise
-      return { report: createWorkflow("report", handler) }
-    })
-    let imported: ReturnType<typeof importModule> | undefined
-    const loader = vi.fn(() => imported ??= importModule())
-    const registry = { report: loader }
-    setWorkflowRuntimeRegistry(registry)
-    const firstLoad = loadWorkflowDefinition("report")
-    await Promise.resolve()
-
-    setWorkflowRuntimeRegistry(registry)
-    const secondLoad = loadWorkflowDefinition("report")
-    pending.resolve({ run: async () => "current" })
-
-    const [first, second] = await Promise.all([firstLoad, secondLoad])
-    expect(first?.internalHandler).toBe(handler)
-    expect(second).toBe(first)
-    expect(loader).toHaveBeenCalledOnce()
-    expect(importModule).toHaveBeenCalledOnce()
   })
 
   it("does not repopulate a reset cache when an old load finishes last", async () => {
@@ -168,19 +144,5 @@ describe("Workflow registry replacement", () => {
     await expect(sharedLoad).resolves.toBe(definition)
     await expect(loadWorkflowDefinition("report")).resolves.toBe(definition)
     expect(loader).toHaveBeenCalledOnce()
-  })
-
-  it("clears inline definitions when a module loader rejects", async () => {
-    const definition = { run: async () => "inline" }
-    const failure = new Error("load failed")
-    setWorkflowRuntimeRegistry({
-      report: () => {
-        createWorkflow("report", definition.run)
-        return Promise.reject(failure)
-      },
-    })
-
-    await expect(loadWorkflowDefinition("report")).rejects.toBe(failure)
-    expect(getInlineWorkflowDefinitions().size).toBe(0)
   })
 })

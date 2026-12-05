@@ -21,9 +21,9 @@ import { createOpenWorkflowWorker, startOpenWorkflowWorker } from "../src/runtim
 import { runCloudflareWorkflow } from "../src/runtime/cloudflare-runner.ts"
 import type { CloudflareStepConfig, CloudflareWorkflowStep } from "../src/runtime/cloudflare-runner.ts"
 import { createWorkflowCloudflareWorker } from "../src/runtime/cloudflare-vite.ts"
-import { createWorkflow, getWorkflowRun, useWorkflow } from "../src/runtime/client.ts"
+import { useWorkflow } from "../src/runtime/client.ts"
 
-import { enterWorkflowRuntimeEvent, getInlineWorkflowDefinitions, getWorkflowRuntimeEvent, getWorkflowRuntimeRegistry, resetWorkflowRuntime, setWorkflowRuntimeConfig, setWorkflowRuntimeRegistry } from "../src/runtime/state.ts"
+import { enterWorkflowRuntimeEvent, getWorkflowRuntimeEvent, getWorkflowRuntimeRegistry, registerInlineWorkflowDefinition, resetWorkflowRuntime, setWorkflowRuntimeConfig, setWorkflowRuntimeRegistry } from "../src/runtime/state.ts"
 import { setVercelWorkflowRuntimeLoader } from "../src/runtime/vercel.ts"
 import { vercelNativeRegistryKey } from "../src/runtime/delay.ts"
 
@@ -186,18 +186,16 @@ const openWorkflowMock = vi.hoisted(() => {
   }
 })
 
-it("types handler-owned results, and unknown results of handles without a handler", () => {
-  const inline = createWorkflow<{ message: string }, { reply: string }>("typed-inline", async ({ payload }) => ({ reply: payload.message }))
-  const discovered = createWorkflow<{ message: string }>("typed-discovered")
-
-  expectTypeOf<NonNullable<Awaited<ReturnType<typeof inline.start>>[1]>["result"]>().toEqualTypeOf<{ reply: string } | undefined>()
-  expectTypeOf<NonNullable<Awaited<ReturnType<typeof inline.getRun>>[1]>["result"]>().toEqualTypeOf<{ reply: string } | undefined>()
-  expectTypeOf<NonNullable<Awaited<ReturnType<typeof discovered.start>>[1]>["result"]>().toEqualTypeOf<unknown>()
-  expectTypeOf<NonNullable<Awaited<ReturnType<typeof discovered.getRun>>[1]>["result"]>().toEqualTypeOf<unknown>()
+it("types the results of an unregistered Workflow as unknown", () => {
   expectTypeOf<NonNullable<Awaited<ReturnType<ReturnType<typeof useWorkflow>["start"]>>[1]>["result"]>().toEqualTypeOf<unknown>()
-  expectTypeOf<NonNullable<Awaited<ReturnType<typeof getWorkflowRun>>[1]>["result"]>().toEqualTypeOf<unknown>()
+  expectTypeOf<NonNullable<Awaited<ReturnType<ReturnType<typeof useWorkflow>["get"]>>[1]>["result"]>().toEqualTypeOf<unknown>()
   expectTypeOf<NonNullable<Awaited<ReturnType<ReturnType<typeof useWorkflow>["cancel"]>>[1]>["result"]>().toEqualTypeOf<unknown>()
 })
+
+function inlineWorkflow(name: string, run: WorkflowDefinition["run"], options: Partial<WorkflowDefinition> = {}) {
+  registerInlineWorkflowDefinition(name, { ...options, run })
+  return useWorkflow(name)
+}
 
 function cloudflareStep(stepDo: (name: string, options: unknown, run: () => Promise<unknown>) => Promise<unknown>): CloudflareWorkflowStep {
   return {
@@ -210,7 +208,7 @@ type OpenWorkflowMockBackend = Awaited<ReturnType<typeof openWorkflowMock.connec
 
 function durableOpenWorkflow(name: string, run: WorkflowDefinition["run"]) {
   setWorkflowRuntimeRegistry({ ...getWorkflowRuntimeRegistry(), [name]: async () => ({ default: { run } }) })
-  return createWorkflow(name)
+  return useWorkflow(name)
 }
 
 vi.mock("openworkflow", () => ({
@@ -304,7 +302,7 @@ function vercelRegistry<TRegistry extends object>(registry: TRegistry, workflowI
 describe("workflow runtime", () => {
   it.each([
     ["start", (name: string) => unwrap(useWorkflow(name).start({}))],
-    ["getWorkflowRun", (name: string) => unwrap(getWorkflowRun(name, "run-1"))],
+    ["get", (name: string) => unwrap(useWorkflow(name).get("run-1"))],
     ["cancel", (name: string) => unwrap(useWorkflow(name).cancel("run-1"))],
   ])("rejects disabled %s() before loading known or missing definitions", async (_operation, call) => {
     const load = vi.fn(async () => ({ default: { run: async () => "done" } }))
@@ -339,13 +337,13 @@ describe("workflow runtime", () => {
 
   it("defaults unset configuration to Vercel and permits inspection of missing definitions", async () => {
     setWorkflowRuntimeConfig(undefined)
-    const workflow = createWorkflow("default-provider", async () => "done")
+    const workflow = inlineWorkflow("default-provider", async () => "done")
 
-    await expect(unwrap(workflow.start())).resolves.toMatchObject({ provider: "vercel", status: "running" })
-    await expect(unwrap(getWorkflowRun("missing", "run-1"))).resolves.toEqual({
+    await expect(unwrap(workflow.start())).resolves.toMatchObject({ driver: "vercel", status: "running" })
+    await expect(unwrap(useWorkflow("missing").get("run-1"))).resolves.toEqual({
       id: "run-1",
       name: "missing",
-      provider: "vercel",
+      driver: "vercel",
       status: "unknown",
     })
   })
@@ -393,16 +391,16 @@ describe("workflow runtime", () => {
   it("defines inline workflows and returns a typed runtime handle", async () => {
     setWorkflowRuntimeConfig({ driver: "vercel" })
 
-    const workflow = createWorkflow<{ message: string }, { reply: string }>("inline-reply", async ({ payload }) => ({
-      reply: payload.message.toUpperCase(),
+    const workflow = inlineWorkflow("inline-reply", async ({ payload }) => ({
+      reply: (payload as { message: string }).message.toUpperCase(),
     }))
 
     expect(workflow.name).toBe("inline-reply")
     const run = await unwrap(workflow.start({ message: "hello" }, { id: "inline-1" }))
-    expect(run).toMatchObject({ provider: "vercel", status: "running" })
+    expect(run).toMatchObject({ driver: "vercel", status: "running" })
 
     await vi.waitFor(async () => {
-      const completed = await unwrap(workflow.getRun("inline-1"))
+      const completed = await unwrap(workflow.get("inline-1"))
       expect(completed).toMatchObject({
         status: "completed",
       })
@@ -417,7 +415,7 @@ describe("workflow runtime", () => {
     const pending = new Promise<void>(resolve => {
       release = resolve
     })
-    const workflow = createWorkflow("inline-idempotent", async () => {
+    const workflow = inlineWorkflow("inline-idempotent", async () => {
       calls++
       await pending
       return { calls }
@@ -428,26 +426,26 @@ describe("workflow runtime", () => {
       unwrap(workflow.start({}, { id: "fixed-id" })),
     ])
 
-    expect(first).toMatchObject({ id: "fixed-id", provider: "vercel", status: "running" })
-    expect(second).toMatchObject({ id: "fixed-id", provider: "vercel", status: "running" })
+    expect(first).toMatchObject({ id: "fixed-id", driver: "vercel", status: "running" })
+    expect(second).toMatchObject({ id: "fixed-id", driver: "vercel", status: "running" })
     release()
     await vi.waitFor(() => expect(calls).toBe(1))
-    await vi.waitFor(async () => expect(await unwrap(workflow.getRun("fixed-id"))).toMatchObject({ status: "completed" }))
+    await vi.waitFor(async () => expect(await unwrap(workflow.get("fixed-id"))).toMatchObject({ status: "completed" }))
 
     const third = await unwrap(workflow.start({}, { id: "fixed-id" }))
-    expect(third).toMatchObject({ id: "fixed-id", provider: "vercel", status: "completed" })
+    expect(third).toMatchObject({ id: "fixed-id", driver: "vercel", status: "completed" })
     expect(calls).toBe(1)
   })
 
   it("preserves the failure of repeated inline runs", async () => {
     setWorkflowRuntimeConfig({ driver: "vercel" })
     const failure = new Error("inline failure")
-    const workflow = createWorkflow("inline-failure-idempotent", async () => {
+    const workflow = inlineWorkflow("inline-failure-idempotent", async () => {
       throw failure
     })
 
     const first = await unwrap(workflow.start({ input: true }, { id: "failed-id" }))
-    await vi.waitFor(async () => expect(await unwrap(workflow.getRun("failed-id"))).toMatchObject({ error: { message: "inline failure" }, status: "failed" }))
+    await vi.waitFor(async () => expect(await unwrap(workflow.get("failed-id"))).toMatchObject({ error: { message: "inline failure" }, status: "failed" }))
     const repeated = await unwrap(workflow.start({ input: true }, { id: "failed-id" }))
 
     expect(first).toMatchObject({ payload: { input: true }, status: "running" })
@@ -455,12 +453,12 @@ describe("workflow runtime", () => {
       error: { message: "inline failure" },
       id: "failed-id",
       payload: { input: true },
-      provider: "vercel",
+      driver: "vercel",
       status: "failed",
     })
   })
 
-  it("returns handles for discovered workflows without redefining them", async () => {
+  it("starts and reads a discovered Workflow by name", async () => {
     setWorkflowRuntimeConfig({ driver: "vercel" })
     setWorkflowRuntimeRegistry({
       welcome: async () => ({
@@ -468,11 +466,11 @@ describe("workflow runtime", () => {
       }),
     })
 
-    const workflow = createWorkflow<{ message: string }>("welcome")
+    const workflow = useWorkflow("welcome")
     workflow.defer({ message: "hello" }, { id: "welcome-handle" })
 
     await vi.waitFor(async () => {
-      const completed = await unwrap(workflow.getRun("welcome-handle"))
+      const completed = await unwrap(workflow.get("welcome-handle"))
       expect(completed).toMatchObject({
         status: "completed",
       })
@@ -481,8 +479,8 @@ describe("workflow runtime", () => {
   })
 
   it("rejects duplicate inline workflow definitions", () => {
-    createWorkflow("duplicate", async () => "one")
-    expect(() => createWorkflow("duplicate", async () => "two")).toThrow(/Duplicate workflow name "duplicate"/)
+    inlineWorkflow("duplicate", async () => "one")
+    expect(() => inlineWorkflow("duplicate", async () => "two")).toThrow(/Duplicate workflow name "duplicate"/)
   })
 
   it("rejects inline and discovered workflow duplicates", async () => {
@@ -490,185 +488,9 @@ describe("workflow runtime", () => {
     setWorkflowRuntimeRegistry({
       duplicate: async () => ({ default: { run: async () => "discovered" } }),
     })
-    createWorkflow("duplicate", async () => "inline")
+    inlineWorkflow("duplicate", async () => "inline")
 
     await expect(useWorkflow("duplicate").start({})).rejects.toThrow(/Duplicate workflow name "duplicate"/)
-  })
-
-  it("prefers resolved registry definitions over inline definitions registered during loading", async () => {
-    const discovered = vi.fn(async () => "discovered")
-    const inline = vi.fn(async () => "inline")
-
-    setWorkflowRuntimeConfig({ driver: "vercel" })
-    setWorkflowRuntimeRegistry({
-      mixed: async () => {
-        createWorkflow("mixed", inline)
-        return { default: { run: discovered } }
-      },
-    })
-
-    const firstRun = await unwrap(useWorkflow("mixed").start(undefined, { id: "first" }))
-    const secondRun = await unwrap(useWorkflow("mixed").start(undefined, { id: "second" }))
-
-    await vi.waitFor(async () => {
-      const firstResult = (await unwrap(getWorkflowRun("mixed", firstRun.id)))?.result
-      expect(firstResult).toBe("discovered")
-      const secondResult = (await unwrap(getWorkflowRun("mixed", secondRun.id)))?.result
-      expect(secondResult).toBe("discovered")
-    })
-    expect(discovered).toHaveBeenCalledTimes(2)
-    expect(inline).not.toHaveBeenCalled()
-  })
-
-  it("uses a single inline definition registered by a discovered location entry", async () => {
-    const inline = vi.fn(async () => "inline")
-
-    setWorkflowRuntimeConfig({ driver: "vercel" })
-    setWorkflowRuntimeRegistry({
-      "server/workflows/chat": async () => {
-        const chat = createWorkflow("legacy-chat-name", inline)
-        return { chat }
-      },
-    })
-
-    const run = await unwrap(useWorkflow("server/workflows/chat").start(undefined, { id: "chat" }))
-
-    await vi.waitFor(async () => {
-      const result = (await unwrap(getWorkflowRun("server/workflows/chat", run.id)))?.result
-      expect(result).toBe("inline")
-    })
-    expect(inline).toHaveBeenCalledTimes(1)
-  })
-
-  it("prefers default exported inline handles when modules export helpers too", async () => {
-    const inline = vi.fn(async () => "inline")
-    const helper = vi.fn(async () => "helper")
-
-    setWorkflowRuntimeConfig({ driver: "vercel" })
-    setWorkflowRuntimeRegistry({
-      "server/workflows/chat": async () => {
-        const chat = createWorkflow("legacy-chat-name", inline)
-        const helperWorkflow = createWorkflow("helper", helper)
-        return { default: chat, helperWorkflow } as never
-      },
-    })
-
-    const run = await unwrap(useWorkflow("server/workflows/chat").start(undefined, { id: "chat" }))
-
-    await vi.waitFor(async () => {
-      const result = (await unwrap(getWorkflowRun("server/workflows/chat", run.id)))?.result
-      expect(result).toBe("inline")
-    })
-    expect(inline).toHaveBeenCalledTimes(1)
-    expect(helper).not.toHaveBeenCalled()
-  })
-
-  it("consumes inline fallback definitions after binding them to discovered entries", async () => {
-    const first = vi.fn(async () => "first")
-    const second = vi.fn(async () => "second")
-
-    setWorkflowRuntimeConfig({ driver: "vercel" })
-    setWorkflowRuntimeRegistry({
-      first: async () => {
-        const workflow = createWorkflow("legacy-name", first)
-        return { workflow }
-      },
-      second: async () => {
-        const workflow = createWorkflow("legacy-name", second)
-        return { workflow }
-      },
-    })
-
-    const firstRun = await unwrap(useWorkflow("first").start(undefined, { id: "first" }))
-    const secondRun = await unwrap(useWorkflow("second").start(undefined, { id: "second" }))
-
-    await vi.waitFor(async () => {
-      const firstResult = (await unwrap(getWorkflowRun("first", firstRun.id)))?.result
-      expect(firstResult).toBe("first")
-      const secondResult = (await unwrap(getWorkflowRun("second", secondRun.id)))?.result
-      expect(secondResult).toBe("second")
-    })
-    expect(first).toHaveBeenCalledTimes(1)
-    expect(second).toHaveBeenCalledTimes(1)
-    expect(getInlineWorkflowDefinitions().has("legacy-name")).toBe(false)
-  })
-
-  it("does not resolve discovered workflows to unexported helper handles", async () => {
-    const helper = vi.fn(async () => "helper")
-
-    setWorkflowRuntimeConfig({ driver: "vercel" })
-    setWorkflowRuntimeRegistry({
-      "server/workflows/chat": async () => {
-        createWorkflow("helper", helper)
-        return {}
-      },
-    })
-
-    await expect(useWorkflow("server/workflows/chat").start(undefined, { id: "chat" })).rejects.toThrow("Workflow definition was not found.")
-    expect(helper).not.toHaveBeenCalled()
-  })
-
-  it("does not resolve non-object module loads to unexported inline handles", async () => {
-    const helper = vi.fn(async () => "helper")
-
-    setWorkflowRuntimeConfig({ driver: "vercel" })
-    setWorkflowRuntimeRegistry({
-      "server/workflows/chat": async () => {
-        createWorkflow("helper", helper)
-        return undefined as never
-      },
-    })
-
-    await expect(useWorkflow("server/workflows/chat").start(undefined, { id: "chat" })).rejects.toThrow("Workflow definition was not found.")
-    expect(helper).not.toHaveBeenCalled()
-  })
-
-  it("prefers discovered default exports over helper inline handles", async () => {
-    const discovered = vi.fn(async () => "discovered")
-    const helper = vi.fn(async () => "helper")
-
-    setWorkflowRuntimeConfig({ driver: "vercel" })
-    setWorkflowRuntimeRegistry({
-      mixed: async () => {
-        createWorkflow("helper", helper)
-        return { default: { run: discovered } }
-      },
-    })
-
-    const run = await unwrap(useWorkflow("mixed").start(undefined, { id: "mixed" }))
-
-    await vi.waitFor(async () => {
-      const result = (await unwrap(getWorkflowRun("mixed", run.id)))?.result
-      expect(result).toBe("discovered")
-    })
-    expect(discovered).toHaveBeenCalledTimes(1)
-    expect(helper).not.toHaveBeenCalled()
-  })
-
-  it("keeps inline fallbacks scoped to their own discovered entry load", async () => {
-    const alpha = vi.fn(async () => "alpha")
-    let releaseAlpha!: () => void
-    const alphaReady = new Promise<void>(resolve => {
-      releaseAlpha = resolve
-    })
-
-    setWorkflowRuntimeConfig({ driver: "vercel" })
-    setWorkflowRuntimeRegistry({
-      alpha: async () => {
-        const workflow = createWorkflow("legacy-alpha", alpha)
-        await alphaReady
-        return { workflow }
-      },
-      beta: async () => ({}),
-    })
-
-    const alphaRun = unwrap(useWorkflow("alpha").start(undefined, { id: "alpha" }))
-    await vi.waitFor(() => {
-      expect(getInlineWorkflowDefinitions().has("legacy-alpha")).toBe(true)
-    })
-    await expect(useWorkflow("beta").start(undefined, { id: "beta" })).rejects.toThrow("Workflow definition was not found.")
-    releaseAlpha()
-    await alphaRun
   })
 
   it("persists serialized Cloudflare responses", async () => {
@@ -692,7 +514,7 @@ describe("workflow runtime", () => {
         get: async () => ({ id: "durable-1", status: async () => ({ status: "complete", output }) }),
       },
     } })
-    const run = await unwrap(getWorkflowRun("durable", "durable-1"))
+    const run = await unwrap(useWorkflow("durable").get("durable-1"))
     expect(run.status).toBe("completed")
     expect(run.result).toBeInstanceOf(Response)
     if (!(run.result instanceof Response)) throw new Error("Missing workflow response")
@@ -711,7 +533,7 @@ describe("workflow runtime", () => {
       const stored = openWorkflowMock.runs.get(started.id)
       expect(isSerializedResponse(stored?.output)).toBe(true)
       stored.output = JSON.parse(JSON.stringify(stored.output))
-      const run = await unwrap(workflow.getRun(started.id))
+      const run = await unwrap(workflow.get(started.id))
       expect(run.result).toBeInstanceOf(Response)
       if (!(run.result instanceof Response)) throw new Error("Missing workflow response")
       expect(run.result.status).toBe(201)
@@ -723,7 +545,7 @@ describe("workflow runtime", () => {
   it("runs a Workflow that is not in the registry inline instead of on OpenWorkflow", async () => {
     setWorkflowRuntimeConfig({ driver: "openworkflow", sqlite: { path: ":memory:" } })
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
-    const workflow = createWorkflow("late-inline", async () => "inline result")
+    const workflow = inlineWorkflow("late-inline", async () => "inline result")
 
     const started = await unwrap(workflow.start())
     await unwrap(workflow.start())
@@ -732,8 +554,8 @@ describe("workflow runtime", () => {
     expect(openWorkflowMock.runOptions).toHaveLength(0)
     expect(warn).toHaveBeenCalledOnce()
     expect(String(warn.mock.calls[0]![0])).toContain("not durable")
-    await vi.waitFor(async () => expect(await unwrap(workflow.getRun(started.id))).toMatchObject({ status: "completed" }))
-    const { result } = await unwrap(workflow.getRun(started.id))
+    await vi.waitFor(async () => expect(await unwrap(workflow.get(started.id))).toMatchObject({ status: "completed" }))
+    const { result } = await unwrap(workflow.get(started.id))
     expect(result).toBe("inline result")
     warn.mockRestore()
   })
@@ -741,7 +563,7 @@ describe("workflow runtime", () => {
   it("rejects a turn of an Agent Workflow that is not in the registry", async () => {
     setWorkflowRuntimeConfig({ driver: "openworkflow", sqlite: { path: ":memory:" } })
     const handler = vi.fn(async () => "turn")
-    const turn = createWorkflow("undiscovered-agent", handler, { internalAgentWorkflow: true, rootStep: false })
+    const turn = inlineWorkflow("undiscovered-agent", handler, { internalAgentWorkflow: true })
 
     await expect(turn.start()).rejects.toMatchObject({ code: "WORKFLOW_AGENT_NOT_DISCOVERED" })
     expect(openWorkflowMock.runOptions).toHaveLength(0)
@@ -759,13 +581,13 @@ describe("workflow runtime", () => {
     stored.status = "running"
     openWorkflowMock.runs.get(foreign.id).status = "pending"
 
-    await expect(unwrap(workflow.cancel(foreign.id))).resolves.toEqual({ id: foreign.id, provider: "openworkflow", status: "unknown" })
-    await expect(unwrap(useWorkflow("cancel-open").cancel("missing"))).resolves.toEqual({ id: "missing", provider: "openworkflow", status: "unknown" })
+    await expect(unwrap(workflow.cancel(foreign.id))).resolves.toEqual({ id: foreign.id, driver: "openworkflow", status: "unknown" })
+    await expect(unwrap(useWorkflow("cancel-open").cancel("missing"))).resolves.toEqual({ id: "missing", driver: "openworkflow", status: "unknown" })
     expect(openWorkflowMock.cancelWorkflowRun).not.toHaveBeenCalled()
 
-    await expect(unwrap(workflow.cancel(started.id))).resolves.toMatchObject({ id: started.id, provider: "openworkflow", status: "cancelled" })
+    await expect(unwrap(workflow.cancel(started.id))).resolves.toMatchObject({ id: started.id, driver: "openworkflow", status: "cancelled" })
     expect(openWorkflowMock.cancelWorkflowRun).toHaveBeenCalledExactlyOnceWith(started.id)
-    await expect(unwrap(workflow.getRun(started.id))).resolves.toMatchObject({ status: "cancelled" })
+    await expect(unwrap(workflow.get(started.id))).resolves.toMatchObject({ status: "cancelled" })
   })
 
   it("reports finished OpenWorkflow runs as they are instead of cancelling them", async () => {
@@ -792,7 +614,7 @@ describe("workflow runtime", () => {
 
     await expect(unwrap(workflow.cancel(started.id))).resolves.toMatchObject({
       id: started.id,
-      provider: "openworkflow",
+      driver: "openworkflow",
       status: status === "canceled" ? "cancelled" : status,
     })
     expect(openWorkflowMock.cancelWorkflowRun).toHaveBeenCalledExactlyOnceWith(started.id)
@@ -1025,12 +847,12 @@ describe("workflow runtime", () => {
     })
 
     const run = await unwrap(useWorkflow("welcome").start({ message: "hello" }))
-    expect(run).toMatchObject({ provider: "vercel", status: "running" })
+    expect(run).toMatchObject({ driver: "vercel", status: "running" })
 
     await vi.waitFor(async () => {
-      const completed = await unwrap(getWorkflowRun("welcome", run.id))
+      const completed = await unwrap(useWorkflow("welcome").get(run.id))
       expect(completed).toMatchObject({
-        provider: "vercel",
+        driver: "vercel",
         status: "completed",
       })
       expect(completed?.result).toEqual({ payload: { message: "hello" } })
@@ -1061,7 +883,7 @@ describe("workflow runtime", () => {
     const run = await unwrap(useWorkflow("welcome").start({ message: "hello" }, { id: "welcome-idempotency-key" }))
     expect(run).toMatchObject({
       metadata: { idempotencyKey: "welcome-idempotency-key", workflow: "welcome" },
-      provider: "openworkflow",
+      driver: "openworkflow",
       status: "queued",
     })
     expect(openWorkflowMock.connect).toHaveBeenCalledWith("postgres://localhost/vitehub", {
@@ -1072,9 +894,9 @@ describe("workflow runtime", () => {
     expect(openWorkflowMock.runOptions).toEqual([{ idempotencyKey: "welcome-idempotency-key" }])
 
     await vi.waitFor(async () => {
-      const completed = await unwrap(getWorkflowRun("welcome", run.id))
+      const completed = await unwrap(useWorkflow("welcome").get(run.id))
       expect(completed).toMatchObject({
-        provider: "openworkflow",
+        driver: "openworkflow",
         status: "completed",
       })
       expect(completed?.result).toEqual({ payload: { message: "hello" } })
@@ -1837,7 +1659,7 @@ describe("workflow runtime", () => {
     await expect(unwrap(useWorkflow("welcome").start({}, { id: "source-run" }))).resolves.toMatchObject({
       id: "accepted-run",
       metadata: { idempotencyKey: "source-run" },
-      provider: "openworkflow",
+      driver: "openworkflow",
       status: "queued",
     })
     expect(run).toHaveBeenCalledTimes(2)
@@ -1883,7 +1705,7 @@ describe("workflow runtime", () => {
     expect(run).toMatchObject({
       ...(error ? { error: { message: error.message } } : status === "completed" ? { result: output } : {}),
       id: "existing-run",
-      provider: "openworkflow",
+      driver: "openworkflow",
       status,
     })
     if (status !== "completed") expect(run.result).toBeUndefined()
@@ -1942,7 +1764,7 @@ describe("workflow runtime", () => {
       welcome: async () => ({ default: { run: async () => ({ ok: true }) } }),
     })
 
-    await expectProviderFailure(getWorkflowRun("welcome", "private-run"), cause, {
+    await expectProviderFailure(useWorkflow("welcome").get("private-run"), cause, {
       operation: "get",
       provider: "openworkflow",
     })
@@ -1974,7 +1796,7 @@ describe("workflow runtime", () => {
       welcome: async () => ({ default: { run: async () => ({ ok: true }) } }),
     })
 
-    await expectProviderFailure(getWorkflowRun("welcome", "private-run"), cause, {
+    await expectProviderFailure(useWorkflow("welcome").get("private-run"), cause, {
       operation: "get",
       provider: "openworkflow",
     })
@@ -2280,7 +2102,7 @@ describe("workflow runtime", () => {
       driver: "openworkflow",
     })
     setWorkflowRuntimeRegistry({ discovered: async () => ({ default: { run: async () => "discovered" } }) })
-    createWorkflow("inline-worker", async () => ({ ok: true }))
+    registerInlineWorkflowDefinition("inline-worker", { run: async () => ({ ok: true }) })
 
     await createOpenWorkflowWorker()
 
@@ -2300,24 +2122,6 @@ describe("workflow runtime", () => {
     await createOpenWorkflowWorker()
 
     expect(openWorkflowMock.definitions.has("inherited")).toBe(false)
-  })
-
-  it("registers exported inline handles under discovered names in OpenWorkflow workers", async () => {
-    setWorkflowRuntimeConfig({
-      postgres: { url: "postgres://localhost/vitehub" },
-      driver: "openworkflow",
-    })
-    setWorkflowRuntimeRegistry({
-      "server/workflows/chat": async () => {
-        const workflow = createWorkflow("legacy-chat-name", async () => ({ ok: true }))
-        return { workflow }
-      },
-    })
-
-    await createOpenWorkflowWorker()
-
-    expect(openWorkflowMock.definitions.has("server/workflows/chat")).toBe(true)
-    expect(openWorkflowMock.definitions.has("legacy-chat-name")).toBe(false)
   })
 
   it("shares in-flight discovered workflow definition loads", async () => {
@@ -2381,17 +2185,17 @@ describe("workflow runtime", () => {
     })
 
     const run = await unwrap(useWorkflow("welcome").start({}))
-    await expect(unwrap(getWorkflowRun("welcome", run.id))).resolves.toMatchObject({ status: "running" })
+    await expect(unwrap(useWorkflow("welcome").get(run.id))).resolves.toMatchObject({ status: "running" })
 
     resolveRun?.({ ok: true })
 
     await vi.waitFor(async () => {
-      await expect(unwrap(getWorkflowRun("welcome", run.id))).resolves.toMatchObject({
+      await expect(unwrap(useWorkflow("welcome").get(run.id))).resolves.toMatchObject({
         result: { ok: true },
         status: "completed",
       })
     })
-    await expect(unwrap(getWorkflowRun("welcome", run.id))).resolves.toMatchObject({
+    await expect(unwrap(useWorkflow("welcome").get(run.id))).resolves.toMatchObject({
       result: { ok: true },
       status: "completed",
     })
@@ -2407,8 +2211,8 @@ describe("workflow runtime", () => {
     await unwrap(useWorkflow("one").start({}, { id: "shared" }))
     await unwrap(useWorkflow("two").start({}, { id: "shared" }))
     await vi.waitFor(async () => {
-      expect(await unwrap(getWorkflowRun("one", "shared"))).toMatchObject({ result: "one", status: "completed" })
-      expect(await unwrap(getWorkflowRun("two", "shared"))).toMatchObject({ result: "two", status: "completed" })
+      expect(await unwrap(useWorkflow("one").get("shared"))).toMatchObject({ result: "one", status: "completed" })
+      expect(await unwrap(useWorkflow("two").get("shared"))).toMatchObject({ result: "two", status: "completed" })
     })
   })
 
@@ -2466,12 +2270,12 @@ describe("workflow runtime", () => {
     }, { other: "durable-other", welcome: "durable-welcome" }))
 
     const pending = await unwrap(useWorkflow("welcome").start({ message: "hello" }))
-    expect(pending).toMatchObject({ id: "wdk-1", provider: "vercel", status: "queued" })
+    expect(pending).toMatchObject({ id: "wdk-1", driver: "vercel", status: "queued" })
     expect(waitUntil).not.toHaveBeenCalled()
     expect(runtime.start).toHaveBeenCalledWith({ workflowId: "durable-welcome" }, [{ payload: { message: "hello" } }])
 
     status = "completed"
-    await expect(unwrap(getWorkflowRun("welcome", run.runId))).resolves.toMatchObject({
+    await expect(unwrap(useWorkflow("welcome").get(run.runId))).resolves.toMatchObject({
       completedAt,
       createdAt,
       id: "wdk-1",
@@ -2487,14 +2291,14 @@ describe("workflow runtime", () => {
       }],
     })
 
-    await expect(unwrap(getWorkflowRun("other", run.runId))).resolves.toEqual({
+    await expect(unwrap(useWorkflow("other").get(run.runId))).resolves.toEqual({
       id: "wdk-1",
-      provider: "vercel",
+      driver: "vercel",
       status: "unknown",
     })
     await expect(unwrap(useWorkflow("other").cancel(run.runId))).resolves.toEqual({
       id: "wdk-1",
-      provider: "vercel",
+      driver: "vercel",
       status: "unknown",
     })
     expect(run.cancel).not.toHaveBeenCalled()
@@ -2556,7 +2360,7 @@ describe("workflow runtime", () => {
       }),
     }, { welcome: "durable-welcome" }))
 
-    await expect(unwrap(getWorkflowRun("welcome", run.runId))).resolves.toMatchObject({
+    await expect(unwrap(useWorkflow("welcome").get(run.runId))).resolves.toMatchObject({
       status: "unknown",
       steps: [{ id: "step-unknown", status: "unknown" }],
     })
@@ -2581,8 +2385,8 @@ describe("workflow runtime", () => {
       welcome: async () => ({ default: { run: async () => "inline" } }),
     }, { welcome: "durable-welcome" }))
 
-    await expect(unwrap(getWorkflowRun("welcome", "missing"))).resolves.toEqual({ id: "missing", provider: "vercel", status: "unknown" })
-    await expect(unwrap(useWorkflow("welcome").cancel("missing"))).resolves.toEqual({ id: "missing", provider: "vercel", status: "unknown" })
+    await expect(unwrap(useWorkflow("welcome").get("missing"))).resolves.toEqual({ id: "missing", driver: "vercel", status: "unknown" })
+    await expect(unwrap(useWorkflow("welcome").cancel("missing"))).resolves.toEqual({ id: "missing", driver: "vercel", status: "unknown" })
   })
 
   it("narrows malformed and hostile Vercel results at the provider boundary", async () => {
@@ -2621,7 +2425,7 @@ describe("workflow runtime", () => {
         resumeHook: vi.fn(),
         start: vi.fn(),
       }))
-      await expectInvalidProviderResult(getWorkflowRun("welcome", "wdk-malformed"), "get-run", field)
+      await expectInvalidProviderResult(useWorkflow("welcome").get("wdk-malformed"), "get-run", field)
     }
 
     const step = {
@@ -2648,7 +2452,7 @@ describe("workflow runtime", () => {
         resumeHook: vi.fn(),
         start: vi.fn(),
       }))
-      await expectInvalidProviderResult(getWorkflowRun("welcome", "wdk-malformed"), "list-steps", field)
+      await expectInvalidProviderResult(useWorkflow("welcome").get("wdk-malformed"), "list-steps", field)
     }
 
     const stepCause = new Error("provider-secret:step-result")
@@ -2659,7 +2463,7 @@ describe("workflow runtime", () => {
       resumeHook: vi.fn(),
       start: vi.fn(),
     }))
-    await expectProviderFailure(getWorkflowRun("welcome", "wdk-malformed"), stepCause, {
+    await expectProviderFailure(useWorkflow("welcome").get("wdk-malformed"), stepCause, {
       operation: "list-steps",
       provider: "vercel",
     })
@@ -2685,7 +2489,7 @@ describe("workflow runtime", () => {
       }),
     }, { welcome: "durable-welcome" }))
 
-    await expect(getWorkflowRun("welcome", "missing-sdk")).rejects.toMatchObject({
+    await expect(useWorkflow("welcome").get("missing-sdk")).rejects.toMatchObject({
       code: "VERCEL_WORKFLOW_SDK_LOAD_FAILED",
       details: { provider: "vercel" },
     })
@@ -2704,12 +2508,12 @@ describe("workflow runtime", () => {
     setVercelWorkflowRuntimeLoader(async () => {
       throw custom
     })
-    await expect(getWorkflowRun("welcome", "custom")).rejects.toBe(custom)
+    await expect(useWorkflow("welcome").get("custom")).rejects.toBe(custom)
 
     setVercelWorkflowRuntimeLoader(async () => {
       throw abort
     })
-    await expect(getWorkflowRun("welcome", "abort")).rejects.toBe(abort)
+    await expect(useWorkflow("welcome").get("abort")).rejects.toBe(abort)
   })
 
   it("narrows every Vercel provider operation at the public boundary", async () => {
@@ -2739,7 +2543,7 @@ describe("workflow runtime", () => {
       resumeHook: vi.fn(),
       start: vi.fn(),
     }) as never)
-    await expectProviderFailure(getWorkflowRun("welcome", "private-run"), getRunCause, {
+    await expectProviderFailure(useWorkflow("welcome").get("private-run"), getRunCause, {
       operation: "get-run",
       provider: "vercel",
       status: 502,
@@ -2753,7 +2557,7 @@ describe("workflow runtime", () => {
       resumeHook: vi.fn(),
       start: vi.fn(),
     }))
-    await expectProviderFailure(getWorkflowRun("welcome", "private-run"), listCause, {
+    await expectProviderFailure(useWorkflow("welcome").get("private-run"), listCause, {
       operation: "list-steps",
       provider: "vercel",
     })
@@ -2796,7 +2600,7 @@ describe("workflow runtime", () => {
 
     const getCause = new Error("provider-secret:get")
     enterBinding({ createBatch: vi.fn(), get: async () => { throw getCause } })
-    await expectProviderFailure(getWorkflowRun("welcome", "private-run"), getCause, {
+    await expectProviderFailure(useWorkflow("welcome").get("private-run"), getCause, {
       operation: "get",
       provider: "cloudflare",
     })
@@ -2806,7 +2610,7 @@ describe("workflow runtime", () => {
       createBatch: vi.fn(),
       get: async () => ({ id: "private-run", status: async () => { throw statusCause } }),
     })
-    await expectProviderFailure(getWorkflowRun("welcome", "private-run"), statusCause, {
+    await expectProviderFailure(useWorkflow("welcome").get("private-run"), statusCause, {
       operation: "status",
       provider: "cloudflare",
     })
@@ -2880,9 +2684,9 @@ describe("workflow runtime", () => {
       } } } } },
     })
 
-    const run = await unwrap(getWorkflowRun("welcome", "run"))
+    const run = await unwrap(useWorkflow("welcome").get("run"))
 
-    expect(run).toMatchObject({ id: "run", provider: "cloudflare", status: "unknown" })
+    expect(run).toMatchObject({ id: "run", driver: "cloudflare", status: "unknown" })
     expect(run.result).toBeUndefined()
   })
 
@@ -2893,10 +2697,10 @@ describe("workflow runtime", () => {
     })
     enterWorkflowRuntimeEvent({ req: { runtime: { cloudflare: { env: {} } } } })
 
-    await expect(unwrap(getWorkflowRun("inherited", "run"))).resolves.toEqual({
+    await expect(unwrap(useWorkflow("inherited").get("run"))).resolves.toEqual({
       id: "run",
       name: "inherited",
-      provider: "cloudflare",
+      driver: "cloudflare",
       status: "unknown",
     })
   })
@@ -2918,7 +2722,7 @@ describe("workflow runtime", () => {
     })
 
     await expect(unwrap(useWorkflow(name).start({}, { id: "custom-run" }))).resolves.toMatchObject({ id: "custom-run" })
-    await expect(unwrap(getWorkflowRun(name, "custom-run"))).resolves.toMatchObject({ id: "custom-run", status: "completed" })
+    await expect(unwrap(useWorkflow(name).get("custom-run"))).resolves.toMatchObject({ id: "custom-run", status: "completed" })
     expect(createBatch).toHaveBeenCalledOnce()
     expect(get).toHaveBeenCalledOnce()
     expect(generatedGet).not.toHaveBeenCalled()
@@ -2942,9 +2746,9 @@ describe("workflow runtime", () => {
       } } } },
     })
 
-    await expect(unwrap(getWorkflowRun(name, "recovery-run"))).resolves.toMatchObject({
+    await expect(unwrap(useWorkflow(name).get("recovery-run"))).resolves.toMatchObject({
       id: "recovery-run",
-      provider: "cloudflare",
+      driver: "cloudflare",
       status: "completed",
     })
     expect(load).not.toHaveBeenCalled()
@@ -2989,7 +2793,7 @@ describe("workflow runtime", () => {
 
     await expect(unwrap(useWorkflow("welcome").start({}, { id: "accepted-run" }))).resolves.toMatchObject({
       id: "accepted-run",
-      provider: "cloudflare",
+      driver: "cloudflare",
       status: "queued",
     })
     expect(status).not.toHaveBeenCalled()
@@ -3046,8 +2850,8 @@ describe("workflow runtime", () => {
   it("returns unknown when inline Vercel run state is unavailable", async () => {
     setWorkflowRuntimeConfig({ driver: "vercel" })
 
-    await expect(unwrap(getWorkflowRun("welcome", "missing"))).resolves.toMatchObject({
-      provider: "vercel",
+    await expect(unwrap(useWorkflow("welcome").get("missing"))).resolves.toMatchObject({
+      driver: "vercel",
       status: "unknown",
     })
   })
@@ -3068,7 +2872,7 @@ describe("workflow runtime", () => {
     expect(run.id).toBe("sync-failure")
 
     await vi.waitFor(async () => {
-      await expect(unwrap(getWorkflowRun("welcome", "sync-failure"))).resolves.toMatchObject({
+      await expect(unwrap(useWorkflow("welcome").get("sync-failure"))).resolves.toMatchObject({
         status: "failed",
       })
     })
@@ -3088,7 +2892,7 @@ describe("workflow runtime", () => {
     await waitUntil.mock.calls[0]?.[0]
     expect(waitUntil).toHaveBeenCalledTimes(2)
     await waitUntil.mock.calls[1]?.[0]
-    await expect(unwrap(getWorkflowRun("welcome", "deferred-1"))).resolves.toMatchObject({ status: "completed" })
+    await expect(unwrap(useWorkflow("welcome").get("deferred-1"))).resolves.toMatchObject({ status: "completed" })
   })
 
   it("logs a deferred start that fails and does not reject", async () => {
@@ -3100,7 +2904,7 @@ describe("workflow runtime", () => {
 
     try {
       useWorkflow("missing").defer({})
-      createWorkflow("missing").defer()
+      useWorkflow("missing").defer()
       await Promise.all(waitUntil.mock.calls.map(([promise]) => promise))
 
       expect(waitUntil).toHaveBeenCalledTimes(2)
@@ -3229,7 +3033,7 @@ describe("workflow runtime", () => {
         WORKFLOW_CUSTOM: { get: async () => ({ status: async () => ({ status: providerStatus }) }) },
       },
     })
-    return await unwrap(getWorkflowRun("welcome", "state-run"))
+    return await unwrap(useWorkflow("welcome").get("state-run"))
   }
 
   it.each([
@@ -3268,9 +3072,9 @@ describe("workflow runtime", () => {
       },
     })
 
-    await expect(unwrap(getWorkflowRun("welcome", "state-1"))).resolves.toMatchObject({
+    await expect(unwrap(useWorkflow("welcome").get("state-1"))).resolves.toMatchObject({
       metadata: { status: providerStatus },
-      provider: "cloudflare",
+      driver: "cloudflare",
       status,
     })
   })
@@ -3286,9 +3090,9 @@ describe("workflow runtime", () => {
       } } } },
     })
 
-    await expect(unwrap(getWorkflowRun("welcome", "missing-1"))).resolves.toEqual({
+    await expect(unwrap(useWorkflow("welcome").get("missing-1"))).resolves.toEqual({
       id: "missing-1",
-      provider: "cloudflare",
+      driver: "cloudflare",
       status: "unknown",
     })
   })
@@ -3322,7 +3126,7 @@ describe("Workflow input dispatch", () => {
     })
     setWorkflowRuntimeConfig({ driver: "cloudflare", binding: "INPUT_OWNER" })
     enterWorkflowRuntimeEvent({ onDispatch, env: { INPUT_OWNER: { createBatch } } })
-    const workflow = createWorkflow("input-owner", async () => "done")
+    const workflow = inlineWorkflow("input-owner", async () => "done")
     expect(await workflow.start()).toMatchObject([{ code: "WORKFLOW_PROVIDER_OPERATION_FAILED" }, undefined])
     expect(calls).toEqual(["dispatch", "createBatch", "createBatch"])
   })
@@ -3371,7 +3175,7 @@ describe("Workflow input dispatch", () => {
       expect(onDispatch).toHaveBeenCalledOnce()
       return "done"
     })
-    await expect(unwrap(createWorkflow("inline-input-owner", handler).start())).resolves.toMatchObject({ status: "running" })
+    await expect(unwrap(inlineWorkflow("inline-input-owner", handler).start())).resolves.toMatchObject({ status: "running" })
     await vi.waitFor(() => expect(handler).toHaveBeenCalledOnce())
     expect(onDispatch).toHaveBeenCalledOnce()
   })

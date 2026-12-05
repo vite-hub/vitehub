@@ -3,11 +3,11 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { onRunFailed } from "@vite-hub/runtime/internal/run-failed"
 
 import { defineWorkflow } from "../src/definition.ts"
-import { createWorkflow, useWorkflow } from "../src/runtime/client.ts"
+import { useWorkflow } from "../src/runtime/client.ts"
 import { runCloudflareWorkflow } from "../src/runtime/cloudflare-runner.ts"
 import { resetOpenWorkflowRuntime } from "../src/runtime/openworkflow.ts"
 import { createOpenWorkflowWorker } from "../src/runtime/openworkflow-worker.ts"
-import { resetWorkflowRuntime, runWithWorkflowRuntimeEvent, setWorkflowRuntimeConfig, setWorkflowRuntimeRegistry } from "../src/runtime/state.ts"
+import { registerInlineWorkflowDefinition, resetWorkflowRuntime, runWithWorkflowRuntimeEvent, setWorkflowRuntimeConfig, setWorkflowRuntimeRegistry } from "../src/runtime/state.ts"
 import { unwrap } from "./unwrap.ts"
 
 import type { RunFailedEvent } from "@vite-hub/runtime/internal/run-failed"
@@ -86,12 +86,13 @@ it("sends workflow.failed once when Cloudflare replays a failed instance", async
 
 it("skips the internal Workflow of an Agent turn, which reports invocation.failed instead", async () => {
   setWorkflowRuntimeConfig({ driver: "vercel" })
-  const workflow = createWorkflow("agent-turn", async () => {
+  registerInlineWorkflowDefinition("agent-turn", { internalAgentWorkflow: true, run: async () => {
     throw new Error("model down")
-  }, { internalAgentWorkflow: true })
+  } })
+  const workflow = useWorkflow("agent-turn")
 
   await unwrap(workflow.start({}, { id: "turn-1" }))
-  await vi.waitFor(async () => expect((await unwrap(workflow.getRun("turn-1"))).status).toBe("failed"))
+  await vi.waitFor(async () => expect((await unwrap(workflow.get("turn-1"))).status).toBe("failed"))
 
   expect(events).toEqual([])
 })

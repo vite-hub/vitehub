@@ -4,10 +4,9 @@ import { resetOpenWorkflowRuntime } from "../src/runtime/openworkflow.ts"
 import { installOpenWorkflow } from "../src/runtime/openworkflow-worker.ts"
 import { createWorkflowDevPluginModule } from "../src/internal/dev-registry.ts"
 import { defineWorkflow, useWorkflow } from "../src/index.ts"
-import { createWorkflow } from "../src/runtime/client.ts"
 import { loadWorkflowDefinition, resetWorkflowRuntime, setWorkflowRuntimeConfig, setWorkflowRuntimeRegistry } from "../src/runtime/state.ts"
 
-import type { ResolvedWorkflowOptions, WorkflowDefinitionRegistry, WorkflowHandle } from "../src/types.ts"
+import type { ResolvedWorkflowOptions, WorkflowDefinitionRegistry } from "../src/types.ts"
 import { unwrap } from "./unwrap.ts"
 
 interface FakeWorker {
@@ -97,9 +96,9 @@ afterEach(async () => {
 })
 
 describe("installOpenWorkflow", () => {
-  it.each(["default", "named"])("keeps a discovered %s handle available for dispatch after startup and reinstall", async (exportName) => {
-    let loaded: Partial<Record<"default" | "named", WorkflowHandle<unknown, string>>> | undefined
-    const loader = vi.fn(async () => loaded ??= { [exportName]: createWorkflow("welcome", async () => "ok") })
+  it("keeps a discovered definition available for dispatch after startup and reinstall", async () => {
+    const loaded = { default: defineWorkflow({ run: async () => "ok" }) }
+    const loader = vi.fn(async () => loaded)
     setWorkflowRuntimeConfig(config)
     setWorkflowRuntimeRegistry({ welcome: loader as unknown as WorkflowDefinitionRegistry[string] })
     const app = createApp()
@@ -120,7 +119,7 @@ describe("installOpenWorkflow", () => {
     const pending = new Promise<void>(resolve => { complete = resolve })
     const loader = vi.fn(async () => {
       await pending
-      return { default: createWorkflow("welcome", async () => "ok") }
+      return { default: defineWorkflow({ run: async () => "ok" }) }
     })
     setWorkflowRuntimeConfig(config)
     setWorkflowRuntimeRegistry({ welcome: loader as unknown as WorkflowDefinitionRegistry[string] })
