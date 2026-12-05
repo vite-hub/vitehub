@@ -1362,6 +1362,26 @@ describe("Vite schedule integration", () => {
       expect(pluginSource).toContain('setHostScheduleInventory({ timings: {"cleanup":{"cron":"0 0 * * *","timeZone":"UTC"}} })')
     })
 
+    it("records Cloudflare cron runs in the Default Database when the app has a Database", async () => {
+      const root = await createHourlyCleanup("vitehub-schedule-cloudflare-database-runs-")
+
+      await createScheduleNitroConfig({ command: "build", leaseDatabaseImport: "@vite-hub/database", nitro: { preset: "cloudflare-module" }, providerOutput: false, root } as Parameters<typeof createScheduleNitroConfig>[0])
+
+      const pluginSource = await readFile(join(root, ".vitehub", "nitro", "schedule", "plugin.ts"), "utf8")
+      expect(pluginSource).toContain('import { useScheduleStorage } from "@vite-hub/database"')
+      expect(pluginSource).toContain("setScheduleRunStore(createKVScheduleRunStore({ kvStore: useScheduleStorage() }))")
+      expect(pluginSource).toContain("executeCloudflareStaticSchedules(event, { run: executeRecordedSchedule, registry: scheduleRegistry })")
+    })
+
+    it("does not report the Worker memory hint when the app has a Database", async () => {
+      const root = await createHourlyCleanup("vitehub-schedule-worker-memory-database-")
+      const warn = vi.fn()
+
+      await createScheduleNitroConfig({ command: "build", hints: { command: "build", logger: { warn }, root }, leaseDatabaseImport: "@vite-hub/database", nitro: { preset: "cloudflare-module" }, root } as never)
+
+      expect(warn).not.toHaveBeenCalled()
+    })
+
     it("writes weekday names in Nitro's Cloudflare triggers with tab-separated cron fields", async () => {
       const root = await createHourlyCleanup("vitehub-schedule-cron-override-nitro-cloudflare-weekdays-")
       const userConfig: Record<string, unknown> = { [VITEHUB_NITRO_CONFIG_CONTEXT]: true, root }

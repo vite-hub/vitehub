@@ -385,6 +385,8 @@ function renderNitroSchedulePlugin(options: RenderNitroSchedulePluginOptions): s
   const memoryStores = processRuntime && options.memoryProcessStores
   const runStoreFactory = memoryStores ? "createMemoryScheduleRunStore" : "createKVScheduleRunStore"
   const startedStoreFactory = memoryStores ? "createMemoryStartedScheduleStore" : "createKVStartedScheduleStore"
+  // A Cloudflare Worker has no process to keep runs, so a Default Database keeps them.
+  const databaseRuns = providerWake && !processRuntime && options.leaseDatabaseImport !== undefined
   return [
     "import { definePlugin } from 'nitro'",
     ...(installInventory ? [`import { setHostScheduleInventory } from ${JSON.stringify(scheduleStateModule)}`] : []),
@@ -395,6 +397,12 @@ function renderNitroSchedulePlugin(options: RenderNitroSchedulePluginOptions): s
       ? [
           `import scheduleRegistry from ${JSON.stringify(moduleImportSpecifier(options.pluginFile, options.providerRegistryFile))}`,
           `import { executeCloudflareStaticSchedules } from ${JSON.stringify(options.runtimeImport ?? scheduleStaticRuntimeModule)}`,
+        ]
+      : []),
+    ...(databaseRuns
+      ? [
+          `import { createKVScheduleRunStore, executeStaticSchedule as executeRecordedSchedule, setScheduleRunStore } from ${JSON.stringify(scheduleRuntimeModule)}`,
+          `import { useScheduleStorage } from ${JSON.stringify(options.leaseDatabaseImport)}`,
         ]
       : []),
     ...(processRuntime
@@ -436,10 +444,14 @@ function renderNitroSchedulePlugin(options: RenderNitroSchedulePluginOptions): s
           "  })",
         ]
       : []),
+    ...(databaseRuns
+      ? [`  setScheduleRunStore(createKVScheduleRunStore({ kvStore: useScheduleStorage()${options.retention ? `, retention: ${JSON.stringify(options.retention)}` : ""} }))`]
+      : []),
     ...(providerWake
       ? [
           "  nitroApp.hooks.hook('cloudflare:scheduled', async (event) => {",
           `    await executeCloudflareStaticSchedules(event, { ${[
+            databaseRuns ? "run: executeRecordedSchedule, " : "",
             Object.keys(options.cronOverrides).length ? `cronOverrides: ${JSON.stringify(options.cronOverrides)}, ` : "",
             "registry: scheduleRegistry",
             Object.keys(options.timeZoneCrons).length ? `, timeZoneCrons: ${JSON.stringify(options.timeZoneCrons)}` : "",
@@ -862,8 +874,8 @@ function readNitroPreset(nitro: unknown): string {
     : process.env.NITRO_PRESET || process.env.SERVER_PRESET || process.env.VITEHUB_HOST || ""
 }
 
-function keepsScheduleRunsInWorkerMemory(nitroPreset: string, processRuntime: boolean, schedules: number): boolean {
-  return !processRuntime && schedules > 0 && nitroPreset.startsWith("cloudflare")
+function keepsScheduleRunsInWorkerMemory(nitroPreset: string, processRuntime: boolean, schedules: number, database: boolean): boolean {
+  return !processRuntime && !database && schedules > 0 && nitroPreset.startsWith("cloudflare")
 }
 
 export async function createScheduleNitroConfig(options: ScheduleNitroConfigOptions = {}): Promise<NitroConfig | null> {
@@ -891,7 +903,7 @@ export async function createScheduleNitroConfig(options: ScheduleNitroConfigOpti
   const cronOverrides = resolveCronOverrides(options.cron, (options as InternalScheduleNitroConfigOptions).preliminary ? undefined : definitions, options)
   const installNitroPlugin = shouldInstallNitroSchedulePlugin(definitions, options, startableDefinitions.length)
   const nitroPreset = readNitroPreset(options.nitro)
-  if (options.command === "build" && !internal.preliminary && keepsScheduleRunsInWorkerMemory(internal.resolvedNitroPreset ?? nitroPreset, Boolean(processRuntime), definitions.length + startableDefinitions.length)) {
+  if (options.command === "build" && !internal.preliminary && keepsScheduleRunsInWorkerMemory(internal.resolvedNitroPreset ?? nitroPreset, Boolean(processRuntime), definitions.length + startableDefinitions.length, internal.leaseDatabaseImport !== undefined)) {
     reportViteHubHint(hints, scheduleErrorDiagnostics.SCHEDULE_RUNS_IN_WORKER_MEMORY())
   }
   const standaloneProviderSource = selectStandaloneProviderSource(definitions, options)
@@ -1090,7 +1102,7 @@ export function hubSchedule(options: ScheduleOptions = {}): ScheduleVitePlugin {
       } else if (command === "build" && typeof Reflect.get(config, VITEHUB_NUXT_HINTS) === "function") {
         if (options.runtime && !storage.leaseDatabaseImport) reportViteHubHint({ ...config, command }, scheduleErrorDiagnostics.SCHEDULE_PROCESS_CLAIMS_IN_MEMORY())
         const startable = discoverStartableScheduleDefinitions({ contributions, rootDir: roots.viteRoot, serverDirs, serverRootDir: roots.projectRoot })
-        if (keepsScheduleRunsInWorkerMemory(readNitroPreset((config as ResolvedConfig & { nitro?: unknown }).nitro), Boolean(resolveProcessRuntimeOptions(options.runtime)), definitions.length + startable.length)) {
+        if (keepsScheduleRunsInWorkerMemory(readNitroPreset((config as ResolvedConfig & { nitro?: unknown }).nitro), Boolean(resolveProcessRuntimeOptions(options.runtime)), definitions.length + startable.length, storage.leaseDatabaseImport !== undefined)) {
           reportViteHubHint({ ...config, command }, scheduleErrorDiagnostics.SCHEDULE_RUNS_IN_WORKER_MEMORY())
         }
       }
