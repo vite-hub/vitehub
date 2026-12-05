@@ -1,94 +1,76 @@
 ---
-
-title: Read your first Content document
-description: Turn a local Markdown file into a Content document and read it from an API route.
+title: Write and publish your first Content document
+description: Add a collection, save a draft, and publish it from the terminal. The change goes live with no build and no deploy.
 layout: tutorial
 navigation.title: Get started
 navigation.order: 2
 icon: i-lucide-rocket
 ---
 
-Content turns your Markdown files into documents that your app can read. A document has the headings and the body of the file, ready to show on a page.
+Content stores documents, such as blog posts, that people or Agents edit while the app runs. An editor saves drafts and publishes them. Visitors see only what is published.
 
-In this tutorial, you write `docs/intro.md`. Then you read it as a document from an API route.
+In this tutorial, you add a `posts` collection, save a draft with the `vitehub` CLI, and publish it. You do not build or restart the server to publish. You set up no storage and no database schema yourself. In production, editors use the Console at [console.vitehub.dev](https://console.vitehub.dev).
 
 > [!NOTE] Before you start
-> Use the app from [Installation](/docs/getting-started/installation) and run commands in the app root. You need no account or API key.
+> Use the **Node** deployment host in [Installation](/docs/getting-started/installation) and run commands in the app root. You need no account or API key. For other hosts, see the [Content provider matrix](/docs/frameworks-hosts/support-matrix#agents-and-app-features).
 
-::tutorial-step{title="Install and configure"}
-## Install and configure
+::tutorial-step{title="Add Content"}
+## Add Content
 
 :::copy-prompt
-Add ViteHub Content to this app with a `server/content.ts` file that defines one collection. Follow https://vitehub.dev/docs/content/get-started#install-and-configure
+Add ViteHub Content to this app with a `server/content.ts` file that defines one editable collection. Follow https://vitehub.dev/docs/content/get-started#add-content
 :::
 
-Install Content in your app:
+Run the command:
 
-```bash pm [commands/install]
-pnpm add @vite-hub/content
+```bash [commands/add]
+pnpm vitehub add content
 ```
 
-You do not change `nuxt.config.ts` or `vite.config.ts`. ViteHub finds the `server/content.ts` file that you write in the next step, and turns on Content.
-
-::
-
-::tutorial-step{title="Define and read Content"}
-## Define and read Content
-
-Create `server/content.ts`. It tells Content where your Markdown files are:
+It installs `@vite-hub/content`, `@vite-hub/cms`, `zod`, and the Database, Workspace, and Blob packages. It edits no config file: ViteHub finds the `server/content.ts` file that it writes and turns on what Content needs. The file looks like this:
 
 ```ts [server/content.ts]
+import { cms } from 'vite-hub/cms'
 import { defineContent } from 'vite-hub/content'
-import { glob } from 'vite-hub/source'
+import { documents } from 'vite-hub/content/collections'
+import { z } from 'zod'
 
 export default defineContent({
-  sources: {
-    docs: glob({ cwd: 'docs', include: '**/*.md' }),
+  extends: cms,
+  collections: {
+    posts: documents({
+      path: 'posts/**/*.md',
+      fields: {
+        title: z.string(),
+        date: z.coerce.date(),
+      },
+    }),
   },
 })
 ```
 
-`docs` is a Source. A Source is a place that Content reads documents from. This one reads every `.md` file in the `docs` folder of your project.
-
-Create the Markdown file:
-
-```md [docs/intro.md]
-# Hello from Content
-
-This page came from a local Source.
-```
-
-Create an API route that reads it:
-
-```ts [server/api/guide.get.ts]
-import { defineEventHandler, HTTPError } from 'vite-hub/server'
-import content from '../content'
-
-export default defineEventHandler(async () => {
-  const page = await content.get('/intro')
-  if (!page) throw new HTTPError({ status: 404, message: 'Page not found' })
-  return page
-})
-```
-
-`content.get('/intro')` finds `docs/intro.md` and returns it as a document. When no document has the path, it returns `null`, so the route sends a 404. The generated `/api/content/get/<path>` route returns `null` with status 200 for a missing path. With this route, you can test Content before you build a page.
-
-You can also read the same document in browser code with this optional file:
-
-```ts [app/utils/content.ts]
-import { createContentClient } from 'vite-hub/content/client'
-
-export const content = createContentClient()
-
-await content.get('/intro')
-```
-
-`createContentClient()` calls the routes that Content adds to your server under `/api/content`. It has the same `get()` method.
+- `extends: cms` makes this content a CMS. `vitehub()` then turns on `workspace`, `database`, and `blob` for you. Do not set `workspace` yourself.
+- A collection is a group of documents of the same kind. `posts` stores Markdown files under `posts/` and requires a `title` and `date` on each post.
 
 ::
 
-::tutorial-step{title="Read one document"}
-## Read one document
+::tutorial-step{title="Create the tables"}
+## Create the tables
+
+Create the database tables that keep the drafts and their revision history:
+
+```bash [commands/generate]
+pnpm vitehub database generate
+```
+
+`database generate` writes a migration to `server/databases/default/migrations/`. A migration is a file that creates or changes tables. Commit that folder. The dev server applies pending migrations to your local SQLite database when it starts, so you run no other command here.
+
+Because you did not define a database, ViteHub uses one named `default`. To set it up yourself, see [Take over the Database](/docs/cms/configure#take-over-the-database).
+
+::
+
+::tutorial-step{title="Save a draft"}
+## Save a draft
 
 Start the dev server:
 
@@ -96,34 +78,72 @@ Start the dev server:
 pnpm dev
 ```
 
-Keep the server running. Open a second terminal and call your route:
+Keep the server running. Open a second terminal and create `hello-world.md` with the post:
 
-```bash [commands/request]
-curl http://localhost:3000/api/guide
+```md [hello-world.md]
+---
+title: Hello world
+date: 2026-01-31
+---
+
+My first post.
 ```
 
-The response is the `Hello from Content` document, as JSON:
+Because `date` is a required field, a post without a date cannot be published. Save the file as a draft, then read it as a visitor does:
 
-```json [output/guide.json]
-{"path":"/intro","data":{},"meta":{"issues":[],"issueRules":{},"readingTime":{"words":10,"minutes":1},"key":"docs/intro.md","source":"docs","stem":"intro","extension":".md","kind":"document","type":"text/markdown","partial":false,"hash":"5760765759451925"},"nodes":[["typeset-styles",{}],["h1",{"id":"hello-from-content"},"Hello from Content"],["p",{},"This page came from a local Source."],["motion-runtime",{}]]}
+```bash [commands/draft]
+pnpm vitehub content edit posts hello-world --file ./hello-world.md
+curl http://localhost:3000/api/content/get/posts/hello-world
 ```
 
-`nodes` is the body of the file. The first node, `typeset-styles`, loads comark-ui's prose styles, and the `# Hello from Content` heading follows it. The last node, `motion-runtime`, starts comark-ui's motion layer for buttons, links, and tabs.
+The `curl` request returns `null`. Visitors see only published documents, so the draft stays hidden.
 
-To show the document on a page, use [ViteHub UI Markdown](/docs/ui/markdown#content-pages). To search your documents, add [full-text search](/docs/content/configure#providers).
+::
 
-You can change the `docs` Source only when you edit the files in your repository. To let people or Agents edit documents while the app runs, with drafts and publishing, add a [document collection](/docs/content/configure#document-collections).
+::tutorial-step{title="Publish without a build"}
+## Publish without a build
+
+Publish the draft:
+
+```bash [commands/publish]
+pnpm vitehub content publish --collection posts --id hello-world
+```
+
+`publish` lists the draft and asks you to confirm. Check the post's state, then read it again:
+
+```bash [commands/status]
+pnpm vitehub content status posts
+curl http://localhost:3000/api/content/get/posts/hello-world
+```
+
+`status` shows the post as `published`:
+
+```text [output/status.txt]
+published  posts/hello-world
+```
+
+This time, the `curl` request returns the post as JSON, with `title` and `date` in `data`. You did not build the app or restart the server. A publish goes live as soon as it finishes, and a later change works the same way.
+
+In production, editors write and publish in the [Console editor](/docs/content/console), and [Content CLI](/docs/content/cli) shows every command. The Console and production editors need an access policy: see [Access](/docs/content/configure#access). To show a document on a page, use [ViteHub UI Markdown](/docs/ui/markdown#content-pages).
 
 ::
 
 ## Next steps
 
 ::card-group
-:::card{title="Server API" icon="i-lucide-code" to="/docs/content/server-api"}
-See every Content method, such as list, save, and publish.
+:::card{title="Collections and Sources" icon="i-lucide-layers" to="/docs/content/collections-and-sources"}
+Compare editable collections with read-only Sources, and use both in one app.
 :::
 
-:::card{title="Configure" icon="i-lucide-sliders-horizontal" to="/docs/content/configure"}
-Add Sources, document collections, search, and access rules.
+:::card{title="Hosts" icon="i-lucide-cloud-cog" to="/docs/cms/hosts"}
+Deploy the app and create its Database and Blob resources.
+:::
+
+:::card{title="Console editor" icon="i-lucide-file-pen-line" to="/docs/content/console"}
+Let editors write, review, and publish in the browser.
+:::
+
+:::card{title="Access" icon="i-lucide-shield" to="/docs/content/configure#access"}
+Choose who can read, edit, and publish in production.
 :::
 ::

@@ -1,18 +1,24 @@
 import { contentPreviewFrameParameter } from "@vite-hub/content/client"
-import { contentDraftSessionKey, viteHubPillButtonStyles } from "@vite-hub/internal/runtime/page-tools-shared"
+import { contentDraftSessionKey, viteHubPillButtonStyles, viteHubPillNoticeColor } from "@vite-hub/internal/runtime/page-tools-shared"
 
 import { consoleScriptSource } from "./console-link.ts"
 import { asksForPublished, contentDraftUrl, contentPageView, contentPublishedUrl, readContentDraftCheck, readContentDraftSession } from "./content-view.ts"
 
-import type { ViteHubPageToolContext } from "@vite-hub/internal/runtime/page-tools-loader"
+import type { ViteHubPageToolContext, ViteHubPageToolModule } from "@vite-hub/internal/runtime/page-tools-loader"
 import type { ContentDraftSession, ContentPageView } from "./content-view.ts"
 
-const tabStyles = `:host{display:flex;flex-direction:var(--vitehub-pill-flow,row);gap:2px}${viteHubPillButtonStyles}`
+type ContextOfAnyLoaderVersion = Omit<ViteHubPageToolContext, "notice"> & Partial<Pick<ViteHubPageToolContext, "notice">>
+
+const switchStyles = `${viteHubPillButtonStyles}
+i{flex:none;width:6px;height:6px;margin-right:2px;border-radius:50%}
+button[data-chosen] i{background:${viteHubPillNoticeColor}}`
 
 const labels: Record<ContentPageView, { text: string, title: string }> = {
   draft: { text: "Draft", title: "Show the saved draft of this page. Only people with access to the draft see it." },
   published: { text: "Published", title: "Show this page as guests see it." },
 }
+
+const draftNotice = "This page shows a draft"
 
 const checkInterval = 3000
 const scrollKey = `${contentDraftSessionKey}-scroll`
@@ -127,7 +133,7 @@ function showMissingMarks(tab: HTMLElement): void {
   shadow.append(style, "This page has no content marks. Bind contentField() on the elements that show the document. ", link)
 }
 
-function start({ createTab, linked }: ViteHubPageToolContext, scriptUrl = import.meta.url): void {
+function start({ bar, createTab, linked, notice }: ContextOfAnyLoaderVersion, scriptUrl = import.meta.url): void {
   const { base, consoleOrigin } = consoleScriptSource(scriptUrl)
   const fields = [...document.querySelectorAll("[data-content-field]")].map(element => element.getAttribute("data-content-field") ?? "")
   const draft = contentDraftUrl(location.origin, base, fields, consoleOrigin)
@@ -145,20 +151,22 @@ function start({ createTab, linked }: ViteHubPageToolContext, scriptUrl = import
     restoreScroll()
     watchDraft(session, draft)
   }
-  const tab = createTab()
-  const shadow = tab.attachShadow({ mode: "open" })
+  if (view === "draft") notice?.(draftNotice)
+  const shadow = bar.attachShadow({ mode: "open" })
   const style = document.createElement("style")
-  style.textContent = tabStyles
+  style.textContent = switchStyles
   const group = document.createElement("div")
   group.role = "group"
-  group.ariaLabel = "Content view"
+  group.setAttribute("aria-label", "Content view")
   group.style.display = "contents"
   const button = (target: ContentPageView, go: () => void) => {
     const element = document.createElement("button")
     element.type = "button"
-    element.textContent = labels[target].text
+    if (target === "draft") element.append(document.createElement("i"))
+    element.append(labels[target].text)
     element.title = labels[target].title
     element.dataset.motionPress = ""
+    element.toggleAttribute("data-chosen", view === target)
     element.setAttribute("aria-pressed", String(view === target))
     element.addEventListener("click", () => { if (view !== target) go() })
     return element
@@ -170,4 +178,4 @@ function start({ createTab, linked }: ViteHubPageToolContext, scriptUrl = import
   shadow.append(style, group)
 }
 
-export default start
+export default start satisfies ViteHubPageToolModule["default"]

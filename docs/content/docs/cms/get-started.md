@@ -1,156 +1,70 @@
 ---
-title: Publish your first CMS post
-description: Select the cms preset in server/content.ts, create its tables, then write and publish a post from the terminal.
+title: Choose where the CMS keeps your documents
+description: Start from the Content tutorial, then keep documents in a GitHub repository and set who may edit.
 layout: tutorial
 navigation.title: Get started
 navigation.order: 2
 icon: i-lucide-rocket
 ---
 
-A CMS lets you write and publish content, such as blog posts, from an editor in your app. ViteHub's CMS keeps each post as a Markdown file and saves every draft.
+The CMS is the `cms` preset of [Content](/docs/content). It stores the documents of your `collections`, with drafts and revision history. The first tutorial, [Write and publish your first Content document](/docs/content/get-started), adds the preset, saves a draft, and publishes it.
 
-In this tutorial, you add a `posts` collection, draft a post with the `vitehub` CLI, and publish it. You set up no storage and no database schema yourself. In production, editors use the Console at [console.vitehub.dev](https://console.vitehub.dev).
+This page covers what the CMS adds after that: where the documents live, and who may edit them.
 
 > [!NOTE] Before you start
-> Use the app from [Installation](/docs/getting-started/installation) and run commands from the app root. Everything runs on your machine with no account or API key.
+> Finish the [Content tutorial](/docs/content/get-started). You need its `server/content.ts` with `extends: cms` and a `posts` collection.
 
-::tutorial-step{title="Install and turn on ViteHub"}
-## Install and turn on ViteHub
+::tutorial-step{title="Keep the default store"}
+## Keep the default store
 
-Install the CMS along with the Content, Database, and Workspace packages it uses:
+With `extends: cms` alone, drafts, revisions, and published documents live in your Blob store and Database. Locally, they are files and a SQLite database. It needs no GitHub access and supports [scheduled publishing](/docs/content/scheduling).
 
-```bash pm [commands/install]
-pnpm add @vite-hub/cms @vite-hub/content @vite-hub/database @vite-hub/workspace drizzle-orm@1.0.0-rc.6 zod
-pnpm add -D drizzle-kit@1.0.0-rc.6
-```
-
-Add `console: { auth: false }` to your ViteHub options in `nuxt.config.ts` or `vite.config.ts`:
-
-:::tabs{sync="framework"}
-::::tabs-item{label="Nuxt"}
-```ts [nuxt.config.ts]
-export default defineNuxtConfig({
-  modules: ['vite-hub/nuxt'],
-  vitehub: { console: { auth: false } },
-})
-```
-::::
-
-::::tabs-item{label="Vite"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [vitehub({ console: { auth: false } })],
-})
-```
-::::
-:::
-
-`console: { auth: false }` turns on the local [Console](/docs/console) endpoint without signed calls, so the `vitehub` CLI can talk to your dev server. Use it only on your own machine.
+Before a hosted deploy, create the Database and Blob resources of your host. [Hosts](/docs/cms/hosts) shows what each host needs.
 
 ::
 
-::tutorial-step{title="Define the collections"}
-## Define the collections
+::tutorial-step{title="Keep documents in GitHub"}
+## Keep documents in GitHub
 
-A collection is a group of documents of the same kind. Create `server/content.ts` with a `posts` collection:
+To keep the documents as files in a repository, pass `repo` to the preset. A save is a commit on the `vitehub/content` draft branch, and a publish is one commit on `main`. Someone who edits the files in a checkout and an editor in the Console meet in Git.
 
 ```ts [server/content.ts]
+import { cms } from 'vite-hub/cms'
 import { defineContent } from 'vite-hub/content'
 import { documents } from 'vite-hub/content/collections'
-import { cms } from 'vite-hub/cms'
 import { z } from 'zod'
 
 export default defineContent({
-  extends: cms,
+  extends: [cms, { repo: 'owner/name' }],
   collections: {
-    posts: documents({ path: 'posts/**/*.md', fields: { title: z.string(), date: z.coerce.date() } }),
+    posts: documents({
+      path: 'content/posts/**/*.md',
+      fields: { title: z.string(), date: z.coerce.date() },
+    }),
   },
-  // Local only: anyone may read drafts, write, and publish.
-  authorize: () => true,
 })
 ```
 
-- `extends: cms` makes this content a CMS. `vitehub()` then turns on `workspace`, `database`, and `blob` for you. Do not set `workspace` yourself.
-- `posts` stores Markdown files under `posts/` and requires a `title` and `date` on each post.
-- `authorize` controls who can read `/api/content/**`, read drafts, write, and publish. Without it, access is denied. Here it lets everyone in, because the dev server has no signed-in user with `auth: false`. For production, see [Access](/docs/cms/configure#access).
+Set `VITEHUB_GITHUB_TOKEN` to a token that can read and write the repository. The GitHub store has no schedules. [GitHub store](/docs/cms/configure#github-store) lists every option, and [Pull request mode](/docs/cms/configure#pull-request-mode) opens a pull request for each publish.
 
 ::
 
-::tutorial-step{title="Create the tables"}
-## Create the tables
+::tutorial-step{title="Decide who may edit"}
+## Decide who may edit
 
-Create the database tables that keep the drafts and their revision history:
-
-```bash [commands/migrate]
-pnpm vitehub database generate
-pnpm vitehub database migrate
-```
-
-- `database generate` writes a migration file to `server/databases/default/migrations/`. A migration is a file that creates or changes tables.
-- `database migrate` creates the tables in your local SQLite file at `.vitehub/data/database/sqlite.db`.
-
-Because you did not define a database, ViteHub uses one named `default`. To set it up yourself, see [Take over the Database](/docs/cms/configure#take-over-the-database).
-
-::
-
-::tutorial-step{title="Write and publish a post"}
-## Write and publish a post
-
-Start the dev server:
-
-```bash [commands/start]
-pnpm dev
-```
-
-Keep the server running. Open a second terminal and create `hello-world.md` with the post:
-
-```md [hello-world.md]
----
-title: Hello world
-date: 2026-01-31
----
-
-My first post.
-```
-
-Because `date` is a required field, a post without a date cannot be published. Save the file as a draft, then publish it:
-
-```bash [commands/publish]
-pnpm vitehub content edit posts hello-world --file ./hello-world.md
-pnpm vitehub content publish --collection posts --id hello-world
-```
-
-`publish` lists the draft and asks you to confirm. Check the post's state, then read it as a visitor does:
-
-```bash [commands/status]
-pnpm vitehub content status posts
-curl http://localhost:3000/api/content/get/posts/hello-world
-```
-
-`status` shows the post as `published`:
-
-```text [output/status.txt]
-published  posts/hello-world
-```
-
-The `curl` request returns the post as JSON with `title` and `date` in `data`. Visitors only see published posts, so any draft you save without publishing stays hidden.
-
-In production, editors write and publish in the Console editor. The [Console editor](/docs/content/console) page shows every task in it, and [Content CLI](/docs/content/cli) shows every command.
+In `vite dev`, the `vitehub` CLI on your machine needs no policy. The hosted Console and production editors do: without a policy, the Console shows no collections. Use the CMS roles with `extends: [cms, { roles: true }]`, or write an `authorize` function. [Roles and access](/docs/cms/access) shows the setup, and [Access](/docs/content/configure#access) lists every field that `authorize` gets.
 
 ::
 
 ## Next steps
 
 ::card-group
-:::card{title="Access" icon="i-lucide-shield" to="/docs/cms/configure#access"}
-Choose who can edit and publish in production.
+:::card{title="Configure CMS" icon="i-lucide-sliders-horizontal" to="/docs/cms/configure"}
+Pick the Database, the Blob store, and the Workspace name.
 :::
 
-:::card{title="GitHub store" icon="i-lucide-github" to="/docs/cms/configure#github-store"}
-Store your posts in a GitHub repository.
+:::card{title="Roles and access" icon="i-lucide-shield-check" to="/docs/cms/access"}
+Give each user a role with the Better Auth `admin` plugin.
 :::
 
 :::card{title="Hosts" icon="i-lucide-cloud-cog" to="/docs/cms/hosts"}
