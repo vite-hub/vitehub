@@ -13,7 +13,7 @@ import { check, fallback, literal, object, optional, pipe, record, safeParse, st
 import { assertWorkspaceDigest, workspaceConflictError, workspaceError } from "../core/errors.ts"
 import { copyJsonFileMetadata } from "../core/file-metadata.ts"
 import { createWorkspaceGlobMatcher } from "../core/glob.ts"
-import { contentStreamChunks, contentToBytes, isExcludedWorkspacePath, normalizeWorkspacePath, resolveInside, sha256 } from "../core/path.ts"
+import { compareWorkspacePaths, contentStreamChunks, contentToBytes, isExcludedWorkspacePath, normalizeWorkspacePath, resolveInside, sha256 } from "../core/path.ts"
 import { provideWorkspaceStoreTarget } from "./target.ts"
 import { replaceStorePath, replacementRecoveryError, type WorkspaceReplacement } from "./replacement.ts"
 
@@ -1294,7 +1294,7 @@ class LocalWorkspaceStore implements WorkspaceStore {
         throw error
       }
     }
-    return entries.sort((a, b) => a.path.localeCompare(b.path))
+    return entries.sort((a, b) => compareWorkspacePaths(a.path, b.path))
   }
 
   async glob(pattern: string | string[], options: GlobOptions = {}): Promise<WorkspaceEntry[]> {
