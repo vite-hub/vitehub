@@ -229,6 +229,43 @@ describe("vitehub/no-owner-plugins", () => {
     }, "nuxt")).toEqual(["VHUB0040"])
   })
 
+  it("names the key of vitehub.config.ts when the file already sets it", async () => {
+    const result = await runRuleFixture({
+      rule: noOwnerPlugins,
+      framework: "vite",
+      files: {
+        "package.json": app,
+        "vitehub.config.ts": "export default { kv: true }\n",
+        "vite.config.ts": lines(
+          "import { hubKV } from \"@vite-hub/kv/vite\"",
+          "import { hubQueue } from \"@vite-hub/queue/vite\"",
+          "export default { plugins: [hubKV(), hubQueue()] }",
+        ),
+      },
+    })
+    const fixes = result.diagnostics.map(diagnostic => diagnostic.suggestion ?? "")
+    expect(fixes[0]).toContain("`kv` of `vitehub.config.ts`")
+    expect(fixes[1]).toContain("`vitehub({ queue: ... })`")
+  })
+
+  it("points owner-plugin options to the framework when it overrides the standalone file", async () => {
+    const result = await runRuleFixture({
+      rule: noOwnerPlugins,
+      framework: "vite",
+      files: {
+        "package.json": app,
+        "app/vitehub.config.ts": "export default { kv: true }",
+        "vite.config.ts": lines(
+          'import { vitehub } from "vite-hub"',
+          'import { hubKV } from "@vite-hub/kv/vite"',
+          'export default { root: "app", plugins: [vitehub({ kv: false }), hubKV()] }',
+        ),
+      },
+    })
+    expect(result.diagnostics[0]?.suggestion).toContain("`vitehub({ kv: ... })`")
+    expect(result.diagnostics[0]?.suggestion).not.toContain("vitehub.config.ts")
+  })
+
   it("accepts libraries without vite-hub, other files, and other hub names", async () => {
     const config = lines(
       "import { hubKV } from \"@vite-hub/kv/vite\"",
@@ -273,6 +310,27 @@ describe("vitehub/valid-vitehub-options", () => {
         "export default defineConfig({ kv: {}, env: { server: {} }, plugins: [vitehub({ preset: \"vercel\", sandbox: true, devtools: false, sandboxTask: { provider: \"vercel\" }, observability: { logs: true }, contentImportBase: \"vite-hub/content\" })] })",
       ),
     })).toEqual(Array(7).fill("VHUB0031"))
+  })
+
+  it("reports keys that are not ViteHub options in vitehub.config.ts", async () => {
+    expect(await codes(validViteHubOptions, {
+      "vitehub.config.ts": lines(
+        "import { defineVitehubConfig } from \"vite-hub\"",
+        "export default defineVitehubConfig({ kv: true, kvv: true, logs: { evlog: {} } })",
+      ),
+    })).toEqual(Array(2).fill("VHUB0031"))
+    expect(await codes(validViteHubOptions, { "vitehub.config.ts": "export default { kv: true, queue: { concurrency: 2 } }\n" })).toEqual([])
+  })
+
+  it("only checks the selected standalone config and does not unwrap factories", async () => {
+    const files = {
+      "vite.config.ts": 'export default { root: "app" }',
+      "vitehub.config.ts": "export default { ignored: true }",
+      "app/vitehub.config.ts": "export default { kvv: true }",
+      "app/vitehub.config.mts": "export default { ignored: true }",
+    }
+    expect(await codes(validViteHubOptions, files)).toEqual(["VHUB0031"])
+    expect(await codes(validViteHubOptions, { ...files, "app/vitehub.config.ts": "export default defineVitehubConfig({ kvv: true })" })).toEqual([])
   })
 
   it("reports keys that are not ViteHub options, in Vite and in Nuxt", async () => {
