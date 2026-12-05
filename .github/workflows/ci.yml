@@ -768,8 +768,9 @@ jobs:
           grep -F "Nothing to migrate" "$RUNNER_TEMP/current-report.txt"
           grep -F "vite-hub needs Node 24.15+; this shell runs 22.12.0." "$RUNNER_TEMP/current-report.txt"
 
-  # docs/content/docs/development/performance.md publishes the dev-start target. A pull request that changes the code
-  # the dev server runs, or the bench, must keep the medians under scripts/bench/dev-start.budget.json.
+  # docs/content/docs/development/performance.md publishes the dev-start target. A pull request that changes vite-hub,
+  # a workspace package that vite-hub depends on, the lockfile, or the bench must keep the medians under
+  # scripts/bench/dev-start.budget.json. The package test selector decides, so the bench follows the same graph.
   dev-start:
     name: dev-start budget
     runs-on: ubuntu-latest
@@ -790,11 +791,14 @@ jobs:
           if [ "$EVENT_NAME" != "pull_request" ]; then
             echo "The dev-start budget gates pull requests only."
             echo "run=false" >> "$GITHUB_OUTPUT"
-          elif git diff --quiet "$BASE_REF...HEAD" -- packages/vite-hub packages/internal scripts/bench; then
-            echo "This change does not touch vite-hub, @vite-hub/internal, or the bench."
-            echo "run=false" >> "$GITHUB_OUTPUT"
           else
-            echo "run=true" >> "$GITHUB_OUTPUT"
+            selected="$(node test/run-package-task.mjs test --affected "$BASE_REF" --packages vite-hub --list)"
+            if [ -z "$selected" ]; then
+              echo "This change does not affect vite-hub or the bench."
+              echo "run=false" >> "$GITHUB_OUTPUT"
+            else
+              echo "run=true" >> "$GITHUB_OUTPUT"
+            fi
           fi
       - if: ${{ steps.changed.outputs.run == 'true' }}
         uses: ./.github/actions/setup

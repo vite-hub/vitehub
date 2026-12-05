@@ -337,6 +337,37 @@ fi
     expect(workflow.jobs[name]?.if).toBe("${{ needs.consumer-select.outputs.run == 'true' }}")
   })
 
+  it.each([
+    ["packages/rate-limit/src/discovery.ts", "true"],
+    ["packages/workspace/src/index.ts", "true"],
+    ["packages/vite-hub/src/plugins.ts", "true"],
+    ["pnpm-lock.yaml", "true"],
+    ["scripts/bench/dev-start.mjs", "true"],
+    ["docs/app/app.vue", "false"],
+    ["packages/codemods/src/cli.ts", "false"],
+  ])("selects the dev-start budget for %s: %s", (file, run) => {
+    const command = workflow.jobs["dev-start"]?.steps.find(step => step.name === "Select the check")?.run
+    if (!command) throw new Error("dev-start must select its check")
+    const directory = mkdtempSync(join(tmpdir(), "vitehub-dev-start-selection-"))
+    try {
+      const bin = join(directory, "bin")
+      mkdirSync(bin)
+      writeFileSync(join(bin, "git"), `#!/bin/sh\nprintf '%s\\0' "$CHANGED_FILE"\n`)
+      chmodSync(join(bin, "git"), 0o755)
+      const output = join(directory, "output")
+      const result = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", command], {
+        cwd: fileURLToPath(new URL("..", import.meta.url)),
+        encoding: "utf8",
+        env: { ...process.env, BASE_REF: "origin/main", CHANGED_FILE: file, EVENT_NAME: "pull_request", GITHUB_OUTPUT: output, PATH: `${bin}:${process.env.PATH}` },
+      })
+      expect(result.status, result.stderr).toBe(0)
+      expect(readFileSync(output, "utf8")).toBe(`run=${run}\n`)
+    }
+    finally {
+      rmSync(directory, { force: true, recursive: true })
+    }
+  })
+
   it("selects consumer contracts for harness files, shared build inputs, and every packed package", async () => {
     const command = workflow.jobs["consumer-select"]?.steps.find(step => step.name === "Select the check")?.run
     if (!command) throw new Error("consumer-select must select the consumer contracts")
