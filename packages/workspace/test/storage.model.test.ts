@@ -157,6 +157,10 @@ async function play(commands: Command[]) {
     const tree = async (fs: typeof memory) => await Promise.all((await fs.list("", { recursive: true })).map(async item => statEntry(await fs.stat(item.path))))
     const localTree = await tree(local)
     expect(localTree).toEqual(await tree(memory))
+    for (const dir of ["", ...localTree.filter(item => item.type === "directory").map(item => item.path)]) {
+      const children = async (fs: typeof memory) => (await fs.list(dir, { recursive: false })).map(item => item.path)
+      expect(await children(local), `children of "${dir}"`).toEqual(await children(memory))
+    }
     await expectContained(at, localTree)
   }
   finally {
