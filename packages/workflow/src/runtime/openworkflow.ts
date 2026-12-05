@@ -489,7 +489,7 @@ interface OpenWorkflowExecution {
   step: WorkflowProviderStep
 }
 
-function createOpenWorkflowExecution(step: OpenWorkflowStepApi, runId: string, attempts: OpenWorkflowStepAttempt[], inbox: OpenWorkflowEventInbox): OpenWorkflowExecution {
+function createOpenWorkflowExecution(step: OpenWorkflowStepApi, runId: string, attempts: OpenWorkflowStepAttempt[], inbox: () => OpenWorkflowEventInbox): OpenWorkflowExecution {
   let pending: Error | undefined
   let retryWait: Promise<void> | undefined
   const names = createOpenWorkflowStepNames()
@@ -561,7 +561,7 @@ function createOpenWorkflowExecution(step: OpenWorkflowStepApi, runId: string, a
       }),
       waitForEvent: async (name, { timeout, type }) => await control(async () => {
         const stepName = names(name)
-        const kept = await step.run({ name: `${openWorkflowInboxStepPrefix}${stepName}` }, async () => await inbox.take(runId, type))
+        const kept = await step.run({ name: `${openWorkflowInboxStepPrefix}${stepName}` }, async () => await inbox().take(runId, type))
         if (kept !== null) return readOpenWorkflowEvent(JSON.parse(kept))
         const received = await step.waitForSignal<unknown>({ name, signal: openWorkflowEventSignal(runId, type), ...(timeout === undefined ? {} : { timeout }) })
         return received ? readOpenWorkflowEvent(received.data) : null
@@ -607,7 +607,7 @@ export async function registerOpenWorkflowDefinition(
   runtime.definitions.set(name, definition)
   const workflow = runtime.client.defineWorkflow({ name }, async ({ input, run, step }) => {
     const stored = await runtime.backend.getWorkflowRun({ workflowRunId: run.id })
-    const execution = createOpenWorkflowExecution(step, run.id, await listOpenWorkflowStepAttempts(runtime.backend, run.id), runtime.events())
+    const execution = createOpenWorkflowExecution(step, run.id, await listOpenWorkflowStepAttempts(runtime.backend, run.id), runtime.events)
     return await execution.settle(runSerializedWorkflowHandler({
       id: stored?.idempotencyKey || run.id,
       name,

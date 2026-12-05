@@ -25,7 +25,7 @@ describe("Workflow registry entries", () => {
     const workflow = useWorkflow(name)
 
     const run = await unwrap(workflow.start())
-    expect(run).toMatchObject({ provider: "vercel", status: "running" })
+    expect(run).toMatchObject({ driver: "vercel", status: "running" })
     await vi.waitFor(async () => {
       await expect(unwrap(workflow.get(run.id))).resolves.toMatchObject({ result: "inline", status: "completed" })
     })

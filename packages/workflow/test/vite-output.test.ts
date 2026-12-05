@@ -508,7 +508,7 @@ it("binds the Durable Object that counts runs only when a Cloudflare Workflow se
     migrations: [existingMigration],
   }))
 
-  await writeFile(join(workflowsDir, "review", "index.ts"), "const review = { concurrency: 3, run: async () => 'reviewed' }\nexport default review\n")
+  await writeFile(join(workflowsDir, "review", "index.ts"), "export default { concurrency: 3, run: async () => 'reviewed' }\n")
   const limited = await build()
   expect(limited.entry).toContain("ViteHubWorkflowConcurrency")
   const bindings = [existingBinding, { class_name: "ViteHubWorkflowConcurrency", name: "VITEHUB_WORKFLOW_CONCURRENCY" }]

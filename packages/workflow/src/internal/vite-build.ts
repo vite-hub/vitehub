@@ -1357,7 +1357,6 @@ function checkableWorkflowDefinitions(definitions: DiscoveredWorkflowDefinition[
   return definitions.filter(definition => !isAgentWorkflowDefinition(definition) && /\.(?:c|m)?[jt]sx?$/i.test(definition.handler))
 }
 
-/** Checks each Workflow file against the rules that every driver shares. The Vercel build checks them in its transform. */
 async function checkWorkflowDefinitions(definitions: DiscoveredWorkflowDefinition[]): Promise<void> {
   await Promise.all(checkableWorkflowDefinitions(definitions).map(async definition => checkWorkflowSource(await readFile(definition.handler, "utf8"), definition.handler)))
 }

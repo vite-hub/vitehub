@@ -91,8 +91,8 @@ it.each(["cloudflare", "openworkflow", "vercel"] as const)("captures %s cancella
   setWorkflowRuntimeConfig({ driver })
   const onboarding = useWorkflow("onboarding")
   const run = await unwrap(onboarding.start({}, { id: "custom" }))
-  expect(run).toMatchObject({ id: "custom", provider: driver, status: "queued" })
-  expect(await unwrap(onboarding.cancel(run.id))).toMatchObject({ provider: driver, status: "cancelled" })
+  expect(run).toMatchObject({ id: "custom", driver, status: "queued" })
+  expect(await unwrap(onboarding.cancel(run.id))).toMatchObject({ driver, status: "cancelled" })
   expect(await unwrap(onboarding.get(run.id))).toMatchObject({ status: "cancelled" })
 })
 

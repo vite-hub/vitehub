@@ -73,7 +73,7 @@ it("starts the generated Workflow DevKit entry and gives it the start time of a 
 
   const run = await unwrap(useWorkflow("onboard").start({ email: "ada@example.com" }, { delay: "1 hour" }))
 
-  expect(run).toMatchObject({ id: "wrun-1", provider: "vercel", status: "queued" })
+  expect(run).toMatchObject({ id: "wrun-1", driver: "vercel", status: "queued" })
   expect(runtime.start).toHaveBeenCalledWith({ workflowId }, [{ payload: { email: "ada@example.com" }, startAt: Date.parse("2026-01-01T01:00:00Z") }])
   expect(inline).not.toHaveBeenCalled()
 })
@@ -104,13 +104,13 @@ it.each([
 ])("maps a $status run with $events.length events to $expected", async ({ events, expected, status }) => {
   install({ "wrun-1": { events, result: "done", status, workflowName: workflowId } })
 
-  expect(await unwrap(useWorkflow("onboard").get("wrun-1"))).toMatchObject({ id: "wrun-1", provider: "vercel", status: expected })
+  expect(await unwrap(useWorkflow("onboard").get("wrun-1"))).toMatchObject({ id: "wrun-1", driver: "vercel", status: expected })
 })
 
 it("reports a run of another Workflow as unknown", async () => {
   install({ "wrun-1": { events: [], status: "running", workflowName: "workflow//./other//OtherNative" } })
 
-  expect(await unwrap(useWorkflow("onboard").get("wrun-1"))).toEqual({ id: "wrun-1", provider: "vercel", status: "unknown" })
+  expect(await unwrap(useWorkflow("onboard").get("wrun-1"))).toEqual({ id: "wrun-1", driver: "vercel", status: "unknown" })
 })
 
 it("cancels a running run and returns an ended run as it is", async () => {

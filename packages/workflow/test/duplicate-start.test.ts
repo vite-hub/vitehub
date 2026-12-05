@@ -40,7 +40,7 @@ describe("a second start with the id of an existing run", () => {
 
     const second = await unwrap(useWorkflow("checkout").start({ order: 2 }, { id: "checkout-1" }))
 
-    expect(second).toMatchObject({ id: "checkout-1", provider: "cloudflare", status: "running" })
+    expect(second).toMatchObject({ id: "checkout-1", driver: "cloudflare", status: "running" })
     expect(second.payload).toBeUndefined()
   })
 
@@ -56,7 +56,7 @@ describe("a second start with the id of an existing run", () => {
     await expect(unwrap(useWorkflow("checkout").start({ order: 3 }, { id: "checkout-3" }))).resolves.toEqual({
       id: "checkout-3",
       payload: { order: 3 },
-      provider: "cloudflare",
+      driver: "cloudflare",
       status: "queued",
     })
   })

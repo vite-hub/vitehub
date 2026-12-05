@@ -550,7 +550,7 @@ describe("workflow runtime", () => {
     const started = await unwrap(workflow.start())
     await unwrap(workflow.start())
 
-    expect(started).toMatchObject({ metadata: { mode: "inline" }, provider: "openworkflow", status: "running" })
+    expect(started).toMatchObject({ metadata: { mode: "inline" }, driver: "openworkflow", status: "running" })
     expect(openWorkflowMock.runOptions).toHaveLength(0)
     expect(warn).toHaveBeenCalledOnce()
     expect(String(warn.mock.calls[0]![0])).toContain("not durable")

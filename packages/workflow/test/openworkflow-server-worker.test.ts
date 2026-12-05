@@ -105,7 +105,7 @@ describe("installOpenWorkflow", () => {
     try {
       for (let attempt = 0; attempt < 2; attempt++) {
         await expect(installOpenWorkflow(app)).resolves.toBe(true)
-        await expect(unwrap(useWorkflow("welcome").start())).resolves.toMatchObject({ provider: "openworkflow", status: "queued" })
+        await expect(unwrap(useWorkflow("welcome").start())).resolves.toMatchObject({ driver: "openworkflow", status: "queued" })
       }
       expect(loader).toHaveBeenCalledOnce()
     }

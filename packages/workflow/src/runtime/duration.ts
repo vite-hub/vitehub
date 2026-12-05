@@ -1,7 +1,5 @@
 import { parseDuration, type Duration } from "@vite-hub/runtime/duration"
 
-import type { WorkflowDuration } from "../types.ts"
-
 /**
  * The milliseconds of a `WorkflowDuration`: a number of milliseconds (0 or more), or a `Duration` string such as
  * `"30m"`, `"30 seconds"`, or `"1 day"`. Every host and every option reads durations through this function. Pass

@@ -77,7 +77,7 @@ it("returns the finished run when it finishes before terminate() reaches it", as
 it("reports a missing run as unknown, as the other providers do", async () => {
   const { terminate } = cloudflareBinding({})
 
-  await expect(unwrap(cancelWorkflow("checkout", "missing"))).resolves.toEqual({ id: "missing", provider: "cloudflare", status: "unknown" })
+  await expect(unwrap(cancelWorkflow("checkout", "missing"))).resolves.toEqual({ id: "missing", driver: "cloudflare", status: "unknown" })
   expect(terminate).not.toHaveBeenCalled()
 })
 
@@ -108,5 +108,5 @@ it("cancels an inline run when the dev server has no binding", async () => {
   setWorkflowRuntimeRegistry({ checkout: async () => ({ default: defineWorkflow({ run: async (_event, step) => await step.sleep("wait", "1 hour") }) }) })
   const run = await unwrap(useWorkflow("checkout").start({}, { id: "checkout-1" }))
 
-  await expect(unwrap(cancelWorkflow("checkout", run.id))).resolves.toMatchObject({ id: "checkout-1", provider: "cloudflare", status: "cancelled" })
+  await expect(unwrap(cancelWorkflow("checkout", run.id))).resolves.toMatchObject({ id: "checkout-1", driver: "cloudflare", status: "cancelled" })
 })
