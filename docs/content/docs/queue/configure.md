@@ -162,6 +162,8 @@ export default defineQueue<{ reportId: string }>({
 
 On Cloudflare and Vercel, default-export the Queue options as an object literal or pass the literal directly to a default-exported `defineQueue` call. Do not use variables, spreads, or computed keys. The build reads `concurrency`, `maxBatchSize`, and `retries.limit` from the file. On Cloudflare it writes them on the consumer as `max_concurrency`, `max_batch_size`, and `max_retries`. On Vercel it writes `maxConcurrency` and `maxDeliveries` (`retries.limit` plus 1) on the queue trigger. Options that the build cannot read fail it with `QUEUE_BUILD_OPTIONS_UNREADABLE`, and a value that is not a number fails it with `QUEUE_CONCURRENCY_INVALID`, `QUEUE_MAX_BATCH_SIZE_INVALID`, or `QUEUE_RETRIES_LIMIT_INVALID`. If you keep a Wrangler consumer for the same queue, match the options that you set. This includes `max_retries` and `max_concurrency` on matching consumers in named environments. Other consumer settings, such as `dead_letter_queue`, are kept.
 
+On Cloudflare, the deployment-wide limit requires `max_concurrency: 1` on the deployed consumer. Wrangler does not inherit the generated top-level consumer in named environments. Set the cap in the environment you deploy or on the consumer you manage separately. Without the cap, `concurrency` applies per batch.
+
 ## Contribute Queues from a package
 
 A package can add a queue from its Vite plugin, so apps do not write `server/queues/<name>.ts`. Add `vitehub.queues` to the plugin:

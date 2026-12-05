@@ -134,6 +134,8 @@ export default defineQueue<{ email: string }>({
 
 `concurrency: 5` lets at most 5 jobs of this queue run at once in the deployment. The build gives the queue one consumer (`max_concurrency: 1`), and that consumer runs up to 5 jobs of a batch at the same time. Without `concurrency`, Cloudflare scales consumers up by itself, and each consumer runs the jobs of its batch one by one. See [Queue Definition options](/docs/queue/configure#queue-definition-options) and [Handle failures](/docs/queue/server-api#handle-failures).
 
+Wrangler does not inherit the top-level `queues` config in named environments. If you deploy with `wrangler deploy --env staging`, set `max_concurrency: 1` on the consumer in `env.staging.queues.consumers`. If you attach the consumer outside the generated Wrangler config, set its maximum concurrency to 1 where you manage it. Without this setting on the deployed consumer, `concurrency` limits jobs per batch, not per deployment.
+
 ## How to use Cloudflare Queues locally
 
 `pnpm dev` runs jobs in the dev server, with no binding or account. It uses Cloudflare's defaults: 4 attempts, an instant retry, a `delay` of up to 24 hours, and payloads up to 128 KB. It does not run batches or call `onError`. See [Dev delivery](/docs/queue/limits-and-errors#dev-delivery).
