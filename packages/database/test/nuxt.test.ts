@@ -1505,6 +1505,30 @@ describe("Database Nuxt integration", () => {
     }
   })
 
+  it.each([
+    { name: "Vitest loads Nuxt", vitest: "true", code: undefined },
+    { name: "a build loads Nuxt", vitest: "", code: "DATABASE_CONTRIBUTED_TABLES_NOT_GENERATED" },
+  ])("checks contributed tables only when a build loads Nuxt: $name", async ({ vitest, code }) => {
+    vi.stubEnv("VITEST", vitest)
+    const rootDir = await mkdtemp(join(import.meta.dirname, ".nuxt-contributed-check-"))
+    const tables = join(rootDir, "vendor/history.ts")
+    const contributor = { name: "history-owner/vite", vitehub: { databases: [{ definition: { export: "historySchema", module: tables }, name: "history" }] } }
+    try {
+      await mkdir(dirname(tables), { recursive: true })
+      await writeFile(join(rootDir, "package.json"), "{}\n")
+      await writeFile(tables, "import { sqliteTable, text } from 'drizzle-orm/sqlite-core'\nexport const historySchema = { historyRefs: sqliteTable('history_refs', { id: text('id') }) }\n")
+      const { hooks, nuxt } = createNuxt({ dev: false, nitro: { preset: "vercel" }, rootDir, vite: { plugins: [contributor] } })
+      await hubDatabase({ connection: { url: "libsql://db.example.com" } })(undefined, nuxt)
+      const result = callHook(hooks, "nitro:config", {})
+      if (code) await expect(result).rejects.toMatchObject({ code })
+      else await expect(result).resolves.toBeUndefined()
+    }
+    finally {
+      vi.unstubAllEnvs()
+      await rm(rootDir, { force: true, recursive: true })
+    }
+  })
+
   it.each([true, false])("maintains the discovered database runtime for local Nitro with dev=%s", async (dev) => {
     const rootDir = await mkdtemp(join(tmpdir(), "vitehub-db-nuxt-local-"))
     const buildDir = join(rootDir, ".nuxt")

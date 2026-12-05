@@ -312,7 +312,7 @@ export function hubDatabase(options: DatabaseNuxtIntegrationOptions = {}): Datab
           })
           const pglite = building && runtime ? pgliteDatabases(runtime) : []
           if (pglite.length) throw databaseErrorDiagnostics.DATABASE_PGLITE_IN_BUILD({ databases: pglite })
-          if (building && runtime) await assertContributedTablesGenerated(runtime, { alias: nuxtOptions.alias })
+          if (building && runtime && !process.env.VITEST) await assertContributedTablesGenerated(runtime, { alias: nuxtOptions.alias })
           if (building && runtime) installNitroDrizzlePostgresHostCheck(config, runtime)
           if (runtime) installDrizzlePostgresTransport(config, runtime)
           if (building && provider === "cloudflare") {
