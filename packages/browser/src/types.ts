@@ -150,12 +150,54 @@ export interface BrowserPageGotoOptions {
   timeoutMs?: number
 }
 
+export interface BrowserScreenshotOptions {
+  /** The image format. Default `"png"`. */
+  type?: "jpeg" | "png" | "webp"
+  /** The quality of a `"jpeg"` or `"webp"` image, an integer from 0 to 100. */
+  quality?: number
+  /** Captures the full height of the page, not only the viewport. */
+  fullPage?: boolean
+  /** Multiplies the width and height of the image. `0.5` gives half the width and half the height. Default `1`. */
+  scale?: number
+}
+
+interface BrowserCookieFields {
+  name: string
+  value: string
+  expires?: number
+  httpOnly?: boolean
+  sameSite?: "Lax" | "None" | "Strict"
+  secure?: boolean
+}
+
+/**
+ * A cookie for `page.setCookies()`. Set `url`, or `domain` and an optional `path`. `expires` is Unix time in seconds.
+ * Without it, the cookie ends with the session.
+ */
+export type BrowserCookie = BrowserCookieFields & ({ url: string } | { domain: string, path?: string })
+
 export interface BrowserPage {
+  /** Adds a script that runs in each new document before the scripts of the page. It does not run in the current document. */
+  addInitScript(script: string | (() => unknown)): Promise<void>
+  addInitScript<TArg>(script: (arg: TArg) => unknown, arg: TArg): Promise<void>
+  /** Adds CSS to the current document. A `Content-Security-Policy` of the page does not block it. */
+  addStyle(css: string): Promise<void>
   /** Returns the HTML of the page, with the changes that its scripts made. */
   content(): Promise<string>
+  /**
+   * Runs a function or an expression in the page and returns its JSON value. The function cannot use variables from
+   * the server code: pass them as `arg`, which must be JSON.
+   */
+  evaluate<TResult = unknown>(expression: string): Promise<TResult>
+  evaluate<TResult>(fn: () => TResult): Promise<Awaited<TResult>>
+  evaluate<TArg, TResult>(fn: (arg: TArg) => TResult, arg: TArg): Promise<Awaited<TResult>>
   goto(url: string, options?: BrowserPageGotoOptions): Promise<void>
   locator(selector: string, options?: BrowserLocatorOptions): BrowserLocator
   press(key: string): Promise<void>
+  /** Returns the image bytes. Without `fullPage`, the image has the size of the viewport times `scale`. */
+  screenshot(options?: BrowserScreenshotOptions): Promise<Uint8Array>
+  /** Sets cookies in the browser. Requests that match a cookie send it, from the next request. */
+  setCookies(cookies: BrowserCookie[]): Promise<void>
   title(): Promise<string>
 }
 
@@ -181,8 +223,24 @@ export type BrowserDefinitionHandler<TInput = unknown, TResult = unknown> = (
   context: BrowserDefinitionContext,
 ) => MaybePromise<TResult>
 
-export interface BrowserDefinition<TInput = unknown, TResult = unknown> {
-  run: BrowserDefinitionHandler<TInput, TResult>
+export interface BrowserViewport {
+  /** Width in CSS pixels. */
+  width: number
+  /** Height in CSS pixels. */
+  height: number
+}
+
+/** Options of each page that `browser.open()` opens in a Browser Definition. */
+export interface BrowserPageOptions {
+  /** The page size. A screenshot of the viewport has this size. */
+  viewport?: BrowserViewport
+  /** The `User-Agent` header and `navigator.userAgent` of the page. */
+  userAgent?: string
+}
+
+/** A Browser Definition: `defineBrowser({ handler, viewport, userAgent })`. */
+export interface BrowserDefinition<TInput = unknown, TResult = unknown> extends BrowserPageOptions {
+  handler: BrowserDefinitionHandler<TInput, TResult>
 }
 
 export type BrowserRunResult = Response

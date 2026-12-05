@@ -26,12 +26,12 @@ describe("published Browser types", () => {
   })
 
   it("types provider-neutral Browser Definition actions", () => {
-    defineBrowser(async (input: { url: string }, { browser }) => {
+    defineBrowser({ handler: async (input: { url: string }, { browser }) => {
       expectTypeOf(browser.content(input.url)).resolves.toEqualTypeOf<string>()
       expectTypeOf(browser.run("screenshot", input)).resolves.toEqualTypeOf<Response>()
       expectTypeOf(browser.open()).resolves.toEqualTypeOf<import("../src/types.ts").BrowserPageSession>()
       return input.url
-    })
+    } })
   })
 
   it("types Browser actions", () => {

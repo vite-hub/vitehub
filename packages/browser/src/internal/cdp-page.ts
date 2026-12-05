@@ -1,3 +1,4 @@
+import { browserErrorDiagnostics } from "../error-diagnostics.ts"
 import { browserProviderError } from "../errors.ts"
 import { locatorExpression } from "./cdp-locator.injected.ts"
 import { withBrowserTimeout } from "./timeout.ts"
@@ -9,6 +10,8 @@ import type {
   BrowserLocatorOptions,
   BrowserLocatorWaitOptions,
   BrowserPage,
+  BrowserPageOptions,
+  BrowserScreenshotOptions,
 } from "../types.ts"
 
 const DEFAULT_TIMEOUT_MS = 30_000
@@ -56,6 +59,47 @@ function keyEventMetadata(key: string) {
 function evaluateResult<TResult>(result: { exceptionDetails?: unknown, result?: { value?: TResult } }, operation: string): TResult {
   if (result.exceptionDetails) throw browserProviderError("cdp", operation)
   return result.result?.value as TResult
+}
+
+interface EvaluateResponse {
+  exceptionDetails?: { exception?: { description?: string }, text?: string }
+  result?: { value?: unknown }
+}
+
+function pageScript(script: string | ((arg: never) => unknown), arg: unknown): string {
+  if (typeof script === "string") return script
+  return `(${script.toString()})(${JSON.stringify(arg) ?? ""})`
+}
+
+function screenshotParams(options: BrowserScreenshotOptions) {
+  const { type = "png", quality, fullPage = false, scale } = options
+  const invalid = (reason: string) => browserErrorDiagnostics.BROWSER_SCREENSHOT_OPTIONS_INVALID({ reason })
+  if (type !== "png" && type !== "jpeg" && type !== "webp") throw invalid(`\`type\` must be "png", "jpeg", or "webp".`)
+  if (quality !== undefined && type === "png") throw invalid("`quality` applies only to JPEG and WebP images.")
+  if (quality !== undefined && !(Number.isInteger(quality) && quality >= 0 && quality <= 100)) throw invalid("`quality` must be an integer from 0 to 100.")
+  if (scale !== undefined && !(Number.isFinite(scale) && scale > 0)) throw invalid("`scale` must be a number greater than 0.")
+  return { format: type, fullPage, quality, scale }
+}
+
+interface PageSize { fullHeight: number, fullWidth: number, height: number, width: number, x: number, y: number }
+
+const pageSizeExpression = `(() => {
+  const root = document.documentElement
+  return {
+    fullHeight: Math.max(innerHeight, root.scrollHeight),
+    fullWidth: Math.max(innerWidth, root.scrollWidth),
+    height: innerHeight,
+    width: innerWidth,
+    x: scrollX,
+    y: scrollY,
+  }
+})()`
+
+function decodeBase64(data: string): Uint8Array {
+  const binary = atob(data)
+  const bytes = new Uint8Array(binary.length)
+  for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index)
+  return bytes
 }
 
 class CDPBrowserLocator implements BrowserLocator {
@@ -132,7 +176,7 @@ class CDPBrowserLocator implements BrowserLocator {
 }
 
 /** Controls the page target that the connection names, else the first page target of the browser, or a new one. */
-export async function attachCDPPage(client: CDPClient): Promise<AttachedPage> {
+export async function attachCDPPage(client: CDPClient, options: BrowserPageOptions = {}): Promise<AttachedPage> {
   const setupDeadline = Date.now() + DEFAULT_TIMEOUT_MS
   const setup = <TResult>(promise: Promise<TResult>, operation: string) => withBrowserTimeout(
     promise,
@@ -197,6 +241,17 @@ export async function attachCDPPage(client: CDPClient): Promise<AttachedPage> {
     "read the browser page frame tree",
   )
   const mainFrameId = frameTree.frameTree?.frame?.id
+  if (options.viewport) {
+    await setup(send("Emulation.setDeviceMetricsOverride", {
+      deviceScaleFactor: 1,
+      height: options.viewport.height,
+      mobile: false,
+      width: options.viewport.width,
+    }), "set the browser page viewport")
+  }
+  if (options.userAgent) {
+    await setup(send("Emulation.setUserAgentOverride", { userAgent: options.userAgent }), "set the browser page user agent")
+  }
 
   let pageFailure: unknown
   const assertPageUsable = () => {
@@ -314,33 +369,81 @@ export async function attachCDPPage(client: CDPClient): Promise<AttachedPage> {
     )
   }
 
-  const evaluatePageText = async (expression: string, operation: string) => {
+  const runQueued = async <TResult>(operation: string, run: () => Promise<TResult>): Promise<TResult> => {
     assertPageUsable()
     let expired = false
     let started = false
-    const evaluation = queuePageOperation(async () => {
+    const queued = queuePageOperation(async () => {
       if (expired) throw browserProviderError("cdp", operation)
       assertPageUsable()
       started = true
-      return await send<{ exceptionDetails?: unknown, result?: { value?: unknown } }>("Runtime.evaluate", {
-        expression,
-        returnByValue: true,
-      })
+      return await run()
     })
-    const result = await withBrowserTimeout(evaluation.promise, () => browserProviderError("cdp", operation), {
+    return await withBrowserTimeout(queued.promise, () => browserProviderError("cdp", operation), {
       timeoutMs: DEFAULT_TIMEOUT_MS,
       onTimeout: (error) => {
         expired = true
-        evaluation.release()
+        queued.release()
         if (started) invalidatePage(error)
       },
     })
-    const value = evaluateResult(result, operation)
+  }
+
+  const evaluatePage = async (expression: string, operation: string) => {
+    const result = await runQueued(operation, () => send<EvaluateResponse>("Runtime.evaluate", {
+      awaitPromise: true,
+      expression,
+      returnByValue: true,
+    }))
+    if (result.exceptionDetails) {
+      const { exception, text } = result.exceptionDetails
+      throw browserProviderError("cdp", `${operation} (${exception?.description ?? text ?? "the page threw"})`)
+    }
+    return result.result?.value
+  }
+
+  const evaluatePageText = async (expression: string, operation: string) => {
+    const value = await evaluatePage(expression, operation)
     if (typeof value !== "string") throw browserProviderError("cdp", operation)
     return value
   }
 
   const page: BrowserPage = {
+    async addInitScript(script: string | ((arg: never) => unknown), arg?: unknown) {
+      const source = pageScript(script, arg)
+      await runQueued("add a page init script", () => send("Page.addScriptToEvaluateOnNewDocument", { source }))
+    },
+    async addStyle(css) {
+      const expression = `(() => { const sheet = new CSSStyleSheet(); sheet.replaceSync(${JSON.stringify(css)}); document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet] })()`
+      await evaluatePage(expression, "add page CSS")
+    },
+    async evaluate(script: string | ((arg: never) => unknown), arg?: unknown) {
+      return await evaluatePage(pageScript(script, arg), "evaluate the page function") as never
+    },
+    async screenshot(options = {}) {
+      const { format, fullPage, quality, scale } = screenshotParams(options)
+      const { data } = await runQueued("take a page screenshot", async () => {
+        let clip: { height: number, scale: number, width: number, x: number, y: number } | undefined
+        if (fullPage || scale !== undefined) {
+          const { result } = await send<{ result?: { value?: PageSize } }>("Runtime.evaluate", { expression: pageSizeExpression, returnByValue: true })
+          const size = result?.value
+          if (!size) throw browserProviderError("cdp", "read the page size for a screenshot")
+          clip = fullPage
+            ? { height: size.fullHeight, scale: scale ?? 1, width: size.fullWidth, x: 0, y: 0 }
+            : { height: size.height, scale: scale ?? 1, width: size.width, x: size.x, y: size.y }
+        }
+        return await send<{ data: string }>("Page.captureScreenshot", {
+          captureBeyondViewport: fullPage,
+          ...(clip ? { clip } : {}),
+          format,
+          ...(quality === undefined ? {} : { quality }),
+        })
+      })
+      return decodeBase64(data)
+    },
+    async setCookies(cookies) {
+      await runQueued("set browser cookies", () => send("Network.setCookies", { cookies }))
+    },
     async content() {
       const doctype = "document.doctype ? new XMLSerializer().serializeToString(document.doctype) : \"\""
       return await evaluatePageText(`(${doctype}) + (document.documentElement?.outerHTML ?? "")`, "read the page HTML")

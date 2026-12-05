@@ -92,8 +92,10 @@ Use a Browser Definition when several callers need the same input and result con
 // server/browsers/page-content.ts
 import { defineBrowser } from "vite-hub/browser"
 
-export default defineBrowser(async (input: { url: string }, { browser }) => {
-  return await browser.content(input.url)
+export default defineBrowser({
+  handler: async (input: { url: string }, { browser }) => {
+    return await browser.content(input.url)
+  },
 })
 ```
 
@@ -121,13 +123,17 @@ Use `browser.open()` inside a Definition when one operation needs navigation, fo
 ```ts
 import { defineBrowser } from "vite-hub/browser"
 
-export default defineBrowser(async (input: { url: string }, { browser }) => {
-  const session = await browser.open()
-  await session.page.goto(input.url)
-  await session.page.locator("h1").waitFor()
-  return await session.page.locator("h1").count()
+export default defineBrowser({
+  handler: async (input: { url: string }, { browser }) => {
+    const session = await browser.open()
+    await session.page.goto(input.url)
+    await session.page.locator("h1").waitFor()
+    return await session.page.locator("h1").count()
+  },
 })
 ```
+
+`viewport` and `userAgent` next to `handler` apply to each page that `browser.open()` opens. The page also has `screenshot()`, `evaluate()`, `addInitScript()`, `addStyle()`, and `setCookies()`. They use the Chrome DevTools Protocol, so they work on Browser Run, local Chromium, and a remote Chromium.
 
 ViteHub releases the controller and closes Definition-owned sessions after the handler succeeds or fails. Call `session.close()` when the operation can release the session sooner.
 

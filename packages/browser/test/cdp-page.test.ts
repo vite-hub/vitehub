@@ -88,7 +88,7 @@ describe("CDP page", () => {
 
     await expect(page.title()).resolves.toBe("Docs")
     await expect(page.content()).resolves.toBe("<!DOCTYPE html><html></html>")
-    expect(fake.send).toHaveBeenCalledWith("Runtime.evaluate", { expression: "document.title", returnByValue: true }, "page-session")
+    expect(fake.send).toHaveBeenCalledWith("Runtime.evaluate", { awaitPromise: true, expression: "document.title", returnByValue: true }, "page-session")
   })
 
   it("rejects a non-string result for page text", async () => {
@@ -740,5 +740,72 @@ describe("CDP page", () => {
       code: "BROWSER_PROVIDER_ERROR",
     })
     expect(fake.send).not.toHaveBeenCalledWith("Runtime.evaluate", expect.anything(), "page-session")
+  })
+
+  it("applies the viewport and user agent before the page is used", async () => {
+    const fake = fakeClient()
+    await attachCDPPage(fake.client, { viewport: { width: 1280, height: 800 }, userAgent: "ScreenshotJob/1.0" })
+
+    expect(fake.send).toHaveBeenCalledWith(
+      "Emulation.setDeviceMetricsOverride",
+      { deviceScaleFactor: 1, height: 800, mobile: false, width: 1280 },
+      "page-session",
+    )
+    expect(fake.send).toHaveBeenCalledWith("Emulation.setUserAgentOverride", { userAgent: "ScreenshotJob/1.0" }, "page-session")
+  })
+
+  it("takes a scaled screenshot of the viewport and returns its bytes", async () => {
+    const fake = fakeClient()
+    const { page } = await attachCDPPage(fake.client)
+    fake.send.mockImplementation(async (method: string) => {
+      if (method === "Runtime.evaluate") return { result: { value: { fullHeight: 2400, fullWidth: 1280, height: 800, width: 1280, x: 0, y: 100 } } }
+      if (method === "Page.captureScreenshot") return { data: btoa("\xFF\xD8\xFF") }
+      return {}
+    })
+
+    await expect(page.screenshot({ type: "jpeg", quality: 60, scale: 0.5 })).resolves.toEqual(new Uint8Array([0xFF, 0xD8, 0xFF]))
+    expect(fake.send).toHaveBeenCalledWith("Page.captureScreenshot", {
+      captureBeyondViewport: false,
+      clip: { height: 800, scale: 0.5, width: 1280, x: 0, y: 100 },
+      format: "jpeg",
+      quality: 60,
+    }, "page-session")
+  })
+
+  it.each([
+    [{ type: "gif" }, "`type` must be"],
+    [{ quality: 80 }, "`quality` applies only to JPEG and WebP images."],
+    [{ type: "jpeg", quality: 101 }, "`quality` must be an integer from 0 to 100."],
+    [{ scale: 0 }, "`scale` must be a number greater than 0."],
+  ])("rejects screenshot options %j", async (options, reason) => {
+    const fake = fakeClient()
+    const { page } = await attachCDPPage(fake.client)
+
+    await expect(page.screenshot(options as Parameters<typeof page.screenshot>[0])).rejects.toMatchObject({
+      code: "BROWSER_SCREENSHOT_OPTIONS_INVALID",
+      message: expect.stringContaining(reason),
+    })
+    expect(fake.send).not.toHaveBeenCalledWith("Page.captureScreenshot", expect.anything(), "page-session")
+  })
+
+  it("sends init scripts, cookies and evaluated functions with JSON arguments", async () => {
+    const fake = fakeClient()
+    const { page } = await attachCDPPage(fake.client)
+
+    await page.addInitScript((consent: { analytics: boolean }) => consent.analytics, { analytics: false })
+    await page.setCookies([{ name: "consent", value: "yes", domain: "example.com" }])
+    await page.evaluate((count: number) => count + 1, 1)
+
+    expect(fake.send).toHaveBeenCalledWith(
+      "Page.addScriptToEvaluateOnNewDocument",
+      { source: expect.stringMatching(/\(\{"analytics":false\}\)$/) },
+      "page-session",
+    )
+    expect(fake.send).toHaveBeenCalledWith("Network.setCookies", { cookies: [{ name: "consent", value: "yes", domain: "example.com" }] }, "page-session")
+    expect(fake.send).toHaveBeenCalledWith(
+      "Runtime.evaluate",
+      expect.objectContaining({ awaitPromise: true, expression: expect.stringMatching(/\(1\)$/) }),
+      "page-session",
+    )
   })
 })
