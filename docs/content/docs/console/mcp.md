@@ -192,7 +192,23 @@ To add an account operation to the ViteHub repository:
 1. Add an entry with `defineConsoleOperation()` in `packages/internal/src/console-operations/<group>.ts`. Give its name (`<group>.<verb>`), kind, input schema, description, MCP tool (`mcp: { name, title }`, with a snake case name), and CLI command (`cli: { namespace, command }`). Use `mcp: false` or `cli: false` only with a `reason`. Set `oauthScope` when an agent needs a scope to call it.
 2. Add its handler in `packages/console/server/console-operations/<group>.ts`. The Console typecheck fails until each entry has a handler.
 3. Add `packages/console/server/mcp/tools/<tool>.ts` with one line: `export default consoleMcpTool(<entry>)`.
-4. Map its Console UI action to the operation in `packages/cli/test/console-ui-actions.ts`.
+4. Map its Console UI action to the operation in `packages/cli/test/console-ui-actions/<group>.ts`.
+5. Print its answer, when the JSON value is not enough, in `packages/cli/src/setup/console-presenters/<group>.ts`, and answer it in `packages/cli/test/fake-console/<group>.ts`.
+6. Describe it on the page of its group, listed below.
+
+Each group has its own file in each folder, so a change to one group touches only its files. The group files list their operation names, `<name>.<verb>`:
+
+| Group file | Operation names and CLI namespaces | Page |
+| --- | --- | --- |
+| `account.ts` | `account` (`whoami`, `account`) | [Account operations](/docs/console/account/account) |
+| `teams.ts` | `teams` | [Team operations](/docs/console/account/teams) |
+| `members.ts` | `members`, `invitations` | [Member and invitation operations](/docs/console/account/members) |
+| `apps.ts` | `apps` | [App operations](/docs/console/account/apps) |
+| `keys.ts` | `keys`, `mcp-connections` | [API key and MCP connection operations](/docs/console/account/keys) |
+| `app-env.ts` | `app-env` | [App env operations](/docs/console/account/app-env) |
+| `access.ts` | `access` | [Site access and comments access operations](/docs/console/account/access) |
+
+`vitehub env` diffs, pushes, and pulls the env of a project, so the Console's app env operations use the namespace `app-env`. The CLI builds a command for each namespace of the list, and `setupCommandNames` in `packages/internal/src/operation-definition.ts` already reserves each name above.
 
 The CLI builds the command from the entry. `packages/cli/test/console-mcp-parity.test.ts` fails when an entry has no MCP tool or no CLI command.
 
@@ -223,3 +239,18 @@ The Console runs each operation with a [signed request](/docs/console/signed-req
 ::note
 Earlier releases served a Console MCP in each app at `/_vitehub/mcp`. See [Move from earlier releases](/docs/console/migrate#move-from-the-mcp-of-the-app).
 ::
+
+### Scopes of the account MCP
+
+The account address asks for OAuth scopes only for tools that change teams or keys. Reads, apps, env, and site access need none:
+
+| Scope | Tools that need it |
+| --- | --- |
+| `teams:write` | Teams, members, invitations, and moving an app to another team |
+| `keys:write` | Creating and revoking an API key, and revoking an MCP connection |
+
+The consent screen lists the scopes that the agent asks for. A grant from before a scope existed lacks it, so the person approves the agent again before it can call those tools.
+
+### A Console older than the CLI
+
+The CLI sends each account operation to `POST /api/operations/<name>`. When a self-hosted Console answers `404` there, the CLI prints `CLI_CONSOLE_OUTDATED`: update the Console, or pin the CLI to the version that it runs. Released CLIs keep working because the Console keeps its older routes, such as `/api/whoami` and `/api/projects`.

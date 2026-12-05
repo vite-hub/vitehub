@@ -200,8 +200,14 @@ function checkDefinition(definition: unknown): void {
 
 /** The default limit of a call, in bytes. */
 export const defaultRequestBytes: number = 64 * 1_024
+/**
+ * The CLI namespaces of the Console account operations, with the ones that no operation uses yet. A namespace that a
+ * group adds later is reserved here already.
+ */
+const consoleCommandNames: readonly string[] = ["whoami", "apps", "teams", "members", "invitations", "keys", "mcp-connections", "account", "app-env", "access"]
+
 /** The top-level setup commands of the CLI, such as `vitehub status`. They run before the project config loads. */
-export const setupCommandNames: readonly string[] = ["init", "add", "remove", "status", "catalog", "link", "unlink", "deploy", "deployments", "drain", "login", "logout", "update", "whoami", "apps", "teams"]
+export const setupCommandNames: readonly string[] = ["init", "add", "remove", "status", "catalog", "link", "unlink", "deploy", "deployments", "drain", "login", "logout", "update", ...consoleCommandNames]
 
 /** CLI namespaces owned by built-in commands. */
 export const reservedOperationNamespaces: readonly string[] = ["inspect", "provision", "seed", ...setupCommandNames]

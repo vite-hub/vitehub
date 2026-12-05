@@ -22,7 +22,8 @@ import type { OperationDefinition } from "../operation-definition.ts"
  * scope existed lacks it, so the person approves it again before an Agent can call those tools.
  */
 export const consoleOAuthScopes = {
-  "teams:write": "Change your teams, their members, and their invitations.",
+  "teams:write": "Create, change, and leave your teams, move apps between them, and manage their members and invitations.",
+  "keys:write": "Create and revoke your API keys, and revoke the MCP connections of your account.",
 } as const
 
 export type ConsoleOAuthScope = keyof typeof consoleOAuthScopes

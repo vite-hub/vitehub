@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest"
 
 import { discoverMcpTools } from "../../mcp/src/vite.ts"
 import { setupCommands } from "../src/setup/index.ts"
-import { consoleUiActions } from "./console-ui-actions.ts"
+import { consoleUiActions } from "./console-ui-actions/index.ts"
 import { runSetup } from "./setup-helpers.ts"
 
 const passthrough = "It forwards a call to an operation of a linked app by name, with any input, so it has no fixed input schema to put in the contract. The app's own generated commands are its CLI side: run them with `--url <app>` and an app signing key."

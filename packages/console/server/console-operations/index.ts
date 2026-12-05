@@ -2,9 +2,13 @@ import { consoleOperationConfirmKey, findConsoleOperation } from "@vite-hub/inte
 import { parseOperationInput } from "@vite-hub/internal/operations"
 
 import { consoleErrorDiagnostics } from "../../src/error-diagnostics.ts"
+import { accessHandlers } from "./access.ts"
 import { accountHandlers } from "./account.ts"
+import { appEnvHandlers } from "./app-env.ts"
 import { appsHandlers } from "./apps.ts"
 import { ConsoleOperationProblem, consoleOperationMember } from "./context.ts"
+import { keysHandlers } from "./keys.ts"
+import { membersHandlers } from "./members.ts"
 import { teamsHandlers } from "./teams.ts"
 
 import type { ConsoleOperationCall, ConsoleOperationContext, ConsoleOperationHandlers } from "./context.ts"
@@ -12,7 +16,15 @@ import type { ConsoleOperationCall, ConsoleOperationContext, ConsoleOperationHan
 export { ConsoleOperationProblem, answerOf, consoleOperationMember, problemOf } from "./context.ts"
 export type { ConsoleMember, ConsoleOperationCall, ConsoleOperationIdentity } from "./context.ts"
 
-const handlers: ConsoleOperationHandlers = { ...accountHandlers, ...appsHandlers, ...teamsHandlers }
+const handlers: ConsoleOperationHandlers = {
+  ...accountHandlers,
+  ...appsHandlers,
+  ...teamsHandlers,
+  ...membersHandlers,
+  ...keysHandlers,
+  ...appEnvHandlers,
+  ...accessHandlers,
+}
 
 export async function runConsoleOperation(name: string, input: unknown, call: ConsoleOperationCall): Promise<unknown> {
   const operation = findConsoleOperation(name)

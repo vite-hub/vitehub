@@ -1,0 +1,40 @@
+import { failure, ok } from "./context.ts"
+
+import type { FakeApp, FakeGroup } from "./context.ts"
+
+export function fakeApps(): FakeGroup<{ apps: FakeApp[] }> {
+  const apps: FakeApp[] = []
+  return {
+    handlers: {
+      "apps.list": ({ role }) => ok({ apps, team: { id: "t1", name: "Acme", role } }),
+      "apps.link": ({ body, origin, role }) => {
+        if (role === "member") return failure(403, "CONSOLE_PROJECT_FORBIDDEN", "Only owners and admins of the team link projects.")
+        const link = (app: FakeApp, created: boolean) => {
+          const next = app.keyVariable === null
+            ? `Add the script to the HTML of ${app.url} and of the pages to review, then open ${app.url}?vitehub and choose Comments.`
+            : `Set ${app.keyVariable} in the environment of ${app.url} and enable console: true in its vitehub config. On Node, also set publicUrl: ${JSON.stringify(new URL(app.url).origin)} in that config. Deploy it, then run \`vitehub apps check ${app.id} --console ${origin}\`.`
+          const site = app.keyVariable === null ? { script: `<script type="module" src="${origin}/hosted-comments.js" data-vitehub-comments="${app.id}"></script>` } : { variable: `${app.keyVariable}=${app.publicKey}` }
+          return ok({ app, created, next, ...site }, created ? 201 : 200)
+        }
+        const linkUrl = String(body.url)
+        const found = apps.find(app => app.url === linkUrl.replace(/\/$/, ""))
+        if (found) return link(found, false)
+        const app: FakeApp = { createdAt: 1, createdBy: "u1", id: `a1b2c3d4-${apps.length}`, label: body.label ? String(body.label) : null, teamId: "t1", url: linkUrl.replace(/\/$/, ""), ...(body.kind === "site" ? { keyVariable: null, publicKey: null } : { keyVariable: "VITEHUB_CONSOLE_KEY_CONSOLE_A1B2C3D4", publicKey: "pk" }) }
+        apps.push(app)
+        return link(app, true)
+      },
+      "apps.check": ({ options }) => ok(options.appKnowsKey
+        ? { answer: { name: "app" }, linked: true, status: 200 }
+        : { answer: { code: "CONSOLE_KEY_UNKNOWN", message: "The app has no key for this Console." }, linked: false, status: 401 }),
+      "apps.unlink": ({ body, options }) => {
+        if (options.unlinkResponse) return options.unlinkResponse
+        if (body.deleteHostedComments !== true) return failure(400, "CONSOLE_OPERATION_UNCONFIRMED", "Pass deleteHostedComments: true to confirm.")
+        const index = apps.findIndex(app => app.id === body.id)
+        if (index < 0) return failure(404, "CONSOLE_PROJECT_NOT_FOUND", "There is no such project.")
+        const [app] = apps.splice(index, 1)
+        return ok({ app, next: app!.keyVariable ? `Remove ${app!.keyVariable} from the environment of ${app!.url}.` : "", unlinked: app!.id })
+      },
+    },
+    state: { apps },
+  }
+}

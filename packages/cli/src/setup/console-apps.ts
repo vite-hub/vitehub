@@ -22,6 +22,9 @@ export async function openConsole(context: Pick<ViteHubCliContext, "cwd" | "env"
   return consoleClient(context, credential)
 }
 
+/** The route of the Console operations. A Console without it is older than the CLI. */
+const operationsPath = "/api/operations/"
+
 export function consoleClient(context: Pick<ViteHubCliContext, "fetch">, credential: { origin: string, token: string }, signal?: AbortSignal): ConsoleClient {
   return {
     origin: credential.origin,
@@ -37,6 +40,9 @@ export function consoleClient(context: Pick<ViteHubCliContext, "fetch">, credent
       if (response.status === 401) throw cliErrorDiagnostics.CLI_CONSOLE_SIGNED_OUT({ console: credential.origin })
       const body: unknown = response.status === 204 ? {} : await response.json().catch(() => ({}))
       const record = body instanceof Object ? body as Record<string, unknown> : {}
+      if (response.status === 404 && path.startsWith(operationsPath) && record.ok !== false) {
+        throw cliErrorDiagnostics.CLI_CONSOLE_OUTDATED({ console: credential.origin, name: path.slice(operationsPath.length) })
+      }
       if (!response.ok) {
         throw cliErrorDiagnostics.CLI_CONSOLE_REQUEST_FAILED({
           code: typeof record.code === "string" ? record.code : String(response.status),

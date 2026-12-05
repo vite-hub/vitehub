@@ -1,28 +1,41 @@
 /**
  * The Console account operations: what a signed-in person can do in the ViteHub Console, as one list that the Console
  * API (`POST /api/operations/:name`), the account MCP, and the `vitehub` CLI read. Each group has its own file, so a
- * change to one group touches one file. The Console gives each entry a handler, typed by `ConsoleOperationHandlers`.
+ * change to one group touches one file: add the entries to the array of the group, and this module needs no edit. The Console gives each entry a handler, typed by `ConsoleOperationHandlers`.
  *
  * This module holds no handler and reads no database. Its entries throw when something calls their `run`.
  */
+import { accessOperations } from "./access.ts"
 import { accountOperations } from "./account.ts"
+import { appEnvOperations } from "./app-env.ts"
 import { appsOperations } from "./apps.ts"
+import { keysOperations } from "./keys.ts"
+import { membersOperations } from "./members.ts"
 import { teamsOperations } from "./teams.ts"
 
 import type { StandardSchemaV1 } from "@standard-schema/spec"
 import type { ConsoleOperation } from "./define.ts"
 
-export { accountWhoami } from "./account.ts"
-export { appsCheck, appsLink, appsList, appsUnlink } from "./apps.ts"
-export { teamsList } from "./teams.ts"
+export * from "./access.ts"
+export * from "./account.ts"
+export * from "./app-env.ts"
+export * from "./apps.ts"
+export * from "./keys.ts"
+export * from "./members.ts"
+export * from "./teams.ts"
 export { consoleOAuthScopes, consoleOperationFlags, consoleOperationConfirmKey, confirmInput, defineConsoleOperation, teamInput } from "./define.ts"
 export type { ConsoleOAuthScope, ConsoleOperation, ConsoleOperationDefinition } from "./define.ts"
-export type { ConsoleApp } from "./apps.ts"
-export type { ConsoleTeam } from "./teams.ts"
-export type { ConsoleWhoami } from "./account.ts"
 
 /** Every Console account operation, in the order of `vitehub --help`. */
-export const consoleOperations = [...accountOperations, ...appsOperations, ...teamsOperations] as const
+export const consoleOperations = [
+  ...accountOperations,
+  ...appsOperations,
+  ...teamsOperations,
+  ...membersOperations,
+  ...keysOperations,
+  ...appEnvOperations,
+  ...accessOperations,
+] as const
 
 type Operations = (typeof consoleOperations)[number]
 

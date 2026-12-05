@@ -19,6 +19,8 @@ describe("renderOAuthPage", () => {
   })
 
   it("lists the scopes that the agent asks for on the consent screen", async () => {
-    expect(await renderOAuthPage().text()).toContain(consoleOAuthScopes["teams:write"])
+    const html = await renderOAuthPage().text()
+    for (const text of Object.values(consoleOAuthScopes)) expect(html).toContain(text)
+    expect(Object.keys(consoleOAuthScopes)).toEqual(["teams:write", "keys:write"])
   })
 })

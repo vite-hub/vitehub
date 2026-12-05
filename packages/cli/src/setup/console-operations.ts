@@ -1,5 +1,5 @@
 /**
- * The `vitehub whoami`, `vitehub apps`, and `vitehub teams` commands. They come from the Console account operations
+ * The `vitehub` commands of the Console account operations, such as `vitehub whoami`, `vitehub apps`, and `vitehub teams`. They come from the Console account operations
  * (`@vite-hub/internal/console-operations`), the same list that the Console API and the account MCP read. The generic
  * operation commands read the flags and the help from each entry. This module only adds the transport: a call goes to
  * `POST <console>/api/operations/<name>` with the API key of `vitehub login`, and a presenter prints the answer.
@@ -12,91 +12,14 @@ import { consoleOperationConfirmKey, consoleOperations, findConsoleOperation } f
 
 import { cliErrorDiagnostics } from "../error-diagnostics.ts"
 import { createOperationNamespaces } from "../operations.ts"
-import { checkProblem, consoleClient } from "./console-apps.ts"
-import { consoleCredentialsFile, consoleTokenVariable, dateFormat, selectConsole } from "./console-auth.ts"
-import { setupExitCodes, table, writeSetupError, writeSetupJson } from "./envelope.ts"
+import { consoleClient } from "./console-apps.ts"
+import { selectConsole } from "./console-auth.ts"
+import { callConsole, consoleNamespaceDescriptions, consolePresenters, write } from "./console-presenters/index.ts"
+import { setupExitCodes, writeSetupError } from "./envelope.ts"
 
 import type { ViteHubCliCommand, ViteHubCliCommandNamespace, ViteHubCliContext } from "@vite-hub/internal/cli"
-import type { ConsoleOperationName, ConsoleOperationOutput } from "@vite-hub/internal/console-operations"
 import type { AnyOperation } from "@vite-hub/internal/operations"
 import type { OperationTransport } from "../operations.ts"
-import type { ConsoleApp, ConsoleClient } from "./console-apps.ts"
-import type { ResolvedCredential } from "./console-auth.ts"
-
-interface ConsoleCall {
-  client: ConsoleClient
-  context: ViteHubCliContext
-  credential: ResolvedCredential
-  input: Record<string, unknown>
-  json: boolean
-}
-
-async function callConsole<Name extends ConsoleOperationName>(call: ConsoleCall, name: Name): Promise<ConsoleOperationOutput<Name>> {
-  const { body, status } = await call.client.request(`/api/operations/${name}`, { body: call.input, method: "POST" })
-  if (body.ok !== true) {
-    throw cliErrorDiagnostics.CLI_CONSOLE_REQUEST_FAILED({
-      code: String(status),
-      console: call.client.origin,
-      fix: "Check that the Console and its proxy return the answer of the operation, not a sign-in page.",
-      message: `The Console did not answer ${name} with ok: true.`,
-    })
-  }
-  // SAFETY: A Console answer with `ok: true` holds the output of the operation in `value`.
-  return body.value as ConsoleOperationOutput<Name>
-}
-
-function write(call: ConsoleCall, result: object, text: string): number {
-  if (call.json) writeSetupJson(call.context, { console: call.client.origin, ...result })
-  else call.context.stdout.write(text)
-  return setupExitCodes.done
-}
-
-function appName(app: ConsoleApp): string {
-  return app.label ? `${app.label} (${app.url})` : app.url
-}
-
-const presenters: { [Name in ConsoleOperationName]?: (call: ConsoleCall) => Promise<number> } = {
-  "account.whoami": async (call) => {
-    const { key, projectIds, roles, team, user } = await callConsole(call, "account.whoami")
-    const source = call.credential.source === "env" ? consoleTokenVariable : consoleCredentialsFile(call.context.env)
-    const expiresAt = key?.expiresAt ?? call.credential.saved?.expiresAt
-    const scope = projectIds ? `${projectIds.length} project${projectIds.length === 1 ? "" : "s"}` : "every project of the team"
-    const person = `${user.name ?? user.email ?? user.id}${user.name && user.email ? ` (${user.email})` : ""}`
-    return write(
-      call,
-      { ...(expiresAt === undefined ? {} : { expiresAt: new Date(expiresAt).toISOString() }), projectIds, roles, source, team, user },
-      `${person} in team ${team.name} (${roles.join(", ")}) on ${call.client.origin}\nKey from ${source}, for ${scope}${expiresAt === undefined ? "" : `, expires on ${dateFormat.format(new Date(expiresAt))}`}.\n`,
-    )
-  },
-  "apps.check": async (call) => {
-    const check = await callConsole(call, "apps.check")
-    write(call, check, check.linked ? `The app answers signed requests of ${call.client.origin}.\n` : `The app does not accept the Console yet: ${checkProblem(check)}\n`)
-    return check.linked ? setupExitCodes.done : setupExitCodes.error
-  },
-  "apps.link": async (call) => {
-    const result = await callConsole(call, "apps.link")
-    const { app, created, next, script, variable } = result
-    const lines = [`${created ? "Linked" : "Already linked"} ${script === undefined ? "" : "the site "}${appName(app)} as ${app.id}.`, script ?? variable, next]
-    return write(call, result, `${lines.filter(line => line !== undefined).join("\n")}\n`)
-  },
-  "apps.list": async (call) => {
-    const { apps, team } = await callConsole(call, "apps.list")
-    const rows = apps.map(app => [app.id, app.label ?? "", app.url, app.keyVariable ? "app" : "site"])
-    return write(call, { apps, team }, apps.length
-      ? `${table([["id", "label", "url", "kind"], ...rows])}\n`
-      : `Team ${team.name} has no apps. Run \`vitehub apps link <url>\`, or \`vitehub deploy\` in the app folder.\n`)
-  },
-  "apps.unlink": async (call) => {
-    const result = await callConsole(call, "apps.unlink")
-    return write(call, result, `Unlinked ${appName(result.app)}.${result.next ? ` ${result.next}` : ""}\n`)
-  },
-  "teams.list": async (call) => {
-    const { teams } = await callConsole(call, "teams.list")
-    return write(call, { teams }, teams.length
-      ? `${table([["id", "name", "slug", "roles", "key"], ...teams.map(team => [team.id, team.name, team.slug, team.roles.join(","), team.default ? "yes" : ""])])}\n`
-      : "You are not a member of a team. Open the Console to make one.\n")
-  },
-}
 
 function consoleOperationOf(operation: AnyOperation) {
   // SAFETY: This transport serves only the commands made from `consoleOperations`.
@@ -116,7 +39,7 @@ const consoleTransport: OperationTransport = {
             const client = consoleClient(context, credential, AbortSignal.timeout(call.timeout ?? 30_000))
             const input = confirmed && confirmKey ? { ...call.input, [confirmKey]: true } : call.input
             const shown = { client, context, credential, input, json: call.json }
-            const present = presenters[found.name]
+            const present = consolePresenters[found.name]
             if (present) return await present(shown)
             const value = await callConsole(shown, found.name)
             return write(shown, { value }, `${JSON.stringify(value, null, 2)}\n`)
@@ -173,14 +96,11 @@ function namespaceCommand(namespace: ViteHubCliCommandNamespace, description: st
 
 const namespaces = createOperationNamespaces(consoleOperations, consoleTransport)
 
-function commandOf(name: string, description: string): ViteHubCliCommand {
-  return namespaceCommand(namespaces.find(namespace => namespace.name === name)!, description)
-}
-
-export const whoamiCommand: ViteHubCliCommand = commandOf("whoami", `Show the person and the team of the Console API key: ${consoleTokenVariable}, else the key of \`vitehub login\`.`)
-
-/** `vitehub apps`: the CLI side of the `list_apps`, `link_app`, `check_app`, and `unlink_app` tools of the Console MCP. */
-export const appsCommand: ViteHubCliCommand = commandOf("apps", "List, link, check, and unlink the apps of your team in the ViteHub Console. Each command matches a tool of the Console MCP. Needs `vitehub login`.")
-
-/** `vitehub teams`: the CLI side of the `list_teams` tool of the Console MCP. */
-export const teamsCommand: ViteHubCliCommand = commandOf("teams", "List the teams that you are a member of in the ViteHub Console. Matches the `list_teams` tool of the Console MCP. Needs `vitehub login`.")
+/**
+ * The `vitehub` commands of the Console operations, one for each CLI namespace of `consoleOperations`: `whoami`, `apps`,
+ * `teams`, and the namespaces of the groups that add operations. A new namespace needs no edit here.
+ */
+export const consoleCommands: readonly ViteHubCliCommand[] = namespaces.map(namespace => namespaceCommand(
+  namespace,
+  consoleNamespaceDescriptions[namespace.name] ?? `Run the ${namespace.name} operations of the ViteHub Console. Needs \`vitehub login\`.`,
+))

@@ -757,6 +757,10 @@ The app answers signed requests of https://console.vitehub.dev.
 
 The Console refused the request. The message has the Console's code, such as `CONSOLE_PROJECT_FORBIDDEN` for a member who is not an owner or admin, or `CONSOLE_PROJECT_EXISTS` when the team linked the URL as a site. Run `vitehub whoami` to see the team and the role of the key.
 
+### `CLI_CONSOLE_OUTDATED`
+
+The Console answered `404` for an operation route under `/api/operations/`. A self-hosted Console older than the CLI has no such route. Update the Console, or pin `@vite-hub/cli` to the version that your Console runs. The older routes, such as `/api/whoami` and `/api/projects`, stay in place for released CLIs.
+
 ## Pull env values from a Console
 
 A self-hosted Console can keep the env values of each app and stage when its operator turns them on. The hosted Console at console.vitehub.dev never stores values. `vitehub env pull --from console` writes the values of one stage to `.env.<stage>` with the key of `vitehub login`. It needs no project config.
