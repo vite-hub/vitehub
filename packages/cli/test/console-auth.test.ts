@@ -1,11 +1,11 @@
+import childProcess from "node:child_process"
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import { createProject, pnpmManifest, runSetup, viteConfig } from "./setup-helpers.ts"
 
-import type { ViteHubCliSpawn } from "@vite-hub/internal/cli"
 import type { ConsoleCredential } from "../src/setup/console-auth.ts"
 
 const consoleUrl = "https://console.example.com"
@@ -13,7 +13,7 @@ const token = `vhk_${"S".repeat(43)}`
 
 const ada: ConsoleCredential["user"] = { email: "ada@example.com", id: "u1", name: "Ada" }
 
-function fakeConsole(options: { deny?: boolean, pending?: number, user?: ConsoleCredential["user"] } = {}) {
+function fakeConsole(options: { deny?: boolean, pending?: number, user?: ConsoleCredential["user"], approvalUrl?: string, completeUrl?: string } = {}) {
   const user = options.user ?? ada
   const requests: { method: string, path: string, authorization: string | null, body: unknown }[] = []
   let pending = options.pending ?? 1
@@ -25,7 +25,7 @@ function fakeConsole(options: { deny?: boolean, pending?: number, user?: Console
     requests.push({ authorization: headers.get("authorization"), body, method: init?.method ?? "GET", path: url.pathname })
     if (url.origin !== consoleUrl) throw new Error(`unexpected request to ${url.origin}`)
     if (url.pathname === "/api/auth/device/code") {
-      return Response.json({ device_code: "device-1", expires_in: 900, interval: 0, user_code: "WDJBMJHT", verification_uri: `${consoleUrl}/device`, verification_uri_complete: `${consoleUrl}/device?user_code=WDJBMJHT` })
+      return Response.json({ device_code: "device-1", expires_in: 900, interval: 0, user_code: "WDJBMJHT", verification_uri: options.approvalUrl ?? `${consoleUrl}/device`, verification_uri_complete: options.completeUrl ?? `${consoleUrl}/device?user_code=WDJBMJHT` })
     }
     if (url.pathname === "/api/auth/cli/token") {
       if (options.deny) return Response.json({ error: "access_denied" }, { status: 400 })
@@ -56,7 +56,7 @@ describe("vitehub login, whoami, and logout", () => {
     expect(login.stdout).toContain(`Open ${consoleUrl}/device and enter the code WDJB-MJHT`)
     expect(login.stdout).toContain(`Signed in to ${consoleUrl} as Ada (ada@example.com) in team Ada's team.`)
     expect(login.stdout + login.stderr).not.toContain(token)
-    expect(login.stdout).toContain("Next, paste this into your coding agent:\n  Set up ViteHub for me. Fetch https://vitehub.dev/docs/console/agent-setup.md and follow it.\n")
+    expect(login.stdout).toContain(`Next, paste this into your coding agent:\n  Set up ViteHub for me on ${consoleUrl}. Fetch https://vitehub.dev/docs/console/agent-setup.md and follow it.\n`)
     expect(console.requests.filter(request => request.path === "/api/auth/cli/token")).toHaveLength(2)
     expect(console.requests[0]!.body).toMatchObject({ client_id: "vitehub-cli", client_name: expect.stringMatching(/^vitehub CLI on /) })
 
@@ -106,23 +106,31 @@ describe("vitehub login, whoami, and logout", () => {
     expect(json.json.user).toEqual(passkeyUser)
   })
 
-  it("opens the approval page in an interactive terminal, unless --no-open", async () => {
+  it("polls without waiting for the browser to exit, and honors --no-open and --json", async () => {
     const tty = [process.stdin, process.stderr].map(stream => ({ descriptor: Object.getOwnPropertyDescriptor(stream, "isTTY"), stream }))
     for (const { stream } of tty) Object.defineProperty(stream, "isTTY", { configurable: true, value: true })
+    const child = new childProcess.ChildProcess()
+    const unref = vi.spyOn(child, "unref")
+    const spawn = vi.spyOn(childProcess, "spawn").mockReturnValue(child)
     try {
       const home = await createProject()
-      const opened: string[][] = []
-      const spawn: ViteHubCliSpawn = async (_command, args) => {
-        opened.push(args)
-        return { exitCode: 0 }
-      }
       const env = { XDG_CONFIG_HOME: home }
-      await runSetup(["login", "--console", consoleUrl], home, env, { fetch: fakeConsole().fetch, spawn })
-      expect(opened).toEqual([[`${consoleUrl}/device?user_code=WDJBMJHT`]])
-      await runSetup(["login", "--console", consoleUrl, "--no-open"], home, env, { fetch: fakeConsole().fetch, spawn })
-      expect(opened).toHaveLength(1)
+      const login = (options = {}, flags: string[] = []) => runSetup(["login", "--console", consoleUrl, ...flags], home, env, { fetch: fakeConsole(options).fetch })
+      expect((await login()).exitCode).toBe(0)
+      expect(spawn).toHaveBeenCalledWith(expect.any(String), [`${consoleUrl}/device?user_code=WDJBMJHT`], expect.objectContaining({ detached: true, shell: false, stdio: "ignore" }))
+      expect(unref).toHaveBeenCalledOnce()
+      spawn.mockClear()
+      expect((await login({}, ["--no-open"])).exitCode).toBe(0)
+      expect((await login({}, ["--json"])).exitCode).toBe(0)
+      expect((await login({ approvalUrl: "file:///device" })).exitCode).not.toBe(0)
+      expect(spawn).not.toHaveBeenCalled()
+      const fallback = await login({ completeUrl: "https://other.example.com/device" })
+      expect(fallback.exitCode).toBe(0)
+      expect(fallback.stdout).not.toContain("other.example.com")
+      expect(spawn).toHaveBeenCalledExactlyOnceWith(expect.any(String), [`${consoleUrl}/device`], expect.objectContaining({ shell: false }))
     }
     finally {
+      spawn.mockRestore()
       for (const { descriptor, stream } of tty) {
         if (descriptor) Object.defineProperty(stream, "isTTY", descriptor)
         else Reflect.deleteProperty(stream, "isTTY")

@@ -60,6 +60,7 @@ function finish(title, message) {
 }
 let signedIn = null;
 const onboard = $("#onboard");
+const onboardPrompt = $("#onboard-prompt");
 let copied = 0;
 function authorized() {
   finish("Device Authorized", "Return to the ViteHub CLI to continue. You can close this tab.");
@@ -70,11 +71,20 @@ function authorized() {
   if (image) { const photo = new Image(); photo.alt = ""; photo.addEventListener("load", () => avatar.replaceChildren(photo)); photo.src = image; }
   document.body.classList.add("authorized");
   $("#done").hidden = false;
+  onboardPrompt.value = "Set up ViteHub for me on " + location.origin + ". Fetch https://vitehub.dev/docs/console/agent-setup.md and follow it.";
   onboard.hidden = false;
   after.hidden = false;
 }
 onboard.addEventListener("click", async () => {
-  try { await navigator.clipboard.writeText(onboard.dataset.prompt); } catch { return show("Copy failed. Select the prompt and copy it by hand."); }
+  try { await navigator.clipboard.writeText(onboardPrompt.value); }
+  catch {
+    onboardPrompt.hidden = false;
+    onboardPrompt.focus();
+    onboardPrompt.select();
+    return show("Copy failed. Copy the selected prompt by hand.");
+  }
+  if (!onboardPrompt.hidden) alertBox.hidden = true;
+  onboardPrompt.hidden = true;
   onboard.dataset.state = "copied";
   clearTimeout(copied);
   copied = setTimeout(() => { onboard.dataset.state = "idle"; }, 2400);

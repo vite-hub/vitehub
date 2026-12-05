@@ -685,7 +685,7 @@ Signed in to https://console.vitehub.dev as Ada (ada@example.com) in team Acme.
 The API key expires on 13 Feb 2027. Saved in /home/ada/.config/vitehub/credentials.json.
 
 Next, paste this into your coding agent:
-  Set up ViteHub for me. Fetch https://vitehub.dev/docs/console/agent-setup.md and follow it.
+  Set up ViteHub for me on https://console.vitehub.dev. Fetch https://vitehub.dev/docs/console/agent-setup.md and follow it.
 ```
 
 1. The CLI asks the Console for a code, prints it with the `/device` address, and opens the page with the code filled in. It opens no browser with `--no-open`, with `--json`, or without a terminal.

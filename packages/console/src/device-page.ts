@@ -1,8 +1,6 @@
 import { deviceScript } from "./device-page.injected.ts"
 import { mark, renderStandalonePage } from "./oauth-page.ts"
 
-export const onboardPrompt = "Set up ViteHub for me. Fetch https://vitehub.dev/docs/console/agent-setup.md and follow it."
-
 const icon = (paths: string) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`
 const bot = icon(`<path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/>`)
 const check = icon(`<path d="M20 6 9 17l-5-5"/>`)
@@ -89,11 +87,12 @@ export function renderDevicePage(): Response {
         </div>
       </div>
       <div id="buttons" class="actions"></div>
-      <button id="onboard" type="button" data-prompt="${onboardPrompt}" data-state="idle" aria-label="Copy the prompt that sets up ViteHub in your coding agent" hidden>
+      <button id="onboard" type="button" data-state="idle" aria-label="Copy the prompt that sets up ViteHub in your coding agent" hidden>
         <span class="ring"><svg class="arc" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="15"/><circle cx="16" cy="16" r="15"/></svg>${bot}</span>
         <span class="label"><span>Onboard Your Agent</span><span>Prompt copied</span></span>
         <span class="icon"><span>${copy}</span><span>${check}</span></span>
       </button>
+      <textarea id="onboard-prompt" aria-label="Agent setup prompt" rows="4" readonly hidden></textarea>
       <p id="after" class="note" hidden>To revoke the CLI's key, open <a href="/settings#vitehub-settings-api-keys">API keys</a> in Account settings.</p>
       <p id="sign-in" hidden>New to ViteHub? <a href="/" target="_blank" rel="noopener">Create an account</a>, then sign in here.</p>
       <p role="status" class="sr-only"></p>

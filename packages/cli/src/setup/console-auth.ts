@@ -1,3 +1,4 @@
+import childProcess from "node:child_process"
 import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises"
 import { homedir, hostname } from "node:os"
 import { dirname, join } from "node:path"
@@ -157,13 +158,17 @@ function groupCode(code: string): string {
   return code.length === 8 ? `${code.slice(0, 4)}-${code.slice(4)}` : code
 }
 
-/** What the browser page copies for a coding agent after the approval. */
-const onboardPrompt = "Set up ViteHub for me. Fetch https://vitehub.dev/docs/console/agent-setup.md and follow it."
+function approvalUrl(value: unknown, origin: string): string | undefined {
+  if (typeof value !== "string") return
+  const url = URL.parse(value)
+  if (url && (url.protocol === "https:" || url.protocol === "http:") && url.origin === origin && !url.username && !url.password) return url.href
+}
 
-/** Opens `url` in the default browser. The URL is also printed, so a failure here is not an error. */
-async function openBrowser(url: string, context: ViteHubCliContext): Promise<void> {
-  const [command, ...args] = process.platform === "darwin" ? ["open"] : process.platform === "win32" ? ["rundll32", "url.dll,FileProtocolHandler"] : ["xdg-open"]
-  await context.spawn(command!, [...args, url], { stderr: "pipe", stdout: "pipe" }).catch(() => undefined)
+function openBrowser(url: string, output: ViteHubCliContext["stderr"]): void {
+  const command = process.platform === "darwin" ? "open" : process.platform === "win32" ? "explorer.exe" : "xdg-open"
+  const child = childProcess.spawn(command, [url], { detached: true, shell: false, stdio: "ignore", windowsHide: true })
+  child.once("error", () => output.write("Could not open the browser. Open the approval URL above.\n"))
+  child.unref()
 }
 
 async function deviceLogin(origin: string, context: ViteHubCliContext, prompt: ViteHubCliContext["stdout"], open: boolean): Promise<TokenAnswer> {
@@ -175,9 +180,12 @@ async function deviceLogin(origin: string, context: ViteHubCliContext, prompt: V
   }
   // SAFETY: The Console's device flow answers RFC 8628 fields; device_code was checked above.
   const code = started.data as unknown as DeviceCode
-  prompt.write(`Open ${code.verification_uri} and enter the code ${groupCode(code.user_code)}\n`)
-  if (code.verification_uri_complete) prompt.write(`Or open ${code.verification_uri_complete}\n`)
-  if (open) await openBrowser(code.verification_uri_complete ?? code.verification_uri, context)
+  const url = approvalUrl(code.verification_uri, origin)
+  const completeUrl = approvalUrl(code.verification_uri_complete, origin)
+  if (!url) throw loginFailed(origin, "The Console did not return a valid approval URL on its origin.")
+  prompt.write(`Open ${url} and enter the code ${groupCode(code.user_code)}\n`)
+  if (completeUrl) prompt.write(`Or open ${completeUrl}\n`)
+  if (open) openBrowser(completeUrl ?? url, prompt)
   prompt.write("Waiting for approval...\n")
   let interval = Number.isFinite(code.interval) ? code.interval : 5
   const deadline = Date.now() + code.expires_in * 1000
@@ -228,7 +236,7 @@ export const loginCommand: ViteHubCliCommand = {
       await writeCredentials(file, { version: 1, consoles: { ...saved.consoles, [origin]: credential } })
       const result = { console: origin, expiresAt: new Date(credential.expiresAt).toISOString(), file, team: credential.team, user: credential.user }
       if (json) writeSetupJson(context, result)
-      else context.stdout.write(`Signed in to ${origin} as ${credential.user.name}${credential.user.email ? ` (${credential.user.email})` : ""} in team ${credential.team.name}.\nThe API key expires on ${dateFormat.format(new Date(credential.expiresAt))}. Saved in ${file}.\n\nNext, paste this into your coding agent:\n  ${onboardPrompt}\n`)
+      else context.stdout.write(`Signed in to ${origin} as ${credential.user.name}${credential.user.email ? ` (${credential.user.email})` : ""} in team ${credential.team.name}.\nThe API key expires on ${dateFormat.format(new Date(credential.expiresAt))}. Saved in ${file}.\n\nNext, paste this into your coding agent:\n  Set up ViteHub for me on ${origin}. Fetch https://vitehub.dev/docs/console/agent-setup.md and follow it.\n`)
       if (context.env[consoleTokenVariable]) context.stderr.write(`[vitehub] ${consoleTokenVariable} is set, so commands use it instead of this key.\n`)
       return setupExitCodes.done
     }
