@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto"
 import { createServer } from "node:http"
 import { once } from "node:events"
+import { inspect } from "node:util"
 
 import { afterEach, describe, expect, it } from "vitest"
 
@@ -76,6 +77,15 @@ async function startChromium() {
 }
 
 describe("BROWSER_CDP_TOKEN", () => {
+  it.each(["http", "ws"])("does not disclose an invalid token on %s endpoints", async (protocol) => {
+    const error = await Promise.resolve()
+      .then(() => cdpBrowser({ token: `${token}\nsuffix`, url: `${protocol}://127.0.0.1:1` }).open())
+      .catch((error: unknown) => error)
+
+    expect(inspect(error)).not.toContain(token)
+    expect(error).toMatchObject({ code: "BROWSER_CDP_TOKEN_INVALID" })
+  })
+
   it("sends the token as a bearer header on a browser WebSocket URL", async () => {
     const { port, seen } = await startChromium()
 

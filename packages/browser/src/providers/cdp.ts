@@ -30,6 +30,17 @@ function readUrl(value: unknown): URL {
   return url
 }
 
+function readTokenHeaders(value: string | undefined): Record<string, string> | undefined {
+  const token = value?.trim()
+  if (!token) return undefined
+  try {
+    return Object.fromEntries(new Headers({ Authorization: `Bearer ${token}` }))
+  }
+  catch {
+    throw browserErrorDiagnostics.BROWSER_CDP_TOKEN_INVALID()
+  }
+}
+
 function devtoolsUrl(base: URL, path: string): URL {
   const url = new URL(base)
   url.pathname = `${base.pathname.replace(/\/$/, "")}${path}`
@@ -121,8 +132,7 @@ function leasePage(client: CDPClient, preferredTargetId: string): BrowserControl
 export function cdpBrowser(options: CDPBrowserOptions): BrowserDriver<CDPBrowserConnection> {
   const base = readUrl(options?.url)
   const http = base.protocol === "http:" || base.protocol === "https:"
-  const token = options.token?.trim()
-  const headers = token ? { Authorization: `Bearer ${token}` } : undefined
+  const headers = readTokenHeaders(options.token)
   let nextSession = 0
   return {
     features: {
