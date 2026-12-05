@@ -233,15 +233,26 @@ describe("vitehub env push", () => {
     ".env.preview": "VITEHUB_SECRET=preview-secret\n",
   }
 
-  it("does not write secrets when the linked Cloudflare Worker is missing", async () => {
+  it("pushes to a linked Cloudflare Worker that has no deploy yet", async () => {
     const root = await linkedProject(["cloudflare"], local)
     const hosts = await fakeHosts(hostEnv.cloudflare)
     await seed(hosts, { missingWorker: true })
     const result = await envCommand<PushJson>(["push", "--host", "cloudflare", "--yes"], root, hosts.env)
 
-    expect((await hosts.calls()).map(call => call.argv.slice(0, 2))).toEqual([["secret", "list"]])
-    expect(result.exitCode).toBe(1)
-    expect(result.json.error).toMatchObject({ code: "SETUP_DEPLOY_FAILED", why: expect.stringContaining('Worker "my-app" not found.') })
+    expect(result.exitCode, result.stdout + result.stderr).toBe(0)
+    expect((await hosts.calls()).map(call => call.argv.slice(0, 2))).toEqual([["secret", "list"], ...result.json.pushed.map(() => ["secret", "put"])])
+    expect(result.json.pushed.length).toBeGreaterThan(0)
+    expect(result.json.pushed.every(item => !item.replaced)).toBe(true)
+  })
+
+  it("lists the secrets of a linked Cloudflare Worker that has no deploy yet as empty in `env diff`", async () => {
+    const root = await linkedProject(["cloudflare"], local)
+    const hosts = await fakeHosts(hostEnv.cloudflare)
+    await seed(hosts, { missingWorker: true })
+    const result = await envCommand<DiffJson>(["diff", "--host", "cloudflare"], root, hosts.env)
+
+    expect(result.json.error).toBeUndefined()
+    expect(result.json).toMatchObject({ host: "cloudflare" })
   })
 
   it.each(["cloudflare", "vercel", "deno"] as const)("sends values on stdin only on %s, and never prints them", async (host) => {
