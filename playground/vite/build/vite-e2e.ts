@@ -11,9 +11,9 @@ import { configureCloudflareKV } from "../../../packages/kv/src/integrations/clo
 import { normalizeKVOptions } from "../../../packages/kv/src/config.ts"
 import { normalizeQueueOptions } from "../../../packages/queue/src/config.ts"
 import { discoverQueueDefinitions } from "../../../packages/queue/src/discovery.ts"
-import { getCloudflareQueueBindingName } from "../../../packages/queue/src/integrations/cloudflare.ts"
 import { getCloudflareQueueName } from "../../../packages/queue/src/internal/cloudflare-resource-name.ts"
 import { getVercelQueueTopicName } from "../../../packages/queue/src/integrations/vercel.ts"
+import { createCloudflareQueueBindings, createVercelQueueTrigger, readQueueDefinitionsBuildOptions } from "../../../packages/queue/src/internal/vite-build.ts"
 import { discoverRateLimitDeclarations } from "../../../packages/rate-limit/src/discovery.ts"
 import { createCloudflareRateLimitBindings } from "../../../packages/rate-limit/src/internal/cloudflare-bindings.ts"
 import { discoverScheduleDefinitions } from "../../../packages/schedule/src/discovery.ts"
@@ -94,7 +94,7 @@ interface CloudflareWranglerConfig {
   name?: string
   observability: { enabled: true }
   queues?: {
-    consumers: Array<{ queue: string }>
+    consumers: Array<{ max_batch_size?: number, max_concurrency?: number, max_retries?: number, queue: string }>
     producers: Array<{ binding: string, queue: string }>
   }
   ratelimits?: Array<Record<string, unknown>>
@@ -1254,16 +1254,6 @@ function sanitizeVercelConsumerName(functionPath: string) {
   return result
 }
 
-function createCloudflareQueueBindings(definitions: Array<{ name: string }>, namePrefix = "") {
-  if (!definitions.length) return undefined
-  return {
-    consumers: definitions.map(definition => ({ queue: getCloudflareQueueName(definition.name, namePrefix) })),
-    producers: definitions.map(definition => ({
-      binding: getCloudflareQueueBindingName(definition.name),
-      queue: getCloudflareQueueName(definition.name, namePrefix),
-    })),
-  }
-}
 
 function createCloudflareR2Bindings(config: false | ResolvedBlobModuleOptions | undefined) {
   if (!config || config.store.driver !== "cloudflare" || !config.store.bucketName) {
@@ -1338,7 +1328,7 @@ async function writeCloudflareOutput(options: ViteE2EComposerOptions, artifacts:
   })
 
   const d1Databases = createCloudflareD1Bindings(options.rootDir, options.db)
-  const queueBindings = createCloudflareQueueBindings(artifacts.queueDefinitions, options.queue ? options.queue.namePrefix : "")
+  const queueBindings = await createCloudflareQueueBindings(artifacts.queueDefinitions, options.queue ? options.queue.namePrefix : "")
   const rateLimitBindings = options.rateLimit
     ? createCloudflareRateLimitBindings(artifacts.rateLimitDeclarations, options.rateLimit.namespace)
     : undefined
@@ -1485,7 +1475,8 @@ async function writeVercelOutput(options: ViteE2EComposerOptions, artifacts: Gen
     seen.add(dir)
   }
 
-  await Promise.all(queueFunctionDirs.map(async ({ definition, dir: functionDir }) => {
+  const buildOptions = await readQueueDefinitionsBuildOptions(queueFunctionDirs.map(({ definition }) => definition))
+  await Promise.all(queueFunctionDirs.map(async ({ definition, dir: functionDir }, index) => {
     const functionSource = resolve(functionDir, "index.source.mjs")
     const functionPath = relative(functionsRoot, functionDir).replace(/\\/g, "/")
     const consumer = sanitizeVercelConsumerName(functionPath)
@@ -1502,11 +1493,7 @@ async function writeVercelOutput(options: ViteE2EComposerOptions, artifacts: Gen
         supportsResponseStreaming: false,
         ...(options.queue && options.queue.driver === "vercel"
           ? {
-              experimentalTriggers: [{
-                consumer,
-                topic: getVercelQueueTopicName(definition.name),
-                type: "queue/v2beta",
-              }],
+              experimentalTriggers: [createVercelQueueTrigger(consumer, getVercelQueueTopicName(definition.name), buildOptions[index]!)],
             }
           : {}),
       }), null, 2)}\n`, "utf8"),

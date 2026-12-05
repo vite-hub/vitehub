@@ -56,11 +56,17 @@ describe("queue operations", () => {
     ])
   })
 
-  it("lists the Queue Definitions and the provider", async () => {
+  it("lists the Queue Definitions, the provider, and the concurrency of each queue in the deployment", async () => {
     setQueueRuntimeConfig({ driver: "vercel", region: "iad1" } as never, vi.fn())
-    setQueueRuntimeRegistry(registry)
+    setQueueRuntimeRegistry({ ...registry, welcome: async () => ({ concurrency: 2, handler: async () => {} }) })
 
-    await expect(run("queue.list", {})).resolves.toEqual({ provider: "vercel", queues: [{ name: "digest" }, { name: "welcome" }] })
+    await expect(run("queue.list", {})).resolves.toEqual({
+      provider: "vercel",
+      queues: [
+        { concurrency: { scope: "deployment" }, name: "digest" },
+        { concurrency: { limit: 2, scope: "deployment" }, name: "welcome" },
+      ],
+    })
   })
 
   it("fails to list when Queue is disabled", async () => {
