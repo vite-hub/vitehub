@@ -7,6 +7,7 @@ import { isRuntimeResponse } from "@vite-hub/runtime/internal/runtime-type"
 import { betterAuth } from "better-auth"
 import { parseUserOutput } from "better-auth/db"
 import { isRecord } from "@vite-hub/internal/object"
+import { requestLog } from "@vite-hub/internal/runtime/request-log"
 import { HTTPError } from "nitro/h3"
 import { canonicalAccessPath, resolveAuthMountPath } from "../application-path.ts"
 import { normalizeAuthBasePath } from "../shared.ts"
@@ -23,7 +24,7 @@ import { eventClientAddress, setRequestClientAddress, withClientAddress } from "
 import { withEndpointRateLimits } from "../rate-limit-endpoints.ts"
 import { createAuthAccessRouteMatcher } from "../runtime/server.ts"
 import { checkAbility } from "../ability-check.ts"
-import { runWithAuthEvent, setAuthOutcome, setRequestFields, setAuthResponseOutcome } from "../request-log.ts"
+import { runWithAuthEvent, setAuthOutcome, setAuthResponseOutcome } from "../request-log.ts"
 import { AbilityError } from "../ability-error.ts"
 import {
   authForRequest,
@@ -412,6 +413,7 @@ async function createSignInResponse(
 }
 
 const sessionReads = new WeakMap<object, WeakMap<AuthDefinition, Promise<RequestSessionRead>>>()
+const loggedSessionReads = new WeakSet<RequestSessionRead>()
 
 interface RequestSessionRead {
   refusal?: AuthenticationRefusal
@@ -424,11 +426,14 @@ async function readSession(input: AuthRequestInput, auth: ViteHubAuth, headers: 
   return { refusal, session }
 }
 
-function setSessionUser(input: AuthRequestInput, session: AuthenticationSessionSnapshot | null): void {
+function setSessionUser(input: AuthRequestInput, read: RequestSessionRead, selected = read): void {
+  if (selected === read && loggedSessionReads.has(read)) return
+  loggedSessionReads.add(read)
+  const { session } = selected
   if (!session) return
   const { id, role } = session.user
   const { impersonatedBy } = session.session
-  setRequestFields(input, {
+  requestLog(input)?.set({
     user: { id, ...(typeof role === "string" ? { role } : {}) },
     ...(typeof impersonatedBy === "string" ? { session: { impersonatedBy } } : {}),
   })
@@ -439,7 +444,7 @@ function cachesSessions(options: Record<string, unknown>): boolean {
   return options.preset === undefined && isRecord(session) && isRecord(session.cookieCache) && session.cookieCache.enabled === true
 }
 
-async function readRequestSession(input: AuthRequestInput, definition: AuthDefinition) {
+async function readRequestSession(input: AuthRequestInput, definition: AuthDefinition, logSession = true) {
   const request = unwrapAuthRequest(input)
   const event = authRequestEvent(input)
   const resolved = resolveAuthOptions(definition, { request, event, env: envResolverFor(definition) })
@@ -447,12 +452,10 @@ async function readRequestSession(input: AuthRequestInput, definition: AuthDefin
   let reads = sessionReads.get(request)
   if (!reads) sessionReads.set(request, reads = new WeakMap())
   let read = reads.get(definition)
-  if (!read) reads.set(definition, read = readSession(input, auth, request.headers).then((result) => {
-    setSessionUser(input, result.session)
-    return result
-  }))
-  const { refusal, session } = await read
-  return { auth, event, options: resolved.options, refusal, request, session }
+  if (!read) reads.set(definition, read = readSession(input, auth, request.headers))
+  const result = await read
+  if (logSession) setSessionUser(input, result)
+  return { auth, event, options: resolved.options, request, read: result, ...result }
 }
 
 type CoreAuthorization = AuthAuthorization<unknown>
@@ -517,23 +520,29 @@ async function checkAuthRequest(
   signInURLs?: AuthSignInURLs,
   requiredRoleRouteIndexes: number[] = [],
 ): Promise<AuthCheck> {
-  const { auth, event, options, refusal: providerRefusal, request, session } = await readRequestSession(input, definition)
+  const { auth, event, options, read, refusal: providerRefusal, request, session } = await readRequestSession(input, definition, routeIndexes === undefined)
   if (providerRefusal) return reject(input, createProviderRefusalResponse(providerRefusal))
   const identity = await resolveIdentity?.(toRequest(request), input, Boolean(session))
-  if (isRuntimeResponse(identity)) return reject(input, identity)
+  if (isRuntimeResponse(identity)) {
+    setSessionUser(input, read)
+    return reject(input, identity)
+  }
   if (identity || session) {
-    let authorization = checkedAuthorization(request, identity ? {} : session!.session, identity ?? session!.user)
-    if (routeIndexes === undefined) return { authorization }
+    if (routeIndexes === undefined) {
+      return { authorization: checkedAuthorization(request, identity ? {} : session!.session, identity ?? session!.user) }
+    }
 
     const requiredAuthorizeRoutes = new Set(requiredAuthorizeRouteIndexes)
     const requiredRoleRoutes = new Set(requiredRoleRouteIndexes)
     const routes = authAccessRoutes(options, routeIndexes)
+    let selected = read
     if (!identity && cachesSessions(options) && routes.some(route => typeof route === "object" && route.role !== undefined)) {
-      const stored = await readSession(input, auth, request.headers, { disableCookieCache: true })
-      if (stored.refusal) return reject(input, createProviderRefusalResponse(stored.refusal))
-      if (!stored.session) return reject(input, createRefusalResponse("SIGNED_OUT"))
-      authorization = checkedAuthorization(request, stored.session.session, stored.session.user)
+      selected = await readSession(input, auth, request.headers, { disableCookieCache: true })
     }
+    setSessionUser(input, read, selected)
+    if (selected.refusal) return reject(input, createProviderRefusalResponse(selected.refusal))
+    if (!identity && !selected.session) return reject(input, createRefusalResponse("SIGNED_OUT"))
+    const authorization = checkedAuthorization(request, identity ? {} : selected.session!.session, identity ?? selected.session!.user)
     for (const [index, route] of routes.entries()) {
       const authorize = typeof route === "object" && route !== null ? route.authorize : undefined
       const role = typeof route === "object" && route !== null ? route.role : undefined
