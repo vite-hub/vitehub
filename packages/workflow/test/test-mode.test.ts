@@ -2,19 +2,20 @@ import { afterAll, beforeEach, expect, it, vi } from "vitest"
 
 import { enableViteHubTestMode } from "@vite-hub/runtime/internal/test-mode-setup"
 
-import { cancelWorkflow, createWorkflow, deferWorkflow, getWorkflowRun, resumeWorkflow, startWorkflow } from "../src/runtime/client.ts"
+import { defineWorkflow } from "../src/definition.ts"
+import { useWorkflow } from "../src/runtime/client.ts"
 import { runWithWorkflowRuntimeEvent, setWorkflowRuntimeConfig, setWorkflowRuntimeRegistry } from "../src/runtime/state.ts"
-import { setVercelWorkflowRuntimeLoader } from "../src/runtime/vercel.ts"
 import { unwrap } from "./unwrap.ts"
 
 const mode = enableViteHubTestMode()
-const handler = vi.fn()
+const runSpy = vi.fn()
+const definition = defineWorkflow<{ day?: number, userId?: number }>({ run: runSpy })
 
 beforeEach(async () => {
   await mode.reset()
-  handler.mockClear()
+  runSpy.mockClear()
   setWorkflowRuntimeConfig({ driver: "openworkflow" })
-  setWorkflowRuntimeRegistry({ onboarding: async () => ({ handler }), digest: async () => ({ handler }) })
+  setWorkflowRuntimeRegistry({ onboarding: async () => ({ default: definition }), digest: async () => ({ default: definition }) })
 })
 
 afterAll(async () => {
@@ -22,17 +23,17 @@ afterAll(async () => {
   Reflect.deleteProperty(globalThis, Symbol.for("vitehub.test"))
   setWorkflowRuntimeConfig(undefined)
   setWorkflowRuntimeRegistry(undefined)
-  setVercelWorkflowRuntimeLoader()
 })
 
-it("records valid starts without a provider or handler, and reset empties the list", async () => {
-  const run = await unwrap(startWorkflow("onboarding", { userId: 1 }, { id: "run-1" }))
-  expect(run).toEqual({ id: "run-1", payload: { userId: 1 }, provider: "openworkflow", status: "queued" })
-  expect(await unwrap(startWorkflow("onboarding", { userId: 2 }, { id: "run-1" }))).toEqual(run)
+it("records valid starts without a provider or run(), and reset empties the list", async () => {
+  const onboarding = useWorkflow("onboarding")
+  const digest = useWorkflow("digest")
+  const started = await unwrap(onboarding.start({ userId: 1 }, { id: "run-1" }))
+  expect(started).toEqual({ id: "run-1", payload: { userId: 1 }, provider: "openworkflow", status: "queued" })
+  expect(await unwrap(onboarding.start({ userId: 2 }, { id: "run-1" }))).toEqual(started)
   const pending: Promise<unknown>[] = []
-  const digest = createWorkflow<{ day: number }>("digest")
   await runWithWorkflowRuntimeEvent({ waitUntil: (promise: Promise<unknown>) => pending.push(promise) }, () => {
-    expect(deferWorkflow("digest", { day: 1 })).toBeUndefined()
+    expect(digest.defer({ day: 1 })).toBeUndefined()
     expect(digest.defer({ day: 3 })).toBeUndefined()
     expect(pending).toHaveLength(2)
   })
@@ -45,33 +46,35 @@ it("records valid starts without a provider or handler, and reset empties the li
     { deferred: true, payload: { day: 3 }, workflow: "digest" },
     { deferred: false, payload: { day: 2 }, workflow: "digest" },
   ])
-  expect(await unwrap(cancelWorkflow("onboarding", "run-1"))).toMatchObject({ id: "run-1", status: "cancelled" })
-  expect(await unwrap(getWorkflowRun("onboarding", "run-1"))).toMatchObject({ status: "cancelled" })
-  expect(await unwrap(getWorkflowRun("onboarding", "missing"))).toEqual({ id: "missing", provider: "openworkflow", status: "unknown" })
-  expect(handler).not.toHaveBeenCalled()
+  expect(await unwrap(onboarding.cancel("run-1"))).toMatchObject({ id: "run-1", status: "cancelled" })
+  expect(await unwrap(onboarding.get("run-1"))).toMatchObject({ status: "cancelled" })
+  expect(await unwrap(onboarding.get("missing"))).toEqual({ id: "missing", provider: "openworkflow", status: "unknown" })
+  expect(runSpy).not.toHaveBeenCalled()
 
   await mode.reset()
   expect(mode.peek("workflow")).toBeUndefined()
 })
 
-it("rejects starts, reads, cancellations, and signals when Workflow is disabled", async () => {
+it("rejects starts, reads, cancellations, and events when Workflow is disabled", async () => {
   setWorkflowRuntimeConfig(false)
-  await expect(startWorkflow("onboarding", {})).rejects.toMatchObject({ code: "WORKFLOW_DISABLED" })
-  await expect(getWorkflowRun("onboarding", "run-1")).rejects.toMatchObject({ code: "WORKFLOW_DISABLED" })
-  await expect(cancelWorkflow("onboarding", "run-1")).rejects.toMatchObject({ code: "WORKFLOW_DISABLED" })
-  await expect(resumeWorkflow("token", {})).rejects.toMatchObject({ code: "WORKFLOW_DISABLED" })
+  const onboarding = useWorkflow("onboarding")
+  await expect(onboarding.start({})).rejects.toMatchObject({ code: "WORKFLOW_DISABLED" })
+  await expect(onboarding.get("run-1")).rejects.toMatchObject({ code: "WORKFLOW_DISABLED" })
+  await expect(onboarding.cancel("run-1")).rejects.toMatchObject({ code: "WORKFLOW_DISABLED" })
+  await expect(onboarding.sendEvent("run-1", { type: "approved" })).rejects.toMatchObject({ code: "WORKFLOW_DISABLED" })
   expect(mode.peek("workflow")).toBeUndefined()
 })
 
 it("rejects unknown Definitions before starts and cancellations, and logs deferred failures", async () => {
-  await expect(startWorkflow("missing", {})).rejects.toMatchObject({ code: "WORKFLOW_DEFINITION_NOT_FOUND" })
-  await expect(cancelWorkflow("missing", "run-1")).rejects.toMatchObject({ code: "WORKFLOW_DEFINITION_NOT_FOUND" })
+  const missing = useWorkflow("missing")
+  await expect(missing.start({})).rejects.toMatchObject({ code: "WORKFLOW_DEFINITION_NOT_FOUND" })
+  await expect(missing.cancel("run-1")).rejects.toMatchObject({ code: "WORKFLOW_DEFINITION_NOT_FOUND" })
   const pending: Promise<unknown>[] = []
   const log = vi.spyOn(console, "error").mockImplementation(() => {})
   try {
     await runWithWorkflowRuntimeEvent({ waitUntil: (promise: Promise<unknown>) => pending.push(promise) }, () => {
-      expect(deferWorkflow("missing", {})).toBeUndefined()
-      expect(createWorkflow("missing").defer()).toBeUndefined()
+      expect(missing.defer({})).toBeUndefined()
+      expect(missing.defer()).toBeUndefined()
       expect(pending).toHaveLength(2)
     })
     await Promise.all(pending)
@@ -84,33 +87,19 @@ it("rejects unknown Definitions before starts and cancellations, and logs deferr
   expect(mode.peek("workflow")).toBeUndefined()
 })
 
-it("preserves unsupported inline Vercel cancellation", async () => {
-  setWorkflowRuntimeConfig({ driver: "vercel" })
-  const run = await unwrap(startWorkflow("onboarding", {}))
-  expect(await cancelWorkflow("onboarding", run.id)).toMatchObject([{ code: "WORKFLOW_OPERATION_UNSUPPORTED", data: { operation: "cancellation", provider: "vercel" } }, undefined])
-  expect(await unwrap(getWorkflowRun("onboarding", run.id))).toMatchObject({ status: "queued" })
+it.each(["cloudflare", "openworkflow", "vercel"] as const)("captures %s cancellations and custom run IDs", async (driver) => {
+  setWorkflowRuntimeConfig({ driver })
+  const onboarding = useWorkflow("onboarding")
+  const run = await unwrap(onboarding.start({}, { id: "custom" }))
+  expect(run).toMatchObject({ id: "custom", provider: driver, status: "queued" })
+  expect(await unwrap(onboarding.cancel(run.id))).toMatchObject({ provider: driver, status: "cancelled" })
+  expect(await unwrap(onboarding.get(run.id))).toMatchObject({ status: "cancelled" })
 })
 
-it("captures Cloudflare cancellations", async () => {
-  setWorkflowRuntimeConfig({ driver: "cloudflare" })
-  const run = await unwrap(startWorkflow("onboarding", {}))
-  expect(await unwrap(cancelWorkflow("onboarding", run.id))).toMatchObject({ provider: "cloudflare", status: "cancelled" })
-  expect(await unwrap(getWorkflowRun("onboarding", run.id))).toMatchObject({ status: "cancelled" })
-})
+it("accepts an event for a recorded run without loading a provider, and rejects one for an unknown run", async () => {
+  const onboarding = useWorkflow("onboarding")
+  const started = await unwrap(onboarding.start({}))
 
-it("rejects caller run IDs for native Vercel Workflows but captures supported starts and cancellations", async () => {
-  setWorkflowRuntimeConfig({ driver: "vercel" })
-  setWorkflowRuntimeRegistry({ onboarding: async () => ({ handler, native: handler }) })
-  expect(await startWorkflow("onboarding", {}, { id: "custom" })).toMatchObject([{ code: "WORKFLOW_RUN_ID_UNSUPPORTED" }, undefined])
-  expect(mode.peek("workflow")).toBeUndefined()
-  const run = await unwrap(startWorkflow("onboarding", {}))
-  expect(await unwrap(cancelWorkflow("onboarding", run.id))).toMatchObject({ status: "cancelled" })
-})
-
-it.each(["cloudflare", "openworkflow", "vercel"] as const)("rejects %s signals without loading a provider", async (provider) => {
-  setWorkflowRuntimeConfig({ driver: provider })
-  const loadProvider = vi.fn(async () => { throw new Error("provider must not load") })
-  setVercelWorkflowRuntimeLoader(loadProvider)
-  expect(await resumeWorkflow("valid-hook-token", {})).toMatchObject([{ code: "WORKFLOW_OPERATION_UNSUPPORTED", data: { operation: "signals", provider } }, undefined])
-  expect(loadProvider).not.toHaveBeenCalled()
+  expect(await onboarding.sendEvent(started.id, { payload: "approved", type: "approval" })).toEqual([undefined, { id: started.id }])
+  expect(await onboarding.sendEvent("missing", { type: "approval" })).toMatchObject([{ code: "WORKFLOW_RUN_NOT_FOUND" }, undefined])
 })

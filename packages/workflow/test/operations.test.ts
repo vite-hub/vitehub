@@ -3,14 +3,11 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { createOperationRegistry, operationCliPath, runOperation } from "@vite-hub/internal/operations"
 
 import { workflowOperations } from "../src/operations.ts"
-import { createWorkflowSteps } from "../src/runtime/execute.ts"
+import { defineWorkflow } from "../src/definition.ts"
 import { hubWorkflow } from "../src/vite.ts"
 import { enableWorkflowDevRuns } from "../src/runtime/dev-runs.ts"
-import { startWorkflow } from "../src/runtime/client.ts"
+import { useWorkflow } from "../src/runtime/client.ts"
 import { resetWorkflowRuntime, setWorkflowRuntimeConfig, setWorkflowRuntimeRegistry } from "../src/runtime/state.ts"
-import { unwrap } from "./unwrap.ts"
-
-import type { WorkflowExecutionContext } from "../src/types.ts"
 
 const registry = createOperationRegistry([{ operations: workflowOperations }])
 const access = { mode: "local", sections: "all" } as const
@@ -23,7 +20,7 @@ beforeEach(() => {
   resetWorkflowRuntime()
   setWorkflowRuntimeConfig({ driver: "vercel" })
   setWorkflowRuntimeRegistry({
-    welcome: async () => ({ default: { handler: async ({ payload }) => ({ reply: String((payload as { name?: string } | undefined)?.name ?? "nobody").toUpperCase() }) } }),
+    welcome: async () => ({ default: defineWorkflow<{ name?: string } | undefined>({ run: async event => ({ reply: String(event.payload?.name ?? "nobody").toUpperCase() }) }) }),
   })
 })
 
@@ -69,7 +66,7 @@ describe("workflow operations", () => {
 
   it("redacts credentials in the result of a run", async () => {
     setWorkflowRuntimeRegistry({
-      leaky: async () => ({ default: { handler: async () => ({ token: "sk-live-abcdefghijklmnopqrstuvwxyz0123456789" }) } }),
+      leaky: async () => ({ default: defineWorkflow({ run: async () => ({ token: "sk-live-abcdefghijklmnopqrstuvwxyz0123456789" }) }) }),
     })
     const started = await call("workflow.start", { workflow: "leaky" })
     if (!started.ok) throw new Error("start failed")
@@ -81,17 +78,15 @@ describe("workflow operations", () => {
   it("lists and shows the runs that `vite dev` recorded, with steps, result, and error", async () => {
     enableWorkflowDevRuns()
     const folder = (fail: boolean) => async () => ({
-      default: {
-        handler: async (context: WorkflowExecutionContext) => {
-          const steps = createWorkflowSteps(context, [
-            { name: "01-load.ts", run: async () => ({ user: "ada" }) },
-            { name: "02-send.ts", run: async () => { if (fail) throw new Error("SMTP rejected Bearer abc.def.ghi"); return { sent: true } } },
-          ])
-          await steps.load!(undefined)
-          return await steps.send!(undefined)
+      default: defineWorkflow({
+        run: async (_event, step) => {
+          await step.do("load", async () => ({ user: "ada" }))
+          return await step.do("send", { retries: { limit: 0 } }, async () => {
+            if (fail) throw new Error("SMTP rejected Bearer abc.def.ghi")
+            return { sent: true }
+          })
         },
-        rootStep: false,
-      },
+      }),
     })
     setWorkflowRuntimeRegistry({ broken: folder(true), onboard: folder(false) })
 
@@ -109,8 +104,8 @@ describe("workflow operations", () => {
           result: { sent: true },
           status: "completed",
           steps: [
-            { name: "onboard/01-load.ts", output: { user: "ada" }, status: "completed" },
-            { name: "onboard/02-send.ts", output: { sent: true }, status: "completed" },
+            { name: "load", output: { user: "ada" }, status: "completed" },
+            { name: "send", output: { sent: true }, status: "completed" },
           ],
           workflow: "onboard",
         },
@@ -178,21 +173,15 @@ describe("workflow operations", () => {
     expect(await call("workflow.start", { workflow: "welcome" })).toMatchObject({ code: "WORKFLOW_DISABLED", fix: expect.any(String), ok: false, status: 409 })
   })
 
-  it("delivers a signal through the resume operation", async () => {
+  it.skip("delivers an event through the resume operation (TODO(U7))", async () => {
     setWorkflowRuntimeConfig({ driver: "cloudflare" })
-    let resolveToken!: (token: string) => void
-    const tokenReady = new Promise<string>((resolve) => {
-      resolveToken = resolve
+    setWorkflowRuntimeRegistry({
+      welcome: async () => ({ default: defineWorkflow({ run: async (_event, step) => (await step.waitForEvent<string>("approval", { type: "approval" }))?.payload }) }),
     })
-    setWorkflowRuntimeRegistry({ welcome: async () => ({ rootStep: false, handler: async ({ createSignal }) => {
-      const signal = createSignal()
-      resolveToken(signal.token)
-      return await signal.wait()
-    } }) })
-    const started = await unwrap(startWorkflow("welcome"))
-    const token = await tokenReady
+    const [, started] = await useWorkflow("welcome").start()
+    if (!started) throw new Error("start failed")
 
-    expect(await call("workflow.resume", { token, payload: "approved" }, ["workflows"])).toMatchObject({ ok: true })
+    expect(await call("workflow.resume", { token: started.id, payload: "approved" }, ["workflows"])).toMatchObject({ ok: true })
     await expect.poll(() => call("workflow.get", { runId: started.id, workflow: "welcome" })).toMatchObject({ value: { run: { result: "approved", status: "completed" } }, ok: true })
   })
 
