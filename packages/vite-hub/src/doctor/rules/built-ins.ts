@@ -24,6 +24,7 @@ const builtIns = {
   deploy: { name: "`vitehub deploy`", url: `${docs}/cli/project#check-env-before-a-deploy` },
   setIfAbsent: { name: "`kv.setIfAbsent()` from `vite-hub/kv`", url: `${docs}/kv/server-api#use-it-at-runtime` },
   withIdempotency: { name: "`withIdempotency()` from `vite-hub/database`", url: `${docs}/database/server-api#run-work-once-for-a-key` },
+  authWideEvent: { name: "the user on the Auth wide event", url: `${docs}/auth/server-api#see-auth-outcomes-on-each-request` },
   nuxtTypes: { name: "the ViteHub Nuxt module", url: `${docs}/development/generated-files#include-generated-types` },
 } as const
 
@@ -153,6 +154,7 @@ function registersViteHubNuxt(text: string | undefined): boolean {
 
 const migrationsLedgerSql = /\b(?:create\s+table|insert\s+(?:or\s+\w+\s+)?into|select\b[\s\S]*\bfrom|delete\s+from|update)\b[\s\S]*\bd1_migrations\b/i
 const vacuumInto = /\bvacuum\s+into\b/i
+const evlogAuthIdentifiers = new Set(["identifyUser", "createAuthMiddleware", "createAuthIdentifier"])
 const proxyIdentityHeaders = [
   /^x-auth-request-[\w-]+$/i,
   /^x-forwarded-(?:user|email|preferred-username|access-token|groups)$/i,
@@ -235,7 +237,19 @@ export const preferBuiltIns: DoctorRule = createRule({
       }
     }
 
+    const authEnabled = viteHubInventory(ctx).auth === true
+
     return {
+      ImportDeclaration(node) {
+        if (!authEnabled || node.importKind === "type" || stringValue(node.source) !== "evlog/better-auth" || !Array.isArray(node.specifiers)) return
+        const used = node.specifiers.flatMap((specifier) => {
+          if (!isNodeType(specifier, "ImportSpecifier") || specifier.importKind === "type") return []
+          const name = isIdentifier(specifier.imported) ? specifier.imported.name : stringValue(specifier.imported)
+          return name !== undefined && evlogAuthIdentifiers.has(name) ? [name] : []
+        })
+        if (!used.length) return
+        report("evlog-better-auth", node, `This imports \`${used[0]}\` from \`evlog/better-auth\`. ViteHub Auth already names the user on the wide event of each request whose guard read the session (\`user.id\`, \`user.role\`, \`session.impersonatedBy\`), with no extra session read. \`evlog/better-auth\` reads the session again on each request and logs the email by default.`, `Remove the \`evlog/better-auth\` identifier, unless the app needs the user on routes that no Auth guard protects. Then keep it and limit it to those routes. ${see(builtIns.authWideEvent)}`)
+      },
       Literal(node) {
         checkText(node)
       },
