@@ -199,9 +199,10 @@ export function localNotifiers(): Set<WeakRef<LocalNotify>> {
 }
 
 /**
- * Sends `body` to every browser in a room of a presence Definition, and does not wait for an answer. Browsers read it
- * with `room.onNotice()` from `@vite-hub/realtime/client`. Use it to tell open pages that the server changed their data,
- * so they load it again. A room with no browser drops the notice. On Cloudflare the notice goes through the Durable
+ * Sends `body` to every browser in a room, and does not wait for an answer. Browsers read it with `room.onNotice()` from
+ * `@vite-hub/realtime/client`. Use it to tell open pages that the server changed their data, so they load it again. In
+ * a room of a document Definition the notice leaves the room document as it is: no re-seed, no new `authorize()`. A
+ * room with no browser drops the notice. On Cloudflare the notice goes through the Durable
  * Object that holds the rooms. On Node it reaches the rooms of this process, and with Redis or Postgres also the rooms
  * of the other instances. A Definition with `scope: "user"` keeps a room per person: pass `{ user }` with one target
  * or a list of targets, or no room gets the notice. The body must fit in JSON. It never throws.
