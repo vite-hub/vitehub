@@ -80,7 +80,8 @@ build packages only the build machine's native binaries.
 The generated `index.mjs` turns on the
 [Node.js compile cache](https://nodejs.org/api/module.html#moduleenablecompilecachecachedir)
 in `.output/server/.compile-cache` and then imports the server, which Nitro
-writes to `server.mjs`. The first request after a start answers faster,
+writes to `server.mjs`. It exports the default export of the server and no
+named export. The first request after a start answers faster,
 because Node.js reuses the compiled code of the server. The first start fills
 the folder. If the process cannot write the folder, the server starts without
 the cache. Set `NODE_DISABLE_COMPILE_CACHE=1` when the server starts to skip

@@ -7,7 +7,7 @@ import { promisify } from "node:util"
 
 import { describe, expect, it, onTestFinished } from "vitest"
 
-import { writeCompileCacheEntry } from "../src/compile-cache.ts"
+import { isStandaloneNodePreset, writeCompileCacheEntry } from "../src/compile-cache.ts"
 import { renderDockerfile, resolveDockerfile } from "../src/dockerfile.ts"
 
 const run = promisify(execFile)
@@ -44,6 +44,22 @@ describe("writeCompileCacheEntry()", () => {
     const { stdout } = await run(process.execPath, [join(dir, "index.mjs")], { env: { NODE_DISABLE_COMPILE_CACHE: "1", PATH: process.env.PATH } })
     expect(stdout.trim()).toBe("started")
     expect(existsSync(join(dir, ".compile-cache"))).toBe(false)
+  })
+
+  it("exports the default export of the server", async () => {
+    const dir = await serverDir()
+    await writeFile(join(dir, "index.mjs"), "export default { fetch: () => 'fetched' }\n")
+    await writeCompileCacheEntry(dir)
+    await writeFile(join(dir, "probe.mjs"), "import server from './index.mjs'\nconsole.log(server.fetch())\n")
+    const { stdout } = await run(process.execPath, [join(dir, "probe.mjs")], { env: { PATH: process.env.PATH } })
+    expect(stdout.trim()).toBe("fetched")
+  })
+})
+
+describe("isStandaloneNodePreset()", () => {
+  it("accepts the standalone Node presets in both spellings and no other preset", () => {
+    expect(["node", "node-server", "node_server"].map(isStandaloneNodePreset)).toEqual([true, true, true])
+    expect([undefined, "node-middleware", "node-cluster", "standard", "nitro-prerender"].map(isStandaloneNodePreset)).toEqual([false, false, false, false, false])
   })
 })
 
