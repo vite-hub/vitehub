@@ -554,12 +554,15 @@ describe("local queue inspection", () => {
   })
 
   it("lists the storage, its durability, and the job counts", async () => {
-    install({ digest: { handler: async () => {} }, welcome: { handler: async () => {} } })
+    install({ digest: { handler: async () => {} }, welcome: { concurrency: 3, handler: async () => {} } })
     await dynamicQueue.send("welcome", {}, { delay: "1m" })
 
     await expect(listQueues()).resolves.toEqual({
       provider: "local",
-      queues: [{ dead: 0, name: "digest", pending: 0, running: 0 }, { dead: 0, name: "welcome", pending: 1, running: 0 }],
+      queues: [
+        { concurrency: { limit: 1, scope: "process" }, dead: 0, name: "digest", pending: 0, running: 0 },
+        { concurrency: { limit: 3, scope: "process" }, dead: 0, name: "welcome", pending: 1, running: 0 },
+      ],
       storage: { base, deadLimit: 100, durability: "single-host" },
     })
   })
