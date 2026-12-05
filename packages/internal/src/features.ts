@@ -2,8 +2,9 @@ import type { ViteHubHost, DeploymentService } from "./deployment.ts"
 import { invariant } from "./invariant.ts"
 
 /**
- * The feature keys of `vitehub({...})`. `vitehub add <feature>` and `vitehub status` read this list before the owner
- * package of a feature is installed, so the catalog is plain data with no owner imports.
+ * The features of the catalog. Most of them are keys of `vitehub({...})`, but a feature with `configKey: false` is not:
+ * use `featureConfigKeys` for the keys of `vitehub({...})`. `vitehub add <feature>` and `vitehub status` read this list
+ * before the owner package of a feature is installed, so the catalog is plain data with no owner imports.
  */
 export const featureIds = [
   "agent",
@@ -15,6 +16,7 @@ export const featureIds = [
   "comments",
   "connections",
   "console",
+  "content",
   "database",
   "email",
   "env",
@@ -31,6 +33,8 @@ export const featureIds = [
   "workspace",
 ] as const
 export type FeatureId = (typeof featureIds)[number]
+/** A feature that is a key of `vitehub({...})`. The test of `featureConfigKeys` checks that Content is the only other feature. */
+export type FeatureConfigKey = Exclude<FeatureId, "content">
 
 /** `dev` stores default Node development support. Use `featureSupport()` with the configured host for development lookups. */
 export const featureHosts = ["dev", "cloudflare", "vercel", "netlify", "deno", "node"] as const
@@ -72,6 +76,11 @@ export interface FeatureImplication {
 
 /** The starter Definition file that `vitehub add <feature> --name <name>` creates. */
 export interface FeatureStarter {
+  /**
+   * `false` for a starter that is one fixed file. `vitehub add <feature>` writes it with no `--name`, ignores the
+   * `name` that `file`, `template`, and `conflicts` receive, and leaves an existing Definition file as it is.
+   */
+  named?: false
   /** The folder of the Definitions, relative to the project root, such as `server/queues`. */
   dir: string
   /** The path of the Definition `name`, relative to the project root. */
@@ -96,8 +105,15 @@ export interface FeatureDefinition<TId extends FeatureId = FeatureId> {
   /** One sentence for pickers and docs. */
   summary: string
   docs: `/docs/${string}`
+  /**
+   * `false` when the feature has no key in `vitehub({...})`. A file in a server directory, listed in
+   * `enabledByDiscovery`, turns it on, and `vitehub({ [id]: ... })` is not valid.
+   */
+  configKey?: false
   /** Whether the feature is unconditionally on when the app does not set its key. */
   enabledByDefault: boolean
+  /** Steps that `vitehub add` prints after it adds the feature. */
+  nextSteps?: readonly string[]
   /**
    * Files and folders in the configured server directories (default `server/`) that turn on a feature whose key is
    * unset. A key of `false` keeps the feature off.
@@ -277,6 +293,48 @@ export default defineAgent({
     packages: [],
     summary: "The Operations endpoint and MCP at `/_vitehub`, which the hosted Console at console.vitehub.dev and the CLI call.",
     title: "Console",
+  }),
+  content: feature({
+    configKey: false,
+    definition: {
+      conflicts: () => sourceFiles("server/content"),
+      dir: "server",
+      file: () => "server/content.ts",
+      named: false,
+      template: () => `import { cms } from "vite-hub/cms"
+import { defineContent } from "vite-hub/content"
+import { documents } from "vite-hub/content/collections"
+import { z } from "zod"
+
+export default defineContent({
+  extends: cms,
+  collections: {
+    posts: documents({
+      path: "posts/**/*.md",
+      fields: {
+        title: z.string(),
+        date: z.coerce.date(),
+      },
+    }),
+  },
+})
+`,
+    },
+    docs: "/docs/content/get-started",
+    enabledByDiscovery: sourceFiles("content"),
+    hosts: {
+      cloudflare: native("cloudflare", "D1 + R2", "The editable starter keeps files in R2 and refs in D1."),
+      deno: explicit("database.connection", "libSQL / D1 + S3", "Use hosted libSQL or authenticated D1 HTTP and an S3-compatible Blob store."),
+      dev: native("sqlite", "SQLite + filesystem", "The editable starter uses local SQLite and filesystem Blob storage.", "single-host"),
+      netlify: explicit("database.connection", "libSQL / D1 + Netlify Blobs", "Use hosted libSQL or authenticated D1 HTTP with Netlify Blobs."),
+      node: native("sqlite", "SQLite / libSQL + Blob", "Use SQLite or hosted libSQL with a Blob store.", "single-host"),
+      vercel: explicit("database.connection", "libSQL / D1 + Vercel Blob", "Use hosted libSQL or authenticated D1 HTTP with Vercel Blob."),
+    },
+    id: "content",
+    nextSteps: ["Run `vitehub database generate` to write the migration for the Content tables. The dev server applies it on start."],
+    packages: ["@vite-hub/content", "@vite-hub/cms", "zod"],
+    summary: "Editable Markdown documents in `server/content.ts`, with drafts, publishing, and the CMS preset.",
+    title: "Content",
   }),
   database: feature({
     definition: {
@@ -549,6 +607,9 @@ export default defineWorkflow<{ id: string }>({
     title: "Workspace",
   }),
 }
+
+/** The features that are keys of `vitehub({...})`: every feature except the ones with `configKey: false`. */
+export const featureConfigKeys: readonly FeatureConfigKey[] = featureIds.filter((id): id is FeatureConfigKey => features[id].configKey !== false)
 
 /** Packages needed by a feature, its provider, and its enabled feature integrations. */
 export function featurePackages(id: FeatureId, value: unknown, host: ViteHubHost | "unknown", enabled: readonly FeatureId[] = []): string[] {

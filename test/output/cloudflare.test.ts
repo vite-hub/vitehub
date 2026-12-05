@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import { buildHints, providerEnabled, readOutputFile } from "./helpers.ts"
+import { getCloudflareQueueName } from "../../packages/queue/src/internal/cloudflare-resource-name.ts"
 import { getCloudflareRateLimitBindingName } from "../../packages/rate-limit/src/drivers/cloudflare.ts"
 
 const BUNDLE = "playground/vite/dist/vite/index.js"
@@ -36,6 +37,10 @@ describe.runIf(providerEnabled("cloudflare"))("cloudflare provider output", () =
 
   it("allows queue consumers to report live markers through the public Worker URL", () => {
     expect(wrangler().compatibility_flags).toContain("global_fetch_strictly_public")
+  })
+
+  it("gives the welcome-email queue one consumer, so its concurrency holds for the deployment", () => {
+    expect(wrangler().queues.consumers).toEqual(expect.arrayContaining([expect.objectContaining({ max_concurrency: 1, queue: getCloudflareQueueName("welcome-email") })]))
   })
 
   it("wrangler.json declares kv namespaces", () => {

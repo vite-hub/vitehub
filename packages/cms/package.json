@@ -38,6 +38,11 @@
       "import": "./dist/access.js",
       "default": "./dist/access.js"
     },
+    "./preset-discovery": {
+      "types": "./dist/preset-discovery.d.ts",
+      "import": "./dist/preset-discovery.js",
+      "default": "./dist/preset-discovery.js"
+    },
     "./vite": {
       "types": "./dist/vite.d.ts",
       "import": "./dist/vite.js",
