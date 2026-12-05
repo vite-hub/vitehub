@@ -10,7 +10,7 @@ describe("vitehub teams", () => {
 
     const list = await runSetup<{ teams: Array<{ default: boolean, id: string }> }>(["teams", "list", "--json"], home, env(home), { fetch: console.fetch })
     expect(list.exitCode).toBe(0)
-    expect(list.json).toMatchObject({ console: consoleUrl, schemaVersion: 1, teams: [{ default: true, id: "t1", roles: ["owner"], slug: "acme" }] })
+    expect(list.json).toMatchObject({ console: consoleUrl, schemaVersion: 1, teams: [{ default: true, id: "t1", roles: ["owner"], slug: "acme" }, { default: false, id: "t2", roles: ["member"], slug: "beta" }] })
     expect(console.requests.at(-1)).toMatchObject({ method: "POST", path: "/api/operations/teams.list" })
 
     const text = await runSetup(["teams", "list"], home, env(home), { fetch: console.fetch })
