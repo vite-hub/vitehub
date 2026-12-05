@@ -288,11 +288,11 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
   async function liveKeys(candidates: readonly (string | undefined)[]): Promise<string[]> {
     const keys: string[] = []
     for (let start = 0; start < candidates.length; start += maxTasksPerLock) {
-      await synchronized(async () => {
+      await queueUnderFolderLock(layout, async () => {
         for (const key of candidates.slice(start, start + maxTasksPerLock)) {
           if (key !== undefined && await live(key)) keys.push(key)
         }
-      })
+      }, "single")
     }
     return keys
   }

@@ -1,13 +1,14 @@
 import { mkdtempSync, rmSync } from "node:fs"
 import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 
 import { repoRoot } from "../lib.mjs"
 import { measure, parseBenchArgs, report } from "./harness.mjs"
 
 const args = parseBenchArgs()
+const out = args.out ? resolve(args.out) : undefined
 const work = mkdtempSync(join(tmpdir(), "bench-rate-limit-"))
 process.chdir(work)
 
@@ -113,6 +114,6 @@ for (const n of args.sizes) {
     console.error(`rate-limit ${name} n=${n} done`)
   }
 }
-await report(results, args.out, "driver calls (memory rows) or kv calls (kv row)")
+await report(results, out, "driver calls (memory rows) or kv calls (kv row)")
 rmSync(work, { force: true, recursive: true })
 process.exit(0)

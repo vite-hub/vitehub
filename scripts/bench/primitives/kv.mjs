@@ -1,13 +1,14 @@
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
 import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 
 import { repoRoot } from "../lib.mjs"
 import { countFsCalls, measure, parseBenchArgs, report } from "./harness.mjs"
 
 const args = parseBenchArgs()
+const out = args.out ? resolve(args.out) : undefined
 const work = mkdtempSync(join(tmpdir(), "bench-kv-"))
 process.chdir(work)
 const count = countFsCalls()
@@ -82,6 +83,6 @@ for (const n of args.sizes) {
     console.error(`kv ${name} n=${n} done`)
   }
 }
-await report(results, args.out, "fs calls")
+await report(results, out, "fs calls")
 rmSync(work, { force: true, recursive: true })
 process.exit(0)
