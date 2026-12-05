@@ -2,6 +2,7 @@ import { createClient } from "@libsql/client"
 import { drizzle } from "drizzle-orm/libsql"
 import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import type { DatabaseMigrationStatus } from "@vite-hub/database"
 import { createMemoryAgentInvocationStore, defineAgentInvocations } from "@vite-hub/agent/server"
 import { operationCliPath } from "@vite-hub/internal/operations"
 
@@ -100,7 +101,7 @@ describe("database operations", () => {
 
   it("lists the migration status of each database, or one, and reads it under a read-only grant", async () => {
     await install()
-    const status = [{ allowDataLoss: false, database: "default", dialect: "sqlite", migrations: [{ name: "0000_init", state: "applied" }, { dataLoss: [{ reason: "drops a column", statement: "ALTER TABLE `users` DROP COLUMN `nickname`" }], name: "0001_drop", state: "pending" }] }]
+    const status: DatabaseMigrationStatus[] = [{ allowDataLoss: false, database: "default", dialect: "sqlite", migrations: [{ name: "0000_init", state: "applied" }, { dataLoss: [{ reason: "drops a column", statement: "ALTER TABLE `users` DROP COLUMN `nickname`" }], name: "0001_drop", state: "pending" }] }]
     const asked: Array<string | undefined> = []
     installConsoleDatabase("/project", consoleState().database!.databases, ["default"], async (name) => {
       asked.push(name)
