@@ -295,13 +295,13 @@ export function operationCall(operation: Pick<AnyOperation, "kind" | "readOnlyWh
  * save only writes the draft, never the published version, and `content.save` requires `ifDigest` on MCP, so a stale
  * write fails. `content.restore` is not here: its `ifDigest` is optional.
  */
-export const promptFreeMcpWrites = ["comments.reply", "comments.resolve", "content.save"] as const
+export const promptFreeMcpWrites: readonly string[] = ["comments.reply", "comments.resolve", "content.save"]
 
 export function isPromptFreeMcpWrite(name: string): boolean {
-  return (promptFreeMcpWrites as readonly string[]).includes(name)
+  return promptFreeMcpWrites.includes(name)
 }
 
-export const promptFreeMcpWriteList = promptFreeMcpWrites.join(", ").replace(/, ([^,]+)$/, " or $1")
+export const promptFreeMcpWriteList: string = promptFreeMcpWrites.join(", ").replace(/, ([^,]+)$/, " or $1")
 
 function text(value: unknown): string | undefined {
   return String(value) === value && value ? value : undefined
