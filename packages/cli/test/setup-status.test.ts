@@ -15,12 +15,14 @@ function feature(status: SetupStatus, id: SetupFeatureStatus["id"]): SetupFeatur
 
 describe("vitehub status", () => {
   it.each([
-    ['export default { host: "cloudflare" }', { name: "cloudflare", source: "config" }],
-    ['export default { host: ["cloud", "flare"].join("") }', { name: "unknown", source: "config" }],
-  ])("reads a literal host from vitehub.config.mjs in status, and runs the file only for deploy and provision (%s)", async (file, host) => {
+    ['export default { host: "cloudflare" }', "{}", { name: "cloudflare", source: "config" }, "cloudflare"],
+    ['export default { host: ["cloud", "flare"].join("") }', "{}", { name: "unknown", source: "config" }, "cloudflare"],
+    ['export default { host: ["cloud", "flare"].join("") }', '{ ...{ host: "node" }, host: undefined }', { name: "unknown", source: "config" }, "cloudflare"],
+    ['export default { host: ["cloud", "flare"].join("") }', '{ host: undefined, ...{ host: "node" } }', { name: "unknown", source: "config" }, "unknown"],
+  ])("reads a literal host in status and resolves a computed file host only if it can apply (%s, %s)", async (file, inline, host, deployHost) => {
     const root = await createProject({
       "package.json": pnpmManifest,
-      "vite.config.ts": viteConfig("{}"),
+      "vite.config.ts": viteConfig(inline),
       "vitehub.config.mjs": file,
       "node_modules/vite-hub/package.json": '{"name":"vite-hub","type":"module","exports":"./index.js"}',
       "node_modules/vite-hub/index.js": 'import { pathToFileURL } from "node:url"; import { join } from "node:path"; export async function loadVitehubConfig(root) { return { options: (await import(pathToFileURL(join(root, "vitehub.config.mjs")).href)).default } }',
@@ -28,7 +30,7 @@ describe("vitehub status", () => {
     const { json, loadConfig } = await runSetup<SetupStatus>(["status", "--json"], root)
     expect(json.host).toEqual(host)
     expect(loadConfig).not.toHaveBeenCalled()
-    await expect(resolveDefaultDeployTarget(root, {}, "vitehub provision plan")).resolves.toEqual({ host: "cloudflare", link: undefined })
+    await expect(resolveDefaultDeployTarget(root, {}, "vitehub provision plan")).resolves.toEqual({ host: deployHost, link: undefined })
   })
 
   it.each([

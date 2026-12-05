@@ -27,7 +27,7 @@ import { hasVercelLogin, resolveVercelTarget, vercelAdapter, vercelDeployLink } 
 import { setupExitCodes, type SetupFailure, setupFailure, writeSetupError, writeSetupJson } from "./envelope.ts"
 import { checkDeployEnv, hostEnvs } from "./env.ts"
 import { addSetupLink, ensureViteHubGitignore, hostRequired, readSetupLinks, selectSetupLink, writeSeparateResourcesNote } from "./link.ts"
-import { layerSetupConfig, readSetupProject } from "./project.ts"
+import { readSetupProject } from "./project.ts"
 import { readSetupHost, shellQuote } from "./status.ts"
 
 import type { ViteHubCliCommand, ViteHubCliContext } from "@vite-hub/internal/cli"
@@ -168,8 +168,8 @@ function supportedHost(host: string): DeployHost {
 async function configuredDeployHost(project: SetupProject, env: NodeJS.ProcessEnv): Promise<string> {
   const status = readSetupHost(project, env)
   if (status.name !== "unknown" || !project.viteHubConfigRoot) return status.name
-  const aboveFile = layerSetupConfig(project.configFile && project.configSource !== undefined ? locateViteHubConfig(project.configFile, project.configSource) : project.config)
-  if (aboveFile && (!aboveFile.ok || aboveFile.site.keys.host || aboveFile.site.spread)) return status.name
+  const aboveFile = project.configFile && project.configSource !== undefined ? locateViteHubConfig(project.configFile, project.configSource) : project.config
+  if (aboveFile && (!aboveFile.ok || aboveFile.site.layers.some(layer => layer.keys.host || (layer.spread && !layer.passthrough?.has("host"))))) return status.name
   const config = project.vitehubConfig?.config
   if (config?.ok && config.site.layers.some(layer => layer.keys.host?.kind === "literal")) return status.name
   const root = project.viteHubConfigRoot
@@ -179,7 +179,7 @@ async function configuredDeployHost(project: SetupProject, env: NodeJS.ProcessEn
     if (!isRecord(framework) || typeof framework.loadVitehubConfig !== "function") return status.name
     const loaded: unknown = await framework.loadVitehubConfig(root)
     if (!isRecord(loaded) || !isRecord(loaded.options)) return status.name
-    return readSetupHost({ ...project, config: aboveFile }, env, loaded.options).name
+    return readSetupHost({ ...project, config: undefined }, env, loaded.options).name
   })
 }
 
