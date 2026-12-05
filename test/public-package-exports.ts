@@ -88,6 +88,7 @@ const optionalPeerUsage = new Map<string, Readonly<Record<string, OptionalPeerUs
   ["@vite-hub/workspace/blob-database", { "drizzle-orm": "both" }],
   ["@vite-hub/workspace/blob-database/postgres", { "drizzle-orm": "both" }],
   ["vite-hub", { "vite": "both" }],
+  ["vite-hub/channels/adapters", { "@vite-hub/agent": "both" }],
   ["vite-hub/agent/invocations/drizzle", { "drizzle-orm": "both" }],
   ["vite-hub/connections/server", { "drizzle-orm": "both" }],
   ["vite-hub/agent/invocations/database", { "@vite-hub/database": "both", "drizzle-orm": "both" }],
@@ -137,12 +138,11 @@ const optionalPeerUsage = new Map<string, Readonly<Record<string, OptionalPeerUs
   ["@vite-hub/schedule/runtime/kv", { "@vite-hub/kv": "runtime" }],
 ])
 
-const optionalFrameworkOwners = new Set(["agent", "auth", "cms", "comments", "content", "database", "device", "docs", "forge", "forms", "i18n", "mcp", "presets", "realtime", "schedule", "shell", "sync", "ui", "web-container", "webhooks", "workspace"])
-
-function optionalPeersForExport(specifier: string, subpath: string) {
+function optionalPeersForExport(specifier: string, subpath: string, manifest: ReturnType<typeof readPackageManifest>) {
   const usage: Record<string, OptionalPeerUsage> = { ...optionalPeerUsage.get(specifier) }
   const feature = subpath.replace(/^\.\//, "").split("/")[0]
-  if (specifier.startsWith("vite-hub/") && feature && optionalFrameworkOwners.has(feature)) usage[`@vite-hub/${feature}`] ??= "both"
+  const owner = `@vite-hub/${feature}`
+  if (specifier.startsWith("vite-hub/") && manifest.peerDependenciesMeta?.[owner]?.optional) usage[owner] ??= "both"
   if (/(?:^|\/)vite$/.test(subpath)) usage.vite ??= "both"
   if (/(?:^|\/)vue$/.test(subpath)) usage.vue ??= "both"
   if (specifier === "vite-hub/ui" || specifier.startsWith("vite-hub/ui/")) usage.vue ??= "both"
@@ -181,7 +181,7 @@ export const publicPackageExportContracts: readonly PublicPackageExportContract[
     const target = exportTarget(rawTarget)
     if (!target) throw new Error(`${info.packageName} ${subpath} has no import, default, or types target`)
     const specifier = exportSpecifier(info.packageName, subpath)
-    const optionalPeers = optionalPeersForExport(specifier, subpath)
+    const optionalPeers = optionalPeersForExport(specifier, subpath, manifest)
     return {
       kind: exportKind(info.packageName, subpath, specifier, target),
       ...optionalPeers,
