@@ -68,6 +68,15 @@ describe("nameNitroServerEntry()", () => {
     nameNitroServerEntry(array)
     expect(array.rollupConfig.output).toEqual([{ dir: "a", entryFileNames: "server.mjs" }, { dir: "b", entryFileNames: "server.mjs" }])
   })
+
+  it("replaces an entry name that the app sets in rollupConfig or rolldownConfig", () => {
+    const options = { rolldownConfig: { output: { entryFileNames: "index.mjs" } }, rollupConfig: { output: { entryFileNames: "main.mjs" } } }
+    nameNitroServerEntry(options)
+    expect(options).toEqual({ rolldownConfig: { output: { entryFileNames: "server.mjs" } }, rollupConfig: { output: { entryFileNames: "server.mjs" } } })
+    const noOutput: Parameters<typeof nameNitroServerEntry>[0] = { rolldownConfig: {} }
+    nameNitroServerEntry(noOutput)
+    expect(noOutput).toEqual({ rolldownConfig: {}, rollupConfig: { output: { entryFileNames: "server.mjs" } } })
+  })
 })
 
 describe("isStandaloneNodePreset()", () => {

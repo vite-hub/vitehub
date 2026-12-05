@@ -963,7 +963,7 @@ function deploymentNitroModule(
       hookOnce: (name: "compiled", callback: () => Promise<void>) => () => void
     }
     logger: { warn(message: string): void }
-    options: NitroCompatibilityDateOptions & { cloudflare?: { deployConfig?: boolean, nodeCompat?: boolean, wrangler?: unknown }, commands: Record<string, unknown>, dev?: boolean, output: { dir: string, serverDir: string }, preset?: string, rollupConfig?: { output?: object | object[] }, rootDir: string }
+    options: NitroCompatibilityDateOptions & { cloudflare?: { deployConfig?: boolean, nodeCompat?: boolean, wrangler?: unknown }, commands: Record<string, unknown>, dev?: boolean, output: { dir: string, serverDir: string }, preset?: string, rolldownConfig?: { output?: object | object[] }, rollupConfig?: { output?: object | object[] }, rootDir: string }
   }) => {
     if (hostFromNitroPreset(nitro.options.preset) !== plan.host) return
     const compileCacheEntry = compileCache && !nitro.options.dev && isStandaloneNodePreset(nitro.options.preset)
@@ -1021,7 +1021,7 @@ function deploymentNitroModule(
         })
         await writeSystemdUnit(outputDir, systemd.name, unit)
       }
-      if (docker) await writeDockerfile(docker, { logger: nitro.logger, outputDir, serverDir: nitro.options.output.serverDir })
+      if (docker) await writeDockerfile({ ...docker, ...(compileCacheEntry ? { compileCache: true } : {}) }, { logger: nitro.logger, outputDir, serverDir: nitro.options.output.serverDir })
     })
   }
 }
@@ -1303,7 +1303,6 @@ function deploymentPlugins(
             const compileCache = plan.host === "node" && options.node?.compileCache !== false
             const docker = plan.host === "node" && options.docker !== false
               ? {
-                  ...(compileCache ? { compileCache } : {}),
                   ...(options.dataDir ? { dataDir: options.dataDir } : {}),
                   drainMs: agentDrainMs(options.agent),
                   ...(options.health ? { healthRoute: options.health === true ? defaultHealthRoute : options.health.route ?? defaultHealthRoute } : {}),

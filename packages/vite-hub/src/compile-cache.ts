@@ -30,10 +30,20 @@ export async function writeCompileCacheEntry(serverDir: string): Promise<void> {
   await writeFile(join(serverDir, "index.mjs"), entry, "utf8")
 }
 
-/** Nitro reads `rollupConfig.output.entryFileNames` for the bundle and for the prerender server. */
-export function nameNitroServerEntry(options: { rollupConfig?: { output?: object | object[] } }): void {
-  const rollupConfig = options.rollupConfig ??= {}
-  rollupConfig.output = Array.isArray(rollupConfig.output)
-    ? rollupConfig.output.map(output => ({ ...output, entryFileNames: serverFile }))
-    : { ...rollupConfig.output, entryFileNames: serverFile }
+interface BundlerOutputConfig {
+  output?: object | object[]
+}
+
+/**
+ * Nitro reads `rollupConfig.output.entryFileNames` for the bundle and for the prerender server. A value in
+ * `rolldownConfig` wins over it, so an output that the app sets there gets the name too.
+ */
+export function nameNitroServerEntry(options: { rolldownConfig?: BundlerOutputConfig, rollupConfig?: BundlerOutputConfig }): void {
+  const name = (config: BundlerOutputConfig) => {
+    config.output = Array.isArray(config.output)
+      ? config.output.map(output => ({ ...output, entryFileNames: serverFile }))
+      : { ...config.output, entryFileNames: serverFile }
+  }
+  name(options.rollupConfig ??= {})
+  if (options.rolldownConfig?.output) name(options.rolldownConfig)
 }
