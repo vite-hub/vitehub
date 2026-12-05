@@ -88,6 +88,12 @@ The forges project moved from `danielroe/forges`. The old links redirect to the 
 | --- | --- | --- | --- |
 | `packages/vite-hub/src/internal/optional-owners.ts` | `resolvesPackage` (the `import.meta.resolve(packageName)` fallback) | [drizzle-orm#6695](https://github.com/drizzle-team/drizzle-orm/issues/6695) | `drizzle-orm/package.json` resolves to the manifest. |
 
+### nuxt/test-utils
+
+| File | Symbol | Upstream | Remove when |
+| --- | --- | --- | --- |
+| `packages/database/src/nuxt.ts` | `hubDatabase` | [`defineVitestProject` config discovery](https://github.com/nuxt/test-utils/blob/v4.4.0/src/config.ts) | Nuxt Test Utils stops calling `nitro:config` for config discovery, or provides a public flag to tell discovery from a build. |
+
 ## Upstream closed, remove after the fix is in the lowest supported version
 
 The upstream work is finished or replaced. Check the lowest supported version of the dependency, as the rules above say.

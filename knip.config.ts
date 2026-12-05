@@ -215,6 +215,7 @@ const config: KnipConfiguration = {
         "doctor.strict.config.mjs",
         "scripts/*.mjs",
         "scripts/bench/*.mjs",
+        "scripts/bench/primitives/*.mjs",
         "scripts/bench-vercel-runtime-packages/*.mjs",
         "scripts/formal/*.mjs",
         "scripts/lint/delete-comments.mjs",
