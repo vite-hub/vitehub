@@ -168,28 +168,24 @@ export function registerInlineWorkflowDefinition(name: string, definition: Workf
   loadingDefinitions?.set(name, definition)
 }
 
-export function enterWorkflowRuntimeEvent(event: unknown): void {
-  fallbackEvent = event
+function enterStorage(storage: AsyncLocalStorage<unknown>, event: unknown): void {
   try {
-    eventStorage.enterWith(event)
+    storage.enterWith(event)
   }
   catch {}
+}
+
+export function enterWorkflowRuntimeEvent(event: unknown): void {
+  fallbackEvent = event
+  enterStorage(eventStorage, event)
 }
 
 export function getWorkflowRuntimeEvent(): unknown {
   return eventStorage.getStore() ?? fallbackEvent
 }
 
-/**
- * Enters the request for `getWorkflowRequestEvent()` only. The generated Workflow middleware calls it on every host.
- * Provider adapters keep reading `getWorkflowRuntimeEvent()`, so this does not change their `waitUntil` or env.
- */
 export function enterWorkflowRequestEvent(event: unknown): void {
-  try {
-    requestStorage.enterWith(event)
-  }
-  // workerd can lack `enterWith()`. The request then adds no `workflow` field, and the request goes on.
-  catch {}
+  enterStorage(requestStorage, event)
 }
 
 /**

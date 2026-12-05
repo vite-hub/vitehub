@@ -3181,8 +3181,7 @@ export function isAgentInvocations(value: unknown): value is AgentInvocations {
   return isRuntimeRecord(value) && (value as Partial<AgentInvocations>)[agentInvocationsBrand] === true
 }
 
-/** The Request of the host, which carries evlog's request logger. Agent routes give the Agent a copy of it. */
-function hostRequest(request: Request | undefined): unknown {
+function evlogHostRequest(request: Request | undefined): unknown {
   return request && "~standard" in request ? request["~standard"] : request
 }
 
@@ -3199,7 +3198,7 @@ export async function bindAgentInvocations<TRuntimeConfig extends AgentRuntimeCo
   }
   // SAFETY: Invocation event normalization establishes the asserted invocation contract.
   const journal = await bind.call(invocations, context, options) as AgentInvocationJournal<TRuntimeConfig>
-  if (journal) logStartedWork(hostRequest(context.request), "agent", { count: "invocations", ids: "invocationIds" }, [journal.id])
+  if (journal) logStartedWork(evlogHostRequest(context.request), "agent", { count: "invocations", ids: "invocationIds" }, [journal.id])
   return journal
 }
 

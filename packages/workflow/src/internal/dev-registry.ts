@@ -150,7 +150,6 @@ export interface WorkflowDevRegistryFiles {
   plugin: string
 }
 
-/** The same file for every command and driver, so `vite dev` and a build in one project can share it. */
 function createWorkflowRequestMiddlewareModule(): string {
   return [
     "import { defineMiddleware } from \"nitro\"",
