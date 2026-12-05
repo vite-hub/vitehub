@@ -1,6 +1,6 @@
 {
   "packages/internal/src/build/deno-runtime-packages.ts": 1200,
   "packages/internal/src/build/deployment-output.ts": 1400,
-  "packages/internal/src/build/provider-output-sources.ts": 1400,
+  "packages/internal/src/build/provider-output-sources.ts": 1300,
   "packages/internal/src/console.ts": 1200
 }

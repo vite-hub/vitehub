@@ -95,7 +95,6 @@ Some rules read the whole project:
 | [`VHUB0030`](#vhub0030) | `vitehub/no-vitehub-plugin-in-nuxt` | Warning |
 | [`VHUB0031`](#vhub0031) | `vitehub/valid-vitehub-options` | Warning |
 | [`VHUB0032`](#vhub0032) | `vitehub/no-nuxthub-leftovers` | Warning |
-| [`VHUB0033`](#vhub0033) | `vitehub/no-removed-apis` | Error |
 | [`VHUB0034`](#vhub0034) | `vitehub/markdown-file-path` | Warning |
 | [`VHUB0035`](#vhub0035) | `vitehub/comments-entry` | Error |
 | [`VHUB0036`](#vhub0036) | `vitehub/prefer-vite-hub-imports` | Warning |
@@ -1051,40 +1050,6 @@ export default defineNuxtConfig({
 ```
 
 The rule runs when `package.json` lists `vite-hub` or `nuxt.config.ts` lists `vite-hub/nuxt`. Read [Migrate from NuxtHub](/docs/compare/nuxthub#migrate-from-nuxthub).
-
-## VHUB0033
-
-**Replace removed ViteHub APIs.** Rule `vitehub/no-removed-apis`.
-
-Code uses a ViteHub API that a release removed or renamed:
-
-| Removed | Use |
-| --- | --- |
-| `vite-hub/box` | `vite-hub/sandbox` |
-| `vite-hub/sandbox-task`, `@vite-hub/sandbox-task` | `vite-hub/sandbox/task`, `@vite-hub/sandbox/task` |
-| `vite-hub/content/presets/cms`, `@vite-hub/content/presets/cms` | `vite-hub/cms`, `@vite-hub/cms` |
-| `vite-hub/schedule/runtime/driver` | `defineSchedule()` in `server/schedules/` |
-| `vite-hub/database/drizzle`, `@vite-hub/database/drizzle` | `vite-hub/database`, `@vite-hub/database`. |
-| `vite-hub/email/server`, `@vite-hub/email/server` | `vite-hub/email`, `@vite-hub/email`. |
-| `#vitehub/env/server` | `vite-hub/env`. |
-| `cost()` from `vite-hub/agent/capabilities` | `usage()` |
-| `gmail({ mode })` | `gmail({ operations })` |
-| `documents({ route })` | `documents({ url })` |
-| `AgentChat`, `AgentChatMessage`, `AgentChatPrompt`, `AgentSession`, `AgentMarkdown` from `@vite-hub/ui` | `Chat`, `ChatMessage`, `PromptInput`, `ChatSession`, `Markdown` |
-| `AgentCodeView`, `AgentFile`, `AgentFileDiff`, `AgentMultiFileDiff`, `AgentPatchDiff`, `AgentUnresolvedFile` | `CodeView`, `FileView`, `FileDiff`, `MultiFileDiff`, `PatchDiff`, `UnresolvedFile` |
-| `AgentFileTree`, `useAgentFileTree`, `useAgentFileTreeSelection`, `AgentToolList`, `AgentTrace` | `FileTree`, `useFileTree`, `useFileTreeSelection`, `ToolList`, `TraceRun` |
-
-A removed import fails the build. The `mode` and `route` options fail silently: `gmail()` keeps only the `search` and `read` tools, and document URLs fall back to the document id.
-
-```ts [server/agents/inbox.ts] fragment
-// Invalid
-capabilities: [gmail({ mode: 'draft' })]
-
-// Valid
-capabilities: [gmail({ operations: ['search', 'read', 'draft'] })]
-```
-
-The rule checks script imports, not component tags in templates.
 
 ## VHUB0034
 

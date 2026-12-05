@@ -112,23 +112,6 @@ export default defineConfig({
 - On Node, native handlers, such as H3's `fromNodeHandler()`, get the same headers and body limit. With a body limit, Node request bodies are buffered up to that limit before middleware runs, and native handlers read the buffered body.
 - `security` adds no Content Security Policy. Set a `Content-Security-Policy` header in `headers` or in `routeRules` when your app needs one.
 
-#### Upgrade from `headers: true`
-
-Earlier versions sent no headers unless you set `headers`, and `headers: true` also sent `X-Frame-Options: SAMEORIGIN`, a `Permissions-Policy`, and `includeSubDomains` in `Strict-Transport-Security`. To keep those headers, name them in the `security` options, in `vitehub()` or in the `vitehub` key of `nuxt.config.ts`:
-
-```diff
- security: {
--  headers: true,
-+  headers: {
-+    'Strict-Transport-Security': 'max-age=31536000; includeSubDomains',
-+    'X-Frame-Options': 'SAMEORIGIN',
-+    'Permissions-Policy': 'camera=(), geolocation=(), microphone=()',
-+  },
- },
-```
-
-An app that must send none of the default headers sets `security: { headers: false }`. Remove the `nosniff`, `Referrer-Policy`, and `Strict-Transport-Security` headers that your app sets by hand in `routeRules` or middleware, unless they use other values.
-
 Give model tools only the operations and scopes they need. Keep provider credentials in [Server Env](/docs/env). Before you turn on content capture, inspect logs and saved run content with realistic data. Tool output from your app can contain secrets even when provider credentials are redacted.
 
 ## Verify retries and shutdown

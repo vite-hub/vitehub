@@ -186,16 +186,6 @@ describe("Default Agent journal", () => {
     }
   })
 
-  it("rejects the old Console journal URL variable", () => {
-    vi.stubEnv("VITEHUB_CONSOLE_DATABASE_URL", "file:/var/lib/app/console.sqlite")
-    try {
-      expect(() => installAgentInvocations({ journal: { libsql, projectRoot: process.cwd() } })).toThrow(expect.objectContaining({ code: "AGENT_R1032", message: expect.stringContaining("VITEHUB_AGENT_INVOCATIONS_DATABASE_URL") }))
-    }
-    finally {
-      vi.unstubAllEnvs()
-    }
-  })
-
   it("reads an empty journal in the Console when the app turns journals off", async () => {
     installAgentInvocations({ default: false, journal: { projectRoot: process.cwd() } })
     const agent = defineAgent({ driver, name: "support" })
