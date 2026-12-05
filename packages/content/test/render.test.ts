@@ -40,9 +40,9 @@ async function setup(authorize: () => boolean = () => true) {
     .get("/moved", () => new Response(null, { status: 302, headers: { location: "/blog/hello" } }))
   const nitroApp = { fetch: (request: Request) => app.fetch(request) }
   defineContentPreviewPlugin(content)(nitroApp)
-  installContentRender((request) => {
+  installContentRender(async (request) => {
     requests.push(request)
-    return nitroApp.fetch(request)
+    return await nitroApp.fetch(request)
   })
   return { nitroApp, requests }
 }
