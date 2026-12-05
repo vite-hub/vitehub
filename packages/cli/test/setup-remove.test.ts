@@ -281,6 +281,36 @@ describe("vitehub remove", () => {
     expect(forced.json.nextSteps.join("\n")).toContain("server/queues/welcome.ts stayed because it differs from the starter")
   })
 
+  it("removes the unedited Content starter and gives back the original bytes", async () => {
+    const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig(`{ host: "node" }`) })
+    const original = await snapshot(root)
+    expect((await add(["content", "--no-install"], root)).exitCode).toBe(0)
+    expect(existsSync(join(root, "server/content.ts"))).toBe(true)
+
+    const { exitCode, json } = await remove(["content", "--yes", "--no-uninstall"], root)
+
+    expect(exitCode, JSON.stringify(json.error)).toBe(0)
+    expect(json.changes.map(change => [change.kind, change.path])).toEqual([["delete", "server/content.ts"]])
+    expect(await snapshot(root)).toEqual(original)
+  })
+
+  it("keeps an edited Content starter and refuses until --force", async () => {
+    const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig(`{ host: "node" }`) })
+    expect((await add(["content", "--no-install"], root)).exitCode).toBe(0)
+    const edited = `${await readFile(join(root, "server/content.ts"), "utf8")}// my posts\n`
+    await writeFile(join(root, "server/content.ts"), edited)
+
+    const refused = await remove(["content", "--yes", "--no-uninstall"], root)
+    expect(refused.exitCode).toBe(3)
+    expect(refused.json.error).toMatchObject({ code: "SETUP_FEATURE_IN_USE" })
+    expect(refused.json.references).toEqual([{ feature: "content", file: "server/content.ts" }])
+
+    const forced = await remove(["content", "--yes", "--no-uninstall", "--force"], root)
+    expect(forced.exitCode, JSON.stringify(forced.json.error)).toBe(0)
+    expect(forced.json.kept).toEqual([{ path: "server/content.ts", reason: "edited" }])
+    expect(await readFile(join(root, "server/content.ts"), "utf8")).toBe(edited)
+  })
+
   it("keeps an edited starter's imported packages with --force", async () => {
     const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig(`{ host: "cloudflare" }`) })
     const pm = fakePackageManager(root)

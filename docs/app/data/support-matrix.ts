@@ -251,6 +251,11 @@ const applicationFeatures: SupportMatrixGroup = {
       "The Console endpoint runs in the Nitro output of the selected host. The Console at console.vitehub.dev calls it with signed requests.",
       "Nitro routes",
     )),
+    featureRow("content", "Editable Markdown documents", cell(
+      "package",
+      "Content uses the Database and Blob selected for the deployment host.",
+      "Host database + Blob",
+    )),
     featureRow("env", "Typed variables and secrets", cell(
       "package",
       "Variables are validated at build and in the Nitro output of the selected host.",

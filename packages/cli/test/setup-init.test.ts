@@ -73,6 +73,20 @@ describe("vitehub init", () => {
     expect(result.json.stack).toEqual(status.json.stack)
   })
 
+  it("writes the Content starter for --features content and no content key", async () => {
+    const parent = await createProject()
+    const result = await init(["my-app", "--host", "node", "--features", "content", "--no-install", "--yes"], parent)
+    expect(result.exitCode, result.stdout).toBe(0)
+    const root = join(parent, "my-app")
+    const files = await snapshot(root)
+    expect(files["server/content.ts"]).toContain("defineContent({")
+    expect(files["server/content.ts"]).toContain('extends: cms')
+    expect(files["vite.config.ts"]).not.toMatch(/\bcontent\b/u)
+    expect(result.json.install.packages).toEqual(expect.arrayContaining(["@vite-hub/content", "@vite-hub/cms", "zod", "@vite-hub/database", "@vite-hub/workspace", "@vite-hub/blob"]))
+    const status = await runSetup<StatusResult>(["status", "--json"], root)
+    expect(status.json.features.find(item => item.id === "content")?.enabled).toBe("on")
+  })
+
   it("ignores every .env file of a new app except .env.example", async () => {
     const parent = await createProject()
     const result = await init(["my-app", "--host", "node", "--features", "kv", "--no-install", "--yes"], parent)

@@ -87,7 +87,7 @@ pnpm vitehub catalog --json
 pnpm vitehub status --json
 ```
 
-`catalog` lists every feature key of `vitehub({...})`, the packages that it needs, and how each host supports it: `native`, `explicit` (an option chooses the provider), or `unsupported`.
+`catalog` lists every feature of `vitehub add`, the packages that it needs, and how each host supports it: `native`, `explicit` (an option chooses the provider), or `unsupported`.
 
 `status` reads `package.json`, `vite.config.*`, or `nuxt.config.*` in the current folder and reports the items below. With `vitehub.lock`, it also lists each checkout folder with its local changes and conflicts, read by the installed Workspace package without calling the app; `--json` puts them in `checkouts`. See [Work on Workspace files in a local folder](/docs/cli/primitives#work-on-workspace-files-in-a-local-folder).
 
@@ -125,6 +125,8 @@ The host decides what `add` accepts. A feature that the host does not support ex
 Some host defaults build and run but keep state in one process. `nextSteps` names them, with the option that selects a durable driver. For example, Workspace on Vercel keeps files in memory until `BLOB_READ_WRITE_TOKEN` is set. A driver option that needs more packages, such as `blob.driver=s3`, adds them to the install.
 
 `vitehub add console` sets `console: true`, so the app takes only [signed calls](/docs/console/signed-requests). Add `--option console.authorize=server/console-authorize.ts` to limit who may use which section. `--option console.auth=false` takes calls without a signature, for development only.
+
+`vitehub add content` has no key in `vitehub({...})`: `server/content.ts` turns Content on. It writes that starter with no `--name`, and leaves an existing `content.*` file as it is. It installs `@vite-hub/content`, `@vite-hub/cms`, `zod`, and the packages of Database, Workspace, and Blob. Run `vitehub database generate` next, to write the migration for the Content tables. `vitehub remove content` deletes `server/content.ts` only while it equals the starter.
 
 Observability papercut reports require Agent and Console. The command collects their provider inputs before applying these options.
 
