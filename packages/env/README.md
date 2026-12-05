@@ -8,12 +8,12 @@
 
 `@vite-hub/env` declares environment values once, then generates typed public and server-oriented access plus untyped build-time replacements for Vite applications.
 
-Most applications install `vite-hub` and enable Env through the framework preset. Install this owner package directly when a library or focused Vite integration needs Env without the rest of ViteHub.
+Applications install `vite-hub`, which turns Env on and takes its options in `vitehub({ env })`. Install this owner package directly when a library needs Env without the rest of ViteHub.
 
 ## Install
 
 ```sh
-pnpm add @vite-hub/env
+pnpm add vite-hub @vite-hub/env
 pnpm add -D vite
 ```
 
@@ -29,13 +29,16 @@ pnpm add -D vite
 
 ```ts
 // vite.config.ts
-import { env, hubEnv } from "@vite-hub/env/vite";
+import { env } from "@vite-hub/env/vite";
+import { vitehub } from "vite-hub";
 import { defineConfig } from "vite";
 
 export default defineConfig({
-  plugins: [hubEnv({
-    public: {
-      appName: env({ default: "ViteHub App" }),
+  plugins: [vitehub({
+    env: {
+      public: {
+        appName: env({ default: "ViteHub App" }),
+      },
     },
   })],
 });
@@ -48,7 +51,7 @@ import { usePublicEnv } from "vite-hub/env";
 console.log(usePublicEnv().appName); // ViteHub App
 ```
 
-Run that file through the application's Vite dev or build pipeline. `hubEnv()` generates the stable `#vitehub/env/public` module and its field-level types; it is not a package import that plain Node resolves outside the configured application.
+Run that file through the application's Vite dev or build pipeline. Env generates the stable `#vitehub/env/public` module and its field-level types; it is not a package import that plain Node resolves outside the configured application.
 
 Add `.vitehub/types/**/*.d.ts` to the application's `tsconfig.json` `include` list when TypeScript should see the generated fields.
 
@@ -58,16 +61,19 @@ Declare a secret under `env.server`, then read it only from server code:
 
 ```ts
 // vite.config.ts
-import { env, hubEnv } from "@vite-hub/env/vite";
+import { env } from "@vite-hub/env/vite";
+import { vitehub } from "vite-hub";
 import { defineConfig } from "vite";
 
 export default defineConfig({
-  plugins: [hubEnv({
-    server: {
-      airtableToken: env({
-        secret: true,
-        source: env.source("AIRTABLE_TOKEN"),
-      }),
+  plugins: [vitehub({
+    env: {
+      server: {
+        airtableToken: env({
+          secret: true,
+          source: env.source("AIRTABLE_TOKEN"),
+        }),
+      },
     },
   })],
 });
@@ -237,11 +243,12 @@ The generated type is the schema output type. A secret keeps its `SecretEnv` wra
 Opt in with `envSchema()` when a committed `.env.example` should own variable names, types, requiredness, sensitivity, and defaults:
 
 ```ts
-import { envSchema, hubEnv } from "@vite-hub/env/vite";
+import { envSchema } from "@vite-hub/env/vite";
+import { vitehub } from "vite-hub";
 import { defineConfig } from "vite";
 
 export default defineConfig({
-  plugins: [hubEnv(envSchema(new URL("./.env.example", import.meta.url)))],
+  plugins: [vitehub({ env: envSchema(new URL("./.env.example", import.meta.url)) })],
 });
 ```
 
@@ -293,17 +300,20 @@ Use a read-only Env provider when application credentials live outside the host 
 
 ```ts
 // vite.config.ts
-import { env, hubEnv } from "@vite-hub/env/vite"
+import { env } from "@vite-hub/env/vite"
+import { vitehub } from "vite-hub"
 
 export default {
-  plugins: [hubEnv({
-    providers: { credentials: "./server/env/credentials.ts" },
-    server: {
-      gatewayKey: env({ secret: true }),
-      githubToken: env({
-        secret: true,
-        source: env.provider("credentials", "github/token"),
-      }),
+  plugins: [vitehub({
+    env: {
+      providers: { credentials: "./server/env/credentials.ts" },
+      server: {
+        gatewayKey: env({ secret: true }),
+        githubToken: env({
+          secret: true,
+          source: env.provider("credentials", "github/token"),
+        }),
+      },
     },
   })],
 }
@@ -368,11 +378,11 @@ Each `EnvErrorCode` owns a public message and a bounded details shape. Source de
 
 ## Generated modules
 
-Use `hubEnv()` in Vite to resolve public/build env, generate the Public Env and Server Env that `usePublicEnv()` and `useServerEnv()` read, and keep environment declarations close to the app config. Runtime secrets are read from the host environment at request time and are wrapped in `SecretEnv` until explicitly unsealed.
+`vitehub({ env })` resolves public/build env, generates the Public Env and Server Env that `usePublicEnv()` and `useServerEnv()` read, and keeps environment declarations close to the app config. `@vite-hub/env/vite` exports `hubEnv()`, the plugin that it adds. It is for `vitehub()` and library authors. An app that adds it to `plugins` gets Doctor rule [VHUB0040](https://vitehub.dev/docs/reference/doctor-rules#vhub0040). Runtime secrets are read from the host environment at request time and are wrapped in `SecretEnv` until explicitly unsealed.
 
-`hubEnv()` writes generated env runtime modules to `.vitehub/env/` and generated env types to `.vitehub/types/env.d.ts`. Add `.vitehub/types/**/*.d.ts` to your `tsconfig.json` include list when TypeScript should see app-specific Public Env and Server Env fields.
+Env writes generated env runtime modules to `.vitehub/env/` and generated env types to `.vitehub/types/env.d.ts`. Add `.vitehub/types/**/*.d.ts` to your `tsconfig.json` include list when TypeScript should see app-specific Public Env and Server Env fields.
 
-For hosts that do not consume Vite plugin aliases directly, compose the generated modules explicitly:
+A custom host that does not consume Vite plugin aliases composes the generated modules itself, with `hubEnv()` as a Vite plugin:
 
 ```ts
 import { createEnvImportAliases, createEnvTypeScriptPaths, hubEnv } from "@vite-hub/env/vite";
@@ -414,7 +424,7 @@ Read the complete [Env guide](https://vitehub.dev/docs/env), the [host support m
 
 `describeServerEnv()` from `@vite-hub/env` returns declaration metadata without reading host values or calling providers. It includes the declaration path, the `names` an env declaration reads in read order (the canonical name first unless `canonical: false` or `prefix: false` turns it off, then the `env.source()` names or the unprefixed path name), source kind, provider alias, secret and required flags, default presence, and the parsed value type. Values, defaults and provider storage keys are omitted. Use `inspectServerEnv()` only when a status check that loads providers is intended. Its entries have every `describeServerEnv()` field, so one call gives a setup page the description, secret and required flags, and the status. They add the `name` that supplied an env value and `available`, `defaulted`, `missing`, `invalid`, or `error` status, and never include values. Env entries also report `via: "canonical" | "conventional"` and `conflict: true` when the canonical and a conventional name hold different values. `isBlockingServerEnvEntry(entry)` from `@vite-hub/env` returns `true` when the entry makes `loadServerEnv()` fail.
 
-`hubEnv()` contributes two CLI commands:
+Env contributes two CLI commands:
 
 ```bash
 vitehub env list [--stage <name>] [--json]
@@ -423,7 +433,7 @@ vitehub env check [--stage <name>] [--json]
 
 Both commands load the Vite config in the selected stage mode, including `.env.<stage>` files, with process environment values taking precedence. They list each declared variable with status, source, required, and secret flags. `--json` also lists the host variable `names` of each env declaration. Values are never printed. `env check` exits with `1` when `loadServerEnv()` would fail. A server that `vitehub()` builds logs one `ENV_SERVER_VALUES_MISSING` warning at start (on Cloudflare, at the first request of each isolate) that names each required env-backed value with no value and no default. It does not stop the server and does not read provider values.
 
-`hubEnv()` also contributes the `env.inspect` operation. It asks the running app, not a local stage, so the CLI and the Console can check that a deployed app has its env. It answers on the signed `POST /_vitehub/rpc` endpoint like every other operation, and needs the `env` Console section (`env:read` is enough).
+Env also contributes the `env.inspect` operation. It asks the running app, not a local stage, so the CLI and the Console can check that a deployed app has its env. It answers on the signed `POST /_vitehub/rpc` endpoint like every other operation, and needs the `env` Console section (`env:read` is enough).
 
 ```bash
 vitehub env list --url https://my-app.example.com

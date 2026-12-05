@@ -31,13 +31,13 @@ export default defineConfig({
 import { defineSchedule } from "vite-hub/schedule";
 ```
 
-Install the owner package directly when a library or custom integration needs Schedule without the framework distribution.
+Install the owner package directly when a library needs Schedule without the framework distribution.
 
 ```sh
 pnpm add @vite-hub/schedule
 ```
 
-Direct integrations use `@vite-hub/schedule`, `@vite-hub/schedule/runtime`, and `@vite-hub/schedule/vite`. Add Vite when the project uses `hubSchedule()`. Add `@vite-hub/kv` when using the KV Schedule Run store through `@vite-hub/schedule/runtime/kv` or the generated Process Runtime. Static Schedule Definitions, memory stores, and custom `ScheduleKVStorage` implementations do not require KV.
+Direct integrations use `@vite-hub/schedule`, `@vite-hub/schedule/runtime`, and `@vite-hub/schedule/vite`. The last one exports `hubSchedule()`, the plugin that `vitehub({ schedule })` adds. It is for `vitehub()` and library authors. An app that adds it to `plugins` gets Doctor rule [VHUB0040](https://vitehub.dev/docs/reference/doctor-rules#vhub0040). Add `@vite-hub/kv` when using the KV Schedule Run store through `@vite-hub/schedule/runtime/kv` or the generated Process Runtime. Static Schedule Definitions, memory stores, and custom `ScheduleKVStorage` implementations do not require KV.
 
 Both packages require Node.js 24.15 or newer.
 
@@ -75,15 +75,15 @@ The example uses the default in-memory Schedule Run store. It proves the handler
 
 ## Discover a static schedule
 
-Register the direct owner-package integration in Vite.
+Turn Schedule on in `vitehub()`.
 
 ```ts
 // vite.config.ts
-import { hubSchedule } from "@vite-hub/schedule/vite";
+import { vitehub } from "vite-hub";
 import { defineConfig } from "vite";
 
 export default defineConfig({
-  plugins: [hubSchedule()],
+  plugins: [vitehub({ schedule: true })],
 });
 ```
 
@@ -170,20 +170,22 @@ Vercel, Netlify, and Deno do not supply a scheduled timestamp to these entries. 
 
 ## Run schedules in the server process
 
-The generated Process Runtime runs each Static Schedule Definition on its cron inside the Node.js process. It records Schedule Runs in the default KV store configured by `hubKV()`. Use it on long-lived servers, one or more. `vitehub({ host: "node", schedule: true })` turns it on for you. With `hubSchedule()` alone, set `runtime`:
+The generated Process Runtime runs each Static Schedule Definition on its cron inside the Node.js process. It records Schedule Runs in the default KV store. Use it on long-lived servers, one or more. `vitehub({ host: "node", schedule: true })` turns it on for you. To set its options, pass `runtime`:
 
 ```ts
-import { hubKV } from "@vite-hub/kv/vite";
-import { hubSchedule } from "@vite-hub/schedule/vite";
+import { vitehub } from "vite-hub";
 import { defineConfig } from "vite";
 
 export default defineConfig({
   plugins: [
-    hubKV(),
-    hubSchedule({
-      runtime: {
-        driver: "process",
-        prefix: "my-app:schedule",
+    vitehub({
+      host: "node",
+      kv: true,
+      schedule: {
+        runtime: {
+          driver: "process",
+          prefix: "my-app:schedule",
+        },
       },
     }),
   ],
@@ -256,9 +258,9 @@ The KV store starts the `retention` TTL after a run finishes and a newer run of 
 ```ts
 import { createKVScheduleRunStore } from "@vite-hub/schedule/runtime"
 import { scheduleKVStorage } from "@vite-hub/schedule/runtime/kv"
-import { hubSchedule } from "@vite-hub/schedule/vite"
+import { vitehub } from "vite-hub"
 
-hubSchedule({ retention: "7 days", runtime: { driver: "process" } })
+vitehub({ schedule: { retention: "7 days", runtime: { driver: "process" } } })
 createKVScheduleRunStore({ kvStore: scheduleKVStorage, retention: "7 days" })
 ```
 
@@ -270,7 +272,7 @@ When upgrading an existing shared KV store to retention, stop all old Schedule p
 
 ## Run and inspect schedules
 
-`hubSchedule()` contributes the `schedule.runs`, `schedule.attempts`, `schedule.run`, `schedule.list`, `schedule.start`, and `schedule.cancel` operations. They are the `vitehub schedule runs list [id] [--limit <n>]`, `runs get <runId>`, `run <name>`, `list [name]`, `start <name>`, and `cancel <id>` commands, and the Console runs them too. Each command accepts `--json` and `--url`. Without `--url` the command calls the dev server of the project, whose Nitro runtime owns the same stores and registry as the running app.
+Schedule contributes the `schedule.runs`, `schedule.attempts`, `schedule.run`, `schedule.list`, `schedule.start`, and `schedule.cancel` operations. They are the `vitehub schedule runs list [id] [--limit <n>]`, `runs get <runId>`, `run <name>`, `list [name]`, `start <name>`, and `cancel <id>` commands, and the Console runs them too. Each command accepts `--json` and `--url`. Without `--url` the command calls the dev server of the project, whose Nitro runtime owns the same stores and registry as the running app.
 
 Every Static Schedule Definition can run on demand with `vitehub schedule run <name>`. Set `manual: false` to allow only its cron. The name is the discovered schedule file name. Add `--url <app-url>` to run it on a deployment that enables `console.invoke`. The command signs the call with `VITEHUB_CONSOLE_PRIVATE_KEY_<NAME>`, so a CI job needs only that secret. `vitehub secret console-key ci` prints a new key pair. Server code can call `runSchedule(name)` from `@vite-hub/schedule`. It reads the generated registry and returns `[error, run]`. A failed handler gives a run with `status: "failed"`. An invalid `scheduledAt` or a failed run store gives `error`. An unknown name or a Definition with `manual: false` throws. Each manual run gets a new `srun_manual_` id.
 

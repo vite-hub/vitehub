@@ -13,7 +13,6 @@ const spec: CodeResultSpec = {
   ],
   "config": {
     "nuxt": "export default defineNuxtConfig({\n  modules: ['vite-hub/nuxt'],\n  vitehub: { logs: { source: './server/logs.ts' } },\n  $development: {\n    vitehub: { logs: true },\n  },\n})",
-    "nitro": "import { nitro } from 'nitro/vite'\nimport { defineConfig } from 'vite'\nimport { vitehub } from 'vite-hub'\n\nexport default defineConfig(({ command }) => ({\n  plugins: [\n    vitehub({\n      logs: command === 'serve' ? true : { source: './server/logs.ts' },\n    }),\n    nitro(),\n  ],\n}))",
     "vite": "import { defineConfig } from 'vite'\nimport { vitehub } from 'vite-hub'\n\nexport default defineConfig(({ command }) => ({\n  plugins: [\n    vitehub({\n      logs: command === 'serve' ? true : { source: './server/logs.ts' },\n    }),\n  ],\n}))"
   },
   "code": [

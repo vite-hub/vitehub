@@ -13,7 +13,6 @@ const spec: CodeResultSpec = {
   ],
   "config": {
     "nuxt": "export default defineNuxtConfig({\n  modules: ['vite-hub/nuxt'],\n  vitehub: {\n    host: 'node',\n    // On Node, files are saved in .vitehub/data/blob\n    blob: true,\n  },\n})",
-    "nitro": "import { nitro } from 'nitro/vite'\nimport { defineConfig } from 'vite'\nimport { vitehub } from 'vite-hub'\n\nexport default defineConfig({\n  plugins: [\n    vitehub({\n      host: 'node',\n      // On Node, files are saved in .vitehub/data/blob\n      blob: true,\n    }),\n    nitro(),\n  ],\n})",
     "vite": "import { defineConfig } from 'vite'\nimport { vitehub } from 'vite-hub'\n\nexport default defineConfig({\n  plugins: [\n    vitehub({\n      host: 'node',\n      // On Node, files are saved in .vitehub/data/blob\n      blob: true,\n    }),\n  ],\n})"
   },
   "code": [

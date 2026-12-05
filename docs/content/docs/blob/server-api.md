@@ -16,7 +16,7 @@ icon: i-lucide-code-2
 | `responsiveImage`, `parseImageVariant`, `imageVariantUrl`, `probeImage` from `vite-hub/blob/media` | Image helpers that also run in the browser. `vite-hub/blob` re-exports them. |
 | `detectContentType` from `vite-hub/blob`, or from `vite-hub/blob/client` in browser code | Classify common image and PDF signatures before storage. |
 | `ensureBlob` from `vite-hub/blob` | Validate upload size and content type. |
-| `hubBlob` from `@vite-hub/blob/vite` | Register Blob runtime config and its Nitro plugin. |
+| `hubBlob` from `@vite-hub/blob/vite` | The plugin that `vitehub({ blob })` adds, for `vitehub()` and library authors. It registers Blob runtime config and its Nitro plugin. |
 | `resolveBlobViteConfig` from `@vite-hub/blob/vite` | Resolve Blob runtime config yourself. |
 | `@vite-hub/blob/drivers/*` | Provider-specific driver modules. |
 
@@ -495,7 +495,7 @@ ViteHub does not set CORS when it provisions a bucket. The Vercel Blob API and
 the signed links of `fs` stores need no CORS rule.
 
 The client for any framework is `uploadFiles(apiBase, files, { direct: true })`
-from `@vite-hub/blob/client`. Pass `onProgress` to get the progress of the
+from `vite-hub/blob/client`. Pass `onProgress` to get the progress of the
 `PUT` requests from 0 to 100.
 
 ## Multipart uploads
@@ -601,7 +601,7 @@ if (completeError) throw completeError
 | `cloudflare` | R2 multipart upload | Requires the R2 binding. The HTTP fallback has no multipart support. |
 | `vercel` | Vercel multipart upload | The upload ID encodes the Vercel key. Access always comes from the store config. `abort()` does nothing. Vercel discards unfinished uploads. |
 
-The client for any framework is `@vite-hub/blob/client`, with `uploadFiles()`
+The client for any framework is `vite-hub/blob/client`, with `uploadFiles()`
 and `createMultipartUploader()`. The Vue composables use it. Pass `onProgress`
 to `uploadFiles()` to get progress from 0 to 100. The files then go through
 XMLHttpRequest, because `fetch` cannot report progress. With progress, the
