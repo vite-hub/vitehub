@@ -132,7 +132,7 @@ describe("Blob + Database Store on PGlite", () => {
 
   it("registers more objects than can fit in one parameter per column", async () => {
     const index = postgresHistoryIndex(await migratedDatabase())
-    const workspace = await index.claim("handbook", undefined)
+    const workspace = await index.claim("handbook")
     const objects = Array.from({ length: 22_000 }, (_, item) => {
       const digest = item.toString(16).padStart(64, "0")
       return { digest, key: `${digest}-generation`, size: 1 }

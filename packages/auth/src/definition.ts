@@ -31,12 +31,6 @@ function validateAuthDatabase(value: unknown): void {
   throw authErrorDiagnostics.AUTH_C0021({ message: "`defineAuth()` database must be `authDatabase()` from `vite-hub/auth/database` or `\"memory\"`. `true` and `{ name }` do not create storage. Return another Better Auth adapter from the Definition callback." })
 }
 
-/** `runtime` was a second way to resolve options. Its shallow merge replaced whole objects such as `advanced`. */
-export function assertNoRuntimeOption(options: object): void {
-  if (!Object.hasOwn(options, "runtime")) return
-  throw authErrorDiagnostics.AUTH_C0039({ message: "`defineAuth()` no longer takes `runtime`. Pass one callback that returns all options, so no option replaces another." })
-}
-
 function validateAuthSecondaryStorage(value: unknown): void {
   if (typeof value === "undefined") return
   throw authErrorDiagnostics.AUTH_C0024({ message: "`defineAuth()` secondaryStorage takes only a Better Auth adapter, from the Definition callback. `true` and `{ store }` do not create storage." })
@@ -69,7 +63,6 @@ function validateAuthSignIn(value: string | AuthSignInConfiguration | undefined)
   }
 
   validateStringValue(value.provider, "access.signIn.provider")
-  if ("callbackURL" in value) throw authErrorDiagnostics.AUTH_SIGN_IN_CALLBACK_URL_MOVED()
   if (typeof value.errorCallbackURL !== "undefined") validateStringValue(value.errorCallbackURL, "access.signIn.errorCallbackURL")
   if (typeof value.requestSignUp !== "undefined" && typeof value.requestSignUp !== "boolean") {
     throw authErrorDiagnostics.AUTH_C0029({ message: "`defineAuth()` access.signIn.requestSignUp must be a boolean." })
@@ -206,8 +199,6 @@ function defineAuthOptions(
   if (typeof viteHubOptions.route !== "undefined" && viteHubOptions.route !== false) {
     throw authErrorDiagnostics.AUTH_C0038({ message: "`defineAuth()` route can only be `false` when provided." })
   }
-
-  assertNoRuntimeOption(options)
 
   if (typeof viteHubOptions.basePath !== "undefined") {
     if (typeof viteHubOptions.basePath !== "string") {

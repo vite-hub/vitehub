@@ -7,9 +7,6 @@ export const cmsGitHubOptions = ["repo", "branch", "draftBranch", "root", "publi
 /** Every option of the `cms` preset. */
 export const cmsOptionKeys: readonly string[] = ["roles", ...cmsNameOptions, "store", ...cmsGitHubOptions]
 
-/** Why the removed `access` option fails, worded to complete `Content cms preset ...`. */
-export const cmsRenamedAccessProblem = "option \"access\" was renamed. Replace `access: \"roles\"` with `roles: true`."
-
 export const cmsStores = ["blob-database", "github"] as const
 export const cmsPublishModes = ["commit", "pr"] as const
 

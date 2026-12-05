@@ -372,10 +372,6 @@ export const databaseErrorDiagnostics = /*#__PURE__*/ defineErrors({
     },
 
     // Definition errors. `defineDatabase()` throws them.
-    DATABASE_DRIZZLE_OPTION_REMOVED: {
-      why: "`defineDatabase()` has no `drizzle` option. Drizzle 1.0 removed the database `casing` option.",
-      fix: "Remove `drizzle`. To map camelCase keys to snake_case columns, declare each table with `snakeCase.table()` from `drizzle-orm/sqlite-core` or `drizzle-orm/pg-core`.",
-    },
     DATABASE_INVALID_DIALECT: {
       why: ({ file }: { file?: string }) => file
         ? `The Database Definition "${file}" must set \`dialect\` to the string literal "sqlite" or "postgresql".`
@@ -466,12 +462,6 @@ export const databaseErrorDiagnostics = /*#__PURE__*/ defineErrors({
       why: ({ database, files, table }: { database: string, files: readonly string[], table: string }) => `More than one Nuxt layer declares the table "${table}" in the database "${database}":${fileList(files)}`,
       fix: "Rename one table, or declare the table in the application definition to replace both.",
     },
-    DATABASE_LEGACY_CONFIG_FILE: {
-      why: ({ file, name }: { file: string, name: string }) => name === "default"
-        ? `"${file}" uses the former Database file layout. The \`default\` Database is now \`server/databases/default.ts\` or \`server/databases/default/index.ts\`, with its migrations in \`server/databases/default/migrations/\`.`
-        : `"${file}" uses the former Database file layout. The Database "${name}" is now \`server/databases/${name}.ts\` or \`server/databases/${name}/index.ts\`.`,
-      fix: "Move `config.ts` to `<name>/index.ts`, move the migrations of the default Database to `server/databases/default/migrations/`, and update the imports.",
-    },
     DATABASE_MISSING_D1_RESOURCE: {
       why: describeMissingD1Resource,
       fix: (problem: MissingD1Resource) => {
@@ -531,12 +521,8 @@ export const databaseErrorDiagnostics = /*#__PURE__*/ defineErrors({
       fix: "Read `error.cause` for the import error, and fix the module. `vitehub database generate` needs every schema module to load.",
     },
     DATABASE_UNKNOWN_DRIVER: {
-      why: ({ driver }: { driver: string }) => driver === "\"d1\""
-        ? "`database.driver` is \"d1\". ViteHub renamed this driver to \"cloudflare\", and it does not read \"d1\"."
-        : `\`database.driver\` ${driver} is not a Database driver. The only driver of the \`database\` option is "cloudflare".`,
-      fix: ({ driver }: { driver: string }) => driver === "\"d1\""
-        ? "Set `database: { driver: \"cloudflare\" }`."
-        : "Set `database.driver` to \"cloudflare\" for Cloudflare D1, or remove it. On `host: \"cloudflare\"`, ViteHub uses D1 without it. Set Postgres drivers in the Database Definition.",
+      why: ({ driver }: { driver: string }) => `\`database.driver\` ${driver} is not a Database driver. The only driver of the \`database\` option is "cloudflare".`,
+      fix: "Set `database.driver` to \"cloudflare\" for Cloudflare D1, or remove it. On `host: \"cloudflare\"`, ViteHub uses D1 without it. Set Postgres drivers in the Database Definition.",
     },
     DATABASE_WRANGLER_BINDING_CONFLICT: {
       why: ({ binding, field, generated, project, scope }: { binding: string, field: string, generated: string, project: string, scope: string }) => `The D1 binding "${binding}"${scope} is declared by ViteHub and by the project's Wrangler config with a different ${field}: ${JSON.stringify(generated)} and ${JSON.stringify(project)}.`,

@@ -613,7 +613,7 @@ When a listed account signs in, or is linked to a user, the user gets the first 
 
 On Cloudflare, store it as a Worker variable or secret, for example `pnpm exec wrangler secret put VITEHUB_ADMINS`. Without `admin()` in `plugins`, Auth fails with `AUTH_C0051`.
 
-An email entry, such as `ada@example.com`, matches only a verified email. An email and password sign-up does not prove that the person owns the email, so the user gets the role when they open the verification link of [`emailVerification`](https://www.better-auth.com/docs/concepts/email#email-verification), or sign in with a provider that verified the email. Write the email without a prefix: `email:ada@example.com` fails with `AUTH_C0058`. The removed `VITEHUB_ADMIN_EMAILS` fails with `AUTH_C0057`.
+An email entry, such as `ada@example.com`, matches only a verified email. An email and password sign-up does not prove that the person owns the email, so the user gets the role when they open the verification link of [`emailVerification`](https://www.better-auth.com/docs/concepts/email#email-verification), or sign in with a provider that verified the email. Write the email without a prefix: `email:ada@example.com` fails with `AUTH_C0058`.
 
 ```bash [Terminal]
 VITEHUB_ADMINS=github:22072217,ada@example.com pnpm dev

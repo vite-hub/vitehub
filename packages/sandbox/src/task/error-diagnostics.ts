@@ -100,10 +100,6 @@ export const sandboxTaskErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       ...dynamicError,
       fix: "Install TypeScript in the app, for example with `pnpm add -D typescript`.",
     },
-    SANDBOX_TASK_C0014: {
-      ...dynamicError,
-      fix: "Rename `run` to `handler`: `defineSandboxTask({ handler })`.",
-    },
     SANDBOX_TASK_R0052: { ...dynamicError, fix: "Pass the Sandbox Task name to `resolveSandboxTaskRunner()`, for example `resolveSandboxTaskRunner(\"release-notes\")`." },
     SANDBOX_TASK_R0053: { ...dynamicError, fix: "Use the name of a Definition in `server/sandbox-tasks/` or of a `*.sandbox-task.ts` file. If the message says that Sandbox Tasks are not enabled, set `sandboxTask: true` in the ViteHub config." },
     SANDBOX_TASK_R0054: { ...dynamicError, fix: "Build the app again, so that ViteHub writes a valid bundle for the Sandbox Task that the message names." },
@@ -175,10 +171,6 @@ export const sandboxTaskErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ timeout }: { timeout: number }) => `[vitehub] The Sandbox did not install the packages of the Sandbox Task within ${timeout / 60_000} minutes. The package install does not count against the task \`timeout\`.`,
       data: ({ timeout }: { timeout: number }) => ({ timeout }),
       fix: "Check that the Sandbox can reach the npm registry, and that the install works in a clean copy of the package with the lockfile. Remove dependencies that the task does not need, or set `project: false` in `defineSandboxTask()` so that ViteHub bundles the task and installs nothing.",
-    },
-    SANDBOX_TASK_RENAMED_PROVIDER_KEY: {
-      why: ({ value }: { value: string }) => `\`sandboxTask.provider\` is ${value}. ViteHub renamed this key to \`driver\`, and it does not read \`provider\`, so the Sandbox Task would not use the driver you chose.`,
-      fix: ({ value }: { value: string }) => `Set \`sandboxTask: { driver: ${value} }\`.`,
     },
     SANDBOX_TASK_SIZE_INVALID: {
       why: ({ key, value }: { key: string, value: string }) => `[vitehub] Sandbox Task option ${key} must be a positive number${key === 'maxInstances' ? ' and a whole number' : ''}. Received ${value}.`,

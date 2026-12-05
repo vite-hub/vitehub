@@ -601,10 +601,6 @@ async function runDrizzleKit(
   reset?: { database: string, drop: () => Promise<number> },
   getAlias?: () => Record<string, string> | undefined,
 ): Promise<number> {
-  if (feature === "generate" && args.includes("--non-interactive")) {
-    context.stderr.write("[vitehub] --non-interactive was removed. Without a terminal, or with CI set, `vitehub database generate` never asks. Run it with CI=1 to never ask in a terminal.\n")
-    return 1
-  }
   const schemaSnapshot = feature === "generate" && args.includes("--schema-snapshot")
   if (schemaSnapshot && !args.includes("--custom")) {
     context.stderr.write("[vitehub] --schema-snapshot works only with --custom. A migration without --custom already writes the snapshot of the current Database Definitions.\n")

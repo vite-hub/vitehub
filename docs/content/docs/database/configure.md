@@ -28,7 +28,6 @@ export default defineDatabase({
 - `schema` can be a literal, an imported object, a namespace import, or a spread. Migrations cover every table and view in it.
 - The schema keys `schema`, `relations`, and `default` are reserved.
 - Vite and Nuxt aliases work, through `.vitehub/database/tsconfig.json` for drizzle-kit. If an import still fails, dev and builds warn and read a literal `schema`, but `generate` fails, so it never drops a table.
-- Legacy `config.ts` files fail with `DATABASE_LEGACY_CONFIG_FILE`. Move each one to `server/databases/<name>.ts` or `server/databases/<name>/index.ts`.
 
 ### Query related tables
 
@@ -93,7 +92,7 @@ export default defineDatabase({
 })
 ```
 
-Postgres imports it from `drizzle-orm/pg-core`. A `drizzle` option throws `DATABASE_DRIZZLE_OPTION_REMOVED`.
+Postgres imports it from `drizzle-orm/pg-core`.
 
 ## Named databases
 

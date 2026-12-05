@@ -80,8 +80,6 @@ describe("reading the cms preset from server/content.ts", () => {
     ].join("\n"))).toEqual({ file, options: { roles: true } })
     expect(() => read("import { defineContent } from 'vite-hub/content'\nimport cms from 'vite-hub/cms'\nexport default defineContent({ extends: [cms, { roles: false }] })"))
       .toThrow('cms preset option "roles" must be a `true` literal')
-    expect(() => read("import { defineContent } from 'vite-hub/content'\nimport cms from 'vite-hub/cms'\nexport default defineContent({ extends: [cms, { access: 'roles' }] })"))
-      .toThrow("Replace `access: \"roles\"` with `roles: true`.")
     expect(read([
       "import { defineContent } from 'vite-hub/content'",
       "import cms from 'vite-hub/cms'",
