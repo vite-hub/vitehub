@@ -276,6 +276,12 @@ export interface QueueRetries {
 export interface QueueDefinitionOptions {
   cache?: boolean
   callbackOptions?: VercelQueueCallbackOptions
+  /**
+   * The most jobs of this queue that run at the same time, a whole number of 1 or more. On Cloudflare and Vercel the
+   * limit holds for the whole deployment. On local and postgres it holds per server process. Unset: the host default
+   * on Cloudflare and Vercel, `1` on local and postgres. Write it as a number literal, because the build reads it from
+   * the file to configure the Cloudflare consumer and the Vercel trigger.
+   */
   concurrency?: number
   /**
    * Cloudflare: the most messages in one batch, from 1 to 100. Cloudflare's default is 10. Write it as a number literal,

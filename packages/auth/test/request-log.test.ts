@@ -1,5 +1,6 @@
 import { DatabaseSync } from "node:sqlite"
 
+import { createAuthMiddleware } from "better-auth/api"
 import { memoryAdapter } from "better-auth/adapters/memory"
 import { createRequestLogger, initLogger } from "evlog"
 import { afterEach, describe, expect, it, vi } from "vitest"
@@ -209,6 +210,28 @@ describe("Auth outcomes on the request's wide event", () => {
 
     expect(response).toBeInstanceOf(Response)
     expect(authFields(log)).toEqual([{ outcome: "refused", status: 401, code: "SIGNED_OUT" }])
+  })
+
+  it("names the signed-in user on the wide event of a guarded route, and reads no session for another route", async () => {
+    const reads = vi.fn()
+    const countReads = { id: "count-reads", hooks: { before: [{ matcher: (ctx: { path?: string }) => ctx.path === "/get-session", handler: createAuthMiddleware(async () => { reads() }) }] } }
+    const definition = createDefinition({ plugins: [countReads] })
+    const signUp = await handleAuthRequest(definition, post("/api/auth/sign-up/email", { ...credentials, name: "Ada" }))
+    const { user } = await signUp.json() as { user: { id: string } }
+    const cookie = signUp.headers.getSetCookie().map(value => value.split(";")[0]).join("; ")
+
+    const guarded = evlogLogger()
+    reads.mockClear()
+    const result = await withAuth(() => "orders", definition)(event("/api/orders", { headers: { cookie } }, guarded))
+    expect(result).toBe("orders")
+    expect(reads).toHaveBeenCalledTimes(1)
+    expect(guarded.set.mock.calls).toEqual([[{ user: { id: user.id } }]])
+
+    const plain = evlogLogger()
+    reads.mockClear()
+    event("/api/health", { headers: { cookie } }, plain)
+    expect(reads).not.toHaveBeenCalled()
+    expect(plain.set).not.toHaveBeenCalled()
   })
 
   it("sets the OAuth error of a refused token request as its code", async () => {

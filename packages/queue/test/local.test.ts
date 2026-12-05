@@ -554,12 +554,15 @@ describe("local queue inspection", () => {
   })
 
   it("lists the storage, its durability, and the job counts", async () => {
-    install({ digest: { handler: async () => {} }, welcome: { handler: async () => {} } })
+    install({ digest: { handler: async () => {} }, welcome: { concurrency: 3, handler: async () => {} } })
     await dynamicQueue.send("welcome", {}, { delay: "1m" })
 
     await expect(listQueues()).resolves.toEqual({
       provider: "local",
-      queues: [{ dead: 0, name: "digest", pending: 0, running: 0 }, { dead: 0, name: "welcome", pending: 1, running: 0 }],
+      queues: [
+        { concurrency: { limit: 1, scope: "process" }, dead: 0, name: "digest", pending: 0, running: 0 },
+        { concurrency: { limit: 3, scope: "process" }, dead: 0, name: "welcome", pending: 1, running: 0 },
+      ],
       storage: { base, deadLimit: 100, durability: "single-host" },
     })
   })
@@ -969,5 +972,40 @@ describe("local queue delivery with hosted provider rules", () => {
     expect(causeMessage(range)).toBe("Vercel accepts a `retention` from 60 to 604800 seconds, got 30 seconds.")
     const [unsupported] = await client.send({}, { contentType: "json" })
     expect(unsupported).toMatchObject({ code: "QUEUE_UNSUPPORTED_OPTION", why: "The vercel queue provider does not support the enqueue option `contentType`." })
+  })
+
+  it.each([undefined, "10s"] as const)("expires a Vercel job waiting for a delivery slot (delay: %s)", async (delay) => {
+    const entered = gate()
+    const blocked = gate()
+    const handler = vi.fn(async () => {
+      entered.release()
+      await blocked.promise
+    })
+    const engine = rulesEngine("vercel", { welcome: { handler } })
+    const client = createLocalQueueClient(engine, "welcome")
+    const [startError, running] = await client.send({})
+    expect(startError).toBeUndefined()
+    await entered.promise
+
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] })
+    try {
+      const options = { delay, idempotencyKey: "waiting", retention: "1m" } as const
+      const [sendError, waiting] = await client.send({}, options)
+      expect(sendError).toBeUndefined()
+      await vi.advanceTimersByTimeAsync(60_000)
+
+      await engine.enqueue("welcome", [{ delaySeconds: 120, id: "unrelated", payload: null }])
+      const [resendError, replacement] = await client.send({}, options)
+      expect(resendError).toBeUndefined()
+      expect(replacement?.messageId).not.toBe(waiting!.messageId)
+      expect(await engine.job(waiting!.messageId!)).toMatchObject({ attempts: 0, state: "dead" })
+      expect(handler).toHaveBeenCalledTimes(1)
+    }
+    finally {
+      engine.close()
+      vi.useRealTimers()
+      blocked.release()
+      await vi.waitFor(async () => expect(await engine.job(running!.messageId!)).toBeUndefined())
+    }
   })
 })

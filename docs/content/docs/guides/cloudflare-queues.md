@@ -132,7 +132,9 @@ export default defineQueue<{ email: string }>({
 })
 ```
 
-`concurrency` sets how many batches run at once. The default is `1`. See [Queue Definition options](/docs/queue/configure#queue-definition-options) and [Handle failures](/docs/queue/server-api#handle-failures).
+`concurrency: 5` lets at most 5 jobs of this queue run at once in the deployment. The build gives the queue one consumer (`max_concurrency: 1`), and that consumer runs up to 5 jobs of a batch at the same time. Without `concurrency`, Cloudflare scales consumers up by itself, and each consumer runs the jobs of its batch one by one. See [Queue Definition options](/docs/queue/configure#queue-definition-options) and [Handle failures](/docs/queue/server-api#handle-failures).
+
+Wrangler does not inherit the top-level `queues` config in named environments. If you deploy with `wrangler deploy --env staging`, set `max_concurrency: 1` on the consumer in `env.staging.queues.consumers`. If you attach the consumer outside the generated Wrangler config, set its maximum concurrency to 1 where you manage it. Without this setting on the deployed consumer, `concurrency` limits jobs per batch, not per deployment.
 
 ## How to use Cloudflare Queues locally
 
@@ -218,6 +220,6 @@ The queue file and route stay the same. To move to Vercel Queues:
 1. Change `host: 'cloudflare'` to `host: 'vercel'`.
 2. Install `@vercel/queue`.
 3. Remove `contentType` from `sendQueue()` calls. Vercel returns `QUEUE_UNSUPPORTED_OPTION` for it.
-4. Replace `onError` with `callbackOptions.retry`, which returns `{ acknowledge: true }`, `{ afterSeconds }`, or `undefined`. `concurrency` applies only to Cloudflare.
+4. Replace `onError` with `callbackOptions.retry`, which returns `{ acknowledge: true }`, `{ afterSeconds }`, or `undefined`. `concurrency` stays the same: on Vercel it sets `maxConcurrency` on the trigger.
 
 See [Vercel Queues](/docs/guides/vercel-queues) for all steps. Self-hosted Node uses the local driver. Deno has no Queue Provider. See [Queue hosts](/docs/queue/hosts) and the [runtime and host support matrix](/docs/frameworks-hosts/support-matrix).

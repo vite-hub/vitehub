@@ -402,6 +402,7 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
     mergeNitroCloudflareD1Bindings()
     installNitroPostgresRequestScope()
     installNitroRequestStats()
+    installNitroDevRegistry()
     installNitroMigrateOnStart()
     installNitroPostgresShutdown()
     updateMigrateOnDeploy?.()

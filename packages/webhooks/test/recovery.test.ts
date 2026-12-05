@@ -71,7 +71,7 @@ it("keeps a stale claim from marking a newer revision sent", async () => {
   }
 })
 
-it.fails("leaves a wake or a final state after the Queue gives up on a delivery whose server stopped on each run (#6272)", async () => {
+it("leaves a wake or a final state after the Queue gives up on a delivery whose server stopped on each run (#6272)", async () => {
   const client = createClient({ url: ":memory:" })
   await client.executeMultiple(`${webhooksTables.join(";\n")};`)
   const store = createDrizzleWebhookStore(drizzle({ client }))
