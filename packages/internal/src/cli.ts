@@ -495,7 +495,6 @@ export function readViteHubDevTargetOption(
     if (!value || value.startsWith("-")) throw errors.missingValue(`Missing value for ${arg}.`)
     return value
   }
-  if (arg === "--server" || arg.startsWith("--server=")) throw errors.unknownOption("--server is now --url. Pass --url with the app URL, such as --url http://localhost:3000.")
   if (arg === "--url") {
     target.url = readValue()
     return 1

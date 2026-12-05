@@ -47,45 +47,45 @@ function fakeNuxt(options: { dev?: boolean, prepare?: boolean, baseURL?: string 
 }
 
 const fence = "```"
+const lessonPath = "/docs/try/lesson"
+const lessonSlug = workspacePageSlug(lessonPath)
+const lessonPage = (fixture: string) => `---\ntitle: Lesson\nlayout: learn\nfixture: ${fixture}\n---\n::tutorial-step{title="Add the route"}\n${fence}ts [server/api/kv.get.ts]\nexport default () => 1\n${fence}\n::\n`
 async function app() {
-  await write("content/docs/kv.md", `---\ntitle: KV\nlayout: tutorial\n---\n::tutorial-step{title="Add the route"}\n${fence}ts [server/api/kv.get.ts]\nexport default () => 1\n${fence}\n::\n`)
-  await write("content/docs/guide.md", `---\ntitle: Guide\n---\n::tutorial-step{title="Not a lesson"}\n::\n`)
+  await write("content/docs/try/lesson.md", lessonPage("kv"))
   await write("fixtures/kv/package.json", JSON.stringify({ name: "kv", dependencies: { "vite-hub": "^1.0.0" } }))
   await write("fixtures/kv/server/api/kv.get.ts", "export default () => 1\n")
 }
-const lessonPage = (fixture: string) => `---\ntitle: Lesson\nlayout: learn\nfixture: ${fixture}\n---\n::tutorial-step{title="Add the route"}\n${fence}ts [server/api/kv.get.ts]\nexport default () => 1\n${fence}\n::\n`
-const runnable = {
-  lessons: [{ slug: "first-kv", page: "/docs/kv", fixture: "kv" }],
-  examples: [{ id: "kv", label: "KV", description: "Store a value.", fixture: "kv", open: "server/api/kv.get.ts", preview: "/api/kv" }],
-}
 const snapshot = { parts: ["first-kv.abc.0.bin"], sha256: "abc" }
 const served = { parts: ["/_tutorials/snapshots/first-kv.abc.0.bin"], sha256: "abc" }
-const pages: WorkspaceContentPage[] = [{ path: "/docs/kv", layout: "tutorial" }, { path: "/docs/guide", layout: "article" }]
+const pages: WorkspaceContentPage[] = [
+  { path: lessonPath, layout: "learn", workspace: { fixture: "kv" } },
+  { path: "/docs/try/playground", layout: "playground", workspace: { examples: [{ id: "kv", label: "KV", dir: "fixtures/kv", open: "server/api/kv.get.ts", preview: "/api/kv" }] } },
+]
 const content = {
   pages: () => pages,
-  read: (path: string) => pages.some(page => page.path === path) ? readFileSync(resolve(dir, `content${path}.md`), "utf8") : undefined,
+  read: (path: string) => readFileSync(resolve(dir, `content${path}.md`), "utf8"),
 }
 
 describe("docs.runnable", () => {
   it("reads fixtures from the app folder and writes the lessons, the examples, and their snapshots", async () => {
     await app()
-    buildTutorialSnapshots.mockResolvedValue({ "first-kv": snapshot })
+    buildTutorialSnapshots.mockResolvedValue({ [lessonSlug]: snapshot })
     const { nuxt, hooks, options } = fakeNuxt()
-    await setupDocsRunnable(runnable, { nuxt, content })
+    await setupDocsRunnable({}, { nuxt, content })
 
     await hooks.get("app:templates")!()
     expect(buildTutorialSnapshots).toHaveBeenCalledOnce()
     expect(buildTutorialSnapshots.mock.calls[0]![0]).toMatchObject({ workspaceRoot: undefined, fixturesDir: resolve(dir, "fixtures") })
 
-    const lessons = await templates.get("runnable-tutorials.mjs")!()
-    expect(lessons).toContain("\"slug\":\"first-kv\"")
-    expect(lessons).toContain(JSON.stringify(served))
-    const examples = await templates.get("playground-templates.mjs")!()
-    expect(examples).toContain("\"snapshotOf\":\"first-kv\"")
-    expect(examples).toContain(JSON.stringify(served))
-    expect(await templates.get("learn-facts.mjs")!()).toBe("export const learnFacts = {\"/docs/kv\":{\"steps\":1,\"minutes\":5}}\n")
+    const lesson = await templates.get(`docs/workspaces/${lessonSlug}.mjs`)!()
+    expect(lesson).toContain(`"slug":"${lessonSlug}"`)
+    expect(lesson).toContain(JSON.stringify(served))
+    const example = await templates.get(`docs/workspaces/${workspacePageSlug("/docs/try/playground")}.mjs`)!()
+    expect(example).toContain(`"snapshotOf":"${lessonSlug}"`)
+    expect(example).toContain(JSON.stringify(served))
+    expect(await templates.get("learn-facts.mjs")!()).toBe(`export const learnFacts = {"${lessonPath}":{"steps":1,"minutes":5}}\n`)
     const types = templates.get("types/runnable-tutorials.d.ts")!()
-    expect(types).toMatch(/import\("\/[^"]+\/packages\/docs\/(src\/runnable\.ts|dist\/runnable\.js)"\)\.RunnableTutorialData\[\]/)
+    expect(types).toMatch(/import\("\/[^"]+\/packages\/docs\/(src\/runnable\.ts|dist\/runnable\.js)"\)\.LearnPageFacts>/)
     expect(types).not.toContain("@vite-hub/docs")
 
     expect(options.routeRules).toEqual({ "/_tutorials/snapshots/**": { headers: { "cache-control": "public, max-age=31536000, immutable" } } })
@@ -96,36 +96,36 @@ describe("docs.runnable", () => {
 
   it("serves the snapshot parts under the app base", async () => {
     await app()
-    buildTutorialSnapshots.mockResolvedValue({ "first-kv": snapshot })
+    buildTutorialSnapshots.mockResolvedValue({ [lessonSlug]: snapshot })
     const { nuxt, hooks } = fakeNuxt({ baseURL: "/portal/" })
-    await setupDocsRunnable(runnable, { nuxt, content })
+    await setupDocsRunnable({}, { nuxt, content })
     await hooks.get("app:templates")!()
     const parts = JSON.stringify(["/portal/_tutorials/snapshots/first-kv.abc.0.bin"])
-    expect(await templates.get("runnable-tutorials.mjs")!()).toContain(parts)
-    expect(await templates.get("playground-templates.mjs")!()).toContain(parts)
+    expect(await templates.get(`docs/workspaces/${lessonSlug}.mjs`)!()).toContain(parts)
+    expect(await templates.get(`docs/workspaces/${workspacePageSlug("/docs/try/playground")}.mjs`)!()).toContain(parts)
   })
 
   it("never builds snapshots in nuxi prepare", async () => {
     await app()
     const { nuxt, hooks } = fakeNuxt({ prepare: true })
-    await setupDocsRunnable(runnable, { nuxt, content })
+    await setupDocsRunnable({}, { nuxt, content })
     await hooks.get("app:templates")!()
     expect(buildTutorialSnapshots).not.toHaveBeenCalled()
-    expect(await templates.get("runnable-tutorials.mjs")!()).not.toContain("\"snapshot\"")
+    expect(await templates.get(`docs/workspaces/${lessonSlug}.mjs`)!()).not.toContain("\"snapshot\"")
   })
 
   it("builds snapshots in development only with TUTORIAL_SNAPSHOTS=1", async () => {
     await app()
     vi.spyOn(console, "info").mockImplementation(() => {})
     const dev = fakeNuxt({ dev: true })
-    await setupDocsRunnable(runnable, { nuxt: dev.nuxt, content })
+    await setupDocsRunnable({}, { nuxt: dev.nuxt, content })
     await dev.hooks.get("app:templates")!()
     expect(buildTutorialSnapshots).not.toHaveBeenCalled()
 
     vi.stubEnv("TUTORIAL_SNAPSHOTS", "1")
     buildTutorialSnapshots.mockResolvedValue({})
     const opted = fakeNuxt({ dev: true })
-    await setupDocsRunnable(runnable, { nuxt: opted.nuxt, content })
+    await setupDocsRunnable({}, { nuxt: opted.nuxt, content })
     await opted.hooks.get("app:templates")!()
     await opted.hooks.get("app:templates")!()
     expect(buildTutorialSnapshots).toHaveBeenCalledOnce()
@@ -160,7 +160,6 @@ describe("docs.runnable", () => {
     expect(lesson).toContain(`"layout":"learn"`)
     expect(lesson).toContain(`"guide":"top"`)
     expect(lesson).toContain(`"title":"Add the route"`)
-    expect(await templates.get("runnable-tutorials.mjs")!()).toBe("export const runnableTutorials = []\n")
     const playground = await templates.get(`docs/workspaces/${playgroundSlug}.mjs`)!()
     expect(playground).toContain(`"id":"hello"`)
     expect(playground).toContain(`"snapshotOf":"${lessonSlug}"`)
@@ -201,22 +200,6 @@ describe("docs.runnable", () => {
     }
   })
 
-  it("fails the build when a page id matches a configured lesson, example, or snapshot", async () => {
-    await app()
-    await write("content/learn/first-kv.md", lessonPage("kv"))
-    const read = (path: string) => readFileSync(resolve(dir, `content${path}.md`), "utf8")
-    const setup = (options: typeof runnable, extra: WorkspaceContentPage[]) => setupDocsRunnable(options, { nuxt: fakeNuxt().nuxt, content: { pages: () => [...pages, ...extra], read } })
-    const learn: WorkspaceContentPage = { path: "/learn/first-kv", layout: "learn", workspace: { fixture: "kv" } }
-    const playground: WorkspaceContentPage = { path: "/playground", layout: "playground", workspace: { examples: [{ id: "kv", label: "KV", dir: "fixtures/kv" }] } }
-    const collisions: Array<[typeof runnable, WorkspaceContentPage[]]> = [
-      [{ ...runnable, lessons: [{ slug: "learn-first-kv", page: "/docs/kv", fixture: "kv" }] }, [learn]],
-      [runnable, [{ ...learn, path: "/playground/kv" }]],
-      [{ ...runnable, examples: [{ ...runnable.examples[0]!, id: "playground--kv" }] }, [playground]],
-    ]
-    for (const [options, extra] of collisions) await expect(setup(options, extra)).rejects.toMatchObject({ code: "DOCS_WORKSPACE_ID_COLLISION" })
-    await expect(setup(runnable, [learn, playground])).resolves.toBeDefined()
-  })
-
   it("gives a lesson at /constructor no snapshot when it has no dependencies", async () => {
     await write("content/constructor.md", lessonPage("plain"))
     await write("content/docs/try/lesson.md", lessonPage("kv"))
@@ -243,6 +226,6 @@ describe("docs.runnable", () => {
     await app()
     await write("fixtures/kv/package.json", JSON.stringify({ name: "kv", dependencies: { "vite-hub": "workspace:*" } }))
     const { nuxt } = fakeNuxt()
-    await expect(setupDocsRunnable(runnable, { nuxt, content })).rejects.toThrow(expect.objectContaining({ fix: expect.stringContaining("docs.runnable.pnpmWorkspace") }))
+    await expect(setupDocsRunnable({}, { nuxt, content })).rejects.toThrow(expect.objectContaining({ fix: expect.stringContaining("docs.runnable.pnpmWorkspace") }))
   })
 })
