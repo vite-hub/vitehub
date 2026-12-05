@@ -364,8 +364,27 @@ function readStageArg(args: readonly string[]): string | undefined {
   return stage
 }
 
+function takeTeamOption(args: string[], env: NodeJS.ProcessEnv): { args: string[], env: NodeJS.ProcessEnv } {
+  const rest: string[] = []
+  let team: string | undefined
+  for (let index = 0; index < args.length; index++) {
+    const arg = args[index]!
+    if (arg === "--") {
+      rest.push(...args.slice(index))
+      break
+    }
+    if (arg !== "--team" && !arg.startsWith("--team=")) {
+      rest.push(arg)
+      continue
+    }
+    team = arg === "--team" ? args[++index] : arg.slice("--team=".length)
+    if (!team || team.startsWith("-")) throw cliErrorDiagnostics.CLI_R0003({ message: "[vitehub] --team needs the id or slug of a team. Run `vitehub teams list` to see yours." })
+  }
+  return team === undefined ? { args, env } : { args: rest, env: { ...env, VITEHUB_CONSOLE_TEAM: team } }
+}
+
 export async function runViteHubCli(options: RunViteHubCliOptions = {}): Promise<number> {
-  const args = options.args || process.argv.slice(2)
+  const { args, env } = takeTeamOption(options.args || process.argv.slice(2), options.env || process.env)
   // SAFETY: The default Node stream is adapted to the narrower ViteHub stream contract, as in withStdoutOnStderr().
   const stdout: ViteHubCliStream = { write: options.stdout ? options.stdout.write.bind(options.stdout) : getStableStdoutWrite() as ViteHubCliStream["write"] }
   if (args[0] === "-v" || args[0] === "--version") {
@@ -374,7 +393,6 @@ export async function runViteHubCli(options: RunViteHubCliOptions = {}): Promise
   }
 
   const cwd = options.cwd || process.cwd()
-  const env = options.env || process.env
   const stderr = options.stderr || ({
     write: (chunk: string | Uint8Array, encoding?: BufferEncoding | ((error?: Error | null) => void), callback?: (error?: Error | null) => void) => typeof encoding === "function"
       ? process.stderr.write(chunk, encoding)

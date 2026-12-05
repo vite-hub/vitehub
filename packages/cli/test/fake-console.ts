@@ -4,16 +4,21 @@ export const consoleEnv = (home: string): NodeJS.ProcessEnv => ({ VITEHUB_CONSOL
 
 export interface FakeApp { id: string, teamId: string, url: string, label: string | null, createdBy: string, createdAt: number, publicKey: string | null, keyVariable: string | null }
 
-export function fakeConsole(options: { role?: string, appKnowsKey?: boolean, deleteResponse?: Response } = {}) {
+export function fakeConsole(options: { role?: string, appKnowsKey?: boolean, deleteResponse?: Response, accountWide?: boolean } = {}) {
   const apps: FakeApp[] = []
-  const requests: { method: string, origin: string, path: string, search: string, body: unknown }[] = []
+  const requests: { method: string, origin: string, path: string, search: string, body: unknown, team: string | null }[] = []
   const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(String(input))
     const method = init?.method ?? "GET"
     const body: unknown = init?.body ? JSON.parse(String(init.body)) : undefined
-    requests.push({ body, method, origin: url.origin, path: url.pathname, search: url.search })
+    const team = new Headers(init?.headers).get("x-vitehub-team")
+    requests.push({ body, method, origin: url.origin, path: url.pathname, search: url.search, team })
     if (new Headers(init?.headers).get("authorization") !== `Bearer ${consoleToken}`) return Response.json({ code: "CONSOLE_API_KEY_INVALID" }, { status: 401 })
-    if (url.pathname === "/api/whoami") return Response.json({ key: { expiresAt: 0, id: "key-1" }, projectIds: null, roles: [options.role ?? "owner"], team: { id: "t1", name: "Acme" }, user: { email: "", id: "u1", name: "Ada" } })
+    if (team && url.pathname !== "/api/teams" && !options.accountWide && team !== "t1" && team !== "acme") return Response.json({ code: "CONSOLE_TEAM_REQUIRED", message: "Choose a team that you are a member of. A key that you made in the Console acts only on its own team.", ok: false, status: 403 }, { status: 403 })
+    if (url.pathname === "/api/whoami") {
+      const beta = team === "t2" || team === "beta"
+      return Response.json({ key: { accountWide: options.accountWide === true, expiresAt: 0, id: "key-1" }, projectIds: null, roles: [beta ? "member" : options.role ?? "owner"], team: beta ? { id: "t2", name: "Beta" } : { id: "t1", name: "Acme" }, user: { email: "", id: "u1", name: "Ada" } })
+    }
     if (url.pathname === "/api/teams") return Response.json({ teams: [{ default: true, id: "t1", logo: null, name: "Acme", roles: [options.role ?? "owner"], slug: "acme" }, { default: false, id: "t2", logo: "https://example.com/logo.png", name: "Beta", roles: ["member"], slug: "beta" }] })
     if (url.pathname === "/api/projects" && method === "GET") return Response.json({ projects: apps })
     if (url.pathname === "/api/projects" && method === "POST") {

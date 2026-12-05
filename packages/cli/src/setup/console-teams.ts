@@ -13,13 +13,13 @@ export interface ConsoleTeam {
   slug: string
   logo: string | null
   roles: string[]
-  /** For the CLI, the team of the API key. */
+  /** The team that a call acts on when it names none: the team of the API key. */
   default: boolean
 }
 
 const usage = "vitehub teams list [--console <url>] [--json]"
 const teamsUsage = "vitehub teams <list> [args...]"
-const listHelp = "List the teams that you are a member of, with your roles. The team of your Console key is marked. The key acts only on that team."
+const listHelp = "List the teams that you are a member of, with your roles. The default team, the team of your Console key, is marked. A key from `vitehub login` acts on any of them: pass --team <id|slug> to another command. A key made in the Console acts only on its team."
 
 /** `vitehub teams`: the CLI side of the `list_teams` tool of the Console MCP. */
 export const teamsCommand: ViteHubCliCommand = {
@@ -53,7 +53,7 @@ export const teamsCommand: ViteHubCliCommand = {
       // SAFETY: `GET /api/teams` answers `{ teams }` with the teams of the person.
       const teams = Array.isArray(body.teams) ? body.teams as ConsoleTeam[] : []
       if (values.json) writeSetupJson(context, { console: client.origin, teams })
-      else context.stdout.write(teams.length ? `${table([["id", "name", "slug", "roles", "key"], ...teams.map(team => [team.id, team.name, team.slug, team.roles.join(","), team.default ? "yes" : ""])])}\n` : "You are not a member of a team. Open the Console to make one.\n")
+      else context.stdout.write(teams.length ? `${table([["id", "name", "slug", "roles", "default"], ...teams.map(team => [team.id, team.name, team.slug, team.roles.join(","), team.default ? "yes" : ""])])}\n` : "You are not a member of a team. Open the Console to make one.\n")
       return setupExitCodes.done
     }
     catch (error: unknown) {

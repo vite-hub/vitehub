@@ -1,7 +1,7 @@
 import { parseArgs } from "node:util"
 
 import { cliErrorDiagnostics } from "../error-diagnostics.ts"
-import { selectConsole } from "./console-auth.ts"
+import { consoleTeamHeaders, selectConsole } from "./console-auth.ts"
 import { setupExitCodes, table, writeSetupError, writeSetupJson } from "./envelope.ts"
 import { shellQuote } from "./status.ts"
 
@@ -21,7 +21,7 @@ export interface ConsoleApp {
   keyVariable: string | null
 }
 
-/** A Console that the CLI calls with the API key of `vitehub login` or `VITEHUB_CONSOLE_TOKEN`. */
+/** A Console that the CLI calls with the API key of `vitehub login` or `VITEHUB_CONSOLE_TOKEN`, on the team of `--team` or `VITEHUB_CONSOLE_TEAM`, else the default team of the key. */
 export interface ConsoleClient {
   origin: string
   request: (path: string, init?: { body?: unknown, method?: string }) => Promise<{ status: number, body: Record<string, unknown> }>
@@ -37,13 +37,13 @@ export async function openConsole(context: Pick<ViteHubCliContext, "cwd" | "env"
   return consoleClient(context, credential)
 }
 
-export function consoleClient(context: Pick<ViteHubCliContext, "fetch">, credential: { origin: string, token: string }, signal?: AbortSignal): ConsoleClient {
+export function consoleClient(context: Pick<ViteHubCliContext, "fetch"> & Partial<Pick<ViteHubCliContext, "env">>, credential: { origin: string, token: string }, signal?: AbortSignal): ConsoleClient {
   return {
     origin: credential.origin,
     async request(path, init = {}) {
       const response = await (context.fetch ?? fetch)(`${credential.origin}${path}`, {
         ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
-        headers: { accept: "application/json", authorization: `Bearer ${credential.token}`, ...(init.body === undefined ? {} : { "content-type": "application/json" }) },
+        headers: { accept: "application/json", authorization: `Bearer ${credential.token}`, ...consoleTeamHeaders(context.env ?? {}), ...(init.body === undefined ? {} : { "content-type": "application/json" }) },
         method: init.method ?? "GET",
         ...(signal ? { redirect: "error", signal } : {}),
       }).catch((error: unknown) => {
@@ -65,7 +65,7 @@ export function consoleClient(context: Pick<ViteHubCliContext, "fetch">, credent
   }
 }
 
-/** The apps of the team of the key. */
+/** The apps of the team that the call acts on. */
 export async function listConsoleApps(client: ConsoleClient): Promise<ConsoleApp[]> {
   const { body } = await client.request("/api/projects")
   // SAFETY: `GET /api/projects` answers `{ projects }` with the project rows of the team.

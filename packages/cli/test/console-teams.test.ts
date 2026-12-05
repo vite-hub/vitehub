@@ -4,7 +4,7 @@ import { consoleEnv as env, consoleUrl, fakeConsole } from "./fake-console.ts"
 import { createProject, runSetup } from "./setup-helpers.ts"
 
 describe("vitehub teams", () => {
-  it("lists the teams and marks the team of the key", async () => {
+  it("lists the teams and marks the default team of the key", async () => {
     const home = await createProject()
     const console = fakeConsole()
 
@@ -14,7 +14,7 @@ describe("vitehub teams", () => {
     expect(console.requests.at(-1)).toMatchObject({ method: "GET", path: "/api/teams" })
 
     const text = await runSetup(["teams", "list"], home, env(home), { fetch: console.fetch })
-    expect(text.stdout).toMatch(/^id\s+name\s+slug\s+roles\s+key\nt1\s+Acme\s+acme\s+owner\s+yes\nt2\s+Beta\s+beta\s+member\n$/)
+    expect(text.stdout).toMatch(/^id\s+name\s+slug\s+roles\s+default\nt1\s+Acme\s+acme\s+owner\s+yes\nt2\s+Beta\s+beta\s+member\n$/)
   })
 
   it("refuses an unknown command and extra arguments", async () => {
@@ -27,5 +27,70 @@ describe("vitehub teams", () => {
     expect(extra.exitCode).toBe(1)
     expect(extra.stderr).toContain("Usage: vitehub teams list")
     expect(console.requests).toEqual([])
+  })
+
+  it("takes --team before or after a command, or VITEHUB_CONSOLE_TEAM, and --team wins", async () => {
+    const home = await createProject()
+    const console = fakeConsole({ accountWide: true })
+    const teamsOf = (from: number) => console.requests.slice(from).map(request => request.team)
+
+    const after = await runSetup(["apps", "list", "--team", "t2", "--json"], home, env(home), { fetch: console.fetch })
+    expect(after.exitCode, after.stderr).toBe(0)
+    expect(after.json).toMatchObject({ team: { id: "t2", name: "Beta", role: "member" } })
+    expect(console.requests.map(request => [request.path, request.team])).toEqual([["/api/projects", "t2"], ["/api/whoami", "t2"]])
+
+    const before = console.requests.length
+    await runSetup(["--team=beta", "apps", "list"], home, env(home), { fetch: console.fetch })
+    expect(teamsOf(before)).toEqual(["beta", "beta"])
+
+    const fromEnv = console.requests.length
+    await runSetup(["apps", "list"], home, { ...env(home), VITEHUB_CONSOLE_TEAM: "acme" }, { fetch: console.fetch })
+    expect(teamsOf(fromEnv)).toEqual(["acme", "acme"])
+    const flag = console.requests.length
+    await runSetup(["apps", "list", "--team", "beta"], home, { ...env(home), VITEHUB_CONSOLE_TEAM: "acme" }, { fetch: console.fetch })
+    expect(teamsOf(flag)).toEqual(["beta", "beta"])
+
+    const none = console.requests.length
+    await runSetup(["apps", "list"], home, env(home), { fetch: console.fetch })
+    expect(teamsOf(none)).toEqual([null, null])
+  })
+
+  it("asks for a value after --team", async () => {
+    const home = await createProject()
+    const console = fakeConsole()
+    await expect(runSetup(["apps", "list", "--team"], home, env(home), { fetch: console.fetch })).rejects.toThrow("--team needs the id or slug of a team")
+    await expect(runSetup(["apps", "list", "--team", "--json"], home, env(home), { fetch: console.fetch })).rejects.toThrow("--team needs the id or slug of a team")
+    expect(console.requests).toEqual([])
+  })
+
+  it("shows whether the key is account-wide and the team that the call acts on", async () => {
+    const home = await createProject()
+    const wide = fakeConsole({ accountWide: true })
+    const text = await runSetup(["whoami"], home, env(home), { fetch: wide.fetch })
+    expect(text.stdout).toContain("Ada in team Acme (owner)")
+    expect(text.stdout).toContain("account-wide, for every project of the team")
+    expect(text.stdout).toContain("This call acts on team Acme, the default team of the key.")
+    const chosen = await runSetup<{ accountWide: boolean, team: { id: string }, teamChosen: boolean }>(["whoami", "--team", "beta", "--json"], home, env(home), { fetch: wide.fetch })
+    expect(chosen.json).toMatchObject({ accountWide: true, team: { id: "t2", name: "Beta" }, teamChosen: true })
+    const chosenText = await runSetup(["whoami", "--team", "beta"], home, env(home), { fetch: wide.fetch })
+    expect(chosenText.stdout).toContain("This call acts on team Beta, the team that you chose.")
+
+    const bound = fakeConsole()
+    const plain = await runSetup<{ accountWide: boolean }>(["whoami", "--json"], home, env(home), { fetch: bound.fetch })
+    expect(plain.json).toMatchObject({ accountWide: false, teamChosen: false })
+    expect((await runSetup(["whoami"], home, env(home), { fetch: bound.fetch })).stdout).not.toContain("account-wide")
+  })
+
+  it("explains that a key made in the Console acts on its own team only", async () => {
+    const home = await createProject()
+    const console = fakeConsole()
+    const whoami = await runSetup(["whoami", "--team", "beta"], home, env(home), { fetch: console.fetch })
+    expect(whoami.exitCode).toBe(1)
+    expect(whoami.stderr).toContain("CONSOLE_TEAM_REQUIRED")
+    expect(whoami.stderr).toContain("acts only on its own team")
+    const apps = await runSetup(["apps", "list", "--team", "beta"], home, env(home), { fetch: console.fetch })
+    expect(apps.exitCode).toBe(1)
+    expect(apps.stderr).toContain("acts only on its own team")
+    expect((await runSetup(["apps", "list", "--team", "acme"], home, env(home), { fetch: console.fetch })).exitCode).toBe(0)
   })
 })

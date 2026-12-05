@@ -37,6 +37,9 @@ export const operationSurfaceHeader = "x-vitehub-surface"
 /** Generated CLI commands ask the server to check confirmation after it parses the input. */
 export const operationConfirmationHeader = "x-vitehub-confirmation"
 
+/** The team that a Console call acts on, by id or slug. Only an account-wide API key may name a team other than its own. */
+export const consoleTeamHeader = "x-vitehub-team"
+
 /** A validated contribution with the plugin that added it. */
 export interface CollectedOperationContribution {
   module: string
@@ -385,6 +388,8 @@ export interface OperationTarget {
    * Console signs the call for the person of the key, so the call sends no signature of its own.
    */
   authorization?: string
+  /** The team of a call through the Console, sent with `authorization`. Without it the call acts on the default team of the key. */
+  team?: string
 }
 
 export const operationCredentialHint = "Set VITEHUB_CONSOLE_PRIVATE_KEY_<NAME> to a private key that `vitehub secret console-key` printed, and its public key in VITEHUB_CONSOLE_KEY_<NAME> on the app."
@@ -467,6 +472,7 @@ export async function callOperation(target: OperationTarget, name: string, input
       const signal = target.signal ?? AbortSignal.timeout(target.timeout ?? 30_000)
       const headers = target.authorization ? operationHeaders() : await signedOperationHeaders(env, url, body)
       if (target.authorization) headers.set("authorization", target.authorization)
+      if (target.authorization && target.team) headers.set(consoleTeamHeader, target.team)
       if (target.confirmed !== undefined) headers.set(operationConfirmationHeader, target.confirmed ? "confirmed" : "required")
       if (target.roots?.length) headers.set(operationExpectedRootsHeader, target.roots.map(projectRootHash).join(","))
       signal.throwIfAborted()
@@ -546,7 +552,7 @@ export async function callOperationFromCli(call: CliOperationCall, name: string,
   if (call.url && call.consoleRoute && !hasCredentials(call.env)) {
     const signal = AbortSignal.timeout(call.timeout ?? 30_000)
     const route = await call.consoleRoute(call.url, signal)
-    return await callOperation({ ...target, ...(route ? { authorization: route.authorization } : {}), signal, url: route?.target ?? call.url }, name, input)
+    return await callOperation({ ...target, ...(route ? { authorization: route.authorization, ...(route.team ? { team: route.team } : {}) } : {}), signal, url: route?.target ?? call.url }, name, input)
   }
   const url = call.url ?? findViteHubDevServerUrl(roots, call.env)
   if (!url) return unreachable(`No dev server is running for ${roots.at(-1)}.`)

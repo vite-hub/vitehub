@@ -2,7 +2,7 @@ import { HTTPError } from "h3"
 import { isPromptFreeMcpWrite } from "@vite-hub/internal/operations"
 import { z } from "zod"
 
-import { callProjectOperation, consoleActiveTeam, consoleCallerUser, consoleProblem, consoleTeamCaller, consoleTeams, projectNotFound } from "./console.ts"
+import { callProjectOperation, consoleActiveTeam, consoleCallerUser, consoleProblem, consoleTeamCaller, consoleTeamOf, consoleTeams, projectNotFound } from "./console.ts"
 
 import type { McpToolCaller } from "vite-hub/mcp"
 import type { ConsoleTeamCaller } from "./console.ts"
@@ -36,7 +36,7 @@ export async function mcpTeamCaller(caller: McpToolCaller | undefined, team?: st
   const user = mcpUser(caller)
   const found = team === undefined
     ? await consoleActiveTeam(user.id)
-    : await consoleTeams(user.id).then(teams => teams.find(item => item.id === team) ?? teams.find(item => item.slug === team))
+    : await consoleTeams(user.id).then(teams => consoleTeamOf(teams, team))
   if (!found) {
     if (team !== undefined) throw await consoleToolError(consoleProblem(403, "CONSOLE_TEAM_REQUIRED", "Choose a team that you are a member of."))
     throw new HTTPError({ message: "CONSOLE_TEAM_REQUIRED: You are not a member of a team. Open the Console to make one.", status: 403 })

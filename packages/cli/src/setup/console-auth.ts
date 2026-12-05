@@ -3,6 +3,8 @@ import { homedir, hostname } from "node:os"
 import { dirname, join } from "node:path"
 import { parseArgs } from "node:util"
 
+import { consoleTeamHeader } from "@vite-hub/internal/operations"
+
 import { cliErrorDiagnostics } from "../error-diagnostics.ts"
 import { setupExitCodes, writeSetupError, writeSetupJson } from "./envelope.ts"
 import { readSetupProject } from "./project.ts"
@@ -15,6 +17,14 @@ export const defaultConsoleUrl = "https://console.vitehub.dev"
 /** An API key for CI. It wins over the saved key for its origin, and `vitehub logout` does not remove it. */
 export const consoleTokenVariable = "VITEHUB_CONSOLE_TOKEN"
 export const consoleUrlVariable = "VITEHUB_CONSOLE_URL"
+/** The team that a Console call acts on, by id or slug. `--team` sets it for one run. Only an account-wide key can name another team than its own. */
+export const consoleTeamVariable = "VITEHUB_CONSOLE_TEAM"
+
+/** The header that names the team of `--team` or `VITEHUB_CONSOLE_TEAM`. Empty without one, so the call acts on the default team of the key. */
+export function consoleTeamHeaders(env: NodeJS.ProcessEnv): Record<string, string> {
+  const team = env[consoleTeamVariable]?.trim()
+  return team ? { [consoleTeamHeader]: team } : {}
+}
 
 const clientId = "vitehub-cli"
 
@@ -134,6 +144,7 @@ interface TokenAnswer {
   access_token: string
   expires_in: number
   key_id: string
+  account_wide?: boolean
   team: { id: string, name: string }
   user: { id: string, name: string, email?: string }
 }
@@ -214,9 +225,10 @@ export const loginCommand: ViteHubCliCommand = {
       const saved = await readCredentials(file)
       const credential: ConsoleCredential = { expiresAt: Date.now() + answer.expires_in * 1000, keyId: answer.key_id, team: answer.team, token: answer.access_token, user: answer.user }
       await writeCredentials(file, { version: 1, consoles: { ...saved.consoles, [origin]: credential } })
-      const result = { console: origin, expiresAt: new Date(credential.expiresAt).toISOString(), file, team: credential.team, user: credential.user }
+      const accountWide = answer.account_wide === true
+      const result = { accountWide, console: origin, expiresAt: new Date(credential.expiresAt).toISOString(), file, team: credential.team, user: credential.user }
       if (json) writeSetupJson(context, result)
-      else context.stdout.write(`Signed in to ${origin} as ${credential.user.name}${credential.user.email ? ` (${credential.user.email})` : ""} in team ${credential.team.name}.\nThe API key expires on ${dateFormat.format(new Date(credential.expiresAt))}. Saved in ${file}.\n`)
+      else context.stdout.write(`Signed in to ${origin} as ${credential.user.name}${credential.user.email ? ` (${credential.user.email})` : ""} in team ${credential.team.name}.\n${accountWide ? `The key works on every team that you are in, and team ${credential.team.name} is its default. Pass --team <id|slug> to act on another. Revoke the key in the Console if it leaks.\n` : ""}The API key expires on ${dateFormat.format(new Date(credential.expiresAt))}. Saved in ${file}.\n`)
       if (context.env[consoleTokenVariable]) context.stderr.write(`[vitehub] ${consoleTokenVariable} is set, so commands use it instead of this key.\n`)
       return setupExitCodes.done
     }
@@ -226,10 +238,10 @@ export const loginCommand: ViteHubCliCommand = {
   },
 }
 
-const whoamiUsage = "vitehub whoami [--console <url>] [--json]"
+const whoamiUsage = "vitehub whoami [--console <url>] [--team <id|slug>] [--json]"
 
 export const whoamiCommand: ViteHubCliCommand = {
-  description: `Show the person and the team of the Console API key: ${consoleTokenVariable}, else the key of \`vitehub login\`.`,
+  description: `Show the person, the key, and the team that the call acts on, for the Console API key: ${consoleTokenVariable}, else the key of \`vitehub login\`. A key from \`vitehub login\` is account-wide: it acts on any team that you are in, the default team of the key unless --team or ${consoleTeamVariable} names one.`,
   name: "whoami",
   usage: whoamiUsage,
   run: async (args, context) => {
@@ -242,18 +254,27 @@ export const whoamiCommand: ViteHubCliCommand = {
       }
       const { origin, credential } = await selectConsole(context, values.console)
       if (!credential) throw cliErrorDiagnostics.CLI_CONSOLE_SIGNED_OUT({ console: origin })
-      const response = await (context.fetch ?? fetch)(`${credential.origin}/api/whoami`, { headers: { accept: "application/json", authorization: `Bearer ${credential.token}` } })
+      const response = await (context.fetch ?? fetch)(`${credential.origin}/api/whoami`, { headers: { accept: "application/json", authorization: `Bearer ${credential.token}`, ...consoleTeamHeaders(context.env) } })
       if (response.status === 401) throw cliErrorDiagnostics.CLI_CONSOLE_SIGNED_OUT({ console: credential.origin })
+      if (response.status === 403) {
+        const refused: unknown = await response.json().catch(() => undefined)
+        const code: unknown = refused instanceof Object ? Reflect.get(refused, "code") : undefined
+        const message: unknown = refused instanceof Object ? Reflect.get(refused, "message") : undefined
+        throw cliErrorDiagnostics.CLI_CONSOLE_REQUEST_FAILED({ code: typeof code === "string" ? code : "403", console: credential.origin, fix: "Run `vitehub teams list` for the teams that you can use. Only a key from `vitehub login` acts on a team other than its own.", message: typeof message === "string" ? message : `${credential.origin} answered 403 to /api/whoami.` })
+      }
       if (!response.ok) throw cliErrorDiagnostics.CLI_R0001({ message: `[vitehub] ${credential.origin} answered ${response.status} to /api/whoami.` })
       // SAFETY: The Console's `/api/whoami` answer.
-      const me = await response.json() as { user: ConsoleCredential["user"], team: { id: string, name: string }, roles: string[], projectIds: string[] | null, key: { id: string, expiresAt: number } }
+      const me = await response.json() as { user: ConsoleCredential["user"], team: { id: string, name: string }, roles: string[], projectIds: string[] | null, key: { id: string, expiresAt: number, accountWide?: boolean } }
+      const accountWide = me.key.accountWide === true
+      const teamChosen = Boolean(context.env[consoleTeamVariable]?.trim())
       const source = credential.source === "env" ? consoleTokenVariable : consoleCredentialsFile(context.env)
       if (json) {
-        writeSetupJson(context, { console: credential.origin, expiresAt: new Date(me.key.expiresAt).toISOString(), projectIds: me.projectIds, roles: me.roles, source, team: me.team, user: me.user })
+        writeSetupJson(context, { accountWide, console: credential.origin, expiresAt: new Date(me.key.expiresAt).toISOString(), projectIds: me.projectIds, roles: me.roles, source, team: me.team, teamChosen, user: me.user })
       }
       else {
         context.stdout.write(`${me.user.name}${me.user.email ? ` (${me.user.email})` : ""} in team ${me.team.name} (${me.roles.join(", ")}) on ${credential.origin}\n`)
-        context.stdout.write(`Key from ${source}, for ${me.projectIds ? `${me.projectIds.length} project${me.projectIds.length === 1 ? "" : "s"}` : "every project of the team"}, expires on ${dateFormat.format(new Date(me.key.expiresAt))}.\n`)
+        context.stdout.write(`Key from ${source}, ${accountWide ? "account-wide, " : ""}for ${me.projectIds ? `${me.projectIds.length} project${me.projectIds.length === 1 ? "" : "s"}` : "every project of the team"}, expires on ${dateFormat.format(new Date(me.key.expiresAt))}.\n`)
+        if (accountWide) context.stdout.write(`It acts on every team that you are in. This call acts on team ${me.team.name}, ${teamChosen ? "the team that you chose" : "the default team of the key"}. Pass --team <id|slug> to act on another.\n`)
       }
       return setupExitCodes.done
     }
