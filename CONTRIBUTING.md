@@ -320,6 +320,7 @@ Do not move, delete, or create again a release tag. The publish job stops when t
 - Push each fix to the branch of the open pull request for that change. Open a new pull request only for a new concern.
 - Open a real pull request, not a draft.
 - Keep one concern per pull request unless the task asks to combine work.
+- When an issue shows app code that copies what a ViteHub built-in does, the fix pull request also adds a `VHUB0037` case to `vitehub/prefer-built-ins` that points to the built-in.
 - Use the repository's conventional title style, for example `fix(workspace): preserve source grants`.
 - Start the body with the problem, then explain the fix in plain language. Omit commit hashes and boilerplate sections unless they help the reviewer.
 - End the body with the model and harness used.

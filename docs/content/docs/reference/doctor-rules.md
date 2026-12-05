@@ -1173,6 +1173,7 @@ App code does work that a ViteHub built-in already does. The hand-written copy m
 | A `const` that hard-codes the bound parameter limit, such as `const D1_MAX_BINDINGS = 100` | [`chunkParameters()`](/docs/database/server-api#stay-under-the-bound-parameter-limit) |
 | `--secrets-file` in a file that runs `wrangler deploy --config .output/server/wrangler.json`, the build's Worker | [`vitehub deploy`](/docs/cli/project#check-env-before-a-deploy), which sends only the declared env |
 | `if (await storage.getItem(key)) return` followed by `await storage.setItem(key, <literal>)` | [`kv.setIfAbsent()`](/docs/kv/server-api#use-it-at-runtime), or [`withIdempotency()`](/docs/database/server-api#run-work-once-for-a-key) where KV has no atomic write |
+| A value import of `identifyUser`, `createAuthMiddleware`, or `createAuthIdentifier` from `evlog/better-auth`, in a project with an Auth Definition | [The user on the Auth wide event](/docs/auth/server-api#see-auth-outcomes-on-each-request): Auth already sets `user.id`, `user.role`, and `session.impersonatedBy` on each request whose guard read the session |
 
 ```ts [server/utils/uploads.ts] fragment
 // Invalid
@@ -1195,6 +1196,7 @@ The rule reports each kind once per file. It does not report:
 - a proxy header inside a file that imports `forwardAuth()` from `vite-hub/auth/forward`
 - `--secrets-file` for another Worker config, or with `--env`
 - a cache that stores a computed value, or a check on a `Map`, which has no `await`
+- an `evlog/better-auth` import in a project without an Auth Definition, or an `import type`
 - test files, generated files under `.vitehub/`, the source of ViteHub, and packages that do not depend on `vite-hub`. In a workspace, the rule reads the `package.json` of the package that owns the file.
 
 ## VHUB0038
