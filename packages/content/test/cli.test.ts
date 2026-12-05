@@ -735,8 +735,8 @@ describe("vitehub content", { timeout: 30_000 }, () => {
     await posts.remove("old")
     const { run } = cli(content)
 
-    expect(await run("share", "posts", "hello")).toEqual({ code: 0, stderr: "", stdout: "https://example.com/docs/blog/hello?vitehub=content\n" })
-    expect(JSON.parse((await run("share", "posts", "hello", "--json")).stdout)).toEqual({ url: "https://example.com/docs/blog/hello?vitehub=content" })
+    expect(await run("share", "posts", "hello")).toEqual({ code: 0, stderr: "", stdout: "https://example.com/docs/_vitehub/site?kind=preview&section=content&collection=posts&id=hello\n" })
+    expect(JSON.parse((await run("share", "posts", "hello", "--json")).stdout)).toEqual({ url: "https://example.com/docs/_vitehub/site?kind=preview&section=content&collection=posts&id=hello" })
     expect(JSON.parse((await run("share", "posts", "nope", "--json")).stdout)).toMatchObject({ error: { code: "CONTENT_NOT_FOUND" } })
     expect(JSON.parse((await run("share", "posts", "old", "--json")).stdout)).toMatchObject({ error: { code: "CONTENT_NOT_FOUND", message: expect.stringContaining("has no draft") } })
     const noPage = await run("share", "notes", "todo")
@@ -832,7 +832,7 @@ describe("Content operations", () => {
     expect(sitemap).toMatchObject({ ok: true, value: { entries: [{ id: "visible-a" }, { id: "visible-b" }, { collection: "guides", id: "guides/start" }] } })
   })
 
-  it("shares a draft with the same access as other draft reads and preserves the request mount", async () => {
+  it("shares a draft with the same access as other draft reads and keeps the request mount", async () => {
     const content = defineContent({
       workspace: await historyWorkspace(),
       authorize: ({ id }) => id === undefined || id.startsWith("visible"),
@@ -850,15 +850,15 @@ describe("Content operations", () => {
       ...(surface === "agent" ? {} : { request: new Request(`https://app.example.com${mount}/_vitehub/rpc`, { method: "POST" }) }),
     })
     expect(registry.get("content.share")).toMatchObject({ kind: "read" })
-    expect(await share("visible", "mcp")).toEqual({ ok: true, value: { url: "https://app.example.com/blog/visible?vitehub=content" } })
-    expect(await share("visible", "console")).toEqual({ ok: true, value: { url: "https://app.example.com/blog/visible?vitehub=content" } })
-    expect(await share("visible", "cli", "/portal")).toEqual({ ok: true, value: { url: "https://app.example.com/portal/blog/visible?vitehub=content" } })
-    expect(await share("visible", "mcp", "/blog")).toEqual({ ok: true, value: { url: "https://app.example.com/blog/visible?vitehub=content" } })
+    expect(await share("visible", "mcp")).toEqual({ ok: true, value: { url: "https://app.example.com/_vitehub/site?kind=preview&section=content&collection=posts&id=visible" } })
+    expect(await share("visible", "console")).toEqual({ ok: true, value: { url: "https://app.example.com/_vitehub/site?kind=preview&section=content&collection=posts&id=visible" } })
+    expect(await share("visible", "cli", "/portal")).toEqual({ ok: true, value: { url: "https://app.example.com/portal/_vitehub/site?kind=preview&section=content&collection=posts&id=visible" } })
+    expect(await share("visible", "mcp", "/blog")).toEqual({ ok: true, value: { url: "https://app.example.com/blog/_vitehub/site?kind=preview&section=content&collection=posts&id=visible" } })
     expect(await share("hidden", "mcp")).toMatchObject({ ok: false, code: "CONTENT_FORBIDDEN", status: 403 })
     expect(await share("visible", "agent")).toMatchObject({ ok: false, code: "CONTENT_PAGE_URL_MISSING", status: 409, message: expect.stringContaining("\"/blog/visible\"") })
   })
 
-  it("links unpublished and moved drafts directly to their Console preview", async () => {
+  it("links unpublished and moved drafts like any other draft", async () => {
     const content = defineContent({
       workspace: await historyWorkspace(),
       authorize: ({ user }) => user?.id === "editor",
@@ -881,9 +881,7 @@ describe("Content operations", () => {
       })
       if (!result.ok) throw new Error(result.message)
       const { url } = v.parse(v.object({ url: v.string() }), result.value)
-      const link = new URL(url)
-      expect(link.pathname).toBe("/open")
-      expect(Object.fromEntries(link.searchParams)).toEqual({ project: "https://app.example.com/portal", path: `/content/posts/${id}?draft` })
+      expect(url).toBe(`https://app.example.com/portal/_vitehub/site?kind=preview&section=content&collection=posts&id=${id}`)
     }
   })
 
