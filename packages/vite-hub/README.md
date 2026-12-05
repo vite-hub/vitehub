@@ -247,6 +247,8 @@ Vite config resolution and builds also refresh the entry. Defining `files` in th
 
 `vite-hub/server` re-exports the H3 API of Nitro 3 (`nitro/h3`). Import route helpers from it, not from `h3`. The app does not install `h3`, and its routes keep the same imports when ViteHub moves to a new Nitro major.
 
+If you already import from `h3`, check the APIs you use against Nitro 3's H3 API and migrate any incompatible APIs before switching to `vite-hub/server`.
+
 ```ts
 // server/api/notes/[id].get.ts
 import { defineHandler, HTTPError } from "vite-hub/server";

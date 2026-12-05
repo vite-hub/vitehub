@@ -253,3 +253,18 @@ The codemod reads the server directory of the app and of each local layer. It us
 It preserves names that Nuxt still auto-imports from your app, such as `db` re-exported by `server/utils/index.ts` or an entry in `nitro.imports`. The report lists them. If the app or one of its layers enables the ViteHub auto-imports and no option disables injection, the codemod leaves the files unchanged. If it cannot determine the settings or the source of a binding statically, it reports what to check instead of guessing.
 
 The full `npx @vite-hub/codemods` migration runs it last, so it imports the names that the other codemods write. The report also names the files that use Nitro and H3 helpers, such as `defineEventHandler`, without an import. Import them as the Nuxt 5 build error lists.
+
+## vite-hub-server
+
+`vite-hub/server` exports the H3 server API, so an app does not install `h3`. `vite-hub-server` changes the source of each import or export from `h3` or `nitro/h3` to `vite-hub/server` in apps that depend on `vite-hub`. It keeps the specifiers and the quotes, and it does not change dynamic `import()` calls:
+
+```bash [Terminal]
+npx @vite-hub/codemods vite-hub-server [dir] [--dry-run]
+```
+
+```diff [server/api/health.get.ts]
+-import { defineEventHandler } from "nitro/h3"
++import { defineEventHandler } from "vite-hub/server"
+```
+
+The codemod only rewrites files in the selected package, not in nested packages. Install a version of `vite-hub` that exports `vite-hub/server` before running it. If that path does not resolve, the codemod leaves your imports unchanged. It does not edit `package.json`. Remove `h3` only when no other code needs it.
