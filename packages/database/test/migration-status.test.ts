@@ -6,7 +6,9 @@ import { createClient } from "@libsql/client"
 import { drizzle } from "drizzle-orm/libsql"
 import { afterEach, describe, expect, it } from "vitest"
 
-import { findDataLoss } from "../src/internal/migration-sql.ts"
+import { PGlite } from "@electric-sql/pglite"
+
+import { findDataLoss, migrationParts } from "../src/internal/migration-sql.ts"
 import { migrateOnStart, readMigrationStatus } from "../src/runtime/migrate-on-start.ts"
 
 import type { StartMigration } from "../src/runtime/migrate-on-start.ts"
@@ -20,7 +22,7 @@ afterEach(async () => {
 })
 
 function migration(tag: string, when: number, sql: string, before = new Map<string, string[]>()): StartMigration {
-  const statements = [sql]
+  const statements = migrationParts(sql, "sqlite")
   return { dataLoss: findDataLoss(statements, before), hash: tag, name: tag, statements, when }
 }
 
@@ -67,6 +69,15 @@ describe("readMigrationStatus on SQLite", () => {
     expect((await client.execute("SELECT name FROM sqlite_master WHERE type = 'table'")).rows).toEqual([])
   })
 
+  it("does not confuse different named migrations from the same second in a shared file", async () => {
+    const { client, db } = await openFile()
+    const posts = { ...addPosts, name: "20231114221320_posts", when: init.when }
+    await migrateOnStart([{ db, dialect: "sqlite", migrations: [init], name: "users" }])
+    const [status] = await readMigrationStatus(context(db, [posts]))
+    expect(status!.migrations).toEqual([{ name: posts.name, state: "pending" }])
+    expect((await client.execute("SELECT name FROM __drizzle_migrations")).rows).toEqual([{ name: init.name }])
+  })
+
   it("reads Wrangler's table for a D1 database", async () => {
     const { client, db } = await openFile()
     await client.execute("CREATE TABLE d1_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE, applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL)")
@@ -90,5 +101,23 @@ describe("readMigrationStatus on SQLite", () => {
 
   it("rejects a database that is not configured", async () => {
     await expect(readMigrationStatus({ databases: {}, load: async () => ({ allowDataLoss: false, databases: {} }) }, ["missing"])).rejects.toMatchObject({ code: "DATABASE_NOT_FOUND" })
+  })
+})
+
+describe("readMigrationStatus on Postgres", () => {
+  it.each(["NuxtHub", "Drizzle Kit 0.x"])("reads a %s ledger without upgrading it", async (kind) => {
+    const client = new PGlite()
+    try {
+      if (kind === "NuxtHub") await client.exec(`CREATE TABLE _hub_migrations (name text); INSERT INTO _hub_migrations VALUES ('${init.name}');`)
+      else await client.exec(`CREATE SCHEMA drizzle; CREATE TABLE drizzle.__drizzle_migrations (id integer, hash text, created_at bigint); INSERT INTO drizzle.__drizzle_migrations VALUES (1, '${init.hash}', ${init.when});`)
+      const before = await client.query("select table_schema, table_name, column_name from information_schema.columns where table_schema in ('public', 'drizzle') order by 1, 2, 3")
+      const load = async () => ({ allowDataLoss: false, databases: { default: { dialect: "postgresql" as const, migrations: [init, addPosts] } } })
+      const [status] = await readMigrationStatus({ databases: { default: { db: { $client: client } } }, load })
+      expect(status).toEqual({ allowDataLoss: false, database: "default", dialect: "postgresql", migrations: [{ name: init.name, state: "applied" }, { name: addPosts.name, state: "pending" }] })
+      expect(await client.query("select table_schema, table_name, column_name from information_schema.columns where table_schema in ('public', 'drizzle') order by 1, 2, 3")).toEqual(before)
+    }
+    finally {
+      await client.close()
+    }
   })
 })

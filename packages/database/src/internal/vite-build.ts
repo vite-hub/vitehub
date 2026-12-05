@@ -114,6 +114,7 @@ export async function writeHostedDatabaseRuntimeModules(
   runtimeConfig: ResolvedDBViteConfig,
   providers: readonly DBProvider[] = ["cloudflare", "vercel"],
   shippedMigrations?: string,
+  wranglerTables?: ReadonlyMap<string, string>,
 ) {
   const definitionDefaults = normalizeDefinitionDefaults(runtimeConfig.definitionDefaults)
   const normalizedRuntimeConfig = { ...runtimeConfig, definitionDefaults }
@@ -124,7 +125,7 @@ export async function writeHostedDatabaseRuntimeModules(
     ...providers.map(async (provider) => {
       const file = resolve(generatedDir, `${provider}-runtime.mjs`)
       const migrationsFile = shippedMigrations ?? resolve(generatedDir, `${provider}-migrations.mjs`)
-      if (!shippedMigrations) await writeFile(migrationsFile, renderShippedMigrationsModule(runtimeConfig, undefined, `The build targets ${provider}.`), "utf8")
+      if (!shippedMigrations) await writeFile(migrationsFile, renderShippedMigrationsModule(runtimeConfig, undefined, `The build targets ${provider}.`, wranglerTables), "utf8")
       await writeFile(file, renderRuntimeModule(file, normalizedRuntimeConfig, migrationsFile), "utf8")
     }),
   ])

@@ -9,9 +9,10 @@ import { sql } from "drizzle-orm"
 
 import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
 import { defaultD1MigrationsTable, readD1LedgerOf } from "../internal/d1-ledger.ts"
-import { matchLedger, numberMigrationFolders, toLedgerRow } from "../internal/migration-ledger.ts"
+import { matchLedger, numberMigrationFolders } from "../internal/migration-ledger.ts"
 import { withoutNewTableDataLoss } from "../internal/migration-sql.ts"
 import { postgresLedgerTable, sqlString } from "../internal/postgres-ledger.ts"
+import { isD1HttpClient, postgresLedgerHasNames, postgresTarget, readLibsqlApplied, readPostgresLedgerRows, reconcilePostgresHistory } from "./migrate-on-start.ts"
 
 import type { D1Query } from "../internal/d1-ledger.ts"
 import type { LedgerMigration } from "../internal/migration-ledger.ts"
@@ -53,26 +54,27 @@ function sqliteQuery(db: unknown, database: string): D1Query {
   }
 }
 
-async function postgresRows(db: unknown, database: string, text: string): Promise<Array<Record<string, unknown>>> {
-  const execute: unknown = Reflect.get(Object(db), "execute")
-  if (typeof execute !== "function") throw databaseErrorDiagnostics.DATABASE_MIGRATE_ON_START_UNSUPPORTED({ database, problem: "It is not a Postgres database that can run a read." })
-  const result: unknown = await Reflect.apply(execute, db, [sql.raw(text)])
-  const rows: unknown = Array.isArray(result) ? result : Reflect.get(Object(result), "rows")
-  return Array.isArray(rows) ? rows : []
-}
-
 async function readSqliteApplied(db: unknown, name: string, shipped: ShippedDatabase): Promise<Set<string>> {
+  const client: unknown = Reflect.get(Object(db), "$client")
+  const http = isD1HttpClient(client) ? client : undefined
+  if (!http) {
+    const applied = await readLibsqlApplied({ ...shipped, db, name })
+    if (applied) return applied
+  }
   const files = shipped.d1?.files ?? shipped.sqliteHistory?.files ?? numberMigrationFolders(shipped.migrations.map(migration => migration.name))
-  const ledger = await readD1LedgerOf(sqliteQuery(db, name), name, shipped.sqliteHistory?.table ?? defaultD1MigrationsTable, files, ledgerMigrations(shipped.migrations))
+  const ledger = await readD1LedgerOf(http?.query ?? sqliteQuery(db, name), name, http?.migrationsTable ?? shipped.sqliteHistory?.table ?? defaultD1MigrationsTable, files, ledgerMigrations(shipped.migrations), { configuredTableOnly: !http })
   return new Set(files.filter(file => ledger.applied.has(file.name)).map(file => file.tag))
 }
 
 async function readPostgresApplied(db: unknown, name: string, shipped: ShippedDatabase): Promise<Set<string>> {
-  const ledger = postgresLedgerTable(shipped.migrationsSchema)
-  const [found] = await postgresRows(db, name, `select to_regclass(${sqlString(ledger)}) as ledger`)
-  if (found?.ledger === null || found?.ledger === undefined) return new Set()
-  const rows = await postgresRows(db, name, `select id, hash, created_at, name from ${ledger}`)
-  return new Set(matchLedger(rows.map(row => toLedgerRow(row)), ledgerMigrations(shipped.migrations)).applied)
+  const { client } = postgresTarget({ ...shipped, db, name })
+  const schema = shipped.migrationsSchema
+  const [found] = Array.from(await client.unsafe(`select to_regclass(${sqlString(postgresLedgerTable(schema))}) as ledger`))
+  const rows = found?.ledger ? await readPostgresLedgerRows(client, schema, await postgresLedgerHasNames(client, schema)) : []
+  const migrations = ledgerMigrations(shipped.migrations)
+  const { applied } = matchLedger(rows, migrations)
+  const history = await reconcilePostgresHistory(client, [{ name, tags: migrations.map(migration => migration.tag) }], applied, schema)
+  return new Set([...applied, ...history.adopted])
 }
 
 function ledgerMigrations(migrations: readonly StartMigration[]): LedgerMigration[] {

@@ -81,7 +81,7 @@ interface StartMigrationPlan {
 
 const createMigrationsTable = `CREATE TABLE IF NOT EXISTS "${migrationsTable}" (id INTEGER PRIMARY KEY, hash text NOT NULL, created_at numeric, name text, applied_at TEXT)`
 
-function isD1HttpClient(value: unknown): value is D1HttpClient {
+export function isD1HttpClient(value: unknown): value is D1HttpClient {
   return typeof value === "object" && value !== null && Reflect.get(value, "protocol") === "d1-http" && typeof Reflect.get(value, "query") === "function"
 }
 
@@ -139,6 +139,11 @@ async function readLedger(client: LibsqlMigrationClient, databases: readonly Sta
     written.add(tag)
   }
   return { applied, hashes, upgrade }
+}
+
+export async function readLibsqlApplied(database: StartMigrationDatabase): Promise<Set<string> | undefined> {
+  const client: unknown = Reflect.get(Object(database.db), "$client")
+  if (isLibsqlClient(client)) return (await readLedger(client, [database])).applied
 }
 
 type PendingEntry = { migration: StartMigration, name: string }
@@ -235,14 +240,7 @@ export async function migrateOnStart(databases: StartMigrationDatabase[], option
   }
   const d1Plans = await Promise.all(d1.map(({ client, database }) => planD1(client, database, options)))
   const sqlitePlans = await planSqlite(sqlite, options)
-  const postgres = databases.filter(database => database.dialect === "postgresql").map((database): PostgresTarget => {
-    const value: unknown = Reflect.get(Object(database.db), "$client")
-    if (isPostgresClient(value)) return { client: value, database }
-    if (isDrizzlePostgresPool(value)) return { client: toDrizzlePostgresMigrationClient(value), database }
-    if (isNodePostgresPool(value)) return { client: toPostgresMigrationClient(value), database }
-    if (isPgliteClient(value)) return { client: toPgliteMigrationClient(value), createSchema: true, database, key: pgliteKey(value) }
-    throw databaseErrorDiagnostics.DATABASE_MIGRATE_ON_START_UNSUPPORTED({ database: database.name, problem: "Its client is not postgres.js, a node-postgres Pool, a Drizzle Postgres Pool, or PGlite." })
-  })
+  const postgres = databases.filter(database => database.dialect === "postgresql").map(postgresTarget)
   await migratePostgres(postgres, {
     ...options,
     beforeApply: async () => {
@@ -252,6 +250,15 @@ export async function migrateOnStart(databases: StartMigrationDatabase[], option
     },
     log,
   })
+}
+
+export function postgresTarget(database: StartMigrationDatabase): PostgresTarget {
+  const value: unknown = Reflect.get(Object(database.db), "$client")
+  if (isPostgresClient(value)) return { client: value, database }
+  if (isDrizzlePostgresPool(value)) return { client: toDrizzlePostgresMigrationClient(value), database }
+  if (isNodePostgresPool(value)) return { client: toPostgresMigrationClient(value), database }
+  if (isPgliteClient(value)) return { client: toPgliteMigrationClient(value), createSchema: true, database, key: pgliteKey(value) }
+  throw databaseErrorDiagnostics.DATABASE_MIGRATE_ON_START_UNSUPPORTED({ database: database.name, problem: "Its client is not postgres.js, a node-postgres Pool, a Drizzle Postgres Pool, or PGlite." })
 }
 
 type D1StartFile = StartD1Migrations["files"][number]
@@ -825,6 +832,17 @@ export async function reconcilePostgresHistory(sql: PostgresMigrationSql, databa
   return match
 }
 
+export async function postgresLedgerHasNames(sql: PostgresMigrationSql, schema?: string): Promise<boolean> {
+  const columns = await sql.unsafe(`select column_name from information_schema.columns where table_schema = ${sqlString(schema ?? defaultLedgerSchema)} and table_name = '__drizzle_migrations'`)
+  return Array.from(columns).some(row => row.column_name === "name")
+}
+
+export async function readPostgresLedgerRows(sql: PostgresMigrationSql, schema: string | undefined, named: boolean): Promise<LedgerRow[]> {
+  const ledger = postgresLedgerTable(schema)
+  const rows = await sql.unsafe(named ? `select id, hash, created_at, name from ${ledger}` : `SELECT id, hash, created_at FROM ${ledger} ORDER BY id ASC`)
+  return Array.from(rows, row => toLedgerRow(row))
+}
+
 interface AdoptedEntry {
   name: string
   tag: string
@@ -845,9 +863,8 @@ async function planPostgres(sql: PostgresMigrationSql, group: PostgresTarget[], 
   const { createSchema } = group[0]!
   const state = await findPostgresLedger(sql, { createSchema, database: databases[0]!.name, schema })
   if (state === "found") {
-    const columns = Array.from(await sql.unsafe(`select column_name from information_schema.columns where table_schema = ${sqlString(schema ?? defaultLedgerSchema)} and table_name = '__drizzle_migrations'`)).map(row => row.column_name)
-    if (!columns.includes("name")) {
-      const rows = Array.from(await sql.unsafe(`SELECT id, hash, created_at FROM ${ledger} ORDER BY id ASC`)).map(row => toLedgerRow(row))
+    if (!await postgresLedgerHasNames(sql, schema)) {
+      const rows = await readPostgresLedgerRows(sql, schema, false)
       const match = matchLedger(rows, migrations)
       const { backfill, unmatched } = match
       const problem = ledgerUpgradeProblem(match)
@@ -864,7 +881,7 @@ async function planPostgres(sql: PostgresMigrationSql, group: PostgresTarget[], 
     }
   }
   const rows = state === "found"
-    ? Array.from(await sql.unsafe(`select id, hash, created_at, name from ${ledger}`)).map(row => toLedgerRow(row))
+    ? await readPostgresLedgerRows(sql, schema, true)
     : []
   const match = matchLedger(rows, migrations)
   const history = await reconcilePostgresHistory(sql, databases.map(({ name, migrations }) => ({ name, tags: migrations.map(migration => migration.name) })), match.applied, schema)
