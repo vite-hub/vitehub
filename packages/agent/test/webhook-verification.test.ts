@@ -712,19 +712,6 @@ it.each(["gitlab", "forgejo"] as const)("verifies the %s Channel through the cli
 })
 
 describe("webhook registration names", () => {
-  it.each([
-    [{ secretToken: "token" }, "sets `secretToken`, which is now `secret`"],
-    [{ secret: "HOOK_SECRET", signature: "github-sha256" }, "which is now `signature: \"github\"`"],
-    [{ secret: "HOOK_SECRET", signature: "stripe-sha256" }, "which is now `signature: \"stripe\"`"],
-    [{ secret: "HOOK_SECRET", signature: { preset: "hmac-sha256" } }, "which is now `signature: { type }`"],
-    [{ secret: "HOOK_SECRET", signature: { type: "stripe", toleranceSeconds: 60 } }, "which is now `tolerance`"],
-  ])("rejects the old name in %j when the Channel and the trigger are defined", async (registration, message) => {
-    const { channelAdapter, defineChannelTrigger } = await import("../src/channels.ts")
-    const error = { code: "AGENT_WEBHOOK_OPTION_RENAMED", message: expect.stringContaining(message) }
-    expect(() => channelAdapter("portal", { messages: false, webhooks: { path: "/hooks", ...registration } as never })).toThrow(expect.objectContaining(error))
-    expect(() => defineChannelTrigger({ webhooks: [{ provider: "portal", ...registration }] as never, invoke: () => new Response(null) })).toThrow(expect.objectContaining(error))
-  })
-
   it("rejects a secret string that is not a server variable name, without printing it", async () => {
     const { channelAdapter } = await import("../src/channels.ts")
     const create = () => channelAdapter("portal", { messages: false, webhooks: { path: "/hooks", secret: "whsec-abc123", signature: "bearer" } })

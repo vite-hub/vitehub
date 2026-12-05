@@ -9,15 +9,10 @@ const webhookInboxRetentionMs = 86_400_000
 const webhookInboxMaxAttempts = 3
 const webhookInboxOwnerTtlMs = 30_000
 const webhookInboxIndexBucketMs = 3_600_000
-const webhookInboxLegacyPageSize = 100
 const webhookInboxDuplicateWaitMs = 2_000
 
 const deferredWebhookAdmissions = new Set<Promise<void>>()
 const activeWebhookInboxLocks = new Set<string>()
-
-interface PagedListStateAdapter {
-  getListPage(key: string, after: number, limit: number): Promise<Array<{ cursor: number, value: unknown }>>
-}
 
 export interface WebhookInboxState {
   keyPrefix: string
@@ -110,10 +105,6 @@ export async function webhookInboxId(request: Request, rawBody: Uint8Array): Pro
   if (header) return header
   const digest = await globalThis.crypto.subtle.digest("SHA-256", new Uint8Array(rawBody))
   return [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, "0")).join("")
-}
-
-function legacyWebhookInboxIndexKey(prefix: string): string {
-  return `${prefix}inbox`
 }
 
 function webhookInboxIndexKey(prefix: string, bucket: number): string {
@@ -331,7 +322,6 @@ export async function replayWebhookInbox(
         indexedAttempts.set(indexed.id, Math.max(indexedAttempts.get(indexed.id) ?? 0, typeof indexed.attempts === "number" ? indexed.attempts : 0))
       }
     }
-    await migrateLegacyWebhookInbox(keyPrefix, state, indexedAttempts)
     for (const [id, indexed] of indexedAttempts) {
       const key = webhookInboxKey(keyPrefix, id)
       const stored = await state.get(key)
@@ -378,52 +368,5 @@ export async function replayWebhookInbox(
         logWebhookInbox("inbox.replay.failed", { ...fields, error: errorMessage(error) })
       }
     }
-  }
-}
-
-async function migrateLegacyWebhookInbox(keyPrefix: string, state: StateAdapter, indexedAttempts: Map<string, number>): Promise<void> {
-  const legacyKey = legacyWebhookInboxIndexKey(keyPrefix)
-  const moved = new Set<string>()
-  const migrate = async (legacy: unknown) => {
-    if (!isRecord(legacy) || typeof legacy.id !== "string" || moved.has(legacy.id)) return
-    const key = webhookInboxKey(keyPrefix, legacy.id)
-    const row = await state.get(key)
-    const storedRow = isStoredWebhookInboxEntry(row) ? row : undefined
-    const indexed = indexedAttempts.has(legacy.id)
-    if (indexed && storedRow) return
-    const copy = !storedRow && isStoredWebhookInboxEntry(legacy) && Date.now() - Date.parse(legacy.receivedAt) < webhookInboxRetentionMs
-      ? legacy
-      : undefined
-    if (!storedRow && !copy) return
-    moved.add(legacy.id)
-    const owner = await state.get(`${key}:owner`)
-    if (isRecord(owner) && owner.settled === true) return
-    const attempts = Math.max(storedRow?.attempts ?? 0, typeof legacy.attempts === "number" ? legacy.attempts : 0, indexedAttempts.get(legacy.id) ?? 0)
-    if (copy) await state.set(key, { ...copy, attempts } satisfies StoredWebhookInboxEntry, webhookInboxRetentionMs)
-    if (!indexed) {
-      await state.appendToList(
-        webhookInboxIndexKey(keyPrefix, webhookInboxIndexBucket(Date.now())),
-        { attempts, id: legacy.id } satisfies WebhookInboxIndexEntry,
-        { ttlMs: webhookInboxRetentionMs },
-      )
-    }
-    indexedAttempts.set(legacy.id, attempts)
-  }
-  const pages = state as StateAdapter & Partial<Pick<PagedListStateAdapter, "getListPage">>
-  if (!pages.getListPage) {
-    for (const legacy of await state.getList(legacyKey)) await migrate(legacy)
-    return
-  }
-  const cursorKey = `${keyPrefix}inbox-index:legacy-cursor`
-  const saved = await state.get(cursorKey)
-  let after = isRecord(saved) && typeof saved.after === "number" ? saved.after : 0
-  for (;;) {
-    const page = await pages.getListPage(legacyKey, after, webhookInboxLegacyPageSize)
-    if (!page.length) return
-    for (const { cursor, value } of page) {
-      await migrate(value)
-      after = cursor
-    }
-    await state.set(cursorKey, { after }, webhookInboxRetentionMs)
   }
 }
