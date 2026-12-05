@@ -123,6 +123,7 @@ it("preserves Vercel run dates created in another realm", async () => {
     start: async () => run,
   }, { getWorld: async () => ({ steps: { list: async () => ({ data: [], hasMore: false }) } }) })
 
-  await expect(inspectVercelWorkflowRun("cross-realm-date", { native, run: async () => "done" }, run.runId))
+  const crossRealmDefinition = { native, run: async () => "done" }
+  await expect(inspectVercelWorkflowRun("cross-realm-date", crossRealmDefinition, run.runId))
     .resolves.toMatchObject({ createdAt: new Date("2026-01-01T00:00:00.000Z") })
 })
