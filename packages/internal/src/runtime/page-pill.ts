@@ -113,10 +113,9 @@ button{flex-shrink:0;padding:0;justify-content:center}
 @media(prefers-reduced-motion:reduce){:host,:host([keyboard]) [role=toolbar],div,::slotted(*),.exit,.mark svg,:host([fold=mark]) :is(div,.mark){transition:none}}`
 
 /**
- * Calls `change` with whether a soft keyboard is up, and again each time that changes. The keyboard shows as a visual
- * viewport much shorter than the tallest one it has had at this width, on a touch screen. A pinch zoom shrinks it too,
- * so a zoomed page doesn't count. The pill's bar goes; its tabs stay, as one may hold the field being typed in. A page
- * that sits in a closed shadow root or an iframe still counts, which a check of the focused element would miss.
+ * Calls `change` when the soft keyboard opens or closes. On a touch screen, a height much shorter than the tallest
+ * height at this width indicates a keyboard. Undo the viewport scale so that pinch zoom alone does not count and
+ * focus zoom does not hide a keyboard resize. The pill's tabs stay because they may hold the active field.
  */
 export function watchViteHubPageKeyboard(change: (open: boolean) => void, signal: AbortSignal): void {
   const viewport = window.visualViewport
@@ -126,10 +125,12 @@ export function watchViteHubPageKeyboard(change: (open: boolean) => void, signal
   let width = 0
   let open = false
   const read = () => {
-    if (viewport.scale > 1) return
-    if (viewport.width !== width) [width, tallest] = [viewport.width, 0]
-    tallest = Math.max(tallest, viewport.height)
-    const next = touch.matches && viewport.height < tallest * 0.75
+    const { scale } = viewport
+    const nextWidth = viewport.width * scale
+    const height = viewport.height * scale
+    if (Math.abs(nextWidth - width) > 1) [width, tallest] = [nextWidth, 0]
+    tallest = Math.max(tallest, height)
+    const next = touch.matches && height < tallest * 0.75
     if (next !== open) change(open = next)
   }
   viewport.addEventListener("resize", read, { signal })
