@@ -215,46 +215,56 @@ If another third-party dependency version falls outside the range supported by y
 ```
 
 ::details{summary="Which features need their own package?"}
-`vite-hub` includes Env, Source, Logs, and the Console endpoint. Every other feature has its own package, so your app installs and loads only the features that it uses. Add the packages below before you turn on a feature. This is the same for Nuxt and Vite.
+`vite-hub` includes Env, Source, Logs, and the Console endpoint. Every other feature has its own package, so your app installs and loads only the features that it uses. This is the same for Nuxt and Vite.
 
+To turn on a feature, run [`vitehub add`](/docs/cli/project#add-a-feature). It shows the plan, then installs the packages of the feature and edits the config:
+
+```sh
+pnpm vitehub add <feature>
+```
+
+To install by hand, add the packages in this table before you turn on the feature:
+
+<!-- install-table:start -->
 | Feature | Add these packages |
 | --- | --- |
 | `agent` | `@vite-hub/agent` |
-| `auth` | `@vite-hub/auth better-auth drizzle-orm@1.0.0-rc.5` (see [Auth setup](/docs/auth/get-started)) |
+| `auth` | `@vite-hub/auth better-auth drizzle-orm@1.0.0-rc.6` |
 | `blob` | `@vite-hub/blob` |
 | `browser` | `@vite-hub/browser` |
 | `channels` | `@vite-hub/channels`, and `@vite-hub/agent` for built-in adapters from `vite-hub/channels/adapters` |
-| `connections` | `@vite-hub/connections @vite-hub/database drizzle-orm@1.0.0-rc.5` |
-| `database`, and a Database Definition, Connections, or Comments, which turn Database on | `@vite-hub/database drizzle-orm@1.0.0-rc.5` |
+| `server/comments.ts` | `@vite-hub/comments` |
+| `connections` | `@vite-hub/connections @vite-hub/database drizzle-orm@1.0.0-rc.6` |
+| Console with Agents | `@libsql/client drizzle-orm@1.0.0-rc.6` |
+| `vite-hub/console/ui` | `@vite-hub/ui @json-render/core @json-render/vue @vueuse/core` |
+| `server/content.ts` | `@vite-hub/content`, and `@vite-hub/cms` for the `cms` preset. Content uses the app's `comark`, `@comark/html`, and `comark-ui`, which pnpm and npm install with it |
+| `database`, and a Database Definition, Connections, or Comments, which turn Database on | `@vite-hub/database drizzle-orm@1.0.0-rc.6` |
+| `vite-hub/choices` | `@vite-hub/choices` |
+| `vite-hub/device` | `@vite-hub/device` |
 | `email` | `@vite-hub/email` |
-| Forms | `@vite-hub/forms @vite-hub/database drizzle-orm@1.0.0-rc.5 valibot` |
+| `vite-hub/forge` | `@vite-hub/forge` |
+| Forms | `@vite-hub/forms @vite-hub/database drizzle-orm@1.0.0-rc.6 valibot` |
+| `vite-hub/gateways` | `@vite-hub/gateways` |
 | `i18n` | `@vite-hub/i18n` |
 | `kv`, and `cache: { driver: "kv" }` | `@vite-hub/kv` |
+| `.template.md` imports | `@vite-hub/markdown-template` |
 | `mcp` | `@vite-hub/mcp`, and with `auth` also `@better-auth/oauth-provider` |
+| `vite-hub/presets/*` | `@vite-hub/presets @vite-hub/agent` |
 | `queue` | `@vite-hub/queue` |
 | `rateLimit` | `@vite-hub/rate-limit` |
 | `realtime` | `@vite-hub/realtime` |
 | `sandboxTask` | `@vite-hub/sandbox` |
 | `schedule` | `@vite-hub/schedule` |
-| Sync | `@vite-hub/sync @vite-hub/database drizzle-orm@1.0.0-rc.5` |
-| Webhooks | `@vite-hub/webhooks @vite-hub/queue @vite-hub/database drizzle-orm@1.0.0-rc.5` |
-| `workflow` | `@vite-hub/workflow` |
-| `workspace` | `@vite-hub/workspace`, and `@vite-hub/shell` for shell commands |
-| `server/content.ts` | `@vite-hub/content`, and `@vite-hub/cms` for the `cms` preset. Content uses the app's `comark`, `@comark/html`, and `comark-ui`, which pnpm and npm install with it |
-| `server/comments.ts` | `@vite-hub/comments` |
-| `.template.md` imports | `@vite-hub/markdown-template` |
-| Console with Agents | `@libsql/client drizzle-orm@1.0.0-rc.5` |
-| `vite-hub/choices` | `@vite-hub/choices` |
-| `vite-hub/device` | `@vite-hub/device` |
-| `vite-hub/forge` | `@vite-hub/forge` |
-| `vite-hub/gateways` | `@vite-hub/gateways` |
+| Sync | `@vite-hub/sync @vite-hub/database drizzle-orm@1.0.0-rc.6` |
 | `vite-hub/ui` | `@vite-hub/ui` |
 | `vite-hub/web-container` | `@vite-hub/web-container` |
-| `vite-hub/console/ui` | `@vite-hub/ui @json-render/core @json-render/vue @vueuse/core` |
+| Webhooks | `@vite-hub/webhooks @vite-hub/queue @vite-hub/database drizzle-orm@1.0.0-rc.6` |
+| `workflow` | `@vite-hub/workflow` |
+| `workspace` | `@vite-hub/workspace`, and `@vite-hub/shell` for shell commands |
 | `vite-hub/docs/*` | `@vite-hub/docs` |
-| `vite-hub/presets/*` | `@vite-hub/presets` |
 
-If you use Database, including for Connections, Comments, Forms, Sync, or Webhooks, run `pnpm add -D drizzle-kit@1.0.0-rc.5` to generate migrations. With npm, pass `--save-exact` for pinned Drizzle RC packages so `package.json` keeps the exact version instead of a `^` range. For example, run `npm install --save-exact drizzle-orm@1.0.0-rc.5` and `npm install -D --save-exact drizzle-kit@1.0.0-rc.5`.
+If you use Database, including for Connections, Comments, Forms, Sync, or Webhooks, run `pnpm add -D drizzle-kit@1.0.0-rc.6` to generate migrations. With npm, pass `--save-exact` for pinned Drizzle RC packages so `package.json` keeps the exact version instead of a `^` range. For example, run `npm install --save-exact drizzle-orm@1.0.0-rc.6` and `npm install -D --save-exact drizzle-kit@1.0.0-rc.6`.
+<!-- install-table:end -->
 
 Env is on by default. If the host cannot run a feature you turned on, the build fails. See [Hosts](/docs/frameworks-hosts).
 

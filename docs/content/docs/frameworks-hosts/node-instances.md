@@ -25,8 +25,8 @@ Kit for generating migrations. Use a matching pair of Drizzle versions supported
 by your ViteHub release; for example:
 
 ```bash [Terminal]
-pnpm add @vite-hub/database postgres drizzle-orm@1.0.0-rc.5
-pnpm add -D drizzle-kit@1.0.0-rc.5
+pnpm add @vite-hub/database postgres drizzle-orm@1.0.0-rc.6
+pnpm add -D drizzle-kit@1.0.0-rc.6
 ```
 
 ```ts [server/databases/default.ts]
