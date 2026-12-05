@@ -104,25 +104,6 @@ export default defineNuxtConfig({
 ```
 :::
 
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { nitro } from 'nitro/vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [
-    vitehub({
-      host: 'cloudflare',
-      database: true,
-      queue: true,
-    }),
-    nitro(),
-  ],
-})
-```
-:::
-
 :::tabs-item{label="Vite"}
 ```ts [vite.config.ts]
 import { defineConfig } from 'vite'
@@ -308,32 +289,6 @@ export default defineNuxtConfig({
 ```
 :::
 
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { nitro } from 'nitro/vite'
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-import { env } from 'vite-hub/env'
-
-export default defineConfig({
-  plugins: [
-    vitehub({
-      host: 'cloudflare',
-      cloudflare: { vars: true },
-      env: {
-        server: {
-          executorUrl: env({ source: env.source('EXECUTOR_URL') }),
-          executorApiKey: env({ secret: true, source: env.source('EXECUTOR_API_KEY') }),
-          dryRun: env.boolean({ default: true, source: env.source('LABELLER_DRY_RUN') }),
-        },
-      },
-    }),
-    nitro(),
-  ],
-})
-```
-:::
-
 :::tabs-item{label="Vite"}
 ```ts [vite.config.ts]
 import { defineConfig } from 'vite'
@@ -461,30 +416,6 @@ export default defineNuxtConfig({
 ```
 :::
 
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { nitro } from 'nitro/vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [
-    vitehub({
-      host: 'cloudflare',
-      workspace: {
-        store: {
-          driver: 'cloudflare',
-          binding: 'WORKSPACE_ARTIFACTS',
-          namespace: 'vitehub',
-        },
-      },
-    }),
-    nitro(),
-  ],
-})
-```
-:::
-
 :::tabs-item{label="Vite"}
 ```ts [vite.config.ts]
 import { defineConfig } from 'vite'
@@ -523,24 +454,6 @@ export default defineNuxtConfig({
     host: 'cloudflare',
     browser: true,
   },
-})
-```
-:::
-
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { nitro } from 'nitro/vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [
-    vitehub({
-      host: 'cloudflare',
-      browser: true,
-    }),
-    nitro(),
-  ],
 })
 ```
 :::

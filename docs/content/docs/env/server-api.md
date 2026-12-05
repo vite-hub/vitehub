@@ -57,30 +57,6 @@ export default defineNuxtConfig({
 ```
 :::
 
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { nitro } from 'nitro/vite'
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-import { env } from 'vite-hub/env'
-
-export default defineConfig({
-  plugins: [vitehub({
-    env: {
-      public: {
-        appName: env({ default: 'Acme' }),
-      },
-      server: {
-        github: {
-          token: env({ secret: true, source: env.source('GITHUB_TOKEN') }),
-        },
-      },
-    },
-  }), nitro()],
-})
-```
-:::
-
 :::tabs-item{label="Vite"}
 ```ts [vite.config.ts]
 import { defineConfig } from 'vite'
@@ -164,39 +140,6 @@ export default defineNuxtConfig({
       },
     },
   },
-})
-```
-:::
-
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { nitro } from 'nitro/vite'
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-import { env } from 'vite-hub/env'
-
-export default defineConfig({
-  plugins: [
-    vitehub({
-      env: {
-        providers: {
-          credentials: './server/env/credentials.ts',
-        },
-        server: {
-          credentialsGatewayKey: env({ secret: true }),
-          codexAuthJson: env({
-            secret: true,
-            source: env.provider('credentials', 'codex/auth.json'),
-          }),
-          githubToken: env({
-            secret: true,
-            source: env.provider('credentials', 'github/token'),
-          }),
-        },
-      },
-    }),
-    nitro(),
-  ],
 })
 ```
 :::

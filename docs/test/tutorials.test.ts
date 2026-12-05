@@ -294,7 +294,6 @@ describe("runnable tutorials", () => {
     expect(frameworkNodes([["tutorial-step", { title: "One" },
       ["tabs", { sync: "framework" },
         ["tabs-item", { label: "Nuxt" }, ["pre", { filename: "nuxt.config.ts" }]],
-        ["tabs-item", { label: "Nitro" }, ["pre", { filename: "vite.config.ts" }, "nitro"]],
         ["tabs-item", { label: "Vite" }, ["pre", { filename: "vite.config.ts" }, "vite"]]],
       ["tabs", { sync: "os" }, ["tabs-item", { label: "macOS" }, "mac"]]]], "Vite")).toEqual([
       ["tutorial-step", { title: "One" }, ["pre", { filename: "vite.config.ts" }, "vite"], ["tabs", { sync: "os" }, ["tabs-item", { label: "macOS" }, "mac"]]],

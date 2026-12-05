@@ -25,24 +25,6 @@ export default defineNuxtConfig({
 })
 ```
 :::
-:::framework{name="Nitro"}
-```ts [vite.config.ts]
-import { vitehub } from 'vite-hub'
-import { defineConfig } from 'vite'
-import { nitro } from 'nitro/vite'
-
-export default defineConfig({
-  plugins: [
-    vitehub({
-      host: 'node',
-      // On Node, counts stay in memory. Turn on shared KV to share them.
-      rateLimit: true,
-    }),
-    nitro(),
-  ],
-})
-```
-:::
 :::framework{name="Vite"}
 ```ts [vite.config.ts]
 import { vitehub } from 'vite-hub'

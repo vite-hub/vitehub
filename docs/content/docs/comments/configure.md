@@ -35,24 +35,6 @@ export default defineNuxtConfig({
 ```
 :::
 
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { nitro } from 'nitro/vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [
-    vitehub({
-      console: true,
-      comments: { database: 'team' },
-    }),
-    nitro(),
-  ],
-})
-```
-:::
-
 :::tabs-item{label="Vite"}
 ```ts [vite.config.ts]
 import { defineConfig } from 'vite'
@@ -241,18 +223,6 @@ The overlay on the app's pages does not read Console access. On pages, people ge
 export default defineNuxtConfig({
   modules: ['vite-hub/nuxt'],
   vitehub: { auth: true, console: { authorize: './server/console-authorize.ts' } },
-})
-```
-:::
-
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { nitro } from 'nitro/vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [vitehub({ auth: true, console: { authorize: './server/console-authorize.ts' } }), nitro()],
 })
 ```
 :::
@@ -732,21 +702,6 @@ export default defineNuxtConfig({
   vitehub: {
     comments: { overlay: { presence: false } },
   },
-})
-```
-:::
-
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { nitro } from 'nitro/vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [
-    vitehub({ comments: { overlay: { presence: false } } }),
-    nitro(),
-  ],
 })
 ```
 :::

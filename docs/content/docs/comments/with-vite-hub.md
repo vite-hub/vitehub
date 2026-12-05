@@ -50,26 +50,6 @@ export default defineNuxtConfig({
 ```
 ::::
 
-::::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import vue from '@vitejs/plugin-vue'
-import { vitehub } from 'vite-hub'
-import { defineConfig } from 'vite'
-import { nitro } from 'nitro/vite'
-
-export default defineConfig({
-  plugins: [
-    vue(),
-    vitehub({
-      database: true,
-      realtime: { driver: 'memory' },
-    }),
-    nitro(),
-  ],
-})
-```
-::::
-
 ::::tabs-item{label="Vite"}
 ```ts [vite.config.ts]
 import vue from '@vitejs/plugin-vue'

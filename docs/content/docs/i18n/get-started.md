@@ -12,7 +12,7 @@ Write a Vue page and an API route in English. Then translate them into Spanish. 
 
 You write no message keys. You write the English text, and ViteHub makes the keys for you.
 
-Start with the **Vite with Nitro** path in [Installation](/docs/getting-started/installation) and run commands from the app root. You need no provider account. i18n needs Nitro 3. For Nuxt, read [Use i18n in Nuxt](/docs/i18n/configure#use-i18n-in-nuxt).
+Start with the **Vite** path in [Installation](/docs/getting-started/installation) and run commands from the app root. You need no provider account. i18n needs Nitro 3. For Nuxt, read [Use i18n in Nuxt](/docs/i18n/configure#use-i18n-in-nuxt).
 
 Install the i18n package, Vue, and Vite's Vue plugin:
 
@@ -32,24 +32,6 @@ Add `i18n` to your ViteHub options. In a Vite app, also add the Vue plugin. Keep
 export default defineNuxtConfig({
   modules: ["vite-hub/nuxt"],
   vitehub: { i18n: { locales: ["en", "es"] } },
-})
-```
-::::
-
-::::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import vue from "@vitejs/plugin-vue"
-import { nitro } from "nitro/vite"
-import { defineConfig } from "vite"
-import { vitehub } from "vite-hub"
-
-export default defineConfig({
-  server: { port: 3000, strictPort: true },
-  plugins: [
-    vue(),
-    vitehub({ i18n: { locales: ["en", "es"] } }),
-    nitro(),
-  ],
 })
 ```
 ::::

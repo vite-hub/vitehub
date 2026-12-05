@@ -62,31 +62,6 @@ export default defineNuxtConfig({
 })
 ```
 :::
-:::framework{name="Nitro"}
-```ts [vite.config.ts]
-import { vitehub } from 'vite-hub'
-import { env } from 'vite-hub/env'
-import { defineConfig } from 'vite'
-import { nitro } from 'nitro/vite'
-
-export default defineConfig({
-  plugins: [vitehub({
-    host: 'node',
-    // Resend sends the email
-    email: {
-      driver: 'resend',
-      // The server reads the key when it sends
-      options: {
-        apiKey: env({
-          secret: true,
-          source: env.source('RESEND_API_KEY'),
-        }),
-      },
-    },
-  }), nitro()],
-})
-```
-:::
 :::framework{name="Vite"}
 ```ts [vite.config.ts]
 import { vitehub } from 'vite-hub'
