@@ -1071,7 +1071,6 @@ class LocalWorkspaceStore implements WorkspaceStore {
 
   async #writeFile(path: string, file: WorkspaceFile, createOnly = false): Promise<void> {
     file = { ...file, metadata: assertFileMetadata(path, file.metadata) }
-    const { dirname } = await import("node:path")
     const absolute = resolveInside(this.root, path)
     const tempRoot = `${this.root}/.vitehub/tmp`
     const temp = `${tempRoot}/${randomUUID()}.tmp`
@@ -1159,7 +1158,6 @@ class LocalWorkspaceStore implements WorkspaceStore {
   async #writeFileStream(path: string, file: WorkspaceStreamFile): Promise<WorkspaceStat & { digest: string }> {
     await this.#assertPathComponents(path)
     file = { ...file, metadata: assertFileMetadata(path, file.metadata) }
-    const { dirname } = await import("node:path")
     const normalized = normalizeWorkspacePath(path)
     const absolute = resolveInside(this.root, path)
     const tempRoot = `${this.root}/.vitehub/tmp`
