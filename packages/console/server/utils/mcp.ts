@@ -41,7 +41,7 @@ export function consoleMcpTool<Name extends string, Input, Output>(operation: Co
     title: mcp.title,
     description,
     input,
-    annotations: { readOnlyHint: kind === "read", destructiveHint: kind === "destructive", idempotentHint: mcp.idempotent === true, openWorldHint: mcp.openWorld === true },
+    annotations: { title: mcp.title, readOnlyHint: kind === "read", destructiveHint: kind === "destructive", idempotentHint: mcp.idempotent === true, openWorldHint: mcp.openWorld === true },
     ...(oauthScope ? { scopes: [oauthScope] } : {}),
     handler: (value, { caller, event }) => runConsoleOperation(name, value, { identity: mcpIdentity(caller), origin: new URL(event.req.url).origin, surface: "mcp" }).catch(toolErrorOf),
   })
