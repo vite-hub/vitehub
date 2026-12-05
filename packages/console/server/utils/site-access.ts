@@ -12,6 +12,7 @@ import {
   isSiteStateHash,
   readSiteAccessPolicy,
   readSiteTokenTarget,
+  readSiteVisitPreview,
   signSiteHandoff,
   siteAccessOperation,
   siteAccessRoles,
@@ -189,16 +190,35 @@ async function intentVisit(request: Request, user: { id: string, name?: unknown,
     ? await db.select({ id: consoleProjects.id, teamId: consoleProjects.teamId, url: consoleProjects.url }).from(consoleProjects).where(eq(consoleProjects.id, intent.project)).limit(1)
     : []
   if (!project || project.url !== visit.app) return linkProblem(400, "This link from the Console is for another app. Start again from the Console.", headers)
-  const person = await siteMember(db, project, user.id)
+  return signedActionVisit(user, project, intent, visit, headers)
+}
+
+async function signedActionVisit(user: { id: string, name?: unknown, email?: unknown, emailVerified?: unknown }, project: { id: string, teamId: string }, action: { kind: ConsoleSiteIntent["kind"], target: SiteTokenTarget }, visit: { state: string, id: string }, headers: Headers): Promise<Response> {
+  const person = await siteMember(useDatabase("default").db, project, user.id)
   const caller = person ? await consoleTeamCaller(consoleCallerUser(user), project.teamId) : undefined
   if (!person || !caller || caller instanceof Response) return linkProblem(403, "Only members of the team open the site from the Console.", headers)
-  const allowed = await siteActionPath(caller, project.id, intent.kind, intent.target)
+  const allowed = await siteActionPath(caller, project.id, action.kind, action.target)
   if (!("path" in allowed)) return linkProblem(allowed.status, `${allowed.message} (${allowed.code})`, headers)
   const target = await caller.projects.target(project.id)
   if (!target) return linkProblem(404, "There is no such project, or VITEHUB_CONSOLE_SECRET changed since it was linked.", headers)
-  const location = await signedLocation({ project: target.project, key: target.key, person, roles: [], state: visit.state, path: allowed.path, kind: intent.kind, target: intent.target, intent: visit.id })
+  const location = await signedLocation({ project: target.project, key: target.key, person, roles: [], state: visit.state, path: allowed.path, kind: action.kind, target: action.target, intent: visit.id })
   if (location instanceof Response) return location
   return seeOther(location, headers)
+}
+
+function previewConsolePath(target: SiteTokenTarget): string {
+  return `/content/${[target.collection!, ...target.id!.split("/")].map(encodeURIComponent).join("/")}?draft`
+}
+
+async function previewVisit(user: { id: string, name?: unknown, email?: unknown, emailVerified?: unknown } | null, visit: { app: string, state: string, only: string | null, id: string, target: SiteTokenTarget }): Promise<Response> {
+  if (!user) return seeOther(`/open?${new URLSearchParams({ project: visit.app, path: previewConsolePath(visit.target), ...(visit.only ? { app: visit.only } : {}) })}`)
+  const db = useDatabase("default").db
+  const projects = (await db.select({ id: consoleProjects.id, teamId: consoleProjects.teamId }).from(consoleProjects).where(eq(consoleProjects.url, visit.app)))
+    .filter(project => !visit.only || project.id === visit.only)
+  for (const project of projects) {
+    if (await siteMember(db, project, user.id)) return signedActionVisit(user, project, { kind: "preview", target: visit.target }, visit, new Headers())
+  }
+  return linkProblem(403, "Only members of the team open the site from the Console.")
 }
 
 export const siteVisitRoute = withAnonymousAuthorization(() => true, async (request: Request, authorization) => {
@@ -212,6 +232,8 @@ export const siteVisitRoute = withAnonymousAuthorization(() => true, async (requ
   if (!app || !isSiteStateHash(state) || !isSitePath(path) || (intent !== null && !isSiteIntent(intent))) return linkProblem(400, "This Site access link is malformed. Open the site again.")
   if (intent !== null && request.method !== "GET") return new Response(null, { headers: { allow: "GET" }, status: 405 })
   if (!isSecureOrigin(app)) return linkProblem(403, insecureSiteOriginMessage)
+  const preview = readSiteVisitPreview(query)
+  if (intent !== null && preview) return previewVisit(authorization.user, { app, state, only, id: intent, target: preview })
   if (intent !== null) return intentVisit(request, authorization.user, { app, state, only, id: intent })
   const db = useDatabase("default").db
   const projects = (await db.select({ id: consoleProjects.id, teamId: consoleProjects.teamId }).from(consoleProjects).where(eq(consoleProjects.url, app)))

@@ -625,6 +625,60 @@ describe("Impersonation and Content preview in the Console", () => {
     expect(refused.location).toBe("")
   })
 
+  describe("a draft link with kind=preview", () => {
+    const target = { section: "content", collection: "posts", id: "blog/hello" }
+
+    async function draftVisit(app: string, extra: Record<string, string> = {}) {
+      const appState = createSiteState()
+      const intent = "I".repeat(43)
+      const query = new URLSearchParams({ app, state: await siteStateHash(appState), return: "/", intent, kind: "preview", ...target, ...extra })
+      const response = await visit.fetch(new Request(`${consoleOrigin}/visit?${query}`))
+      return { response, appState, intent, location: response.headers.get("location") ?? "" }
+    }
+
+    it("signs the preview token for a signed-in member in one answer, with no intent cookie", async () => {
+      const { project } = await setup()
+      app.answer = { ok: true, value: { path: "/blog/hello" } }
+      state.user = { id: "u-ada" }
+      const visited = await draftVisit("https://app.example.com/portal")
+      expect(visited.response.status).toBe(303)
+      expect(visited.response.headers.getSetCookie()).toEqual([])
+      expect(app.calls).toEqual([{ operation: "documents.preview", user: "u-ada" }])
+      const location = new URL(visited.location)
+      expect(`${location.origin}${location.pathname}`).toBe("https://app.example.com/portal/_vitehub/site")
+      expect(location.searchParams.get("intent")).toBe(visited.intent)
+      const keys = readConsolePublicKeys({ [project.keyVariable]: project.publicKey })
+      if (!(keys instanceof Map)) throw new Error(keys.message)
+      expect(await verifySiteToken({ token: location.searchParams.get("token")!, keys, origin: "https://app.example.com/portal", state: visited.appState, kinds: ["preview"] }))
+        .toMatchObject({ ok: true, claims: { kind: "preview", target, path: "/blog/hello", sub: "u-ada" } })
+    })
+
+    it("sends a visitor who is not signed in to the document in the Console, and signs nothing", async () => {
+      await setup()
+      state.user = null
+      const visited = await draftVisit("https://app.example.com/portal")
+      expect(visited.response.status).toBe(303)
+      const location = new URL(visited.location, consoleOrigin)
+      expect(location.pathname).toBe("/open")
+      expect(Object.fromEntries(location.searchParams)).toEqual({ project: "https://app.example.com/portal", path: "/content/posts/blog/hello?draft" })
+      expect(app.calls).toEqual([])
+    })
+
+    it("signs nothing for a person who is not a member, an app that is not linked, or a document that the app refuses", async () => {
+      await setup()
+      app.answer = { ok: true, value: { path: "/blog/hello" } }
+      state.user = { id: "u-bob" }
+      expect((await draftVisit("https://app.example.com/portal")).response.status).toBe(403)
+      state.user = { id: "u-ada" }
+      expect((await draftVisit("https://other.example.com")).response.status).toBe(403)
+      app.answer = { ok: false, code: "CONSOLE_ACCESS_DENIED", message: "No draft access.", status: 403 }
+      const refused = await draftVisit("https://app.example.com/portal")
+      expect(refused.response.status).toBe(403)
+      expect(refused.location).toBe("")
+      expect(await refused.response.text()).toContain("No draft access. (CONSOLE_ACCESS_DENIED)")
+    })
+  })
+
   it("reads an intent cookie only while it is valid and before it expires", () => {
     const intent = { user: "u-ada", project: "p1", kind: "preview" as const, target: { collection: "posts", id: "hello", section: "content" }, expiresAt: 2_000 }
     const value = siteIntentSetCookie("i".repeat(43), intent, false).split(";")[0]!.split("=")[1]!
