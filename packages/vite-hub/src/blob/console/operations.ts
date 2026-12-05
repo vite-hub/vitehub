@@ -2,6 +2,7 @@ import * as v from "valibot"
 
 import { loadConsoleMedia } from "../../console/runtime/server/blob.ts"
 
+import { maximumConsoleMediaUploadFiles } from "../../console/runtime/server/limits.ts"
 import { consoleOperationRequestBytes, defineConsoleOperation, optionalText, text } from "../../console/runtime/server/operations.ts"
 
 import type { AnyOperation } from "@vite-hub/internal/operations"
@@ -21,15 +22,15 @@ const mediaAction = defineConsoleOperation({
 })
 
 const mediaUpload = defineConsoleOperation({
-  mcp: false,
-  description: "Upload one file, given as base64, to the media library of a Console section.",
+  description: "Upload up to 20 files, given as base64, to the media library of a Console section. The files of one call total at most 32 MB, and a hosted Console accepts 9 MiB. Each result has the file's pathname, public url, size, and media record.",
   input: v.strictObject({
-    contentType: optionalText,
-    crop: optionalText,
-    data: text,
-    filename: v.pipe(text, v.minLength(1), v.maxLength(255)),
+    files: v.pipe(v.array(v.strictObject({
+      alt: optionalText,
+      contentType: optionalText,
+      data: text,
+      filename: v.pipe(text, v.minLength(1), v.maxLength(255)),
+    })), v.minLength(1), v.maxLength(maximumConsoleMediaUploadFiles)),
     folder: optionalText,
-    pathname: optionalText,
     section: text,
   }),
   kind: "write",
@@ -39,8 +40,27 @@ const mediaUpload = defineConsoleOperation({
   section: input => input.section,
 })
 
+const mediaCrop = defineConsoleOperation({
+  mcp: false,
+  description: "Replace the image of one crop of a file in the media library of a Console section. The file is given as base64.",
+  input: v.strictObject({
+    contentType: optionalText,
+    crop: text,
+    data: text,
+    filename: v.pipe(text, v.minLength(1), v.maxLength(255)),
+    pathname: text,
+    section: text,
+  }),
+  kind: "write",
+  maxRequestBytes: consoleOperationRequestBytes["media.crop"],
+  name: "media.crop",
+  run: async (input, context) => (await loadConsoleMedia()).replaceConsoleMediaCrop(input, context.access),
+  section: input => input.section,
+})
+
 /** The Console operations of the media library of a document editor section. The Console registers them only with Blob and a document editor. */
 export const mediaConsoleOperations: readonly AnyOperation[] = [
   mediaAction,
+  mediaCrop,
   mediaUpload,
 ]

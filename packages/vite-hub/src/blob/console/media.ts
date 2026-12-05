@@ -13,8 +13,8 @@ export const consoleMediaActionNames = ["createFolder", "get", "info", "list", "
 
 export type ConsoleMediaActionName = (typeof consoleMediaActionNames)[number]
 
-import { maximumConsoleMediaRequestBytes, maximumConsoleMediaUploadBytes } from "../../console/runtime/server/limits.ts"
-export { maximumConsoleMediaRequestBytes, maximumConsoleMediaUploadBytes }
+import { maximumConsoleMediaRequestBytes, maximumConsoleMediaUploadBytes, maximumConsoleMediaUploadFiles } from "../../console/runtime/server/limits.ts"
+export { maximumConsoleMediaRequestBytes, maximumConsoleMediaUploadBytes, maximumConsoleMediaUploadFiles }
 
 const listLimit = 200
 const searchScanLimit = 5_000
@@ -442,10 +442,13 @@ export async function runConsoleMediaAction(section: string, action: unknown, in
 const tooLarge = () => failure(413, "MEDIA_TOO_LARGE", `Files must be smaller than ${maximumConsoleMediaUploadBytes / 1024 / 1024} MB.`)
 const base64Pattern = /^[A-Za-z0-9+/]*={0,2}$/
 
-function uploadedFile({ contentType, data, filename }: Pick<ConsoleMediaUploadInput, "contentType" | "data" | "filename">): File {
+function base64Size(data: string): number {
   if (data.length % 4 !== 0 || !base64Pattern.test(data)) throw failure(400, "MEDIA_INPUT", "The file data is not valid base64.")
-  const size = data.length / 4 * 3 - (data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0)
-  if (size > maximumConsoleMediaUploadBytes) throw tooLarge()
+  return data.length / 4 * 3 - (data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0)
+}
+
+function uploadedFile({ contentType, data, filename }: ConsoleMediaFileInput): File {
+  if (base64Size(data) > maximumConsoleMediaUploadBytes) throw tooLarge()
   const binary = atob(data)
   const bytes = new Uint8Array(binary.length)
   for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index)
@@ -459,36 +462,69 @@ export interface ConsoleMediaUpload {
   file: ConsoleMediaFile
 }
 
-/**
- * The input of `media.upload`: one file as base64 with its name and type, and `folder` for a new file, or `crop` and
- * `pathname` for the replacement image of one crop, such as a portrait version for phones.
- */
-export interface ConsoleMediaUploadInput {
+/** One file of a `media.upload` call: its name and type, and its bytes as base64. */
+export interface ConsoleMediaFileInput {
+  /** Alt text for a new file. A file that the store already held keeps its own alt text. */
+  alt?: string
   contentType?: string
-  crop?: string
   data: string
   filename: string
+}
+
+/** The input of `media.upload`: new files for the library of a section, in `folder` or at the root. */
+export interface ConsoleMediaUploadInput {
+  files: readonly ConsoleMediaFileInput[]
   folder?: string
-  pathname?: string
   section: string
 }
 
-/** Stores one uploaded file of the media library of a section. */
-export async function uploadConsoleMedia(input: ConsoleMediaUploadInput, access: ConsoleAccess): Promise<ConsoleMediaUpload> {
+/** The input of `media.crop`: the replacement image of one crop of a file, such as a portrait version for phones. */
+export interface ConsoleMediaCropInput {
+  contentType?: string
+  crop: string
+  data: string
+  filename: string
+  pathname: string
+  section: string
+}
+
+/**
+ * Stores the files of one `media.upload` call, in order. It checks every file, and their total size against
+ * `maximumConsoleMediaUploadBytes`, before it stores any. A storage error stops the call, and the files stored before
+ * it stay. A repeated call reuses them, because the store matches files by content.
+ */
+export async function uploadConsoleMedia(input: ConsoleMediaUploadInput, access: ConsoleAccess): Promise<{ uploads: ConsoleMediaUpload[] }> {
   const context = await mediaContext(input.section, access)
   requireAccess(context, "write")
-  const file = uploadedFile(input)
-  const { crop, pathname } = input
-  if (crop) {
-    if (!pathname) throw failure(400, "MEDIA_INPUT", "A crop replacement needs the pathname of the original.")
-    const record = await blobCall(() => context.storage.media.replaceCrop(mediaPath(pathname, "pathname"), crop, file))
-    return { duplicate: false, file: mediaFile(record) }
+  const { files } = input
+  if (!files.length || files.length > maximumConsoleMediaUploadFiles) throw failure(400, "MEDIA_INPUT", `Send 1 to ${maximumConsoleMediaUploadFiles} files in one call.`)
+  let total = 0
+  for (const file of files) {
+    const size = base64Size(file.data)
+    if (size > maximumConsoleMediaUploadBytes) throw tooLarge()
+    total += size
   }
+  if (total > maximumConsoleMediaUploadBytes) throw failure(413, "MEDIA_TOO_LARGE", `The files of one call must total less than ${maximumConsoleMediaUploadBytes / 1024 / 1024} MB. Send them in more calls.`)
   const rawFolder = folderPath(input.folder ?? "")
   const folder = rawFolder ? mediaPath(rawFolder, "folder") : ""
   return await withUploadLock(context.storage, folder, async () => {
-    const target = await freePathname(context.storage, folder, fileName(file.name || "file"))
-    const record = await blobCall(() => context.storage.media.put(target, file, { dedupe: true, ...(file.type ? { contentType: file.type } : {}) }))
-    return { duplicate: record.pathname !== target, file: mediaFile(record) }
+    const uploads: ConsoleMediaUpload[] = []
+    for (const entry of files) {
+      const file = uploadedFile(entry)
+      const target = await freePathname(context.storage, folder, fileName(file.name || "file"))
+      let record = await blobCall(() => context.storage.media.put(target, file, { dedupe: true, ...(file.type ? { contentType: file.type } : {}) }))
+      const duplicate = record.pathname !== target
+      if (entry.alt?.trim() && !record.alt) record = await blobCall(() => context.storage.media.update(record.pathname, { alt: entry.alt! }))
+      uploads.push({ duplicate, file: mediaFile(record) })
+    }
+    return { uploads }
   })
+}
+
+/** Stores the replacement image of one crop of a file. */
+export async function replaceConsoleMediaCrop(input: ConsoleMediaCropInput, access: ConsoleAccess): Promise<ConsoleMediaFile> {
+  const context = await mediaContext(input.section, access)
+  requireAccess(context, "write")
+  const file = uploadedFile(input)
+  return mediaFile(await blobCall(() => context.storage.media.replaceCrop(mediaPath(input.pathname, "pathname"), input.crop, file)))
 }
