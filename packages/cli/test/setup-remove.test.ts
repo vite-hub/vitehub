@@ -294,6 +294,20 @@ describe("vitehub remove", () => {
     expect(await snapshot(root)).toEqual(original)
   })
 
+  it.each(["--keep-files", "--force"])("keeps Content's installed storage dependencies with %s", async (flag) => {
+    const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig(`{ host: "node" }`) })
+    const pm = fakePackageManager(root)
+    expect((await add(["content"], root, pm.spawn)).exitCode).toBe(0)
+    const path = join(root, "server/content.ts")
+    if (flag === "--force") await writeFile(path, `${await readFile(path, "utf8")}// my posts\n`)
+
+    const { exitCode, json } = await remove(["content", "--yes", flag], root, pm.spawn)
+    expect(exitCode, JSON.stringify(json.error)).toBe(0)
+    expect(json).toMatchObject({ turnedOff: [], uninstall: { packages: [], devPackages: [] } })
+    expect(existsSync(path)).toBe(true)
+    expect(pm.calls.some(call => call[1] === "remove")).toBe(false)
+  })
+
   it("keeps an edited Content starter and refuses until --force", async () => {
     const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig(`{ host: "node" }`) })
     expect((await add(["content", "--no-install"], root)).exitCode).toBe(0)

@@ -12,7 +12,7 @@ Content stores documents, such as blog posts, that people or Agents edit while t
 In this tutorial, you add a `posts` collection, save a draft with the `vitehub` CLI, and publish it. You do not build or restart the server to publish. You set up no storage and no database schema yourself. In production, editors use the Console at [console.vitehub.dev](https://console.vitehub.dev).
 
 > [!NOTE] Before you start
-> Use the app from [Installation](/docs/getting-started/installation) and run commands in the app root. You need no account or API key.
+> Use the **Node** deployment host in [Installation](/docs/getting-started/installation) and run commands in the app root. You need no account or API key. For other hosts, see the [Content provider matrix](/docs/frameworks-hosts/support-matrix#agents-and-app-features).
 
 ::tutorial-step{title="Add Content"}
 ## Add Content

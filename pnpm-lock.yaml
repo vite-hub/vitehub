@@ -1755,6 +1755,9 @@ importers:
       '@types/semver':
         specifier: ^7.8.0
         version: 7.8.0
+      '@vite-hub/cms':
+        specifier: workspace:*
+        version: link:../cms
       '@vite-hub/forge':
         specifier: workspace:*
         version: link:../forge

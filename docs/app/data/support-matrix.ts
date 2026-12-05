@@ -253,8 +253,8 @@ const applicationFeatures: SupportMatrixGroup = {
     )),
     featureRow("content", "Editable Markdown documents", cell(
       "package",
-      "Content uses the Database and Blob selected for the deployment host.",
-      "Host database + Blob",
+      "The editable starter uses a SQLite-compatible Database and the host's Blob store. The optional GitHub store replaces Blob, not Database.",
+      "SQLite-compatible Database + Blob",
     )),
     featureRow("env", "Typed variables and secrets", cell(
       "package",

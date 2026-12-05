@@ -1,3 +1,4 @@
+import { cmsStore } from "@vite-hub/cms/vite"
 import { hasDefinitionFiles, hasServerDatabaseDefinitions } from "@vite-hub/internal/definition-catalog"
 import { hostFromNitroPreset, detectHost } from "@vite-hub/internal/deployment"
 import { featureIds, featurePackages, features, featureSupport, formatInstallArgument, impliedFeatures, installSpecifier } from "@vite-hub/internal/features"
@@ -102,6 +103,26 @@ function readEnabled(project: SetupProject, id: FeatureId, withoutDefinitions: R
   return { enabled: discovered ? "on" : "off", reason: "default" }
 }
 
+export function setupContentStore(project: SetupProject): ReturnType<typeof cmsStore> {
+  if (project.framework === "nuxt" && !project.serverDirs?.length) return
+  try {
+    return cmsStore({ projectRoot: project.root, serverDirs: project.serverDirs })
+  }
+  catch {
+    return undefined
+  }
+}
+
+export function setupContentRequirements(store: ReturnType<typeof setupContentStore>): FeatureId[] {
+  if (store === "blob-database") return ["database", "workspace", "blob"]
+  return store === "github" ? ["database", "workspace"] : []
+}
+
+export function setupImpliedFeatures(on: readonly FeatureId[], keep: readonly FeatureId[], store: ReturnType<typeof setupContentStore>): FeatureId[] {
+  const content = on.includes("content") ? setupContentRequirements(store).filter(id => !keep.includes(id)) : []
+  return [...new Set([...content, ...impliedFeatures([...on, ...content], keep)])].filter(id => !on.includes(id))
+}
+
 const kvDefaultStoreOption = "kv.stores.default.driver"
 
 function kvStores(value: unknown) {
@@ -160,8 +181,9 @@ export function setupStatus(project: SetupProject, env: NodeJS.ProcessEnv, witho
   const keep = featureIds.filter(id => enabled.get(id)!.enabled !== "on" && enabled.get(id)!.reason === "config")
   const maybeOn = featureIds.filter(id => enabled.get(id)!.enabled !== "off")
   const disabled = keep.filter(id => enabled.get(id)!.enabled === "off")
-  const definite = impliedFeatures(on, keep)
-  for (const id of impliedFeatures(maybeOn, disabled)) {
+  const contentStore = maybeOn.includes("content") ? setupContentStore(project) : undefined
+  const definite = setupImpliedFeatures(on, keep, contentStore)
+  for (const id of setupImpliedFeatures(maybeOn, disabled, contentStore)) {
     const state = enabled.get(id)!
     if (state.enabled === "off" && state.reason === "default") {
       enabled.set(id, { enabled: definite.includes(id) ? "on" : "unknown", reason: "implied" })
@@ -185,7 +207,11 @@ export function setupStatus(project: SetupProject, env: NodeJS.ProcessEnv, witho
       const state = enabled.get(id)!
       const support: SetupFeatureStatus["support"] = host.name === "unknown"
         ? { level: "unknown", detail: "The config does not statically identify the deployment host." }
-        : featureSupport(id, host.name)
+        : id === "content" && state.enabled === "on" && contentStore !== "blob-database"
+          ? { level: "unknown", detail: "The editable Blob and Database starter is not selected." }
+          : id === "workspace" && state.reason === "implied" && contentStore
+            ? { level: "native", driver: contentStore, display: "CMS Workspace", detail: "The CMS preset selects its own Workspace store.", guarantee: "native" }
+            : featureSupport(id, host.name)
       const definition = features[id]
       const literal = literalValue(id)
       const packages = setupFeaturePackages(id, literalValue, host.name, featureIds.filter(feature => enabled.get(feature)?.enabled === "on"))
