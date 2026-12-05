@@ -49,6 +49,7 @@ const markdownEditorPeers = {
 
 const optionalPeerUsage = new Map<string, Readonly<Record<string, OptionalPeerUsage>>>([
   ["@vite-hub/agent", { "@vite-hub/workflow": "declaration" }],
+  ["@vite-hub/agent/server/internal", { "@vite-hub/workflow": "declaration" }],
   ["@vite-hub/agent/cli", { "vite": "both" }],
   ["@vite-hub/agent/observability", { "evlog": "both" }],
   ["@vite-hub/agent/observability/host", { "evlog": "both" }],
