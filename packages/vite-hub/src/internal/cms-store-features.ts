@@ -125,7 +125,7 @@ function flattenPluginOptions(option: unknown, plugins: unknown[]): unknown[] {
 }
 
 function isPluginObject(option: unknown): option is Plugin {
-  return Object(option) === option && !(option instanceof Function) && !(Reflect.get(Object(option), "then") instanceof Function)
+  return Object(option) === option && typeof option !== "function" && typeof Reflect.get(Object(option), "then") !== "function"
 }
 
 function pluginKey(plugin: Plugin, seen: Map<string, number>): string {

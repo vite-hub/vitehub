@@ -70,11 +70,11 @@ export const contentStoreGitHubDefaults = { branch: "main", draftBranch: "vitehu
 export function contentStoreOptionProblem(key: string, value: unknown): string | undefined {
   if (value === undefined) return
   const text = String(value) === value ? value : undefined
-  if ((contentStoreNameOptions as readonly string[]).includes(key)) {
+  if (contentStoreNameOptions.some(name => name === key)) {
     return text !== undefined && namePattern.test(text) ? undefined : "must be a name of letters, numbers, dots, underscores, dashes, and slashes."
   }
   if (key === "type") {
-    return text !== undefined && (contentStoreTypes as readonly string[]).includes(text) ? undefined : `must be "blob-database" or "github".`
+    return text !== undefined && contentStoreTypes.some(type => type === text) ? undefined : `must be "blob-database" or "github".`
   }
   if (key === "repo") {
     return text !== undefined && repoPattern.test(text) ? undefined : "must be a repository in owner/name format."
@@ -86,7 +86,7 @@ export function contentStoreOptionProblem(key: string, value: unknown): string |
     return text !== undefined && (text === "" || (rootPattern.test(text) && !text.split("/").some(part => part === "." || part === ".."))) ? undefined : "must be a folder inside the repository, such as \"content\", or \"\" for the repository root."
   }
   if (key === "publish") {
-    return text !== undefined && (contentStorePublishModes as readonly string[]).includes(text) ? undefined : `must be "commit" or "pr".`
+    return text !== undefined && contentStorePublishModes.some(mode => mode === text) ? undefined : `must be "commit" or "pr".`
   }
   return "is not a store option."
 }
@@ -95,14 +95,14 @@ export function contentStoreOptionProblem(key: string, value: unknown): string |
  * The store that the options select. `repo` selects the GitHub store, so `type: "github"` is needed only for a GitHub
  * store without `repo`.
  */
-export function contentStoreTypeOf(options: object): typeof contentStoreTypes[number] {
+export function contentStoreTypeOf(options: ContentStoreOptions): typeof contentStoreTypes[number] {
   const type: unknown = Reflect.get(options, "type")
   if (type === "github" || type === "blob-database") return type
   return Reflect.get(options, "repo") === undefined ? "blob-database" : "github"
 }
 
 /** A problem with the combination of options, or undefined. Pass only the options that the app set. */
-export function contentStoreOptionsProblem(options: object): string | undefined {
+export function contentStoreOptionsProblem(options: ContentStoreOptions): string | undefined {
   const get = (key: string): unknown => Reflect.get(options, key)
   if (contentStoreTypeOf(options) !== "github") {
     const used = contentStoreGitHubOptions.filter(key => get(key) !== undefined)
@@ -126,7 +126,7 @@ export interface ContentStoreDefaults {
 
 /** Check `store` against every rule and return what it implies for `defineContent()`. Throws `CONTENT_STORE_OPTION_INVALID`. */
 export function contentStoreDefaults(store: ContentStoreOptions | undefined): ContentStoreDefaults {
-  const options: object = store ?? {}
+  const options: ContentStoreOptions = store ?? {}
   if (Object(options) !== options || Array.isArray(options)) {
     throw contentErrorDiagnostics.CONTENT_STORE_OPTION_INVALID({ problem: "must be an object, such as { repo: \"owner/name\" }." })
   }
