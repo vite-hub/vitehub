@@ -533,6 +533,7 @@ async function exercisePackagesWithoutOptionalPeers(root: string, specs: Record<
       !sourceManifest.peerDependenciesMeta?.[name]?.optional,
     )
     const workspaceDependencies = await workspaceDependencyClosure(info.packageName, specs, packedManifests)
+    const workspaceSpecs = Object.fromEntries([...workspaceDependencies].map(name => [name, specs[name]!]))
     await mkdir(appDir, { recursive: true })
     await Promise.all([
       writeFile(join(appDir, ".npmrc"), [
@@ -559,7 +560,7 @@ async function exercisePackagesWithoutOptionalPeers(root: string, specs: Record<
         private: true,
         type: "module",
       }, null, 2), "utf8"),
-      writeFile(join(appDir, "pnpm-workspace.yaml"), await workspaceConfig(specs), "utf8"),
+      writeFile(join(appDir, "pnpm-workspace.yaml"), await workspaceConfig(workspaceSpecs), "utf8"),
     ])
     await run("corepack", ["pnpm", "install", "--ignore-scripts"], appDir)
     await importPackageWithoutRootFallback(appDir, info, false)
