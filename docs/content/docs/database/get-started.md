@@ -75,7 +75,7 @@ These commands need no running server. Make sure both finish without an error be
 Create `server/api/notes.post.ts`. This file is the route `POST /api/notes`. It checks the title, adds a row, and sends back the new row:
 
 ```ts [server/api/notes.post.ts]
-import { defineEventHandler, HTTPError, readBody } from 'nitro/h3'
+import { defineEventHandler, HTTPError, readBody } from 'vite-hub/server'
 import { useDatabase } from 'vite-hub/database'
 
 export default defineEventHandler(async (event) => {
@@ -102,7 +102,7 @@ export default defineEventHandler(async (event) => {
 Create `server/api/notes.get.ts`. This route reads all notes, in ID order:
 
 ```ts [server/api/notes.get.ts]
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import { useDatabase } from 'vite-hub/database'
 
 export default defineEventHandler(async () => {

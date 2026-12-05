@@ -192,7 +192,7 @@ It follows imports from `vite-hub/*` and `@vite-hub/*`, local aliases, and Nuxt 
 - returns from a route handler, so the client gets the tuple with status 200. A route handler is a function passed to `defineEventHandler()`, or the default export of a file under `api/`, `routes/`, or `middleware/` in `server/` or the Nuxt `serverDir` of the app and its layers
 
 ```ts [server/api/settings.get.ts]
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import { kv } from 'vite-hub/kv'
 
 export default defineEventHandler(async () => {
@@ -203,7 +203,7 @@ export default defineEventHandler(async () => {
 ```
 
 ```ts [server/api/settings.get.ts]
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import { kv } from 'vite-hub/kv'
 
 export default defineEventHandler(async () => {
@@ -271,7 +271,7 @@ export default defineConfig({
 ```
 
 ```ts [server/api/issues.get.ts]
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import { useServerEnv } from 'vite-hub/env'
 
 export default defineEventHandler(async (event) => {
@@ -284,7 +284,7 @@ export default defineEventHandler(async (event) => {
 ```
 
 ```ts [server/api/issues.get.ts]
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import { useServerEnv } from 'vite-hub/env'
 
 export default defineEventHandler(async (event) => {
@@ -359,7 +359,7 @@ It accepts literals for other keys, such as `logLevel: 'info'`, and runtime read
 The rule reports a guard used as a statement or condition without `await`. It reports `deriveSecret()` and `loadServerEnv()` in a string, a comparison, an object value, a destructuring pattern, or a property read, also through a variable that holds the promise. Returning the promise or passing it to `Promise.all()` or `.then()` is fine.
 
 ```ts [server/api/upload.post.ts]
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import { requireRateLimit } from 'vite-hub/rate-limit'
 
 export default defineEventHandler(async (event) => {
@@ -369,7 +369,7 @@ export default defineEventHandler(async (event) => {
 ```
 
 ```ts [server/api/upload.post.ts]
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import { requireRateLimit } from 'vite-hub/rate-limit'
 
 export default defineEventHandler(async (event) => {
@@ -416,7 +416,7 @@ export default defineConfig({
 ```
 
 ```ts [server/api/crm.get.ts]
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import { useServerEnv } from 'vite-hub/env'
 
 export default defineEventHandler((event) => {
@@ -427,7 +427,7 @@ export default defineEventHandler((event) => {
 ```
 
 ```ts [server/api/crm.get.ts]
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import { loadServerEnv } from 'vite-hub/env'
 
 export default defineEventHandler(async (event) => {
@@ -446,7 +446,7 @@ export default defineEventHandler(async (event) => {
 `checkRateLimit()` uses a token and returns an `[error, decision]` Result. The `consume()` method of a limiter from `createRateLimiter()` returns a decision object. They do not stop the request. A Result and a decision object are always truthy, so `if (await checkRateLimit(...))` never sees a reached limit. A Result that the code ignores lets the operation run.
 
 ```ts [server/api/og.get.ts]
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import { checkRateLimit } from 'vite-hub/rate-limit'
 
 export default defineEventHandler(async (event) => {
@@ -456,7 +456,7 @@ export default defineEventHandler(async (event) => {
 ```
 
 ```ts [server/api/og.get.ts]
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import { checkRateLimit } from 'vite-hub/rate-limit'
 
 export default defineEventHandler(async (event) => {
@@ -477,7 +477,7 @@ Use `requireRateLimit()` when the request must fail with status 429. Read [Rate 
 The rule reports `memoryRateLimitDriver()` from `vite-hub/rate-limit/drivers/memory` inside a route handler (see [VHUB0003](#vhub0003)). It skips a driver that the handler assigns to a name outside the handler, as in `limiter ??= createRateLimiter(...)`, and test files.
 
 ```ts [server/api/search.get.ts]
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import { createRateLimiter } from 'vite-hub/rate-limit'
 import { memoryRateLimitDriver } from 'vite-hub/rate-limit/drivers/memory'
 
@@ -489,7 +489,7 @@ export default defineEventHandler(async () => {
 ```
 
 ```ts [server/api/search.get.ts]
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import { createRateLimiter } from 'vite-hub/rate-limit'
 import { memoryRateLimitDriver } from 'vite-hub/rate-limit/drivers/memory'
 
@@ -541,7 +541,7 @@ export default defineConnection({
 ```
 
 ```ts [server/api/labels.get.ts]
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import { useConnection } from 'vite-hub/connections'
 
 // Invalid
@@ -549,7 +549,7 @@ export default defineEventHandler(() => useConnection('google', { actor: 'agent:
 ```
 
 ```ts [server/api/labels.get.ts]
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import { useConnection } from 'vite-hub/connections'
 
 // Valid
@@ -714,7 +714,7 @@ await sendQueue('warmup', {})
 ```
 
 ```ts [server/api/warmup.post.ts]
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import { sendQueue } from 'vite-hub/queue'
 
 // Valid
@@ -797,7 +797,7 @@ export default defineSchedule({ cron: '0 8 * * 1', handler })
 `runSchedule(name)` from `vite-hub/schedule` runs Static Schedule Definitions. A Static Schedule with `manual: false` throws `SCHEDULE_MANUAL_RUN_DISABLED`.
 
 ```ts [server/api/report.post.ts]
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import { runSchedule } from 'vite-hub/schedule'
 
 // Invalid: server/schedules/report.ts sets manual: false.
@@ -1138,6 +1138,16 @@ import { memoryRateLimitDriver } from '@vite-hub/rate-limit/drivers/memory'
 // Valid
 import { blob } from 'vite-hub/blob'
 import { memoryRateLimitDriver } from 'vite-hub/rate-limit/drivers/memory'
+```
+
+The rule also reports imports from `h3` and `nitro/h3`, type-only imports too, and names `vite-hub/server`. That path re-exports the H3 API of Nitro 3, so the app does not install `h3`.
+
+```ts [server/api/notes/[id].get.ts] fragment
+// Invalid
+import { defineHandler, HTTPError } from 'h3'
+
+// Valid
+import { defineHandler, HTTPError } from 'vite-hub/server'
 ```
 
 The fix names the `vite-hub/*` path. The rule reads the dependencies in the project `package.json`. It does not report:

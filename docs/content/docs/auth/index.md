@@ -28,7 +28,7 @@ export default defineAuth({
 ```
 
 ```ts [server/api/profile.get.ts]
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import { withAuth } from 'vite-hub/auth/server'
 
 // Runs only when the user is signed in

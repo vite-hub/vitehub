@@ -17,7 +17,7 @@ Each KV operation returns `[error, value]`. An error has these fields:
 - `cause`: the provider error.
 
 ```ts [server/api/settings.get.ts]
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import { kv } from 'vite-hub/kv'
 
 export default defineEventHandler(async () => {
