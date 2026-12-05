@@ -160,8 +160,8 @@ describe("vitehub/prefer-built-ins", () => {
 
   describe("evlog/better-auth", () => {
     const authDefinition = "import { defineAuth } from \"vite-hub/auth\"\nexport default defineAuth({})\n"
-    const project = async (files: Record<string, string>) => {
-      const result = await runProjectFixture({ framework: "vite", files, dependencies: { "vite-hub": "*" }, extensions: [vitehubDoctorExtension], run: { rules: preferBuiltIns.meta.id } })
+    const project = async (files: Record<string, string>, framework: "vite" | "nuxt" = "vite") => {
+      const result = await runProjectFixture({ framework, files, dependencies: { "vite-hub": "*" }, extensions: [vitehubDoctorExtension], run: { rules: preferBuiltIns.meta.id } })
       return result.diagnostics.filter(diagnostic => diagnostic.code.startsWith("VHUB"))
     }
     const identify = lines("import { identifyUser } from \"evlog/better-auth\"", "export const identify = identifyUser")
@@ -171,8 +171,30 @@ describe("vitehub/prefer-built-ins", () => {
       expect(rest).toEqual([])
       expect(diagnostic?.code).toBe("VHUB0037")
       expect(diagnostic?.range?.line).toBe(1)
-      expect(diagnostic?.suggestion).toContain("Remove the `evlog/better-auth` identifier")
+      expect(diagnostic?.message).toContain("`identifyUser` uses a session the app already read")
+      expect(diagnostic?.suggestion).toContain("only if ViteHub Auth supplies all the fields and behavior the app needs")
+      expect(diagnostic?.suggestion).toContain("`userId`")
       expect(diagnostic?.suggestion).toContain("#see-auth-outcomes-on-each-request")
+    })
+
+    it.each(["createAuthMiddleware", "createAuthIdentifier"])("reports the session lookup of %s", async (helper) => {
+      const [diagnostic] = await project({
+        "server/auth.ts": authDefinition,
+        "server/plugins/evlog.ts": lines(`import { ${helper} } from "evlog/better-auth"`, `export const identify = ${helper}`),
+      })
+      expect(diagnostic?.message).toContain(`\`${helper}\` looks up the session`)
+      expect(diagnostic?.suggestion).toContain("callbacks")
+    })
+
+    it.each(["vite", "nuxt"] as const)("accepts the import when %s explicitly disables Auth", async (framework) => {
+      const config = framework === "vite"
+        ? lines('import { vitehub as hub } from "vite-hub"', 'export default { plugins: [hub({ auth: false })] }')
+        : 'export default defineNuxtConfig({ modules: ["vite-hub/nuxt"], vitehub: { auth: false } })\n'
+      expect(await project({
+        [`${framework}.config.ts`]: config,
+        "server/auth.ts": authDefinition,
+        "server/plugins/evlog.ts": identify,
+      }, framework)).toEqual([])
     })
 
     it("accepts the import without ViteHub Auth", async () => {

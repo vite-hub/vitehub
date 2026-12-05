@@ -118,12 +118,12 @@ function drizzleTarget(text: string | undefined, databaseDirs: string[]) {
   return target
 }
 
-function databaseDisabled(read: (path: string) => string | undefined): boolean {
+function featureDisabled(feature: "auth" | "database", read: (path: string) => string | undefined): boolean {
   for (const name of nuxtConfigNames) {
     const config = configObject(read(name))
     const options = config && findProperty(config, "vitehub")?.value
-    const database = options?.type === "ObjectExpression" ? findProperty(options, "database")?.value : undefined
-    if (database?.type === "BooleanLiteral" && !database.value) return true
+    const value = options?.type === "ObjectExpression" ? findProperty(options, feature)?.value : undefined
+    if (value?.type === "BooleanLiteral" && !value.value) return true
   }
   for (const name of viteConfigNames) {
     const program = configProgram(read(name))
@@ -135,8 +135,8 @@ function databaseDisabled(read: (path: string) => string | undefined): boolean {
     walk(program, (node) => {
       if (node.type !== "CallExpression" || node.callee.type !== "Identifier" || !imports.includes(node.callee.name)) return
       const options = node.arguments[0]
-      const database = options?.type === "ObjectExpression" ? findProperty(options, "database")?.value : undefined
-      if (database?.type === "BooleanLiteral" && !database.value) disabled = true
+      const value = options?.type === "ObjectExpression" ? findProperty(options, feature)?.value : undefined
+      if (value?.type === "BooleanLiteral" && !value.value) disabled = true
     })
     if (disabled) return true
   }
@@ -207,7 +207,7 @@ export const preferBuiltIns: DoctorRule = createRule({
       const { prefix } = owningPackage(ctx)
       const databaseDirs = serverDirPrefixes(ctx).filter(dir => dir.startsWith(prefix)).map(dir => `${dir.slice(prefix.length)}databases/`)
       const target = drizzleTarget(ctx.file.text, databaseDirs)
-      if (target && !databaseDisabled(path => ctx.fs.readText(join(prefix, path)))) {
+      if (target && !featureDisabled("database", path => ctx.fs.readText(join(prefix, path)))) {
         report("drizzle-config", target, `This Drizzle Kit config reads or writes \`databases/\`, the folder of ViteHub Database Definitions. ViteHub loads every Definition and writes its migrations with ${builtIns.generate.name}, so a second config can drift from the Definitions and write migrations ViteHub does not track.`, `Delete this config and run ${builtIns.generate.name} and ${builtIns.migrate.name}. ${see(builtIns.generate)}`)
       }
     }
@@ -237,18 +237,22 @@ export const preferBuiltIns: DoctorRule = createRule({
       }
     }
 
-    const authEnabled = viteHubInventory(ctx).auth === true
+    const hasAuthDefinition = viteHubInventory(ctx).auth === true
 
     return {
       ImportDeclaration(node) {
-        if (!authEnabled || node.importKind === "type" || stringValue(node.source) !== "evlog/better-auth" || !Array.isArray(node.specifiers)) return
-        const used = node.specifiers.flatMap((specifier) => {
-          if (!isNodeType(specifier, "ImportSpecifier") || specifier.importKind === "type") return []
-          const name = isIdentifier(specifier.imported) ? specifier.imported.name : stringValue(specifier.imported)
-          return name !== undefined && evlogAuthIdentifiers.has(name) ? [name] : []
-        })
-        if (!used.length) return
-        report("evlog-better-auth", node, `This imports \`${used[0]}\` from \`evlog/better-auth\`. ViteHub Auth already names the user on the wide event of each request whose guard read the session (\`user.id\`, \`user.role\`, \`session.impersonatedBy\`), with no extra session read. \`evlog/better-auth\` reads the session again on each request and logs the email by default.`, `Remove the \`evlog/better-auth\` identifier, unless the app needs the user on routes that no Auth guard protects. Then keep it and limit it to those routes. ${see(builtIns.authWideEvent)}`)
+        if (!hasAuthDefinition || node.importKind === "type" || stringValue(node.source) !== "evlog/better-auth" || !Array.isArray(node.specifiers)) return
+        const helper = node.specifiers.map((specifier) => {
+          if (!isNodeType(specifier, "ImportSpecifier") || specifier.importKind === "type") return
+          return isIdentifier(specifier.imported) ? specifier.imported.name : stringValue(specifier.imported)
+        }).find(name => name !== undefined && evlogAuthIdentifiers.has(name))
+        if (!helper) return
+        const { prefix } = owningPackage(ctx)
+        if (featureDisabled("auth", path => ctx.fs.readText(join(prefix, path)))) return
+        const sessionRead = helper === "identifyUser"
+          ? "`identifyUser` uses a session the app already read."
+          : `\`${helper}\` looks up the session when the identifier runs.`
+        report("evlog-better-auth", node, `This imports \`${helper}\` from \`evlog/better-auth\`. ${sessionRead} ViteHub Auth already sets \`user.id\`, \`user.role\`, and \`session.impersonatedBy\` on the wide event when a guard reads the session.`, `Remove the helper only if ViteHub Auth supplies all the fields and behavior the app needs on those routes. Keep it where the app needs extra fields (such as \`userId\`), callbacks, or user logging on routes where no guard reads the session. ${see(builtIns.authWideEvent)}`)
       },
       Literal(node) {
         checkText(node)
@@ -305,7 +309,7 @@ const scriptCommands: { pattern: RegExp, builtIn: (match: RegExpExecArray, args:
     builtIn: (match, args, pkg) => {
       const config = flagValue(args, ["--config"])
       const text = config ? pkg.read(config) : drizzleConfigNames.map(pkg.read).find(text => text !== undefined)
-      if (!drizzleTarget(text, pkg.databaseDirs) || databaseDisabled(pkg.read)) return
+      if (!drizzleTarget(text, pkg.databaseDirs) || featureDisabled("database", pkg.read)) return
       return {
         why: `\`drizzle-kit ${match[1]}\` runs Drizzle Kit on the ViteHub Database Definitions with its own config. \`vitehub database ${match[1]}\` runs it on every Definition, with the dialect, aliases, and migrations folder of each.`,
         fix: `Run \`vitehub database ${match[1]}\`. ${see(builtIns.generate)}`,
@@ -314,7 +318,7 @@ const scriptCommands: { pattern: RegExp, builtIn: (match: RegExpExecArray, args:
   },
   {
     pattern: /\bwrangler\s+d1\s+migrations\s+apply\b/,
-    builtIn: (_match, args, pkg) => args[4] === "DB" && args.includes("--remote") && !args.includes("--local") && targetsGeneratedWorker(args) && !databaseDisabled(pkg.read)
+    builtIn: (_match, args, pkg) => args[4] === "DB" && args.includes("--remote") && !args.includes("--local") && targetsGeneratedWorker(args) && !featureDisabled("database", pkg.read)
       ? {
           why: "This applies D1 migrations to the build's Worker in a separate step before the deploy. With `database.migrateOnDeploy`, `vitehub deploy` applies them for each D1 binding and stops when one fails. Without it, `vitehub deploy` stops when the build has a migration that D1 does not list.",
           fix: `Set ${builtIns.migrateOnDeploy.name} and deploy with ${builtIns.deploy.name}. ${see(builtIns.migrateOnDeploy)}`,
