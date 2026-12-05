@@ -8,12 +8,11 @@ const spec: CodeResultSpec = {
   "files": [
     {
       "path": "server/api/avatars.post.ts",
-      "code": "import { defineEventHandler } from 'nitro/h3'\nimport { blob } from 'vite-hub/blob'\n\n// Check who may upload before this call\nexport default defineEventHandler(async (event) => {\n  const [error, files] = await blob.handleUpload(\n    event,\n    {\n      formKey: 'files',\n      ensure: { maxSize: '8MB', types: ['image'] },\n      put: { prefix: 'avatars', addRandomSuffix: true },\n    },\n  )\n  if (error) throw error\n  return files\n})"
+      "code": "import { defineEventHandler } from 'vite-hub/server'\nimport { blob } from 'vite-hub/blob'\n\n// Check who may upload before this call\nexport default defineEventHandler(async (event) => {\n  const [error, files] = await blob.handleUpload(\n    event,\n    {\n      formKey: 'files',\n      ensure: { maxSize: '8MB', types: ['image'] },\n      put: { prefix: 'avatars', addRandomSuffix: true },\n    },\n  )\n  if (error) throw error\n  return files\n})"
     }
   ],
   "config": {
     "nuxt": "export default defineNuxtConfig({\n  modules: ['vite-hub/nuxt'],\n  vitehub: {\n    host: 'node',\n    // On Node, files are saved in .vitehub/data/blob\n    blob: true,\n  },\n})",
-    "nitro": "import { nitro } from 'nitro/vite'\nimport { defineConfig } from 'vite'\nimport { vitehub } from 'vite-hub'\n\nexport default defineConfig({\n  plugins: [\n    vitehub({\n      host: 'node',\n      // On Node, files are saved in .vitehub/data/blob\n      blob: true,\n    }),\n    nitro(),\n  ],\n})",
     "vite": "import { defineConfig } from 'vite'\nimport { vitehub } from 'vite-hub'\n\nexport default defineConfig({\n  plugins: [\n    vitehub({\n      host: 'node',\n      // On Node, files are saved in .vitehub/data/blob\n      blob: true,\n    }),\n  ],\n})"
   },
   "code": [

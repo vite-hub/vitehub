@@ -50,6 +50,7 @@ The command runs only the named codemod. Run it with `--help` to list the codemo
 | `nuxt-better-auth` | A Nuxt app from `@nuxtjs/better-auth` to ViteHub Auth through `vite-hub/nuxt`: `server/auth.ts`, `app/auth.client.ts`, and `definePageMeta({ auth })` |
 | `docus` | A Docus site to `@vite-hub/docs`: the module, the site options, and the page frontmatter |
 | `nuxt-content` | Nuxt Content collections in `content.config.ts` to ViteHub Content Sources through `vite-hub/nuxt` |
+| `owner-plugins` | Owner Vite plugins, such as `hubKV()` from `@vite-hub/kv/vite`, in `vite.config.ts` to the matching `vitehub()` option, such as `vitehub({ kv })` |
 | `nuxt-server-imports` | ViteHub server helpers, such as `kv` and `useAuth`, that Nuxt server files use as auto-imports, to explicit imports from `vite-hub/*`. The full migration runs it last. |
 
 ## `nuxthub`
@@ -188,6 +189,18 @@ The report lists `queryCollection()` reads and `<ContentRenderer>`, because Vite
 npx @vite-hub/codemods nuxt-content [dir] [--dry-run]
 ```
 
+## `owner-plugins`
+
+An app turns on a feature only through `vitehub()`. Doctor rule `VHUB0040` reports an owner plugin, such as `hubKV()`, in the Vite config of an app that depends on `vite-hub`. This codemod moves it:
+
+- `hubKV({ driver: 'redis' })` becomes `kv: { driver: 'redis' }`, and `hubQueue()` becomes `queue: true`. `hubI18n()` becomes `i18n: {}`. `hubEnv()` without options and plugins that `vitehub()` adds when the package is installed, such as `hubContent()`, go away.
+- It adds the options to a `vitehub()` call that is already in `plugins`. If there is none, the first moved plugin becomes `vitehub({ ... })` and the codemod imports `vitehub` from `vite-hub` and adds `vite-hub` to `package.json`.
+- The report lists each plugin that it cannot move: a plugin with a second argument or a spread, a plugin inside another call, a `true`-or-`false` option such as `auth` that gets an object, a key that `vitehub()` already sets, and owner plugins in `vite.plugins` of `nuxt.config`.
+
+```sh
+npx @vite-hub/codemods owner-plugins [dir] [--dry-run]
+```
+
 ## `nuxt-server-imports`
 
 On Nuxt 5, `vite-hub/nuxt` auto-imports its server helpers only when the app sets `experimental.nitroAutoImports: true` or `nitroLegacy`. This codemod adds an explicit import to each Nuxt server file that uses a ViteHub helper without one.
@@ -195,7 +208,7 @@ On Nuxt 5, `vite-hub/nuxt` auto-imports its server helpers only when the app set
 The diff below starts with an explicit H3 import from `nitro/h3`. The codemod does not change your existing H3 imports or install Nitro. To use the import shown here, follow the [Nuxt setup](https://vitehub.dev/docs/getting-started/installation) for your version.
 
 ```diff [server/api/welcome.post.ts]
- import { defineEventHandler, readBody } from "nitro/h3"
+ import { defineEventHandler, readBody } from "vite-hub/server"
 +import { kv } from "vite-hub/kv"
 +import { sendQueue } from "vite-hub/queue"
 

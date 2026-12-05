@@ -1,0 +1,17 @@
+{
+  "name": "owner-plugins-fixture",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@vite-hub/auth": "^0.0.1",
+    "@vite-hub/content": "^0.0.1",
+    "@vite-hub/env": "^0.0.1",
+    "@vite-hub/kv": "^0.0.1",
+    "@vite-hub/queue": "^0.0.1",
+    "nitro": "^3.0.0",
+    "vite-hub": "^<version>"
+  },
+  "devDependencies": {
+    "vite": "^8.0.0"
+  }
+}

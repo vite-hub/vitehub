@@ -494,8 +494,8 @@ catalogs:
       specifier: ^0.3.2
       version: 0.3.2
     readerly:
-      specifier: 0.1.1
-      version: 0.1.1
+      specifier: 0.1.2
+      version: 0.1.2
     standard-context:
       specifier: 0.0.4
       version: 0.0.4
@@ -3367,7 +3367,7 @@ importers:
         version: 2.0.3
       readerly:
         specifier: catalog:runtime
-        version: 0.1.1
+        version: 0.1.2
     devDependencies:
       '@ai-sdk/mcp':
         specifier: catalog:ai
@@ -17961,8 +17961,8 @@ packages:
     resolution: {integrity: sha512-Kko+Y5XQ6fM+Ce3dq3m9YGxnacYZYl9cA1wZjaF3Vbry2L3i1qVg8+CAgNPsXRArPMUMCaOR7oa9Nqntc43JKA==}
     engines: {node: '>= 20.19.0'}
 
-  readerly@0.1.1:
-    resolution: {integrity: sha512-QHEZif3d193n9W7LVl0WZZGJFKF2YtEFiddo7e3VPd4qtENUFce53cA7gZMuEF6Bs4r8VRtycfhibd+68MBWfA==}
+  readerly@0.1.2:
+    resolution: {integrity: sha512-uMPKOTGXHUxovz66M+4jhuZqXmcTkoKILUUzx+NuX4xv1GPGfRlLoKWl2aDh+uRqlTIqfft+2EffOzdphysgQQ==}
     engines: {node: '>=22.12.0'}
 
   real-require@1.0.0:
@@ -41605,7 +41605,7 @@ snapshots:
 
   readdirp@5.1.1: {}
 
-  readerly@0.1.1: {}
+  readerly@0.1.2: {}
 
   real-require@1.0.0: {}
 
@@ -43972,7 +43972,7 @@ snapshots:
       postcss: 8.5.33
       postcss-selector-parser: 7.2.1
       radix3: 1.1.2
-      readerly: 0.1.1
+      readerly: 0.1.2
       semver: 7.8.6
       std-env: 4.3.0
       tinyglobby: 0.2.17
@@ -44031,7 +44031,7 @@ snapshots:
       postcss: 8.5.33
       postcss-selector-parser: 7.2.1
       radix3: 1.1.2
-      readerly: 0.1.1
+      readerly: 0.1.2
       semver: 7.8.6
       std-env: 4.3.0
       tinyglobby: 0.2.17

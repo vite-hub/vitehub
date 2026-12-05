@@ -20,7 +20,7 @@ icon: i-lucide-code-2
 | `contentField`, `formatContentField`, `parseContentField` from `vite-hub/content/client` | Write and read [Content field addresses](#content-field-addresses). |
 | `connectRealtimeRoom` from `vite-hub/realtime/client` | Join a Realtime room for presence, as the overlay does for [presence rooms](#presence-rooms). |
 
-`@vite-hub/comments/vite` also exports `hubComments()`, the build integration that `vitehub()` adds for you.
+`@vite-hub/comments/vite` also exports the build integration that `vitehub({ comments })` adds, for library authors.
 
 ## `comments()` options
 
@@ -57,7 +57,7 @@ These methods are trusted server API. They do not call `authorize`.
 ::
 
 ```ts [server/api/threads/[id]/resolve.post.ts] fragment
-import { defineEventHandler, getRouterParam } from 'nitro/h3'
+import { defineEventHandler, getRouterParam } from 'vite-hub/server'
 import { comments } from '../../../comments'
 
 export default defineEventHandler(async (event) => {
@@ -95,7 +95,7 @@ A route of your own can do work for a comment before it calls `create` or `reply
 For example, a route can return the saved reply before doing any additional work:
 
 ```ts [server/api/feedback/[id]/replies.post.ts] fragment
-import { defineEventHandler, getRouterParam, HTTPError, readBody } from 'nitro/h3'
+import { defineEventHandler, getRouterParam, HTTPError, readBody } from 'vite-hub/server'
 import { comments } from '../../../comments'
 
 export default defineEventHandler(async (event) => {

@@ -20,7 +20,7 @@ A Source describes where data comes from, and a reader reads it. Use these APIs 
 | `table` from `vite-hub/source/drizzle` | Turn a Drizzle table into a Collection. It needs `drizzle-orm`. |
 | `useCollection`, `CollectionAccessError` from `vite-hub/source/client` | Read a Collection in Vue and detect access errors. |
 | `cachedSource`, `defineCollectionHandler` from `vite-hub/source/server` | Cache a reader with Nitro cache options, or mount a Collection route by hand as a Fetchable, `{ fetch(request) }`. |
-| `hubSource` from `vite-hub/source/vite` | Finds Sources, Collections, and Content, and generates their types and routes. `vitehub()` and the Nuxt module add it. |
+| `hubSource` from `vite-hub/source/vite` | The plugin that finds Sources, Collections, and Content, and generates their types and routes. `vitehub()` and the Nuxt module add it. |
 | `useDatabase` from `vite-hub/database` | Get a database and its generated schema for `table()`. |
 | `getViteHubErrorShape` from `vite-hub/runtime` | Read name, path, and loader failures by `SOURCE_*` code. |
 
@@ -68,7 +68,7 @@ export default github({
 ```
 
 ```ts [server/api/handbook.get.ts]
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import { useSource } from 'vite-hub/source'
 
 export default defineEventHandler(async () => {

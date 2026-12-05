@@ -350,9 +350,9 @@ export const comments = defineComments({
 The route below uses two helpers of the app: the signed-in user, and the app's own rule for who may comment on a document.
 
 ```ts [server/utils/docs.ts]
-import { HTTPError } from 'nitro/h3'
+import { HTTPError } from 'vite-hub/server'
 import { useAuth } from 'vite-hub/auth/server'
-import type { H3Event } from 'h3'
+import type { H3Event } from 'vite-hub/server'
 
 export async function requireUser(event: H3Event) {
   const session = await useAuth(event).api.getSession({ headers: event.req.headers })
@@ -367,7 +367,7 @@ export async function canComment(user: { id: string }, documentId: string) {
 ```
 
 ```ts [server/api/docs/[id]/comments.post.ts]
-import { defineEventHandler, getRouterParam, readValidatedBody } from 'nitro/h3'
+import { defineEventHandler, getRouterParam, readValidatedBody } from 'vite-hub/server'
 import * as v from 'valibot'
 import { comments } from '../../../comments'
 import { canComment, requireUser } from '../../../utils/docs'
@@ -536,7 +536,7 @@ Until the tables move, every Comments request fails with [`COMMENTS_R0019`](/doc
 ```ts [scripts/migrate-comments.ts]
 import { createClient } from '@libsql/client'
 import { drizzle } from 'drizzle-orm/libsql'
-import { migrateComments } from '@vite-hub/comments/database'
+import { migrateComments } from 'vite-hub/comments/database'
 
 const db = drizzle({ client: createClient({ url: process.env.TURSO_DATABASE_URL!, authToken: process.env.TURSO_AUTH_TOKEN }) })
 console.log(await migrateComments(db))
@@ -886,7 +886,7 @@ Fix each comment, then resolve it with run_operation, the app id, operation "com
 
 The app name is the label of the app in the Console, else the name that the app reports. Without a name, the prompt uses the domain. Other people get the full text, as **Copy** gives for one thread. Build the text with `commentsPagePrompt({ url, threads, agent })` from `@vite-hub/comments/client`.
 
-**Open in T3 Code** opens `https://app.t3.codes/new` with the prompt, and with `repo=owner/name` when Comments knows the GitHub repository of the app: `forge.repository`, else the repository of the build. On a Hosted Comments site, add `data-vitehub-repo="owner/name"` to the script tag. A link is at most 8,000 characters. A long prompt keeps its steps: first its messages and anchors get shorter, then each thread keeps only its ID and a short title. With MCP access, the link can keep just the IDs and instructions. If the link still does not fit, use **Copy** or **Copy prompt**. Build the full text with `commentsAgentPrompt({ url, threads, agent })` and the link with `commentsT3CodeLink(input, repository)` from `@vite-hub/comments/client`. The link function returns `undefined` when no link fits. `agent` is `{ mcp, project, resolve }`, where `project` is the linked app's `{ id, teamId, url, name? }`.
+**Open in T3 Code** opens `https://app.t3.codes/new` with the prompt, and with `repo=owner/name` when Comments knows the GitHub repository of the app: `forge.repository`, else the repository of the build. On a Hosted Comments site, add `data-vitehub-repo="owner/name"` to the script tag. A link is at most 8,000 characters. A long prompt keeps its steps: first its messages and anchors get shorter, then each thread keeps only its ID and a short title. With MCP access, the link can keep just the IDs and instructions. If the link still does not fit, use **Copy** or **Copy prompt**. Build the full text with `commentsAgentPrompt({ url, threads, agent })` and the link with `commentsT3CodeLink(input, repository)` from `vite-hub/comments/client`. The link function returns `undefined` when no link fits. `agent` is `{ mcp, project, resolve }`, where `project` is the linked app's `{ id, teamId, url, name? }`.
 
 ```txt [Prompt]
 Fix this comment on https://app.example.com/portal/pricing

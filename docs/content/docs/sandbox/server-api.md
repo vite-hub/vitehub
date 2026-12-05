@@ -15,7 +15,7 @@ icon: i-lucide-code-2
 | `defineSandboxTask` from `vite-hub/sandbox/task` | Declare a free-form `<path>.sandbox-task.ts` task. |
 | `resolveSandboxTaskRunner` from `vite-hub/sandbox/task` | Get a runner and read its `executionAuthority` before execution. |
 | `readRequestPayload`, `readValidatedPayload` from `vite-hub/sandbox/task` | Read the JSON body of a request event with [Standard Context](/docs/runtime/context#standard-context) properties, then validate it with a Standard Schema or a function. |
-| `hubSandboxTask` from `@vite-hub/sandbox/task/vite` | Add discovery, types, package setup, and Provider Output (generated host files). |
+| `hubSandboxTask` from `@vite-hub/sandbox/task/vite` | The plugin that `vitehub({ sandboxTask })` adds, for `vitehub()` and library authors. It adds discovery, types, package setup, and Provider Output (generated host files). |
 
 With the `vite-hub` package, import the same runtime APIs from `vite-hub/sandbox/task`.
 
@@ -24,7 +24,7 @@ With the `vite-hub` package, import the same runtime APIs from `vite-hub/sandbox
 `runSandboxTask(name, payload, options?)` takes its payload and result types from the default function and returns `[error, data]`. `data` is the decoded result. Objects with `toJSON()` use the serialized shape: a `Date` becomes an ISO string, or `null` if invalid. A native `Response` is reconstructed as a `Response`. The payload is required when the registered handler requires it. Handlers with an optional payload or no parameters can be invoked without a payload. A zero-argument function accepts an `unknown` payload.
 
 ```ts [server/api/release-notes-json.post.ts]
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import { toResponse } from 'vite-hub/runtime'
 import { runSandboxTask } from 'vite-hub/sandbox/task'
 
@@ -73,7 +73,7 @@ Payloads, context, and results are JSON. Nested `Blob` and `Uint8Array` values t
 | `unsafeHostProcess` | Always available. |
 
 ```ts [server/api/review.post.ts]
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import { checkSandboxTask, runSandboxTask } from 'vite-hub/sandbox/task'
 
 export default defineEventHandler(async () => {

@@ -65,7 +65,7 @@ This document comes from a read-only Source.
 Create a route that lists the Markdown files in the Workspace:
 
 ```ts [server/api/docs.get.ts]
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import { useWorkspace } from 'vite-hub/workspace'
 
 export default defineEventHandler(async () => {
@@ -80,7 +80,7 @@ export default defineEventHandler(async () => {
 Create a second route that writes a draft:
 
 ```ts [server/api/drafts.post.ts]
-import { defineEventHandler, readValidatedBody } from 'nitro/h3'
+import { defineEventHandler, readValidatedBody } from 'vite-hub/server'
 import * as v from 'valibot'
 import { useWorkspace } from 'vite-hub/workspace'
 

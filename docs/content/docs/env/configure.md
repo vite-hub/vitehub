@@ -8,7 +8,7 @@ icon: i-lucide-sliders-horizontal
 
 ## Configure Env
 
-Declare values in `vitehub({ env })`, in `vitehub.env` in Nuxt, or in `hubEnv(options)` without `vite-hub`. `env.public` is browser-safe Public Env. `env.define` becomes Vite replacements. `env.server` is Server Env, for server code only.
+Declare values in `vitehub({ env })` or in `vitehub.env` in Nuxt. `env.public` is browser-safe Public Env. `env.define` becomes Vite replacements. `env.server` is Server Env, for server code only.
 
 ::tabs{sync="framework"}
 :::tabs-item{label="Nuxt"}
@@ -435,7 +435,7 @@ On Cloudflare, the Wrangler config lists a required secret only when it has one 
 
 ## Provider output
 
-`hubEnv()` writes generated env modules under `.vitehub/env/` and ambient types under `.vitehub/types/`. Import `useServerEnv()` and `usePublicEnv()` from `vite-hub/env` in server code and `#vitehub/env/public` in browser code, not generated file paths or integration virtual modules.
+`vitehub()` writes generated env modules under `.vitehub/env/` and ambient types under `.vitehub/types/`. Import `useServerEnv()` and `usePublicEnv()` from `vite-hub/env` in server code and `#vitehub/env/public` in browser code, not generated file paths or integration virtual modules.
 
 Add the type directory to `tsconfig.json` to type each field.
 

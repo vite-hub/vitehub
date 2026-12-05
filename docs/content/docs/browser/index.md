@@ -40,7 +40,7 @@ export default defineBrowser(async (
 ```
 
 ```ts [server/api/page-html.post.ts]
-import { defineEventHandler, readValidatedBody } from 'nitro/h3'
+import { defineEventHandler, readValidatedBody } from 'vite-hub/server'
 import * as v from 'valibot'
 import { runBrowser } from 'vite-hub/browser'
 import { toResponse } from 'vite-hub/runtime'
@@ -55,7 +55,7 @@ export default defineEventHandler(async (event) => {
 ```
 
 ```ts [server/api/screenshot.get.ts]
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import {
   runBrowserAction,
 } from 'vite-hub/browser'

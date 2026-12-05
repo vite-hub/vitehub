@@ -36,6 +36,7 @@ export default defineConfig({
       "src/nuxt-server-imports.ts",
       "src/invariant.ts",
       "src/object.ts",
+      "src/owner-plugins.ts",
       "src/operation-registry.ts",
       "src/operation-definition.ts",
       "src/operation-rpc.ts",

@@ -12,7 +12,7 @@
 ## Install
 
 ```sh
-pnpm add @vite-hub/database drizzle-orm@1.0.0-rc.6
+pnpm add vite-hub @vite-hub/database drizzle-orm@1.0.0-rc.6
 pnpm add -D drizzle-kit@1.0.0-rc.6
 ```
 
@@ -46,14 +46,15 @@ export default defineEventHandler(() => {
 
 ```ts
 // vite.config.ts
-import { hubDatabase } from "@vite-hub/database/vite"
-import { nitro } from "nitro/vite"
+import { vitehub } from "vite-hub"
 import { defineConfig } from "vite"
 
 export default defineConfig({
-  plugins: [hubDatabase(), nitro()],
+  plugins: [vitehub({ database: true })],
 })
 ```
+
+`@vite-hub/database/vite` exports `hubDatabase()`, the plugin that `vitehub({ database })` adds. It is for `vitehub()` and library authors. An app that adds it to `plugins` gets Doctor rule [VHUB0040](https://vitehub.dev/docs/reference/doctor-rules#vhub0040).
 
 Cloudflare D1 binds at most 100 parameters in one statement. `chunkParameters(values, { per, reserved, limit })` from `@vite-hub/database` splits values into arrays that fit one statement each: `per` is the parameters of one value (a Drizzle table counts its columns, for a multi-row insert), `reserved` the other parameters of the statement, and `limit` defaults to 100. It throws `DATABASE_CHUNK_VALUE_TOO_LARGE` when one value does not fit, and `DATABASE_CHUNK_INVALID_COUNT` when a count is not a whole number in range. A query to D1, through the binding or D1 HTTP, rejects with `DATABASE_D1_TOO_MANY_PARAMETERS` above 100 bound parameters, `DATABASE_D1_STATEMENT_TOO_LONG` above 100,000 bytes of SQL, and `DATABASE_D1_VALUE_TOO_LARGE` for a bound string or BLOB above 2,000,000 bytes ([D1 limits](https://developers.cloudflare.com/d1/platform/limits/)). When the build targets Cloudflare, `vite dev` runs the same checks on the local SQLite that stands in for D1.
 
@@ -261,7 +262,7 @@ A literal resource field that reads an Env value remains owned when that value i
 
 Native D1 output requires a Cloudflare block that ViteHub can read as a literal. An identifier, top-level spread, or other opaque resource expression fails the provider build when no D1 HTTP or remote libSQL connection is known. This rule also applies when the evaluated block would inherit the integration resource. Use a literal block for native output, or configure HTTP or libSQL access.
 
-Keep an explicit `cloudflare` property in the Definition when its value is opaque. If the whole Definition hides that property in an identifier or spread, set `hubDatabase({ driver: 'cloudflare' })` to declare D1 intent. Without that declaration, a wholly hidden Definition does not project native D1 output. Opaque local SQLite Definitions remain supported.
+Keep an explicit `cloudflare` property in the Definition when its value is opaque. If the whole Definition hides that property in an identifier or spread, set `database: { driver: 'cloudflare' }` in `vitehub()` to declare D1 intent. Without that declaration, a wholly hidden Definition does not project native D1 output. Opaque local SQLite Definitions remain supported.
 
 An owned native resource must resolve a nonblank database name at build time. Its ID comes from `databaseId` or its own provisioned ID. Without one, the build writes the binding without `database_id`, and `vitehub deploy` provisions the database before the build. Use D1 HTTP or remote libSQL access when the resource values become available only at runtime.
 

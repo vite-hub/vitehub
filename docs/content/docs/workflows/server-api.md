@@ -19,7 +19,7 @@ icon: i-lucide-code-2
 | `getCloudflareWorkflowBindingName` from `vite-hub/workflow` | Compute the generated Cloudflare Workflow binding name for a Workflow name. |
 | `startOpenWorkflowWorker` from `vite-hub/workflow/openworkflow` | Create a worker and start polling in a separate process when `workflow: { worker: false }`. |
 | `createOpenWorkflowWorker` from `vite-hub/workflow/openworkflow` | Create a worker without starting it. Call `await worker.start()` on the returned worker to start polling. |
-| `hubWorkflow` from `@vite-hub/workflow/vite` | Add Workflow discovery and host output. |
+| `hubWorkflow` from `@vite-hub/workflow/vite` | The plugin that `vitehub({ workflow })` adds, for `vitehub()` and library authors. It adds Workflow discovery and host output. |
 
 `vite-hub/workflow` also exports the Provider, Definition, Run, Step, Start Options, and Integration Options types.
 
@@ -28,7 +28,7 @@ icon: i-lucide-code-2
 Call `startWorkflow()` from server code.
 
 ```ts [server/api/onboard.post.ts]
-import { defineEventHandler, readBody } from 'nitro/h3'
+import { defineEventHandler, readBody } from 'vite-hub/server'
 import { startWorkflow } from 'vite-hub/workflow'
 
 export default defineEventHandler(async (event) => {
@@ -51,7 +51,7 @@ Pass the run id in the options. Use a stable id when the provider accepts your o
 Pass `delay` to start the run later. Use a duration such as `'30m'` or `'3 days'`, or a `Date` that the run must not start before. A `Date` in the past starts the run now. Durations use `ms`, `s`, `m`, `h`, `d`, and `w`, or their long names. Use a `Date` for a month or a calendar time. `startWorkflow()` returns `RUNTIME_DURATION_INVALID` for an invalid duration, including a bare number, and `WORKFLOW_START_DELAY_INVALID` for an invalid or out-of-range start time.
 
 ```ts [server/api/signup.post.ts]
-import { defineEventHandler, readBody } from 'nitro/h3'
+import { defineEventHandler, readBody } from 'vite-hub/server'
 import { startWorkflow } from 'vite-hub/workflow'
 
 export default defineEventHandler(async (event) => {
@@ -128,7 +128,7 @@ Every provider uses the same statuses. A run that sleeps, waits, or waits betwee
 Call `getWorkflowRun()` to read the current run state. For a discovered standalone Workflow, `run.payload` and `run.result` get their types from its handler, as with `startWorkflow()`. `cancelWorkflow()` uses the same names and types. With OpenWorkflow, both calls also accept discovered Agent Workflow names. Their payload and result are `unknown`.
 
 ```ts [server/api/workflows/[id].get.ts]
-import { defineEventHandler, getRouterParam } from 'nitro/h3'
+import { defineEventHandler, getRouterParam } from 'vite-hub/server'
 import { getWorkflowRun } from 'vite-hub/workflow'
 
 export default defineEventHandler(async (event) => {
