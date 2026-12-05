@@ -1,4 +1,4 @@
-import { rename, writeFile } from "node:fs/promises"
+import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import { normalizeNitroPreset } from "@vite-hub/internal/deployment"
@@ -21,11 +21,19 @@ export function isStandaloneNodePreset(preset: string | undefined): boolean {
 }
 
 /**
- * Moves the Nitro server to `server.mjs` and writes a small `index.mjs` in its place. The entry turns on the Node
- * compile cache before it imports the server, because static imports compile before the body of a module runs. The
- * entry exports the default export of the server and no named export.
+ * Nitro writes its server as `server.mjs`, so chunks that import the entry chunk by name keep working. This writes a
+ * small `index.mjs` next to it. The entry turns on the Node compile cache before it imports the server, because static
+ * imports compile before the body of a module runs. The entry exports the default export of the server and no named
+ * export.
  */
 export async function writeCompileCacheEntry(serverDir: string): Promise<void> {
-  await rename(join(serverDir, "index.mjs"), join(serverDir, serverFile))
   await writeFile(join(serverDir, "index.mjs"), entry, "utf8")
+}
+
+/** Nitro reads `rollupConfig.output.entryFileNames` for the bundle and for the prerender server. */
+export function nameNitroServerEntry(options: { rollupConfig?: { output?: object | object[] } }): void {
+  const rollupConfig = options.rollupConfig ??= {}
+  rollupConfig.output = Array.isArray(rollupConfig.output)
+    ? rollupConfig.output.map(output => ({ ...output, entryFileNames: serverFile }))
+    : { ...rollupConfig.output, entryFileNames: serverFile }
 }

@@ -118,7 +118,7 @@ describe("vitehub({ docker })", () => {
   interface NitroModuleHost {
     hooks: { hook(name: string, callback: (...args: unknown[]) => unknown): void }
     logger: { warn(message: string): void }
-    options: { commands: Record<string, unknown>, output: { dir: string, serverDir: string }, preset: string, rootDir: string }
+    options: { commands: Record<string, unknown>, output: { dir: string, serverDir: string }, preset: string, rollupConfig?: { output?: { entryFileNames?: string } }, rootDir: string }
   }
 
   let serverDir = ""
@@ -135,7 +135,6 @@ describe("vitehub({ docker })", () => {
     const outputDir = join(root, ".output")
     serverDir = join(outputDir, "server")
     await mkdir(serverDir, { recursive: true })
-    await writeFile(join(serverDir, "index.mjs"), "nitro")
     const compiled: Array<() => unknown> = []
     const nitro: NitroModuleHost = {
       hooks: { hook: (name, callback) => { if (name === "compiled") compiled.push(callback as () => unknown) } },
@@ -143,6 +142,7 @@ describe("vitehub({ docker })", () => {
       options: { commands: {}, output: { dir: outputDir, serverDir: join(outputDir, "server") }, preset: "node-server", rootDir: root },
     }
     for (const module of modules) if (typeof module === "function") await (module as (nitro: NitroModuleHost) => unknown)(nitro)
+    await writeFile(join(serverDir, nitro.options.rollupConfig?.output?.entryFileNames ?? "index.mjs"), "nitro")
     for (const callback of compiled) await callback()
     return readFile(join(outputDir, "Dockerfile"), "utf8").catch(() => undefined)
   }

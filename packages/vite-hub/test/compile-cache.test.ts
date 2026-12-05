@@ -7,7 +7,7 @@ import { promisify } from "node:util"
 
 import { describe, expect, it, onTestFinished } from "vitest"
 
-import { isStandaloneNodePreset, writeCompileCacheEntry } from "../src/compile-cache.ts"
+import { isStandaloneNodePreset, nameNitroServerEntry, writeCompileCacheEntry } from "../src/compile-cache.ts"
 import { renderDockerfile, resolveDockerfile } from "../src/dockerfile.ts"
 
 const run = promisify(execFile)
@@ -15,7 +15,7 @@ const run = promisify(execFile)
 async function serverDir(): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), "vitehub-compile-cache-"))
   onTestFinished(() => rm(dir, { force: true, recursive: true }))
-  await writeFile(join(dir, "index.mjs"), "import { helper } from './helper.mjs'\nconsole.log(helper())\n")
+  await writeFile(join(dir, "server.mjs"), "import { helper } from './helper.mjs'\nconsole.log(helper())\n")
   await writeFile(join(dir, "helper.mjs"), "export const helper = () => 'started'\n")
   return dir
 }
@@ -48,11 +48,25 @@ describe("writeCompileCacheEntry()", () => {
 
   it("exports the default export of the server", async () => {
     const dir = await serverDir()
-    await writeFile(join(dir, "index.mjs"), "export default { fetch: () => 'fetched' }\n")
+    await writeFile(join(dir, "server.mjs"), "export default { fetch: () => 'fetched' }\n")
     await writeCompileCacheEntry(dir)
     await writeFile(join(dir, "probe.mjs"), "import server from './index.mjs'\nconsole.log(server.fetch())\n")
     const { stdout } = await run(process.execPath, [join(dir, "probe.mjs")], { env: { PATH: process.env.PATH } })
     expect(stdout.trim()).toBe("fetched")
+  })
+})
+
+describe("nameNitroServerEntry()", () => {
+  it("names the entry in an object output, an array output and no rollup config", () => {
+    const empty: Parameters<typeof nameNitroServerEntry>[0] = {}
+    nameNitroServerEntry(empty)
+    expect(empty.rollupConfig).toEqual({ output: { entryFileNames: "server.mjs" } })
+    const object = { rollupConfig: { output: { format: "esm" } } }
+    nameNitroServerEntry(object)
+    expect(object.rollupConfig.output).toEqual({ entryFileNames: "server.mjs", format: "esm" })
+    const array: { rollupConfig: { output: object[] } } = { rollupConfig: { output: [{ dir: "a" }, { dir: "b" }] } }
+    nameNitroServerEntry(array)
+    expect(array.rollupConfig.output).toEqual([{ dir: "a", entryFileNames: "server.mjs" }, { dir: "b", entryFileNames: "server.mjs" }])
   })
 })
 
