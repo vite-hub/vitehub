@@ -5,7 +5,6 @@ import { describe, expect, it } from "vitest"
 
 const contentRoot = resolve(import.meta.dirname, "../content/docs")
 
-/** Pages that may call an owner plugin such as `hubKV()`. Apps turn features on through `vitehub()` only. Diagnostic pages come from the error catalogs. */
 const ownerPluginCalls: Record<string, string> = {
   "reference/doctor-rules.md": "The rules report owner plugin calls, so their examples show them.",
   "codemods/index.md": "The owner-plugins diff shows the config that the codemod rewrites.",

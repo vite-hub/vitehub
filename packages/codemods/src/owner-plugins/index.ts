@@ -67,7 +67,6 @@ async function readConfigs(cwd: string): Promise<Config[]> {
   return configs
 }
 
-/** The `plugins` array of the default export, also through `defineConfig()`. */
 function pluginsArray(program: File): ArrayExpression | undefined {
   const declaration = program.program.body.find(statement => statement.type === "ExportDefaultDeclaration")
   let value = declaration?.type === "ExportDefaultDeclaration" ? unwrapExpression(declaration.declaration) : undefined
@@ -93,7 +92,6 @@ function vitehubCall(program: File, list: ArrayExpression): CallExpression | und
   return undefined
 }
 
-/** The `vitehub()` entry for one owner plugin call: a property, `null` to drop the call, or a reason it cannot move. */
 function option(call: Call, code: string): { property: string | null } | { reason: string } {
   const { plugin, node, name } = call
   const args = node.arguments
@@ -115,7 +113,6 @@ function option(call: Call, code: string): { property: string | null } | { reaso
   return { property: arg?.type === "Identifier" && arg.name === plugin.key ? plugin.key : `${plugin.key}: ${text}` }
 }
 
-/** Removes the imports of the moved plugins and returns the declarations that it removed whole. */
 function removeImports(config: Config, output: MagicString, moved: ReadonlySet<string>): Set<ImportDeclaration> {
   const removed = new Set<ImportDeclaration>()
   const stillUsed = new Set(config.calls.filter(call => !moved.has(call.node.callee.type === "Identifier" ? call.node.callee.name : "")).map(call => call.name))
@@ -144,7 +141,6 @@ function addVitehubImport(config: Config, output: MagicString, style: CodeStyle,
   else output.prepend(`${statement}\n`)
 }
 
-/** Adds `properties` to the `vitehub()` call, or returns a new call when the config has none. */
 function insertOptions(output: MagicString, call: CallExpression | undefined, options: ObjectExpression | undefined, properties: string[]): string | undefined {
   const list = properties.join(", ")
   if (!call) return `vitehub({ ${list} })`
@@ -155,7 +151,6 @@ function insertOptions(output: MagicString, call: CallExpression | undefined, op
   return undefined
 }
 
-/** The ranges that remove each run of adjacent `items` from `elements`, with the commas between them. */
 function removalRanges(code: string, elements: ReadonlyArray<Node | null>, items: ReadonlySet<Node>): [number, number][] {
   const ranges: [number, number][] = []
   let run: Node[] = []

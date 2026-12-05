@@ -50,8 +50,9 @@ import { sendQueue } from "vite-hub/queue";
 import { defineEventHandler, readBody } from "vite-hub/server";
 
 export default defineEventHandler(async (event) => {
-  const { email } = await readBody<{ email: string }>(event);
-  const [error, result] = await sendQueue("welcome-email", { email });
+  const body = await readBody<{ email?: string }>(event);
+  if (!body?.email) return new Response("Missing email", { status: 400 });
+  const [error, result] = await sendQueue("welcome-email", { email: body.email });
   if (error) throw error;
   return result;
 });
