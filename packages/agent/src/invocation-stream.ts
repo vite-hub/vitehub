@@ -76,9 +76,14 @@ export function readAgentInvocationStream(body: ReadableStream<Uint8Array>): Asy
           completed = true
           break
         }
-        pending += decoder.decode(value, { stream: true })
-        const lines = pending.split("\n")
-        pending = lines.pop() || ""
+        const chunk = decoder.decode(value, { stream: true })
+        const end = chunk.lastIndexOf("\n")
+        if (end === -1) {
+          pending += chunk
+          continue
+        }
+        const lines = (pending + chunk.slice(0, end)).split("\n")
+        pending = chunk.slice(end + 1)
         for (const line of lines) {
           if (line.trim()) yield parseAgentInvocationStreamEvent(line)
         }
