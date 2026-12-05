@@ -56,6 +56,7 @@ let tokens: Record<"ada" | "bob", string>
 const appCalls: Array<{ caller: ConsoleCaller, headers: Headers, input: unknown, operation: string }> = []
 let linkVariable = ""
 let olderApp = false
+let appRequiresSaveConfirmation = false
 
 async function migrate() {
   const client = createClient({ url: ":memory:" })
@@ -143,6 +144,7 @@ beforeAll(async () => {
     if (operation === "project.get") return answer({ ok: true, value: { name: "probe", operations: ["kv.list", "kv.del", "content.save"], protocol: 1, sections: ["kv", "content"], vitehub: "0.0.1", ...(mcp && !olderApp ? { reference: operationReference } : {}) } })
     if (readOnly && operation !== "kv.list" && !(operation === "content.publish" && Reflect.get(Object(input), "dryRun") === true)) return answer({ code: "CONSOLE_ACCESS_DENIED", message: `${operation} is a write operation, and this caller may only read.`, ok: false, status: 403 })
     if (mcp && operation === "documents.action") return answer({ code: "CONSOLE_ACCESS_DENIED", message: "documents.action is not open to MCP clients. Use it from the Console.", ok: false, status: 403 })
+    if (mcp && operation === "content.save" && appRequiresSaveConfirmation && !confirmed) return answer({ code: "CONSOLE_CONFLICT", message: "content.save requires signed confirmation on the MCP surface.", ok: false, status: 409 })
     if (mcp && operation === "content.save" && Reflect.get(Object(input), "ifDigest") === undefined) return answer({ code: "CONTENT_R0009", message: "content.save requires ifDigest on MCP calls.", ok: false, status: 400 })
     if (mcp && operation === "kv.del" && !confirmed) return answer({ code: "INTERNAL_R0026", message: "Confirm the change.", ok: false, status: 409 })
     return answer({ ok: true, value: { deleted: 1 } })
@@ -160,6 +162,7 @@ afterAll(() => {
 
 beforeEach(() => {
   appCalls.length = 0
+  appRequiresSaveConfirmation = false
 })
 
 const accountServer = createMcpHandler({ name: "ViteHub", publicRoute: "/mcp", route: "/mcp/account", tools, verify: request => verifyMcpRequest(request, { auth }) })
@@ -355,6 +358,8 @@ describe("ViteHub MCP at /mcp/account", () => {
     }
     const unconfirmedSaveReachesTheApp = await call("run_operation", { id, input: { collection: "posts", id: "hello", text: "# Hi" }, operation: "content.save" }, tokens.bob)
     expect(unconfirmedSaveReachesTheApp.body!.result).toMatchObject({ content: [{ text: expect.stringContaining("CONTENT_R0009") }], isError: true })
+    const saveDraft = { id, input: { collection: "posts", id: "hello", text: "# Hi", ifDigest: null }, operation: "content.save" }
+    expect((await call("run_operation", saveDraft, tokens.bob)).body!.result.isError).toBe(false)
     const confirmed = await call("run_destructive_operation", { confirm: true, id, input: { key: "a" }, operation: "kv.del" }, tokens.bob)
     expect(confirmed.body!.result).toMatchObject({ isError: false, structuredContent: { deleted: 1 } })
     const set = await call("run_destructive_operation", { confirm: true, id, input: { key: "a", value: 1 }, operation: "kv.set" }, tokens.bob)
@@ -364,6 +369,11 @@ describe("ViteHub MCP at /mcp/account", () => {
     expect(hidden.body!.result).toMatchObject({ content: [{ text: expect.stringContaining("CONSOLE_ACCESS_DENIED: documents.action is not open to MCP clients") }], isError: true })
     const save = await call("run_destructive_operation", { confirm: true, id, input: { collection: "posts", id: "hello", text: "# Hi" }, operation: "content.save" }, tokens.bob)
     expect(save.body!.result).toMatchObject({ content: [{ text: expect.stringContaining("CONTENT_R0009") }], isError: true })
+
+    appRequiresSaveConfirmation = true
+    const requiresConfirmation = await call("run_operation", saveDraft, tokens.bob)
+    expect(requiresConfirmation.body!.result).toMatchObject({ content: [{ text: expect.stringContaining("CONSOLE_CONFLICT") }], isError: true })
+    expect((await call("run_destructive_operation", { ...saveDraft, confirm: true }, tokens.bob)).body!.result.isError).toBe(false)
 
     for (const { caller, headers } of appCalls) {
       expect(headers.has("authorization")).toBe(false)
@@ -375,9 +385,12 @@ describe("ViteHub MCP at /mcp/account", () => {
       ["comments.reply", "mcp", undefined],
       ["comments.resolve", "mcp", undefined],
       ["content.save", "mcp", undefined],
+      ["content.save", "mcp", undefined],
       ["kv.del", "mcp", true],
       ["kv.set", "mcp", true],
       ["documents.action", "mcp", true],
+      ["content.save", "mcp", true],
+      ["content.save", "mcp", undefined],
       ["content.save", "mcp", true],
     ])
     expect(appCalls.filter(entry => entry.operation === "project.get").map(entry => entry.caller.via === "console" && entry.caller.surface)).toEqual(["mcp", "mcp"])
