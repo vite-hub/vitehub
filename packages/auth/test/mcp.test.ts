@@ -443,6 +443,20 @@ describe("requireCaller", () => {
     expect(caller?.user).not.toHaveProperty("internalNote")
   })
 
+  it("names the user of an MCP access token on the request's wide event", async () => {
+    const auth = await setup()
+    const { accessToken } = await signInAgent(auth)
+    const request = apiRequest({ authorization: `Bearer ${accessToken}` })
+    const log = { set: vi.fn(), warn: vi.fn(), error: vi.fn() }
+    Object.assign(request, { context: { log } })
+
+    const [, caller] = await requireCaller(request, auth.definition)
+    await requireCaller(request, auth.definition)
+
+    expect(caller?.kind).toBe("agent")
+    expect(log.set.mock.calls).toEqual([[{ user: { id: caller?.user.id } }]])
+  })
+
   it.each([true, false])("uses the forwarded origin only with trustedProxyHeaders=%s", async (trusted) => {
     const auth = await setup({}, false, undefined, trusted)
     const { accessToken } = await signInAgent(auth)
