@@ -127,6 +127,24 @@ async function project() {
 }
 
 describe("generated operation commands", () => {
+  it("waits for a long-running operation unless --timeout is set", async () => {
+    const slow = defineOperation({ cli: { longRunning: true, positional: ["name"] }, description: "Run a job.", input: v.strictObject({ name: v.string() }), kind: "write", name: "jobs.run", run: ({ name }) => ({ name }), section: "jobs" })
+    const timeout = vi.spyOn(AbortSignal, "timeout")
+    try {
+      expect((await run(["jobs", "run", "nightly"], { operations: [slow], fetch: server(undefined, {}, [slow]) })).code).toBe(0)
+      expect(timeout).not.toHaveBeenCalled()
+      expect((await run(["jobs", "run", "nightly", "--timeout", "500"], { operations: [slow], fetch: server(undefined, {}, [slow]) })).code).toBe(0)
+      expect(timeout).toHaveBeenCalledWith(500)
+      timeout.mockClear()
+      expect((await run(["reports", "list", "acme"])).code).toBe(0)
+      expect(timeout).toHaveBeenCalledWith(30_000)
+      expect((await run(["jobs", "run", "--help"], { operations: [slow] })).stdout).toContain("Default: until the operation ends.")
+    }
+    finally {
+      timeout.mockRestore()
+    }
+  })
+
   it.each([
     { code: "CONSOLE_NOT_FOUND", retry: true, status: 404 },
     { code: "CONSOLE_ACCESS_DENIED", retry: false, status: 403 },

@@ -112,7 +112,7 @@ The built-in commands are `vitehub agent list|invoke|usage`, `vitehub blob list`
 | `--yes` | Delete or publish without asking. Without it, a terminal asks first, and no terminal fails. A call marked read only (`readOnlyWhen`), such as `content publish --dry-run`, needs no `--yes`. |
 | `--url <origin>` | Call a deployed app with the credentials in the table below. |
 | `--input <json>` or `--input @file.json` | Pass the whole input. Flags and positional arguments override it. |
-| `--timeout <ms>` | Wait this long for the answer. |
+| `--timeout <ms>` | Wait this long for the answer. The default is 30 seconds. An operation that runs app code until it ends, such as `schedule run`, waits until it returns. |
 
 Flags come from the input's JSON Schema:
 

@@ -135,7 +135,7 @@ function helpOf(operation: AnyOperation, flags: readonly Flag[]): string {
     ...(operation.kind === "destructive" ? ["  --yes          Run without asking. This operation changes or removes data."] : []),
     "  --url <origin> The app URL, such as https://app.example.com. Without it the command calls the running dev server.",
     "                 After `vitehub login`, the call to an app of the Console goes through the Console.",
-    "  --timeout <ms> Wait this long for the answer. Default 30000.",
+    `  --timeout <ms> Wait this long for the answer. ${operationCliOptions(operation)?.longRunning ? "Default: until the operation ends." : "Default 30000."}`,
     "  -h, --help     Show this help.",
     "",
   )
@@ -440,8 +440,9 @@ function featureOf(operation: AnyOperation): ViteHubCliFeature {
         }
         confirmed = true
       }
-      const signal = AbortSignal.timeout(parsed.timeout ?? 30_000)
-      const proxy = parsed.url ? await throughConsole(parsed.url, context, signal) : undefined
+      const waits = parsed.timeout === undefined && operationCliOptions(operation)?.longRunning === true
+      const signal = waits ? new AbortController().signal : AbortSignal.timeout(parsed.timeout ?? 30_000)
+      const proxy = parsed.url ? await throughConsole(parsed.url, context, waits ? AbortSignal.timeout(30_000) : signal) : undefined
       const rpcTarget = {
         ...(proxy ? { authorization: proxy.authorization } : {}),
         confirmed,
