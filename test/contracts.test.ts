@@ -113,7 +113,7 @@ describe("package manifest contracts", () => {
         expect(manifest.types).toBeUndefined()
         continue
       }
-      const subpathOnly = packageName === "presets" || packageName === "kit"
+      const subpathOnly = packageName === "presets" || packageName === "kit" || packageName === "cms"
       expect(manifest.types).toBe(subpathOnly ? undefined : "./dist/index.d.ts")
       expect(manifest.scripts?.test).toEqual(expect.any(String))
       if (packageName === "markdown-template") {
