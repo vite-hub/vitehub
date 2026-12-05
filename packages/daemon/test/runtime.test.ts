@@ -6,7 +6,7 @@ import { createMemoryLeaseStore } from "@vite-hub/runtime"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { defineDaemon } from "../src/index.ts"
-import { createFileDaemonStore, getDaemon, listDaemons, restartDaemon, startDaemonHost, startDaemons } from "../src/runtime.ts"
+import { createFileDaemonStore, getDaemon, listDaemons, restartDaemon, startDaemonHost, startDaemons, startVercelDaemons } from "../src/runtime.ts"
 
 import type { LeaseStore } from "@vite-hub/runtime"
 import type { DaemonDefinition } from "../src/index.ts"
@@ -299,5 +299,43 @@ describe("operations", () => {
     await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(2))
     await expect(getDaemon("missing")).rejects.toMatchObject({ code: "DAEMON_NOT_FOUND" })
     vi.unstubAllEnvs()
+  })
+})
+
+describe("startVercelDaemons", () => {
+  const app = () => ({ hooks: { hook: () => undefined } })
+
+  afterEach(() => {
+    vi.unstubAllEnvs()
+    vi.restoreAllMocks()
+  })
+
+  it("runs no Daemon in the server Function", async () => {
+    vi.stubEnv("VITEHUB_DAEMON", "")
+    const run = vi.fn(async ({ signal }: { signal: AbortSignal }) => untilAborted(signal))
+    hosts.push(...startVercelDaemons(app(), { daemons: { reader: defineDaemon({ run }) }, database: () => ({ store, leases }), timing }))
+    await sleep(150)
+    expect(run).not.toHaveBeenCalled()
+    expect(await getDaemon("reader")).toMatchObject({ server: { role: "off" } })
+  })
+
+  it("runs only the named Daemon in its container and stops it on SIGTERM", async () => {
+    vi.stubEnv("VITEHUB_DAEMON", "reader")
+    const exit = vi.spyOn(process, "exit").mockImplementation(() => undefined as never)
+    const onStop = vi.fn(async () => {})
+    let readerSignal: AbortSignal | undefined
+    const reader = vi.fn(async ({ signal, onStop: register }: { signal: AbortSignal, onStop(callback: () => unknown): void }) => {
+      readerSignal = signal
+      register(onStop)
+      await untilAborted(signal)
+    })
+    const other = vi.fn(async ({ signal }: { signal: AbortSignal }) => untilAborted(signal))
+    hosts.push(...startVercelDaemons(app(), { daemons: { reader: defineDaemon({ run: reader }), other: defineDaemon({ run: other }) }, database: () => ({ store, leases }), timing }))
+    await vi.waitFor(async () => expect((await getDaemon("reader")).status).toBe("running"))
+    expect(other).not.toHaveBeenCalled()
+    process.emit("SIGTERM", "SIGTERM")
+    await vi.waitFor(() => expect(exit).toHaveBeenCalledWith(0))
+    expect(onStop).toHaveBeenCalledOnce()
+    expect(readerSignal?.aborted).toBe(true)
   })
 })

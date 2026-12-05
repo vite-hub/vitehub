@@ -40,7 +40,8 @@ export default defineDaemon<number>({
 | Host | Runs Daemons |
 | --- | --- |
 | Node, Docker | A generated Nitro plugin in the server. With a Default Database, servers share the Lease `daemon:<name>` in `vitehub_leases` and the records in `vitehub_daemons`, so one server runs each Daemon and another takes over within about 30 s. Without a Database, records go to `.vitehub/data/daemons/`; run one server. `DAEMONS=false` keeps a server from running Daemons. |
-| Cloudflare, Vercel | Not yet. The build fails with `DAEMON_HOST_NOT_YET`. |
+| Vercel | Production deployments only. Each Daemon runs in its own Vercel Daemon container, started from the Vercel build with `VITEHUB_DAEMON=<name>`. Needs a Database. `vitehub prepare` writes the `daemons` of `vercel.json`, `Dockerfile.vitehub`, and its `.dockerignore`. A production build fails with `DAEMON_VERCEL_CONFIG_STALE` when they differ from the Daemons. Queue and Blob calls read `VERCEL_OIDC_TOKEN_FILE`. Hobby gives 5 Active CPU hours and 420 GB-hours a month. |
+| Cloudflare | Not yet. The build fails with `DAEMON_HOST_NOT_YET`. |
 | Netlify, Deno | No. The build fails with `DAEMON_HOST_UNSUPPORTED`. |
 
 `vite dev` runs Daemons on every host and restarts one when its file changes.

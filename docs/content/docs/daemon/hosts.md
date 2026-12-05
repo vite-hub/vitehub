@@ -1,12 +1,12 @@
 ---
 title: Daemon hosts
-description: See which hosts run Daemons, how servers share one Daemon, and how to set the Docker stop time.
+description: See which hosts run Daemons, how servers share one Daemon, how to set the Docker stop time, and how Vercel runs Daemons.
 navigation.title: Hosts
 navigation.order: 6
 icon: i-lucide-cloud-cog
 ---
 
-A Daemon needs a process that stays on. Today that means a Node server, with or without Docker.
+A Daemon needs a process that stays on. Today that means a Node server, with or without Docker, or a Vercel Daemon.
 
 ## Host support
 
@@ -15,11 +15,11 @@ A Daemon needs a process that stays on. Today that means a Node server, with or 
 | `vite dev` | Yes, on every host. The dev server restarts a Daemon when its file changes. | Not a build. |
 | Node, Docker | Yes. A generated Nitro plugin runs them in the server process. | Works. |
 | Cloudflare | Not yet. | Fails with [`DAEMON_HOST_NOT_YET`](/docs/daemon/diagnostics/daemon_host_not_yet). |
-| Vercel | Not yet. | Fails with [`DAEMON_HOST_NOT_YET`](/docs/daemon/diagnostics/daemon_host_not_yet). |
+| Vercel | Yes, on production deployments. Each Daemon runs in its own Vercel Daemon container. | Needs a Database and the files of `vitehub prepare`. |
 | Netlify | No. It has no process that stays on. | Fails with [`DAEMON_HOST_UNSUPPORTED`](/docs/daemon/diagnostics/daemon_host_unsupported). |
 | Deno | No. It has no ViteHub output that keeps a process on. | Fails with [`DAEMON_HOST_UNSUPPORTED`](/docs/daemon/diagnostics/daemon_host_unsupported). |
 
-The build fails and names the files that define Daemons. Deploy to the `node` host until your host is supported, or remove the Daemon files.
+On Cloudflare, Netlify, and Deno, the build fails and names the files that define Daemons. Deploy to the `node` or `vercel` host, or remove the Daemon files.
 
 ## Node and Docker
 
@@ -96,6 +96,62 @@ docker stop -t 30 my-app
 ```
 
 If you set a longer `shutdownTimeout`, add about 5 seconds for the drain and set the Docker time above it.
+
+## Vercel
+
+Vercel runs a Daemon in a container that stays on, next to the Functions of the deployment. ViteHub builds the same app for the `vercel` host and starts it in the container with `VITEHUB_DAEMON=<name>`. Only that Daemon runs in the container. The Functions run no Daemon.
+
+### Set up
+
+1. Add a Database. The container and the Functions share the Daemon records and Leases only through it. Without a Database, the build fails with [`DAEMON_VERCEL_DATABASE_REQUIRED`](/docs/daemon/diagnostics/daemon_vercel_database_required). Use a Postgres `DATABASE_URL`. See [Database configuration](/docs/database/configure).
+2. Run `vitehub prepare`. If `vitehub()` sets no `host`, run `VITEHUB_HOST=vercel vitehub prepare`. The command writes these files in the project root:
+   - `vercel.json`: one entry in `daemons` for each Daemon. ViteHub keeps the other keys and the `daemons` entries that it did not write.
+   - `Dockerfile.vitehub`: a stage that builds the app, a stage that runs it with `ca-certificates`, and one stage for each Daemon.
+   - `Dockerfile.vitehub.dockerignore`.
+3. Commit the three files and deploy to production.
+
+Run `vitehub prepare` again after you add, remove, or rename a Daemon, or change its `memory` or `shutdownTimeout`. After you remove the last Daemon, set `daemon: true` in `vitehub()` and run `vitehub prepare` to remove the entries, or remove them yourself. A production build compares the files with the Daemons of the app. When they differ, the build fails with [`DAEMON_VERCEL_CONFIG_STALE`](/docs/daemon/diagnostics/daemon_vercel_config_stale). `vitehub inspect output` lists `vercel.json` and `Dockerfile.vitehub`.
+
+Each entry in `daemons` looks like this:
+
+```json [vercel.json]
+{
+  "daemons": {
+    "feeds-poller": {
+      "root": "./",
+      "entrypoint": "Dockerfile.vitehub#feeds-poller",
+      "instances": { "iad1": 1 },
+      "resources": { "requests": { "memory": "1Gi" } },
+      "terminationGracePeriodSeconds": 30
+    }
+  }
+}
+```
+
+- The name comes from the Daemon name. `feeds/poller` becomes `feeds-poller`.
+- `instances` is 1 in the first region of `regions` in `vercel.json`, or in `iad1`.
+- `memory` is the smallest Vercel size, `1Gi`, `2Gi`, `4Gi`, or `8Gi`, that holds the `memory` of the Daemon. The default is `1Gi`. More than 8 GB fails the build.
+- `terminationGracePeriodSeconds` is the `shutdownTimeout` plus 5 seconds. On a deploy or a stop, Vercel sends SIGTERM. The Daemon gets its `shutdownTimeout` for `onStop()`, and then the container exits.
+
+### Production only
+
+Vercel runs Daemons only on production deployments. A preview build does not check the files and logs a warning that it runs no Daemon.
+
+### Quota and cost
+
+On the Hobby plan, the Daemons of a team get 5 Active CPU hours and 420 GB-hours of memory each month. A Daemon of 1 GiB that runs all the time uses the 420 GB-hours in about 17 days. To stop a Daemon and keep its entry, scale it to 0:
+
+```bash [Terminal]
+vercel daemons scale feeds-poller iad1=0
+```
+
+### Queue, Blob, and the token file
+
+A Daemon has no request, so it has no OIDC token header. Vercel writes the token of the container to the file in `VERCEL_OIDC_TOKEN_FILE`. Queue and Blob calls in a Daemon read the token from that file for each call, so a new token works without a restart.
+
+### Build on Vercel
+
+Vercel builds the image with `Dockerfile.vitehub`. The build stage runs the install and the `build` script of your package manager with `VITEHUB_HOST=vercel`. If the build of a Nitro app fails in the image because `rolldown` is missing, add `rolldown` to `devDependencies`.
 
 ## Development
 

@@ -233,6 +233,11 @@
       "import": "./dist/runtime/vercel-hosted.js",
       "default": "./dist/runtime/vercel-hosted.js"
     },
+    "./runtime/vercel-oidc": {
+      "types": "./dist/runtime/vercel-oidc.d.ts",
+      "import": "./dist/runtime/vercel-oidc.js",
+      "default": "./dist/runtime/vercel-oidc.js"
+    },
     "./runtime/sqlite-wasm": {
       "types": "./dist/runtime/sqlite-wasm.d.ts",
       "import": "./dist/runtime/sqlite-wasm.js",
