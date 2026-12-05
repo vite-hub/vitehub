@@ -5,12 +5,8 @@ import start from "../src/page/content.ts"
 
 import type { ViteHubPageToolContext } from "@vite-hub/internal/runtime/page-tools-loader"
 
-vi.mock("../src/page/console-link.ts", async importOriginal => ({
-  ...await importOriginal<typeof import("../src/page/console-link.ts")>(),
-  consoleScriptSource: () => ({ base: "", consoleOrigin: "https://console.example.com" }),
-}))
-
 const page = "https://app.example.com/blog/hello"
+const script = "https://console.example.com/page/1/content-tool.js"
 const draftUrl = "https://console.example.com/open?project=https%3A%2F%2Fapp.example.com&path=%2Fcontent%2Fposts%2Fhello%3Fdraft"
 const consoleMethods = ["debug", "error", "info", "log", "warn"] as const
 
@@ -67,7 +63,7 @@ describe("the Draft and Published switch of the Content tool", () => {
   it("draws one switch in the bar, with Draft chosen, its dot, and the notice in the draft view", () => {
     open("?vitehub-content-preview=")
     const { bar, notice, value } = context()
-    start(value)
+    start(value, script)
     expect(views(bar).label).toBe("Content view")
     expect(views(bar).state).toEqual([["Draft", "true", true, true], ["Published", "false", false, false]])
     expect(notice.mock.calls).toEqual([["This page shows a draft"]])
@@ -76,7 +72,7 @@ describe("the Draft and Published switch of the Content tool", () => {
   it("has no dot and no notice in the published view", () => {
     open("?vitehub-content-published=")
     const { bar, notice, value } = context()
-    start(value)
+    start(value, script)
     expect(views(bar).state).toEqual([["Draft", "false", false, false], ["Published", "true", true, false]])
     expect(notice).not.toHaveBeenCalled()
   })
@@ -85,7 +81,7 @@ describe("the Draft and Published switch of the Content tool", () => {
     open("?vitehub-content-preview=")
     const { bar, value } = context()
     const { notice: _notice, ...older } = value
-    start(older as ViteHubPageToolContext)
+    start(older, script)
     expect(views(bar).state).toEqual([["Draft", "true", true, true], ["Published", "false", false, false]])
   })
 
@@ -93,7 +89,7 @@ describe("the Draft and Published switch of the Content tool", () => {
     const printed = consoleMethods.map(method => vi.spyOn(console, method).mockImplementation(() => {}))
     const toPublished = open("?vitehub-content-preview=")
     const first = context()
-    start(first.value)
+    start(first.value, script)
     const [draft, published] = views(first.bar).buttons
     draft!.click()
     expect(toPublished).not.toHaveBeenCalled()
@@ -102,7 +98,7 @@ describe("the Draft and Published switch of the Content tool", () => {
 
     const toDraft = open("?vitehub-content-published=")
     const second = context()
-    start(second.value)
+    start(second.value, script)
     views(second.bar).buttons[0]!.click()
     expect(toDraft.mock.calls).toEqual([[draftUrl]])
     for (const print of printed) expect(print).not.toHaveBeenCalled()
@@ -112,7 +108,7 @@ describe("the Draft and Published switch of the Content tool", () => {
     document.body.innerHTML = ""
     open("?vitehub-content-preview=")
     const { bar, notice, value } = context()
-    start(value)
+    start(value, script)
     expect(bar.shadowRoot).toBeNull()
     expect(notice).not.toHaveBeenCalled()
   })

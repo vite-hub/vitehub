@@ -118,8 +118,8 @@ function watchDraft(session: ContentDraftSession, reopen: string): void {
   timer = setTimeout(check, checkInterval)
 }
 
-const start: ViteHubPageToolModule["default"] = ({ bar, linked, notice }: ContextOfAnyLoaderVersion) => {
-  const { base, consoleOrigin } = consoleScriptSource(import.meta.url)
+function start({ bar, linked, notice }: ContextOfAnyLoaderVersion, scriptUrl = import.meta.url): void {
+  const { base, consoleOrigin } = consoleScriptSource(scriptUrl)
   const fields = [...document.querySelectorAll("[data-content-field]")].map(element => element.getAttribute("data-content-field") ?? "")
   const draft = contentDraftUrl(location.origin, base, fields, consoleOrigin)
   if (!draft) return
@@ -139,7 +139,7 @@ const start: ViteHubPageToolModule["default"] = ({ bar, linked, notice }: Contex
   style.textContent = switchStyles
   const group = document.createElement("div")
   group.role = "group"
-  group.ariaLabel = "Content view"
+  group.setAttribute("aria-label", "Content view")
   group.style.display = "contents"
   const button = (target: ContentPageView, go: () => void) => {
     const element = document.createElement("button")
@@ -160,4 +160,4 @@ const start: ViteHubPageToolModule["default"] = ({ bar, linked, notice }: Contex
   shadow.append(style, group)
 }
 
-export default start
+export default start satisfies ViteHubPageToolModule["default"]
