@@ -1,7 +1,7 @@
 ---
 title: Nuxt
 description: Register ViteHub in a Nuxt application and see what the Nuxt module does differently from the Vite integration.
-navigation.order: 41.5
+navigation.order: 10
 navigation.group: Frameworks
 icon: i-simple-icons-nuxt
 ---
@@ -84,7 +84,7 @@ feature that you turn on, such as `kv`, `db`, `sendQueue`, and
 - **Nuxt 4.7:** server auto-imports are on by default. Nuxt 4.7 sets
   `experimental.nitroAutoImports` to `true` unless `future.compatibilityVersion`
   is 5. Set `experimental: { nitroAutoImports: false }` to override that
-  default. If you explicitly enable legacy imports, see [Turn auto-imports off](/docs/frameworks-hosts/nuxt-server-auto-imports#turn-auto-imports-off).
+  default. If you explicitly enable legacy imports, see [Turn auto-imports off](/docs/frameworks/nuxt-server-auto-imports#turn-auto-imports-off).
 - **Nuxt 5:** server auto-imports are off by default. Server code imports
   ViteHub helpers from their `vite-hub/*` paths.
 
@@ -110,7 +110,7 @@ export default defineEventHandler(async () => {
 When the app or another module already gives a name, such as `db` from
 `server/utils/db.ts`, that source wins and ViteHub logs one warning.
 
-[Nuxt server folders and auto-imports](/docs/frameworks-hosts/nuxt-server-auto-imports)
+[Nuxt server folders and auto-imports](/docs/frameworks/nuxt-server-auto-imports)
 lists each folder that the module scans and the auto-imports of each feature.
 
 ## Vue auto-imports
@@ -214,7 +214,7 @@ pnpm vitehub inspect output
 
 ## Next steps
 
-- Choose a host guide from [Frameworks and hosts](/docs/frameworks-hosts).
+- Choose a host guide from [Hosts](/docs/frameworks-hosts).
 - Read [Generated files](/docs/development/generated-files) for the other generated paths.
-- Read [Nuxt server folders and auto-imports](/docs/frameworks-hosts/nuxt-server-auto-imports) for each feature's helpers.
+- Read [Nuxt server folders and auto-imports](/docs/frameworks/nuxt-server-auto-imports) for each feature's helpers.
 - Read [Import paths](/docs/reference/import-paths) for public imports.

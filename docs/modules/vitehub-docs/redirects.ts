@@ -75,6 +75,8 @@ const agentCapabilities = {
 const movedLearningPages = new Map(Object.entries({
   "/docs/ui/built-for-vue": "/docs/getting-started/built-for-vue",
   "/docs/frameworks-hosts/migrate-from-nuxthub": "/docs/compare/nuxthub",
+  "/docs/frameworks-hosts/nuxt": "/docs/frameworks/nuxt",
+  "/docs/frameworks-hosts/nuxt-server-auto-imports": "/docs/frameworks/nuxt-server-auto-imports",
   "/docs/getting-started/migrate-from-nuxthub": "/docs/compare/nuxthub",
   "/docs/getting-started/concepts/workspace-and-sources": "/docs/workspace/concepts",
   "/docs/getting-started/concepts/auth-users-and-agent-invokers": "/docs/agents/invokers",
