@@ -43,9 +43,9 @@ function literal(value: unknown): string {
   return sqlString(String(value))
 }
 
-function sqliteQuery(db: unknown): D1Query {
+function sqliteQuery(db: unknown, database: string): D1Query {
   const all: unknown = Reflect.get(Object(db), "all")
-  if (typeof all !== "function") throw new TypeError("It is not a SQLite database that can run a read.")
+  if (typeof all !== "function") throw databaseErrorDiagnostics.DATABASE_MIGRATE_ON_START_UNSUPPORTED({ database, problem: "It is not a SQLite database that can run a read." })
   return async (text, params = []) => {
     let index = 0
     const rows: unknown = await Reflect.apply(all, db, [sql.raw(text.replace(/\?/g, () => literal(params[index++])))])
@@ -53,9 +53,9 @@ function sqliteQuery(db: unknown): D1Query {
   }
 }
 
-async function postgresRows(db: unknown, text: string): Promise<Array<Record<string, unknown>>> {
+async function postgresRows(db: unknown, database: string, text: string): Promise<Array<Record<string, unknown>>> {
   const execute: unknown = Reflect.get(Object(db), "execute")
-  if (typeof execute !== "function") throw new TypeError("It is not a Postgres database that can run a read.")
+  if (typeof execute !== "function") throw databaseErrorDiagnostics.DATABASE_MIGRATE_ON_START_UNSUPPORTED({ database, problem: "It is not a Postgres database that can run a read." })
   const result: unknown = await Reflect.apply(execute, db, [sql.raw(text)])
   const rows: unknown = Array.isArray(result) ? result : Reflect.get(Object(result), "rows")
   return Array.isArray(rows) ? rows : []
@@ -63,15 +63,15 @@ async function postgresRows(db: unknown, text: string): Promise<Array<Record<str
 
 async function readSqliteApplied(db: unknown, name: string, shipped: ShippedDatabase): Promise<Set<string>> {
   const files = shipped.d1?.files ?? shipped.sqliteHistory?.files ?? numberMigrationFolders(shipped.migrations.map(migration => migration.name))
-  const ledger = await readD1LedgerOf(sqliteQuery(db), name, shipped.sqliteHistory?.table ?? defaultD1MigrationsTable, files, ledgerMigrations(shipped.migrations))
+  const ledger = await readD1LedgerOf(sqliteQuery(db, name), name, shipped.sqliteHistory?.table ?? defaultD1MigrationsTable, files, ledgerMigrations(shipped.migrations))
   return new Set(files.filter(file => ledger.applied.has(file.name)).map(file => file.tag))
 }
 
-async function readPostgresApplied(db: unknown, shipped: ShippedDatabase): Promise<Set<string>> {
+async function readPostgresApplied(db: unknown, name: string, shipped: ShippedDatabase): Promise<Set<string>> {
   const ledger = postgresLedgerTable(shipped.migrationsSchema)
-  const [found] = await postgresRows(db, `select to_regclass(${sqlString(ledger)}) as ledger`)
+  const [found] = await postgresRows(db, name, `select to_regclass(${sqlString(ledger)}) as ledger`)
   if (found?.ledger === null || found?.ledger === undefined) return new Set()
-  const rows = await postgresRows(db, `select id, hash, created_at, name from ${ledger}`)
+  const rows = await postgresRows(db, name, `select id, hash, created_at, name from ${ledger}`)
   return new Set(matchLedger(rows.map(row => toLedgerRow(row)), ledgerMigrations(shipped.migrations)).applied)
 }
 
@@ -93,7 +93,7 @@ async function readDatabaseStatus(context: EnsureMigrationsContext, name: string
   if (!tags.length) return { allowDataLoss, database: name, dialect: database.dialect, migrations: [] }
   try {
     const db = context.databases[name]!.db
-    const applied = database.dialect === "postgresql" ? await readPostgresApplied(db, database) : await readSqliteApplied(db, name, database)
+    const applied = database.dialect === "postgresql" ? await readPostgresApplied(db, name, database) : await readSqliteApplied(db, name, database)
     const pending = listPending(database, applied)
     return {
       allowDataLoss,
