@@ -105,7 +105,7 @@ No queue has this name, or a Cloudflare queue maps to no Queue Definition. `erro
 
 ### QUEUE_DISABLED
 
-The Queue config that this runtime installed is `false`. The generated Vitest setup installs `false` when `queue` is `false`, or when `queue.driver` does not match the host. A dev or built server registers no Queue runtime in these cases, so Queue calls throw [`QUEUE_DEFINITION_NOT_FOUND`](#queue_definition_not_found) there.
+The Queue config that this runtime installed is `false`. The generated Vitest setup installs `false` when `queue` is `false`. A dev or built server registers no Queue runtime in these cases, so Queue calls throw [`QUEUE_DEFINITION_NOT_FOUND`](#queue_definition_not_found) there.
 
 ### QUEUE_INVALID_BINDING
 
@@ -187,7 +187,7 @@ The generated Cloudflare queue name has characters that Cloudflare rejects. Use 
 
 ### QUEUE_MISSING_DRIVER
 
-ViteHub cannot pick a driver for the host, such as Netlify or Deno. Set `queue.driver`, use the Cloudflare, Vercel, or Node host, or set `queue: false`.
+The Queue runtime got a hosting value that maps to no driver. `vitehub()` stops before this on Netlify and Deno, also with `queue.driver`, because these hosts have no Queue. Set `queue.driver`, use the Cloudflare, Vercel, or Node host, or set `queue: false`.
 
 ### QUEUE_NAME_COLLISION
 

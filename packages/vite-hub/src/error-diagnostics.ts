@@ -665,6 +665,12 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: "[vitehub] --port must be between 1 and 65535.",
       fix: "Pass `--port`, or set `CRABBOX_STATIC_PORT` or `SSH_PORT`, to a whole number from 1 to 65535.",
     },
+    VITE_HUB_QUEUE_DRIVER_HOST_UNSUPPORTED: {
+      why: ({ driver, host }: { driver: string, host: string }) => driver === "cloudflare"
+        ? `\`queue.driver: "cloudflare"\` needs the "cloudflare" host, but the host is "${host}". Cloudflare Queues deliver jobs only to the consumers of a Cloudflare Worker.`
+        : `\`queue.driver: "vercel"\` needs the "vercel" host, but the host is "${host}". Vercel Queues deliver jobs only to the functions of a Vercel deployment.`,
+      fix: "Build for the host that the driver names, use `host: \"node\"` with the `postgres` or `local` driver, or set `queue: false`.",
+    },
     VITE_HUB_SANDBOX_CLI_TIMEOUT_INVALID: {
       why: "[vitehub] --timeout must be a positive number of milliseconds.",
       fix: "Pass `--timeout` to `vitehub sandbox check` as a whole number of milliseconds greater than 0, such as `--timeout 25000`.",

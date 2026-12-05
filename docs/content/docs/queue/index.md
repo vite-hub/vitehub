@@ -103,7 +103,7 @@ Pick Queue for independent background jobs. Pick Schedule for clock triggers, or
   :::
 
   :::product-feature-item{title="Node, Cloudflare, or Vercel" icon="i-lucide-cloud-cog" to="/docs/queue/configure#drivers"}
-  Node uses one process without a Postgres Database or `QUEUE_POSTGRES_URL`. Cloudflare is live-tested. Verify Vercel delivery. No Netlify or Deno.
+  Node uses one process without a Postgres Database or `QUEUE_POSTGRES_URL`. Cloudflare is live-tested. Verify Vercel delivery. No Netlify or Deno, also with `queue.driver`.
   :::
 ::
 
