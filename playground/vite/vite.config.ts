@@ -117,39 +117,28 @@ export default defineConfig(async ({ mode }) => {
   }
 
   const { vitehub } = await import("vite-hub")
-
-  if (buildMode === VITEHUB_MODES.env) {
-    const { env } = await import("vite-hub/env")
-    return {
-      ...baseConfig,
-      plugins: [vitehub({
-        env: {
-          define: {
-            __VITEHUB_PLAYGROUND_ENV__: env({ default: "enabled" }),
-          },
-          public: {
-            appName: env({ default: "Vite playground" }),
-          },
-        },
-      })],
-    }
-  }
-
+  const { env } = await import("vite-hub/env")
   const features = {
     blob: { blob: {} },
     chat: { agent: true },
     db: { database: true },
+    env: {
+      env: {
+        define: { __VITEHUB_PLAYGROUND_ENV__: env({ default: "enabled" }) },
+        public: { appName: env({ default: "Vite playground" }) },
+      },
+    },
     kv: { kv: {}, queue: {} },
     queue: { kv: {}, queue: {} },
     sandbox: { sandboxTask: {} },
     schedule: { kv: {}, schedule: true },
     workspace: { workspace: {} },
   } as const
-  const ssr = buildMode === VITEHUB_MODES.schedule
 
   return {
-    ...baseConfig,
-    ...(ssr ? { build: { ...baseConfig.build, ssr } } : {}),
-    plugins: [vitehub(features[buildMode])],
+    appType: "custom" as const,
+    build: { outDir: "dist/client" },
+    nitro: { serverEntry: `./${input}` },
+    plugins: [vitehub({ host: "node", ...features[buildMode] })],
   }
 })
