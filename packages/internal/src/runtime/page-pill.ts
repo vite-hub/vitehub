@@ -8,7 +8,7 @@
  */
 import { createMotionList, createSpring, getMotionSlowFactor, installMotion, prefersReducedMotion, pressEffect, springs, writeMotionStyle } from "@vite-hub/ui/motion/core"
 
-import { viteHubPillButtonStyles } from "./page-tools-shared.ts"
+import { viteHubPillButtonStyles, viteHubPillNoticeColor } from "./page-tools-shared.ts"
 import { keepViteHubPageToolAboveTopLayer } from "./page-top-layer.ts"
 
 import type { ViteHubPageToolsDock, ViteHubPageToolsEdge } from "./page-tools-window.ts"
@@ -43,7 +43,7 @@ const pillHexagon = polygon(hexagonPoints)
 const pillMarkBox = polygon(markBoxPoints)
 const along = (size: string) => `calc(var(--start) + ${size} / 2 + (100% - var(--start) - var(--end) - ${size}) * var(--at) / 100)`
 /** The pill's styles. A pill of its own, such as the small mark that stays when the tools are off, can reuse them. */
-export const viteHubPagePillStyles: string = `:host{all:initial;position:fixed;z-index:2147483001;pointer-events:none;filter:drop-shadow(0 8px 24px rgb(0 0 0/25%));color-scheme:dark;font:500 12px/1 ui-sans-serif,system-ui,sans-serif;color:#d4d4d4;-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;--vitehub-pill-text:#d4d4d4;--vitehub-pill-strong:#fafafa;--vitehub-pill-muted:#a3a3a3;--vitehub-pill-hover:rgb(255 255 255/8%);--vitehub-pill-on:#fafafa;--vitehub-pill-on-text:#0a0a0a;--vitehub-pill-line:rgb(255 255 255/12%);--vitehub-pill-surface:#111;--vitehub-pill-flow:row;--vitehub-hex-h:20px;--vitehub-hex-w:calc(var(--vitehub-hex-h) * 10 / 9);--vitehub-pill-fade:opacity 160ms ease-out 80ms,visibility 0s;--vitehub-pill-fade-end:opacity 160ms ease-out 120ms,visibility 0s;--at:50;--margin:16px;--safe-top:env(safe-area-inset-top,0px);--safe-right:env(safe-area-inset-right,0px);--safe-bottom:env(safe-area-inset-bottom,0px);--safe-left:env(safe-area-inset-left,0px)}
+export const viteHubPagePillStyles: string = `:host{all:initial;position:fixed;z-index:2147483001;pointer-events:none;filter:drop-shadow(var(--vitehub-pill-shadow));color-scheme:dark;font:500 12px/1 ui-sans-serif,system-ui,sans-serif;color:#d4d4d4;-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;--vitehub-pill-text:#d4d4d4;--vitehub-pill-strong:#fafafa;--vitehub-pill-muted:#a3a3a3;--vitehub-pill-hover:rgb(255 255 255/8%);--vitehub-pill-on:#fafafa;--vitehub-pill-on-text:#0a0a0a;--vitehub-pill-line:rgb(255 255 255/12%);--vitehub-pill-surface:#111;--vitehub-pill-glass:rgb(17 17 17/92%);--vitehub-pill-radius:12px;--vitehub-pill-shadow:0 8px 24px rgb(0 0 0/25%);--vitehub-pill-notice:${viteHubPillNoticeColor};--vitehub-pill-flow:row;--vitehub-hex-h:20px;--vitehub-hex-w:calc(var(--vitehub-hex-h) * 10 / 9);--vitehub-pill-fade:opacity 160ms ease-out 80ms,visibility 0s;--vitehub-pill-fade-end:opacity 160ms ease-out 120ms,visibility 0s;--at:50;--margin:16px;--safe-top:env(safe-area-inset-top,0px);--safe-right:env(safe-area-inset-right,0px);--safe-bottom:env(safe-area-inset-bottom,0px);--safe-left:env(safe-area-inset-left,0px)}
 :host([collapsed]){--margin:2px;--vitehub-pill-fade:opacity 80ms ease-out,visibility 0s 80ms;--vitehub-pill-fade-end:opacity 40ms ease-out,visibility 0s 40ms}
 :host(:is([edge=top],[edge=bottom])){left:${along("0px")};width:max-content;--start:max(var(--margin),var(--safe-left));--end:max(var(--margin),var(--safe-right));--x:calc(var(--at) * -1%)}
 :host(:is([edge=left],[edge=right])){top:${along("0px")};--start:max(var(--margin),var(--safe-top));--end:max(var(--margin),var(--safe-bottom));--y:calc(var(--at) * -1%);--vitehub-pill-flow:column;--vitehub-pill-justify:flex-start}
@@ -59,7 +59,7 @@ export const viteHubPagePillStyles: string = `:host{all:initial;position:fixed;z
 :host([collapsed][edge=left]){left:calc(max(2px,var(--safe-left)) + var(--vitehub-hex-w) / 2);--x:-50%}
 :host{transform:translate(var(--x,0),var(--y,0))}
 :host([dragging]){transition:none;cursor:grabbing;user-select:none;-webkit-user-select:none}
-div{position:relative;box-sizing:border-box;max-width:calc(100vw - 32px);max-height:calc(100dvh - 32px);overflow:auto;scrollbar-width:none;display:flex;flex-direction:var(--vitehub-pill-flow);align-items:center;gap:8px;padding:4px;border:1px solid var(--vitehub-pill-line);border-radius:12px;background:rgb(17 17 17/92%);pointer-events:auto;clip-path:${pillBar};transition:background-color 150ms ease-out}
+div{position:relative;box-sizing:border-box;max-width:calc(100vw - 32px);max-height:calc(100dvh - 32px);overflow:auto;scrollbar-width:none;display:flex;flex-direction:var(--vitehub-pill-flow);align-items:center;gap:8px;padding:4px;border:1px solid var(--vitehub-pill-line);border-radius:var(--vitehub-pill-radius);background:var(--vitehub-pill-glass);pointer-events:auto;clip-path:${pillBar};transition:background-color 150ms ease-out}
 :host(:is([edge=left],[edge=right])) div{display:grid;grid-template-columns:auto 1fr;align-items:stretch;gap:8px 2px}
 :host([collapsed]) div{clip-path:${pillHexagon};background-color:rgb(32 32 32/94%)}
 @media(hover:hover){:host([collapsed]) div:hover{background-color:rgb(52 52 52/94%)}}
@@ -82,11 +82,15 @@ div{position:relative;box-sizing:border-box;max-width:calc(100vw - 32px);max-hei
 :host([edge=top]) .tabs{top:100%;align-items:flex-start}
 :host([edge=left]) .tabs{left:100%;align-items:flex-start}
 :host([edge=right]) .tabs{right:100%;align-items:safe flex-end}
-::slotted([slot=tab]){padding:3px;border:1px solid var(--vitehub-pill-line);background:rgb(17 17 17/92%);pointer-events:auto}
-:host([edge=bottom]) ::slotted([slot=tab]){border-bottom:0;border-radius:10px 10px 0 0}
-:host([edge=top]) ::slotted([slot=tab]){border-top:0;border-radius:0 0 10px 10px}
-:host([edge=left]) ::slotted([slot=tab]){border-left:0;border-radius:0 10px 10px 0}
-:host([edge=right]) ::slotted([slot=tab]){border-right:0;border-radius:10px 0 0 10px}
+::slotted([slot=tab]){padding:4px;border:1px solid var(--vitehub-pill-line);background:var(--vitehub-pill-glass);pointer-events:auto}
+:host([edge=bottom]) ::slotted([slot=tab]){border-bottom:0;border-radius:var(--vitehub-pill-radius) var(--vitehub-pill-radius) 0 0}
+:host([edge=top]) ::slotted([slot=tab]){border-top:0;border-radius:0 0 var(--vitehub-pill-radius) var(--vitehub-pill-radius)}
+:host([edge=left]) ::slotted([slot=tab]){border-left:0;border-radius:0 var(--vitehub-pill-radius) var(--vitehub-pill-radius) 0}
+:host([edge=right]) ::slotted([slot=tab]){border-right:0;border-radius:var(--vitehub-pill-radius) 0 0 var(--vitehub-pill-radius)}
+.notice{position:absolute;left:50%;top:50%;width:8px;height:8px;margin:-4px;border-radius:50%;background:var(--vitehub-pill-notice);box-shadow:0 0 0 2px var(--vitehub-pill-surface);translate:calc(var(--vitehub-hex-w) * var(--notice-x,.3)) calc(var(--vitehub-hex-h) * var(--notice-y,-.4));opacity:0;pointer-events:none;transition:opacity 150ms ease-out}
+:host([edge=top]) .notice{--notice-y:.4}
+:host([edge=right]) .notice{--notice-x:-.3}
+:host([collapsed][notice]:not([folding],[keyboard])) .notice{opacity:1}
 ${viteHubPillButtonStyles}
 button{flex-shrink:0;padding:0;justify-content:center}
 .exit{position:sticky;right:0;bottom:0;transition:background-color 150ms,color 150ms,var(--vitehub-pill-fade-end)}
@@ -110,7 +114,7 @@ button{flex-shrink:0;padding:0;justify-content:center}
 :host([fold=mark][collapsed]) .mark svg{opacity:1;transform:scale(1.5)}
 :host([keyboard]) [role=toolbar]{opacity:0;visibility:hidden;transition:opacity 120ms ease-out,visibility 0s 120ms}
 @media(any-pointer:coarse){:host{--vitehub-hex-h:40px}:host([fold=mark][collapsed]) .mark svg{transform:scale(2.5)}}
-@media(prefers-reduced-motion:reduce){:host,:host([keyboard]) [role=toolbar],div,::slotted(*),.exit,.mark svg,:host([fold=mark]) :is(div,.mark){transition:none}}`
+@media(prefers-reduced-motion:reduce){:host,:host([keyboard]) [role=toolbar],div,::slotted(*),.exit,.notice,.mark svg,:host([fold=mark]) :is(div,.mark){transition:none}}`
 
 /**
  * Calls `change` when the soft keyboard opens or closes. On a touch screen, a height much shorter than the tallest
@@ -295,6 +299,16 @@ interface PillFold {
 }
 
 const folds = new WeakMap<HTMLElement, PillFold>()
+const notices = new WeakMap<HTMLElement, (text: string | undefined) => void>()
+
+/**
+ * Sets the notice of a pill: a state of the page that the person must not miss while the pill is collapsed, such as
+ * `This page shows a draft`. The collapsed mark then has an orange dot, and its name ends with the text, so the state
+ * does not depend on the color. `undefined` removes the notice.
+ */
+export function noteViteHubPagePill(pill: HTMLElement, text: string | undefined): void {
+  notices.get(pill)?.(text)
+}
 
 function restScale(element: Element | null): number {
   const transform = element ? getComputedStyle(element).transform : "none"
@@ -406,9 +420,19 @@ export function mountViteHubPagePill(options: ViteHubPagePillOptions): HTMLEleme
     if (collapsed && options.fold !== "mark") mark.dataset.motionPressTarget = "[role=toolbar]"
     else delete mark.dataset.motionPressTarget
     mark.setAttribute("aria-expanded", String(!collapsed))
-    mark.setAttribute("aria-label", `${collapsed ? "Show" : "Hide"} ${options.label}`)
-    mark.title = `${mark.getAttribute("aria-label")!}. Drag to move.`
+    name()
   }
+  const name = () => {
+    const notice = pill.getAttribute("notice")
+    const label = `${pill.hasAttribute("collapsed") ? "Show" : "Hide"} ${options.label}${notice ? `. ${notice}` : ""}`
+    mark.setAttribute("aria-label", label)
+    mark.title = `${label}. Drag to move.`
+  }
+  notices.set(pill, (text) => {
+    if (text) pill.setAttribute("notice", text)
+    else pill.removeAttribute("notice")
+    name()
+  })
   const markOnly = () => options.markOnly?.active() === true
   let opened = options.markOnly?.opened === true
   const folded = () => markOnly() ? !opened : storedCollapsed(options.storage.collapsed) ?? initiallyCollapsed
@@ -461,7 +485,9 @@ export function mountViteHubPagePill(options: ViteHubPagePillOptions): HTMLEleme
   tabs.className = "tabs"
   const pageBar = document.createElement("span")
   pageBar.className = "page-bar"
-  shadow.append(style, tabs, toolbar, pageBar)
+  const notice = document.createElement("span")
+  notice.className = "notice"
+  shadow.append(style, tabs, toolbar, pageBar, notice)
   if (button && exit?.menu) shadow.append(...exit.menu(button))
   for (const name of options.slots) {
     const slot = document.createElement("slot")

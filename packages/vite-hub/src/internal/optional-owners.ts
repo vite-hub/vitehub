@@ -6,8 +6,8 @@ import { fileURLToPath } from "node:url"
 import { formatDiagnostic } from "nostics"
 
 import type { ViteHubHost } from "@vite-hub/internal/deployment"
-import type { FeatureId } from "@vite-hub/internal/features"
-import { consoleFeaturePackages, featureIds, featurePackages, features, formatInstallArgument, installSpecifier, isOwnerCheckedPackage } from "@vite-hub/internal/features"
+import type { FeatureConfigKey } from "@vite-hub/internal/features"
+import { consoleFeaturePackages, featureConfigKeys, featurePackages, features, formatInstallArgument, installSpecifier, isOwnerCheckedPackage } from "@vite-hub/internal/features"
 import { isPlainObject } from "@vite-hub/internal/object"
 
 import { viteHubErrorDiagnostics } from "../error-diagnostics.ts"
@@ -212,8 +212,8 @@ export function hostFeaturePackages(enabled: readonly OptionalFeature[], host: V
   }))
 }
 
-function isFeatureId(feature: OptionalFeature): feature is OptionalFeature & FeatureId {
-  return featureIds.some(id => id === feature)
+function isFeatureId(feature: OptionalFeature): feature is OptionalFeature & FeatureConfigKey {
+  return featureConfigKeys.some(id => id === feature)
 }
 
 function packagesOf(feature: OptionalFeature, hostPackages: FeatureHostPackages): string[] {

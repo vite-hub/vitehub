@@ -134,6 +134,9 @@ Available namespaces:
 | `vitehub content pin` | Available | Content Package | Serve one commit of a `github()` Source until `unpin`, for example to roll back. |
 | `vitehub content unpin` | Available | Content Package | Remove the pin of a `github()` Source and move to the latest valid commit. |
 | `vitehub content check` | Available | Content Package | Check frontmatter, links, titles, and descriptions of Content documents. With `--dir`, check a folder without an app. Exits 1 on errors. |
+| `vitehub daemon list` | Available | Daemon Package | List Daemons with their status, holder, last heartbeat, and restarts. |
+| `vitehub daemon get` | Available | Daemon Package | Show one Daemon and its stored state. |
+| `vitehub daemon restart` | Available | Daemon Package | Ask the holder to stop and start one Daemon. |
 | `vitehub cms roles` | Available | CMS Package | List each CMS role with the Content and Comments actions it allows. See [Roles and access](/docs/cms/access). |
 | `vitehub connections` | Available | Connections Package | Connect OAuth accounts, set API keys, list Connections, read activity, and approve or deny writes. |
 | `vitehub env list` | Available | Env Package | List declared Server Env variables and their status without values. With `--url <app>`, ask a running app, such as a deployment. |

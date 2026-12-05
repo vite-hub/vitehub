@@ -1419,6 +1419,9 @@ importers:
       evlog:
         specifier: 2.37.1
         version: 2.37.1(5036f59edfa34f7e74618c700e02bf0e)
+      fast-check:
+        specifier: catalog:tooling
+        version: 4.11.0
       happy-dom:
         specifier: 21.0.4
         version: 21.0.4
@@ -1721,6 +1724,9 @@ importers:
       '@noble/hashes':
         specifier: ^2.4.0
         version: 2.4.0
+      '@types/json-schema':
+        specifier: catalog:ai
+        version: 7.0.15
       '@vite-hub/runtime':
         specifier: workspace:*
         version: link:../runtime
@@ -1755,6 +1761,9 @@ importers:
       '@types/semver':
         specifier: ^7.8.0
         version: 7.8.0
+      '@vite-hub/cms':
+        specifier: workspace:*
+        version: link:../cms
       '@vite-hub/forge':
         specifier: workspace:*
         version: link:../forge
@@ -2817,6 +2826,9 @@ importers:
       drizzle-orm:
         specifier: catalog:database
         version: 1.0.0-rc.6(@cloudflare/workers-types@5.20261123.1)(@electric-sql/pglite@0.5.17)(@libsql/client@0.18.0)(@opentelemetry/api@1.9.1)(@types/pg@8.23.1)(better-sqlite3@12.9.0)(bun-types@1.4.5)(effect@4.1.5)(pg@8.23.1)(postgres@3.4.9)(sql.js@1.14.2)(valibot@1.5.0(typescript@6.0.3))(zod@4.6.7)
+      fast-check:
+        specifier: catalog:tooling
+        version: 4.11.0
       miniflare:
         specifier: 4.20260730.0
         version: 4.20260730.0

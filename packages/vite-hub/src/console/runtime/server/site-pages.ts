@@ -13,6 +13,14 @@ export const sitePageHeaders = {
   "x-robots-tag": "noindex, nofollow",
 }
 
+/**
+ * The empty icon of a page that `/_vitehub/site` answers, for its `<head>`. Without it, a browser asks for
+ * `/favicon.ico`, the policy `default-src 'none'` of the page blocks the request, and the browser prints an error in its
+ * console. `siteIconPolicy` is the directive that permits the icon.
+ */
+export const siteIcon = `<link rel="icon" href="data:,">`
+export const siteIconPolicy = "img-src data:"
+
 /** A value escaped for HTML text and attributes. */
 export function html(value: string): string {
   return value.replace(/[&<>"']/g, character => `&#${character.charCodeAt(0)};`)
@@ -33,8 +41,8 @@ export function seeOther(location: string, headers: Headers = new Headers()): Re
 }
 
 function problemPage(problem: { code: string, message: string, fix?: string, status: number }, headers = new Headers()): Response {
-  const page = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${html(problem.message)}</title></head><body><main><h1>${html(problem.message)}</h1>${problem.fix ? `<p>${html(problem.fix)}</p>` : ""}<p><code>${html(problem.code)}</code></p></main></body></html>`
-  const out = new Headers({ ...sitePageHeaders, "content-security-policy": "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" })
+  const page = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">${siteIcon}<title>${html(problem.message)}</title></head><body><main><h1>${html(problem.message)}</h1>${problem.fix ? `<p>${html(problem.fix)}</p>` : ""}<p><code>${html(problem.code)}</code></p></main></body></html>`
+  const out = new Headers({ ...sitePageHeaders, "content-security-policy": `default-src 'none'; ${siteIconPolicy}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'` })
   for (const cookie of headers.getSetCookie()) out.append("set-cookie", cookie)
   return new Response(page, { headers: out, status: problem.status })
 }

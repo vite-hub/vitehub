@@ -52,7 +52,7 @@ describe("hubDaemon", () => {
     const marker = join(root, "daemon-started")
     await file("server/daemons/reader.ts", `export default { run() {} }`)
     await file("runtime.mjs", `import { writeFileSync } from "node:fs"; export function startDaemons() { writeFileSync(${JSON.stringify(marker)}, "started") }`)
-    await file("route.mjs", `export default () => "prerendered"`)
+    await file("route.mjs", `export default () => new Response("prerendered", { headers: { "content-type": "text/html" } })`)
     const config: UserConfig & { nitro?: { plugins?: string[] } } = { root }
     await configure(config, "build", { imports: { runtime: join(root, "runtime.mjs") } })
     const nitro = await createNitro({
@@ -66,7 +66,7 @@ describe("hubDaemon", () => {
     try {
       await prepare(nitro)
       await prerender(nitro)
-      expect(await readFile(join(root, ".output/public/index.html"), "utf8")).toBe("prerendered")
+      expect(await readFile(join(nitro.options.output.publicDir, "index.html"), "utf8")).toBe("prerendered")
       expect(existsSync(marker)).toBe(false)
     }
     finally {
