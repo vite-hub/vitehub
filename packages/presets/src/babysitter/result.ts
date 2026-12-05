@@ -7,7 +7,7 @@ import type {
 import type { AutomatedReviewClass } from "./inbox/budgets.ts";
 
 export interface BabysitterResultDiagnostic {
-  code: "invalid-wait" | "invalid-wake" | "invalid-reviewed-head" | "invalid-check-head";
+  code: "invalid-wait" | "invalid-wake" | "invalid-reviewed-head";
   field: string;
 }
 
@@ -85,17 +85,11 @@ export function createBabysitterPassResultSchema(
         )
           report?.({ code: "invalid-wake", field: "wait.wake" });
         const reviewedHead = validSha(value.reviewedHead) ? value.reviewedHead : undefined;
-        const waitForChecksHead = validSha(value.waitForChecksHead)
-          ? value.waitForChecksHead
-          : undefined;
         if (value.reviewedHead !== undefined && !reviewedHead)
           report?.({ code: "invalid-reviewed-head", field: "reviewedHead" });
-        if (value.waitForChecksHead !== undefined && !waitForChecksHead)
-          report?.({ code: "invalid-check-head", field: "waitForChecksHead" });
         const normalized: BabysitterPassResult = { disposition: value.disposition, text };
         if (wait) normalized.wait = wait;
         if (reviewedHead) normalized.reviewedHead = reviewedHead;
-        if (waitForChecksHead) normalized.waitForChecksHead = waitForChecksHead;
         if (isAutomatedReviewClass(value.automatedReview)) normalized.automatedReview = value.automatedReview;
         return { value: normalized };
       },

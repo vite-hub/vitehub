@@ -32,9 +32,9 @@ export interface InstallCommentsOptions {
   /** Only the Vite dev server enables it, for the default guest policy. Without it, the operation context decides, else `false`. */
   development?: boolean
   /**
-   * Who keeps the tables up to date. `"comments"`: Comments opened the Database itself, so it migrates and creates
+   * Who keeps the tables up to date. `"comments"`: Comments opened the Database itself, so it creates
    * the tables before the first query. Default `"app"`: the app's migrations do, and Comments fails with
-   * `COMMENTS_R0019` until the tables match this version. See `CommentsSchemaOwner`.
+   * `COMMENTS_R0019` until the tables exist. See `CommentsSchemaOwner`.
    */
   schema?: CommentsSchemaOwner
   /** The SQL dialect of `database`. Default `sqlite`: SQLite, libSQL, and D1. */

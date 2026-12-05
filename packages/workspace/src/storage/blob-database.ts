@@ -81,7 +81,7 @@ function publicRevision(row: HistoryRevisionRow): WorkspaceRevision {
 }
 
 class ContentAddressedWorkspaceStore implements BlobDatabaseWorkspaceStore {
-  #namespace: Promise<string[]>
+  #namespace: Promise<string>
   #ready?: Promise<string>
   #draft?: Promise<{ store: WorkspaceStore, head: WorkspaceRevision | null }>
   #dirty = false
@@ -94,12 +94,7 @@ class ContentAddressedWorkspaceStore implements BlobDatabaseWorkspaceStore {
     if (options.prefix !== undefined && !/^[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*$/.test(options.prefix)) throw workspaceError("[vitehub] History Blob prefix must contain only letters, numbers, underscores, dashes, and single slashes.")
     const root = `${vitehubOwnedPrefix}workspace-history`
     const prefix = options.prefix === undefined ? root : `${root}/${options.prefix}`
-    const legacyPrefix = options.prefix === undefined ? "vitehub/workspace-history" : options.prefix
-    this.#namespace = sha256(options.workspace).then(digest => {
-      const current = `${prefix}/${digest}`
-      const legacy = `${legacyPrefix}/${digest}`
-      return legacy === current ? [current] : [current, legacy]
-    })
+    this.#namespace = sha256(options.workspace).then(digest => `${prefix}/${digest}`)
     provideWorkspaceStoreTarget(this, () => this.#storeTarget())
   }
 
@@ -163,7 +158,7 @@ class ContentAddressedWorkspaceStore implements BlobDatabaseWorkspaceStore {
 
   async #key() {
     this.#ready ??= Promise.all([this.#namespace, this.#index()])
-      .then(([candidates, index]) => index.claim(candidates[0]!, candidates[1]))
+      .then(([namespace, index]) => index.claim(namespace))
       .catch((error: unknown) => {
         this.#ready = undefined
         throw error

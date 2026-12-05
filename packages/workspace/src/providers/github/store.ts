@@ -16,7 +16,6 @@ import { provideWorkspaceStoreTarget } from "../../storage/target.ts";
 import { replaceStorePath, type WorkspaceReplacement } from "../../storage/replacement.ts";
 import { provideWorkspaceRevisionMaterializer, type WorkspaceRevisionMaterializer } from "../../storage/materialization.ts";
 import {
-  assertNoGitHubRepositoryKey,
   commitGitHubChanges,
   connectGitHubRepository,
   githubBranchMovedConflict,
@@ -919,6 +918,5 @@ export function createGitHubWorkspaceStore(
   options: GitHubWorkspaceStoreOptions,
   workspaceName: string,
 ): WorkspaceStore {
-  assertNoGitHubRepositoryKey(options);
   return new GitHubWorkspaceStore(options, workspaceName);
 }

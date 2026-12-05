@@ -26,18 +26,9 @@ export function sqliteHistoryIndex(db: SqliteHistoryDatabase): HistoryIndex {
     return row
   }
   return {
-    async claim(current, legacy) {
-      const [currentRows, legacyRows] = await db.batch([
-        db.select({ workspace: workspaces.workspace }).from(workspaces).where(eq(workspaces.workspace, current)),
-        db.select({ workspace: workspaces.workspace }).from(workspaces).where(eq(workspaces.workspace, legacy ?? current)),
-        db.insert(workspaces).select(sql`
-          select ${current}, 0
-          where not exists (
-            select 1 from ${workspaces} where ${workspaces.workspace} = ${legacy ?? current}
-          )
-        `).onConflictDoNothing(),
-      ])
-      return currentRows[0]?.workspace ?? legacyRows[0]?.workspace ?? current
+    async claim(current) {
+      await db.insert(workspaces).values({ workspace: current }).onConflictDoNothing()
+      return current
     },
 
     async deleted(workspace) {

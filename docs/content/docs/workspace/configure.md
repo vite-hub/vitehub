@@ -32,7 +32,7 @@ A file in `server/workspaces/` turns on Workspace, so you do not add a `workspac
 | Custom | `WorkspaceStore` | Your own implementation of the Store contract. |
 | Blob + Database | `createBlobDatabaseWorkspaceStore({ blob, database, workspace, prefix? })` | Folder history that works on any host, on SQLite, libSQL, D1, or Postgres. Instances that share the Blob store and the Database share the Workspace. Pass the returned Store to a Workspace Definition. |
 
-Any other `driver` fails with `WORKSPACE_UNKNOWN_STORE_DRIVER`. The former `cloudflare-artifacts` and `vercel-blob` are now `cloudflare` and `vercel`, and the former `provider` key fails with `WORKSPACE_RENAMED_STORE_PROVIDER_KEY` instead of making a local Store. Rename them by hand.
+Any other `driver` fails with `WORKSPACE_UNKNOWN_STORE_DRIVER`.
 
 Vercel Blob keeps file bytes and JSON attributes in separate objects. In one process, writes and removals on the same path run one at a time across Store instances, including failed-write recovery. Readers can see writes in progress.
 

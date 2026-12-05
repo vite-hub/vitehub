@@ -47,8 +47,8 @@ export interface HistoryPublishInput {
  * transaction as the write.
  */
 export interface HistoryIndex {
-  /** Return the stored identity: the current one, or the legacy one when only that exists. Creates the current one. */
-  claim(current: string, legacy: string | undefined): Promise<string>
+  /** Create the identity when it is missing, and return it. */
+  claim(current: string): Promise<string>
   /** `undefined` when the identity does not exist. */
   deleted(workspace: string): Promise<boolean | undefined>
   ref(workspace: string, ref: string): Promise<HistoryRefRow | undefined>

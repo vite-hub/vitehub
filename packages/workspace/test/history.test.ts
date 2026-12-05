@@ -5,7 +5,7 @@ import { runInNewContext } from "node:vm"
 import { createClient } from "@libsql/client"
 import { drizzle as drizzleLibsql } from "drizzle-orm/libsql"
 import { drizzle as drizzleD1 } from "drizzle-orm/d1"
-import { defineRelations, eq, sql } from "drizzle-orm"
+import { defineRelations, sql } from "drizzle-orm"
 import { Miniflare } from "miniflare"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
@@ -22,7 +22,6 @@ import { setActiveCloudflareEnv } from "../../blob/src/runtime/state.ts"
 import { createCloudflareD1HttpResolver } from "../../database/src/runtime/d1-http.ts"
 import { createWorkspaceSourceResolutionFacade } from "../src/sources/resolution.ts"
 import { createWorkspaceSourceView } from "../src/sources/view.ts"
-import { sha256 } from "../src/core/path.ts"
 import type { RuntimeDrizzleDatabase } from "@vite-hub/database"
 
 const cleanup: Array<() => Promise<void> | void> = []
@@ -815,22 +814,7 @@ describe("history policy and capabilities", () => {
   })
 })
 
-describe("retained history Blob prefix", () => {
-  it("continues using an existing legacy workspace identity after upgrade", async () => {
-    const { blob, database, uploads } = await setup("libsql", "legacy-doc")
-    const digest = await sha256("legacy-doc")
-    const legacy = `vitehub/workspace-history/${digest}`
-    await database.insert(workspaceHistorySchema.workspaceHistoryWorkspaces).values({ workspace: legacy })
-    const store = createBlobDatabaseWorkspaceStore({ blob, database, workspace: "legacy-doc" })
-    await store.history.commit({ ifHead: null, files: rawFiles({ "a.txt": "legacy" }) })
-    expect(uploads.mock.calls[0]?.[0]).toMatch(new RegExp(`^${legacy.replaceAll("/", "\\/")}/sha256/`))
-    const [current] = await database.select().from(workspaceHistorySchema.workspaceHistoryWorkspaces)
-      .where(eq(workspaceHistorySchema.workspaceHistoryWorkspaces.workspace, `_vitehub/workspace-history/${digest}`))
-    expect(current).toBeUndefined()
-    const restarted = createBlobDatabaseWorkspaceStore({ blob, database, workspace: "legacy-doc" })
-    expect(await restarted.history.head()).toMatchObject({ id: expect.any(String) })
-  })
-
+describe("history Blob prefix", () => {
   it("nests a custom prefix under the ViteHub-owned history root", async () => {
     const { blob, database, uploads } = await setup("libsql")
     const store = createBlobDatabaseWorkspaceStore({ blob, database, workspace: "handbook-doc", prefix: "handbook" })
