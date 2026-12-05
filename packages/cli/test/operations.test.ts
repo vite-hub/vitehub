@@ -848,6 +848,19 @@ describe("operation modules", () => {
     expect(result.stdout).toMatch(/^ {2}list\b.*List the reports of a team\./m)
   }, 60_000)
 
+  it("names an operation without a name from the path of its file", async () => {
+    const root = await app({
+      "server/operations/archive/list.ts": reportsModule.replace(/^ {2}(?:name|section):.*\n/gm, "").replace("'./lib/reports'", "'../lib/reports'"),
+      "server/operations/lib/reports.ts": "export const listReports = (team: string) => [{ team, title: 'Weekly sales' }]\n",
+      "vite.config.ts": appConfig().replace("operations/reports.ts', import.meta.url)) }", "operations/archive/list.ts', import.meta.url)), path: 'archive/list' }"),
+    })
+
+    const result = runBuiltCli(root, ["archive", "--help"])
+
+    expect(result.stderr).toBe("")
+    expect(result.stdout).toMatch(/^ {2}list\b.*List the reports of a team\./m)
+  }, 60_000)
+
   it("reports a module that fails to load with CLI_OPERATIONS_LOAD_FAILED", async () => {
     const root = await app({ "server/operations/reports.ts": "import { listReports } from './lib/missing'\n\nexport default listReports\n" })
 

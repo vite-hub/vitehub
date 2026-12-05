@@ -19,7 +19,7 @@ function operationModule(name: string, options: { cli?: string, description: str
   return [
     "import * as v from 'valibot'",
     "import { defineOperation } from 'vite-hub/operations'",
-    "import { listReports } from './lib/reports'",
+    "import { listReports } from '../lib/reports'",
     "",
     "export default defineOperation({",
     `  name: ${JSON.stringify(name)},`,
@@ -34,13 +34,27 @@ function operationModule(name: string, options: { cli?: string, description: str
   ].join("\n")
 }
 
+const pathOperationModule = [
+  "import * as v from 'valibot'",
+  "import { defineOperation } from 'vite-hub/operations'",
+  "import { listReports } from '../../lib/reports'",
+  "",
+  "export default defineOperation({",
+  "  description: 'List the archived reports.',",
+  "  kind: 'read',",
+  "  input: v.object({ team: v.string() }),",
+  "  run: ({ team }) => listReports(team),",
+  "})",
+  "",
+].join("\n")
+
 async function app(name: string, files: Record<string, string>): Promise<string> {
   const root = await mkdtemp(join(packageRoot, "test", `.app-operations-${name}-`))
   roots.push(root)
   await symlink(join(packageRoot, "../../node_modules"), join(root, "node_modules"), "dir")
   const all = {
     "package.json": JSON.stringify({ name: "reports-app", type: "module" }),
-    "server/operations/lib/reports.ts": "export const listReports = (team: string) => [{ team, title: 'Weekly sales' }]\n",
+    "server/lib/reports.ts": "export const listReports = (team: string) => [{ team, title: 'Weekly sales' }]\n",
     ...files,
   }
   for (const [file, contents] of Object.entries(all)) {
@@ -78,7 +92,10 @@ describe("operations in server/operations/", () => {
   }, 90_000)
 
   it("serves an added operation and stops serving a removed one on a running dev server", async () => {
-    const root = await app("dev", { "server/operations/reports.ts": operationModule("reports.list", { description: "List the reports of a team." }) })
+    const root = await app("dev", {
+      "server/operations/archive/list.ts": pathOperationModule,
+      "server/operations/reports.ts": operationModule("reports.list", { description: "List the reports of a team." }),
+    })
     const server = await createServer({
       configFile: false,
       logLevel: "silent",
@@ -90,6 +107,7 @@ describe("operations in server/operations/", () => {
       await server.listen()
       const target = { env: {}, roots: [root], url: server.resolvedUrls!.local[0]! }
       await expect(callOperation(target, "reports.list", { team: "acme" })).resolves.toMatchObject({ ok: true, value: [{ team: "acme" }] })
+      await expect(callOperation(target, "archive.list", { team: "acme" })).resolves.toMatchObject({ ok: true, value: [{ team: "acme" }] })
 
       await writeFile(join(root, "server/operations/digest.ts"), operationModule("digest.list", { description: "List the digests of a team." }))
       await vi.waitFor(async () => {

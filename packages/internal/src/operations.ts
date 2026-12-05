@@ -7,7 +7,7 @@ import { callOperationRpc, operationRpcPath, readOperationRpcError } from "./ope
 import { readConsoleSigningKey, signConsoleRequest } from "./console-signature.ts"
 
 import type { StandardSchemaV1 } from "@standard-schema/spec"
-import { invalidDefinition, isOperation, isSectionId, operationInputJsonSchema, reservedOperationNamespaces } from "./operation-definition.ts"
+import { invalidDefinition, isOperation, isSectionId, nameOperationFromPath, operationInputJsonSchema, reservedOperationNamespaces } from "./operation-definition.ts"
 import type { AnyOperation, OperationAccess, OperationActor, OperationContext, OperationFailure, OperationKind, OperationResult, OperationUser } from "./operation-definition.ts"
 
 export * from "./operation-definition.ts"
@@ -41,6 +41,7 @@ export const operationConfirmationHeader = "x-vitehub-confirmation"
 export interface CollectedOperationContribution {
   module: string
   export: string
+  path?: string
   plugin: string
   load?: () => Promise<unknown>
   runtime?: false
@@ -71,6 +72,7 @@ export async function collectOperationContributions(plugins: readonly unknown[])
       collected.set(key, {
         module: entry.module,
         export: exportName,
+        ...(String(entry.path) === entry.path && entry.path ? { path: entry.path } : {}),
         plugin: owner,
         ...(entry.load instanceof Function ? { load: entry.load as () => Promise<unknown> } : {}),
         ...(entry.runtime === false ? { runtime: false as const } : {}),
@@ -80,11 +82,16 @@ export async function collectOperationContributions(plugins: readonly unknown[])
   return [...collected.values()]
 }
 
-/** Operations of one module export, flat. A single operation or an array both work. */
-export function operationsOf(value: unknown): AnyOperation[] {
+/**
+ * Operations of one module export, flat. A single operation or an array both work. `path` names an operation without a
+ * name, as {@link nameOperationFromPath} does. A file in a section folder without a default export is a helper.
+ */
+export function operationsOf(value: unknown, path?: string): AnyOperation[] {
+  if (value === undefined && path?.includes("/")) return []
   const list = Array.isArray(value) ? value : [value]
   const operations: AnyOperation[] = []
-  for (const item of list as unknown[]) {
+  for (const listed of list as unknown[]) {
+    const item = nameOperationFromPath(listed, path, Array.isArray(value))
     if (!isOperation(item)) {
       throw invalidDefinition(isObject(item) ? item.name : undefined, "a contributed export must hold defineOperation() results.")
     }

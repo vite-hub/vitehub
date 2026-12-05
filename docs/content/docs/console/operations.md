@@ -17,17 +17,15 @@ An **operation** is one named action of your app, such as `content.publish` or `
 
 ## Define an operation
 
-Create a file in `server/operations/` and export the operation as its default:
+Create a file in `server/operations/<section>/` and export the operation as its default. The folder is the section and the file name is the verb, so ViteHub names this operation `reports.list`:
 
-```ts [server/operations/reports.ts]
+```ts [server/operations/reports/list.ts]
 import * as v from 'valibot'
 import { defineOperation } from 'vite-hub/operations'
-import { listReports } from './lib/reports'
+import { listReports } from '../../lib/reports'
 
 export default defineOperation({
-  name: 'reports.list',
   description: 'List the reports of a team, newest first.',
-  section: 'reports',
   kind: 'read',
   input: v.object({
     team: v.string(),
@@ -40,22 +38,24 @@ export default defineOperation({
 })
 ```
 
-```ts [server/operations/lib/reports.ts]
+```ts [server/lib/reports.ts]
 export async function listReports(team: string, options: { limit: number, viewer?: string }) {
   const reports = [{ team, title: 'Weekly sales', viewer: options.viewer ?? null }]
   return reports.slice(0, options.limit)
 }
 ```
 
-- ViteHub reads each file directly in `server/operations/`. Files in subfolders, such as `server/operations/lib/`, are helpers.
-- A file with several operations exports them as a list: `export default [defineOperation({ ... }), defineOperation({ ... })]`.
-- The `vitehub` CLI and the build load the file with Vite, so `./lib/reports` needs no extension, and the aliases and `resolve.tsconfigPaths` of your Vite config work. Import modules that only the server build has, such as Nitro virtual modules, inside `run`.
+- ViteHub reads each file in `server/operations/` and in one level of subfolders. Put helpers outside this folder, such as in `server/lib/`. A file in a section folder without a default export is also skipped.
+- `server/operations/<section>/<verb>.ts` gives `name: '<section>.<verb>'` and `section: '<section>'`. Use lower case words, with `-` when you need one, such as `list-all.ts`.
+- An explicit `name` or `section` always wins, and ViteHub does not compare it with the path. Without `section`, the part of `name` before the dot is the section.
+- A file in `server/operations/` itself, such as `server/operations/reports.ts`, has no section folder, so it needs a `name`. It is a good place for a few operations that share a section: `export default [defineOperation({ name: 'reports.list', ... }), defineOperation({ name: 'reports.get', ... })]`. Each operation of a list needs a `name`.
+- The `vitehub` CLI and the build load the file with Vite, so `../../lib/reports` needs no extension, and the aliases and `resolve.tsconfigPaths` of your Vite config work. Import modules that only the server build has, such as Nitro virtual modules, inside `run`.
 
 | Field | Meaning |
 | --- | --- |
-| `name` | `<section>.<verb>` in lower case, unique in the app. |
+| `name` | `<section>.<verb>` in lower case, unique in the app. In `server/operations/<section>/<verb>.ts`, it defaults to the path. |
 | `description` | One sentence, used as the CLI help line and the tool description. |
-| `section` | The Console section that grants access, such as `content`. `false` lets any Console user call it, and a function reads it from the input. |
+| `section` | The Console section that grants access, such as `content`. It defaults to the folder, or to the part of `name` before the dot. `false` lets any Console user call it, and a function reads it from the input. |
 | `kind` | `read` never changes state, `write` changes state, `destructive` deletes or publishes. |
 | `input` | A Standard Schema, such as Valibot. Its JSON Schema makes the CLI options and the tool input. |
 | `output` | Optional. A Standard Schema of the result. |
