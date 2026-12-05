@@ -44,6 +44,7 @@ export function mcpToolResult(result: ViteHubMcpToolResult): { content: ToolResu
 
 /** The MCP tool annotations that clients read before a call. */
 export interface McpToolAnnotations {
+  title?: string
   readOnlyHint?: boolean
   destructiveHint?: boolean
   idempotentHint?: boolean

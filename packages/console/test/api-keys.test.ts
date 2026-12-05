@@ -12,7 +12,10 @@ const state = vi.hoisted(() => ({ db: undefined as unknown, checkAuthMember: vi.
 vi.mock("vite-hub/database", () => ({ useDatabase: () => ({ db: state.db }) }))
 vi.mock("vite-hub/auth/server", () => ({
   checkAuthMember: state.checkAuthMember,
-  withAuthorization: () => async () => Response.json({ message: "Unauthorized." }, { status: 401 }),
+  withAuthorization: (_access: true, handler: (request: Request, authorization: { user: { id: string }, session: { activeOrganizationId: string } }) => Promise<Response>) => async (request: Request) =>
+    request.headers.get("cookie") === "session=ada"
+      ? handler(request, { user: { id: "u-ada" }, session: { activeOrganizationId: "t-bob" } })
+      : Response.json({ message: "Unauthorized." }, { status: 401 }),
 }))
 
 const { createConsoleApiKey, listConsoleApiKeys, revokeConsoleApiKey, verifyConsoleApiKey } = await import("../src/api-keys.ts")
@@ -21,6 +24,7 @@ const { default: listProjects } = await import("../server/api/projects/index.get
 const { default: linkProject } = await import("../server/api/projects/index.post.ts")
 const { default: unlinkProject } = await import("../server/api/projects/[id]/index.delete.ts")
 const { default: whoami } = await import("../server/api/whoami.get.ts")
+const { default: listTeams } = await import("../server/api/teams.get.ts")
 const { default: revoke } = await import("../server/api/api-keys/[id].delete.ts")
 
 const consoleSecret = "c".repeat(64)
@@ -60,6 +64,21 @@ async function setup() {
 const bearer = (key: string, init: RequestInit & { path?: string } = {}) => new Request(`https://console.test${init.path ?? "/api/projects"}`, { ...init, headers: { authorization: `Bearer ${key}`, "content-type": "application/json" } })
 
 describe("Console API keys", () => {
+  it("lists only the key's team, but lists all memberships for a session", async () => {
+    const { db } = await setup()
+    const { key } = (await createConsoleApiKey(db, { userId: "u-ada", teamId: "t-ada", name: "CI" }))!
+    const adaTeam = { default: true, id: "t-ada", logo: null, name: "Ada's team", roles: ["owner"], slug: "t-ada" }
+    const session = await listTeams.fetch(new Request("https://console.test/api/teams", { headers: { cookie: "session=ada" } }))
+    expect(session.status).toBe(200)
+    expect(await session.json()).toEqual({ teams: [
+      { ...adaTeam, default: false },
+      { default: true, id: "t-bob", logo: null, name: "Bob's team", roles: ["member"], slug: "t-bob" },
+    ] })
+    const scoped = await listTeams.fetch(bearer(key, { path: "/api/teams" }))
+    expect(scoped.status).toBe(200)
+    expect(await scoped.json()).toEqual({ teams: [adaTeam] })
+  })
+
   it("requires explicit confirmation to unlink a project", async () => {
     const { db, link } = await setup()
     const docs = await link("t-ada", "https://docs.example.com")

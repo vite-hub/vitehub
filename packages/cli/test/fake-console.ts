@@ -14,6 +14,7 @@ export function fakeConsole(options: { role?: string, appKnowsKey?: boolean, del
     requests.push({ body, method, origin: url.origin, path: url.pathname, search: url.search })
     if (new Headers(init?.headers).get("authorization") !== `Bearer ${consoleToken}`) return Response.json({ code: "CONSOLE_API_KEY_INVALID" }, { status: 401 })
     if (url.pathname === "/api/whoami") return Response.json({ key: { expiresAt: 0, id: "key-1" }, projectIds: null, roles: [options.role ?? "owner"], team: { id: "t1", name: "Acme" }, user: { email: "", id: "u1", name: "Ada" } })
+    if (url.pathname === "/api/teams") return Response.json({ teams: [{ default: true, id: "t1", logo: null, name: "Acme", roles: [options.role ?? "owner"], slug: "acme" }] })
     if (url.pathname === "/api/projects" && method === "GET") return Response.json({ projects: apps })
     if (url.pathname === "/api/projects" && method === "POST") {
       if (options.role === "member") return Response.json({ code: "CONSOLE_PROJECT_FORBIDDEN", message: "Only owners and admins of the team link projects.", ok: false, status: 403 }, { status: 403 })
