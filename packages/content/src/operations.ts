@@ -1,3 +1,4 @@
+import { isPlainRecord } from "@vite-hub/internal/object"
 import { operationRpcPath } from "@vite-hub/internal/operation-rpc"
 import { defineOperation } from "@vite-hub/internal/operations"
 import { hostedConsoleUrl, ViteHubError } from "@vite-hub/runtime"
@@ -7,6 +8,7 @@ import * as v from "valibot"
 import { compileDocumentsPath, parseDocumentFile, renderDocumentFile } from "./documents.ts"
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
 import { contentInputErrorCodes } from "./input-errors.ts"
+import { dispatchContentRender } from "./preview.ts"
 import { contentDraftShareUrl } from "./share-link.ts"
 import { siteOrigin } from "./sitemap.ts"
 import { contentSourceHeadsRuntime } from "./source-heads.ts"
@@ -50,7 +52,7 @@ import type {
   ContentDevUnscheduleResult,
 } from "./results.ts"
 
-type ContentOperationsRuntime = Pick<ContentDocumentsRuntime, "can" | "collection" | "collections" | "hasPolicy" | "head" | "publish" | "revisions" | "schedule" | "schedules" | "sitemap" | "unschedule"> & Partial<Pick<ContentDocumentsRuntime, "preview" | "seo">>
+type ContentOperationsRuntime = Pick<ContentDocumentsRuntime, "can" | "collection" | "collections" | "hasPolicy" | "head" | "publish" | "revisions" | "schedule" | "schedules" | "sitemap" | "unschedule"> & Partial<Pick<ContentDocumentsRuntime, "canRenderDraft" | "seo">>
 
 const runtimeMembers = ["can", "collection", "collections", "publish", "revisions", "schedule", "schedules", "sitemap", "unschedule"]
 
@@ -567,10 +569,10 @@ const share = defineOperation({
 
 const maximumRenderBytes = 256 * 1_024
 
-function renderUrl(path: string, site: string | undefined): URL {
-  const origin = site === undefined ? undefined : new URL(site).origin
-  const url = origin === undefined ? undefined : new URL(path, origin)
-  if (!origin || !url || !path.startsWith("/") || path.startsWith("//") || path.includes("\\") || url.origin !== origin) {
+function renderUrl(path: string, site: string): URL {
+  const origin = new URL(site).origin
+  const url = URL.parse(path, origin)
+  if (!url || !path.startsWith("/") || path.startsWith("//") || path.includes("\\") || url.origin !== origin || url.pathname.startsWith("//")) {
     throw withStatus(new ViteHubError("CONTENT_INVALID", `content.render takes a path of this site that starts with one "/", not ${JSON.stringify(path)}.`), 400, "Pass a path such as /blog/hello, with no host.")
   }
   return url
@@ -596,7 +598,7 @@ async function readCapped(response: Response): Promise<{ text: string, truncated
 }
 
 const render = defineOperation({
-  description: "Render one page of the site in the app and return its HTML, from the draft or from the published content, so you can check a saved draft without a browser. Give a path such as /blog/hello. A redirect is not followed: `location` says where it goes. The page renders without a user, and the HTML stops at 256 KiB. Needs `read-draft` access to every collection.",
+  description: "Render one page of the site in the app and return its HTML, from the draft or from the published content, so you can check a saved draft without a browser. Give a path such as /blog/hello. A redirect is not followed: `location` says where it goes. The page renders without a user, and the HTML stops at 256 KiB. Draft rendering needs `authorizeDraftRender` and `read-draft` access to every collection.",
   cli: false,
   input: v.strictObject({ path: text, ref: v.optional(ref) }),
   kind: "read",
@@ -605,15 +607,17 @@ const render = defineOperation({
     const content = await contentRuntime()
     const access = guard(content, context)
     const selectedRef = input.ref ?? "draft"
-    const url = renderUrl(input.path, requestSite(context.request))
-    const headers = new Headers({ accept: "text/html" })
+    const url = renderUrl(input.path, context.request?.url ?? content.seo?.site ?? "http://localhost")
     if (selectedRef === "draft") {
-      if (!content.preview) throw withStatus(new ViteHubError("CONTENT_UNDEFINED", "This Content has no draft preview."), 409, "Turn on preview in defineContent().")
+      const { actor, user } = context
+      const caller = actor ? { user, actor: { ...actor, meta: isPlainRecord(actor.meta) ? actor.meta : undefined } } : { user }
+      if (!await content.canRenderDraft?.(caller)) {
+        throw withStatus(new ViteHubError("CONTENT_FORBIDDEN", "This caller cannot render unrestricted drafts."), 403, "Set authorizeDraftRender in defineContent() for callers allowed to read every draft.")
+      }
       await Promise.all(content.collections().map(collection => access.allow("read-draft", collection.name)))
-      const { setCookie } = await content.preview.enable(new Request(url), { maxAge: 60 })
-      headers.set("cookie", setCookie.split(";", 1)[0])
     }
-    const response = await renderPage(new Request(url, { headers, redirect: "manual" }))
+    const request = new Request(url, { headers: { accept: "text/html" }, redirect: "manual" })
+    const response = await dispatchContentRender(request, selectedRef, renderPage)
     if (!response) throw withStatus(new ViteHubError("CONTENT_UNDEFINED", "This app cannot render pages in process."), 409, "Run the app on Nitro 3 with ViteHub, and build it again.")
     const { text, truncated } = await readCapped(response)
     const location = response.headers.get("location")

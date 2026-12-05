@@ -155,8 +155,9 @@ To share the draft of a published page, open the document in the Console and sel
 
 An agent has no signed-in browser, so it checks a draft with the `content.render` operation instead. Call it with `read_operation` and `{ "path": "/blog/hello" }`. It renders the page in the app and returns `{ ref, path, status, contentType, location?, html, truncated }`. Add `"ref": "published"` to get the live page for a comparison. Details:
 
-- The path is a page of this site that starts with one `/`. A host or a `//` prefix is refused, so the call never leaves the app.
-- `ref: "draft"` is the default. It needs `read-draft` for every collection, because the page can read any of them. The app signs a 60 second preview cookie for that one internal request. No visitor can get this cookie, and no header or query turns on draft reads.
+- The path is a page of this site that starts with one `/`. A host or a `//` prefix is refused. When an in-app Agent has no HTTP request, the render uses `seo.site` or `http://localhost` as its origin and still dispatches in process.
+- `ref: "draft"` is the default. It needs `read-draft` for every collection and an explicit `defineContent({ authorizeDraftRender })` grant. Only return `true` from `authorizeDraftRender({ user, actor })` for callers who can see **every** draft: a page can read any document, including ones that your document policy denies. Without this option, draft rendering returns 403.
+- The draft grant stays in process for that render and bypasses Nitro's cache. The request sends no preview cookie or credential, even if a route proxies the request.
 - The page renders without a user. A redirect is not followed: `status` is 3xx and `location` says where it goes.
 - `html` is the response body as text, cut at 256 KiB. `truncated` says when it was cut.
 

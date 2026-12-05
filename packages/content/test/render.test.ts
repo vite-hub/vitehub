@@ -1,4 +1,5 @@
 import { createOperationRegistry, runOperation } from "@vite-hub/internal/operations"
+import { shouldBypassCache } from "@vite-hub/internal/runtime/cache-bypass"
 import { H3 } from "h3"
 import { afterEach, expect, it, vi } from "vitest"
 import { z } from "zod"
@@ -7,6 +8,8 @@ import { documents } from "../src/collections.ts"
 import { contentPreviewCookieName, defineContent, defineContentPreviewPlugin } from "../src/index.ts"
 import { contentOperations, installContentRender } from "../src/operations.ts"
 import { historyWorkspace } from "./history-workspace.ts"
+
+import type { DefineContentOptions } from "../src/index.ts"
 
 const cleanup: Array<() => Promise<void> | void> = []
 
@@ -17,14 +20,14 @@ afterEach(async () => {
   for (const dispose of cleanup.splice(0).reverse()) await dispose()
 })
 
-async function setup(authorize: () => boolean = () => true) {
-  vi.stubEnv("VITEHUB_CONTENT_KEY", Buffer.alloc(32, 7).toString("base64"))
+async function setup(options: Pick<DefineContentOptions, "authorize" | "authorizeDraftRender"> = { authorizeDraftRender: () => true }) {
   const workspace = await historyWorkspace(cleanup)
   const content = defineContent({
     workspace,
-    authorize,
+    authorize: () => true,
     collections: { posts: documents({ path: "posts/**/*.md", fields: { title: z.string() } }) },
     logger: false,
+    ...options,
   })
   cleanup.push(() => content.dispose())
   const posts = content.collection("posts")
@@ -34,8 +37,12 @@ async function setup(authorize: () => boolean = () => true) {
   vi.stubGlobal(Symbol.for("vitehub.content.module"), async () => ({ default: content }))
 
   const requests: Request[] = []
+  const cacheBypass: boolean[] = []
   const app = new H3()
-    .get("/blog/hello", async () => new Response(`<h1>${(await posts.get("hello"))?.data.title}</h1>`, { headers: { "content-type": "text/html" } }))
+    .get("/blog/hello", async () => {
+      cacheBypass.push(shouldBypassCache())
+      return new Response(`<h1>${(await posts.get("hello"))?.data.title}</h1>`, { headers: { "content-type": "text/html" } })
+    })
     .get("/big", () => new Response("x".repeat(300_000), { headers: { "content-type": "text/html" } }))
     .get("/moved", () => new Response(null, { status: 302, headers: { location: "/blog/hello" } }))
   const nitroApp = { fetch: (request: Request) => app.fetch(request) }
@@ -44,50 +51,67 @@ async function setup(authorize: () => boolean = () => true) {
     requests.push(request)
     return await nitroApp.fetch(request)
   })
-  return { nitroApp, requests }
+  return { cacheBypass, nitroApp, requests }
 }
 
-async function render(input: Record<string, unknown>) {
+async function render(input: Record<string, unknown>, surface: "mcp" | "agent" = "mcp") {
   const registry = createOperationRegistry([{ operations: contentOperations }])
   return await runOperation(registry, "content.render", input, {
     access: { mode: "local", sections: "all" },
-    request: new Request("https://site.test/_vitehub/rpc", { method: "POST" }),
-    surface: "mcp",
+    ...(surface === "mcp" ? { request: new Request("https://site.test/_vitehub/rpc", { method: "POST" }) } : { actor: { id: "editor" } }),
+    surface,
     user: null,
   })
 }
 
-it("renders a page from the draft by default, and from published on request", async () => {
-  const { requests } = await setup()
+it("renders drafts without serializing a credential and bypasses the cache", async () => {
+  const { cacheBypass, requests } = await setup()
 
   expect(await render({ path: "/blog/hello" })).toMatchObject({ ok: true, value: { ref: "draft", status: 200, html: "<h1>Draft</h1>", truncated: false } })
   expect(await render({ path: "/blog/hello", ref: "published" })).toMatchObject({ ok: true, value: { ref: "published", html: "<h1>Published</h1>" } })
-  expect(requests[0]?.headers.get("cookie")).toContain(`${contentPreviewCookieName}=`)
-  expect(requests[1]?.headers.get("cookie")).toBeNull()
+  expect(cacheBypass[0]).toBe(true)
+  expect(requests.map(request => [...request.headers])).toEqual([[["accept", "text/html"]], [["accept", "text/html"]]])
 })
 
 it("keeps draft reads off for a visitor, with or without the same path", async () => {
-  const { nitroApp } = await setup()
+  const { cacheBypass, nitroApp } = await setup()
   await render({ path: "/blog/hello" })
 
   const visitor = await nitroApp.fetch(new Request("https://site.test/blog/hello"))
   expect(await visitor.text()).toBe("<h1>Published</h1>")
+  expect(cacheBypass).toEqual([true, false])
   const forged = await nitroApp.fetch(new Request("https://site.test/blog/hello", { headers: { cookie: `${contentPreviewCookieName}=v1.9999999999.forged` } }))
   expect(await forged.text()).toBe("<h1>Published</h1>")
 })
 
-it.each(["https://evil.test/blog/hello", "//evil.test/blog/hello", "blog/hello", "/\\evil.test", "http:evil.test"])("refuses %s", async (path) => {
+it.each(["https://other.test/blog/hello", "//other.test/blog/hello", "blog/hello", "/\\other.test", "http:other.test", "/path/..//other.test"])("refuses %s", async (path) => {
   const { requests } = await setup()
 
   expect(await render({ path })).toMatchObject({ ok: false, status: 400 })
   expect(requests).toEqual([])
 })
 
-it("does not mint a draft grant for a caller without read-draft access", async () => {
-  const { requests } = await setup(() => false)
+it("does not render a draft without collection read-draft access", async () => {
+  const { requests } = await setup({ authorize: () => false, authorizeDraftRender: () => true })
 
   expect(await render({ path: "/blog/hello" })).toMatchObject({ ok: false, status: 403 })
   expect(requests).toEqual([])
+})
+
+it("does not infer an unrestricted grant from collection access when a document is denied", async () => {
+  const { requests } = await setup({ authorize: ({ id }) => id === undefined })
+
+  expect(await render({ path: "/blog/hello" })).toMatchObject({ ok: false, status: 403 })
+  expect(requests).toEqual([])
+  expect(await render({ path: "/blog/hello", ref: "published" })).toMatchObject({ ok: true, value: { html: "<h1>Published</h1>" } })
+})
+
+it("renders for an in-app Actor without an RPC request", async () => {
+  const { requests } = await setup({ authorizeDraftRender: ({ actor }) => actor?.id === "editor" })
+
+  expect(await render({ path: "/blog/hello" }, "agent")).toMatchObject({ ok: true, value: { html: "<h1>Draft</h1>" } })
+  expect(await render({ path: "/blog/hello", ref: "published" }, "agent")).toMatchObject({ ok: true, value: { html: "<h1>Published</h1>" } })
+  expect(requests[0]?.url).toBe("http://localhost/blog/hello")
 })
 
 it("cuts a large page and reports a redirect without following it", async () => {
