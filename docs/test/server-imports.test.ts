@@ -5,8 +5,7 @@ import { describe, expect, it } from "vitest"
 
 const contentRoot = resolve(import.meta.dirname, "../content/docs")
 
-/** Pages that may import `nitro/h3` or `h3`. Every other page imports H3 helpers from `vite-hub/server`. */
-const h3Pages: Record<string, string> = {
+const pagesAllowedToImportH3: Record<string, string> = {
   "agents/sandbox-tutorial.md": "The tutorial runs @vite-hub/sandbox alone with plain Nitro.",
   "channels/server-api.md": "The demo route installs @vite-hub/channels and h3 without vite-hub.",
   "codemods/nuxt-modules.md": "The diff shows an H3 import that the codemod does not change.",
@@ -32,6 +31,6 @@ describe("server imports in docs", () => {
       if (/from\s+['"](?:nitro\/h3|h3)['"]/.test(source)) pages.push(relative(contentRoot, file).replaceAll("\\", "/"))
     }
 
-    expect(pages.sort()).toEqual(Object.keys(h3Pages).sort())
+    expect(pages.sort()).toEqual(Object.keys(pagesAllowedToImportH3).sort())
   })
 })
