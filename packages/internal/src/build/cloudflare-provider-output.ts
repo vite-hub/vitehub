@@ -59,7 +59,7 @@ function compatibleEntries<T extends Record<string, unknown>>(existing: unknown,
 }
 
 export async function finalizeCloudflareQueueConsumers(serverDir: string, consumers: NonNullable<NonNullable<CloudflareProviderOutputValue["queues"]>["consumers"]>): Promise<void> {
-  const expected = new Map(consumers.filter(consumer => consumer.max_retries !== undefined).map(consumer => [consumer.queue, consumer]))
+  const expected = new Map(consumers.filter(consumer => consumer.max_retries !== undefined || consumer.max_concurrency !== undefined).map(consumer => [consumer.queue, consumer]))
   await collapseWranglerConfigFile(serverDir, {
     specs: wranglerEntrySpecs.filter(spec => spec.path[0] === "queues" && spec.path[1] === "consumers"),
     validate(wrangler) {
@@ -70,7 +70,7 @@ export async function finalizeCloudflareQueueConsumers(serverDir: string, consum
         for (const entry of queues.consumers) {
           const consumer = cloneRecord(entry)
           const definition = typeof consumer.queue === "string" ? expected.get(consumer.queue) : undefined
-          if (definition) compatibleEntries([consumer], [definition], "queue", [], "queue", ["max_retries"])
+          if (definition) compatibleEntries([consumer], [definition], "queue", [], "queue", ["max_concurrency", "max_retries"])
         }
       }
     },
@@ -132,7 +132,7 @@ function mergeContribution(wrangler: Record<string, unknown>, owner: string, con
   const queues = cloneProviderRecord(wrangler.queues)
   const secrets = cloneProviderRecord(wrangler.secrets)
   const environments = cloneProviderRecord(wrangler.env)
-  const consumers = compatibleEntries(queues.consumers, contribution.queues?.consumers, "queue", [], owner, ["max_batch_size", "max_retries"])
+  const consumers = compatibleEntries(queues.consumers, contribution.queues?.consumers, "queue", [], owner, ["max_batch_size", "max_concurrency", "max_retries"])
   const producers = compatibleEntries(queues.producers, contribution.queues?.producers, "binding", ["queue"], owner)
   const r2Buckets = compatibleEntries(wrangler.r2_buckets, contribution.r2Buckets, "binding", ["bucket_name", "jurisdiction"], owner)
   const rateLimits = compatibleEntries(wrangler.ratelimits, contribution.rateLimits, "name", ["namespace_id", "simple"], owner)
