@@ -169,7 +169,7 @@ The CLI covers these tasks, but a Console login and a direct app signing key giv
 | Tool | CLI |
 | --- | --- |
 | `whoami` | `vitehub whoami` shows the team of the CLI key, not the last team you opened in the Console. |
-| `list_teams` | `vitehub teams list` lists your teams and marks the team of the CLI key. The key acts only on that team, so the CLI has no `team` input. |
+| `list_teams` | `vitehub teams list` shows only the team of the CLI key. The key acts only on that team, so the CLI has no `team` input. |
 | `list_apps` | `vitehub apps list` |
 | `link_app` | `vitehub apps link <url>` |
 | `check_app` | `vitehub apps check <id>` |

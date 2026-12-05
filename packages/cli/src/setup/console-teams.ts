@@ -19,11 +19,11 @@ export interface ConsoleTeam {
 
 const usage = "vitehub teams list [--console <url>] [--json]"
 const teamsUsage = "vitehub teams <list> [args...]"
-const listHelp = "List the teams that you are a member of, with your roles. The team of your Console key is marked. The key acts only on that team."
+const listHelp = "Show the team of your Console key, with your roles. The key acts only on that team."
 
 /** `vitehub teams`: the CLI side of the `list_teams` tool of the Console MCP. */
 export const teamsCommand: ViteHubCliCommand = {
-  description: "List the teams that you are a member of in the ViteHub Console. Matches the `list_teams` tool of the Console MCP. Needs `vitehub login`.",
+  description: "Show the team of your ViteHub Console key. Needs `vitehub login`.",
   name: "teams",
   usage: teamsUsage,
   run: async (args, context) => {

@@ -29,7 +29,7 @@ function mcpUser(caller: McpToolCaller | undefined): McpToolCaller["user"] {
 
 export async function mcpTeams(caller: McpToolCaller | undefined) {
   const user = mcpUser(caller)
-  return consoleTeams(user.id, (await consoleActiveTeam(user.id))?.id)
+  return consoleTeams(user.id, { defaultId: (await consoleActiveTeam(user.id))?.id })
 }
 
 export async function mcpTeamCaller(caller: McpToolCaller | undefined, team?: string): Promise<McpTeamCaller> {
