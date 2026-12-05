@@ -4,6 +4,7 @@ import { deserializeResponse, isSerializedResponse } from "@vite-hub/runtime/int
 import { workflowErrorDiagnostics } from "../error-diagnostics.ts"
 
 import { getWorkflowDevRecorder } from "./dev-recorder.ts"
+import { resolveDispatchObserver } from "./driver.ts"
 import { runSerializedWorkflowHandler, runWithWorkflowRetries, waitInMemory } from "./execute.ts"
 import { emitWorkflowFailed } from "./run-failed.ts"
 import { toWorkflowRunError } from "./run-error.ts"
@@ -316,6 +317,7 @@ export function createInlineWorkflowDriver(provider: WorkflowDriver): WorkflowRu
         status: "queued",
       }
       runs.set(runKey(run.name, run.id), run)
+      resolveDispatchObserver(request.runtimeEvent)?.()
       execute(run, provider)
       // SAFETY: As above, the run has the payload type of this request.
       return toRun(run, provider) as WorkflowRun<TPayload>

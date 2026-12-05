@@ -24,15 +24,10 @@ export function resolveWorkflowStartAt(delay: WorkflowStartDelay | undefined, no
   return startAt > now ? startAt : undefined
 }
 
-/**
- * Holds the start time of a delayed run: in the Cloudflare params, next to the payload, and in the context of a
- * generated Vercel native entry. The handler never sees it.
- */
+/** Holds the start time of a delayed run in the Cloudflare params, next to the payload. The handler never sees it. */
 export const workflowStartAtKey = "~vitehubStartAt"
 
-/** Marks the Vercel native entry that ViteHub generates for a folder Workflow. Only that entry reads the start time. */
-export const generatedNativeEntryKey = "~vitehubGenerated"
-export const generatedNativeRootStepKey = "~vitehubGeneratedRootStep"
+/** The registry symbol of the Vercel build: a map from each Workflow name to the DevKit ID of its generated entry. */
 export const vercelNativeRegistryKey = "vitehub.vercel.nativeWorkflowRegistry"
 
 /** Cloudflare `create()` has no delay, so a delayed run sends its start time next to the payload. */

@@ -309,21 +309,14 @@ export const workflowErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ file, option }: { file: string, option: string }) => `[vitehub] The Workflow step file ${JSON.stringify(file)} exports \`${option}\`, and the build cannot read its value without running the file.`,
       fix: "Write the value in the export itself, with literals only, such as `export const retries = { limit: 5, delay: '30 seconds' }` or `export const timeout = '2 minutes'`. The build reads it from the source to check it and to configure the provider.",
     },
-    WORKFLOW_STEP_RETRY_DELAY_UNSUPPORTED: {
-      why: ({ file }: { file: string }) => `[vitehub] The Workflow step file ${JSON.stringify(file)} sets \`retries.delay\` or \`retries.backoff\`. On Vercel, Workflow DevKit runs this step and retries it after about one second. It has no wait or backoff option for a step.`,
-      fix: "Remove `delay` and `backoff` from `retries`, and keep `limit`. To wait longer between attempts, deploy the Workflow on Cloudflare or OpenWorkflow.",
-    },
     WORKFLOW_STEP_TIMEOUT: {
       why: ({ step, timeout }: { step: string, timeout: string }) => `[vitehub] The Workflow step ${JSON.stringify(step)} ran longer than its timeout of ${timeout}. ViteHub aborted the step's signal and failed this attempt.`,
       fix: "Make the step finish sooner, or set a longer `timeout` in the options of `step.do()`. Pass the `signal` of the step to `fetch()` and other calls, so they stop when the attempt times out. The provider retries the step as its `retries` say.",
     },
-    WORKFLOW_VERCEL_DISCOVERED_NOT_NATIVE: {
-      why: ({ name }: { name: string }) => `[vitehub] The discovered Workflow ${JSON.stringify(name)} has no runnable Workflow DevKit entry. ViteHub does not run discovered Workflows inline on Vercel.`,
-      fix: "Default-export `defineWorkflow({ handler })` from a single file, use numbered step files without an index handler, or provide a `native` entry with a Workflow DevKit `use workflow` directive.",
-    },
-    WORKFLOW_VERCEL_INDEX_NOT_NATIVE: {
-      why: ({ file, name }: { file: string, name: string }) => `[vitehub] The Workflow ${JSON.stringify(name)} has the index handler ${JSON.stringify(file)} and no \`native\` entry. On Vercel, ViteHub cannot make a durable run from an index handler, and an inline run is lost when the function stops.`,
-      fix: "Remove the index file and keep the numbered step files, such as `01.create-user.ts`. ViteHub then generates a Workflow DevKit entry that runs the steps in order. If the Workflow needs code between the steps, keep the index file and add a `native` entry that you write with Workflow DevKit.",
+    WORKFLOW_VERCEL_RUN_UNSUPPORTED: {
+      why: ({ file, reason }: { file: string, reason: string }) => `[vitehub] ${file}: ${reason}`,
+      fix: "On Vercel, the build moves `run` and each `step.do()` callback into Workflow DevKit functions. Write `run` in the `defineWorkflow()` object, call `step.do(name, options?, callback)` directly in `run`, write the options as an object literal with a whole number `retries.limit`, write each callback inline or import it, and call `step` methods only in `run`.",
+      data: ({ file, reason }: { file: string, reason: string }) => ({ file, reason }),
     },
   },
 })

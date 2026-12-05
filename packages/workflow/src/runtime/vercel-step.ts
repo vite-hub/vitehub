@@ -2,15 +2,19 @@
  * The `run(event, step)` arguments of a Workflow that runs on Vercel Workflow DevKit. The build
  * (`internal/vercel-step-transform.ts`) moves `run` into a `"use workflow"` function and turns each `step.do()` callback
  * into a `"use step"` function. This module runs in the DevKit workflow sandbox, which has no Node.js modules, so it
- * imports only `workflow` and keeps its own copy of the duration units. The step side is in `vercel-step-attempt.ts`.
+ * imports only `workflow` and the pure `integrations/vercel.ts`, and keeps its own copy of the duration units. The step side is in `vercel-step-attempt.ts`.
  *
- * Events: each run has one hook, `vercelEventToken(runId)`, made at the start of the run. Events that come before
- * `waitForEvent()` wait in an inbox. DevKit replays hook events in order, so each replay gives the same events to the
+ * Events: each run has one hook, `vercelEventToken(runId)`, made at the first suspension of the run. Events that come
+ * before `waitForEvent()` wait in an inbox. DevKit replays hook events in order, so each replay gives the same events to the
  * same waits. A wait starts its timeout sleep only when no matching event is in the inbox.
  */
 import { createHook, getWorkflowMetadata, sleep } from "workflow"
 
+import { vercelEventToken } from "../integrations/vercel.ts"
+
 import type { WorkflowDuration, WorkflowEvent, WorkflowRunEvent, WorkflowStep, WorkflowStepContext, WorkflowStepOptions, WorkflowWaitForEventOptions } from "../types.ts"
+
+export { vercelEventToken }
 
 /** The argument of a generated `"use workflow"` function. `startAt` delays the run until that time in milliseconds. */
 export interface VercelRunInput {
@@ -29,10 +33,6 @@ export interface VercelStepInput {
 /** A generated `"use step"` function. In the workflow sandbox, DevKit replaces it with a proxy that queues the step. */
 export type VercelStepFunction = (input: VercelStepInput) => Promise<unknown>
 
-/** The hook token that receives the events of a run. `sendEvent(id, event)` resumes this token. */
-export function vercelEventToken(runId: string): string {
-  return `vitehub:event:${runId}`
-}
 
 const compiledSteps = new WeakMap<object, { captured: Record<string, unknown>, run: VercelStepFunction }>()
 

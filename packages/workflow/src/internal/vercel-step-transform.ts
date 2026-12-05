@@ -15,6 +15,8 @@ import { argumentExpression, findDefaultExportCall, findProperty, scanModule, st
 import type { Expression, Node } from "@vite-hub/internal/build/scan-module"
 import type { ESTree } from "vite"
 
+import { workflowErrorDiagnostics } from "../error-diagnostics.ts"
+
 export interface VercelStepTransformOptions {
   /** The Workflow name. It is `event.name` in `run`. */
   name: string
@@ -24,6 +26,8 @@ export interface VercelStepTransformOptions {
   workflowRuntime: string
   /** The import path of `runtime/vercel-step-attempt.ts`, which runs in the step handler. */
   stepRuntime: string
+  /** Changes the specifier of each static import and re-export, such as to move a relative path to the output folder. */
+  importPath?: (specifier: string) => string
 }
 
 export interface VercelCompiledStep {
@@ -46,7 +50,7 @@ const defaultRetryLimit = 3
 type FunctionNode = ESTree.Function | ESTree.ArrowFunctionExpression
 
 function fail(file: string, message: string): Error {
-  return new Error(`[vitehub] ${file}: ${message}`)
+  return workflowErrorDiagnostics.WORKFLOW_VERCEL_RUN_UNSUPPORTED({ file, reason: message })
 }
 
 function isFunction(node: Node): node is FunctionNode {
@@ -298,6 +302,21 @@ export function transformVercelWorkflowSource(source: string, file: string, opti
     })
   }
 
+  const importPath = options.importPath
+  const importEdits = importPath
+    ? module.program.body.flatMap((node) => {
+        const source = node.type === "ImportDeclaration" || node.type === "ExportAllDeclaration" || node.type === "ExportNamedDeclaration" ? node.source : undefined
+        return source ? [{ end: source.end, start: source.start, text: JSON.stringify(importPath(source.value)) }] : []
+      })
+    : []
+  const rewrite = (start: number, end: number) => {
+    let text = module.source.slice(start, end)
+    for (const edit of importEdits.filter(edit => edit.start >= start && edit.end <= end).sort((left, right) => right.start - left.start)) {
+      text = text.slice(0, edit.start - start) + edit.text + text.slice(edit.end - start)
+    }
+    return text
+  }
+
   let runText = module.source.slice(run.start, run.end)
   for (const edit of edits.sort((left, right) => right.start - left.start)) {
     runText = runText.slice(0, edit.start - run.start) + edit.text + runText.slice(edit.end - run.start)
@@ -315,6 +334,6 @@ export function transformVercelWorkflowSource(source: string, file: string, opti
     `import { compiledStep as __vitehubCompiledStep, startVercelRun as __vitehubStartRun } from ${JSON.stringify(options.workflowRuntime)}`,
     ...(steps.length ? [`import { runVercelStep as __vitehubRunStep } from ${JSON.stringify(options.stepRuntime)}`] : []),
   ]
-  const code = `${imports.join("\n")}\n${module.source.slice(0, statement.start)}${[workflow, ...hoisted].join("\n\n")}${module.source.slice(statement.end)}`
+  const code = `${imports.join("\n")}\n${rewrite(0, statement.start)}${[workflow, ...hoisted].join("\n\n")}${rewrite(statement.end, module.source.length)}`
   return { code, steps }
 }

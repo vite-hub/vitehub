@@ -9,7 +9,7 @@ import { useWorkflow } from "../src/runtime/client.ts"
 import { getOpenWorkflowRun, resetOpenWorkflowRuntime, setOpenWorkflowImporter } from "../src/runtime/openworkflow.ts"
 import { toWorkflowRunView } from "../src/runtime/operations.ts"
 import { enterWorkflowRuntimeEvent, resetWorkflowRuntime, setWorkflowRuntimeConfig, setWorkflowRuntimeRegistry } from "../src/runtime/state.ts"
-import { inspectVercelWorkflowRun, setVercelWorkflowRuntimeLoader, setVercelWorkflowRuntimeModules } from "../src/runtime/vercel.ts"
+import { createVercelDriver, setVercelWorkflowRuntimeLoader, setVercelWorkflowRuntimeModules } from "../src/runtime/vercel.ts"
 
 import type { VercelRun } from "../src/runtime/vercel.ts"
 import { unwrap } from "./unwrap.ts"
@@ -88,8 +88,7 @@ it("reports the error of a failed OpenWorkflow run", async () => {
   expect(run.metadata).toEqual({ namespaceId: "default", version: null, workflowName: "checkout" })
 })
 
-it.skip("reports the error of a failed native Vercel run (TODO(U5))", async () => {
-  const native = Object.assign(async () => "done", { workflowId: "workflow//checkout" })
+it("reports the error of a failed Vercel run", async () => {
   const cause = Object.assign(new Error("payment API returned 503"), { code: "PAYMENT_UNAVAILABLE" })
   const workflowRequire = createRequire(import.meta.resolve("workflow"))
   const coreRequire = createRequire(workflowRequire.resolve("@workflow/core"))
@@ -110,15 +109,16 @@ it.skip("reports the error of a failed native Vercel run (TODO(U5))", async () =
     runId: "run-1",
     startedAt: Promise.resolve(new Date("2026-01-01T00:00:00Z")),
     status: Promise.resolve("failed"),
-    workflowName: Promise.resolve(native.workflowId),
+    workflowName: Promise.resolve("workflow//checkout"),
   }
+  const emptyPages = { list: async () => ({ data: [], hasMore: false }) }
   setVercelWorkflowRuntimeModules({
     getRun: () => run,
-    resumeHook: async () => ({ runId: run.runId }),
+    resumeHook: async () => ({}),
     start: async () => run,
-  }, { getWorld: async () => ({ steps: { list: async () => ({ data: [], hasMore: false }) } }) })
+  }, { getWorld: async () => ({ events: emptyPages, steps: emptyPages }) })
 
-  const inspected = await inspectVercelWorkflowRun("checkout", Object.assign(defineWorkflow({ run: async () => "done" }), { native }), "run-1")
+  const inspected = await createVercelDriver("workflow//checkout").get({ id: "run-1", name: "checkout", runtimeEvent: undefined })
 
   expect(inspected).toMatchObject({ status: "failed" })
   expect(inspected.error).toEqual({ message: "payment API returned 503" })

@@ -74,3 +74,11 @@ export async function startEachWorkflowRun<TPayload>(
 
 export type { WorkflowConcurrencySlots, WorkflowProviderContext, WorkflowProviderStep, ResolvedWorkflowStepOptions } from "../types.ts"
 export { executeWorkflow, runSerializedWorkflowHandler, runWithWorkflowRetries } from "./execute.ts"
+
+/** The `onDispatch` callback of a runtime event. The driver calls it when it hands the run to the host. */
+export function resolveDispatchObserver(event: unknown): (() => void) | undefined {
+  if (!event || typeof event !== "object") return undefined
+  const candidate: unknown = Object.hasOwn(event, "onDispatch") ? Reflect.get(event, "onDispatch") : undefined
+  // SAFETY: The runtime event member is callable and takes no provider data.
+  return typeof candidate === "function" ? candidate as () => void : undefined
+}

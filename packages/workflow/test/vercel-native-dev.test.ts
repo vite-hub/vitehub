@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest"
 
 import { defineWorkflow, useWorkflow } from "../src/index.ts"
+import { vercelNativeRegistryKey } from "../src/runtime/delay.ts"
 import { enableWorkflowDevRuns } from "../src/runtime/dev-runs.ts"
 import { resetWorkflowRuntime, setWorkflowRuntimeConfig, setWorkflowRuntimeRegistry } from "../src/runtime/state.ts"
 import { setVercelWorkflowRuntimeLoader } from "../src/runtime/vercel.ts"
@@ -12,23 +13,25 @@ afterEach(() => {
   resetWorkflowRuntime()
 })
 
-function registerWorkflow() {
+function registerWorkflow(built = false) {
   const run = vi.fn(async (email: string) => ({ inline: email }))
   const runtime: VercelWorkflowRuntime = {
     getRun: vi.fn(() => {
       throw new Error("A dev server must not read a Workflow DevKit run.")
     }),
+    listEvents: vi.fn(async () => []),
     listSteps: vi.fn(async () => []),
-    resumeHook: vi.fn(async () => ({ runId: "unused" })),
+    resumeHook: vi.fn(async () => ({})),
     start: vi.fn(async () => {
       throw new Error("'start' received an invalid workflow function.")
     }),
   }
   setVercelWorkflowRuntimeLoader(async () => runtime)
   setWorkflowRuntimeConfig({ driver: "vercel" })
-  setWorkflowRuntimeRegistry({
-    onboard: async () => ({ default: defineWorkflow<{ email: string }>({ run: async event => await run(event.payload.email) }) }),
-  })
+  setWorkflowRuntimeRegistry(Object.assign(
+    { onboard: async () => ({ default: defineWorkflow<{ email: string }>({ run: async event => await run(event.payload.email) }) }) },
+    built ? { [Symbol.for(vercelNativeRegistryKey)]: { onboard: "workflow//./onboard//OnboardNative" } } : {},
+  ))
   return { run, runtime }
 }
 
@@ -56,10 +59,10 @@ it("keeps the run id that the caller passes on a development server", async () =
   await expect(unwrap(useWorkflow("onboard").start({ email: "ada@example.com" }, { id: "run-1" }))).resolves.toMatchObject({ id: "run-1", provider: "vercel" })
 })
 
-it.skip("starts the Workflow on Workflow DevKit outside a development server (TODO(U5))", async () => {
-  const { run, runtime } = registerWorkflow()
+it("starts the Workflow on Workflow DevKit when the Vercel build generated its entry", async () => {
+  const { run, runtime } = registerWorkflow(true)
 
   expect(await useWorkflow("onboard").start({ email: "ada@example.com" })).toMatchObject([{ code: "WORKFLOW_PROVIDER_OPERATION_FAILED" }, undefined])
-  expect(runtime.start).toHaveBeenCalledOnce()
+  expect(runtime.start).toHaveBeenCalledWith({ workflowId: "workflow//./onboard//OnboardNative" }, [{ payload: { email: "ada@example.com" } }])
   expect(run).not.toHaveBeenCalled()
 })

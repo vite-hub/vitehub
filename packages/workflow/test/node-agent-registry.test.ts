@@ -60,7 +60,7 @@ async function createAgentApp() {
   return { modules, projectRoot: root }
 }
 
-it.skip.each(["build", "serve"] as const)("puts discovered Agent Workflows in the Node registry for a %s, and a worker runs a queued turn (BUG: the generated Agent entry has handler and no run, TODO(U5))", async (command) => {
+it.each(["build", "serve"] as const)("puts discovered Agent Workflows in the Node registry for a %s, and a worker runs a queued turn", async (command) => {
   const { modules, projectRoot } = await createAgentApp()
   const plugin = hubWorkflow({}, { hosting: "node-server" })
   const hook = plugin.config

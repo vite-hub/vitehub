@@ -1,8 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { sleep as workflowSleep } from "workflow"
 
 import { defineWorkflow } from "../src/definition.ts"
-import { vercelWorkflowSleepSymbol } from "../src/internal/vite-build.ts"
 import { getCloudflareWorkflowBindingName } from "../src/integrations/cloudflare.ts"
 import { runCloudflareWorkflow } from "../src/runtime/cloudflare-runner.ts"
 import { useWorkflow } from "../src/runtime/client.ts"
@@ -239,23 +237,5 @@ describe("Cloudflare", () => {
 
     expect(calls).toEqual([])
     expect(seen).toEqual([{ to: "ada" }])
-  })
-})
-
-describe("Workflow DevKit entry", () => {
-  const sleepSymbol = Symbol.for(vercelWorkflowSleepSymbol)
-
-  afterEach(() => {
-    Reflect.deleteProperty(globalThis, sleepSymbol)
-  })
-
-  it.skip("uses the function that Workflow DevKit sleep() calls (TODO(U5))", async () => {
-    const sleep = vi.fn(async () => {})
-    Reflect.set(globalThis, sleepSymbol, sleep)
-    const at = new Date(Date.now() + 60_000)
-
-    await workflowSleep(at)
-
-    expect(sleep).toHaveBeenCalledWith(at)
   })
 })
