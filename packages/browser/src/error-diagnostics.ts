@@ -61,7 +61,7 @@ export const browserErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     BROWSER_SCREENSHOT_OPTIONS_INVALID: {
       why: ({ reason }: { reason: string }) => reason,
-      fix: "Pass `page.screenshot({ type: \"jpeg\", quality: 80, scale: 0.5 })`: `type` is `\"png\"`, `\"jpeg\"`, or `\"webp\"`, `quality` is an integer from 0 to 100 for JPEG and WebP only, and `scale` is a number greater than 0.",
+      fix: "Set `type` to `\"png\"`, `\"jpeg\"`, or `\"webp\"`. Set `quality` to an integer from 0 to 100 for JPEG and WebP only, and `scale` to a number greater than 0. On Kitesurf, use quality from 1 to 100 and omit `scale` or set it to `1`.",
     },
   },
 })

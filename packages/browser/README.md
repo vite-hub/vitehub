@@ -133,7 +133,7 @@ export default defineBrowser({
 })
 ```
 
-`viewport` and `userAgent` next to `handler` apply to each page that `browser.open()` opens. The page also has `screenshot()`, `evaluate()`, `addInitScript()`, `addStyle()`, and `setCookies()`. They use the Chrome DevTools Protocol, so they work on Browser Run, local Chromium, and a remote Chromium.
+`viewport` and `userAgent` next to `handler` apply to each page that `browser.open()` opens. The page also has `screenshot()`, `evaluate()`, `addInitScript()`, `addStyle()`, and `setCookies()`. On the default Browser Run engine, Kitesurf, the viewport must fit the engine limits, screenshot scale must be `1`, and JPEG and WebP quality must be from 1 to 100. Use Chromium for other scales or quality `0`.
 
 ViteHub releases the controller and closes Definition-owned sessions after the handler succeeds or fails. Call `session.close()` when the operation can release the session sooner.
 

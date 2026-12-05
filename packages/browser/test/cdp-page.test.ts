@@ -1,12 +1,14 @@
+import { runInNewContext } from "node:vm"
+
 import { describe, expect, it, vi } from "vitest"
 
 import { attachCDPPage } from "../src/internal/cdp-page.ts"
 
 import type { CDPClient } from "../src/controllers/cdp.ts"
 
-function fakeClient() {
+function fakeClient(engine?: CDPClient["engine"]) {
   const listeners = new Map<string, Set<(params: unknown, sessionId?: string) => void>>()
-  const send = vi.fn(async (method: string, params?: { expression?: string, type?: string }) => {
+  const send = vi.fn(async (method: string, params?: { expression?: string, source?: string, type?: string }): Promise<unknown> => {
     if (method === "Target.getTargets") return { targetInfos: [{ targetId: "page", type: "page" }] }
     if (method === "Target.attachToTarget") return { sessionId: "page-session" }
     if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "main-frame" } } }
@@ -19,6 +21,7 @@ function fakeClient() {
     return { result: { value: true } }
   })
   const client: CDPClient = {
+    ...(engine ? { engine } : {}),
     on(method, listener) {
       const methodListeners = listeners.get(method) ?? new Set()
       methodListeners.add(listener)
@@ -772,6 +775,57 @@ describe("CDP page", () => {
     }, "page-session")
   })
 
+  it.each([undefined, 0.5])("uses CDP document bounds for a full-page screenshot at scale %s", async (scale) => {
+    const fake = fakeClient()
+    const { page } = await attachCDPPage(fake.client)
+    fake.send.mockImplementation(async (method: string) => {
+      if (method === "Page.getLayoutMetrics") return { cssContentSize: { height: 2500, width: 1280, x: 0, y: 0 } }
+      return { data: "" }
+    })
+
+    await page.screenshot({ fullPage: true, ...(scale === undefined ? {} : { scale }) })
+    expect(fake.send).toHaveBeenCalledWith("Page.captureScreenshot", {
+      captureBeyondViewport: true,
+      clip: { height: 2500, scale: scale ?? 1, width: 1280, x: 0, y: 0 },
+      format: "png",
+    }, "page-session")
+  })
+
+  it("rejects Kitesurf screenshot options that the engine cannot honor", async () => {
+    const fake = fakeClient("kitesurf")
+    const { page } = await attachCDPPage(fake.client, { viewport: { width: 1280, height: 800 } })
+    for (const options of [{ scale: 0.5 }, { type: "jpeg", quality: 0 }] as const) {
+      await expect(page.screenshot(options)).rejects.toMatchObject({
+        code: "BROWSER_SCREENSHOT_OPTIONS_INVALID",
+        message: expect.stringContaining("Kitesurf"),
+      })
+    }
+    expect(fake.send).not.toHaveBeenCalledWith("Page.captureScreenshot", expect.anything(), "page-session")
+
+    fake.send.mockResolvedValue({ data: "AQ==" })
+    await expect(page.screenshot({ type: "jpeg", quality: 1, scale: 1 })).resolves.toEqual(Uint8Array.of(1))
+    expect(fake.send).toHaveBeenCalledWith("Page.captureScreenshot", {
+      captureBeyondViewport: false, format: "jpeg", quality: 1,
+    }, "page-session")
+  })
+
+  it("rejects a viewport that Kitesurf clamps", async () => {
+    const fake = fakeClient("kitesurf")
+    fake.send.mockImplementation(async (method: string) => {
+      if (method === "Target.getTargets") return { targetInfos: [{ targetId: "page", type: "page" }] }
+      if (method === "Target.attachToTarget") return { sessionId: "page-session" }
+      if (method === "Runtime.evaluate") return { result: { value: false } }
+      return {}
+    })
+    await expect(attachCDPPage(fake.client, { viewport: { width: 3000, height: 1000 } })).rejects.toMatchObject({
+      code: "BROWSER_DEFINITION_INVALID",
+      message: expect.stringContaining('engine: "chromium"'),
+    })
+    expect(fake.send).toHaveBeenCalledWith("Runtime.evaluate", {
+      expression: "innerWidth === 3000 && innerHeight === 1000", returnByValue: true,
+    }, "page-session")
+  })
+
   it.each([
     [{ type: "gif" }, "`type` must be"],
     [{ quality: 80 }, "`quality` applies only to JPEG and WebP images."],
@@ -807,5 +861,24 @@ describe("CDP page", () => {
       expect.objectContaining({ awaitPromise: true, expression: expect.stringMatching(/\(1\)$/) }),
       "page-session",
     )
+  })
+
+  it("serializes method references without changing async arrow functions", async () => {
+    const fake = fakeClient()
+    const { page } = await attachCDPPage(fake.client)
+    const scripts = {
+      add(value: number) { return value + 1 },
+      async double(value: number) { return value * 2 },
+    }
+    const async = async (value: number) => value * 3
+    await page.addInitScript(scripts.add, 10)
+    await page.evaluate(scripts.double, 10)
+    await page.evaluate(async, 10)
+
+    const init = fake.send.mock.calls.find(([method]) => method === "Page.addScriptToEvaluateOnNewDocument")
+    const evaluations = fake.send.mock.calls.filter(([method]) => method === "Runtime.evaluate")
+    expect(runInNewContext(init?.[1]?.source ?? "")).toBe(11)
+    await expect(runInNewContext(evaluations[0]?.[1]?.expression ?? "")).resolves.toBe(20)
+    await expect(runInNewContext(evaluations[1]?.[1]?.expression ?? "")).resolves.toBe(30)
   })
 })

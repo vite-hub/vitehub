@@ -47,8 +47,15 @@ describe.skipIf(!findChromiumExecutable())("Browser Definition pages in local Ch
         response.end("body { margin: 0; height: 2400px }")
         return
       }
+      if (request.url === "/quirks.css") {
+        response.writeHead(200, { "content-type": "text/css" })
+        response.end("html { height: 2400px; border-bottom: 100px solid red } body { margin: 0 }")
+        return
+      }
       response.writeHead(200, { "content-type": "text/html", "content-security-policy": "style-src 'self'" })
-      response.end(page)
+      response.end(request.url === "/quirks"
+        ? '<html><head><link rel="stylesheet" href="/quirks.css"></head><body></body></html>'
+        : page)
     })
     await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve))
     url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`
@@ -65,17 +72,23 @@ describe.skipIf(!findChromiumExecutable())("Browser Definition pages in local Ch
       handler: async (input: { url: string }, { browser }) => {
         const { page } = await browser.open()
         await page.setCookies([{ name: "consent", value: "yes", url: input.url }])
-        await page.addInitScript((value: boolean) => {
-          Object.assign(globalThis, { consentSeen: value })
-        }, true)
+        const scripts = {
+          init(value: boolean) {
+            Object.assign(globalThis, { consentSeen: value })
+          },
+          double(value: number) {
+            return value * 2
+          },
+        }
+        await page.addInitScript(scripts.init, true)
         await page.goto(input.url)
         await page.addStyle(".cookie-banner { display: none }")
         return {
-          banner: await page.evaluate<string>("getComputedStyle(document.querySelector('.cookie-banner')).display"),
-          doubled: await page.evaluate((value: number) => value * 2, 21),
+          banner: await page.evaluate("getComputedStyle(document.querySelector('.cookie-banner')).display"),
+          doubled: await page.evaluate(scripts.double, 21),
           full: await page.screenshot({ type: "jpeg", quality: 80 }),
           fullPage: await page.screenshot({ fullPage: true }),
-          init: await page.evaluate<string>("document.documentElement.dataset.init"),
+          init: await page.evaluate("document.documentElement.dataset.init"),
           small: await page.screenshot({ type: "jpeg", quality: 60, scale: 0.5 }),
           userAgent: await page.evaluate(() => navigator.userAgent),
         }
@@ -95,6 +108,24 @@ describe.skipIf(!findChromiumExecutable())("Browser Definition pages in local Ch
     expect(jpegSize(result.small)).toEqual({ width: 640, height: 400 })
     expect(result.small.byteLength).toBeLessThan(result.full.byteLength)
     expect(pngSize(result.fullPage)).toEqual({ width: 1280, height: 2400 })
+  }, 60_000)
+
+  it("captures the document border in both full-page sizes in quirks mode", async () => {
+    const capture = defineBrowser({
+      viewport: { width: 1280, height: 800 },
+      handler: async (_input, { browser }) => {
+        const { page } = await browser.open()
+        await page.goto(new URL("quirks", url).href)
+        return {
+          full: pngSize(await page.screenshot({ fullPage: true })),
+          scaled: pngSize(await page.screenshot({ fullPage: true, scale: 0.5 })),
+        }
+      },
+    })
+
+    await expect(executeBrowserDefinition(capture, undefined, {
+      client: createBrowser({ driver: localBrowser({ sandbox: false, startupTimeout: 45_000 }) }),
+    })).resolves.toEqual({ full: { width: 1280, height: 2500 }, scaled: { width: 640, height: 1250 } })
   }, 60_000)
 
   it("names the page error when an evaluated function throws", async () => {
