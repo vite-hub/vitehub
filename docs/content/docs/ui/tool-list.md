@@ -81,6 +81,12 @@ Renders tool contracts with optional call counts.
 | -------- | -------------- | ------------------------------------------------- |
 | `select` | `{ tool }`     | The call count of a used tool was selected. |
 
+#### Slots
+
+| Slot | Props | Description |
+| ---- | ----- | ----------- |
+| `icon` | `name: string` | Renders a tool's configured icon with your icon component. |
+
 #### Types
 
 ```ts

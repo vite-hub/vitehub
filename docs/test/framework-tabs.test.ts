@@ -6,8 +6,7 @@ import { describe, expect, it } from "vitest"
 const contentRoot = resolve(import.meta.dirname, "../content/docs")
 const frameworks = ["Nuxt", "Vite"]
 
-/** Pages that may import `nitro/vite`. `vitehub()` includes Nitro, so every other page shows `vitehub()` alone. */
-const nitroPlugin: Record<string, string> = {
+const pagesAllowingNitroPlugin: Record<string, string> = {
   "getting-started/installation.md": "The existing Nitro app section keeps nitro() and puts vitehub() before it.",
   "codemods/nuxt-modules.md": "The codemod writes nitro() into the vite.config.ts of a Nitro app.",
   "agents/sandbox-tutorial.md": "The tutorial runs @vite-hub/sandbox alone with plain Nitro.",
@@ -233,7 +232,7 @@ describe("framework tabs", async () => {
 
   it("imports nitro/vite only on the allowlisted pages", async () => {
     const found = (await Promise.all((await markdownFiles(contentRoot)).map(async path => (await readFile(path, "utf8")).includes("nitro/vite") ? relative(contentRoot, path) : undefined))).filter(Boolean)
-    expect(found.sort()).toEqual(Object.keys(nitroPlugin).sort())
+    expect(found.sort()).toEqual(Object.keys(pagesAllowingNitroPlugin).sort())
   })
 
   it("names the config file of every config snippet", () => {

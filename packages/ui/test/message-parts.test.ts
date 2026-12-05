@@ -31,7 +31,7 @@ describe("MessageParts URLs", () => {
       { mediaType: "text/html", type: "file", url: "data:text/html,<script>alert(1)</script>" },
     ];
     const wrapper = mount(MessageParts, {
-      global: { components: { UModal: defineComponent({ setup: (_, { slots }) => () => slots.default?.() }) } },
+      global: { stubs: { ViteHubModal: defineComponent({ setup: (_, { slots }) => () => slots.default?.() }) } },
       props: { parts },
     });
 

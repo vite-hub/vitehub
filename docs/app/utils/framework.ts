@@ -9,11 +9,15 @@ export function isFramework(value: unknown): value is Framework {
   return frameworks.some(framework => framework === value)
 }
 
-/** Docs once had a Nitro tab. A reader who saved it gets Vite, which now shows the same config. */
 export function migrateSavedFramework() {
   try {
-    if (localStorage.getItem(comarkKey) === "Nitro") localStorage.setItem(comarkKey, "Vite")
-    if (Number(localStorage.getItem(nuxtUiKey)) > 1) localStorage.setItem(nuxtUiKey, "1")
+    const label = localStorage.getItem(comarkKey)
+    const index = localStorage.getItem(nuxtUiKey)
+    if (!isFramework(label)) {
+      if (label === "Nitro" || index === "1" || index === "2") localStorage.setItem(comarkKey, "Vite")
+      else if (index === "0") localStorage.setItem(comarkKey, "Nuxt")
+    }
+    if (index === "2") localStorage.setItem(nuxtUiKey, "1")
   }
   catch {
     // The choice still applies to this page.
