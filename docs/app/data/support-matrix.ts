@@ -166,7 +166,7 @@ const serverPrimitives: SupportMatrixGroup = {
     )),
     featureRow("daemon", "Long-running server work", cell(
       "package",
-      "ViteHub generates a Nitro startup plugin for Node servers.",
+      "ViteHub generates a Nitro startup plugin for Node servers and a Durable Object for Cloudflare.",
       "Nitro plugin",
     )),
     featureRow("database", "Named SQL databases", cell(

@@ -1,13 +1,15 @@
 import { existsSync, readFileSync } from "node:fs"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { join, resolve } from "node:path"
 
-import { createNitro, prepare, prerender } from "nitro/builder"
+import { Miniflare } from "miniflare"
+import { build, copyPublicAssets, createNitro, prepare, prerender } from "nitro/builder"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
 import { discoverDaemons, hubDaemon, readDaemonOptions } from "../src/vite.ts"
 
+import type { NitroConfig } from "nitro/types"
 import type { ConfigEnv, UserConfig } from "vite"
 
 let root: string
@@ -52,7 +54,7 @@ describe("hubDaemon", () => {
     const marker = join(root, "daemon-started")
     await file("server/daemons/reader.ts", `export default { run() {} }`)
     await file("runtime.mjs", `import { writeFileSync } from "node:fs"; export function startDaemons() { writeFileSync(${JSON.stringify(marker)}, "started") }`)
-    await file("route.mjs", `export default () => "prerendered"`)
+    await file("route.mjs", `export default () => new Response("prerendered", { headers: { "content-type": "text/html" } })`)
     const config: UserConfig & { nitro?: { plugins?: string[] } } = { root }
     await configure(config, "build", { imports: { runtime: join(root, "runtime.mjs") } })
     const nitro = await createNitro({
@@ -72,7 +74,7 @@ describe("hubDaemon", () => {
     finally {
       await nitro.close()
     }
-  })
+   }, 60_000)
 
   it("adds a Nitro plugin that starts the Daemons with the Database store and Leases", async () => {
     await file("server/daemons/reader.ts", "export default defineDaemon({ memory: \"512MB\", run() {} })\n")
@@ -107,7 +109,6 @@ describe("hubDaemon", () => {
   it.each([
     ["netlify", "DAEMON_HOST_UNSUPPORTED"],
     ["deno-server", "DAEMON_HOST_UNSUPPORTED"],
-    ["cloudflare-module", "DAEMON_HOST_NOT_YET"],
     ["vercel", "DAEMON_HOST_NOT_YET"],
   ])("fails the %s build with %s", async (preset, code) => {
     await file("server/daemons/reader.ts")
@@ -119,4 +120,69 @@ describe("hubDaemon", () => {
     await expect(configure({ root, nitro: { preset: "node-server" } } as UserConfig)).resolves.toBeDefined()
     await expect(configure({ root, nitro: { preset: "vercel" } } as UserConfig, "serve")).resolves.toBeDefined()
   })
+
+  it("adds the ViteHubDaemon Durable Object to the Cloudflare build", async () => {
+    await file("server/daemons/reader.ts")
+    const config: UserConfig & { nitro?: { preset?: string, plugins?: string[], cloudflare?: unknown, modules?: unknown[] } } = {
+      root,
+      nitro: { preset: "cloudflare-module", cloudflare: { wrangler: { durable_objects: { bindings: [{ name: "ROOM", class_name: "Room" }] }, migrations: [{ tag: "v1", new_sqlite_classes: ["Room"] }] } } },
+    }
+    await configure(config)
+    await configure(config)
+    expect(config.nitro?.cloudflare).toEqual({
+      wrangler: {
+        durable_objects: { bindings: [{ name: "ROOM", class_name: "Room" }, { name: "VITEHUB_DAEMON", class_name: "ViteHubDaemon" }] },
+        migrations: [{ tag: "v1", new_sqlite_classes: ["Room"] }, { tag: "vitehub-daemon-v1", new_sqlite_classes: ["ViteHubDaemon"] }],
+      },
+    })
+    expect(readFileSync(join(root, ".vitehub/nitro/daemon/plugin.mjs"), "utf8")).toContain("startCloudflareDaemons({ daemons: { \"reader\": daemon0 } })")
+    expect(readFileSync(join(root, ".vitehub/nitro/daemon/object.mjs"), "utf8")).toContain("export const ViteHubDaemon = createDaemonObjectClass(DurableObject, { daemons: { \"reader\": daemon0 } })")
+  })
+
+  it("builds a Worker that runs the Daemon in the ViteHubDaemon Durable Object", async () => {
+    await file("server/daemons/reader.ts", "export default { async run({ signal, state }) { await state.set({ cursor: 1 }); await new Promise(resolve => signal.addEventListener(\"abort\", resolve)) } }\n")
+    await file("route.mjs", `import { getDaemon } from ${JSON.stringify(resolve(import.meta.dirname, "../src/runtime.ts"))}\nexport default async () => Response.json(await getDaemon("reader"))`)
+    const config: UserConfig & { nitro?: NitroConfig } = { root, nitro: { preset: "cloudflare-module" } }
+    await configure(config, "build", { imports: { cloudflare: resolve(import.meta.dirname, "../src/cloudflare.ts") } })
+    const nitro = await createNitro({
+      ...config.nitro,
+      rootDir: root,
+      logLevel: 0,
+      compatibilityDate: "2026-07-30",
+      handlers: [{ route: "/daemon", handler: join(root, "route.mjs") }],
+    })
+    try {
+      await prepare(nitro)
+      await copyPublicAssets(nitro)
+      await build(nitro)
+    }
+    finally {
+      await nitro.close()
+    }
+    const server = join(root, ".output/server")
+    const wrangler = JSON.parse(await readFile(join(server, "wrangler.json"), "utf8"))
+    expect(wrangler.durable_objects.bindings).toContainEqual({ name: "VITEHUB_DAEMON", class_name: "ViteHubDaemon" })
+    expect(wrangler.migrations).toContainEqual({ tag: "vitehub-daemon-v1", new_sqlite_classes: ["ViteHubDaemon"] })
+    expect(await readFile(join(server, "index.mjs"), "utf8")).toContain("export { ViteHubDaemon } from \"./daemon-cloudflare-object.mjs\"")
+
+    const worker = new Miniflare({
+      compatibilityDate: "2026-07-30",
+      compatibilityFlags: ["nodejs_compat"],
+      durableObjects: { VITEHUB_DAEMON: { className: "ViteHubDaemon", useSQLite: true } },
+      modules: true,
+      modulesRoot: server,
+      scriptPath: join(server, "index.mjs"),
+    })
+    try {
+      let daemon: Record<string, unknown> = {}
+      for (let tries = 0; tries < 100 && daemon.status !== "running"; tries++) {
+        daemon = await (await worker.dispatchFetch("http://app/daemon")).json() as Record<string, unknown>
+        await new Promise(resolve => setTimeout(resolve, 100))
+      }
+      expect(daemon).toMatchObject({ name: "reader", status: "running", state: { cursor: 1 }, gracefulStop: false, server: { role: "holder" } })
+    }
+    finally {
+      await worker.dispose()
+    }
+  }, 120_000)
 })

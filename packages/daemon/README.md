@@ -40,7 +40,8 @@ export default defineDaemon<number>({
 | Host | Runs Daemons |
 | --- | --- |
 | Node, Docker | A generated Nitro plugin in the server. With a Default Database, servers share the Lease `daemon:<name>` in `vitehub_leases` and the records in `vitehub_daemons`, so one server runs each Daemon and another takes over within about 30 s. Without a Database, records go to `.vitehub/data/daemons/`; run one server. `DAEMONS=false` keeps a server from running Daemons. |
-| Cloudflare, Vercel | Not yet. The build fails with `DAEMON_HOST_NOT_YET`. |
+| Cloudflare | One SQLite Durable Object `ViteHubDaemon` (binding `VITEHUB_DAEMON`, migration `vitehub-daemon-v1`) per Daemon. The first event of each Worker isolate calls `ensure()`, and a 30 s alarm starts `run()` again after a deploy or an eviction. The record and state are in Durable Object storage. A deploy or an eviction stops the Daemon without `onStop()`, so `gracefulStop` is `false`. |
+| Vercel | Not yet. The build fails with `DAEMON_HOST_NOT_YET`. |
 | Netlify, Deno | No. The build fails with `DAEMON_HOST_UNSUPPORTED`. |
 
 `vite dev` runs Daemons on every host and restarts one when its file changes.

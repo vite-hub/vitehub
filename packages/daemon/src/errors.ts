@@ -9,11 +9,11 @@ export const daemonErrors = /*#__PURE__*/ defineErrors({
     },
     DAEMON_HOST_NOT_YET: {
       why: ({ host, files }: { host: string, files: string }) => `ViteHub does not write Daemon output for the ${host} host yet. These files define Daemons: ${files}.`,
-      fix: "Deploy the app to the node host, such as with Docker, until ViteHub supports Daemons on this host. `vite dev` runs Daemons on every host.",
+      fix: "Deploy the app to the node host, such as with Docker, or to the cloudflare host, until ViteHub supports Daemons on this host. `vite dev` runs Daemons on every host.",
     },
     DAEMON_HOST_UNSUPPORTED: {
       why: ({ host, files }: { host: string, files: string }) => `The ${host} host cannot run a Daemon. It has no process that stays on, and no ViteHub output that keeps one on. These files define Daemons: ${files}.`,
-      fix: "Deploy the app to the node host, such as with Docker, or remove the Daemon files. Cloudflare and Vercel support is planned.",
+      fix: "Deploy the app to the node host, such as with Docker, or to the cloudflare host, or remove the Daemon files.",
     },
     DAEMON_NOT_FOUND: {
       status: 404,

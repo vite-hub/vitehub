@@ -145,7 +145,8 @@ Keep the Daemon file when you change hosts that support Daemons:
 
 - **Node or Docker**: the server process runs the Daemon. A deploy or SIGTERM stops it. The next server starts it and reads the saved state. Docker waits 10 seconds by default before it kills a container, and a Daemon can use 25 seconds to stop. Set `stop_grace_period: 30s` in Compose, or run `docker stop -t 30`.
 - **With several servers**: add a Default Database, so one server runs the Daemon and another takes over in about 30 seconds. Without a Database, run one server.
-- **Cloudflare or Vercel**: the build fails with `DAEMON_HOST_NOT_YET`. ViteHub does not run Daemons there yet.
+- **Cloudflare**: one Durable Object runs the Daemon, and an alarm starts it again after a deploy. A deploy stops it without `onStop()`, so write the cursor to `state` as the work goes.
+- **Vercel**: the build fails with `DAEMON_HOST_NOT_YET`. ViteHub does not run Daemons there yet.
 - **Netlify or Deno**: the build fails with `DAEMON_HOST_UNSUPPORTED`, because these hosts have no process that stays on.
 
 [Hosts](/docs/daemon/hosts) has the details for each host.

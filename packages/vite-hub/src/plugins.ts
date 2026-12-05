@@ -1936,6 +1936,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
         database: "vite-hub/daemon/database",
         databases: "@vite-hub/database/runtime/registry",
         leases: "vite-hub/database",
+        cloudflare: "vite-hub/daemon/cloudflare",
       },
     }))
   }

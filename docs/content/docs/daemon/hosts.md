@@ -6,7 +6,7 @@ navigation.order: 6
 icon: i-lucide-cloud-cog
 ---
 
-A Daemon needs a process that stays on. Today that means a Node server, with or without Docker.
+A Daemon needs a process that stays on. That is a Node server, with or without Docker, or a Durable Object on Cloudflare.
 
 ## Host support
 
@@ -14,7 +14,7 @@ A Daemon needs a process that stays on. Today that means a Node server, with or 
 | --- | --- | --- |
 | `vite dev` | Yes, on every host. The dev server restarts a Daemon when its file changes. | Not a build. |
 | Node, Docker | Yes. A generated Nitro plugin runs them in the server process. | Works. |
-| Cloudflare | Not yet. | Fails with [`DAEMON_HOST_NOT_YET`](/docs/daemon/diagnostics/daemon_host_not_yet). |
+| Cloudflare | Yes. One Durable Object runs each Daemon. A deploy or an eviction stops it without `onStop()`. | Works. |
 | Vercel | Not yet. | Fails with [`DAEMON_HOST_NOT_YET`](/docs/daemon/diagnostics/daemon_host_not_yet). |
 | Netlify | No. It has no process that stays on. | Fails with [`DAEMON_HOST_UNSUPPORTED`](/docs/daemon/diagnostics/daemon_host_unsupported). |
 | Deno | No. It has no ViteHub output that keeps a process on. | Fails with [`DAEMON_HOST_UNSUPPORTED`](/docs/daemon/diagnostics/daemon_host_unsupported). |
@@ -96,6 +96,32 @@ docker stop -t 30 my-app
 ```
 
 If you set a longer `shutdownTimeout`, add about 5 seconds for the drain and set the Docker time above it.
+
+## Cloudflare
+
+The Cloudflare build adds one SQLite Durable Object class, `ViteHubDaemon`, to the Worker. Each Daemon gets its own object, named after the Daemon. The build adds these entries to the generated `wrangler.json`:
+
+```json [wrangler.json]
+{
+  "durable_objects": {
+    "bindings": [{ "name": "VITEHUB_DAEMON", "class_name": "ViteHubDaemon" }]
+  },
+  "migrations": [{ "tag": "vitehub-daemon-v1", "new_sqlite_classes": ["ViteHubDaemon"] }]
+}
+```
+
+The Daemon starts and stays on like this:
+
+- The first request, cron, queue batch, or email of each Worker isolate calls `ensure()` on the object of each Daemon. The object starts `run()` when it does not run.
+- The object sets an alarm every 30 seconds. When Cloudflare dropped the object, the alarm starts `run()` again in a new object.
+- The record and `state` are in the Durable Object storage. A new object reads them.
+- `vitehub daemon restart` aborts `signal`, runs the `onStop()` callbacks, and starts `run()` again in the same object.
+
+::warning
+A deploy or an eviction stops the object with no warning. `signal` does not abort and `onStop()` does not run. `vitehub daemon get` shows `gracefulStop: false` on Cloudflare. Write the cursor to `state` as the work goes, not only in `onStop()`. After a deploy, the Daemon can be off for up to 30 seconds, until the next request or alarm.
+::
+
+An outbound WebSocket keeps the object in memory and the object does not hibernate. Cloudflare bills the object for the time that it stays on.
 
 ## Development
 
