@@ -236,10 +236,7 @@ function failureOf(value: unknown, status: number): ProjectOperationFailure {
 }
 
 export async function callProjectOperation(caller: ConsoleTeamCaller, id: string, operation: string, input: unknown, options: ConsoleCallOptions = {}): Promise<ProjectOperationResult | undefined> {
-  const result = await signedProjectCall(caller, id, operation, input, options)
-  if (!result || !refusedCallerFields(result, options)) return result
-  const outdated = outdatedApp(await signedProjectCall(caller, id, "project.get", {}))
-  return outdated ? { error: outdated, ok: false, status: result.status } : result
+  return await signedProjectCall(caller, id, operation, input, options)
 }
 
 async function spentBudgetResult(caller: ConsoleTeamCaller, id: string): Promise<ProjectOperationResult | undefined> {
@@ -272,20 +269,8 @@ async function signedProjectCall(caller: ConsoleTeamCaller, id: string, operatio
   return { error: failureOf(outcome.error ?? body, response.status), ok: false, status: response.status }
 }
 
-function refusedCallerFields(result: ProjectOperationResult, options: ConsoleCallOptions): boolean {
-  return !result.ok && result.status === 401 && result.error.code === "CONSOLE_SIGNATURE_INVALID" && Boolean(options.surface || options.readOnly)
-}
-
-function outdatedApp(project: ProjectOperationResult | undefined): ProjectOperationFailure | undefined {
-  const version: unknown = project?.ok && project.value instanceof Object ? Reflect.get(project.value, "vitehub") : undefined
-  if (typeof version !== "string") return undefined
-  const { code, fix, why } = consoleErrorDiagnostics.CONSOLE_APP_VITEHUB_OUTDATED({ version })
-  return { code, fix, message: why }
-}
-
 export async function checkProject(caller: ConsoleTeamCaller, id: string, options: ConsoleCallOptions = {}): Promise<Response> {
-  const first = await signedProjectCall(caller, id, "project.get", {}, options)
-  const result = first && refusedCallerFields(first, options) ? await signedProjectCall(caller, id, "project.get", {}) : first
+  const result = await signedProjectCall(caller, id, "project.get", {}, options)
   if (!result) return projectNotFound()
   return consoleJson({ answer: result.ok ? result.value : result.error, linked: result.ok, status: result.status })
 }

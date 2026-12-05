@@ -99,7 +99,7 @@ const facadePaths = new Set(Object.keys(frameworkPackageManifest.exports).flatMa
   const path = subpath.replace(/^\.\/?/, "")
   return path && ownerPackages.has(`@vite-hub/${path.split("/")[0]}`) ? [path] : []
 }))
-const renamedFacades = new Map([["agent/observability", "observability"]])
+const facadeAliases = new Map([["agent/observability", "observability"]])
 /** The `vite-hub` package and the owner packages import each other through `@vite-hub/*`. */
 export const viteHubPackage: RegExp = /^(?:vite-hub|@vite-hub\/.+)$/
 
@@ -117,7 +117,7 @@ export const preferViteHubImports: DoctorRule = createRule({
     return moduleSourceVisitors((node, { specifier }) => {
       const path = specifier.startsWith("@vite-hub/") ? vitehubModule(specifier) : undefined
       if (!path) return
-      const facade = renamedFacades.get(path) ?? (facadePaths.has(path) ? path : undefined)
+      const facade = facadeAliases.get(path) ?? (facadePaths.has(path) ? path : undefined)
       if (!facade) return
       ctx.report(diagnostics.VHUB0036({
         why: `This app uses \`vite-hub\`, but imports \`${specifier}\` from the owner package. Apps import ViteHub features from \`vite-hub/*\`, and \`vite-hub/${facade}\` re-exports \`${specifier}\`.`,

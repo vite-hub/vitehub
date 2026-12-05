@@ -32,7 +32,6 @@ const entries = [
   { code: "VHUB0030", ruleId: "vitehub/no-vitehub-plugin-in-nuxt" },
   { code: "VHUB0031", ruleId: "vitehub/valid-vitehub-options" },
   { code: "VHUB0032", ruleId: "vitehub/no-nuxthub-leftovers" },
-  { code: "VHUB0033", ruleId: "vitehub/no-removed-apis" },
   { code: "VHUB0034", ruleId: "vitehub/markdown-file-path" },
   { code: "VHUB0035", ruleId: "vitehub/comments-entry" },
   { code: "VHUB0036", ruleId: "vitehub/prefer-vite-hub-imports" },

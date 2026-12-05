@@ -9,10 +9,6 @@ export interface ConsoleMcpFailure {
 export const consoleErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
   docsBase: "https://vitehub.dev/docs/development/diagnostics",
   codes: {
-    CONSOLE_APP_VITEHUB_OUTDATED: {
-      fix: "Upgrade vite-hub in the app to the latest version and deploy it. Until then, the Console page still opens the app.",
-      why: ({ version }: { version?: unknown }) => `The app runs vite-hub ${String(version)}, which does not accept this call of the ViteHub MCP. An older app knows fewer fields of the signed caller.`,
-    },
     CONSOLE_CONFLICT: {
       why: ({ message }: ConsoleMcpFailure) => message,
       fix: "Reload the Console, then try again.",

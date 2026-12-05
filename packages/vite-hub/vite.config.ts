@@ -554,7 +554,6 @@ export default defineConfig({
         { from: "src/console/runtime/components/console-sidebar-item.vue", to: "dist/console/runtime/components" },
         { from: "src/console/runtime/components/console-app-logo.vue", to: "dist/console/runtime/components" },
         { from: "src/console/runtime/components/console-app-crumb.vue", to: "dist/console/runtime/components" },
-        { from: "src/console/runtime/client/document-cache.ts", to: "dist/console/runtime/client" },
         { from: "src/console/runtime/client/format.ts", to: "dist/console/runtime/client" },
         { from: "src/console/runtime/client/highlight-languages.ts", to: "dist/console/runtime/client" },
         { from: "src/console/runtime/components/console-auth-overview.vue", to: "dist/console/runtime/components" },

@@ -19,7 +19,6 @@ const setupCodes = [
   "VITE_HUB_B0016",
   "VITE_HUB_B0018",
   "VITE_HUB_B0019",
-  "VITE_HUB_B0020",
   "VITE_HUB_B0021",
   "VITE_HUB_B0022",
   "VITE_HUB_B0023",

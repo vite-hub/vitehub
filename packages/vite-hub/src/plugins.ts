@@ -1036,15 +1036,6 @@ function assertNodeScheduleWake(schedule: ViteHubOptions["schedule"]): void {
   throw viteHubErrorDiagnostics.VITE_HUB_R0137({ message: `[vitehub] schedule.providerOutput "${schedule.providerOutput}" writes host cron output, but the "node" host has no cron, so this build would never run its Schedules. Remove providerOutput to run them in the server process, or set providerOutput: false to wake them yourself.` })
 }
 
-function assertNoProviderKey(options: ViteHubOptions): void {
-  for (const key of ["queue", "rateLimit", "sandboxTask"] as const) {
-    const feature: unknown = options[key]
-    if (!feature || typeof feature !== "object" || Reflect.get(feature, "driver") !== undefined || !Object.hasOwn(feature, "provider")) continue
-    const provider: unknown = Reflect.get(feature, "provider")
-    throw viteHubErrorDiagnostics.VITE_HUB_RENAMED_PROVIDER_KEY({ key, value: JSON.stringify(provider) ?? String(provider) })
-  }
-}
-
 function buildRateLimitDriver(plan: DeploymentPlan, options: ViteHubOptions): { driver: "cloudflare" | "kv" | "memory", memoryFallback?: true } {
   const configured = options.rateLimit && options.rateLimit !== true ? options.rateLimit.driver : undefined
   if (configured === "kv" && plan.host !== "node" && plan.host !== "vercel") {
@@ -1526,7 +1517,6 @@ function doctorPlugin(): Plugin {
 
 function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boolean, layerAliases?: Readonly<Record<string, string>>): PluginOption[] {
   if (!options || typeof options !== "object") throw viteHubErrorDiagnostics.VITE_HUB_R0085({ message: "vitehub() requires an options object." })
-  assertNoProviderKey(options)
   const host = resolveBuildHost(options.host)
   options = withConnectionsDatabase(withDataDir({ ...options, host, console: options.console === false ? false : resolveConsoleOptions(options.console) }))
   const configuredConsole = resolveConsoleOptions(options.console)

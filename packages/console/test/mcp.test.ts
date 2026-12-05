@@ -55,7 +55,6 @@ let teamId = ""
 let tokens: Record<"ada" | "bob", string>
 const appCalls: Array<{ caller: ConsoleCaller, headers: Headers, input: unknown, operation: string }> = []
 let linkVariable = ""
-let olderApp = false
 
 async function migrate() {
   const client = createClient({ url: ":memory:" })
@@ -126,10 +125,6 @@ beforeAll(async () => {
     }
     expect(url).toBe(`${appUrl}/_vitehub/rpc`)
     const headers = new Headers(init?.headers)
-    const callerFields = Object.keys(JSON.parse(Buffer.from(headers.get("x-vitehub-caller") ?? "", "base64url").toString()) as object)
-    if (olderApp && callerFields.some(field => !["via", "user", "team"].includes(field))) {
-      return Response.json({ code: "CONSOLE_SIGNATURE_INVALID", message: "The `x-vitehub-signature` or `x-vitehub-caller` header is malformed.", ok: false, status: 401 }, { status: 401 })
-    }
     const [name, value] = linkVariable.split("=")
     const keys = readConsolePublicKeys({ [name!]: value })
     const verified = keys instanceof Map ? await verifyConsoleSignature({ headers, keys, method: "POST", origin: appUrl, url }) : keys
@@ -140,7 +135,7 @@ beforeAll(async () => {
     const mcp = verified.caller.via === "console" && verified.caller.surface === "mcp"
     const confirmed = verified.caller.via === "console" && verified.caller.confirmed === true
     const readOnly = verified.caller.via === "console" && verified.caller.readOnly === true
-    if (operation === "project.get") return answer({ ok: true, value: { name: "probe", operations: ["kv.list", "kv.del", "content.save"], protocol: 1, sections: ["kv", "content"], vitehub: "0.0.1", ...(mcp && !olderApp ? { reference: operationReference } : {}) } })
+    if (operation === "project.get") return answer({ ok: true, value: { name: "probe", operations: ["kv.list", "kv.del", "content.save"], protocol: 1, sections: ["kv", "content"], vitehub: "0.0.1", ...(mcp ? { reference: operationReference } : {}) } })
     if (readOnly && operation !== "kv.list" && !(operation === "content.publish" && Reflect.get(Object(input), "dryRun") === true)) return answer({ code: "CONSOLE_ACCESS_DENIED", message: `${operation} is a write operation, and this caller may only read.`, ok: false, status: 403 })
     if (mcp && operation === "documents.action") return answer({ code: "CONSOLE_ACCESS_DENIED", message: "documents.action is not open to MCP clients. Use it from the Console.", ok: false, status: 403 })
     if (mcp && operation === "content.save" && Reflect.get(Object(input), "ifDigest") === undefined) return answer({ code: "CONTENT_R0009", message: "content.save requires ifDigest on MCP calls.", ok: false, status: 400 })
@@ -380,26 +375,6 @@ describe("ViteHub MCP at /mcp/account", () => {
       ["kv.del", "mcp", true, undefined],
       ["comments.reply", "mcp", true, undefined],
     ])
-  })
-
-  it("checks the link of an older app that refuses the fields of an MCP call, and names its vite-hub version for operations", async () => {
-    const apps = (await call("list_apps", {}, tokens.bob)).body!.result.structuredContent as { apps: Array<{ id: string }> }
-    const id = apps.apps[0]!.id
-    olderApp = true
-    try {
-      for (const [tool, args] of [["read_operation", { id, operation: "kv.list" }], ["run_operation", { id, operation: "comments.reply" }], ["run_destructive_operation", { confirm: true, id, operation: "kv.del" }], ["list_operations", { id }]] as const) {
-        const answer = await call(tool, args, tokens.bob)
-        expect(answer.body!.result.isError).toBe(true)
-        expect(answer.body!.result.content[0]!.text).toContain("CONSOLE_APP_VITEHUB_OUTDATED: The app runs vite-hub 0.0.1, which does not accept this call of the ViteHub MCP.")
-        expect(answer.body!.result.content[0]!.text).toContain("Fix: Upgrade vite-hub in the app")
-      }
-      appCalls.length = 0
-      expect((await call("check_app", { id }, tokens.bob)).body!.result.structuredContent).toMatchObject({ answer: { name: "probe", vitehub: "0.0.1" }, linked: true, status: 200 })
-      expect(appCalls.map(entry => entry.caller)).toEqual([{ team: { id: teamId, role: "member" }, user: expect.objectContaining({ email: "bob@example.com" }), via: "console" }])
-    }
-    finally {
-      olderApp = false
-    }
   })
 
   it("acts on the team that the person opened last", async () => {

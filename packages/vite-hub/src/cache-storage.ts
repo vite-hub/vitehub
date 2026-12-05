@@ -50,8 +50,6 @@ const hostCacheDrivers: Partial<Record<ViteHubHost, CacheDriver>> = {
   vercel: "vercel",
 }
 
-const renamedCacheDrivers = new Map([["cloudflare-kv-binding", "cloudflare"], ["vercel-runtime-cache", "vercel"]])
-
 function trimmed(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() ? value.trim() : undefined
 }
@@ -70,7 +68,7 @@ function readCacheDriver(cache: true | CacheOptions, host: ViteHubHost): CacheDr
   }
   if (!isPlainObject(cache) || !isCacheDriver(cache.driver)) {
     const driver: unknown = isPlainObject(cache) ? cache.driver : undefined
-    throw viteHubErrorDiagnostics.VITE_HUB_C0004({ driver: JSON.stringify(driver) ?? "missing", renamed: renamedCacheDrivers.get(String(driver)) })
+    throw viteHubErrorDiagnostics.VITE_HUB_C0004({ driver: JSON.stringify(driver) ?? "missing" })
   }
   if (cacheDriverHosts[cache.driver] !== host) {
     throw viteHubErrorDiagnostics.CACHE_DRIVER_WRONG_HOST({ driver: cache.driver, host, required: cacheDriverHosts[cache.driver] })

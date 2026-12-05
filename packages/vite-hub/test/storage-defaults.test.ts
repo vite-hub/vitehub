@@ -223,13 +223,6 @@ describe("Default Agent journal host defaults", () => {
     await expect(generatedJournalPlugin({ ...cloudflare, agent: { invocations: { databaseUrl: "file:journal.sqlite" } } }, "serve")).resolves.toBeDefined()
   })
 
-  it("fails the build for the removed Console journal options", () => {
-    for (const key of ["databaseUrl", "observations", "retention"]) {
-      expect(() => vitehub({ host: "node", agent: true, console: { auth: false, [key]: {} } as ViteHubOptions["console"] }))
-        .toThrow(expect.objectContaining({ code: "VITE_HUB_B0020", message: expect.stringContaining(`agent: { invocations: { ${key} } }`) }))
-    }
-  })
-
   it("resolves the D1 binding from the Database options", () => {
     expect(defaultDatabaseD1Binding("cloudflare", { driver: "cloudflare" })).toBeUndefined()
     expect(defaultDatabaseD1Binding("cloudflare", { driver: "cloudflare", binding: " JOURNAL " })).toBeUndefined()
