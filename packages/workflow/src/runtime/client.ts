@@ -94,6 +94,7 @@ async function prepareStart(
     id: customId ? options.id! : randomId("wrun"),
     name,
     payload: await validateWorkflowPayload(name, definition.schema, payload),
+    rawPayload: payload,
     runtimeEvent,
     ...(startAt === undefined ? {} : { startAt }),
   }

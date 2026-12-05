@@ -259,7 +259,6 @@ function createCloudflareDriver(binding: CloudflareWorkflowBinding): WorkflowRun
   }
 }
 
-/** OpenWorkflow has no pause. It drops a signal that no run waits for, so `bufferedEvents` is off. */
 const openWorkflowCapabilities: WorkflowCapabilities = Object.freeze({
   backoffs: Object.freeze(["constant", "linear", "exponential"] as const),
   bufferedEvents: false,
@@ -285,7 +284,7 @@ function createOpenWorkflowDriver(config: ResolvedWorkflowOptions): WorkflowRunt
     restart: async ({ id, name }) => await restartOpenWorkflowRun(config, name, id),
     resume: async () => unsupportedDriverOperation("openworkflow", "resume"),
     sendEvent: async ({ id, name }, event) => await sendOpenWorkflowEvent(config, name, id, event),
-    start: async ({ customId, definition, id, name, payload, runtimeEvent, startAt }) => await runOpenWorkflow(config, name, payload, definition, customId ? { id } : {}, resolveDispatchObserver(runtimeEvent), startAt),
+    start: async ({ customId, definition, id, name, rawPayload, runtimeEvent, startAt }) => await runOpenWorkflow(config, name, rawPayload, definition, customId ? { id } : {}, resolveDispatchObserver(runtimeEvent), startAt),
     startBatch: async requests => await startEachWorkflowRun(driver, requests),
   }
   return driver

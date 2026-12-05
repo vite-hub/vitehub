@@ -53,6 +53,8 @@ export interface WorkflowDriverStartRequest<TPayload = unknown> extends Workflow
   definition: WorkflowDefinition<TPayload, unknown>
   /** The payload after the schema checked and changed it. */
   payload: TPayload
+  /** The payload as the caller sent it. A host that stores the payload as JSON stores this and checks it again in the run. */
+  rawPayload: unknown
   /** The time in milliseconds when a delayed run starts. */
   startAt?: number
 }
