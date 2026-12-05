@@ -306,12 +306,6 @@ export async function executeWorkflow<TPayload, TResult>(
   const withStep = { ...context, step: provider }
   return await runInWorkflowPlace(withStep, definition.concurrency, async () => {
     const step = createWorkflowStep(provider, context)
-    if (definition.internalHandler) {
-      return await definition.internalHandler({
-        ...withStep,
-        sleep: async until => typeof until === "object" ? await step.sleepUntil("sleep", until) : await step.sleep("sleep", until),
-      })
-    }
     return await definition.run({
       id: context.id ?? "",
       name: context.name,

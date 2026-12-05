@@ -9,8 +9,6 @@ export {
 } from "./errors.ts"
 export { getCloudflareWorkflowBindingName } from "./integrations/cloudflare.ts"
 export { useWorkflow } from "./runtime/client.ts"
-/** @internal TODO(U6): the Agent package moves to `useWorkflow()`, then remove these exports. */
-export { createWorkflow, getWorkflowRun } from "./runtime/client.ts"
 export { readRequestPayload, readValidatedPayload, validatePayload } from "./runtime/payload.ts"
 
 export type {
@@ -35,9 +33,6 @@ export type {
   WorkflowDuration,
   WorkflowDurationUnit,
   WorkflowEvent,
-  WorkflowExecutionContext,
-  WorkflowHandle,
-  WorkflowHandler,
   WorkflowHandleRun,
   WorkflowOptions,
   WorkflowModuleDriverOptions,

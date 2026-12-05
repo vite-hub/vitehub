@@ -266,8 +266,6 @@ export interface WorkflowDefinition<TPayload = unknown, TResult = unknown> {
   internalAgentInvocationRecovery?: true
   /** @internal Identifies the Agent Workflow that the Agent package creates for an Agent turn. */
   internalAgentWorkflow?: true
-  /** @internal The handler of `createWorkflow()`. ViteHub calls it in place of `run`. TODO(U6): remove with `createWorkflow()`. */
-  internalHandler?(context: WorkflowExecutionContext<TPayload>): TResult | Promise<TResult>
   run(event: WorkflowRunEvent<TPayload>, step: WorkflowStep): TResult | Promise<TResult>
   /** A Standard Schema that checks the payload when a run starts. `start()` returns `WORKFLOW_PAYLOAD_INVALID` when it fails. */
   schema?: StandardSchemaV1<unknown, TPayload>
@@ -470,20 +468,4 @@ export interface DiscoveredWorkflowDefinition {
   name: string
   source?: "agent-workflow" | "agent-workflow-recovery" | "inline" | "server-workflows" | "vite-suffix"
   sourceRootDir?: string
-}
-
-/**
- * @internal The context of a handler that `createWorkflow()` registers for the Agent package.
- * TODO(U6): the Agent package moves to `run(event, step)`, then remove it with `createWorkflow()`.
- */
-export interface WorkflowExecutionContext<TPayload = unknown> extends WorkflowProviderContext<TPayload> {
-  sleep: (until: WorkflowDuration | Date) => Promise<void>
-}
-
-/** @internal See `WorkflowExecutionContext`. */
-export type WorkflowHandler<TPayload = unknown, TResult = unknown> = (context: WorkflowExecutionContext<TPayload>) => TResult | Promise<TResult>
-
-/** @internal The client that `createWorkflow()` returns. TODO(U6): the Agent package moves to `useWorkflow()`. */
-export interface WorkflowHandle<TPayload = unknown, TResult = unknown> extends WorkflowClient<TPayload, TResult> {
-  getRun: WorkflowClient<TPayload, TResult>["get"]
 }

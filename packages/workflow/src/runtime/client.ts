@@ -11,13 +11,13 @@ import { resolveWorkflowStartAt } from "./delay.ts"
 import { getWorkflowCapabilities, getWorkflowRuntimeDriver } from "./drivers.ts"
 import { validateWorkflowPayload } from "./payload.ts"
 import { safeWorkflowName } from "./provider-operation.ts"
-import { getWorkflowRuntimeConfig, getWorkflowRuntimeEvent, loadWorkflowDefinition, registerInlineWorkflowDefinition, runWithWorkflowRuntimeEvent } from "./state.ts"
+import { getWorkflowRuntimeConfig, getWorkflowRuntimeEvent, loadWorkflowDefinition, runWithWorkflowRuntimeEvent } from "./state.ts"
 import { getWorkflowTestRun, recordWorkflowTestRun } from "./test-client.ts"
 
 import type { Result, ResultError } from "@vite-hub/runtime"
 import type { Diagnostic } from "nostics"
 import type { WorkflowProviderFailure } from "../errors.ts"
-import type { ResolvedWorkflowOptions, WorkflowBatchItem, WorkflowBatchResult, WorkflowClient, WorkflowDefinition, WorkflowHandle, WorkflowHandler, WorkflowName, WorkflowPayload, WorkflowRegistry, WorkflowResultErrorCode, WorkflowRun, WorkflowRunName, WorkflowStartOptions } from "../types.ts"
+import type { ResolvedWorkflowOptions, WorkflowBatchItem, WorkflowBatchResult, WorkflowClient, WorkflowDefinition, WorkflowName, WorkflowPayload, WorkflowRegistry, WorkflowResultErrorCode, WorkflowRun, WorkflowStartOptions } from "../types.ts"
 import type { WorkflowDriverStartRequest, WorkflowDriverTarget, WorkflowRuntimeDriver } from "./driver.ts"
 
 const resultErrorCodes: ReadonlySet<string> = new Set<WorkflowResultErrorCode>([
@@ -203,33 +203,4 @@ type RegistryResult<TName extends string> = TName extends keyof WorkflowRegistry
 export function useWorkflow<TName extends WorkflowName>(name: TName): WorkflowClient<WorkflowPayload<TName>, RegistryResult<TName>> {
   if (!name || typeof name !== "string") throw workflowErrorDiagnostics.WORKFLOW_R0011({ message: "`useWorkflow()` requires a Workflow name." })
   return createWorkflowClient(name)
-}
-
-/**
- * @internal Registers a handler Workflow for the Agent package and returns its client.
- * TODO(U6): the Agent package moves to `defineWorkflow({ run })` and `useWorkflow()`, then remove it.
- */
-export function createWorkflow<TPayload = unknown, TResult = unknown>(
-  name: string,
-  handler?: WorkflowHandler<TPayload, TResult>,
-  options: { internalAgentWorkflow?: true, rootStep?: false } = {},
-): WorkflowHandle<TPayload, TResult> {
-  if (!name || typeof name !== "string") throw workflowErrorDiagnostics.WORKFLOW_R0011({ message: "`createWorkflow()` requires a workflow name." })
-  if (handler !== undefined && typeof handler !== "function") throw workflowErrorDiagnostics.WORKFLOW_R0012({ message: "`createWorkflow()` requires a workflow handler." })
-  if (handler) {
-    registerInlineWorkflowDefinition(name, {
-      // SAFETY: The registry erases the payload type of each handler.
-      handler: handler as WorkflowHandler,
-      ...(options.internalAgentWorkflow ? { internalAgentWorkflow: true } : {}),
-    })
-  }
-  const client = createWorkflowClient<TPayload, TResult>(name)
-  return Object.assign(client, { getRun: client.get })
-}
-
-/**
- * @internal Reads one run. TODO(U6): the Agent package moves to `useWorkflow(name).get(id)`, then remove it.
- */
-export async function getWorkflowRun(name: WorkflowRunName, id: string): Promise<Result<WorkflowRun, WorkflowResultErrorCode>> {
-  return await toWorkflowResult(() => operate(name, id, "get"))
 }

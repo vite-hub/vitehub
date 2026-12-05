@@ -17,7 +17,7 @@ export const workflowErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     WORKFLOW_PROVIDER_OPERATION_FAILED: {
       why: ({ operation, provider, reason }: WorkflowProviderFailure): string => `The ${provider} Workflow provider failed during ${operation}.${reason ? ` ${reason}` : ""}`,
       fix: ({ acknowledgement }: WorkflowProviderFailure): string => acknowledgement === "unknown"
-        ? "The call may have reached the provider. If the original start supplied a run `id`, check that ID with `getWorkflowRun()` and reuse the same ID if you retry. If you do not know the original ID, verify whether the run started before trying again. Read `error.cause` for the provider error."
+        ? "The call may have reached the provider. If the original start supplied a run `id`, check that ID with `useWorkflow(name).get(id)` and reuse the same ID if you retry. If you do not know the original ID, verify whether the run started before trying again. Read `error.cause` for the provider error."
         : "Read `error.cause` for the provider error. Retry when the provider is available again.",
       data: ({ acknowledgement, operation, provider, reason, status }: WorkflowProviderFailure): WorkflowProviderFailure => ({ acknowledgement, operation, provider, reason, status }),
     },
@@ -188,11 +188,7 @@ export const workflowErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     WORKFLOW_R0011: {
       ...dynamicError,
-      fix: "Pass `createWorkflow()` a non-empty Workflow name, as `createWorkflow(\"welcome\", handler)` or `createWorkflow({ name, handler })`.",
-    },
-    WORKFLOW_R0012: {
-      ...dynamicError,
-      fix: "Pass `createWorkflow()` a handler function, as `createWorkflow(\"welcome\", handler)` or `createWorkflow({ name, handler })`.",
+      fix: "Pass `useWorkflow()` the name of a Workflow, its file path in `server/workflows/`, as `useWorkflow(\"welcome\")`.",
     },
     WORKFLOW_R0015: {
       ...dynamicError,
@@ -224,15 +220,15 @@ export const workflowErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     WORKFLOW_R0023: {
       ...dynamicError,
-      fix: "Pass `createWorkflow()` a non-empty Workflow name, as `createWorkflow(\"welcome\", handler)` or `createWorkflow({ name, handler })`.",
+      fix: "Give the inline Workflow a non-empty name. Agent Workflows take the name of their Agent, or the name that `agentWorkflow()` sets.",
     },
     WORKFLOW_R0024: {
       ...dynamicError,
-      fix: "Give each inline `createWorkflow()` Workflow a different name.",
+      fix: "Give each Agent Workflow a different name with `agentWorkflow(\"other-name\")`.",
     },
     WORKFLOW_R0025: {
       ...dynamicError,
-      fix: "Give the inline `createWorkflow()` Workflow and the file under `server/workflows/` different names, or remove one of them.",
+      fix: "Give the Agent Workflow and the file under `server/workflows/` different names with `agentWorkflow(\"other-name\")`, or remove one of them.",
     },
     WORKFLOW_R0026: {
       ...dynamicError,
