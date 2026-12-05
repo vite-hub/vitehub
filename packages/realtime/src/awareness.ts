@@ -59,9 +59,8 @@ export function applyRealtimeAwarenessUpdate(
   origin: unknown,
   maxStateBytes = maxRoomAwarenessBytes,
 ): void {
-  const ledger = awarenessLedger(awareness)
-  const named = [...new Set(readAwarenessClientIds(update))]
-  const current = named.filter(client => awareness.getStates().has(client))
+  const named = new Set(readAwarenessClientIds(update))
+  const current = [...named].filter(client => awareness.getStates().has(client))
   const candidateDocument = new Y.Doc()
   const candidate = new awarenessProtocol.Awareness(candidateDocument)
   candidate.setLocalState(null)
@@ -69,11 +68,11 @@ export function applyRealtimeAwarenessUpdate(
   try {
     if (current.length) awarenessProtocol.applyAwarenessUpdate(candidate, awarenessProtocol.encodeAwarenessUpdate(awareness, current), origin)
     awarenessProtocol.applyAwarenessUpdate(candidate, update, origin)
-    const kept = named.filter(client => candidate.getStates().has(client))
-    const entries = kept.reduce((total, client) => total + entryBytes(candidate, client), 0)
-    const removed = current.reduce((total, client) => total + (ledger.entries.get(client) ?? 0), 0)
-    const count = ledger.entries.size - current.length + kept.length
-    stateBytes = count ? varUintBytes(count) + ledger.total - removed + entries : 0
+    const kept = [...candidate.getStates().keys()]
+    const keptBytes = kept.length ? awarenessProtocol.encodeAwarenessUpdate(candidate, kept).byteLength - varUintBytes(kept.length) : 0
+    const others = otherAwarenessBytes(awareness, named)
+    const count = others.count + kept.length
+    stateBytes = count ? varUintBytes(count) + others.bytes + keptBytes : 0
   }
   finally {
     candidate.destroy()
@@ -83,12 +82,13 @@ export function applyRealtimeAwarenessUpdate(
   awarenessProtocol.applyAwarenessUpdate(awareness, update, origin)
 }
 
-interface AwarenessLedger {
-  entries: Map<number, number>
-  total: number
+interface AwarenessEntrySize {
+  bytes: number
+  clock: number | undefined
+  state: unknown
 }
 
-const awarenessLedgers = new WeakMap<awarenessProtocol.Awareness, AwarenessLedger>()
+const awarenessEntrySizes = new WeakMap<awarenessProtocol.Awareness, Map<number, AwarenessEntrySize>>()
 
 function varUintBytes(value: number): number {
   let bytes = 1
@@ -96,30 +96,29 @@ function varUintBytes(value: number): number {
   return bytes
 }
 
-function entryBytes(awareness: awarenessProtocol.Awareness, client: number): number {
-  return awarenessProtocol.encodeAwarenessUpdate(awareness, [client]).byteLength - 1
-}
-
-function awarenessLedger(awareness: awarenessProtocol.Awareness): AwarenessLedger {
-  const known = awarenessLedgers.get(awareness)
-  if (known) return known
-  const ledger: AwarenessLedger = { entries: new Map(), total: 0 }
-  const set = (client: number) => {
-    ledger.total -= ledger.entries.get(client) ?? 0
-    const bytes = entryBytes(awareness, client)
-    ledger.entries.set(client, bytes)
-    ledger.total += bytes
-  }
-  for (const client of awareness.getStates().keys()) set(client)
-  awareness.on("update", ({ added, updated, removed }: { added: number[], updated: number[], removed: number[] }) => {
-    for (const client of removed) {
-      ledger.total -= ledger.entries.get(client) ?? 0
-      ledger.entries.delete(client)
+function otherAwarenessBytes(awareness: awarenessProtocol.Awareness, named: ReadonlySet<number>): { bytes: number, count: number } {
+  const states = awareness.getStates()
+  const sizes = awarenessEntrySizes.get(awareness) ?? new Map<number, AwarenessEntrySize>()
+  awarenessEntrySizes.set(awareness, sizes)
+  let bytes = 0
+  let count = 0
+  for (const [client, state] of states) {
+    if (named.has(client)) continue
+    const clock = awareness.meta.get(client)?.clock
+    let size = sizes.get(client)
+    if (!size || size.state !== state || size.clock !== clock) {
+      size = { bytes: awarenessProtocol.encodeAwarenessUpdate(awareness, [client]).byteLength - 1, clock, state }
+      sizes.set(client, size)
     }
-    for (const client of [...added, ...updated]) set(client)
-  })
-  awarenessLedgers.set(awareness, ledger)
-  return ledger
+    bytes += size.bytes
+    count++
+  }
+  if (sizes.size > states.size * 2 + 16) {
+    for (const client of sizes.keys()) {
+      if (!states.has(client)) sizes.delete(client)
+    }
+  }
+  return { bytes, count }
 }
 
 export function compactRealtimeAwareness(awareness: awarenessProtocol.Awareness): awarenessProtocol.Awareness {
