@@ -1,0 +1,53 @@
+import { Window } from "happy-dom"
+import { afterEach, expect, it, vi } from "vitest"
+
+import start from "../src/page/content.ts"
+
+import type { ViteHubPageToolContext } from "@vite-hub/internal/runtime/page-tools-loader"
+
+vi.mock("../src/page/console-link.ts", async importOriginal => ({
+  ...await importOriginal<typeof import("../src/page/console-link.ts")>(),
+  consoleScriptSource: () => ({ base: "", consoleOrigin: "https://console.vitehub.dev" }),
+}))
+
+function page(search = "") {
+  const window = new Window({ url: `https://example.com/blog/hello${search}` })
+  vi.stubGlobal("document", window.document)
+  vi.stubGlobal("location", window.location)
+  return window.document
+}
+
+function run(linked: boolean) {
+  const tab = document.createElement("vitehub-tab")
+  const createTab = vi.fn(() => tab)
+  void start({ linked, createTab } as unknown as ViteHubPageToolContext)
+  return { tab, createTab }
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
+
+it("says the page has no content marks when a share link opened it", () => {
+  page()
+  const { tab } = run(true)
+  expect(tab.shadowRoot!.textContent).toContain("This page has no content marks. Bind contentField()")
+  expect(tab.shadowRoot!.querySelector("a")!.href).toBe("https://vitehub.dev/docs/content/server-api#field-addresses")
+})
+
+it("says it for a draft preview without marks", () => {
+  page("?vitehub-content-preview=")
+  expect(run(false).createTab).toHaveBeenCalledOnce()
+})
+
+it("shows nothing on a page without marks that nobody opened for content", () => {
+  page()
+  expect(run(false).createTab).not.toHaveBeenCalled()
+})
+
+it("shows the Draft and Published switch, not the hint, on a marked page", () => {
+  page().body.insertAdjacentHTML("beforeend", "<h1 data-content-field=\"posts:hello#title\">Hello</h1>")
+  const { tab } = run(false)
+  expect([...tab.shadowRoot!.querySelectorAll("button")].map(button => button.textContent)).toEqual(["Draft", "Published"])
+  expect(tab.shadowRoot!.textContent).not.toContain("no content marks")
+})

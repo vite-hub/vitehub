@@ -113,12 +113,29 @@ function watchDraft(session: ContentDraftSession, reopen: string): void {
   timer = setTimeout(check, checkInterval)
 }
 
+const marksDocs = "https://vitehub.dev/docs/content/server-api#field-addresses"
+
+function showMissingMarks(tab: HTMLElement): void {
+  const shadow = tab.attachShadow({ mode: "open" })
+  const style = document.createElement("style")
+  style.textContent = ":host{display:block;max-width:min(32rem,90vw);padding:0 8px;white-space:normal}a{color:inherit;text-decoration:underline}"
+  const link = document.createElement("a")
+  link.href = marksDocs
+  link.target = "_blank"
+  link.rel = "noopener"
+  link.textContent = "Read how"
+  shadow.append(style, "This page has no content marks. Bind contentField() on the elements that show the document. ", link)
+}
+
 const start: ViteHubPageToolModule["default"] = ({ createTab, linked }) => {
   const { base, consoleOrigin } = consoleScriptSource(import.meta.url)
   const fields = [...document.querySelectorAll("[data-content-field]")].map(element => element.getAttribute("data-content-field") ?? "")
   const draft = contentDraftUrl(location.origin, base, fields, consoleOrigin)
-  if (!draft) return
   const view = contentPageView(location.search)
+  if (!draft) {
+    if (fields.length === 0 && (linked || view === "draft")) showMissingMarks(createTab())
+    return
+  }
   if (linked && view === "published" && !asksForPublished(location.search)) {
     location.assign(draft)
     return
