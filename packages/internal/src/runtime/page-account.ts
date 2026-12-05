@@ -9,6 +9,9 @@
  * WAI-ARIA: the menu opens with the focus on its first item, the arrow keys move between items, and the focus goes back
  * to the button when the menu closes with the focus in it.
  *
+ * The menu has the format of the pill: its surface, hairline, radius, shadow, and type come from the `--vitehub-pill-*`
+ * values that the pill sets, so the bar and its menus read as one family.
+ *
  * Script places the menu, not CSS anchor positioning: the pill moves along its edge with `translate`, and Firefox
  * ignores the transforms of an anchor (https://webstatus.dev/features/anchor-positioning-transforms).
  *
@@ -58,8 +61,8 @@ export interface ViteHubPageMenu {
   update: () => void
 }
 
-const menuStyles = `[role=menu]{position:fixed;inset:auto;box-sizing:border-box;width:max-content;min-width:min(220px,var(--menu-width));max-width:min(300px,var(--menu-width));margin:0;padding:6px;overflow:auto;overscroll-behavior:contain;border:1px solid var(--vitehub-pill-line);border-radius:12px;background:#171717;color:var(--vitehub-pill-text);font:500 13px/1.3 ui-sans-serif,system-ui,sans-serif;box-shadow:0 16px 40px rgb(0 0 0/30%);color-scheme:dark;pointer-events:auto}
-[role^=menuitem]{display:flex;width:100%;height:32px;justify-content:flex-start;gap:8px;font-size:13px}
+const menuStyles = `[role=menu]{position:fixed;inset:auto;box-sizing:border-box;width:max-content;min-width:min(220px,var(--menu-width));max-width:min(300px,var(--menu-width));margin:0;padding:4px;overflow:auto;overscroll-behavior:contain;border:1px solid var(--vitehub-pill-line);border-radius:var(--vitehub-pill-radius,12px);background:var(--vitehub-pill-glass,#171717);color:var(--vitehub-pill-text);line-height:1.3;box-shadow:var(--vitehub-pill-shadow,0 16px 40px rgb(0 0 0/30%));color-scheme:dark;pointer-events:auto}
+[role^=menuitem]{display:flex;width:100%;height:32px;justify-content:flex-start;gap:8px}
 [role^=menuitem] svg{width:15px;height:15px;flex:none;color:var(--vitehub-pill-muted)}
 [role^=menuitem] span{overflow:hidden;text-overflow:ellipsis}
 [role^=menuitem][hidden]{display:none}
@@ -80,7 +83,7 @@ ${menuStyles}
 .me div{min-width:0}
 .me b,.me small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .me b{color:var(--vitehub-pill-strong);font-weight:500}
-.me small{margin-top:2px;color:var(--vitehub-pill-muted);font-size:12px}
+.me small{margin-top:2px;color:var(--vitehub-pill-muted);font-size:inherit}
 `
 
 const strokeIcon = (path: string) => viteHubPageSvgIcon("0 0 24 24", path, { fill: "none", stroke: "currentColor", "stroke-width": "2", "stroke-linecap": "round", "stroke-linejoin": "round" })

@@ -10,11 +10,12 @@ import type { ViteHubGeneratedOwner } from "@vite-hub/internal/build/vite"
 import { createRuntimeRegistryContents, writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
 
 import { defaultLocalQueueBase, normalizeQueueOptions } from "../config.ts"
-import { isQueueMaxBatchSize } from "../definition.ts"
+import { isQueueConcurrency, isQueueMaxBatchSize } from "../definition.ts"
 import { discoverQueueDefinitions } from "../discovery.ts"
 import { getCloudflareQueueBindingName } from "../integrations/cloudflare.ts"
 import { getVercelQueueTopicName } from "../integrations/vercel.ts"
 import { getCloudflareQueueName } from "./cloudflare-resource-name.ts"
+import { defaultQueueRetries } from "./retries.ts"
 
 import type { DiscoveredQueueDefinition, QueueOptions } from "../types.ts"
 import type { QueueRuntimeOptions } from "./runtime/types.ts"
@@ -55,7 +56,7 @@ const resolveRuntimeModule = (modulePath: string) => resolveRuntimeFromPkg(packa
 export type NormalizedQueueOptions = false | NonNullable<ReturnType<typeof normalizeQueueOptions>>
 
 export interface CloudflareQueueBindings {
-  consumers: Array<{ max_batch_size?: number, max_retries?: number, queue: string }>
+  consumers: CloudflareQueueConsumer[]
   producers: Array<{ binding: string, queue: string }>
 }
 
@@ -113,9 +114,18 @@ function createCloudflareQueueDefinitionNames(definitions: DiscoveredQueueDefini
 type QueueModuleScanner = typeof import("@vite-hub/internal/build/scan-module")
 type ScannedProperties = ReturnType<QueueModuleScanner["objectProperties"]>
 
-interface CloudflareQueueConsumerOptions {
+/** The Queue options that the build reads from a Definition file to configure the host. */
+export interface QueueBuildOptions {
+  concurrency?: number
+  maxBatchSize?: number
+  retriesLimit?: number
+}
+
+export type CloudflareQueueConsumer = {
   max_batch_size?: number
+  max_concurrency?: number
   max_retries?: number
+  queue: string
 }
 
 function readLiteral(properties: ScannedProperties, key: string, valid: (value: unknown) => value is number, exported: boolean, invalid: () => never) {
@@ -131,12 +141,19 @@ function isQueueRetriesLimit(value: unknown): value is number {
 }
 
 /**
- * Reads `maxBatchSize` and `retries.limit` from a default-exported Queue Definition. The Cloudflare consumer is
- * configured at build time, so the build fails when it cannot prove a value: a spread or computed key in those options,
- * a value that is not a number literal, or the option on a `defineQueue()` call that is not the default export.
+ * Reads `concurrency`, `maxBatchSize`, and `retries.limit` from a default-exported Queue Definition. The Cloudflare
+ * consumer and the Vercel trigger are configured at build time, so the build fails when it cannot prove a value: a
+ * spread or computed key in those options, a value that is not a number literal, or the option on a `defineQueue()`
+ * call that is not the default export.
  */
-export function readQueueConsumerOptions(file: string, { argumentExpression, defaultExportExpression, findCalls, objectProperties, scanModule }: QueueModuleScanner): CloudflareQueueConsumerOptions {
+export function readQueueBuildOptions(file: string, { argumentExpression, defaultExportExpression, findCalls, objectProperties, scanModule }: QueueModuleScanner): QueueBuildOptions {
   const module = scanModule(readFileSync(file, "utf8"), file)
+  const unreadable = (): never => {
+    throw queueErrorDiagnostics.QUEUE_BUILD_OPTIONS_UNREADABLE({ where: file })
+  }
+  const invalidConcurrency = (): never => {
+    throw queueErrorDiagnostics.QUEUE_CONCURRENCY_INVALID({ where: file })
+  }
   const invalidBatchSize = (): never => {
     throw queueErrorDiagnostics.QUEUE_MAX_BATCH_SIZE_INVALID({ where: file })
   }
@@ -153,27 +170,54 @@ export function readQueueConsumerOptions(file: string, { argumentExpression, def
       }
     }
   }
-  const consumer: CloudflareQueueConsumerOptions = {}
+  const options: QueueBuildOptions = {}
   const calls = findCalls(module, names)
   const definitions = calls.map(call => ({ options: argumentExpression(call.arguments[0]), exported: call === exported }))
   if (exported?.type === "ObjectExpression") definitions.push({ options: exported, exported: true })
   for (const definition of definitions) {
-    const { options } = definition
-    if (options?.type !== "ObjectExpression") return invalidBatchSize()
-    const properties = objectProperties(options)
-    if (properties.some(property => property.key === undefined || property.computed)) return invalidBatchSize()
+    if (definition.options?.type !== "ObjectExpression") return unreadable()
+    const properties = objectProperties(definition.options)
+    if (properties.some(property => property.key === undefined || property.computed)) return unreadable()
+    const concurrency = readLiteral(properties, "concurrency", isQueueConcurrency, definition.exported, invalidConcurrency)
+    if (concurrency !== undefined) options.concurrency = concurrency
     const maxBatchSize = readLiteral(properties, "maxBatchSize", isQueueMaxBatchSize, definition.exported, invalidBatchSize)
-    if (maxBatchSize !== undefined) consumer.max_batch_size = maxBatchSize
+    if (maxBatchSize !== undefined) options.maxBatchSize = maxBatchSize
     const retries = properties.findLast(candidate => candidate.key === "retries")
     if (!retries) continue
     if (retries.node.type !== "Property" || retries.node.kind !== "init" || retries.node.method || retries.value?.type !== "ObjectExpression") return invalidRetries()
     const retryProperties = objectProperties(retries.value)
     if (retryProperties.some(property => property.key === undefined || property.computed)) return invalidRetries()
     const limit = readLiteral(retryProperties, "limit", isQueueRetriesLimit, definition.exported, invalidRetries)
-    if (limit !== undefined) consumer.max_retries = limit
+    if (limit !== undefined) options.retriesLimit = limit
   }
-  if (!definitions.some(definition => definition.exported)) return invalidRetries()
-  return consumer
+  if (!definitions.some(definition => definition.exported)) return unreadable()
+  return options
+}
+
+/** Reads the build options of every Queue Definition, in order. */
+export async function readQueueDefinitionsBuildOptions(definitions: DiscoveredQueueDefinition[]): Promise<QueueBuildOptions[]> {
+  const scanner = await import("@vite-hub/internal/build/scan-module")
+  return definitions.map(definition => readQueueBuildOptions(definition.handler, scanner))
+}
+
+function cloudflareQueueConsumer(queue: string, { concurrency, maxBatchSize, retriesLimit }: QueueBuildOptions): CloudflareQueueConsumer {
+  return {
+    ...(maxBatchSize === undefined ? {} : { max_batch_size: maxBatchSize }),
+    ...(concurrency === undefined ? {} : { max_concurrency: 1 }),
+    ...(retriesLimit === undefined ? {} : { max_retries: retriesLimit }),
+    queue,
+  }
+}
+
+/** The Vercel queue trigger of one consumer: `maxDeliveries` stops a job after its last retry, and `maxConcurrency` limits the queue in the deployment. */
+export function createVercelQueueTrigger(consumer: string, topic: string, { concurrency, retriesLimit = defaultQueueRetries.limit }: QueueBuildOptions) {
+  return {
+    consumer,
+    ...(concurrency === undefined ? {} : { maxConcurrency: concurrency }),
+    maxDeliveries: retriesLimit + 1,
+    topic,
+    type: "queue/v2beta" as const,
+  }
 }
 
 export async function createCloudflareQueueBindings(definitions: DiscoveredQueueDefinition[], namePrefix = ""): Promise<CloudflareQueueBindings | undefined> {
@@ -182,11 +226,9 @@ export async function createCloudflareQueueBindings(definitions: DiscoveredQueue
   }
 
   createCloudflareQueueDefinitionNames(definitions, namePrefix)
-  const scanner = await import("@vite-hub/internal/build/scan-module")
+  const options = await readQueueDefinitionsBuildOptions(definitions)
   return {
-    consumers: definitions.map((definition) => {
-      return { ...readQueueConsumerOptions(definition.handler, scanner), queue: getCloudflareQueueName(definition.name, namePrefix) }
-    }),
+    consumers: definitions.map((definition, index) => cloudflareQueueConsumer(getCloudflareQueueName(definition.name, namePrefix), options[index]!)),
     producers: definitions.map(definition => ({
       binding: getCloudflareQueueBindingName(definition.name),
       queue: getCloudflareQueueName(definition.name, namePrefix),

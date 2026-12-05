@@ -182,12 +182,30 @@ describe("Auth access handlers", () => {
     }))
     provider.getSession.mockImplementation(async (input: { query?: { disableCookieCache?: boolean } }) => ({
       ...session,
-      user: { id: "user", role: input.query?.disableCookieCache ? "user" : "admin" },
+      session: input.query?.disableCookieCache ? session.session : { ...session.session, impersonatedBy: "previous-actor" },
+      user: { id: "user", role: input.query?.disableCookieCache ? "admin" : "user" },
     }))
-    expect((await handler(new Request("https://app.example/admin/users")))?.status).toBe(403)
+    const request = new Request("https://app.example/admin/users")
+    const log = { set: vi.fn(), warn: vi.fn(), error: vi.fn() }
+    Object.assign(request, { context: { log } })
+    await expect(handler(request)).resolves.toBeUndefined()
+    expect(log.set.mock.calls).toEqual([[{ user: { id: "user", role: "admin" } }]])
+    expect(provider.getSession).toHaveBeenCalledTimes(2)
     expect(provider.getSession).toHaveBeenLastCalledWith(expect.objectContaining({ query: { disableCookieCache: true } }))
+  })
+
+  it("does not log the cached user when the stored session has ended", async () => {
+    const handler = createAuthAccessHandler([{ route: "/admin/**", role: true }], defineAuth({
+      session: { cookieCache: { enabled: true } },
+      access: { routes: [{ route: "/admin/**", role: "admin" }] },
+    }))
     provider.getSession.mockImplementation(async (input: { query?: { disableCookieCache?: boolean } }) => input.query?.disableCookieCache ? null : session)
-    expect((await handler(new Request("https://app.example/admin/users")))?.status).toBe(401)
+    const request = new Request("https://app.example/admin/users")
+    const log = { set: vi.fn(), warn: vi.fn(), error: vi.fn() }
+    Object.assign(request, { context: { log } })
+    expect((await handler(request))?.status).toBe(401)
+    expect(log.set.mock.calls).toEqual([[{ auth: { outcome: "refused", status: 401, code: "SIGNED_OUT" } }]])
+    expect(provider.getSession).toHaveBeenCalledTimes(2)
   })
 
   it("passes the stored session to every authorize callback on a role-guarded request", async () => {
