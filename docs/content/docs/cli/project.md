@@ -704,6 +704,20 @@ The device flow did not finish: the Console did not answer, the person denied th
 
 The CLI has no valid key for the Console: there is no saved key, or the Console answered `401` because the key expired or was revoked. Run `vitehub login` for that Console, or set `VITEHUB_CONSOLE_TOKEN` and name its Console with `VITEHUB_CONSOLE_URL` if it is self-hosted.
 
+## List your teams
+
+`vitehub teams list` lists the teams that you are a member of in the Console, with your roles. It matches the `list_teams` tool of the Console MCP. The `key` column marks the team of your Console key. The key acts only on that team: `vitehub apps` and the other commands use it. With `--json`, the team of the key has `default: true`.
+
+```bash [Terminal]
+vitehub teams list
+```
+
+```txt [Output]
+id         name  slug  roles   key
+team_a1b2  Acme  acme  owner   yes
+team_c3d4  Beta  beta  member
+```
+
 ## Link an app to a Console
 
 `vitehub apps` lists, links, checks, and unlinks the apps of your team in the Console, with the key of `vitehub login`. It needs no project. The commands cover the same tasks as the Console MCP tools. `--json` prints a CLI result, not an MCP tool response.

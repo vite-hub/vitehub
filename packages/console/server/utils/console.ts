@@ -155,6 +155,24 @@ export async function consoleActiveTeam(userId: string): Promise<{ id: string, n
   return team ? { id: String(team.id), name: String(team.name) } : undefined
 }
 
+export interface ConsoleTeam {
+  id: string
+  name: string
+  slug: string
+  logo: string | null
+  roles: string[]
+  default: boolean
+}
+
+export async function consoleTeams(userId: string, defaultId?: string): Promise<ConsoleTeam[]> {
+  const { db } = useDatabase("default")
+  const rows = await db.select({ id: organization.id, logo: organization.logo, name: organization.name, role: member.role, slug: organization.slug }).from(member)
+    .innerJoin(organization, eq(organization.id, member.organizationId))
+    .where(eq(member.userId, userId))
+    .orderBy(member.createdAt, member.id)
+  return rows.map(row => ({ default: row.id === defaultId, id: row.id, logo: row.logo ?? null, name: row.name, roles: String(row.role).split(",").map(role => role.trim()), slug: row.slug }))
+}
+
 export function projectIdOf(request: Request, prefix: "/api/projects/" | "/p/"): string {
   const path = new URL(request.url).pathname
   const start = path.indexOf(prefix)
