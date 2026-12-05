@@ -12,19 +12,20 @@ import type { Result } from "@vite-hub/runtime"
 import { checkDurability } from "@vite-hub/runtime/durability"
 import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from "vitest"
 
-import type { ResolvedWorkflowStepOptions, WorkflowDefinition } from "../src/types.ts"
+import type { WorkflowDefinition } from "../src/types.ts"
 import { normalizeWorkflowOptions } from "../src/config.ts"
 import { workflowDurability } from "../src/durability.ts"
 import { getCloudflareWorkflowBindingName } from "../src/integrations/cloudflare.ts"
 import { describeOpenWorkflowStorage, getOpenWorkflowRuntime, resetOpenWorkflowRuntime, setOpenWorkflowDatabaseUrl, setOpenWorkflowImporter } from "../src/runtime/openworkflow.ts"
 import { createOpenWorkflowWorker, startOpenWorkflowWorker } from "../src/runtime/openworkflow-worker.ts"
 import { runCloudflareWorkflow } from "../src/runtime/cloudflare-runner.ts"
-import type { CloudflareWorkflowStep } from "../src/runtime/cloudflare-runner.ts"
+import type { CloudflareStepConfig, CloudflareWorkflowStep } from "../src/runtime/cloudflare-runner.ts"
 import { createWorkflowCloudflareWorker } from "../src/runtime/cloudflare-vite.ts"
 import { createWorkflow, getWorkflowRun, useWorkflow } from "../src/runtime/client.ts"
 
 import { enterWorkflowRuntimeEvent, getInlineWorkflowDefinitions, getWorkflowRuntimeEvent, getWorkflowRuntimeRegistry, resetWorkflowRuntime, setWorkflowRuntimeConfig, setWorkflowRuntimeRegistry } from "../src/runtime/state.ts"
 import { setVercelWorkflowRuntimeLoader } from "../src/runtime/vercel.ts"
+import { vercelNativeRegistryKey } from "../src/runtime/delay.ts"
 
 import type { VercelRun, VercelStep, VercelWorkflowRuntime } from "../src/runtime/vercel.ts"
 import { unwrap } from "./unwrap.ts"
@@ -200,7 +201,7 @@ it("types handler-owned results, and unknown results of handles without a handle
 
 function cloudflareStep(stepDo: (name: string, options: unknown, run: () => Promise<unknown>) => Promise<unknown>): CloudflareWorkflowStep {
   return {
-    do: async <TResult>(name: string, options: ResolvedWorkflowStepOptions, run: () => Promise<TResult>) => await stepDo(name, options, run) as TResult,
+    do: async <TResult>(name: string, options: CloudflareStepConfig, run: () => Promise<TResult>) => await stepDo(name, options, run) as TResult,
     sleep: async () => {},
   }
 }
@@ -295,6 +296,10 @@ afterEach(() => {
   vi.unstubAllEnvs()
   vi.restoreAllMocks()
 })
+
+function vercelRegistry<TRegistry extends object>(registry: TRegistry, workflowIds: Record<string, string>): TRegistry {
+  return Object.assign(registry, { [Symbol.for(vercelNativeRegistryKey)]: workflowIds })
+}
 
 describe("workflow runtime", () => {
   it.each([
@@ -841,7 +846,7 @@ describe("workflow runtime", () => {
 
     expect(stepDo).toHaveBeenCalledWith(
       "greet",
-      { retries: { backoff: "exponential", delay: "10 seconds", limit: 3 } },
+      { retries: { backoff: "exponential", delay: 10_000, limit: 3 } },
       expect.any(Function),
     )
   })
@@ -2406,12 +2411,11 @@ describe("workflow runtime", () => {
     })
   })
 
-  it.skip("runs Workflow DevKit entries durably and exposes run and step state (TODO(U5))", async () => {
+  it("runs Workflow DevKit entries durably and exposes run and step state", async () => {
     const createdAt = new Date("2026-07-15T10:00:00.000Z")
     const startedAt = new Date("2026-07-15T10:00:01.000Z")
     const completedAt = new Date("2026-07-15T10:00:02.000Z")
     let status = "pending"
-    const native = Object.assign(vi.fn(async () => ({ ok: true })), { workflowId: "durable-welcome" })
     const run: VercelRun = {
       cancel: vi.fn(async () => {
         status = "cancelled"
@@ -2425,7 +2429,7 @@ describe("workflow runtime", () => {
       get status() {
         return Promise.resolve(status)
       },
-      workflowName: Promise.resolve(native.workflowId),
+      workflowName: Promise.resolve("durable-welcome"),
     }
     const steps: VercelStep[] = [
       {
@@ -2440,19 +2444,16 @@ describe("workflow runtime", () => {
     ]
     const runtime: VercelWorkflowRuntime = {
       getRun: vi.fn(() => run),
+      listEvents: vi.fn(async () => []),
       listSteps: vi.fn(async () => steps),
-      resumeHook: vi.fn(async () => ({ runId: run.runId })),
+      resumeHook: vi.fn(async () => ({})),
       start: vi.fn(async () => run),
     }
     setVercelWorkflowRuntimeLoader(async () => runtime)
-    const settlementTasks: Promise<unknown>[] = []
     const waitUntil = vi.fn()
-    enterWorkflowRuntimeEvent({
-      settled: (promise: PromiseLike<unknown>) => settlementTasks.push(Promise.resolve(promise)),
-      waitUntil,
-    })
+    enterWorkflowRuntimeEvent({ waitUntil })
     setWorkflowRuntimeConfig({ driver: "vercel" })
-    setWorkflowRuntimeRegistry({
+    setWorkflowRuntimeRegistry(vercelRegistry({
       welcome: async () => ({
         default: {
           run: async () => ({ inline: true }),
@@ -2461,14 +2462,12 @@ describe("workflow runtime", () => {
       other: async () => ({
         default: { run: async () => ({ inline: true }) },
       }),
-    })
+    }, { other: "durable-other", welcome: "durable-welcome" }))
 
     const pending = await unwrap(useWorkflow("welcome").start({ message: "hello" }))
     expect(pending).toMatchObject({ id: "wdk-1", provider: "vercel", status: "queued" })
-    expect(settlementTasks).toHaveLength(1)
     expect(waitUntil).not.toHaveBeenCalled()
-    await expect(settlementTasks[0]).resolves.toBeUndefined()
-    expect(runtime.start).toHaveBeenCalledWith(native, [{ name: "welcome", payload: { message: "hello" }, provider: "vercel" }])
+    expect(runtime.start).toHaveBeenCalledWith({ workflowId: "durable-welcome" }, [{ payload: { message: "hello" } }])
 
     status = "completed"
     await expect(unwrap(getWorkflowRun("welcome", run.runId))).resolves.toMatchObject({
@@ -2499,36 +2498,38 @@ describe("workflow runtime", () => {
     })
     expect(run.cancel).not.toHaveBeenCalled()
 
+    status = "running"
     await expect(unwrap(useWorkflow("welcome").cancel(run.runId))).resolves.toMatchObject({
       status: "cancelled",
     })
     expect(run.cancel).toHaveBeenCalledTimes(1)
   })
 
-  it.skip("rejects caller-assigned ids for Workflow DevKit entries (TODO(U5))", async () => {
+  it("rejects caller-assigned ids for Workflow DevKit entries", async () => {
     setVercelWorkflowRuntimeLoader(async () => ({
       getRun: vi.fn(),
+      listEvents: async () => [],
       listSteps: vi.fn(async () => []),
       resumeHook: vi.fn(),
       start: vi.fn(),
     }) as never)
     setWorkflowRuntimeConfig({ driver: "vercel" })
-    setWorkflowRuntimeRegistry({
+    setWorkflowRuntimeRegistry(vercelRegistry({
       welcome: async () => ({
         default: { run: async () => "inline" },
       }),
-    })
+    }, { welcome: "durable-welcome" }))
 
     expect(await useWorkflow("welcome").start({}, { id: "caller-id" })).toMatchObject([{
       code: "WORKFLOW_RUN_ID_UNSUPPORTED",
     }, undefined])
   })
 
-  it.skip.each([
+  it.each([
     { runStatus: "suspended", stepStatus: "waiting" },
     { runStatus: "constructor", stepStatus: "constructor" },
     { runStatus: "__proto__", stepStatus: "__proto__" },
-  ])("normalizes unrecognized Workflow DevKit states $runStatus and $stepStatus conservatively (TODO(U5))", async ({ runStatus, stepStatus }) => {
+  ])("normalizes unrecognized Workflow DevKit states $runStatus and $stepStatus conservatively", async ({ runStatus, stepStatus }) => {
     const run: VercelRun = {
       cancel: vi.fn(),
       completedAt: Promise.resolve(undefined),
@@ -2542,16 +2543,17 @@ describe("workflow runtime", () => {
     }
     setVercelWorkflowRuntimeLoader(async () => ({
       getRun: () => run,
+      listEvents: async () => [],
       listSteps: async () => [{ attempt: 1, status: stepStatus, stepId: "step-unknown", stepName: "wait" }],
       resumeHook: vi.fn(),
       start: vi.fn(async () => run),
     }))
     setWorkflowRuntimeConfig({ driver: "vercel" })
-    setWorkflowRuntimeRegistry({
+    setWorkflowRuntimeRegistry(vercelRegistry({
       welcome: async () => ({
         default: { run: async () => "inline" },
       }),
-    })
+    }, { welcome: "durable-welcome" }))
 
     await expect(unwrap(getWorkflowRun("welcome", run.runId))).resolves.toMatchObject({
       status: "unknown",
@@ -2559,7 +2561,7 @@ describe("workflow runtime", () => {
     })
   })
 
-  it.skip("does not inspect unavailable properties on missing Workflow DevKit runs (TODO(U5))", async () => {
+  it("does not inspect unavailable properties on missing Workflow DevKit runs", async () => {
     const run = {
       exists: Promise.resolve(false),
       get workflowName(): Promise<string> {
@@ -2568,21 +2570,21 @@ describe("workflow runtime", () => {
     } as VercelRun
     setVercelWorkflowRuntimeLoader(async () => ({
       getRun: () => run,
+      listEvents: async () => [],
       listSteps: vi.fn(),
       resumeHook: vi.fn(),
       start: vi.fn(),
     }) as never)
     setWorkflowRuntimeConfig({ driver: "vercel" })
-    setWorkflowRuntimeRegistry({
+    setWorkflowRuntimeRegistry(vercelRegistry({
       welcome: async () => ({ default: { run: async () => "inline" } }),
-    })
+    }, { welcome: "durable-welcome" }))
 
-    await expect(unwrap(getWorkflowRun("welcome", "missing"))).resolves.toEqual({ id: "missing", name: "welcome", provider: "vercel", status: "unknown" })
+    await expect(unwrap(getWorkflowRun("welcome", "missing"))).resolves.toEqual({ id: "missing", provider: "vercel", status: "unknown" })
     await expect(unwrap(useWorkflow("welcome").cancel("missing"))).resolves.toEqual({ id: "missing", provider: "vercel", status: "unknown" })
   })
 
-  it.skip("narrows malformed and hostile Vercel results at the provider boundary (TODO(U5))", async () => {
-    const native = Object.assign(async () => "native", { workflowId: "durable-welcome" })
+  it("narrows malformed and hostile Vercel results at the provider boundary", async () => {
     const createRun = (overrides: Record<string, unknown> = {}) => ({
       cancel: vi.fn(),
       completedAt: Promise.resolve(undefined),
@@ -2592,15 +2594,15 @@ describe("workflow runtime", () => {
       runId: "wdk-malformed",
       startedAt: Promise.resolve(undefined),
       status: Promise.resolve("pending"),
-      workflowName: Promise.resolve(native.workflowId),
+      workflowName: Promise.resolve("durable-welcome"),
       ...overrides,
     }) as VercelRun
     setWorkflowRuntimeConfig({ driver: "vercel" })
-    setWorkflowRuntimeRegistry({
+    setWorkflowRuntimeRegistry(vercelRegistry({
       welcome: async () => ({
         default: { run: async () => "inline" },
       }),
-    })
+    }, { welcome: "durable-welcome" }))
 
     const invalidRuns: [Record<string, unknown>, string][] = [
       [{ exists: Promise.resolve("yes") }, "existence state"],
@@ -2613,6 +2615,7 @@ describe("workflow runtime", () => {
     for (const [overrides, field] of invalidRuns) {
       setVercelWorkflowRuntimeLoader(async () => ({
         getRun: () => createRun(overrides),
+        listEvents: async () => [],
         listSteps: async () => [],
         resumeHook: vi.fn(),
         start: vi.fn(),
@@ -2639,6 +2642,7 @@ describe("workflow runtime", () => {
     for (const [steps, field] of invalidSteps) {
       setVercelWorkflowRuntimeLoader(async () => ({
         getRun: () => createRun(),
+        listEvents: async () => [],
         listSteps: async () => steps as never,
         resumeHook: vi.fn(),
         start: vi.fn(),
@@ -2649,6 +2653,7 @@ describe("workflow runtime", () => {
     const stepCause = new Error("provider-secret:step-result")
     setVercelWorkflowRuntimeLoader(async () => ({
       getRun: () => createRun(),
+      listEvents: async () => [],
       listSteps: async () => [new Proxy({}, { get: () => { throw stepCause } })] as never,
       resumeHook: vi.fn(),
       start: vi.fn(),
@@ -2660,6 +2665,7 @@ describe("workflow runtime", () => {
 
     setVercelWorkflowRuntimeLoader(async () => ({
       getRun: vi.fn(),
+      listEvents: async () => [],
       listSteps: vi.fn(),
       resumeHook: vi.fn(),
       start: async () => ({ runId: 42 }) as never,
@@ -2667,16 +2673,16 @@ describe("workflow runtime", () => {
     await expectInvalidProviderResult(useWorkflow("welcome").start({}), "start", "run ID")
   })
 
-  it.skip("reports a missing optional Vercel Workflow DevKit explicitly (TODO(U5))", async () => {
+  it("reports a missing optional Vercel Workflow DevKit explicitly", async () => {
     setVercelWorkflowRuntimeLoader(async () => {
       throw new Error("Cannot find package 'workflow'")
     })
     setWorkflowRuntimeConfig({ driver: "vercel" })
-    setWorkflowRuntimeRegistry({
+    setWorkflowRuntimeRegistry(vercelRegistry({
       welcome: async () => ({
         default: { run: async () => "inline" },
       }),
-    })
+    }, { welcome: "durable-welcome" }))
 
     await expect(getWorkflowRun("welcome", "missing-sdk")).rejects.toMatchObject({
       code: "VERCEL_WORKFLOW_SDK_LOAD_FAILED",
@@ -2684,15 +2690,15 @@ describe("workflow runtime", () => {
     })
   })
 
-  it.skip("preserves custom and abort errors from the Vercel runtime loader (TODO(U5))", async () => {
+  it("preserves custom and abort errors from the Vercel runtime loader", async () => {
     const custom = new ViteHubError("CUSTOM_RUNTIME_LOAD_FAILED", "Custom load failure.")
     const abort = new DOMException("cancelled", "AbortError")
     setWorkflowRuntimeConfig({ driver: "vercel" })
-    setWorkflowRuntimeRegistry({
+    setWorkflowRuntimeRegistry(vercelRegistry({
       welcome: async () => ({
         default: { run: async () => "inline" },
       }),
-    })
+    }, { welcome: "durable-welcome" }))
 
     setVercelWorkflowRuntimeLoader(async () => {
       throw custom
@@ -2705,8 +2711,7 @@ describe("workflow runtime", () => {
     await expect(getWorkflowRun("welcome", "abort")).rejects.toBe(abort)
   })
 
-  it.skip("narrows every Vercel provider operation at the public boundary (TODO(U5))", async () => {
-    const native = Object.assign(async () => "native", { workflowId: "durable-welcome" })
+  it("narrows every Vercel provider operation at the public boundary", async () => {
     const createRun = (cancel: () => Promise<void> = async () => {}) => ({
       cancel,
       completedAt: Promise.resolve(undefined),
@@ -2716,18 +2721,19 @@ describe("workflow runtime", () => {
       runId: "wdk-provider-failure",
       startedAt: Promise.resolve(undefined),
       status: Promise.resolve("pending"),
-      workflowName: Promise.resolve(native.workflowId),
+      workflowName: Promise.resolve("durable-welcome"),
     } satisfies VercelRun)
     setWorkflowRuntimeConfig({ driver: "vercel" })
-    setWorkflowRuntimeRegistry({
+    setWorkflowRuntimeRegistry(vercelRegistry({
       welcome: async () => ({
         default: { run: async () => "inline" },
       }),
-    })
+    }, { welcome: "durable-welcome" }))
 
     const getRunCause = Object.assign(new Error("provider-secret:get-run"), { status: 502 })
     setVercelWorkflowRuntimeLoader(async () => ({
       getRun: () => { throw getRunCause },
+      listEvents: async () => [],
       listSteps: vi.fn(),
       resumeHook: vi.fn(),
       start: vi.fn(),
@@ -2741,6 +2747,7 @@ describe("workflow runtime", () => {
     const listCause = new Error("provider-secret:list-steps")
     setVercelWorkflowRuntimeLoader(async () => ({
       getRun: () => createRun(),
+      listEvents: async () => [],
       listSteps: async () => { throw listCause },
       resumeHook: vi.fn(),
       start: vi.fn(),
@@ -2753,6 +2760,7 @@ describe("workflow runtime", () => {
     const startCause = new Error("provider-secret:start")
     setVercelWorkflowRuntimeLoader(async () => ({
       getRun: vi.fn(),
+      listEvents: async () => [],
       listSteps: vi.fn(),
       resumeHook: vi.fn(),
       start: async () => { throw startCause },
@@ -2765,7 +2773,8 @@ describe("workflow runtime", () => {
     const cancelCause = new Error("provider-secret:cancel")
     setVercelWorkflowRuntimeLoader(async () => ({
       getRun: () => createRun(async () => { throw cancelCause }),
-      listSteps: vi.fn(),
+      listEvents: async () => [],
+      listSteps: async () => [],
       resumeHook: vi.fn(),
       start: vi.fn(),
     }))
@@ -3331,7 +3340,7 @@ describe("Workflow input dispatch", () => {
     expect(onDispatch).toHaveBeenCalledTimes(fails ? 0 : 1)
   })
 
-  it.skip.each([false, true])("dispatches only after Vercel runtime loading: failure=%s (TODO(U5))", async (fails) => {
+  it.each([false, true])("dispatches only after Vercel runtime loading: failure=%s", async (fails) => {
     const onDispatch = vi.fn()
     const start = vi.fn(async () => {
       expect(onDispatch).toHaveBeenCalledOnce()
@@ -3340,12 +3349,12 @@ describe("Workflow input dispatch", () => {
     setVercelWorkflowRuntimeLoader(async () => {
       expect(onDispatch).not.toHaveBeenCalled()
       if (fails) throw new Error("runtime unavailable")
-      return { start, getRun: vi.fn(), listSteps: vi.fn(), resumeHook: vi.fn() }
+      return { start, getRun: vi.fn(), listEvents: vi.fn(), listSteps: vi.fn(), resumeHook: vi.fn() }
     })
     setWorkflowRuntimeConfig({ driver: "vercel" })
-    setWorkflowRuntimeRegistry({
+    setWorkflowRuntimeRegistry(vercelRegistry({
       "input-owner": async () => ({ default: { run: async () => "done" } }),
-    })
+    }, { "input-owner": "durable-input-owner" }))
     enterWorkflowRuntimeEvent({ onDispatch })
     if (fails) await expect(useWorkflow("input-owner").start()).rejects.toMatchObject({ code: "VERCEL_WORKFLOW_SDK_LOAD_FAILED" })
     else expect(await useWorkflow("input-owner").start()).toMatchObject([{ code: "WORKFLOW_PROVIDER_OPERATION_FAILED" }, undefined])
@@ -3353,7 +3362,7 @@ describe("Workflow input dispatch", () => {
     expect(onDispatch).toHaveBeenCalledTimes(fails ? 0 : 1)
   })
 
-  it.skip("dispatches before the inline fallback can execute (TODO(U5))", async () => {
+  it("dispatches before the inline fallback can execute", async () => {
     const onDispatch = vi.fn()
     setWorkflowRuntimeConfig({ driver: "vercel" })
     enterWorkflowRuntimeEvent({ onDispatch })

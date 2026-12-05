@@ -5,7 +5,8 @@ export interface ConformanceProbe {
   aborted: string[]
 }
 
-export const probe: ConformanceProbe = { stepRuns: {}, runStarts: {}, attempts: {}, aborted: [] }
+const store = globalThis as { __conformanceProbe?: ConformanceProbe }
+export const probe: ConformanceProbe = store.__conformanceProbe ??= { stepRuns: {}, runStarts: {}, attempts: {}, aborted: [] }
 
 export function resetProbe(): void {
   probe.stepRuns = {}

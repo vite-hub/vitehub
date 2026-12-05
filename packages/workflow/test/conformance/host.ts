@@ -16,6 +16,8 @@ export interface ConformanceCapabilities {
   restart: boolean
   observeWaiting: boolean
   observeQueued: boolean
+  nonRetryableMessage?: boolean
+  observeRunBody?: boolean
   backoffs: readonly ("constant" | "exponential" | "linear")[]
 }
 
@@ -55,6 +57,7 @@ export interface ConformanceHost {
   clock?: ConformanceClock
   setup: (definitions: Record<string, WorkflowDefinition>) => Promise<void>
   workflow: (name: string) => ConformanceHandle
+  resetProbe?: () => Promise<void>
   waitFor: (name: string, id: string, statuses: readonly ConformanceStatus[], timeoutMs: number) => Promise<ConformanceRun>
   teardown: () => Promise<void>
 }

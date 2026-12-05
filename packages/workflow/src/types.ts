@@ -10,8 +10,13 @@ export interface CloudflareWorkflowBinding<TPayload = unknown> {
 export interface CloudflareWorkflowInstance {
   id: string
   status: () => Promise<unknown>
+  /** Stops the instance at its next step boundary. */
+  pause: () => Promise<void>
+  /** Runs the instance again from the start and forgets its step results. */
+  restart: () => Promise<void>
+  resume: () => Promise<void>
   /** Sends an event that `step.waitForEvent()` of the instance waits for. */
-  sendEvent?: (event: { payload: unknown, type: string }) => Promise<void>
+  sendEvent: (event: { payload: unknown, type: string }) => Promise<void>
   /** Stops the instance. Cloudflare rejects the call when the instance has already finished. */
   terminate: () => Promise<void>
 }
@@ -465,8 +470,6 @@ export interface DiscoveredWorkflowDefinition {
   name: string
   source?: "agent-workflow" | "agent-workflow-recovery" | "inline" | "server-workflows" | "vite-suffix"
   sourceRootDir?: string
-  /** @deprecated Numbered step files were removed, so discovery never sets it. TODO(U5): remove it with its reads in `vite-build.ts`. */
-  steps?: string[]
 }
 
 /**

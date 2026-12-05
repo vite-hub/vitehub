@@ -7,22 +7,16 @@ import { getCloudflareWorkflowBindingName, isCloudflareInstanceNotFound } from "
 
 import { toCloudflareStartParams } from "./delay.ts"
 import { getWorkflowDevRecorder } from "./dev-recorder.ts"
-import { startEachWorkflowRun, unsupportedDriverOperation } from "./driver.ts"
+import { resolveDispatchObserver, startEachWorkflowRun, unsupportedDriverOperation } from "./driver.ts"
 import { createInlineWorkflowDriver } from "./inline.ts"
-import { cancelOpenWorkflowRun, getOpenWorkflowRun, runOpenWorkflow } from "./openworkflow.ts"
+import { cancelOpenWorkflowRun, getOpenWorkflowRun, restartOpenWorkflowRun, runOpenWorkflow, sendOpenWorkflowEvent } from "./openworkflow.ts"
 import { runWorkflowProviderOperation } from "./provider-operation.ts"
 import { toWorkflowRunError } from "./run-error.ts"
 import { getWorkflowRuntimeRegistry } from "./state.ts"
+import { createVercelDriver, getVercelWorkflowId } from "./vercel.ts"
 
-import type { CloudflareWorkflowBinding, CloudflareWorkflowInstance, ResolvedWorkflowOptions, WorkflowCapabilities, WorkflowDefinition, WorkflowRun, WorkflowRunStatus } from "../types.ts"
+import type { CloudflareWorkflowBinding, CloudflareWorkflowInstance, ResolvedWorkflowOptions, WorkflowCapabilities, WorkflowDefinition, WorkflowEvent, WorkflowRun, WorkflowRunStatus } from "../types.ts"
 import type { WorkflowDriverStartRequest, WorkflowRuntimeDriver } from "./driver.ts"
-
-function resolveDispatchObserver(event: unknown): (() => void) | undefined {
-  if (!event || typeof event !== "object") return undefined
-  const candidate: unknown = Object.hasOwn(event, "onDispatch") ? Reflect.get(event, "onDispatch") : undefined
-  // SAFETY: The runtime event member is callable and takes no provider data.
-  return typeof candidate === "function" ? candidate as () => void : undefined
-}
 
 function isDevelopmentServer(): boolean {
   if (getWorkflowDevRecorder()) return true
@@ -49,16 +43,16 @@ function isAgentTurn(definition: Pick<WorkflowDefinition, "internalAgentInvocati
 
 const cloudflareCapabilities: WorkflowCapabilities = Object.freeze({
   backoffs: Object.freeze(["constant", "linear", "exponential"] as const),
-  bufferedEvents: false,
+  bufferedEvents: true,
   cancel: true,
   concurrency: true,
   customId: true,
   delay: true,
   durable: true,
-  pause: false,
-  restart: false,
-  resume: false,
-  sendEvent: false,
+  pause: true,
+  restart: true,
+  resume: true,
+  sendEvent: true,
   startBatch: true,
 })
 
@@ -109,7 +103,11 @@ function cloudflareRunResult(metadata: unknown): unknown {
 
 function ownStatusError(metadata: unknown): unknown {
   if (typeof metadata !== "object" || metadata === null || !Object.hasOwn(metadata, "error")) return undefined
-  return Reflect.get(metadata, "error")
+  const error: unknown = Reflect.get(metadata, "error")
+  if (typeof error !== "object" || error === null) return error
+  const message: unknown = Reflect.get(error, "message")
+  const prefixed = typeof message === "string" ? /^([A-Za-z_$][\w$]*Error): ([\s\S]*)$/.exec(message) : null
+  return prefixed && Reflect.get(error, "name") === "Error" ? { ...error, message: prefixed[2], name: prefixed[1] } : error
 }
 
 function isCloudflareRejection(error: unknown): boolean {
@@ -151,11 +149,23 @@ async function readCloudflareRun(binding: CloudflareWorkflowBinding, id: string)
 
 const finishedRunStatuses: ReadonlySet<WorkflowRunStatus> = new Set(["cancelled", "completed", "failed"])
 
-async function cancelCloudflareRun(binding: CloudflareWorkflowBinding, id: string): Promise<WorkflowRun> {
+type CloudflareInstanceOperation = "cancel" | "pause" | "restart" | "resume" | "send-event"
+
+async function operateCloudflareRun(
+  binding: CloudflareWorkflowBinding,
+  id: string,
+  operation: CloudflareInstanceOperation,
+  act: (instance: CloudflareWorkflowInstance, status: WorkflowRunStatus) => (() => Promise<void>) | undefined,
+): Promise<WorkflowRun> {
   const { instance, run } = await readCloudflareRun(binding, id)
-  if (!instance || run.status === "unknown" || finishedRunStatuses.has(run.status)) return run
+  if (!instance || run.status === "unknown") {
+    if (operation === "cancel") return run
+    throw workflowErrorDiagnostics.WORKFLOW_RUN_NOT_FOUND({ run: id })
+  }
+  const call = act(instance, run.status)
+  if (!call) return run
   try {
-    await runWorkflowProviderOperation("cloudflare", "cancel", () => instance.terminate())
+    await runWorkflowProviderOperation("cloudflare", operation, call)
   }
   catch (error) {
     const latest = await readCloudflareRun(binding, id).catch(() => undefined)
@@ -163,6 +173,17 @@ async function cancelCloudflareRun(binding: CloudflareWorkflowBinding, id: strin
     throw error
   }
   return (await readCloudflareRun(binding, id)).run
+}
+
+async function cancelCloudflareRun(binding: CloudflareWorkflowBinding, id: string): Promise<WorkflowRun> {
+  return await operateCloudflareRun(binding, id, "cancel", (instance, status) => finishedRunStatuses.has(status) ? undefined : () => instance.terminate())
+}
+
+async function sendCloudflareEvent(binding: CloudflareWorkflowBinding, id: string, event: WorkflowEvent): Promise<void> {
+  const { instance, run } = await readCloudflareRun(binding, id)
+  if (!instance || run.status === "unknown") throw workflowErrorDiagnostics.WORKFLOW_RUN_NOT_FOUND({ run: id })
+  if (finishedRunStatuses.has(run.status)) throw workflowErrorDiagnostics.WORKFLOW_EVENT_NOT_WAITING({ run: id })
+  await runWorkflowProviderOperation("cloudflare", "send-event", () => instance.sendEvent({ payload: event.payload, type: event.type }))
 }
 
 function assertCloudflareRunIds(requests: Array<{ id: string }>): void {
@@ -223,21 +244,22 @@ async function createCloudflareRuns<TPayload>(binding: CloudflareWorkflowBinding
     : (await readCloudflareRun(binding, id)).run as WorkflowRun<TPayload>))
 }
 
-function createCloudflareDriver(config: ResolvedWorkflowOptions, binding: CloudflareWorkflowBinding): WorkflowRuntimeDriver {
+function createCloudflareDriver(binding: CloudflareWorkflowBinding): WorkflowRuntimeDriver {
   return {
     capabilities: cloudflareCapabilities,
     provider: "cloudflare",
     cancel: async ({ id }) => await cancelCloudflareRun(binding, id),
     get: async ({ id }) => (await readCloudflareRun(binding, id)).run,
-    pause: async () => unsupportedDriverOperation(config.driver, "pause"),
-    restart: async () => unsupportedDriverOperation(config.driver, "restart"),
-    resume: async () => unsupportedDriverOperation(config.driver, "resume"),
-    sendEvent: async () => unsupportedDriverOperation(config.driver, "send-event"),
+    pause: async ({ id }) => await operateCloudflareRun(binding, id, "pause", (instance, status) => finishedRunStatuses.has(status) || status === "paused" ? undefined : () => instance.pause()),
+    restart: async ({ id }) => await operateCloudflareRun(binding, id, "restart", instance => () => instance.restart()),
+    resume: async ({ id }) => await operateCloudflareRun(binding, id, "resume", (instance, status) => status === "paused" ? () => instance.resume() : undefined),
+    sendEvent: async ({ id }, event) => await sendCloudflareEvent(binding, id, event),
     start: async request => (await createCloudflareRuns(binding, [request]))[0]!,
     startBatch: async requests => await createCloudflareRuns(binding, requests),
   }
 }
 
+/** OpenWorkflow has no pause. It drops a signal that no run waits for, so `bufferedEvents` is off. */
 const openWorkflowCapabilities: WorkflowCapabilities = Object.freeze({
   backoffs: Object.freeze(["constant", "linear", "exponential"] as const),
   bufferedEvents: false,
@@ -247,9 +269,9 @@ const openWorkflowCapabilities: WorkflowCapabilities = Object.freeze({
   delay: true,
   durable: true,
   pause: false,
-  restart: false,
+  restart: true,
   resume: false,
-  sendEvent: false,
+  sendEvent: true,
   startBatch: true,
 })
 
@@ -260,9 +282,9 @@ function createOpenWorkflowDriver(config: ResolvedWorkflowOptions): WorkflowRunt
     cancel: async ({ id, name }) => await cancelOpenWorkflowRun(config, name, id),
     get: async ({ id, name }) => await getOpenWorkflowRun(config, name, id),
     pause: async () => unsupportedDriverOperation("openworkflow", "pause"),
-    restart: async () => unsupportedDriverOperation("openworkflow", "restart"),
+    restart: async ({ id, name }) => await restartOpenWorkflowRun(config, name, id),
     resume: async () => unsupportedDriverOperation("openworkflow", "resume"),
-    sendEvent: async () => unsupportedDriverOperation("openworkflow", "send-event"),
+    sendEvent: async ({ id, name }, event) => await sendOpenWorkflowEvent(config, name, id, event),
     start: async ({ customId, definition, id, name, payload, runtimeEvent, startAt }) => await runOpenWorkflow(config, name, payload, definition, customId ? { id } : {}, resolveDispatchObserver(runtimeEvent), startAt),
     startBatch: async requests => await startEachWorkflowRun(driver, requests),
   }
@@ -271,11 +293,7 @@ function createOpenWorkflowDriver(config: ResolvedWorkflowOptions): WorkflowRunt
 
 /**
  * The driver that runs the Workflow `name`. A Cloudflare app without the Workflows binding in `vite dev`, and a
- * Workflow that the OpenWorkflow worker did not discover, run inline.
- *
- * TODO(U3): Cloudflare `pause`, `resume`, `restart` and `sendEvent` through the instance API, then set their flags.
- * TODO(U4): OpenWorkflow `pause`, `resume`, `restart` and `sendEvent`, then set their flags.
- * TODO(U5): run discovered Workflows on Workflow DevKit. Until then, Vercel runs inline.
+ * Workflow that the OpenWorkflow worker or the Vercel build did not discover, run inline.
  */
 export function getWorkflowRuntimeDriver(
   config: ResolvedWorkflowOptions,
@@ -286,7 +304,7 @@ export function getWorkflowRuntimeDriver(
   if (config.driver === "cloudflare") {
     const recovery = Boolean(definition?.internalAgentInvocationRecovery ?? getWorkflowRuntimeRegistry()?.[name]?.internalAgentInvocationRecovery)
     const binding = resolveCloudflareBinding(runtimeEvent, config.binding, name, recovery)
-    return binding ? createCloudflareDriver(config, binding) : createInlineCloudflareDriver()
+    return binding ? createCloudflareDriver(binding) : createInlineCloudflareDriver()
   }
   if (config.driver === "openworkflow") {
     if (isDiscoveredWorkflow(name)) return createOpenWorkflowDriver(config)
@@ -294,6 +312,8 @@ export function getWorkflowRuntimeDriver(
     if (definition) warnInlineWorkflow(name, "OpenWorkflow workers")
     return createInlineWorkflowDriver(config.driver)
   }
+  const vercelWorkflowId = getVercelWorkflowId(name)
+  if (vercelWorkflowId) return createVercelDriver(vercelWorkflowId, resolveDispatchObserver(runtimeEvent))
   if (definition && !isAgentTurn(definition) && !isDiscoveredWorkflow(name) && !isDevelopmentServer()) warnInlineWorkflow(name, "Workflow DevKit")
   return createInlineWorkflowDriver(config.driver)
 }

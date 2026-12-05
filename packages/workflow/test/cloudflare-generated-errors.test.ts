@@ -140,7 +140,7 @@ describe("generated Cloudflare Workflow errors", () => {
     }
     else {
       expect(caught).toHaveBeenCalledExactlyOnceWith(converted)
-      if (boundary === "step") expect(step.do).toHaveBeenCalledWith("validate", { retries: { ...stepOptions.retries, backoff: "exponential" } }, expect.any(Function))
+      if (boundary === "step") expect(step.do).toHaveBeenCalledWith("validate", { retries: { backoff: "exponential", delay: 1000, limit: 2 } }, expect.any(Function))
     }
   })
 

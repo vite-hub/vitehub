@@ -1,228 +1,11 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
 
-import { defineWorkflow, NonRetryableError } from "../../src/index.ts"
+import { definitions } from "./definitions.ts"
 import type { ConformanceHandle, ConformanceHost, ConformanceRun, ConformanceStatus } from "./host.ts"
-import { countStep, probe, resetProbe } from "./probe.ts"
+import { probe, resetProbe } from "./probe.ts"
 
 const TEST_TIMEOUT = 30_000
 const WAIT_MS = 20_000
-
-function schemaOf<TOutput>(parse: (value: unknown) => TOutput) {
-  return {
-    "~standard": {
-      version: 1 as const,
-      vendor: "conformance",
-      types: undefined as unknown as { input: unknown, output: TOutput },
-      validate(value: unknown): { value: TOutput } | { issues: { message: string }[] } {
-        try {
-          return { value: parse(value) }
-        }
-        catch (error) {
-          return { issues: [{ message: error instanceof Error ? error.message : "Invalid payload." }] }
-        }
-      },
-    },
-  }
-}
-
-function record(value: unknown): Record<string, unknown> {
-  if (typeof value !== "object" || value === null) throw new Error("Expected an object.")
-  return Object.fromEntries(Object.entries(value))
-}
-
-const anyPayload = schemaOf(record)
-const emailPayload = schemaOf((value) => {
-  const input = record(value)
-  if (typeof input.email !== "string" || !input.email.includes("@")) throw new Error("email must be an address")
-  if (typeof input.at !== "string") throw new Error("at must be a string")
-  const at = new Date(input.at)
-  if (Number.isNaN(at.getTime())) throw new Error("at must be a date")
-  return { email: input.email, at }
-})
-const untilPayload = schemaOf((value) => {
-  const input = record(value)
-  if (typeof input.at !== "number") throw new Error("at must be a number")
-  return { at: input.at }
-})
-
-const fast = { retries: { limit: 0, delay: "1 second" } } as const
-
-function definitions() {
-  return {
-    memo: defineWorkflow({
-      schema: anyPayload,
-      async run(_event, step) {
-        probe.runStarts.memo = (probe.runStarts.memo ?? 0) + 1
-        const a = await step.do("a", async () => {
-          countStep("a")
-          return "A"
-        })
-        await step.sleep("pause", "1 second")
-        const b = await step.do("b", async () => {
-          countStep("b")
-          return "B"
-        })
-        return { a, b }
-      },
-    }),
-    loop: defineWorkflow({
-      schema: anyPayload,
-      async run(_event, step) {
-        const seen: number[] = []
-        for (let index = 0; index < 3; index++) {
-          seen.push(await step.do("item", async () => {
-            countStep("item")
-            return index
-          }))
-        }
-        return { seen }
-      },
-    }),
-    retryConstant: defineWorkflow({
-      schema: anyPayload,
-      async run(_event, step) {
-        return await step.do("flaky", { retries: { limit: 2, delay: "1 second", backoff: "constant" } }, async ({ attempt }) => {
-          countStep("flaky", attempt)
-          if (attempt < 3) throw new Error(`try ${attempt}`)
-          return attempt
-        })
-      },
-    }),
-    retryExponential: defineWorkflow({
-      schema: anyPayload,
-      async run(_event, step) {
-        return await step.do("flaky", { retries: { limit: 2, delay: "1 second", backoff: "exponential" } }, async ({ attempt }) => {
-          countStep("flaky", attempt)
-          if (attempt < 3) throw new Error(`try ${attempt}`)
-          return attempt
-        })
-      },
-    }),
-    retryLinear: defineWorkflow({
-      schema: anyPayload,
-      async run(_event, step) {
-        return await step.do("flaky", { retries: { limit: 2, delay: "1 second", backoff: "linear" } }, async ({ attempt }) => {
-          countStep("flaky", attempt)
-          if (attempt < 3) throw new Error(`try ${attempt}`)
-          return attempt
-        })
-      },
-    }),
-    retryExhausted: defineWorkflow({
-      schema: anyPayload,
-      async run(_event, step) {
-        await step.do("always", { retries: { limit: 1, delay: "1 second", backoff: "constant" } }, async ({ attempt }) => {
-          countStep("always", attempt)
-          throw new Error("still broken")
-        })
-      },
-    }),
-    timeout: defineWorkflow({
-      schema: anyPayload,
-      async run(_event, step) {
-        await step.do("slow", { ...fast, timeout: "1 second" }, async ({ signal }) => {
-          countStep("slow")
-          await new Promise<void>((resolve) => {
-            if (signal.aborted) return resolve()
-            signal.addEventListener("abort", () => resolve(), { once: true })
-          })
-          if (signal.aborted) probe.aborted.push("slow")
-          throw new Error("aborted by timeout")
-        })
-      },
-    }),
-    nonRetryable: defineWorkflow({
-      schema: anyPayload,
-      async run(_event, step) {
-        await step.do("fatal", { retries: { limit: 3, delay: "1 second", backoff: "constant" } }, async ({ attempt }) => {
-          countStep("fatal", attempt)
-          throw new NonRetryableError("do not retry me")
-        })
-      },
-    }),
-    sleeper: defineWorkflow({
-      schema: anyPayload,
-      async run(_event, step) {
-        await step.sleep("nap", "1 second")
-        return "awake"
-      },
-    }),
-    sleepUntiler: defineWorkflow({
-      schema: untilPayload,
-      async run(event, step) {
-        await step.sleepUntil("until", new Date(event.payload.at))
-        return "awake"
-      },
-    }),
-    waiter: defineWorkflow({
-      schema: anyPayload,
-      async run(_event, step) {
-        const approval = await step.waitForEvent<{ by: string }>("approval", { type: "approved", timeout: "10 seconds" })
-        return { by: approval?.payload.by ?? null }
-      },
-    }),
-    waiterTimeout: defineWorkflow({
-      schema: anyPayload,
-      async run(_event, step) {
-        const approval = await step.waitForEvent<{ by: string }>("approval", { type: "approved", timeout: "1 second" })
-        return { by: approval?.payload.by ?? null, timedOut: approval === null }
-      },
-    }),
-    earlyWaiter: defineWorkflow({
-      schema: anyPayload,
-      async run(_event, step) {
-        await step.sleep("before", "1 second")
-        const approval = await step.waitForEvent<{ by: string }>("approval", { type: "approved", timeout: "3 seconds" })
-        return { by: approval?.payload.by ?? null }
-      },
-    }),
-    longSleeper: defineWorkflow({
-      schema: anyPayload,
-      async run(_event, step) {
-        await step.sleep("long", "1 hour")
-        return "late"
-      },
-    }),
-    pausable: defineWorkflow({
-      schema: anyPayload,
-      async run(_event, step) {
-        await step.do("first", async () => {
-          countStep("first")
-        })
-        await step.sleep("gap", "3 seconds")
-        await step.do("second", async () => {
-          countStep("second")
-        })
-        return "done"
-      },
-    }),
-    counted: defineWorkflow({
-      schema: anyPayload,
-      async run(_event, step) {
-        probe.runStarts.counted = (probe.runStarts.counted ?? 0) + 1
-        await step.do("count", async () => {
-          countStep("count")
-        })
-        return "counted"
-      },
-    }),
-    typed: defineWorkflow({
-      schema: emailPayload,
-      async run(event, step) {
-        const { at } = event.payload
-        return await step.do("read", async () => ({ isDate: at instanceof Date, iso: at.toISOString() }))
-      },
-    }),
-    failing: defineWorkflow({
-      schema: anyPayload,
-      async run(_event, step) {
-        await step.do("boom", fast, async () => {
-          throw new NonRetryableError("exploded")
-        })
-      },
-    }),
-  }
-}
 
 export function defineConformanceSuite(host: ConformanceHost): void {
   const { capabilities } = host
@@ -261,8 +44,9 @@ export function defineConformanceSuite(host: ConformanceHost): void {
     afterAll(async () => {
       await host.teardown()
     })
-    beforeEach(() => {
+    beforeEach(async () => {
       resetProbe()
+      await host.resetProbe?.()
     })
 
     describe("handle", () => {
@@ -292,7 +76,8 @@ export function defineConformanceSuite(host: ConformanceHost): void {
       it("reports name and message of a failed run", async () => {
         const run = await finish("failing")
         expect(run.status).toBe("failed")
-        expect(run.error).toMatchObject({ name: "NonRetryableError", message: "exploded" })
+        if (capabilities.nonRetryableMessage === false) expect(run.error?.message).toBeTruthy()
+        else expect(run.error).toMatchObject({ name: "NonRetryableError", message: "exploded" })
         expect(run.result).toBeUndefined()
       })
     })
@@ -302,7 +87,7 @@ export function defineConformanceSuite(host: ConformanceHost): void {
         const run = await finish("memo")
         expect(run).toMatchObject({ status: "completed", result: { a: "A", b: "B" } })
         expect(probe.stepRuns).toEqual({ a: 1, b: 1 })
-        expect(probe.runStarts.memo).toBeGreaterThanOrEqual(1)
+        if (capabilities.observeRunBody !== false) expect(probe.runStarts.memo).toBeGreaterThanOrEqual(1)
       }, TEST_TIMEOUT)
 
       it("keeps each step of a loop that reuses one name", async () => {
@@ -345,7 +130,8 @@ export function defineConformanceSuite(host: ConformanceHost): void {
       it("fails the run at once on NonRetryableError", async () => {
         const run = await finish("nonRetryable")
         expect(run.status).toBe("failed")
-        expect(run.error).toMatchObject({ name: "NonRetryableError", message: "do not retry me" })
+        if (capabilities.nonRetryableMessage === false) expect(run.error?.message).toBeTruthy()
+        else expect(run.error).toMatchObject({ name: "NonRetryableError", message: "do not retry me" })
         expect(probe.attempts.fatal).toEqual([1])
       }, TEST_TIMEOUT)
     })

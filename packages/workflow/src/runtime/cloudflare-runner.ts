@@ -6,11 +6,11 @@ import { getCloudflareWorkflowBindingName } from "../integrations/cloudflare.ts"
 
 import { createCloudflareConcurrencySlots } from "./cloudflare-concurrency-counter.ts"
 import { fromCloudflareStartParams } from "./delay.ts"
-import { resolveWorkflowStepOptions, runSerializedWorkflowHandler } from "./execute.ts"
+import { resolveWorkflowStepOptions, runSerializedWorkflowHandler, toDurationMilliseconds } from "./execute.ts"
 import { emitWorkflowFailed } from "./run-failed.ts"
 import { loadWorkflowDefinition, runWithWorkflowRuntimeEvent, setWorkflowRuntimeConfig, setWorkflowRuntimeRegistry } from "./state.ts"
 
-import type { ResolvedWorkflowOptions, ResolvedWorkflowStepOptions, WorkflowDefinitionRegistry, WorkflowProviderStep } from "../types.ts"
+import type { ResolvedWorkflowOptions, ResolvedWorkflowStepOptions, WorkflowDefinitionRegistry, WorkflowDuration, WorkflowProviderStep } from "../types.ts"
 import { workflowErrorDiagnostics } from "../error-diagnostics.ts"
 import { isNonRetryableError } from "../errors.ts"
 
@@ -18,18 +18,31 @@ export interface CloudflareWorkflowEvent {
   id?: string
   instanceId?: string
   payload?: unknown
+  timestamp?: Date | number | string
+}
+
+/** The options of a native `step.do()`. They have the fields of ViteHub step options, with durations in milliseconds. */
+export interface CloudflareStepConfig {
+  retries: { backoff: "constant" | "exponential" | "linear", delay: number, limit: number }
+  timeout?: number
+}
+
+/** The event that a native `step.waitForEvent()` returns. */
+export interface CloudflareReceivedEvent {
+  payload?: unknown
+  timestamp?: Date | number | string
+  type?: string
 }
 
 /**
- * The `step` of a Cloudflare Workflow.
- *
- * TODO(U3): pass the native attempt number to `step.do()`, and map `waitForEvent()` with its timeout and event types.
+ * The native `step` of a Cloudflare `WorkflowEntrypoint`. The wrapper below maps the ViteHub step options onto it.
+ * `context.attempt` counts the attempts of a step from 1.
  */
 export interface CloudflareWorkflowStep {
-  do?: <TResult>(name: string, options: ResolvedWorkflowStepOptions, run: () => Promise<TResult>) => Promise<TResult>
+  do?: <TResult>(name: string, config: CloudflareStepConfig, run: (context?: { attempt?: number }) => Promise<TResult>) => Promise<TResult>
   sleep?: (name: string, milliseconds: number) => Promise<void>
   sleepUntil?: (name: string, date: Date) => Promise<void>
-  waitForEvent?: (name: string, options: { timeout?: string, type: string }) => Promise<{ payload?: unknown }>
+  waitForEvent?: (name: string, options: { timeout: number, type: string }) => Promise<CloudflareReceivedEvent>
 }
 
 export interface RunCloudflareWorkflowOptions {
@@ -54,6 +67,29 @@ function translateNonRetryableError(
   return translated
 }
 
+const maxWaitMilliseconds = 365 * 86_400_000
+
+function isCloudflareTimeout(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false
+  const name: unknown = Reflect.get(error, "name")
+  const message: unknown = Reflect.get(error, "message")
+  return name === "WorkflowTimeoutError" || (typeof message === "string" && message.startsWith("WorkflowTimeoutError"))
+}
+
+function toMilliseconds(value: WorkflowDuration): number {
+  // SAFETY: `resolveWorkflowStepOptions` accepted the durations of the options before they reach this function.
+  return toDurationMilliseconds(value)!
+}
+
+const nativeTimeoutMarginMilliseconds = 1000
+
+function toCloudflareStepConfig({ retries, timeout }: ResolvedWorkflowStepOptions): CloudflareStepConfig {
+  return {
+    retries: { backoff: retries.backoff, delay: toMilliseconds(retries.delay), limit: retries.limit },
+    ...(timeout === undefined ? {} : { timeout: toMilliseconds(timeout) + nativeTimeoutMarginMilliseconds }),
+  }
+}
+
 function wrapCloudflareWorkflowStep(
   step: CloudflareWorkflowStep | undefined,
   createNonRetryableError: RunCloudflareWorkflowOptions["createNonRetryableError"],
@@ -61,12 +97,15 @@ function wrapCloudflareWorkflowStep(
   runtimeEvent: () => unknown,
 ): WorkflowProviderStep | undefined {
   if (!step?.do || !step.sleep) return undefined
-  const sleep = step.sleep
+  const { sleep } = step
+  const native = step.do
   return {
     async do<TResult>(name: string, options: ResolvedWorkflowStepOptions, run: (attempt: number) => Promise<TResult>): Promise<TResult> {
-      return await step.do!(name, options, async () => await runWithActiveCloudflareEnv(env, async () => await runWithWorkflowRuntimeEvent(runtimeEvent(), async () => {
+      let calls = 0
+      return await native(name, toCloudflareStepConfig(options), async context => await runWithActiveCloudflareEnv(env, async () => await runWithWorkflowRuntimeEvent(runtimeEvent(), async () => {
+        calls++
         try {
-          return await run(1)
+          return await run(typeof context?.attempt === "number" ? context.attempt : calls)
         }
         catch (error) {
           throw translateNonRetryableError(error, createNonRetryableError)
@@ -74,7 +113,22 @@ function wrapCloudflareWorkflowStep(
       })))
     },
     sleep: async (name: string, milliseconds: number) => await sleep(name, milliseconds),
-    ...(step.sleepUntil ? { sleepUntil: async (name: string, date: Date) => await step.sleepUntil!(name, date) } : {}),
+    sleepUntil: async (name: string, date: Date) => date.getTime() > Date.now() && step.sleepUntil ? await step.sleepUntil(name, date) : await sleep(name, 0),
+    ...(step.waitForEvent
+      ? {
+          async waitForEvent(name: string, { timeout, type }: { timeout?: number, type?: string }) {
+            if (!type) throw workflowErrorDiagnostics.WORKFLOW_STEP_INVALID({ method: "waitForEvent", reason: "needs `type` on Cloudflare, because Cloudflare matches each event to a wait by its type." })
+            try {
+              const event = await step.waitForEvent!(name, { timeout: timeout ?? maxWaitMilliseconds, type })
+              return { payload: event.payload, timestamp: new Date(event.timestamp ?? Date.now()), type: event.type ?? type }
+            }
+            catch (error) {
+              if (isCloudflareTimeout(error)) return null
+              throw error
+            }
+          },
+        }
+      : {}),
   }
 }
 
@@ -93,11 +147,13 @@ export async function runCloudflareWorkflow({ config, createNonRetryableError, e
 
     const { payload, startAt } = fromCloudflareStartParams(event?.payload)
     if (startAt !== undefined) {
-      if (!step?.sleepUntil) throw createWorkflowError({ code: "WORKFLOW_OPERATION_UNSUPPORTED", details: { operation: "delay", provider: "cloudflare" } })
-      await step.sleepUntil("vitehub-delay", new Date(startAt))
+      if (!providerStep?.sleepUntil) throw createWorkflowError({ code: "WORKFLOW_OPERATION_UNSUPPORTED", details: { operation: "delay", provider: "cloudflare" } })
+      await providerStep.sleepUntil("vitehub-delay", new Date(startAt))
     }
 
     const id = event?.instanceId || event?.id
+    const created = event?.timestamp === undefined ? undefined : new Date(event.timestamp)
+    const timestamp = created && Number.isFinite(created.getTime()) ? created : undefined
     const binding = (config && config.driver === "cloudflare" && config.binding) || getCloudflareWorkflowBindingName(name)
     const slots = definition.concurrency === undefined || !providerStep?.do ? undefined : createCloudflareConcurrencySlots(env, name, id, binding)
     try {
@@ -108,6 +164,7 @@ export async function runCloudflareWorkflow({ config, createNonRetryableError, e
         provider: "cloudflare",
         ...(slots ? { slots } : {}),
         step: providerStep,
+        ...(timestamp ? { timestamp } : {}),
       }, definition))
     }
     catch (error) {
