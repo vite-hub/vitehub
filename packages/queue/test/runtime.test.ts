@@ -937,7 +937,6 @@ describe("cloudflare queue runtime", () => {
     })
 
     it.each([
-      ["QUEUE_RETRY_EXHAUSTED", { delay: "1m" }, 4],
       ["QUEUE_RETRY_DELAY_TOO_LONG", { delay: "2h" }, 1],
       ["QUEUE_RETRY_DELAY_TOO_LONG", { delay: 3601 }, 1],
     ] as const)("fails the job with %s for %j in attempt %s", async (code, options, attempts) => {
@@ -947,6 +946,37 @@ describe("cloudflare queue runtime", () => {
       expect(onError).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ code }), expect.anything(), expect.anything())
       expect(message.ack).toHaveBeenCalledOnce()
       expect(message.retry).not.toHaveBeenCalled()
+    })
+
+    it("reports exhausted retries and leaves the message to Cloudflare", async () => {
+      const report = vi.spyOn(console, "error").mockImplementation(() => {})
+      const onError = vi.fn()
+      const definition: QueueDefinition = { onError, retries: { limit: 1 }, handler: ({ retry }) => retry({ delay: "1m" }) }
+      const first = await deliver(definition)
+      const last = await deliver(definition, 2)
+
+      expect(first.retry).toHaveBeenCalledExactlyOnceWith({ delaySeconds: 60 })
+      expect(last.ack).not.toHaveBeenCalled()
+      expect(last.retry).toHaveBeenCalledExactlyOnceWith()
+      expect(onError).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ code: "QUEUE_RETRY_EXHAUSTED" }), last, expect.anything())
+      expect(report).toHaveBeenCalledExactlyOnceWith(expect.any(String), expect.objectContaining({
+        error: expect.objectContaining({ code: "QUEUE_RETRY_EXHAUSTED" }), retryable: false,
+      }))
+    })
+
+    it("honors explicit acknowledgement of exhausted retries", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => {})
+      const message = await deliver({ onError: () => "ack", retries: { limit: 0 }, handler: ({ retry }) => retry({ delay: 0 }) })
+      expect(message.ack).toHaveBeenCalledOnce()
+      expect(message.retry).not.toHaveBeenCalled()
+    })
+
+    it("acknowledges a successful handler without serializing its result", async () => {
+      const report = vi.spyOn(console, "error").mockImplementation(() => {})
+      const message = await deliver({ handler: () => 1n })
+      expect(message.ack).toHaveBeenCalledOnce()
+      expect(message.retry).not.toHaveBeenCalled()
+      expect(report).not.toHaveBeenCalled()
     })
 
     it("fails a message whose handler returns a failed HTTP status", async () => {

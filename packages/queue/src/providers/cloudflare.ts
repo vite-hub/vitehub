@@ -1,6 +1,6 @@
 import { readQueueTimes } from "../duration.ts"
 import { normalizeQueueEnqueueInput } from "../enqueue.ts"
-import { normalizePublicQueueIdentifier, queueBatchOptionsError, queueProviderResult, queueRemovedOptionsError, queueUnsupportedOptionsError } from "../errors.ts"
+import { isQueueError, normalizePublicQueueIdentifier, queueBatchOptionsError, queueProviderResult, queueRemovedOptionsError, queueUnsupportedOptionsError } from "../errors.ts"
 import { queueErrorDiagnostics } from "../error-diagnostics.ts"
 import { getCloudflareQueueDefinitionName } from "../integrations/cloudflare.ts"
 import { isNonRetryableQueueError, reportQueueDeliveryError } from "../internal/delivery-error.ts"
@@ -96,7 +96,11 @@ export function createCloudflareQueueBatchHandler<TPayload = unknown>(options: C
             }
           }
           try {
-            resolveAction(action, message, isNonRetryableQueueError(error) ? "ack" : "retry", retries)
+            if (action === undefined && isQueueError(error, ["QUEUE_RETRY_EXHAUSTED"])) {
+              message.retry()
+            } else {
+              resolveAction(action, message, isNonRetryableQueueError(error) ? "ack" : "retry", retries)
+            }
           }
           catch (actionError) {
             reportQueueDeliveryError(actionError, reportContext)

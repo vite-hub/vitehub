@@ -89,7 +89,7 @@ export default defineQueue<{ url: string }>({
 
 `delay` is a number of seconds or a duration such as `'5m'`. ViteHub ignores the handler's result and runs the job again after the delay. The attempt counts against `retries.limit`, so the next attempt has a higher `job.attempts`. This is not an error: ViteHub logs no delivery error, and `onError` and `callbackOptions.retry` do not run.
 
-- In the last attempt, `job.retry()` fails the job with [`QUEUE_RETRY_EXHAUSTED`](/docs/queue/diagnostics/queue_retry_exhausted). The provider handles it like other [Queue errors that a retry cannot fix](/docs/queue/limits-and-errors#errors-in-a-queue-handler).
+- In the last attempt, `job.retry()` fails the job with [`QUEUE_RETRY_EXHAUSTED`](/docs/queue/diagnostics/queue_retry_exhausted). On Cloudflare, ViteHub leaves the message to Cloudflare's retry limit so it can reach a configured dead-letter queue, unless `onError` overrides the action. Other providers handle it like other [Queue errors that a retry cannot fix](/docs/queue/limits-and-errors#errors-in-a-queue-handler).
 - The longest delay is 1 hour, because that is the longest wait on Vercel. A longer delay throws [`QUEUE_RETRY_DELAY_TOO_LONG`](/docs/queue/diagnostics/queue_retry_delay_too_long). To wait longer, call `job.retry()` again in the next attempt.
 
 Cloudflare retries the message with `message.retry({ delaySeconds })`. Vercel changes the visibility of the message, and waits less when the message expires sooner. Local and postgres keep the job with its next run time.
@@ -100,7 +100,7 @@ Providers can retry a failed delivery, so a handler must be safe to run again af
 
 | Provider | Default | Override |
 | --- | --- | --- |
-| Cloudflare | Success acknowledges the message. Failure retries after the `retries` delay, except for [Queue errors that a retry cannot fix](/docs/queue/limits-and-errors#errors-in-a-queue-handler). | Return `'ack'`, `'retry'`, or `{ retry: { delay: '30s' } }` from `onError`, or `void` for the default. |
+| Cloudflare | Success acknowledges the message. Failure retries after the `retries` delay, except for [Queue errors that a retry cannot fix](/docs/queue/limits-and-errors#errors-in-a-queue-handler). For `QUEUE_RETRY_EXHAUSTED`, Cloudflare handles the final delivery. | Return `'ack'`, `'retry'`, or `{ retry: { delay: '30s' } }` from `onError`, or `void` for the default. |
 | Local and postgres | Success removes the job. Failure runs it again after the `retries` delay. After the last retry, or a [Queue error that a retry cannot fix](/docs/queue/limits-and-errors#errors-in-a-queue-handler), it becomes a dead job. | None. No `onError` or `callbackOptions.retry`. |
 | Vercel | When the callback returns `undefined`, ViteHub retries after the `retries` delay. It acknowledges the job after the last attempt and for [Queue errors that a retry cannot fix](/docs/queue/limits-and-errors#errors-in-a-queue-handler). Redeliveries over the limit do not run the handler. | Return a directive from `callbackOptions.retry` while retries remain, or `void` for the default. A directive cannot extend the attempt limit. |
 
