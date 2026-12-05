@@ -4,6 +4,7 @@ import { queueErrorDiagnostics } from "../error-diagnostics.ts"
 import { isNonRetryableQueueError, reportQueueDeliveryError } from "../internal/delivery-error.ts"
 import { queueRetryPolicy } from "../internal/retries.ts"
 import { runQueueJob } from "../internal/run-handler.ts"
+import { QueueRetryLater } from "../internal/retry-later.ts"
 
 import { loadQueueClient } from "./client.ts"
 
@@ -29,12 +30,13 @@ function createVercelJobHandler(name: string, definition: QueueDefinition, limit
     const meta = vercelDeliveryMetadata(metadata)
     const attempts = meta?.deliveryCount ?? 1
     if (attempts > limit + 1) return
-    await runQueueJob(definition, {
+    const retryLater = await runQueueJob(definition, {
       attempts,
       id: meta?.messageId ?? "vercel-message",
       metadata,
       payload,
     }, name)
+    if (retryLater) throw retryLater
   }
 }
 
@@ -45,6 +47,12 @@ function createVercelCallbackOptions(name: string, definition: QueueDefinition, 
     ...options,
     retry(error, metadata) {
       const meta = vercelDeliveryMetadata(metadata)
+      const remainingSeconds = meta?.expiresAt
+        ? Math.floor((meta.expiresAt.getTime() - Date.now()) / 1000) - 1
+        : vercelMaxRetryDelaySeconds
+      if (error instanceof QueueRetryLater) {
+        return remainingSeconds < 0 ? { acknowledge: true } : { afterSeconds: Math.min(error.delaySeconds, remainingSeconds) }
+      }
       const attempts = Math.max(1, meta?.deliveryCount ?? 1)
       reportQueueDeliveryError(error, {
         attempts,
@@ -63,9 +71,6 @@ function createVercelCallbackOptions(name: string, definition: QueueDefinition, 
       if (isNonRetryableQueueError(error)) {
         return { acknowledge: true }
       }
-      const remainingSeconds = meta?.expiresAt
-        ? Math.floor((meta.expiresAt.getTime() - Date.now()) / 1000) - 1
-        : vercelMaxRetryDelaySeconds
       if (remainingSeconds < 0) return { acknowledge: true }
       return { afterSeconds: Math.min(Math.ceil(retries.delayMs(attempts) / 1000), vercelMaxRetryDelaySeconds, remainingSeconds) }
     },

@@ -511,6 +511,15 @@ describe("database.migrateOnStart", () => {
     }
   })
 
+  it("shares the Databases with the Node copy in vite dev before the first migration exists", async () => {
+    const root = await createProject()
+    const plugin = hubDatabaseVite()
+    const nitroOptions: Parameters<typeof plugin.nitro.setup>[0]["options"] = { dev: true, output: { serverDir: join(root, ".output/server") }, preset: "node-server" }
+    plugin.nitro.setup({ hooks: { hook: () => {} }, options: nitroOptions })
+    await (plugin.configResolved as (config: unknown) => Promise<void>)({ plugins: [], root })
+    expect(nitroOptions.plugins).toEqual([normalizePath(join(root, ".vitehub/nitro/database/dev-registry.mjs"))])
+  })
+
   it.each(["bun", "static"])("rejects the explicit Nuxt preset %s", async (preset) => {
     const root = await createProject()
     await writeMigrations(root, [init])
