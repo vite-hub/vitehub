@@ -18,7 +18,7 @@ function requestEvent() {
 beforeEach(async () => {
   await mode.reset()
   setWorkflowRuntimeConfig({ driver: "openworkflow" })
-  setWorkflowRuntimeRegistry({ onboarding: async () => ({ handler: vi.fn() }) })
+  setWorkflowRuntimeRegistry({ digest: async () => ({ handler: vi.fn() }), onboarding: async () => ({ handler: vi.fn() }) })
 })
 
 afterAll(async () => {
