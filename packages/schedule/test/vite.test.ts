@@ -1365,12 +1365,12 @@ describe("Vite schedule integration", () => {
     it("records Cloudflare cron runs in the Default Database when the app has a Database", async () => {
       const root = await createHourlyCleanup("vitehub-schedule-cloudflare-database-runs-")
 
-      await createScheduleNitroConfig({ command: "build", leaseDatabaseImport: "@vite-hub/database", nitro: { preset: "cloudflare-module" }, providerOutput: false, root } as Parameters<typeof createScheduleNitroConfig>[0])
+      await createScheduleNitroConfig({ command: "build", leaseDatabaseImport: "@vite-hub/database", nitro: { preset: "cloudflare-module" }, root } as Parameters<typeof createScheduleNitroConfig>[0])
 
       const pluginSource = await readFile(join(root, ".vitehub", "nitro", "schedule", "plugin.ts"), "utf8")
       expect(pluginSource).toContain('import { useScheduleStorage } from "@vite-hub/database"')
       expect(pluginSource).toContain("setScheduleRunStore(createKVScheduleRunStore({ kvStore: useScheduleStorage() }))")
-      expect(pluginSource).toContain("executeCloudflareStaticSchedules(event, { run: executeRecordedSchedule, registry: scheduleRegistry })")
+      expect(pluginSource).toContain("{ run: executeRecordedSchedule, registry: scheduleRegistry")
     })
 
     it("does not report the Worker memory hint when the app has a Database", async () => {

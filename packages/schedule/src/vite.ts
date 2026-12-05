@@ -385,7 +385,6 @@ function renderNitroSchedulePlugin(options: RenderNitroSchedulePluginOptions): s
   const memoryStores = processRuntime && options.memoryProcessStores
   const runStoreFactory = memoryStores ? "createMemoryScheduleRunStore" : "createKVScheduleRunStore"
   const startedStoreFactory = memoryStores ? "createMemoryStartedScheduleStore" : "createKVStartedScheduleStore"
-  // A Cloudflare Worker has no process to keep runs, so a Default Database keeps them.
   const databaseRuns = providerWake && !processRuntime && options.leaseDatabaseImport !== undefined
   return [
     "import { definePlugin } from 'nitro'",
