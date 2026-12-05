@@ -55,6 +55,7 @@ select different providers. The Nitro and UnJS column describes generic Nitro ou
 | Comments | Database | Database | Database + libSQL / D1 / Postgres | Database + libSQL / D1 / Postgres | Database + libSQL / D1 / Postgres | Host database | Database |
 | Connections | Database | Database | Database + libSQL / D1 / Postgres | Database + libSQL / D1 / Postgres | Database + libSQL / D1 / Postgres | Host database | Database |
 | Console | Nitro | Nitro | Nitro | Nitro | Nitro | Nitro routes | Nitro |
+| Content | Database | Database | Database + libSQL / D1 / Postgres | Database + libSQL / D1 / Postgres + GitHub | Database + libSQL / D1 / Postgres + GitHub + S3 | Host database + Blob | Database |
 | Env | Nitro | Nitro | Nitro | Nitro | Nitro | Nitro runtime | Nitro |
 | I18n | Nitro 3 | Nitro 3 | Nitro 3 | Nitro 3 | Nitro 3 | Nitro 3 | Nitro 3 |
 | MCP server | Nitro | Nitro | Nitro | Nitro | Nitro | Nitro route | Nitro |

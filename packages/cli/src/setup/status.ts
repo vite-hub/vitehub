@@ -85,10 +85,11 @@ function readEnabled(project: SetupProject, id: FeatureId, withoutDefinitions: R
   const config = project.config
   if (!config || (!config.ok && config.reason === "no-vitehub")) return { enabled: "off", reason: "default" }
   if (!config.ok) return { enabled: "unknown", reason: "config" }
-  const value = config.site.keys[id]
+  const hasKey = features[id].configKey !== false
+  const value = hasKey ? config.site.keys[id] : undefined
   if (value?.kind === "expression") return { enabled: "unknown", reason: "config" }
   if (value) return { enabled: value.value === false ? "off" : "on", reason: "config" }
-  if (config.site.spread) return { enabled: "unknown", reason: "config" }
+  if (hasKey && config.site.spread) return { enabled: "unknown", reason: "config" }
   if (features[id].enabledByDefault) return { enabled: "on", reason: "default" }
   if (withoutDefinitions?.has(id)) return { enabled: "off", reason: "default" }
   const discovery = features[id].enabledByDiscovery

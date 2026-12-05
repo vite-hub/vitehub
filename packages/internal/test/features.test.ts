@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest"
 import type { ViteHubHost } from "../src/deployment.ts"
 import { resolveDeploymentPlan } from "../src/deployment.ts"
 import type { FeatureId } from "../src/features.ts"
-import { featureHosts, featureIds, featurePackages, features, featureSupport, impliedFeatures, installSpecifier, isOwnerCheckedPackage } from "../src/features.ts"
+import { featureConfigKeys, featureHosts, featureIds, featurePackages, features, featureSupport, impliedFeatures, installSpecifier, isOwnerCheckedPackage } from "../src/features.ts"
 
 interface OwnerManifest {
   peerDependencies: Record<string, string>
@@ -120,6 +120,18 @@ describe("feature catalog", () => {
     for (const id of featureIds) {
       for (const implication of features[id].implies) expect(featureIds as readonly FeatureId[]).toContain(implication.feature)
     }
+  })
+
+  it("lists Content as the only feature without a vitehub() key", () => {
+    expect(featureIds.filter(id => !featureConfigKeys.includes(id))).toEqual(["content"])
+    expect(featureConfigKeys).toHaveLength(featureIds.length - 1)
+    expect(features.content.enabledByDiscovery).toEqual(["content.ts", "content.mts", "content.js", "content.mjs", "content.cts", "content.cjs"])
+  })
+
+  it("installs the CMS packages and turns on Database, Workspace, and Blob for Content", () => {
+    expect(featurePackages("content", undefined, "node")).toEqual(["@vite-hub/content", "@vite-hub/cms", "zod"])
+    expect(impliedFeatures(["content"])).toEqual(["database", "workspace", "blob"])
+    expect(impliedFeatures(["content"], ["database"])).toEqual(["workspace", "blob"])
   })
 
   it("turns on only Env by default", () => {

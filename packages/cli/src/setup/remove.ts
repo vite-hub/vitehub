@@ -199,9 +199,10 @@ export async function planSetupRemove(project: SetupProject, args: SetupRemoveAr
         }
       }
     }
-    edits.set(id, { key: id, op: "set", value: false })
+    if (features[id].configKey !== false) edits.set(id, { key: id, op: "set", value: false })
   }
-  const after = simulate([...edits.values()])
+  const unkeyed = new Set(args.features.filter(id => features[id].configKey === false))
+  const after = simulate([...edits.values()], unkeyed.size ? unkeyed : undefined)
 
   const turnedOff = featureIds.filter(id => enabled(status, id).enabled === "on" && enabled(after.status, id).enabled !== "on")
   const needsDirectories = [...args.features, ...turnedOff].some(id => enabled(status, id).enabled !== "off" && (features[id].definition || features[id].enabledByDiscovery))
@@ -235,7 +236,10 @@ export async function planSetupRemove(project: SetupProject, args: SetupRemoveAr
     for (const directory of directories) {
       const folder = join(directory, relative("server", starter.dir))
       if (!existsSync(folder)) continue
-      for (const file of listMatchingFiles(folder, () => true)) {
+      const found = starter.named === false
+        ? starter.conflicts("").map(other => join(directory, relative("server", other))).filter(existsSync)
+        : listMatchingFiles(folder, () => true)
+      for (const file of found) {
         const path = relative(project.root, file)
         const content = await readFile(file, "utf8")
         if (isStarter(starter, join("server", relative(directory, file)), content)) {
