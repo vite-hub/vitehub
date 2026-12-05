@@ -8,7 +8,7 @@ const spec: CodeResultSpec = {
   "files": [
     {
       "path": "server/api/onboard.post.ts",
-      "code": "import { defineEventHandler, readBody } from 'nitro/h3'\nimport { startWorkflow } from 'vite-hub/workflow'\n\n// Start a run and return its id at once\nexport default defineEventHandler(async (event) => {\n  const body = await readBody<{ email: string }>(event)\n  if (!body) return new Response('Missing body', { status: 400 })\n  const [error, run] = await startWorkflow('onboard-user', body)\n  if (error) throw error\n  return run\n})"
+      "code": "import { defineEventHandler, readBody } from 'vite-hub/server'\nimport { startWorkflow } from 'vite-hub/workflow'\n\n// Start a run and return its id at once\nexport default defineEventHandler(async (event) => {\n  const body = await readBody<{ email: string }>(event)\n  if (!body) return new Response('Missing body', { status: 400 })\n  const [error, run] = await startWorkflow('onboard-user', body)\n  if (error) throw error\n  return run\n})"
     },
     {
       "path": "server/workflows/onboard-user/01.create-user.ts",

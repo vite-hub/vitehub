@@ -221,7 +221,7 @@ Put one `defineMcpHooks()` default export in `server/mcp.ts`. The server calls i
 
 ```ts [server/mcp.ts]
 import { defineMcpHooks } from 'vite-hub/mcp'
-import { HTTPError } from 'nitro/h3'
+import { HTTPError } from 'vite-hub/server'
 
 const members = new Map([['user-1', { teamId: 'core' }]])
 const findMember = async (userId: string) => members.get(userId)
@@ -275,5 +275,5 @@ The server calls `verifyToken` only when `auth` is on and the bearer token is no
 | --- | --- |
 | `vite-hub/mcp` | `defineMcpTool()`, `defineMcpPrompt()`, `defineMcpResource()`, `defineMcpHooks()`, and their types. |
 | `vite-hub/mcp/agent` | `appMcp()`, which gives an Agent the app's own tools in process, with the Invoker as the caller. See [Call the app MCP server](/docs/agents/capabilities/mcp#call-the-app-mcp-server). |
-| `@vite-hub/mcp/vite` | `hubMcp()`, the Vite plugin that `vitehub({ mcp })` adds, and `discoverMcpTools()`. |
+| `@vite-hub/mcp/vite` | The Vite plugin that `vitehub({ mcp })` adds, for `vitehub()` and library authors, and `discoverMcpTools()`. |
 | `@vite-hub/mcp/runtime` | `createMcpHandler()` and `createMcpOAuthDiscoveryHandler()`, which the generated server entry imports. |

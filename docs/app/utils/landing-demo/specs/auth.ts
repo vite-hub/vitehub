@@ -12,12 +12,11 @@ const spec: RuleSpec = {
     },
     {
       "path": "server/api/profile.get.ts",
-      "code": "import { defineEventHandler } from 'nitro/h3'\nimport { withAuth } from 'vite-hub/auth/server'\n\n// Runs only when the user is signed in\nexport default defineEventHandler(\n  withAuth((_event, { user }) => ({\n    id: user.id,\n    email: user.email,\n  })),\n)"
+      "code": "import { defineEventHandler } from 'vite-hub/server'\nimport { withAuth } from 'vite-hub/auth/server'\n\n// Runs only when the user is signed in\nexport default defineEventHandler(\n  withAuth((_event, { user }) => ({\n    id: user.id,\n    email: user.email,\n  })),\n)"
     }
   ],
   "config": {
     "nuxt": "export default defineNuxtConfig({\n  modules: ['vite-hub/nuxt'],\n  vitehub: { auth: true },\n})",
-    "nitro": "import { nitro } from 'nitro/vite'\nimport { defineConfig } from 'vite'\nimport { vitehub } from 'vite-hub'\n\nexport default defineConfig({\n  plugins: [vitehub({ auth: true }), nitro()],\n})",
     "vite": "import { defineConfig } from 'vite'\nimport { vitehub } from 'vite-hub'\n\nexport default defineConfig({\n  plugins: [vitehub({ auth: true })],\n})"
   },
   "code": [

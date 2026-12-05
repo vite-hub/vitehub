@@ -7,7 +7,6 @@ export interface DemoFile {
 
 export interface DemoConfig {
   nuxt: string;
-  nitro: string;
   vite: string;
 }
 

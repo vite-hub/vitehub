@@ -31,7 +31,7 @@ This example lets anyone comment and edit, so keep it on your computer. [Decide 
 ## Turn on Comments
 
 ```bash [commands/install]
-pnpm add vite-hub @vite-hub/cms @vite-hub/comments @vite-hub/content @vite-hub/database @vite-hub/realtime drizzle-orm@1.0.0-rc.6 h3 zod
+pnpm add vite-hub @vite-hub/cms @vite-hub/comments @vite-hub/content @vite-hub/database @vite-hub/realtime drizzle-orm@1.0.0-rc.6 zod
 pnpm add -D drizzle-kit@1.0.0-rc.6 nitro
 ```
 
@@ -149,7 +149,7 @@ export default defineContent({
 Return the published title from a route:
 
 ```ts [server/api/about.get.ts]
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import content from '../content'
 
 export default defineEventHandler(async () => {

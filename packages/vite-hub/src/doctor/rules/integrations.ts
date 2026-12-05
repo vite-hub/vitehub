@@ -1,3 +1,5 @@
+import { findOwnerPlugin } from "@vite-hub/internal/owner-plugins"
+import type { OwnerPlugin } from "@vite-hub/internal/owner-plugins"
 import { createRule } from "vite-doctor/extension"
 import type { DoctorRule, RuleContext } from "vite-doctor/extension"
 
@@ -304,6 +306,41 @@ export const noViteHubPluginInNuxt: DoctorRule = createRule({
 })
 
 
+function ownerPluginFix(name: string, plugin: OwnerPlugin, nuxt: boolean): string {
+  const remove = `Remove \`${name}()\` from ${nuxt ? "`vite.plugins`" : "the Vite plugins"}.`
+  if (!plugin.key) return `${remove} \`vitehub()\` adds it when the package is installed. If it had options, run \`npx @vite-hub/codemods owner-plugins\` to see where they go.`
+  const where = nuxt ? `the \`vitehub\` key of \`nuxt.config.ts\`, such as \`vitehub: { ${plugin.key}: ... }\`` : `\`vitehub({ ${plugin.key}: ... })\``
+  const bare = plugin.form === "off-or-object" ? `\`vitehub()\` turns ${plugin.key} on by default` : `set \`${plugin.key}: ${plugin.form === "object" ? "{}" : "true"}\``
+  return `${remove} Pass its options in ${where}. If it had no options, ${bare}. \`npx @vite-hub/codemods owner-plugins\` moves it for you.`
+}
+
+export const noOwnerPlugins: DoctorRule = createRule({
+  meta: {
+    id: "vitehub/no-owner-plugins",
+    title: "Turn features on through vitehub() only",
+    category: "correctness",
+    severity: "error",
+    requires: { script: true },
+  },
+  create(ctx) {
+    const nuxt = nuxtConfigFile.test(ctx.file.relativePath)
+    if ((!nuxt && !viteConfigFile.test(ctx.file.relativePath)) || !dependsOn(ctx, "vite-hub")) return
+    const r = resolver(ctx)
+    return {
+      CallExpression(node) {
+        const origin = r.binding(node.callee)?.origin
+        const plugin = origin && findOwnerPlugin(origin.source, origin.name)
+        if (!origin || !plugin) return
+        ctx.report(diagnostics.VHUB0040({
+          why: `\`${origin.name}()\` from \`${origin.source}\` is a part of \`vitehub()\`. In an app, it is a second config place that \`vitehub()\` does not read, so the host checks, the Console, the CLI, and the features that depend on it do not see its options.`,
+          fix: ownerPluginFix(origin.name, plugin, nuxt),
+        }), { range: ctx.range(node) })
+      },
+    }
+  },
+})
+
+
 const topLevelFeatureKeys = ["agent", "auth", "blob", "browser", "database", "kv", "queue", "rateLimit", "sandboxTask", "workflow", "workspace"]
 
 function literalOptionProperties(options: unknown, properties = new Map<string, AstNode>()): Map<string, AstNode> {
@@ -378,7 +415,7 @@ export const validViteHubOptions: DoctorRule = createRule({
       if (!property) continue
       ctx.report(diagnostics.VHUB0031({
         why: `Vite does not read a top-level \`${name}\` key. Only \`vitehub()\` reads feature options, so this value does nothing.`,
-        fix: `Move it into \`vitehub({ ${name} })\`, or pass it to the feature's own plugin, such as \`${name === "env" ? "hubEnv" : "hubKV"}(options)\`.`,
+        fix: `Move it into \`vitehub({ ${name} })\`.`,
       }), { range: ctx.range(property) })
     }
     const r = resolver(ctx)
@@ -688,6 +725,7 @@ export const rules: DoctorRule[] = [
   sandboxRuntimeOptions,
   rateLimitCapabilityLimiter,
   noViteHubPluginInNuxt,
+  noOwnerPlugins,
   validViteHubOptions,
   noNuxtHubLeftovers,
   noRemovedApis,

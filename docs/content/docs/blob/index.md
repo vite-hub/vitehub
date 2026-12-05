@@ -42,7 +42,7 @@ export default defineConfig({
 :::
 
 ```ts [server/api/avatars.post.ts]
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import { blob } from 'vite-hub/blob'
 
 // Check who may upload before this call
@@ -86,7 +86,7 @@ async function onChange(event: Event) {
 ```
 
 ```ts [server/api/notes.post.ts]
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import { blob } from 'vite-hub/blob'
 
 // Save text as a file and return its details

@@ -521,15 +521,11 @@ export async function runMcpEval<MODELS extends Record<string, LanguageModel>>(o
   const script = process.argv[1]
   const command = script ? `node ${shownPath(script)}` : "mcp-eval"
   const output = createOut<McpEvalOutput>({ tool: command, schema: "vitehub.mcp-eval/v1", argv, summary: verdictWords })
-  const annotations: string[] = []
-  const annotate = process.env.GITHUB_ACTIONS === "true" && output.profile.format === "text"
+  if (process.env.GITHUB_ACTIONS === "true" && output.profile.format === "text") output.profile.annotations = "github"
+  else delete output.profile.annotations
   const diagnostic = (severity: "error" | "warn", input: string | DiagnosticInput) => {
     const record = typeof input === "string" ? { message: input } : input
     output.diagnostic({ ...record, severity })
-    if (annotate && !record.file) {
-      const escaped = record.message.replaceAll("%", "%25").replaceAll("\r", "%0D").replaceAll("\n", "%0A")
-      annotations.push(`::${severity === "warn" ? "warning" : "error"}::${escaped}\n`)
-    }
   }
   const out = { ...output, error: (input: string | DiagnosticInput) => diagnostic("error", input), warn: (input: string | DiagnosticInput) => diagnostic("warn", input) }
   const readers = readerFlags(argv)
@@ -557,7 +553,6 @@ export async function runMcpEval<MODELS extends Record<string, LanguageModel>>(o
   }
   const code = out.end({ status: report.exitCode ? "failed" : "ok" })
   if (code) process.exitCode = code
-  if (annotations.length) process.stdout.write(annotations.join(""))
   return report
 }
 
