@@ -139,7 +139,7 @@ it("cancels the physical provider run and reconciles the logical journal through
   expect(await useWorkflow(test.name).cancel("wrun_1")).toMatchObject([undefined, { id: "wrun_1", status: "cancelled" }])
   expect(test.cancel).toHaveBeenCalledWith("wrun_1")
   const recoveryContext = vi.mocked(test.start).mock.calls[1]![1][0] as Parameters<typeof runAgentWorkflowDefinition>[1]
-  await runAgentWorkflowDefinition(test.agent, { ...recoveryContext, id: "wrun_2", provider: "vercel" }, (definition, runtime, input) => runAgentInline(definition, runtime, input))
+  await runAgentWorkflowDefinition(test.agent, { ...recoveryContext, id: "wrun_2", provider: "vercel", step: { do: async (_name: string, run: () => unknown) => await run(), sleep: async () => {} } as never }, (definition, runtime, input) => runAgentInline(definition, runtime, input))
   expect(test.getRun).toHaveBeenCalledWith("wrun_1")
   expect(await test.invocations.getByRunId(channelMessageRunId("mailbox", "m1"), test.name)).toMatchObject({ status: "cancelled", workflow: { id: "wrun_1" } })
   expect(test.driver).not.toHaveBeenCalled()
