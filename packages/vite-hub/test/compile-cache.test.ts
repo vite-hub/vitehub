@@ -1,0 +1,56 @@
+import { execFile } from "node:child_process"
+import { existsSync } from "node:fs"
+import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { promisify } from "node:util"
+
+import { describe, expect, it, onTestFinished } from "vitest"
+
+import { writeCompileCacheEntry } from "../src/compile-cache.ts"
+import { renderDockerfile, resolveDockerfile } from "../src/dockerfile.ts"
+
+const run = promisify(execFile)
+
+async function serverDir(): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), "vitehub-compile-cache-"))
+  onTestFinished(() => rm(dir, { force: true, recursive: true }))
+  await writeFile(join(dir, "index.mjs"), "import { helper } from './helper.mjs'\nconsole.log(helper())\n")
+  await writeFile(join(dir, "helper.mjs"), "export const helper = () => 'started'\n")
+  return dir
+}
+
+describe("writeCompileCacheEntry()", () => {
+  it("starts the server through an entry that fills the cache folder", async () => {
+    const dir = await serverDir()
+    await writeCompileCacheEntry(dir)
+    const { stdout } = await run(process.execPath, [join(dir, "index.mjs")], { env: { PATH: process.env.PATH } })
+    expect(stdout.trim()).toBe("started")
+    expect(existsSync(join(dir, "server.mjs"))).toBe(true)
+    expect((await readdir(join(dir, ".compile-cache"), { recursive: true })).length).toBeGreaterThan(0)
+  })
+
+  it("starts the server when the cache folder cannot be written", async () => {
+    const dir = await serverDir()
+    await writeCompileCacheEntry(dir)
+    await writeFile(join(dir, ".compile-cache"), "a file blocks the folder")
+    const { stdout } = await run(process.execPath, [join(dir, "index.mjs")], { env: { PATH: process.env.PATH } })
+    expect(stdout.trim()).toBe("started")
+  })
+
+  it("starts the server when NODE_DISABLE_COMPILE_CACHE is set", async () => {
+    const dir = await serverDir()
+    await writeCompileCacheEntry(dir)
+    const { stdout } = await run(process.execPath, [join(dir, "index.mjs")], { env: { NODE_DISABLE_COMPILE_CACHE: "1", PATH: process.env.PATH } })
+    expect(stdout.trim()).toBe("started")
+    expect(existsSync(join(dir, ".compile-cache"))).toBe(false)
+  })
+})
+
+describe("renderDockerfile() with the compile cache", () => {
+  it("makes the cache folder writable for the node user", () => {
+    const platform = { arch: "x64", libc: "glibc", nodeVersion: "24.11.0", os: "linux" } as const
+    const text = renderDockerfile(resolveDockerfile({ compileCache: true, drainMs: 0, name: "app", nativePackages: [], platform }))
+    expect(text).toContain("RUN [\"install\",\"-d\",\"-o\",\"node\",\"-g\",\"node\",\"/app\",\"/app/.vitehub\",\"/app/.output/server/.compile-cache\"]\n")
+  })
+})

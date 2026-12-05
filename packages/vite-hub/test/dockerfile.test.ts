@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process"
 import { once } from "node:events"
+import { existsSync } from "node:fs"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { createServer } from "node:http"
 import { tmpdir } from "node:os"
@@ -120,6 +121,8 @@ describe("vitehub({ docker })", () => {
     options: { commands: Record<string, unknown>, output: { dir: string, serverDir: string }, preset: string, rootDir: string }
   }
 
+  let serverDir = ""
+
   async function build(options: ViteHubOptions, command: "build" | "serve" = "build") {
     const root = await temporaryDir()
     await writeFile(join(root, "package.json"), JSON.stringify({ name: "@acme/agent-server" }))
@@ -130,8 +133,9 @@ describe("vitehub({ docker })", () => {
     }, command)
     const modules = (config as typeof config & { nitro?: { modules?: unknown[] } }).nitro?.modules ?? []
     const outputDir = join(root, ".output")
-    await mkdir(join(outputDir, "server"), { recursive: true })
-    await writeFile(join(outputDir, "server/index.mjs"), "")
+    serverDir = join(outputDir, "server")
+    await mkdir(serverDir, { recursive: true })
+    await writeFile(join(serverDir, "index.mjs"), "nitro")
     const compiled: Array<() => unknown> = []
     const nitro: NitroModuleHost = {
       hooks: { hook: (name, callback) => { if (name === "compiled") compiled.push(callback as () => unknown) } },
@@ -148,6 +152,17 @@ describe("vitehub({ docker })", () => {
     expect(text).toContain("#   docker run --init --stop-timeout 50 -p 3000:3000 --env-file .env -v acme-agent-server-data:/app/.vitehub acme-agent-server\n")
     expect(text).toContain("\\\"/healthz\\\"")
     expect(text).toContain("CMD [\"node\",\".output/server/index.mjs\"]\n")
+    expect(text).toContain("\"/app/.output/server/.compile-cache\"]")
+  })
+
+  it("starts the node server through the compile cache entry unless node.compileCache is false", async () => {
+    await build({ host: "node" })
+    expect(await readFile(join(serverDir, "server.mjs"), "utf8")).toBe("nitro")
+    expect(await readFile(join(serverDir, "index.mjs"), "utf8")).toContain("enableCompileCache")
+    const text = await build({ host: "node", node: { compileCache: false } })
+    expect(await readFile(join(serverDir, "index.mjs"), "utf8")).toBe("nitro")
+    expect(existsSync(join(serverDir, "server.mjs"))).toBe(false)
+    expect(text).not.toContain(".compile-cache")
   })
 
   it("adds the Docker CLI and the daemon socket mount when Sandbox Tasks use the container driver", async () => {
