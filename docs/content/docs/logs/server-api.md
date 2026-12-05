@@ -22,6 +22,7 @@ With the evlog Nitro module, ViteHub primitives add their own fields to the wide
 | `auth` | A sign-in, a Better Auth error, or a refusal of an Auth guard | [Auth](/docs/auth/server-api#see-auth-outcomes-on-each-request) |
 | `queue` | Each request that enqueues jobs | [Queue](/docs/queue/server-api#see-enqueued-jobs-on-each-request) |
 | `workflow` | Each request that starts Workflow runs, on Cloudflare | [Workflow](/docs/workflows/server-api#see-started-runs-on-each-request) |
+| `agent` | Each request that starts Agent Invocations | [Agents](/docs/agents/invocations#see-invocations-on-each-request) |
 | `rateLimit` | A request that a Rate Limit refuses | [Rate Limit](/docs/rate-limit/server-api#see-refusals-on-each-request) |
 | `realtime` | A Realtime connection or document request that Realtime refuses | [Realtime](/docs/realtime/limits-and-errors#see-refusals-and-failures-in-logs) |
 | `browserError` | A browser error or warning, with `observability.browserErrors`: an uncaught error or a call to `reportBrowserError()` | [Configure](/docs/logs/configure#log-browser-errors) |
