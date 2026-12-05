@@ -59,7 +59,7 @@ it("names both storage options in the fix of two OpenWorkflow stores", async () 
 })
 
 it("names the one-object form in the fix of the removed defineWorkflow(name, handler)", () => {
-  expect(() => defineWorkflow("onboard-user" as never, (async () => {}) as never)).toThrow(expect.objectContaining({
+  expect(() => Reflect.apply(defineWorkflow, undefined, ["onboard-user", async () => {}])).toThrow(expect.objectContaining({
     code: "WORKFLOW_C0015",
     fix: expect.stringContaining("defineWorkflow({ schema, async run(event, step) { ... } })"),
   }))
