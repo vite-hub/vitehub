@@ -3,13 +3,13 @@ import { existsSync, readdirSync } from "node:fs"
 import { mkdtemp, rm } from "node:fs/promises"
 import { createServer } from "node:net"
 import { homedir, tmpdir } from "node:os"
-import { join } from "node:path"
+import { basename, join, resolve } from "node:path"
 
 import { isPlainObject } from "@vite-hub/internal/object"
 import { getViteHubErrorShape } from "@vite-hub/runtime"
 import { browserProviderError } from "../errors.ts"
 
-import type { BrowserDriver } from "../types.ts"
+import type { BrowserDriver, BrowserExtensions } from "../types.ts"
 import type { CDPBrowserConnection } from "../internal/connections.ts"
 import type { ChildProcess } from "node:child_process"
 import { browserErrorDiagnostics } from "../error-diagnostics.ts"
@@ -87,7 +87,10 @@ function playwrightCache(env: Record<string, string | undefined>, platform: Plat
   return join(env.XDG_CACHE_HOME ?? join(homedir(), ".cache"), "ms-playwright")
 }
 
-function playwrightExecutable(env: Record<string, string | undefined>, platform: Platform): string | undefined {
+const headlessShell = /headless[-_]shell/
+const legacySnapshotRevision = 100_000
+
+function playwrightExecutable(env: Record<string, string | undefined>, platform: Platform, full: boolean): string | undefined {
   const cache = playwrightCache(env, platform)
   let entries: string[]
   try {
@@ -96,11 +99,14 @@ function playwrightExecutable(env: Record<string, string | undefined>, platform:
   catch {
     return undefined
   }
-  const revision = (name: string) => Number(name.slice(name.lastIndexOf("-") + 1)) || 0
+  const revision = (name: string) => {
+    const value = Number(name.slice(name.lastIndexOf("-") + 1)) || 0
+    return value < legacySnapshotRevision ? value : 0
+  }
   const installs = entries
-    .filter(name => /^chromium(?:_headless_shell)?-\d+$/.test(name))
+    .filter(name => /^chromium(?:_headless_shell)?-\d+$/.test(name) && !(full && headlessShell.test(name)))
     .sort((left, right) => revision(right) - revision(left) || (left.includes("headless") ? -1 : 1))
-  const binaries = playwrightPaths(platform, process.arch)
+  const binaries = playwrightPaths(platform, process.arch).filter(binary => !(full && headlessShell.test(binary)))
   for (const install of installs) {
     if (!existsSync(join(cache, install, "INSTALLATION_COMPLETE"))) continue
     for (const binary of binaries) {
@@ -111,24 +117,43 @@ function playwrightExecutable(env: Record<string, string | undefined>, platform:
   return undefined
 }
 
+export interface FindChromiumOptions {
+  /** Skips the Chromium headless shell, which cannot load extensions. */
+  extensions?: boolean
+}
+
 /**
  * Finds a Chromium for `localBrowser()`: `BROWSER_EXECUTABLE_PATH`, then the newest Chromium that Playwright installed,
  * then Chrome or Chromium in the usual system paths. Returns `undefined` when there is none.
  */
-export function findChromiumExecutable(env: Record<string, string | undefined> = process.env): string | undefined {
+export function findChromiumExecutable(env: Record<string, string | undefined> = process.env, options: FindChromiumOptions = {}): string | undefined {
   const configured = env.BROWSER_EXECUTABLE_PATH?.trim()
   if (configured) return configured
   const platform: Platform = process.platform === "darwin" || process.platform === "win32" ? process.platform : "linux"
-  return playwrightExecutable(env, platform) ?? systemBinaries[platform].find(path => existsSync(path))
+  return playwrightExecutable(env, platform, options.extensions === true) ?? systemBinaries[platform].find(path => existsSync(path))
 }
 
-function resolveExecutable(options: LocalBrowserOptions): string {
-  const executablePath = options.executablePath ?? findChromiumExecutable({ ...process.env, ...options.env })
+function extensionArgs(extensions: BrowserExtensions | undefined): string[] {
+  if (!extensions?.paths.length) return ["--disable-extensions"]
+  const paths = extensions.paths.map(path => resolve(path))
+  for (const path of paths) {
+    if (!existsSync(join(path, "manifest.json"))) {
+      throw browserErrorDiagnostics.BROWSER_EXTENSIONS_INVALID({ reason: `No \`manifest.json\` exists in the extension folder ${JSON.stringify(path)}.` })
+    }
+  }
+  return [`--disable-extensions-except=${paths.join(",")}`, `--load-extension=${paths.join(",")}`]
+}
+
+function resolveExecutable(options: LocalBrowserOptions, extensions: boolean): string {
+  const executablePath = options.executablePath ?? findChromiumExecutable({ ...process.env, ...options.env }, { extensions })
   if (!executablePath) {
     throw browserErrorDiagnostics.BROWSER_CHROMIUM_NOT_FOUND({ message: "[vitehub:browser] Browser found no Chromium on this host. BROWSER_EXECUTABLE_PATH is not set, and no Playwright or system Chromium is installed." })
   }
   if (!existsSync(executablePath)) {
     throw browserErrorDiagnostics.BROWSER_CHROMIUM_NOT_FOUND({ message: `[vitehub:browser] BROWSER_EXECUTABLE_PATH points to ${JSON.stringify(executablePath)}, but no Chromium binary exists at that path on this host.` })
+  }
+  if (extensions && headlessShell.test(basename(executablePath))) {
+    throw browserErrorDiagnostics.BROWSER_EXTENSIONS_UNSUPPORTED({ reason: `${JSON.stringify(executablePath)} is the Chromium headless shell, which cannot load extensions.` })
   }
   return executablePath
 }
@@ -267,6 +292,7 @@ export function localBrowser(options: LocalBrowserOptions = {}): BrowserDriver<C
   }
   return {
     features: {
+      extensions: true,
       liveHandoff: true,
     },
     isolation: "trusted-host",
@@ -275,7 +301,8 @@ export function localBrowser(options: LocalBrowserOptions = {}): BrowserDriver<C
       if (openOptions.idleTimeoutMs !== undefined) {
         throw browserProviderError("local", "configure an idle timeout for a local Chromium")
       }
-      const executablePath = resolveExecutable(options)
+      const extensions = extensionArgs(openOptions.extensions)
+      const executablePath = resolveExecutable(options, openOptions.extensions !== undefined && openOptions.extensions.paths.length > 0)
       let profile: string | undefined
       let child: ChildProcess | undefined
       try {
@@ -285,9 +312,11 @@ export function localBrowser(options: LocalBrowserOptions = {}): BrowserDriver<C
           "--headless=new",
           "--disable-background-networking",
           "--disable-default-apps",
-          "--disable-extensions",
+          ...extensions,
           "--disable-sync",
           "--no-first-run",
+          "--password-store=basic",
+          "--use-mock-keychain",
           `--remote-debugging-port=${port}`,
           `--user-data-dir=${profile}`,
           ...(options.sandbox === false || chromiumRefusesSandboxAsRoot() ? ["--no-sandbox"] : []),

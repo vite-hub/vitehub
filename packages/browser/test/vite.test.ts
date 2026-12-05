@@ -63,6 +63,30 @@ describe("hubBrowser", () => {
     await expect(readFile(entry!.path, "utf8")).resolves.toContain("BROWSER")
   })
 
+  it.each([
+    ["cloudflare-module", true],
+    ["vercel", true],
+    ["node-server", false],
+  ])("warns on a %s build when a Browser Definition sets extensions it cannot load", async (preset, warns) => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-browser-extensions-"))
+    roots.push(root)
+    await writeFile(join(root, "package.json"), '{"type":"module"}')
+    await mkdir(join(root, "server", "browsers"), { recursive: true })
+    await writeFile(
+      join(root, "server", "browsers", "capture.ts"),
+      "export default defineBrowser({ extensions: { paths: ['./extensions/consent'], required: false }, handler: async () => undefined })\n",
+    )
+    await writeFile(join(root, "server", "browsers", "title.ts"), "export default defineBrowser({ handler: async () => undefined })\n")
+    const warn = vi.fn()
+    const plugin = hubBrowser({})
+    const config = { build: { outDir: "dist" }, command: "build" as const, logger: { warn }, mode: "production", nitro: { preset }, root }
+    await runHook(plugin.config, config, { command: "build" })
+    await runBrowserProviderOutput(plugin, config)
+
+    expect(warn).toHaveBeenCalledTimes(warns ? 1 : 0)
+    if (warns) expect(warn.mock.calls[0]![0]).toContain('Browser Definition "capture" (server/browsers/capture.ts) sets `extensions`')
+  })
+
   it("serializes shared Provider Output finalization", () => {
     expect(hubBrowser().closeBundle).toMatchObject({ order: "post", sequential: true })
   })
