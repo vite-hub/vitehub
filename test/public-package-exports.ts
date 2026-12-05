@@ -95,6 +95,7 @@ const optionalPeerUsage = new Map<string, Readonly<Record<string, OptionalPeerUs
   ["vite-hub/agent/invocations/postgres", { "drizzle-orm": "both" }],
   ["vite-hub/observability", { "@vite-hub/agent": "both", "evlog": "both" }],
   ["vite-hub/auth/mcp", { "@better-auth/oauth-provider": "both" }],
+  ["vite-hub/console", { "@vite-hub/agent": "declaration" }],
   ["vite-hub/console/server", { "@libsql/client": "both", "@vite-hub/agent": "both", "drizzle-orm": "both" }],
   ["vite-hub/doctor", { "vite-doctor": "both" }],
   ["vite-hub/test/register", { "vite": "runtime" }],

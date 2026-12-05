@@ -218,6 +218,7 @@ describe("public package export contracts", () => {
       ["@vite-hub/sandbox/task/vite", "vite"],
       ["@vite-hub/workspace/vite", "vite"],
       ["vite-hub/browser/controllers/playwright", "playwright-core"],
+      ["vite-hub/console", "@vite-hub/agent"],
     ])
 
     for (const [specifier, peer] of lazyPeerExports) {
