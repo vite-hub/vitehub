@@ -1,12 +1,16 @@
+import { resolve } from "node:path"
+
+import { locateViteHubConfig, staticViteHubConfigObject } from "@vite-hub/internal/config-edit"
 import { findOwnerPlugin } from "@vite-hub/internal/owner-plugins"
 import type { OwnerPlugin } from "@vite-hub/internal/owner-plugins"
 import { createRule } from "vite-doctor/extension"
 import type { DoctorRule, RuleContext } from "vite-doctor/extension"
 
-import { callArguments, defaultExport, isIdentifier, isNode, isNodeType, moduleSourceVisitors, numberValue, objectProperties, objectProperty, objectValue, propertyName, resolver, semanticParent, stringValue, unwrap, vitehubModule } from "../ast.ts"
+import { callArguments, defaultExport, isIdentifier, isNode, isNodeType, moduleSourceVisitors, numberValue, objectProperties, objectProperty, objectValue, propertyName, resolver, semanticParent, stringValue, unwrap, vitehubModule, walkScript } from "../ast.ts"
 import type { AstNode, Resolver } from "../ast.ts"
 import { diagnostics } from "../diagnostics.ts"
 import { viteHubInventory } from "../inventory.ts"
+import { frameworkConfig, highestConfigLayer, standaloneConfig, workspacePrefix } from "../config-object.ts"
 import { closestViteHubOptionKey, isViteHubOptionKey, viteHubNestedOptionKeys } from "../../option-checks.ts"
 
 const dependencyFields = ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"]
@@ -54,6 +58,7 @@ function isViteHubPluginCall(r: Resolver, node: unknown): boolean {
 
 const nuxtConfigFile = /(?:^|\/)nuxt\.config\.[cm]?[jt]s$/
 const viteConfigFile = /(?:^|\/)vite\.config\.[cm]?[jt]s$/
+const vitehubConfigFile = /(?:^|\/)vitehub\.config\.m?[jt]s$/
 
 function configObject(ctx: RuleContext): AstNode | undefined {
   const exported = unwrap(defaultExport(ctx)?.value)
@@ -306,12 +311,26 @@ export const noViteHubPluginInNuxt: DoctorRule = createRule({
 })
 
 
-function ownerPluginFix(name: string, plugin: OwnerPlugin, nuxt: boolean): string {
+function ownerPluginFix(ctx: RuleContext, name: string, plugin: OwnerPlugin, nuxt: boolean): string {
   const remove = `Remove \`${name}()\` from ${nuxt ? "`vite.plugins`" : "the Vite plugins"}.`
   if (!plugin.key) return `${remove} \`vitehub()\` adds it when the package is installed. If it had options, run \`npx @vite-hub/codemods owner-plugins\` to see where they go.`
-  const where = nuxt ? `the \`vitehub\` key of \`nuxt.config.ts\`, such as \`vitehub: { ${plugin.key}: ... }\`` : `\`vitehub({ ${plugin.key}: ... })\``
+  const root = resolve(ctx.project.root, workspacePrefix(ctx))
+  const read = (path: string) => ctx.fs.readText(resolve(root, path))
+  const framework = frameworkConfig(read)
+  const key = plugin.key
+  const higher = framework?.config
+  const override = highestConfigLayer(higher, key)
+  const file = standaloneConfig(read, framework)
+  const config = file && locateViteHubConfig(file.name, file.text)
+  const useFile = file && config?.ok && !config.site.spread && config.site.layers.some(layer => Object.hasOwn(layer.keys, key))
+    && !override && (higher?.ok || higher?.reason === "no-vitehub")
+  const where = useFile ? `\`${key}\` of \`${file.name}\`, which already sets it`
+    : nuxt && override ? `the highest-priority Nuxt ViteHub options that set \`${key}\` (inline module options take precedence over the \`vitehub\` key)`
+    : nuxt ? `the \`vitehub\` key of \`nuxt.config.ts\`, such as \`vitehub: { ${key}: ... }\`` : `\`vitehub({ ${key}: ... })\``
   const bare = plugin.form === "off-or-object" ? `\`vitehub()\` turns ${plugin.key} on by default` : `set \`${plugin.key}: ${plugin.form === "object" ? "{}" : "true"}\``
-  return `${remove} Pass its options in ${where}. If it had no options, ${bare}. \`npx @vite-hub/codemods owner-plugins\` moves it for you.`
+  const caution = override || (higher && !higher.ok && higher.reason !== "no-vitehub")
+    ? ` Make sure no framework value or spread overrides \`${key}\`.` : ""
+  return `${remove} Pass its options in ${where}.${caution} If it had no options, ${bare}. \`npx @vite-hub/codemods owner-plugins\` moves it for you.`
 }
 
 export const noOwnerPlugins: DoctorRule = createRule({
@@ -333,7 +352,7 @@ export const noOwnerPlugins: DoctorRule = createRule({
         if (!origin || !plugin) return
         ctx.report(diagnostics.VHUB0040({
           why: `\`${origin.name}()\` from \`${origin.source}\` is a part of \`vitehub()\`. In an app, it is a second config place that \`vitehub()\` does not read, so the host checks, the Console, the CLI, and the features that depend on it do not see its options.`,
-          fix: ownerPluginFix(origin.name, plugin, nuxt),
+          fix: ownerPluginFix(ctx, origin.name, plugin, nuxt),
         }), { range: ctx.range(node) })
       },
     }
@@ -406,6 +425,19 @@ export const validViteHubOptions: DoctorRule = createRule({
         checkViteHubOptions(ctx, objectValue(scope.config, "vitehub"), scope.name ? `the \`${scope.name}.vitehub\` key` : "the `vitehub` key")
         checkViteHubOptions(ctx, module?.options, "the inline `vite-hub/nuxt` options")
       }
+      return
+    }
+    if (vitehubConfigFile.test(ctx.file.relativePath)) {
+      const root = resolve(ctx.project.root, workspacePrefix(ctx))
+      const file = standaloneConfig(path => ctx.fs.readText(resolve(root, path)))
+      if (!file || resolve(root, file.name) !== resolve(ctx.project.root, ctx.file.relativePath)) return
+      const object = staticViteHubConfigObject(file.text)
+      if (!object) return
+      walkScript(ctx.file.scriptAst, (node) => {
+        if (node.type === "ObjectExpression" && node.start === object.start && node.end === object.end) {
+          checkViteHubOptions(ctx, node, `\`${ctx.file.relativePath}\``)
+        }
+      })
       return
     }
     if (!viteConfigFile.test(ctx.file.relativePath)) return

@@ -25,7 +25,8 @@ export interface SetupStatus {
   schemaVersion: 1
   root: string
   framework: SetupProject["framework"]
-  config: { file: string, form: ConfigForm } | { file?: string, manual: ManualReason, line?: number }
+  /** `vitehubConfig` is the `vitehub.config.*` file whose keys are the lowest layer. */
+  config: { file: string, form: ConfigForm, vitehubConfig?: string } | { file?: string, manual: ManualReason, line?: number }
   host: { name: ViteHubHost | "unknown", source: "config" | "env" | "default" }
   packageManager: SetupPackageManager
   features: readonly SetupFeatureStatus[]
@@ -77,7 +78,7 @@ export function readSetupHost(project: SetupProject, env: NodeJS.ProcessEnv, fil
   const fromConfig = host?.kind === "literal" && typeof host.value === "string" ? hostFromNitroPreset(host.value) : undefined
   if (fromConfig) return { name: fromConfig, source: "config" }
   if (host || site?.spread) return { name: "unknown", source: "config" }
-  if (project.viteHubConfigRoot && !fileOptions) return { name: "unknown", source: "config" }
+  if (project.viteHubConfigRoot && !fileOptions && !(config?.ok && project.vitehubConfig?.config.ok)) return { name: "unknown", source: "config" }
   if (fileOptions?.host !== undefined) {
     const fromFile = typeof fileOptions.host === "string" ? hostFromNitroPreset(fileOptions.host) : undefined
     return { name: fromFile ?? "unknown", source: "config" }
@@ -175,7 +176,7 @@ export function setupStatus(project: SetupProject, env: NodeJS.ProcessEnv, witho
   const config: SetupStatus["config"] = !project.config
     ? { manual: "no-vitehub" }
     : project.config.ok
-      ? { file: project.configFile!, form: project.config.site.form }
+      ? { file: project.configFile!, form: project.config.site.form, ...(project.vitehubConfig ? { vitehubConfig: project.vitehubConfig.file } : {}) }
       : { file: project.configFile!, manual: project.config.reason, ...(project.config.line === undefined ? {} : { line: project.config.line }) }
 
   const literalValue = (id: FeatureId): JsonValue | undefined => {

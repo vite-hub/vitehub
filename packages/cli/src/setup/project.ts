@@ -5,19 +5,33 @@ import { homedir } from "node:os"
 import { delimiter, sep } from "node:path"
 import process from "node:process"
 
-import { locateViteHubConfig } from "@vite-hub/internal/config-edit"
 import { findViteHubConfigFile } from "@vite-hub/internal/build/vite"
-import { dirname, join, resolve } from "pathe"
+import { editViteHubConfig, locateViteHubConfig, staticViteHubConfigRoot } from "@vite-hub/internal/config-edit"
+import { isRecord } from "@vite-hub/internal/object"
+import { dirname, join, relative, resolve } from "pathe"
 import { parse as parseRc } from "rc9"
 import { minVersion, Range, subset, validRange } from "semver"
 import { parseDocument } from "yaml"
 
 import { cliErrorDiagnostics } from "../error-diagnostics.ts"
 
-import type { LocateResult } from "@vite-hub/internal/config-edit"
+import type { ConfigEdit, ConfigLayer, ConfigValue, JsonValue, LocateResult, ManualReason } from "@vite-hub/internal/config-edit"
 
 export type SetupFramework = "vite" | "nuxt" | "none"
 export type SetupPackageManager = "pnpm" | "npm" | "yarn" | "bun"
+
+export interface SetupConfigLayer {
+  file: string
+  source: string
+  config: LocateResult
+}
+
+/** A change to a config file. */
+export interface SetupConfigPatch {
+  path: string
+  before: string
+  after: string
+}
 
 export interface SetupProject {
   root: string
@@ -27,12 +41,17 @@ export interface SetupProject {
   packageManagerSource: "manifest" | "lockfile" | "user-agent" | "default"
   /** The config file name in `root`, such as `vite.config.ts`. */
   configFile?: string
-  /** Where `vitehub()` options are in `configFile`. `undefined` when there is no config file. */
+  /**
+   * Where `vitehub()` options are in `configFile`, with the keys of `vitehubConfig` as the lowest layer.
+   * `undefined` when there is no config file.
+   */
   config: LocateResult | undefined
   /** The text of `configFile` that `config` was read from. */
   configSource?: string
   /** Root containing the optional standalone config, detected without running it. */
   viteHubConfigRoot?: string
+  /** `vitehub.config.*` in `viteHubConfigRoot`, parsed and never run. `file` is relative to `root`. */
+  vitehubConfig?: SetupConfigLayer
   /** True when the target manifest declares `name` for production, or for development when `dev` is true. */
   declared: (name: string, dev: boolean) => boolean
   /** The `nuxt` range from the manifest or its pnpm catalog. */
@@ -188,6 +207,86 @@ function globalPackageDirs(name: string): string[] {
   })
 }
 
+type JsonObject = { readonly [key: string]: JsonValue }
+const isJsonObject = (value: JsonValue | undefined): value is JsonObject => isRecord(value)
+
+function layerValue(lower: ConfigValue, higher: ConfigValue): ConfigValue {
+  if (higher.kind === "expression") return higher
+  if (higher.value === true && lower.kind === "literal" && isJsonObject(lower.value)) return lower
+  if (!isJsonObject(higher.value)) return higher
+  if (lower.kind === "expression") return lower
+  return isJsonObject(lower.value) ? { kind: "literal", value: mergeLeaves(lower.value, higher.value) } : higher
+}
+
+function mergeLeaves(lower: JsonObject, higher: JsonObject): JsonObject {
+  const merged = new Map(Object.entries(lower))
+  for (const [key, value] of Object.entries(higher)) {
+    const current = merged.get(key)
+    merged.set(key, isJsonObject(value) && isJsonObject(current) ? mergeLeaves(current, value) : value)
+  }
+  return Object.fromEntries(merged)
+}
+
+/**
+ * Puts the keys of `vitehub.config.*` under the keys of the framework config, as the build does. Objects merge key by
+ * key, and `true` keeps the object of the file. A file that cannot be read statically makes every other key unknown.
+ */
+export function layerSetupConfig(config: LocateResult | undefined, file?: LocateResult): LocateResult | undefined {
+  if (!config?.ok) return config
+  const layers: readonly ConfigLayer[] = [...(file?.ok ? file.site.layers : []), ...config.site.layers]
+  let spread = Boolean(file && !file.ok)
+  let keys = new Map<string, ConfigValue>()
+  for (const layer of layers) {
+    const next = layer.spread ? new Map<string, ConfigValue>() : new Map(keys)
+    for (const key of layer.passthrough ?? []) {
+      const lower = keys.get(key)
+      if (lower) next.set(key, lower)
+    }
+    for (const [key, value] of Object.entries(layer.keys)) {
+      const lower = keys.get(key)
+      next.set(key, lower ? layerValue(lower, value) : value)
+    }
+    keys = next
+    spread ||= layer.spread
+  }
+  const consoleUrl = config.site.consoleUrl ?? (file?.ok ? file.site.consoleUrl : undefined)
+  return { ok: true, site: { ...config.site, keys: Object.fromEntries(keys), spread, ...(consoleUrl ? { consoleUrl } : {}) } }
+}
+
+/**
+ * Applies `edits` to the config files. A key that only `vitehub.config.*` sets changes there, a new key goes to the
+ * framework config, and a deleted key leaves every file that sets it. `config` is the layered result.
+ */
+export function editSetupConfig(project: SetupProject, edits: readonly ConfigEdit[]): { ok: true, patches: SetupConfigPatch[], config: LocateResult | undefined } | { ok: false, file: string, reason: ManualReason } {
+  const file = project.configFile ?? (project.framework === "nuxt" ? "nuxt.config.ts" : "vite.config.ts")
+  const own = project.configFile && project.configSource !== undefined ? locateViteHubConfig(project.configFile, project.configSource) : undefined
+  const layer = project.vitehubConfig
+  if (edits.length && layer && !layer.config.ok) return { file: layer.file, ok: false, reason: layer.config.reason }
+  if (edits.length && layer && !own?.ok) return { file, ok: false, reason: own?.reason ?? "no-vitehub" }
+  const sets = (config: LocateResult | undefined, key: string) => Boolean(config?.ok && Object.hasOwn(config.site.keys, key))
+  const inFile = (key: string) => sets(layer?.config, key)
+  const useMain = (key: string) => !inFile(key) || Boolean(own?.ok && own.site.layers.some(layer => Object.hasOwn(layer.keys, key) || (layer.spread && !layer.passthrough?.has(key))))
+  const toMain = edits.filter(edit => useMain(edit.key) || (edit.op === "delete" && sets(own, edit.key)))
+  const toFile = edits.filter(edit => layer && (edit.op === "delete" ? inFile(edit.key) || (layer.config.ok && layer.config.site.spread) : !useMain(edit.key)))
+  const patches: SetupConfigPatch[] = []
+  let main = own
+  let lower = layer?.config
+  if (toMain.length) {
+    if (!own?.ok || !project.configFile || project.configSource === undefined) return { file, ok: false, reason: own && !own.ok ? own.reason : "no-vitehub" }
+    const result = editViteHubConfig(project.configFile, project.configSource, toMain)
+    if (!result.ok) return { file, ok: false, reason: result.reason }
+    patches.push({ after: result.code, before: project.configSource, path: project.configFile })
+    main = locateViteHubConfig(project.configFile, result.code)
+  }
+  if (layer && toFile.length) {
+    const result = editViteHubConfig(layer.file, layer.source, toFile)
+    if (!result.ok) return { file: layer.file, ok: false, reason: result.reason }
+    patches.push({ after: result.code, before: layer.source, path: layer.file })
+    lower = locateViteHubConfig(layer.file, result.code)
+  }
+  return { config: layerSetupConfig(main, lower), ok: true, patches: patches.filter(patch => patch.after !== patch.before) }
+}
+
 /**
  * Reads the project in `root` without loading its config: the config file is parsed, never run.
  * Throws `SETUP_NOT_A_PROJECT` when `root` has no package.json and no Vite or Nuxt config.
@@ -205,15 +304,22 @@ export async function readSetupProject(root: string, env: NodeJS.ProcessEnv): Pr
   const configSource = configFile ? await readFile(join(root, configFile), "utf8") : undefined
   let config = configFile && configSource !== undefined ? locateViteHubConfig(configFile, configSource) : undefined
   if (framework === "nuxt" && (!config || (!config.ok && config.reason === "no-vitehub")) && existsSync(join(root, "layers"))) config = { ok: false, reason: "dynamic-options" }
-  const viteRoot = config?.ok ? config.site.viteRoot : undefined
-  const viteHubConfigRoot = typeof viteRoot === "string" ? resolve(root, viteRoot) : root
+  const configuredRoot = configFile && configSource !== undefined ? staticViteHubConfigRoot(configFile, configSource) : "."
+  const viteHubConfigRoot = configuredRoot === false ? undefined : resolve(root, configuredRoot)
+  const vitehubConfigPath = viteHubConfigRoot && findViteHubConfigFile(viteHubConfigRoot)
+  const vitehubConfigSource = vitehubConfigPath ? await readFile(vitehubConfigPath, "utf8") : undefined
+  const vitehubConfigFile = vitehubConfigPath ? relative(root, vitehubConfigPath) : undefined
+  const vitehubConfig = vitehubConfigFile && vitehubConfigSource !== undefined
+    ? { config: locateViteHubConfig(vitehubConfigFile, vitehubConfigSource), file: vitehubConfigFile, source: vitehubConfigSource }
+    : undefined
   const folders = parentFolders(root)
   const require = createRequire(join(root, "package.json"))
   const nuxt = await resolveNuxtSpecifier(root, dependencies.nuxt)
   return {
-    config,
-    ...(findViteHubConfigFile(viteHubConfigRoot) ? { viteHubConfigRoot } : {}),
+    config: layerSetupConfig(config, vitehubConfig?.config),
+    ...(viteHubConfigRoot && vitehubConfigPath ? { viteHubConfigRoot } : {}),
     ...(configFile ? { configFile, configSource } : {}),
+    ...(vitehubConfig ? { vitehubConfig } : {}),
     framework,
     declared: (name, dev) => Object.hasOwn(manifest?.dependencies ?? {}, name) || (dev && Object.hasOwn(manifest?.devDependencies ?? {}, name)),
     installed: (name) => {

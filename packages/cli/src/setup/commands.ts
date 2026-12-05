@@ -68,7 +68,7 @@ const catalogCommand: ViteHubCliCommand = {
 }
 
 function configLabel(config: SetupStatus["config"]): string {
-  if ("form" in config) return `${config.file} (${config.form})`
+  if ("form" in config) return `${config.file} (${config.form})${config.vitehubConfig ? ` + ${config.vitehubConfig}` : ""}`
   const at = config.file ? `${config.file}${config.line === undefined ? "" : `:${config.line}`}: ` : ""
   return `${at}manual (${config.manual})`
 }
