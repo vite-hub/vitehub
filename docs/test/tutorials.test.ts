@@ -178,7 +178,7 @@ describe("documentation tutorials", () => {
       start: "node .output/server/index.mjs",
     });
     expect(manifest.scripts).toMatchObject(setup.scripts);
-    expect(Object.keys(manifest.dependencies)).toEqual(expect.arrayContaining(["vite-hub", "vite", "nitro", "h3"]));
+    expect(Object.keys(manifest.dependencies)).toEqual(expect.arrayContaining(["vite-hub", "vite", "nitro"]));
 
     await expectPageToUseFixture("content/docs/getting-started/installation.md", fixture, [
       "server/api/health.get.ts",
@@ -294,7 +294,6 @@ describe("runnable tutorials", () => {
     expect(frameworkNodes([["tutorial-step", { title: "One" },
       ["tabs", { sync: "framework" },
         ["tabs-item", { label: "Nuxt" }, ["pre", { filename: "nuxt.config.ts" }]],
-        ["tabs-item", { label: "Nitro" }, ["pre", { filename: "vite.config.ts" }, "nitro"]],
         ["tabs-item", { label: "Vite" }, ["pre", { filename: "vite.config.ts" }, "vite"]]],
       ["tabs", { sync: "os" }, ["tabs-item", { label: "macOS" }, "mac"]]]], "Vite")).toEqual([
       ["tutorial-step", { title: "One" }, ["pre", { filename: "vite.config.ts" }, "vite"], ["tabs", { sync: "os" }, ["tabs-item", { label: "macOS" }, "mac"]]],

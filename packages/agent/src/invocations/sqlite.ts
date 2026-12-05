@@ -158,6 +158,7 @@ function triggeredByProjection() {
 
 function journalSchema(table: string) {
   const claimsTable = `${table}_claims`
+  const supersededTable = `${table}_superseded_claims`
   const observationTable = `${table}_observations`
   const column = (name: string, sql: string, after: string[] = []) => ({ name, statements: [`ALTER TABLE ${sql}`, ...after] })
   return {
@@ -185,6 +186,11 @@ function journalSchema(table: string) {
         position INTEGER PRIMARY KEY AUTOINCREMENT,
         invocation_sequence INTEGER NOT NULL,
         observation TEXT NOT NULL
+      )`,
+      `CREATE TABLE IF NOT EXISTS ${supersededTable} (
+        id TEXT NOT NULL,
+        claim_id TEXT NOT NULL,
+        PRIMARY KEY (id, claim_id)
       )`,
       `CREATE TABLE IF NOT EXISTS ${table}_schema (id INTEGER PRIMARY KEY CHECK (id = 1), fingerprint TEXT NOT NULL)`,
     ],
@@ -282,6 +288,17 @@ function journalSchema(table: string) {
         BEGIN
           DELETE FROM ${observationTable} WHERE invocation_sequence = OLD.sequence;
         END`,
+      `CREATE TRIGGER IF NOT EXISTS ${claimsTable}_supersede
+        AFTER UPDATE OF claim_id ON ${claimsTable}
+        WHEN OLD.claim_id <> NEW.claim_id
+        BEGIN
+          INSERT OR IGNORE INTO ${supersededTable} (id, claim_id) VALUES (OLD.id, OLD.claim_id);
+        END`,
+      `CREATE TRIGGER IF NOT EXISTS ${supersededTable}_delete
+        AFTER DELETE ON ${table}
+        BEGIN
+          DELETE FROM ${supersededTable} WHERE id = OLD.id;
+        END`,
     ],
     droppedTriggers: [`${table}_capability_ids_update`, `${table}_legacy_updated_at_update`, `${table}_stale_legacy_search_update`],
   }
@@ -291,7 +308,7 @@ async function hasCurrentJournalSchema(client: Client, table: string): Promise<b
   const schema = journalSchema(table)
   const [objects, columns, claimColumns] = await client.batch([
     `SELECT type, lower(name) AS name FROM sqlite_master
-      WHERE tbl_name COLLATE NOCASE IN ('${table}', '${table}_claims', '${table}_observations')`,
+      WHERE tbl_name COLLATE NOCASE IN ('${table}', '${table}_claims', '${table}_superseded_claims', '${table}_observations')`,
     `PRAGMA table_info(${table})`,
     `PRAGMA table_info(${table}_claims)`,
   ], "read")
@@ -927,9 +944,10 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
         const expectedTraceId = options?.expectedTraceId ?? null
         const expectedCursor = options?.expectedCursor === undefined ? null : Number(options.expectedCursor)
         const result = await executeWrite({
-          args: [id, claimId, claimToken, leaseMs, id, expectedCursor, expectedCursor, expectedTraceId, expectedTraceId, expectedClaimIds, expectedClaimIds, expectedClaimIds, options?.replaceExisting ? 1 : 0, options?.replaceClaimToken ?? null, options?.replaceClaimToken ?? null],
+          args: [id, claimId, claimToken, leaseMs, id, expectedCursor, expectedCursor, expectedTraceId, expectedTraceId, id, claimId, expectedClaimIds, expectedClaimIds, expectedClaimIds, options?.replaceExisting ? 1 : 0, options?.replaceClaimToken ?? null, options?.replaceClaimToken ?? null],
           sql: `INSERT INTO ${table}_claims (id, claim_id, claim_token, claimed_at, expires_at)
             SELECT ?, ?, ?, CAST(unixepoch('subsec') * 1000 AS INTEGER), CAST(unixepoch('subsec') * 1000 AS INTEGER) + ? WHERE EXISTS (SELECT 1 FROM ${table} WHERE id = ? AND (? IS NULL OR sequence = ?) AND (? IS NULL OR json_extract(record, '$.traceId') = ?))
+              AND NOT EXISTS (SELECT 1 FROM ${table}_superseded_claims WHERE id = ? AND claim_id = ?)
             ON CONFLICT(id) DO UPDATE SET claim_id = excluded.claim_id, claim_token = excluded.claim_token, claimed_at = excluded.claimed_at, expires_at = excluded.expires_at
             WHERE (? IS NOT NULL AND ${table}_claims.claim_id IN (SELECT value FROM json_each(?)))
               OR (? IS NULL AND (? = 1 OR (? IS NOT NULL AND ${table}_claims.claim_token = ?) OR ${table}_claims.claim_id = excluded.claim_id

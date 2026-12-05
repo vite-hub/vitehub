@@ -15,7 +15,7 @@ Records are JSON files in the same store, so they work on every driver, even Ver
 `blob.media.put()` stores the file, reads its dimensions from the header, hashes it, and writes its record.
 
 ```ts [server/api/media.post.ts]
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import { blob } from 'vite-hub/blob'
 
 export default defineEventHandler(async (event) => {
@@ -188,27 +188,6 @@ export default defineNuxtConfig({
 ```
 :::
 
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { nitro } from 'nitro/vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [
-    vitehub({
-      blob: {
-        driver: 'cloudflare',
-        serve: { access: 'public' },
-        images: { transformer: 'cloudflare-images', sizes: [320, 640, 1280, 1920], quality: 70 },
-      },
-    }),
-    nitro(),
-  ],
-})
-```
-:::
-
 :::tabs-item{label="Vite"}
 ```ts [vite.config.ts]
 import { defineConfig } from 'vite'
@@ -258,27 +237,6 @@ export default defineNuxtConfig({
       images: { transformer: 'photon' },
     },
   },
-})
-```
-:::
-
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { nitro } from 'nitro/vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [
-    vitehub({
-      blob: {
-        driver: 'cloudflare',
-        serve: { access: 'public' },
-        images: { transformer: 'photon' },
-      },
-    }),
-    nitro(),
-  ],
 })
 ```
 :::

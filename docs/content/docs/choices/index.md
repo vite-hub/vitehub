@@ -33,7 +33,7 @@ export const forecast = defineChoices({
 ```
 
 ```ts [server/api/choices.post.ts]
-import { defineEventHandler, HTTPError, readValidatedBody } from 'nitro/h3'
+import { defineEventHandler, HTTPError, readValidatedBody } from 'vite-hub/server'
 import * as v from 'valibot'
 import { forecast } from '../utils/forecast-choices'
 

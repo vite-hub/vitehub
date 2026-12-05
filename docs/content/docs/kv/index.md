@@ -24,24 +24,6 @@ export default defineNuxtConfig({
 })
 ```
 :::
-:::framework{name="Nitro"}
-```ts [vite.config.ts]
-import { nitro } from 'nitro/vite'
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [
-    vitehub({
-      host: 'node',
-      // Node supports shared stores and local files
-      kv: true,
-    }),
-    nitro(),
-  ],
-})
-```
-:::
 :::framework{name="Vite"}
 ```ts [vite.config.ts]
 import { defineConfig } from 'vite'
@@ -59,7 +41,7 @@ export default defineConfig({
 ```
 :::
 ```ts [server/api/settings.get.ts]
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import { kv } from 'vite-hub/kv'
 
 // Read the value saved under "settings"
@@ -71,7 +53,7 @@ export default defineEventHandler(async () => {
 ```
 
 ```ts [server/api/settings.put.ts]
-import { defineEventHandler, readBody } from 'nitro/h3'
+import { defineEventHandler, readBody } from 'vite-hub/server'
 import { kv } from 'vite-hub/kv'
 
 // Save the request body under "settings"
@@ -84,7 +66,7 @@ export default defineEventHandler(async (event) => {
 ```
 
 ```ts [server/api/settings.delete.ts]
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import { kv } from 'vite-hub/kv'
 
 // Remove the key and its value

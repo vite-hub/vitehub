@@ -24,24 +24,6 @@ export default defineNuxtConfig({
 })
 ```
 :::
-:::framework{name="Nitro"}
-```ts [vite.config.ts]
-import { nitro } from 'nitro/vite'
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [
-    vitehub({
-      host: 'node',
-      // On Node, files are saved in .vitehub/data/blob
-      blob: true,
-    }),
-    nitro(),
-  ],
-})
-```
-:::
 :::framework{name="Vite"}
 ```ts [vite.config.ts]
 import { defineConfig } from 'vite'
@@ -60,7 +42,7 @@ export default defineConfig({
 :::
 
 ```ts [server/api/avatars.post.ts]
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import { blob } from 'vite-hub/blob'
 
 // Check who may upload before this call
@@ -104,7 +86,7 @@ async function onChange(event: Event) {
 ```
 
 ```ts [server/api/notes.post.ts]
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import { blob } from 'vite-hub/blob'
 
 // Save text as a file and return its details

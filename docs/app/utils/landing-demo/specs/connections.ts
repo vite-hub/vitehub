@@ -12,7 +12,7 @@ const spec: RuleSpec = {
     },
     {
       "path": "server/api/labels.get.ts",
-      "code": "import { defineEventHandler } from 'nitro/h3'\nimport { useConnection } from 'vite-hub/connections'\n\nexport default defineEventHandler(async () => {\n  const connection = useConnection('google')\n  const [error, data] = await connection.gmail.users.labels.list({ userId: 'me' })\n  if (error) throw error\n  return data\n})"
+      "code": "import { defineEventHandler } from 'vite-hub/server'\nimport { useConnection } from 'vite-hub/connections'\n\nexport default defineEventHandler(async () => {\n  const connection = useConnection('google')\n  const [error, data] = await connection.gmail.users.labels.list({ userId: 'me' })\n  if (error) throw error\n  return data\n})"
     }
   ],
   "code": [

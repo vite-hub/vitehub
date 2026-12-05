@@ -54,24 +54,6 @@ export default defineNuxtConfig({
 ```
 :::
 
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { nitro } from 'nitro/vite'
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [
-    vitehub({
-      // `server/databases/default.ts` defines the Default Database with `dialect: 'postgresql'`
-      database: true,
-    }),
-    nitro(),
-  ],
-})
-```
-:::
-
 :::tabs-item{label="Vite"}
 ```ts [vite.config.ts]
 import { defineConfig } from 'vite'
@@ -198,7 +180,7 @@ on every host. A build without Realtime still works but has no rooms, so
 turn off features that need rooms:
 
 ```ts [server/api/drafts/[id].post.ts]
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import { isRealtimeAvailable } from 'vite-hub/realtime/server'
 
 export default defineEventHandler(() => {

@@ -44,9 +44,9 @@ describe("createDatabaseAgentInvocationStore", () => {
 
     await expect(store.create(input)).resolves.toMatchObject({ created: true, record: { id: input.id, cursor: "1" } })
     expect(useDatabase).toHaveBeenCalledWith("journal")
-    expect(queries).toHaveLength(7)
+    expect(queries).toHaveLength(10)
     expect(queries[0]).toBe("SELECT 1 AS vitehub_probe")
-    expect(queries.slice(1, 5).every(query => /^CREATE (?:TABLE|INDEX)/i.test(query))).toBe(true)
+    expect(queries.slice(1, 6).every(query => /^CREATE (?:TABLE|INDEX)/i.test(query))).toBe(true)
   })
 
   it("rejects a proxy driver that returns row matrices for named rows, before schema creation or writes", async () => {
@@ -131,8 +131,8 @@ describe("createDatabaseAgentInvocationStore", () => {
     await expect(store.create(input)).resolves.toMatchObject({ created: true })
     active = 1
     await expect(store.create({ ...input, id: "invocation-2" })).resolves.toMatchObject({ created: true })
-    expect(databases[0].queries.filter(query => /^CREATE TABLE/i.test(query))).toHaveLength(1)
-    expect(databases[1].queries.filter(query => /^CREATE TABLE/i.test(query))).toHaveLength(1)
+    expect(databases[0].queries.filter(query => /^CREATE TABLE/i.test(query))).toHaveLength(2)
+    expect(databases[1].queries.filter(query => /^CREATE TABLE/i.test(query))).toHaveLength(2)
   })
 
   it("persists records through the native D1 Drizzle adapter", async () => {

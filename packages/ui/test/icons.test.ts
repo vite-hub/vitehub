@@ -33,7 +33,7 @@ it("lists every icon that the UI sources use", async () => {
   ].join("\n")).toMatchFileSnapshot("../src/icons.ts");
 });
 
-it("draws every Lucide icon of the UI sources for the ui-sdk UIcon", async () => {
+it("draws every Lucide icon of the UI sources for ViteHubIcon", async () => {
   const require = createRequire(import.meta.url);
   const set = JSON.parse(await readFile(require.resolve("@iconify-json/lucide/icons.json"), "utf8")) as { aliases?: Record<string, { parent: string }>, icons: Record<string, { body: string }> };
   const names = (await sourceIcons(sourceRoot)).filter(icon => icon.startsWith("lucide:")).map(icon => icon.slice("lucide:".length));

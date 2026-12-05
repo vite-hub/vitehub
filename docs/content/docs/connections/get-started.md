@@ -36,18 +36,6 @@ export default defineNuxtConfig({
 ```
 ::::
 
-::::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { nitro } from 'nitro/vite'
-import { vitehub } from 'vite-hub'
-import { defineConfig } from 'vite'
-
-export default defineConfig({
-  plugins: [vitehub(), nitro()],
-})
-```
-::::
-
 ::::tabs-item{label="Vite"}
 ```ts [vite.config.ts]
 import { vitehub } from 'vite-hub'
@@ -139,7 +127,7 @@ In production, use the deployed callback URL you registered in Google Cloud. Set
 Create `server/api/labels.get.ts`. This route calls Gmail as the connected account:
 
 ```ts [server/api/labels.get.ts]
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import { useConnection } from 'vite-hub/connections'
 
 export default defineEventHandler(async () => {

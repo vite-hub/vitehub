@@ -1,0 +1,47 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "8e7d10e9-9c0f-4468-8bf5-663c445d9d0f",
+  "prevIds": [
+    "4faf37da-daf3-4b07-b609-bf9a61c864fe"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "vitehub_agent_invocations",
+        "superseded_claim_ids"
+      ],
+      "writes": [
+        "s|col|public.vitehub_agent_invocations.superseded_claim_ids",
+        "n|col|public.vitehub_agent_invocations.superseded_claim_ids",
+        "e|col|public.vitehub_agent_invocations.superseded_claim_ids"
+      ],
+      "reads": [
+        "n|tbl|public.vitehub_agent_invocations",
+        "n|sch|public"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "vitehub_agent_invocations",
+        "name": "superseded_claim_ids",
+        "type": "jsonb",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "'[]'",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    }
+  ]
+}

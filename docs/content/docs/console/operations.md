@@ -110,23 +110,6 @@ export default defineNuxtConfig({
 ```
 :::
 
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { nitro } from 'nitro/vite'
-import { vitehub } from 'vite-hub'
-
-const reports = {
-  name: 'reports',
-  vitehub: {
-    operations: [{ module: 'my-app/operations', export: 'reportOperations' }],
-  },
-}
-
-export default defineConfig({ plugins: [vitehub(), nitro(), reports] })
-```
-:::
-
 :::tabs-item{label="Vite"}
 ```ts [vite.config.ts]
 import { defineConfig } from 'vite'

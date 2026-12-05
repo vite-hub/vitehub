@@ -4,7 +4,23 @@ import { relative, resolve } from "node:path"
 import { describe, expect, it } from "vitest"
 
 const contentRoot = resolve(import.meta.dirname, "../content/docs")
-const frameworks = ["Nuxt", "Nitro", "Vite"]
+const frameworks = ["Nuxt", "Vite"]
+
+const pagesAllowingNitroPlugin: Record<string, string> = {
+  "getting-started/installation.md": "The existing Nitro app section keeps nitro() and puts vitehub() before it.",
+  "codemods/nuxt-modules.md": "The codemod writes nitro() into the vite.config.ts of a Nitro app.",
+  "frameworks-hosts/cloudflare.md": "The rate-limit example composes hubRateLimit() and nitro() without vitehub().",
+  "agents/sandbox-tutorial.md": "The tutorial runs @vite-hub/sandbox alone with plain Nitro.",
+}
+
+const pagesAllowingH3Imports: Record<string, string> = {
+  "agents/build-a-chat-app.md": "The pinned chat preview does not export vite-hub/server.",
+  "agents/sandbox-tutorial.md": "The tutorial runs @vite-hub/sandbox alone with plain Nitro.",
+  "channels/server-api.md": "The demo route installs @vite-hub/channels and h3 without vite-hub.",
+  "codemods/nuxt-modules.md": "The diff shows an H3 import that the codemod does not change.",
+  "getting-started/installation.md": "The existing Nitro app section keeps the Nitro import of the health route.",
+  "reference/doctor-rules.md": "The import rule shows the h3 import that it reports.",
+}
 
 const singleFramework: Record<string, string> = {
   "development/testing.md vite.config.ts": "Vitest reads a Vite plugin config, including when the app uses Nuxt.",
@@ -27,6 +43,7 @@ const singleFramework: Record<string, string> = {
   "reference/doctor-rules.md nuxt.config.ts": "Each example shows the config that one Doctor rule reports.",
   "auth/protect-pages.md nuxt.config.ts": "The page guard reads the meta of Nuxt pages, so the page is about Nuxt apps only.",
   "reference/doctor-rules.md vite.config.ts": "Each example shows the config that one Doctor rule reports.",
+  "getting-started/installation.md vite.config.ts": "The existing Nitro app section shows an app that already has nitro().",
   "ui/installation.md nuxt/nuxt.config.ts": "The page installs the Vue UI package in Nuxt and in Vite side by side.",
   "ui/installation.md nuxt/defaults/nuxt.config.ts": "The page installs the Vue UI package in Nuxt and in Vite side by side.",
   "ui/installation.md vite/vite.config.ts": "The page installs the Vue UI package in Nuxt and in Vite side by side.",
@@ -213,11 +230,26 @@ describe("framework tabs", async () => {
     ...configBlocks(await readFile(path, "utf8")),
   })))
 
-  it("shows every app config for Nuxt, Nitro, and Vite", () => {
+  it("shows every app config for Nuxt and Vite", () => {
     const missing = pages.flatMap(({ page, blocks }) => blocks
       .filter(block => block.group === undefined && !singleFramework[`${page} ${block.label}`])
       .map(block => `${page}:${block.line} ${block.label}`))
     expect(missing).toEqual([])
+  })
+
+  it("has no Nitro framework tab", () => {
+    const tabs = pages.flatMap(({ page, groups }) => groups.filter(group => group.labels.some(label => /^Nitro\b/.test(label))).map(group => `${page}:${group.line}`))
+    expect(tabs).toEqual([])
+  })
+
+  it("imports nitro/vite only on the allowlisted pages", async () => {
+    const found = (await Promise.all((await markdownFiles(contentRoot)).map(async path => (await readFile(path, "utf8")).includes("nitro/vite") ? relative(contentRoot, path) : undefined))).filter(Boolean)
+    expect(found.sort()).toEqual(Object.keys(pagesAllowingNitroPlugin).sort())
+  })
+
+  it("imports H3 helpers from vite-hub/server except on the allowlisted pages", async () => {
+    const found = (await Promise.all((await markdownFiles(contentRoot)).map(async path => /from\s+['"](?:nitro\/h3|h3)['"]/.test(await readFile(path, "utf8")) ? relative(contentRoot, path) : undefined))).filter(Boolean)
+    expect(found.sort()).toEqual(Object.keys(pagesAllowingH3Imports).sort())
   })
 
   it("names the config file of every config snippet", () => {
@@ -225,7 +257,7 @@ describe("framework tabs", async () => {
     expect(missing).toEqual([])
   })
 
-  it("orders the tabs Nuxt, Nitro, Vite", () => {
+  it("orders the tabs Nuxt, Vite", () => {
     const wrong = pages.flatMap(({ page, groups }) => groups
       .filter(group => !(group.optional && group.labels.length === 0) && group.labels.join() !== frameworks.join())
       .map(group => `${page}:${group.line} ${group.labels.join(", ")}`))

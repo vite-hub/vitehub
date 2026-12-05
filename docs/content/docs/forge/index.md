@@ -19,7 +19,7 @@ VITEHUB_GITHUB_PRIVATE_KEY_PATH=./github-app.pem
 ```
 
 ```ts [server/api/issues.post.ts]
-import { defineEventHandler, HTTPError } from 'nitro/h3'
+import { defineEventHandler, HTTPError } from 'vite-hub/server'
 import { useForge } from 'vite-hub/forge'
 
 // Sends the installation token of acme/web

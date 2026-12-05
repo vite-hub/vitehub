@@ -100,7 +100,7 @@ export function useDocumentEditor() {
 `vite-hub/nuxt` also auto-imports `useRealtimeTiptap`, so a component can call it without the import. Nuxt auto-imports the composables in `app/composables/`, so the component below calls `useDocumentEditor()` without an import.
 :::
 
-:::tabs-item{label="Nitro and Vite"}
+:::tabs-item{label="Vite"}
 ```ts [src/composables/useDocumentEditor.ts]
 import { useEditor } from '@tiptap/vue-3'
 import { useRealtimeTiptap } from 'vite-hub/realtime/vue'
@@ -157,7 +157,7 @@ Replace `app/app.vue`. The room connects from the browser, so render the editor 
 ```
 :::
 
-:::tabs-item{label="Nitro and Vite"}
+:::tabs-item{label="Vite"}
 Replace `src/App.vue`:
 
 ```vue [src/App.vue]

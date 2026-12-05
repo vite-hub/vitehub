@@ -73,7 +73,7 @@ export const forecast = defineChoices({
 Create `server/api/choices.post.ts`. It calls `resolve()` with the text that the person typed:
 
 ```ts [server/api/choices.post.ts]
-import { defineEventHandler, HTTPError, readBody } from "nitro/h3"
+import { defineEventHandler, HTTPError, readBody } from "vite-hub/server"
 import { forecast } from "../utils/forecast-choices"
 
 export default defineEventHandler(async (event) => {
@@ -148,19 +148,6 @@ In Vite, add the Vue plugin. Nuxt includes Vue:
 export default defineNuxtConfig({
   modules: ['vite-hub/nuxt'],
   vitehub: {},
-})
-```
-::::
-
-::::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { nitro } from 'nitro/vite'
-import vue from "@vitejs/plugin-vue"
-import { defineConfig } from "vite"
-import { vitehub } from "vite-hub"
-
-export default defineConfig({
-  plugins: [vue(), vitehub(), nitro()],
 })
 ```
 ::::

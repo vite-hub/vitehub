@@ -138,8 +138,13 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
   const client = async () => {
     const sql = await options.client()
     if (checked.has(sql)) return sql
-    const [row] = await sql.unsafe("SELECT to_regclass($1) IS NOT NULL AS invocations, to_regclass($2) IS NOT NULL AS observations", [table, observationTable])
-    const missing = [row?.invocations === true ? undefined : table, row?.observations === true ? undefined : observationTable].filter(name => name !== undefined)
+    const [row] = await sql.unsafe(`SELECT to_regclass($1) IS NOT NULL AS invocations, to_regclass($2) IS NOT NULL AS observations,
+      EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass($1) AND attname = 'superseded_claim_ids' AND NOT attisdropped) AS fenced`, [table, observationTable])
+    const missing = [
+      row?.invocations === true ? undefined : table,
+      row?.invocations === true && row.fenced !== true ? `${table}.superseded_claim_ids` : undefined,
+      row?.observations === true ? undefined : observationTable,
+    ].filter(name => name !== undefined)
     if (missing.length) throw agentDiagnostics.AGENT_INVOCATION_POSTGRES_TABLES_MISSING({ database: options.database ?? "default", tables: missing })
     checked.add(sql)
     return sql
@@ -241,8 +246,10 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
       const sql = await client()
       const expectedClaimIds = claimOptions?.expectedClaimIds === undefined ? null : JSON.stringify(claimOptions.expectedClaimIds)
       const rows = await sql.unsafe(`UPDATE ${table}
-        SET revision = revision + 1, claim_id = $2, claim_token = $3, claim_expires_at = now() + $4::bigint * interval '1 millisecond'
-        WHERE id = $1 AND ($5::bigint IS NULL OR sequence = $5::bigint) AND ($6::text IS NULL OR trace_id = $6::text) AND (claim_id IS NULL
+        SET revision = revision + 1, claim_id = $2, claim_token = $3, claim_expires_at = now() + $4::bigint * interval '1 millisecond',
+          superseded_claim_ids = CASE WHEN claim_id IS NOT NULL AND claim_id <> $2 THEN superseded_claim_ids || jsonb_build_array(claim_id) ELSE superseded_claim_ids END
+        WHERE id = $1 AND ($5::bigint IS NULL OR sequence = $5::bigint) AND ($6::text IS NULL OR trace_id = $6::text)
+          AND NOT superseded_claim_ids @> jsonb_build_array($2::text) AND (claim_id IS NULL
           OR ($7::text::jsonb IS NOT NULL AND $7::text::jsonb @> jsonb_build_array(claim_id))
           OR ($7::text::jsonb IS NULL AND ($8::boolean OR claim_id = $2 OR claim_expires_at <= now() OR ($9::text IS NOT NULL AND claim_token = $9::text))))
         RETURNING 1 AS claimed`, [
