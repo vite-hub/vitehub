@@ -6,7 +6,7 @@ import { delimiter, sep } from "node:path"
 import process from "node:process"
 
 import { findViteHubConfigFile } from "@vite-hub/internal/build/vite"
-import { editViteHubConfig, locateViteHubConfig } from "@vite-hub/internal/config-edit"
+import { editViteHubConfig, locateViteHubConfig, staticViteHubConfigRoot } from "@vite-hub/internal/config-edit"
 import { isRecord } from "@vite-hub/internal/object"
 import { dirname, join, relative, resolve } from "pathe"
 import { parse as parseRc } from "rc9"
@@ -15,7 +15,7 @@ import { parseDocument } from "yaml"
 
 import { cliErrorDiagnostics } from "../error-diagnostics.ts"
 
-import type { ConfigEdit, ConfigValue, JsonValue, LocateResult, ManualReason } from "@vite-hub/internal/config-edit"
+import type { ConfigEdit, ConfigLayer, ConfigValue, JsonValue, LocateResult, ManualReason } from "@vite-hub/internal/config-edit"
 
 export type SetupFramework = "vite" | "nuxt" | "none"
 export type SetupPackageManager = "pnpm" | "npm" | "yarn" | "bun"
@@ -219,28 +219,38 @@ function layerValue(lower: ConfigValue, higher: ConfigValue): ConfigValue {
 }
 
 function mergeLeaves(lower: JsonObject, higher: JsonObject): JsonObject {
-  const merged: { [key: string]: JsonValue } = { ...lower }
+  const merged = new Map(Object.entries(lower))
   for (const [key, value] of Object.entries(higher)) {
-    const current = merged[key]
-    merged[key] = isJsonObject(value) && isJsonObject(current) ? mergeLeaves(current, value) : value
+    const current = merged.get(key)
+    merged.set(key, isJsonObject(value) && isJsonObject(current) ? mergeLeaves(current, value) : value)
   }
-  return merged
+  return Object.fromEntries(merged)
 }
 
 /**
  * Puts the keys of `vitehub.config.*` under the keys of the framework config, as the build does. Objects merge key by
  * key, and `true` keeps the object of the file. A file that cannot be read statically makes every other key unknown.
  */
-export function layerSetupConfig(config: LocateResult | undefined, file: LocateResult | undefined): LocateResult | undefined {
-  if (!file || !config?.ok) return config
-  if (!file.ok) return { ok: true, site: { ...config.site, spread: true } }
-  const keys: Record<string, ConfigValue> = config.site.spread ? {} : { ...file.site.keys }
-  for (const [key, value] of Object.entries(config.site.keys)) {
-    const lower = file.site.keys[key]
-    keys[key] = lower ? layerValue(lower, value) : value
+export function layerSetupConfig(config: LocateResult | undefined, file?: LocateResult): LocateResult | undefined {
+  if (!config?.ok) return config
+  const layers: readonly ConfigLayer[] = [...(file?.ok ? file.site.layers : []), ...config.site.layers]
+  let spread = Boolean(file && !file.ok)
+  let keys = new Map<string, ConfigValue>()
+  for (const layer of layers) {
+    const next = layer.spread ? new Map<string, ConfigValue>() : new Map(keys)
+    for (const key of layer.passthrough ?? []) {
+      const lower = keys.get(key)
+      if (lower) next.set(key, lower)
+    }
+    for (const [key, value] of Object.entries(layer.keys)) {
+      const lower = keys.get(key)
+      next.set(key, lower ? layerValue(lower, value) : value)
+    }
+    keys = next
+    spread ||= layer.spread
   }
-  const consoleUrl = config.site.consoleUrl ?? file.site.consoleUrl
-  return { ok: true, site: { ...config.site, keys, spread: config.site.spread || file.site.spread, ...(consoleUrl ? { consoleUrl } : {}) } }
+  const consoleUrl = config.site.consoleUrl ?? (file?.ok ? file.site.consoleUrl : undefined)
+  return { ok: true, site: { ...config.site, keys: Object.fromEntries(keys), spread, ...(consoleUrl ? { consoleUrl } : {}) } }
 }
 
 /**
@@ -251,10 +261,13 @@ export function editSetupConfig(project: SetupProject, edits: readonly ConfigEdi
   const file = project.configFile ?? (project.framework === "nuxt" ? "nuxt.config.ts" : "vite.config.ts")
   const own = project.configFile && project.configSource !== undefined ? locateViteHubConfig(project.configFile, project.configSource) : undefined
   const layer = project.vitehubConfig
+  if (edits.length && layer && !layer.config.ok) return { file: layer.file, ok: false, reason: layer.config.reason }
+  if (edits.length && layer && !own?.ok) return { file, ok: false, reason: own?.reason ?? "no-vitehub" }
   const sets = (config: LocateResult | undefined, key: string) => Boolean(config?.ok && Object.hasOwn(config.site.keys, key))
   const inFile = (key: string) => sets(layer?.config, key)
-  const toMain = edits.filter(edit => !inFile(edit.key) || sets(own, edit.key))
-  const toFile = edits.filter(edit => inFile(edit.key) && (edit.op === "delete" || !sets(own, edit.key)))
+  const useMain = (key: string) => !inFile(key) || Boolean(own?.ok && own.site.layers.some(layer => Object.hasOwn(layer.keys, key) || (layer.spread && !layer.passthrough?.has(key))))
+  const toMain = edits.filter(edit => useMain(edit.key) || (edit.op === "delete" && sets(own, edit.key)))
+  const toFile = edits.filter(edit => layer && (edit.op === "delete" ? inFile(edit.key) || (layer.config.ok && layer.config.site.spread) : !useMain(edit.key)))
   const patches: SetupConfigPatch[] = []
   let main = own
   let lower = layer?.config
@@ -291,9 +304,9 @@ export async function readSetupProject(root: string, env: NodeJS.ProcessEnv): Pr
   const configSource = configFile ? await readFile(join(root, configFile), "utf8") : undefined
   let config = configFile && configSource !== undefined ? locateViteHubConfig(configFile, configSource) : undefined
   if (framework === "nuxt" && (!config || (!config.ok && config.reason === "no-vitehub")) && existsSync(join(root, "layers"))) config = { ok: false, reason: "dynamic-options" }
-  const viteRoot = config?.ok ? config.site.viteRoot : undefined
-  const viteHubConfigRoot = typeof viteRoot === "string" ? resolve(root, viteRoot) : root
-  const vitehubConfigPath = findViteHubConfigFile(viteHubConfigRoot)
+  const configuredRoot = configFile && configSource !== undefined ? staticViteHubConfigRoot(configFile, configSource) : "."
+  const viteHubConfigRoot = configuredRoot === false ? undefined : resolve(root, configuredRoot)
+  const vitehubConfigPath = viteHubConfigRoot && findViteHubConfigFile(viteHubConfigRoot)
   const vitehubConfigSource = vitehubConfigPath ? await readFile(vitehubConfigPath, "utf8") : undefined
   const vitehubConfigFile = vitehubConfigPath ? relative(root, vitehubConfigPath) : undefined
   const vitehubConfig = vitehubConfigFile && vitehubConfigSource !== undefined
@@ -304,7 +317,7 @@ export async function readSetupProject(root: string, env: NodeJS.ProcessEnv): Pr
   const nuxt = await resolveNuxtSpecifier(root, dependencies.nuxt)
   return {
     config: layerSetupConfig(config, vitehubConfig?.config),
-    ...(vitehubConfigPath ? { viteHubConfigRoot } : {}),
+    ...(viteHubConfigRoot && vitehubConfigPath ? { viteHubConfigRoot } : {}),
     ...(configFile ? { configFile, configSource } : {}),
     ...(vitehubConfig ? { vitehubConfig } : {}),
     framework,

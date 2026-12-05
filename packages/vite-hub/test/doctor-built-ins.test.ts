@@ -78,6 +78,15 @@ describe("vitehub/prefer-built-ins", () => {
       ...files,
       "vite.config.ts": 'import { vitehub } from "vite-hub"\nexport default { plugins: [vitehub({ database: true })] }',
     })).not.toEqual([])
+    expect(await codes(preferBuiltIns, {
+      ...files,
+      "nuxt.config.ts": 'export default { vitehub: { database: false }, modules: [["vite-hub/nuxt", { database: true }]] }',
+    })).not.toEqual([])
+    expect(await codes(preferBuiltIns, {
+      ...files,
+      "vite.config.ts": 'export default { root: "app" }',
+      "app/vitehub.config.ts": "export default { database: true }",
+    })).not.toEqual([])
   })
 
   it("reports Drop's D1 migrator once per file", async () => {

@@ -3,6 +3,8 @@ import { join } from "node:path"
 
 import { describe, expect, it } from "vitest"
 
+import { resolveDefaultDeployTarget } from "../src/setup/deploy.ts"
+import { readSetupProject } from "../src/setup/project.ts"
 import { createProject, pnpmManifest, runSetup, viteConfig } from "./setup-helpers.ts"
 
 import type { SetupAddPlan, SetupRemovePlan, SetupStatus } from "../src/setup/index.ts"
@@ -33,6 +35,41 @@ describe("vitehub.config.ts in the Setup commands", () => {
   it("makes the other keys unknown when the file is not static", async () => {
     const root = await project(`options`, `{ host: "node" }`)
     expect(enabled(await status(root), "queue")).toBe("unknown")
+  })
+
+  it("keeps the file host for status and deploy when inline host is undefined", async () => {
+    const root = await project('{ host: "cloudflare" }', "{ host: undefined }")
+    expect((await status(root)).host.name).toBe("cloudflare")
+    expect((await resolveDefaultDeployTarget(root, {}, "deploy")).host).toBe("cloudflare")
+  })
+
+  it("layers Nuxt options in order at the Nuxt rootDir", async () => {
+    const root = await createProject({
+      "package.json": pnpmManifest,
+      "nuxt.config.ts": 'export default defineNuxtConfig({ rootDir: "app", vitehub: { kv: false }, modules: [["vite-hub/nuxt", { kv: true }]] })',
+      "vitehub.config.ts": fileConfig('{ host: "node" }'),
+      "app/vitehub.config.ts": fileConfig('{ host: "cloudflare", kv: { driver: "redis" } }'),
+    })
+    expect((await status(root)).host.name).toBe("cloudflare")
+    expect((await readSetupProject(root, {})).config).toMatchObject({ ok: true, site: { keys: { kv: { value: true } } } })
+  })
+
+  it("does not read or edit an arbitrary factory argument", async () => {
+    const source = 'const build = options => ({ ...options, kv: false })\nexport default build({ kv: true, host: "node" })'
+    const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig(""), "vitehub.config.ts": source })
+    expect(enabled(await status(root), "kv")).toBe("unknown")
+    await runSetup(["add", "kv", "--no-install", "--yes", "--json"], root)
+    await runSetup(["remove", "kv", "--yes", "--json"], root)
+    expect(await read(root, "vitehub.config.ts")).toBe(source)
+    expect(await read(root, "vite.config.ts")).toBe(viteConfig(""))
+  })
+
+  it("does not add to a file shadowed by a framework spread", async () => {
+    const root = await project('{ host: "node", kv: false }', "{ ...shared, host: 'node' }")
+    const before = await read(root, "vitehub.config.ts")
+    const { exitCode } = await runSetup(["add", "kv", "--no-install", "--yes", "--json"], root)
+    expect(await read(root, "vitehub.config.ts")).toBe(before)
+    if (exitCode === 0) expect(enabled(await status(root), "kv")).toBe("on")
   })
 
   it("leaves a feature that the file turns on unchanged", async () => {
