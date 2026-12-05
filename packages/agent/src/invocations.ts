@@ -1823,7 +1823,7 @@ export function createMemoryAgentInvocationStore(): AgentInvocationStore & Requi
   const claims = new Map<string, { claimId: string, expiresAt: number, token: string }>()
   const supersededClaims = new Map<string, Set<string>>()
   const records = new Map<string, AgentInvocationRecord>()
-  const order: string[] = []
+  let order: string[] = []
   let cursor = 0
   const indexBefore = (before: number): number => {
     let low = 0
@@ -1946,7 +1946,7 @@ export function createMemoryAgentInvocationStore(): AgentInvocationStore & Requi
           claims.delete(id)
           supersededClaims.delete(id)
         }
-        if (ids.length) order.splice(0, order.length, ...order.filter(id => records.has(id)))
+        if (ids.length) order = order.filter(id => records.has(id))
       }
       return { dryRun: options.dryRun === true, ids }
     },

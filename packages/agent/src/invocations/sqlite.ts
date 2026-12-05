@@ -255,8 +255,9 @@ function journalSchema(table: string) {
         END`,
       `CREATE INDEX IF NOT EXISTS ${table}_missing_updated_at_sequence
         ON ${table} (sequence) WHERE updated_at = '' OR updated_at IS NULL`,
-      `CREATE INDEX IF NOT EXISTS ${table}_stale_search_sequence
+      `CREATE INDEX IF NOT EXISTS ${table}_stale_search_v${searchVersion}
         ON ${table} (sequence) WHERE search IS NULL OR search_version < ${searchVersion}`,
+      `DROP INDEX IF EXISTS ${table}_stale_search_v${searchVersion - 1}`,
       `CREATE TRIGGER IF NOT EXISTS ${table}_refresh_legacy_claim
         AFTER UPDATE OF expires_at ON ${claimsTable}
         WHEN NEW.claimed_at = OLD.claimed_at AND NEW.claim_token = OLD.claim_token

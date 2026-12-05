@@ -6460,7 +6460,7 @@ describe("Agent Invocations", () => {
             const sql = input !== null && typeof input === "object" && "sql" in input && typeof input.sql === "string"
               ? input.sql
               : ""
-            if (sql.includes("search_version < 3")) {
+            if (sql.includes("search_version <")) {
               markBackfillStarted()
               await backfillReleased
             }
