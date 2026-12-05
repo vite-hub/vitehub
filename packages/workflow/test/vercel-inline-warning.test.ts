@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest"
 
-import { createWorkflow, startWorkflow } from "../src/runtime/client.ts"
+import { createWorkflow, useWorkflow } from "../src/runtime/client.ts"
+import { defineWorkflow } from "../src/definition.ts"
 import { resetWorkflowRuntime, setWorkflowRuntimeConfig, setWorkflowRuntimeRegistry } from "../src/runtime/state.ts"
 
 import { unwrap } from "./unwrap.ts"
@@ -17,8 +18,8 @@ it("warns once when a Workflow made in code runs inline on Vercel", async () => 
   setWorkflowRuntimeConfig({ driver: "vercel" })
   createWorkflow("in-code", async ({ payload }) => payload)
 
-  expect(await unwrap(startWorkflow("in-code", 1))).toMatchObject({ metadata: { mode: "inline" }, provider: "vercel" })
-  await unwrap(startWorkflow("in-code", 2))
+  expect(await unwrap(useWorkflow("in-code").start(1))).toMatchObject({ metadata: { mode: "inline" }, provider: "vercel" })
+  await unwrap(useWorkflow("in-code").start(2))
 
   expect(warn).toHaveBeenCalledOnce()
   expect(warn.mock.calls[0]?.[0]).toBe("[vitehub:workflow] The Workflow \"in-code\" is not a discovered file, so Workflow DevKit cannot run it. Its runs execute inline in this process and are not durable. Move it to server/workflows/ to make it durable.")
@@ -29,9 +30,9 @@ it("runs Agent turns inline on Vercel without the warning", async () => {
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
   setWorkflowRuntimeConfig({ driver: "vercel" })
   setWorkflowRuntimeRegistry({
-    "agent-turn": async () => ({ default: { handler: async () => "turn", internalAgentWorkflow: true } }),
+    "agent-turn": async () => ({ default: { ...defineWorkflow({ run: async () => "turn" }), internalAgentWorkflow: true } }),
   })
 
-  expect(await unwrap(startWorkflow("agent-turn"))).toMatchObject({ metadata: { mode: "inline" }, provider: "vercel" })
+  expect(await unwrap(useWorkflow("agent-turn").start())).toMatchObject({ metadata: { mode: "inline" }, provider: "vercel" })
   expect(warn).not.toHaveBeenCalled()
 })

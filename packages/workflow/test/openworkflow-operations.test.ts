@@ -5,9 +5,8 @@ import { afterEach, beforeEach, expect, it } from "vitest"
 
 import { createOperationRegistry, runOperation } from "@vite-hub/internal/operations"
 
-import { defineWorkflow } from "../src/definition.ts"
+import { defineWorkflow, useWorkflow } from "../src/index.ts"
 import { workflowOperations } from "../src/operations.ts"
-import { startWorkflow } from "../src/runtime/client.ts"
 import { enableWorkflowDevRuns } from "../src/runtime/dev-runs.ts"
 import { resetOpenWorkflowRuntime } from "../src/runtime/openworkflow.ts"
 import { createOpenWorkflowWorker } from "../src/runtime/openworkflow-worker.ts"
@@ -26,9 +25,9 @@ beforeEach(() => {
   setWorkflowRuntimeConfig({ driver: "openworkflow", sqlite: { path: ":memory:" } })
   setWorkflowRuntimeRegistry({
     checkout: async () => ({
-      default: defineWorkflow<{ order: number }>({ handler: async ({ payload }) => ({ order: payload.order }) }),
+      default: defineWorkflow<{ order: number }>({ run: async (event, step) => await step.do("charge", () => ({ order: event.payload.order })) }),
     }),
-    refund: async () => ({ default: defineWorkflow({ handler: async () => "refunded" }) }),
+    refund: async () => ({ default: defineWorkflow({ run: async () => "refunded" }) }),
   })
 })
 
@@ -37,11 +36,11 @@ afterEach(async () => {
 })
 
 it("lists the runs that OpenWorkflow stores, newest first", async () => {
-  const first = await unwrap(startWorkflow("checkout", { order: 1 }))
+  const first = await unwrap(useWorkflow("checkout").start({ order: 1 }))
   const worker = await createOpenWorkflowWorker()
   await worker.tick()
   await worker.stop()
-  const second = await unwrap(startWorkflow("refund", undefined, { id: "refund-2" }))
+  const second = await unwrap(useWorkflow("refund").start(undefined, { id: "refund-2" }))
 
   expect(await call("workflow.runs-list", {})).toMatchObject({ ok: true, value: { runs: [
     { id: second.id, provider: "openworkflow", status: "queued", stepCount: 0, workflow: "refund" },
@@ -53,8 +52,8 @@ it("lists the runs that OpenWorkflow stores, newest first", async () => {
 })
 
 it("reads a stored run without the Workflow name", async () => {
-  const started = await unwrap(startWorkflow("checkout", { order: 7 }))
-  await unwrap(startWorkflow("refund", undefined, { id: "refund-7" }))
+  const started = await unwrap(useWorkflow("checkout").start({ order: 7 }))
+  await unwrap(useWorkflow("refund").start(undefined, { id: "refund-7" }))
 
   expect(await call("workflow.get", { runId: started.id })).toMatchObject({ ok: true, value: { run: { id: started.id, status: "queued", workflow: "checkout" } } })
   expect(await call("workflow.get", { runId: "refund-7" })).toMatchObject({ ok: true, value: { run: { id: "refund-7", workflow: "refund" } } })
@@ -67,8 +66,8 @@ it("reads a stored run without the Workflow name", async () => {
 })
 
 it("asks for the Workflow name when two Workflows use the same id", async () => {
-  await unwrap(startWorkflow("checkout", { order: 9 }, { id: "shared-9" }))
-  await unwrap(startWorkflow("refund", undefined, { id: "shared-9" }))
+  await unwrap(useWorkflow("checkout").start({ order: 9 }, { id: "shared-9" }))
+  await unwrap(useWorkflow("refund").start(undefined, { id: "shared-9" }))
 
   expect(await call("workflow.get", { runId: "shared-9" })).toMatchObject({ code: "WORKFLOW_RUN_AMBIGUOUS", ok: false, status: 400 })
   expect(await call("workflow.get", { runId: "shared-9", workflow: "refund" })).toMatchObject({ ok: true, value: { run: { id: "shared-9", workflow: "refund" } } })
@@ -76,9 +75,9 @@ it("asks for the Workflow name when two Workflows use the same id", async () => 
 
 it("resolves inline and stored runs together before reading or cancelling", async () => {
   enableWorkflowDevRuns()
-  registerInlineWorkflowDefinition("receipt", defineWorkflow({ handler: async () => "sent" }))
-  await unwrap(startWorkflow("receipt", undefined, { id: "order-42" }))
-  await unwrap(startWorkflow("checkout", { order: 42 }, { id: "order-42" }))
+  registerInlineWorkflowDefinition("receipt", defineWorkflow({ run: async () => "sent" }))
+  await unwrap(useWorkflow("receipt").start(undefined, { id: "order-42" }))
+  await unwrap(useWorkflow("checkout").start({ order: 42 }, { id: "order-42" }))
 
   for (const operation of ["workflow.get", "workflow.cancel"]) {
     expect(await call(operation, { runId: "order-42" })).toMatchObject({ code: "WORKFLOW_RUN_AMBIGUOUS", ok: false })
@@ -93,7 +92,7 @@ it("checks storage even for a run started by the operation", async () => {
   const started = await call("workflow.start", { workflow: "checkout", payload: { order: 42 } })
   if (!started.ok) throw new Error("start failed")
   const { id } = (started.value as { run: { id: string } }).run
-  await unwrap(startWorkflow("refund", undefined, { id }))
+  await unwrap(useWorkflow("refund").start(undefined, { id }))
 
   for (const operation of ["workflow.get", "workflow.cancel"]) {
     expect(await call(operation, { runId: id })).toMatchObject({ code: "WORKFLOW_RUN_AMBIGUOUS", ok: false })
@@ -101,7 +100,7 @@ it("checks storage even for a run started by the operation", async () => {
 })
 
 it("reads and cancels retained runs without a current definition", async () => {
-  const started = await unwrap(startWorkflow("checkout", { order: 7 }, { id: "order-7" }))
+  const started = await unwrap(useWorkflow("checkout").start({ order: 7 }, { id: "order-7" }))
   setWorkflowRuntimeRegistry({})
 
   expect(await call("workflow.get", { runId: started.id })).toMatchObject({ ok: true, value: { run: { status: "queued", workflow: "checkout" } } })
@@ -114,8 +113,8 @@ it.skipIf(!postgresUrl)("resolves PostgreSQL runs by provider ID and idempotency
   const sql = postgres(postgresUrl!, { max: 1 })
   setWorkflowRuntimeConfig({ driver: "openworkflow", postgres: { schema, url: postgresUrl! } })
   try {
-    const started = await unwrap(startWorkflow("checkout", { order: 7 }))
-    await unwrap(startWorkflow("refund", undefined, { id: "refund-7" }))
+    const started = await unwrap(useWorkflow("checkout").start({ order: 7 }))
+    await unwrap(useWorkflow("refund").start(undefined, { id: "refund-7" }))
     setWorkflowRuntimeRegistry({})
 
     expect(await call("workflow.get", { runId: started.id })).toMatchObject({ ok: true, value: { run: { id: started.id, workflow: "checkout" } } })

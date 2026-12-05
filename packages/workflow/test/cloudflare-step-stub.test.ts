@@ -1,14 +1,15 @@
 import { describe, expect, it } from "vitest"
 
-import type { WorkflowExecutionContext, WorkflowProviderStep } from "../src/types.ts"
+import { defineWorkflow } from "../src/definition.ts"
 import { runCloudflareWorkflow } from "../src/runtime/cloudflare-runner.ts"
+import type { CloudflareWorkflowStep } from "../src/runtime/cloudflare-runner.ts"
 
 type RemoteMethod = (...args: unknown[]) => Promise<unknown>
 
 function createRpcStepStub(methods: Record<string, RemoteMethod>) {
   const calls: string[] = []
   let disposed = false
-  let stub: WorkflowProviderStep
+  let stub: CloudflareWorkflowStep
 
   const remote = (path: string[]): RemoteMethod => new Proxy(async () => undefined, {
     apply(_target, _thisArg, args: unknown[]) {
@@ -46,15 +47,14 @@ describe("Cloudflare Workflow step stub", () => {
       name: "nap",
       registry: {
         nap: async () => ({
-          default: {
-            rootStep: false,
-            handler: async (context: Pick<WorkflowExecutionContext<{ name: string }>, "payload" | "sleep"> & { step?: WorkflowProviderStep }) => {
-              const greeting = await context.step!.do!("greet", {}, () => `hello ${context.payload.name}`)
-              await context.sleep("1 second")
-              await context.sleep(new Date(0))
+          default: defineWorkflow<{ name: string }>({
+            async run(event, step) {
+              const greeting = await step.do("greet", () => `hello ${event.payload.name}`)
+              await step.sleep("nap", "1 second")
+              await step.sleepUntil("wake", new Date(0))
               return greeting
             },
-          },
+          }),
         }),
       },
       step: stub,

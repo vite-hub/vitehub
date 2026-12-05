@@ -1,9 +1,17 @@
 import { afterEach, expect, it, vi } from "vitest"
 
 import { enableWorkflowDevRuns } from "../src/runtime/dev-runs.ts"
-import { getWorkflowRun, startWorkflow } from "../src/runtime/client.ts"
+import { defineWorkflow, useWorkflow } from "../src/index.ts"
 import { enterWorkflowRuntimeEvent, resetWorkflowRuntime, setWorkflowRuntimeConfig, setWorkflowRuntimeRegistry } from "../src/runtime/state.ts"
 import { unwrap } from "./unwrap.ts"
+
+function startWorkflow(name: string, payload: unknown, options?: { id?: string }) {
+  return useWorkflow(name).start(payload, options)
+}
+
+function getWorkflowRun(name: string, id: string) {
+  return useWorkflow(name).get(id)
+}
 
 afterEach(() => {
   resetWorkflowRuntime()
@@ -12,7 +20,7 @@ afterEach(() => {
 
 function cloudflareWorkerWithoutBinding(handler = vi.fn(async () => ({ ok: true }))) {
   setWorkflowRuntimeConfig({ driver: "cloudflare" })
-  setWorkflowRuntimeRegistry({ welcome: async () => ({ default: { handler } }) })
+  setWorkflowRuntimeRegistry({ welcome: async () => ({ default: defineWorkflow({ run: async () => await handler() }) }) })
   enterWorkflowRuntimeEvent({ req: { runtime: { cloudflare: { env: { OTHER: "value" } } } } })
   return handler
 }
@@ -32,7 +40,7 @@ it("runs the Workflow inline without the binding on a development server", async
   enableWorkflowDevRuns()
   cloudflareWorkerWithoutBinding()
 
-  await expect(unwrap(startWorkflow("welcome", { name: "Ada" }, { id: "run-1" }))).resolves.toMatchObject({ provider: "cloudflare", status: "queued" })
+  await expect(unwrap(startWorkflow("welcome", { name: "Ada" }, { id: "run-1" }))).resolves.toMatchObject({ metadata: { mode: "inline" }, provider: "cloudflare" })
 })
 
 it("reports a failed dev run as failed after the inline run state expires", async () => {

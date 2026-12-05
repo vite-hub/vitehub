@@ -1,8 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 
-import type { WorkflowDefinition, WorkflowDuration } from "../src/types.ts"
-import { getWorkflowRun, startWorkflow } from "../src/runtime/client.ts"
-import { createWorkflowSteps } from "../src/runtime/execute.ts"
+import { defineWorkflow, useWorkflow } from "../src/index.ts"
+import type { WorkflowDuration } from "../src/types.ts"
 import { getOpenWorkflowRuntime, resetOpenWorkflowRuntime } from "../src/runtime/openworkflow.ts"
 import { createOpenWorkflowWorker } from "../src/runtime/openworkflow-worker.ts"
 import { resetWorkflowRuntime, setWorkflowRuntimeConfig, setWorkflowRuntimeRegistry } from "../src/runtime/state.ts"
@@ -12,21 +11,15 @@ const config = { driver: "openworkflow", sqlite: { path: ":memory:" } } as const
 const day = 86_400_000
 let attempts = 0
 
-function failing(limit: number, delay?: WorkflowDuration): WorkflowDefinition {
-  return {
-    rootStep: false,
-    handler: async (context) => {
-      const steps = createWorkflowSteps(context, [{
-        name: "01.call-service.ts",
-        options: { retries: { limit, ...(delay === undefined ? {} : { delay }) } },
-        run: () => {
-          attempts++
-          throw new Error("The service is down.")
-        },
-      }])
-      return await steps.callService!(undefined)
+function failing(limit: number, delay?: WorkflowDuration) {
+  return defineWorkflow({
+    async run(_event, step) {
+      return await step.do("call-service", { retries: { limit, ...(delay === undefined ? {} : { delay }) } }, () => {
+        attempts++
+        throw new Error("The service is down.")
+      })
     },
-  }
+  })
 }
 
 beforeEach(() => {
@@ -47,8 +40,8 @@ it.each([
   [3, "1000 years", 365 * day],
   [3, "10000000000000 years", 365 * day],
 ] satisfies [number, WorkflowDuration | undefined, number][])("waits before the first retry with limit %i and delay %s", async (limit, delay, wait) => {
-  setWorkflowRuntimeRegistry({ flaky: async () => failing(limit, delay) })
-  const started = await unwrap(startWorkflow("flaky", {}))
+  setWorkflowRuntimeRegistry({ flaky: async () => ({ default: failing(limit, delay) }) })
+  const started = await unwrap(useWorkflow("flaky").start({}))
   const worker = await createOpenWorkflowWorker()
   const before = Date.now()
   try {
@@ -59,7 +52,7 @@ it.each([
   }
 
   expect(attempts).toBe(1)
-  const run = await unwrap(getWorkflowRun("flaky", started.id))
+  const run = await unwrap(useWorkflow("flaky").get(started.id))
   expect(run.status).not.toBe("failed")
   const runtime = await getOpenWorkflowRuntime(config)
   const stored = await runtime.backend.getWorkflowRun({ workflowRunId: await runtime.findRunId("flaky", run.id) ?? run.id })
@@ -71,8 +64,8 @@ it.each([
 it("caps later retries at 365 days and runs them when due", async () => {
   vi.useFakeTimers({ toFake: ["Date"] })
   const start = Date.now()
-  setWorkflowRuntimeRegistry({ flaky: async () => failing(2, "200 days") })
-  const started = await unwrap(startWorkflow("flaky", {}))
+  setWorkflowRuntimeRegistry({ flaky: async () => ({ default: failing(2, "200 days") }) })
+  const started = await unwrap(useWorkflow("flaky").start({}))
   const runtime = await getOpenWorkflowRuntime(config)
   const workflowRunId = await runtime.findRunId("flaky", started.id) ?? started.id
 
