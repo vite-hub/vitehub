@@ -155,6 +155,6 @@ const host: ConformanceHost = {
   },
 }
 
-// The Workflow DevKit build in `setup()` takes minutes on a busy machine.
-vi.setConfig({ hookTimeout: 240_000 })
+const devKitBuildTimeout = 240_000
+vi.setConfig({ hookTimeout: devKitBuildTimeout })
 defineConformanceSuite(host)
