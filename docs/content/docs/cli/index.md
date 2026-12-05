@@ -25,7 +25,7 @@ pnpm vitehub --help
 `--help` lists the namespaces (command groups) that you have:
 
 - `agent` and `channels` when Agent is on. With the Console on, `agent` also has `list` and `invoke`.
-- `blob`, `database`, `env`, `kv`, `rate-limit`, `schedule`, `workflow`, and `workspace`, each when its feature is on in `vitehub()`.
+- `blob`, `daemon`, `database`, `env`, `kv`, `rate-limit`, `schedule`, `workflow`, and `workspace`, each when its feature is on in `vitehub()`.
 - `content` when the app defines `server/content.ts`.
 - `console` when `console` is enabled.
 - `types`, `task`, `choices`, and `sandbox` from the framework. `choices` and `sandbox` skip loading the project config, and `sandbox` also runs in a deployed container without Vite.
@@ -61,6 +61,7 @@ Available namespaces:
   env         Server Env inspection workflows.
   secret      Generate and derive application secrets.
   email       Inspect and preview development Email messages.
+  daemon      List Daemons, read one with its state, and restart it, on the dev server or on a deployed app.
   schedule    Run Static Schedule Definitions, start Schedules from the CLI, and inspect their recorded runs.
   workflow    Start and inspect Workflow runs in development.
   task        List and run Nitro tasks, such as server/tasks/seed.ts, in the running app.

@@ -1,0 +1,93 @@
+import { sql } from "drizzle-orm"
+
+import type { SQL } from "drizzle-orm"
+import type { DaemonRecord, DaemonRecordPatch, DaemonStore } from "./store.ts"
+
+/** A Drizzle database: Postgres runs every statement with `execute()`, SQLite with `all()`. */
+export type DaemonDatabase =
+  | { execute(query: SQL): PromiseLike<unknown> }
+  | { all(query: SQL): PromiseLike<unknown>, execute?: undefined }
+
+/** The table of Daemon records. The store creates it when it is missing. */
+export const daemonTable = "vitehub_daemons"
+
+const columns = `(name text primary key, state text, holder text, status text not null, started_at bigint, heartbeat_at bigint,
+  restarts integer not null, last_error text, last_error_at bigint, restart_requested_at bigint)`
+
+async function rows(db: DaemonDatabase, statement: SQL): Promise<Record<string, unknown>[]> {
+  if (db.execute) {
+    const result = await db.execute(statement)
+    return Array.isArray(result) ? result : Reflect.get(Object(result), "rows")
+  }
+  return await db.all(statement) as Record<string, unknown>[]
+}
+
+const number = (value: unknown) => value === null || value === undefined ? undefined : Number(value)
+const text = (value: unknown) => typeof value === "string" ? value : undefined
+
+function toRecord(row: Record<string, unknown>): DaemonRecord {
+  const message = text(row.last_error)
+  const at = number(row.last_error_at)
+  return {
+    state: text(row.state),
+    holder: text(row.holder),
+    status: row.status === "running" || row.status === "restarting" ? row.status : "stopped",
+    startedAt: number(row.started_at),
+    heartbeatAt: number(row.heartbeat_at),
+    restarts: number(row.restarts) ?? 0,
+    lastError: message !== undefined && at !== undefined ? { message, at } : undefined,
+    restartRequestedAt: number(row.restart_requested_at),
+  }
+}
+
+function toColumns(patch: DaemonRecordPatch): Map<string, string | number | null> {
+  const values = new Map<string, string | number | null>()
+  const set = (column: string, value: string | number | null | undefined) => {
+    if (value !== undefined) values.set(column, value)
+  }
+  set("state", patch.state)
+  set("holder", patch.holder)
+  set("status", patch.status)
+  set("started_at", patch.startedAt)
+  set("heartbeat_at", patch.heartbeatAt)
+  set("restarts", patch.restarts)
+  set("restart_requested_at", patch.restartRequestedAt)
+  if (patch.lastError !== undefined) {
+    values.set("last_error", patch.lastError?.message ?? null)
+    values.set("last_error_at", patch.lastError?.at ?? null)
+  }
+  return values
+}
+
+/**
+ * Daemon records in the `vitehub_daemons` table of a Drizzle database, on Postgres and SQLite. Each write is one
+ * upsert of the changed columns, so a restart request from another server does not overwrite the holder's heartbeat.
+ */
+export function createDatabaseDaemonStore(database: () => DaemonDatabase): DaemonStore {
+  let ready: Promise<void> | undefined
+  function open(): Promise<DaemonDatabase> {
+    const db = database()
+    ready ??= rows(db, sql.raw(db.execute
+      ? `do $$ begin perform pg_advisory_xact_lock(hashtext('${daemonTable}')); create table if not exists ${daemonTable} ${columns}; end $$`
+      : `create table if not exists ${daemonTable} ${columns}`)).then(() => undefined)
+    ready.catch(() => {
+      ready = undefined
+    })
+    return ready.then(() => db)
+  }
+  return {
+    async read(name) {
+      const [row] = await rows(await open(), sql`select * from ${sql.raw(daemonTable)} where name = ${name}`)
+      return row ? toRecord(row) : undefined
+    },
+    async write(name, patch) {
+      const changed = toColumns(patch)
+      if (!changed.size) return
+      const inserted = new Map<string, string | number | null>([["status", "stopped"], ["restarts", 0], ...changed])
+      const names = sql.raw(["name", ...inserted.keys()].join(", "))
+      const values = sql.join([sql`${name}`, ...[...inserted.values()].map(value => sql`${value}`)], sql`, `)
+      const updates = sql.raw([...changed.keys()].map(column => `${column} = excluded.${column}`).join(", "))
+      await rows(await open(), sql`insert into ${sql.raw(daemonTable)} (${names}) values (${values}) on conflict (name) do update set ${updates}`)
+    },
+  }
+}

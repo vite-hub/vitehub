@@ -1,0 +1,120 @@
+import type { Lease, LeaseStore } from "@vite-hub/runtime"
+
+export interface LeaseLoopOptions {
+  key: string
+  leases: LeaseStore
+  owner: string
+  /** How long the Lease lasts without a renewal. */
+  ttlMs: number
+  /** How often the server renews the Lease or tries to take it. */
+  intervalMs: number
+  /** Called when this server takes the Lease. */
+  promote: () => void
+  /** Called when this server loses the Lease or stops. The Lease is released after it resolves. */
+  demote: () => Promise<void>
+  onError: (error: unknown) => void
+}
+
+export interface LeaseLoop {
+  /** Whether this server holds the Lease now. */
+  holds(): boolean
+  /** The owner of the Lease, when this server holds it or the last check saw another holder. */
+  holder(): string | undefined
+  /** Stops trying, demotes this server when it holds the Lease, and releases the Lease. */
+  stop(): Promise<void>
+}
+
+interface Term {
+  lease: Lease
+  deadline: number
+  expiry?: ReturnType<typeof setTimeout>
+}
+
+/**
+ * Keeps one holder of a Lease across servers. Each server tries to take it every `intervalMs`. The holder renews it
+ * and demotes itself when a renewal says that the Lease is gone, or when no renewal succeeds before the Lease can
+ * expire. The holder counts time from before each renewal, and the Lease expires on the clock of the store, so host
+ * clocks do not need to agree. A holder that stops is replaced within `ttlMs + intervalMs`.
+ */
+export function startLeaseLoop(options: LeaseLoopOptions): LeaseLoop {
+  const windowMs = options.ttlMs - Math.min(options.intervalMs, options.ttlMs / 2)
+  const ttl = options.ttlMs / 1000
+  let term: Term | undefined
+  let peer: string | undefined
+  let pending: Promise<void> | undefined
+  let retiring: Promise<void> | undefined
+  let stopped = false
+
+  function retire(held: Term): Promise<void> {
+    if (term === held) term = undefined
+    clearTimeout(held.expiry)
+    retiring ??= options.demote().catch(options.onError).then(async () => {
+      const [error] = await held.lease.release()
+      if (error) options.onError(error)
+    }).finally(() => {
+      retiring = undefined
+    })
+    return retiring
+  }
+
+  function expireAt(held: Term, deadline: number): void {
+    clearTimeout(held.expiry)
+    held.deadline = deadline
+    held.expiry = setTimeout(() => {
+      if (term === held) void retire(held)
+    }, Math.max(0, deadline - performance.now()))
+    held.expiry.unref?.()
+  }
+
+  async function take(): Promise<void> {
+    const deadline = performance.now() + windowMs
+    const [error, lease] = await options.leases.acquire(options.key, { owner: options.owner, ttl })
+    if (error) return options.onError(error)
+    if (!lease) {
+      const [readError, current] = await options.leases.get(options.key)
+      peer = readError ? undefined : current?.owner
+      return
+    }
+    if (stopped || performance.now() >= deadline) {
+      await lease.release()
+      return
+    }
+    peer = undefined
+    const held: Term = { lease, deadline }
+    term = held
+    expireAt(held, deadline)
+    options.promote()
+  }
+
+  async function keep(held: Term): Promise<void> {
+    const deadline = performance.now() + windowMs
+    const [error, renewed] = await held.lease.renew({ ttl })
+    if (term !== held) return
+    if (error) return options.onError(error)
+    if (!renewed) return void retire(held)
+    expireAt(held, deadline)
+  }
+
+  function tick(): void {
+    if (pending || retiring || stopped) return
+    pending = (term ? keep(term) : take()).catch(options.onError).finally(() => {
+      pending = undefined
+    })
+  }
+
+  const timer = setInterval(tick, options.intervalMs)
+  timer.unref?.()
+  tick()
+
+  return {
+    holds: () => term !== undefined,
+    holder: () => term ? options.owner : peer,
+    async stop() {
+      stopped = true
+      clearInterval(timer)
+      await pending
+      if (term) await retire(term)
+      else await retiring
+    },
+  }
+}

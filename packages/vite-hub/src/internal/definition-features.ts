@@ -10,7 +10,7 @@ import { ownerModules } from "./owner-modules.ts"
 
 import type { Plugin } from "vite"
 
-const definitionFeatureIds = ["agent", "auth", "browser", "channels", "connections", "database", "queue", "realtime", "schedule", "workflow", "workspace"] as const
+const definitionFeatureIds = ["agent", "auth", "browser", "channels", "connections", "daemon", "database", "queue", "realtime", "schedule", "workflow", "workspace"] as const
 
 type DefinitionFeature = (typeof definitionFeatureIds)[number]
 

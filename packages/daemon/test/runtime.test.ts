@@ -1,0 +1,222 @@
+import { mkdtemp, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+
+import { createMemoryLeaseStore } from "@vite-hub/runtime"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+
+import { defineDaemon } from "../src/index.ts"
+import { createFileDaemonStore, getDaemon, listDaemons, restartDaemon, startDaemonHost, startDaemons } from "../src/runtime.ts"
+
+import type { LeaseStore } from "@vite-hub/runtime"
+import type { DaemonDefinition } from "../src/index.ts"
+import type { DaemonHost, DaemonStore } from "../src/runtime.ts"
+
+const timing = { leaseTtlMs: 400, leaseIntervalMs: 50, heartbeatMs: 50, backoffMs: 40, maxBackoffMs: 160, healthyMs: 10_000 }
+const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
+const untilAborted = (signal: AbortSignal) => new Promise(resolve => signal.aborted ? resolve(undefined) : signal.addEventListener("abort", resolve, { once: true }))
+
+let directory: string
+let store: DaemonStore
+let leases: LeaseStore
+const hosts: DaemonHost[] = []
+
+function host(owner: string, definition: DaemonDefinition, options: { enabled?: boolean, name?: string } = {}): DaemonHost {
+  const started = startDaemonHost({ name: options.name ?? "reader", definition, store, leases, owner, timing, enabled: options.enabled, onError: () => {} })
+  hosts.push(started)
+  return started
+}
+
+beforeEach(async () => {
+  directory = await mkdtemp(join(tmpdir(), "vitehub-daemon-"))
+  store = createFileDaemonStore(directory)
+  leases = createMemoryLeaseStore()
+})
+
+afterEach(async () => {
+  await Promise.all(hosts.splice(0).map(started => started.stop()))
+  await rm(directory, { force: true, recursive: true })
+})
+
+describe("one holder", () => {
+  it("runs run() on one of two servers, and the other takes over when the holder stops", async () => {
+    const events: string[] = []
+    const daemon = (owner: string) => defineDaemon({
+      async run({ signal, onStop }) {
+        events.push(`run ${owner}`)
+        onStop(async () => {
+          await sleep(30)
+          events.push(`stopped ${owner}`)
+        })
+        await untilAborted(signal)
+      },
+    })
+    const first = host("a", daemon("a"))
+    const second = host("b", daemon("b"))
+    await vi.waitFor(() => expect(events).toEqual(["run a"]))
+    await sleep(200)
+    expect(events).toEqual(["run a"])
+    expect([first.role(), second.role()]).toEqual(["holder", "standby"])
+    expect(second.holder()).toBe("a")
+    expect(await store.read("reader")).toMatchObject({ status: "running", holder: "a", restarts: 0 })
+
+    await first.stop()
+    const stopped = await store.read("reader")
+    expect(stopped?.status).toBe("stopped")
+    expect(stopped?.holder).toBeUndefined()
+    await vi.waitFor(() => expect(events).toEqual(["run a", "stopped a", "run b"]))
+    expect(second.role()).toBe("holder")
+    expect(await store.read("reader")).toMatchObject({ status: "running", holder: "b", restarts: 1 })
+  })
+
+  it("never runs on a server with Daemons off", async () => {
+    const run = vi.fn()
+    const off = host("a", defineDaemon({ run }), { enabled: false })
+    await sleep(150)
+    expect(run).not.toHaveBeenCalled()
+    expect(off.role()).toBe("off")
+  })
+})
+
+describe("stop", () => {
+  it("aborts the signal, then runs the onStop callbacks one at a time in reverse order", async () => {
+    const events: string[] = []
+    const started = host("a", defineDaemon({
+      async run({ signal, onStop }) {
+        signal.addEventListener("abort", () => events.push("abort"))
+        onStop(() => events.push("first"))
+        onStop(async () => {
+          await sleep(20)
+          events.push("second")
+        })
+        await untilAborted(signal)
+      },
+    }))
+    await vi.waitFor(() => expect(started.role()).toBe("holder"))
+    await started.stop()
+    expect(events).toEqual(["abort", "second", "first"])
+  })
+
+  it("stops waiting after shutdownTimeout, and closes the state", async () => {
+    let set: ((value: number) => Promise<void>) | undefined
+    const errors: unknown[] = []
+    const started = startDaemonHost({
+      name: "slow",
+      definition: defineDaemon<number>({
+        shutdownTimeout: "100ms",
+        async run({ state, onStop }) {
+          set = value => state.set(value)
+          onStop(() => new Promise(() => {}))
+          await new Promise(() => {})
+        },
+      }),
+      store,
+      leases,
+      owner: "a",
+      timing,
+      onError: error => errors.push(error),
+    })
+    await vi.waitFor(() => expect(set).toBeDefined())
+    const begin = performance.now()
+    await started.stop()
+    expect(performance.now() - begin).toBeLessThan(1_000)
+    expect(String(errors.at(-1))).toContain("did not stop within its shutdownTimeout")
+    await expect(set!(1)).rejects.toMatchObject({ code: "DAEMON_STATE_CLOSED" })
+  })
+})
+
+describe("restart", () => {
+  it("starts run() again with a backoff that doubles up to the limit", async () => {
+    const starts: number[] = []
+    host("a", defineDaemon({
+      run() {
+        starts.push(performance.now())
+        throw new Error("lost the stream")
+      },
+    }))
+    await vi.waitFor(() => expect(starts.length).toBeGreaterThanOrEqual(5), { timeout: 3_000 })
+    const gaps = starts.slice(1, 5).map((at, index) => at - starts[index]!)
+    expect(gaps[0]).toBeGreaterThanOrEqual(35)
+    expect(gaps[1]).toBeGreaterThanOrEqual(75)
+    expect(gaps[2]).toBeGreaterThanOrEqual(155)
+    expect(gaps[3]).toBeGreaterThanOrEqual(155)
+    expect(gaps[3]).toBeLessThan(400)
+    const record = await store.read("reader")
+    expect(record?.restarts).toBeGreaterThanOrEqual(4)
+    expect(record?.lastError?.message).toBe("lost the stream")
+  })
+
+  it("treats a run() that returns before the stop as a failure", async () => {
+    const run = vi.fn(async () => {})
+    host("a", defineDaemon({ run }))
+    await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(2))
+    expect((await store.read("reader"))?.lastError?.message).toContain("returned before ViteHub aborted its signal")
+  })
+
+  it("keeps the state across a restart and a new server", async () => {
+    const seen: (number | undefined)[] = []
+    const daemon = defineDaemon<{ cursor: number }>({
+      async run({ signal, state }) {
+        const saved = await state.get()
+        seen.push(saved?.cursor)
+        await state.set({ cursor: (saved?.cursor ?? 0) + 1 })
+        await untilAborted(signal)
+      },
+    })
+    const first = host("a", daemon)
+    await vi.waitFor(() => expect(seen).toEqual([undefined]))
+    expect(await first.restart()).toBe("now")
+    await vi.waitFor(() => expect(seen).toEqual([undefined, 1]))
+    await first.stop()
+    host("b", daemon)
+    await vi.waitFor(() => expect(seen).toEqual([undefined, 1, 2]))
+    expect(await store.read("reader")).toMatchObject({ holder: "b", restarts: 2, state: "{\"cursor\":3}" })
+  })
+
+  it("asks the holder to restart when another server gets the request", async () => {
+    const run = vi.fn(({ signal }: { signal: AbortSignal }) => untilAborted(signal))
+    host("a", defineDaemon({ run }))
+    const standby = host("b", defineDaemon({ run }))
+    await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(1))
+    expect(await standby.restart()).toBe("requested")
+    await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(2))
+  })
+})
+
+describe("state", () => {
+  it("rejects a value over 64 KB and a value that is not JSON", async () => {
+    let state: { set(value: unknown): Promise<void> } | undefined
+    host("a", defineDaemon({
+      async run(context) {
+        state = context.state
+        await untilAborted(context.signal)
+      },
+    }))
+    await vi.waitFor(() => expect(state).toBeDefined())
+    await expect(state!.set("x".repeat(70_000))).rejects.toMatchObject({ code: "DAEMON_STATE_TOO_LARGE" })
+    await expect(state!.set(undefined)).rejects.toMatchObject({ code: "DAEMON_STATE_INVALID" })
+    await expect(state!.set(1n)).rejects.toMatchObject({ code: "DAEMON_STATE_INVALID" })
+  })
+})
+
+describe("operations", () => {
+  it("lists, gets, and restarts the Daemons of the server", async () => {
+    const closes: (() => unknown)[] = []
+    const app = { hooks: { hook: (_name: "close", callback: () => unknown) => void closes.push(callback) } }
+    const run = vi.fn(async ({ signal, state }: { signal: AbortSignal, state: { set(value: unknown): Promise<void> } }) => {
+      await state.set({ cursor: 7 })
+      await untilAborted(signal)
+    })
+    vi.stubEnv("DAEMONS", "")
+    const started = startDaemons(app, { daemons: { reader: defineDaemon({ run, memory: "512MB" }) }, database: () => ({ store, leases }), timing })
+    hosts.push(...started)
+    await vi.waitFor(async () => expect((await getDaemon("reader")).status).toBe("running"))
+    await vi.waitFor(async () => expect((await getDaemon("reader")).state).toEqual({ cursor: 7 }))
+    expect(await getDaemon("reader")).toMatchObject({ name: "reader", holder: started[0]!.owner, gracefulStop: true, memory: "512MB", shutdownTimeout: "25s", server: { role: "holder" } })
+    expect(await listDaemons()).toEqual([expect.not.objectContaining({ state: expect.anything() })])
+    expect(await restartDaemon("reader")).toEqual({ name: "reader", restart: "now" })
+    await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(2))
+    await expect(getDaemon("missing")).rejects.toMatchObject({ code: "DAEMON_NOT_FOUND" })
+    vi.unstubAllEnvs()
+  })
+})

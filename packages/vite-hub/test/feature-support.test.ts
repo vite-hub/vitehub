@@ -22,7 +22,7 @@ const checks: Partial<Record<FeatureId, { code: string, at: "vitehub" | "config"
   sandboxTask: { at: "config", code: "INTERNAL_R0002" },
 }
 
-const ownerChecked: FeatureId[] = ["realtime"]
+const ownerChecked: FeatureId[] = ["daemon", "realtime"]
 
 const warned: Partial<Record<FeatureId, string>> = {
   browser: "VITE_HUB_BROWSER_PROVIDER_FROM_ENV",
