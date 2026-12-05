@@ -1,4 +1,4 @@
-import type { WorkflowDefinition, WorkflowDuration } from "../../src/index.ts"
+import type { WorkflowDefinition, WorkflowStartOptions } from "../../src/index.ts"
 
 export type ConformanceStatus = "queued" | "running" | "waiting" | "paused" | "completed" | "failed" | "cancelled" | "unknown"
 
@@ -37,7 +37,7 @@ export interface ConformanceBatchResult {
 
 export interface ConformanceHandle {
   capabilities: Partial<ConformanceCapabilities>
-  start: (payload: unknown, options?: { id?: string, delay?: WorkflowDuration | Date }) => Promise<ConformanceResult<ConformanceRun>>
+  start: (payload: unknown, options?: WorkflowStartOptions) => Promise<ConformanceResult<ConformanceRun>>
   startBatch: (items: { payload: unknown, id?: string }[]) => Promise<ConformanceResult<ConformanceBatchResult>>
   get: (id: string) => Promise<ConformanceResult<ConformanceRun>>
   sendEvent: (id: string, event: { type: string, payload?: unknown }) => Promise<ConformanceResult<unknown>>

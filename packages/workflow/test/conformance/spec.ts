@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
 
 import { definitions } from "./definitions.ts"
+import type { WorkflowStartOptions } from "../../src/index.ts"
 import type { ConformanceHandle, ConformanceHost, ConformanceRun, ConformanceStatus } from "./host.ts"
 import { probe, resetProbe } from "./probe.ts"
 
@@ -11,14 +12,14 @@ export function defineConformanceSuite(host: ConformanceHost): void {
   const { capabilities } = host
   const done: ConformanceStatus[] = ["completed", "failed", "cancelled"]
 
-  async function started(handle: ConformanceHandle, payload: unknown = {}, options?: { id?: string, delay?: string }): Promise<ConformanceRun> {
+  async function started(handle: ConformanceHandle, payload: unknown = {}, options?: WorkflowStartOptions): Promise<ConformanceRun> {
     const [error, run] = await handle.start(payload, options)
     expect(error).toBeUndefined()
     if (!run) throw new Error("start() returned no run")
     return run
   }
 
-  async function finish(name: string, payload: unknown = {}, options?: { id?: string, delay?: string }): Promise<ConformanceRun> {
+  async function finish(name: string, payload: unknown = {}, options?: WorkflowStartOptions): Promise<ConformanceRun> {
     const run = await started(host.workflow(name), payload, options)
     return await host.waitFor(name, run.id, done, WAIT_MS)
   }
