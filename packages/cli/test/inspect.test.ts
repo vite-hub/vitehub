@@ -83,7 +83,7 @@ describe("vitehub inspect", () => {
 
     expect(result.exitCode).toBe(0)
     expect(result.stdout).toContain("inspect")
-    expect(result.stdout).toContain("Inspect discovered Definitions, host resources, server routes, and generated Provider Output.")
+    expect(result.stdout).toContain("Inspect the final ViteHub options, discovered Definitions, host resources, server routes, and generated Provider Output.")
   })
 
   it("prints every contributed Definition kind in human output", async () => {
@@ -523,5 +523,67 @@ export default {
 
     expect(exitCode).toBe(0)
     expect(stdout.output()).toBe("No plugin adds a server route.\n")
+  })
+})
+
+describe("vitehub inspect config", () => {
+  async function runConfig(rootDir: string, args: string[], plugins: unknown[]) {
+    const stdout = stream()
+    const stderr = stream()
+    const exitCode = await runViteHubCli({
+      args: ["inspect", "config", ...args],
+      cwd: rootDir,
+      loadConfig: async () => ({ plugins, root: rootDir }),
+      loadNuxtViteConfig: async () => undefined,
+      stderr,
+      stdout,
+    })
+    return { exitCode, stderr: stderr.output(), stdout: stdout.output() }
+  }
+
+  function configPlugin(rootDir: string) {
+    return {
+      name: "vite-hub/config-file",
+      vitehub: {
+        inspect: {
+          config: {
+            file: join(rootDir, "vitehub.config.ts"),
+            options: { host: "node", kv: true, observability: { posthog: { apiKey: "phc_secret" } } },
+            sources: { host: "default", kv: "file", observability: "inline" },
+          },
+        },
+      },
+    }
+  }
+
+  it("prints each option with its source", async () => {
+    const rootDir = await createTempDir()
+    const result = await runConfig(rootDir, [], [configPlugin(rootDir)])
+
+    expect(result.exitCode).toBe(0)
+    expect(result.stdout).toContain("Config file: vitehub.config.ts")
+    expect(result.stdout).toMatch(/kv\s+file\s+true/)
+    expect(result.stdout).toMatch(/host\s+default\s+"node"/)
+    expect(result.stdout).not.toContain("phc_secret")
+  })
+
+  it("prints the options and sources as redacted JSON", async () => {
+    const rootDir = await createTempDir()
+    const result = await runConfig(rootDir, ["--json"], [configPlugin(rootDir)])
+
+    expect(result.exitCode).toBe(0)
+    expect(JSON.parse(result.stdout)).toEqual({
+      file: "vitehub.config.ts",
+      options: { host: "node", kv: true, observability: { posthog: { apiKey: "[redacted]" } } },
+      sources: { host: "default", kv: "file", observability: "inline" },
+    })
+  })
+
+  it("fails when the project does not use ViteHub", async () => {
+    const rootDir = await createTempDir()
+    const result = await runConfig(rootDir, [], [])
+
+    expect(result.exitCode).toBe(1)
+    expect(result.stderr).toContain("No ViteHub options found.")
   })
 })

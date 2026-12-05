@@ -58,7 +58,18 @@ export interface ViteHubResourceSummary {
   standalone?: boolean
 }
 
+/** The layer that set a top-level ViteHub option. `default` is a value that ViteHub picks when no layer sets it. */
+export type ViteHubOptionSource = "default" | "file" | "inline" | "nuxt.config"
+
+export interface ViteHubConfigInspection {
+  /** The absolute path of `vitehub.config.*`, or undefined when the project has none. */
+  file: string | undefined
+  options: Record<string, unknown>
+  sources: Record<string, ViteHubOptionSource>
+}
+
 export interface ViteHubInspectionContributor {
+  config?: ViteHubConfigInspection
   definitions?: readonly ViteHubDefinitionInspector[]
   providerOutput?: readonly ViteHubProviderOutputEntry[]
   resources?: () => readonly ViteHubResourceSummary[] | Promise<readonly ViteHubResourceSummary[]>
@@ -106,6 +117,11 @@ export async function collectViteHubProviderOutputEntries(plugins: readonly unkn
     for (const entry of contributor.providerOutput ?? []) entries.set(entry.path, entry)
   }
   return [...entries.values()]
+}
+
+/** The final ViteHub options of the app. The last plugin that reports them wins. */
+export async function collectViteHubConfigInspection(plugins: readonly unknown[]): Promise<ViteHubConfigInspection | undefined> {
+  return (await collectContributors(plugins)).findLast(contributor => contributor.config)?.config
 }
 
 /** Collects host resources from active plugins in plugin order. */

@@ -26,7 +26,7 @@ import { withPrintedDiagnostics } from "./hook-errors.ts"
 import { nitroCacheBypass } from "@vite-hub/internal/build/nitro-cache-bypass"
 import { hostFromNitroPreset, normalizeNitroPreset, resolveBuildHost, resolveDeploymentPlan } from "@vite-hub/internal/deployment"
 import { cloudflareExportConditions } from "./deployment.ts"
-import { isPlainObject as isRecord, isPlainRecord } from "@vite-hub/internal/object"
+import { isPlainObject as isRecord } from "@vite-hub/internal/object"
 import { nuxtPageRoutes } from "@vite-hub/bundle/vite"
 import { createEnvImportAliases } from "@vite-hub/env/vite"
 import { mergeGeneratedSourceNitroConfig, type GeneratedSourceHandler } from "@vite-hub/source/vite"
@@ -63,7 +63,8 @@ import type { resolveKVViteConfig } from "@vite-hub/kv/vite"
 import type { WorkflowVitePlugin } from "@vite-hub/workflow/vite"
 import type { ConfigEnv, HookHandler, Plugin, PluginOption, ResolvedConfig, UserConfig } from "vite"
 import { viteHubErrorDiagnostics } from "./error-diagnostics.ts"
-import { assertViteHubOptions, supportsViteHubOptionTrueWithObject } from "./option-checks.ts"
+import { configFilePlugin, layerViteHubOptions, loadVitehubConfig, withDefaultHost } from "./config-file.ts"
+import { assertViteHubOptions } from "./option-checks.ts"
 import { nuxtServerAutoImportsEnabled, resolveViteHubServerImports } from "./nuxt-server-imports.ts"
 
 const doctorExtensionEntry = fileURLToPath(new URL("./doctor", import.meta.url))
@@ -865,23 +866,6 @@ function assertSupportedNuxt(nuxt: NuxtLike): void {
   })
 }
 
-function mergeOptionLeaves(inline: Record<string, unknown>, config: Record<string, unknown>): Record<string, unknown> {
-  const merged: Record<string, unknown> = { ...config }
-  for (const [key, value] of Object.entries(inline)) {
-    if (value === undefined) continue
-    const current = merged[key]
-    merged[key] = isPlainRecord(value) && isPlainRecord(current) ? mergeOptionLeaves(value, current) : value
-  }
-  return merged
-}
-
-function mergeNuxtModuleOptions(inline: unknown, config: unknown): Record<string, unknown> {
-  const configured = isPlainRecord(config) ? config : {}
-  if (!isPlainRecord(inline)) return { ...configured }
-  const features = Object.fromEntries(Object.entries(inline).filter(([key, value]) => !(value === true && supportsViteHubOptionTrueWithObject(key) && isPlainRecord(configured[key]))))
-  return mergeOptionLeaves(features, configured)
-}
-
 const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(inlineOptions, nuxtInstance): Promise<void> {
   if (!nuxtInstance) return
   // SAFETY: Nuxt supplies this module callback with its instance; NuxtLike describes only the members this integration uses.
@@ -895,10 +879,13 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
 
   await installViteHubUIRuntime(nuxt)
 
-  const configuredModuleOptions = mergeNuxtModuleOptions(inlineOptions, nuxt.options.vitehub) as ViteHubNuxtOptions
+  const rootDir = nuxt.options.rootDir || process.cwd()
+  const configFile = loadVitehubConfig(rootDir)
+  if (configFile.file) (nuxt.options.watch ??= []).push(configFile.file)
+  const layered = layerViteHubOptions(configFile.file, [["file", configFile.options], ["nuxt.config", nuxt.options.vitehub], ["inline", inlineOptions]])
+  const configuredModuleOptions: ViteHubNuxtOptions = layered.options
   assertViteHubOptions(configuredModuleOptions, "the `vitehub` options of nuxt.config.ts")
   const moduleOptions = { ...configuredModuleOptions, host: resolveNuxtBuildHost(configuredModuleOptions.host, nuxt.options.nitro) }
-  const rootDir = nuxt.options.rootDir || process.cwd()
   const viteRoot = resolve(rootDir, typeof nuxt.options.vite?.root === "string" ? nuxt.options.vite.root : rootDir)
   const discoveryProject = resolveNuxtCmsDiscoveryProject(nuxt.options, viteRoot)
   const { projectRoot } = discoveryProject
@@ -1161,6 +1148,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
     .filter(plugin => plugin.name !== staleChunkReloadPluginName)
   const plugins = [
     ...installedPlugins.filter(plugin => plugin.name !== "vite-hub/deployment-output"),
+    configFilePlugin(withDefaultHost(layered, moduleOptions.host), false),
     ...(nuxt.options.vitehubCliDiscovery ? [{
       name: "vite-hub/deployment-inspect",
       vitehub: {

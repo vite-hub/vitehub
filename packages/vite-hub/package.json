@@ -1065,6 +1065,7 @@
     "birpc": "catalog:runtime",
     "confbox": "^0.3.2",
     "h3": "catalog:unjs",
+    "jiti": "catalog:unjs",
     "nostics": "catalog:runtime",
     "ocache": "catalog:runtime",
     "pkg-types": "^2.4.0",
