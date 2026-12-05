@@ -26,8 +26,8 @@ export interface WorkflowRuntimeDriver {
   /** Reads a run. A run that the host does not know has `status: "unknown"`. */
   get: (target: WorkflowDriverTarget) => Promise<WorkflowRun>
   /**
-   * Gives an event to `step.waitForEvent()`. Throws `WORKFLOW_RUN_NOT_FOUND` for an unknown run and
-   * `WORKFLOW_EVENT_NOT_WAITING` when the run ended, or waits for nothing and the host cannot keep the event.
+   * Gives an event to `step.waitForEvent()`. The host keeps an event that comes before the wait. Throws
+   * `WORKFLOW_RUN_NOT_FOUND` for an unknown run and `WORKFLOW_EVENT_NOT_WAITING` when the run ended.
    */
   sendEvent: (target: WorkflowDriverTarget, event: WorkflowEvent) => Promise<void>
   /** Stops a run. A run that ended is returned as it is. */

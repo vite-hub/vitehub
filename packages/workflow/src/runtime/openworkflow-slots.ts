@@ -5,7 +5,7 @@ import type { WorkflowConcurrencySlots } from "../types.ts"
 const table = "vitehub_workflow_slots"
 const endedStatuses = ["completed", "succeeded", "failed", "canceled"]
 
-interface SqliteConnection {
+export interface SqliteConnection {
   exec: (sql: string) => void
   prepare: (sql: string) => { get: (...values: unknown[]) => unknown, run: (...values: unknown[]) => unknown }
 }
@@ -15,7 +15,7 @@ interface PostgresTransaction {
   (identifier: string): unknown
 }
 
-interface PostgresConnection extends PostgresTransaction {
+export interface PostgresConnection extends PostgresTransaction {
   begin: <T>(run: (sql: PostgresTransaction) => Promise<T>) => Promise<T>
 }
 
@@ -23,11 +23,11 @@ export type OpenWorkflowSlotStorage =
   | { backend: "sqlite", namespaceId: string }
   | { backend: "postgres", namespaceId: string, schema: string }
 
-function isSqliteConnection(value: unknown): value is SqliteConnection {
+export function isSqliteConnection(value: unknown): value is SqliteConnection {
   return typeof value === "object" && value !== null && typeof Reflect.get(value, "prepare") === "function" && typeof Reflect.get(value, "exec") === "function"
 }
 
-function isPostgresConnection(value: unknown): value is PostgresConnection {
+export function isPostgresConnection(value: unknown): value is PostgresConnection {
   return typeof value === "function" && typeof Reflect.get(value, "begin") === "function"
 }
 

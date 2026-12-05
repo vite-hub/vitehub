@@ -17,7 +17,7 @@ export function workflowTestRuns(test: ViteHubTestMode): WorkflowTestRun[] {
 
 function toWorkflowRun<TPayload>(run: WorkflowTestRun, provider: WorkflowDriver): WorkflowRun<TPayload, unknown> {
   // SAFETY: The run stores the payload that the caller passed with this payload type.
-  return { id: run.id, payload: run.payload as TPayload, provider, status: run.status }
+  return { driver: provider, id: run.id, payload: run.payload as TPayload, status: run.status }
 }
 
 /** Records the run and does not start its handler, so a test asserts what the app started. */
@@ -33,7 +33,7 @@ export function recordWorkflowTestRun<TPayload>(test: ViteHubTestMode, provider:
 /** Returns a recorded run, or a run with status `unknown` when the test started no run with this id. */
 export function getWorkflowTestRun(test: ViteHubTestMode, provider: WorkflowDriver, name: string, id: string, cancel = false): WorkflowRun<unknown, unknown> {
   const run = workflowTestRuns(test).find(item => item.workflow === name && item.id === id)
-  if (!run) return { id, provider, status: "unknown" }
+  if (!run) return { driver: provider, id, status: "unknown" }
   if (cancel) run.status = "cancelled"
   return toWorkflowRun(run, provider)
 }

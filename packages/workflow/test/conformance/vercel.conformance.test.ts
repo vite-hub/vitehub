@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url"
 import { objectProperties, scanModule } from "@vite-hub/internal/build/scan-module"
 import { BaseBuilder, createBaseBuilderConfig } from "@workflow/builders"
 import { setWorld } from "workflow/runtime"
+import { vi } from "vitest"
 
 import type { Expression } from "@vite-hub/internal/build/scan-module"
 import type { WorkflowDefinition, WorkflowDefinitionRegistry } from "../../src/index.ts"
@@ -95,7 +96,6 @@ const host: ConformanceHost = {
   name: "vercel (Workflow DevKit local world)",
   capabilities: {
     backoffs: ["constant", "exponential", "linear"],
-    bufferedEvents: true,
     concurrency: false,
     customId: false,
     observeQueued: false,
@@ -155,4 +155,6 @@ const host: ConformanceHost = {
   },
 }
 
+// The Workflow DevKit build in `setup()` takes minutes on a busy machine.
+vi.setConfig({ hookTimeout: 240_000 })
 defineConformanceSuite(host)

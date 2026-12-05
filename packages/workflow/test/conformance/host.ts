@@ -9,7 +9,6 @@ export interface ConformanceError {
 }
 
 export interface ConformanceCapabilities {
-  bufferedEvents: boolean
   concurrency: boolean
   customId: boolean
   pause: boolean

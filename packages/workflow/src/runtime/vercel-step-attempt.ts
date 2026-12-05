@@ -7,9 +7,9 @@
 import { FatalError, getStepMetadata, RetryableError } from "workflow"
 
 import { isNonRetryableError } from "../errors.ts"
-import { resolveWorkflowStepOptions, runWorkflowStepAttempt, workflowRetryDelay } from "./execute.ts"
+import { resolveWorkflowStepOptions, runWorkflowStepAttempt, toWorkflowJson, workflowRetryDelay } from "./execute.ts"
 
-import type { WorkflowStepContext } from "../types.ts"
+import type { WorkflowJson, WorkflowStepContext } from "../types.ts"
 import type { VercelStepInput } from "./vercel-step.ts"
 
 function toFatalError(error: Error): FatalError {
@@ -17,7 +17,7 @@ function toFatalError(error: Error): FatalError {
 }
 
 /** Runs one attempt of a `step.do()` callback, and tells DevKit when to retry it. */
-export async function runVercelStep<T>(input: VercelStepInput, run: (context: WorkflowStepContext) => T | Promise<T>): Promise<Awaited<T>> {
+export async function runVercelStep<T>(input: VercelStepInput, run: (context: WorkflowStepContext) => T | Promise<T>): Promise<WorkflowJson<Awaited<T>>> {
   let options: ReturnType<typeof resolveWorkflowStepOptions>
   try {
     options = resolveWorkflowStepOptions(input.name, input.options)
@@ -27,7 +27,8 @@ export async function runVercelStep<T>(input: VercelStepInput, run: (context: Wo
   }
   const { attempt, maxAttempts } = getStepMetadata()
   try {
-    return await runWorkflowStepAttempt(input.name, options.timeout, run, attempt)
+    // SAFETY: `toWorkflowJson()` gives the result its JSON form, which `WorkflowJson<T>` describes.
+    return toWorkflowJson(await runWorkflowStepAttempt(input.name, options.timeout, run, attempt)) as WorkflowJson<Awaited<T>>
   }
   catch (error) {
     if (FatalError.is(error)) throw error

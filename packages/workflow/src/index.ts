@@ -7,14 +7,11 @@ export {
   type WorkflowOperationName,
   type WorkflowProviderName,
 } from "./errors.ts"
-export { getCloudflareWorkflowBindingName } from "./integrations/cloudflare.ts"
 export { useWorkflow } from "./runtime/client.ts"
 export { readRequestPayload, readValidatedPayload, validatePayload } from "./runtime/payload.ts"
 
 export type {
   AgentWorkflowRegistry,
-  CloudflareWorkflowBinding,
-  CloudflareWorkflowInstance,
   CloudflareWorkflowDriverOptions,
   DiscoveredWorkflowDefinition,
   InferredWorkflowDriverOptions,
@@ -31,15 +28,14 @@ export type {
   WorkflowDefinition,
   WorkflowDefinitionRegistry,
   WorkflowDuration,
-  WorkflowDurationUnit,
   WorkflowEvent,
   WorkflowHandleRun,
+  WorkflowJson,
   WorkflowOptions,
   WorkflowModuleDriverOptions,
   WorkflowName,
   WorkflowPayload,
   WorkflowProviderContext,
-  WorkflowProviderStep,
   WorkflowDriver,
   WorkflowDriverOptions,
   WorkflowRegistry,

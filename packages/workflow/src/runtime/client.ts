@@ -22,11 +22,11 @@ import type { WorkflowDriverStartRequest, WorkflowDriverTarget, WorkflowRuntimeD
 
 const resultErrorCodes: ReadonlySet<string> = new Set<WorkflowResultErrorCode>([
   "RUNTIME_DURATION_INVALID",
-  "WORKFLOW_CLOUDFLARE_RUN_ID_INVALID",
   "WORKFLOW_EVENT_NOT_WAITING",
   "WORKFLOW_OPERATION_UNSUPPORTED",
   "WORKFLOW_PAYLOAD_INVALID",
   "WORKFLOW_PROVIDER_OPERATION_FAILED",
+  "WORKFLOW_RUN_ID_INVALID",
   "WORKFLOW_RUN_ID_UNSUPPORTED",
   "WORKFLOW_RUN_NOT_FOUND",
   "WORKFLOW_START_DELAY_INVALID",
@@ -74,6 +74,9 @@ async function loadRequiredWorkflowDefinition(name: string): Promise<WorkflowDef
   throw createWorkflowError({ code: "WORKFLOW_DEFINITION_NOT_FOUND", details: safeWorkflowName(name) ? { name } : undefined })
 }
 
+/** A run id that every host accepts: a letter, a digit, or `_`, then letters, digits, `-`, and `_`, up to 100 characters. */
+const runIdPattern = /^[a-zA-Z0-9_][a-zA-Z0-9_-]{0,99}$/
+
 async function prepareStart(
   driver: WorkflowRuntimeDriver,
   name: string,
@@ -86,6 +89,7 @@ async function prepareStart(
   if (customId && !driver.capabilities.customId) {
     throw createWorkflowError({ code: "WORKFLOW_RUN_ID_UNSUPPORTED", details: { ...(safeWorkflowName(name) ? { name } : {}), provider: driver.provider } })
   }
+  if (customId && !runIdPattern.test(options.id!)) throw workflowErrorDiagnostics.WORKFLOW_RUN_ID_INVALID({ id: options.id! })
   const startAt = resolveWorkflowStartAt(options.delay)
   if (startAt !== undefined && !driver.capabilities.delay) throw unsupportedWorkflowOperation(driver.provider, "delay")
   return {

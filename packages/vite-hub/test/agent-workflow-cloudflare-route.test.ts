@@ -6,7 +6,7 @@ import { Miniflare } from "miniflare"
 import { createBuilder } from "vite"
 import { afterAll, beforeAll, expect, it } from "vitest"
 
-import { getCloudflareWorkflowBindingName } from "@vite-hub/workflow"
+import { getCloudflareWorkflowBindingName } from "@vite-hub/workflow/runtime/state"
 import { vitehub } from "vite-hub"
 
 interface Wrangler {

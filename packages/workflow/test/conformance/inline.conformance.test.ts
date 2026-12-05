@@ -12,7 +12,6 @@ const host: ConformanceHost = {
   name: "inline",
   capabilities: {
     backoffs: ["constant", "exponential", "linear"],
-    bufferedEvents: true,
     concurrency: true,
     customId: true,
     observeQueued: true,

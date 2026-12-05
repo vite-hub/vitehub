@@ -1,6 +1,5 @@
-import { parseDuration } from "@vite-hub/runtime"
-
 import { workflowErrorDiagnostics } from "../error-diagnostics.ts"
+import { parseWorkflowDuration } from "./duration.ts"
 
 import type { WorkflowStartDelay } from "../types.ts"
 
@@ -12,12 +11,12 @@ function isDate(value: unknown): value is Date {
 
 /**
  * The time in milliseconds when a delayed run starts, or `undefined` when the run starts now. A `Date` in the past
- * starts now. A duration that is not valid, such as a number, throws `RUNTIME_DURATION_INVALID`. An invalid `Date`, or
+ * starts now. A duration that is not valid, such as `"soon"` or `-1`, throws `RUNTIME_DURATION_INVALID`. An invalid `Date`, or
  * a time that a `Date` cannot hold, throws `WORKFLOW_START_DELAY_INVALID`.
  */
 export function resolveWorkflowStartAt(delay: WorkflowStartDelay | undefined, now = Date.now()): number | undefined {
   if (delay === undefined) return undefined
-  const startAt = isDate(delay) ? Date.prototype.getTime.call(delay) : now + parseDuration(delay, "delay")
+  const startAt = isDate(delay) ? Date.prototype.getTime.call(delay) : now + parseWorkflowDuration(delay, "delay")
   if (!Number.isFinite(startAt) || startAt > maximumTime) {
     throw workflowErrorDiagnostics.WORKFLOW_START_DELAY_INVALID({ delay: isDate(delay) ? "Invalid Date" : String(delay) })
   }

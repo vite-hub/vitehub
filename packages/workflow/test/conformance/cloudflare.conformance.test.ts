@@ -81,7 +81,6 @@ const host: ConformanceHost = {
   name: "cloudflare (workerd)",
   capabilities: {
     backoffs: ["constant", "exponential", "linear"],
-    bufferedEvents: true,
     concurrency: true,
     customId: true,
     nonRetryableMessage: false,

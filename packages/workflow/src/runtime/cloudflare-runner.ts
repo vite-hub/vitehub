@@ -6,11 +6,12 @@ import { getCloudflareWorkflowBindingName } from "../integrations/cloudflare.ts"
 
 import { createCloudflareConcurrencySlots } from "./cloudflare-concurrency-counter.ts"
 import { fromCloudflareStartParams } from "./delay.ts"
-import { resolveWorkflowStepOptions, runSerializedWorkflowHandler, toDurationMilliseconds } from "./execute.ts"
+import { parseWorkflowDuration } from "./duration.ts"
+import { resolveWorkflowStepOptions, runSerializedWorkflowHandler } from "./execute.ts"
 import { emitWorkflowFailed } from "./run-failed.ts"
 import { loadWorkflowDefinition, runWithWorkflowRuntimeEvent, setWorkflowRuntimeConfig, setWorkflowRuntimeRegistry } from "./state.ts"
 
-import type { ResolvedWorkflowOptions, ResolvedWorkflowStepOptions, WorkflowDefinitionRegistry, WorkflowDuration, WorkflowProviderStep } from "../types.ts"
+import type { ResolvedWorkflowOptions, ResolvedWorkflowStepOptions, WorkflowDefinitionRegistry, WorkflowProviderStep } from "../types.ts"
 import { workflowErrorDiagnostics } from "../error-diagnostics.ts"
 import { isNonRetryableError } from "../errors.ts"
 
@@ -76,17 +77,12 @@ function isCloudflareTimeout(error: unknown): boolean {
   return name === "WorkflowTimeoutError" || (typeof message === "string" && message.startsWith("WorkflowTimeoutError"))
 }
 
-function toMilliseconds(value: WorkflowDuration): number {
-  // SAFETY: `resolveWorkflowStepOptions` accepted the durations of the options before they reach this function.
-  return toDurationMilliseconds(value)!
-}
-
 const nativeTimeoutMarginMilliseconds = 1000
 
 function toCloudflareStepConfig({ retries, timeout }: ResolvedWorkflowStepOptions): CloudflareStepConfig {
   return {
-    retries: { backoff: retries.backoff, delay: toMilliseconds(retries.delay), limit: retries.limit },
-    ...(timeout === undefined ? {} : { timeout: toMilliseconds(timeout) + nativeTimeoutMarginMilliseconds }),
+    retries: { backoff: retries.backoff, delay: parseWorkflowDuration(retries.delay, "retries.delay"), limit: retries.limit },
+    ...(timeout === undefined ? {} : { timeout: parseWorkflowDuration(timeout, "timeout") + nativeTimeoutMarginMilliseconds }),
   }
 }
 

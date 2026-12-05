@@ -274,7 +274,7 @@ async function readStatus(runtime: VercelWorkflowRuntime, run: VercelRun): Promi
 
 async function inspectRun(runtime: VercelWorkflowRuntime, workflowId: string, target: WorkflowDriverTarget): Promise<WorkflowRun> {
   const run = await findRun(runtime, workflowId, target.id)
-  if (!run) return { id: target.id, provider: "vercel", status: "unknown" }
+  if (!run) return { driver: "vercel", id: target.id, status: "unknown" }
   const [status, dates, steps] = await Promise.all([
     readStatus(runtime, run),
     runWorkflowProviderOperation("vercel", "get-run", async () => {
@@ -292,9 +292,9 @@ async function inspectRun(runtime: VercelWorkflowRuntime, workflowId: string, ta
   return {
     ...dates,
     ...(error ? { error } : {}),
+    driver: "vercel",
     id: target.id,
     metadata: { workflow: target.name },
-    provider: "vercel",
     ...(status === "completed" ? { result } : {}),
     status,
     steps,
@@ -333,7 +333,6 @@ async function sendEvent(runtime: VercelWorkflowRuntime, workflowId: string, tar
 /** DevKit has no custom run ID, pause, resume, restart or concurrency limit. */
 export const vercelCapabilities: WorkflowCapabilities = Object.freeze({
   backoffs: Object.freeze(["constant", "linear", "exponential"] as const),
-  bufferedEvents: true,
   cancel: true,
   concurrency: false,
   customId: false,
@@ -359,7 +358,7 @@ export function createVercelDriver(workflowId: string, onDispatch?: () => void):
       const input: VercelRunInput = { payload, ...(startAt === undefined ? {} : { startAt }) }
       onDispatch?.()
       const id = await runWorkflowProviderOperation("vercel", "start", async () => normalizeRunId((await runtime.start({ workflowId }, [input])).runId))
-      return { id, metadata: { workflow: name }, payload, provider: "vercel", status: "queued" }
+      return { driver: "vercel", id, metadata: { workflow: name }, payload, status: "queued" }
     },
     startBatch: async requests => await startEachWorkflowRun(driver, requests),
     get: async target => await inspectRun(await getVercelWorkflowRuntime(), workflowId, target),

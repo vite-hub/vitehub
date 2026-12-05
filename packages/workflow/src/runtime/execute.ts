@@ -1,9 +1,10 @@
-import type { ResolvedWorkflowStepOptions, WorkflowDefinition, WorkflowDuration, WorkflowDurationUnit, WorkflowEvent, WorkflowProviderContext, WorkflowProviderStep, WorkflowStep, WorkflowStepContext, WorkflowStepRetries } from "../types.ts"
+import type { ResolvedWorkflowStepOptions, WorkflowDefinition, WorkflowDuration, WorkflowEvent, WorkflowJson, WorkflowProviderContext, WorkflowProviderStep, WorkflowStep, WorkflowStepContext, WorkflowStepRetries } from "../types.ts"
 import { isResponse, serializeResponse } from "@vite-hub/runtime/internal/response"
 import { workflowErrorDiagnostics } from "../error-diagnostics.ts"
 import { isNonRetryableError, NonRetryableError, unsupportedWorkflowOperation } from "../errors.ts"
 import { runInWorkflowPlace } from "./concurrency.ts"
 import { getWorkflowDevRecorder } from "./dev-recorder.ts"
+import { parseWorkflowDuration } from "./duration.ts"
 import { isRecord } from "@vite-hub/internal/object"
 
 export type { ResolvedWorkflowStepOptions }
@@ -37,11 +38,11 @@ export function resolveWorkflowStepOptions(step: string, options: unknown): Reso
   for (const key of Object.keys(retries)) if (!retryOptionKeys.has(key)) throw invalid(`retries.${key}`, retries[key])
   const { backoff = defaultRetries.backoff, delay = defaultRetries.delay, limit = defaultRetries.limit } = retries
   if (typeof limit !== "number" || !Number.isInteger(limit) || limit < 0) throw invalid("retries.limit", limit)
-  if (toDurationMilliseconds(delay) === undefined) throw invalid("retries.delay", delay)
+  if (parseWorkflowDuration(delay) === undefined) throw invalid("retries.delay", delay)
   if (typeof backoff !== "string" || !backoffs.has(backoff)) throw invalid("retries.backoff", backoff)
 
   const timeout = options.timeout
-  if (timeout !== undefined && !toDurationMilliseconds(timeout)) throw invalid("timeout", timeout)
+  if (timeout !== undefined && !parseWorkflowDuration(timeout)) throw invalid("timeout", timeout)
   // SAFETY: The checks above accept only a backoff name and durations.
   return { retries: { backoff: backoff as Required<WorkflowStepRetries>["backoff"], delay: delay as WorkflowDuration, limit }, ...(timeout === undefined ? {} : { timeout: timeout as WorkflowDuration }) }
 }
@@ -49,7 +50,7 @@ export function resolveWorkflowStepOptions(step: string, options: unknown): Reso
 /** The wait in milliseconds before retry number `retry` (1 for the first retry). */
 export function workflowRetryDelay(retries: Required<WorkflowStepRetries>, retry: number): number {
   // SAFETY: `resolveWorkflowStepOptions` accepted `delay`, so it is a valid duration.
-  const delay = toDurationMilliseconds(retries.delay)!
+  const delay = parseWorkflowDuration(retries.delay)!
   if (retries.backoff === "constant") return delay
   if (retries.backoff === "linear") return delay * retry
   return delay * 2 ** (retry - 1)
@@ -103,7 +104,7 @@ export async function runWorkflowStepAttempt<TResult>(
   const abortFromRun = () => controller.abort(runSignal?.reason)
   if (runSignal?.aborted) abortFromRun()
   runSignal?.addEventListener("abort", abortFromRun, { once: true })
-  const milliseconds = timeout === undefined ? undefined : toDurationMilliseconds(timeout)
+  const milliseconds = timeout === undefined ? undefined : parseWorkflowDuration(timeout)
   let cancel = () => {}
   try {
     if (milliseconds === undefined) return await run({ attempt, signal: controller.signal })
@@ -137,29 +138,8 @@ export function withWorkflowStepTimeout<TResult>(
   return attempt
 }
 
-const durationUnits = {
-  second: 1_000,
-  minute: 60_000,
-  hour: 3_600_000,
-  day: 86_400_000,
-  week: 604_800_000,
-  month: 2_592_000_000,
-  year: 31_557_600_000,
-} satisfies Record<WorkflowDurationUnit, number>
-
-const durationPattern = /^(\d+(?:\.\d+)?) (second|minute|hour|day|week|month|year)s?$/
-
-/** The milliseconds of a `WorkflowDuration`: a number of 0 or more, or a string such as `'30 seconds'`. */
-export function toDurationMilliseconds(value: unknown): number | undefined {
-  if (typeof value === "number") return Number.isFinite(value) && value >= 0 ? value : undefined
-  if (typeof value !== "string") return undefined
-  const match = durationPattern.exec(value)
-  // SAFETY: The pattern only matches the unit names of `durationUnits`.
-  return match ? Number(match[1]) * durationUnits[match[2] as WorkflowDurationUnit] : undefined
-}
-
 function toDuration(step: string, value: unknown): number {
-  const milliseconds = toDurationMilliseconds(value)
+  const milliseconds = parseWorkflowDuration(value)
   if (milliseconds !== undefined) return milliseconds
   throw workflowErrorDiagnostics.WORKFLOW_SLEEP_DURATION_INVALID({ name: step, value: typeof value === "string" ? JSON.stringify(value) : String(value) })
 }
@@ -195,7 +175,8 @@ export async function waitInMemory(milliseconds: number, signal?: AbortSignal): 
 
 /**
  * A step runner that keeps results in memory. ViteHub uses it when a host gives no `step`, such as a Cloudflare
- * runner without the Workflows binding in `vite dev`. A replay in another process runs the steps again.
+ * runner without the Workflows binding in `vite dev`. A replay in another process runs the steps again. It has no
+ * `waitForEvent`, so `step.waitForEvent()` fails with `WORKFLOW_OPERATION_UNSUPPORTED` for the driver of the run.
  */
 export function createMemoryWorkflowStep(memo: Map<string, unknown> = new Map(), signal?: AbortSignal): WorkflowProviderStep {
   const once = async <T>(name: string, run: () => Promise<T>): Promise<T> => {
@@ -212,9 +193,6 @@ export function createMemoryWorkflowStep(memo: Map<string, unknown> = new Map(),
       return recorder ? await recorder.step(name, run) : await run()
     }),
     sleep: async (name, milliseconds) => await once(name, async () => await waitInMemory(milliseconds, signal)),
-    waitForEvent: async () => {
-      throw unsupportedWorkflowOperation("vercel", "wait-for-event")
-    },
   }
 }
 
@@ -235,15 +213,16 @@ export function createWorkflowStep(provider: WorkflowProviderStep, context: Pick
     return count === 1 ? name : `${name}#${count}`
   }
   type StepFunction<T> = (context: WorkflowStepContext) => T | Promise<T>
-  async function runStep<T>(name: string, optionsOrRun: unknown, maybeRun?: StepFunction<T>): Promise<Awaited<T>> {
+  async function runStep<T>(name: string, optionsOrRun: unknown, maybeRun?: StepFunction<T>): Promise<WorkflowJson<Awaited<T>>> {
     const stepName = key("do", name)
     // SAFETY: The overloads of `WorkflowStep.do` give a function in the second or the third argument.
     const run = (typeof optionsOrRun === "function" ? optionsOrRun : maybeRun) as StepFunction<T> | undefined
     if (typeof run !== "function") throw invalidStep("do", "needs a function as its last argument.")
     const options = resolveWorkflowStepOptions(stepName, typeof optionsOrRun === "function" ? undefined : optionsOrRun)
-    const attempt = async (number: number) => await runWorkflowStepAttempt(stepName, options.timeout, run, number, context.signal)
+    const attempt = async (number: number) => toWorkflowJson(await runWorkflowStepAttempt(stepName, options.timeout, run, number, context.signal))
     timedAttempts.add(attempt)
-    return await provider.do(stepName, options, attempt)
+    // SAFETY: `toWorkflowJson()` gave the result its JSON form, which `WorkflowJson<T>` describes.
+    return await provider.do(stepName, options, attempt) as WorkflowJson<Awaited<T>>
   }
   return {
     do: runStep,
@@ -315,10 +294,17 @@ export async function executeWorkflow<TPayload, TResult>(
   })
 }
 
-async function toStoredWorkflowResult(value: unknown): Promise<unknown> {
-  if (isResponse(value)) return await serializeResponse(value)
+/**
+ * Gives a value the JSON form that a durable host stores: a `Date` becomes its ISO string, and `undefined` in an object
+ * goes away. Each `step.do()` result passes through it on every host, so the first run and a replay return the same value.
+ */
+export function toWorkflowJson(value: unknown): unknown {
   const json = JSON.stringify(value)
   return json === undefined ? undefined : JSON.parse(json)
+}
+
+async function toStoredWorkflowResult(value: unknown): Promise<unknown> {
+  return isResponse(value) ? await serializeResponse(value) : toWorkflowJson(value)
 }
 
 /** Runs the run and returns its result as the JSON value that a host stores. A `Response` becomes a serialized response. */

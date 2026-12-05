@@ -23,7 +23,6 @@ const host: ConformanceHost = {
   name: "openworkflow (sqlite)",
   capabilities: {
     backoffs: ["constant", "exponential", "linear"],
-    bufferedEvents: false,
     concurrency: true,
     customId: true,
     observeQueued: true,

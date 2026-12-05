@@ -2,7 +2,7 @@
  * The `run(event, step)` arguments of a Workflow that runs on Vercel Workflow DevKit. The build
  * (`internal/vercel-step-transform.ts`) moves `run` into a `"use workflow"` function and turns each `step.do()` callback
  * into a `"use step"` function. This module runs in the DevKit workflow sandbox, which has no Node.js modules, so it
- * imports only `workflow` and the pure `integrations/vercel.ts`, and keeps its own copy of the duration units. The step side is in `vercel-step-attempt.ts`.
+ * imports only `workflow` and pure modules. The step side is in `vercel-step-attempt.ts`.
  *
  * Events: each run has one hook, `vercelEventToken(runId)`, made at the first suspension of the run. Events that come
  * before `waitForEvent()` wait in an inbox. DevKit replays hook events in order, so each replay gives the same events to the
@@ -10,9 +10,11 @@
  */
 import { createHook, getWorkflowMetadata, sleep } from "workflow"
 
+import { workflowErrorDiagnostics } from "../error-diagnostics.ts"
 import { vercelEventToken } from "../integrations/vercel.ts"
+import { parseWorkflowDuration } from "./duration.ts"
 
-import type { WorkflowDuration, WorkflowEvent, WorkflowRunEvent, WorkflowStep, WorkflowStepContext, WorkflowStepOptions, WorkflowWaitForEventOptions } from "../types.ts"
+import type { WorkflowDuration, WorkflowEvent, WorkflowJson, WorkflowRunEvent, WorkflowStep, WorkflowStepContext, WorkflowStepOptions, WorkflowWaitForEventOptions } from "../types.ts"
 
 export { vercelEventToken }
 
@@ -45,22 +47,10 @@ export function compiledStep(run: VercelStepFunction, captured: Record<string, u
   return callback
 }
 
-const durationUnits: Record<string, number> = {
-  second: 1_000,
-  minute: 60_000,
-  hour: 3_600_000,
-  day: 86_400_000,
-  week: 604_800_000,
-  month: 2_592_000_000,
-  year: 31_557_600_000,
-}
-
 function toMilliseconds(name: string, value: WorkflowDuration): number {
-  if (typeof value === "number" && Number.isFinite(value) && value >= 0) return value
-  const match = typeof value === "string" ? /^(\d+(?:\.\d+)?) (second|minute|hour|day|week|month|year)s?$/.exec(value) : null
-  const unit = match?.[2] === undefined ? undefined : durationUnits[match[2]]
-  if (match && unit !== undefined) return Number(match[1]) * unit
-  throw new Error(`[vitehub] The duration of the Workflow step ${JSON.stringify(name)} is not valid: ${JSON.stringify(value)}. Use milliseconds or a string such as "30 seconds".`)
+  const milliseconds = parseWorkflowDuration(value)
+  if (milliseconds !== undefined) return milliseconds
+  throw workflowErrorDiagnostics.WORKFLOW_SLEEP_DURATION_INVALID({ name, value: JSON.stringify(value) })
 }
 
 function createEventInbox(runId: string) {
@@ -96,14 +86,14 @@ function createEventInbox(runId: string) {
 function createVercelStep(runId: string): WorkflowStep {
   const waitForEvent = createEventInbox(runId)
 
-  async function stepDo<T>(name: string, ...args: [run: (context: WorkflowStepContext) => T | Promise<T>] | [options: WorkflowStepOptions, run: (context: WorkflowStepContext) => T | Promise<T>]): Promise<Awaited<T>> {
+  async function stepDo<T>(name: string, ...args: [run: (context: WorkflowStepContext) => T | Promise<T>] | [options: WorkflowStepOptions, run: (context: WorkflowStepContext) => T | Promise<T>]): Promise<WorkflowJson<Awaited<T>>> {
     const [options, run] = args.length === 1 ? [undefined, args[0]] : args
     const compiled = compiledSteps.get(run)
     if (!compiled) {
       throw new Error(`[vitehub] step.do(${JSON.stringify(name)}) got a callback that the build did not compile. On Vercel, call step.do() in the body of run() and write the callback there.`)
     }
     // SAFETY: The generated step function returns the result of the callback that the build compiled for this call.
-    return await compiled.run({ captured: compiled.captured, name, ...(options === undefined ? {} : { options }) }) as Awaited<T>
+    return await compiled.run({ captured: compiled.captured, name, ...(options === undefined ? {} : { options }) }) as WorkflowJson<Awaited<T>>
   }
 
   return {

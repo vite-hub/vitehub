@@ -5,6 +5,10 @@ import { workflowErrorDiagnostics } from "../error-diagnostics.ts"
 import { setWorkflowDevRecorder } from "./dev-recorder.ts"
 import { resetInlineWorkflowRuns } from "./inline.ts"
 
+/** @internal Host helpers for ViteHub packages, kept out of the root of `@vite-hub/workflow`. */
+export { getCloudflareWorkflowBindingName } from "../integrations/cloudflare.ts"
+export type { CloudflareWorkflowBinding, CloudflareWorkflowInstance, WorkflowProviderStep } from "../types.ts"
+
 const RUNS_LIMIT = 1024
 const RUNS_TTL_MS = 5 * 60 * 1000
 

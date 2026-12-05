@@ -43,10 +43,51 @@ it("reports the capabilities OpenWorkflow supports", () => {
   expect(useWorkflow("approval").capabilities).toMatchObject({ cancel: true, pause: false, restart: true, resume: false, sendEvent: true })
 })
 
-it("rejects an event before the run waits for it", async () => {
+it("keeps an event that comes before the run waits", async () => {
   const run = await unwrap(useWorkflow("approval").start({ order: 1 }))
-  const [error] = await useWorkflow("approval").sendEvent(run.id, { type: "approved", payload: { by: "ana" } })
-  expect(error).toMatchObject({ code: "WORKFLOW_EVENT_NOT_WAITING" })
+  await unwrap(useWorkflow("approval").sendEvent(run.id, { type: "approved", payload: { by: "ana" } }))
+  await tick(2)
+
+  expect(await unwrap(useWorkflow("approval").get(run.id))).toMatchObject({ result: { order: 1 }, status: "completed" })
+  expect(received).toMatchObject([{ payload: { by: "ana" }, type: "approved" }])
+  const { steps } = await unwrap(useWorkflow("approval").get(run.id))
+  expect(steps?.map(step => step.name)).toEqual(["ship"])
+})
+
+it("keeps an event of another type until a wait takes that type", async () => {
+  const run = await unwrap(useWorkflow("approval").start({ order: 6 }))
+  await unwrap(useWorkflow("approval").sendEvent(run.id, { type: "rejected", payload: {} }))
+  await tick()
+  expect(await unwrap(useWorkflow("approval").get(run.id))).toMatchObject({ status: "waiting" })
+
+  await unwrap(useWorkflow("approval").sendEvent(run.id, { type: "approved", payload: { by: "ana" } }))
+  await tick(2)
+
+  expect(await unwrap(useWorkflow("approval").get(run.id))).toMatchObject({ status: "completed" })
+  expect(received).toMatchObject([{ payload: { by: "ana" }, type: "approved" }])
+})
+
+it("takes one kept event for each wait, and a replay takes no second one", async () => {
+  setWorkflowRuntimeRegistry({
+    twice: async () => ({
+      default: defineWorkflow({
+        async run(_event, step) {
+          const first = await step.waitForEvent<{ n: number }>("first", { type: "tick" })
+          await step.sleep("pause", "10ms")
+          const second = await step.waitForEvent<{ n: number }>("second", { type: "tick" })
+          return { first: first?.payload.n, second: second?.payload.n }
+        },
+      }),
+    }),
+  })
+  const run = await unwrap(useWorkflow("twice").start({}))
+  await unwrap(useWorkflow("twice").sendEvent(run.id, { type: "tick", payload: { n: 1 } }))
+  await unwrap(useWorkflow("twice").sendEvent(run.id, { type: "tick", payload: { n: 2 } }))
+  await tick(1)
+  await new Promise(resolve => setTimeout(resolve, 30))
+  await tick(4)
+
+  expect(await unwrap(useWorkflow("twice").get(run.id))).toMatchObject({ result: { first: 1, second: 2 }, status: "completed" })
 })
 
 it("wakes a waiting run with the event", async () => {
@@ -65,8 +106,16 @@ it("does not wake a run with an event of another type", async () => {
   const run = await unwrap(useWorkflow("approval").start({ order: 3 }))
   await tick()
 
-  const [error] = await useWorkflow("approval").sendEvent(run.id, { type: "rejected", payload: {} })
+  await unwrap(useWorkflow("approval").sendEvent(run.id, { type: "rejected", payload: {} }))
+  await tick(2)
 
+  expect(await unwrap(useWorkflow("approval").get(run.id))).toMatchObject({ status: "waiting" })
+})
+
+it("rejects an event for a run that ended", async () => {
+  const run = await unwrap(useWorkflow("approval").start({ order: 7 }))
+  await unwrap(useWorkflow("approval").cancel(run.id))
+  const [error] = await useWorkflow("approval").sendEvent(run.id, { type: "approved", payload: {} })
   expect(error).toMatchObject({ code: "WORKFLOW_EVENT_NOT_WAITING" })
 })
 

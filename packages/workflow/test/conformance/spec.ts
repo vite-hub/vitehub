@@ -122,10 +122,21 @@ export function defineConformanceSuite(host: ConformanceHost): void {
         expect(probe.attempts.always).toEqual([1, 2])
       }, TEST_TIMEOUT)
 
-      it("aborts the signal of a step at the timeout", async () => {
-        const run = await finish("timeout")
+      it.each(["timeout", "timeoutShort", "timeoutMilliseconds"])("aborts the signal of a step at the timeout (%s)", async (name) => {
+        const run = await finish(name)
         expect(run.status).toBe("failed")
         expect(probe.aborted).toEqual(["slow"])
+      }, TEST_TIMEOUT)
+
+      it("returns a step result as JSON, so a Date comes back as its ISO string", async () => {
+        const run = await finish("dated")
+        expect(run).toMatchObject({ status: "completed", result: { at: "2027-01-01T00:00:00.000Z", type: "string" } })
+      }, TEST_TIMEOUT)
+
+      it("reads short duration strings and milliseconds in sleep, waitForEvent and retries", async () => {
+        const run = await finish("durations")
+        expect(run).toMatchObject({ status: "completed", result: { attempts: 2, waits: [null, null] } })
+        expect(probe.attempts.retried).toEqual([1, 2])
       }, TEST_TIMEOUT)
 
       it("fails the run at once on NonRetryableError", async () => {
@@ -177,19 +188,13 @@ export function defineConformanceSuite(host: ConformanceHost): void {
         expect(run).toMatchObject({ status: "completed", result: { by: null, timedOut: true } })
       }, TEST_TIMEOUT)
 
-      it("handles an event that arrives before the run waits as the host declares", async () => {
+      it("keeps an event that arrives before the run waits", async () => {
         const handle = host.workflow("earlyWaiter")
         const run = await started(handle)
         const [error] = await handle.sendEvent(run.id, { type: "approved", payload: { by: "early" } })
         const result = await host.waitFor("earlyWaiter", run.id, done, WAIT_MS)
-        if (capabilities.bufferedEvents) {
-          expect(error).toBeUndefined()
-          expect(result).toMatchObject({ status: "completed", result: { by: "early" } })
-        }
-        else {
-          expect(error?.code).toBe("WORKFLOW_EVENT_NOT_WAITING")
-          expect(result).toMatchObject({ status: "completed", result: { by: null } })
-        }
+        expect(error).toBeUndefined()
+        expect(result).toMatchObject({ status: "completed", result: { by: "early" } })
       }, TEST_TIMEOUT)
     })
 
@@ -292,10 +297,10 @@ export function defineConformanceSuite(host: ConformanceHost): void {
         expect(probe.stepRuns.count).toBe(1)
       }, TEST_TIMEOUT)
 
-      it("delays the start", async () => {
+      it.each(["1 second", "1s", 1000] as const)("delays the start by %j", async (delay) => {
         const handle = host.workflow("counted")
         const before = Date.now()
-        const run = await started(handle, {}, { delay: "1 second" })
+        const run = await started(handle, {}, { delay })
         if (capabilities.observeQueued) {
           const [, queued] = await handle.get(run.id)
           expect(queued?.status).toBe("queued")

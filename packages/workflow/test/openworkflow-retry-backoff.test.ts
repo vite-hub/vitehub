@@ -37,8 +37,8 @@ it.each([
   [57, undefined, 10_000],
   [58, undefined, 10_000],
   [100, undefined, 10_000],
-  [3, "1000 years", 365 * day],
-  [3, "10000000000000 years", 365 * day],
+  [3, "400 days", 365 * day],
+  [3, "10000000000000 weeks", 365 * day],
 ] satisfies [number, WorkflowDuration | undefined, number][])("waits before the first retry with limit %i and delay %s", async (limit, delay, wait) => {
   setWorkflowRuntimeRegistry({ flaky: async () => ({ default: failing(limit, delay) }) })
   const started = await unwrap(useWorkflow("flaky").start({}))

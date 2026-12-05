@@ -29,7 +29,7 @@ it("records valid starts without a provider or run(), and reset empties the list
   const onboarding = useWorkflow("onboarding")
   const digest = useWorkflow("digest")
   const started = await unwrap(onboarding.start({ userId: 1 }, { id: "run-1" }))
-  expect(started).toEqual({ id: "run-1", payload: { userId: 1 }, provider: "openworkflow", status: "queued" })
+  expect(started).toEqual({ id: "run-1", payload: { userId: 1 }, driver: "openworkflow", status: "queued" })
   expect(await unwrap(onboarding.start({ userId: 2 }, { id: "run-1" }))).toEqual(started)
   const pending: Promise<unknown>[] = []
   await runWithWorkflowRuntimeEvent({ waitUntil: (promise: Promise<unknown>) => pending.push(promise) }, () => {
@@ -48,7 +48,7 @@ it("records valid starts without a provider or run(), and reset empties the list
   ])
   expect(await unwrap(onboarding.cancel("run-1"))).toMatchObject({ id: "run-1", status: "cancelled" })
   expect(await unwrap(onboarding.get("run-1"))).toMatchObject({ status: "cancelled" })
-  expect(await unwrap(onboarding.get("missing"))).toEqual({ id: "missing", provider: "openworkflow", status: "unknown" })
+  expect(await unwrap(onboarding.get("missing"))).toEqual({ id: "missing", driver: "openworkflow", status: "unknown" })
   expect(runSpy).not.toHaveBeenCalled()
 
   await mode.reset()

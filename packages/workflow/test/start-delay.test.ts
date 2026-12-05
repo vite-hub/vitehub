@@ -95,7 +95,6 @@ describe("inline runs", () => {
 
   it.each([
     -1,
-    150,
     Number.NaN,
     "-1 hour",
     "soon",
@@ -108,10 +107,14 @@ describe("inline runs", () => {
     expect(seen).toEqual([])
   })
 
-  it("shows the string form when the delay is a number", async () => {
-    const { remind } = inlineWorkflow()
+  it.each([150, "150ms", "1 second"] as const)("accepts the delay %s in either duration form", async (delay) => {
+    const { remind, seen } = inlineWorkflow()
 
-    await expect(remind.start({ to: "ada" }, { delay: 300_000 as never })).resolves.toMatchObject([{ fix: expect.stringContaining("\"5m\"") }, undefined])
+    const run = await unwrap(remind.start({ to: "ada" }, { delay }))
+
+    expect(run.status).toBe("queued")
+    await waitFor(async () => (await unwrap(remind.get(run.id))).status === "completed")
+    expect(seen).toEqual([{ to: "ada" }])
   })
 
   it.each([new Date(Number.NaN), "300000000000 weeks"])("rejects the delay %s, which a Date cannot hold, with WORKFLOW_START_DELAY_INVALID", async (delay) => {

@@ -124,6 +124,54 @@ export function definitions() {
         })
       },
     }),
+    timeoutShort: defineWorkflow({
+      schema: anyPayload,
+      async run(_event, step) {
+        await step.do("slow", { retries: { limit: 0, delay: "1s" }, timeout: "1s" }, async ({ signal }) => {
+          await new Promise<void>((resolve) => {
+            if (signal.aborted) return resolve()
+            signal.addEventListener("abort", () => resolve(), { once: true })
+          })
+          if (signal.aborted) probe.aborted.push("slow")
+          throw new Error("aborted by timeout")
+        })
+      },
+    }),
+    timeoutMilliseconds: defineWorkflow({
+      schema: anyPayload,
+      async run(_event, step) {
+        await step.do("slow", { retries: { limit: 0, delay: 1000 }, timeout: 1000 }, async ({ signal }) => {
+          await new Promise<void>((resolve) => {
+            if (signal.aborted) return resolve()
+            signal.addEventListener("abort", () => resolve(), { once: true })
+          })
+          if (signal.aborted) probe.aborted.push("slow")
+          throw new Error("aborted by timeout")
+        })
+      },
+    }),
+    durations: defineWorkflow({
+      schema: anyPayload,
+      async run(_event, step) {
+        await step.sleep("short", "1s")
+        await step.sleep("milliseconds", 500)
+        const short = await step.waitForEvent("short wait", { type: "never", timeout: "1s" })
+        const milliseconds = await step.waitForEvent("milliseconds wait", { type: "never", timeout: 500 })
+        const attempts = await step.do("retried", { retries: { limit: 2, delay: 100, backoff: "constant" } }, async ({ attempt }) => {
+          countStep("retried", attempt)
+          if (attempt < 2) throw new Error(`try ${attempt}`)
+          return attempt
+        })
+        return { attempts, waits: [short, milliseconds] }
+      },
+    }),
+    dated: defineWorkflow({
+      schema: anyPayload,
+      async run(_event, step) {
+        const value = await step.do("date", async () => ({ at: new Date("2027-01-01T00:00:00.000Z") }))
+        return { at: value.at, type: typeof value.at }
+      },
+    }),
     nonRetryable: defineWorkflow({
       schema: anyPayload,
       async run(_event, step) {

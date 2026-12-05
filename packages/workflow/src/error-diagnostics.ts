@@ -21,6 +21,10 @@ export const workflowErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
         : "Read `error.cause` for the provider error. Retry when the provider is available again.",
       data: ({ acknowledgement, operation, provider, reason, status }: WorkflowProviderFailure): WorkflowProviderFailure => ({ acknowledgement, operation, provider, reason, status }),
     },
+    WORKFLOW_RUN_ID_INVALID: {
+      why: ({ id }: { id: string }) => `[vitehub] \`start()\` does not accept the run id ${JSON.stringify(id)}. A run id starts with a letter, a digit, or \`_\`, then uses only letters, digits, \`-\`, and \`_\`, up to 100 characters. Every host reads the same rule.`,
+      fix: "Build the id from allowed characters only, for example `checkout-${orderId}` instead of `checkout:${orderId}`. Hash a long or free-form value first.",
+    },
     WORKFLOW_RUN_ID_UNSUPPORTED: {
       why: ({ provider }: { provider?: string }) => `The ${provider ?? "Workflow"} provider assigns its own run ID, so \`start()\` cannot use the \`id\` option.`,
       fix: "Remove `id` from the options of `start()`. Store the `id` of the run that it returns.",
@@ -125,10 +129,6 @@ export const workflowErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     WORKFLOW_C0020: {
       ...dynamicError,
       fix: "Set `workflow: { driver: \"openworkflow\", sqlite: { path: \".vitehub/data/workflow.sqlite\" } }` or `workflow.postgres.url`, and start the worker with `startOpenWorkflowWorker()`.",
-    },
-    WORKFLOW_CLOUDFLARE_RUN_ID_INVALID: {
-      why: ({ id }: { id: string }) => `[vitehub] Cloudflare does not accept the run id ${JSON.stringify(id)}. A Cloudflare instance id starts with a letter, a digit, or \`_\`, then uses only letters, digits, \`-\`, and \`_\`, up to 100 characters.`,
-      fix: "Build the id from allowed characters only, for example `checkout-${orderId}` instead of `checkout:${orderId}`. Hash a long or free-form value first.",
     },
     WORKFLOW_CONCURRENCY_BINDING_MISSING: {
       why: ({ name }: { name: string }) => `[vitehub] The Workflow ${JSON.stringify(name)} sets \`concurrency\`, but the Worker has no \`VITEHUB_WORKFLOW_CONCURRENCY\` Durable Object binding to count its runs. The build adds the binding when it reads \`concurrency\` as a number in the \`defineWorkflow()\` call.`,
@@ -291,7 +291,7 @@ export const workflowErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     WORKFLOW_SLEEP_DURATION_INVALID: {
       why: ({ name, value }: { name: string, value: string }) => `[vitehub] The Workflow step ${JSON.stringify(name)} got the duration ${value}. \`step.sleep()\` and the \`timeout\` of \`step.waitForEvent()\` take a duration such as \`'30 seconds'\` or \`'1 day'\`, or a number of milliseconds that is 0 or more. \`step.sleepUntil()\` takes a valid \`Date\`.`,
-      fix: "Write the duration as a number, one space, and a unit: second, minute, hour, day, week, month, or year, with or without a final `s`. For example `step.sleep('cool down', '2 hours')` or `step.sleepUntil('launch', new Date(event.payload.launchAt))`.",
+      fix: "Write the duration as milliseconds, or as a number and a unit such as `'30s'`, `'5m'`, `'2 hours'`, or `'1 day'`. Use `step.sleepUntil()` for a month or a calendar time. For example `step.sleep('cool down', '2 hours')` or `step.sleepUntil('launch', new Date(event.payload.launchAt))`.",
     },
     WORKFLOW_START_DELAY_INVALID: {
       why: ({ delay }: { delay: string }) => `[vitehub] \`start()\` does not accept the delay ${JSON.stringify(delay)}. A delay is a duration such as \`"30m"\` or \`"3 days"\`, or a valid \`Date\`, that ends before the year 275760.`,

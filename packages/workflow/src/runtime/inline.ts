@@ -15,7 +15,6 @@ import type { WorkflowDriverStartRequest, WorkflowDriverTarget, WorkflowRuntimeD
 /** Inline runs live in the memory of this process. A restart of the server loses them. */
 export const inlineWorkflowCapabilities: WorkflowCapabilities = Object.freeze({
   backoffs: Object.freeze(["constant", "linear", "exponential"] as const),
-  bufferedEvents: true,
   cancel: true,
   concurrency: true,
   customId: true,
@@ -106,11 +105,11 @@ function toRun(run: InlineRun, provider: WorkflowDriver): WorkflowRun {
     ...(run.completedAt ? { completedAt: run.completedAt } : {}),
     createdAt: run.createdAt,
     ...(run.status === "failed" ? { error: toWorkflowRunError(run.error) } : {}),
+    driver: provider,
     id: run.id,
     metadata: { mode: "inline" },
     name: run.name,
     payload: run.payload,
-    provider,
     ...(run.status === "completed" ? { result: toResult(run.result) } : {}),
     ...(run.startedAt ? { startedAt: run.startedAt } : {}),
     status,
@@ -122,10 +121,10 @@ function recordedRun(name: string, id: string, provider: WorkflowDriver): Workfl
   if (record?.status !== "completed" && record?.status !== "failed") return undefined
   return {
     ...(record.status === "failed" ? { error: toWorkflowRunError(record.error) } : {}),
+    driver: provider,
     id,
     metadata: { mode: "inline" },
     name,
-    provider,
     ...(record.status === "completed" ? { result: toResult(record.result) } : {}),
     status: record.status,
   }
@@ -326,7 +325,7 @@ export function createInlineWorkflowDriver(provider: WorkflowDriver): WorkflowRu
     async get({ id, name }) {
       const run = findRun(name, id)
       if (run) return toRun(run, provider)
-      return recordedRun(name, id, provider) ?? { id, name, provider, status: "unknown" }
+      return recordedRun(name, id, provider) ?? { driver: provider, id, name, status: "unknown" }
     },
     async sendEvent(target, event) {
       const run = findRun(target.name, target.id)

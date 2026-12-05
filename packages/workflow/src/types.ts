@@ -143,9 +143,10 @@ export interface WorkflowRun<TPayload = unknown, TResult = unknown> {
   createdAt?: Date
   /** Set when `status` is `failed`. */
   error?: WorkflowRunError
+  /** The driver that runs the run, as the config `driver` names it. */
+  driver: WorkflowDriver
   id: string
   name?: string
-  provider: WorkflowDriver
   result?: TResult
   startedAt?: Date
   status: WorkflowRunStatus
@@ -166,13 +167,11 @@ export interface WorkflowRunStep {
   status: WorkflowRunStatus
 }
 
-export type WorkflowDurationUnit = "second" | "minute" | "hour" | "day" | "week" | "month" | "year"
-
 /**
- * A duration: milliseconds, or a string such as `'30 seconds'` or `'1 day'`. Every host reads this form the same way.
- * A month is 30 days and a year is 365.25 days.
+ * A duration: milliseconds, or a string such as `"30s"`, `"5m"`, `"30 seconds"`, or `"1 day"`. Every host and every
+ * option (`step.sleep()`, `timeout`, `retries.delay`, `waitForEvent()`, `start({ delay })`) reads it the same way.
  */
-export type WorkflowDuration = number | `${number} ${WorkflowDurationUnit}` | `${number} ${WorkflowDurationUnit}s`
+export type WorkflowDuration = Duration | number
 
 /**
  * How the wait between retries grows. `constant` keeps `delay`, `linear` waits `delay * retry`, `exponential` doubles
@@ -226,9 +225,13 @@ export interface WorkflowWaitForEventOptions {
  * by call order, so a loop can call `step.do("send", ...)` many times.
  */
 export interface WorkflowStep {
+  /**
+   * Runs `run` once and stores its result. The result is JSON on every host: a `Date` comes back as its ISO string, and
+   * `undefined` in an object goes away.
+   */
   do: {
-    <T>(name: string, run: (context: WorkflowStepContext) => T | Promise<T>): Promise<Awaited<T>>
-    <T>(name: string, options: WorkflowStepOptions, run: (context: WorkflowStepContext) => T | Promise<T>): Promise<Awaited<T>>
+    <T>(name: string, run: (context: WorkflowStepContext) => T | Promise<T>): Promise<WorkflowJson<Awaited<T>>>
+    <T>(name: string, options: WorkflowStepOptions, run: (context: WorkflowStepContext) => T | Promise<T>): Promise<WorkflowJson<Awaited<T>>>
   }
   /** Sleeps for a duration such as `'1 day'`. Durable hosts free the worker while the run sleeps. */
   sleep: (name: string, duration: WorkflowDuration) => Promise<void>
@@ -294,15 +297,21 @@ export type WorkflowPayload<TName extends string> = RegistryEntry<TName> extends
     ? TEvent extends { payload: infer TPayload } ? TPayload : unknown
     : unknown
 
-type WorkflowRunValue<T> = T extends string | number | boolean | null | undefined | void ? T
-  : T extends Date ? Date | string | null
-  : T extends readonly unknown[] ? { [K in keyof T]: WorkflowRunValue<T[K]> | (undefined extends T[K] ? null : never) }
-  : T extends object ? WorkflowRunObject<T>
+type WorkflowRunValue<T> = WorkflowJson<T, Date | string | null>
+
+/**
+ * The JSON form of `T`, as a host stores it: a `Date` becomes `TDate` (its ISO string), `undefined` in an array becomes
+ * `null`, and a value with functions becomes `unknown`.
+ */
+export type WorkflowJson<T, TDate = string> = T extends string | number | boolean | null | undefined | void ? T
+  : T extends Date ? TDate
+  : T extends readonly unknown[] ? { [K in keyof T]: WorkflowJson<T[K], TDate> | (undefined extends T[K] ? null : never) }
+  : T extends object ? WorkflowJsonObject<T, TDate>
   : unknown
 
-type WorkflowRunObject<T extends object> = [keyof T] extends [never] ? unknown
+type WorkflowJsonObject<T extends object, TDate> = [keyof T] extends [never] ? unknown
   : { [K in keyof T]-?: Extract<T[K], (...args: never[]) => unknown> }[keyof T] extends never
-    ? { [K in keyof T as K extends string | number ? K : never]: WorkflowRunValue<T[K]> }
+    ? { [K in keyof T as K extends string | number ? K : never]: WorkflowJson<T[K], TDate> }
     : unknown
 
 type WorkflowRunResultValue<T> = T extends Response ? Response : WorkflowRunValue<T>
@@ -366,8 +375,8 @@ export interface ResolvedWorkflowStepOptions {
   timeout?: WorkflowDuration
 }
 
-/** A duration such as `"30m"` or `"3 days"`, or a `Date` that the run must not start before. */
-export type WorkflowStartDelay = Duration | Date
+/** A duration such as `"30m"`, `"3 days"`, or milliseconds, or a `Date` that the run must not start before. */
+export type WorkflowStartDelay = WorkflowDuration | Date
 
 export interface WorkflowStartOptions {
   /** Starts the run later. A `Date` in the past starts it now. */
@@ -396,8 +405,6 @@ export interface WorkflowBatchResult<TRun = WorkflowRun> {
 export interface WorkflowCapabilities {
   /** The backoff kinds of `retries.backoff` that the host runs. */
   backoffs: readonly WorkflowStepBackoff[]
-  /** `sendEvent()` before the run waits keeps the event for the later `step.waitForEvent()`. */
-  bufferedEvents: boolean
   cancel: boolean
   /** The host keeps the `concurrency` limit. */
   concurrency: boolean
@@ -417,11 +424,11 @@ export interface WorkflowCapabilities {
 /** Codes that the methods of `useWorkflow()` return in the `[error, data]` tuple. Config errors throw instead. */
 export type WorkflowResultErrorCode =
   | "RUNTIME_DURATION_INVALID"
-  | "WORKFLOW_CLOUDFLARE_RUN_ID_INVALID"
   | "WORKFLOW_EVENT_NOT_WAITING"
   | "WORKFLOW_OPERATION_UNSUPPORTED"
   | "WORKFLOW_PAYLOAD_INVALID"
   | "WORKFLOW_PROVIDER_OPERATION_FAILED"
+  | "WORKFLOW_RUN_ID_INVALID"
   | "WORKFLOW_RUN_ID_UNSUPPORTED"
   | "WORKFLOW_RUN_NOT_FOUND"
   | "WORKFLOW_START_DELAY_INVALID"
