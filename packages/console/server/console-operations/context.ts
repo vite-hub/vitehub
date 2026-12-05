@@ -72,6 +72,6 @@ export async function consoleOperationMember(identity: ConsoleOperationIdentity,
 }
 
 export async function consoleOperationTeams(identity: ConsoleOperationIdentity): Promise<ConsoleTeam[]> {
-  if ("key" in identity) return consoleTeams(identity.key.user.id, identity.key.teamId)
-  return consoleTeams(identity.user.id, identity.team || (await consoleActiveTeam(identity.user.id))?.id)
+  if ("key" in identity) return consoleTeams(identity.key.user.id, { teamId: identity.key.teamId })
+  return consoleTeams(identity.user.id, { defaultId: identity.team || (await consoleActiveTeam(identity.user.id))?.id })
 }

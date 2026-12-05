@@ -1,6 +1,6 @@
 ---
 title: Account operations
-description: The ViteHub MCP tools and `vitehub` CLI commands that do what the Console does for your account: passkeys, GitHub, display name, and API keys of the account page.
+description: The ViteHub MCP tools and `vitehub` CLI commands that do what the Console does for your account, such as passkeys, GitHub, the display name, and the API keys of the account page.
 navigation: false
 ---
 

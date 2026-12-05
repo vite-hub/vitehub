@@ -708,7 +708,7 @@ The CLI has no valid key for the Console: there is no saved key, or the Console 
 
 ## List your teams
 
-`vitehub teams list` lists the teams that you are a member of in the Console, with your roles. It matches the `list_teams` tool of the Console MCP. The `key` column marks the team of your Console key. The key acts only on that team: `vitehub apps` and the other commands use it. With `--json`, the team of the key has `default: true`.
+`vitehub teams list` shows the team of your Console key and your roles on that team. The `key` column marks that team, and `--json` shows it with `default: true`. The key does not list or act on your other teams. To list all your teams, use the `list_teams` tool of the account MCP.
 
 ```bash [Terminal]
 vitehub teams list
@@ -717,7 +717,6 @@ vitehub teams list
 ```txt [Output]
 id         name  slug  roles   key
 team_a1b2  Acme  acme  owner   yes
-team_c3d4  Beta  beta  member
 ```
 
 ## Link an app to a Console

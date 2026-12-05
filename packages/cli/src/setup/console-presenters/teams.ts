@@ -4,7 +4,7 @@ import { callConsole, write } from "./call.ts"
 import type { ConsoleNamespaceDescriptions, ConsolePresenters } from "./call.ts"
 
 export const descriptions: ConsoleNamespaceDescriptions = {
-  teams: "List the teams that you are a member of in the ViteHub Console. Matches the `list_teams` tool of the Console MCP. Needs `vitehub login`.",
+  teams: "Show the team of your ViteHub Console key. Needs `vitehub login`.",
 }
 
 export const presenters: ConsolePresenters = {
