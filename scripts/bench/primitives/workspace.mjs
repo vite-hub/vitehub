@@ -6,7 +6,7 @@ import { join, resolve } from "node:path"
 import { compareOptions, loadVariants, printGain } from "./compare.mjs"
 import { countFsCalls, measure, parseBenchArgs, report } from "./harness.mjs"
 
-const args = parseBenchArgs({ ...compareOptions, stores: { default: "memory,local", type: "string" } })
+const args = parseBenchArgs({ ...compareOptions, skip: { default: "", type: "string" }, stores: { default: "memory,local", type: "string" } })
 const out = args.out ? resolve(args.out) : undefined
 const count = countFsCalls()
 const defines = await loadVariants("packages/workspace", "core/define.ts", args.baseline)
@@ -116,6 +116,7 @@ for (const driver of args.stores.split(",")) {
       },
     }
     for (const [name, spec] of Object.entries(cases)) {
+      if (args.skip.split(",").includes(`${driver} ${name}@${n}`)) continue
       const variants = { raw: spec.raw }
       for (const label of labels) variants[label] = spec.variants(label)
       const slow = n >= 100000 && (name === "glob" || name === "list small directory") ? 10 : args.iterations
