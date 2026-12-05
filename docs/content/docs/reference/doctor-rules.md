@@ -1139,11 +1139,11 @@ import { blob } from 'vite-hub/blob'
 import { memoryRateLimitDriver } from 'vite-hub/rate-limit/drivers/memory'
 ```
 
-The rule also reports imports from `h3` and `nitro/h3`, type-only imports too, and names `vite-hub/server`. That path re-exports the H3 API of Nitro 3, so the app does not install `h3`.
+The rule also reports imports from `h3` and `nitro/h3`, including type-only imports. `vite-hub/server` re-exports `nitro/h3`, so switching from `nitro/h3` only changes the import path. If you import from `h3` directly, check the APIs you use against Nitro 3's H3 API first and migrate any incompatible APIs (such as H3 1's `isStream`) before switching. Remove the direct `h3` dependency once nothing else uses it.
 
 ```ts [server/api/notes/[id].get.ts] fragment
 // Invalid
-import { defineHandler, HTTPError } from 'h3'
+import { defineHandler, HTTPError } from 'nitro/h3'
 
 // Valid
 import { defineHandler, HTTPError } from 'vite-hub/server'
