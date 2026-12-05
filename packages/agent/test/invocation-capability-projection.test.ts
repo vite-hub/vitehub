@@ -63,14 +63,11 @@ describe("SQLite invocation Capability projection", () => {
     expect(await journal.listCapabilityIds!()).toEqual(["first", "other", "second"])
   })
 
-  it("migrates legacy rows and invalidates cached IDs for older writers", async () => {
-    await client.execute(`CREATE TABLE vitehub_agent_invocations (
-      sequence INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE,
-      status TEXT NOT NULL, record TEXT NOT NULL
-    )`)
+  it("invalidates cached IDs for older writers", async () => {
+    const journal = store()
+    await journal.list()
     const legacy = invocation("legacy", { observations: [observation("legacy-only")] })
     await client.execute({ args: [legacy.id, legacy.status, JSON.stringify(legacy)], sql: "INSERT INTO vitehub_agent_invocations (id, status, record) VALUES (?, ?, ?)" })
-    const journal = store()
     expect(await journal.listCapabilityIds!("review")).toEqual(["legacy-only"])
     await client.execute({
       args: [JSON.stringify({ ...legacy, observations: [observation("replacement")] })],

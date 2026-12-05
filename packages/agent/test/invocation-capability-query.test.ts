@@ -9,12 +9,6 @@ const invocation = (id: string, capabilityId: string) => ({ id, agentName: "revi
 
 it("filters cached capability candidates in cursor order and keeps pagination", async () => {
   const client = createClient({ url: "file::memory:" })
-  await client.execute(`CREATE TABLE vitehub_agent_invocations (
-    sequence INTEGER PRIMARY KEY AUTOINCREMENT,
-    id TEXT NOT NULL UNIQUE,
-    status TEXT NOT NULL,
-    record TEXT NOT NULL
-  )`)
   const plans: string[] = []
   const connection = new Proxy(client, {
     get(target, property) {

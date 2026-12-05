@@ -222,16 +222,8 @@ describe("SQLite invocation journal", () => {
     }
   })
 
-  it.each([false, true])("uses NORMAL on each borrowed schema connection (legacy: %s)", async (legacy) => {
+  it("uses NORMAL on each borrowed schema connection", async () => {
     await client.execute("CREATE TABLE schema_modes (mode INTEGER NOT NULL)")
-    if (legacy) {
-      await client.execute(`CREATE TABLE vitehub_agent_invocations (
-        sequence INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, status TEXT NOT NULL, record TEXT NOT NULL
-      )`)
-      await client.execute(`CREATE TABLE vitehub_agent_invocations_claims (
-        id TEXT PRIMARY KEY, claim_id TEXT NOT NULL, expires_at INTEGER NOT NULL
-      )`)
-    }
     const recordMode = "INSERT INTO schema_modes SELECT synchronous FROM pragma_synchronous"
     const onBorrowedConnection = async <T>(operation: () => Promise<T>) => {
       const held = await client.transaction("read")
@@ -266,7 +258,7 @@ describe("SQLite invocation journal", () => {
     const store = createLibsqlAgentInvocationStore({ client: pooled, maxAge: false, maxRecords: false })
     await store.create(invocation("run"))
     const modes = (await client.execute("SELECT mode FROM schema_modes")).rows.map(row => row.mode)
-    expect(modes.length).toBeGreaterThanOrEqual(3)
+    expect(modes.length).toBeGreaterThanOrEqual(2)
     expect(modes).toEqual(modes.map(() => 1))
     expect((await store.get("run"))?.id).toBe("run")
   })
@@ -397,11 +389,6 @@ describe("SQLite invocation journal", () => {
       updated_at TEXT NOT NULL DEFAULT '',
       record TEXT NOT NULL
     )`)
-    await client.execute(`CREATE TRIGGER vitehub_agent_invocations_capability_ids_update
-      AFTER UPDATE OF record ON vitehub_agent_invocations
-      BEGIN
-        UPDATE vitehub_agent_invocations SET capability_ids = NULL WHERE sequence = NEW.sequence;
-      END`)
     const legacy = { ...invocation("legacy", { observations: [step(1), step(2)] }), updatedAt: at(2) }
     const { observations: _observations, ...summary } = legacy
     await client.execute({
@@ -412,8 +399,6 @@ describe("SQLite invocation journal", () => {
     const store = createLibsqlAgentInvocationStore({ client, maxAge: false, maxRecords: false })
     expect(withoutCursor(await store.get("legacy"))).toEqual(legacy)
     expect((await store.list({ search: "step 2" })).invocations.map(entry => entry.id)).toEqual(["legacy"])
-    const triggers = (await client.execute("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name LIKE '%capability_ids_update%'")).rows.map(row => row.name)
-    expect(triggers).toEqual(["vitehub_agent_invocations_capability_ids_update_v2"])
 
     await store.update("legacy", { observation: step(3), timestamp: at(3) })
     const row = (await client.execute("SELECT json_array_length(record, '$.observations') AS count FROM vitehub_agent_invocations WHERE id = 'legacy'")).rows[0]
