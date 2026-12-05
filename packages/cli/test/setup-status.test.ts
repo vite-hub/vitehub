@@ -4,6 +4,7 @@ import { pathToFileURL } from "node:url"
 
 import { describe, expect, it, vi } from "vitest"
 
+import { resolveDefaultDeployTarget } from "../src/setup/deploy.ts"
 import { createProject, pnpmManifest, runSetup, viteConfig } from "./setup-helpers.ts"
 
 import type { SetupError, SetupFeatureStatus, SetupStatus } from "../src/setup/index.ts"
@@ -13,6 +14,19 @@ function feature(status: SetupStatus, id: SetupFeatureStatus["id"]): SetupFeatur
 }
 
 describe("vitehub status", () => {
+  it("leaves a standalone host unknown in status, but evaluates it for deploy and provision", async () => {
+    const root = await createProject({
+      "package.json": pnpmManifest,
+      "vite.config.ts": viteConfig("{}"),
+      "vitehub.config.mjs": 'export default { host: "cloudflare" }',
+      "node_modules/vite-hub/package.json": '{"name":"vite-hub","type":"module","exports":"./index.js"}',
+      "node_modules/vite-hub/index.js": 'import { pathToFileURL } from "node:url"; import { join } from "node:path"; export async function loadVitehubConfig(root) { return { options: (await import(pathToFileURL(join(root, "vitehub.config.mjs")).href)).default } }',
+    })
+    const { json, loadConfig } = await runSetup<SetupStatus>(["status", "--json"], root)
+    expect(json.host).toEqual({ name: "unknown", source: "config" })
+    expect(loadConfig).not.toHaveBeenCalled()
+    await expect(resolveDefaultDeployTarget(root, {}, "vitehub provision plan")).resolves.toEqual({ host: "cloudflare", link: undefined })
+  })
   it.each([
     ["app/server/databases/default/index.ts", "on"],
     ["app/server/databases/default/seed.ts", "off"],

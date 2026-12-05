@@ -78,6 +78,8 @@ export default defineConfig({
 });
 ```
 
+The options can also live in an optional `vitehub.config.{ts,mts,js,mjs}` in the project root: `export default defineVitehubConfig({ kv: true })` with `defineVitehubConfig` from `vite-hub`. `vitehub()` and `vite-hub/nuxt` load it. Inline options win over `vitehub:` in `nuxt.config.ts`, which wins over the file. `vitehub inspect config` prints the final options and the source of each one, and `loadVitehubConfig(root)` returns `{ file, options }`. Read [Config file](https://vitehub.dev/docs/reference/config-file).
+
 This registers ViteHub's build integration. Your application still needs a server entry or a framework such as Nuxt. For Nuxt, use the `vite-hub/nuxt` module shown in the [installation guide](https://vitehub.dev/docs/getting-started/installation).
 
 On Nuxt 5, server code imports ViteHub helpers such as `kv`, `db`, and `sendQueue` from their `vite-hub/*` paths. When the app turns on Nuxt's `experimental: { nitroAutoImports: true }`, the module also auto-imports the server helpers of each enabled feature. A name that the app or another module already gives keeps that source, and ViteHub logs one warning. Read [Nuxt server auto-imports](https://vitehub.dev/docs/frameworks-hosts/nuxt-server-auto-imports).

@@ -4367,6 +4367,9 @@ importers:
       h3:
         specifier: catalog:unjs
         version: 2.0.8(crossws@0.4.17(srvx@1.0.8))(ocache@0.3.2)
+      jiti:
+        specifier: catalog:unjs
+        version: 2.7.0
       nostics:
         specifier: catalog:runtime
         version: 1.4.0
