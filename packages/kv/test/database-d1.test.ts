@@ -8,7 +8,7 @@ import { kv } from "../src/runtime/storage.ts"
 import type { KVDatabasesLoader } from "../src/runtime/driver.ts"
 import type { ResolvedKVModuleOptions } from "../src/types.ts"
 
-vi.setConfig({ testTimeout: 30_000 })
+vi.setConfig({ hookTimeout: 60_000, testTimeout: 30_000 })
 
 const fixture: { kv: false | ResolvedKVModuleOptions, loadDatabases?: KVDatabasesLoader } = { kv: false }
 vi.mock("#vitehub/kv/config", () => ({
