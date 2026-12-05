@@ -5,6 +5,7 @@ import { nuxtCron } from "./nuxt-cron/index.ts"
 import { nuxtSafeRuntimeConfig } from "./nuxt-safe-runtime-config/index.ts"
 import { nuxtServerImports } from "./nuxt-server-imports/index.ts"
 import { nuxthub } from "./nuxthub/index.ts"
+import { ownerPlugins } from "./owner-plugins/index.ts"
 import { resend } from "./resend/index.ts"
 import { t3Env } from "./t3-env/index.ts"
 
@@ -24,5 +25,6 @@ export const codemods: readonly Codemod[] = [
   nuxtBetterAuth,
   docus,
   nuxtContent,
+  ownerPlugins,
   nuxtServerImports,
 ]

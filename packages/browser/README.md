@@ -16,11 +16,11 @@ The package requires Node.js 24.15 or newer.
 | Project                              | Install                                | Import from                                      |
 | ------------------------------------ | -------------------------------------- | ------------------------------------------------ |
 | A ViteHub application                | `pnpm add vite-hub @vite-hub/browser`  | `vite-hub/browser`                               |
-| A direct Vite integration or library | `pnpm add @vite-hub/browser`           | `@vite-hub/browser` and `@vite-hub/browser/vite` |
+| A library                            | `pnpm add @vite-hub/browser`           | `@vite-hub/browser`                              |
 
 Use `vite-hub` with `@vite-hub/browser` for normal application code. `vite-hub` declares `@vite-hub/browser` as an optional peer dependency and keeps the Browser integration with the rest of the ViteHub deployment.
 
-Install `@vite-hub/browser` directly when you compose Vite integrations yourself or need explicit providers and controllers. Choose one import family for application code so its package dependency stays clear.
+Install `@vite-hub/browser` directly in a library, or when you need explicit providers and controllers. Choose one import family for application code so its package dependency stays clear.
 
 ## Choose the driver
 
@@ -135,25 +135,9 @@ The default Kitesurf engine uses the Browser binding and does not support live h
 
 Browser sessions can observe authenticated pages, cookies, network responses, screenshots, and rendered private UI. Do not log provider session ids, CDP endpoints, authorization headers, cookies, or handoff references. Apply the application's access, retention, and deletion rules to screenshots and downloads.
 
-## Use the owner package directly
+## Vite plugin
 
-When another server build already composes Vite and Cloudflare output, register the package integration directly:
-
-```bash
-pnpm add @vite-hub/browser vite
-```
-
-```ts
-// vite.config.ts
-import { hubBrowser } from "@vite-hub/browser/vite"
-import { defineConfig } from "vite"
-
-export default defineConfig({
-  plugins: [hubBrowser()],
-})
-```
-
-Use `@vite-hub/browser` in the corresponding server code. `hubBrowser()` discovers Browser Definitions, selects the driver from the Nitro preset, and writes Cloudflare Browser Provider Output for a Cloudflare build. It does not deploy the Worker or authenticate Cloudflare.
+`@vite-hub/browser/vite` exports `hubBrowser()`, the plugin that `vitehub({ browser })` adds. It discovers Browser Definitions, selects the driver from the Nitro preset, and writes Cloudflare Browser Provider Output for a Cloudflare build. It does not deploy the Worker or authenticate Cloudflare. It is for `vitehub()` and library authors. An app that adds it to `plugins` gets Doctor rule [VHUB0040](https://vitehub.dev/docs/reference/doctor-rules#vhub0040).
 
 ## Manage a local Chromium process
 

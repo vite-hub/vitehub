@@ -71,7 +71,3 @@ Options must fit together:
 - `blob` does not apply to the GitHub store.
 - `draftBranch` must differ from `branch`. The defaults are `vitehub/content` and `main`.
 - An unknown option fails.
-
-## Without vitehub()
-
-`vitehub()` turns on the CMS, Workspace, Database, and Blob plugins for the preset. Without it, install `@vite-hub/content` and `@vite-hub/cms`. Then add `hubContent()` from `@vite-hub/content/vite` and `hubCms()` from `@vite-hub/cms/vite` next to the Workspace, Database, and Blob plugins. The CMS plugin adds the Workspace, the tables, and a Database if the app has none. [Public imports](/docs/content/server-api#public-imports) lists the other `@vite-hub/content` imports.

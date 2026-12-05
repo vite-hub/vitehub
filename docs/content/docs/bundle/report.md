@@ -64,8 +64,8 @@ If both reports are from the same build, the command says so. Run the production
 
 ## How the plugin measures
 
-`hubBundle()` is a Vite plugin. `vitehub({ bundle: true })` adds it. In `writeBundle`, it reads the output chunks of Rolldown, the rendered length of each module, and the module graph, and writes `.vitehub/bundle/<environment>.json`. When Nitro bundles on its own, as in Nuxt 5, the Nitro module of the plugin adds the same reader to Nitro's build.
+`vitehub({ bundle: true })` adds a Vite plugin. In `writeBundle`, it reads the output chunks of Rolldown, the rendered length of each module, and the module graph, and writes `.vitehub/bundle/<environment>.json`. When Nitro bundles on its own, as in Nuxt 5, the Nitro module of the plugin adds the same reader to Nitro's build.
 
-Each Vite build command starts a fresh report. All environments of one Vite builder share a build ID, and `vite-hub/nuxt` starts one session for the Vite and Nitro phases of Nuxt. A custom tool that runs build phases in separate processes must pass the same fresh `buildId` to `hubBundle({ buildId })` in every phase. Separate commands do not join reports that are left on disk.
+Each Vite build command starts a fresh report. All environments of one Vite builder share a build ID, and `vite-hub/nuxt` starts one session for the Vite and Nitro phases of Nuxt. A custom tool that runs build phases in separate processes must pass the same fresh `buildId` to the Bundle plugin from `@vite-hub/bundle/vite` in every phase. Separate commands do not join reports that are left on disk.
 
 The build also writes the location of the report to `.vitehub/bundle-root.json`, in the working directory of the build and beside the Vite config. This lets `vitehub bundle` find the report of a nested root without loading the project. Run a production build once to create this file for reports from an older version.

@@ -43,7 +43,7 @@ function frontmatterField(markdown: string, field: string): string {
 }
 
 /** The frameworks of `::tabs{sync="framework"}`, in tab order. */
-export const frameworks = ["Nuxt", "Nitro", "Vite"] as const
+export const frameworks = ["Nuxt", "Vite"] as const
 export type Framework = typeof frameworks[number]
 
 /**

@@ -82,7 +82,7 @@ Delivery failed for a reason no other code covers. Read `cause` in server logs a
 
 ### EMAIL_NOT_CONFIGURED
 
-Set `vitehub({ email: { driver, options } })`, or `hubEmail({ driver, options })` if you use the Email plugin directly. When a driver reports invalid options, `cause` names the option. Restart the dev server, then call `email.send()` again.
+Set `vitehub({ email: { driver, options } })`. When a driver reports invalid options, `cause` names the option. Restart the dev server, then call `email.send()` again.
 
 ### EMAIL_INVALID_DRIVER
 

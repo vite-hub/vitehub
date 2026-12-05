@@ -8,13 +8,13 @@ icon: i-lucide-cloud-cog
 
 ## Host output
 
-Nitro writes the host output. `hubBlob()` adds a Nitro plugin that picks the store and loads its driver. On a Cloudflare host, it also adds the R2 bucket bindings to the generated `wrangler.json`. Put bucket names, tokens, and bindings in integration config or deployment setup. Your code keeps importing `blob` from `vite-hub/blob` when you switch providers.
+Nitro writes the host output. `vitehub({ blob })` adds a Nitro plugin that picks the store and loads its driver. On a Cloudflare host, it also adds the R2 bucket bindings to the generated `wrangler.json`. Put bucket names, tokens, and bindings in integration config or deployment setup. Your code keeps importing `blob` from `vite-hub/blob` when you switch providers.
 
 ## Read and write blobs during development
 
 `vite dev` uses a local store unless the store sets `remote: true`, or an explicit `driver` other than `cloudflare`. Read [Use the real store in development](/docs/blob/configure#use-the-real-store-in-development).
 
-`hubBlob()` adds the `vitehub blob` CLI commands. Start the dev server, then run them from another terminal.
+`vitehub({ blob })` adds the `vitehub blob` CLI commands. Start the dev server, then run them from another terminal.
 
 ```bash [Terminal]
 pnpm vitehub blob list --prefix avatars/

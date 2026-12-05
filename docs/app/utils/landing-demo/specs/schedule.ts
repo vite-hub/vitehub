@@ -13,7 +13,6 @@ const spec: CodeResultSpec = {
   ],
   "config": {
     "nuxt": "export default defineNuxtConfig({\n  modules: ['vite-hub/nuxt'],\n  vitehub: {\n    host: 'node',\n    // Keeps Schedule Run history across restarts\n    kv: true,\n    // Checks for due schedules every minute\n    schedule: true,\n  },\n})",
-    "nitro": "import { defineConfig } from 'vite'\nimport { nitro } from 'nitro/vite'\nimport { vitehub } from 'vite-hub'\n\nexport default defineConfig({\n  plugins: [\n    vitehub({\n      host: 'node',\n      // Keeps Schedule Run history across restarts\n      kv: true,\n      // Checks for due schedules every minute\n      schedule: true,\n    }),\n    nitro(),\n  ],\n})",
     "vite": "import { defineConfig } from 'vite'\nimport { vitehub } from 'vite-hub'\n\nexport default defineConfig({\n  plugins: [\n    vitehub({\n      host: 'node',\n      // Keeps Schedule Run history across restarts\n      kv: true,\n      // Checks for due schedules every minute\n      schedule: true,\n    }),\n  ],\n})"
   },
   "code": [

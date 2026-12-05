@@ -29,7 +29,7 @@ icon: i-lucide-code-2
 | `contentField`, `formatContentField`, `parseContentField` from `vite-hub/content/client` | Mark the element that renders a field, and read its [field address](#field-addresses). |
 | `comark-content/database/*`, `comark-content/plugins/*`, `comark-content/sources/*` | Optional Comark databases, plugins, and native Sources. Install `comark-content` to import these. |
 
-Libraries can install `@vite-hub/content` and import from `@vite-hub/content` and `@vite-hub/content/client`. `documents` and `optional` come from `@vite-hub/content/collections`, which needs `@vite-hub/workspace`. Read-only Content needs no Workspace or Database. Without `vitehub()`, add `hubContent()` from `@vite-hub/content/vite`. For the `cms` preset, also install `@vite-hub/cms` and add `hubCms()` from `@vite-hub/cms/vite` next to the Workspace, Database, and Blob plugins. See [Without vitehub()](/docs/cms/server-api#without-vitehub). Only `vitehub()` turns these plugins on for you.
+Libraries can install `@vite-hub/content` and import from `@vite-hub/content` and `@vite-hub/content/client`. `documents` and `optional` come from `@vite-hub/content/collections`, which needs `@vite-hub/workspace`. Read-only Content needs no Workspace or Database. `vitehub()` adds the Content plugin when the package is installed.
 
 ## Runtime API
 
