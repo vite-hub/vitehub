@@ -58,7 +58,7 @@ A failed job retries 3 times by default, after 10, 20, and 40 seconds. Set `retr
 import { defineQueue } from 'vite-hub/queue'
 
 export default defineQueue<{ url: string }>({
-  retries: { limit: 10, delay: '30s', backoff: 'exponential' },
+  retries: { limit: 10, delay: '30s', backoff: 'exponential', maxDelay: '10m' },
   handler: async ({ payload }) => {
     const response = await fetch(payload.url, { method: 'POST' })
     if (!response.ok) throw new Error(`The invoice service returned ${response.status}.`)
@@ -66,9 +66,11 @@ export default defineQueue<{ url: string }>({
 })
 ```
 
-`limit` is the number of retries after the first attempt, from 0 to 100. `delay` is the wait before the first retry. `backoff: 'exponential'` doubles the wait after each retry, and `'constant'` keeps it the same. A wait is at most 12 hours. On Vercel, ViteHub limits the default wait to 1 hour and shortens it further if the message expires sooner. If there is no time left to retry, ViteHub acknowledges the job.
+`limit` is the number of retries after the first attempt, from 0 to 100. `delay` is the wait before the first retry. `backoff: 'exponential'` doubles the wait after each retry, and `'constant'` keeps it the same. `maxDelay` caps the default wait on every provider. Above, the waits are 30 seconds, 1, 2, 4, and 8 minutes, then 10 minutes for each next retry. A wait is at most 12 hours. On Vercel, ViteHub limits the default wait to 1 hour and shortens it further if the message expires sooner. If there is no time left to retry, ViteHub acknowledges the job.
 
 On Cloudflare, the build writes `limit` as `max_retries` on the consumer, so write it as a number in `export default defineQueue({ ... })`. When the job has no retries left, Cloudflare and Vercel drop it, and local and postgres keep it as a dead job.
+
+Cloudflare and Vercel round `maxDelay` down to whole seconds. For example, `'1500ms'` caps the default wait at 1 second, and `'500ms'` requests no delay. An explicit delay from `job.retry()` or an error hook does not use this cap.
 
 ### Retry a job later
 

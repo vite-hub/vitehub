@@ -37,6 +37,8 @@ Chromium runs in its own sandbox. A root process, the default in Docker, runs wi
 
 `BROWSER_CDP_URL` takes two forms. A `ws://` or `wss://` URL is the browser WebSocket, with its token if the service needs one. An `http://` or `https://` URL is a Chromium that runs with `--remote-debugging-port`. Both forms need support for creating a fresh Browser Context per session. ViteHub opens a page in that context and removes the context when the session closes. The URL can hold a token, so keep it in a secret.
 
+If the Chromium wants a bearer token in a header, set `BROWSER_CDP_TOKEN`. ViteHub sends it as `Authorization: Bearer` on the `/json/version` request and on the WebSocket. For `cdpBrowser()`, pass the `token` option.
+
 Off Cloudflare, `runBrowserContent()` accepts a URL or `{ url, timeout }` and returns the page HTML. The optional `timeout` is a navigation timeout in milliseconds. Browser Run options such as `waitForSelector`, and other quick actions such as `screenshot`, fail with `BROWSER_QUICK_ACTION_REQUIRES_BROWSER_RUN`. Open a session with `browser.open()` for those steps.
 
 ## Cloudflare
