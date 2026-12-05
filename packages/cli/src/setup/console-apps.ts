@@ -26,7 +26,6 @@ export async function openConsole(context: Pick<ViteHubCliContext, "cwd" | "env"
   return consoleClient(context, credential)
 }
 
-/** The route of the Console operations. A Console without it is older than the CLI. */
 const operationsPath = "/api/operations/"
 
 export function consoleClient(context: Pick<ViteHubCliContext, "fetch"> & Partial<Pick<ViteHubCliContext, "env">>, credential: { origin: string, token: string }, signal?: AbortSignal): ConsoleClient {

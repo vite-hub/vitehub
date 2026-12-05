@@ -11,7 +11,6 @@ import type { ConsoleUiActions } from "./types.ts"
 
 export type { ConsoleUiAction } from "./types.ts"
 
-/** Every action of the Console UI, with the operation that does it, the reason that it has none, or `pending`. */
 export const consoleUiActions: ConsoleUiActions = {
   ...accountUiActions,
   ...appsUiActions,
