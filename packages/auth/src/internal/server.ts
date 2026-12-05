@@ -426,17 +426,17 @@ async function readSession(input: AuthRequestInput, auth: ViteHubAuth, headers: 
   return { refusal, session }
 }
 
+function setRequestUser(input: AuthRequestInput, user: { id: string, role?: unknown }, impersonatedBy?: unknown): void {
+  requestLog(input)?.set({
+    user: { id: user.id, ...(typeof user.role === "string" ? { role: user.role } : {}) },
+    ...(typeof impersonatedBy === "string" ? { session: { impersonatedBy } } : {}),
+  })
+}
+
 function setSessionUser(input: AuthRequestInput, read: RequestSessionRead, selected = read): void {
   if (selected === read && loggedSessionReads.has(read)) return
   loggedSessionReads.add(read)
-  const { session } = selected
-  if (!session) return
-  const { id, role } = session.user
-  const { impersonatedBy } = session.session
-  requestLog(input)?.set({
-    user: { id, ...(typeof role === "string" ? { role } : {}) },
-    ...(typeof impersonatedBy === "string" ? { session: { impersonatedBy } } : {}),
-  })
+  if (selected.session) setRequestUser(input, selected.session.user, selected.session.session.impersonatedBy)
 }
 
 function cachesSessions(options: Record<string, unknown>): boolean {
@@ -854,12 +854,14 @@ async function readCaller(event: AuthRequestInput, definition: AuthDefinition): 
       const origin = clientRequestOrigin(request, trustsProxyHeaders(options))
       const [error, caller] = await verifyAppAccessToken(token, origin, url, auth)
       if (error) return [error, undefined]
+      // SAFETY: The token check read this record with `findUserById()`, so it is the Auth user row.
+      const user = parseUserOutput(options, caller.user as AuthCallerUser)
+      setRequestUser(event, user)
       return [undefined, Object.freeze({
         client: { id: caller.clientId, name: caller.clientName },
         kind: "agent",
         scopes: caller.scopes,
-        // SAFETY: The token check read this record with `findUserById()`, so it is the Auth user row.
-        user: parseUserOutput(options, caller.user as AuthCallerUser),
+        user,
       })]
     }
   }
