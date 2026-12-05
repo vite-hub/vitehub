@@ -92,7 +92,7 @@ Sources: [workflows](https://mastra.ai/docs/workflows/overview),
   HTTP, Slack, Discord, Telegram, Teams, GitHub, GitLab, Forgejo, and Gmail.
 - **Host output.** The host writes the host's files and bindings. On
   Cloudflare and Vercel, Agent runs use the host's Workflow product
-  ([Frameworks and hosts](/docs/frameworks-hosts)).
+  ([Hosts](/docs/frameworks-hosts)).
 
 ## Define an Agent in ViteHub
 

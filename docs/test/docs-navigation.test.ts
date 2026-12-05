@@ -58,14 +58,14 @@ describe("docs product navigation", () => {
     const rail = docsRailGroups(docsManifest, categories, railExclude);
     expect(railExclude).toEqual(["Develop and deploy", "Reference"]);
     expect(catalog.find(group => group.category === "Develop and deploy")?.sections.map(candidate => candidate.id))
-      .toEqual(expect.arrayContaining(["console", "development", "frameworks-hosts", "guides"]));
+      .toEqual(expect.arrayContaining(["console", "development", "frameworks", "frameworks-hosts", "guides"]));
     expect(catalog.find(group => group.category === "Reference")?.sections.map(candidate => candidate.id))
       .toEqual(expect.arrayContaining(["reference", "compare"]));
     const railSectionIds = rail.flat().map(candidate => candidate.id);
     const excludedSectionIds = catalog
       .filter(group => railExclude.includes(group.category))
       .flatMap(group => group.sections.map(candidate => candidate.id));
-    expect(excludedSectionIds).toEqual(expect.arrayContaining(["development", "frameworks-hosts", "guides", "reference", "compare"]));
+    expect(excludedSectionIds).toEqual(expect.arrayContaining(["development", "frameworks", "frameworks-hosts", "guides", "reference", "compare"]));
     for (const sectionId of excludedSectionIds) {
       expect(railSectionIds).not.toContain(sectionId);
     }
@@ -156,7 +156,7 @@ describe("docs product navigation", () => {
   });
 
   it("groups every navigable page of a large section", () => {
-    for (const sectionId of ["agents", "cli", "console", "development", "frameworks-hosts", "reference", "runtime", "ui"]) {
+    for (const sectionId of ["agents", "cli", "console", "development", "frameworks", "frameworks-hosts", "reference", "runtime", "ui"]) {
       const groups = docsSidebarGroups(section(sectionId));
 
       expect(groups.length, sectionId).toBeGreaterThan(0);
