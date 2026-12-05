@@ -13,4 +13,10 @@ describe("queueRetryPolicy", () => {
     expect([1, 5].map(queueRetryPolicy({ backoff: "constant", delay: "1m" }).delayMs)).toEqual([60_000, 60_000])
     expect(queueRetryPolicy({ delay: "1h", limit: 100 }).delayMs(20)).toBe(12 * 60 * 60 * 1000)
   })
+
+  it("stops the backoff at maxDelay, and still at 12 hours", () => {
+    expect([1, 2, 3, 4, 5].map(queueRetryPolicy({ delay: "10s", maxDelay: "30s" }).delayMs)).toEqual([10_000, 20_000, 30_000, 30_000, 30_000])
+    expect([1, 2].map(queueRetryPolicy({ backoff: "constant", delay: "1m", maxDelay: "20s" }).delayMs)).toEqual([20_000, 20_000])
+    expect(queueRetryPolicy({ delay: "1h", maxDelay: "1d" }).delayMs(20)).toBe(12 * 60 * 60 * 1000)
+  })
 })

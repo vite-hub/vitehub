@@ -427,23 +427,64 @@ describe("hubQueue", () => {
     ]))
   })
 
+  it("runs one batch at a time on the Cloudflare consumer when the Definition sets concurrency", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-queue-concurrency-"))
+    roots.push(root)
+    await mkdir(join(root, "server", "queues"), { recursive: true })
+    await writeFile(join(root, "server", "queues", "sync.ts"), "import { defineQueue } from 'vite-hub/queue'\nexport default defineQueue({ handler: async () => undefined, concurrency: 2, maxBatchSize: 5 })\n")
+    await writeFile(join(root, "server", "queues", "mail.ts"), "import { defineQueue } from 'vite-hub/queue'\nexport default defineQueue({ handler: async () => undefined })\n")
+
+    const userConfig = { nitro: { preset: "cloudflare_module" }, root }
+    await (hubQueue({ driver: "cloudflare" }).config as unknown as (config: Record<string, unknown>) => Promise<void>)(userConfig)
+    expect(userConfig).toHaveProperty("nitro.cloudflare.wrangler.queues.consumers", expect.arrayContaining([
+      { queue: "queue--6d61696c" },
+      { max_batch_size: 5, max_concurrency: 1, queue: "queue--73796e63" },
+    ]))
+  })
+
   it.each([
-    ["a variable", "const size = 5\nexport default defineQueue({ handler: async () => undefined, maxBatchSize: size })"],
-    ["an options variable", "const options = { handler: async () => undefined, maxBatchSize: 5 }\nexport default defineQueue(options)"],
-    ["a spread object", "const options = { maxBatchSize: 5 }\nexport default defineQueue({ handler: async () => undefined, ...options })"],
-    ["a spread after the option", "const options = { maxBatchSize: 20 }\nexport default defineQueue({ handler: async () => undefined, maxBatchSize: 5, ...options })"],
-    ["a call that is not the default export", "const queue = defineQueue({ handler: async () => undefined, maxBatchSize: 5 })\nexport default queue"],
-    ["a spread in a call that is not the default export", 'const options = { "maxBatchSize": 5 }\nconst queue = defineQueue({ handler: async () => undefined, ...options })\nexport default queue'],
-    ["a computed key in a call that is not the default export", 'const key = "maxBatchSize"\nconst queue = defineQueue({ handler: async () => undefined, [key]: 5 })\nexport default queue'],
-    ["a value above 100", "export default defineQueue({ handler: async () => undefined, maxBatchSize: 200 })"],
-  ])("fails the Cloudflare build when it cannot read maxBatchSize from %s", async (_, source) => {
+    ["a variable", "const limit = 2\nexport default defineQueue({ handler: async () => undefined, concurrency: limit })"],
+    ["zero", "export default defineQueue({ handler: async () => undefined, concurrency: 0 })"],
+    ["a fraction", "export default defineQueue({ handler: async () => undefined, concurrency: 1.5 })"],
+    ["a call that is not the default export", "const queue = defineQueue({ handler: async () => undefined, concurrency: 2 })\nexport default queue"],
+  ])("fails the Cloudflare build when it cannot read concurrency from %s", async (_, source) => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-queue-concurrency-"))
+    roots.push(root)
+    await mkdir(join(root, "server", "queues"), { recursive: true })
+    await writeFile(join(root, "server", "queues", "sync.ts"), `import { defineQueue } from 'vite-hub/queue'\n${source}\n`)
+
+    const config = hubQueue({ driver: "cloudflare" }).config as unknown as (config: Record<string, unknown>) => Promise<void>
+    await expect(config({ nitro: { preset: "cloudflare_module" }, root })).rejects.toMatchObject({ code: "QUEUE_CONCURRENCY_INVALID" })
+  })
+
+  it("checks the app's own Wrangler consumer against concurrency", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-queue-concurrency-"))
+    roots.push(root)
+    await mkdir(join(root, "server", "queues"), { recursive: true })
+    await writeFile(join(root, "server", "queues", "sync.ts"), "import { defineQueue } from 'vite-hub/queue'\nexport default defineQueue({ handler: async () => undefined, concurrency: 2 })\n")
+    const userConfig = { nitro: { cloudflare: { wrangler: { queues: { consumers: [{ max_concurrency: 10, queue: "queue--73796e63" }] } } }, preset: "cloudflare_module" }, root }
+
+    const config = hubQueue({ driver: "cloudflare" }).config as unknown as (config: Record<string, unknown>) => Promise<void>
+    await expect(config(userConfig)).rejects.toThrow("has max_concurrency 10, but queue sets 1")
+  })
+
+  it.each([
+    ["a variable", "const size = 5\nexport default defineQueue({ handler: async () => undefined, maxBatchSize: size })", "QUEUE_MAX_BATCH_SIZE_INVALID"],
+    ["an options variable", "const options = { handler: async () => undefined, maxBatchSize: 5 }\nexport default defineQueue(options)", "QUEUE_BUILD_OPTIONS_UNREADABLE"],
+    ["a spread object", "const options = { maxBatchSize: 5 }\nexport default defineQueue({ handler: async () => undefined, ...options })", "QUEUE_BUILD_OPTIONS_UNREADABLE"],
+    ["a spread after the option", "const options = { maxBatchSize: 20 }\nexport default defineQueue({ handler: async () => undefined, maxBatchSize: 5, ...options })", "QUEUE_BUILD_OPTIONS_UNREADABLE"],
+    ["a call that is not the default export", "const queue = defineQueue({ handler: async () => undefined, maxBatchSize: 5 })\nexport default queue", "QUEUE_MAX_BATCH_SIZE_INVALID"],
+    ["a spread in a call that is not the default export", 'const options = { "maxBatchSize": 5 }\nconst queue = defineQueue({ handler: async () => undefined, ...options })\nexport default queue', "QUEUE_BUILD_OPTIONS_UNREADABLE"],
+    ["a computed key in a call that is not the default export", 'const key = "maxBatchSize"\nconst queue = defineQueue({ handler: async () => undefined, [key]: 5 })\nexport default queue', "QUEUE_BUILD_OPTIONS_UNREADABLE"],
+    ["a value above 100", "export default defineQueue({ handler: async () => undefined, maxBatchSize: 200 })", "QUEUE_MAX_BATCH_SIZE_INVALID"],
+  ])("fails the Cloudflare build when it cannot read maxBatchSize from %s", async (_, source, code) => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-queue-max-batch-size-"))
     roots.push(root)
     await mkdir(join(root, "server", "queues"), { recursive: true })
     await writeFile(join(root, "server", "queues", "sync.ts"), `import { defineQueue } from 'vite-hub/queue'\n${source}\n`)
 
     const config = hubQueue({ driver: "cloudflare" }).config as unknown as (config: Record<string, unknown>) => Promise<void>
-    await expect(config({ nitro: { preset: "cloudflare_module" }, root })).rejects.toMatchObject({ code: "QUEUE_MAX_BATCH_SIZE_INVALID" })
+    await expect(config({ nitro: { preset: "cloudflare_module" }, root })).rejects.toMatchObject({ code })
   })
 
   it.each([
@@ -963,6 +1004,7 @@ describe("hubQueue", () => {
       environment: { VITEHUB_VERCEL_QUEUE_FUNCTION: "api_Svitehub_Squeues_Svercel_Swelcome_Dfunc" },
       experimentalTriggers: [{
         consumer: "api_Svitehub_Squeues_Svercel_Swelcome_Dfunc",
+        maxDeliveries: 4,
         topic: "topic--77656c636f6d65",
         type: "queue/v2beta",
       }],
@@ -973,6 +1015,34 @@ describe("hubQueue", () => {
       expect(handler).toContain("async fetch(request)")
       expect(handler).not.toContain("defineHandler")
     }
+  })
+
+  it("limits the Vercel trigger with maxConcurrency and maxDeliveries from the Queue Definition", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-queue-vercel-concurrency-"))
+    roots.push(root)
+    await writeFile(join(root, "capture.queue.ts"), "import { defineQueue } from 'vite-hub/queue'\nexport default defineQueue({ concurrency: 2, retries: { limit: 9 }, handler: async () => undefined })\n")
+    await writeFile(join(root, "notify.queue.ts"), "export default { retries: { limit: 0 }, handler: async () => undefined }\n")
+    const config = { nitro: { preset: "vercel" }, root }
+    await (hubQueue({ driver: "vercel" }).config as unknown as (config: Record<string, unknown>) => Promise<void>)(config)
+
+    const rules = ["nitro", "vercel", "functionRules"]
+    expect(config).toHaveProperty([...rules, "/api/vitehub/queues/vercel/capture", "experimentalTriggers"], [{
+      consumer: "api_Svitehub_Squeues_Svercel_Scapture_Dfunc",
+      maxConcurrency: 2,
+      maxDeliveries: 10,
+      topic: "topic--63617074757265",
+      type: "queue/v2beta",
+    }])
+    expect(config).toHaveProperty([...rules, "/api/vitehub/queues/vercel/notify", "experimentalTriggers", 0, "maxDeliveries"], 1)
+    expect(config).not.toHaveProperty([...rules, "/api/vitehub/queues/vercel/notify", "experimentalTriggers", 0, "maxConcurrency"])
+  })
+
+  it("fails the Vercel build when it cannot read concurrency", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-queue-vercel-concurrency-"))
+    roots.push(root)
+    await writeFile(join(root, "capture.queue.ts"), "import { defineQueue } from 'vite-hub/queue'\nconst limit = 2\nexport default defineQueue({ concurrency: limit, handler: async () => undefined })\n")
+    const config = hubQueue({ driver: "vercel" }).config as unknown as (config: Record<string, unknown>) => Promise<void>
+    await expect(config({ nitro: { preset: "vercel" }, root })).rejects.toMatchObject({ code: "QUEUE_CONCURRENCY_INVALID" })
   })
 
   it.each([

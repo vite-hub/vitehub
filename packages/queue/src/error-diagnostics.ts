@@ -24,6 +24,14 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
       why: "The Vercel queue provider accepted the job, but returned an invalid `messageId`.",
       fix: "Do not send the job again without an `idempotencyKey`, because the provider can have it. Check the installed `@vercel/queue` version.",
     },
+    QUEUE_RETRY_DELAY_TOO_LONG: {
+      why: ({ delay, queue }: { delay: string, queue: string }) => `A "${queue}" job called \`job.retry()\` with a delay of ${delay}. The longest delay is 1 hour, the Vercel limit, so a job waits the same time on every host.`,
+      fix: "Pass a delay of 1 hour (`\"1h\"`) or less. To wait longer, call `job.retry()` again in the next attempt.",
+    },
+    QUEUE_RETRY_EXHAUSTED: {
+      why: ({ attempts, queue }: { attempts: number, queue: string }) => `A "${queue}" job called \`job.retry()\` in attempt ${attempts}, its last attempt. ViteHub failed the job.`,
+      fix: "Set a higher `retries.limit` in `defineQueue()`, or read `job.attempts` and handle the last attempt before you call `job.retry()`.",
+    },
     QUEUE_TRANSACTION_DATABASE_MISMATCH: {
       why: ({ reason }: { reason: "database" | "driver" | "scope" }) => ({
         database: "The transaction runs on another database or cannot reach the Queue jobs table. ViteHub sent nothing.",
@@ -176,6 +184,14 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
       why: "A custom `queue.binding` works with one Queue Definition only, and this app has more.",
       fix: "Remove `queue.binding`, so that each Queue Definition gets its own generated binding.",
     },
+    QUEUE_BUILD_OPTIONS_UNREADABLE: {
+      why: ({ where }: { where: string }) => `${where}: The build cannot read the Queue options. It reads \`concurrency\`, \`maxBatchSize\`, and \`retries.limit\` from the object of \`export default defineQueue({ ... })\` to configure the Cloudflare consumer and the Vercel trigger, so that object cannot be a variable or use a spread or a computed key.`,
+      fix: "Write the options directly in the object of `export default defineQueue({ ... })`, such as `export default defineQueue({ concurrency: 2, retries: { limit: 5 }, handler })`, without a variable, a spread, or a computed key.",
+    },
+    QUEUE_CONCURRENCY_INVALID: {
+      why: ({ where }: { where: string }) => `${where}: \`concurrency\` must be a whole number of 1 or more, written as a number in \`export default defineQueue({ ... })\`. The build reads it from the file to limit the queue on Cloudflare and Vercel.`,
+      fix: "Write `concurrency` as a whole number of 1 or more, such as `concurrency: 2`, directly in the object of `export default defineQueue({ ... })`, without a variable.",
+    },
     QUEUE_CONTRIBUTION_INVALID: {
       why: ({ message }: { message: string }) => message,
       fix: "Correct the `vitehub.queues` entry of the plugin that the message names. Give it a `name` and `definition: { module }`, where `module` is the absolute path or `file:` URL of a file with `export default defineQueue(...)`.",
@@ -209,8 +225,8 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
       fix: "Change `queue.namePrefix` so that it contains only letters, numbers, and dashes.",
     },
     QUEUE_MAX_BATCH_SIZE_INVALID: {
-      why: ({ where }: { where: string }) => `${where}: \`maxBatchSize\` must be a whole number from 1 to 100, written as a number in \`export default defineQueue({ ... })\`. The build reads the options from the file to configure the Cloudflare consumer, so they cannot use a spread or a computed key.`,
-      fix: "Write each option, such as `maxBatchSize: 5` (a whole number from 1 to 100), directly in the object of `export default defineQueue({ ... })`, without a variable, a spread, or a computed key.",
+      why: ({ where }: { where: string }) => `${where}: \`maxBatchSize\` must be a whole number from 1 to 100, written as a number in \`export default defineQueue({ ... })\`. The build reads it from the file to configure the Cloudflare consumer.`,
+      fix: "Write `maxBatchSize` as a whole number from 1 to 100, such as `maxBatchSize: 5`, directly in the object of `export default defineQueue({ ... })`, without a variable.",
     },
     QUEUE_MISSING_DRIVER: {
       why: ({ hosting }: { hosting: string }) => `ViteHub cannot select a Queue driver for ${hosting} hosting.`,
@@ -233,7 +249,7 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
       fix: ({ value }: { value: string }) => `Set \`queue: { driver: ${value} }\`.`,
     },
     QUEUE_RETRIES_LIMIT_INVALID: {
-      why: ({ where }: { where: string }) => `${where}: The Cloudflare build must read the Queue Definition from a default-exported object literal or a direct call to \`defineQueue\`. Set \`retries.limit\` to a whole number from 0 to 100 in that object. The build cannot read variables, spreads, or computed keys in \`retries\`.`,
+      why: ({ where }: { where: string }) => `${where}: \`retries.limit\` must be a whole number from 0 to 100, written as a number in \`export default defineQueue({ retries: { ... } })\`. The build reads it from the file to set the attempt limit of the Cloudflare consumer and the Vercel trigger. It cannot read a variable, a spread, or a computed key in \`retries\`.`,
       fix: "Write `retries` as an object directly in `export default defineQueue({ ... })`, with `limit` as a whole number from 0 to 100, such as `retries: { limit: 5 }`.",
     },
   },
