@@ -69,6 +69,8 @@ export default defineQueue<{ url: string }>({
 
 On Cloudflare, the build writes `limit` as `max_retries` on the consumer, so write it as a number in `export default defineQueue({ ... })`. When the job has no retries left, Cloudflare and Vercel drop it, and local and postgres keep it as a dead job.
 
+Cloudflare and Vercel round `maxDelay` down to whole seconds for default retries. For example, `'1500ms'` caps the wait at 1 second, and `'500ms'` requests no delay. An explicit retry delay from an error hook does not use this cap.
+
 ### Handle failures
 
 Providers can retry a failed delivery, so a handler must be safe to run again after a partial side effect. ViteHub does not promise exactly-once delivery.

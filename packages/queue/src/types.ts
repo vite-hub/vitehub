@@ -271,8 +271,8 @@ export interface QueueRetries {
    */
   limit?: number
   /**
-   * The longest wait between two attempts, such as `"5m"`. The `exponential` backoff stops growing at this wait. A wait
-   * is never longer than 12 hours, or 1 hour on Vercel.
+   * The longest default wait between two attempts, such as `"5m"`. Cloudflare and Vercel round this cap down to whole
+   * seconds. A default wait is never longer than 12 hours, or 1 hour on Vercel.
    */
   maxDelay?: Duration
 }

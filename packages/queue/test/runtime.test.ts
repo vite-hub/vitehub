@@ -384,6 +384,9 @@ describe("cloudflare queue runtime", () => {
     [{ delay: "10s", maxDelay: "30s" }, 2, 20],
     [{ delay: "10s", maxDelay: "30s" }, 3, 30],
     [{ delay: "10s", maxDelay: "30s" }, 9, 30],
+    [{ delay: "1500ms" }, 1, 2],
+    [{ delay: "10s", maxDelay: "1500ms" }, 1, 1],
+    [{ delay: "10s", maxDelay: "500ms" }, 1, 0],
   ] as const)("retries a Cloudflare message with retries %j after attempt %s in %s seconds", async (retries, attempts, delaySeconds) => {
     vi.spyOn(console, "error").mockImplementation(() => {})
     const message = { ack: vi.fn(), attempts, body: "fail", id: "1", retry: vi.fn() }
@@ -1388,6 +1391,9 @@ describe("vercel provider", () => {
     [{ delay: "10s", limit: 10, maxDelay: "30s" }, 2, { afterSeconds: 20 }],
     [{ delay: "10s", limit: 10, maxDelay: "30s" }, 6, { afterSeconds: 30 }],
     [{ delay: "10m", limit: 10, maxDelay: "2h" }, 9, { afterSeconds: 3600 }],
+    [{ delay: "1500ms" }, 1, { afterSeconds: 2 }],
+    [{ delay: "10s", maxDelay: "1500ms" }, 1, { afterSeconds: 1 }],
+    [{ delay: "10s", maxDelay: "500ms" }, 1, { afterSeconds: 0 }],
   ] as const)("follows retries %j on Vercel after delivery %s", async (retries, deliveryCount, directive) => {
     vi.spyOn(console, "error").mockImplementation(() => {})
     const definition = { handler: async () => { throw new Error("SMTP down") }, retries }

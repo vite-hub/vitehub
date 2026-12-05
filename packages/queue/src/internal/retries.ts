@@ -13,6 +13,8 @@ const cloudflareMaxRetryDelayMs = 12 * 60 * 60 * 1000
 export interface QueueRetryPolicy {
   /** Milliseconds before the next delivery after `attempts` failed deliveries, from 1. */
   delayMs: (attempts: number) => number
+  /** Whole seconds before the next delivery, rounded up without exceeding the cap. */
+  delaySeconds: (attempts: number) => number
   /** Retries after the first attempt. A job fails for good after `limit + 1` attempts. */
   limit: number
 }
@@ -21,8 +23,11 @@ export function queueRetryPolicy(retries: QueueRetries | undefined): QueueRetryP
   const backoff = retries?.backoff ?? defaultQueueRetries.backoff
   const first = parseDuration(retries?.delay ?? defaultQueueRetries.delay, "retries.delay")
   const max = Math.min(retries?.maxDelay === undefined ? cloudflareMaxRetryDelayMs : parseDuration(retries.maxDelay, "retries.maxDelay"), cloudflareMaxRetryDelayMs)
+  const maxSeconds = Math.floor(max / 1000)
+  const delayMs = (attempts: number) => Math.min(backoff === "exponential" ? first * 2 ** Math.max(0, attempts - 1) : first, max)
   return {
-    delayMs: attempts => Math.min(backoff === "exponential" ? first * 2 ** Math.max(0, attempts - 1) : first, max),
+    delayMs,
+    delaySeconds: attempts => Math.min(Math.ceil(delayMs(attempts) / 1000), maxSeconds),
     limit: retries?.limit ?? defaultQueueRetries.limit,
   }
 }

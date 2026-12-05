@@ -67,7 +67,7 @@ function createVercelCallbackOptions(name: string, definition: QueueDefinition, 
         ? Math.floor((meta.expiresAt.getTime() - Date.now()) / 1000) - 1
         : vercelMaxRetryDelaySeconds
       if (remainingSeconds < 0) return { acknowledge: true }
-      return { afterSeconds: Math.min(Math.ceil(retries.delayMs(attempts) / 1000), vercelMaxRetryDelaySeconds, remainingSeconds) }
+      return { afterSeconds: Math.min(retries.delaySeconds(attempts), vercelMaxRetryDelaySeconds, remainingSeconds) }
     },
   }
 }

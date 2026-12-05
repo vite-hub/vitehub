@@ -34,7 +34,7 @@ function toSendOptions(options: QueueEnqueueOptions = {}): Result<CloudflareSend
 }
 
 function retryWithDelay(message: CloudflareQueueMessage, retries: QueueRetryPolicy) {
-  message.retry({ delaySeconds: Math.ceil(retries.delayMs(typeof message.attempts === "number" ? Math.max(1, message.attempts) : 1) / 1000) })
+  message.retry({ delaySeconds: retries.delaySeconds(typeof message.attempts === "number" ? Math.max(1, message.attempts) : 1) })
 }
 
 function resolveAction(action: CloudflareQueueBatchErrorAction | void, message: CloudflareQueueMessage, fallback: "ack" | "retry", retries: QueueRetryPolicy) {
