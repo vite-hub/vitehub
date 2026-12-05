@@ -2,8 +2,35 @@ import { defineChannel, isChannelDefinition } from "./definition.ts"
 
 import type { Result } from "@vite-hub/runtime"
 
-import type { ChannelAdapter, ChannelClient, ChannelDefinitionOptions, ChannelErrorCode, ChannelMessage, ChannelSendOptions, ChannelSendReceipt, ChannelSendResult } from "./types.ts"
+import type { ChannelAdapter, ChannelClient, ChannelDefinitionOptions, ChannelErrorCode, ChannelMessage, ChannelSendOptions, ChannelSendReceipt, ChannelSendResult, ChannelStore } from "./types.ts"
 import { channelErrors } from "./error-diagnostics.ts"
+
+const idempotencyTtlSeconds = 365 * 24 * 60 * 60
+
+const memoryKeys = new Map<string, { expiresAt: number, receipt?: unknown }>()
+
+const memoryStore: ChannelStore = {
+  async withIdempotency(key, fn, { ttl }) {
+    const now = Date.now()
+    const held = memoryKeys.get(key)
+    if (held && held.expiresAt > now) {
+      if (!("receipt" in held)) return [channelErrors.CHANNEL_SEND_IN_PROGRESS({ key }), undefined]
+      // SAFETY: the entry stores the JSON copy of a result of `fn` for this key.
+      return [undefined, held.receipt as Awaited<ReturnType<typeof fn>>]
+    }
+    const claim = { expiresAt: Number.POSITIVE_INFINITY }
+    memoryKeys.set(key, claim)
+    try {
+      const result = await fn()
+      memoryKeys.set(key, { expiresAt: Date.now() + ttl * 1000, receipt: JSON.parse(JSON.stringify(result)) })
+      return [undefined, result]
+    }
+    catch (error) {
+      if (memoryKeys.get(key) === claim) memoryKeys.delete(key)
+      throw error
+    }
+  },
+}
 
 const uninspectableSendErrorMessage = "Channel send failed with an uninspectable value."
 
@@ -65,8 +92,10 @@ function normalizeSendReceipt(result: object): ChannelSendReceipt {
 export function createChannel<TAdapter extends ChannelAdapter<never, never>>(
   name: string,
   definition: ChannelDefinitionOptions<TAdapter>,
+  options: { store?: ChannelStore } = {},
 ): ChannelClient<ChannelSendOptions<TAdapter>, ChannelMessage<TAdapter>> {
   const { adapter } = isChannelDefinition(definition) ? definition : defineChannel(definition)
+  const store = options.store ?? memoryStore
 
   return {
     name,
@@ -82,25 +111,46 @@ export function createChannel<TAdapter extends ChannelAdapter<never, never>>(
       if (typeof send !== "function") {
         return invalid(`Channel "${name}" cannot send: its "${adapter.kind}" adapter only receives messages.`)
       }
-
-      const deliveryId = globalThis.crypto.randomUUID()
-      try {
-        logDelivery("outbound.started", deliveryId, name, adapter.kind)
-        // SAFETY: ChannelClient types the message and options as the adapter's send arguments.
-        const result: unknown = await send.call(adapter, message as never, (options ?? {}) as never)
-        if (!result || typeof result !== "object") {
-          const failure = channelErrors.CHANNEL_SEND_FAILED({ channel: name, kind: adapter.kind, detail: "Its send() resolved to a value that is not an object." })
-          logDelivery("outbound.failed", deliveryId, name, adapter.kind, () => ({ error: channelSendErrorMessage(failure) }))
-          return [failure, undefined]
-        }
-        const normalized = normalizeSendReceipt(result)
-        logDelivery("outbound.completed", deliveryId, name, adapter.kind, () => ({ messageId: normalized.id }))
-        return [undefined, { ...normalized, channel: name, deliveryId }]
+      const idempotencyKey: unknown = options === undefined ? undefined : Reflect.get(options, "idempotencyKey")
+      if (idempotencyKey !== undefined && (typeof idempotencyKey !== "string" || !idempotencyKey)) {
+        return invalid(`Channel "${name}" send option \`idempotencyKey\` must be a non-empty string.`)
       }
-      catch (thrown) {
-        const cause = toError(thrown)
-        logDelivery("outbound.failed", deliveryId, name, adapter.kind, () => ({ error: channelSendErrorMessage(cause) }))
-        return [channelErrors.CHANNEL_SEND_FAILED({ cause, channel: name, kind: adapter.kind }), undefined]
+
+      const deliver = async (): Promise<Result<ChannelSendResult, ChannelErrorCode>> => {
+        const deliveryId = globalThis.crypto.randomUUID()
+        try {
+          logDelivery("outbound.started", deliveryId, name, adapter.kind)
+          // SAFETY: ChannelClient types the message and options as the adapter's send arguments.
+          const result: unknown = await send.call(adapter, message as never, (options ?? {}) as never)
+          if (!result || typeof result !== "object") {
+            const failure = channelErrors.CHANNEL_SEND_FAILED({ channel: name, kind: adapter.kind, detail: "Its send() resolved to a value that is not an object." })
+            logDelivery("outbound.failed", deliveryId, name, adapter.kind, () => ({ error: channelSendErrorMessage(failure) }))
+            return [failure, undefined]
+          }
+          const normalized = normalizeSendReceipt(result)
+          logDelivery("outbound.completed", deliveryId, name, adapter.kind, () => ({ messageId: normalized.id }))
+          return [undefined, { ...normalized, channel: name, deliveryId }]
+        }
+        catch (thrown) {
+          const cause = toError(thrown)
+          logDelivery("outbound.failed", deliveryId, name, adapter.kind, () => ({ error: channelSendErrorMessage(cause) }))
+          return [channelErrors.CHANNEL_SEND_FAILED({ cause, channel: name, kind: adapter.kind }), undefined]
+        }
+      }
+      if (idempotencyKey === undefined || adapter.handlesIdempotencyKey) return await deliver()
+
+      let failed: Result<ChannelSendResult, ChannelErrorCode> | undefined
+      try {
+        const [held, receipt] = await store.withIdempotency(`channel:${name}:${idempotencyKey}`, async () => {
+          const result = await deliver()
+          if (result[0]) throw (failed = result)[0]
+          return result[1]
+        }, { ttl: idempotencyTtlSeconds })
+        if (held) return [channelErrors.CHANNEL_SEND_IN_PROGRESS({ cause: held, key: idempotencyKey }), undefined]
+        return [undefined, receipt]
+      }
+      catch (cause) {
+        return failed ?? [channelErrors.CHANNEL_STORE_FAILED({ cause, channel: name }), undefined]
       }
     },
   } as ChannelClient<ChannelSendOptions<TAdapter>, ChannelMessage<TAdapter>>

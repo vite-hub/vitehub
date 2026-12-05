@@ -136,6 +136,21 @@ describe("hubChannels", () => {
     await expect(registry([{ name: "@vite-hub/agent/vite" }])).resolves.toContain('(await import("#vitehub/agent/registry")).loadAgentChannel?.(name)')
   })
 
+  it("keeps idempotency keys in the app Database when the Database plugin is on", async () => {
+    const root = await createTempProject()
+    await writeChannel(root, "server/channels/alerts.ts")
+    const registry = async (plugins: Array<{ name: string }>) => {
+      const plugin = hubChannels({}, { databaseImport: "vite-hub/database" })
+      await (plugin.configResolved as unknown as (config: { plugins: Array<{ name: string }>, root: string }) => Promise<void>)({ plugins, root })
+      return (plugin.load as { handler: (id: string) => string }).handler(`\0${CHANNELS_REGISTRY_ID}`)
+    }
+
+    await expect(registry([])).resolves.toContain("export const store = undefined")
+    const withDatabase = await registry([{ name: "@vite-hub/database/vite" }])
+    expect(withDatabase).toContain('import { withIdempotency } from "vite-hub/database"')
+    expect(withDatabase).toContain("export const store = { withIdempotency }")
+  })
+
   it("preserves prototype-like Channel names in the generated registry", async () => {
     const root = await createTempProject()
     await writeChannel(root, "server/channels/__proto__.ts")

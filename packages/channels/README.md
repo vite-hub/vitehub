@@ -55,6 +55,14 @@ The adapter receives `Build finished.` and the original options object. Channels
 
 `deliveryId` is a new UUID for every send. It identifies the attempt in logs and results; it does not deduplicate sends.
 
+Pass `idempotencyKey` to send a message once. A later send with the same key through the same Channel does not call the adapter and returns the first receipt:
+
+```ts fragment
+const [error, receipt] = await alerts.send("Invoice 42 is paid.", { label: "billing", idempotencyKey: "invoice-paid:42" })
+```
+
+A key answers repeats for one year, and a failed send frees it. With a Database in `vitehub()`, the keys live in its table `vitehub_idempotency_keys` and every server shares them. Without one, they live in the memory of the process. `createChannel(name, definition, { store })` takes another store, such as `{ withIdempotency }` from `vite-hub/database`.
+
 The message type comes from the adapter's `send`. A message is non-empty text, or an object that the adapter accepts, such as a card from the chat adapters in `vite-hub/channels/adapters`. `ChannelMessage<typeof adapter>` names it.
 
 ## Discover named Channels
@@ -153,7 +161,7 @@ In an iframe, the page hides the app chrome and posts `{ type: "vitehub:channel-
 
 ## Understand delivery and security limits
 
-`send()` waits for the adapter and returns a `Result` from `@vite-hub/runtime`: `[undefined, receipt]` or `[error, undefined]`. `error.code` is `CHANNEL_INVALID_SEND` for invalid input or an adapter without `send`, `CHANNEL_DEFINITION_FAILED` when the Channel is missing or fails to load, and `CHANNEL_SEND_FAILED` when the adapter fails. `error.cause` keeps the adapter error. Check the error before using the receipt. Outbound sends are not persisted or retried, and they have no timeout. Add those behaviors before `send()` or inside the adapter when the delivery contract requires them.
+`send()` waits for the adapter and returns a `Result` from `@vite-hub/runtime`: `[undefined, receipt]` or `[error, undefined]`. `error.code` is `CHANNEL_INVALID_SEND` for invalid input or an adapter without `send`, `CHANNEL_DEFINITION_FAILED` when the Channel is missing or fails to load, `CHANNEL_SEND_FAILED` when the adapter fails, `CHANNEL_SEND_IN_PROGRESS` when another send with the same `idempotencyKey` still runs, and `CHANNEL_STORE_FAILED` when the key store fails. `error.cause` keeps the adapter error. Check the error before using the receipt. Outbound sends are not retried, and they have no timeout. Only `idempotencyKey` and the receipt are persisted. Add those behaviors before `send()` or inside the adapter when the delivery contract requires them.
 
 Named clients share one definition load for the active registry. A failed definition load can be retried by a later `send()` call. Replacing the runtime registry invalidates that load for existing clients.
 

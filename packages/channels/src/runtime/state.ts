@@ -1,4 +1,4 @@
-import discoveredRegistry, { loadAgentChannel as discoveredAgentChannel } from "#vitehub/channels/registry"
+import discoveredRegistry, { loadAgentChannel as discoveredAgentChannel, store } from "#vitehub/channels/registry"
 import { isPlainObject } from "@vite-hub/internal/object"
 
 import { createChannel } from "../client.ts"
@@ -62,7 +62,7 @@ async function resolveChannel(name: string): Promise<ChannelClient<unknown, unkn
     throw channelsErrorDiagnostics.CHANNELS_R0002({ message: `[vitehub] No Channel Definition was discovered for "${name}", and no Agent defines it inline.` })
   }
   // SAFETY: A discovered Channel has one adapter; useChannel() types its message and send options from the registry.
-  return createChannel(name, definition) as ChannelClient<unknown, unknown>
+  return createChannel(name, definition, { store }) as ChannelClient<unknown, unknown>
 }
 
 function resolveCachedChannel(name: string): Promise<ChannelClient<unknown, unknown>> {

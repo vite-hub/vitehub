@@ -73,6 +73,29 @@ The events include `deliveryId`, the Channel, the adapter `kind`, and, when avai
 
 Channels passes the original options object to the adapter. It keeps object identity, methods, and private state.
 
+### Send once with idempotencyKey
+
+Every Channel accepts `idempotencyKey` next to the options of its adapter. The first send with a key calls the adapter. A later send with the same key through the same Channel does not call the adapter and returns the receipt of the first send, with the same `deliveryId`.
+
+```ts [server/api/invoices/[id]/paid.post.ts]
+import { defineEventHandler, getRouterParam } from 'vite-hub/server'
+import { useChannel } from 'vite-hub/channels/server'
+
+export default defineEventHandler(async (event) => {
+  const id = getRouterParam(event, 'id')
+  const [error, receipt] = await useChannel('alerts').send(`Invoice ${id} is paid.`, { chatId: '@billing', idempotencyKey: `invoice-paid:${id}` })
+  if (error) throw error
+  return receipt
+})
+```
+
+- A key answers repeats for one year. To send again later, put the time in the key, such as `` `daily-report:${day}` ``.
+- A send that fails frees the key, so a retry with the same key calls the adapter again.
+- A repeat while the first send runs returns `CHANNEL_SEND_IN_PROGRESS`.
+- With a Database in `vitehub()`, the keys live in its table `vitehub_idempotency_keys` as `channel:<name>:<key>`, and every server of the app shares them. Without a Database, the keys live in the memory of the process, so a restart or a second server sends again. When the app has more than one Database, name one `default`.
+- The receipt is stored as JSON.
+- The chat adapters (`slack()`, `teams()`, `discord()`, `telegram()`) keep their own keys per recipient for `update` and `replace`, so Channels passes the key to them. See [Send through a chat adapter](#send-through-a-chat-adapter).
+
 ## Receive webhooks
 
 A Channel with `webhook()` or `stripe()` receives webhooks at `/_vitehub/channels/<name>`, and at `path` when you set it. ViteHub checks the signature, stores the delivery, drops a delivery whose ID it already has, and runs the target of the event. Inbound Channels run on the Agent webhook route. Such a Channel file turns it on, so install `@vite-hub/agent` and add no option. With `agent: false`, the build fails with [`CHANNELS_WEBHOOK_HOST_OFF`](/docs/channels/diagnostics/channels_webhook_host_off).
@@ -342,3 +365,11 @@ The text is empty, the options are not an object, or the adapter has no `send`, 
 ### CHANNEL_SEND_FAILED
 
 The adapter threw, or it returned a value that is not an object. `error.cause` keeps the adapter error. The message can still have reached the recipient, so check before you send it again.
+
+### CHANNEL_SEND_IN_PROGRESS
+
+Another send with the same `idempotencyKey` is still running. Send again after it ends: the repeat then gets its receipt, or sends when the first send failed.
+
+### CHANNEL_STORE_FAILED
+
+Channels could not read or write the `idempotencyKey` in the Database. The adapter did not run. `error.cause` keeps the Database error.

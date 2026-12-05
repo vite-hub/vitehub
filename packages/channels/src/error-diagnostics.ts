@@ -20,6 +20,14 @@ export const channelErrors = /*#__PURE__*/ defineErrors({
       why: ({ channel, detail, kind }: { channel: string, detail?: string, kind: string }) => `The "${kind}" adapter of Channel "${channel}" failed to send the message.${detail ? ` ${detail}` : ""}`,
       fix: "Read `error.cause` for the adapter error. Make `send` of a custom adapter resolve to an object, such as `{ id }`. The message can still have reached the recipient, so check before you send it again.",
     },
+    CHANNEL_SEND_IN_PROGRESS: {
+      why: ({ key }: { key: string }) => `Another send with the idempotency key ${JSON.stringify(key)} is still running.`,
+      fix: "Send again after the first send ends. The repeat then gets the receipt of the first send, or sends the message when the first send failed.",
+    },
+    CHANNEL_STORE_FAILED: {
+      why: ({ channel }: { channel: string }) => `Channel "${channel}" could not read or write its send keys.`,
+      fix: "Read `error.cause` for the store error. Name one Database `default` when the app has more than one. Retry when the Database is available again.",
+    },
   },
 })
 
