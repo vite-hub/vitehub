@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { readFile, writeFile } from "node:fs/promises"
 import { dirname, join, relative, resolve } from "node:path"
 
 import { findDefaultExportCall, objectProperties, scanModule, staticString } from "@vite-hub/internal/build/scan-module"
@@ -7,8 +8,10 @@ import { discoverDaemons } from "@vite-hub/internal/definition-catalog"
 import { resolveHost } from "@vite-hub/internal/hosting"
 import { relativeDefinitionFile } from "@vite-hub/internal/inspect"
 import { createNitroServerKit } from "@vite-hub/internal/nitro-kit"
-import { isRecord } from "@vite-hub/internal/object"
+import { cloneRecord, isRecord } from "@vite-hub/internal/object"
 
+import { daemonBinding, daemonClassName, daemonMigrationTag } from "./cloudflare.ts"
+import { collectDaemonContributions } from "./contributions.ts"
 import { daemonErrors } from "./errors.ts"
 import { daemonMemoryBytes, defaultDaemonShutdownTimeout } from "./index.ts"
 import { prepareVercelDaemons, staleVercelDaemonFiles, vercelDaemonDockerfile } from "./vercel.ts"
@@ -19,9 +22,14 @@ import type { ViteHubHost } from "@vite-hub/internal/deployment"
 import type { ViteHubInspectionContributor } from "@vite-hub/internal/inspect"
 import type { OperationContributions } from "@vite-hub/internal/operations"
 import type { Nitro } from "nitro/types"
-import type { Plugin, UserConfig } from "vite"
+import type { Plugin, Rollup, UserConfig } from "vite"
 
 export { discoverDaemons }
+export { collectDaemonContributions } from "./contributions.ts"
+export type { DaemonContributingPlugin, DaemonContribution } from "./contributions.ts"
+
+/** The `source` of a Daemon that a Vite plugin contributes through `vitehub.daemons`. */
+export const contributedDaemonSource = "vite-plugin-contribution"
 
 export const DAEMON_VITE_PLUGIN_NAME = "@vite-hub/daemon/vite"
 
@@ -37,6 +45,8 @@ export interface DaemonImports {
   databases: string
   /** `useLeases()`. */
   leases: string
+  /** `startCloudflareDaemons` and `createDaemonObjectClass`. */
+  cloudflare: string
 }
 
 const defaultImports: DaemonImports = {
@@ -45,6 +55,7 @@ const defaultImports: DaemonImports = {
   database: "@vite-hub/daemon/database",
   databases: "@vite-hub/database/runtime/registry",
   leases: "@vite-hub/database",
+  cloudflare: "@vite-hub/daemon/cloudflare",
 }
 
 export interface HubDaemonOptions {
@@ -58,6 +69,8 @@ export interface HubDaemonOptions {
 export interface DiscoveredDaemon extends DiscoveredDefinition {
   memory?: string
   shutdownTimeout?: string
+  /** Why a Vite plugin contributes the Daemon. */
+  reason?: string
 }
 
 /**
@@ -80,8 +93,22 @@ export function readDaemonOptions(source: string, file: string): { memory?: stri
   return read
 }
 
-function readDaemons(projectRoot: string, serverDirs: readonly string[] | undefined): DiscoveredDaemon[] {
-  return discoverDaemons({ rootDir: projectRoot, serverDirs }).map(daemon => ({ ...daemon, ...readDaemonOptions(readFileSync(daemon.handler, "utf8"), daemon.handler) }))
+function readDaemons(projectRoot: string, serverDirs: readonly string[] | undefined, contributed: readonly DiscoveredDaemon[] = []): DiscoveredDaemon[] {
+  const daemons = discoverDaemons({ rootDir: projectRoot, serverDirs }).map(daemon => ({ ...daemon, ...readDaemonOptions(readFileSync(daemon.handler, "utf8"), daemon.handler) }))
+  for (const daemon of contributed) {
+    const file = daemons.find(found => found.name === daemon.name)
+    if (file) throw daemonErrors.DAEMON_DEFINITION_INVALID({ message: `Two Daemons are named ${JSON.stringify(daemon.name)}: ${relative(projectRoot, file.handler)} and the Daemon that ${daemon.reason ?? "a Vite plugin"} adds. Rename the file.` })
+    daemons.push(daemon)
+  }
+  return daemons.sort((left, right) => left.name.localeCompare(right.name))
+}
+
+function daemonEntries(daemons: readonly DiscoveredDefinition[]): string[] {
+  return daemons.map((daemon, index) => `import daemon${index} from ${JSON.stringify(daemon.handler)}`)
+}
+
+function daemonMap(daemons: readonly DiscoveredDefinition[]): string {
+  return `{ ${daemons.map((daemon, index) => `${JSON.stringify(daemon.name)}: daemon${index}`).join(", ")} }`
 }
 
 /**
@@ -100,17 +127,118 @@ export function renderDaemonPlugin(daemons: readonly DiscoveredDefinition[], imp
           `import { useLeases } from ${JSON.stringify(imports.leases)}`,
         ]
       : [],
-    ...daemons.map((daemon, index) => `import daemon${index} from ${JSON.stringify(daemon.handler)}`),
+    ...daemonEntries(daemons),
     "",
     "export default definePlugin((nitroApp) => {",
     "  if (import.meta.prerender) return",
     `  ${start}(nitroApp, {`,
-    `    daemons: { ${daemons.map((daemon, index) => `${JSON.stringify(daemon.name)}: daemon${index}`).join(", ")} },`,
+    `    daemons: ${daemonMap(daemons)},`,
     ...database ? ["    database: () => ({ store: createDatabaseDaemonStore(() => useDatabase().db), leases: useLeases() }),"] : [],
     "  })",
     "})",
     "",
   ].join("\n")
+}
+
+/**
+ * The generated Nitro plugin of the Cloudflare build. The first Worker event of each isolate, a request, a cron, a
+ * queue batch, or an email, calls `ensure()` on the Durable Object of each Daemon.
+ */
+export function renderCloudflareDaemonPlugin(daemons: readonly DiscoveredDefinition[], imports: DaemonImports): string {
+  return [
+    "import { definePlugin } from \"nitro\"",
+    `import { startCloudflareDaemons } from ${JSON.stringify(imports.cloudflare)}`,
+    ...daemonEntries(daemons),
+    "",
+    "export default definePlugin((nitroApp) => {",
+    "  if (import.meta.prerender) return",
+    `  const ensure = startCloudflareDaemons({ daemons: ${daemonMap(daemons)} })`,
+    "  nitroApp.hooks.hook(\"request\", event => ensure(event.req.runtime.cloudflare))",
+    "  for (const hook of [\"cloudflare:scheduled\", \"cloudflare:queue\", \"cloudflare:email\"]) nitroApp.hooks.hook(hook, ensure)",
+    "})",
+    "",
+  ].join("\n")
+}
+
+/** The module that defines the `ViteHubDaemon` Durable Object class. The Worker entry exports it. */
+export function renderDaemonObjectModule(daemons: readonly DiscoveredDefinition[], imports: DaemonImports): string {
+  return [
+    "import { DurableObject } from \"cloudflare:workers\"",
+    `import { createDaemonObjectClass } from ${JSON.stringify(imports.cloudflare)}`,
+    ...daemonEntries(daemons),
+    "",
+    `export const ${daemonClassName} = createDaemonObjectClass(DurableObject, { daemons: ${daemonMap(daemons)} })`,
+    "",
+  ].join("\n")
+}
+
+const objectChunk = "daemon-cloudflare-object.mjs"
+const objectPluginName = "vitehub-daemon-cloudflare-object"
+const daemonCloudflareModules = new WeakSet<object>()
+
+function daemonObjectExportPlugin(file: string): Rollup.Plugin {
+  return {
+    name: objectPluginName,
+    buildStart() {
+      this.emitFile({ type: "chunk", id: file, fileName: objectChunk, preserveSignature: "strict" })
+    },
+    renderChunk(code, chunk) {
+      if (!chunk.isEntry || !/^index\.m?js$/.test(chunk.fileName)) return null
+      return { code: `${code}\nexport { ${daemonClassName} } from "./${objectChunk}"\n`, map: null }
+    },
+  }
+}
+
+interface NitroModuleTarget {
+  hooks: { hook: (name: "compiled", callback: () => Promise<void>) => void }
+  options: { cloudflare?: { deployConfig?: boolean }, output: { serverDir: string }, preset?: unknown, rollupConfig?: { plugins?: unknown } & Record<string, unknown> }
+}
+
+function addDaemonBinding(config: Record<string, unknown>): void {
+  const durableObjects = cloneRecord(config.durable_objects)
+  const bindings = Array.isArray(durableObjects.bindings) ? [...durableObjects.bindings] : []
+  if (!bindings.some(binding => cloneRecord(binding).name === daemonBinding)) bindings.push({ class_name: daemonClassName, name: daemonBinding })
+  config.durable_objects = { ...durableObjects, bindings }
+}
+
+function appendDaemonMigration(config: Record<string, unknown>): void {
+  const migrations = Array.isArray(config.migrations) ? [...config.migrations] : []
+  const declared = migrations.some(migration => ["new_sqlite_classes", "new_classes"].some(key => [cloneRecord(migration)[key]].flat().includes(daemonClassName)))
+  if (!declared) migrations.push({ new_sqlite_classes: [daemonClassName], tag: daemonMigrationTag })
+  config.migrations = migrations
+}
+
+async function finalizeDaemonWrangler(serverDir: string): Promise<void> {
+  const file = join(serverDir, "wrangler.json")
+  const config = cloneRecord(JSON.parse(await readFile(file, "utf8")))
+  addDaemonBinding(config)
+  appendDaemonMigration(config)
+  if (config.env) {
+    config.env = Object.fromEntries(Object.entries(cloneRecord(config.env)).map(([name, value]) => {
+      const environment = cloneRecord(value)
+      addDaemonBinding(environment)
+      if (Array.isArray(environment.migrations)) appendDaemonMigration(environment)
+      return [name, environment]
+    }))
+  }
+  await writeFile(file, `${JSON.stringify(config, null, 2)}\n`)
+}
+
+function addDaemonCloudflareModule(nitro: Record<string, unknown>, objectFile: string): void {
+  const modules = Array.isArray(nitro.modules) ? nitro.modules : []
+  const module = (target: NitroModuleTarget) => {
+    if (target.options.preset === "nitro-prerender") return
+    const rollupConfig = target.options.rollupConfig ??= {}
+    const plugins = [rollupConfig.plugins ?? []].flat()
+    if (plugins.some(plugin => cloneRecord(plugin).name === objectPluginName)) return
+    rollupConfig.plugins = [...plugins, daemonObjectExportPlugin(objectFile)]
+    target.hooks.hook("compiled", async () => {
+      if (!target.options.cloudflare?.deployConfig) return
+      await finalizeDaemonWrangler(target.options.output.serverDir)
+    })
+  }
+  daemonCloudflareModules.add(module)
+  nitro.modules = [...modules.filter(entry => !daemonCloudflareModules.has(entry)), module]
 }
 
 function checkVercelBuild(projectRoot: string, daemons: readonly DiscoveredDaemon[], options: HubDaemonOptions): void {
@@ -149,6 +277,8 @@ export function hubDaemon(options: HubDaemonOptions = {}): Plugin & {
   let projectRoot = process.cwd()
   let serverDirs: readonly string[] | undefined
   let host: ViteHubHost | undefined
+  let contributed: DiscoveredDaemon[] = []
+  const daemonsOf = () => readDaemons(projectRoot, serverDirs, contributed)
   return {
     name: DAEMON_VITE_PLUGIN_NAME,
     enforce: "pre",
@@ -169,7 +299,7 @@ export function hubDaemon(options: HubDaemonOptions = {}): Plugin & {
                 context.stdout.write(`prepare: the ${host ?? "node"} host needs no prepared files.\n`)
                 return 0
               }
-              const changed = prepareVercelDaemons(projectRoot, readDaemons(projectRoot, serverDirs), options.vercelBuildArgs?.())
+              const changed = prepareVercelDaemons(projectRoot, daemonsOf(), options.vercelBuildArgs?.())
               context.stdout.write(changed.length ? `prepare: wrote ${changed.join(", ")}. Commit them.\n` : `prepare: vercel.json and ${vercelDaemonDockerfile} are up to date.\n`)
               return 0
             },
@@ -178,11 +308,11 @@ export function hubDaemon(options: HubDaemonOptions = {}): Plugin & {
           name: "prepare",
         }],
       },
-      operations: () => discoverDaemons({ rootDir: projectRoot, serverDirs }).length
+      operations: () => daemonsOf().length
         ? [{ export: "daemonOperations", load: async () => (await import(/* @vite-ignore */ import.meta.url.endsWith(".ts") ? "./operations.ts" : "./operations.js")).daemonOperations, module: imports.operations }]
         : [],
       inspect: () => {
-        const daemons = readDaemons(projectRoot, serverDirs)
+        const daemons = daemonsOf()
         return daemons.length
           ? {
             definitions: [{
@@ -192,6 +322,7 @@ export function hubDaemon(options: HubDaemonOptions = {}): Plugin & {
                 fields: [
                   { label: "Shutdown timeout", value: daemon.shutdownTimeout ?? defaultDaemonShutdownTimeout },
                   ...daemon.memory ? [{ label: "Memory", value: daemon.memory }] : [],
+                  ...daemon.reason ? [{ label: "Reason", value: daemon.reason }] : [],
                 ],
                 file: relativeDefinitionFile(projectRoot, daemon.handler),
                 name: daemon.name,
@@ -209,31 +340,37 @@ export function hubDaemon(options: HubDaemonOptions = {}): Plugin & {
       },
     },
     config: {
-      handler(config: UserConfig, env) {
+      async handler(config: UserConfig, env) {
         const configuredRoot: unknown = Reflect.get(config, VITEHUB_PROJECT_ROOT)
         projectRoot = typeof configuredRoot === "string" ? resolve(configuredRoot) : resolveViteHubProjectRoot(resolve(config.root ?? process.cwd()))
         const dirs: unknown = Reflect.get(config, VITEHUB_SERVER_DIRS)
         serverDirs = Array.isArray(dirs) ? dirs.filter((dir): dir is string => typeof dir === "string") : undefined
-        const daemons = readDaemons(projectRoot, serverDirs)
+        const found = await collectDaemonContributions(config.plugins, { plugins: config.plugins, projectRoot, root: resolve(config.root ?? process.cwd()), serverDirs })
+        contributed = found.map(daemon => ({ handler: daemon.definition.module, name: daemon.name, source: contributedDaemonSource, ...daemon.reason ? { reason: daemon.reason } : {} }))
+        const daemons = daemonsOf()
         const directory = resolve(projectRoot, ".vitehub/nitro/daemon")
         host = resolveHost({ hosting: getDeploymentHost(config), nitro: Reflect.get(config, "nitro") })
         if (!daemons.length) {
           rmSync(directory, { force: true, recursive: true })
           return
         }
+        const cloudflare = env.command === "build" && host === "cloudflare"
         const vercel = env.command === "build" && host === "vercel"
         const checkDeployment = vercel && isProductionBuild(config, env) && Reflect.get(config, "vitehubCliDiscovery") !== true
         if (checkDeployment) checkVercelBuild(projectRoot, daemons, options)
-        else if (env.command === "build" && host && host !== "node" && host !== "vercel") {
+        else if (env.command === "build" && host && host !== "node" && host !== "vercel" && !cloudflare) {
           const files = daemons.map(daemon => relative(projectRoot, daemon.handler)).join(", ")
-          throw host === "cloudflare"
-            ? daemonErrors.DAEMON_HOST_NOT_YET({ host, files })
-            : daemonErrors.DAEMON_HOST_UNSUPPORTED({ host, files })
+          throw daemonErrors.DAEMON_HOST_UNSUPPORTED({ host, files })
         }
         const plugin = join(directory, "plugin.mjs")
-        writeIfChanged(plugin, renderDaemonPlugin(daemons, imports, Boolean(options.database), vercel))
+        writeIfChanged(plugin, cloudflare ? renderCloudflareDaemonPlugin(daemons, imports) : renderDaemonPlugin(daemons, imports, Boolean(options.database), vercel))
         const kit = createNitroServerKit(Reflect.get(config, "nitro"))
         kit.addPlugin(plugin)
+        if (cloudflare) {
+          const objectFile = join(directory, "object.mjs")
+          writeIfChanged(objectFile, renderDaemonObjectModule(daemons, imports))
+          addDaemonCloudflareModule(kit.config, objectFile)
+        }
         if (checkDeployment && process.env.VERCEL_ENV !== "preview") {
           const hooks = isRecord(kit.config.hooks) ? kit.config.hooks : {}
           const existing = hooks["build:config"]
