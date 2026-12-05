@@ -322,7 +322,7 @@ describe("ViteHub MCP at /mcp/account", () => {
     expect(listed).not.toHaveProperty("reference")
 
     const beforeWrites = appCalls.length
-    for (const operation of ["kv.del", "kv.set", "blob.put", "content.advance"]) {
+    for (const operation of ["kv.del", "kv.set", "blob.put", "content.advance", "content.publish", "content.remove", "content.restore"]) {
       const refused = await call("run_operation", { confirm: true, id, operation }, tokens.bob)
       expect(refused.body!.result).toMatchObject({ content: [{ text: expect.stringContaining("run_destructive_operation with confirm: true") }], isError: true })
     }
@@ -332,7 +332,7 @@ describe("ViteHub MCP at /mcp/account", () => {
     }
     expect(appCalls).toHaveLength(beforeWrites)
 
-    for (const operation of ["comments.reply", "comments.resolve"]) {
+    for (const operation of ["comments.reply", "comments.resolve", "content.save"]) {
       const result = await call("run_operation", { id, operation }, tokens.bob)
       expect(result.body!.result.isError).toBe(false)
     }

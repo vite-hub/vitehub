@@ -290,9 +290,18 @@ export function operationCall(operation: Pick<AnyOperation, "kind" | "readOnlyWh
   return { kind: operation.kind, readOnly: operation.readOnlyWhen?.(input as never) === true }
 }
 
+/**
+ * The writes that MCP runs without a confirmation. Comment replies and resolves only touch Console comments. A Content
+ * save only writes the draft, never the published version, and `content.save` requires `ifDigest` on MCP, so a stale
+ * write fails. `content.restore` is not here: its `ifDigest` is optional.
+ */
+export const promptFreeMcpWrites = ["comments.reply", "comments.resolve", "content.save"] as const
+
 export function isPromptFreeMcpWrite(name: string): boolean {
-  return name === "comments.reply" || name === "comments.resolve"
+  return (promptFreeMcpWrites as readonly string[]).includes(name)
 }
+
+export const promptFreeMcpWriteList = promptFreeMcpWrites.join(", ").replace(/, ([^,]+)$/, " or $1")
 
 function text(value: unknown): string | undefined {
   return String(value) === value && value ? value : undefined
