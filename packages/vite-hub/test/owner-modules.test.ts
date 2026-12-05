@@ -15,14 +15,31 @@ vi.mock("../src/internal/optional-owners.ts", async importOriginal => ({
 
 beforeEach(() => vi.mocked(assertFeaturePackages).mockClear())
 
-it.each(["cts", "cjs"])("checks Content and all implicit CMS owners through a relative re-export in content.%s", async (extension) => {
+it.each(["cts", "cjs"])("checks Content and all default store owners through a relative re-export in content.%s", async (extension) => {
   const root = await mkdtemp(join(tmpdir(), "vitehub-optional-cms-"))
   try {
     await mkdir(join(root, "server"))
     await writeFile(join(root, `server/content.${extension}`), 'export { default } from "./definition"\n')
-    await writeFile(join(root, "server/definition.ts"), 'import { cms } from "vite-hub/cms"\nexport default { extends: cms }\n')
+    await writeFile(join(root, "server/definition.ts"), 'import { defineContent } from "vite-hub/content"\nexport default defineContent({ collections: {} })\n')
     await resolveConfig({ configFile: false, root, plugins: [optionalOwnerEntriesPlugin()] }, "build")
     expect(assertFeaturePackages).toHaveBeenLastCalledWith(["content", "cms", "database", "workspace"], {}, false)
+  }
+  finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+it.each([
+  ["collections with their own workspace", "defineContent({ collections: {}, workspace: \"site\" })"],
+  ["a spread that hides collections", "defineContent({ ...shared })"],
+  ["no collections", "defineContent({})"],
+])("checks only Content for %s", async (_name, call) => {
+  const root = await mkdtemp(join(tmpdir(), "vitehub-optional-store-"))
+  try {
+    await mkdir(join(root, "server"))
+    await writeFile(join(root, "server/content.ts"), `import { defineContent } from "vite-hub/content"\nconst shared = {}\nexport default ${call}\n`)
+    await resolveConfig({ configFile: false, root, plugins: [optionalOwnerEntriesPlugin()] }, "build")
+    expect(assertFeaturePackages).toHaveBeenLastCalledWith(["content"], {}, false)
   }
   finally {
     await rm(root, { recursive: true, force: true })

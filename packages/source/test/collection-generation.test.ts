@@ -141,7 +141,6 @@ it("skips the Content route for defineContent({ route: false, ... })", async () 
   const generated = await generatedRoutes({
     "server/content.ts": [
       "import { defineContent, documents, image, optional, type DocumentComponent } from 'vite-hub/content'",
-      "import cms from 'vite-hub/cms'",
       "import { guideFields, guidePath } from '../shared/guide'",
       "import { isEditor } from './utils/editors'",
       "",
@@ -150,7 +149,6 @@ it("skips the Content route for defineContent({ route: false, ... })", async () 
       "",
       "export default defineContent({",
       "  route: false,",
-      "  extends: cms,",
       "  collections: {",
       "    en: documents({ path: 'content/en/**/*.md', fields, components, label: 'English', url: ({ id }) => guidePath(id) }),",
       "    es: documents({ path: 'content/es/**/*.md', fields, components, label: 'Español', url: ({ id }) => `/es${guidePath(id)}` }),",

@@ -53,7 +53,7 @@ async function plannedCloudflareResources(root: string, pluginOptions: PluginOpt
   }
 }
 
-describe("Content cms preset on libSQL", () => {
+describe("Content default store on libSQL", () => {
   it("generates the history tables, then saves, publishes, and reads in dev and in a build", async () => {
     const root = await project()
     const appPlugins = plugins(root)
@@ -104,12 +104,12 @@ describe("Content cms preset on libSQL", () => {
   it("names the setting to change when a required feature is off", async () => {
     const root = await project()
     await expect(resolveConfig(serverBuild(root, plugins(root, { workspace: false })), "build"))
-      .rejects.toThrow("uses the Content cms preset: it needs workspace enabled. Set vitehub({ workspace: true }) in your Vite config.")
+      .rejects.toThrow("stores its collections in the default store: it needs workspace enabled. Set vitehub({ workspace: true }) in your Vite config.")
     await expect(resolveConfig(serverBuild(root, plugins(root, { blob: false })), "build"))
-      .rejects.toThrow("uses the Content cms preset: it needs blob enabled. Set vitehub({ blob: true }) in your Vite config.")
+      .rejects.toThrow("stores its collections in the default store: it needs blob enabled. Set vitehub({ blob: true }) in your Vite config.")
   }, 60_000)
 
-  it("fails when the Database choice is ambiguous and names the preset option", async () => {
+  it("fails when the Database choice is ambiguous and names the store option", async () => {
     const root = await project({
       "server/databases/default.ts": "",
       "server/databases/blog/index.ts": "import { defineDatabase } from 'vite-hub/database'\nexport default defineDatabase({ name: 'blog', schema: {} })\n",
@@ -117,11 +117,11 @@ describe("Content cms preset on libSQL", () => {
     })
     await rm(join(root, "server/databases/default.ts"))
     await expect(resolveConfig(serverBuild(root, plugins(root)), "build"))
-      .rejects.toThrow("it needs one Database, but the app has several and none is named \"default\": \"audit\", \"blog\". Choose one with extends: [cms, { database: \"audit\" }].")
+      .rejects.toThrow("it needs one Database, but the app has several and none is named \"default\": \"audit\", \"blog\". Choose one with store: { database: \"audit\" }.")
   }, 60_000)
 })
 
-describe("Content cms preset with only server/content.ts", () => {
+describe("Content default store with only server/content.ts", () => {
   it("plans the same Cloudflare resources as the explicit setup", async () => {
     const zeroConfig = await createProject({
       "package.json": JSON.stringify({ name: "content-cms-zero-config", private: true, type: "module" }),
@@ -147,10 +147,10 @@ describe("Content cms preset with only server/content.ts", () => {
       "server/content.ts": contentDefinition,
     })
     await expect(resolveConfig(serverBuild(root, vitehub({ host: "node", env: false, workspace: false })), "build"))
-      .rejects.toThrow("uses the Content cms preset: it needs workspace enabled. Set vitehub({ workspace: true }) in your Vite config.")
+      .rejects.toThrow("stores its collections in the default store: it needs workspace enabled. Set vitehub({ workspace: true }) in your Vite config.")
   }, 60_000)
 
-  it("leaves apps without the preset unchanged", async () => {
+  it("leaves apps without the default store unchanged", async () => {
     const root = await createProject({
       "package.json": JSON.stringify({ name: "content-plain", private: true, type: "module" }),
     })

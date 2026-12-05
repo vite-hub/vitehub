@@ -301,13 +301,11 @@ export default defineAgent({
       dir: "server",
       file: () => "server/content.ts",
       named: false,
-      template: () => `import { cms } from "vite-hub/cms"
-import { defineContent } from "vite-hub/content"
+      template: () => `import { defineContent } from "vite-hub/content"
 import { documents } from "vite-hub/content/collections"
 import { z } from "zod"
 
 export default defineContent({
-  extends: cms,
   collections: {
     posts: documents({
       path: "posts/**/*.md",
@@ -322,12 +320,12 @@ export default defineContent({
     },
     docs: "/docs/content/get-started",
     enabledByDiscovery: sourceFiles("content"),
-    hosts: everywhere("database", "Database", "Content with the CMS preset works where Database and Blob both work. Its Workspace keeps files in Blob and refs in the Database."),
+    hosts: everywhere("database", "Database", "Content with the default store works where Database and Blob both work. Its Workspace keeps files in Blob and refs in the Database."),
     id: "content",
     implies: [{ feature: "database" }, { feature: "workspace" }, { feature: "blob" }],
     nextSteps: ["Run `vitehub database generate` to write the migration for the Content tables. The dev server applies it on start."],
     packages: ["@vite-hub/content", "@vite-hub/cms", "zod"],
-    summary: "Editable Markdown documents in `server/content.ts`, with drafts, publishing, and the CMS preset.",
+    summary: "Editable Markdown documents in `server/content.ts`, with drafts and publishing.",
     title: "Content",
   }),
   database: feature({

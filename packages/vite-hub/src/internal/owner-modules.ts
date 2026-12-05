@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 
 import { resolveViteHubProjectRoot, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
+import { isRecord } from "@vite-hub/internal/object"
 import { findContentEntry } from "@vite-hub/source/vite"
 import { parseAst } from "vite"
 
@@ -128,14 +129,32 @@ export function hasWebhooksDirectory(projectRoot: string, serverDirs: readonly s
   return (serverDirs ?? ["server"]).some(directory => existsSync(resolve(projectRoot, directory, "webhooks")))
 }
 
-function importsCmsPreset(file: string, seen = new Set<string>()): boolean {
+function keyName(property: unknown): string | undefined {
+  if (!isRecord(property) || property.type !== "Property" || !isRecord(property.key)) return
+  const key = property.key
+  return key.type === "Identifier" ? String(key.name) : key.type === "Literal" ? String(key.value) : undefined
+}
+
+function callsDefineContentWithStore(node: unknown): boolean {
+  if (Array.isArray(node)) return node.some(callsDefineContentWithStore)
+  if (!isRecord(node)) return false
+  if (node.type === "CallExpression" && isRecord(node.callee) && node.callee.type === "Identifier" && node.callee.name === "defineContent" && Array.isArray(node.arguments)) {
+    const options = node.arguments[0]
+    if (isRecord(options) && options.type === "ObjectExpression" && Array.isArray(options.properties)) {
+      const keys = options.properties.map(keyName)
+      if (keys.includes("collections") && !keys.includes("workspace")) return true
+    }
+  }
+  return Object.values(node).some(callsDefineContentWithStore)
+}
+
+function usesDefaultContentStore(file: string, seen = new Set<string>()): boolean {
   if (seen.has(file)) return false
   seen.add(file)
   const source = readFileSync(file, "utf8")
   const program = parseAst(source, { lang: /\.[cm]?tsx$/.test(file) ? "tsx" : /\.[cm]?jsx$/.test(file) ? "jsx" : /\.[cm]?ts$/.test(file) ? "ts" : "js" })
+  if (callsDefineContentWithStore(program.body)) return true
   for (const statement of program.body) {
-    if (statement.type === "ImportDeclaration" && statement.importKind !== "type"
-      && ["@vite-hub/cms", "vite-hub/cms"].includes(statement.source.value)) return true
     if (statement.type !== "ExportAllDeclaration" && statement.type !== "ExportNamedDeclaration") continue
     if (!statement.source?.value.startsWith(".")) continue
     if (statement.type === "ExportNamedDeclaration" && !statement.specifiers.some(specifier =>
@@ -144,15 +163,16 @@ function importsCmsPreset(file: string, seen = new Set<string>()): boolean {
     const base = resolve(dirname(file), statement.source.value)
     const extensions = [".ts", ".tsx", ".js", ".jsx", ".mts", ".cts", ".mjs", ".cjs"]
     const target = [base, ...extensions.map(ext => `${base}${ext}`), ...extensions.map(ext => join(base, `index${ext}`))].find(candidate => existsSync(candidate))
-    if (target && importsCmsPreset(target, seen)) return true
+    if (target && usesDefaultContentStore(target, seen)) return true
   }
   return false
 }
 
 /**
- * Comments, Forms, Sync, Webhooks, Content, and the `cms` preset are on when the app has `server/comments.ts`,
- * `server/forms/`, `server/sync/`, `server/webhooks/`, or `server/content.ts`. This plugin fails the build when such a file
- * exists but its package is not installed.
+ * Comments, Forms, Sync, Webhooks, and Content are on when the app has `server/comments.ts`, `server/forms/`,
+ * `server/sync/`, `server/webhooks/`, or `server/content.ts`. A `server/content.ts` whose `defineContent()` has
+ * `collections` and no `workspace` also needs `@vite-hub/cms`, which adds the default store. This plugin fails the build
+ * when such a file exists but its package is not installed.
  */
 export function optionalOwnerEntriesPlugin(options: { database?: boolean } = {}): Plugin {
   return {
@@ -172,7 +192,7 @@ export function optionalOwnerEntriesPlugin(options: { database?: boolean } = {})
       if (hasSyncDirectory(projectRoot, serverDirs)) features.push("sync", "database")
       if (hasWebhooksDirectory(projectRoot, serverDirs)) features.push("webhooks")
       if (content) features.push("content")
-      if (content && importsCmsPreset(content)) features.push("cms", "database", "workspace")
+      if (content && usesDefaultContentStore(content)) features.push("cms", "database", "workspace")
       assertFeaturePackages([...new Set(features)], {}, false)
     },
   }

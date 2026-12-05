@@ -11,7 +11,7 @@ import { ownerModules } from "./owner-modules.ts"
 
 import type { ConfigEnv, Plugin, PluginOption, UserConfig } from "vite"
 
-interface CmsPresetFeatureOptions {
+interface CmsStoreFeatureOptions {
   auth?: unknown
   blob?: unknown
   comments?: unknown
@@ -20,7 +20,7 @@ interface CmsPresetFeatureOptions {
   workspace?: unknown
 }
 
-type CmsPresetConfig = UserConfig & {
+type CmsStoreConfig = UserConfig & {
   [VITEHUB_PROJECT_ROOT]?: string
   [VITEHUB_SERVER_DIRS]?: string[]
   [VITEHUB_NUXT_AUTH_DISCOVERY]?: ReturnType<typeof resolveNuxtAuthDiscovery>
@@ -66,7 +66,7 @@ function usesGitHubSources(project: { projectRoot: string, serverDirs?: readonly
   return ownerModules.contentVite?.usesGitHubSources(project, parseAst) ?? false
 }
 
-function projectOf(config: CmsPresetConfig) {
+function projectOf(config: CmsStoreConfig) {
   const viteRoot = resolve(config.root ?? process.cwd())
   const projectRoot = config[VITEHUB_PROJECT_ROOT]
     ? resolve(config[VITEHUB_PROJECT_ROOT])
@@ -76,45 +76,45 @@ function projectOf(config: CmsPresetConfig) {
 
 const resolvedFeatureOptions = new WeakSet<object>()
 
-function withCmsPresetFeatures<T extends CmsPresetFeatureOptions>(options: T, store: "blob-database" | "github"): T {
+function withCmsStoreFeatures<T extends CmsStoreFeatureOptions>(options: T, store: "blob-database" | "github"): T {
   return { ...options, blob: options.blob ?? (store === "blob-database" ? true : undefined), database: options.database ?? true, workspace: options.workspace ?? true }
 }
 
-function hasUnsetCmsPresetFeature(options: CmsPresetFeatureOptions): boolean {
+function hasUnsetCmsStoreFeature(options: CmsStoreFeatureOptions): boolean {
   return options.blob === undefined || options.database === undefined || options.workspace === undefined
 }
 
 /**
- * Turn on the `cms` preset features for a known project root, as the Nuxt module does before it installs features.
- * It also turns on `kv` when it is unset and `server/content.ts` imports `github()`. Pass the final options to `markCmsPresetFeaturesResolved()` so `vitehub()` builds one plugin list.
+ * Turn on the features of the default Content store for a known project root, as the Nuxt module does before it installs features.
+ * It also turns on `kv` when it is unset and `server/content.ts` imports `github()`. Pass the final options to `markCmsStoreFeaturesResolved()` so `vitehub()` builds one plugin list.
  */
-export function resolveCmsPresetFeatures<T extends CmsPresetFeatureOptions>(options: T, project: DiscoveryProject): T {
+export function resolveCmsStoreFeatures<T extends CmsStoreFeatureOptions>(options: T, project: DiscoveryProject): T {
   const resolved = resolveStorageFeatures(options, project)
   return resolved.kv === undefined && ownerModules.kvVite && usesGitHubSources(project) ? { ...resolved, kv: true } : resolved
 }
 
-function resolveStorageFeatures<T extends CmsPresetFeatureOptions>(options: T, project: Parameters<typeof resolveCmsPresetFeatures>[1]): T {
-  const store = hasUnsetCmsPresetFeature(options) ? cmsStore(project) : undefined
-  if (store) return withCmsPresetFeatures(options, store)
+function resolveStorageFeatures<T extends CmsStoreFeatureOptions>(options: T, project: Parameters<typeof resolveCmsStoreFeatures>[1]): T {
+  const store = hasUnsetCmsStoreFeature(options) ? cmsStore(project) : undefined
+  if (store) return withCmsStoreFeatures(options, store)
   if (options.database !== undefined) return options
   return (options.comments !== false && (options.comments || usesComments(project))) || usesForms(project) || usesSync(project) || usesAuthDatabase(options.auth, project) ? { ...options, database: true } : options
 }
 
 /**
- * Marks options whose `cms` preset features and Definition features are resolved, so `vitehub()` does not resolve them
+ * Marks options whose default Content store features and Definition features are resolved, so `vitehub()` does not resolve them
  * again.
  */
-export function markCmsPresetFeaturesResolved<T extends CmsPresetFeatureOptions>(options: T): T {
+export function markCmsStoreFeaturesResolved<T extends CmsStoreFeatureOptions>(options: T): T {
   resolvedFeatureOptions.add(options)
   return options
 }
 
-/** Whether a framework integration resolved the features of these options with `markCmsPresetFeaturesResolved()`. */
+/** Whether a framework integration resolved the features of these options with `markCmsStoreFeaturesResolved()`. */
 export function featureOptionsResolved(options: object): boolean {
   return resolvedFeatureOptions.has(options)
 }
 
-function selectedCmsPresetStore(config: CmsPresetConfig): "blob-database" | "github" | undefined {
+function selectedCmsStoreStore(config: CmsStoreConfig): "blob-database" | "github" | undefined {
   return cmsStore(projectOf(config))
 }
 
@@ -134,7 +134,7 @@ function pluginKey(plugin: Plugin, seen: Map<string, number>): string {
   return `${plugin.name}\u0000${index}`
 }
 
-type SelectVariant = (config: CmsPresetConfig, env: ConfigEnv) => boolean
+type SelectVariant = (config: CmsStoreConfig, env: ConfigEnv) => boolean
 
 const integratedDatabasePlugins = new WeakSet<Plugin>()
 const databasePluginName = "@vite-hub/database/vite"
@@ -151,12 +151,12 @@ function applyWhen(option: unknown, when: SelectVariant): unknown {
   return option
 }
 
-function selectsDatabaseOwner(config: CmsPresetConfig, options: CmsPresetFeatureOptions): boolean {
+function selectsDatabaseOwner(config: CmsStoreConfig, options: CmsStoreFeatureOptions): boolean {
   const project = projectOf(config)
   return (options.comments !== false && usesComments(project)) || usesForms(project) || usesSync(project) || usesAuthDatabase(options.auth, project)
 }
 
-function selectsDatabaseDefinition(config: CmsPresetConfig): boolean {
+function selectsDatabaseDefinition(config: CmsStoreConfig): boolean {
   const root = resolve(config.root ?? process.cwd())
   const directory = (config[VITEHUB_SERVER_DIRS] ?? [resolve(root, "server")])
     .map(server => resolve(server, "databases"))
@@ -166,7 +166,7 @@ function selectsDatabaseDefinition(config: CmsPresetConfig): boolean {
   return true
 }
 
-export function withAuthDefinitionPlugins<T extends CmsPresetFeatureOptions>(options: T, create: (options: T) => PluginOption[]): PluginOption[] {
+export function withAuthDefinitionPlugins<T extends CmsStoreFeatureOptions>(options: T, create: (options: T) => PluginOption[]): PluginOption[] {
   let withAuth: unknown[]
   try {
     withAuth = flattenPluginOptions(create({ ...options, auth: true }), [])
@@ -244,15 +244,15 @@ function composeVariants(plain: unknown[], alt: unknown[], selects: SelectVarian
 }
 
 /**
- * Builds the plugin list for `options`. When `database`, `blob`, or `workspace` is unset, the `cms` preset in
- * `server/content.ts` turns it on. When `database` is unset, Database Definitions, `authDatabase()`, Comments, Forms, or Sync turn it on.
+ * Builds the plugin list for `options`. When `database`, `blob`, or `workspace` is unset, the default store of
+ * `server/content.ts` (`defineContent()` with `collections` and no `workspace`) turns it on. When `database` is unset, Database Definitions, `authDatabase()`, Comments, Forms, or Sync turn it on.
  * When `kv` is unset, a `github()` Source in `server/content.ts` turns it on. The project root is known
  * only once Vite filters plugins, so each build of the list is merged into one that Vite filters, as `composeVariants()`
  * does. An explicit `false` is never overridden.
  */
-export function withCmsPresetPlugins<T extends CmsPresetFeatureOptions>(options: T, createPlain: (options: T) => PluginOption[]): PluginOption[] {
+export function withCmsStorePlugins<T extends CmsStoreFeatureOptions>(options: T, createPlain: (options: T) => PluginOption[]): PluginOption[] {
   if (resolvedFeatureOptions.has(options)) return createPlain(options)
-  return [...integratedPlugins(flattenPluginOptions(composeCmsPresetPlugins(options, createPlain), [])), databaseOwnerGuard()]
+  return [...integratedPlugins(flattenPluginOptions(composeCmsStorePlugins(options, createPlain), [])), databaseOwnerGuard()]
 }
 
 function databaseOwnerGuard(): Plugin {
@@ -273,9 +273,9 @@ function databaseOwnerGuard(): Plugin {
   }
 }
 
-function composeCmsPresetPlugins<T extends CmsPresetFeatureOptions>(options: T, createPlain: (options: T) => PluginOption[]): unknown[] {
+function composeCmsStorePlugins<T extends CmsStoreFeatureOptions>(options: T, createPlain: (options: T) => PluginOption[]): unknown[] {
   const create = (variant: T) => withContentKVPlugins(variant, createPlain)
-  const cmsUnset = hasUnsetCmsPresetFeature(options)
+  const cmsUnset = hasUnsetCmsStoreFeature(options)
   const databaseUnset = options.database === undefined
   if (!cmsUnset && !databaseUnset) return flattenPluginOptions(create(options), [])
   const attempt = (variant: T): unknown[] | { error: unknown } => {
@@ -286,23 +286,23 @@ function composeCmsPresetPlugins<T extends CmsPresetFeatureOptions>(options: T, 
       return { error }
     }
   }
-  const failing = (error: unknown): unknown[] => [{ name: "vite-hub/cms-preset-features", apply: () => { throw error } }]
-  const blob = cmsUnset ? attempt(withCmsPresetFeatures(options, "blob-database")) : undefined
-  const github = cmsUnset ? attempt(withCmsPresetFeatures(options, "github")) : undefined
+  const failing = (error: unknown): unknown[] => [{ name: "vite-hub/cms-store-features", apply: () => { throw error } }]
+  const blob = cmsUnset ? attempt(withCmsStoreFeatures(options, "blob-database")) : undefined
+  const github = cmsUnset ? attempt(withCmsStoreFeatures(options, "github")) : undefined
   const database = databaseUnset ? attempt({ ...options, database: true }) : undefined
   let merged = flattenPluginOptions(create(options), [])
   if (database) {
     const discovery = new WeakMap<ConfigEnv, boolean>()
     merged = composeVariants(merged, "error" in database ? failing(database.error) : database, (config, env) => {
-      if (cmsUnset && selectedCmsPresetStore(config)) return false
+      if (cmsUnset && selectedCmsStoreStore(config)) return false
       if (selectsDatabaseOwner(config, options)) return true
       const selected = discovery.get(env) ?? selectsDatabaseDefinition(config)
       discovery.set(env, selected)
       return selected
     })
   }
-  if (blob) merged = composeVariants(merged, "error" in blob ? failing(blob.error) : blob, config => selectedCmsPresetStore(config) === "blob-database")
-  if (github) merged = composeVariants(merged, "error" in github ? failing(github.error) : github, config => selectedCmsPresetStore(config) === "github")
+  if (blob) merged = composeVariants(merged, "error" in blob ? failing(blob.error) : blob, config => selectedCmsStoreStore(config) === "blob-database")
+  if (github) merged = composeVariants(merged, "error" in github ? failing(github.error) : github, config => selectedCmsStoreStore(config) === "github")
   return merged
 }
 
@@ -312,7 +312,7 @@ function integratedPlugins(plugins: unknown[]): PluginOption[] {
   return plugins as PluginOption[]
 }
 
-function withContentKVPlugins<T extends CmsPresetFeatureOptions>(options: T, create: (options: T) => PluginOption[]): PluginOption[] {
+function withContentKVPlugins<T extends CmsStoreFeatureOptions>(options: T, create: (options: T) => PluginOption[]): PluginOption[] {
   if (options.kv !== undefined || !ownerModules.contentVite || !ownerModules.kvVite) return create(options)
   let withKV: unknown[]
   try {

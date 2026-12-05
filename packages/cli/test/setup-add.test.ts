@@ -16,13 +16,11 @@ import type { SetupAddPlan, SetupError, SetupMissing, SetupStatus } from "../src
 
 const docsHosts = fileURLToPath(new URL("../../../fixtures/docs-hosts/", import.meta.url))
 
-const contentStarter = `import { cms } from "vite-hub/cms"
-import { defineContent } from "vite-hub/content"
+const contentStarter = `import { defineContent } from "vite-hub/content"
 import { documents } from "vite-hub/content/collections"
 import { z } from "zod"
 
 export default defineContent({
-  extends: cms,
   collections: {
     posts: documents({
       path: "posts/**/*.md",
