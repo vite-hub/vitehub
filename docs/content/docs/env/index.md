@@ -39,35 +39,6 @@ export default defineNuxtConfig({
 })
 ```
 :::
-:::framework{name="Nitro"}
-```ts [vite.config.ts]
-import { nitro } from 'nitro/vite'
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-import { env } from 'vite-hub/env'
-
-export default defineConfig({
-  plugins: [vitehub({
-    env: {
-      // Safe to show in the browser
-      public: {
-        appName: env({ default: 'Acme' }),
-      },
-      // Only server code can read these
-      server: {
-        github: {
-          token: env({
-            secret: true,
-            source: env.source('GITHUB_TOKEN'),
-          }),
-        },
-        dryRun: env.boolean({ default: true }),
-      },
-    },
-  }), nitro()],
-})
-```
-:::
 :::framework{name="Vite"}
 ```ts [vite.config.ts]
 import { defineConfig } from 'vite'
@@ -106,7 +77,7 @@ document.title = appName
 ```
 
 ```ts [server/api/issues.get.ts]
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import { useServerEnv } from 'vite-hub/env'
 
 export default defineEventHandler(async () => {
@@ -123,7 +94,7 @@ export default defineEventHandler(async () => {
 ```
 
 ```ts [server/api/publish.post.ts]
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import { useServerEnv } from 'vite-hub/env'
 
 export default defineEventHandler(() => {

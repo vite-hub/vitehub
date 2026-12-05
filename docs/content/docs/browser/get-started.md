@@ -40,21 +40,6 @@ export default defineNuxtConfig({
 ```
 ::::
 
-::::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { nitro } from 'nitro/vite'
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [vitehub({
-    host: 'cloudflare',
-    browser: { remote: true },
-  }), nitro()],
-})
-```
-::::
-
 ::::tabs-item{label="Vite"}
 ```ts [vite.config.ts]
 import { defineConfig } from 'vite'
@@ -102,7 +87,7 @@ export default defineBrowser(async (
 Create `server/api/page-html.post.ts`. This route checks the request body and sends it to the `page-html` task:
 
 ```ts [server/api/page-html.post.ts]
-import { defineEventHandler, readValidatedBody } from 'nitro/h3'
+import { defineEventHandler, readValidatedBody } from 'vite-hub/server'
 import * as v from 'valibot'
 import { runBrowser } from 'vite-hub/browser'
 import { toResponse } from 'vite-hub/runtime'

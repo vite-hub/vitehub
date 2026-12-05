@@ -3,14 +3,19 @@ import { Input, InputGroup } from "@ui-sdk/vue/input";
 import { Menu, MenuCheckboxItem, MenuContent, MenuGroup, MenuGroupLabel, MenuItem, MenuItemIcon, MenuItemIndicator, MenuSeparator, MenuTrigger } from "@ui-sdk/vue/menu";
 import { Tabs, TabsList, TabsTab } from "@ui-sdk/vue/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@ui-sdk/vue/tooltip";
-import { cloneVNode, type Component, computed, defineComponent, h, isVNode, nextTick, onMounted, ref, type PropType, type VNode } from "vue";
+import { cloneVNode, computed, defineComponent, h, isVNode, nextTick, onMounted, ref, type PropType, type VNode } from "vue";
 
 import { useViteHubUIIcons } from "../config.ts";
-import { useUIComponent, type ViteHubUIComponentName } from "../internal/nuxt-ui.ts";
-import { text, UButton, UIcon } from "./stand-ins.ts";
+import { text, ViteHubButton, ViteHubIcon } from "./stand-ins.ts";
 
-const UInput = defineComponent({
-  name: "UInput",
+export { ViteHubButton, ViteHubIcon };
+
+/**
+ * The input: a frame with the `leading` and `trailing` slots around the input. `class` goes to the frame, and
+ * a part's `data-slot` goes to `data-part` of the input, as on `ViteHubButton`.
+ */
+export const ViteHubInput = defineComponent({
+  name: "ViteHubInput",
   inheritAttrs: false,
   props: {
     autofocus: { default: false, type: Boolean },
@@ -52,8 +57,12 @@ function asTrigger(children: VNode[] | undefined, props: Record<string, unknown>
   return cloneVNode(vnode, trigger, true);
 }
 
-const UModal = defineComponent({
-  name: "UModal",
+/**
+ * The dialog: the default slot opens it, and `content` replaces the title, the description, `body`, and
+ * `footer`. `open` with `update:open` controls it. `ui.overlay` and `ui.content` style the backdrop and the dialog.
+ */
+export const ViteHubModal = defineComponent({
+  name: "ViteHubModal",
   inheritAttrs: false,
   props: {
     close: { default: true, type: Boolean },
@@ -66,7 +75,6 @@ const UModal = defineComponent({
   },
   emits: { "update:open": (_open: boolean) => true },
   setup(props, { emit, slots }) {
-    const UIcon = useUIComponent("UIcon");
     const icons = useViteHubUIIcons();
     const inner = ref(false);
     const open = computed(() => props.open ?? inner.value);
@@ -85,7 +93,7 @@ const UModal = defineComponent({
             props.description ? h(DialogDescription, () => props.description) : null,
             slots.body?.({ close }),
             slots.footer ? h("div", { "data-slot": "dialog-footer" }, slots.footer({ close })) : null,
-            props.close ? h(DialogClose, { "aria-label": "Close" }, () => h(UIcon, { name: icons.value.close })) : null,
+            props.close ? h(DialogClose, { "aria-label": "Close" }, () => h(ViteHubIcon, { name: icons.value.close })) : null,
           ]),
     ]);
   },
@@ -93,8 +101,9 @@ const UModal = defineComponent({
 
 interface TabsItem { badge?: string | number | boolean, disabled?: boolean, icon?: string, label?: string, value: string | number }
 
-const UTabs = defineComponent({
-  name: "UTabs",
+/** The tab list, like Nuxt UI's tabs with `content: false`: a tab list from `items`, with `v-model`. */
+export const ViteHubTabs = defineComponent({
+  name: "ViteHubTabs",
   inheritAttrs: false,
   props: {
     content: { default: true, type: Boolean },
@@ -103,7 +112,6 @@ const UTabs = defineComponent({
   },
   emits: { "update:modelValue": (_value: string | number) => true },
   setup(props, { attrs, emit }) {
-    const UIcon = useUIComponent("UIcon");
     return () => {
       const { "aria-label": label, ...root } = attrs;
       return h(Tabs, {
@@ -114,7 +122,7 @@ const UTabs = defineComponent({
           if (item) emit("update:modelValue", item.value);
         },
       }, () => h(TabsList, { "aria-label": text(label) }, () => props.items.map(item => h(TabsTab, { disabled: item.disabled, key: item.value, value: String(item.value) }, () => [
-        item.icon ? h(UIcon, { name: item.icon }) : null,
+        item.icon ? h(ViteHubIcon, { name: item.icon }) : null,
         item.label,
         item.badge === undefined || item.badge === false ? null : h("span", { "data-slot": "tabs-tab-badge" }, item.badge === true ? "" : String(item.badge)),
       ]))));
@@ -124,8 +132,12 @@ const UTabs = defineComponent({
 
 interface MenuEntry { checked?: boolean, description?: string, disabled?: boolean, icon?: string, label?: string, onSelect?: (event: Event) => void, type?: "label" | "separator" | "link" | "checkbox" }
 
-const UDropdownMenu = defineComponent({
-  name: "UDropdownMenu",
+/**
+ * The menu: the default slot opens it, and `items` holds groups of entries, or one group.
+ * `update:open` tells when it opens and closes.
+ */
+export const ViteHubDropdownMenu = defineComponent({
+  name: "ViteHubDropdownMenu",
   inheritAttrs: false,
   props: {
     content: { default: () => ({}), type: Object as PropType<{ align?: "start" | "center" | "end", side?: "top" | "right" | "bottom" | "left", sideOffset?: number }> },
@@ -134,12 +146,11 @@ const UDropdownMenu = defineComponent({
   },
   emits: { "update:open": (_open: boolean) => true },
   setup(props, { emit, slots }) {
-    const UIcon = useUIComponent("UIcon");
     const entry = (item: MenuEntry, index: number, group: number) => {
       if (item.type === "label") return h(MenuGroupLabel, { key: index }, () => item.label);
       if (item.type === "separator") return h(MenuSeparator, { key: index });
       const body = () => [
-        item.icon ? h(MenuItemIcon, () => h(UIcon, { name: item.icon })) : null,
+        item.icon ? h(MenuItemIcon, () => h(ViteHubIcon, { name: item.icon })) : null,
         h("span", item.label),
         item.description ? h("span", { "data-slot": "menu-item-description" }, item.description) : null,
       ];
@@ -169,8 +180,8 @@ const UDropdownMenu = defineComponent({
   },
 });
 
-const UTooltip = defineComponent({
-  name: "UTooltip",
+export const ViteHubTooltip = defineComponent({
+  name: "ViteHubTooltip",
   inheritAttrs: false,
   props: {
     content: { default: () => ({}), type: Object as PropType<{ side?: "top" | "right" | "bottom" | "left", sideOffset?: number }> },
@@ -185,10 +196,3 @@ const UTooltip = defineComponent({
     ]);
   },
 });
-
-/**
- * The components that the parts render by default, on ui-sdk. Load the kit style family for their look. `UIcon` draws
- * the icons that the parts use; to show other icons, such as your own in `createViteHubUI({ icons })`, pass your own
- * `UIcon` to `createViteHubUI({ components })`.
- */
-export const uiSdkComponents: Record<Exclude<ViteHubUIComponentName, `UEditor${string}`>, Component> = { UButton, UDropdownMenu, UIcon, UInput, UModal, UTabs, UTooltip };

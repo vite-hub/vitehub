@@ -141,31 +141,6 @@ export default defineNuxtConfig({
 ```
 :::
 
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { nitro } from 'nitro/vite'
-import { vitehub } from 'vite-hub'
-import { env } from 'vite-hub/env'
-
-export default defineConfig({
-  plugins: [vitehub({
-    env: {
-      server: {
-        auth: {
-          github: {
-            clientId: env({ source: env.source('GITHUB_CLIENT_ID') }),
-            clientSecret: env({ secret: true, source: env.source('GITHUB_CLIENT_SECRET') }),
-          },
-          secret: env({ secret: true, source: env.source('BETTER_AUTH_SECRET') }),
-        },
-      },
-    },
-  }), nitro()],
-})
-```
-:::
-
 :::tabs-item{label="Vite"}
 ```ts [vite.config.ts]
 import { defineConfig } from 'vite'
@@ -531,7 +506,7 @@ Read and write the new columns through the tables of `useDatabase()`. ViteHub ty
 
 ```ts [server/api/settings.get.ts] fragment
 import { eq } from 'drizzle-orm'
-import { defineHandler } from 'nitro/h3'
+import { defineHandler } from 'vite-hub/server'
 import { requireAuth } from 'vite-hub/auth/server'
 import { useDatabase } from 'vite-hub/database'
 
@@ -806,7 +781,7 @@ Better Auth's `oauthProviderClient()` adds `oauth_query` to client requests for 
 MCP clients look for metadata at the origin root, but Better Auth serves issuer metadata only below its base path. `serveMcpOAuthDiscovery(request)` answers `/.well-known/oauth-protected-resource/mcp` (RFC 9728) for each resource, and `/.well-known/oauth-authorization-server/api/auth` and `/.well-known/openid-configuration/api/auth` for the issuer. The bare paths answer too. Other paths return `undefined`:
 
 ```ts [server/middleware/mcp-oauth.ts]
-import { defineHandler } from 'nitro/h3'
+import { defineHandler } from 'vite-hub/server'
 import { serveMcpOAuthDiscovery } from 'vite-hub/auth/mcp'
 
 export default defineHandler(event => serveMcpOAuthDiscovery(event.req, {

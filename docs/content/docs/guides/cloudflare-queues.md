@@ -36,18 +36,6 @@ export default defineNuxtConfig({
 ```
 :::
 
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { nitro } from 'nitro/vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [vitehub({ host: 'cloudflare' }), nitro()],
-})
-```
-:::
-
 :::tabs-item{label="Vite"}
 ```ts [vite.config.ts]
 import { defineConfig } from 'vite'
@@ -82,7 +70,7 @@ Cloudflare can deliver the same message twice. A handler that sends mail or char
 ### Send a job from a route
 
 ```ts [server/api/signup.post.ts]
-import { defineEventHandler, HTTPError, readBody } from 'nitro/h3'
+import { defineEventHandler, HTTPError, readBody } from 'vite-hub/server'
 import { sendQueue } from 'vite-hub/queue'
 
 export default defineEventHandler(async (event) => {

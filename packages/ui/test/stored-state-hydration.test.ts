@@ -4,12 +4,8 @@ import { afterEach, expect, it, vi } from "vitest";
 import { type Component, createSSRApp, defineComponent, h, nextTick } from "vue";
 import { AgentSession } from "../src/components/agent-session.ts";
 import { DeviceFrame } from "../src/components/device-frame.ts";
-import { uiComponentsKey } from "../src/internal/nuxt-ui.ts";
 import { useConnectStore } from "../src/workspace/connect-store.ts";
 import { WorkspacePreview } from "../src/workspace/workspace-preview.ts";
-
-const stub = (name: string) => defineComponent({ name, inheritAttrs: false, setup: (_, { slots }) => () => h("span", { "data-stub": name }, slots.default?.()) });
-const stubs = Object.fromEntries(["UBadge", "UButton", "UDropdownMenu", "UIcon", "UInput", "UModal"].map((name) => [name, stub(name)]));
 
 afterEach(() => {
   localStorage.clear();
@@ -21,7 +17,7 @@ afterEach(() => {
 
 async function hydrate(render: () => ReturnType<typeof h>, stored: () => void) {
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
-  const app = () => createSSRApp({ render }).provide(uiComponentsKey, stubs);
+  const app = () => createSSRApp({ render });
   const html = await renderToString(app());
   stored();
   const container = document.createElement("div");

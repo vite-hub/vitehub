@@ -37,21 +37,6 @@ export default defineNuxtConfig({
 `useStoredData()`, `useStoredFetch()`, `setDeviceAccount()`, `clearDevice()`, and `inspectDevice()` are auto-imported.
 ::::
 
-::::tabs-item{label="Nitro"}
-Await `openDevice()` before the app mounts, so the first render can show the stored answers:
-
-```ts [src/main.ts]
-import { createApp } from 'vue'
-import { openDevice } from 'vite-hub/device'
-import App from './App.vue'
-
-await openDevice({ version: '1' })
-createApp(App).mount('#app')
-```
-
-With server rendering, also await `openDevice()` before `app.mount()`. A component that hydrates server HTML renders what the server rendered first, then shows the stored answers when it mounts.
-::::
-
 ::::tabs-item{label="Vite"}
 Await `openDevice()` before the app mounts, so the first render can show the stored answers:
 

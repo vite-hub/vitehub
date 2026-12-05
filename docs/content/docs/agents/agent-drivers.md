@@ -97,29 +97,6 @@ export default defineNuxtConfig({
 ```
 :::
 
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-import { nitro } from 'nitro/vite'
-
-export default defineConfig({
-  plugins: [
-    vitehub({
-      agent: {
-        models: {
-          emulate: {
-            rules: [{ id: 'greet', match: { textContains: 'hello' }, reply: [{ type: 'text', text: 'Hello from the seeded rule.' }] }],
-          },
-        },
-      },
-    }),
-    nitro(),
-  ],
-})
-```
-:::
-
 :::tabs-item{label="Vite"}
 ```ts [vite.config.ts]
 import { defineConfig } from 'vite'
@@ -229,25 +206,6 @@ export default defineNuxtConfig({
       },
     },
   },
-})
-```
-:::
-
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { nitro } from 'nitro/vite'
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-import { env } from 'vite-hub/env'
-
-export default defineConfig({
-  plugins: [vitehub({
-    env: {
-      server: {
-        codexAuthJson: env({ secret: true, source: env.source('CODEX_AUTH_JSON') }),
-      },
-    },
-  }), nitro()],
 })
 ```
 :::
@@ -968,25 +926,6 @@ export default defineNuxtConfig({
       },
     },
   },
-})
-```
-:::
-
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { nitro } from 'nitro/vite'
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-import { env } from 'vite-hub/env'
-
-export default defineConfig({
-  plugins: [vitehub({
-    env: {
-      server: {
-        labeller: { labels: env({ default: 'invoice,receipt,none' }) },
-      },
-    },
-  }), nitro()],
 })
 ```
 :::

@@ -38,21 +38,6 @@ export default defineNuxtConfig({
 ```
 :::
 
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { nitro } from 'nitro/vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [
-    vitehub({ queue: true, database: true }),
-    nitro(),
-  ],
-})
-```
-:::
-
 :::tabs-item{label="Vite"}
 ```ts [vite.config.ts]
 import { defineConfig } from 'vite'
@@ -103,7 +88,7 @@ vitehub database migrate
 Add the receiver route. [`verifyWebhook()`](/docs/env/webhooks) checks the `x-hub-signature-256` header with the same secret, `TEAM_WEBHOOK_SECRET`:
 
 ```ts [server/api/hooks/team.post.ts]
-import { defineEventHandler, HTTPError } from 'nitro/h3'
+import { defineEventHandler, HTTPError } from 'vite-hub/server'
 import { verifyWebhook } from 'vite-hub/env'
 
 export default defineEventHandler(async (event) => {
@@ -123,7 +108,7 @@ export default defineEventHandler(async (event) => {
 Call `sendWebhook()` from server code. ViteHub types the `'team'` name from the files in `server/webhooks/`:
 
 ```ts [server/api/ping.post.ts]
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import { sendWebhook } from 'vite-hub/webhooks'
 
 export default defineEventHandler(async () => {

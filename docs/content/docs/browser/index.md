@@ -40,7 +40,7 @@ export default defineBrowser(async (
 ```
 
 ```ts [server/api/page-html.post.ts]
-import { defineEventHandler, readValidatedBody } from 'nitro/h3'
+import { defineEventHandler, readValidatedBody } from 'vite-hub/server'
 import * as v from 'valibot'
 import { runBrowser } from 'vite-hub/browser'
 import { toResponse } from 'vite-hub/runtime'
@@ -55,7 +55,7 @@ export default defineEventHandler(async (event) => {
 ```
 
 ```ts [server/api/screenshot.get.ts]
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import {
   runBrowserAction,
 } from 'vite-hub/browser'
@@ -76,21 +76,6 @@ export default defineEventHandler(() => {
 export default defineNuxtConfig({
   modules: ['vite-hub/nuxt'],
   vitehub: { host: 'cloudflare', browser: true },
-})
-```
-:::
-:::framework{name="Nitro"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { nitro } from 'nitro/vite'
-import { vitehub } from 'vite-hub'
-
-// Adds the Cloudflare browser setting for you
-export default defineConfig({
-  plugins: [
-    vitehub({ host: 'cloudflare', browser: true }),
-    nitro(),
-  ],
 })
 ```
 :::

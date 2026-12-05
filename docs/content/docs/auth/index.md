@@ -28,7 +28,7 @@ export default defineAuth({
 ```
 
 ```ts [server/api/profile.get.ts]
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import { withAuth } from 'vite-hub/auth/server'
 
 // Runs only when the user is signed in
@@ -60,20 +60,6 @@ const { loggedIn, user, signOut } = useUserSession()
 export default defineNuxtConfig({
   modules: ['vite-hub/nuxt'],
   vitehub: { auth: true },
-})
-```
-:::
-:::framework{name="Nitro"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { nitro } from 'nitro/vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [
-    vitehub({ auth: true }),
-    nitro(),
-  ],
 })
 ```
 :::

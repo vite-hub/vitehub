@@ -1,5 +1,5 @@
 /*
- * The styles of the stand-ins in `nuxt-ui.ts`, for parts in a shadow root without Nuxt UI. Load them after
+ * The styles of the stand-ins in `parts.ts`, for parts in a shadow root. Load them after
  * `@vite-hub/ui/styles.css`. The shadow host sets `color-scheme`, so `Canvas` and `CanvasText`, which the tokens of the
  * UI stylesheet fall back to, follow the page's light or dark scheme. A Nuxt UI app still wins: its `--ui-*` variables
  * reach the shadow root through inheritance.

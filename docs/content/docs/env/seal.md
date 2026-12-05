@@ -39,7 +39,7 @@ export async function readTicket(ticket: string) {
 A cursor tells the next request where the last page stopped. Seal it, so that a client cannot change it to read rows that it must not see:
 
 ```ts [server/api/issues.get.ts]
-import { defineEventHandler, getQuery, HTTPError } from 'nitro/h3'
+import { defineEventHandler, getQuery, HTTPError } from 'vite-hub/server'
 import * as v from 'valibot'
 import { seal, unseal } from 'vite-hub/env'
 
@@ -66,7 +66,7 @@ export default defineEventHandler(async (event) => {
 Seal the cookie value, so that a client cannot write its own cookie. This route unlocks a private diary with a PIN for one week:
 
 ```ts [server/api/unlock.post.ts]
-import { defineEventHandler, HTTPError, readBody, setCookie } from 'nitro/h3'
+import { defineEventHandler, HTTPError, readBody, setCookie } from 'vite-hub/server'
 import { seal } from 'vite-hub/env'
 
 const week = 7 * 24 * 60 * 60
@@ -81,7 +81,7 @@ export default defineEventHandler(async (event) => {
 ```
 
 ```ts [server/middleware/diary.ts]
-import { defineEventHandler, getCookie, HTTPError } from 'nitro/h3'
+import { defineEventHandler, getCookie, HTTPError } from 'vite-hub/server'
 import { unseal } from 'vite-hub/env'
 
 export default defineEventHandler(async (event) => {
@@ -98,7 +98,7 @@ The `ttl` in the sealed value is the real limit. `maxAge` only tells the browser
 Pass `uses` and a `db` to make a link that opens once, or N times, and then is gone, such as an invite or an account recovery link. Pass the same `db` to `unseal()`:
 
 ```ts [server/api/share/[token].get.ts]
-import { defineEventHandler, getRouterParam, HTTPError } from 'nitro/h3'
+import { defineEventHandler, getRouterParam, HTTPError } from 'vite-hub/server'
 import { db } from 'vite-hub/database'
 import { unseal } from 'vite-hub/env'
 

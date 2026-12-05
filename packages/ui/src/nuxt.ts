@@ -10,7 +10,7 @@ import type { ViteHubUIIconOptions, ViteHubUIOptions } from "./config.ts";
 import { componentNames } from "./component-names.ts";
 import { viteHubUIIcons } from "./icons.ts";
 
-export interface ViteHubUINuxtOptions extends Omit<ViteHubUIOptions, "components" | "icons"> {
+export interface ViteHubUINuxtOptions extends Omit<ViteHubUIOptions, "iconComponent" | "icons"> {
   /** Prefix for auto-imported component names, for example `Vh` registers `VhTrace`. Use it when the app has its own `Message` or `Trace`. */
   prefix?: string;
 }

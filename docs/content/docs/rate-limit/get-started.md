@@ -40,18 +40,6 @@ export default defineNuxtConfig({
 ```
 ::::
 
-::::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { nitro } from 'nitro/vite'
-import { vitehub } from 'vite-hub'
-import { defineConfig } from 'vite'
-
-export default defineConfig({
-  plugins: [vitehub({ rateLimit: true }), nitro()],
-})
-```
-::::
-
 ::::tabs-item{label="Vite"}
 ```ts [vite.config.ts]
 import { vitehub } from 'vite-hub'
@@ -74,7 +62,7 @@ To use Rate Limit on another host, see [Hosts](/docs/rate-limit/hosts).
 Create `server/api/image-upload.post.ts` and call `requireRateLimit()` at the top of the handler. You do not need a dedicated folder, file suffix, or module-scope declaration.
 
 ```ts [server/api/image-upload.post.ts]
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import { requireRateLimit } from 'vite-hub/rate-limit'
 
 export default defineEventHandler(async (event) => {

@@ -72,30 +72,6 @@ export default defineNuxtConfig({
 ```
 :::
 
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { nitro } from 'nitro/vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [
-    vitehub({
-      database: true,
-      kv: true,
-      cache: { driver: 'kv' },
-      queue: true,
-      rateLimit: true,
-      realtime: true,
-      schedule: { runtime: { driver: 'process' } },
-      workflow: true,
-    }),
-    nitro(),
-  ],
-})
-```
-:::
-
 :::tabs-item{label="Vite"}
 ```ts [vite.config.ts]
 import { defineConfig } from 'vite'
@@ -314,23 +290,6 @@ export default defineNuxtConfig({
   vitehub: {
     kv: { driver: 'redis', base: 'shop:kv' },
   },
-})
-```
-:::
-
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { nitro } from 'nitro/vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [
-    vitehub({
-      kv: { driver: 'redis', base: 'shop:kv' },
-    }),
-    nitro(),
-  ],
 })
 ```
 :::

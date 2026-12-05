@@ -37,7 +37,7 @@ export default async function count(
 ```
 
 ```ts [server/api/pixels.post.ts]
-import { defineEventHandler, readBody } from 'nitro/h3'
+import { defineEventHandler, readBody } from 'vite-hub/server'
 import { toResponse } from 'vite-hub/runtime'
 import { runSandboxTask } from 'vite-hub/sandbox/task'
 
@@ -67,26 +67,6 @@ export default defineNuxtConfig({
     // Each run starts a Vercel Sandbox
     sandboxTask: true,
   },
-})
-```
-:::
-:::framework{name="Nitro"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { nitro } from 'nitro/vite'
-import { vitehub } from 'vite-hub'
-
-// The Vercel host uses Vercel Sandbox.
-// Use host 'cloudflare' for Cloudflare Sandbox.
-export default defineConfig({
-  plugins: [
-    vitehub({
-      host: 'vercel',
-      // Each run starts a Vercel Sandbox
-      sandboxTask: true,
-    }),
-    nitro(),
-  ],
 })
 ```
 :::

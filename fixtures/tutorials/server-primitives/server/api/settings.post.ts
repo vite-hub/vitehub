@@ -1,4 +1,4 @@
-import { defineEventHandler, readBody } from "nitro/h3"
+import { defineEventHandler, readBody } from "vite-hub/server"
 import { kv } from "vite-hub/kv"
 
 export default defineEventHandler(async (event) => {
