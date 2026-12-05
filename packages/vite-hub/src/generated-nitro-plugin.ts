@@ -13,15 +13,24 @@ async function writeIfChanged(file: string, contents: string): Promise<void> {
   await writeFile(file, contents, "utf8")
 }
 
+type ViteHubUserConfig = UserConfig & { [VITEHUB_PROJECT_ROOT]?: string, nitro?: Record<string, unknown> }
+
+/** What a generated Nitro module can depend on: the Vite command, the user config, and the project root. */
+export interface GeneratedNitroContext {
+  env: ConfigEnv
+  config: ViteHubUserConfig
+  projectRoot: string
+}
+
+type RenderGenerated = (context: GeneratedNitroContext) => string
+
 interface GeneratedNitroPluginOptions {
   position?: "start" | "end"
   types?: (config: UserConfig) => string
   configure?: (nitro: Record<string, unknown>, env: ConfigEnv) => void
-  errorHandler?: () => string
+  errorHandler?: RenderGenerated
   when?: (projectRoot: string) => boolean
 }
-
-type ViteHubUserConfig = UserConfig & { [VITEHUB_PROJECT_ROOT]?: string, nitro?: Record<string, unknown> }
 
 function projectRootOf(config: ViteHubUserConfig): string {
   return typeof config[VITEHUB_PROJECT_ROOT] === "string"
@@ -48,7 +57,7 @@ function registerErrorHandler(config: Record<string, unknown>, file: string, pos
 }
 
 /** Write a Nitro plugin under the `nitro` folder of the generated code root that the process owns, and register it with Nitro. */
-export function generatedNitroPlugin(name: string, file: string, render: () => string, options: GeneratedNitroPluginOptions = {}): Plugin {
+export function generatedNitroPlugin(name: string, file: string, render: RenderGenerated, options: GeneratedNitroPluginOptions = {}): Plugin {
   return {
     name,
     async config(config, env) {
@@ -57,7 +66,8 @@ export function generatedNitroPlugin(name: string, file: string, render: () => s
       const projectRoot = projectRootOf(viteConfig)
       if (options.when && !options.when(projectRoot)) return
       const plugin = resolve(generatedNitroDirectory(viteConfig), file)
-      await writeIfChanged(plugin, render())
+      const context = { env, config: viteConfig, projectRoot }
+      await writeIfChanged(plugin, render(context))
       if (options.types) {
         const declaration = resolve(viteHubGeneratedCodeRoot(projectRoot), "nitro", file.replace(/\.mjs$/, "-types.d.ts"))
         await writeIfChanged(declaration, options.types(config))
@@ -66,7 +76,7 @@ export function generatedNitroPlugin(name: string, file: string, render: () => s
       kit.addPlugin(plugin, options.position)
       if (options.errorHandler) {
         const handler = plugin.replace(/\.mjs$/, "-handler.mjs")
-        await writeIfChanged(handler, options.errorHandler())
+        await writeIfChanged(handler, options.errorHandler(context))
         registerErrorHandler(kit.config, handler, "dev-before-default")
       }
       options.configure?.(kit.config, env)
@@ -75,14 +85,14 @@ export function generatedNitroPlugin(name: string, file: string, render: () => s
   }
 }
 
-export function generatedNitroErrorHandler(name: string, file: string, render: () => string): Plugin {
+export function generatedNitroErrorHandler(name: string, file: string, render: RenderGenerated): Plugin {
   return {
     name,
-    async config(config) {
+    async config(config, env) {
       // SAFETY: ViteHub and Nitro extend Vite's user config with these documented top-level keys.
       const viteConfig = config as ViteHubUserConfig
       const handler = resolve(generatedNitroDirectory(viteConfig), file)
-      await writeIfChanged(handler, render())
+      await writeIfChanged(handler, render({ env, config: viteConfig, projectRoot: projectRootOf(viteConfig) }))
       const kit = createNitroServerKit(viteConfig.nitro)
       registerErrorHandler(kit.config, handler, "first")
       viteConfig.nitro = kit.config
