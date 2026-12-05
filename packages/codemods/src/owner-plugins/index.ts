@@ -2,14 +2,15 @@ import { existsSync } from "node:fs"
 import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 
-import { detectStyle, end, findProperty, keyName, line, listItemRemoval, parseProgram, quoteString, start, walk } from "@vite-hub/internal/ast"
+import { detectStyle, end, findProperty, isReference, keyName, line, listItemRemoval, parseProgram, quoteString, start, walk } from "@vite-hub/internal/ast"
+import { normalizeNitroPreset } from "@vite-hub/internal/deployment"
 import { findOwnerPlugin, vitehubOptionHint } from "@vite-hub/internal/owner-plugins"
 import MagicString from "magic-string"
 
 import packageJson from "../../package.json" with { type: "json" }
 import { readDependencies } from "../shared/detect.ts"
 import { editPackageJson } from "../shared/package-json.ts"
-import { unwrapExpression } from "../shared/nuxt-config.ts"
+import { staticOptionsObject, unwrapExpression } from "../shared/nuxt-config.ts"
 
 import type { ArrayExpression, CallExpression, File, ImportDeclaration, ObjectExpression } from "@babel/types"
 import type { CodeStyle, Node } from "@vite-hub/internal/ast"
@@ -28,8 +29,11 @@ interface Config {
   file: string
   code: string
   program: File
-  imports: Map<string, { name: string, plugin: OwnerPlugin, declaration: ImportDeclaration, specifier: Node }>
   calls: Call[]
+}
+
+function parseConfig(file: string, code: string): File {
+  return parseProgram(code, { typescript: /\.m?ts$/.test(file), createParenthesizedExpressions: true })
 }
 
 async function readConfigs(cwd: string): Promise<Config[]> {
@@ -40,19 +44,19 @@ async function readConfigs(cwd: string): Promise<Config[]> {
     if (!/\bhub[A-Z]/.test(code)) continue
     let program: File
     try {
-      program = parseProgram(code, { typescript: /\.m?ts$/.test(file) })
+      program = parseConfig(file, code)
     }
     catch {
       continue
     }
-    const imports: Config["imports"] = new Map()
+    const imports = new Map<string, { name: string, plugin: OwnerPlugin }>()
     for (const statement of program.program.body) {
       if (statement.type !== "ImportDeclaration" || statement.importKind === "type") continue
       for (const specifier of statement.specifiers) {
         if (specifier.type !== "ImportSpecifier" || specifier.importKind === "type") continue
         const name = keyName(specifier.imported) ?? specifier.local.name
         const plugin = findOwnerPlugin(statement.source.value, name)
-        if (plugin) imports.set(specifier.local.name, { name, plugin, declaration: statement, specifier })
+        if (plugin) imports.set(specifier.local.name, { name, plugin })
       }
     }
     if (!imports.size) continue
@@ -62,34 +66,72 @@ async function readConfigs(cwd: string): Promise<Config[]> {
       const imported = imports.get(node.callee.name)
       if (imported) calls.push({ name: imported.name, plugin: imported.plugin, node })
     })
-    if (calls.length) configs.push({ file, code, program, imports, calls })
+    if (calls.length) configs.push({ file, code, program, calls })
   }
   return configs
 }
 
-function pluginsArray(program: File): ArrayExpression | undefined {
+function configObject(program: File): ObjectExpression | undefined {
   const declaration = program.program.body.find(statement => statement.type === "ExportDefaultDeclaration")
   let value = declaration?.type === "ExportDefaultDeclaration" ? unwrapExpression(declaration.declaration) : undefined
   if (value?.type === "CallExpression" && value.arguments[0]) value = unwrapExpression(value.arguments[0])
-  if (value?.type !== "ObjectExpression") return undefined
-  const plugins = findProperty(value, "plugins")
+  return value?.type === "ObjectExpression" ? value : undefined
+}
+
+function pluginsArray(root: ObjectExpression | undefined): ArrayExpression | undefined {
+  const plugins = root && findProperty(root, "plugins")
   const list = plugins ? unwrapExpression(plugins.value) : undefined
   return list?.type === "ArrayExpression" ? list : undefined
 }
 
-function vitehubCall(program: File, list: ArrayExpression): CallExpression | undefined {
+function pluginBindings(program: File, source: string, name: string): Set<string> {
   const locals = new Set<string>()
   for (const statement of program.program.body) {
-    if (statement.type !== "ImportDeclaration" || statement.source.value !== "vite-hub") continue
+    if (statement.type !== "ImportDeclaration" || statement.source.value !== source || statement.importKind === "type") continue
     for (const specifier of statement.specifiers) {
-      if (specifier.type === "ImportSpecifier" && keyName(specifier.imported) === "vitehub") locals.add(specifier.local.name)
+      if (specifier.type === "ImportSpecifier" && specifier.importKind !== "type" && keyName(specifier.imported) === name) locals.add(specifier.local.name)
     }
   }
-  for (const element of list.elements) {
+  return locals
+}
+
+function vitehubCall(list: ArrayExpression | undefined, locals: Set<string>): CallExpression | undefined {
+  for (const element of list?.elements ?? []) {
     const call = element ? unwrapExpression(element) : undefined
     if (call?.type === "CallExpression" && call.callee.type === "Identifier" && locals.has(call.callee.name)) return call
   }
   return undefined
+}
+
+const presetHosts = new Map([
+  ["cloudflare-module", "cloudflare"],
+  ["deno-server", "deno"],
+  ["netlify", "netlify"],
+  ["node-server", "node"],
+  ["vercel", "vercel"],
+])
+
+function nitroHost(program: File, root: ObjectExpression): string | null | undefined {
+  const configurations: Node[] = []
+  const declaration = findProperty(root, "nitro")
+  if (declaration) configurations.push(declaration.value)
+  const nitroBindings = pluginBindings(program, "nitro/vite", "nitro")
+  walk(program, (node) => {
+    if (node.type === "CallExpression" && node.callee.type === "Identifier" && nitroBindings.has(node.callee.name)) {
+      configurations.push(...node.arguments)
+    }
+  })
+  let host: string | undefined
+  for (const configuration of configurations) {
+    const options = staticOptionsObject(configuration)
+    if (!options) return null
+    const preset = findProperty(options, "preset")?.value
+    if (!preset) continue
+    const candidate = preset.type === "StringLiteral" ? presetHosts.get(normalizeNitroPreset(preset.value)) : undefined
+    if (!candidate || (host && host !== candidate)) return null
+    host = candidate
+  }
+  return host
 }
 
 function option(call: Call, code: string): { property: string | null } | { reason: string } {
@@ -100,6 +142,11 @@ function option(call: Call, code: string): { property: string | null } | { reaso
   }
   const arg = args[0]
   const text = arg ? code.slice(start(arg), end(arg)) : undefined
+  if (name === "hubForms") return { reason: "Automatic Forms activation can require Database even when all forms use `store: false`." }
+  if (name === "hubRateLimit" && arg) {
+    const options = staticOptionsObject(arg)
+    if (!options || findProperty(options, "namespace")) return { reason: "`vitehub()` sets the Rate Limit namespace from the deployment name. Check existing counters before moving these options." }
+  }
   if (!plugin.key) {
     return text === undefined ? { property: null } : { reason: `\`${name}()\` has options, and \`vitehub()\` adds it without options.` }
   }
@@ -113,42 +160,59 @@ function option(call: Call, code: string): { property: string | null } | { reaso
   return { property: arg?.type === "Identifier" && arg.name === plugin.key ? plugin.key : `${plugin.key}: ${text}` }
 }
 
-function removeImports(config: Config, output: MagicString, moved: ReadonlySet<string>): Set<ImportDeclaration> {
-  const removed = new Set<ImportDeclaration>()
-  const stillUsed = new Set(config.calls.filter(call => !moved.has(call.node.callee.type === "Identifier" ? call.node.callee.name : "")).map(call => call.name))
+function removeImports(code: string, program: File, moved: ReadonlySet<string>): MagicString {
+  const output = new MagicString(code)
+  const stillUsed = new Set<string>()
+  walk(program, (node, ancestors) => {
+    if (isReference(node, ancestors.at(-1))) stillUsed.add(node.name)
+  })
   const byDeclaration = new Map<ImportDeclaration, Node[]>()
-  for (const [local, entry] of config.imports) {
-    if (!moved.has(local) || stillUsed.has(entry.name)) continue
-    byDeclaration.set(entry.declaration, [...byDeclaration.get(entry.declaration) ?? [], entry.specifier])
+  for (const declaration of program.program.body) {
+    if (declaration.type !== "ImportDeclaration" || declaration.importKind === "type") continue
+    for (const specifier of declaration.specifiers) {
+      if (specifier.type !== "ImportSpecifier" || specifier.importKind === "type") continue
+      const { name } = specifier.local
+      if (!moved.has(name) || stillUsed.has(name)) continue
+      byDeclaration.set(declaration, [...byDeclaration.get(declaration) ?? [], specifier])
+    }
   }
   for (const [declaration, specifiers] of byDeclaration) {
     if (specifiers.length === declaration.specifiers.length) {
       const to = end(declaration)
-      output.remove(start(declaration), config.code[to] === "\n" ? to + 1 : to)
-      removed.add(declaration)
+      output.remove(start(declaration), code[to] === "\n" ? to + 1 : to)
     }
     else {
-      for (const [from, to] of removalRanges(config.code, declaration.specifiers, new Set(specifiers))) output.remove(from, to)
+      for (const [from, to] of removalRanges(code, declaration.specifiers, new Set(specifiers))) output.remove(from, to)
     }
   }
-  return removed
+  return output
 }
 
-function addVitehubImport(config: Config, output: MagicString, style: CodeStyle, removed: ReadonlySet<ImportDeclaration>) {
-  const last = config.program.program.body.findLast(statement => statement.type === "ImportDeclaration" && !removed.has(statement))
-  const statement = `import { vitehub } from ${quoteString("vite-hub", style)}${style.semicolons ? ";" : ""}`
+function addVitehubImport(program: File, output: MagicString, style: CodeStyle, local: string) {
+  const last = program.program.body.findLast(statement => statement.type === "ImportDeclaration")
+  const binding = local === "vitehub" ? local : `vitehub as ${local}`
+  const statement = `import { ${binding} } from ${quoteString("vite-hub", style)}${style.semicolons ? ";" : ""}`
   if (last) output.appendRight(end(last), `\n${statement}`)
   else output.prepend(`${statement}\n`)
 }
 
-function insertOptions(output: MagicString, call: CallExpression | undefined, options: ObjectExpression | undefined, properties: string[]): string | undefined {
+function unusedVitehubBinding(program: File): string {
+  const names = new Set<string>()
+  walk(program, (node) => {
+    if (node.type === "Identifier") names.add(node.name)
+  })
+  if (!names.has("vitehub")) return "vitehub"
+  let suffix = 2
+  while (names.has(`vitehub${suffix}`)) suffix++
+  return `vitehub${suffix}`
+}
+
+function insertOptions(output: MagicString, call: CallExpression, options: ObjectExpression | undefined, properties: string[]) {
   const list = properties.join(", ")
-  if (!call) return `vitehub({ ${list} })`
   const last = options?.properties.at(-1)
   if (last) output.appendLeft(end(last), `, ${list}`)
   else if (options) output.overwrite(start(options), end(options), `{ ${list} }`)
   else output.appendLeft(end(call) - 1, `{ ${list} }`)
-  return undefined
 }
 
 function removalRanges(code: string, elements: ReadonlyArray<Node | null>, items: ReadonlySet<Node>): [number, number][] {
@@ -163,9 +227,8 @@ function removalRanges(code: string, elements: ReadonlyArray<Node | null>, items
   }
   let previous: Node | undefined
   for (const element of elements) {
-    const node = element ? unwrapExpression(element) : undefined
-    if (node && items.has(node)) {
-      run.push(node)
+    if (element && items.has(element)) {
+      run.push(element)
       continue
     }
     flush(previous)
@@ -182,24 +245,39 @@ function migrateConfig(config: Config): { edit?: FileEdit, followUps: FollowUp[]
     for (const call of config.calls) at(call.node, `Remove \`${call.name}()\` from \`vite.plugins\` and set its options in the \`vitehub\` key, as ${vitehubOptionHint(call.name, call.plugin)} shows. The codemod moves owner plugins only in vite.config.`)
     return { followUps, moved: 0 }
   }
-  const list = pluginsArray(config.program)
-  const elements = new Set(list?.elements.flatMap(element => element ? [unwrapExpression(element)] : []))
-  const target = list ? vitehubCall(config.program, list) : undefined
-  const targetArg = target?.arguments[0]
-  if (target && (target.arguments.length > 1 || (targetArg && targetArg.type !== "ObjectExpression"))) {
-    for (const call of config.calls) at(call.node, `Move \`${call.name}()\` into ${vitehubOptionHint(call.name, call.plugin)} by hand. The codemod edits only a \`vitehub()\` call with no argument or with an object literal.`)
-    return { followUps, moved: 0 }
+  const manual = (reason: string) => {
+    for (const call of config.calls) at(call.node, `${reason} Move \`${call.name}()\` by hand using ${vitehubOptionHint(call.name, call.plugin)}.`)
+    return { followUps, moved: 0 } as const
   }
-  const existing = new Set(targetArg?.type === "ObjectExpression"
-    ? targetArg.properties.flatMap(property => property.type === "ObjectProperty" || property.type === "ObjectMethod" ? [keyName(property.key, property.computed)] : [])
-    : [])
+  const root = configObject(config.program)
+  const list = pluginsArray(root)
+  if (!root || !list) return manual("The codemod needs a direct `plugins` array.")
+  if (!staticOptionsObject(root)) return manual("The codemod needs explicit config keys to preserve the Nitro setup.")
+  const elements = new Map(list.elements.flatMap(element => element ? [[unwrapExpression(element), element] as const] : []))
+  const bindings = pluginBindings(config.program, "vite-hub", "vitehub")
+  const target = vitehubCall(list, bindings)
+  if (!target && bindings.size) return manual("The existing `vitehub()` configuration is not a direct item of the `plugins` array.")
+  const targetArg = target?.arguments[0] && staticOptionsObject(target.arguments[0])
+  if (target && (target.arguments.length > 1 || (target.arguments.length && !targetArg))) {
+    return manual("The codemod edits only a `vitehub()` call with no argument or with an object literal with explicit keys.")
+  }
+  const host = nitroHost(config.program, root)
+  const configuredHost = targetArg && findProperty(targetArg, "host")?.value
+  if (host === null || (host && configuredHost && (configuredHost.type !== "StringLiteral" || configuredHost.value !== host))) {
+    return manual("The codemod cannot preserve the Nitro preset. Match it to the `vitehub({ host })` option.")
+  }
+  if ((host === "netlify" || (configuredHost?.type === "StringLiteral" && configuredHost.value === "netlify")) && config.calls.some(call => call.plugin.key === "queue")) {
+    return manual("`vitehub()` does not support Queue on Netlify, even with an explicit driver.")
+  }
+  const existing = new Set(targetArg?.properties.flatMap(property => property.type === "ObjectProperty" ? [keyName(property.key, property.computed)] : []))
   const output = new MagicString(config.code)
   const style = detectStyle(config.code, config.program)
   const properties: string[] = []
   const moved = new Set<string>()
-  const removed: CallExpression[] = []
+  const removed: Node[] = []
   for (const call of config.calls) {
-    if (!elements.has(call.node)) {
+    const element = elements.get(call.node)
+    if (!element) {
       at(call.node, `\`${call.name}()\` is not a direct item of the \`plugins\` array. Remove it and use ${vitehubOptionHint(call.name, call.plugin)}.`)
       continue
     }
@@ -215,16 +293,28 @@ function migrateConfig(config: Config): { edit?: FileEdit, followUps: FollowUp[]
     if (result.property) properties.push(result.property)
     if (call.plugin.key) existing.add(call.plugin.key)
     moved.add(call.node.callee.type === "Identifier" ? call.node.callee.name : call.name)
-    removed.push(call.node)
+    removed.push(element)
   }
   if (!removed.length) return { followUps, moved: 0 }
-  const replacement = properties.length || !target ? insertOptions(output, target, targetArg?.type === "ObjectExpression" ? targetArg : undefined, properties) : undefined
+  if (host && !configuredHost) properties.unshift(`host: ${quoteString(host, style)}`)
+  const local = target ? undefined : unusedVitehubBinding(config.program)
   const [first] = removed
-  if (replacement && first) output.overwrite(start(first), end(first), properties.length ? replacement : "vitehub()")
-  for (const [from, to] of removalRanges(config.code, list?.elements ?? [], new Set(replacement ? removed.slice(1) : removed))) output.remove(from, to)
-  const removedImports = removeImports(config, output, moved)
-  if (replacement) addVitehubImport(config, output, style, removedImports)
-  return { edit: { path: config.file, before: config.code, after: output.toString() }, followUps, moved: removed.length }
+  if (local && first) output.overwrite(start(first), end(first), `${local}(${properties.length ? `{ ${properties.join(", ")} }` : ""})`)
+  if (target && properties.length) insertOptions(output, target, targetArg, properties)
+  for (const [from, to] of removalRanges(config.code, list.elements, new Set(local ? removed.slice(1) : removed))) output.remove(from, to)
+  try {
+    const rewritten = output.toString()
+    const cleaned = removeImports(rewritten, parseConfig(config.file, rewritten), moved).toString()
+    const program = parseConfig(config.file, cleaned)
+    const result = new MagicString(cleaned)
+    if (local) addVitehubImport(program, result, style, local)
+    const after = result.toString()
+    parseConfig(config.file, after)
+    return { edit: { path: config.file, before: config.code, after }, followUps, moved: removed.length }
+  }
+  catch {
+    return manual("The rewrite did not produce a valid Vite config.")
+  }
 }
 
 async function migrate({ cwd }: CodemodContext): Promise<CodemodResult> {
@@ -245,7 +335,7 @@ async function migrate({ cwd }: CodemodContext): Promise<CodemodResult> {
     followUps.push(...packageResult.followUps)
     nextSteps.push(`Run \`${packageResult.installCommand}\` to install ${packageResult.installs}.`)
   }
-  if (moved) nextSteps.push("Run `npx vite-hub doctor` to check that no owner plugin is left.")
+  if (moved) nextSteps.push("Register `vite-hub/doctor` in your Vite Doctor config, then run `pnpm vite-doctor . --config doctor.config.ts`.")
   return {
     summary: moved ? `moved ${moved} owner plugin(s) into vitehub()` : followUps.length ? "left owner plugins that need a manual move" : "found no owner plugin in the Vite config",
     edits,

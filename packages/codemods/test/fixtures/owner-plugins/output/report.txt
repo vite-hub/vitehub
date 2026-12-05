@@ -13,4 +13,4 @@ Notes:
 
 Next steps:
   - Run `pnpm install` to install vite-hub.
-  - Run `npx vite-hub doctor` to check that no owner plugin is left.
+  - Register `vite-hub/doctor` in your Vite Doctor config, then run `pnpm vite-doctor . --config doctor.config.ts`.
