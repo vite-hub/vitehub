@@ -495,6 +495,8 @@ With the evlog Nitro module, added through `vitehub({ observability })` or by ha
 | `code` | Better Auth's error code, such as `INVALID_EMAIL_OR_PASSWORD`, the `error` of an OAuth error response such as `invalid_grant` or of an OAuth callback redirect, or the code of a guard refusal: `SIGNED_OUT` or `FORBIDDEN`. |
 | `userId` | The user of a completed sign-in or sign-up. |
 
+When a guard such as `requireAuth()` or `withAuth()` resolves a session, the event also names the signed-in user: `user.id`, `user.role` when the user has one, and `session.impersonatedBy` during an impersonation. Auth sets them from the session it already read, so there is no extra lookup, and a route that never reads the session sets nothing.
+
 Better Auth's warnings and errors also go on the event, with `[Better Auth]` before the message. Auth keeps your `logger` option: your `logger.log`, or Better Auth's console output, still gets every message.
 
 The event never holds an email address, a password, a token, or the query of a URL. Only the message of a Better Auth log line goes on the event, not its other values, because they can hold a provider response. Auth event log failures (`AUTH_EVENT_WRITE_FAILED`, `AUTH_EVENT_CALLBACK_FAILED`) also go on the event, or to the server console without evlog. Without evlog, Auth sets nothing.

@@ -23,7 +23,7 @@ import { eventClientAddress, setRequestClientAddress, withClientAddress } from "
 import { withEndpointRateLimits } from "../rate-limit-endpoints.ts"
 import { createAuthAccessRouteMatcher } from "../runtime/server.ts"
 import { checkAbility } from "../ability-check.ts"
-import { runWithAuthEvent, setAuthOutcome, setAuthResponseOutcome } from "../request-log.ts"
+import { runWithAuthEvent, setAuthOutcome, setRequestFields, setAuthResponseOutcome } from "../request-log.ts"
 import { AbilityError } from "../ability-error.ts"
 import {
   authForRequest,
@@ -424,6 +424,16 @@ async function readSession(input: AuthRequestInput, auth: ViteHubAuth, headers: 
   return { refusal, session }
 }
 
+function setSessionUser(input: AuthRequestInput, session: AuthenticationSessionSnapshot | null): void {
+  if (!session) return
+  const { id, role } = session.user
+  const { impersonatedBy } = session.session
+  setRequestFields(input, {
+    user: { id, ...(typeof role === "string" ? { role } : {}) },
+    ...(typeof impersonatedBy === "string" ? { session: { impersonatedBy } } : {}),
+  })
+}
+
 function cachesSessions(options: Record<string, unknown>): boolean {
   const session = options.session
   return options.preset === undefined && isRecord(session) && isRecord(session.cookieCache) && session.cookieCache.enabled === true
@@ -437,7 +447,10 @@ async function readRequestSession(input: AuthRequestInput, definition: AuthDefin
   let reads = sessionReads.get(request)
   if (!reads) sessionReads.set(request, reads = new WeakMap())
   let read = reads.get(definition)
-  if (!read) reads.set(definition, read = readSession(input, auth, request.headers))
+  if (!read) reads.set(definition, read = readSession(input, auth, request.headers).then((result) => {
+    setSessionUser(input, result.session)
+    return result
+  }))
   const { refusal, session } = await read
   return { auth, event, options: resolved.options, refusal, request, session }
 }

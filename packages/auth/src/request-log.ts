@@ -52,6 +52,11 @@ export function setAuthOutcome(request: object | undefined, outcome: AuthRequest
   log.set({ auth: outcome })
 }
 
+/** Sets fields on a request's wide event, such as the signed-in `user`. Without evlog, it does nothing. */
+export function setRequestFields(request: object | undefined, fields: Record<string, unknown>): void {
+  requestLog(request)?.set(fields)
+}
+
 /**
  * Sets `auth` from a Better Auth response when no endpoint set it, such as a refusal of Better Auth's rate limit or
  * origin check. The code comes from the JSON error body: Better Auth's `code`, else an OAuth `error` such as `invalid_grant`.
