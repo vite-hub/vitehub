@@ -96,6 +96,29 @@ export default defineEventHandler(async (event) => {
 - The receipt is stored as JSON.
 - The chat adapters (`slack()`, `teams()`, `discord()`, `telegram()`) keep their own keys per recipient for `update` and `replace`, so Channels passes the key to them. See [Send through a chat adapter](#send-through-a-chat-adapter).
 
+### Space sends with interval
+
+`interval` allows one send through the Channel per interval, such as one post per 15 minutes. Inside the interval, `send()` does not call the adapter and returns `CHANNEL_SEND_PACED`. `error.retryAfter` has the seconds until the interval ends, so a Queue job can try again later:
+
+```ts [server/queues/post-link.ts]
+import { useChannel } from 'vite-hub/channels/server'
+import { defineQueue } from 'vite-hub/queue'
+
+export default defineQueue<{ domain: string }>({
+  async handler(job) {
+    const { domain } = job.payload
+    const [error] = await useChannel('alerts').send(`New site: https://${domain}`, { chatId: '@links', idempotencyKey: `link:${domain}`, interval: '15m' })
+    if (error?.code === 'CHANNEL_SEND_PACED') return job.retry({ delay: error.retryAfter })
+    if (error) throw error
+  },
+})
+```
+
+- The interval belongs to the Channel, not to the key, so two sends with different keys inside it give one send and one `CHANNEL_SEND_PACED`.
+- A send that fails does not use up the interval.
+- A repeated `idempotencyKey` returns its stored receipt and does not use up the interval.
+- With a Database in `vitehub()`, a lease `channel:<name>:interval` in its table `vitehub_leases` holds the interval, so every server of the app shares it. Without a Database, it lives in the memory of the process.
+
 ## Receive webhooks
 
 A Channel with `webhook()` or `stripe()` receives webhooks at `/_vitehub/channels/<name>`, and at `path` when you set it. ViteHub checks the signature, stores the delivery, drops a delivery whose ID it already has, and runs the target of the event. Inbound Channels run on the Agent webhook route. Such a Channel file turns it on, so install `@vite-hub/agent` and add no option. With `agent: false`, the build fails with [`CHANNELS_WEBHOOK_HOST_OFF`](/docs/channels/diagnostics/channels_webhook_host_off).
@@ -370,6 +393,10 @@ The adapter threw, or it returned a value that is not an object. `error.cause` k
 
 Another send with the same `idempotencyKey` is still running. Send again after it ends: the repeat then gets its receipt, or sends when the first send failed.
 
+### CHANNEL_SEND_PACED
+
+The Channel sent a message less than `interval` ago. The adapter did not run. Send again after `error.retryAfter` seconds.
+
 ### CHANNEL_STORE_FAILED
 
-Channels could not read or write the `idempotencyKey` in the Database. The adapter did not run. `error.cause` keeps the Database error.
+Channels could not read or write the `idempotencyKey` or the `interval` lease in the Database. The adapter did not run. `error.cause` keeps the Database error.

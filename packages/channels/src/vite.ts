@@ -26,7 +26,7 @@ export interface ChannelsOptions {
 }
 
 export interface ChannelsViteInput {
-  /** The module that exports `withIdempotency()` when the app has a Database. `vitehub()` passes `"vite-hub/database"`. */
+  /** The module that exports `withIdempotency()` and `useLeases()` when the app has a Database. `vitehub()` passes `"vite-hub/database"`. */
   databaseImport?: string
 }
 
@@ -57,14 +57,14 @@ export function inspectChannelDefinitions(options: ChannelInspectionOptions): Vi
 
 function renderRegistry(definitions: DiscoveredChannelDefinition[], agentChannels: boolean, databaseImport: string | undefined): string {
   return [
-    ...(databaseImport ? [`import { withIdempotency } from ${JSON.stringify(databaseImport)}`] : []),
+    ...(databaseImport ? [`import { useLeases, withIdempotency } from ${JSON.stringify(databaseImport)}`] : []),
     "const registry = Object.create(null)",
     ...definitions.map(definition => `registry[${JSON.stringify(definition.name)}] = () => import(${JSON.stringify(definition.handler)})`),
     "",
     agentChannels
       ? "export async function loadAgentChannel(name) { return await (await import(\"#vitehub/agent/registry\")).loadAgentChannel?.(name) }"
       : "export const loadAgentChannel = undefined",
-    databaseImport ? "export const store = { withIdempotency }" : "export const store = undefined",
+    databaseImport ? "export const store = { useLeases, withIdempotency }" : "export const store = undefined",
     "export default registry",
     "",
   ].join("\n")

@@ -61,7 +61,16 @@ Pass `idempotencyKey` to send a message once. A later send with the same key thr
 const [error, receipt] = await alerts.send("Invoice 42 is paid.", { label: "billing", idempotencyKey: "invoice-paid:42" })
 ```
 
-A key answers repeats for one year, and a failed send frees it. With a Database in `vitehub()`, the keys live in its table `vitehub_idempotency_keys` and every server shares them. Without one, they live in the memory of the process. `createChannel(name, definition, { store })` takes another store, such as `{ withIdempotency }` from `vite-hub/database`.
+A key answers repeats for one year, and a failed send frees it. With a Database in `vitehub()`, the keys live in its table `vitehub_idempotency_keys` and every server shares them. Without one, they live in the memory of the process. `createChannel(name, definition, { store })` takes another store, such as `{ useLeases, withIdempotency }` from `vite-hub/database`.
+
+Pass `interval` to send at most one message through the Channel per interval. Inside the interval, `send()` returns `CHANNEL_SEND_PACED` with `error.retryAfter` in seconds:
+
+```ts fragment
+const [error] = await alerts.send("New release.", { label: "release", interval: "15m" })
+if (error?.code === "CHANNEL_SEND_PACED") console.log(`Try again in ${error.retryAfter} seconds.`)
+```
+
+A failed send does not use up the interval. With a Database, a lease in its table `vitehub_leases` holds the interval for every server.
 
 The message type comes from the adapter's `send`. A message is non-empty text, or an object that the adapter accepts, such as a card from the chat adapters in `vite-hub/channels/adapters`. `ChannelMessage<typeof adapter>` names it.
 
@@ -161,7 +170,7 @@ In an iframe, the page hides the app chrome and posts `{ type: "vitehub:channel-
 
 ## Understand delivery and security limits
 
-`send()` waits for the adapter and returns a `Result` from `@vite-hub/runtime`: `[undefined, receipt]` or `[error, undefined]`. `error.code` is `CHANNEL_INVALID_SEND` for invalid input or an adapter without `send`, `CHANNEL_DEFINITION_FAILED` when the Channel is missing or fails to load, `CHANNEL_SEND_FAILED` when the adapter fails, `CHANNEL_SEND_IN_PROGRESS` when another send with the same `idempotencyKey` still runs, and `CHANNEL_STORE_FAILED` when the key store fails. `error.cause` keeps the adapter error. Check the error before using the receipt. Outbound sends are not retried, and they have no timeout. Only `idempotencyKey` and the receipt are persisted. Add those behaviors before `send()` or inside the adapter when the delivery contract requires them.
+`send()` waits for the adapter and returns a `Result` from `@vite-hub/runtime`: `[undefined, receipt]` or `[error, undefined]`. `error.code` is `CHANNEL_INVALID_SEND` for invalid input or an adapter without `send`, `CHANNEL_DEFINITION_FAILED` when the Channel is missing or fails to load, `CHANNEL_SEND_FAILED` when the adapter fails, `CHANNEL_SEND_IN_PROGRESS` when another send with the same `idempotencyKey` still runs, `CHANNEL_SEND_PACED` inside the `interval` of an earlier send, with `error.retryAfter` in seconds, and `CHANNEL_STORE_FAILED` when the store of keys and leases fails. `error.cause` keeps the adapter error. Check the error before using the receipt. Outbound sends are not retried, and they have no timeout. Only `idempotencyKey` with its receipt and the `interval` lease are persisted. Add those behaviors before `send()` or inside the adapter when the delivery contract requires them.
 
 Named clients share one definition load for the active registry. A failed definition load can be retried by a later `send()` call. Replacing the runtime registry invalidates that load for existing clients.
 

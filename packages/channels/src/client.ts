@@ -1,15 +1,19 @@
+import { createMemoryLeaseStore, parseDuration } from "@vite-hub/runtime"
+
 import { defineChannel, isChannelDefinition } from "./definition.ts"
 
-import type { Result } from "@vite-hub/runtime"
+import type { Duration } from "@vite-hub/runtime"
 
-import type { ChannelAdapter, ChannelClient, ChannelDefinitionOptions, ChannelErrorCode, ChannelMessage, ChannelSendOptions, ChannelSendReceipt, ChannelSendResult, ChannelStore } from "./types.ts"
+import type { ChannelAdapter, ChannelClient, ChannelDefinitionOptions, ChannelMessage, ChannelSendOptions, ChannelSendOutcome, ChannelSendReceipt, ChannelStore } from "./types.ts"
 import { channelErrors } from "./error-diagnostics.ts"
 
 const idempotencyTtlSeconds = 365 * 24 * 60 * 60
 
 const memoryKeys = new Map<string, { expiresAt: number, receipt?: unknown }>()
+const memoryLeases = createMemoryLeaseStore()
 
 const memoryStore: ChannelStore = {
+  useLeases: () => memoryLeases,
   async withIdempotency(key, fn, { ttl }) {
     const now = Date.now()
     const held = memoryKeys.get(key)
@@ -99,8 +103,8 @@ export function createChannel<TAdapter extends ChannelAdapter<never, never>>(
 
   return {
     name,
-    async send(message: unknown, options?: unknown): Promise<Result<ChannelSendResult, ChannelErrorCode>> {
-      const invalid = (detail: string): Result<ChannelSendResult, ChannelErrorCode> => [channelErrors.CHANNEL_INVALID_SEND({ detail }), undefined]
+    async send(message: unknown, options?: unknown): Promise<ChannelSendOutcome> {
+      const invalid = (detail: string): ChannelSendOutcome => [channelErrors.CHANNEL_INVALID_SEND({ detail }), undefined]
       if (typeof message === "string" ? message.trim().length === 0 : (!message || typeof message !== "object" || Array.isArray(message))) {
         return invalid("Channel message must be non-empty text or an object that the adapter accepts.")
       }
@@ -115,8 +119,18 @@ export function createChannel<TAdapter extends ChannelAdapter<never, never>>(
       if (idempotencyKey !== undefined && (typeof idempotencyKey !== "string" || !idempotencyKey)) {
         return invalid(`Channel "${name}" send option \`idempotencyKey\` must be a non-empty string.`)
       }
+      const interval: unknown = options === undefined ? undefined : Reflect.get(options, "interval")
+      let intervalMs: number | undefined
+      try {
+        // SAFETY: parseDuration() checks the value and throws RUNTIME_DURATION_INVALID for anything else.
+        intervalMs = interval === undefined ? undefined : parseDuration(interval as Duration, "interval", "ceil")
+      }
+      catch (error) {
+        return invalid(`Channel "${name}" send option \`interval\` must be a duration such as "15m". ${toError(error).message}`)
+      }
+      if (intervalMs === 0) return invalid(`Channel "${name}" send option \`interval\` must be longer than 0.`)
 
-      const deliver = async (): Promise<Result<ChannelSendResult, ChannelErrorCode>> => {
+      const deliver = async (): Promise<ChannelSendOutcome> => {
         const deliveryId = globalThis.crypto.randomUUID()
         try {
           logDelivery("outbound.started", deliveryId, name, adapter.kind)
@@ -137,12 +151,32 @@ export function createChannel<TAdapter extends ChannelAdapter<never, never>>(
           return [channelErrors.CHANNEL_SEND_FAILED({ cause, channel: name, kind: adapter.kind }), undefined]
         }
       }
-      if (idempotencyKey === undefined || adapter.handlesIdempotencyKey) return await deliver()
+      const deliverPaced = async (): Promise<ChannelSendOutcome> => {
+        if (intervalMs === undefined) return await deliver()
+        const key = `channel:${name}:interval`
+        try {
+          const leases = store.useLeases()
+          const [acquireError, lease] = await leases.acquire(key, { ttl: intervalMs / 1000 })
+          if (acquireError) return [channelErrors.CHANNEL_STORE_FAILED({ cause: acquireError, channel: name }), undefined]
+          if (!lease) {
+            const [, held] = await leases.get(key)
+            const retryAfter = Math.max(1, Math.ceil(((held?.expiresAt.getTime() ?? 0) - Date.now()) / 1000))
+            return [Object.assign(channelErrors.CHANNEL_SEND_PACED({ channel: name, interval: String(interval), retryAfter }), { retryAfter }), undefined]
+          }
+          const result = await deliver()
+          if (result[0]) await lease.release()
+          return result
+        }
+        catch (cause) {
+          return [channelErrors.CHANNEL_STORE_FAILED({ cause, channel: name }), undefined]
+        }
+      }
+      if (idempotencyKey === undefined || adapter.handlesIdempotencyKey) return await deliverPaced()
 
-      let failed: Result<ChannelSendResult, ChannelErrorCode> | undefined
+      let failed: ChannelSendOutcome | undefined
       try {
         const [held, receipt] = await store.withIdempotency(`channel:${name}:${idempotencyKey}`, async () => {
-          const result = await deliver()
+          const result = await deliverPaced()
           if (result[0]) throw (failed = result)[0]
           return result[1]
         }, { ttl: idempotencyTtlSeconds })
