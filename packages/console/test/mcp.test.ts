@@ -336,9 +336,8 @@ describe("ViteHub MCP at /mcp/account", () => {
       const result = await call("run_operation", { id, operation }, tokens.bob)
       expect(result.body!.result.isError).toBe(false)
     }
-    // run_operation sends content.save to the app without confirm; the app still requires ifDigest
-    const draft = await call("run_operation", { id, input: { collection: "posts", id: "hello", text: "# Hi" }, operation: "content.save" }, tokens.bob)
-    expect(draft.body!.result).toMatchObject({ content: [{ text: expect.stringContaining("CONTENT_R0009") }], isError: true })
+    const unconfirmedSaveReachesTheApp = await call("run_operation", { id, input: { collection: "posts", id: "hello", text: "# Hi" }, operation: "content.save" }, tokens.bob)
+    expect(unconfirmedSaveReachesTheApp.body!.result).toMatchObject({ content: [{ text: expect.stringContaining("CONTENT_R0009") }], isError: true })
     const confirmed = await call("run_destructive_operation", { confirm: true, id, input: { key: "a" }, operation: "kv.del" }, tokens.bob)
     expect(confirmed.body!.result).toMatchObject({ isError: false, structuredContent: { deleted: 1 } })
     const set = await call("run_destructive_operation", { confirm: true, id, input: { key: "a", value: 1 }, operation: "kv.set" }, tokens.bob)
