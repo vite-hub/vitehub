@@ -1,4 +1,4 @@
-import { defineEventHandler, getValidatedRouterParams } from "nitro/h3"
+import { defineEventHandler, getValidatedRouterParams } from "vite-hub/server"
 import { blob } from "vite-hub/blob"
 import { z } from "zod"
 
