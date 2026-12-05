@@ -91,7 +91,7 @@ it("reports a missing instance as unknown after querying the binding", async () 
   expect(binding.get).toHaveBeenCalledWith("checkout:1042")
 })
 
-it.fails("rejects the id in vite dev, where the run is inline (BUG: the inline driver does not check Cloudflare run ids)", async () => {
+it("rejects the id in vite dev, where the run is inline", async () => {
   vi.stubEnv("NODE_ENV", "production")
   enableWorkflowDevRuns()
   setWorkflowRuntimeConfig({ driver: "cloudflare" })

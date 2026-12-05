@@ -80,25 +80,25 @@ function invalidCloudflareWorkflowStart() {
 
 const cloudflareInstanceIdPattern = /^[a-zA-Z0-9_][a-zA-Z0-9_-]{0,99}$/
 
-const cloudflareStatusMap: Record<string, WorkflowRunStatus> = {
-  cancelled: "cancelled",
-  complete: "completed",
-  completed: "completed",
-  errored: "failed",
-  failed: "failed",
-  paused: "paused",
-  queued: "queued",
-  running: "running",
-  success: "completed",
-  terminated: "cancelled",
-  waiting: "waiting",
-  waitingforpause: "running",
-}
+const cloudflareStatusMap = new Map<string, WorkflowRunStatus>([
+  ["cancelled", "cancelled"],
+  ["complete", "completed"],
+  ["completed", "completed"],
+  ["errored", "failed"],
+  ["failed", "failed"],
+  ["paused", "paused"],
+  ["queued", "queued"],
+  ["running", "running"],
+  ["success", "completed"],
+  ["terminated", "cancelled"],
+  ["waiting", "waiting"],
+  ["waitingforpause", "running"],
+])
 
 function normalizeCloudflareStatus(status: unknown): WorkflowRunStatus {
   const value: unknown = typeof status === "object" && status && Object.hasOwn(status, "status") ? Reflect.get(status, "status") : status
   const normalized = String(value || "").toLowerCase()
-  return cloudflareStatusMap[normalized] ?? "unknown"
+  return cloudflareStatusMap.get(normalized) ?? "unknown"
 }
 
 function cloudflareRunResult(metadata: unknown): unknown {
@@ -165,10 +165,29 @@ async function cancelCloudflareRun(binding: CloudflareWorkflowBinding, id: strin
   return (await readCloudflareRun(binding, id)).run
 }
 
-async function createCloudflareRuns<TPayload>(binding: CloudflareWorkflowBinding, requests: Array<WorkflowDriverStartRequest<TPayload>>): Promise<Array<WorkflowRun<TPayload>>> {
+function assertCloudflareRunIds(requests: Array<{ id: string }>): void {
   for (const { id } of requests) {
     if (!cloudflareInstanceIdPattern.test(id)) throw workflowErrorDiagnostics.WORKFLOW_CLOUDFLARE_RUN_ID_INVALID({ id })
   }
+}
+
+function createInlineCloudflareDriver(): WorkflowRuntimeDriver {
+  const driver = createInlineWorkflowDriver("cloudflare")
+  return {
+    ...driver,
+    start: async (request) => {
+      assertCloudflareRunIds([request])
+      return await driver.start(request)
+    },
+    startBatch: async (requests) => {
+      assertCloudflareRunIds(requests)
+      return await driver.startBatch(requests)
+    },
+  }
+}
+
+async function createCloudflareRuns<TPayload>(binding: CloudflareWorkflowBinding, requests: Array<WorkflowDriverStartRequest<TPayload>>): Promise<Array<WorkflowRun<TPayload>>> {
+  assertCloudflareRunIds(requests)
   for (const { runtimeEvent } of requests) resolveDispatchObserver(runtimeEvent)?.()
   const created = new Set<string>()
   const create = () => runWorkflowProviderOperation(
@@ -267,7 +286,7 @@ export function getWorkflowRuntimeDriver(
   if (config.driver === "cloudflare") {
     const recovery = Boolean(definition?.internalAgentInvocationRecovery ?? getWorkflowRuntimeRegistry()?.[name]?.internalAgentInvocationRecovery)
     const binding = resolveCloudflareBinding(runtimeEvent, config.binding, name, recovery)
-    return binding ? createCloudflareDriver(config, binding) : createInlineWorkflowDriver(config.driver)
+    return binding ? createCloudflareDriver(config, binding) : createInlineCloudflareDriver()
   }
   if (config.driver === "openworkflow") {
     if (isDiscoveredWorkflow(name)) return createOpenWorkflowDriver(config)

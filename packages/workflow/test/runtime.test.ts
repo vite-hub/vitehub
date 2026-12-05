@@ -3229,7 +3229,7 @@ describe("workflow runtime", () => {
     await expect(readCloudflareState(providerStatus)).resolves.toMatchObject({ status })
   })
 
-  it.fails.each(["constructor", "__proto__"])("normalizes Cloudflare state %s to unknown (BUG: the status map reads inherited keys)", async (providerStatus) => {
+  it.each(["constructor", "__proto__"])("normalizes Cloudflare state %s to unknown", async (providerStatus) => {
     await expect(readCloudflareState(providerStatus)).resolves.toMatchObject({ status: "unknown" })
   })
 
