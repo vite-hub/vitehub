@@ -147,10 +147,11 @@ The response lists `get-page` and `list-pages`. The docs tools never connect to 
 
 ## Project tools
 
-With the account address, the agent works on the apps of the team that you opened last in the Console, with your role:
+With the account address, the agent works on the apps of one team, with your role in it. Every tool below, except `list_teams`, takes an optional `team`: the id or slug of a team from `list_teams`. You must be a member of that team. Without `team`, the tool acts on the team that you opened last in the Console. A team that you are not in gets the same answer as a team that does not exist.
 
 | Tool | Does |
 | --- | --- |
+| `list_teams` | Lists the teams that you are a member of, each with its id, name, slug, logo, and your roles. `default` is `true` for the team that you opened last. |
 | `whoami` | Shows who the agent acts as, and the team and roles that it acts on. |
 | `list_apps` | Lists the apps that your team linked. |
 | `link_app` | Links an app by its URL, and returns the `VITEHUB_CONSOLE_KEY_<NAME>` line to set on it. With `kind: "site"`, it registers a site for [Hosted Comments](/docs/comments/configure#add-hosted-comments) and returns the script tag to add to its pages. Only owners and admins of the team can link. |
@@ -168,6 +169,7 @@ The CLI covers these tasks, but a Console login and a direct app signing key giv
 | Tool | CLI |
 | --- | --- |
 | `whoami` | `vitehub whoami` shows the team of the CLI key, not the last team you opened in the Console. |
+| `list_teams` | `vitehub teams list` shows only the team of the CLI key. The key acts only on that team, so the CLI has no `team` input. |
 | `list_apps` | `vitehub apps list` |
 | `link_app` | `vitehub apps link <url>` |
 | `check_app` | `vitehub apps check <id>` |
