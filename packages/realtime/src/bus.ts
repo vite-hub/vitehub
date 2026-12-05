@@ -186,7 +186,13 @@ function createDelivery(instance: string, read: (raw: string | Uint8Array) => Pr
   const listeners = new Set<Listener>()
   const resubscribers = new Set<() => void>()
   let started: Promise<void> | undefined
+  let stopped = false
   return {
+    stop() {
+      stopped = true
+      listeners.clear()
+      resubscribers.clear()
+    },
     async subscribe(listener: Listener, resubscribed?: () => void) {
       listeners.add(listener)
       if (resubscribed) resubscribers.add(resubscribed)
@@ -197,10 +203,14 @@ function createDelivery(instance: string, read: (raw: string | Uint8Array) => Pr
     },
     push(raw: string | Uint8Array) {
       queue = queue.then(async () => {
+        if (stopped) return
         const bytes = await read(raw)
         const message = bytes && decodeRealtimeBusMessage(bytes)
         if (!message || message.instance === instance) return
-        for (const listener of listeners) await listener(message)
+        for (const listener of listeners) {
+          if (stopped) return
+          await listener(message)
+        }
       }).catch((error: unknown) => {
         logRealtime("error", "Realtime could not apply a message from another instance.", { failed: "bus-receive" }, error)
       })
@@ -358,6 +368,7 @@ export async function createPostgresRealtimeBus(connection: ({ client: unknown }
       return result.value
     }),
     close: () => base.close(async () => {
+      delivery.stop()
       await listening?.unlisten().catch(() => {})
       await end()
     }),
@@ -473,6 +484,7 @@ export async function createRedisRealtimeBus(url: string, options: { namespace?:
       }
     },
     close: () => base.close(async () => {
+      delivery.stop()
       await Promise.allSettled([client.quit(), subscriber.quit()])
     }),
   }

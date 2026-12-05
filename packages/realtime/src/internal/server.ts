@@ -2,6 +2,7 @@ import { isWorkspaceConflict, normalizeSafeWorkspacePath } from "@vite-hub/works
 import { HTTPError, defineEventHandler, defineWebSocketHandler } from "nitro/h3"
 import * as decoding from "lib0/decoding"
 import * as encoding from "lib0/encoding"
+import { equalityDeep } from "lib0/function"
 import * as awarenessProtocol from "y-protocols/awareness"
 import * as syncProtocol from "y-protocols/sync"
 import * as Y from "yjs"
@@ -210,6 +211,39 @@ export interface RealtimeSyncOptions {
   protectStatus?: boolean
 }
 
+function pendingStructRanges(update: Uint8Array) {
+  const ranges = Y.createDeleteSet()
+  for (const struct of Y.decodeUpdateV2(update).structs) {
+    if (struct instanceof Y.Skip) continue
+    const { client, clock } = struct.id
+    const range = { clock, len: struct.length }
+    const clientRanges = ranges.clients.get(client)
+    if (clientRanges) clientRanges.push(range)
+    else ranges.clients.set(client, [range])
+  }
+  return Y.mergeDeleteSets([ranges]).clients
+}
+
+function hasNewPendingRanges(
+  before: Uint8Array | undefined | null,
+  after: Uint8Array | undefined | null,
+  rangesOf: typeof pendingStructRanges,
+): boolean {
+  if (!after || equalityDeep(before, after)) return false
+  if (!before) return true
+  const existing = rangesOf(before)
+  for (const [client, ranges] of rangesOf(after)) {
+    const known = existing.get(client) ?? []
+    let index = 0
+    for (const { clock, len } of ranges) {
+      let range = known[index]
+      while (range && range.clock + range.len <= clock) range = known[++index]
+      if (!range || range.clock > clock || range.clock + range.len < clock + len) return true
+    }
+  }
+  return false
+}
+
 export function applyRealtimeSyncMessage(data: Uint8Array, document: Y.Doc, origin: unknown, options: RealtimeSyncOptions = {}): Uint8Array | undefined {
   const apply = (target: Y.Doc) => {
     const decoder = decoding.createDecoder(data)
@@ -227,8 +261,17 @@ export function applyRealtimeSyncMessage(data: Uint8Array, document: Y.Doc, orig
   try {
     Y.applyUpdate(candidate, Y.encodeStateAsUpdate(document))
     const before = Y.snapshot(candidate)
+    const pendingDeletes = candidate.store.pendingDs
+    const pendingStructs = candidate.store.pendingStructs?.update
+    const integratedUpdates: Uint8Array[] = []
+    if (pendingStructs || pendingDeletes) {
+      candidate.on("update", (update: Uint8Array) => integratedUpdates.push(update))
+    }
     apply(candidate)
-    if (candidate.store.pendingStructs || candidate.store.pendingDs) {
+    if (
+      hasNewPendingRanges(pendingStructs, candidate.store.pendingStructs?.update, pendingStructRanges)
+      || hasNewPendingRanges(pendingDeletes, candidate.store.pendingDs, update => Y.decodeUpdateV2(update).ds.clients)
+    ) {
       throw realtimeErrorDiagnostics.REALTIME_WRITE_REJECTED({ problem: "missing-state" })
     }
     if (options.readOnly && !Y.equalSnapshots(before, Y.snapshot(candidate))) {
@@ -239,6 +282,10 @@ export function applyRealtimeSyncMessage(data: Uint8Array, document: Y.Doc, orig
     }
     if (Y.encodeStateAsUpdate(candidate).byteLength > (options.maxStateBytes ?? maxRoomStateBytes)) {
       throw realtimeErrorDiagnostics.REALTIME_DOCUMENT_TOO_LARGE()
+    }
+    if (pendingStructs || pendingDeletes) {
+      if (integratedUpdates.length) Y.applyUpdate(document, Y.mergeUpdates(integratedUpdates), origin)
+      return
     }
   }
   finally {
@@ -2104,6 +2151,10 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
 
     return {
       open(peer) {
+        if (openRooms.get(room.key) !== room) {
+          peer.close(1013, "The realtime room closed. Connect again.")
+          return
+        }
         if (room.kind === "document") {
           if (clientEpoch && clientEpoch !== room.epoch) {
             peer.send(encodeRealtimeControl({ type: "reset", epoch: room.epoch, reason: "stale" }))

@@ -14,6 +14,7 @@ const pagesAllowingNitroPlugin: Record<string, string> = {
 }
 
 const pagesAllowingH3Imports: Record<string, string> = {
+  "agents/build-a-chat-app.md": "The pinned chat preview does not export vite-hub/server.",
   "agents/sandbox-tutorial.md": "The tutorial runs @vite-hub/sandbox alone with plain Nitro.",
   "channels/server-api.md": "The demo route installs @vite-hub/channels and h3 without vite-hub.",
   "codemods/nuxt-modules.md": "The diff shows an H3 import that the codemod does not change.",

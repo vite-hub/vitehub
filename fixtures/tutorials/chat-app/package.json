@@ -19,6 +19,7 @@
     "@vite-hub/agent": "workspace:*",
     "@vite-hub/ui": "workspace:*",
     "ai": "7.0.179",
+    "h3": "2.0.8",
     "nuxt": "npm:nuxt-nightly@5.0.0-2611222336-0ed8910",
     "tailwindcss": "4.3.5",
     "vite-hub": "workspace:*",
