@@ -9,7 +9,7 @@ icon: i-lucide-life-buoy
 
 | Symptom | Likely cause | Fix |
 | --- | --- | --- |
-| `Unknown ViteHub CLI namespace` | The package plugin is missing or off. | Turn the feature on in the ViteHub options in `nuxt.config.ts` or `vite.config.ts`, or add the package's `hubX()` plugin to `vite.config.ts`. |
+| `Unknown ViteHub CLI namespace` | The package plugin is missing or off. | Turn the feature on in the ViteHub options in `nuxt.config.ts` or `vite.config.ts`. |
 | `Unknown Definition kind` | No active package has that kind. | Use a kind from the printed list, or turn on the package. |
 | `Provision requires --host cloudflare\|vercel` | The host flag is misspelled, or the project host is not Cloudflare or Vercel. | Pass `--host cloudflare` or `--host vercel`. |
 | `INTERNAL_DEV_SERVER_NOT_FOUND` | A command that calls the app has no `--url`, and no dev server of this project is running. The CLI never guesses `localhost:5173`. | Start the dev server, such as with `pnpm dev`, or pass `--url` with the app URL. |
@@ -29,7 +29,7 @@ icon: i-lucide-life-buoy
 | `vitehub schedule run` fails with `SCHEDULE_DEFINITION_NOT_FOUND` | The name is not a Static Schedule Definition (a file with `cron` in `server/schedules/`), or the Console did not install it because `console.invoke` is off. | Pass the file name of a Schedule with `cron`, and keep `console.invoke` on. |
 | `vitehub schedule run` fails with `SCHEDULE_MANUAL_RUN_DISABLED` | The Definition sets `manual: false`. | Remove `manual: false` from `defineSchedule()`. |
 | `vitehub schedule run --at` fails with `SCHEDULE_INVALID_SCHEDULED_AT` | The time has no time zone or no time, or the day does not exist. | Pass an ISO 8601 date-time with `Z` or an offset, such as `2026-01-31T23:59:00Z`. |
-| `Unknown Workspace Dev target` | The dev server did not find that Workspace. | Check the Workspace Definition name and that `hubWorkspace()` is active. |
+| `Unknown Workspace Dev target` | The dev server did not find that Workspace. | Check the Workspace Definition name and that Workspace is on. |
 | `Agent Dev Loop command requires workspace.mode: "write"` | A `!` command targeted an Agent without a writable Workspace. | Give the Agent `workspace: { mode: 'write' }`, or send a normal message. |
 | Agent Dev Loop request times out | A streamed invocation sent no events before the inactivity timeout, or a Capability CLI or Workspace command passed its deadline. | Pass `--timeout <ms>`, or look at the stalled work. |
 | `Agent Dev Loop --input must be a JSON object` | The `--input` value or file is not a JSON object. | Pass one object shaped for the selected Agent Trigger. |

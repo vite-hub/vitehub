@@ -144,7 +144,7 @@ Each input key becomes a flag, except the reserved `url`, `timeout`, `json`, `ye
 A `destructive` operation asks for confirmation, or needs `--yes`. The CLI applies the schema's defaults and transforms first, and if the server still parses a call as destructive that the CLI treated as a read, it fails with `INTERNAL_R0026`; check the call and pass `--yes`.
 
 ::note
-The generated commands call the Console RPC that `vitehub()` installs. Standalone `hubKV()`, `hubBlob()`, `hubEmail()` and `hubRateLimit()` install a local development RPC for their storage commands, while other standalone plugins, such as `hubWorkflow()`, need a running app with an operation RPC.
+The generated commands call the Console RPC that `vitehub()` installs.
 ::
 
 To let an Agent call operations, add the capability:

@@ -19,7 +19,7 @@ icon: i-lucide-code-2
 | `getCloudflareWorkflowBindingName` from `vite-hub/workflow` | Compute the generated Cloudflare Workflow binding name for a Workflow name. |
 | `startOpenWorkflowWorker` from `vite-hub/workflow/openworkflow` | Create a worker and start polling in a separate process when `workflow: { worker: false }`. |
 | `createOpenWorkflowWorker` from `vite-hub/workflow/openworkflow` | Create a worker without starting it. Call `await worker.start()` on the returned worker to start polling. |
-| `hubWorkflow` from `@vite-hub/workflow/vite` | Add Workflow discovery and host output. |
+| `hubWorkflow` from `@vite-hub/workflow/vite` | The plugin that `vitehub({ workflow })` adds, for `vitehub()` and library authors. It adds Workflow discovery and host output. |
 
 `vite-hub/workflow` also exports the Provider, Definition, Run, Step, Start Options, and Integration Options types.
 

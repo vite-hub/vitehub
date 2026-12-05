@@ -71,4 +71,4 @@ The report has `schemaVersion: 1`, the `build` ID, the Nitro preset as `host`, t
 
 ## `@vite-hub/bundle/vite`
 
-`hubBundle(options?)` is the Vite plugin that `vitehub({ bundle: true })` adds. Pass `buildId` when a tool runs build phases in separate processes, so that every phase writes to the same report. The plugin also has a Nitro module for builds where Nitro bundles on its own.
+This path exports the Vite plugin that `vitehub({ bundle: true })` adds, for build tools. Pass `buildId` to it when a tool runs build phases in separate processes, so that every phase writes to the same report. The plugin also has a Nitro module for builds where Nitro bundles on its own.

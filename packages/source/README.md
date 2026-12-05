@@ -124,7 +124,7 @@ import { glob } from "@vite-hub/source"
 export const docs = glob("content/docs/**/*.md") // keys like "guide/setup.md"
 ```
 
-Under `vite dev` it reads the files from disk. A server build with `hubSource()`
+Under `vite dev` it reads the files from disk. A server build
 bundles the files of a call whose options are literals, through `files()`, so
 hosts without a runtime file system, such as Cloudflare Workers, serve them.
 `files(entries, { base, prefix })` serves files the server already holds. An
@@ -276,8 +276,7 @@ requires a signed-in `@vite-hub/auth` session, and a callback receives
 `Response`. The route checks access before it parses the query. Without a session
 it returns `401`, and `useCollection()` sets `error` to a `CollectionAccessError`
 with that `status`. Generated routes wrap the page with Auth's `withAuthorization` when the host
-enables Auth with a discovered Auth Definition (`hubSource({ auth: true })`
-alongside `hubAuth()` outside `vite-hub`); otherwise a
+enables Auth with a discovered Auth Definition; otherwise a
 Collection with `authorize: true` or a callback fails closed. Set `route: false`
 to keep a Collection server-only. Then neither is needed. Do not repeat the route under
 `server/api`. Restart Nuxt after
@@ -352,10 +351,11 @@ data and its assets as one logical item.
 
 `vitehub inspect definitions --kind collection` lists each discovered Collection
 with its file, source kind, and the options that it sets: schema, key, sort,
-filters, search, facets, limits, transform, authorize, and route. The
-`hubSource()` plugin contributes this list through `vitehub.inspect`, and
+filters, search, facets, limits, transform, authorize, and route. Source
+contributes this list through `vitehub.inspect`, and
 `inspectCollectionDefinitions({ projectRoot, serverDirs })` from
-`@vite-hub/source/vite` returns the same summaries. Inspection reads the module
+`@vite-hub/source/vite` returns the same summaries. That path also exports
+`hubSource()`, which `vitehub()` adds for you. An app that adds it to `plugins` gets Doctor rule [VHUB0040](https://vitehub.dev/docs/reference/doctor-rules#vhub0040). Inspection reads the module
 text and does not run it, so a value that is computed at runtime shows as
 `Dynamic`.
 

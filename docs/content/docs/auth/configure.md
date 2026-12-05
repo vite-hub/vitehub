@@ -869,13 +869,26 @@ Use [`access.pages` or page meta](/docs/auth/protect-pages) to guard Nuxt pages.
 
 ## Vite Integration options
 
-`hubAuth(false)` turns the Auth integration off. Vite does not read a top-level `auth` key.
+`server/auth.ts` turns Auth on. `auth` in the ViteHub options takes only a boolean: `false` turns the Auth integration off.
 
-```ts [vite.config.ts]
-import { hubAuth } from '@vite-hub/auth/vite'
-import { defineConfig } from 'vite'
-
-export default defineConfig({
-  plugins: [hubAuth(false)],
+::tabs{sync="framework"}
+:::tabs-item{label="Nuxt"}
+```ts [nuxt.config.ts]
+export default defineNuxtConfig({
+  modules: ['vite-hub/nuxt'],
+  vitehub: { auth: false },
 })
 ```
+:::
+
+:::tabs-item{label="Vite"}
+```ts [vite.config.ts]
+import { defineConfig } from 'vite'
+import { vitehub } from 'vite-hub'
+
+export default defineConfig({
+  plugins: [vitehub({ auth: false })],
+})
+```
+:::
+::

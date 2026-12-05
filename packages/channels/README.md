@@ -7,12 +7,12 @@
 
 `@vite-hub/channels` defines Channels: one connection to a platform, such as Slack, Teams, Stripe, or your own API, for messages in both directions. A Channel sends through its adapter, and a Channel with an HTTP sender adapter receives webhooks and sends each event to a target.
 
-Most ViteHub applications should install the `vite-hub` framework distribution and use its `vite-hub/channels` imports. Install this owner package directly when you are building a library, a custom framework integration, or another focused composition.
+Apps turn on Channels with `vitehub({ channels })` and use the `vite-hub/channels` imports. Use this owner package directly in a library.
 
-## Install the owner package
+## Install
 
 ```sh
-pnpm add @vite-hub/channels
+pnpm add vite-hub @vite-hub/channels
 ```
 
 The package requires Node.js 24.15 or newer. Vite is an optional peer and is needed only for Channel discovery.
@@ -59,19 +59,15 @@ The message type comes from the adapter's `send`. A message is non-empty text, o
 
 ## Discover named Channels
 
-Install Vite before enabling discovery:
-
-```sh
-pnpm add -D vite
-```
+Turn on discovery in `vitehub()`:
 
 ```ts
 // vite.config.ts
-import { hubChannels } from "@vite-hub/channels/vite";
+import { vitehub } from "vite-hub";
 import { defineConfig } from "vite";
 
 export default defineConfig({
-  plugins: [hubChannels()],
+  plugins: [vitehub({ channels: true })],
 });
 ```
 
@@ -165,4 +161,4 @@ For each send, Channels tries to write `outbound.started` and either `outbound.c
 
 Delivery logging is best effort. A logging failure does not change the result of a send. An inaccessible or non-string optional message `id` is left out of the receipt and log without changing delivery success.
 
-Read the [Channels guide](https://vitehub.dev/docs/channels) for Server Env credentials, H3 and Nitro handlers, webhook targets, generated types, and delivery logs. Use the [public import reference](https://vitehub.dev/docs/reference/import-paths) when composing the owner package directly.
+Read the [Channels guide](https://vitehub.dev/docs/channels) for Server Env credentials, H3 and Nitro handlers, webhook targets, generated types, and delivery logs. Use the [public import reference](https://vitehub.dev/docs/reference/import-paths) for every import path. `@vite-hub/channels/vite` exports `hubChannels()`, the plugin that `vitehub({ channels })` adds. It is for `vitehub()` and library authors. An app that adds it to `plugins` gets Doctor rule [VHUB0040](https://vitehub.dev/docs/reference/doctor-rules#vhub0040).

@@ -65,7 +65,7 @@ export const replies = {
 
 Query imports must end with exactly `?markdown-template`. Compound queries and hash fragments are not supported. If another Vite plugin resolves a template import to a virtual ID, or to an ID with its own query or fragment, ViteHub leaves it to that plugin.
 
-`vitehub()` sets up template imports automatically. In a modular Vite config, add `hubMarkdownTemplate()` from `@vite-hub/markdown-template/vite`. Both write module types to `.vitehub/types`, so include it in `tsconfig.json`.
+`vitehub()` sets up template imports automatically. It writes module types to `.vitehub/types`, so include it in `tsconfig.json`.
 
 To reuse a shared section, render it in TypeScript first and pass the string as a Markdown fragment.
 

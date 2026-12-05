@@ -7,7 +7,7 @@
 
 `@vite-hub/rate-limit` gives server code one atomic consume-and-decide operation for fixed-window request budgets. It keeps policy separate from the driver that stores and updates each counter.
 
-Install this owner package when you need a direct Rate Limiter, a custom driver, or the Vite integration without the full framework. If your application already uses the `vite-hub` framework distribution, enable Rate Limit there and import from `vite-hub/rate-limit` instead. See the [Rate Limit guide](https://vitehub.dev/docs/rate-limit) for that application setup.
+Install this owner package when you need a direct Rate Limiter or a custom driver. An app that uses `vite-hub` turns Rate Limit on with `vitehub({ rateLimit })` and imports from `vite-hub/rate-limit`. See the [Rate Limit guide](https://vitehub.dev/docs/rate-limit) for that setup.
 
 ## Install the owner package
 
@@ -15,7 +15,7 @@ Install this owner package when you need a direct Rate Limiter, a custom driver,
 pnpm add @vite-hub/rate-limit
 ```
 
-The package requires Node.js 24.15 or newer. Vite is an optional peer dependency and is needed only for the managed Vite integration.
+The package requires Node.js 24.15 or newer. Vite is an optional peer dependency and is needed only for the managed guard.
 
 ## Get the first decision
 
@@ -63,23 +63,22 @@ Direct Rate Limiters return a decision. Your code must stop the operation when `
 
 | Need                                                                                   | Use                                        |
 | -------------------------------------------------------------------------------------- | ------------------------------------------ |
-| Enforce a discovered Rate Limit in an H3 handler and let Nitro generate host bindings  | `requireRateLimit()` with `hubRateLimit()` |
-| The same managed limit, but answer a limited request yourself, such as with a fallback | `checkRateLimit()` with `hubRateLimit()`   |
+| Enforce a discovered Rate Limit in an H3 handler and let Nitro generate host bindings  | `requireRateLimit()` with `vitehub({ rateLimit })` |
+| The same managed limit, but answer a limited request yourself, such as with a fallback | `checkRateLimit()` with `vitehub({ rateLimit })` |
 | Return a custom response, use another transport, or supply storage yourself            | `createRateLimiter()` with a direct driver |
 
 The managed path selects and configures a driver. The direct path gives your code the decision and leaves deployment integration to the application.
 
 ## Let Vite manage an H3 guard
 
-Register the integration with the Nitro Vite plugin. Nitro is the only host output:
+Turn it on in `vitehub()`. Nitro is the only host output:
 
 ```ts
-import { hubRateLimit } from "@vite-hub/rate-limit/vite";
-import { nitro } from "nitro/vite";
+import { vitehub } from "vite-hub";
 import { defineConfig } from "vite";
 
 export default defineConfig({
-  plugins: [hubRateLimit({ namespace: "acme-image-service-production" }), nitro()],
+  plugins: [vitehub({ rateLimit: { namespace: "acme-image-service-production" } })],
 });
 ```
 
@@ -143,7 +142,7 @@ With the evlog Nitro module registered, `requireRateLimit()` and `checkRateLimit
 | `@vite-hub/rate-limit/drivers/memory`     | Process-local fixed-window driver                                         |
 | `@vite-hub/rate-limit/drivers/kv`         | Fixed-window driver on a KV store with an atomic `increment`              |
 | `@vite-hub/rate-limit/drivers/cloudflare` | Direct adapter for a request-scoped Cloudflare Rate Limiting binding      |
-| `@vite-hub/rate-limit/vite`               | Source discovery, Nitro runtime setup, manifest generation, and Cloudflare bindings |
+| `@vite-hub/rate-limit/vite`               | `hubRateLimit()`, the plugin that `vitehub({ rateLimit })` adds. It is for `vitehub()` and library authors. An app that adds it to `plugins` gets Doctor rule [VHUB0040](https://vitehub.dev/docs/reference/doctor-rules#vhub0040). |
 
 `@vite-hub/rate-limit/runtime` is reserved for framework integrations. Application code should use the guard or a direct Rate Limiter.
 

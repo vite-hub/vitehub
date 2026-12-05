@@ -102,6 +102,7 @@ Some rules read the whole project:
 | [`VHUB0037`](#vhub0037) | `vitehub/prefer-built-ins` | Warning |
 | [`VHUB0038`](#vhub0038) | `vitehub/prefer-built-in-commands` | Warning |
 | [`VHUB0039`](#vhub0039) | `vitehub/no-owned-table-writes` | Warning |
+| [`VHUB0040`](#vhub0040) | `vitehub/no-owner-plugins` | Error |
 
 ## VHUB0001
 
@@ -983,8 +984,6 @@ export default defineNuxtConfig({
 })
 ```
 
-Plugins that add Database tables, such as `hubDatabase()`, can stay in `vite.plugins`.
-
 ## VHUB0031
 
 **Use ViteHub options that take effect.** Rule `vitehub/valid-vitehub-options`.
@@ -1241,6 +1240,28 @@ Use the server API of the feature. When it has no operation for the write, ask f
 - reads, such as `db.select().from(commentThreads)`
 - Auth tables from `vite-hub/auth/schema`, which Better Auth and the app share
 - files outside the server directory (`server/`, or the Nuxt `serverDir`), such as scripts that write migration files, and its `databases/` folder, which holds migrations and seeds
+
+## VHUB0040
+
+**Turn features on through `vitehub()` only.** Rule `vitehub/no-owner-plugins`.
+
+The Vite config, or `vite.plugins` in `nuxt.config.ts`, of an app that depends on `vite-hub` calls an owner plugin, such as `hubKV()` from `@vite-hub/kv/vite`. `vitehub()` composes these plugins. An owner plugin in the app is a second config place: `vitehub()` does not read its options, so the host checks, the Console, the CLI, and the features that depend on it do not see them.
+
+```ts [vite.config.ts] fragment
+// Invalid
+import { hubKV } from '@vite-hub/kv/vite'
+
+export default defineConfig({
+  plugins: [vitehub(), hubKV({ driver: 'redis' })],
+})
+
+// Valid
+export default defineConfig({
+  plugins: [vitehub({ kv: { driver: 'redis' } })],
+})
+```
+
+The fix names the `vitehub()` key. Run `npx @vite-hub/codemods owner-plugins` to move the plugins for you. Content, CMS, Forms, Sync, Webhooks, Source, and Markdown Template have no key: `vitehub()` adds them when the package is installed. A library without `vite-hub` can still use the owner plugins.
 
 ## Related
 
