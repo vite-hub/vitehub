@@ -16243,7 +16243,6 @@ describe("agent message protocol", () => {
   })
 })
 
-/** The `step` of a recovery Workflow run: each step runs once, and `sleep` gets the duration. */
 function recoveryStep(sleep: (duration: string) => Promise<void>): never {
   return {
     do: async (_name: string, run: () => unknown) => await run(),
