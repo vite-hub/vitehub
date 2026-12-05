@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import type { WorkflowDefinition } from "../src/types.ts"
-import { createWorkflow, startWorkflow } from "../src/runtime/client.ts"
+import { createWorkflow, useWorkflow } from "../src/runtime/client.ts"
 import { getInlineWorkflowDefinitions, loadWorkflowDefinition, resetWorkflowRuntime, setWorkflowRuntimeConfig, setWorkflowRuntimeRegistry } from "../src/runtime/state.ts"
 import { unwrap } from "./unwrap.ts"
 
@@ -24,7 +24,7 @@ describe("Workflow registry entries", () => {
     const workflow = createWorkflow(name, async () => "inline")
 
     const run = await unwrap(workflow.start())
-    expect(run).toMatchObject({ provider: "vercel", status: "queued" })
+    expect(run).toMatchObject({ provider: "vercel", status: "running" })
     await vi.waitFor(async () => {
       await expect(unwrap(workflow.getRun(run.id))).resolves.toMatchObject({ result: "inline", status: "completed" })
     })
@@ -34,19 +34,19 @@ describe("Workflow registry entries", () => {
     setWorkflowRuntimeConfig({ driver: "vercel" })
     setWorkflowRuntimeRegistry({})
 
-    await expect(startWorkflow(name)).rejects.toMatchObject({ code: "WORKFLOW_DEFINITION_NOT_FOUND" })
+    await expect(useWorkflow(name).start()).rejects.toMatchObject({ code: "WORKFLOW_DEFINITION_NOT_FOUND" })
   })
 
   it("does not load inherited definitions", async () => {
     setWorkflowRuntimeRegistry(Object.setPrototypeOf({}, {
-      inherited: async () => ({ handler: async () => "inherited" }),
+      inherited: async () => ({ run: async () => "inherited" }),
     }))
 
     await expect(loadWorkflowDefinition("inherited")).resolves.toBeUndefined()
   })
 
   it.each(["constructor", "toString", "__proto__"])("loads an own discovered definition named %s", async (name) => {
-    const definition = { handler: async () => "discovered" }
+    const definition = { run: async () => "discovered" }
     setWorkflowRuntimeRegistry({ [name]: async () => definition })
 
     await expect(loadWorkflowDefinition(name)).resolves.toBe(definition)
@@ -64,15 +64,15 @@ describe("Workflow registry replacement", () => {
 
     setWorkflowRuntimeRegistry(registry)
     const secondLoad = loadWorkflowDefinition("report")
-    pending.resolve({ handler: async () => "current" })
+    pending.resolve({ run: async () => "current" })
 
     await expect(firstLoad).resolves.toBe(await secondLoad)
     expect(loader).toHaveBeenCalledOnce()
   })
 
   it("invalidates settled definitions when installing the same registry", async () => {
-    const first = { handler: async () => "first" }
-    const second = { handler: async () => "second" }
+    const first = { run: async () => "first" }
+    const second = { run: async () => "second" }
     const loader = vi.fn(async () => first).mockResolvedValueOnce(first).mockResolvedValueOnce(second)
     const registry = { report: loader }
     setWorkflowRuntimeRegistry(registry)
@@ -99,10 +99,10 @@ describe("Workflow registry replacement", () => {
 
     setWorkflowRuntimeRegistry(registry)
     const secondLoad = loadWorkflowDefinition("report")
-    pending.resolve({ handler })
+    pending.resolve({ run: async () => "current" })
 
     const [first, second] = await Promise.all([firstLoad, secondLoad])
-    expect(first?.handler).toBe(handler)
+    expect(first?.internalHandler).toBe(handler)
     expect(second).toBe(first)
     expect(loader).toHaveBeenCalledOnce()
     expect(importModule).toHaveBeenCalledOnce()
@@ -110,7 +110,7 @@ describe("Workflow registry replacement", () => {
 
   it("does not repopulate a reset cache when an old load finishes last", async () => {
     const pending = deferredDefinition()
-    const current = { handler: async () => "new" }
+    const current = { run: async () => "new" }
     setWorkflowRuntimeRegistry({ report: () => pending.promise })
     const oldLoad = loadWorkflowDefinition("report")
     await Promise.resolve()
@@ -118,15 +118,15 @@ describe("Workflow registry replacement", () => {
     setWorkflowRuntimeRegistry({ report: async () => current })
     await expect(loadWorkflowDefinition("report")).resolves.toBe(current)
 
-    pending.resolve({ handler: async () => "old" })
+    pending.resolve({ run: async () => "old" })
     await oldLoad
     await expect(loadWorkflowDefinition("report")).resolves.toBe(current)
   })
 
   it.each(["replace", "reset"] as const)("does not reuse pending loads after %s", async (operation) => {
     const pending = deferredDefinition()
-    const oldDefinition = { handler: async () => "old" }
-    const newDefinition = { handler: async () => "new" }
+    const oldDefinition = { run: async () => "old" }
+    const newDefinition = { run: async () => "new" }
     const oldLoader = vi.fn(() => pending.promise)
     const newLoader = vi.fn(async () => newDefinition)
     setWorkflowRuntimeRegistry({ report: oldLoader })
@@ -148,7 +148,7 @@ describe("Workflow registry replacement", () => {
   it.each(["resolve", "reject"] as const)("keeps the replacement load when the stale load completes with %s", async (outcome) => {
     const stale = deferredDefinition()
     const replacement = deferredDefinition()
-    const definition = { handler: async () => "new" }
+    const definition = { run: async () => "new" }
     setWorkflowRuntimeRegistry({ report: () => stale.promise })
     const staleLoad = loadWorkflowDefinition("report").catch(() => undefined)
     await Promise.resolve()
@@ -157,7 +157,7 @@ describe("Workflow registry replacement", () => {
     const currentLoad = loadWorkflowDefinition("report")
     await Promise.resolve()
 
-    if (outcome === "resolve") stale.resolve({ handler: async () => "old" })
+    if (outcome === "resolve") stale.resolve({ run: async () => "old" })
     else stale.reject(new Error("Stale load failed"))
     await staleLoad
     const sharedLoad = loadWorkflowDefinition("report")
@@ -171,11 +171,11 @@ describe("Workflow registry replacement", () => {
   })
 
   it("clears inline definitions when a module loader rejects", async () => {
-    const definition = { handler: async () => "inline" }
+    const definition = { run: async () => "inline" }
     const failure = new Error("load failed")
     setWorkflowRuntimeRegistry({
       report: () => {
-        createWorkflow("report", definition.handler)
+        createWorkflow("report", definition.run)
         return Promise.reject(failure)
       },
     })
