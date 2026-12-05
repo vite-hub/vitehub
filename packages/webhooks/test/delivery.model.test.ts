@@ -45,7 +45,6 @@ interface World {
   generation: number
   extra: Map<string, number>
   exempt: Set<string>
-  interrupted: Set<string>
   rows: Map<string, Row>
   reach?: (post: Post) => void
   problems: string[]
@@ -144,7 +143,7 @@ function retry(job: Job) {
   job.runs++
   if (job.runs > queueRetryLimit) {
     world.jobs = world.jobs.filter(other => other !== job)
-    if (world.queueEverDown || world.interrupted.has(job.wake.id)) world.exempt.add(job.wake.id)
+    if (world.queueEverDown) world.exempt.add(job.wake.id)
     return
   }
   job.at = world.clock + 10_000 * 2 ** (job.runs - 1)
@@ -228,14 +227,12 @@ async function apply(command: Command) {
       const actor = takeActor(command.pick)
       if (!actor?.post) return
       world.extra.set(actor.post.id, (world.extra.get(actor.post.id) ?? 0) + 1)
-      world.interrupted.add(actor.post.id)
       if (actor.job) retry(actor.job)
       return
     }
     case "lapse": {
       const actor = world.actors[command.pick % Math.max(world.actors.length, 1)]
       if (!actor?.job) return
-      world.interrupted.add(actor.job.wake.id)
       retry(actor.job)
       actor.job = undefined
       return
@@ -329,7 +326,7 @@ async function createEndpoint(): Promise<World["endpoint"]> {
 async function setup(): Promise<void> {
   const client = createClient({ url: ":memory:" })
   await client.executeMultiple(`${webhooksTables.join(";\n")};`)
-  world = { client, clock: start, uuid: 0, jobs: [], actors: [], posts: [], queueDown: false, queueEverDown: false, endpoint: { id: "", url: "", active: false }, generation: 0, extra: new Map(), exempt: new Set(), interrupted: new Set(), rows: new Map(), problems: [] }
+  world = { client, clock: start, uuid: 0, jobs: [], actors: [], posts: [], queueDown: false, queueEverDown: false, endpoint: { id: "", url: "", active: false }, generation: 0, extra: new Map(), exempt: new Set(), rows: new Map(), problems: [] }
   const db = drizzle({ client })
   installWebhooks({
     webhooks: {

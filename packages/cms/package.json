@@ -32,6 +32,11 @@
       "import": "./dist/access.js",
       "default": "./dist/access.js"
     },
+    "./store-discovery": {
+      "types": "./dist/store-discovery.d.ts",
+      "import": "./dist/store-discovery.js",
+      "default": "./dist/store-discovery.js"
+    },
     "./vite": {
       "types": "./dist/vite.d.ts",
       "import": "./dist/vite.js",

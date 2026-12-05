@@ -21,8 +21,8 @@ export function propertyRuns(): { numRuns: number, seed: number } {
 
 export type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue }
 
-const hostileKey = fc.oneof(
-  fc.constantFrom("__proto__", "constructor", "prototype", "toJSON", "then", "valueOf", "", " ", "\u0000", "a.b", "../x", "\u{1F600}"),
+export const hostileKey: fc.Arbitrary<string> = fc.oneof(
+  fc.constantFrom("__proto__", "constructor", "prototype", "toJSON", "then", "valueOf", "", " ", "\u0000", "a.b", "../x", "\u{1F600}", "a..", "...", "a:b.."),
   fc.string({ maxLength: 8, unit: "binary" }),
 )
 

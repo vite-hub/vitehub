@@ -107,12 +107,14 @@ async function addFeature(id: FeatureId, root: string, extra: readonly string[] 
 
 it.each(forms)("adds the Content starter without a content key on $host ($framework)", async (form) => {
   const root = await project(form)
-  const { result } = await addFeature("content", root)
+  const { first, result } = await addFeature("content", root)
+  expect(first.missing?.map(item => item.field) ?? []).not.toContain("workspace.store")
   expect(result.status).toBe("applied")
   expect(existsSync(join(root, "server/content.ts"))).toBe(true)
   const located = locateViteHubConfig(form.configFile, await readFile(join(root, form.configFile), "utf8"))
   expect(located).toMatchObject({ ok: true })
   expect(located).not.toHaveProperty(["site", "keys", "content"])
+  expect(located).not.toHaveProperty(["site", "keys", "workspace"])
   const status = (await runSetup<SetupStatus>(["status", "--json"], root)).json
   expect(status.features.find(item => item.id === "content")?.enabled).toBe("on")
 })

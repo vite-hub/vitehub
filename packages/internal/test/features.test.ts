@@ -95,11 +95,14 @@ describe("feature catalog", () => {
     expect(featureIds.flatMap(id => features[id].service ?? []).sort()).toEqual(services)
   })
 
-  it("names an option of the same feature in explicit support", () => {
+  it("names an option of the same feature or the editable starter's Database in explicit support", () => {
     for (const id of featureIds) {
       for (const host of featureHosts) {
         const support = featureSupport(id, host, "node")
-        if (support.level === "explicit") expect(support.option.startsWith(`${id}.`), `${id} on ${host}`).toBe(true)
+        if (support.level === "explicit") {
+          if (id === "content") expect(support.option).toBe("database.connection")
+          else expect(support.option.startsWith(`${id}.`), `${id} on ${host}`).toBe(true)
+        }
       }
     }
   })
@@ -130,8 +133,7 @@ describe("feature catalog", () => {
 
   it("installs the CMS packages and turns on Database, Workspace, and Blob for Content", () => {
     expect(featurePackages("content", undefined, "node")).toEqual(["@vite-hub/content", "@vite-hub/cms", "zod"])
-    expect(impliedFeatures(["content"])).toEqual(["database", "workspace", "blob"])
-    expect(impliedFeatures(["content"], ["database"])).toEqual(["workspace", "blob"])
+    expect(impliedFeatures(["content"])).toEqual([])
   })
 
   it("turns on only Env by default", () => {

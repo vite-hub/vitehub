@@ -73,16 +73,23 @@ describe("vitehub init", () => {
     expect(result.json.stack).toEqual(status.json.stack)
   })
 
-  it("writes the Content starter for --features content and no content key", async () => {
+  it.each(["vite", "nuxt"])("writes the Content starter for %s and no content key", async (framework) => {
     const parent = await createProject()
-    const result = await init(["my-app", "--host", "node", "--features", "content", "--no-install", "--yes"], parent)
-    expect(result.exitCode, result.stdout).toBe(0)
     const root = join(parent, "my-app")
+    const scaffoldNuxt: ViteHubCliSpawn = async (_command, args) => {
+      expect(args).toContain("init")
+      await mkdir(root)
+      await writeFile(join(root, "package.json"), JSON.stringify({ dependencies: { nuxt: "^5.0.0" }, type: "module" }))
+      await writeFile(join(root, "nuxt.config.ts"), "export default defineNuxtConfig({})\n")
+      return { exitCode: 0 }
+    }
+    const result = await init(["my-app", "--framework", framework, "--host", "node", "--features", "content", "--no-install", "--yes"], parent, framework === "nuxt" ? scaffoldNuxt : undefined)
+    expect(result.exitCode, result.stdout).toBe(0)
     const files = await snapshot(root)
     expect(files["server/content.ts"]).toContain("defineContent({")
     expect(files["server/content.ts"]).not.toContain("extends")
     expect(files["server/content.ts"]).not.toContain("vite-hub/cms")
-    expect(files["vite.config.ts"]).not.toMatch(/\bcontent\b/u)
+    expect(files[`${framework}.config.ts`]).not.toMatch(/\bcontent\b/u)
     expect(result.json.install.packages).toEqual(expect.arrayContaining(["@vite-hub/content", "@vite-hub/cms", "zod", "@vite-hub/database", "@vite-hub/workspace", "@vite-hub/blob"]))
     const status = await runSetup<StatusResult>(["status", "--json"], root)
     expect(status.json.features.find(item => item.id === "content")?.enabled).toBe("on")

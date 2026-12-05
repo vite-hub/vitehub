@@ -456,13 +456,35 @@ describe("vitehub add", () => {
     expect(again.json).toMatchObject({ changes: [], status: "unchanged" })
   })
 
-  it("keeps an existing content file and still installs the packages", async () => {
-    const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig('{ host: "node" }'), "server/content.mjs": "export default {}\n" })
+  it.each([
+    ["Sources", 'import { defineContent } from "vite-hub/content"\nexport default defineContent({ sources: {} })\n', []],
+    ["GitHub CMS", contentStarter.replace("  collections: {", '  store: { type: "github" },\n  collections: {'), ["database", "workspace"]],
+  ] as const)("keeps an existing %s definition and uses its own storage", async (_label, definition, storage) => {
+    const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig('{ host: "node" }'), "server/content.mts": definition })
     const result = await add(["content", "--no-install", "--yes"], root)
     expect(result.exitCode, result.stdout).toBe(0)
     expect(result.json.changes).toEqual([])
     expect(existsSync(join(root, "server/content.ts"))).toBe(false)
-    expect(result.json.install.packages).toEqual(expect.arrayContaining(["@vite-hub/content", "@vite-hub/cms", "zod"]))
+    for (const id of storage) expect(result.json.install.packages).toContain(`@vite-hub/${id}`)
+    const status = (await runSetup<SetupStatus>(["status", "--json"], root)).json
+    expect(status.features.filter(item => item.reason === "implied" && item.enabled === "on").map(item => item.id).sort()).toEqual([...storage].sort())
+    expect(result.json.install.packages).not.toContain("@vite-hub/blob")
+    expect((await runSetup(["remove", "blob", "--dry-run", "--json"], root)).exitCode).toBe(0)
+  })
+
+  it.each(["blob", "workspace", "database"])("does not write Content with %s disabled", async (id) => {
+    const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig(`{ host: "cloudflare", ${id}: false }`) })
+    const result = await add(["content", "--no-install", "--yes"], root)
+    expect(result.json.error?.why).toContain(`${id}: false`)
+    expect(result.exitCode).not.toBe(0)
+    expect(existsSync(join(root, "server/content.ts"))).toBe(false)
+  })
+
+  it("rejects a Postgres connection for the Content starter", async () => {
+    const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig('{ host: "netlify", database: { connection: { url: "postgresql://db.example/app" } } }') })
+    const result = await add(["content", "--no-install", "--yes"], root)
+    expect(result.json.error?.why).toContain("SQLite")
+    expect(existsSync(join(root, "server/content.ts"))).toBe(false)
   })
 
   it("rejects --name and options for Content", async () => {

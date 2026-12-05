@@ -4,7 +4,7 @@ import process from "node:process"
 
 import { editViteHubConfig, locateViteHubConfig } from "@vite-hub/internal/config-edit"
 import { hasDefinitionFiles, listMatchingFiles } from "@vite-hub/internal/definition-catalog"
-import { featureIds, features, featureSupport, impliedFeatures } from "@vite-hub/internal/features"
+import { featureIds, features, featureSupport } from "@vite-hub/internal/features"
 import { dirname, join, relative } from "pathe"
 
 import { cliErrorDiagnostics } from "../error-diagnostics.ts"
@@ -12,7 +12,7 @@ import { confirmSetupChange, readFeatureId, setupDiff } from "./add.ts"
 import { isRecord } from "@vite-hub/internal/object"
 import { setupExitCodes, setupFailure, writeSetupError, writeSetupJson } from "./envelope.ts"
 import { readSetupProject } from "./project.ts"
-import { rateLimitUsesVercelKV, setupFeaturePackages, setupStatus, uninstallArgs } from "./status.ts"
+import { rateLimitUsesVercelKV, setupContentRequirements, setupContentStore, setupFeaturePackages, setupImpliedFeatures, setupStatus, uninstallArgs } from "./status.ts"
 
 import type { ViteHubCliCommand, ViteHubCliContext } from "@vite-hub/internal/cli"
 import type { ConfigEdit, JsonValue } from "@vite-hub/internal/config-edit"
@@ -169,9 +169,10 @@ export async function planSetupRemove(project: SetupProject, args: SetupRemoveAr
     return { code: result.code, status: setupStatus({ ...project, config: locateViteHubConfig(project.configFile, result.code) }, env, withoutDefinitions) }
   }
   const enabled = (state: SetupStatus, id: FeatureId) => state.features.find(item => item.id === id)!
+  const contentStore = setupContentStore(project)
   const impliedRemoval = (state: SetupStatus, id: FeatureId) => {
     const disabled = state.features.filter(item => item.enabled === "off" && item.reason === "config").map(item => item.id)
-    const by = state.features.filter(item => item.enabled === "on" && item.reason !== "implied" && impliedFeatures([item.id], disabled).includes(id)).map(item => item.id)
+    const by = state.features.filter(item => item.enabled === "on" && item.reason !== "implied" && setupImpliedFeatures([item.id], disabled, contentStore).includes(id)).map(item => item.id)
     return setupFailure(cliErrorDiagnostics.SETUP_FEATURE_IMPLIED({ by: by.join(", "), feature: id }), setupExitCodes.conflict, { data: { impliedBy: by } })
   }
 
@@ -204,8 +205,9 @@ export async function planSetupRemove(project: SetupProject, args: SetupRemoveAr
   const unkeyed = new Set(args.features.filter(id => features[id].configKey === false))
   const after = simulate([...edits.values()], unkeyed.size ? unkeyed : undefined)
 
-  const turnedOff = featureIds.filter(id => enabled(status, id).enabled === "on" && enabled(after.status, id).enabled !== "on")
-  const needsDirectories = [...args.features, ...turnedOff].some(id => enabled(status, id).enabled !== "off" && (features[id].definition || features[id].enabledByDiscovery))
+  const offIn = (state: SetupStatus) => featureIds.filter(id => enabled(status, id).enabled === "on" && enabled(state, id).enabled !== "on")
+  const candidates = offIn(after.status)
+  const needsDirectories = [...args.features, ...candidates].some(id => enabled(status, id).enabled !== "off" && (features[id].definition || features[id].enabledByDiscovery))
   if (!args.force && project.framework === "nuxt" && !project.serverDirs?.length && needsDirectories) {
     throw setupFailure(cliErrorDiagnostics.SETUP_SERVER_DIR_MANUAL({ command: "remove" }), setupExitCodes.conflict)
   }
@@ -219,18 +221,18 @@ export async function planSetupRemove(project: SetupProject, args: SetupRemoveAr
   if (args.features.includes("kv") && remaining.includes("rateLimit") && valueOf(project.config, "kv") !== false && rateLimitUsesVercelKV(host, valueOf(afterKeys, "rateLimit"))) {
     throw setupFailure(cliErrorDiagnostics.SETUP_FEATURE_REQUIRED({ by: "rateLimit", feature: "kv" }), setupExitCodes.conflict, { data: { impliedBy: ["rateLimit"] } })
   }
-  for (const id of turnedOff) {
+  for (const id of candidates) {
     const by = remaining.filter(dependent => optionPrerequisites(dependent, valueOf(afterKeys, dependent), enabled(after.status, dependent).enabled === "unknown" && enabled(after.status, dependent).reason === "config").includes(id))
     if (by.length) throw setupFailure(cliErrorDiagnostics.SETUP_FEATURE_REQUIRED({ by: by.join(", "), feature: id }), setupExitCodes.conflict, { data: { impliedBy: by } })
   }
   const packagesOf = (id: FeatureId, source: typeof project.config, active = wasEnabled) => {
     return [...setupFeaturePackages(id, feature => valueOf(source, feature), host, active), ...features[id].devPackages]
   }
-  const stillNeeded = new Set(remaining.flatMap(id => packagesOf(id, afterKeys, remaining)))
+  const assumedNeeded = new Set(remaining.flatMap(id => packagesOf(id, afterKeys, remaining)))
 
   const starters = new Map<string, string>()
   const edited: string[] = []
-  for (const id of turnedOff) {
+  for (const id of candidates) {
     const starter = features[id].definition
     if (!starter) continue
     for (const directory of directories) {
@@ -254,9 +256,9 @@ export async function planSetupRemove(project: SetupProject, args: SetupRemoveAr
   }
 
   const modules = new Map<string, FeatureId>()
-  for (const id of turnedOff) {
+  for (const id of candidates) {
     modules.set(runtimeModule(id), id)
-    for (const name of packagesOf(id, project.config)) if (!stillNeeded.has(name) && !modules.has(name)) modules.set(name, id)
+    for (const name of packagesOf(id, project.config)) if (!assumedNeeded.has(name) && !modules.has(name)) modules.set(name, id)
   }
   const imported = new Set<string>()
   for (const file of listMatchingFiles(project.root, name => sourceFile.test(name))) {
@@ -282,7 +284,7 @@ export async function planSetupRemove(project: SetupProject, args: SetupRemoveAr
   }
   const emptied = new Set(args.keepFiles ? [] : [...discovered].filter(id => !blocking.some(item => item.feature === id)))
   const withoutKeys = (omit: ReadonlySet<FeatureId>) => [...edits].flatMap(([id, edit]) => !omit.has(id) ? [edit] : keys[id] ? [{ key: id, op: "delete" as const }] : [])
-  let written = after
+  let written = simulate([...edits.values()], emptied)
   if (emptied.size) {
     const projected = simulate(withoutKeys(emptied), emptied)
     const redundant = new Set<FeatureId>()
@@ -293,6 +295,15 @@ export async function planSetupRemove(project: SetupProject, args: SetupRemoveAr
     }
     written = simulate(withoutKeys(redundant), emptied)
   }
+  const turnedOff = unkeyed.size ? offIn(written.status) : candidates
+  if (enabled(written.status, "content").enabled === "on") {
+    for (const id of setupContentRequirements(contentStore)) {
+      if (turnedOff.includes(id)) throw setupFailure(cliErrorDiagnostics.SETUP_FEATURE_REQUIRED({ by: "content", feature: id }), setupExitCodes.conflict, { data: { impliedBy: ["content"] } })
+    }
+  }
+  const retained = unkeyed.size ? featureIds.filter(id => enabled(written.status, id).enabled !== "off") : remaining
+  const writtenKeys = written.code && project.configFile ? locateViteHubConfig(project.configFile, written.code) : project.config
+  const stillNeeded = new Set(retained.flatMap(id => packagesOf(id, writtenKeys, retained)))
 
   const prod: string[] = []
   const dev: string[] = []

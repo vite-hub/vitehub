@@ -10,6 +10,6 @@ export default defineConfig({
       neverBundle: ["better-auth", /^better-auth\//, "@vite-hub/comments", /^@vite-hub\/comments\//, "@vite-hub/content", /^@vite-hub\/content\//, "@vite-hub/database", /^@vite-hub\/database\//, "@vite-hub/source", /^@vite-hub\/source\//, "@vite-hub/workspace", /^@vite-hub\/workspace\//, "nostics", "vite"],
       onlyBundle: false,
     },
-    entry: ["src/access.ts", "src/vite.ts"],
+    entry: ["src/access.ts", "src/store-discovery.ts", "src/vite.ts"],
   },
 })
