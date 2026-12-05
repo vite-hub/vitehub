@@ -1,0 +1,10 @@
+{
+  "10": {
+    "response": 4300,
+    "rediscover": 25
+  },
+  "100": {
+    "response": 4500,
+    "rediscover": 30
+  }
+}
