@@ -5,6 +5,7 @@ import { defineCollection } from "../../source/src/index.ts"
 import { runAgentInline } from "../src/internal/agent-run.ts"
 import { useWorkflow } from "../../workflow/src/index.ts"
 import { setWorkflowRuntimeConfig, setWorkflowRuntimeRegistry } from "../../workflow/src/runtime/state.ts"
+import { vercelNativeRegistryKey } from "../../workflow/src/runtime/delay.ts"
 import { setVercelWorkflowRuntimeLoader, type VercelRun, type VercelWorkflowRuntime } from "../../workflow/src/runtime/vercel.ts"
 import { channelAdapter, defineChannelTrigger } from "../src/channels.ts"
 import { channelMessageRunId, replayChannel } from "../src/channel-replay.ts"
@@ -51,7 +52,7 @@ function fixture(options: { rejectAcknowledgement?: boolean, failConfirmation?: 
     returnValue: new Promise(() => {}), runId: id, startedAt: Promise.resolve(undefined), get status() { return Promise.resolve(statuses.get(id) || "pending") }, workflowName: Promise.resolve(workflowName),
   })
   const start: VercelWorkflowRuntime["start"] = vi.fn(async (handler, args) => {
-    const isPrimary = handler === native
+    const isPrimary = handler.workflowId === native.workflowId
     const run = makeRun(`wrun_${runs.size + 1}`, isPrimary ? native.workflowId : recoveryNative.workflowId)
     runs.set(run.runId, run)
     if (isPrimary && options.executeWorker) {
@@ -73,9 +74,10 @@ function fixture(options: { rejectAcknowledgement?: boolean, failConfirmation?: 
   setWorkflowRuntimeRegistry({
     [name]: async () => ({ default: { run: native, native } }),
     [getAgentInvocationRecoveryWorkflowName(name)]: async () => ({ default: { internalAgentInvocationRecovery: true, run: recoveryNative, native: recoveryNative } }),
+    [Symbol.for(vercelNativeRegistryKey)]: { [name]: native.workflowId, [getAgentInvocationRecoveryWorkflowName(name)]: recoveryNative.workflowId },
   })
   setAgentWorkflowRuntimeLoaders({ state: () => import("../../workflow/src/runtime/state.ts"), workflow: () => import("../../workflow/src/index.ts") })
-  const primaryStarts = () => vi.mocked(start).mock.calls.filter(([handler]) => handler === native)
+  const primaryStarts = () => vi.mocked(start).mock.calls.filter(([handler]) => handler.workflowId === native.workflowId)
   return { agent, cancel, driver, getRun, identities, invocations, memory, name, primaryStarts, runs, runtime, start, store, allowConfirmation: () => { failConfirmation = false } }
 }
 
