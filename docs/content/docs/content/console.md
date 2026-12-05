@@ -247,7 +247,7 @@ The Console passes the user that it signed:
 | --- | --- |
 | The Console | The person signed in to the Console, with `id`, `name`, and `email`. |
 | The CLI | `null`. Use `console.authorize` with `via: 'cli'` to decide which keys reach the section. |
-| `console: { auth: false }` in development | The local developer, `{ id: 'local', name: 'You' }`. |
+| `vite dev` with the default `local` access, or `console: { auth: false }` | The local developer, `{ id: 'local', name: 'You' }`. |
 
 Saves, restores, deletes, and publishes record the user's `name`, `email`, or `id` as the revision author, shown in History.
 
