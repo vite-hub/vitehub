@@ -21,9 +21,9 @@ icon: i-lucide-circle-alert
 
 ## Numbering
 
-Each scope has a counter in `vitehub_comment_counters`, advanced with one `UPDATE … SET next = next + 1 … RETURNING`. No two threads share a number, and numbers are never reused after a delete, so `?comment=3` always names one thread. A scope with threads from before the counter starts after its highest number. As a backstop, a unique index on `(scope, n)` refuses duplicates. The creator then tries the next number, up to 12 times, then gets `COMMENTS_R0011`.
+Each scope has a counter in `vitehub_comment_counters`. No two threads share a number, and numbers are never reused after a delete, so `?comment=3` always names one thread. A scope with threads from before the counter starts after its highest number. As a backstop, a unique index on `(scope, n)` refuses duplicates. The creator then tries the next number, up to 12 times, then gets `COMMENTS_R0011`.
 
-A thread and its first message are written together: with `batch()` on libSQL and D1, in a transaction on Postgres. Other drivers write the message first and remove it if the thread fails, so a failure leaves nothing visible. Deleting a thread deletes its messages in the same batch.
+A thread, its first message, and the counter step are written together: with `batch()` on libSQL, D1, and `node:sqlite`, in a transaction on Postgres. The thread takes its number from the counter in the same write. If the write fails, or a concurrent create with the same `requestId` stored its thread first, the counter does not move, so the numbers of a scope have no gaps except where threads were deleted. Other drivers take the number first, then write the message and the thread, and remove the message if the thread fails. A failure there leaves nothing visible, but its number stays unused. Deleting a thread deletes its messages in the same batch.
 
 ## Errors
 

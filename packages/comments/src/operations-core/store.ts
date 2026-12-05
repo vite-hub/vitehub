@@ -312,13 +312,16 @@ export function createCommentsStore(database: CommentsDatabase, tables: Comments
     }
   }
 
+  async function startCounter(scope: string): Promise<void> {
+    const [existing] = await db.select({ next: counters.next }).from(counters).where(eq(counters.scope, scope)).limit(1)
+    if (existing) return
+    const [top] = await db.select({ highest: sql<number>`coalesce(max(${threads.n}), 0)` }).from(threads).where(eq(threads.scope, scope))
+    await db.insert(counters).values({ next: Number(top?.highest ?? 0) + 1, scope }).onConflictDoNothing()
+  }
+
   /** The next number of a scope. The counter only goes up, so a deleted thread never gives its number away. */
   async function claimNumber(scope: string): Promise<number> {
-    const [existing] = await db.select({ next: counters.next }).from(counters).where(eq(counters.scope, scope)).limit(1)
-    if (!existing) {
-      const [top] = await db.select({ highest: sql<number>`coalesce(max(${threads.n}), 0)` }).from(threads).where(eq(threads.scope, scope))
-      await db.insert(counters).values({ next: Number(top?.highest ?? 0) + 1, scope }).onConflictDoNothing()
-    }
+    await startCounter(scope)
     const [claimed] = await db.update(counters).set({ next: sql`${counters.next} + 1` }).where(eq(counters.scope, scope)).returning({ next: counters.next })
     if (!claimed) throw commentsErrorDiagnostics.COMMENTS_R0011()
     return Number(claimed.next) - 1
@@ -429,8 +432,10 @@ export function createCommentsStore(database: CommentsDatabase, tables: Comments
       const requested = async () => input.requestId === undefined ? undefined : (await read(and(eq(threads.scope, input.scope), eq(threads.requestId, input.requestId)), 1))[0]
       const earlier = await requested()
       if (earlier) return earlier
+      const grouped = groups()
+      if (grouped) await startCounter(input.scope)
       for (let attempt = 0; attempt < allocationAttempts; attempt++) {
-        const n = await claimNumber(input.scope)
+        const n = grouped ? sql<number>`(select ${counters.next} - 1 from ${counters} where ${counters.scope} = ${input.scope})` : await claimNumber(input.scope)
         const thread = {
           actor: input.actor ? JSON.stringify(input.actor) : null,
           anchor: JSON.stringify(input.anchor),
@@ -453,10 +458,14 @@ export function createCommentsStore(database: CommentsDatabase, tables: Comments
           updatedAt: input.now,
         }
         try {
-          await together(target => [target.insert(messages).values(messageRow(input.threadId, input)), target.insert(threads).values(thread)])
+          await together(target => [
+            ...(grouped ? [target.update(counters).set({ next: sql`${counters.next} + 1` }).where(eq(counters.scope, input.scope))] : []),
+            target.insert(messages).values(messageRow(input.threadId, input)),
+            target.insert(threads).values(thread),
+          ])
         }
         catch (error) {
-          if (!groups()) await db.delete(messages).where(eq(messages.id, input.id)).catch(() => undefined)
+          if (!grouped) await db.delete(messages).where(eq(messages.id, input.id)).catch(() => undefined)
           if (!isUniqueViolation(error)) throw error
           const winner = await requested()
           if (winner) return winner
