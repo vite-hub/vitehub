@@ -359,12 +359,16 @@ function createForbiddenResponse(request: Pick<Request, "headers" | "method">): 
     : createRefusalResponse("FORBIDDEN")
 }
 
+function accessConfiguration(options: AuthRuntimeOptions & Record<string, unknown>): AuthAccessConfiguration | undefined {
+  // SAFETY: Auth Definitions validate `access` before the runtime resolves their options.
+  return (options as { access?: AuthAccessConfiguration }).access
+}
+
 function authAccessRoutes(
   options: AuthRuntimeOptions & Record<string, unknown>,
   routeIndexes: number[],
 ): AuthAccessRoute[] {
-  // SAFETY: Auth Definitions validate `access` before the runtime resolves their options.
-  const routes = (options as { access?: AuthAccessConfiguration }).access?.routes
+  const routes = accessConfiguration(options)?.routes
   return routeIndexes.map((routeIndex) => {
     const route = routes?.[routeIndex]
     if (!route) {
@@ -444,6 +448,15 @@ function cachesSessions(options: Record<string, unknown>): boolean {
   return options.preset === undefined && isRecord(session) && isRecord(session.cookieCache) && session.cookieCache.enabled === true
 }
 
+function roleRouteRereadsStoredSession(input: AuthRequestInput, options: AuthRuntimeOptions & Record<string, unknown>): boolean {
+  if (!cachesSessions(options)) return false
+  const access = accessConfiguration(options)
+  const routes = (access?.routes ?? []).flatMap(route => typeof route === "object" && route.role !== undefined
+    ? [{ route: route.route, role: true as const, ...(route.method ? { method: route.method } : {}) }]
+    : [])
+  return routes.length > 0 && createAuthAccessRouteMatcher(routes, access?.public)(input).length > 0
+}
+
 async function readRequestSession(input: AuthRequestInput, definition: AuthDefinition, logSession = true) {
   const request = unwrapAuthRequest(input)
   const event = authRequestEvent(input)
@@ -454,7 +467,7 @@ async function readRequestSession(input: AuthRequestInput, definition: AuthDefin
   let read = reads.get(definition)
   if (!read) reads.set(definition, read = readSession(input, auth, request.headers))
   const result = await read
-  if (logSession) setSessionUser(input, result)
+  if (logSession && !roleRouteRereadsStoredSession(input, resolved.options)) setSessionUser(input, result)
   return { auth, event, options: resolved.options, request, read: result, ...result }
 }
 

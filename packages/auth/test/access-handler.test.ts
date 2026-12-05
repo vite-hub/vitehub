@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { Response as ForeignResponse } from "undici"
 
 import { defineAuth } from "../src/index.ts"
-import { createAuthAccessHandler, requireAuthAccessRoutes, setAuthAccessIdentityResolver, withAuthorization } from "../src/internal/server.ts"
+import { createAuthAccessHandler, requireAuth, requireAuthAccessRoutes, setAuthAccessIdentityResolver, withAuthorization } from "../src/internal/server.ts"
 import { requestEvent } from "./request-event.ts"
 import { returnHeaders } from "./session-result.ts"
 
@@ -205,6 +205,27 @@ describe("Auth access handlers", () => {
     Object.assign(request, { context: { log } })
     expect((await handler(request))?.status).toBe(401)
     expect(log.set.mock.calls).toEqual([[{ auth: { outcome: "refused", status: 401, code: "SIGNED_OUT" } }]])
+    expect(provider.getSession).toHaveBeenCalledTimes(2)
+  })
+
+  it.each([
+    { stored: null, status: 401, calls: [[{ auth: { outcome: "refused", status: 401, code: "SIGNED_OUT" } }]] },
+    { stored: { ...session, user: { id: "user", role: "admin" } }, status: undefined, calls: [[{ user: { id: "user", role: "admin" } }]] },
+  ])("names only the stored session after requireAuth() read the cached one (stored: %j)", async ({ stored, status, calls }) => {
+    const definition = defineAuth({
+      session: { cookieCache: { enabled: true } },
+      access: { routes: [{ route: "/admin/**", role: "admin" }] },
+    })
+    const handler = createAuthAccessHandler([{ route: "/admin/**", role: true }], definition)
+    provider.getSession.mockImplementation(async (input: { query?: { disableCookieCache?: boolean } }) => input.query?.disableCookieCache
+      ? stored
+      : { session: { ...session.session, impersonatedBy: "previous-actor" }, user: { id: "user", role: "admin" } })
+    const request = new Request("https://app.example/admin/users")
+    const log = { set: vi.fn(), warn: vi.fn(), error: vi.fn() }
+    Object.assign(request, { context: { log } })
+    await requireAuth(request, definition)
+    expect((await handler(request))?.status).toBe(status)
+    expect(log.set.mock.calls).toEqual(calls)
     expect(provider.getSession).toHaveBeenCalledTimes(2)
   })
 
