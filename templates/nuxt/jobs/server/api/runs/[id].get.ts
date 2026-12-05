@@ -1,5 +1,5 @@
 import { asc, eq } from "drizzle-orm"
-import { defineEventHandler, getRouterParam, HTTPError } from "nitro/h3"
+import { defineEventHandler, getRouterParam, HTTPError } from "vite-hub/server"
 import { useDatabase } from "vite-hub/database"
 
 import type { Run } from "#shared/jobs"
