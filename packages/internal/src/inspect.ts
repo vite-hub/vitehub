@@ -61,6 +61,9 @@ export interface ViteHubResourceSummary {
 /** The layer that set a top-level ViteHub option. `default` is a value that ViteHub picks when no layer sets it. */
 export type ViteHubOptionSource = "default" | "file" | "inline" | "nuxt.config"
 
+/** The names of `vitehub.config.*`, in the order that ViteHub looks for them. */
+export const vitehubConfigFiles: readonly string[] = ["vitehub.config.ts", "vitehub.config.mts", "vitehub.config.js", "vitehub.config.mjs"]
+
 export interface ViteHubConfigInspection {
   /** The absolute path of `vitehub.config.*`, or undefined when the project has none. */
   file: string | undefined

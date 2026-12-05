@@ -6,7 +6,7 @@ import type { DoctorRule, RuleContext } from "vite-doctor/extension"
 
 import { callArguments, isIdentifier, isNode, isNodeType, isTestFile, numberValue, parentOf, resolver, stringValue, unwrap } from "../ast.ts"
 import type { AstNode } from "../ast.ts"
-import { configObject, configProgram } from "../config-object.ts"
+import { configObject, configProgram, vitehubConfigObject } from "../config-object.ts"
 import { diagnostics } from "../diagnostics.ts"
 import { viteHubInventory } from "../inventory.ts"
 import { generatedFile, viteHubPackage } from "./imports.ts"
@@ -118,10 +118,12 @@ function drizzleTarget(text: string | undefined, databaseDirs: string[]) {
 }
 
 function databaseDisabled(read: (path: string) => string | undefined): boolean {
+  let configured = false
   for (const name of nuxtConfigNames) {
     const config = configObject(read(name))
     const options = config && findProperty(config, "vitehub")?.value
     const database = options?.type === "ObjectExpression" ? findProperty(options, "database")?.value : undefined
+    configured ||= database !== undefined
     if (database?.type === "BooleanLiteral" && !database.value) return true
   }
   for (const name of viteConfigNames) {
@@ -135,11 +137,14 @@ function databaseDisabled(read: (path: string) => string | undefined): boolean {
       if (node.type !== "CallExpression" || node.callee.type !== "Identifier" || !imports.includes(node.callee.name)) return
       const options = node.arguments[0]
       const database = options?.type === "ObjectExpression" ? findProperty(options, "database")?.value : undefined
+      configured ||= database !== undefined
       if (database?.type === "BooleanLiteral" && !database.value) disabled = true
     })
     if (disabled) return true
   }
-  return false
+  const file = configured ? undefined : vitehubConfigObject(read)
+  const database = file && findProperty(file.object, "database")?.value
+  return database?.type === "BooleanLiteral" && !database.value
 }
 
 function registersViteHubNuxt(text: string | undefined): boolean {

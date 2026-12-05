@@ -7,7 +7,7 @@ import type { ArrayExpression, CallExpression, Expression, File, ObjectExpressio
 import type { CodeStyle, Node } from "./ast.ts"
 
 export type JsonValue = null | boolean | number | string | readonly JsonValue[] | { readonly [key: string]: JsonValue }
-export type ConfigForm = "vite-call" | "nuxt-module-tuple" | "nuxt-config-key"
+export type ConfigForm = "vite-call" | "nuxt-module-tuple" | "nuxt-config-key" | "config-file"
 export type ManualReason = "parse-error" | "no-vitehub" | "multiple-vitehub" | "dynamic-options" | "spread" | "computed-key"
 export type ConfigValue = { kind: "literal", value: JsonValue } | { kind: "expression", source: string, line: number }
 export interface ViteHubConfigSite {
@@ -53,6 +53,10 @@ function fail(reason: ManualReason, at?: Node | number): Failure {
 
 function isNuxtFile(file: string): boolean {
   return /(?:^|[/\\])nuxt\.config\.[cm]?[jt]s$/.test(file)
+}
+
+function isViteHubConfigFile(file: string): boolean {
+  return /(?:^|[/\\])vitehub\.config\.m?[jt]s$/.test(file)
 }
 
 function importedNames(program: File, source: string, accept: (imported: string | undefined) => boolean): Set<string> {
@@ -227,6 +231,13 @@ function locateVite(code: string, program: File): Located | Failure {
   return { ...located, site: { ...located.site, ...(typeof viteRoot === "string" || viteRoot === false ? { viteRoot } : {}) } }
 }
 
+function locateConfigFile(code: string, program: File): Located | Failure {
+  const exported = defaultExport(program)
+  if (!exported) return fail("no-vitehub")
+  const root = unwrap(exported)
+  return siteFor(code, "config-file", root.type === "CallExpression" ? root.arguments[0] ?? root : root, { kind: "key" }, program)
+}
+
 function findMember(object: ObjectExpression, name: string): ObjectProperty | undefined {
   let found: ObjectProperty | undefined
   for (const member of object.properties) {
@@ -318,10 +329,11 @@ function locate(file: string, code: string): Located | Failure {
     if (object.type === "Identifier" && object.name === "module" && keyName(property, computed) === "exports") commonjs = node
   })
   if (commonjs) return fail("dynamic-options", commonjs)
+  if (isViteHubConfigFile(file)) return locateConfigFile(code, program)
   return isNuxtFile(file) ? locateNuxt(code, program) : locateVite(code, program)
 }
 
-/** Finds the ViteHub options in a `vite.config` or `nuxt.config` file without evaluating it. */
+/** Finds the ViteHub options in a `vite.config`, `nuxt.config`, or `vitehub.config` file without evaluating it. */
 export function locateViteHubConfig(file: string, code: string): LocateResult {
   const located = locate(file, code)
   if ("ok" in located) return located

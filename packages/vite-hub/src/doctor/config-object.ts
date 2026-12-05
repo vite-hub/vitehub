@@ -1,4 +1,5 @@
 import { parseProgram } from "@vite-hub/internal/ast"
+import { vitehubConfigFiles } from "@vite-hub/internal/inspect"
 
 export function configProgram(text: string | undefined) {
   if (text === undefined) return
@@ -19,4 +20,13 @@ export function configObject(text: string | undefined) {
     : exported
   const object = value?.type === "CallExpression" ? value.arguments[0] : value
   if (object?.type === "ObjectExpression") return object
+}
+
+/** The options object of the `vitehub.config.*` that the build loads, read from the default export without running it. */
+export function vitehubConfigObject(read: (name: string) => string | undefined) {
+  for (const name of vitehubConfigFiles) {
+    const text = read(name)
+    const object = configObject(text)
+    if (text !== undefined) return object && { name, object }
+  }
 }

@@ -67,6 +67,19 @@ describe("vitehub/prefer-built-ins", () => {
     expect(await codes(preferBuiltInCommands, files)).toEqual([])
   })
 
+  it("reads database: false from vitehub.config.ts unless the framework config sets it", async () => {
+    const files = {
+      "package.json": manifest({ scripts: { generate: "drizzle-kit generate" } }),
+      "vitehub.config.ts": 'import { defineVitehubConfig } from "vite-hub"\nexport default defineVitehubConfig({ database: false })\n',
+      "drizzle.config.ts": 'export default { schema: "./server/databases/default/index.ts" }',
+    }
+    expect(await codes(preferBuiltIns, files)).toEqual([])
+    expect(await codes(preferBuiltIns, {
+      ...files,
+      "vite.config.ts": 'import { vitehub } from "vite-hub"\nexport default { plugins: [vitehub({ database: true })] }',
+    })).not.toEqual([])
+  })
+
   it("reports Drop's D1 migrator once per file", async () => {
     const diagnostics = await report(preferBuiltIns, {
       "package.json": app,

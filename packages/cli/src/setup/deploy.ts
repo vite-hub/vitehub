@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url"
 import { parseArgs } from "node:util"
 
 import { withStdoutOnStderr } from "@vite-hub/internal/cli"
+import { locateViteHubConfig } from "@vite-hub/internal/config-edit"
 import { hostFromNitroPreset } from "@vite-hub/internal/deployment"
 import { resolveHostCredentials } from "@vite-hub/internal/host-credentials"
 import { isRecord } from "@vite-hub/internal/object"
@@ -173,7 +174,9 @@ async function configuredDeployHost(project: SetupProject, env: NodeJS.ProcessEn
     const framework: unknown = await import(pathToFileURL(require.resolve("vite-hub")).href)
     if (!isRecord(framework) || typeof framework.loadVitehubConfig !== "function") return status.name
     const loaded: unknown = await framework.loadVitehubConfig(root)
-    return isRecord(loaded) && isRecord(loaded.options) ? readSetupHost(project, env, loaded.options).name : status.name
+    if (!isRecord(loaded) || !isRecord(loaded.options)) return status.name
+    const aboveFile = project.config?.ok && project.configFile && project.configSource !== undefined ? locateViteHubConfig(project.configFile, project.configSource) : project.config
+    return readSetupHost({ ...project, config: aboveFile }, env, loaded.options).name
   })
 }
 
