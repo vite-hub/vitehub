@@ -373,7 +373,7 @@ describe("local workspace store", () => {
     const root = tempDirs.at(-1)!
     await store.writeFile("missing", { path: "missing", content: "existing", mediaType: "text/custom", metadata: { source: "docs" } })
     await rm(`${root}/missing`)
-    await expect(store.rm("missing", { recursive })).rejects.toMatchObject({ code: "ENOENT" })
+    await expect(store.rm("missing", { recursive })).rejects.toMatchObject({ code: "WORKSPACE_NOT_FOUND" })
     expect(await readdir(`${root}/.vitehub/file-removals`)).toEqual([])
     const restarted = createLocalWorkspaceStore(root)
     await expect(restarted.stat("missing")).resolves.toBeUndefined()
