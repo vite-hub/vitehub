@@ -140,10 +140,13 @@ export default defineConfig(async ({ mode }) => {
     workspace: { workspace: {} },
   } as const
 
+  const options = Object.hasOwn(features, buildMode) ? features[buildMode] : undefined
+  if (!options) throw new Error(`Unknown ViteHub playground mode: ${buildMode}`)
+
   return {
     appType: "custom" as const,
     build: { outDir: "dist/client" },
     nitro: { serverEntry: `./${input}` },
-    plugins: [vitehub(features[buildMode])],
+    plugins: [vitehub(options)],
   }
 })
