@@ -1408,7 +1408,7 @@ export async function writeProviderEntries(
   const userAppEntry = includeUserAppEntry ? resolveWorkflowUserAppEntry(definitionRootDir, includeUserAppEntry) : undefined
   const cloudflareWorkflowConfig = resolveWorkflowConfig(workflow, "cloudflare")
 
-  const vercelNativeFiles = await writeVercelNativeWorkflowFiles(generatedDir, requireVercelNative ? definitions : [])
+  const vercelNativeFiles = await writeVercelNativeWorkflowFiles(generatedDir, requireVercelNative || (workflow && workflow.driver === "vercel") ? definitions : [])
   const registryRuntimeFile = resolve(generatedDir, generatedRegistryRuntimeFileName)
   const agentModules = importBases.agent ?? (providerDefinitions.some(definition => definition.source === "agent-workflow")
     ? await installedAgentWorkflowModules(rootDir)

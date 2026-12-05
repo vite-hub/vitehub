@@ -10,7 +10,7 @@
  * but not in a function nested in that body, so `items.map(item => event.payload[item])` in a nested step reads an
  * undefined `event`.
  */
-import { argumentExpression, findDefaultExportCall, findProperty, scanModule, staticString, staticValue, walk } from "@vite-hub/internal/build/scan-module"
+import { argumentExpression, defaultExportExpression, findDefaultExportCall, findProperty, scanModule, staticString, staticValue, walk } from "@vite-hub/internal/build/scan-module"
 
 import type { Expression, Node } from "@vite-hub/internal/build/scan-module"
 import type { ESTree } from "vite"
@@ -248,10 +248,11 @@ function functionName(name: string | undefined, index: number, taken: Set<string
 export function transformVercelWorkflowSource(source: string, file: string, options: VercelStepTransformOptions): VercelStepTransformResult {
   const module = scanModule(source, file)
   if (module.errors.length) throw fail(file, module.errors.map(error => error.message).join("\n"))
-  const definition = findDefaultExportCall(module, ["defineWorkflow"])
+  const exported = defaultExportExpression(module)
+  const definition = exported?.type === "ObjectExpression" ? exported : findDefaultExportCall(module, ["defineWorkflow"])?.options
   const statement = module.program.body.find(node => node.type === "ExportDefaultDeclaration")
-  if (!definition?.options || !statement) throw fail(file, "Default-export `defineWorkflow({ run })` with an object literal.")
-  const property = findProperty(definition.options, "run")
+  if (!definition || !statement) throw fail(file, "Default-export `defineWorkflow({ run })` with an object literal.")
+  const property = findProperty(definition, "run")
   const run = property?.value
   if (!property || !run || (run.type !== "FunctionExpression" && run.type !== "ArrowFunctionExpression")) {
     throw fail(file, "Write `run` in the `defineWorkflow()` object, as `async run(event, step) { ... }`.")

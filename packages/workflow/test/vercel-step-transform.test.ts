@@ -105,6 +105,13 @@ export default defineWorkflow({
   it("rejects a run that is not written in defineWorkflow()", () => {
     expect(() => compile(`import { run } from "./run"\nexport default defineWorkflow({ run })`)).toThrow("Write `run` in the `defineWorkflow()` object")
   })
+
+  it("compiles a plain object default export like defineWorkflow()", () => {
+    const { code, steps } = compile(`export default { run: async (event, step) => await step.do("double", async () => event.payload * 2) }`)
+    expect(steps).toMatchObject([{ captured: ["event"], name: "double" }])
+    expect(code).toContain(`"use workflow"`)
+    expect(code).not.toContain("export default")
+  })
 })
 
 describe("Workflow DevKit SWC transform", () => {
