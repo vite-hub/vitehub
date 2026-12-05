@@ -94,7 +94,7 @@ The Vite plugin throws these while it reads the config or templates.
 
 ### EMAIL_UNKNOWN_DRIVER
 
-Set `driver` to `"resend"`, `"smtp"`, `"cloudflare"`, `"log"`, or the path of a [driver module](/docs/email/configure#configure-another-provider) that starts with `./` or `../`. The former `"cloudflare-email"` is now `"cloudflare"`. Rename it by hand.
+Set `driver` to `"resend"`, `"smtp"`, `"cloudflare"`, `"log"`, or the path of a [driver module](/docs/email/configure#configure-another-provider) that starts with `./` or `../`.
 
 ### EMAIL_HOST_UNSUPPORTED
 
@@ -112,7 +112,7 @@ An Email option uses `env.provider()`. Email reads its options synchronously, so
 
 ### EMAIL_INVALID_OUTBOX
 
-Set `email.outbox` to `false`, or to `{ limit }` with an integer `limit` from 1 to 1000. `outbox.deliver` was removed. A dev send stays in the outbox unless `email.remote` is `true`.
+Set `email.outbox` to `false`, or to `{ limit }` with an integer `limit` from 1 to 1000. A dev send stays in the outbox unless `email.remote` is `true`.
 
 ### EMAIL_INVALID_REMOTE
 

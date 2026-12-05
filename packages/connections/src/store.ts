@@ -204,45 +204,15 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
   const initialize = () =>
     (ready ??= (async () => {
       await db.run(
-        sql`CREATE TABLE IF NOT EXISTS vitehub_connection_state (name TEXT PRIMARY KEY, status TEXT NOT NULL, account_id TEXT, account_email TEXT, scopes TEXT NOT NULL, connected_at TEXT, refreshed_at TEXT, updated_at TEXT NOT NULL)`,
+        sql`CREATE TABLE IF NOT EXISTS vitehub_connection_state (name TEXT PRIMARY KEY, status TEXT NOT NULL, account_id TEXT, account_email TEXT, scopes TEXT NOT NULL, connected_at TEXT, refreshed_at TEXT, updated_at TEXT NOT NULL, chatgpt TEXT)`,
       )
       await db.run(
-        sql`CREATE TABLE IF NOT EXISTS vitehub_connection_authorizations (state TEXT PRIMARY KEY, name TEXT NOT NULL, actor TEXT NOT NULL, verifier TEXT NOT NULL, redirect_uri TEXT NOT NULL, expires_at INTEGER NOT NULL)`,
+        sql`CREATE TABLE IF NOT EXISTS vitehub_connection_authorizations (state TEXT PRIMARY KEY, name TEXT NOT NULL, actor TEXT NOT NULL, verifier TEXT NOT NULL, redirect_uri TEXT NOT NULL, expires_at INTEGER NOT NULL, chatgpt TEXT, client TEXT, url TEXT)`,
       )
       await db.run(
         sql`CREATE TABLE IF NOT EXISTS vitehub_connection_approvals (sequence INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, name TEXT NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL, input TEXT NOT NULL, status TEXT NOT NULL, trace_id TEXT, invocation_id TEXT, created_at TEXT NOT NULL, decided_at TEXT, decided_by TEXT, error TEXT, execution_expires_at TEXT)`,
       )
       await db.run(sql`CREATE TABLE IF NOT EXISTS vitehub_connection_refresh_leases (name TEXT PRIMARY KEY, owner TEXT NOT NULL, revision TEXT NOT NULL, expires_at INTEGER NOT NULL)`)
-      for (const [table, name] of [["vitehub_connection_state", "chatgpt"], ["vitehub_connection_authorizations", "chatgpt"], ["vitehub_connection_authorizations", "client"], ["vitehub_connection_authorizations", "url"]]) {
-        const hasMetadata = async () => (await db.all(sql.raw(`PRAGMA table_info(${table})`)))
-          .some(column => v.parse(v.object({ name: v.string() }), column).name === name)
-        if (!await hasMetadata()) {
-          try { await db.run(sql.raw(`ALTER TABLE ${table} ADD COLUMN ${name} TEXT`)) }
-          catch (error) { if (!await hasMetadata()) throw error }
-        }
-      }
-      const columns = await db.all(sql`PRAGMA table_info(vitehub_connection_approvals)`)
-      if (
-        !columns.some(
-          (column) =>
-            v.parse(v.object({ name: v.string() }), column).name === "execution_expires_at",
-        )
-      ) {
-        try {
-          await db.run(
-            sql`ALTER TABLE vitehub_connection_approvals ADD COLUMN execution_expires_at TEXT`,
-          )
-        } catch (error) {
-          const updated = await db.all(sql`PRAGMA table_info(vitehub_connection_approvals)`)
-          if (
-            !updated.some(
-              (column) =>
-                v.parse(v.object({ name: v.string() }), column).name === "execution_expires_at",
-            )
-          )
-            throw error
-        }
-      }
       await db.run(
         sql`CREATE INDEX IF NOT EXISTS vitehub_connection_approvals_status ON vitehub_connection_approvals (status, sequence)`,
       )

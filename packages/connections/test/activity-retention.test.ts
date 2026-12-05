@@ -152,19 +152,6 @@ describe("Connection activity retention", () => {
     expect(await ids(db)).toEqual([live.id, current.id])
   })
 
-  it("adds its indexes to an activity table that an earlier version made", async () => {
-    const { db, store } = setup({ maxAgeMs: 60_000, maxRecords: 10 })
-    await db.run(sql`CREATE TABLE vitehub_env_activity (sequence INTEGER PRIMARY KEY AUTOINCREMENT, namespace TEXT NOT NULL, key TEXT NOT NULL, id TEXT NOT NULL UNIQUE, payload TEXT NOT NULL)`)
-    await db.run(sql`CREATE INDEX vitehub_env_activity_key ON vitehub_env_activity (namespace, key, sequence)`)
-    const old = event(new Date(Date.now() - 120_000).toISOString())
-    await db.run(sql`INSERT INTO vitehub_env_activity (namespace, key, id, payload) VALUES ('connections', 'connection/mail', 'legacy-broken', '{'), ('connections', 'connection/mail', ${old.id}, ${JSON.stringify(old)})`)
-    const current = event()
-    await store.access.append(current)
-    const indexes = await db.all<{ name: string }>(sql`SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'vitehub_env_activity' AND sql IS NOT NULL ORDER BY name`)
-    expect(indexes.map(index => index.name)).toEqual(["vitehub_connections_activity_sequence", "vitehub_connections_activity_time", "vitehub_env_activity_key"])
-    expect(await ids(db)).toEqual(["legacy-broken", current.id])
-  })
-
   it("finds the events to prune through indexes, not a scan of the activity table", async () => {
     const { db } = setup()
     const dialect = new SQLiteDialect()

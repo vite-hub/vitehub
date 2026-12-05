@@ -60,9 +60,6 @@ export interface StripeAdapterOptions {
  * })
  */
 export function stripe(options: StripeAdapterOptions = {}): WebhookChannelAdapter<StripeEvent> {
-  if ("toleranceSeconds" in options) {
-    throw channelsErrorDiagnostics.CHANNELS_C0011({ message: "The Stripe webhook adapter sets `toleranceSeconds`, which is now `tolerance`. Set `tolerance` to a duration, such as `tolerance: '30s'`." })
-  }
   return webhook<StripeEvent>({
     kind: "stripe",
     ...(options.path === undefined ? {} : { path: options.path }),
