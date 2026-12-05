@@ -775,18 +775,23 @@ describe("CDP page", () => {
     }, "page-session")
   })
 
-  it.each([undefined, 0.5])("uses CDP document bounds for a full-page screenshot at scale %s", async (scale) => {
+  it.each([
+    { scale: undefined, width: 1265, height: 2500, expectedWidth: 1280, expectedHeight: 2500 },
+    { scale: 0.5, width: 1265, height: 2500, expectedWidth: 1280, expectedHeight: 2500 },
+    { scale: 0.5, width: 1600, height: 785, expectedWidth: 1600, expectedHeight: 800 },
+  ])("keeps full-page bounds at least as large as the viewport ($width × $height at $scale)", async ({ scale, width, height, expectedWidth, expectedHeight }) => {
     const fake = fakeClient()
     const { page } = await attachCDPPage(fake.client)
     fake.send.mockImplementation(async (method: string) => {
-      if (method === "Page.getLayoutMetrics") return { cssContentSize: { height: 2500, width: 1280, x: 0, y: 0 } }
+      if (method === "Page.getLayoutMetrics") return { cssContentSize: { height, width, x: 0, y: 0 } }
+      if (method === "Runtime.evaluate") return { result: { value: { width: 1280, height: 800, x: 0, y: 100 } } }
       return { data: "" }
     })
 
     await page.screenshot({ fullPage: true, ...(scale === undefined ? {} : { scale }) })
     expect(fake.send).toHaveBeenCalledWith("Page.captureScreenshot", {
       captureBeyondViewport: true,
-      clip: { height: 2500, scale: scale ?? 1, width: 1280, x: 0, y: 0 },
+      clip: { height: expectedHeight, scale: scale ?? 1, width: expectedWidth, x: 0, y: 0 },
       format: "png",
     }, "page-session")
   })

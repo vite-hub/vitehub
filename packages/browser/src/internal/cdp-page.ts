@@ -450,17 +450,24 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
       const { format, fullPage, quality, scale } = screenshotParams(options, kitesurf)
       const { data } = await runQueued("take a page screenshot", async () => {
         let bounds: ScreenshotBounds | undefined
-        if (fullPage && !kitesurf) {
-          const { cssContentSize } = await send<{ cssContentSize: ScreenshotBounds }>("Page.getLayoutMetrics")
-          bounds = cssContentSize
-        }
-        else if (fullPage || (scale !== undefined && scale !== 1)) {
+        if (fullPage || (scale !== undefined && scale !== 1)) {
           const { result } = await send<{ result?: { value?: PageSize } }>("Runtime.evaluate", { expression: pageSizeExpression, returnByValue: true })
           const size = result?.value
           if (!size) throw browserProviderError("cdp", "read the page size for a screenshot")
-          bounds = fullPage
-            ? { height: size.fullHeight, width: size.fullWidth, x: 0, y: 0 }
-            : { height: size.height, width: size.width, x: size.x, y: size.y }
+          if (fullPage && !kitesurf) {
+            const { cssContentSize } = await send<{ cssContentSize: ScreenshotBounds }>("Page.getLayoutMetrics")
+            bounds = {
+              ...cssContentSize,
+              height: Math.max(cssContentSize.height, size.height),
+              width: Math.max(cssContentSize.width, size.width),
+            }
+          }
+          else if (fullPage) {
+            bounds = { height: size.fullHeight, width: size.fullWidth, x: 0, y: 0 }
+          }
+          else {
+            bounds = { height: size.height, width: size.width, x: size.x, y: size.y }
+          }
         }
         return await send<{ data: string }>("Page.captureScreenshot", {
           captureBeyondViewport: fullPage,
