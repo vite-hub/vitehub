@@ -167,6 +167,7 @@ async function runSqlite(n) {
     "claim": async index => (await client.execute({ args: [getId(index), `claim-${unique()}`, 30_000], sql: `INSERT INTO ${table}_claims (id, claim_id, claim_token, claimed_at, expires_at) VALUES (?, ?, 'x', 0, ?) ON CONFLICT(id) DO UPDATE SET claim_id = excluded.claim_id, expires_at = excluded.expires_at` })).rowsAffected,
     "list default (limit 50)": listRaw(""),
     "list agentName": listRaw("WHERE agent_name = 'agent-3'"),
+    "list agentName and capabilityId": listRaw("WHERE agent_name = 'agent-3' AND EXISTS (SELECT 1 FROM json_each(record, '$.capabilityIds') WHERE value = 'cap-3')"),
     "list status running": listRaw("WHERE status = 'running'"),
     "list capabilityId rare": listRaw("WHERE EXISTS (SELECT 1 FROM json_each(record, '$.capabilityIds') WHERE value = 'rare-cap')"),
     "list triggeredBy": listRaw("WHERE json_extract(summary, '$.annotations.triggeredBy') = 'trigger-4'"),
@@ -184,6 +185,7 @@ async function runSqlite(n) {
     "update append observation": async () => (await store.update("inv-1", { appendObservation: { attributes: { "vitehub.observation.id": `bench:${unique()}` }, name: "agent.tool.call", timestamp, type: "run" }, timestamp: iso(2_000_000 + unique()) }))?.id,
     "claim": async index => store.claim(getId(index), `claim-${unique()}`, 30_000, { replaceExisting: true }),
     ...listCalls(store, Math.floor(n / 2) + 1),
+    "list agentName and capabilityId": async () => (await store.list({ agentName: "agent-3", capabilityId: "cap-3" })).invocations.length || undefined,
   }))
   await run("sqlite", n, raws, calls)
   for (const { client: each } of contexts) each.close()

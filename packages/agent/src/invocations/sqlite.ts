@@ -1066,7 +1066,7 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
         filters.push("search LIKE ? ESCAPE '\\'")
         args.push(`%${escapeLike(search.toLowerCase())}%`)
       }
-      const selectedTable = capabilityId && updatedSince === undefined ? `${table} INDEXED BY ${table}_sequence_capability_ids` : table
+      const selectedTable = capabilityId && !agentName && updatedSince === undefined ? `${table} INDEXED BY ${table}_sequence_capability_ids` : table
       const select = (agentFilter?: string) => {
         const where = [...filters, ...agentFilter ? [agentFilter] : []]
         const whereSql = where.length ? ` WHERE ${where.join(" AND ")}` : ""
