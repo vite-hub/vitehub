@@ -356,6 +356,32 @@ describe("SQLite invocation journal", () => {
     expect((await store.list({ search: "second needle" })).invocations.map(entry => entry.id)).toEqual(["run"])
   })
 
+  it("uses Agent index lookups when listing by Agent and Capability", async () => {
+    const recording = recordingClient(client)
+    const store = createLibsqlAgentInvocationStore({ client: recording.client, maxAge: false, maxRecords: false })
+    await store.create(invocation("old", { capabilityIds: ["github"] }))
+    await store.create(invocation("other", { agentName: "other", capabilityIds: ["github"] }))
+    await store.create(invocation("new", { capabilityIds: ["github"] }))
+    await store.create(invocation("nonmatching", { capabilityIds: ["slack"] }))
+    recording.statements.length = 0
+    const filters = { agentName: "review", capabilityId: "github", limit: 1 }
+    const page = await store.list(filters)
+    expect(page.invocations.map(entry => entry.id)).toEqual(["new"])
+    expect(page.cursor).toBeDefined()
+
+    const query = recording.statements.find(statement => statementSql(statement).startsWith("SELECT sequence, summary FROM ("))
+    if (!query || typeof query !== "object" || !("args" in query) || !Array.isArray(query.args)) throw new Error("Expected a filtered list query")
+    const plan = await client.execute({ args: query.args, sql: `EXPLAIN QUERY PLAN ${statementSql(query)}` })
+    const details = plan.rows.map(row => row.detail).join("\n")
+    expect(details).toMatch(/SEARCH .* USING INDEX vitehub_agent_invocations_agent_name_sequence/)
+    expect(details).toMatch(/SEARCH .* USING INDEX vitehub_agent_invocations_legacy_agent_name_sequence/)
+
+    await client.execute("UPDATE vitehub_agent_invocations SET agent_name = '' WHERE id = 'old'")
+    const older = await store.list({ ...filters, cursor: page.cursor })
+    expect(older.invocations.map(entry => entry.id)).toEqual(["old"])
+    expect(older.cursor).toBeUndefined()
+  })
+
   it("looks up selected observation names without scanning unrelated payloads", async () => {
     const recording = recordingClient(client)
     const store = createLibsqlAgentInvocationStore({ client: recording.client, maxAge: false, maxRecords: false })

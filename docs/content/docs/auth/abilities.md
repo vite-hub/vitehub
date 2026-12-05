@@ -30,7 +30,7 @@ export default defineAbilities({
 
 A rule gets the signed-in user, then its arguments:
 
-- `true` allows. `false`, a code string, or `deny(code, { status, details })` refuse. A code gives `403`. `deny()` can give another 4xx status, and `details` for the page.
+- `true` allows. `false`, a code string, or `deny(code, { status, details })` refuse. A code gives `403`. `deny()` can give another 4xx status, and `details` for the page. A status that is not a 4xx gives `403`, so a refusal never answers like a success.
 - A signed-out visitor gets `401` with the code `signed-out`, and the rule does not run. Wrap a rule in `guest()` to run it for signed-out visitors too, with `user` set to `null`.
 - A rule must return at once, because it also runs in the browser. Load the data first and pass it in. Do not import server-only code into this file.
 

@@ -482,7 +482,7 @@ const [error, answer] = await requestRealtimeRoom('tabs', tab, { want: 'title' }
 
 ### Notices to every browser
 
-Server code can tell every browser in a room of a presence definition that something changed, and not wait for an answer. Use it when the server changes data that open pages show, so they load it again:
+Server code can tell every browser in a room that something changed, and not wait for an answer. Use it when the server changes data that open pages show, so they load it again:
 
 ```ts fragment
 import { notifyRealtimeRoom } from 'vite-hub/realtime/server'
@@ -497,6 +497,7 @@ room.onNotice(() => void loadOrders())
 ```
 
 - Every browser in the room gets the notice. A room without a browser drops it.
+- A room of a document definition gets it too. The room document stays as it is: unlike `refreshRealtimeDocument()`, a notice does not re-seed the room, so the browsers do not join again and `authorize` does not run again. Use it for small, frequent changes, and `refreshRealtimeDocument()` when the stored document changed.
 - It needs no `requests: true`, and it never throws.
 - Set `awareness: false` on a presence definition when its rooms should carry notices without sharing presence or cursors.
 - On Cloudflare the notice goes to the Durable Object that holds the rooms. With Redis or Postgres it also reaches browsers on the other instances.
