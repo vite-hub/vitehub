@@ -14,7 +14,7 @@ if (!isLandingDemoName(props.name)) throw new Error(`No landing demo named "${pr
 const spec = landingDemos[props.name];
 const { tabs, at } = demoTabs(spec);
 const framework = useFramework();
-const frameworkKey = computed(() => (framework.value === "Nuxt" ? "nuxt" : framework.value === "Nitro" ? "nitro" : "vite"));
+const frameworkKey = computed(() => (framework.value === "Nuxt" ? "nuxt" : "vite"));
 const configPath = computed(() => (framework.value === "Nuxt" ? "nuxt.config.ts" : "vite.config.ts"));
 
 interface Pane { id: string; tab: number; code: string; path: string; framework?: "nuxt" | "nitro" | "vite" }

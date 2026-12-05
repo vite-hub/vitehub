@@ -78,21 +78,6 @@ export default defineNuxtConfig({
 ```
 :::
 
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { nitro } from 'nitro/vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [
-    vitehub(),
-    nitro(),
-  ],
-})
-```
-:::
-
 :::tabs-item{label="Vite"}
 ```ts [vite.config.ts]
 import { defineConfig } from 'vite'
@@ -167,7 +152,7 @@ export default async function sendReceipt(order: { orderId: string, chargeId: st
 Start the run with an id from the order:
 
 ```ts [server/api/checkout.post.ts]
-import { defineEventHandler, HTTPError, readBody } from 'nitro/h3'
+import { defineEventHandler, HTTPError, readBody } from 'vite-hub/server'
 import { startWorkflow } from 'vite-hub/workflow'
 
 export default defineEventHandler(async (event) => {

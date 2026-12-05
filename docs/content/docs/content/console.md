@@ -197,26 +197,6 @@ export default defineNuxtConfig({
 ```
 :::
 
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { nitro } from 'nitro/vite'
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [
-    vitehub({
-      auth: true,
-      database: true,
-      workspace: true,
-      console: { authorize: './server/console-authorize.ts' },
-    }),
-    nitro(),
-  ],
-})
-```
-:::
-
 :::tabs-item{label="Vite"}
 ```ts [vite.config.ts]
 import { defineConfig } from 'vite'

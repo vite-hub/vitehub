@@ -25,24 +25,6 @@ export default defineNuxtConfig({
 })
 ```
 :::
-:::framework{name="Nitro"}
-```ts [vite.config.ts]
-import { vitehub } from 'vite-hub'
-import { defineConfig } from 'vite'
-import { nitro } from 'nitro/vite'
-
-export default defineConfig({
-  plugins: [
-    vitehub({
-      host: 'node',
-      // On Node, counts stay in memory. Turn on shared KV to share them.
-      rateLimit: true,
-    }),
-    nitro(),
-  ],
-})
-```
-:::
 :::framework{name="Vite"}
 ```ts [vite.config.ts]
 import { vitehub } from 'vite-hub'
@@ -61,7 +43,7 @@ export default defineConfig({
 :::
 
 ```ts [server/api/upload.post.ts]
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import { requireRateLimit } from 'vite-hub/rate-limit'
 
 // 2 requests a minute for each client.
@@ -76,7 +58,7 @@ export default defineEventHandler(async (event) => {
 ```
 
 ```ts [server/api/messages.post.ts]
-import { defineEventHandler, type H3Event } from 'nitro/h3'
+import { defineEventHandler, type H3Event } from 'vite-hub/server'
 import { withAuth } from 'vite-hub/auth/server'
 import { requireRateLimit } from 'vite-hub/rate-limit'
 
@@ -94,7 +76,7 @@ export default defineEventHandler(
 ```
 
 ```ts [server/api/search.get.ts]
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import { createRateLimiter } from 'vite-hub/rate-limit'
 import {
   memoryRateLimitDriver,

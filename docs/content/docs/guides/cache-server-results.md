@@ -24,18 +24,6 @@ export default defineNuxtConfig({
 ```
 :::
 
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { nitro } from 'nitro/vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [vitehub({ cache: true }), nitro()],
-})
-```
-:::
-
 :::tabs-item{label="Vite"}
 ```ts [vite.config.ts]
 import { defineConfig } from 'vite'
@@ -71,7 +59,7 @@ export const getPost = defineCachedFunction(
 Call `invalidateTag()` after the data changes. The route imports its H3 helpers from Nitro 3. If you have not set up Nitro yet, follow [Installation](/docs/getting-started/installation) for your host.
 
 ```ts [server/api/posts/[id].put.ts]
-import { defineHandler, getRouterParam } from "nitro/h3"
+import { defineHandler, getRouterParam } from "vite-hub/server"
 import { invalidateTag } from "vite-hub/cache"
 
 export default defineHandler(async (event) => {

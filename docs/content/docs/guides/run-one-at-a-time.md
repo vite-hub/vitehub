@@ -33,7 +33,7 @@ A lock or a lease stops two runs at the same time. It does not stop a second run
 `kv.lock(key, { ttl })` gives the key to one runner. `run()` takes the lock, calls your function, and releases the lock, also when the function throws:
 
 ```ts [server/api/sync/github.post.ts]
-import { defineEventHandler, HTTPError } from 'nitro/h3'
+import { defineEventHandler, HTTPError } from 'vite-hub/server'
 import { kv } from 'vite-hub/kv'
 
 async function syncGitHubIssues() {
@@ -59,7 +59,7 @@ export default defineEventHandler(async () => {
 `useLeases()` returns the leases of the app. They live in the `vitehub_leases` table of the default Database, which every server of the app shares. The first call creates the table. Acquire the lease, renew it while the work runs, and release it at the end:
 
 ```ts [server/api/reindex.post.ts]
-import { defineEventHandler, HTTPError } from 'nitro/h3'
+import { defineEventHandler, HTTPError } from 'vite-hub/server'
 import { useLeases } from 'vite-hub/database'
 
 async function reindexSearch(signal: AbortSignal) {

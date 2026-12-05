@@ -100,27 +100,6 @@ export default defineNuxtConfig({
 })
 ```
 :::
-:::framework{name="Nitro"}
-```ts [vite.config.ts]
-import vue from '@vitejs/plugin-vue'
-import { nitro } from 'nitro/vite'
-import { vitehub } from 'vite-hub'
-import { defineConfig } from 'vite'
-
-export default defineConfig({
-  plugins: [
-    vue(),
-    nitro(),
-    vitehub({
-      host: 'node',
-      // Share rooms through Redis (REDIS_URL) or a Postgres Default Database
-      realtime: true,
-      workspace: true,
-    }),
-  ],
-})
-```
-:::
 :::framework{name="Vite"}
 ```ts [vite.config.ts]
 import vue from '@vitejs/plugin-vue'

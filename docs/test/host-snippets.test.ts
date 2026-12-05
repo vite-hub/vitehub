@@ -4,8 +4,9 @@ import { resolve } from "node:path"
 import { describe, expect, it } from "vitest"
 import { array, object, optional, parse, picklist, string } from "valibot"
 
-import { frameworks, frameworkView } from "../../packages/docs/src/runnable/build"
+import { frameworkView } from "../../packages/docs/src/runnable/build"
 
+const frameworks = ["Nuxt", "Vite"] as const
 const docsRoot = resolve(import.meta.dirname, "..")
 const fixturesRoot = resolve(import.meta.dirname, "../../fixtures/docs-hosts")
 

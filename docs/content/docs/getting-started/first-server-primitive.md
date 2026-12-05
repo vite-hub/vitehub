@@ -41,23 +41,6 @@ export default defineNuxtConfig({
 ```
 ::::
 
-::::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { defineConfig } from "vite"
-import { nitro } from 'nitro/vite'
-import { vitehub } from "vite-hub"
-
-export default defineConfig({
-  plugins: [
-    vitehub({
-      kv: true,
-    }),
-    nitro(),
-  ],
-})
-```
-::::
-
 ::::tabs-item{label="Vite"}
 ```ts [vite.config.ts]
 import { defineConfig } from "vite"
@@ -84,7 +67,7 @@ Create `server/api/settings.post.ts`. Nitro and Nuxt serve it at `POST /api/sett
 KV calls return `[error, value]`. Check the error before you use the value. `kv.set()` returns no value, so the route only checks `writeError`.
 
 ```ts [server/api/settings.post.ts]
-import { defineEventHandler, readBody } from "nitro/h3"
+import { defineEventHandler, readBody } from "vite-hub/server"
 import { kv } from "vite-hub/kv"
 
 export default defineEventHandler(async (event) => {

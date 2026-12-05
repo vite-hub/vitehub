@@ -37,18 +37,6 @@ export default defineNuxtConfig({
 ```
 ::::
 
-::::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { nitro } from 'nitro/vite'
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [vitehub({ host: 'vercel', sandboxTask: true }), nitro()],
-})
-```
-::::
-
 ::::tabs-item{label="Vite"}
 ```ts [vite.config.ts]
 import { defineConfig } from 'vite'
@@ -128,7 +116,7 @@ export default async function optimize({ width, height }: ImageInput) {
 Create `server/api/image-optimizer.post.ts` to send input to the Sandbox and return its result.
 
 ```ts [server/api/image-optimizer.post.ts]
-import { defineEventHandler, readBody } from 'nitro/h3'
+import { defineEventHandler, readBody } from 'vite-hub/server'
 import { toResponse } from 'vite-hub/runtime'
 import { runSandboxTask } from 'vite-hub/sandbox/task'
 

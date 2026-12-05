@@ -221,7 +221,7 @@ Put one `defineMcpHooks()` default export in `server/mcp.ts`. The server calls i
 
 ```ts [server/mcp.ts]
 import { defineMcpHooks } from 'vite-hub/mcp'
-import { HTTPError } from 'nitro/h3'
+import { HTTPError } from 'vite-hub/server'
 
 const members = new Map([['user-1', { teamId: 'core' }]])
 const findMember = async (userId: string) => members.get(userId)

@@ -30,18 +30,6 @@ export default defineNuxtConfig({
 ```
 ::::
 
-::::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { nitro } from 'nitro/vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [vitehub(), nitro()],
-})
-```
-::::
-
 ::::tabs-item{label="Vite"}
 ```ts [vite.config.ts]
 import { defineConfig } from 'vite'
@@ -82,7 +70,7 @@ This file is loaded by the glob Source.
 Create `server/api/docs.get.ts` to read `intro.md` through the Source.
 
 ```ts [server/api/docs.get.ts]
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import { useSource } from 'vite-hub/source'
 
 export default defineEventHandler(async () => {

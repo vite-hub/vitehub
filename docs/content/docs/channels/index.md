@@ -63,7 +63,7 @@ export default defineAgent({
 ```
 
 ```ts [server/api/deploys.post.ts] fragment
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import { useChannel } from 'vite-hub/channels/server'
 
 export default defineEventHandler(async () => {
@@ -81,17 +81,6 @@ export default defineEventHandler(async () => {
 export default defineNuxtConfig({
   modules: ['vite-hub/nuxt'],
   vitehub: { queue: true },
-})
-```
-:::
-:::framework{name="Nitro"}
-```ts [vite.config.ts]
-import { nitro } from 'nitro/vite'
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [vitehub({ queue: true }), nitro()],
 })
 ```
 :::

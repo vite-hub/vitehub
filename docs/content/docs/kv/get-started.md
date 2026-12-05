@@ -40,19 +40,6 @@ export default defineNuxtConfig({
 ```
 ::::
 
-::::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { nitro } from 'nitro/vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  server: { port: 3000, strictPort: true },
-  plugins: [vitehub({ kv: true }), nitro()],
-})
-```
-::::
-
 ::::tabs-item{label="Vite"}
 ```ts [vite.config.ts]
 import { defineConfig } from 'vite'
@@ -74,7 +61,7 @@ export default defineConfig({
 Create `server/api/settings.put.ts` for `PUT /api/settings`. It saves the theme that you send:
 
 ```ts [server/api/settings.put.ts]
-import { defineEventHandler, HTTPError, readBody } from 'nitro/h3'
+import { defineEventHandler, HTTPError, readBody } from 'vite-hub/server'
 import { kv } from 'vite-hub/kv'
 
 export default defineEventHandler(async (event) => {
@@ -102,7 +89,7 @@ export default defineEventHandler(async (event) => {
 Create `server/api/settings.get.ts` for `GET /api/settings`. This route only reads the value:
 
 ```ts [server/api/settings.get.ts]
-import { defineEventHandler, HTTPError } from 'nitro/h3'
+import { defineEventHandler, HTTPError } from 'vite-hub/server'
 import { kv } from 'vite-hub/kv'
 
 export default defineEventHandler(async () => {

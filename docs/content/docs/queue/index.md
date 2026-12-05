@@ -15,7 +15,7 @@ Playback shortens the 10-minute reminder delay and simulates a failure on Ben's 
 
 ::code-tree{feature="queue"}
 ```ts [server/api/signup.post.ts]
-import { defineEventHandler, readValidatedBody } from 'nitro/h3'
+import { defineEventHandler, readValidatedBody } from 'vite-hub/server'
 import * as v from 'valibot'
 import { sendQueue } from 'vite-hub/queue'
 
@@ -42,7 +42,7 @@ export default defineQueue<{ email: string }>({
 ```
 
 ```ts [server/api/reminder.post.ts]
-import { defineEventHandler, readValidatedBody } from 'nitro/h3'
+import { defineEventHandler, readValidatedBody } from 'vite-hub/server'
 import * as v from 'valibot'
 import { sendQueue } from 'vite-hub/queue'
 
@@ -64,24 +64,6 @@ export default defineNuxtConfig({
     // On Cloudflare, jobs go to Cloudflare Queues
     queue: true,
   },
-})
-```
-:::
-:::framework{name="Nitro"}
-```ts [vite.config.ts]
-import { nitro } from 'nitro/vite'
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [
-    vitehub({
-      host: 'cloudflare',
-      // On Cloudflare, jobs go to Cloudflare Queues
-      queue: true,
-    }),
-    nitro(),
-  ],
 })
 ```
 :::

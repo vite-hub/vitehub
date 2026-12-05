@@ -1,7 +1,7 @@
 ---
 title: Installation
 navigation.title: Installation
-description: Set up a Nuxt, Nitro, or Vite app with ViteHub and check that it serves a route.
+description: Set up a Nuxt or Vite app with ViteHub and check that it serves a route.
 navigation.order: 2
 navigation.group: Get started
 icon: i-lucide-download
@@ -16,7 +16,7 @@ Set up an app with ViteHub and check that it answers a request. Every later tuto
 - For Nuxt: a Nuxt app on Nitro 3. Use one of these:
   - Nuxt 4.7 or a newer 4.x release, with the `nitro` package: `pnpm add nuxt@^4.7.0 nitro vue`. Nuxt 4.7 uses Nitro 3 only when the app lists `nitro`.
   - Nuxt 5. It is only in nightly builds for now: `pnpm add nuxt@npm:nuxt-nightly@5x vue`.
-- For Nitro: a Nitro 3 app with `nitro()` in `vite.config.ts`. To start a new one, use the Nitro starter in the Nitro tab below.
+- For Vite: a Vite 8 app. `vitehub()` adds Nitro 3 for you. An app that already uses `nitro()` also works. See [Add ViteHub to an existing Nitro app](#add-vitehub-to-an-existing-nitro-app).
 
 ## Create a new app
 
@@ -34,22 +34,16 @@ For the app that the tutorials use, choose Vite and no features. It includes `se
 
 ## Set up the app by hand
 
-Use these steps to add ViteHub to an app that you already have, or to see each step. Pick your framework. The docs remember it and show its code on every page. Nitro is the server that runs your API routes. Nuxt includes it, and `vitehub()` adds it to a Vite app.
+Use these steps to add ViteHub to an app that you already have, or to see each step. Pick your framework. The docs remember it and show its code on every page. `vitehub()` runs the server for your API routes, so you do not need to know which server is underneath.
 
 ::tabs{sync="framework"}
 :::tabs-item{label="Nuxt"}
-In your Nuxt 4.7 or Nuxt 5 app, install ViteHub, H3, and Valibot for request validation. The tutorials import H3 helpers explicitly.
+In your Nuxt 4.7 or Nuxt 5 app, install ViteHub, H3, and Valibot for request validation.
 
-For Nuxt 4.7, use ViteHub 0.5.1 or newer. ViteHub 0.5.0 stops on Nuxt 4.7.
-
-```bash pm [commands/install-nuxt-47]
-pnpm add 'vite-hub@>=0.5.1 <1' h3@^2.0.8 valibot
-```
-
-For Nuxt 5, install ViteHub from npm without a minimum version:
+Use the latest release for both Nuxt versions. The tutorials require a release that exports `vite-hub/server`.
 
 ```bash pm [commands/install-nuxt]
-pnpm add vite-hub h3@^2.0.8 valibot
+pnpm add vite-hub@latest h3@^2.0.8 valibot
 ```
 
 Add `vite-hub/nuxt` to `nuxt.config.ts` and put its options under `vitehub`. Keep your other options.
@@ -66,41 +60,6 @@ ViteHub detects the host when the build runs on Cloudflare Workers Builds, Verce
 On Nuxt 4.7, keep `nitro` in `dependencies`. Without it, Nuxt 4.7 does not run Nitro 3, and the module stops with [`VITE_HUB_B0023`](/docs/development/diagnostics/vite_hub_b0023). An older Nuxt version stops with the same error.
 
 Keep Nuxt's `tsconfig.json` so the module can add ViteHub's types. See the [Nuxt guide](/docs/frameworks-hosts/nuxt) for more options.
-:::
-
-:::tabs-item{label="Nitro"}
-To start a new Nitro app, create it with the Nitro starter. The `vite` template gives a Vite app with `nitro()` in `vite.config.ts`. Skip this step in an existing Nitro 3 app.
-
-```bash [commands/create-nitro-app]
-pnpm dlx nitro@3.0.261103-rc create vitehub-app --template vite --packageManager pnpm
-cd vitehub-app
-```
-
-In your Nitro app, install ViteHub, its H3 version, and Valibot for request validation:
-
-```bash pm [commands/install-nitro]
-pnpm add vite-hub h3@^2.0.8 valibot
-```
-
-Add `vitehub()` to `vite.config.ts` before `nitro()`, so ViteHub uses your Nitro plugin. Keep your other plugins.
-
-```ts [vite.config.ts]
-import { defineConfig } from "vite"
-import { nitro } from "nitro/vite"
-import { vitehub } from "vite-hub"
-
-export default defineConfig({
-  plugins: [vitehub(), nitro()],
-})
-```
-
-ViteHub detects the host when the build runs on Cloudflare Workers Builds, Vercel, Netlify, or Deno Deploy. Elsewhere, such as on your computer, it builds for Node. See [Choose a host](/docs/frameworks-hosts#choose-a-host).
-
-The tutorials use port 3000, so set the `dev` script in `package.json` to `vite --port 3000 --strictPort`. Add `vite-hub/tsconfig` to `extends` in `tsconfig.json`, then generate the types once:
-
-```bash [commands/prepare-types]
-pnpm vitehub types prepare
-```
 :::
 
 :::tabs-item{label="Vite"}
@@ -176,6 +135,26 @@ Add `"postinstall": "vitehub types prepare"` to `scripts` to run this after each
 :::
 ::
 
+## Add ViteHub to an existing Nitro app
+
+An app that already has `nitro()` in `vite.config.ts` keeps it. Install `vite-hub`, then add `vitehub()` before `nitro()`, so ViteHub uses your Nitro plugin. Keep your other plugins.
+
+```bash pm [commands/install-nitro]
+pnpm add vite-hub h3@^2.0.8 valibot
+```
+
+```ts [vite.config.ts]
+import { defineConfig } from "vite"
+import { nitro } from "nitro/vite"
+import { vitehub } from "vite-hub"
+
+export default defineConfig({
+  plugins: [vitehub(), nitro()],
+})
+```
+
+Keep `nitro.config.ts`. ViteHub sets the Nitro preset for builds, so if your Nitro config selects a preset, set the matching `host` in `vitehub()`. For example, for an existing Cloudflare app with `preset: "cloudflare-module"`, use `plugins: [vitehub({ host: "cloudflare" }), nitro()]`. Without the matching host, a local build can target Node instead. See the [host guides](/docs/frameworks-hosts) for host options.
+
 ## Check that it works
 
 Create `server/api/health.get.ts`, if the create command did not write it. The file path sets the route: `GET /api/health`.
@@ -236,7 +215,7 @@ If another third-party dependency version falls outside the range supported by y
 ```
 
 ::details{summary="Which features need their own package?"}
-`vite-hub` includes Env, Source, Logs, and the Console endpoint. Every other feature has its own package, so your app installs and loads only the features that it uses. Add the packages below before you turn on a feature. This is the same for Nuxt, Nitro, and Vite.
+`vite-hub` includes Env, Source, Logs, and the Console endpoint. Every other feature has its own package, so your app installs and loads only the features that it uses. Add the packages below before you turn on a feature. This is the same for Nuxt and Vite.
 
 | Feature | Add these packages |
 | --- | --- |
@@ -322,13 +301,6 @@ Stop the dev server, then build and start the app:
 ::tabs{sync="framework"}
 :::tabs-item{label="Nuxt"}
 ```bash [commands/build-nuxt]
-pnpm build
-node .output/server/index.mjs
-```
-:::
-
-:::tabs-item{label="Nitro"}
-```bash [commands/build-nitro]
 pnpm build
 node .output/server/index.mjs
 ```

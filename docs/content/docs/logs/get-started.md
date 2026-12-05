@@ -41,26 +41,6 @@ export default defineNuxtConfig({
 ```
 ::::
 
-::::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { nitro } from 'nitro/vite'
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig(({ command }) => {
-  return {
-    plugins: [
-      vitehub({
-        logs: command === 'serve' ? true : false,
-        console: command === 'serve' ? { auth: false } : false,
-      }),
-      nitro(),
-    ],
-  }
-})
-```
-::::
-
 ::::tabs-item{label="Vite"}
 ```ts [vite.config.ts]
 import { defineConfig } from 'vite'
@@ -91,7 +71,7 @@ Create `server/api/status.get.ts` to add a message and environment name to the r
 
 ```ts [server/api/status.get.ts]
 import { useLogger } from 'evlog/nitro/v3'
-import { defineHandler } from 'nitro/h3'
+import { defineHandler } from 'vite-hub/server'
 
 export default defineHandler((event) => {
   useLogger(event).set({ message: 'Status checked', deployment: { environment: 'development' } })

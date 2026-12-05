@@ -22,23 +22,6 @@ export default defineNuxtConfig({
 ```
 :::
 
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import vue from "@vitejs/plugin-vue"
-import { nitro } from "nitro/vite"
-import { defineConfig } from "vite"
-import { vitehub } from "vite-hub"
-
-export default defineConfig({
-  plugins: [
-    vue(),
-    vitehub({ i18n: { locales: ["en", "es", "pt-BR"] } }),
-    nitro(),
-  ],
-})
-```
-:::
-
 :::tabs-item{label="Vite"}
 ```ts [vite.config.ts]
 import vue from "@vitejs/plugin-vue"
@@ -282,23 +265,6 @@ By default, translations are files in your repository, and a new translation nee
 export default defineNuxtConfig({
   modules: ["vite-hub/nuxt"],
   vitehub: { i18n: { locales: ["en", "es"], workspace: "translations" } },
-})
-```
-:::
-
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import vue from "@vitejs/plugin-vue"
-import { nitro } from "nitro/vite"
-import { defineConfig } from "vite"
-import { vitehub } from "vite-hub"
-
-export default defineConfig({
-  plugins: [
-    vue(),
-    vitehub({ i18n: { locales: ["en", "es"], workspace: "translations" } }),
-    nitro(),
-  ],
 })
 ```
 :::

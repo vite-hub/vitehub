@@ -63,7 +63,7 @@ export default defineDatabase({
 
 ```ts [server/api/users.get.ts]
 import { useDatabase } from 'vite-hub/database'
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 
 export default defineEventHandler(() => {
   const { db } = useDatabase('blog')
@@ -131,7 +131,7 @@ export default defineDatabase({
 Query it by name:
 
 ```ts [server/api/events.get.ts]
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import { useDatabase } from 'vite-hub/database'
 
 export default defineEventHandler(() => {
@@ -224,25 +224,6 @@ export default defineNuxtConfig({
       cli: { generate: false },
     },
   },
-})
-```
-:::
-
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { nitro } from 'nitro/vite'
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [
-    vitehub({
-      database: {
-        cli: { generate: false },
-      },
-    }),
-    nitro(),
-  ],
 })
 ```
 :::

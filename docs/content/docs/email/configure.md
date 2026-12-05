@@ -27,24 +27,6 @@ export default defineNuxtConfig({
 ```
 :::
 
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { vitehub } from 'vite-hub'
-import { env } from 'vite-hub/env'
-import { defineConfig } from 'vite'
-import { nitro } from 'nitro/vite'
-
-export default defineConfig({
-  plugins: [vitehub({
-    email: {
-      driver: 'resend',
-      options: { apiKey: env({ secret: true, source: env.source('RESEND_API_KEY') }) },
-    },
-  }), nitro()],
-})
-```
-:::
-
 :::tabs-item{label="Vite"}
 ```ts [vite.config.ts]
 import { vitehub } from 'vite-hub'
@@ -107,24 +89,6 @@ export default defineNuxtConfig({
 ```
 :::
 
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { vitehub } from 'vite-hub'
-import { env } from 'vite-hub/env'
-import { defineConfig } from 'vite'
-import { nitro } from 'nitro/vite'
-
-const resend = {
-  driver: 'resend' as const,
-  options: { apiKey: env({ secret: true, source: env.source('RESEND_API_KEY') }) },
-}
-
-export default defineConfig({
-  plugins: [vitehub({ email: process.env.EMAIL_PROVIDER === 'resend' ? resend : { driver: 'log' } }), nitro()],
-})
-```
-:::
-
 :::tabs-item{label="Vite"}
 ```ts [vite.config.ts]
 import { vitehub } from 'vite-hub'
@@ -146,7 +110,7 @@ export default defineConfig({
 Read `email.canSend` in server code to check if Email is configured to send. It is `false` with the `log` driver, without `email`, and while a required driver option, such as the API key, is not set on the host. This check does not contact the provider. Use it to skip email verification, or to show a link on the page:
 
 ```ts [server/api/invite.post.ts]
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import { email } from 'vite-hub/email'
 
 export default defineEventHandler(async () => {
@@ -190,29 +154,6 @@ export default defineNuxtConfig({
       },
     },
   },
-})
-```
-:::
-
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { vitehub } from 'vite-hub'
-import { env } from 'vite-hub/env'
-import { defineConfig } from 'vite'
-import { nitro } from 'nitro/vite'
-
-export default defineConfig({
-  plugins: [vitehub({
-    email: {
-      driver: 'smtp',
-      options: {
-        host: env({ source: env.source('SMTP_HOST') }),
-        port: env({ source: env.source('SMTP_PORT') }),
-        user: env({ source: env.source('SMTP_USER') }),
-        pass: env({ secret: true, source: env.source('SMTP_PASS') }),
-      },
-    },
-  }), nitro()],
 })
 ```
 :::
@@ -272,26 +213,6 @@ export default defineNuxtConfig({
       },
     },
   },
-})
-```
-:::
-
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { vitehub } from 'vite-hub'
-import { env } from 'vite-hub/env'
-import { defineConfig } from 'vite'
-import { nitro } from 'nitro/vite'
-
-export default defineConfig({
-  plugins: [vitehub({
-    email: {
-      driver: './server/email-driver.ts',
-      options: {
-        apiKey: env({ secret: true, source: env.source('POSTMARK_TOKEN') }),
-      },
-    },
-  }), nitro()],
 })
 ```
 :::

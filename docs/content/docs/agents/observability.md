@@ -33,35 +33,6 @@ export default defineNuxtConfig({
 ```
 :::
 
-:::tabs-item{label="Nitro"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { nitro } from 'nitro/vite'
-import { vitehub } from 'vite-hub'
-import { env } from 'vite-hub/env'
-
-export default defineConfig({
-  plugins: [
-    vitehub({
-      agent: true,
-      console: { auth: false },
-      publicUrl: 'https://agents.example.com',
-      observability: {
-        service: 'support-agent',
-        posthog: {
-          apiKey: env({ optional: true, secret: true, source: env.source('POSTHOG_API_KEY') }),
-          host: 'https://eu.i.posthog.com',
-        },
-        evlog: { sampling: { rates: { info: 0, warn: 100, error: 100 } } },
-        papercuts: true,
-      },
-    }),
-    nitro(),
-  ],
-})
-```
-:::
-
 :::tabs-item{label="Vite"}
 ```ts [vite.config.ts]
 import { defineConfig } from 'vite'

@@ -42,7 +42,7 @@ This reuses the saved snapshots of Sources with `materialize: 'startup'` when th
 When a name comes from a request or a database row, check it with `isWorkspaceName()` first. It narrows a `string` to `ValidatedWorkspaceName`, which `useWorkspace()` and `useWorkspaceFiles()` accept alongside generated names. The check confirms runtime registration, not membership in the generated `WorkspaceName` union:
 
 ```ts [server/api/projects/[project]/files.get.ts]
-import { defineHandler, getRouterParam, HTTPError } from 'nitro/h3'
+import { defineHandler, getRouterParam, HTTPError } from 'vite-hub/server'
 import { isWorkspaceName, useWorkspace } from 'vite-hub/workspace'
 
 export default defineHandler(async (event) => {

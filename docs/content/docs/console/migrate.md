@@ -76,19 +76,6 @@ Apps do not add the Console link to their pages. The Comments pill loads its **C
  })
 ```
 :::
-:::tabs-item{label="Nitro"}
-```diff [vite.config.ts]
- export default defineConfig({
-   plugins: [
-     vitehub({
--      console: { pill: false },
-+      console: true,
-     }),
-     nitro(),
-   ],
- })
-```
-:::
 :::tabs-item{label="Vite"}
 ```diff [vite.config.ts]
  export default defineConfig({

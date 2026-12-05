@@ -43,24 +43,6 @@ export default defineNuxtConfig({
 })
 ```
 :::
-:::framework{name="Nitro"}
-```ts [vite.config.ts]
-import { nitro } from 'nitro/vite'
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [
-    vitehub({
-      host: 'node',
-      // On Node, tables are saved in local SQLite
-      database: true,
-    }),
-    nitro(),
-  ],
-})
-```
-:::
 :::framework{name="Vite"}
 ```ts [vite.config.ts]
 import { defineConfig } from 'vite'
@@ -79,7 +61,7 @@ export default defineConfig({
 :::
 
 ```ts [server/api/notes.get.ts]
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import { useDatabase } from 'vite-hub/database'
 
 // List every note
@@ -90,7 +72,7 @@ export default defineEventHandler(() => {
 ```
 
 ```ts [server/api/notes.post.ts]
-import { defineEventHandler, readValidatedBody } from 'nitro/h3'
+import { defineEventHandler, readValidatedBody } from 'vite-hub/server'
 import * as v from 'valibot'
 import { useDatabase } from 'vite-hub/database'
 
@@ -109,7 +91,7 @@ export default defineEventHandler(async (event) => {
 
 ```ts [server/api/notes/[id].get.ts]
 import { eq } from 'drizzle-orm'
-import { defineEventHandler, getRouterParam } from 'nitro/h3'
+import { defineEventHandler, getRouterParam } from 'vite-hub/server'
 import { useDatabase } from 'vite-hub/database'
 
 // Read one note by its id

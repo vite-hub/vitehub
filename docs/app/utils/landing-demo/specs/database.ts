@@ -12,7 +12,7 @@ const spec: CodeResultSpec = {
     },
     {
       "path": "server/api/notes.post.ts",
-      "code": "import { defineEventHandler, readValidatedBody } from 'nitro/h3'\nimport * as v from 'valibot'\nimport { useDatabase } from 'vite-hub/database'\n\n// Add a note and return the new row\nexport default defineEventHandler(async (event) => {\n  const body = await readValidatedBody(event, v.object({ title: v.string() }))\n  const { db, schema } = useDatabase('default')\n\n  const [note] = await db\n    .insert(schema.notes)\n    .values({ title: body.title })\n    .returning()\n  return note\n})"
+      "code": "import { defineEventHandler, readValidatedBody } from 'vite-hub/server'\nimport * as v from 'valibot'\nimport { useDatabase } from 'vite-hub/database'\n\n// Add a note and return the new row\nexport default defineEventHandler(async (event) => {\n  const body = await readValidatedBody(event, v.object({ title: v.string() }))\n  const { db, schema } = useDatabase('default')\n\n  const [note] = await db\n    .insert(schema.notes)\n    .values({ title: body.title })\n    .returning()\n  return note\n})"
     }
   ],
   "config": {

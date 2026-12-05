@@ -63,7 +63,7 @@ Each group takes these settings:
 Call `resolve()` in a route, queue worker, or test. It returns `[error, selection]` and never throws.
 
 ```ts [server/api/forecast/choices.post.ts] fragment
-import { defineEventHandler, HTTPError, readBody } from "nitro/h3"
+import { defineEventHandler, HTTPError, readBody } from "vite-hub/server"
 import { forecast } from "../../utils/forecast-choices"
 
 export default defineEventHandler(async (event) => {

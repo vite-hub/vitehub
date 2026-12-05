@@ -243,6 +243,21 @@ Run `vitehub types prepare` after installation so editors have `.vitehub/types.d
 
 Vite config resolution and builds also refresh the entry. Defining `files` in the application config replaces the inherited entry, so include `.vitehub/types.d.ts` there when taking ownership of `files`.
 
+## Write server routes
+
+`vite-hub/server` re-exports the H3 API of Nitro 3 (`nitro/h3`). Import route helpers from it, not from `h3`. The app does not install `h3`, and its routes keep the same imports when ViteHub moves to a new Nitro major.
+
+```ts
+// server/api/notes/[id].get.ts
+import { defineHandler, HTTPError } from "vite-hub/server";
+
+export default defineHandler((event) => {
+  throw new HTTPError({ status: 404, message: `Note ${event.context.params?.id} not found` });
+});
+```
+
+The ViteHub Doctor Extension (`vite-hub/doctor`) warns on `h3` and `nitro/h3` imports in apps that depend on `vite-hub` (rule `vitehub/prefer-vite-hub-imports`).
+
 ## Use feature APIs
 
 ```ts
@@ -374,7 +389,7 @@ With the Cloudflare host, ViteHub defaults the generated Wrangler configuration 
 
 ```ts
 // server/middleware/skills.ts
-import { defineHandler } from "nitro/h3"
+import { defineHandler } from "vite-hub/server"
 import { defineSkills, serveSkills } from "vite-hub/skills"
 
 const skills = defineSkills(import.meta.glob("../../skills/**", { query: "?raw", import: "default", eager: true }))
