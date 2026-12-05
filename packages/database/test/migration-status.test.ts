@@ -55,7 +55,7 @@ describe("readMigrationStatus on SQLite", () => {
       migrations: [
         { name: init.name, state: "applied" },
         { name: addPosts.name, state: "applied" },
-        { dataLoss: [expect.objectContaining({ statement: "ALTER TABLE `users` DROP COLUMN `nickname`" })], name: dropNickname.name, state: "pending" },
+        { dataLoss: [expect.objectContaining({ reason: expect.stringContaining("nickname"), statement: "ALTER TABLE `users` DROP COLUMN `nickname`;" })], name: dropNickname.name, state: "pending" },
       ],
     }])
   })
