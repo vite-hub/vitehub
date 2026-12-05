@@ -99,7 +99,7 @@ A delivery has `id`, `webhook`, `key`, `event`, `body`, `revision`, `count`, `st
 
 ## Tests
 
-In a unit test, call `installWebhooks()` from `@vite-hub/webhooks/runtime` with your definitions, a store, and a wake sender. `createDrizzleWebhookStore(db)` from `@vite-hub/webhooks/database` gives a store on a libSQL or D1 Drizzle client, and `webhooksTables` holds the SQL of the tables. For member endpoints, also pass `endpoints: createDrizzleWebhookEndpointStore(db)`.
+In a unit test, call `installWebhooks()` from `vite-hub/webhooks/runtime` with your definitions, a store, and a wake sender. `createDrizzleWebhookStore(db)` from `vite-hub/webhooks/database` gives a store on a libSQL or D1 Drizzle client, and `webhooksTables` holds the SQL of the tables. For member endpoints, also pass `endpoints: createDrizzleWebhookEndpointStore(db)`.
 
 ## Public imports
 
@@ -108,6 +108,6 @@ In a unit test, call `installWebhooks()` from `@vite-hub/webhooks/runtime` with 
 | `vite-hub/webhooks` | `defineWebhook()`, `sendWebhook()`, the [member endpoint](/docs/webhooks/member-endpoints) functions, `checkWebhookUrl()`, and the types |
 | `vite-hub/webhooks/runtime` | The delivery functions above, and `installWebhooks()` for tests |
 | `vite-hub/webhooks/database` | The tables as `webhooksSchema` and `webhookEndpointsSchema`, as SQL in `webhooksTables`, `createDrizzleWebhookStore()`, and `createDrizzleWebhookEndpointStore()` |
-| `@vite-hub/webhooks/vite` | `hubWebhooks()`. `vitehub()` adds it for you. |
+| `@vite-hub/webhooks/vite` | The Webhooks Vite plugin. `vitehub()` adds it when the package is installed. |
 
 Outside a ViteHub app, import the same names from `@vite-hub/webhooks`.

@@ -169,6 +169,23 @@ describe("feature catalog host checks", () => {
     }
   })
 
+  it.each([
+    { host: "netlify", driver: "vercel" },
+    { host: "netlify", driver: "cloudflare" },
+    { host: "deno", driver: "vercel" },
+    { host: "vercel", driver: "cloudflare" },
+    { host: "cloudflare", driver: "vercel" },
+  ] as const)("rejects queue.driver $driver on the $host host, where its Queue cannot deliver jobs", ({ host, driver }) => {
+    expect(() => vitehub({ host, queue: { driver } })).toThrow(expect.objectContaining({
+      code: "VITE_HUB_QUEUE_DRIVER_HOST_UNSUPPORTED",
+      why: expect.stringContaining(`needs the "${driver}" host, but the host is "${host}"`),
+    }))
+  })
+
+  it("keeps the inference error for queue: true on Netlify", () => {
+    expect(() => build("netlify", { queue: true })).toThrow(expect.objectContaining({ code: "INTERNAL_R0002" }))
+  })
+
   it("tells sandboxTask: true on Netlify to choose Vercel Sandbox or a host with a default driver", () => {
     expect(() => build("netlify", { sandboxTask: true })).toThrow(expect.objectContaining({
       code: "INTERNAL_R0002",

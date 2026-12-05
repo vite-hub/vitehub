@@ -23,7 +23,7 @@ Configure Invokers with `defineAgent({ invoker })`, pass one through
 Authenticate first. Then pass only checked identity facts:
 
 ```ts [server/api/support.post.ts] fragment
-import { defineEventHandler, HTTPError, readBody } from 'nitro/h3'
+import { defineEventHandler, HTTPError, readBody } from 'vite-hub/server'
 import { runAgent } from 'vite-hub/agent'
 import { getRuntimeContext } from 'vite-hub/runtime'
 import support from '../agents/support'

@@ -28,7 +28,7 @@ Import `useForge()` and `checkForge()` from `vite-hub/forge`. It re-exports `@vi
 Use `checkForge()` on a Setup page or before a job, so a missing key shows its fix instead of a thrown error.
 
 ```ts [server/api/setup.get.ts]
-import { defineEventHandler } from 'nitro/h3'
+import { defineEventHandler } from 'vite-hub/server'
 import { checkForge } from 'vite-hub/forge'
 
 export default defineEventHandler(async () => {
@@ -43,7 +43,7 @@ export default defineEventHandler(async () => {
 `provider()` returns a [`forges`](https://forges.link) client that sends the installation token of the repository:
 
 ```ts [server/api/issues.post.ts]
-import { defineEventHandler, HTTPError } from 'nitro/h3'
+import { defineEventHandler, HTTPError } from 'vite-hub/server'
 import { useForge } from 'vite-hub/forge'
 
 export default defineEventHandler(async () => {
@@ -98,9 +98,9 @@ With the client ID and secret of the GitHub App, `forge.user` gets a token that 
 Before redirecting to `authorizeUrl()`, generate a random `state` and save it in the current browser session on the server. In the callback, use a session function that reads and deletes the saved state in one operation. It must return `undefined` if the state expired or was already used.
 
 ```ts [server/utils/github-callback.ts]
-import { getQuery, HTTPError } from 'nitro/h3'
+import { getQuery, HTTPError } from 'vite-hub/server'
 import { useForge } from 'vite-hub/forge'
-import type { H3Event } from 'h3'
+import type { H3Event } from 'vite-hub/server'
 
 export async function exchangeGitHubCode(
   event: H3Event,

@@ -86,7 +86,7 @@ export default defineAgent({
 Create `server/api/greet.post.ts`. Nitro and Nuxt serve it at `POST /api/greet`. The explicit H3 imports work without auto-imports.
 
 ```ts [server/api/greet.post.ts]
-import { defineEventHandler, readBody } from "nitro/h3"
+import { defineEventHandler, readBody } from "vite-hub/server"
 import { runAgent } from "vite-hub/agent"
 import greeting from "../agents/greeting"
 

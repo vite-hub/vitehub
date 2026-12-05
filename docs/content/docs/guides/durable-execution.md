@@ -152,7 +152,7 @@ export default async function sendReceipt(order: { orderId: string, chargeId: st
 Start the run with an id from the order:
 
 ```ts [server/api/checkout.post.ts]
-import { defineEventHandler, HTTPError, readBody } from 'nitro/h3'
+import { defineEventHandler, HTTPError, readBody } from 'vite-hub/server'
 import { startWorkflow } from 'vite-hub/workflow'
 
 export default defineEventHandler(async (event) => {

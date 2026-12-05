@@ -20,7 +20,7 @@ Start with Browser Definitions, one file per browser task. Use Browser actions f
 | `localBrowser` from `vite-hub/browser/providers/local` | Low-level local Chromium driver for trusted Node hosts. |
 | `cdpBrowser` from `vite-hub/browser/providers/cdp` | Low-level driver for a remote Chromium over CDP. Attach with the `cdp()` controller. |
 | `playwright`, `cdp` from `vite-hub/browser/controllers/playwright` and `vite-hub/browser/controllers/cdp` | Attach Playwright or CDP to a low-level session. |
-| `hubBrowser` from `@vite-hub/browser/vite` | Add the Vite plugin without the `vite-hub` package. |
+| `hubBrowser` from `@vite-hub/browser/vite` | The plugin that `vitehub({ browser })` adds, for `vitehub()` and library authors. |
 
 Libraries and custom Vite setups import the same APIs from `@vite-hub/browser` and its subpaths. The package needs Node.js 24.15 or newer.
 

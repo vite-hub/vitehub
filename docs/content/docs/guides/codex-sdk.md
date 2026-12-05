@@ -111,7 +111,7 @@ With neither a gateway nor `credentials`, Codex uses the host user's Codex Home.
 ### Call the Agent from a route
 
 ```ts [server/api/review.post.ts]
-import { defineEventHandler, HTTPError, readBody } from 'nitro/h3'
+import { defineEventHandler, HTTPError, readBody } from 'vite-hub/server'
 import { runAgent } from 'vite-hub/agent'
 import reviewer from '../agents/reviewer'
 

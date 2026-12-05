@@ -8,16 +8,15 @@ const spec: CodeResultSpec = {
   "files": [
     {
       "path": "server/api/issues.get.ts",
-      "code": "import { defineEventHandler } from 'nitro/h3'\nimport { useServerEnv } from 'vite-hub/env'\n\nexport default defineEventHandler(async () => {\n  const { github } = useServerEnv()\n\n  // A secret stays hidden until you unseal it\n  const token = github.token.unseal()\n  const response = await fetch(\n    'https://api.github.com/issues',\n    { headers: { authorization: `Bearer ${token}` } },\n  )\n  return response.json()\n})"
+      "code": "import { defineEventHandler } from 'vite-hub/server'\nimport { useServerEnv } from 'vite-hub/env'\n\nexport default defineEventHandler(async () => {\n  const { github } = useServerEnv()\n\n  // A secret stays hidden until you unseal it\n  const token = github.token.unseal()\n  const response = await fetch(\n    'https://api.github.com/issues',\n    { headers: { authorization: `Bearer ${token}` } },\n  )\n  return response.json()\n})"
     },
     {
       "path": "server/api/publish.post.ts",
-      "code": "import { defineEventHandler } from 'nitro/h3'\nimport { useServerEnv } from 'vite-hub/env'\n\nexport default defineEventHandler(() => {\n  // dryRun is a boolean, not the text \"true\"\n  const { dryRun } = useServerEnv()\n  if (dryRun) return { published: false }\n\n  return { published: true }\n})"
+      "code": "import { defineEventHandler } from 'vite-hub/server'\nimport { useServerEnv } from 'vite-hub/env'\n\nexport default defineEventHandler(() => {\n  // dryRun is a boolean, not the text \"true\"\n  const { dryRun } = useServerEnv()\n  if (dryRun) return { published: false }\n\n  return { published: true }\n})"
     }
   ],
   "config": {
     "nuxt": "import { env } from 'vite-hub/env'\n\nexport default defineNuxtConfig({\n  modules: ['vite-hub/nuxt'],\n  vitehub: {\n    env: {\n      // Safe to show in the browser\n      public: {\n        appName: env({ default: 'Acme' }),\n      },\n      // Only server code can read these\n      server: {\n        github: {\n          token: env({\n            secret: true,\n            source: env.source('GITHUB_TOKEN'),\n          }),\n        },\n        dryRun: env.boolean({ default: true }),\n      },\n    },\n  },\n})",
-    "nitro": "import { nitro } from 'nitro/vite'\nimport { defineConfig } from 'vite'\nimport { vitehub } from 'vite-hub'\nimport { env } from 'vite-hub/env'\n\nexport default defineConfig({\n  plugins: [vitehub({\n    env: {\n      // Safe to show in the browser\n      public: {\n        appName: env({ default: 'Acme' }),\n      },\n      // Only server code can read these\n      server: {\n        github: {\n          token: env({\n            secret: true,\n            source: env.source('GITHUB_TOKEN'),\n          }),\n        },\n        dryRun: env.boolean({ default: true }),\n      },\n    },\n  }), nitro()],\n})",
     "vite": "import { defineConfig } from 'vite'\nimport { vitehub } from 'vite-hub'\nimport { env } from 'vite-hub/env'\n\nexport default defineConfig({\n  plugins: [vitehub({\n    env: {\n      // Safe to show in the browser\n      public: {\n        appName: env({ default: 'Acme' }),\n      },\n      // Only server code can read these\n      server: {\n        github: {\n          token: env({\n            secret: true,\n            source: env.source('GITHUB_TOKEN'),\n          }),\n        },\n        dryRun: env.boolean({ default: true }),\n      },\n    },\n  })],\n})"
   },
   "code": [

@@ -25,7 +25,7 @@ Use `useWorkspace()` when you need `workspace.tools`.
 ## Install
 
 ```sh
-pnpm add @vite-hub/workspace vite nitro h3
+pnpm add vite-hub @vite-hub/workspace vite nitro h3
 pnpm add -D typescript @types/node
 ```
 
@@ -433,9 +433,9 @@ Built-in coding Agent Drivers use Workspace Sessions to materialize the selected
 
 ## Vite Integration
 
-Use `hubWorkspace()` in Vite to discover workspace definitions, emit the workspace manifest for local development, and make the runtime store available to server code.
+`vitehub({ workspace })` discovers workspace definitions, emits the workspace manifest for local development, and makes the runtime store available to server code. `@vite-hub/workspace/vite` exports `hubWorkspace()`, the plugin that it adds. It is for `vitehub()` and library authors. An app that adds it to `plugins` gets Doctor rule [VHUB0040](https://vitehub.dev/docs/reference/doctor-rules#vhub0040).
 
-Packages can contribute a Workspace Definition from their own Vite plugin with `vitehub.workspaces`. Each entry has the shared contribution shape `{ name, definition: { module, export }, reason? }`. `module` is an absolute path, a `file:` URL, or a package specifier. `export` defaults to `default`:
+Library authors can contribute a Workspace Definition from their own Vite plugin with `vitehub.workspaces`. Each entry has the shared contribution shape `{ name, definition: { module, export }, reason? }`. `module` is an absolute path, a `file:` URL, or a package specifier. `export` defaults to `default`:
 
 ```ts
 const plugin = {
@@ -486,15 +486,17 @@ Select Cloudflare Artifacts explicitly when a Cloudflare Worker needs durable, v
 
 ```ts
 // vite.config.ts
-import { hubWorkspace } from "@vite-hub/workspace/vite"
+import { vitehub } from "vite-hub"
 import { defineConfig } from "vite"
 
 export default defineConfig({
-  plugins: [hubWorkspace({
-    store: {
-      driver: "cloudflare",
-      binding: "WORKSPACE_ARTIFACTS",
-      namespace: "vitehub",
+  plugins: [vitehub({
+    workspace: {
+      store: {
+        driver: "cloudflare",
+        binding: "WORKSPACE_ARTIFACTS",
+        namespace: "vitehub",
+      },
     },
   })],
 })

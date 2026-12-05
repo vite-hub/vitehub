@@ -20,10 +20,10 @@ export const installOptions = {
     text: "Add ViteHub to this app. Read https://vitehub.dev, then suggest which parts of the app could use ViteHub: for a new project, the primitives to start with; for an existing app, the server code to migrate and how. Tell me your plan before you change code.",
   },
   packages: [
-    { label: "pnpm", value: "pnpm", command: "pnpm add vite-hub nitro h3 vite" },
-    { label: "npm", value: "npm", command: "npm install vite-hub nitro h3 vite" },
-    { label: "bun", value: "bun", command: "bun add vite-hub nitro h3 vite" },
-    { label: "yarn", value: "yarn", command: "yarn add vite-hub nitro h3 vite" },
+    { label: "pnpm", value: "pnpm", command: "pnpm add vite-hub nitro vite" },
+    { label: "npm", value: "npm", command: "npm install vite-hub nitro vite" },
+    { label: "bun", value: "bun", command: "bun add vite-hub nitro vite" },
+    { label: "yarn", value: "yarn", command: "yarn add vite-hub nitro vite" },
   ],
 } as const;
 
@@ -50,7 +50,7 @@ export const heroJobs: readonly {
     label: "KV",
     path: "server/api/settings.get.ts",
     code: [
-      'import { defineEventHandler } from "nitro/h3"',
+      'import { defineEventHandler } from "vite-hub/server"',
       'import { kv } from "vite-hub/kv"',
       "",
       "export default defineEventHandler(async () => {",
@@ -73,7 +73,7 @@ export const heroJobs: readonly {
     label: "Database",
     path: "server/api/notes.get.ts",
     code: [
-      'import { defineEventHandler } from "nitro/h3"',
+      'import { defineEventHandler } from "vite-hub/server"',
       'import { useDatabase } from "vite-hub/database"',
       "",
       "export default defineEventHandler(() => {",
@@ -95,7 +95,7 @@ export const heroJobs: readonly {
     label: "Blob",
     path: "server/api/avatars.post.ts",
     code: [
-      'import { defineEventHandler } from "nitro/h3"',
+      'import { defineEventHandler } from "vite-hub/server"',
       'import { blob } from "vite-hub/blob"',
       "",
       "export default defineEventHandler(async (event) => {",
@@ -120,7 +120,7 @@ export const heroJobs: readonly {
     label: "Queue",
     path: "server/api/welcome.post.ts",
     code: [
-      'import { defineEventHandler, readBody } from "nitro/h3"',
+      'import { defineEventHandler, readBody } from "vite-hub/server"',
       'import { sendQueue } from "vite-hub/queue"',
       "",
       "export default defineEventHandler(async (event) => {",
@@ -173,7 +173,7 @@ export const agentStory = {
       path: "server/api/reviews.get.ts",
       label: "reviews.get.ts",
       code: [
-        'import { defineEventHandler } from "nitro/h3"',
+        'import { defineEventHandler } from "vite-hub/server"',
         'import { kv } from "vite-hub/kv"',
         "",
         "export default defineEventHandler(async () => {",
