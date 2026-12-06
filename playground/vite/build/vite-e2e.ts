@@ -28,9 +28,10 @@ import { finalizeCloudflareWranglerConfig } from "../../../packages/sandbox/src/
 import { normalizeWorkspaceOptions } from "../../../packages/workspace/src/config.ts"
 import { discoverViteWorkspaceDefinitions } from "../../../packages/workspace/src/build/discovery.ts"
 import { configureCloudflareArtifacts } from "../../../packages/workspace/src/integrations/cloudflare.ts"
+import { vercelNativeRegistryKey } from "../../../packages/workflow/src/runtime/delay.ts"
 import { normalizeWorkflowOptions } from "../../../packages/workflow/src/config.ts"
 import { discoverWorkflowDefinitions } from "../../../packages/workflow/src/discovery.ts"
-import { buildVercelNativeWorkflowOutput, createVercelWorkflowTransformPlugin, createWorkflowRegistryContents, writeVercelNativeWorkflowFiles } from "../../../packages/workflow/src/internal/vite-build.ts"
+import { buildVercelNativeWorkflowOutput, createVercelWorkflowTransformPlugin, createWorkflowRegistryContents, getVercelWorkflowId, writeVercelNativeWorkflowFiles } from "../../../packages/workflow/src/internal/vite-build.ts"
 import { createCloudflareWorkflowBindings, getCloudflareWorkflowClassName } from "../../../packages/workflow/src/integrations/cloudflare.ts"
 import { defaultCloudflareCompatibilityDate } from "@vite-hub/internal/build/cloudflare"
 import { copyClientOutput, hasStaticIndex } from "@vite-hub/internal/build/client-output"
@@ -739,7 +740,10 @@ export async function prepareFeatureArtifacts(options: ViteE2EComposerOptions) {
     : {}
   if (workflowDefinitions.length) {
     workflowRegistryFile = resolve(generatedDir, "workflow-registry.mjs")
-    runtimeWrites.push(writeFile(workflowRegistryFile, createWorkflowRegistryContents(workflowRegistryFile, workflowDefinitions), "utf8"))
+    const workflowIds = Object.fromEntries(Object.keys(workflowVercelNativeFiles).map(name => [name, getVercelWorkflowId(name)]))
+    const registryContents = createWorkflowRegistryContents(workflowRegistryFile, workflowDefinitions)
+    const idsDefinition = `Object.defineProperty(registry, Symbol.for(${JSON.stringify(vercelNativeRegistryKey)}), { value: Object.freeze(${JSON.stringify(workflowIds)}) })\n\n`
+    runtimeWrites.push(writeFile(workflowRegistryFile, Object.keys(workflowIds).length ? registryContents.replace("export default registry", `${idsDefinition}export default registry`) : registryContents, "utf8"))
   }
 
   if (options.db) {
@@ -1437,7 +1441,7 @@ async function writeVercelOutput(options: ViteE2EComposerOptions, artifacts: Gen
   ])
 
   if (nativeWorkflowFiles.length) {
-    await buildVercelNativeWorkflowOutput(options.rootDir, artifacts.workflowDefinitions, {}, nativeWorkflowFiles)
+    await buildVercelNativeWorkflowOutput(options.rootDir, {}, nativeWorkflowFiles)
   }
 
   const scheduleRegistryFile = artifacts.scheduleRegistryFile

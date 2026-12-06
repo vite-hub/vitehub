@@ -1141,7 +1141,7 @@ function generatedVercelWorkflowFileName(name: string): string {
   return createHash("sha256").update(name).digest("hex")
 }
 
-function getVercelWorkflowId(name: string): string {
+export function getVercelWorkflowId(name: string): string {
   return `workflow//./.vitehub/workflow/vercel-native/${generatedVercelWorkflowFileName(name)}//${getGeneratedVercelWorkflowExport(name)}`
 }
 
