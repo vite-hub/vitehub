@@ -541,6 +541,9 @@ async function runPush(args: EnvArgs, context: ViteHubCliContext): Promise<numbe
   }
   await assertUntracked(stored, target.project.root, target.run, context.env, context.stderr)
   const planned = await decryptPlanned(stored, target.project.root, context.env, target.secrets)
+  if (target.host === "cloudflare" && !target.github) {
+    context.stderr.write("Warning: Wrangler deploys secret changes immediately. If Cloudflare reports the Worker as missing during a write, Wrangler may deploy placeholder code. Use `vitehub deploy` to send the values with your application instead.\n")
+  }
   if (!args.yes) {
     const interactive = !args.json && !!process.stdin.isTTY && !!process.stderr.isTTY
     if (!interactive) throw setupFailure(cliErrorDiagnostics.CLI_R0004({ message: `[vitehub] \`vitehub env push\` changes ${target.github ? "GitHub Actions secrets" : "host variables"} and was not confirmed. Without a terminal, pass --yes.` }), setupExitCodes.inputNeeded, { rerun: pushRerun(args) })

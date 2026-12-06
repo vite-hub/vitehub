@@ -296,9 +296,9 @@ interface CloudflareVersion {
 
 /**
  * The secrets of the linked Worker. Wrangler 4.158 (`wrangler secret put --help`, `wrangler secret list --help`, in
- * test/fixtures/host-cli-help/). `secret put` reads the value from stdin when stdin is not a terminal, and creates a
- * draft Worker when the Worker does not exist, so a Worker that was linked but never deployed has no secrets and
- * `secret list` answers "not found". A Worker has one set of secrets for every version, so there is no
+ * test/fixtures/host-cli-help/). `secret put` reads the value from stdin when stdin is not a terminal and can deploy
+ * placeholder code if the secrets API reports the Worker as missing. `secret list` can report "not found" for a
+ * Worker that was linked but never deployed. A Worker has one set of secrets for every version, so there is no
  * preview target. Every value becomes a secret: a plain var lives in the Wrangler config that the build writes.
  */
 export function cloudflareEnv(context: HostEnvContext): HostEnv {

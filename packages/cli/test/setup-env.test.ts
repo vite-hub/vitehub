@@ -233,16 +233,46 @@ describe("vitehub env push", () => {
     ".env.preview": "VITEHUB_SECRET=preview-secret\n",
   }
 
-  it("pushes to a linked Cloudflare Worker that has no deploy yet", async () => {
-    const root = await linkedProject(["cloudflare"], local)
-    const hosts = await fakeHosts(hostEnv.cloudflare)
-    await seed(hosts, { missingWorker: true })
-    const result = await envCommand<PushJson>(["push", "--host", "cloudflare", "--yes"], root, hosts.env)
+  it("warns before confirmation and pushes two secrets to a new Cloudflare Worker", async () => {
+    const root = await createProject({
+      "package.json": JSON.stringify({ name: "my-app", type: "module" }),
+      ...manifest("cloudflare", envEntries.slice(0, 2)),
+    })
+    const env = { ...hostEnv.cloudflare, CLOUDFLARE_ACCOUNT_ID: "acc-1", VITEHUB_SECRET: canary, GITHUB_TOKEN: "gh-from-shell" }
+    const hosts = await fakeHosts(env)
+    const workerUrl = "https://api.cloudflare.com/client/v4/accounts/acc-1/workers/workers"
+    const linked = await runSetup(["link", "--host", "cloudflare", "--project", "my-app", "--create", "--json"], root, hosts.env, {
+      fetch: async (input, init) => {
+        if (String(input) === `${workerUrl}/my-app` && init?.method === "GET") {
+          return Response.json({ success: false, errors: [{ code: 10007, message: "Worker not found" }] }, { status: 404 })
+        }
+        expect([String(input), init?.method]).toEqual([workerUrl, "POST"])
+        expect(init?.body).toBe(JSON.stringify({ name: "my-app" }))
+        await seed(hosts, { missingWorker: true })
+        return Response.json({ success: true, result: { id: "worker-1", name: "my-app" } })
+      },
+    })
+    expect(linked.exitCode, linked.stdout + linked.stderr).toBe(0)
+    expect(linked.json).toMatchObject({ created: true })
+
+    const unconfirmed = await envCommand<PushJson>(["push"], root, hosts.env)
+    expect(unconfirmed.exitCode).toBe(2)
+    expect(unconfirmed.stderr).toContain("may deploy placeholder code")
+    expect(await hosts.calls()).toEqual([])
+
+    const result = await envCommand<PushJson>(["push", "--yes"], root, hosts.env)
 
     expect(result.exitCode, result.stdout + result.stderr).toBe(0)
-    expect((await hosts.calls()).map(call => call.argv.slice(0, 2))).toEqual([["secret", "list"], ...result.json.pushed.map(() => ["secret", "put"])])
-    expect(result.json.pushed.length).toBeGreaterThan(0)
-    expect(result.json.pushed.every(item => !item.replaced)).toBe(true)
+    expect(result.stderr).toContain("may deploy placeholder code")
+    expect(result.json.pushed.map(({ name, replaced }) => ({ name, replaced }))).toEqual([
+      { name: "VITEHUB_SECRET", replaced: false },
+      { name: "GITHUB_TOKEN", replaced: false },
+    ])
+    expect(await hosts.state()).toMatchObject({ placeholderDeploys: 1, secrets: { VITEHUB_SECRET: canary, GITHUB_TOKEN: "gh-from-shell" } })
+    const diff = await envCommand<DiffJson>(["diff"], root, hosts.env)
+    expect(diff.exitCode, diff.stdout + diff.stderr).toBe(0)
+    expect(diff.json).toMatchObject({ extra: [], missing: { optional: [], required: [] }, ok: true })
+    expect((await hosts.calls()).map(call => call.argv.slice(0, 2))).toEqual([["secret", "list"], ["secret", "put"], ["secret", "put"], ["secret", "list"]])
   })
 
   it("lists the secrets of a linked Cloudflare Worker that has no deploy yet as empty in `env diff`", async () => {
@@ -251,8 +281,16 @@ describe("vitehub env push", () => {
     await seed(hosts, { missingWorker: true })
     const result = await envCommand<DiffJson>(["diff", "--host", "cloudflare"], root, hosts.env)
 
-    expect(result.json.error).toBeUndefined()
-    expect(result.json).toMatchObject({ host: "cloudflare" })
+    expect(result.exitCode, result.stdout + result.stderr).toBe(1)
+    expect(result.json).toMatchObject({
+      extra: [],
+      host: "cloudflare",
+      missing: {
+        optional: [{ names: ["SENTRY_DSN"] }, { names: [], prefix: "VITEHUB_CONSOLE_KEY_" }],
+        required: [{ names: ["VITEHUB_SECRET"] }, { names: ["VITEHUB_GITHUB_TOKEN", "GITHUB_TOKEN"] }],
+      },
+      ok: false,
+    })
   })
 
   it.each(["cloudflare", "vercel", "deno"] as const)("sends values on stdin only on %s, and never prints them", async (host) => {
