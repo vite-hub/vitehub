@@ -59,14 +59,14 @@ export function isNativeError(value: unknown): value is Error {
   }
 }
 
-function brandGetter(prototype: object | undefined, key: PropertyKey): ((this: unknown) => unknown) | undefined {
-  return prototype === undefined ? undefined : Object.getOwnPropertyDescriptor(prototype, key)?.get
+function brandGetter(descriptor: PropertyDescriptor | undefined): ((this: unknown) => unknown) | undefined {
+  return descriptor?.get
 }
 
-const blobSizeGetter = /* @__PURE__ */ brandGetter(globalThis.Blob?.prototype, "size")
-const arrayBufferByteLengthGetter = /* @__PURE__ */ brandGetter(ArrayBuffer.prototype, "byteLength")
+const blobSizeGetter = /* @__PURE__ */ brandGetter(globalThis.Blob && Object.getOwnPropertyDescriptor(globalThis.Blob.prototype, "size"))
+const arrayBufferByteLengthGetter = /* @__PURE__ */ brandGetter(Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "byteLength"))
 const typedArrayPrototype: object | undefined = /* @__PURE__ */ Object.getPrototypeOf(Uint8Array.prototype)
-const typedArrayTagGetter = /* @__PURE__ */ brandGetter(typedArrayPrototype, Symbol.toStringTag)
+const typedArrayTagGetter = /* @__PURE__ */ brandGetter(typedArrayPrototype && Object.getOwnPropertyDescriptor(typedArrayPrototype, Symbol.toStringTag))
 
 function hasBrand(getter: ((this: unknown) => unknown) | undefined, value: unknown): boolean {
   if (!getter) return false

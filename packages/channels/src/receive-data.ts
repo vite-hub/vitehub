@@ -3,7 +3,7 @@
  * and queued dispatch use this contract. The check does not run JSON hooks.
  */
 
-import { isObject } from "@vite-hub/internal/object"
+import { isObject, isPlainRecord } from "@vite-hub/internal/object"
 
 export function isReceiveData(value: unknown, ancestors = new Set<object>()): boolean {
   if (value === null || typeof value === "string" || typeof value === "boolean") return true
@@ -11,8 +11,7 @@ export function isReceiveData(value: unknown, ancestors = new Set<object>()): bo
   if (!isObject(value) || ancestors.has(value)) return false
 
   const array = Array.isArray(value)
-  const prototype = Object.getPrototypeOf(value)
-  if (array ? prototype !== Array.prototype : prototype !== Object.prototype && prototype !== null) return false
+  if (!array && !isPlainRecord(value)) return false
   const keys = Reflect.ownKeys(value)
   if (array && keys.length !== value.length + 1) return false
 
