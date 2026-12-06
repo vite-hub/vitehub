@@ -61,7 +61,7 @@ describe("deploy options in a built Nitro 3 app", () => {
       expect(await response.text()).toBe(key)
     }
     finally {
-      server.close()
+      await server.close()
     }
   }, 120_000)
 })
