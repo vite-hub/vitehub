@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import { chmod, mkdir, mkdtemp, readdir, rename, rm, stat, writeFile } from "node:fs/promises"
+import { chmod, link, mkdir, mkdtemp, readdir, rename, rm, stat, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 
@@ -86,6 +86,27 @@ describe("fs Blob sidecar layout", () => {
     const files = await sidecarFiles(base)
     expect(files.filter(path => path.includes("generation-"))).toHaveLength(50)
     expect(files.filter(path => !/blob-meta\/[\da-f]{2}\/[\da-f]{64}\/[^/]+$/.test(path))).toEqual([])
+  })
+
+  it.skipIf(process.platform === "win32")("rejects a symbolic link in the migration destination", async () => {
+    const { base } = await storeInFlatSidecarLayout(1)
+    const folder = sidecarFolder(base, "docs/0.txt")
+    await mkdir(dirname(folder), { recursive: true })
+    await symlink(join(base, "missing-directory"), folder, "dir")
+
+    const driver = createDriver({ base, driver: "fs" })
+    await expect(driver.head("docs/0.txt")).rejects.toMatchObject({ code: "BLOB_R0005" })
+  })
+
+  it("rejects a hard-linked generation sidecar", async () => {
+    const base = await mkdtemp(join(tmpdir(), "vitehub-blob-layout-"))
+    tempDirs.push(base)
+    const driver = createDriver({ base, driver: "fs" })
+    await driver.put("docs/a.txt", "a")
+    const [generation] = (await sidecarFiles(base)).filter(path => path.includes("generation-"))
+    await link(generation!, join(base, ".vitehub", "generation-backup"))
+
+    await expect(driver.get("docs/a.txt")).rejects.toMatchObject({ code: "BLOB_R0005" })
   })
 
   it.skipIf(!canTestReadOnly)("reads an old layout store, partly moved, that the process cannot write", async () => {

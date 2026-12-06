@@ -241,11 +241,22 @@ function oldSidecarPath(sidecars: Sidecars, name: string) {
   return resolve(root, ".vitehub", "blob-meta", `generation-${hash}-${name.slice("generation-".length)}`)
 }
 
-const noFollow = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0)
+const noFollow = constants.O_NOFOLLOW ?? 0
 
-async function readSidecarFile(path: string): Promise<string | undefined> {
+async function readSidecarFile(root: string, path: string): Promise<string | undefined> {
   try {
-    return await readFile(path, { encoding: "utf8", flag: noFollow })
+    if (!noFollow) await assertNoSymlinkPath(root, path)
+    const file = await open(path, constants.O_RDONLY | noFollow)
+    try {
+      const stats = await file.stat()
+      if (stats.isFile() && stats.nlink > 1) {
+        throw blobErrorDiagnostics.BLOB_R0005({ message: `Blob metadata crosses a hard link: ${path}` })
+      }
+      return await file.readFile("utf8")
+    }
+    finally {
+      await file.close()
+    }
   }
   catch (error) {
     if (isNotFound(error) || hasCode(error, "EISDIR")) return
@@ -255,8 +266,8 @@ async function readSidecarFile(path: string): Promise<string | undefined> {
 }
 
 async function readSidecar(sidecars: Sidecars, name: string): Promise<string | undefined> {
-  const text = await readSidecarFile(resolve(sidecars.folder, name))
-  return text === undefined && sidecars.oldLayout ? await readSidecarFile(oldSidecarPath(sidecars, name)) : text
+  const text = await readSidecarFile(sidecars.root, resolve(sidecars.folder, name))
+  return text === undefined && sidecars.oldLayout ? await readSidecarFile(sidecars.root, oldSidecarPath(sidecars, name)) : text
 }
 
 async function generationFiles(directory: string, prefix: string): Promise<string[]> {
@@ -296,7 +307,7 @@ function singleMetadata(candidates: FsBlobMetadata[]): FsBlobMetadata | undefine
 
 async function readCopiedMetadata(root: string, path: string, stats: BigIntStats, contentHash: () => Promise<string>, sidecars: Sidecars): Promise<FsBlobMetadata | undefined> {
   const candidates = (await Promise.all((await generationSidecars(sidecars)).map(async (file) => {
-    const text = await readSidecarFile(file)
+    const text = await readSidecarFile(root, file)
     if (text === undefined) return
     try {
       const result = safeParse(fsBlobGenerationSchema, JSON.parse(text))
@@ -453,6 +464,7 @@ async function moveFlatSidecars(root: string): Promise<boolean> {
   try {
     for (let offset = 0; offset < moves.length; offset += 64) {
       await Promise.all(moves.slice(offset, offset + 64).map(async ([from, to]) => {
+        await assertNoSymlinkPath(root, to)
         await mkdir(dirname(to), { recursive: true })
         await rename(from, to).catch(ignoreNotFound)
       }))
