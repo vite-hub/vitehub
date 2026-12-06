@@ -214,7 +214,7 @@ export interface RateLimitOptions {
 
 export interface RateLimitRuntimeConfig {
   driver: Exclude<RateLimitDriverName, "auto">
-  /** Cloudflare deployment namespace for policies counted in KV. */
+  /** The prefix of KV counter keys. The build sets it to the deployment name on the Cloudflare host only. */
   namespace?: string
   /**
    * With the `kv` driver: count in the memory of this process, with a warning, when the KV store cannot share counts.

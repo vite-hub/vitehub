@@ -235,7 +235,8 @@ type OperationOptions = { flags?: readonly string[] }
 /**
  * Define one operation. The Console, the CLI, MCP, and agent tools call the same definition. Contribute it with
  * `vitehub: { operations: [{ module, export }] }` on a Vite plugin. `flags` are the CLI flags that an input key cannot
- * use; they default to `reservedOperationFlags`.
+ * use; they default to `reservedOperationFlags`. A positional key, such as `url` in `cli: { positional: ['url'] }`,
+ * is not a flag, so it may have one of these names. An operation with `cli: false` has no flags.
  */
 export function defineOperation<Input, Output>(definition: OperationFields<Input, Output> & { name: string, section?: OperationSection<Input> }, options?: OperationOptions): OperationDefinition<Input, Output>
 /** An operation in `server/operations/<section>/<verb>.ts` takes its name and section from the path. */
@@ -246,9 +247,10 @@ export function defineOperation<Input, Output>(definition: OperationFields<Input
   checkDefinition(named, true)
   const defined = { ...named, input: withValibotJsonSchema(definition.input) }
   const properties = operationInputJsonSchema(defined as unknown as AnyOperation).properties
-  const clashes = isObject(properties) ? Object.keys(properties).filter(key => flags.includes(key)) : []
+  const positional = definition.cli === false ? undefined : definition.cli?.positional ?? []
+  const clashes = isObject(properties) && positional ? Object.keys(properties).filter(key => flags.includes(key) && !positional.includes(key)) : []
   if (clashes.length) {
-    throw invalidDefinition(definition.name, `the input key ${clashes.map(key => JSON.stringify(key)).join(", ")} is a CLI flag of every command (${flags.join(", ")}). Rename it.`)
+    throw invalidDefinition(definition.name, `the input key ${clashes.map(key => JSON.stringify(key)).join(", ")} is a CLI flag of every command (${flags.join(", ")}). Rename it, add it to \`cli.positional\`, or set \`cli: false\`.`)
   }
   return defined
 }
