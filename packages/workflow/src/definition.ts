@@ -5,11 +5,11 @@ import { workflowErrorDiagnostics } from "./error-diagnostics.ts"
 
 const workflowDefinitionKeys: ReadonlySet<string> = new Set(["concurrency", "internalAgentInvocationRecovery", "internalAgentWorkflow", "run", "schema"])
 
-const removedKeys: Readonly<Record<string, string>> = {
-  handler: "`handler` was renamed to `run(event, step)`. Read the payload from `event.payload`, and wrap each side effect in `step.do(name, fn)`.",
-  native: "`native` was removed. ViteHub runs `run(event, step)` on Workflow DevKit, so one function works on every host.",
-  rootStep: "`rootStep` was removed. Wrap each side effect in `step.do(name, fn)`.",
-}
+const removedKeys: ReadonlyMap<string, string> = new Map([
+  ["handler", "`handler` was renamed to `run(event, step)`. Read the payload from `event.payload`, and wrap each side effect in `step.do(name, fn)`."],
+  ["native", "`native` was removed. ViteHub runs `run(event, step)` on Workflow DevKit, so one function works on every host."],
+  ["rootStep", "`rootStep` was removed. Wrap each side effect in `step.do(name, fn)`."],
+])
 
 type SchemaOutput<TSchema> = TSchema extends StandardSchemaV1<unknown, infer TOutput> ? TOutput : never
 
@@ -47,7 +47,8 @@ export function defineWorkflow(definition: unknown, ...removed: unknown[]): Work
     throw workflowErrorDiagnostics.WORKFLOW_C0015({ message: "`defineWorkflow()` expects one object with `run`." })
   }
   for (const key of Object.keys(definition)) {
-    if (Object.hasOwn(removedKeys, key)) throw workflowErrorDiagnostics.WORKFLOW_C0015({ message: `\`defineWorkflow()\`: ${removedKeys[key]}` })
+    const removed = removedKeys.get(key)
+    if (removed) throw workflowErrorDiagnostics.WORKFLOW_C0015({ message: `\`defineWorkflow()\`: ${removed}` })
     if (!workflowDefinitionKeys.has(key)) throw workflowErrorDiagnostics.WORKFLOW_C0015({ message: `\`defineWorkflow()\` does not support the ${JSON.stringify(key)} option.` })
   }
   if (typeof definition.run !== "function") {
