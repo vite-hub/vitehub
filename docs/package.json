@@ -41,6 +41,7 @@
     "@vueuse/core": "catalog:ui",
     "agents": "catalog:ai",
     "ai": "catalog:ai",
+    "@better-auth/drizzle-adapter": "catalog:auth",
     "better-auth": "catalog:auth",
     "comark": "catalog:markdown-ui",
     "comark-ui": "catalog:markdown-ui",

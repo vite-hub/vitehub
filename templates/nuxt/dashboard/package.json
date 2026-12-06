@@ -39,6 +39,7 @@
     "@vite-hub/webhooks": "*",
     "@vite-hub/workspace": "*",
     "ai": "7.0.179",
+    "@better-auth/drizzle-adapter": "^1.7.29",
     "better-auth": "^1.7.29",
     "drizzle-orm": "1.0.0-rc.6",
     "evlog": "^2.37.1",

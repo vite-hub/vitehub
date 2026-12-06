@@ -20,6 +20,10 @@ export class ViteHubWorkflowConcurrency extends DurableObject<Record<string, unk
     return await this.counter.acquire(run, limit, binding)
   }
 
+  async holds(run: string): Promise<boolean> {
+    return await this.counter.holds(run)
+  }
+
   async release(run: string): Promise<void> {
     await this.counter.release(run)
   }
