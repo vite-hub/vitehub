@@ -20,10 +20,6 @@ export const channelErrors = /*#__PURE__*/ defineErrors({
       why: ({ channel, deliveryId }: { channel: string, deliveryId: string }) => `Channel "${channel}" sent delivery "${deliveryId}" but could not save its receipt.`,
       fix: "Do not retry automatically. Read `error.cause` for the store error and check the delivery in the provider before you send again.",
     },
-    CHANNEL_TRIGGER_FAILED: {
-      why: ({ channel, trigger }: { channel: string, trigger: string }) => `The trigger "${trigger}" of Channel "${channel}" could not start.`,
-      fix: "Read `error.cause`. Name a trigger or an `on` handler of the Channel, and call from the persistent server that hosts the Channel, with SQLite or libSQL Agent State and `agent: true`.",
-    },
     CHANNEL_RECEIVE_FAILED: {
       why: ({ channel, name }: { channel: string, name: string }) => `Channel "${channel}" could not run or queue the \`on\` handler of event "${name}".`,
       fix: "Read `error.cause` for the handler or Queue error. The event ID is free again, so receive the event again to retry it.",
@@ -47,6 +43,10 @@ export const channelErrors = /*#__PURE__*/ defineErrors({
     CHANNEL_STORE_FAILED: {
       why: ({ channel }: { channel: string }) => `Channel "${channel}" could not read or write its send keys, received event IDs, or interval lease.`,
       fix: "Read `error.cause` for the store error. Name one Database `default` when the app has more than one. Retry when the Database is available again.",
+    },
+    CHANNEL_TRIGGER_FAILED: {
+      why: ({ channel, trigger }: { channel: string, trigger: string }) => `The trigger "${trigger}" of Channel "${channel}" could not start.`,
+      fix: "Read `error.cause`. Name a trigger or an `on` handler of the Channel, and call from the persistent server that hosts the Channel, with SQLite or libSQL Agent State and `agent: true`.",
     },
   },
 })
