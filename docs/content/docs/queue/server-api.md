@@ -50,7 +50,7 @@ export default defineQueue<{ email: string }>({
 
 ### Check the payload
 
-Set `schema` to a [Standard Schema](https://standardschema.dev), such as a Valibot or Zod schema. `send()`, `sendBatch()` and `defer()` check each payload before they send it. A payload that fails returns [`QUEUE_PAYLOAD_INVALID`](/docs/queue/limits-and-errors#queue_payload_invalid) with the failing paths in `error.data.issues`, and ViteHub sends nothing. `run` gets the output type of the schema:
+Set `schema` to a [Standard Schema](https://standardschema.dev), such as a Valibot or Zod schema. `send()`, `sendBatch()` and `defer()` check each payload before they send it. A payload that fails returns [`QUEUE_PAYLOAD_INVALID`](/docs/queue/diagnostics/queue_payload_invalid) with the failing paths in `error.data.issues`, and ViteHub sends nothing. `run` gets the output type of the schema:
 
 ```ts [server/queues/welcome-email.ts]
 import * as v from 'valibot'
