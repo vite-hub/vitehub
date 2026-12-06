@@ -104,10 +104,10 @@ function photonTransformer(maxPixels: number | undefined): BlobImageTransformer 
 
 /**
  * Picks the transformer for one request. `auto` uses the Cloudflare Images binding when the Worker has it, then sharp
- * when it can load, then Photon when the build registered it for a Worker, then passthrough. Passthrough returns `undefined`:
- * the serve route sends the original.
+ * when it can load. For variants only, `auto` then tries Photon when the build registered it for a Worker.
+ * Passthrough returns `undefined`: the serve route sends the original.
  */
-export async function selectImageTransformer(images: ResolvedBlobImages): Promise<BlobImageTransformer | undefined> {
+export async function selectImageTransformer(images: ResolvedBlobImages, purpose: "color" | "variant"): Promise<BlobImageTransformer | undefined> {
   const { transformer } = images
   if (transformer === "passthrough") return undefined
   if (transformer === "cloudflare-images") return createCloudflareImagesTransformer(images.binding)
@@ -116,5 +116,5 @@ export async function selectImageTransformer(images: ResolvedBlobImages): Promis
   if (transformer !== "auto") return transformer
   if (getActiveCloudflareBinding(images.binding)) return createCloudflareImagesTransformer(images.binding)
   if (await loadSharp()) return sharpTransformer
-  return getBlobPhotonLoader() ? photonTransformer(images.maxPixels) : undefined
+  return purpose === "variant" && getBlobPhotonLoader() ? photonTransformer(images.maxPixels) : undefined
 }
