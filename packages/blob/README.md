@@ -55,6 +55,8 @@ export default defineConfig({
 
 `blob.put(pathname, body, { ifMatch })` writes only when the stored file still has the `httpEtag` that you read, and `{ overwrite: false }` writes only when no file exists. Otherwise it writes nothing and returns `BLOB_CONFLICT`. R2 with its binding, Vercel Blob, Netlify Blobs, and S3 on AWS check the condition in the provider, and `fs` checks it in the process. Other drivers throw `BLOB_PUT_CONDITION_UNSUPPORTED`.
 
+To write a `ReadableStream` with no known length to R2 through its binding, such as a compressed or transformed stream, pass its exact byte length as `contentLength`. A stream of another length stores nothing and returns `BLOB_OPERATION_FAILED` with `BLOB_PUT_STREAM_INVALID` in `cause`.
+
 `blob.copy(from, to, { overwrite? })` copies a file in the same store with its content type and custom metadata, and returns the new `BlobObject`. A missing source returns `BLOB_NOT_FOUND`, and a file at `to` returns `BLOB_CONFLICT` unless `overwrite` is `true`. S3-compatible stores and Vercel Blob copy on the server, `fs` copies the file, R2 streams the object from the binding, and Netlify Blobs reads and writes it.
 
 ## Vite Integration
@@ -231,7 +233,7 @@ export async function storeCover(file: Blob) {
 }
 ```
 
-The generated serve route returns variants for `?w=&h=&fit=&fmt=&q=&crop=`. Sizes snap to an allowed list and never upscale. `blob.images.transformer` picks sharp on Node (optional peer), the Cloudflare Images binding on Workers, or passthrough, which serves originals. `transformer: "photon"` uses `@cf-wasm/photon` (optional peer), a WebAssembly image library that runs on Workers and Node without a binding. It decodes sources up to 4 megapixels, about 67 MB of WebAssembly memory; `blob.images.maxPixels` changes that limit. `@vite-hub/blob/media` exports the browser-safe helpers.
+The generated serve route returns variants for `?w=&h=&fit=&fmt=&q=&crop=`. Sizes snap to an allowed list and never upscale. `blob.images.transformer` picks sharp on Node (optional peer), the Cloudflare Images binding on Workers, or passthrough, which serves originals. On Workers without the binding, `auto` uses Photon when `@cf-wasm/photon` is installed. `transformer: "photon"` uses `@cf-wasm/photon` (optional peer), a WebAssembly image library that runs on Workers and Node without a binding. It decodes sources up to 4 megapixels, about 67 MB of WebAssembly memory; `blob.images.maxPixels` changes that limit. `@vite-hub/blob/media` exports the browser-safe helpers.
 
 `responsiveImage()` uses the same default size list for its `srcset` widths. If you set `blob.images.sizes`, pass that list as `responsiveImage(record, { imageSizes })` so the width descriptors match the served variants.
 

@@ -104,10 +104,9 @@ export interface ConnectionsVitePluginAPI {
   refresh: () => DiscoveredConnectionDefinition[];
 }
 
-/** A `vitehub.databases` entry without tables: Connections create their SQLite tables with their own SQL. */
+/** A `vitehub.databases` entry without tables: Connections create their tables with their own SQL, for SQLite and Postgres. */
 export interface ConnectionsDatabaseUse {
   database: string;
-  dialect: "sqlite";
   name: "connections";
   reason: string;
 }
@@ -359,7 +358,7 @@ export function hubConnections(options: ConnectionsVitePluginOptions = {}): Conn
         module: `${importBase}/operations`,
       }],
       databases: () => database
-        ? [{ database: databaseName, dialect: "sqlite", name: "connections", reason: "Stores Connection grants, approvals, and activity." }]
+        ? [{ database: databaseName, name: "connections", reason: "Stores Connection grants, approvals, and activity." }]
         : [],
     },
     async config(config, environment) {

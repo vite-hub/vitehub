@@ -107,6 +107,7 @@ export default defineConfig({
       "src/runtime/user-agent.ts",
       "src/runtime/user-data.ts",
       "src/runtime/vercel-hosted.ts",
+      "src/runtime/vercel-oidc.ts",
     ],
     outExtensions: () => ({
       dts: ".d.ts",

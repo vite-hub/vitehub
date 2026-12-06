@@ -308,3 +308,16 @@ Connect Postgres, replicas, and PGlite.
 Read every Database error code.
 :::
 ::
+
+## Check what is applied
+
+`vitehub database migrations` shows each migration of the app as `applied` or `pending` in the live database. It runs the read-only Console operation `databases.migrations`, so an Agent can call it through the Console MCP too. See [Check Database migrations](/docs/cli/primitives#check-database-migrations).
+
+```bash [Terminal]
+pnpm vitehub database migrations --url https://app.example.com
+```
+
+- It reads the migrations table of the database that the running app uses, such as `d1_migrations` or `__drizzle_migrations`. It creates and changes nothing.
+- A pending migration lists the data loss that `migrate` or `migrateOnStart` would refuse, with the same check. `allowDataLoss` tells you whether the app allows it.
+- The build ships the migrations, so the app needs no migrations folder at run time. A build for a hosted provider ships the migration names and findings, and leaves out the D1 SQL text that only applying needs.
+- The result is only as new as the deployed build. A migration file that you added after the last deploy is not listed.
