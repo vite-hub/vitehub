@@ -1,5 +1,5 @@
 import * as v from "valibot"
-import { describe, expect, it } from "vitest"
+import { describe, expect, expectTypeOf, it } from "vitest"
 
 import { fieldErrors, formRoute, submitForm } from "../src/client.ts"
 import { createMemoryFormsStore, defineForm, handleFormRequest } from "../src/index.ts"
@@ -36,6 +36,24 @@ describe("submitForm", () => {
     expect(error).toBeUndefined()
     expect(data?.id).toEqual(expect.any(String))
     expect((await store.list())[0]).toMatchObject({ data: { message: "Hello" }, page: "/docs", anchor: { selector: "main p", exact: "selected", prefix: "", suffix: "" } })
+  })
+
+  it("returns what onSubmit answers, typed from the Definition", async () => {
+    const scan = defineForm({ schema: v.object({ url: v.string() }), store: false, onSubmit: () => ({ status: "queued" as const }) })
+    const fetcher: typeof fetch = async (input, init) => handleFormRequest("scan", scan, new Request(new URL(String(input), "https://site.test"), init))
+    const [error, data] = await submitForm<typeof scan>("scan", { url: "https://example.com" }, { fetch: fetcher })
+    expect(error).toBeUndefined()
+    expect(data).toEqual({ id: expect.any(String), status: "queued" })
+    expectTypeOf(data?.status).toEqualTypeOf<"queued" | undefined>()
+  })
+
+  it("returns the JSON body of a Response that onSubmit answers", async () => {
+    const scan = defineForm({ schema: v.object({ url: v.string() }), store: false, onSubmit: () => Response.json({ status: "recent", at: 1000 }, { status: 200 }) })
+    const [error, data] = await submitForm("scan", { url: "https://example.com" }, {
+      fetch: async (input, init) => handleFormRequest("scan", scan, new Request(new URL(String(input), "https://site.test"), init)),
+    })
+    expect(error).toBeUndefined()
+    expect(data).toEqual({ status: "recent", at: 1000 })
   })
 
   it("returns the field issues of a 400", async () => {

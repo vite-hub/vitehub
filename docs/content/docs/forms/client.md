@@ -64,6 +64,8 @@ export async function sendContact(email: string, message: string) {
 }
 ```
 
+`data` is the JSON body of the answer: the `id`, and the fields of the object that [`onSubmit`](/docs/forms/configure#send-data-back-to-the-page) returned. Pass the type of the Definition to type it, such as `submitForm<typeof scan>('scan', values)`.
+
 Pass a plain object to send `application/json`, or pass `FormData` to send `application/x-www-form-urlencoded`, which the server decodes to the schema types. Retries with the same values reuse the same `Idempotency-Key`. See [Retries](/docs/forms/server-api#retries).
 
 ### Options

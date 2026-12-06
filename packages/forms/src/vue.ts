@@ -8,10 +8,11 @@ import type { StandardSchemaV1 } from "@standard-schema/spec"
 import type { PropType, Ref, VNode } from "vue"
 import type { FormAnchor, FormFieldErrors, FormSubmitError, SubmitFormOptions } from "./client.ts"
 import type { SchemaNode } from "./schema.ts"
+import type { FormSent } from "./types.ts"
 
 export { fieldErrors, formRoute, submitForm } from "./client.ts"
 export type { FormSubmitError } from "./client.ts"
-export type { FormAnchor, FormFieldErrors, FormIssue, SubmitFormOptions } from "./client.ts"
+export type { FormAnchor, FormFieldErrors, FormIssue, FormSent, SubmitFormOptions } from "./client.ts"
 
 interface QueryRouter {
   currentRoute: { value: { query: Record<string, unknown>, hash: string } }
@@ -20,7 +21,7 @@ interface QueryRouter {
 }
 
 /** What `useFormAction()` returns. */
-export interface FormActionState {
+export interface FormActionState<TForm = unknown> {
   /**
    * Sends the controls of the form by their `name`: `<form @submit="submit">`. It cancels the browser post, so give
    * the form `method="post"` and `:action="formRoute(name)"` and it still works before the app loads.
@@ -30,6 +31,8 @@ export interface FormActionState {
   errors: Ref<FormFieldErrors>
   /** The id of the stored submission after a success. */
   sent: Ref<string | true | undefined>
+  /** The answer of the last success: the `id` and what `onSubmit` returned. Typed when you pass the Definition. */
+  data: Ref<FormSent<TForm> | undefined>
   /** The last failure, such as the rate limit or a network error. `error.message` is the message for the whole form. */
   error: Ref<FormSubmitError | undefined>
   /** True while the form sends. */
@@ -62,7 +65,8 @@ function nativeFieldErrors(form: HTMLFormElement, failure: FormSubmitError): For
 /**
  * Sends a native `<form>` to `server/forms/<name>.ts`. The server validates the form schema and answers a 400 with the
  * error of each field, which `errors` holds by the control's `name`. Focus moves to the first field with an error,
- * after it renders. A success resets the form.
+ * after it renders. A success resets the form and puts the answer in `data`. Pass the type of the Definition to
+ * type it: `useFormAction<typeof report>("report")`.
  *
  * ```vue
  * <form method="post" :action="formRoute('contact')" @submit="submit">
@@ -73,8 +77,8 @@ function nativeFieldErrors(form: HTMLFormElement, failure: FormSubmitError): For
  * </form>
  * ```
  */
-export function useFormAction(name: string, options: SubmitFormOptions = {}): FormActionState {
-  const { send, ...state } = formSender(name, options)
+export function useFormAction<TForm = unknown>(name: string, options: SubmitFormOptions = {}): FormActionState<TForm> {
+  const { send, ...state } = formSender<TForm>(name, options)
   async function submit(event: SubmitEvent) {
     event.preventDefault()
     const form = event.currentTarget
@@ -84,21 +88,24 @@ export function useFormAction(name: string, options: SubmitFormOptions = {}): Fo
   return { submit, ...state }
 }
 
-function formSender(name: string, options: SubmitFormOptions) {
+function formSender<TForm = unknown>(name: string, options: SubmitFormOptions) {
   const errors = ref<FormFieldErrors>({})
   const sent = ref<string | true>()
+  const answer = ref<FormSent<TForm>>()
   const error = ref<FormSubmitError>()
   const pending = ref(false)
   async function send(form: HTMLFormElement, submitter: HTMLElement | null): Promise<boolean> {
     if (pending.value) return false
     pending.value = true
     sent.value = undefined
+    answer.value = undefined
     error.value = undefined
     errors.value = {}
     const own = submitter && "form" in submitter && submitter.form === form ? submitter : null
-    const [failure, data] = await submitForm(name, new FormData(form, own), options).finally(() => { pending.value = false })
+    const [failure, data] = await submitForm<TForm>(name, new FormData(form, own), options).finally(() => { pending.value = false })
     if (!failure) {
       sent.value = data.id ?? true
+      answer.value = data
       return true
     }
     error.value = failure
@@ -111,7 +118,7 @@ function formSender(name: string, options: SubmitFormOptions) {
     if (field === undefined) errors.value = {}
     else if (field in errors.value) errors.value = Object.fromEntries(Object.entries(errors.value).filter(([key]) => key !== field))
   }
-  return { send, errors, sent, error, pending, clear }
+  return { send, errors, sent, data: answer, error, pending, clear }
 }
 
 function formMessage(failure: FormSubmitError | undefined): string | undefined {
@@ -289,11 +296,11 @@ export const AutoForm = defineComponent({
     anchor: { type: Object as PropType<FormAnchor>, default: undefined },
     base: { type: String, default: undefined },
   },
-  emits: { sent: (id: string | true) => Boolean(id) },
+  emits: { sent: (id: string | true, _data: FormSent) => Boolean(id) },
   setup(props, { emit, slots }) {
     const fields = computed(() => describeFormFields(props.schema))
     const values = ref(initialValues(props.schema, fields.value))
-    const { send, sent, errors: serverErrors, error: serverError, pending, clear } = formSender(props.name, {
+    const { send, sent, data, errors: serverErrors, error: serverError, pending, clear } = formSender(props.name, {
       get anchor() { return props.anchor },
       get base() { return props.base },
     } as SubmitFormOptions)
@@ -381,7 +388,7 @@ export const AutoForm = defineComponent({
       if (!success || !sent.value) return
       values.value = initialValues(props.schema, fields.value)
       submitted = false
-      emit("sent", sent.value)
+      emit("sent", sent.value, data.value ?? {})
     }
     const prefix = `vitehub-form-${props.name}-${useId()}`
     return () => h("form", { "data-vitehub-form": props.name, method: "post", action: formRoute(props.name, props.base), novalidate: mounted.value, onSubmit, ref: formElement }, [

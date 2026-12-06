@@ -2,7 +2,7 @@
 import { Field, FieldError, FieldLabel } from "@ui-sdk/vue/field"
 import { Input } from "@ui-sdk/vue/input"
 import * as v from "valibot"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest"
 import { createApp, defineComponent, h, nextTick, ref } from "vue"
 import { z } from "zod"
 
@@ -158,6 +158,32 @@ describe("useFormAction", () => {
     expect(new URLSearchParams(await requests[0]!.text()).get("website")).toBe("https://spam.example")
     expect(await store.list()).toEqual([])
     expect(host.querySelector("[role=status]")?.textContent).toBe("Sent.")
+  })
+})
+
+describe("useFormAction answer", () => {
+  it("holds what onSubmit answers in data, typed from the Definition", async () => {
+    const scan = defineForm({ schema: v.object({ url: v.string() }), store: false, onSubmit: () => ({ status: "queued" as const }) })
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => handleFormRequest("scan", scan, new Request(new URL(String(input), location.origin), init)))
+    let action!: ReturnType<typeof useFormAction<typeof scan>>
+    const ScanForm = defineComponent({
+      setup() {
+        action = useFormAction<typeof scan>("scan")
+        return () => h("form", { onSubmit: action.submit }, [h("input", { name: "url", value: "https://example.com" }), h("button", { type: "submit" }, "Scan")])
+      },
+    })
+    const host = document.body.appendChild(document.createElement("div"))
+    const app = createApp(ScanForm)
+    app.mount(host)
+    unmount = () => {
+      app.unmount()
+      host.remove()
+    }
+    expect(action.data.value).toBeUndefined()
+    host.querySelector("form")!.requestSubmit()
+    await vi.waitFor(() => expect(action.sent.value).toEqual(expect.any(String)))
+    expect(action.data.value).toEqual({ id: action.sent.value, status: "queued" })
+    expectTypeOf(action.data.value?.status).toEqualTypeOf<"queued" | undefined>()
   })
 })
 

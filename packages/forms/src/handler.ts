@@ -116,13 +116,14 @@ export async function handleFormRequest<TSchema extends StandardSchemaV1>(name: 
     updatedAt: now,
   }
 
-  const prepared: { answer?: Response, message?: FormEmailMessage } = {}
+  const prepared: { answer?: Response, data?: object, message?: FormEmailMessage } = {}
   const prepare = async () => {
     const result = await options.onSubmit?.(submission, { request })
     if (result instanceof Response) {
       prepared.answer = result
       return false
     }
+    if (result) prepared.data = result
     const message = emailMessage(name, definition, submission)
     if (message) prepared.message = message
     return true
@@ -167,5 +168,5 @@ export async function handleFormRequest<TSchema extends StandardSchemaV1>(name: 
     }
   }
 
-  return html ? back(request, page, "sent", name) : json(201, { id: key ?? submission.id })
+  return html ? back(request, page, "sent", name) : json(201, { ...prepared.data, id: key ?? submission.id })
 }

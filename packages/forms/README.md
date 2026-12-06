@@ -50,9 +50,9 @@ For each request, `handleFormRequest()` runs these checks in order:
 7. **Idempotency key format.** A non-UUID `Idempotency-Key` header answers `400`.
 8. **Coerce and validate.** For non-JSON bodies, decodes form strings for fields read by `formFields()`: numbers, booleans, and numeric choices. Validates with `schema` and checks that output is JSON data. Non-JSON output such as `Date`, `Map`, `bigint`, `undefined`, or cycles answers `400 { message, issues }`.
 9. **Store lookup and reservation.** When `store` is not `false` and no `store` service exists, answers `503`. With a UUID `Idempotency-Key` and a store, returns `201 { id }` for a matching submission, `422` if the form or values differ, or `409` if a reservation is pending.
-10. **`onSubmit` hook.** When a store, `Idempotency-Key`, and `onSubmit` are present, reserves the key first. Runs `onSubmit(submission, { request })`. If it returns a `Response`, releases any reservation and returns it without storing. If it throws, releases any reservation and rethrows. For requests that do not accept HTML, an `HTTPError({ status })` or a ViteHub conflict answers with its status. Other errors answer `500`. For requests that accept HTML, the framework handles the error.
+10. **`onSubmit` hook.** When a store, `Idempotency-Key`, and `onSubmit` are present, reserves the key first. Runs `onSubmit(submission, { request })`. If it returns a `Response`, releases any reservation and returns it without storing. If it returns an object, stores as usual and adds the object to the answer. If it throws, releases any reservation and rethrows. For requests that do not accept HTML, an `HTTPError({ status })` or a ViteHub conflict answers with its status. Other errors answer `500`. For requests that accept HTML, the framework handles the error.
 11. **Store and notify.** Stores the submission unless `store: false`, then sends `notify.email`. Stored submissions log email failures and use `waitUntil` when provided. With `store: false`, a missing `email` service answers `503` and a send failure answers `502`.
-12. **Response.** Answers `201 { id }`.
+12. **Response.** Answers `201 { id }`, with the fields of the object that `onSubmit` returned.
 
 A URL-encoded or multipart form whose `Accept` header includes `text/html` gets a `303` redirect back to `page` or `/` with `?form=<name>.sent` or `?form=<name>.error` for every check after method, content type, and origin, unless `authorize` or `onSubmit` returned a `Response`.
 
@@ -117,12 +117,30 @@ if (error) showErrors({
 })
 ```
 
+`sent` is the JSON body of the answer: the `id`, and the object that `onSubmit` returned. A form that queues work can tell the page what happened:
+
+```ts fragment
+// server/forms/scan.ts
+export default defineForm({
+  schema: v.object({ url: v.pipe(v.string(), v.url()) }),
+  onSubmit: async ({ data }) => ({ status: await queueScan(data.url) }),
+})
+
+// client
+import type scan from "../server/forms/scan"
+
+const [error, sent] = await submitForm<typeof scan>("scan", { url })
+if (!error) show(sent.status)
+```
+
+`submitForm<typeof form>()` and `useFormAction<typeof form>()` take the type of `sent` from the return type of `onSubmit`. A `Response` that `onSubmit` returns has no type: its JSON body arrives in `sent` as `unknown` fields. A retry with the same `Idempotency-Key` answers only `{ id }`.
+
 `submitForm()` sends JSON for objects or URL-encoded form data for `FormData`, attaches an `Idempotency-Key` UUID reused on retries with the same values, and supports `{ url, base, page, anchor, fetch, signal, idempotencyKey }`.
 
 `@vite-hub/forms/vue` needs only `vue`:
 
 - `AutoForm`: draws a full form from a Valibot `v.object()` schema with plain HTML and `data-*` attributes.
-- `useFormAction(name, options?)`: wires a native `<form>` with server field errors, focus management, and reset on success.
+- `useFormAction(name, options?)`: wires a native `<form>` with server field errors, focus management, and reset on success. `data` holds the answer, and `sent` its `id`.
 - `FormHoneypot`: draws the hidden honeypot input, supporting `name` and `v-model`.
 
 For an array field, `errors[name]` from `useFormAction()` shows the first item error under the shared control name. `error.issues` keeps the item indexes. With ui-sdk, a `Field` shows the error of its control:

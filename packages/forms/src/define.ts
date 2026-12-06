@@ -16,7 +16,7 @@ function invalid(message: string): Error {
  * origin, the size, a honeypot field, and a rate limit, then validates the body with `schema`, stores it, and sends
  * the notifications. Put it in `server/forms/<name>.ts` as the default export.
  */
-export function defineForm<const TSchema extends StandardSchemaV1>(options: DefineFormOptions<TSchema>): FormDefinition<TSchema> {
+export function defineForm<const TSchema extends StandardSchemaV1, TData extends object | undefined = undefined>(options: DefineFormOptions<TSchema, TData>): FormDefinition<TSchema, TData> {
   const standard: unknown = options?.schema?.["~standard"]
   if (!standard || typeof standard !== "object" || typeof Reflect.get(standard, "validate") !== "function") {
     throw invalid("`schema` must be a Standard Schema, such as a Valibot or Zod object schema.")
