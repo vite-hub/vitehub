@@ -15,12 +15,13 @@
  *
  * This file runs only in the browser. `tsconfig.browser.json` checks it.
  */
-import { installMotion } from "@vite-hub/ui/motion/core"
+import { createSpring, installMotion, springs, writeMotionStyle } from "@vite-hub/ui/motion/core"
 
 import { mountViteHubPageMenu, wireViteHubPageMenu } from "./page-account.ts"
 import { viteHubPageSvgIcon, viteHubPillMotion } from "./page-pill.ts"
 import { viteHubPillButtonStyles } from "./page-tools-shared.ts"
 
+import type { Spring } from "@vite-hub/ui/motion/core"
 import type { ViteHubPageMenu, ViteHubPageMenuItem } from "./page-account.ts"
 import type { ViteHubPageAccount } from "./page-tools-shared.ts"
 
@@ -171,7 +172,6 @@ const panelStyles = `.customize{position:fixed;inset:auto;box-sizing:border-box;
 .customize .grip{min-width:24px;width:24px;padding:0;color:var(--vitehub-pill-muted);cursor:grab;touch-action:none}
 .customize .lifted{z-index:1;background:#2a2a2a;box-shadow:0 8px 20px rgb(0 0 0/40%)}
 .customize .lifted .grip{cursor:grabbing}
-.customize .shift{transition:translate 150ms cubic-bezier(.23,1,.32,1)}
 .customize kbd{box-sizing:border-box;display:inline-grid;place-items:center;min-width:18px;height:18px;padding:0 4px;border-radius:4px;background:rgb(255 255 255/8%);font:500 11px/1 ui-sans-serif,system-ui,sans-serif;color:var(--vitehub-pill-muted)}
 .customize .aa{font-weight:600}
 .customize .aa:disabled{opacity:.35;cursor:default}
@@ -179,8 +179,7 @@ const panelStyles = `.customize{position:fixed;inset:auto;box-sizing:border-box;
 .customize .foot button{margin-left:auto}
 .customize .foot button:disabled{opacity:.4;cursor:default}
 .customize .said{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
-@media(any-pointer:coarse){.customize .line{min-height:44px}.customize .grip{min-width:44px;width:44px}.customize .members .line{padding-left:48px}.customize input{width:18px;height:18px}}
-@media(prefers-reduced-motion:reduce){.customize .shift{transition:none}}`
+@media(any-pointer:coarse){.customize .line{min-height:44px}.customize .grip{min-width:44px;width:44px}.customize .members .line{padding-left:48px}.customize input{width:18px;height:18px}}`
 
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, properties: Partial<HTMLElementTagNameMap[K]> = {}, attributes: Record<string, string> = {}, ...children: Array<Node | string>): HTMLElementTagNameMap[K] {
   const node = Object.assign(document.createElement(tag), properties)
@@ -511,22 +510,22 @@ const isEmpty = (layout: ViteHubPageActionsLayout) => layout.order.length === 0 
 
 function sortByPointer(list: HTMLElement, handlers: { start: () => void, end: (key?: string, to?: number) => void, signal: AbortSignal }): void {
   const { signal } = handlers
-  let drag: { row: HTMLElement, rows: HTMLElement[], from: number, to: number, y: number, boxes: DOMRect[] } | undefined
+  let drag: { row: HTMLElement, rows: HTMLElement[], shift: Spring[], from: number, to: number, y: number, boxes: DOMRect[] } | undefined
   list.addEventListener("pointerdown", (event) => {
     const grip = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-grip]") : null
     const row = grip?.closest<HTMLElement>("[data-row]")
     if (!grip || !row || event.button > 0) return
     const rows = [...list.children].filter((child): child is HTMLElement => child instanceof HTMLElement)
     const from = rows.indexOf(row)
-    drag = { row, rows, from, to: from, y: event.clientY, boxes: rows.map(other => other.getBoundingClientRect()) }
+    const shift = rows.map(other => createSpring(0, value => writeMotionStyle(other, { translate: value ? `0 ${value}px` : null }), springs.snappy))
+    drag = { row, rows, shift, from, to: from, y: event.clientY, boxes: rows.map(other => other.getBoundingClientRect()) }
     grip.setPointerCapture(event.pointerId)
     row.classList.add("lifted")
-    for (const other of rows) if (other !== row) other.classList.add("shift")
     handlers.start()
   }, { signal })
   list.addEventListener("pointermove", (event) => {
     if (!drag) return
-    const { row, rows, from, boxes } = drag
+    const { row, rows, shift, from, boxes } = drag
     const moved = event.clientY - drag.y
     row.style.translate = `0 ${moved}px`
     const middle = boxes[from]!.top + boxes[from]!.height / 2 + moved
@@ -543,13 +542,14 @@ function sortByPointer(list: HTMLElement, handlers: { start: () => void, end: (k
     const room = boxes[from]!.height
     for (const [index, other] of rows.entries()) {
       if (other === row) continue
-      other.style.translate = index >= to && index < from ? `0 ${room}px` : index <= to && index > from ? `0 ${-room}px` : ""
+      shift[index]!.to(index >= to && index < from ? room : index <= to && index > from ? -room : 0)
     }
   }, { signal })
   const end = () => {
     if (!drag) return
-    const { row, from, to } = drag
+    const { row, shift, from, to } = drag
     drag = undefined
+    for (const spring of shift) spring.stop()
     handlers.end(row.dataset.row, from === to ? undefined : to)
   }
   list.addEventListener("pointerup", end, { signal })
