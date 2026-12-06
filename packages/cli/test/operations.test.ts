@@ -127,6 +127,19 @@ async function project() {
 }
 
 describe("generated operation commands", () => {
+  it.each([
+    [["--url", "https://app.example.com", "reports", "list", "acme"]],
+    [["reports", "--url", "https://app.example.com", "list", "acme"]],
+    [["reports", "list", "--url=https://app.example.com", "acme"]],
+    [["reports", "list", "acme", "--url", "https://app.example.com"]],
+  ])("takes --url in any position: %j", async (args) => {
+    const fetch = server("https://app.example.com")
+    const result = await run(args, { fetch })
+    expect(result.stderr).toBe("")
+    expect(result.code).toBe(0)
+    expect(fetch).toHaveBeenCalledTimes(1)
+  })
+
   it("skips the default CLI deadline for a long-running operation", async () => {
     const slow = defineOperation({ cli: { longRunning: true, positional: ["name"] }, description: "Run a job.", input: v.strictObject({ name: v.string() }), kind: "write", name: "jobs.run", run: ({ name }) => ({ name }), section: "jobs" })
     const timeout = vi.spyOn(AbortSignal, "timeout")
