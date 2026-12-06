@@ -22,4 +22,13 @@ export const accountWhoami = defineConsoleOperation<ConsoleWhoami>()({
   cli: { namespace: "whoami", command: "whoami", default: true },
 })
 
-export const accountOperations = [accountWhoami] as const
+export const accountUpdate = defineConsoleOperation<{ user: ConsoleCallerUser }>()({
+  name: "account.update",
+  kind: "write",
+  description: "Change the display name of your account, the name that the Console shows to your teams. Whitespace is trimmed. Only the person's own session or an account-wide CLI key from `vitehub login` may do it. Passkeys and the GitHub link need a browser and stay in the Console.",
+  input: v.object({ name: v.pipe(v.string(), v.maxLength(100), v.description("The new display name")) }),
+  mcp: { name: "update_account", title: "Rename your account", idempotent: true },
+  cli: { namespace: "account", command: "update", positional: ["name"] },
+})
+
+export const accountOperations = [accountWhoami, accountUpdate] as const
