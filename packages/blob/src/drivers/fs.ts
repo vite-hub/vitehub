@@ -552,31 +552,20 @@ async function* walkKeys(root: string, scope: ListScope, dir = root, dirKey = ""
     if (child.key < scope.after && !scope.after.startsWith(child.key)) continue
     const path = resolve(dir, child.name)
     if (scope.folded && belowPrefix) {
-      if (await containsFileStoppingAtFirst(root, path, child.key, scope.hasFolderObject)) yield { folder: true, key: child.key }
+      if (await containsFile(root, path, child.key, scope.hasFolderObject)) yield { folder: true, key: child.key }
       continue
     }
     yield* walkKeys(root, scope, path, child.key)
   }
 }
 
-async function containsFileStoppingAtFirst(root: string, dir: string, dirKey: string, hasFolderObject: ListScope["hasFolderObject"]): Promise<boolean> {
-  await assertNoSymlinkPath(root, dir)
-  const folder = await opendir(dir).catch((error: unknown) => {
-    if (isNotFound(error) || isDirectoryError(error)) return
-    throw error
-  })
-  if (!folder) {
-    await readDirectory(root, dir)
-    return false
-  }
-  const directories: string[] = []
-  for await (const entry of folder) {
-    if (entry.isFile()) return true
-    if (entry.isDirectory()) directories.push(entry.name)
-  }
-  for (const name of directories) {
-    const key = `${dirKey}${name}`
-    if (await hasFolderObject(key) || await containsFileStoppingAtFirst(root, resolve(dir, name), `${key}/`, hasFolderObject)) return true
+async function containsFile(root: string, dir: string, dirKey: string, hasFolderObject: ListScope["hasFolderObject"]): Promise<boolean> {
+  const entries = await readDirectory(root, dir)
+  if (entries.some(entry => entry.isFile())) return true
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue
+    const key = `${dirKey}${entry.name}`
+    if (await hasFolderObject(key) || await containsFile(root, resolve(dir, entry.name), `${key}/`, hasFolderObject)) return true
   }
   return false
 }
