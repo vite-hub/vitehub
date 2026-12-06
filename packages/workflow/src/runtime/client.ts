@@ -1,5 +1,6 @@
 import { resolveWaitUntil } from "@vite-hub/internal/runtime/cloudflare-env"
 import { randomId } from "@vite-hub/internal/runtime/random"
+import { logStartedWork } from "@vite-hub/internal/runtime/request-log"
 import { getViteHubErrorShape, isRuntimeDiagnostic, toResultError } from "@vite-hub/runtime"
 import { getViteHubTestMode } from "@vite-hub/runtime/internal/test-mode"
 
@@ -9,7 +10,7 @@ import { createWorkflowError } from "../errors.ts"
 import { getWorkflowRuntimeAdapter } from "./adapters.ts"
 import { resolveWorkflowStartAt } from "./delay.ts"
 import { safeWorkflowName } from "./provider-operation.ts"
-import { getWorkflowRuntimeConfig, getWorkflowRuntimeEvent, loadWorkflowDefinition, registerInlineWorkflowDefinition, runWithWorkflowRuntimeEvent } from "./state.ts"
+import { getWorkflowRequestEvent, getWorkflowRuntimeConfig, getWorkflowRuntimeEvent, loadWorkflowDefinition, registerInlineWorkflowDefinition, runWithWorkflowRuntimeEvent } from "./state.ts"
 import { getWorkflowTestRun, recordWorkflowTestRun } from "./test-client.ts"
 
 import type { Result, ResultError } from "@vite-hub/runtime"
@@ -249,17 +250,20 @@ async function startWorkflowRun<TPayload>(
     })
   }
   const test = getViteHubTestMode()
-  if (test) return recordWorkflowTestRun(test, config.driver, { deferred, id, name, payload })
-  return await getWorkflowRuntimeAdapter(config).run<TPayload, unknown>({
-    // SAFETY: The named Workflow definition receives the caller-provided payload and its result remains unknown.
-    definition: definition as WorkflowDefinition<TPayload, unknown>,
-    event: getWorkflowRuntimeEvent(),
-    id,
-    name,
-    options,
-    payload,
-    startAt,
-  })
+  const run = test
+    ? recordWorkflowTestRun(test, config.driver, { deferred, id, name, payload })
+    : await getWorkflowRuntimeAdapter(config).run<TPayload, unknown>({
+        // SAFETY: The named Workflow definition receives the caller-provided payload and its result remains unknown.
+        definition: definition as WorkflowDefinition<TPayload, unknown>,
+        event: getWorkflowRuntimeEvent(),
+        id,
+        name,
+        options,
+        payload,
+        startAt,
+      })
+  if (!deferred) logStartedWork(getWorkflowRequestEvent(), "workflow", { count: "started", ids: "runIds" }, [run.id])
+  return run
 }
 
 /**

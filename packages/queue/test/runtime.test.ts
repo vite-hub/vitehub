@@ -1,4 +1,3 @@
-import { AsyncLocalStorage } from "node:async_hooks"
 import { runInNewContext } from "node:vm"
 
 import { clearActiveCloudflareEnv, getActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
@@ -18,7 +17,7 @@ import { createCloudflareQueueRuntimeClient } from "../src/internal/runtime/clou
 import { createQueueClient } from "../src/runtime/create-client.ts"
 import { createVercelQueueRuntimeClient } from "../src/internal/runtime/vercel-client.ts"
 import { resolveVercelQueueRegion } from "../src/internal/vercel-region.ts"
-import { enterQueueRuntimeEvent, getQueueRuntimeClientFactory, getQueueRuntimeEvent, loadQueueDefinition, missingQueueDefinitionError, runWithQueueRuntimeEvent, setQueueRuntimeConfig, setQueueRuntimeRegistry } from "../src/internal/runtime/state.ts"
+import { getQueueRuntimeClientFactory, getQueueRuntimeEvent, loadQueueDefinition, missingQueueDefinitionError, runWithQueueRequestEvent, runWithQueueRuntimeEvent, setQueueRuntimeConfig, setQueueRuntimeRegistry } from "../src/internal/runtime/state.ts"
 
 import type { QueueDefinition, QueueJob, VercelQueueCallbackOptions, VercelQueueSDK } from "../src/types.ts"
 
@@ -191,14 +190,15 @@ describe("cloudflare queue runtime", () => {
     await expect(result).resolves.toEqual([undefined, [{ status: "queued" }, { status: "queued" }]])
   })
 
-  it("sets the Cloudflare environment when enterWith is unavailable", () => {
+  it("scopes the Cloudflare environment to the downstream request", async () => {
     const env = { QUEUE_WELCOME: {} }
-    vi.spyOn(AsyncLocalStorage.prototype, "enterWith").mockImplementation(() => {
-      throw new Error("enterWith is unavailable")
-    })
     const event = { env }
-    expect(() => enterQueueRuntimeEvent(event)).not.toThrow()
-    expect(getActiveCloudflareEnv()).toBe(env)
+    await runWithQueueRequestEvent(event, async () => {
+      await Promise.resolve()
+      expect(getActiveCloudflareEnv()).toBe(env)
+      expect(getQueueRuntimeEvent()).toBe(event)
+    })
+    expect(getActiveCloudflareEnv()).not.toBe(env)
     expect(getQueueRuntimeEvent()).toBeUndefined()
   })
 
@@ -914,12 +914,13 @@ describe("cloudflare queue runtime", () => {
       welcome: async () => ({ default: { handler: async () => {} } }),
     })
 
-    enterQueueRuntimeEvent({ env: { [getCloudflareQueueBindingName("welcome")]: { send, sendBatch: vi.fn() } } })
-    expect((await sendQueue("welcome", { email: "first@example.com" }))[0]).toBeUndefined()
-    enterQueueRuntimeEvent({ env: undefined })
+    const env = { [getCloudflareQueueBindingName("welcome")]: { send, sendBatch: vi.fn() } }
+    await runWithQueueRequestEvent({ env }, async () => {
+      expect((await sendQueue("welcome", { email: "first@example.com" }))[0]).toBeUndefined()
 
-    await expect(sendQueue("welcome", { email: "second@example.com" })).rejects.toMatchObject({
-      code: "QUEUE_BINDING_NOT_FOUND",
+      await expect(runWithQueueRequestEvent({ env: undefined }, () => sendQueue("welcome", { email: "second@example.com" }))).rejects.toMatchObject({
+        code: "QUEUE_BINDING_NOT_FOUND",
+      })
     })
     expect(send).toHaveBeenCalledTimes(1)
   })
