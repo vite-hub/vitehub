@@ -87,7 +87,7 @@ describe("generated error log Nitro plugin", () => {
   it("writes the logging plugin and defers installing its error handler", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-error-log-"))
     onTestFinished(() => rm(root, { force: true, recursive: true }))
-    const plugin = errorLogVitePlugin()
+    const plugin = errorLogVitePlugin(false)
     const config: { root: string, nitro: Record<string, unknown> } = { root, nitro: { errorHandler: "./server/error.ts" } }
     if (typeof plugin.config !== "function") throw new TypeError("Expected a config hook.")
     await plugin.config.call({} as never, config, { command: "serve", mode: "development" })
@@ -237,7 +237,7 @@ describe("generated result error Nitro handler", () => {
       }
     `)
     const config: { root: string, nitro: Record<string, unknown> } = { root, nitro: {} }
-    const plugins = observability ? [resultErrorVitePlugin()] : [errorLogVitePlugin(), resultErrorVitePlugin()]
+    const plugins = observability ? [resultErrorVitePlugin(false)] : [errorLogVitePlugin(false), resultErrorVitePlugin(false)]
     for (const plugin of plugins) {
       if (typeof plugin.config !== "function") throw new TypeError("Expected a config hook.")
       await plugin.config.call({} as never, config, { command: dev ? "serve" : "build", mode: dev ? "development" : "production" })
@@ -333,7 +333,7 @@ describe("generated result error Nitro handler", () => {
       `export default wrapLegacyHandler(() => { throw createError({ statusCode: 400, message: "Server Error", data: { retry: true }, cause: kvErrorDiagnostics.KV_INVALID_KEY({ key: "notes/../secrets" }) }) })`,
     ].join("\n"))
     const config: { root: string, nitro: Record<string, unknown> } = { root, nitro: {} }
-    for (const plugin of [errorLogVitePlugin(), resultErrorVitePlugin()]) {
+    for (const plugin of [errorLogVitePlugin(false), resultErrorVitePlugin(false)]) {
       if (typeof plugin.config !== "function") throw new TypeError("Expected a config hook.")
       await plugin.config.call({} as never, config, { command: dev ? "serve" : "build", mode: dev ? "development" : "production" })
     }
@@ -424,7 +424,7 @@ describe("generated error log Nitro error handler", () => {
       }
     `)
     const config: { root: string, nitro: Record<string, unknown> } = { root, nitro: {} }
-    const plugin = errorLogVitePlugin()
+    const plugin = errorLogVitePlugin(false)
     if (typeof plugin.config !== "function") throw new TypeError("Expected a config hook.")
     await plugin.config.call({} as never, config, { command: dev ? "serve" : "build", mode: dev ? "development" : "production" })
     const nitro = await createNitro({

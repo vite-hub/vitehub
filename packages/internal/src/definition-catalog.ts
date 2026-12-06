@@ -105,6 +105,17 @@ export function hasDefinitionFiles(path: string): boolean {
   return statSync(path).isFile() || listSourceFiles(path).length > 0
 }
 
+const daemonSuffixPattern = /\.daemon\.(?:c|m)?[jt]s$/i
+
+/** Finds Daemon definitions, even when the optional Daemon package is not installed. */
+export function discoverDaemons(options: { rootDir: string, serverDirs?: readonly string[] }): DiscoveredDefinition[] {
+  const serverDirs = [...new Set((options.serverDirs ?? ["server"]).map(dir => resolve(options.rootDir, dir)))]
+  return discoverDefinitions("daemon", [
+    createSuffixDefinitionSource("vite-suffix", [options.rootDir], daemonSuffixPattern, (root, file) => normalizeSuffixDefinitionName(root, file, daemonSuffixPattern, { stripPrefix: "src/" })),
+    createDirectoryDefinitionSource("server-daemons", serverDirs, "daemons"),
+  ])
+}
+
 const databaseExtension = /\.(?:c|m)?[jt]s$/i
 const databaseIndexFiles = ["index.ts", "index.mts", "index.cts", "index.js", "index.mjs", "index.cjs"]
 
