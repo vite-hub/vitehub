@@ -146,7 +146,7 @@ export function resolveAgentWorkflowName<TRuntimeConfig extends AgentRuntimeConf
 }
 
 export async function portableAgentWorkflowRunId(runId: string): Promise<string> {
-  const generatedPrefix = "vitehub-invalid-"
+  const generatedPrefix = "vitehub-run-"
   if (/^[a-zA-Z0-9_][a-zA-Z0-9-_]{0,99}$/.test(runId) && !runId.startsWith(generatedPrefix)) return runId
   const digest = await globalThis.crypto.subtle.digest("SHA-256", new TextEncoder().encode(runId))
   return `${generatedPrefix}${Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("")}`

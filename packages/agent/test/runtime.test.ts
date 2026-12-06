@@ -12890,7 +12890,7 @@ describe("agent message protocol", () => {
           waitUntil: vi.fn(),
         }, {})
 
-        expect(providerRunId).toMatch(/^vitehub-invalid-/)
+        expect(providerRunId).toMatch(/^vitehub-run-/)
         await expect(invocations.getByRunId(sourceRunId, "portable-id-agent")).resolves.toMatchObject({ status: "pending" })
         await expect(invocations.getByRunId(providerRunId, "portable-id-agent")).resolves.toBeUndefined()
 
@@ -13061,7 +13061,7 @@ describe("agent message protocol", () => {
         })
 
         expect(payloadRunId).toBe("telegram:42")
-        expect(providerRunId).toMatch(/^vitehub-invalid-[0-9a-f]{64}$/)
+        expect(providerRunId).toMatch(/^vitehub-run-[0-9a-f]{64}$/)
       }
       finally {
         setAgentWorkflowRuntimeLoaders({
@@ -16135,7 +16135,7 @@ describe("agent message protocol", () => {
       const { useWorkflow } = await import("@vite-hub/workflow")
       const { setWorkflowRuntimeConfig } = await import("@vite-hub/workflow/runtime/state")
       const waitUntilTasks: Array<Promise<unknown>> = []
-      const workflowRunId = "vitehub-invalid-3f69a017b830c1f1fff0bccb6bee512d714787164444d45f1a92c14b11a3ff37"
+      const workflowRunId = "vitehub-run-3f69a017b830c1f1fff0bccb6bee512d714787164444d45f1a92c14b11a3ff37"
       let consumerRunId = "telegram:42:103"
       setWorkflowRuntimeConfig({ driver: "cloudflare" })
 
@@ -16176,7 +16176,7 @@ describe("agent message protocol", () => {
         waitUntil: promise => waitUntilTasks.push(promise),
       }, "telegram.message", {}) as { id: string }
       expect(reservedRun.id).not.toBe(workflowRunId)
-      expect(reservedRun.id).toMatch(/^vitehub-invalid-[a-f0-9]{64}$/)
+      expect(reservedRun.id).toMatch(/^vitehub-run-[a-f0-9]{64}$/)
     })
 
     it("passes explicit Cloudflare env through workflow inline fallback", async () => {
