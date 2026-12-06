@@ -78,6 +78,8 @@ export default defineWorkflow<{ pullRequest: number }>({
 
 A run that finds no free place waits before `run` and tries again, first after 1 second and then after up to 60 seconds. On a durable host, the waiting run sleeps and holds no worker.
 
+A canceled run keeps its place while its code still runs. On OpenWorkflow, the server renews a 2 minute lease on the place while `run` runs, so the next run starts when the canceled `run` stops, sleeps, or waits. When the server stops, the place is free 2 minutes later.
+
 | Driver | Where the count lives |
 | --- | --- |
 | Cloudflare | The `ViteHubWorkflowConcurrency` Durable Object, bound as `VITEHUB_WORKFLOW_CONCURRENCY`. The build adds it. Without the binding, the run fails with `WORKFLOW_CONCURRENCY_BINDING_MISSING`. |

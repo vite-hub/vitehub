@@ -1,5 +1,6 @@
 import { resolveWaitUntil } from "@vite-hub/internal/runtime/cloudflare-env"
 import { randomId } from "@vite-hub/internal/runtime/random"
+import { logStartedWork } from "@vite-hub/internal/runtime/request-log"
 import { getViteHubErrorShape, isRuntimeDiagnostic, toResultError } from "@vite-hub/runtime"
 import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
 import { isValidId } from "@vite-hub/runtime/grammar"
@@ -13,7 +14,7 @@ import { resolveWorkflowStartAt } from "./delay.ts"
 import { getWorkflowCapabilities, getWorkflowRuntimeDriver } from "./drivers.ts"
 import { validateWorkflowPayload } from "./payload.ts"
 import { safeWorkflowName } from "./provider-operation.ts"
-import { getWorkflowRuntimeConfig, getWorkflowRuntimeEvent, loadWorkflowDefinition, runWithWorkflowRuntimeEvent } from "./state.ts"
+import { getWorkflowRequestEvent, getWorkflowRuntimeConfig, getWorkflowRuntimeEvent, loadWorkflowDefinition, runWithWorkflowRuntimeEvent } from "./state.ts"
 import { getWorkflowTestRun, listWorkflowTestRuns, recordWorkflowTestRun } from "./test-client.ts"
 
 import type { Result, ResultError } from "@vite-hub/runtime"
@@ -106,8 +107,9 @@ async function startOne(name: string, payload: unknown, options: WorkflowStartOp
   const driver = getWorkflowRuntimeDriver(config, name, runtimeEvent, definition)
   const request = await prepareStart(driver, name, definition, payload, options, runtimeEvent)
   const test = getViteHubTestMode()
-  if (test) return recordWorkflowTestRun(test, config.driver, { deferred, id: request.id, name, payload: request.payload })
-  return await driver.start(request)
+  const run = test ? recordWorkflowTestRun(test, config.driver, { deferred, id: request.id, name, payload: request.payload }) : await driver.start(request)
+  if (!deferred) logStartedWork(getWorkflowRequestEvent(), "workflow", { count: "started", ids: "runIds" }, [run.id])
+  return run
 }
 
 async function startMany(name: string, items: Array<WorkflowBatchItem<unknown>>): Promise<WorkflowBatchResult> {
@@ -128,8 +130,11 @@ async function startMany(name: string, items: Array<WorkflowBatchItem<unknown>>)
     }
   }
   const test = getViteHubTestMode()
-  if (test) return { created: requests.map(({ id, payload }) => recordWorkflowTestRun(test, config.driver, { deferred: false, id, name, payload })), errors }
-  return { created: requests.length ? await driver.startBatch(requests) : [], errors }
+  const created = test
+    ? requests.map(({ id, payload }) => recordWorkflowTestRun(test, config.driver, { deferred: false, id, name, payload }))
+    : requests.length ? await driver.startBatch(requests) : []
+  logStartedWork(getWorkflowRequestEvent(), "workflow", { count: "started", ids: "runIds" }, created.map(run => run.id))
+  return { created, errors }
 }
 
 type WorkflowOperation = "cancel" | "get" | "pause" | "restart" | "resume"
@@ -189,8 +194,8 @@ function deferWorkflowStart(name: string, start: () => Promise<unknown>): void {
   resolveWaitUntil(request)?.(promise)
 }
 
-function createWorkflowClient<TPayload, TResult>(name: string): WorkflowClient<TPayload, TResult> {
-  type Client = WorkflowClient<TPayload, TResult>
+function createWorkflowClient<TName extends WorkflowName>(name: TName): WorkflowClient<WorkflowPayload<TName>, RegistryResult<TName>> {
+  type Client = WorkflowClient<WorkflowPayload<TName>, RegistryResult<TName>>
   const run = (operation: WorkflowOperation) => async (id: string) => await toWorkflowResult(() => operate(name, id, operation))
   const client = {
     get capabilities() {

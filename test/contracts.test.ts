@@ -228,6 +228,11 @@ describe("package manifest contracts", () => {
     expect(exact, "Declare each peer as a range, such as ^1.2.3 or ^0.1.0-beta.19").toEqual([])
   })
 
+  it("keeps the Better Auth Drizzle adapter on the range of better-auth", () => {
+    const { peerDependencies } = readPackageManifest("auth")
+    expect(catalogRange("@better-auth/drizzle-adapter", peerDependencies!["@better-auth/drizzle-adapter"]!)).toBe(catalogRange("better-auth", peerDependencies!["better-auth"]!))
+  })
+
   it("declares Drizzle peer ranges whose highest published match is the version that ViteHub tests", () => {
     const published = ["0.45.4", "1.0.0-rc.4", "1.0.0-rc.4-fb12281", "1.0.0-rc.5", "1.0.0-rc.5-169397b", "1.0.0-rc.5-5935859", "1.0.0-rc.5-ab785fc", "1.0.0-rc.6"]
     const peers = ["drizzle-orm", "drizzle-kit"] as const

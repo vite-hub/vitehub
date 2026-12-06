@@ -60,6 +60,29 @@ describe("primitives", () => {
     expect(messages).toContain("`defineWorkflow()` no longer reads `handler`")
   })
 
+  it("lists renamed result fields without rewriting them", async () => {
+    const cwd = await createApp({
+      "server/api/runs.ts": [
+        "import { useWorkflow } from \"vite-hub/workflow\"",
+        "export const list = async () => {",
+        "  const [error, page] = await useWorkflow(\"a\").list()",
+        "  return page?.runs",
+        "}",
+        "export const read = async (id: string) => {",
+        "  const [error, run] = await useWorkflow(\"a\").get(id)",
+        "  return [run?.provider, run?.status, page.items]",
+        "}",
+        "",
+      ].join("\n"),
+    })
+    const run = await runCodemod("primitives", { cwd, dryRun: true })
+    expect(run.result.edits).toEqual([])
+    expect(run.result.followUps.map(followUp => followUp.message)).toEqual([
+      "The result of `useWorkflow()` no longer has `runs`. Read `items` instead.",
+      "The result of `useWorkflow()` no longer has `provider`. Read `driver` instead.",
+    ])
+  })
+
   it("does nothing for an app that is already current", async () => {
     const cwd = await createApp({ "server/a.ts": "import { useWorkflow } from \"vite-hub/workflow\"\nexport const start = () => useWorkflow(\"a\").start({})\n" })
     const run = await runCodemod("primitives", { cwd, dryRun: true })

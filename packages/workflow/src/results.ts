@@ -41,7 +41,7 @@ export type WorkflowListStatus = Exclude<WorkflowRunStatus, "unknown">
 export interface WorkflowListResult {
   /** Pass it as `cursor` for older runs. It is not set on the last page. */
   cursor?: string
-  runs: WorkflowRunView[]
+  items: WorkflowRunView[]
 }
 
 /** Result of `workflow.runs-clear`: the number of recorded runs that it removed. */

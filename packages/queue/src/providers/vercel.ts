@@ -1,4 +1,5 @@
 import { isRecord } from "@vite-hub/internal/object"
+import { readVercelOidcTokenFile } from "@vite-hub/internal/runtime/vercel-oidc"
 
 import { queueCapabilities } from "../capabilities.ts"
 import { readQueueTimes } from "../duration.ts"
@@ -90,6 +91,7 @@ async function loadVercelQueueClient(region: string | undefined): Promise<Vercel
     if (!resolvedRegion) {
       throw queueErrorDiagnostics.QUEUE_MISSING_REGION()
     }
+    if (process.env.VERCEL_OIDC_TOKEN_FILE) return tokenFileQueueClient(QueueClient, resolvedRegion)
     return new QueueClient({ region: resolvedRegion })
   }
 
@@ -102,6 +104,20 @@ async function loadVercelQueueClient(region: string | undefined): Promise<Vercel
   }
 
   throw queueErrorDiagnostics.QUEUE_VERCEL_SDK_INVALID()
+}
+
+function tokenFileQueueClient(QueueClient: new (options: VercelQueueClientOptions) => VercelQueueSDK, region: string): VercelQueueSDK {
+  const withToken = async () => new QueueClient({ region, token: await readVercelOidcTokenFile() })
+  const callbacks = new QueueClient({ region })
+  return {
+    handleCallback: callbacks.handleCallback.bind(callbacks),
+    send: async (topic, payload, options) => await (await withToken()).send(topic, payload, options),
+    sendBatch: async (topic, messages) => {
+      const client = await withToken()
+      if (typeof client.sendBatch !== "function") throw queueErrorDiagnostics.QUEUE_VERCEL_SEND_BATCH_UNAVAILABLE()
+      return await client.sendBatch(topic, messages)
+    },
+  }
 }
 
 export async function createVercelQueueClient(provider: VercelQueueDriverOptions): Promise<VercelQueueClient> {

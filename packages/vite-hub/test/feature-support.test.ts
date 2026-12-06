@@ -62,8 +62,8 @@ describe("feature catalog host checks", () => {
     try {
       await mkdir(join(root, "src"))
       await writeFile(join(root, "src/reader.daemon.ts"), "export default defineDaemon({ run() {} })\n")
-      const daemon = findPlugin(vitehub({ host: "cloudflare" }), "@vite-hub/daemon/vite")
-      expect(() => runConfigHook(daemon, { root, nitro: { preset: "cloudflare-module" } })).toThrow(expect.objectContaining({ code: "DAEMON_HOST_NOT_YET" }))
+      const daemon = findPlugin(vitehub({ host: "netlify" }), "@vite-hub/daemon/vite")
+      expect(() => runConfigHook(daemon, { root, nitro: { preset: "netlify" } })).toThrow(expect.objectContaining({ code: "DAEMON_HOST_UNSUPPORTED" }))
     }
     finally {
       cwd.mockRestore()

@@ -147,7 +147,7 @@ function runtimeFailure(operation: WorkflowOperationName, provider: string, erro
     return failure(error, `workflow ${operation} needs the Vercel Workflow DevKit runtime, which the runtime could not load.`)
   }
   if (error instanceof Error && code === "WORKFLOW_PROVIDER_OPERATION_FAILED") {
-    const reason = error.cause instanceof Error && error.cause.message ? ` ${error.cause.message}` : ""
+    const reason = isErrorLike(error.cause) && error.cause.message ? ` ${error.cause.message}` : ""
     return failure(error, `workflow ${operation} failed in the ${provider} provider.${reason}`)
   }
   if (error instanceof Error && code) return failure(error)
@@ -209,8 +209,8 @@ export async function runWorkflowOperation<Name extends WorkflowOperationName>(o
   }
   const provider = runtimeConfig?.driver ?? "vercel"
   try {
-    // SAFETY: Each branch narrows the generic `Name` by hand, so the result type is the one of the branch.
-    return await run(operation, input) as WorkflowOperationResults[Name]
+    // SAFETY: `input` has the type of `operation`, and each branch of `run()` returns the result of its operation.
+    return await run({ input, operation } as WorkflowOperationRequest) as WorkflowOperationResults[Name]
   }
   catch (error) {
     throw runtimeFailure(operation, provider, error)
@@ -232,9 +232,11 @@ function startOptions({ delay, id }: StartItem): WorkflowStartOptions {
   return { ...(delay === undefined ? {} : { delay: delay as WorkflowDuration }), ...(id === undefined ? {} : { id }) }
 }
 
-async function run(operation: WorkflowOperationName, input: WorkflowOperationInputs[WorkflowOperationName]): Promise<WorkflowOperationResults[WorkflowOperationName]> {
+type WorkflowOperationRequest = { [Name in WorkflowOperationName]: { input: WorkflowOperationInputs[Name], operation: Name } }[WorkflowOperationName]
+
+async function run({ input, operation }: WorkflowOperationRequest): Promise<WorkflowOperationResults[WorkflowOperationName]> {
   if (operation === "start") {
-    const { payload, workflow, ...options } = input as WorkflowOperationInputs["start"]
+    const { payload, workflow, ...options } = input
     requireStartable(workflow)
     const [error, started] = await useWorkflow(workflow).start(payload, startOptions(options))
     if (error) throw error
@@ -242,7 +244,7 @@ async function run(operation: WorkflowOperationName, input: WorkflowOperationInp
     return { run: await toWorkflowRunView(started, workflow) }
   }
   if (operation === "start-batch") {
-    const { items, workflow } = input as WorkflowOperationInputs["start-batch"]
+    const { items, workflow } = input
     requireStartable(workflow)
     const [error, batch] = await useWorkflow(workflow).startBatch(items.map(item => ({ ...startOptions(item), payload: item.payload })))
     if (error) throw error
@@ -250,13 +252,13 @@ async function run(operation: WorkflowOperationName, input: WorkflowOperationInp
     return { errors: batch.errors, runs: await Promise.all(batch.created.map(created => toWorkflowRunView(created, workflow))) }
   }
   if (operation === "list") {
-    const { workflow, ...options } = input as WorkflowOperationInputs["list"]
+    const { workflow, ...options } = input
     requireStartable(workflow)
     const [error, page] = await useWorkflow(workflow).list(options)
     if (error) throw error
-    return { ...(page.cursor ? { cursor: page.cursor } : {}), runs: await Promise.all(page.items.map(run => toWorkflowRunView(run, workflow))) }
+    return { ...(page.cursor ? { cursor: page.cursor } : {}), items: await Promise.all(page.items.map(run => toWorkflowRunView(run, workflow))) }
   }
-  const { runId, workflow: named } = input as WorkflowOperationInputs["get"]
+  const { runId, workflow: named } = input
   const config = getWorkflowRuntimeConfig()
   const stored = config && config.driver === "openworkflow" && !getViteHubTestMode()
   if (operation === "get" || operation === "cancel") {
@@ -271,7 +273,7 @@ async function run(operation: WorkflowOperationName, input: WorkflowOperationInp
   }
   const workflow = stored ? await findStoredWorkflow(config, runId, named) : named
   if (operation === "send-event") {
-    const { payload, type } = input as WorkflowOperationInputs["send-event"]
+    const { payload, type } = input
     const name = requireRunWorkflow(operation, runId, workflow, Boolean(stored))
     const [error] = await useWorkflow(name).sendEvent(runId, { payload, type })
     if (error) throw error

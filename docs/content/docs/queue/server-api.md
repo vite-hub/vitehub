@@ -203,6 +203,16 @@ export default defineEventHandler(async (event) => {
 
 The result confirms that the provider accepted the job, not that it ran. ViteHub never reads options from the payload, so payload fields such as `payload`, `region`, and `id` stay your data.
 
+## See enqueued jobs on each request
+
+With the evlog Nitro module, added through `vitehub({ observability })` or by hand, each request that enqueues jobs gets a `queue` field on its wide event:
+
+```json
+{ "path": "/api/signup", "status": 200, "queue": { "enqueued": 1, "jobIds": ["queue_4f1c9a2e-0b6d-4c1e-9a57-2d8f3b6e1c40"] } }
+```
+
+`enqueued` counts the jobs that the provider accepted. `jobIds` lists the first 20 message IDs. Cloudflare returns no message ID, so its jobs only add to `enqueued`. `defer()` sends after the response, so it adds nothing.
+
 ## Queue enqueue options
 
 If the driver does not support an option, it returns `QUEUE_OPERATION_UNSUPPORTED` without sending the job. See [`capabilities`](#usequeuenamecapabilities). `delay` must be a valid [duration string](/docs/runtime/helpers#write-a-time-as-a-duration) or a `Date`. Where the provider supports `retention`, it must be a valid duration string. A number or an invalid string returns [`RUNTIME_DURATION_INVALID`](/docs/runtime/diagnostics/runtime_duration_invalid), and an invalid `Date` returns [`RUNTIME_DELAY_INVALID`](/docs/runtime/diagnostics/runtime_delay_invalid), without sending the job.

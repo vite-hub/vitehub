@@ -1,6 +1,6 @@
 import { durationText, renames } from "@vite-hub/internal/renames"
-import type { NumberDuration, RemovedExport, RemovedOption, RenamedOption, RenameRow } from "@vite-hub/internal/renames"
-import type { RuleContext } from "vite-doctor/extension"
+import type { NumberDuration, RemovedExport, RemovedOption, RenamedOption, RenamedResultField, RenameRow } from "@vite-hub/internal/renames"
+import type { RuleContext, ScriptVisitor } from "vite-doctor/extension"
 
 import { callArguments, isIdentifier, isNode, isNodeType, numberValue, objectProperty, unwrap } from "../ast.ts"
 import type { Resolver } from "../ast.ts"
@@ -13,6 +13,7 @@ function rowsOf<K extends RenameRow["kind"]>(kind: K): Extract<RenameRow, { kind
 const removedExports = rowsOf("removed-export")
 const optionRows = [...rowsOf("removed-option"), ...rowsOf("renamed-option")]
 const durationRows = rowsOf("number-duration")
+const resultFieldRows = rowsOf("renamed-result-field")
 
 function importedName(specifier: unknown): string | undefined {
   return isNode(specifier) && isIdentifier(specifier.imported) ? specifier.imported.name : undefined
@@ -81,5 +82,39 @@ export function checkNumberDurations(ctx: RuleContext, imports: (module: string)
     const argument = callArguments(node)[row.argument]
     const value = row.option ? numberValue(objectProperty(unwrap(argument), row.option)?.value) : numberValue(argument)
     if (value !== undefined) reportDuration(ctx, row, argument, value)
+  }
+}
+
+function resultRowOf(r: Resolver, init: unknown): RenamedResultField[] {
+  const awaited = unwrap(init)
+  const call = unwrap(isNodeType(awaited, "AwaitExpression") ? awaited.argument : awaited)
+  if (!isNodeType(call, "CallExpression")) return []
+  const callee = unwrap(call.callee)
+  if (!isNodeType(callee, "MemberExpression") || callee.computed === true || !isIdentifier(callee.property)) return []
+  const method = callee.property.name
+  const entry = r.callee(callee.object)
+  if (!entry || entry.path.length > 0) return []
+  return resultFieldRows.filter(row => row.module === entry.module && row.use === entry.name && row.calls.includes(method))
+}
+
+export function resultFieldVisitors(ctx: RuleContext, r: Resolver): ScriptVisitor {
+  const tracked = new Map<string, RenamedResultField[]>()
+  return {
+    VariableDeclarator(node) {
+      if (!isNodeType(node, "VariableDeclarator") || !isNodeType(node.id, "ArrayPattern") || !Array.isArray(node.id.elements)) return
+      const result = node.id.elements[1]
+      const rows = resultRowOf(r, node.init)
+      if (isIdentifier(result) && rows.length) tracked.set(result.name, rows)
+    },
+    MemberExpression(node) {
+      if (!isNodeType(node, "MemberExpression") || node.computed === true || !isIdentifier(node.object) || !isIdentifier(node.property)) return
+      const property = node.property.name
+      const row = tracked.get(node.object.name)?.find(entry => entry.from === property)
+      if (!row) return
+      ctx.report(diagnostics.VHUB0033({
+        why: `The result of \`${row.use}()\` (${row.calls.map(call => `\`${call}()\``).join(", ")}) no longer has \`${row.from}\`.`,
+        fix: `Read \`${row.to}\` instead of \`${row.from}\`.`,
+      }), { range: ctx.range(node.property) })
+    },
   }
 }

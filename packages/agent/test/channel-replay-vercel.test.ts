@@ -94,7 +94,7 @@ it("uses provider IDs with the real native Vercel adapter and omits caller IDs f
   expect(test.primaryStarts()).toHaveLength(1)
   expect(test.start).toHaveBeenCalledTimes(2)
   expect(await test.invocations.getByRunId(channelMessageRunId("mailbox", "m1"), test.name)).toMatchObject({
-    workflow: { name: test.name, provider: "vercel", id: "wrun_1" }, annotations: { [pendingAgentInvocationAnnotation]: false },
+    workflow: { name: test.name, driver: "vercel", id: "wrun_1" }, annotations: { [pendingAgentInvocationAnnotation]: false },
   })
 })
 
@@ -115,7 +115,7 @@ it("blocks duplicate submission when native SDK acceptance loses its acknowledge
   const test = fixture({ rejectAcknowledgement: true })
   vi.useFakeTimers()
   expect(await replayChannel(test.agent, "mailbox", { runtime: test.runtime })).toMatchObject({ failed: 1 })
-  expect(await test.invocations.getByRunId(channelMessageRunId("mailbox", "m1"), test.name)).toMatchObject({ workflow: { name: test.name, provider: "vercel" }, annotations: { [pendingAgentInvocationAnnotation]: true } })
+  expect(await test.invocations.getByRunId(channelMessageRunId("mailbox", "m1"), test.name)).toMatchObject({ workflow: { name: test.name, driver: "vercel" }, annotations: { [pendingAgentInvocationAnnotation]: true } })
   await vi.advanceTimersByTimeAsync(30_001)
   expect(await replayChannel(test.agent, "mailbox", { runtime: test.runtime })).toMatchObject({ failed: 1 })
   expect(test.primaryStarts()).toHaveLength(1)
@@ -171,8 +171,8 @@ it("starts independent forced native replays with fresh logical IDs and provider
   expect(firstId).not.toBe(secondId)
   const firstJournal = await test.invocations.getByRunId(firstId, test.name)
   const secondJournal = await test.invocations.getByRunId(secondId, test.name)
-  expect(firstJournal).toMatchObject({ status: "completed", workflow: { provider: "vercel", id: expect.stringMatching(/^wrun_/) } })
-  expect(secondJournal).toMatchObject({ status: "completed", workflow: { provider: "vercel", id: expect.stringMatching(/^wrun_/) } })
+  expect(firstJournal).toMatchObject({ status: "completed", workflow: { driver: "vercel", id: expect.stringMatching(/^wrun_/) } })
+  expect(secondJournal).toMatchObject({ status: "completed", workflow: { driver: "vercel", id: expect.stringMatching(/^wrun_/) } })
   expect(firstJournal?.workflow?.id).not.toBe(secondJournal?.workflow?.id)
   expect(test.driver).toHaveBeenCalledTimes(3)
 })

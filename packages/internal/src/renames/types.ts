@@ -32,4 +32,13 @@ export interface NumberDuration {
   unit: NumberUnit
 }
 
-export type RenameRow = RemovedExport | RemovedOption | RenamedOption | NumberDuration
+export interface RenamedResultField {
+  kind: "renamed-result-field"
+  module: string
+  use: string
+  calls: readonly string[]
+  from: string
+  to: string
+}
+
+export type RenameRow = RemovedExport | RemovedOption | RenamedOption | NumberDuration | RenamedResultField

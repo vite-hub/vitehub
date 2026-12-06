@@ -24,7 +24,7 @@ export const consoleSchedulesKey: unique symbol = Symbol.for("vitehub.console.sc
 export type ConsoleDatabaseEntry =
   | Pick<RuntimeDatabaseEntry<Record<string, unknown>>, "db" | "schema">
   | {
-    db: Omit<RuntimeDatabaseEntry<Record<string, unknown>, "postgresql">["db"], "$replica">
+    db: Pick<RuntimeDatabaseEntry<Record<string, unknown>, "postgresql">["db"], "select" | "execute">
     schema: Record<string, unknown>
   }
 

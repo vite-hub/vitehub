@@ -178,7 +178,7 @@ describe("Webhooks in a built Nitro 3 app", () => {
       expect(received).toHaveLength(1)
     }
     finally {
-      server.close()
+      await server.close()
       await new Promise(done => receiver.close(done))
     }
   }, 300_000)
@@ -292,7 +292,7 @@ describe("Webhooks in a built Nitro 3 app", () => {
       expect(await cli("pending")).toEqual([])
     }
     finally {
-      server.close()
+      await server.close()
       await new Promise(done => receiver.close(done))
     }
   }, 300_000)
@@ -342,7 +342,7 @@ describe("Webhooks in a built Nitro 3 app", () => {
       expect(await (await server.fetch("/inbox")).json()).toEqual([expect.objectContaining({ data: { message: "Hi" } })])
     }
     finally {
-      server.close()
+      await server.close()
       await new Promise(done => receiver.close(done))
     }
   }, 300_000)
@@ -392,7 +392,7 @@ describe("Webhooks in a built Nitro 3 app", () => {
       expect(await (await server.fetch("/inbox")).json()).toEqual([expect.objectContaining({ data: { message: "Hi" } })])
     }
     finally {
-      server.close()
+      await server.close()
       await new Promise(done => receiver.close(done))
     }
   }, 300_000)

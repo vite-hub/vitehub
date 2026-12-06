@@ -10,6 +10,7 @@ import { cdp } from "./controllers/cdp.ts"
 import { runBrowserAction, runBrowserContent } from "./actions.ts"
 import { attachCDPPage } from "./internal/cdp-page.ts"
 import { resolveConfiguredClient } from "./internal/configured-client.ts"
+import { assertBrowserExtensions } from "./internal/extensions.ts"
 import { isRecord } from "@vite-hub/internal/object"
 
 import type {
@@ -21,6 +22,7 @@ import type {
   BrowserController,
   BrowserDefinition,
   BrowserDefinitionBrowser,
+  BrowserExtensions,
   BrowserPage,
   BrowserPageOptions,
   BrowserPageSession,
@@ -111,6 +113,7 @@ class BrowserDefinitionBrowserImpl implements BrowserDefinitionBrowser {
   constructor(
     private readonly options: BrowserDefinitionRuntimeOptions,
     private readonly pageOptions: BrowserPageOptions,
+    private readonly extensions?: BrowserExtensions,
   ) {}
 
   async content(input: BrowserActionInput, options?: BrowserContentOptions): Promise<string> {
@@ -131,7 +134,8 @@ class BrowserDefinitionBrowserImpl implements BrowserDefinitionBrowser {
 
   private async openSession(options?: BrowserDriverOpenOptions): Promise<BrowserPageSession> {
     this.throwIfEnded()
-    const providerSession = await (this.options.client ?? await resolveConfiguredClient()).open(options)
+    const openOptions = this.extensions ? { extensions: this.extensions, ...options } : options
+    const providerSession = await (this.options.client ?? await resolveConfiguredClient()).open(openOptions)
     let control: BrowserControl<CDPClient> | undefined
     try {
       this.throwIfEnded()
@@ -205,7 +209,7 @@ function readBrowserDefinition(name: string, loaded: unknown): BrowserDefinition
   return definition
 }
 
-const browserDefinitionKeys: ReadonlySet<string> = new Set(["handler", "userAgent", "viewport"])
+const browserDefinitionKeys: ReadonlySet<string> = new Set(["extensions", "handler", "userAgent", "viewport"])
 
 function invalidDefinition(reason: string) {
   return browserErrorDiagnostics.BROWSER_DEFINITION_INVALID({ reason })
@@ -216,8 +220,8 @@ function isViewportSize(value: unknown): boolean {
 }
 
 /**
- * Defines a Browser task from one object: `defineBrowser({ handler, viewport, userAgent })`. The handler receives
- * `(input, { browser })`. `viewport` and `userAgent` apply to each page that `browser.open()` opens.
+ * Defines a Browser task from one object: `defineBrowser({ handler, viewport, userAgent, extensions })`. The handler
+ * receives `(input, { browser })`. The other options apply to each page that `browser.open()` opens.
  */
 export function defineBrowser<TInput = unknown, TResult = unknown>(definition: BrowserDefinition<TInput, TResult>): BrowserDefinition<TInput, TResult>
 export function defineBrowser<TInput = unknown, TResult = unknown>(definition: BrowserDefinition<TInput, TResult>, ...removed: unknown[]): BrowserDefinition<TInput, TResult> {
@@ -230,13 +234,14 @@ export function defineBrowser<TInput = unknown, TResult = unknown>(definition: B
   if (!Object.hasOwn(definition, "handler") || typeof definition.handler !== "function") {
     throw invalidDefinition("`defineBrowser()` needs a `handler` function.")
   }
-  const { viewport, userAgent } = definition
+  const { extensions, viewport, userAgent } = definition
   if (viewport !== undefined && !(isRecord(viewport) && isViewportSize(viewport.width) && isViewportSize(viewport.height))) {
     throw invalidDefinition("`viewport` must have an integer `width` and `height` from 1 to 10000.")
   }
   if (userAgent !== undefined && (typeof userAgent !== "string" || !userAgent.trim())) {
     throw invalidDefinition("`userAgent` must be a non-empty string.")
   }
+  if (extensions !== undefined) assertBrowserExtensions(extensions)
   return definition
 }
 
@@ -245,7 +250,11 @@ export async function executeBrowserDefinition<TInput, TResult>(
   input: TInput,
   options: BrowserDefinitionRuntimeOptions = {},
 ): Promise<TResult> {
-  const browser = new BrowserDefinitionBrowserImpl(options, { viewport: definition.viewport, userAgent: definition.userAgent })
+  const browser = new BrowserDefinitionBrowserImpl(
+    options,
+    { viewport: definition.viewport, userAgent: definition.userAgent },
+    definition.extensions,
+  )
   let result: TResult
   try {
     result = await definition.handler(input, { browser })

@@ -125,7 +125,7 @@ it("checks dispatch against the selected Queue Definition", async () => {
   // @ts-expect-error `delaySeconds` is now `delay`.
   await client.send({ email: "ada@example.test" }, { delaySeconds: 60 })
   useQueue("audit").defer({ payload: "event", region: "business", id: "row-1" })
-  const tx = { _: { session: {} }, rollback: (): never => { throw new Error("rollback") } }
+  const tx = { $query: async () => [], rollback: (): never => { throw new Error("rollback") } }
   await client.send({ email: "ada@example.test" }, { transaction: tx })
   // @ts-expect-error `defer()` sends after the response, when the transaction has ended.
   client.defer({ email: "ada@example.test" }, { transaction: tx })

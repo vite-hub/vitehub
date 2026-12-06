@@ -109,7 +109,7 @@ export async function freePort(): Promise<number> {
 }
 
 export interface BuiltServer {
-  close(): void
+  close(): Promise<void>
   pid: number | undefined
   port: number
   fetch(path: string, init?: RequestInit): Promise<Response>
@@ -122,6 +122,7 @@ export async function startBuiltServer(root: string, env: Record<string, string>
     env: { ...process.env, ...env, HOST: "127.0.0.1", NITRO_HOST: "127.0.0.1", NITRO_PORT: String(port), PORT: String(port) },
     stdio: ["ignore", "pipe", "pipe"],
   })
+  const closed = new Promise<void>(resolve => server.once("close", () => resolve()))
   server.stdout.on("data", (chunk: Buffer) => { output += chunk.toString() })
   server.stderr.on("data", (chunk: Buffer) => { output += chunk.toString() })
   const fetchServer = (path: string, init?: RequestInit) => fetch(`http://127.0.0.1:${port}${path}`, init)
@@ -136,7 +137,11 @@ export async function startBuiltServer(root: string, env: Record<string, string>
       await new Promise(done => setTimeout(done, 100))
     }
   }
-  return { close: () => server.kill(), fetch: fetchServer, pid: server.pid, port }
+  const close = async () => {
+    if (!server.killed && server.exitCode === null && server.signalCode === null) server.kill()
+    await closed
+  }
+  return { close, fetch: fetchServer, pid: server.pid, port }
 }
 
 interface PageRead {

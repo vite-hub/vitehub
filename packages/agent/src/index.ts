@@ -800,7 +800,7 @@ async function reserveAgentChannelItem<TRuntimeConfig extends AgentRuntimeConfig
       if (recoveryConfig === false && "discoveryDefault" in binding) return journal
       const handle = await getAgentWorkflowClient<TRuntimeConfig, unknown, unknown>(agent, workflowName, hostDiscovered(context))
       if (!dispatch && recoveryConfig && recoveryConfig.driver === "vercel") throw agentDiagnostics.AGENT_INVOCATION_CLAIM_CONFLICT()
-      if (dispatch && (dispatch.provider !== (recoveryConfig && recoveryConfig.driver) || dispatch.name !== workflowName)) {
+      if (dispatch && (dispatch.driver !== (recoveryConfig && recoveryConfig.driver) || dispatch.name !== workflowName)) {
         throw agentDiagnostics.AGENT_WORKFLOW_REPLAY_UNSAFE({ reason: "Workflow dispatch identity changed" })
       }
       if ((recoveryConfig && recoveryConfig.driver) === "vercel" && dispatch) {
@@ -1049,7 +1049,7 @@ async function runAgentAsWorkflow<
     try {
       await replayJournal.watchCancellation(invocationCancellationDriver(agent))
       replayJournal.abortSignal.throwIfAborted()
-      if (!await replayJournal.prepareWorkflowDispatch({ name: workflowName, provider: (workflowConfig && workflowConfig.driver) || "unknown" })) {
+      if (!await replayJournal.prepareWorkflowDispatch({ name: workflowName, driver: (workflowConfig && workflowConfig.driver) || "unknown" })) {
         throw agentDiagnostics.AGENT_INVOCATION_STORE_UNCONFIRMED({ step: "persist the Workflow dispatch intent" })
       }
       payload.invocationClaimToken = await replayJournal.handoffClaim({ workflowDispatch: true })
@@ -1093,7 +1093,7 @@ async function runAgentAsWorkflow<
     throw error
   }
   const dispatchConfirmed = replayJournal
-    ? await replayJournal.confirmWorkflowDispatch({ name: workflowName, provider: run.driver, id: run.id })
+    ? await replayJournal.confirmWorkflowDispatch({ name: workflowName, driver: run.driver, id: run.id })
     : true
   if (replayJournal && run.driver !== "vercel" && !dispatchConfirmed) {
     const record = context.run?.runId && agent.invocations
@@ -3891,6 +3891,8 @@ function createWorkflowAgentInvocationController<CALL_OPTIONS, TOutput>(
   parentAbortSignal?: AbortSignal,
 ): AgentInvocationController<TOutput | Response, CALL_OPTIONS> {
   const { activity, handle, invocationJournal, run, settled } = started
+  // SAFETY: The Agent workflow returns its output as `TOutput`. The run view types it as the JSON value of it.
+  const snapshotOf = (found: AgentWorkflowRun<unknown>) => agentInvocationSnapshotFromWorkflow(found) as AgentInvocationSnapshot<TOutput> | undefined
   const reconcileJournal = async (snapshot: AgentInvocationSnapshot<TOutput> | undefined) => {
     if (snapshot?.status === "cancelled" || snapshot?.status === "completed" || snapshot?.status === "failed") {
       await activity?.update(
@@ -3906,7 +3908,7 @@ function createWorkflowAgentInvocationController<CALL_OPTIONS, TOutput>(
     cancel: async () => {
       const [error, cancelled] = await handle.cancel(run.id)
       if (error) throw error
-      const snapshot = agentInvocationSnapshotFromWorkflow<TOutput>(cancelled)
+      const snapshot = snapshotOf(cancelled)
       return await reconcileJournal(snapshot)
     },
     errorOutcome: workflowOperationOutcome,
@@ -3914,7 +3916,7 @@ function createWorkflowAgentInvocationController<CALL_OPTIONS, TOutput>(
     inspect: async () => {
       const [error, found] = await handle.get(run.id)
       if (error) throw error
-      return await reconcileJournal(agentInvocationSnapshotFromWorkflow<TOutput>(found))
+      return await reconcileJournal(snapshotOf(found))
     },
     result: Promise.resolve(run),
   }

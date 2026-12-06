@@ -1,4 +1,6 @@
+import { isRecord } from "@vite-hub/internal/object"
 import { getCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
+import { logStartedWork } from "@vite-hub/internal/runtime/request-log"
 import { standardIssuePath } from "@vite-hub/internal/standard-schema"
 import { defer } from "@vite-hub/runtime/defer"
 import { getViteHubTestMode } from "@vite-hub/runtime/internal/test-mode"
@@ -139,6 +141,12 @@ async function validateQueuePayload(name: string, schema: StandardSchemaV1 | und
  * of the Queue Definition checks the payload first.
  */
 export async function sendToNamedQueue(name: string, payload: unknown, options?: QueueEnqueueOptions): Promise<Result<QueueSendResult, QueueErrorCode>> {
+  const result = await sendQueueJob(name, payload, options)
+  if (result[1]) logEnqueuedJobs([result[1].messageId])
+  return result
+}
+
+async function sendQueueJob(name: string, payload: unknown, options?: QueueEnqueueOptions): Promise<Result<QueueSendResult, QueueErrorCode>> {
   const [error, queue] = await loadQueueClientForSend(name)
   if (error) return [error, undefined]
   const [invalid, value] = await validateQueuePayload(name, (await loadNamedQueueDefinition(name))?.schema, payload)
@@ -146,18 +154,41 @@ export async function sendToNamedQueue(name: string, payload: unknown, options?:
   return await queue.send(value, options)
 }
 
+function logEnqueuedJobs(ids: readonly (string | undefined)[]): void {
+  if (ids.length > 0) logStartedWork(getQueueRuntimeEvent(), "queue", { count: "enqueued", ids: "jobIds" }, ids)
+}
+
+function acceptedVercelBatchIds(cause: unknown): (string | undefined)[] {
+  if (!isRecord(cause) || !isQueueError(cause, ["QUEUE_VERCEL_BATCH_REJECTED"]) || !Array.isArray(cause.results)) return []
+  return cause.results.flatMap((entry: unknown) => {
+    if (!isRecord(entry)) return []
+    if (entry.status === "sent" && typeof entry.messageId === "string") return [entry.messageId]
+    if (entry.status === "deferred" && entry.messageId === null) return [undefined]
+    return []
+  })
+}
+
 async function sendBatchToNamedQueue(name: string, items: QueueSendBatchItem[], options?: QueueSendBatchOptions): Promise<Result<QueueSendResult[], QueueErrorCode>> {
   const [error, queue] = await loadQueueClientForSend(name)
   if (error) return [error, undefined]
+  const [invalid, checked] = await validateQueueBatch(name, items)
+  if (invalid) return [invalid, undefined]
+  const result = await queue.sendBatch(checked, options)
+  if (result[1]) logEnqueuedJobs(result[1].map(job => job.messageId))
+  else if (queue.provider === "vercel" && isQueueError(result[0], ["QUEUE_PROVIDER_FAILED"])) logEnqueuedJobs(acceptedVercelBatchIds(result[0].cause))
+  return result
+}
+
+async function validateQueueBatch(name: string, items: QueueSendBatchItem[]): Promise<Result<QueueSendBatchItem[], "QUEUE_PAYLOAD_INVALID">> {
   const schema = (await loadNamedQueueDefinition(name))?.schema
-  if (!schema || !Array.isArray(items)) return await queue.sendBatch(items, options)
+  if (!schema || !Array.isArray(items)) return [undefined, items]
   const checked: QueueSendBatchItem[] = []
   for (const item of items) {
     const [invalid, body] = await validateQueuePayload(name, schema, item.body)
     if (invalid) return [invalid, undefined]
     checked.push({ ...item, body })
   }
-  return await queue.sendBatch(checked, options)
+  return [undefined, checked]
 }
 
 interface ActiveQueueRules {
@@ -187,7 +218,7 @@ function deferToNamedQueue(name: string, payload: unknown, options?: QueueDeferO
     if (options && "transaction" in options && options.transaction !== undefined) {
       throw unsupportedQueueOperation(activeQueueCapabilities(), "transaction", "`defer()` sends after the response, when the transaction has ended. Call `send()` inside the transaction.")
     }
-    const [error] = await runWithQueueRuntimeEvent(request, () => sendToNamedQueue(name, payload, options))
+    const [error] = await runWithQueueRuntimeEvent(request, () => sendQueueJob(name, payload, options))
     if (error) throw error
   }
   void defer(request, task, {

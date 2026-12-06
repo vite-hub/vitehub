@@ -77,6 +77,7 @@ export default defineConfig({
       "src/build/provider-output-sources.ts",
       "src/build/revision.ts",
       "src/build/rolldown.ts",
+      "src/build/ast-walk.ts",
       "src/build/scan-module.ts",
       "src/build/user-entry.ts",
       "src/build/vercel-config.ts",
@@ -108,6 +109,7 @@ export default defineConfig({
       "src/runtime/user-agent.ts",
       "src/runtime/user-data.ts",
       "src/runtime/vercel-hosted.ts",
+      "src/runtime/vercel-oidc.ts",
     ],
     outExtensions: () => ({
       dts: ".d.ts",
