@@ -182,6 +182,15 @@ export const docsPageRedirects = {
 } satisfies Record<string, string>;
 
 export const docsLegacyFragmentRedirects = {
+  "/docs/getting-started/installation": {
+    "add-vitehub-to-an-existing-nitro-app": "/docs/frameworks/nitro",
+    "add-your-first-feature": "/docs/getting-started/installation#next-steps",
+    "add-feature-packages": "/docs/reference/packages#add-feature-packages",
+    "update-vitehub": "/docs/cli/project#update-vitehub-packages",
+    "build-for-production": "/docs/frameworks",
+    "install-one-package-without-vite-hub": "/docs/reference/packages#install-one-package-without-vite-hub",
+    "model-and-coding-providers": "/docs/reference/packages#model-and-coding-providers",
+  },
   "/docs/compare/nuxthub": {
     "where-nuxthub-is-stronger": "/docs/compare/nuxthub#compare-the-features",
     "what-nuxthub-has-that-vitehub-does-not": "/docs/compare/nuxthub#compare-the-features",

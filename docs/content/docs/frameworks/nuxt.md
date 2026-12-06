@@ -33,7 +33,7 @@ On Nuxt 5, install `vite-hub` from npm:
 pnpm add vite-hub
 ```
 
-See [Add feature packages](/docs/getting-started/installation#add-feature-packages) for the features you enable.
+See [Add feature packages](/docs/reference/packages#add-feature-packages) for the features you enable.
 
 Register the module. It takes the same options as `vitehub()`. ViteHub
 detects the [deployment host](/docs/frameworks-hosts#choose-a-host) from the build.
