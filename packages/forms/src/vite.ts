@@ -6,6 +6,7 @@ import { resolveViteHubProjectRoot, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } 
 import { viteHubPageToolsBase } from "@vite-hub/internal/build/page-tools"
 import { findDefaultExportCall, objectProperties, scanModule, staticValue } from "@vite-hub/internal/build/scan-module"
 import { isDefinitionSourceFile } from "@vite-hub/internal/definition-catalog"
+import { flattenPluginOptions } from "@vite-hub/internal/contributions"
 import { createNitroServerKit } from "@vite-hub/internal/nitro-kit"
 import { installStandaloneOperationRpc, publishStandaloneOperationServer } from "@vite-hub/internal/operations-vite"
 
@@ -154,12 +155,33 @@ export function renderFormsHandler(forms: readonly DiscoveredForm[], options: Hu
   return lines.join("\n")
 }
 
+interface FormsDatabaseContext {
+  plugins?: readonly unknown[]
+  projectRoot?: string
+  root?: string
+  rootDir?: string
+  serverDirs?: readonly string[]
+}
+
+async function readDefaultDialect(context: FormsDatabaseContext, root: string, serverDirs: readonly string[] | undefined): Promise<"postgresql" | "sqlite"> {
+  const { discoverDatabaseDefinitions, readDatabaseDefinitionDialect, resolveDefaultDatabase } = await import("@vite-hub/database/config")
+  const { collectDatabaseContributions } = await import("@vite-hub/database/vite")
+  const plugins = (await flattenPluginOptions(context.plugins)).filter(plugin => Reflect.get(plugin, "name") !== FORMS_VITE_PLUGIN_NAME)
+  const rootDir = context.rootDir ?? root
+  const contributions = await collectDatabaseContributions(plugins, { ...context, plugins, projectRoot: context.projectRoot ?? root, root: context.root ?? root, rootDir })
+  const dirs = (context.serverDirs ?? serverDirs)?.slice()
+  const definitions = discoverDatabaseDefinitions(rootDir, { contributions, serverDirs: dirs })
+  const resolution = resolveDefaultDatabase(definitions.map(definition => definition.name))
+  const target = resolution.status === "resolved" ? definitions.find(definition => definition.name === resolution.name) : undefined
+  return target ? readDatabaseDefinitionDialect(target.handler) : "sqlite"
+}
+
 /**
  * Forms in a ViteHub app: each `server/forms/<name>.ts` that default-exports `defineForm()` gets the route
  * `POST <base>_vitehub/forms/<name>`, and its submissions go to the `vitehub_form_submissions` table of the
  * default Database. The table is added only when a form stores submissions.
  */
-export function hubForms(options: HubFormsOptions = {}): Plugin & { vitehub: { databases: (context: { projectRoot?: string, root?: string, rootDir?: string }) => unknown[], operations: OperationContributions } } {
+export function hubForms(options: HubFormsOptions = {}): Plugin & { vitehub: { databases: (context: FormsDatabaseContext) => Promise<unknown[]>, operations: OperationContributions } } {
   const imports: FormsImports = { ...defaultImports, ...options.imports }
   let projectRoot: string | undefined
   let serverDirs: readonly string[] | undefined
@@ -170,12 +192,13 @@ export function hubForms(options: HubFormsOptions = {}): Plugin & { vitehub: { d
       operations: () => usesForms({ projectRoot: projectRoot ?? process.cwd(), ...(serverDirs ? { serverDirs } : {}) })
         ? [{ export: "formsOperations", load: async () => (await import(/* @vite-ignore */ import.meta.url.endsWith(".ts") ? "./operations.ts" : "./operations.js")).formsOperations, module: imports.operations }]
         : [],
-      databases(context) {
+      async databases(context) {
         const root = projectRoot ?? context.projectRoot ?? context.rootDir ?? context.root ?? process.cwd()
         if (!options.database || !storingForms(discoverForms(root, serverDirs)).length) return []
+        const dialect = await readDefaultDialect(context, root, serverDirs)
         return [{
-          definition: { export: "formsSchema", module: imports.database },
-          dialect: "sqlite",
+          definition: { export: dialect === "postgresql" ? "formsPostgresSchema" : "formsSchema", module: imports.database },
+          dialect,
           tables: formsTableNames,
           name: "forms",
           reason: "Stores the submissions of `server/forms/`.",
