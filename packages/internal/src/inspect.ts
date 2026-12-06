@@ -58,7 +58,18 @@ export interface ViteHubResourceSummary {
   standalone?: boolean
 }
 
+/** The layer that set a top-level ViteHub option. `default` is a value that ViteHub picks when no layer sets it. */
+export type ViteHubOptionSource = "default" | "file" | "inline" | "nuxt.config"
+
+export interface ViteHubConfigInspection {
+  /** The absolute path of `vitehub.config.*`, or undefined when the project has none. */
+  file: string | undefined
+  options: Record<string, unknown>
+  sources: Record<string, ViteHubOptionSource>
+}
+
 export interface ViteHubInspectionContributor {
+  config?: ViteHubConfigInspection
   definitions?: readonly ViteHubDefinitionInspector[]
   providerOutput?: readonly ViteHubProviderOutputEntry[]
   resources?: () => readonly ViteHubResourceSummary[] | Promise<readonly ViteHubResourceSummary[]>
@@ -108,6 +119,11 @@ export async function collectViteHubProviderOutputEntries(plugins: readonly unkn
   return [...entries.values()]
 }
 
+/** The final ViteHub options of the app. The last plugin that reports them wins. */
+export async function collectViteHubConfigInspection(plugins: readonly unknown[]): Promise<ViteHubConfigInspection | undefined> {
+  return (await collectContributors(plugins)).findLast(contributor => contributor.config)?.config
+}
+
 /** Collects host resources from active plugins in plugin order. */
 export async function collectViteHubResourceSummaries(plugins: readonly unknown[]): Promise<ViteHubResourceSummary[]> {
   const resources: ViteHubResourceSummary[] = []
@@ -135,7 +151,7 @@ export function summarizeDefinitions(
 
 export const redactedInspectionValue = "[redacted]"
 
-const secretKeyPattern = /secret|token|passw(?:or)?d|credential|api[-_\s]?key|private[-_\s]?key|authorization|cookie|signature|dsn|connection[-_\s]?string/i
+const secretKeyPattern = /secret|token|passw(?:or)?d|credential|api[-_\s]?key|private[-_\s]?key|account[-_\s]?key|access[-_\s]?key[-_\s]?id|authorization|cookie|signature|dsn|connection[-_\s]?string/i
 const secretValuePattern = /^(?:[a-z][a-z0-9+.-]*:\/\/[^/\s?#]*@|bearer\s)/i
 
 /** Whether an inspection field names a credential, regardless of its value. */

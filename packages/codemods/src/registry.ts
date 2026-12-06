@@ -8,6 +8,7 @@ import { nuxthub } from "./nuxthub/index.ts"
 import { ownerPlugins } from "./owner-plugins/index.ts"
 import { resend } from "./resend/index.ts"
 import { t3Env } from "./t3-env/index.ts"
+import { viteHubServer } from "./vite-hub-server/index.ts"
 
 import type { Codemod } from "./types.ts"
 
@@ -27,4 +28,5 @@ export const codemods: readonly Codemod[] = [
   nuxtContent,
   ownerPlugins,
   nuxtServerImports,
+  viteHubServer,
 ]

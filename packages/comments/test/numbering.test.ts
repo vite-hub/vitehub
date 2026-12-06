@@ -42,7 +42,7 @@ describe("durable scope numbers", () => {
     expect(results.map(([, thread]) => thread!.n).sort((a, b) => a - b)).toEqual(Array.from({ length: 12 }, (_, i) => i + 1))
   })
 
-  it("leaves no thread when the first message cannot be stored", async () => {
+  it("leaves no thread and no used number when the first message cannot be stored", async () => {
     const database = await createDatabase()
     const comments = defineComments({ subjects })
     installComments(comments, { database })
@@ -50,6 +50,6 @@ describe("durable scope numbers", () => {
     await expect(comments.create(input)).rejects.toThrow("fixture rejection")
     expect((await comments.list({ scope: "doc:42" }))[1]).toEqual([])
     await database.run(sql`DROP TRIGGER reject_message`)
-    expect((await comments.create(input))[1]?.n).toBe(2)
+    expect((await comments.create(input))[1]?.n).toBe(1)
   })
 })
