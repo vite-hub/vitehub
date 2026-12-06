@@ -9,10 +9,11 @@ import {
   normalizeSuffixDefinitionName,
   sanitizeDefinitionFilename,
   serverDatabaseDefinitionName,
+  writeFileIfChangedSync,
 } from "@vite-hub/internal/definition-catalog"
 import { argumentExpression, defaultExportExpression, findCalls, objectProperties, scanModule, staticString, staticValue, unwrapExpression } from "@vite-hub/internal/build/scan-module"
 import { readProvisionStateSync } from "@vite-hub/internal/provision-state"
-import { computePackageDir, resolveRuntimeModule } from "@vite-hub/internal/build/paths"
+import { computePackageDir, createImportPath, resolveRuntimeModule } from "@vite-hub/internal/build/paths"
 
 import { createRuntimeEnvConfigValue, resolveConfigValue, withConfigValueFallback } from "./config-value.ts"
 import { cloudflareOptions, isRemoteLibsqlUrl, resolveCloudflareD1Binding } from "./internal/cloudflare.ts"
@@ -24,6 +25,7 @@ import type {
   CloudflareD1HttpConfig,
   DatabaseConfigValue,
   DatabaseConnectionConfig,
+  DatabaseDefaultOptions,
   DatabaseDialect,
   DatabaseBuildOptions,
   DiscoveredDatabaseDefinition,
@@ -748,9 +750,51 @@ function mergeLayerDefinitions(name: string, entries: Array<{ definition: FoundD
 
 const implicitDefaultSource = "implicit-default"
 
-function implicitDefaultDatabase(dialect: DatabaseDialect): DiscoveredDatabaseDefinition {
-  const handler = resolveRuntimeModule(computePackageDir(import.meta.url), dialect === "postgresql" ? "runtime/default-database-postgresql" : "runtime/default-database")
+type PostgresDefaultOptions = DatabaseDefaultOptions & { dialect: "postgresql" }
+
+function implicitDefaultDatabase(dialect: DatabaseDialect, rootDir: string, postgres: PostgresDefaultOptions | undefined): DiscoveredDatabaseDefinition {
+  const packageDir = computePackageDir(import.meta.url)
+  const handler = postgres ? writeConfiguredDefaultDatabase(rootDir, postgres, packageDir) : resolveRuntimeModule(packageDir, dialect === "postgresql" ? "runtime/default-database-postgresql" : "runtime/default-database")
   return { handler, mode: "default", name: "default", schemaSources: [{ handler, tableNames: [] }], source: implicitDefaultSource, tableNames: [] }
+}
+
+function renderConfigValue(value: DatabaseConfigValue): string {
+  if (typeof value === "string") return JSON.stringify(value)
+  const names = value.source?.names ?? (value.source?.name ? [value.source.name] : [])
+  const fallback = typeof value.default === "string" ? [JSON.stringify(value.default)] : []
+  return [...names.map(name => `process.env[${JSON.stringify(name)}]`), ...fallback].join(" ?? ")
+}
+
+function renderObject(entries: Array<[string, string | undefined]>): string {
+  return `{ ${entries.filter((entry): entry is [string, string] => entry[1] !== undefined).map(([key, value]) => `${key}: ${value}`).join(", ")} }`
+}
+
+function writeConfiguredDefaultDatabase(rootDir: string, options: PostgresDefaultOptions, packageDir: string): string {
+  const file = createGeneratedDefinitionPath(rootDir, { fileName: "definition/default.ts", productName: "database" })
+  const { cloudflare, connection } = options
+  const replicas = connection?.replicas?.filter((replica): replica is DatabaseConfigValue => replica !== undefined)
+  const definition = renderObject([
+    ["cloudflare", cloudflare && renderObject([
+      ["binding", cloudflare.binding === undefined ? undefined : JSON.stringify(cloudflare.binding)],
+      ["hyperdriveId", cloudflare.hyperdriveId === undefined ? undefined : renderConfigValue(cloudflare.hyperdriveId)],
+    ])],
+    ["connection", connection && renderObject([
+      ["max", connection.max === undefined ? undefined : JSON.stringify(connection.max)],
+      ["replicas", replicas && `[${replicas.map(renderConfigValue).join(", ")}]`],
+      ["url", connection.url === undefined ? undefined : renderConfigValue(connection.url)],
+    ])],
+    ["dialect", '"postgresql"'],
+    ["driver", options.driver === undefined ? undefined : JSON.stringify(options.driver)],
+    ["migrationsSchema", options.migrationsSchema === undefined ? undefined : JSON.stringify(options.migrationsSchema)],
+    ["schema", "{}"],
+  ])
+  writeFileIfChangedSync(file, [
+    `import { defineDatabase } from ${JSON.stringify(createImportPath(file, resolveRuntimeModule(packageDir, "index")))}`,
+    "",
+    `export default defineDatabase(${definition})`,
+    "",
+  ].join("\n"))
+  return file
 }
 
 /** Reports whether a discovered Definition is the implicit default Database, which the app does not own. */
@@ -770,6 +814,8 @@ export interface DatabaseDiscoveryOptions {
    * plugin sets it, because an enabled database always has a default Database.
    */
   implicitDefault?: boolean
+  /** The `database` option. Without a Definition file, `dialect: "postgresql"` describes the implicit default Database. */
+  options?: DatabaseBuildOptions
   serverDirs?: string[]
 }
 
@@ -799,7 +845,10 @@ export function discoverDatabaseDefinitions(rootDir: string, options: DatabaseDi
   const definitions = discoverAppDatabaseDefinitions(rootDir, options)
   if (definitions.length) return definitions
   const implicit = options.implicitDefault || implicitDefaultDatabaseContributions(options.contributions).length > 0
-  return implicit ? [implicitDefaultDatabase(resolveImplicitDefaultDialect(options.contributions))] : []
+  if (!implicit) return []
+  const contributed = resolveImplicitDefaultDialect(options.contributions)
+  const postgres = options.options && options.options.dialect === "postgresql" ? { ...options.options, dialect: options.options.dialect } : undefined
+  return [implicitDefaultDatabase(postgres ? "postgresql" : contributed, rootDir, postgres)]
 }
 
 function discoverAppDatabaseDefinitions(rootDir: string, options: DatabaseDiscoveryOptions): DiscoveredDatabaseDefinition[] {
@@ -900,8 +949,15 @@ function createGeneratedDrizzleConfigFile(rootDir: string, name: string) {
 }
 
 /** Fails for a `database.driver` other than "cloudflare", such as the former "d1", which ViteHub would ignore. */
-export function assertDatabaseOptionsDriver(options: { driver?: unknown } | false | undefined): void {
-  if (!options || options.driver === undefined || options.driver === "cloudflare") return
+export function assertDatabaseOptionsDriver(options: { dialect?: unknown, driver?: unknown } | false | undefined): void {
+  if (!options) return
+  if (options.dialect !== undefined && options.dialect !== "sqlite" && options.dialect !== "postgresql") throw databaseErrorDiagnostics.DATABASE_INVALID_DIALECT({})
+  if (options.driver === undefined) return
+  if (options.dialect === "postgresql") {
+    if (options.driver === "pglite" || options.driver === "node-postgres" || options.driver === "drizzle-postgres" || options.driver === "postgres-js") return
+    throw databaseErrorDiagnostics.DATABASE_INVALID_DRIVER({})
+  }
+  if (options.driver === "cloudflare") return
   throw databaseErrorDiagnostics.DATABASE_UNKNOWN_DRIVER({ driver: JSON.stringify(options.driver) ?? String(options.driver) })
 }
 
@@ -925,6 +981,7 @@ export function resolveDBViteConfig(
   const definitions = discoverDatabaseDefinitions(rootDir, {
     contributions: context.contributions,
     implicitDefault: context.implicitDefault,
+    options,
     serverDirs: context.serverDirs,
   })
   if (!definitions.length) {

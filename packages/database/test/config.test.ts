@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 
 import { afterEach, describe, expect, it } from "vitest"
 
-import { discoverDatabaseDefinitions, readStaticDatabaseSchema, resolveDBViteConfig } from "../src/config.ts"
+import { discoverDatabaseDefinitions, readDatabaseDefinitionReplicas, readStaticDatabaseSchema, resolveDBViteConfig } from "../src/config.ts"
 import { resolveConfigValue } from "../src/config-value.ts"
 import { resolveCloudflareD1Bindings } from "../src/internal/cloudflare.ts"
 import { resolveRuntimeCloudflareConfig } from "../src/internal/cloudflare-config.ts"
@@ -298,6 +298,65 @@ describe("resolveDBViteConfig", () => {
 
       expect(resolved?.definitions).toEqual([expect.objectContaining({ handler: file, source: "server-databases", tableNames: ["notes"] })])
       expect(resolved?.databases.default?.migrationsDir).toBe("server/databases/default/migrations")
+    })
+
+    it("expresses a Postgres default Database with the database option", async () => {
+      const rootDir = await createTempProject()
+
+      const resolved = resolveDBViteConfig({
+        cloudflare: { binding: "DB_HYPERDRIVE", hyperdriveId: "hd-1" },
+        connection: { max: 4, replicas: ["postgres://replica/app", undefined], url: "postgres://primary/app" },
+        dialect: "postgresql",
+        driver: "node-postgres",
+        migrationsSchema: "app",
+      }, rootDir, { implicitDefault: true })
+
+      expect(resolved?.definitions).toEqual([expect.objectContaining({ mode: "default", name: "default", source: "implicit-default", tableNames: [] })])
+      expect(resolved?.databases.default).toEqual(expect.objectContaining({
+        connection: { url: "postgres://primary/app" },
+        dialect: "postgresql",
+        driver: "node-postgres",
+        hyperdrive: { binding: "DB_HYPERDRIVE", hyperdriveId: "hd-1" },
+        migrationsDir: "server/databases/default/migrations",
+        migrationsSchema: "app",
+      }))
+      expect(readDatabaseDefinitionReplicas(resolved!.definitions[0]!.handler)).toBe(1)
+      const loaded: unknown = await import(resolved!.definitions[0]!.handler)
+      expect(loaded).toMatchObject({ default: {
+        cloudflare: { binding: "DB_HYPERDRIVE", hyperdriveId: "hd-1" },
+        connection: { max: 4, replicas: ["postgres://replica/app"], url: "postgres://primary/app" },
+        dialect: "postgresql",
+        driver: "node-postgres",
+        migrationsSchema: "app",
+        name: "default",
+      } })
+      expect(readStaticDatabaseSchema(resolved!.definitions[0]!.handler)).toEqual({ complete: true, tableNames: [] })
+    })
+
+    it("resolves a Postgres default Database that sets only the dialect", async () => {
+      const rootDir = await createTempProject()
+
+      const resolved = resolveDBViteConfig({ dialect: "postgresql" }, rootDir, { implicitDefault: true })
+
+      expect(resolved?.databases.default).toEqual(expect.objectContaining({ dialect: "postgresql", migrationsDir: "server/databases/default/migrations" }))
+      expect(resolved?.databases.default?.driver).toBeUndefined()
+    })
+
+    it("lets a Definition file replace the Postgres database option", async () => {
+      const rootDir = await createTempProject()
+      const file = await writeDefinition(rootDir, "server/databases/default.ts")
+
+      const resolved = resolveDBViteConfig({ dialect: "postgresql", driver: "node-postgres" }, rootDir, { implicitDefault: true })
+
+      expect(resolved?.definitions).toEqual([expect.objectContaining({ handler: file, source: "server-databases" })])
+      expect(resolved?.databases.default?.dialect).toBe("sqlite")
+    })
+
+    it("fails for a driver that the dialect does not have", async () => {
+      const rootDir = await createTempProject()
+
+      expect(() => resolveDBViteConfig({ dialect: "postgresql", driver: "cloudflare" } as never, rootDir, { implicitDefault: true })).toThrow(expect.objectContaining({ code: "DATABASE_INVALID_DRIVER" }))
+      expect(() => resolveDBViteConfig({ driver: "node-postgres" } as never, rootDir, { implicitDefault: true })).toThrow(expect.objectContaining({ code: "DATABASE_UNKNOWN_DRIVER" }))
     })
 
     it("does not resolve a disabled database", async () => {

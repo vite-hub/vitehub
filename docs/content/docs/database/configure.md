@@ -251,8 +251,11 @@ export default defineConfig({
 | `database` | `boolean` or `DatabaseOptions` | on with a server Definition | `true` or an object turns Database on. `false` keeps it off. |
 | `database.projectRoot` | `string` | app root | Root for Definitions, generated files, and provisioning. Relative to the Vite root or Nuxt `rootDir`. |
 | `database.cli.<command>` | `false` | enabled | Turns off `drop`, `export`, `generate`, `migrate`, `reset`, `seed`, `sql`, or `up`. |
-| `database.connection` | `DatabaseConnectionConfig` | local SQLite | libSQL connection for Definitions that set none. |
-| `database.driver` | `DatabaseRuntimeD1Options['driver']` | none | `cloudflare` selects D1 output. `d1` fails with [`DATABASE_UNKNOWN_DRIVER`](/docs/database/diagnostics/database_unknown_driver). |
+| `database.connection` | `DatabaseConnectionConfig` | local SQLite | libSQL connection for Definitions that set none. With `dialect: 'postgresql'`, it takes `url`, `max`, and `replicas` for the default Database. |
+| `database.dialect` | `'sqlite'` or `'postgresql'` | `sqlite` | `postgresql` describes the [default Database without a Definition file](#configure-the-default-database-without-a-definition). |
+| `database.driver` | `'cloudflare'` or a Postgres driver | none | `cloudflare` selects D1 output. With `dialect: 'postgresql'`, it takes `postgres-js`, `drizzle-postgres`, `node-postgres`, or `pglite`. `d1` fails with [`DATABASE_UNKNOWN_DRIVER`](/docs/database/diagnostics/database_unknown_driver). |
+| `database.migrationsSchema` | `string` | `drizzle` | Postgres only. Schema of the migration ledger of the default Database. |
+| `database.cloudflare.hyperdriveId` | `DatabaseConfigValue` | none | Postgres only. Hyperdrive configuration id of the default Database. `database.cloudflare.binding` sets the binding name. |
 | `database.binding` | `string` | `DB` | D1 binding of the default database. |
 | `database.databaseId` | `DatabaseConfigValue` | Provision State | D1 database id. |
 | `database.previewDatabaseId` | `DatabaseConfigValue` | none | D1 preview database id. |
@@ -265,6 +268,24 @@ export default defineConfig({
 If the link has a saved resource scope, the D1 default uses it instead of the Worker name. A Nuxt app on Cloudflare with no Definition can also use this default when it selects D1 without configuring a resource.
 
 A Definition in `server/databases/` turns Database on. `src/database.ts` needs `database: true`. With `database: false`, importing `vite-hub/database` fails with `VITE_HUB_B0013`, and `vitehub database generate` and `migrate` fail.
+
+## Configure the default Database without a Definition
+
+An app can have an empty schema and hand-written SQL migrations. It needs no `server/databases/default.ts`: the `database` option describes the default Database.
+
+```ts [vite.config.ts]
+vitehub({
+  database: {
+    dialect: 'postgresql',
+    driver: 'node-postgres',
+    migrationsSchema: 'app',
+    connection: { url: process.env.DATABASE_URL },
+    cloudflare: { hyperdriveId: process.env.HYPERDRIVE_ID },
+  },
+})
+```
+
+Put the migrations in `server/databases/default/migrations/`. A Definition file replaces these options: when `server/databases/default.ts` exists, ViteHub ignores `dialect`, `driver`, `migrationsSchema`, `connection`, and `cloudflare` for Postgres, and the Definition sets them. `vitehub inspect definitions --kind database` shows the Database as `Implicit`.
 
 ## Connect without a Definition
 

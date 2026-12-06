@@ -111,9 +111,24 @@ export interface DatabaseIntegrationOptions {
   projectRoot?: string
 }
 
-export type DatabaseNuxtIntegrationOptions = false | DatabaseIntegrationOptions & Partial<DatabaseRuntimeD1Options> & {
-  connection?: DatabaseConnectionConfig
+/**
+ * What the `database` option sets beyond the D1 options. `dialect: "postgresql"` describes the default Database of an
+ * app with no Definition file, such as one with an empty schema and hand-written SQL migrations. A Database Definition
+ * file replaces these Postgres options.
+ */
+export interface DatabaseDefaultOptions {
+  /** `http` for D1. `binding` and `hyperdriveId` for Postgres. */
+  cloudflare?: Pick<CloudflareD1BindingConfig, "http"> & CloudflareHyperdriveConfig
+  /** `url` and `authToken` for libSQL. `url`, `max`, and `replicas` for Postgres. */
+  connection?: DatabaseConnectionConfig & PostgresConnectionConfig
+  dialect?: DatabaseDialect
+  /** `cloudflare` selects D1 output. A Postgres driver needs `dialect: "postgresql"`. */
+  driver?: "cloudflare" | PostgresDatabaseDriver
+  /** Postgres only. The schema of the migration ledger. */
+  migrationsSchema?: string
 }
+
+export type DatabaseNuxtIntegrationOptions = false | DatabaseIntegrationOptions & Omit<Partial<DatabaseRuntimeD1Options>, "cloudflare" | "driver"> & DatabaseDefaultOptions
 
 export interface DatabaseDefinitionOptions<
   TSchema extends Record<string, unknown> = Record<string, unknown>,
@@ -379,9 +394,7 @@ export interface ResolvedDBViteConfig {
   migrationContributionsByDatabase: Record<string, ResolvedDatabaseMigrations[]>
 }
 
-export type DatabaseOptions = false | DatabaseIntegrationOptions & Partial<DatabaseRuntimeD1Options> & {
-  connection?: DatabaseConnectionConfig
-}
+export type DatabaseOptions = DatabaseNuxtIntegrationOptions
 
 export type DatabaseBuildOptions = DatabaseOptions & (false | {
   defaultD1?: { name: string, externalBindings: string[] }
