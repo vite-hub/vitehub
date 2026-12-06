@@ -49,11 +49,11 @@ export const teamsUpdate = defineConsoleOperation<{ team: ConsoleTeam }>()({
 export const teamsDelete = defineConsoleOperation<{ deleted: { id: string, name: string, slug: string } }>()({
   name: "teams.delete",
   kind: "destructive",
-  description: "Delete a team for good. Only owners may. The Console refuses while the team has linked apps: unlink them first with unlink_app, or move on. Deleting removes every member and invitation of the team and every API key that belongs to it. It cannot be undone. Pass confirm: true after the user agrees.",
+  description: "Delete a team for good. Only owners may, and a personal team cannot be deleted. Unlink any linked apps first with unlink_app. Deleting removes the team's memberships, invitations, and team-bound API keys. Account-wide keys move to another team of their owner if possible. It cannot be undone. Pass confirm: true after the user agrees.",
   input: v.object({ team: teamInput, confirm: v.optional(confirmInput) }),
   mcp: { name: "delete_team", title: "Delete a team", idempotent: true },
   cli: { namespace: "teams", command: "delete" },
-  oauthScope: "teams:write",
+  oauthScope: "teams:delete",
 })
 
 export const teamsLeave = defineConsoleOperation<{ left: { id: string, name: string, slug: string } }>()({

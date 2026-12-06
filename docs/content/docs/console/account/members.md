@@ -35,6 +35,6 @@ These are the rules of the Console team page.
 
 ## Invitations
 
-The Console sends no email for an invitation, in the Console or here. `invitations.create` and `invitations.resend` return the `/invite/<id>` link, and you give it to the invited person. An invitation lasts 48 hours, and `resend` gives it 48 hours again. A team has at most 100 pending invitations. Creating an invitation for an email that already has one pending renews that invitation.
+The Console sends no email for an invitation, in the Console or here. `invitations.create` and `invitations.resend` return the `/invite/<id>` link, and you give it to the invited person. An invitation lasts 48 hours, and `resend` gives it 48 hours again. A team has at most 100 pending invitations. Creating an invitation for an email that already has one pending renews the invitation without changing its role. `invitations.mine` only shows invitations for a verified email on your account.
 
-Pass `--email` or `--github`, not both. With `--github`, the Console finds the Console account that signed in with that GitHub login, and sends the invitation to the email of that account. If nobody with that login signed in to the Console, or the account has no email, the call fails with a message to pass `--email` instead.
+Pass `--email` or `--github`, not both. With `--github`, the Console finds the account that signed in with that GitHub login and uses its email to check who can accept. The Console shows the login instead of the email. If nobody with that login signed in to the Console, or the account has no email, the call fails with a message to pass `--email` instead.

@@ -773,7 +773,7 @@ The app answers signed requests of https://console.vitehub.dev.
 - `apps link` of a URL that the team already linked prints the same link and key again, so you can run it on every deploy. Only owners and admins may link.
 - The variable holds the public key of the link. It is not a secret, but set it as a secret on Cloudflare so that a deploy from the dashboard or `wrangler deploy` keeps it.
 - `apps check` exits with `1` if the deployed app does not accept the Console's signed request.
-- `apps unlink` deletes the private key of the link and the hosted comment threads of the app, so it needs `--delete-hosted-comments`.
+- `apps unlink` deletes the private key of the link and the hosted comment threads of the app. Confirm at the prompt, or pass `--yes` or `--delete-hosted-comments`.
 
 ### `CLI_CONSOLE_REQUEST_FAILED`
 
@@ -781,7 +781,7 @@ The Console refused the request. The message has the Console's code, such as `CO
 
 ### `CLI_CONSOLE_OUTDATED`
 
-The Console answered `404` for an operation route under `/api/operations/`. A self-hosted Console older than the CLI has no such route. Update the Console, or pin `@vite-hub/cli` to the version that your Console runs. The older routes, such as `/api/whoami` and `/api/projects`, stay in place for released CLIs.
+The Console does not serve the operation route under `/api/operations/`. For a self-hosted Console, [upgrade the server first](/docs/console/self-host#upgrade) or keep using the older CLI. The older routes, such as `/api/whoami` and `/api/projects`, stay in place for older CLIs.
 
 ## Pull env values from a Console
 
