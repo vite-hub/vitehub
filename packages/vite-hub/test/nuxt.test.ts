@@ -3304,6 +3304,7 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
 
   it("installs only discovered Rate Limit policies for a Rate-Limit-only Console", async () => {
     const definition = `${tmp}/vitehub-nuxt/packages/policies/rules/upload.ts`
+    await rm(`${tmp}/vitehub-nuxt/.vitehub/rate-limit/manifest.json`, { force: true })
     await mkdir(resolve(definition, ".."), { recursive: true })
     await writeFile(
       definition,

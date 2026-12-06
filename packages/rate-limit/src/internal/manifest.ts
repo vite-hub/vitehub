@@ -61,9 +61,14 @@ export function readRateLimitManifest(rootDir: string): RateLimitManifest | unde
   catch {
     return
   }
-  // SAFETY: writeRateLimitManifest() writes this file.
-  const manifest = JSON.parse(text) as RateLimitManifest
-  return manifest.schemaVersion === 2 ? manifest : undefined
+  const manifest: unknown = JSON.parse(text)
+  return isRateLimitManifest(manifest) ? manifest : undefined
+}
+
+function isRateLimitManifest(value: unknown): value is RateLimitManifest {
+  return typeof value === "object" && value !== null
+    && "schemaVersion" in value && value.schemaVersion === 2
+    && "rateLimits" in value && Array.isArray(value.rateLimits)
 }
 
 export async function writeRateLimitManifest(
