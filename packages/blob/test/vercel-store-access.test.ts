@@ -50,6 +50,16 @@ describe("Vercel Blob store access", () => {
     expect(await accessSent({ access: "private", driver: "vercel", serve: { access: "public" } })).toBe("private")
   })
 
+  it("names the access when a private store refuses a public write", async () => {
+    vi.stubEnv("BLOB_READ_WRITE_TOKEN", env.BLOB_READ_WRITE_TOKEN)
+    setBlobRuntimeConfig(normalizeBlobOptions({ driver: "vercel", serve: { access: "public" } }, { env }))
+    vercel.put.mockRejectedValueOnce(new Error("Vercel Blob: Cannot use public access on a private store"))
+    const [error] = await blob.put("a.txt", "a")
+    expect(error).toMatchObject({ code: "BLOB_STORE_ACCESS_MISMATCH" })
+    expect(error?.message).toContain("private store")
+    expect(error?.fix).toContain("access: \"private\"")
+  })
+
   it("rejects a public provider store behind an authorized route", () => {
     expect(() => normalizeBlobOptions({ access: "public", driver: "vercel", serve: { authorize: true } }, { env }))
       .toThrow(expect.objectContaining({ code: "BLOB_C0022" }))
