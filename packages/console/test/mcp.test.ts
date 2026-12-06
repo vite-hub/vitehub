@@ -12,7 +12,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { authSqliteSchema } from "vite-hub/auth/schema"
 import { mcpOAuth, serveMcpOAuthDiscovery, verifyMcpRequest } from "vite-hub/auth/mcp"
 import { createMcpHandler } from "@vite-hub/mcp/runtime"
-import { defineConsoleOperation, teamsList } from "@vite-hub/internal/console-operations"
+import { consoleOperations, defineConsoleOperation, teamsList } from "@vite-hub/internal/console-operations"
 import { readConsolePublicKeys, verifyConsoleSignature } from "@vite-hub/internal/console-signature"
 
 import { authorizeHostedComments, handleHostedCommentsApi, redeemHostedComments } from "../src/hosted-comments.ts"
@@ -36,6 +36,7 @@ const appUrl = "https://app.example.com"
 const secret = "s".repeat(64)
 const schema = { ...authSqliteSchema, ...consoleSchema }
 
+const docsAndPassthroughTools = ["get-page", "list-pages", "list_operations", "read_operation", "run_destructive_operation", "run_operation"]
 const tools = Object.fromEntries(Object.entries(import.meta.glob<McpToolDefinition>("../server/mcp/tools/*.ts", { eager: true, import: "default" }))
   .map(([file, tool]) => [file.replace(/^.*\/(.*)\.ts$/, "$1"), tool]))
 
@@ -241,7 +242,8 @@ describe("ViteHub MCP at /mcp/account", () => {
 
   it("lists the docs tools and the account tools to a signed-in member", async () => {
     const { body } = await rpc(accountServer, "/mcp/account", "tools/list", undefined, tokens.bob)
-    expect(body!.result.tools.map(tool => tool.name).sort()).toEqual(["check_app", "get-page", "link_app", "list-pages", "list_apps", "list_operations", "list_teams", "read_operation", "rename_app", "run_destructive_operation", "run_operation", "unlink_app", "whoami"])
+    const contractTools = consoleOperations.flatMap(operation => operation.mcp && !operation.oauthScope ? [operation.mcp.name] : [])
+    expect(body!.result.tools.map(tool => tool.name).sort()).toEqual([...contractTools, ...docsAndPassthroughTools].sort())
     const annotations = Object.fromEntries(body!.result.tools.map(tool => [tool.name, tool.annotations]))
     expect(annotations.read_operation).toMatchObject({ destructiveHint: false, readOnlyHint: true })
     expect(annotations.run_operation).toMatchObject({ destructiveHint: false, readOnlyHint: false })
