@@ -35,7 +35,7 @@ const viteBuild = "Nuxt runs it in its own Vite build of the app, with the same 
 const configResolvedNotReplayed: Record<string, string> = {
   "@vite-hub/agent/vite": `${viteBuild} It writes the Agent registry that Nitro aliases. KNOWN GAP: A Nuxt build cache hit skips Vite and can leave the registry pointing to stale Agent Definition paths.`,
   "@vite-hub/channels/vite": "The config hook writes the Nitro Channels registry when it sees the Nitro replay (configureNitroChannels).",
-  "@vite-hub/cms/vite": `${viteBuild} It only checks the cms preset requirements.`,
+  "@vite-hub/cms/vite": `${viteBuild} It only checks the default store requirements.`,
   "@vite-hub/comments/vite": `${viteBuild} It only checks the Comments Definition.`,
   "@vite-hub/connections/types-cleanup": "Nuxt calls the plugin's prepareTypes API itself.",
   "@vite-hub/connections/vite": "The config hook writes the Nitro Connections registry when it sees the Nitro replay.",

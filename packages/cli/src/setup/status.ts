@@ -1,5 +1,5 @@
 import { parse } from "@babel/parser"
-import { cmsPresetStoreSync } from "@vite-hub/cms/preset-discovery"
+import { cmsStoreSync } from "@vite-hub/cms/store-discovery"
 import { hasDefinitionFiles, hasServerDatabaseDefinitions } from "@vite-hub/internal/definition-catalog"
 import { hostFromNitroPreset, detectHost } from "@vite-hub/internal/deployment"
 import { featureIds, featurePackages, features, featureSupport, formatInstallArgument, impliedFeatures, installSpecifier } from "@vite-hub/internal/features"
@@ -109,10 +109,10 @@ function readEnabled(project: SetupProject, id: FeatureId, withoutDefinitions: R
   return { enabled: discovered ? "on" : "off", reason: "default" }
 }
 
-export function setupContentStore(project: SetupProject): ReturnType<typeof cmsPresetStoreSync> {
+export function setupContentStore(project: SetupProject): ReturnType<typeof cmsStoreSync> {
   if (project.framework === "nuxt" && !project.serverDirs?.length) return
   try {
-    return cmsPresetStoreSync({ projectRoot: project.root, serverDirs: project.serverDirs }, (source, { lang }) => parse(source, {
+    return cmsStoreSync({ projectRoot: project.root, serverDirs: project.serverDirs }, (source, { lang }) => parse(source, {
       sourceType: "unambiguous",
       plugins: ["estree", ...(lang === "ts" || lang === "tsx" ? ["typescript" as const] : []), ...(lang === "jsx" || lang === "tsx" ? ["jsx" as const] : [])],
     }).program)
@@ -219,7 +219,7 @@ export function setupStatus(project: SetupProject, env: NodeJS.ProcessEnv, witho
         : id === "content" && state.enabled === "on" && contentStore !== "blob-database"
           ? { level: "unknown", detail: "The editable Blob and Database starter is not selected." }
           : id === "workspace" && state.reason === "implied" && contentStore
-            ? { level: "native", driver: contentStore, display: "CMS Workspace", detail: "The CMS preset selects its own Workspace store.", guarantee: "native" }
+            ? { level: "native", driver: contentStore, display: "CMS Workspace", detail: "The Content store selects its own Workspace store.", guarantee: "native" }
             : featureSupport(id, host.name)
       const definition = features[id]
       const literal = literalValue(id)

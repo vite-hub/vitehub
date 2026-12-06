@@ -16,13 +16,11 @@ import type { SetupAddPlan, SetupError, SetupMissing, SetupStatus } from "../src
 
 const docsHosts = fileURLToPath(new URL("../../../fixtures/docs-hosts/", import.meta.url))
 
-const contentStarter = `import { cms } from "vite-hub/cms"
-import { defineContent } from "vite-hub/content"
+const contentStarter = `import { defineContent } from "vite-hub/content"
 import { documents } from "vite-hub/content/collections"
 import { z } from "zod"
 
 export default defineContent({
-  extends: cms,
   collections: {
     posts: documents({
       path: "posts/**/*.md",
@@ -460,7 +458,7 @@ describe("vitehub add", () => {
 
   it.each([
     ["Sources", 'import { defineContent } from "vite-hub/content"\nexport default defineContent({ sources: {} })\n', []],
-    ["GitHub CMS", contentStarter.replace("extends: cms", 'extends: [cms, { store: "github" }]'), ["database", "workspace"]],
+    ["GitHub CMS", contentStarter.replace("  collections: {", '  store: { type: "github" },\n  collections: {'), ["database", "workspace"]],
   ] as const)("keeps an existing %s definition and uses its own storage", async (_label, definition, storage) => {
     const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig('{ host: "node" }'), "server/content.mts": definition })
     const result = await add(["content", "--no-install", "--yes"], root)

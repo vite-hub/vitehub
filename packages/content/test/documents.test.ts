@@ -816,7 +816,9 @@ describe("document collections", { timeout: 30_000 }, () => {
     cleanup.push(() => sourcesOnly.dispose())
     expect(sourcesOnly.collections()).toEqual([])
 
-    expect(() => defineContent({ collections: { posts: documents({ path: "posts/*.md", fields }) } })).toThrow(expect.objectContaining({ code: "CONTENT_COLLECTIONS_WORKSPACE_MISSING" }))
+    const defaultStore = defineContent({ collections: { posts: documents({ path: "posts/*.md", fields }) }, logger: false })
+    cleanup.push(() => defaultStore.dispose())
+    await expect(defaultStore.collection("posts").list()).rejects.toMatchObject({ code: "CONTENT_COLLECTIONS_WORKSPACE_MISSING", message: expect.stringContaining("Install it") })
     expect(() => defineContent({ workspace, sources: { posts: docs }, collections: { posts: documents({ path: "posts/*.md", fields }) } })).toThrow("same name")
     const overlapping = (left: ReturnType<typeof documents> | ReturnType<typeof singleton>, right: ReturnType<typeof documents> | ReturnType<typeof singleton>) => () => defineContent({ workspace, collections: { left, right }, logger: false })
     expect(overlapping(documents({ path: "posts/*.md", fields }), documents({ path: "posts/**/*.md", fields }))).toThrow("overlap")

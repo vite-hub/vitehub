@@ -36,7 +36,7 @@ import { isIncludedNitroPlugin } from "@vite-hub/internal/build/included-nitro-r
 import { applyCloudflareNodeCompatOptOut, resolveCloudflareNames, resolveDeploymentIdentity, resolveSandboxTaskDriver, viteHubPlugins, type ViteHubOptions } from "./plugins.ts"
 import { installBrowserErrorsNuxt } from "./browser-errors-vite.ts"
 import { installStaleChunkReloadNuxt, staleChunkReloadPluginName } from "./stale-chunk-reload.ts"
-import { markCmsPresetFeaturesResolved, resolveCmsPresetFeatures, resolveNuxtCmsDiscoveryProject } from "./internal/cms-preset-features.ts"
+import { markCmsStoreFeaturesResolved, resolveCmsStoreFeatures, resolveNuxtCmsDiscoveryProject } from "./internal/cms-store-features.ts"
 import { resolveDefinitionFeatures } from "./internal/definition-features.ts"
 import { disabledKVConfigModule, disabledRedisDriver, disabledUpstashDriver, hasRedisStore, hasUpstashStore, redisDriverSpecifier, upstashDriverSpecifier } from "./internal/kv-runtime.ts"
 import { consoleDevAccessNotice } from "./console/dev-access-notice.ts"
@@ -892,7 +892,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
   const viteRoot = resolve(rootDir, typeof nuxt.options.vite?.root === "string" ? nuxt.options.vite.root : rootDir)
   const discoveryProject = resolveNuxtCmsDiscoveryProject(nuxt.options, viteRoot)
   const { projectRoot } = discoveryProject
-  const options = markCmsPresetFeaturesResolved(withConnectionsDatabase(withDataDir(resolveCmsPresetFeatures(withComments(resolveDefinitionFeatures({
+  const options = markCmsStoreFeaturesResolved(withConnectionsDatabase(withDataDir(resolveCmsStoreFeatures(withComments(resolveDefinitionFeatures({
     ...moduleOptions,
     console: moduleOptions.console === false ? false : resolveConsoleOptions(moduleOptions.console),
   } as ViteHubOptions, discoveryProject)), discoveryProject))))
@@ -1141,7 +1141,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
     : database
   await writeNuxtAgentJournal(journalDatabase, journalDatabaseRoot)
 
-  const installedPlugins = flattenPlugins(viteHubPlugins(markCmsPresetFeaturesResolved({
+  const installedPlugins = flattenPlugins(viteHubPlugins(markCmsStoreFeaturesResolved({
     ...options,
     ...(effectiveKV !== undefined ? { kv: effectiveKV } : {}),
   } as ViteHubOptions), true, discoveryProject.layerAliases))
@@ -1631,7 +1631,7 @@ async function resolveNuxtContentDatabaseDependencies(nuxtInstance: NuxtDependen
   if (!nuxtOptions || nuxtOptions.dev) return {}
   if (resolveNuxtBuildHost(configured.host, nuxtOptions.nitro) === "cloudflare") return {}
   const project = resolveNuxtCmsDiscoveryProject(nuxtOptions)
-  const { database } = withConnectionsDatabase(resolveCmsPresetFeatures(withComments(configured), project))
+  const { database } = withConnectionsDatabase(resolveCmsStoreFeatures(withComments(configured), project))
   if (!database || (database !== true && database.driver !== undefined)) return {}
   const owner = await importOptionalOwner("@vite-hub/database", () => import("@vite-hub/database/nuxt"))
   return owner?.hubDatabase(database === true ? {} : { ...database }).getModuleDependencies(nuxtInstance) ?? {}
