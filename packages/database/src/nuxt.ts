@@ -875,6 +875,7 @@ async function installNitroMigrateOnStart(config: Record<string, unknown>, root:
     databases,
     dev,
     localDatabases,
+    postgresServers: dev && settings.explicit,
     registryImport: databaseRegistryImport,
     migrationsImport: pathToFileURL(resolve(generatedRoot, generatedNitroShippedMigrations)).href,
     runtimeImport: pathToFileURL(resolve(databaseRuntimeDir, "migrate-on-start.js")).href,

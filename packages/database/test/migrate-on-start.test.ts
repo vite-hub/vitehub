@@ -511,6 +511,19 @@ describe("database.migrateOnStart", () => {
     }
   })
 
+  it("makes the Vite development server migrate Postgres servers only for an explicit migrateOnStart", async () => {
+    const root = await createProject()
+    await writeMigrations(root, [init])
+    const develop = async (options: Parameters<typeof hubDatabaseVite>[0]) => {
+      const plugin = hubDatabaseVite(options)
+      await (plugin.configResolved as (config: unknown) => Promise<void>)({ plugins: [], root })
+      plugin.nitro.setup({ hooks: { hook: () => {} }, options: { dev: true, output: { serverDir: join(root, ".output/server") }, preset: "node-server" } })
+      return readFileSync(join(root, ".vitehub/nitro/database/migrate-on-start.mjs"), "utf8")
+    }
+    expect(await develop({ migrateOnStart: true })).toContain('["default"], { postgresServers: true })')
+    expect(await develop({})).not.toContain("postgresServers")
+  })
+
   it("shares the Databases with the Node copy in vite dev before the first migration exists", async () => {
     const root = await createProject()
     const plugin = hubDatabaseVite()
@@ -1535,8 +1548,51 @@ describe("migrate on start in development", () => {
       local: { db: { $client: client("file") }, dialect: "sqlite" },
       remote: { db: { $client: client("https") }, dialect: "sqlite" },
     }
-    await ensureLocalDatabaseMigrations({ databases, load: shipped({ local: { dialect: "sqlite", migrations: [migration()] }, remote: { dialect: "sqlite", migrations: [migration()] } }) } as never, ["local", "remote", "missing"], () => {})
+    await ensureLocalDatabaseMigrations({ databases, load: shipped({ local: { dialect: "sqlite", migrations: [migration()] }, remote: { dialect: "sqlite", migrations: [migration()] } }) } as never, ["local", "remote", "missing"], { log: () => {} })
     expect(applied).toEqual(["file"])
+  })
+
+  it("migrates a Postgres server only when the app set migrateOnStart", async () => {
+    const queries: string[] = []
+    const sql = {
+      unsafe: async (query: string) => {
+        queries.push(query)
+        if (query.startsWith("select pg_try_advisory_xact_lock")) return [{ locked: true }]
+        throw new Error("stop after the lock")
+      },
+    }
+    const client = Object.assign(async () => [], { begin: async <T>(run: (tx: typeof sql) => Promise<T>) => await run(sql), unsafe: sql.unsafe })
+    const databases = { pg: { db: { $client: client }, dialect: "postgresql" } }
+    const load = shipped({ pg: { dialect: "postgresql", migrations: [migration()] } })
+    await ensureLocalDatabaseMigrations({ databases, load } as never, ["pg"], { log: () => {} })
+    expect(queries).toEqual([])
+    await ensureLocalDatabaseMigrations({ databases, load } as never, ["pg"], { log: () => {}, postgresServers: true })
+    expect(queries[0]).toContain("pg_try_advisory_xact_lock")
+  })
+
+  it.each([true, { keep: 2 }])("refuses a Postgres server backup in dev (%j)", async (backup) => {
+    const start = vi.fn(async () => { throw new Error("unexpected Postgres migration") })
+    const log = vi.fn()
+    const settings = resolveMigrateOnStart({ migrateOnStart: { backup } })
+    for (const [name, client] of Object.entries({
+      postgresJs: Object.assign(async () => [], { begin: start, unsafe: start }),
+      nodePostgres: { connect: start, query: start },
+    })) {
+      const databases = { [name]: { db: { $client: client } } }
+      const load = async () => ({ allowDataLoss: false, backup: settings?.backup, databases: { [name]: { dialect: "postgresql" as const, migrations: [migration()] } } })
+      await expect(ensureLocalDatabaseMigrations({ databases, load }, [name], { log, postgresServers: true })).resolves.toBeUndefined()
+      expect(start).not.toHaveBeenCalled()
+      expect(log).toHaveBeenLastCalledWith(expect.stringContaining("DATABASE_MIGRATION_BACKUP_UNSUPPORTED"))
+      expect(log).toHaveBeenLastCalledWith(expect.stringContaining(`cannot copy the database "${name}"`))
+    }
+  })
+
+  it("renders the Postgres server option into the plugin", async () => {
+    const root = await createProject()
+    await writeMigrations(root, [init])
+    const config = { databaseNames: ["default"], databases: { default: { dialect: "sqlite", migrationsDir: "server/databases/default/migrations" } }, rootDir: root } as unknown as ResolvedDBViteConfig
+    const source = renderMigrateOnStartPlugin(config, { databases: ["default"], dev: true, migrationsImport: "#migrations", postgresServers: true, registryImport: "#registry", runtimeImport: "#runtime" })
+    expect(source).toContain('["default"], { postgresServers: true })')
   })
 
   it("logs a migration that loses data and keeps the server running", async () => {
@@ -1544,7 +1600,7 @@ describe("migrate on start in development", () => {
     const logs: string[] = []
     const databases = { default: { db: { $client: { execute: async () => ({ rows: [] }), migrate: async () => applied.push("default"), protocol: "file" } }, dialect: "sqlite" } }
     const loss = [{ reason: "drops table \"notes\"", statement: "DROP TABLE notes;" }]
-    await expect(ensureLocalDatabaseMigrations({ databases, load: shipped({ default: { dialect: "sqlite", migrations: [migration(loss)] } }) } as never, ["default"], message => logs.push(message))).resolves.toBeUndefined()
+    await expect(ensureLocalDatabaseMigrations({ databases, load: shipped({ default: { dialect: "sqlite", migrations: [migration(loss)] } }) } as never, ["default"], { log: message => logs.push(message) })).resolves.toBeUndefined()
     expect(applied).toEqual([])
     expect(logs).toEqual([expect.stringContaining("The development server did not apply the pending migrations")])
     expect(logs[0]).toContain("drops table \"notes\"")
@@ -1553,7 +1609,7 @@ describe("migrate on start in development", () => {
   it("keeps dev running when a lazy client cannot open", async () => {
     const logs: string[] = []
     const db = { get $client() { throw new Error("Missing database URL") } }
-    await expect(ensureLocalDatabaseMigrations({ databases: { unset: { db } }, load: shipped({ unset: { dialect: "sqlite", migrations: [migration()] } }) }, ["unset"], message => logs.push(message))).resolves.toBeUndefined()
+    await expect(ensureLocalDatabaseMigrations({ databases: { unset: { db } }, load: shipped({ unset: { dialect: "sqlite", migrations: [migration()] } }) }, ["unset"], { log: message => logs.push(message) })).resolves.toBeUndefined()
     expect(logs).toEqual([expect.stringContaining("Missing database URL")])
   })
 
@@ -1569,7 +1625,7 @@ describe("migrate on start in development", () => {
     const logs: string[] = []
     const source = renderShippedMigrationsModule(config, undefined)
     const { default: migrations } = await import(`data:text/javascript,${encodeURIComponent(source)}`)
-    await ensureLocalDatabaseMigrations({ databases: { default: { db: {} } }, load: async () => migrations }, ["default"], message => logs.push(message))
+    await ensureLocalDatabaseMigrations({ databases: { default: { db: {} } }, load: async () => migrations }, ["default"], { log: message => logs.push(message) })
     expect(logs).toEqual([expect.stringContaining("Run `vitehub database up` once to convert the folder")])
 
     const plugin = hubDatabaseVite({})
@@ -1587,7 +1643,7 @@ describe("migrate on start in development", () => {
       await ensureLocalDatabaseMigrations({
         databases: { pglite: { db: { $client: client } } },
         load: shipped({ pglite: { dialect: "postgresql", migrations: [{ ...migration(), statements: ["CREATE SCHEMA app", "CREATE TABLE app.notes (id integer)"] }], migrationsSchema: "app" } }),
-      }, ["pglite"], message => logs.push(message))
+      }, ["pglite"], { log: message => logs.push(message) })
       expect(logs).toEqual([])
       expect((await client.query("SELECT name FROM app.__drizzle_migrations")).rows).toEqual([{ name: migration().name }])
       expect((await client.query("SELECT id FROM app.notes")).rows).toEqual([])
