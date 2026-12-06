@@ -767,6 +767,7 @@ describe("vitehub", () => {
       "vite-hub/nitro-order/run",
       "vite-hub/database-owner",
       "vite-hub/definition-features-root",
+      "vite-hub/config-file",
     ])
 
     expect(pluginNames(vitehub({
@@ -849,6 +850,8 @@ describe("vitehub", () => {
       "vite-hub/nitro-order/run",
       "vite-hub/database-owner",
       "vite-hub/definition-features-root",
+      "vite-hub/config-file",
+      "vite-hub/config-file-loader",
     ])
     expect((vitehub({ host: "node" }).flat() as Plugin[]).filter(isIncludedNitroPlugin).map(plugin => plugin.name)).toContain("nitro:main")
     expect(pluginNames(vitehub({ host: "node", sandboxTask: false }))).not.toContain("@vite-hub/sandbox/task/vite")

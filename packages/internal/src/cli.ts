@@ -278,6 +278,7 @@ export interface ViteCliProjectConfig {
   configFile?: string
   plugins: { config: { handler: (config: { root?: string }) => { root: string }, order: "pre" }, enforce: "pre", name: string }[]
   root?: string
+  vitehubCliRoot?: string
 }
 
 /** Let Vite load its config normally, without overriding the root declared by the project. */
@@ -288,6 +289,7 @@ export function viteCliProjectConfig(rootDir: string): ViteCliProjectConfig {
   if (!configFile) return { root: rootDir, plugins: [] }
   return {
     configFile,
+    vitehubCliRoot: rootDir,
     plugins: [{
       name: "vite-hub/cli-discovery-root",
       enforce: "pre" as const,
