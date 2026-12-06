@@ -227,7 +227,7 @@ describe("D1 Agent Invocation store", () => {
     const journal = store()
     await journal.create(invocation("metadata", { channelId: "host-channel", origin: "dev", threadId: "host-thread" }))
     expect(await journal.claim("metadata", "owner", 30000)).toBe(true)
-    const metadata = { workflow: { name: "native", provider: "vercel", id: "physical-id" }, annotations: { trigger: "history" }, channelId: "mailbox", origin: "history-trigger", threadId: "message-thread", timestamp }
+    const metadata = { workflow: { name: "native", driver: "vercel", id: "physical-id" }, annotations: { trigger: "history" }, channelId: "mailbox", origin: "history-trigger", threadId: "message-thread", timestamp }
     expect(await journal.update("metadata", metadata, "stale-owner")).toBeUndefined()
     expect(await journal.getSummary("metadata")).toMatchObject({ channelId: "host-channel", origin: "dev", threadId: "host-thread" })
     expect((await journal.getSummary("metadata"))?.workflow).toBeUndefined()

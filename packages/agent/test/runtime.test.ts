@@ -13132,7 +13132,7 @@ describe("agent message protocol", () => {
               }
             : {
                 name,
-                start: async () => [undefined, { id: `${name}-${initialStatus}-before-worker`, provider: "openworkflow", status: initialStatus }],
+                start: async () => [undefined, { id: `${name}-${initialStatus}-before-worker`, driver: "openworkflow", status: initialStatus }],
               },
         }) as never,
       })
