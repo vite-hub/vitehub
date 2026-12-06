@@ -127,14 +127,14 @@ function readVercelJson(projectRoot: string): Record<string, unknown> {
   return isRecord(value) ? value : {}
 }
 
-function isViteHubEntry(entry: unknown): boolean {
-  return Boolean(entry && typeof entry === "object" && "entrypoint" in entry && typeof entry.entrypoint === "string" && entry.entrypoint.startsWith(`${vercelDaemonDockerfile}#`))
+function isViteHubEntry(name: string, entry: unknown): boolean {
+  return isRecord(entry) && entry.root === "./" && entry.entrypoint === `${vercelDaemonDockerfile}#${name}`
 }
 
 function nextVercelJson(projectRoot: string, daemons: readonly VercelDaemonInput[]): Record<string, unknown> {
   const json = readVercelJson(projectRoot)
   const region = Array.isArray(json.regions) && typeof json.regions[0] === "string" ? json.regions[0] : defaultRegion
-  const own = Object.entries(isRecord(json.daemons) ? json.daemons : {}).filter(([, entry]) => !isViteHubEntry(entry))
+  const own = Object.entries(isRecord(json.daemons) ? json.daemons : {}).filter(([name, entry]) => !isViteHubEntry(name, entry))
   const entries = Object.entries(vercelDaemonEntries(daemons, region))
   for (const [name] of entries) {
     const collision = own.find(([existing]) => vercelDaemonName(existing) === name)

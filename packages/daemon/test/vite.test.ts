@@ -163,9 +163,14 @@ describe("Vercel", () => {
     expect(() => vercelDaemonEntries([{ name: "reader", shutdownTimeout: "1h" }], "iad1")).toThrow(expect.objectContaining({ why: expect.stringContaining("3600 seconds") }))
   })
 
-  it.each(["a-b", "a--b"])("preserves unmanaged Daemons when %s collides", async (existing) => {
+  it.each([
+    { existing: "a-b", entrypoint: "Dockerfile" },
+    { existing: "a--b", entrypoint: "Dockerfile" },
+    { existing: "a-b", entrypoint: "Dockerfile.vitehub#a-b", root: "./worker" },
+    { existing: "a-b", entrypoint: "Dockerfile.vitehub#custom", root: "./" },
+  ])("preserves unmanaged Daemons when $existing at $entrypoint collides", async ({ existing, ...entry }) => {
     await file("server/daemons/a/b.ts")
-    const config = JSON.stringify({ daemons: { [existing]: { entrypoint: "Dockerfile" } } })
+    const config = JSON.stringify({ daemons: { [existing]: entry } })
     await file("vercel.json", config)
     const plugin = await configure({ root, nitro: vercel } as UserConfig, "serve")
     await expect(prepareFiles(plugin)).rejects.toMatchObject({ why: expect.stringContaining(JSON.stringify(existing)) })
