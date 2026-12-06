@@ -141,7 +141,7 @@ describe("vitehub blob", () => {
     const output = context()
     const fetch = vi.fn()
     await expect(runBlobCli(args, output.context, { fetch })).resolves.toBe(1)
-    expect(JSON.parse(output.stdout.output())).toEqual({ error: { code: "BLOB_R0029", fix: expect.stringContaining("--help"), message: expect.any(String) } })
+    expect(JSON.parse(output.stdout.output())).toEqual({ error: { code: "BLOB_CLI_USAGE_INVALID", fix: expect.stringContaining("--help"), message: expect.any(String) } })
     expect(output.stderr.output()).toBe("")
     expect(fetch).not.toHaveBeenCalled()
   })
@@ -281,7 +281,7 @@ describe("vitehub blob", () => {
 
     const missingJson = context()
     await expect(runBlobCli(["put", "a.txt", "missing.txt", "--json"], missingJson.context, { fetch })).resolves.toBe(1)
-    expect(JSON.parse(missingJson.stdout.output())).toEqual({ error: { code: "BLOB_R0029", fix: expect.stringContaining("--help"), message: `File not found: ${join(cwd, "missing.txt")}` } })
+    expect(JSON.parse(missingJson.stdout.output())).toEqual({ error: { code: "BLOB_CLI_USAGE_INVALID", fix: expect.stringContaining("--help"), message: `File not found: ${join(cwd, "missing.txt")}` } })
     expect(missingJson.stderr.output()).toBe("")
     expect(fetch).not.toHaveBeenCalled()
   })
@@ -328,7 +328,7 @@ describe("vitehub blob", () => {
     const output = context()
     const fetch = vi.fn()
     await expect(runBlobCli(["put", "target.bin", "folder", "--json"], output.context, { fetch })).resolves.toBe(1)
-    expect(JSON.parse(output.stdout.output())).toMatchObject({ error: { code: "BLOB_R0029", message: `File not found: ${join(cwd, "folder")}` } })
+    expect(JSON.parse(output.stdout.output())).toMatchObject({ error: { code: "BLOB_CLI_USAGE_INVALID", message: `File not found: ${join(cwd, "folder")}` } })
     expect(fetch).not.toHaveBeenCalled()
   })
 

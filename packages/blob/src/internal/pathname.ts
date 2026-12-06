@@ -38,7 +38,7 @@ export function pathnameIssue(pathname: string, { prefix = false } = {}): string
 export function assertValidPathname(pathname: string, { prefix = false } = {}): string {
   const issue = pathnameIssue(pathname, { prefix })
   if (issue) {
-    throw blobHttpError(400, blobErrorDiagnostics.BLOB_R0034({ message: `Invalid blob ${prefix ? "prefix" : "pathname"} ${JSON.stringify(pathname)}: it ${issue}.` }))
+    throw blobHttpError(400, blobErrorDiagnostics.BLOB_PATHNAME_INVALID({ message: `Invalid blob ${prefix ? "prefix" : "pathname"} ${JSON.stringify(pathname)}: it ${issue}.` }))
   }
   return pathname
 }

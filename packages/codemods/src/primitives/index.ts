@@ -62,11 +62,12 @@ function memberCall(node: Node): { object: string, property: string } | undefine
 }
 
 export function planRenames(file: string, code: string, rows: readonly RenameRow[]): Planned | undefined {
-  if (!/vite-hub\//.test(code)) return undefined
+  const errorCodes = new Map(rows.flatMap(row => row.kind === "renamed-error-code" && code.includes(row.from) ? [[row.from, row] as const] : []))
+  if (!/vite-hub\//.test(code) && !errorCodes.size) return undefined
   const program = parseProgram(code, { jsx: file.endsWith("x"), typescript: /\.[cm]?tsx?$/.test(file) })
   const modules = importedModules(program)
-  const present = rows.filter(row => modules.has(row.module))
-  if (!present.length) return undefined
+  const present = rows.filter(row => row.kind !== "renamed-error-code" && modules.has(row.module))
+  if (!present.length && !errorCodes.size) return undefined
   const style = detectStyle(code, program)
   const output = new MagicString(code)
   const followUps: Planned["followUps"] = []
@@ -74,6 +75,16 @@ export function planRenames(file: string, code: string, rows: readonly RenameRow
   const namesByModule = new Map([...modules].map(module => [module, importedNames(program, module)]))
   const trackedResults = new Map<string, Extract<RenameRow, { kind: "renamed-result-field" }>[]>()
   walk(program, (node) => {
+    if (node.type === "StringLiteral") {
+      const row = errorCodes.get(node.value)
+      if (!row) return
+      if (row.to.length === 1) {
+        output.overwrite(start(node), end(node), quoteString(row.to[0]!, style))
+        changed = true
+      }
+      else followUps.push({ line: line(node), message: `\`vite-hub/${row.module}\` no longer returns or throws \`${row.from}\`. Compare with the code for this case: ${row.to.map(code => `\`${code}\``).join(", ")}.` })
+      return
+    }
     if (node.type === "VariableDeclarator") {
       const result = node.id.type === "ArrayPattern" ? node.id.elements[1] : undefined
       const rows = resultRows(node, present, module => namesByModule.get(module))
@@ -111,7 +122,7 @@ export function planRenames(file: string, code: string, rows: readonly RenameRow
         changed = true
         continue
       }
-      if (row.kind === "removed-export" || row.kind === "renamed-result-field") continue
+      if (row.kind === "removed-export" || row.kind === "renamed-result-field" || row.kind === "renamed-error-code") continue
       const imported = node.callee.type === "Identifier" ? namesByModule.get(row.module)?.get(node.callee.name) : undefined
       if (imported !== row.call) continue
       const options = node.arguments[0]
@@ -174,7 +185,7 @@ export const primitives: Codemod = {
     if (!(await hasViteHub(cwd))) return undefined
     for (const file of await listSources(cwd)) {
       try {
-        if (planRenames(file, await readFile(join(cwd, file), "utf8"), renames)?.after !== undefined) return { reason: `${file} uses a renamed option or a number duration` }
+        if (planRenames(file, await readFile(join(cwd, file), "utf8"), renames)?.after !== undefined) return { reason: `${file} uses a renamed option, a renamed error code, or a number duration` }
       }
       catch {
         continue

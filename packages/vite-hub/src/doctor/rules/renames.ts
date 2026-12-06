@@ -14,6 +14,7 @@ const removedExports = rowsOf("removed-export")
 const optionRows = [...rowsOf("removed-option"), ...rowsOf("renamed-option")]
 const durationRows = rowsOf("number-duration")
 const resultFieldRows = rowsOf("renamed-result-field")
+const errorCodeRows = new Map(rowsOf("renamed-error-code").map(row => [row.from, row]))
 
 function importedName(specifier: unknown): string | undefined {
   return isNode(specifier) && isIdentifier(specifier.imported) ? specifier.imported.name : undefined
@@ -83,6 +84,17 @@ export function checkNumberDurations(ctx: RuleContext, imports: (module: string)
     const value = row.option ? numberValue(objectProperty(unwrap(argument), row.option)?.value) : numberValue(argument)
     if (value !== undefined) reportDuration(ctx, row, argument, value)
   }
+}
+
+export function checkErrorCode(ctx: RuleContext, node: unknown): void {
+  if (!isNodeType(node, "Literal") || typeof node.value !== "string") return
+  const row = errorCodeRows.get(node.value)
+  if (!row) return
+  const codes = row.to.map(code => `\`${code}\``).join(", ")
+  ctx.report(diagnostics.VHUB0033({
+    why: `\`vite-hub/${row.module}\` no longer returns or throws \`${row.from}\`.`,
+    fix: row.to.length === 1 ? `Compare with ${codes}.` : `Compare with the code for this case: ${codes}.`,
+  }), { range: ctx.range(node) })
 }
 
 function resultRowOf(r: Resolver, init: unknown): RenamedResultField[] {

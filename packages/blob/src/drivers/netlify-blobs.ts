@@ -3,6 +3,7 @@ import { toArray } from "@vite-hub/internal/arrays"
 import { isPlainObject } from "@vite-hub/internal/object"
 
 import type { BlobDriverAdapter, BlobObject, BlobPutBody, BlobPutOptions, NetlifyBlobsStoreConfig } from "../types.ts"
+import { netlifyBlobsCapabilities } from "../capabilities.ts"
 import { blobErrorDiagnostics, blobErrors } from "../error-diagnostics.ts"
 import isBlob from "../internal/is-blob.ts"
 
@@ -218,7 +219,7 @@ function resolveNetlifyConnection(options: NetlifyBlobsStoreConfig): ResolvedNet
   const siteID = options.siteID ?? context.siteID
   const token = options.token ?? context.token
   if (!siteID || !token) {
-    throw blobErrorDiagnostics.BLOB_R0006({ message: "The environment has not been configured to use Netlify Blobs. Supply siteID and token when creating the store." })
+    throw blobErrorDiagnostics.BLOB_NETLIFY_CONTEXT_MISSING({ message: "The environment has not been configured to use Netlify Blobs. Supply siteID and token when creating the store." })
   }
   return { context, siteID, token }
 }
@@ -232,16 +233,16 @@ function createListPageFetcher(options: NetlifyBlobsStoreConfig, connection: Res
     ? options.consistency === "strong" ? context.uncachedEdgeURL : context.edgeURL
     : undefined
   if (options.consistency === "strong" && context.edgeURL && !edgeURL) {
-    throw blobErrorDiagnostics.BLOB_R0007({ message: "Netlify Blobs strong consistency requires an uncached edge URL." })
+    throw blobErrorDiagnostics.BLOB_NETLIFY_STRONG_CONSISTENCY_UNAVAILABLE({ message: "Netlify Blobs strong consistency requires an uncached edge URL." })
   }
 
   return async (parameters: Record<string, string>) => {
     const region = options.deployScoped && edgeURL ? context.primaryRegion : undefined
     if (options.deployScoped && !context.deployID) {
-      throw blobErrorDiagnostics.BLOB_R0008({ message: "The environment has not been configured with a Netlify deploy ID." })
+      throw blobErrorDiagnostics.BLOB_NETLIFY_DEPLOY_ID_MISSING({ message: "The environment has not been configured with a Netlify deploy ID." })
     }
     if (options.deployScoped && edgeURL && !region) {
-      throw blobErrorDiagnostics.BLOB_R0009({ message: "Netlify Blobs deploy stores require a primary region when using the edge endpoint." })
+      throw blobErrorDiagnostics.BLOB_NETLIFY_DEPLOY_REGION_MISSING({ message: "Netlify Blobs deploy stores require a primary region when using the edge endpoint." })
     }
     const storePath = `${region ? `region:${region}/` : ""}${siteID}/${storeName}`
     const url = edgeURL
@@ -266,11 +267,11 @@ async function listPage(fetchPage: (parameters: Record<string, string>) => Promi
   }
   if (response.status !== 200) {
     await response.body?.cancel()
-    throw blobErrorDiagnostics.BLOB_R0010({ message: `Netlify Blobs list failed with status ${response.status}.` })
+    throw blobErrorDiagnostics.BLOB_NETLIFY_LIST_RESPONSE_INVALID({ message: `Netlify Blobs list failed with status ${response.status}.` })
   }
   const body: unknown = await response.json()
   if (!isPlainObject(body)) {
-    throw blobErrorDiagnostics.BLOB_R0010({ message: "Netlify Blobs list returned an invalid response." })
+    throw blobErrorDiagnostics.BLOB_NETLIFY_LIST_RESPONSE_INVALID({ message: "Netlify Blobs list returned an invalid response." })
   }
   const blobs = Object.hasOwn(body, "blobs") ? readProperty(body, "blobs") : []
   const directories = Object.hasOwn(body, "directories") ? readProperty(body, "directories") : []
@@ -280,32 +281,32 @@ async function listPage(fetchPage: (parameters: Record<string, string>) => Promi
     || !Array.isArray(directories)
     || (nextCursor !== undefined && !isString(nextCursor))
   ) {
-    throw blobErrorDiagnostics.BLOB_R0010({ message: "Netlify Blobs list returned an invalid response." })
+    throw blobErrorDiagnostics.BLOB_NETLIFY_LIST_RESPONSE_INVALID({ message: "Netlify Blobs list returned an invalid response." })
   }
   const normalizedBlobs: NetlifyListBlob[] = []
   for (const value of blobs) {
     const etag = readProperty(value, "etag")
     const key = readProperty(value, "key")
     if (!isString(etag) || !isString(key)) {
-      throw blobErrorDiagnostics.BLOB_R0010({ message: "Netlify Blobs list returned an invalid response." })
+      throw blobErrorDiagnostics.BLOB_NETLIFY_LIST_RESPONSE_INVALID({ message: "Netlify Blobs list returned an invalid response." })
     }
     const blob: NetlifyListBlob = { etag, key }
     const size = readProperty(value, "size")
     if (size !== undefined && (!isNumber(size) || !Number.isFinite(size) || size < 0)) {
-      throw blobErrorDiagnostics.BLOB_R0010({ message: "Netlify Blobs list returned an invalid response." })
+      throw blobErrorDiagnostics.BLOB_NETLIFY_LIST_RESPONSE_INVALID({ message: "Netlify Blobs list returned an invalid response." })
     }
     if (isNumber(size)) blob.size = size
     for (const field of ["last_modified", "lastModified", "uploaded_at", "uploadedAt"] as const) {
       const timestamp = readProperty(value, field)
       if (timestamp !== undefined && !isString(timestamp)) {
-        throw blobErrorDiagnostics.BLOB_R0010({ message: "Netlify Blobs list returned an invalid response." })
+        throw blobErrorDiagnostics.BLOB_NETLIFY_LIST_RESPONSE_INVALID({ message: "Netlify Blobs list returned an invalid response." })
       }
       if (isString(timestamp)) blob[field] = timestamp
     }
     normalizedBlobs.push(blob)
   }
   if (!directories.every(isString)) {
-    throw blobErrorDiagnostics.BLOB_R0010({ message: "Netlify Blobs list returned an invalid response." })
+    throw blobErrorDiagnostics.BLOB_NETLIFY_LIST_RESPONSE_INVALID({ message: "Netlify Blobs list returned an invalid response." })
   }
   return {
     blobs: normalizedBlobs,
@@ -420,6 +421,7 @@ export function createDriver(options: NetlifyBlobsStoreConfig): BlobDriverAdapte
   return {
     name: options.driver,
     options,
+    capabilities: netlifyBlobsCapabilities,
     async delete(pathnames) {
       await Promise.all(toArray(pathnames).map(pathname => store.delete(pathname)))
     },
@@ -479,7 +481,7 @@ export function createDriver(options: NetlifyBlobsStoreConfig): BlobDriverAdapte
         if (hasMore) break
         if (!page.next_cursor) break
         if (seenProviderCursors.has(page.next_cursor)) {
-          throw blobErrorDiagnostics.BLOB_R0017({ message: "Netlify Blobs listing returned a repeated pagination cursor." })
+          throw blobErrorDiagnostics.BLOB_LIST_CURSOR_REPEATED({ message: "Netlify Blobs listing returned a repeated pagination cursor." })
         }
         seenProviderCursors.add(page.next_cursor)
         providerCursor = page.next_cursor

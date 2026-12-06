@@ -87,7 +87,7 @@ describe("Cloudflare R2 multipart uploads", () => {
     const driver = createR2Driver({ binding: "TEST_R2", driver: "cloudflare" })
 
     await expect(driver.list()).rejects.toMatchObject({
-      code: "BLOB_R0033",
+      code: "BLOB_R2_LIST_PAGE_INVALID",
     })
   })
 })

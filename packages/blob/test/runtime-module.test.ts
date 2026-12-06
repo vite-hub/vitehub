@@ -14,6 +14,7 @@ import { afterAll, afterEach, describe, expect, it, vi } from "vitest"
 import { normalizeBlobOptions } from "../src/config.ts"
 import { createBundledVercelBlobDriver, createDriver as createInternalVercelBlobDriver } from "../src/drivers/vercel-bundled.ts"
 import { renderBlobRuntimeModule } from "../src/internal/nitro-runtime.ts"
+import { createBlobStorage } from "../src/storage.ts"
 
 import type { BlobOptions, BlobStorage, ResolvedBlobModuleOptions } from "../src/types.ts"
 
@@ -283,9 +284,10 @@ describe("Blob Nitro runtime module", () => {
       token: "vercel_blob_rw_test",
     })
 
-    await expect(driver.put("metadata.txt", "value", {
+    const [error] = await createBlobStorage(driver).put("metadata.txt", "value", {
       customMetadata: { owner: "vitehub" },
-    })).rejects.toThrow("does not support custom metadata")
+    })
+    expect(error).toMatchObject({ code: "BLOB_OPERATION_UNSUPPORTED", data: { driver: "vercel", operation: "customMetadata" } })
     expect(vercelBlobMock.put).not.toHaveBeenCalled()
   })
 
@@ -420,14 +422,14 @@ describe("Blob Nitro runtime module", () => {
     )
 
     await expect(runtimeModule.blob.store("missing").put("notes/missing.txt", "hello")).rejects.toMatchObject({
-      code: "BLOB_R0028",
-      message: "Unknown Blob store \"missing\". Configured stores: \"default\", \"assets\".",
+      code: "BLOB_STORE_NOT_FOUND",
+      message: "Blob store \"missing\" was not found. Stores: \"default\", \"assets\".",
     })
 
     fetchMock.mockClear()
     await expect(runtimeModule.blob.store("constructor").put("notes/constructor.txt", "hello")).rejects.toMatchObject({
-      code: "BLOB_R0028",
-      message: "Unknown Blob store \"constructor\". Configured stores: \"default\", \"assets\".",
+      code: "BLOB_STORE_NOT_FOUND",
+      message: "Blob store \"constructor\" was not found. Stores: \"default\", \"assets\".",
     })
     expect(fetchMock).not.toHaveBeenCalled()
 
@@ -467,7 +469,7 @@ describe("Blob Nitro runtime module", () => {
     expect(copied).toMatchObject({ pathname: "archive/q1.txt", size: 7, url: "/reports/archive/q1.txt" })
     expect((await storage.store("reports").copy("q1.txt", "archive/q1.txt"))[0]?.code).toBe("BLOB_CONFLICT")
     const reader = storage.store("reports", { mode: "read" })
-    expect(Object.keys(reader).sort()).toEqual(["get", "head", "list", "media", "serve", "sign"])
+    expect(Object.keys(reader).sort()).toEqual(["capabilities", "get", "head", "list", "media", "serve", "sign"])
     expect(Object.keys(reader.media).sort()).toEqual(["get", "list", "variants"])
     const [getError, object] = await reader.get("q1.txt")
     expect(getError).toBeUndefined()
@@ -482,8 +484,8 @@ describe("Blob Nitro runtime module", () => {
     const [signError, signed] = await signedReader.sign("q1.txt", { expiresIn: 60, method: "GET" })
     expect(signError).toBeUndefined()
     expect(signed).toMatchObject({ method: "GET", url: expect.stringContaining("X-Amz-Signature=") })
-    await expect(Reflect.apply(signedReader.sign, signedReader, ["q1.txt", { expiresIn: 60, method: "PUT" }])).rejects.toMatchObject({ code: "BLOB_R0037" })
-    expect(() => Reflect.apply(storage.store, storage, ["reports", { mode: "readonly" }])).toThrow(expect.objectContaining({ code: "BLOB_R0038" }))
+    expect((await Reflect.apply(signedReader.sign, signedReader, ["q1.txt", { expiresIn: 60, method: "PUT" }]))[0]).toMatchObject({ code: "BLOB_STORE_READ_ONLY" })
+    expect(() => Reflect.apply(storage.store, storage, ["reports", { mode: "readonly" }])).toThrow(expect.objectContaining({ code: "BLOB_STORE_MODE_INVALID" }))
     expect(typeof storage.store("reports").put).toBe("function")
   })
 

@@ -18,7 +18,7 @@ import { createBlobStorage } from "../src/storage.ts"
 import type { H3Config } from "h3"
 import type { BlobDriverAdapter, BlobObject, BlobStorage } from "../src/types.ts"
 
-const invalidPathname = { code: "BLOB_R0034", statusCode: 400 }
+const invalidPathname = { code: "BLOB_PATHNAME_INVALID", statusCode: 400 }
 
 let root: string
 let base: string
@@ -173,9 +173,9 @@ describe("reserved serve pathnames", () => {
     const driver = spyDriver()
     const storage = createBlobStorage(driver, "default")
     for (const pathname of [".vitehub/blob-meta/x.json", ".VITEHUB/x"]) {
-      await expect(storage.put(pathname, "x")).rejects.toThrow("reserved ViteHub namespace")
-      await expect(storage.createMultipartUpload(pathname)).rejects.toThrow("reserved ViteHub namespace")
-      await expect(storage.sign(pathname, { expiresIn: 60, method: "PUT" })).rejects.toThrow("reserved ViteHub namespace")
+      await expect(storage.put(pathname, "x")).rejects.toMatchObject({ code: "BLOB_RESERVED_PATH" })
+      await expect(storage.createMultipartUpload(pathname)).rejects.toMatchObject({ code: "BLOB_RESERVED_PATH" })
+      await expect(storage.sign(pathname, { expiresIn: 60, method: "PUT" })).rejects.toMatchObject({ code: "BLOB_RESERVED_PATH" })
     }
     expect(driver.put).not.toHaveBeenCalled()
   })
@@ -237,7 +237,7 @@ describe("HTTP routes", () => {
     for (const path of ["/files/..%2Fx", "/meta/..%2Fx"]) {
       const response = await nitro.fetch(new Request(`http://localhost${path}`))
       expect(response.status, path).toBe(400)
-      await expect(response.json()).resolves.toMatchObject({ code: "BLOB_R0034", message: expect.stringContaining("must not contain \".\" or \"..\" segments") })
+      await expect(response.json()).resolves.toMatchObject({ code: "BLOB_PATHNAME_INVALID", message: expect.stringContaining("must not contain \".\" or \"..\" segments") })
     }
     const write = await nitro.fetch(new Request("http://localhost/files/..%2Fx", { method: "PUT" }))
     expect(write.status).toBe(400)
@@ -246,7 +246,7 @@ describe("HTTP routes", () => {
     }
     const reserved = await nitro.fetch(new Request("http://localhost/files/.vitehub/blob-meta/x.json", { method: "PUT" }))
     expect(reserved.status).toBe(403)
-    await expect(reserved.json()).resolves.toMatchObject({ code: "BLOB_R0033" })
+    await expect(reserved.json()).resolves.toMatchObject({ code: "BLOB_RESERVED_PATH" })
   })
 
   it("keeps an uploaded file inside the prefix", async () => {

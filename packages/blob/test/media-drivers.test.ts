@@ -101,7 +101,7 @@ describe("media on Vercel Blob", () => {
     expect(ok(await storage.media.get("posts/cover.jpg"))).toMatchObject({ alt: "New" })
 
     const [rejected] = await storage.put("x.txt", "x", { customMetadata: { a: "b" } })
-    expect(rejected?.cause).toMatchObject({ code: "BLOB_R0011" })
+    expect(rejected).toMatchObject({ code: "BLOB_OPERATION_UNSUPPORTED", data: { driver: "vercel", operation: "customMetadata" } })
   })
 
   it("lists folded folders and moves media with copy and delete", async () => {
@@ -215,6 +215,6 @@ describe("media on a Cloudflare R2 binding", () => {
     await response.body?.cancel()
 
     const explicit = createBlobStorage(createR2Driver({ binding: "BLOB", driver: "cloudflare" }), "default", { images: { transformer: "cloudflare-images" } })
-    await expect(explicit.serve(request(), "a.jpg", { variant: { width: 64 } })).rejects.toMatchObject({ cause: { code: "BLOB_R0034" } })
+    await expect(explicit.serve(request(), "a.jpg", { variant: { width: 64 } })).rejects.toMatchObject({ cause: { code: "BLOB_IMAGE_TRANSFORMER_MISSING" } })
   })
 })

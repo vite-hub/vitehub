@@ -1,5 +1,9 @@
 import { toArray } from "@vite-hub/internal/arrays"
 import { isPlainObject } from "@vite-hub/internal/object"
+import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
+
+import { azureCapabilities, cloudflareHttpCapabilities, gcsCapabilities, minioCapabilities } from "../capabilities.ts"
+import { s3StoreCapabilities } from "../internal/driver-capabilities.ts"
 import { downloadDisposition } from "../internal/active-content.ts"
 import { importOptionalPeer } from "../internal/optional-peer.ts"
 import { blobErrorDiagnostics, blobErrors } from "../error-diagnostics.ts"
@@ -7,6 +11,7 @@ import { bareETag } from "../internal/etag.ts"
 import isBlob from "../internal/is-blob.ts"
 import { fromProviderListCursor, toProviderListCursor, unconsumedListCursor } from "../internal/provider-list-cursor.ts"
 
+import type { BlobCapabilities } from "../capabilities.ts"
 import type { BlobDriverAdapter, BlobDriverSignOptions, BlobListOptions, BlobListResult, BlobObject, BlobPutBody, BlobPutOptions, BlobSignedRequest, ResolvedBlobStoreConfig } from "../types.ts"
 import type { Adapter, FileInfo, Files, ListOptions, ListResult, UploadCondition } from "files-sdk"
 
@@ -105,29 +110,28 @@ function mapUploadResult(result: FileInfo, fallback: BlobPutOptions): BlobObject
   }
 }
 
-function unsupportedCondition(driver: string, cause?: unknown) {
-  return blobErrorDiagnostics.BLOB_PUT_CONDITION_UNSUPPORTED({ cause, driver })
+function filesSdkCapabilities(options: ResolvedBlobStoreConfig): BlobCapabilities {
+  switch (options.driver) {
+    case "azure": return azureCapabilities
+    case "gcs": return gcsCapabilities
+    case "minio": return minioCapabilities
+    case "s3": return s3StoreCapabilities(options.endpoint)
+    default: return cloudflareHttpCapabilities
+  }
 }
 
-function unsupportedSign(driver: string, reason: string) {
-  return blobErrorDiagnostics.BLOB_R0025({ message: `Blob driver "${driver}" cannot sign this request: ${reason}.` })
-}
-
-async function signRequest(client: FilesInstance, driver: string, pathname: string, signOptions: BlobDriverSignOptions): Promise<BlobSignedRequest> {
+async function signRequest(client: FilesInstance, capabilities: BlobCapabilities, pathname: string, signOptions: BlobDriverSignOptions): Promise<BlobSignedRequest> {
   const { signedUpload, signedUrl } = client.capabilities
   if (signOptions.method === "GET") {
-    if (!signedUrl.supported || signedUrl.expiry !== "exact") throw unsupportedSign(driver, "the provider has no expiring read URL")
+    if (!signedUrl.supported || signedUrl.expiry !== "exact") throw unsupportedOperation("BLOB", capabilities, "signGet", "The provider has no expiring read URL.")
     const disposition = downloadDisposition(pathname, signOptions.download)
-    if (disposition && !signedUrl.disposition) throw unsupportedSign(driver, "the provider cannot bind `download`")
+    if (disposition && !signedUrl.disposition) throw unsupportedOperation("BLOB", capabilities, "signGet", "The provider cannot bind `download` to a read URL.")
     return { headers: {}, method: "GET", url: await client.url(pathname, { expiresIn: signOptions.expiresIn, ...(disposition ? { responseContentDisposition: disposition } : {}) }) }
   }
-  if (!signedUpload.supported) throw unsupportedSign(driver, "the provider has no signed upload URL")
-  if (signOptions.createOnly) throw unsupportedSign(driver, "the provider cannot bind `createOnly`")
-  if (signOptions.contentLength !== undefined) throw unsupportedSign(driver, "the provider cannot bind `contentLength`")
-  if (signOptions.maxSize !== undefined) throw unsupportedSign(driver, "the provider cannot bind `maxSize`")
-  if (signOptions.contentType && !signedUpload.contentType) throw unsupportedSign(driver, "the provider cannot bind `contentType`")
+  if (!signedUpload.supported) throw unsupportedOperation("BLOB", capabilities, "signPut", "The provider has no signed upload URL.")
+  if (signOptions.contentType && !signedUpload.contentType) throw unsupportedOperation("BLOB", capabilities, "signPut", "The provider cannot bind `contentType` to a signed upload.")
   const upload = await client.signedUploadUrl(pathname, { contentType: signOptions.contentType, expiresIn: signOptions.expiresIn })
-  if (upload.method !== "PUT") throw unsupportedSign(driver, "the provider signs uploads as a POST form")
+  if (upload.method !== "PUT") throw unsupportedOperation("BLOB", capabilities, "signPut", "The provider signs uploads as a POST form.")
   return { headers: upload.headers ?? {}, method: "PUT", url: upload.url }
 }
 
@@ -191,9 +195,11 @@ export function createFilesSdkDriver<TOptions extends ResolvedBlobStoreConfig>(
     }
   }
 
+  const capabilities = filesSdkCapabilities(options)
   const driver: BlobDriverAdapter<TOptions> = {
     name: options.driver,
     options,
+    capabilities,
     async delete(pathnames) {
       const client = await files()
       await Promise.all(toArray(pathnames).map(async pathname => {
@@ -277,7 +283,7 @@ export function createFilesSdkDriver<TOptions extends ResolvedBlobStoreConfig>(
             else folders.add(item.key.slice(0, prefix.length + firstSlash + 1))
           }
           if (result.cursor && seenProviderCursors.has(result.cursor)) {
-            throw blobErrorDiagnostics.BLOB_R0017({ message: "Blob provider listing returned a repeated pagination cursor." })
+            throw blobErrorDiagnostics.BLOB_LIST_CURSOR_REPEATED({ message: "Blob provider listing returned a repeated pagination cursor." })
           }
           nextCursor = heldBlob
             ? listOptions.cursor ?? encodeFoldedCursor({ index: 0 })
@@ -309,7 +315,7 @@ export function createFilesSdkDriver<TOptions extends ResolvedBlobStoreConfig>(
           }
 
           if (result.cursor && seenProviderCursors.has(result.cursor)) {
-            throw blobErrorDiagnostics.BLOB_R0017({ message: "Blob provider listing returned a repeated pagination cursor." })
+            throw blobErrorDiagnostics.BLOB_LIST_CURSOR_REPEATED({ message: "Blob provider listing returned a repeated pagination cursor." })
           }
           if (blobs.length >= limit) {
             nextCursor = consumed < result.items.length
@@ -367,7 +373,8 @@ export function createFilesSdkDriver<TOptions extends ResolvedBlobStoreConfig>(
     },
     async putIf(pathname, body, putOptions, condition) {
       const client = await files()
-      if (!client.capabilities.conditional[condition.type]) throw unsupportedCondition(options.driver)
+      const flag = condition.type === "create" ? "createOnly" : "ifMatch"
+      if (!client.capabilities.conditional[condition.type]) throw unsupportedOperation("BLOB", capabilities, flag, "The provider cannot run this conditional write.")
       try {
         const bytes = body instanceof ReadableStream ? await new Response(body as ReadableStream<Uint8Array>).arrayBuffer() : body
         return await upload(client, pathname, bytes, putOptions, condition.type === "create" ? condition : { etag: bareETag(condition.etag), type: "replace" })
@@ -378,12 +385,12 @@ export function createFilesSdkDriver<TOptions extends ResolvedBlobStoreConfig>(
         const providerCode = cause?.name ?? cause?.Code
         const missingTarget = code === "NotFound" && (!providerCode || providerCode === "NoSuchKey" || providerCode === "NotFound")
         if (code === "Conflict" || (condition.type === "replace" && missingTarget)) return null
-        if (code === "Unsupported") throw unsupportedCondition(options.driver, error)
+        if (code === "Unsupported") throw Object.assign(unsupportedOperation("BLOB", capabilities, flag, "The provider rejected this conditional write."), { cause: error })
         throw error
       }
     },
     async sign(pathname, signOptions) {
-      return await signRequest(await files(), options.driver, pathname, signOptions)
+      return await signRequest(await files(), capabilities, pathname, signOptions)
     },
   }
   return driver

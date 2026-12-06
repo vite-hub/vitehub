@@ -52,7 +52,7 @@ describe("fs blob driver", () => {
       },
     }, { highWaterMark: 0 })
 
-    await expect(driver.put("uploads/created.txt", body)).rejects.toMatchObject({ code: "BLOB_R0005" })
+    await expect(driver.put("uploads/created.txt", body)).rejects.toMatchObject({ code: "BLOB_FS_PATH_UNSAFE" })
     await expect(readFile(join(outside, "created.txt"), "utf8")).rejects.toMatchObject({ code: "ENOENT" })
   })
 
@@ -65,12 +65,12 @@ describe("fs blob driver", () => {
     await symlink(outside, link)
     const driver = createDriver({ base: link, driver: "fs" })
 
-    await expect(driver.put("created.txt", "attacker")).rejects.toMatchObject({ code: "BLOB_R0005" })
-    await expect(driver.get("secret.txt")).rejects.toMatchObject({ code: "BLOB_R0005" })
-    await expect(driver.head("secret.txt")).rejects.toMatchObject({ code: "BLOB_R0005" })
-    await expect(driver.list()).rejects.toMatchObject({ code: "BLOB_R0005" })
-    await expect(driver.delete("secret.txt")).rejects.toMatchObject({ code: "BLOB_R0005" })
-    await expect(driver.createMultipartUpload!("video.mp4", {})).rejects.toMatchObject({ code: "BLOB_R0005" })
+    await expect(driver.put("created.txt", "attacker")).rejects.toMatchObject({ code: "BLOB_FS_PATH_UNSAFE" })
+    await expect(driver.get("secret.txt")).rejects.toMatchObject({ code: "BLOB_FS_PATH_UNSAFE" })
+    await expect(driver.head("secret.txt")).rejects.toMatchObject({ code: "BLOB_FS_PATH_UNSAFE" })
+    await expect(driver.list()).rejects.toMatchObject({ code: "BLOB_FS_PATH_UNSAFE" })
+    await expect(driver.delete("secret.txt")).rejects.toMatchObject({ code: "BLOB_FS_PATH_UNSAFE" })
+    await expect(driver.createMultipartUpload!("video.mp4", {})).rejects.toMatchObject({ code: "BLOB_FS_PATH_UNSAFE" })
     await expect(readFile(join(outside, "secret.txt"), "utf8")).resolves.toBe("secret")
     await expect(readFile(join(outside, "created.txt"), "utf8")).rejects.toMatchObject({ code: "ENOENT" })
   })
@@ -237,11 +237,11 @@ describe("fs blob driver", () => {
     const driver = createDriver({ base, driver: "fs" })
 
     await expect(driver.put(".vitehub/blob-meta/poison.json", "{}"))
-      .rejects.toMatchObject({ code: "BLOB_R0005" })
+      .rejects.toMatchObject({ code: "BLOB_FS_PATH_UNSAFE" })
     await expect(driver.put("nested/../.vitehub/blob-meta/poison.json", "{}"))
-      .rejects.toMatchObject({ code: "BLOB_R0005" })
+      .rejects.toMatchObject({ code: "BLOB_FS_PATH_UNSAFE" })
     await expect(driver.put(".VITEHUB/blob-meta/poison.json", "{}"))
-      .rejects.toMatchObject({ code: "BLOB_R0005" })
+      .rejects.toMatchObject({ code: "BLOB_FS_PATH_UNSAFE" })
   })
 
   it("rejects symlink traversal for blob operations", async () => {
@@ -253,10 +253,10 @@ describe("fs blob driver", () => {
 
     const driver = createDriver({ base, driver: "fs" })
 
-    await expect(driver.get("link/secret.txt")).rejects.toMatchObject({ code: "BLOB_R0005" })
-    await expect(driver.head("link/secret.txt")).rejects.toMatchObject({ code: "BLOB_R0005" })
-    await expect(driver.put("link/created.txt", "attacker")).rejects.toMatchObject({ code: "BLOB_R0005" })
-    await expect(driver.delete("link/secret.txt")).rejects.toMatchObject({ code: "BLOB_R0005" })
+    await expect(driver.get("link/secret.txt")).rejects.toMatchObject({ code: "BLOB_FS_PATH_UNSAFE" })
+    await expect(driver.head("link/secret.txt")).rejects.toMatchObject({ code: "BLOB_FS_PATH_UNSAFE" })
+    await expect(driver.put("link/created.txt", "attacker")).rejects.toMatchObject({ code: "BLOB_FS_PATH_UNSAFE" })
+    await expect(driver.delete("link/secret.txt")).rejects.toMatchObject({ code: "BLOB_FS_PATH_UNSAFE" })
 
     await expect(readFile(join(outside, "secret.txt"), "utf8")).resolves.toBe("secret")
     await expect(readFile(join(outside, "created.txt"), "utf8")).rejects.toMatchObject({ code: "ENOENT" })
@@ -271,7 +271,7 @@ describe("fs blob driver", () => {
     await link(join(outside, "shared.txt"), join(base, "uploads", "shared.txt"))
 
     const driver = createDriver({ base, driver: "fs" })
-    await expect(driver.put("uploads/shared.txt", "attacker")).rejects.toMatchObject({ code: "BLOB_R0005" })
+    await expect(driver.put("uploads/shared.txt", "attacker")).rejects.toMatchObject({ code: "BLOB_FS_PATH_UNSAFE" })
     await expect(readFile(join(outside, "shared.txt"), "utf8")).resolves.toBe("outside")
   })
 
@@ -283,8 +283,8 @@ describe("fs blob driver", () => {
 
     const driver = createDriver({ base, driver: "fs" })
 
-    await expect(driver.put("safe.txt", "safe")).rejects.toMatchObject({ code: "BLOB_R0005" })
-    await expect(driver.createMultipartUpload!("video.mp4", {})).rejects.toMatchObject({ code: "BLOB_R0005" })
+    await expect(driver.put("safe.txt", "safe")).rejects.toMatchObject({ code: "BLOB_FS_PATH_UNSAFE" })
+    await expect(driver.createMultipartUpload!("video.mp4", {})).rejects.toMatchObject({ code: "BLOB_FS_PATH_UNSAFE" })
     await expect(readFile(join(outside, "blob-meta", "safe.txt"), "utf8")).rejects.toMatchObject({ code: "ENOENT" })
   })
 })

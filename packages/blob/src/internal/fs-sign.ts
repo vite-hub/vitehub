@@ -53,12 +53,12 @@ export function blobHmacKey(purpose: string, feature: string): HmacKey {
   const root = readViteHubSecret(env)
   if (!root) {
     const missing = `${feature} need VITEHUB_SECRET in the runtime environment.`
-    throw blobErrorDiagnostics.BLOB_R0040({
+    throw blobErrorDiagnostics.BLOB_SECRET_MISSING({
       message: env.NUXT_APP_SECRET ? `${missing} NUXT_APP_SECRET is set, but ViteHub does not read it.` : missing,
     })
   }
   if (root.length < viteHubSecretMinimumLength) {
-    throw blobErrorDiagnostics.BLOB_R0040({ message: `${feature} need a VITEHUB_SECRET of at least ${viteHubSecretMinimumLength} characters.` })
+    throw blobErrorDiagnostics.BLOB_SECRET_MISSING({ message: `${feature} need a VITEHUB_SECRET of at least ${viteHubSecretMinimumLength} characters.` })
   }
   const cached = signingKeys.get(purpose)
   if (cached?.root === root) return cached.key
@@ -96,9 +96,6 @@ function decode(segment: string): string | undefined {
  * binds the file name of a download.
  */
 export async function signFsRequest(store: string, pathname: string, options: BlobDriverSignOptions, urlBaseUrl = ""): Promise<BlobSignedRequest> {
-  if (options.method === "PUT" && options.createOnly) {
-    throw blobErrorDiagnostics.BLOB_R0025({ message: "Blob driver \"fs\" cannot bind `createOnly` to a signed request." })
-  }
   const contentType = options.method === "PUT" ? options.contentType ?? "" : ""
   const maxSize = options.method === "PUT" && options.maxSize !== undefined ? blobSizeToBytes(options.maxSize) : undefined
   const download = options.method === "GET" && options.download !== undefined && options.download !== false
@@ -128,7 +125,7 @@ export async function signFsRequest(store: string, pathname: string, options: Bl
   }
 }
 
-function reject(status: 403 | 405 | 413, diagnostic: ReturnType<typeof blobErrorDiagnostics["BLOB_R0041" | "BLOB_R0042" | "BLOB_R0043"]>, headers?: Record<string, string>): Response {
+function reject(status: 403 | 405 | 413, diagnostic: ReturnType<typeof blobErrorDiagnostics["BLOB_SIGNED_LINK_INVALID" | "BLOB_SIGNED_LINK_EXPIRED" | "BLOB_SIGNED_BODY_TOO_LARGE"]>, headers?: Record<string, string>): Response {
   return Response.json({ code: diagnostic.code, error: diagnostic.message, fix: diagnostic.fix }, { headers, status })
 }
 
@@ -139,7 +136,7 @@ function reject(status: 403 | 405 | 413, diagnostic: ReturnType<typeof blobError
 export async function verifyFsRequest(request: Request, path: string): Promise<VerifiedFsRequest | Response> {
   const method = request.method
   if (method !== "GET" && method !== "PUT") {
-    return reject(405, blobErrorDiagnostics.BLOB_R0041({ message: `A signed Blob link accepts GET or PUT, not ${method}.` }), { Allow: "GET, PUT" })
+    return reject(405, blobErrorDiagnostics.BLOB_SIGNED_LINK_INVALID({ message: `A signed Blob link accepts GET or PUT, not ${method}.` }), { Allow: "GET, PUT" })
   }
   const query = new URL(request.url).searchParams
   const separator = path.indexOf("/")
@@ -160,14 +157,14 @@ export async function verifyFsRequest(request: Request, path: string): Promise<V
     && /^\d+$/.test(link.expires) && /^\d*$/.test(link.maxSize) && /^\d*$/.test(link.contentLength) && /^[\da-f]{64}$/.test(signature)
     && await globalThis.crypto.subtle.verify("HMAC", await hmacKey(), Uint8Array.from(signature.match(/../g)!, byte => Number.parseInt(byte, 16)), payload(link))
   if (!valid) {
-    return reject(403, blobErrorDiagnostics.BLOB_R0041({ message: "The signature of the Blob link does not match this request. A link works only for its method, store, pathname, and bound headers." }))
+    return reject(403, blobErrorDiagnostics.BLOB_SIGNED_LINK_INVALID({ message: "The signature of the Blob link does not match this request. A link works only for its method, store, pathname, and bound headers." }))
   }
   if (Number(link.expires) * 1000 <= Date.now()) {
-    return reject(403, blobErrorDiagnostics.BLOB_R0042({ message: `The signed Blob link expired at ${new Date(Number(link.expires) * 1000).toISOString()}.` }))
+    return reject(403, blobErrorDiagnostics.BLOB_SIGNED_LINK_EXPIRED({ message: `The signed Blob link expired at ${new Date(Number(link.expires) * 1000).toISOString()}.` }))
   }
   const contentType = request.headers.get("content-type") ?? undefined
   if (link.contentType && contentType !== link.contentType) {
-    return reject(403, blobErrorDiagnostics.BLOB_R0041({ message: `The signed Blob link binds \`Content-Type: ${link.contentType}\`. Send that header unchanged.` }))
+    return reject(403, blobErrorDiagnostics.BLOB_SIGNED_LINK_INVALID({ message: `The signed Blob link binds \`Content-Type: ${link.contentType}\`. Send that header unchanged.` }))
   }
   const contentLength = link.contentLength ? Number(link.contentLength) : undefined
   const declared = request.headers.get("content-length")
@@ -187,10 +184,10 @@ export async function verifyFsRequest(request: Request, path: string): Promise<V
 
 /** The `Response` for a body whose size is not the `contentLength` of its link. */
 export function rejectSize(contentLength: number): Response {
-  return reject(403, blobErrorDiagnostics.BLOB_R0041({ message: `The signed Blob link binds \`Content-Length: ${contentLength}\`. Send a body of exactly ${contentLength} bytes.` }))
+  return reject(403, blobErrorDiagnostics.BLOB_SIGNED_LINK_INVALID({ message: `The signed Blob link binds \`Content-Length: ${contentLength}\`. Send a body of exactly ${contentLength} bytes.` }))
 }
 
 /** The `Response` for a body that grew past the `maxSize` of its link while it streamed. */
 export function rejectTooLarge(maxSize: number): Response {
-  return reject(413, blobErrorDiagnostics.BLOB_R0043({ message: `The body is larger than the ${maxSize} bytes that the signed Blob link accepts.` }))
+  return reject(413, blobErrorDiagnostics.BLOB_SIGNED_BODY_TOO_LARGE({ message: `The body is larger than the ${maxSize} bytes that the signed Blob link accepts.` }))
 }

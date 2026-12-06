@@ -57,6 +57,7 @@ export default defineConfig({
     entry: [
       "src/cli.ts",
       "src/client.ts",
+      "src/capabilities.ts",
       "src/config.ts",
       "src/durability.ts",
       "src/errors.ts",

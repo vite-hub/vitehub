@@ -4,8 +4,10 @@ import { getActiveCloudflareBinding } from "../runtime/state.ts"
 import { r2Credential, r2S3Endpoint, runtimeValue } from "./cloudflare-runtime.ts"
 
 import { AwsClient } from "aws4fetch"
+import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
 
 import type { BlobDriverAdapter, BlobDriverByteRange, BlobDriverMultipartUpload, BlobDriverStreamOptions, BlobListOptions, BlobListResult, BlobMultipartPart, BlobObject, BlobPutBody, BlobPutOptions, BlobSignedRequest, BlobDriverSignOptions, ResolvedCloudflareR2BlobStoreConfig, ResolvedFsBlobStoreConfig } from "../types.ts"
+import { cloudflareCapabilities } from "../capabilities.ts"
 import { blobErrorDiagnostics } from "../error-diagnostics.ts"
 import { bareETag } from "../internal/etag.ts"
 import isBlob from "../internal/is-blob.ts"
@@ -72,7 +74,7 @@ export function getOptionalBucket(options: ResolvedCloudflareR2BlobStoreConfig):
 export function getCloudflareDevFallback(options: ResolvedCloudflareR2BlobStoreConfig): ResolvedFsBlobStoreConfig | undefined {
   if (!options.localFallback || getOptionalBucket(options)) return undefined
   if (globalThis.navigator?.userAgent === "Cloudflare-Workers") {
-    throw blobErrorDiagnostics.BLOB_R0001({ message: `R2 binding "${options.binding}" not found in the dev runner. Add a local R2 binding or use the Node dev runner for the filesystem fallback.` })
+    throw blobErrorDiagnostics.BLOB_R2_BINDING_MISSING({ message: `R2 binding "${options.binding}" not found in the dev runner. Add a local R2 binding or use the Node dev runner for the filesystem fallback.` })
   }
   return options.localFallback
 }
@@ -80,7 +82,7 @@ export function getCloudflareDevFallback(options: ResolvedCloudflareR2BlobStoreC
 function getBucket(options: ResolvedCloudflareR2BlobStoreConfig): R2BucketLike {
   const binding = getOptionalBucket(options)
   if (!binding) {
-    throw blobErrorDiagnostics.BLOB_R0001({ message: `R2 binding "${options.binding}" not found` })
+    throw blobErrorDiagnostics.BLOB_R2_BINDING_MISSING({ message: `R2 binding "${options.binding}" not found` })
   }
 
   return binding
@@ -114,15 +116,12 @@ function encodePathname(pathname: string): string {
 }
 
 async function signRequest(options: ResolvedCloudflareR2BlobStoreConfig, pathname: string, signOptions: BlobDriverSignOptions): Promise<BlobSignedRequest> {
-  if (signOptions.method === "PUT" && signOptions.maxSize !== undefined) {
-    throw blobErrorDiagnostics.BLOB_R0025({ message: "Cloudflare R2 cannot bind `maxSize` to a signed request. Bind the exact size with `contentLength`." })
-  }
   const accountId = runtimeValue(options.accountId, "R2_ACCOUNT_ID", "CLOUDFLARE_R2_ACCOUNT_ID", "CLOUDFLARE_ACCOUNT_ID")
   const accessKeyId = r2Credential(options, "accessKeyId")
   const secretAccessKey = r2Credential(options, "secretAccessKey")
   const bucket = runtimeValue(options.bucketName, "BLOB_BUCKET_NAME", "CLOUDFLARE_R2_BUCKET_NAME", "R2_BUCKET_NAME")
   if (!accountId || !accessKeyId || !secretAccessKey || !bucket) {
-    throw blobErrorDiagnostics.BLOB_R0002({ message: "Cloudflare R2 signed requests require `accountId`, `accessKeyId`, `secretAccessKey`, and `bucketName` HTTP credentials." })
+    throw unsupportedOperation("BLOB", cloudflareCapabilities, signOptions.method === "GET" ? "signGet" : "signPut")
   }
 
   const headers: Record<string, string> = {}
@@ -153,7 +152,7 @@ const r2MaximumListLimit = 1000
 
 function assertListPageCursor(result: { cursor?: string, truncated?: boolean }) {
   if (typeof result.truncated !== "boolean" || (result.truncated && !result.cursor) || (!result.truncated && result.cursor)) {
-    throw blobErrorDiagnostics.BLOB_R0033({ message: "Cloudflare R2 returned an invalid list page: `truncated` must be a boolean, and `cursor` is present only when `truncated` is true." })
+    throw blobErrorDiagnostics.BLOB_R2_LIST_PAGE_INVALID({ message: "Cloudflare R2 returned an invalid list page: `truncated` must be a boolean, and `cursor` is present only when `truncated` is true." })
   }
 }
 
@@ -167,6 +166,7 @@ export function createDriver(options: ResolvedCloudflareR2BlobStoreConfig): Blob
   return {
     name: "cloudflare",
     options,
+    capabilities: cloudflareCapabilities,
     async createMultipartUpload(pathname, multipartOptions) {
       return toDriverMultipartUpload(await getBucket(options).createMultipartUpload(pathname, {
         customMetadata: multipartOptions.customMetadata,

@@ -148,7 +148,7 @@ describe("direct uploads on the fs driver", () => {
   })
 
   it("rejects put options that a signed PUT cannot carry", async () => {
-    await expect(sign(blob, { contentType: "text/plain", name: "a.txt", size: 1 }, { put: { customMetadata: { owner: "u1" } } })).rejects.toMatchObject({ code: "BLOB_R0046" })
+    await expect(sign(blob, { contentType: "text/plain", name: "a.txt", size: 1 }, { put: { customMetadata: { owner: "u1" } } })).rejects.toMatchObject({ code: "BLOB_DIRECT_UPLOAD_OPTION_INVALID" })
   })
 
   it("runs the hooks for a form too", async () => {
@@ -216,16 +216,16 @@ describe("direct uploads on Vercel Blob", () => {
 
   it("cannot sign a GET or without a read-write token", async () => {
     const [getError] = await vercelStorage().sign("a.txt", { expiresIn: 60, method: "GET" })
-    expect(getError).toMatchObject({ cause: { code: "BLOB_R0025" } })
+    expect(getError).toMatchObject({ code: "BLOB_OPERATION_UNSUPPORTED", data: { operation: "signGet" } })
     vi.stubEnv("BLOB_READ_WRITE_TOKEN", "")
     const oidc = createBlobStorage(createBundledVercelBlobDriver({ access: "private", driver: "vercel" }), "default")
     const [putError] = await oidc.sign("a.txt", { expiresIn: 60, method: "PUT" })
-    expect(putError).toMatchObject({ cause: { code: "BLOB_R0025" } })
+    expect(putError).toMatchObject({ code: "BLOB_OPERATION_UNSUPPORTED", data: { operation: "signPut" } })
   })
 
   it("refuses an exact contentLength, which a client token cannot bind", async () => {
     const [error] = await vercelStorage().sign("a.txt", { contentLength: 4, expiresIn: 60, method: "PUT" })
-    expect(error).toMatchObject({ cause: { code: "BLOB_R0025", message: expect.stringContaining("Bind the largest size with `maxSize`") } })
+    expect(error).toMatchObject({ code: "BLOB_OPERATION_UNSUPPORTED", data: { driver: "vercel", operation: "signContentLength" } })
   })
 })
 

@@ -41,4 +41,11 @@ export interface RenamedResultField {
   to: string
 }
 
-export type RenameRow = RemovedExport | RemovedOption | RenamedOption | NumberDuration | RenamedResultField
+export interface RenamedErrorCode {
+  kind: "renamed-error-code"
+  module: string
+  from: string
+  to: readonly string[]
+}
+
+export type RenameRow = RemovedExport | RemovedOption | RenamedOption | NumberDuration | RenamedResultField | RenamedErrorCode

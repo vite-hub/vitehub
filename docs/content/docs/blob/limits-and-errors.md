@@ -8,7 +8,7 @@ icon: i-lucide-circle-alert
 
 ## Handle Blob errors
 
-Each Blob method returns `[error, value]`. On success, `error` is `undefined`. When `error` is set, `error.code` is `BLOB_CONFLICT`, `BLOB_INVALID_CURSOR`, `BLOB_NOT_FOUND`, `BLOB_OPERATION_FAILED`, or `BLOB_PATHNAME_TOO_LONG`. `error.why` explains what went wrong, `error.fix` tells what to do, `error.docs` links to the code in [Blob diagnostics](/docs/blob/diagnostics), and `error.cause` keeps the underlying error when one exists. Invalid arguments and configuration errors throw instead. See [Server API](/docs/blob/server-api) for each method.
+Each Blob method returns `[error, value]`. On success, `error` is `undefined`. When `error` is set, `error.code` is `BLOB_CONFLICT`, `BLOB_INVALID_CURSOR`, `BLOB_NOT_FOUND`, `BLOB_OPERATION_FAILED`, or `BLOB_PATHNAME_TOO_LONG`. An invalid option returns a named code with status `400`, such as `BLOB_LIST_LIMIT_INVALID`. An option that the driver does not support returns `BLOB_OPERATION_UNSUPPORTED` with status `501` (see [Capabilities](/docs/blob/server-api#capabilities)). `error.why` explains what went wrong, `error.fix` tells what to do, `error.docs` links to the code in [Blob diagnostics](/docs/blob/diagnostics), and `error.cause` keeps the underlying error when one exists. Invalid arguments and configuration errors throw instead. See [Server API](/docs/blob/server-api) for each method.
 
 ```ts [server/api/notes.post.ts]
 import { defineEventHandler } from 'vite-hub/server'

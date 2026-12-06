@@ -3,6 +3,7 @@ import type { H3Event } from "h3"
 import type { AccessAuthorize, AnonymousAccessAuthorize, Duration, Result } from "@vite-hub/runtime"
 
 import type { BlobImagesOptions, BlobImageVariant, MediaCrop, MediaFocalPoint, MediaRecord, MediaUpdate, MediaVariantEntry } from "./media/types.ts"
+import type { BlobCapabilities } from "./capabilities.ts"
 
 export type BlobDriver =
   | "azure"
@@ -81,8 +82,24 @@ export type BlobOperation = "copy" | "delete" | "get" | "head" | "list" | "media
  * `put()` whose `ifMatch` or `overwrite: false` condition does not hold.
  * `BLOB_INVALID_CURSOR` reports a list `cursor` that no `list()` result of the store returned.
  * `BLOB_PATHNAME_TOO_LONG` reports a pathname above the host limit, such as 1024 bytes on Cloudflare R2.
+ * `BLOB_OPERATION_UNSUPPORTED` reports a call that the driver cannot run. `blob.capabilities` lists what it can run.
+ * The `_INVALID` codes and `BLOB_DELETE_PREFIX_EMPTY` report an option that the call refused before it reached the provider.
  */
-export type BlobErrorCode = "BLOB_CONFLICT" | "BLOB_INVALID_CURSOR" | "BLOB_NOT_FOUND" | "BLOB_OPERATION_FAILED" | "BLOB_PATHNAME_TOO_LONG"
+export type BlobErrorCode =
+  | "BLOB_CONFLICT"
+  | "BLOB_DELETE_PREFIX_EMPTY"
+  | "BLOB_INVALID_CURSOR"
+  | "BLOB_LIST_LIMIT_INVALID"
+  | "BLOB_MULTIPART_PART_NUMBER_INVALID"
+  | "BLOB_NOT_FOUND"
+  | "BLOB_OPERATION_FAILED"
+  | "BLOB_OPERATION_UNSUPPORTED"
+  | "BLOB_PATHNAME_TOO_LONG"
+  | "BLOB_PUT_ACCESS_INVALID"
+  | "BLOB_SIGN_CONTENT_LENGTH_INVALID"
+  | "BLOB_SIGN_EXPIRES_IN_INVALID"
+  | "BLOB_SIGN_MAX_SIZE_INVALID"
+  | "BLOB_STORE_READ_ONLY"
 
 /**
  * Options of `blob.sign()`. `expiresIn` is how long the link works: a whole number of seconds, or a duration such as
@@ -93,7 +110,7 @@ export type BlobSignOptions =
     /**
      * Send `Content-Disposition: attachment`, so a browser saves the file and does not open it. `true` uses the last
      * segment of the pathname as the file name. A string sets the file name. A driver that cannot bind it to the link
-     * fails with `BLOB_R0025`.
+     * returns `BLOB_OPERATION_UNSUPPORTED`.
      */
     download?: boolean | string
     expiresIn: number | Duration
@@ -101,14 +118,15 @@ export type BlobSignOptions =
   }
   | {
     /**
-     * The exact size of the body in bytes. The provider rejects a body of another size. Only the `fs` and `cloudflare`
-     * drivers bind it.
+     * The exact size of the body in bytes. The provider rejects a body of another size. `capabilities.signContentLength`
+     * tells if the driver binds it.
      */
     contentLength?: number
     contentType?: string
+    /** Accept the upload only when no object exists at the pathname. `capabilities.signCreateOnly` tells if the driver binds it. */
     createOnly?: boolean
     expiresIn: number | Duration
-    /** The largest body that the upload accepts, such as `"8MB"`. Only the `fs` and `vercel` drivers bind it. */
+    /** The largest body that the upload accepts, such as `"8MB"`. `capabilities.signMaxSize` tells if the driver binds it. */
     maxSize?: BlobSize
     method: "PUT"
   }
@@ -166,6 +184,8 @@ export interface BlobDriverStream {
 }
 
 export interface BlobDriverAdapter<TOptions> {
+  /** What the driver can do. Without it, ViteHub reads it from the methods that the driver has. */
+  readonly capabilities?: BlobCapabilities
   checkHealth?(): Promise<void>
   /** Canonical identity for drivers that resolve pathname aliases. */
   canonicalPathname?(pathname: string): string
@@ -190,7 +210,7 @@ export interface BlobDriverAdapter<TOptions> {
   put(pathname: string, body: BlobPutBody, options?: BlobPutOptions): Promise<BlobObject>
   /**
    * Write only when `condition` holds, checked and written in one step. Returns `null` when it does not hold. Without
-   * it, a conditional `put()` fails with `BLOB_PUT_CONDITION_UNSUPPORTED`.
+   * it, a conditional `put()` returns `BLOB_OPERATION_UNSUPPORTED`.
    */
   putIf?(pathname: string, body: BlobPutBody, options: BlobPutOptions, condition: BlobDriverPutCondition): Promise<BlobObject | null>
   resumeMultipartUpload?(pathname: string, uploadId: string): Promise<BlobDriverMultipartUpload>
@@ -417,6 +437,8 @@ export interface BlobDeletePrefixResult {
 }
 
 export interface BlobStorage {
+  /** What the driver of this store can do. A call that needs a `false` flag returns `BLOB_OPERATION_UNSUPPORTED`. */
+  readonly capabilities: BlobCapabilities
   /** Media records, folders, and image variants. */
   readonly media: BlobMedia
   /**
@@ -426,14 +448,14 @@ export interface BlobStorage {
    * the `fs` driver copies the file. R2 streams the object from the binding. Netlify Blobs reads and writes it.
    */
   copy(from: string, to: string, options?: BlobCopyOptions): Promise<Result<BlobObject, BlobErrorCode>>
-  /** Start a multipart upload. Supported by the `fs`, `cloudflare` (binding), and `vercel` drivers. */
+  /** Start a multipart upload, when `capabilities.multipart` is `true`. */
   createMultipartUpload(pathname: string, options?: BlobMultipartOptions): Promise<Result<BlobMultipartUpload, BlobErrorCode>>
   /** Delete one or more objects. A missing object is not an error. */
   delete(pathnames: string | string[]): Promise<Result<void, BlobErrorCode>>
   /**
    * Delete every object under `prefix`, page by page, on every driver. Returns how many objects it deleted. Objects under
    * the reserved `.vitehub/` and `_vitehub/derived|media/` paths stay unless the prefix itself is in one of them. An
-   * empty prefix fails with `BLOB_R0034`, so a missing value never empties a store.
+   * empty prefix returns `BLOB_DELETE_PREFIX_EMPTY`, so a missing value never empties a store.
    */
   delete(options: BlobDeletePrefixOptions): Promise<Result<BlobDeletePrefixResult, BlobErrorCode>>
   get(pathname: string): Promise<Result<Blob | null, BlobErrorCode>>
@@ -484,6 +506,7 @@ export interface BlobStoreOptions {
  * derived records and variants under the reserved `_vitehub/` prefix. They never change your objects.
  */
 export interface ReadonlyBlobStorage {
+  readonly capabilities: BlobCapabilities
   /** Media records and image variants, without write methods. */
   readonly media: Pick<BlobMedia, "get" | "list" | "variants">
   get: BlobStorage["get"]

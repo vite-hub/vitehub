@@ -7,6 +7,7 @@ import { afterAll, describe, expect, it } from "vitest"
 import { runCodemod } from "../src/index.ts"
 import { planRenames } from "../src/primitives/index.ts"
 
+import { renames } from "@vite-hub/internal/renames"
 import type { RenameRow } from "@vite-hub/internal/renames"
 
 const scratch = fileURLToPath(new URL("../.tmp/primitives-test/", import.meta.url))
@@ -81,6 +82,22 @@ describe("primitives", () => {
       "The result of `useWorkflow()` no longer has `runs`. Read `items` instead.",
       "The result of `useWorkflow()` no longer has `provider`. Read `driver` instead.",
     ])
+  })
+
+  it("renames the Blob error codes and lists the codes that split", () => {
+    const code = [
+      "export function status(error: { code: string }) {",
+      "  if (error.code === \"BLOB_R0027\") return 404",
+      "  if (error.code === \"BLOB_PUT_CONDITION_UNSUPPORTED\") return 501",
+      "  if (error.code === \"BLOB_R0034\") return 400",
+      "}",
+      "",
+    ].join("\n")
+    const planned = planRenames("server/utils/status.ts", code, renames)
+    expect(planned?.after).toContain("error.code === \"BLOB_STORE_NOT_FOUND\"")
+    expect(planned?.after).toContain("error.code === \"BLOB_OPERATION_UNSUPPORTED\"")
+    expect(planned?.after).toContain("error.code === \"BLOB_R0034\"")
+    expect(planned?.followUps).toEqual([{ line: 4, message: expect.stringContaining("`BLOB_PATHNAME_INVALID`, `BLOB_LIST_LIMIT_INVALID`") }])
   })
 
   it("does nothing for an app that is already current", async () => {

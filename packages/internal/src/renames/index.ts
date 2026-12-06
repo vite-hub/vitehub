@@ -1,11 +1,13 @@
+import { blobRenames } from "./blob.ts"
 import { workflowRenames } from "./workflow.ts"
 
 import type { NumberUnit, RenameRow } from "./types.ts"
 
-export type { NumberDuration, NumberUnit, RemovedExport, RemovedOption, RenamedOption, RenamedResultField, RenameRow } from "./types.ts"
+export type { NumberDuration, NumberUnit, RemovedExport, RemovedOption, RenamedErrorCode, RenamedOption, RenamedResultField, RenameRow } from "./types.ts"
 
 export const renames: readonly RenameRow[] = [
   ...workflowRenames,
+  ...blobRenames,
 ]
 
 const milliseconds: Record<NumberUnit, number> = { ms: 1, s: 1000 }

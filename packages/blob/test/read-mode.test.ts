@@ -43,19 +43,19 @@ describe("blob.store(name, { mode: \"read\" })", () => {
     for (const method of ["put", "remove", "move", "moveFolder", "createFolder", "removeFolder", "replaceCrop", "update", "handleUpload"]) {
       expect(method in reader.media).toBe(false)
     }
-    expect(Object.keys(reader).sort()).toEqual(["get", "head", "list", "media", "serve", "sign"])
+    expect(Object.keys(reader).sort()).toEqual(["capabilities", "get", "head", "list", "media", "serve", "sign"])
     expect(Object.keys(reader.media).sort()).toEqual(["get", "list", "variants"])
   })
 
   it("rejects a signed PUT request", async () => {
     const reader = blob.store("default", { mode: "read" })
     const options = { expiresIn: 60, method: "PUT" } as BlobSignOptions as { expiresIn: number, method: "GET" }
-    await expect(reader.sign("q1.txt", options)).rejects.toMatchObject({ code: "BLOB_R0037" })
+    expect((await reader.sign("q1.txt", options))[0]).toMatchObject({ code: "BLOB_STORE_READ_ONLY" })
   })
 
   it("rejects an unknown mode instead of returning a writable handle", () => {
     const options = { mode: "readonly" } as unknown as BlobStoreOptions
-    expect(() => blob.store("default", options)).toThrow(expect.objectContaining({ code: "BLOB_R0038" }))
+    expect(() => blob.store("default", options)).toThrow(expect.objectContaining({ code: "BLOB_STORE_MODE_INVALID" }))
   })
 
   it("keeps the writable handle by default", () => {

@@ -1,3 +1,5 @@
+import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
+
 import { byteRangeBounds } from "../internal/byte-range.ts"
 import { downloadDisposition } from "../internal/active-content.ts"
 import { importOptionalPeer } from "../internal/optional-peer.ts"
@@ -6,6 +8,7 @@ import { r2Credential, r2S3Endpoint, runtimeValue } from "./cloudflare-runtime.t
 import { createFilesSdkDriver } from "./files-sdk.ts"
 
 import type { BlobDriverAdapter, BlobSignedRequest, BlobDriverSignOptions, ResolvedCloudflareR2BlobStoreConfig } from "../types.ts"
+import { cloudflareCapabilities, cloudflareHttpCapabilities } from "../capabilities.ts"
 import { blobErrorDiagnostics } from "../error-diagnostics.ts"
 
 const s3PeerInstall = "@aws-sdk/client-s3 @aws-sdk/lib-storage @aws-sdk/s3-presigned-post @aws-sdk/s3-request-presigner"
@@ -13,7 +16,7 @@ const s3PeerInstall = "@aws-sdk/client-s3 @aws-sdk/lib-storage @aws-sdk/s3-presi
 function createHttpDriver(options: ResolvedCloudflareR2BlobStoreConfig): BlobDriverAdapter<ResolvedCloudflareR2BlobStoreConfig> {
   const bucketName = runtimeValue(options.bucketName, "BLOB_BUCKET_NAME", "CLOUDFLARE_R2_BUCKET_NAME", "R2_BUCKET_NAME")
   if (!bucketName) {
-    throw blobErrorDiagnostics.BLOB_R0003({ message: "Missing runtime environment variable `BLOB_BUCKET_NAME`, `CLOUDFLARE_R2_BUCKET_NAME`, or `R2_BUCKET_NAME` for Cloudflare R2 Blob." })
+    throw blobErrorDiagnostics.BLOB_R2_BUCKET_NAME_MISSING({ message: "Missing runtime environment variable `BLOB_BUCKET_NAME`, `CLOUDFLARE_R2_BUCKET_NAME`, or `R2_BUCKET_NAME` for Cloudflare R2 Blob." })
   }
   return createFilesSdkDriver({
     ...options,
@@ -33,15 +36,12 @@ function createHttpDriver(options: ResolvedCloudflareR2BlobStoreConfig): BlobDri
 }
 
 async function signRequest(options: ResolvedCloudflareR2BlobStoreConfig, pathname: string, signOptions: BlobDriverSignOptions): Promise<BlobSignedRequest> {
-  if (signOptions.method === "PUT" && signOptions.maxSize !== undefined) {
-    throw blobErrorDiagnostics.BLOB_R0025({ message: "Cloudflare R2 cannot bind `maxSize` to a signed request. Bind the exact size with `contentLength`." })
-  }
   const accountId = runtimeValue(options.accountId, "R2_ACCOUNT_ID", "CLOUDFLARE_R2_ACCOUNT_ID", "CLOUDFLARE_ACCOUNT_ID")
   const accessKeyId = r2Credential(options, "accessKeyId")
   const secretAccessKey = r2Credential(options, "secretAccessKey")
   const bucket = runtimeValue(options.bucketName, "BLOB_BUCKET_NAME", "CLOUDFLARE_R2_BUCKET_NAME", "R2_BUCKET_NAME")
   if (!accountId || !accessKeyId || !secretAccessKey || !bucket) {
-    throw blobErrorDiagnostics.BLOB_R0004({ message: "Cloudflare R2 signed requests require `accountId`, `accessKeyId`, `secretAccessKey`, and `bucketName` HTTP credentials." })
+    throw unsupportedOperation("BLOB", cloudflareCapabilities, signOptions.method === "GET" ? "signGet" : "signPut")
   }
 
   const [{ GetObjectCommand, PutObjectCommand, S3Client }, { getSignedUrl }] = await Promise.all([
@@ -90,8 +90,12 @@ export function createDriver(options: ResolvedCloudflareR2BlobStoreConfig): Blob
 
   return {
     name: "cloudflare",
+    get capabilities() {
+      return getOptionalBucket(options) ? cloudflareCapabilities : cloudflareHttpCapabilities
+    },
     options,
     copy: (from, to) => activeDriver().copy!(from, to),
+    createMultipartUpload: (pathname, multipartOptions) => nativeDriver.createMultipartUpload!(pathname, multipartOptions),
     delete: pathnames => activeDriver().delete(pathnames),
     get: pathname => activeDriver().get(pathname),
     getArrayBuffer: pathname => activeDriver().getArrayBuffer(pathname),
@@ -114,6 +118,7 @@ export function createDriver(options: ResolvedCloudflareR2BlobStoreConfig): Blob
     list: options => activeDriver().list(options),
     put: (pathname, body, options) => activeDriver().put(pathname, body, options),
     putIf: (pathname, body, options, condition) => activeDriver().putIf!(pathname, body, options, condition),
+    resumeMultipartUpload: (pathname, uploadId) => nativeDriver.resumeMultipartUpload!(pathname, uploadId),
     sign: (pathname, signOptions) => signRequest(options, pathname, signOptions),
   }
 }

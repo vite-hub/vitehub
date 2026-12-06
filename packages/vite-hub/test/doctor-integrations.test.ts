@@ -441,6 +441,19 @@ describe("vitehub/no-removed-apis", () => {
     })).toEqual(Array(9).fill("VHUB0033"))
   })
 
+  it("reports the renamed Blob error codes", async () => {
+    expect(await codes(noRemovedApis, {
+      "server/api/files.ts": lines(
+        "import { blob } from \"vite-hub/blob\"",
+        "export const read = async () => {",
+        "  const [error] = await blob.get(\"a.txt\")",
+        "  if (error?.code === \"BLOB_R0027\" || error?.code === \"BLOB_R0034\") return null",
+        "  return error?.code === \"BLOB_STORE_NOT_FOUND\"",
+        "}",
+      ),
+    })).toEqual(Array(2).fill("VHUB0033"))
+  })
+
   it("reports the removed Workflow functions, imported or auto-imported", async () => {
     expect(await codes(noRemovedApis, {
       "server/api/imported.ts": lines(

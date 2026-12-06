@@ -105,11 +105,11 @@ describe("photon image transformer", () => {
     expectColors(await colors(high.bytes), [[255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255], [255, 255, 0, 255]])
   })
 
-  it("rejects AVIF output, unreadable files, and sources over the limits with BLOB_R0036", async () => {
+  it("rejects AVIF output, unreadable files, and sources over the limits with BLOB_IMAGE_INPUT_UNSUPPORTED", async () => {
     const jpeg = await fixture("orientation-6.jpg")
     const operation: BlobImageOperation = { format: "webp", height: 16, width: 16 }
     const rejects = (input: Blob, value: BlobImageOperation, message: string) =>
-      expect(transformer.transform(input, value)).rejects.toMatchObject({ code: "BLOB_R0036", message: expect.stringContaining(message) })
+      expect(transformer.transform(input, value)).rejects.toMatchObject({ code: "BLOB_IMAGE_INPUT_UNSUPPORTED", message: expect.stringContaining(message) })
 
     await rejects(new Blob([jpeg]), { ...operation, format: "avif" }, "cannot write AVIF")
     await rejects(new Blob([new Uint8Array(10 * 1024 * 1024 + 1)]), operation, "up to 10485760 bytes")
@@ -126,11 +126,11 @@ describe("photon image transformer", () => {
     const operation: BlobImageOperation = { extract: { height: 1200, left: 100, top: 100, width: 800 }, format: "webp", height: 384, width: 256 }
     const truncated = new Blob([new Uint8Array(source.subarray(0, 2000))])
     await transform(source, operation)
-    await expect(transformer.transform(truncated, operation)).rejects.toMatchObject({ code: "BLOB_R0036" })
+    await expect(transformer.transform(truncated, operation)).rejects.toMatchObject({ code: "BLOB_IMAGE_INPUT_UNSUPPORTED" })
     const pages = memory.buffer.byteLength
     for (let index = 0; index < 4; index++) {
       await transform(source, operation)
-      await expect(transformer.transform(truncated, operation)).rejects.toMatchObject({ code: "BLOB_R0036" })
+      await expect(transformer.transform(truncated, operation)).rejects.toMatchObject({ code: "BLOB_IMAGE_INPUT_UNSUPPORTED" })
     }
     expect(memory.buffer.byteLength).toBe(pages)
   })
@@ -158,7 +158,7 @@ describe("registered Photon loader", () => {
     setBlobPhotonLoader(() => Promise.reject(compileError))
     await expect(lazy.transform(source, operation)).rejects.toMatchObject({
       cause: compileError,
-      code: "BLOB_R0034",
+      code: "BLOB_IMAGE_TRANSFORMER_MISSING",
       message: expect.stringContaining("cannot load @cf-wasm/photon: WebAssembly.Module(): Wasm code generation disallowed"),
     })
   })

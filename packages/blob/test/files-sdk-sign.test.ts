@@ -79,14 +79,14 @@ describe("signed requests on files-sdk drivers", () => {
     const [error, signed] = await s3Storage().sign("a.txt", { contentLength: 4, expiresIn: 60, method: "PUT" })
 
     expect(signed).toBeUndefined()
-    expect(error?.cause).toMatchObject({ code: "BLOB_R0025", message: expect.stringContaining("cannot bind `contentLength`") })
+    expect(error).toMatchObject({ code: "BLOB_OPERATION_UNSUPPORTED", data: { driver: "s3", operation: "signContentLength" } })
   })
 
   it("refuses createOnly uploads instead of signing a request that can overwrite", async () => {
     const [error, signed] = await s3Storage().sign("a.txt", { createOnly: true, expiresIn: 60, method: "PUT" })
 
     expect(signed).toBeUndefined()
-    expect(error?.cause).toMatchObject({ message: expect.stringContaining("cannot bind `createOnly`") })
+    expect(error).toMatchObject({ code: "BLOB_OPERATION_UNSUPPORTED", data: { driver: "s3", operation: "signCreateOnly" } })
   })
 
   it("signs a GCS read and upload with a service account key", async () => {
@@ -115,8 +115,8 @@ describe("signed requests on files-sdk drivers", () => {
     const [readError] = await storage.sign("a.txt", { expiresIn: 60, method: "GET" })
     const [uploadError] = await storage.sign("a.txt", { expiresIn: 60, method: "PUT" })
 
-    expect(readError?.cause).toMatchObject({ message: expect.stringContaining("has no expiring read URL") })
-    expect(uploadError?.cause).toMatchObject({ message: expect.stringContaining("has no signed upload URL") })
+    expect(readError).toMatchObject({ code: "BLOB_OPERATION_UNSUPPORTED", data: { operation: "signGet", reason: expect.stringContaining("has no expiring read URL") } })
+    expect(uploadError).toMatchObject({ code: "BLOB_OPERATION_UNSUPPORTED", data: { operation: "signPut", reason: expect.stringContaining("has no signed upload URL") } })
   })
 })
 

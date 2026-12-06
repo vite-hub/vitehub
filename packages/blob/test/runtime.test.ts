@@ -717,8 +717,8 @@ describe("blob runtime", () => {
     })
 
     await expect(blob.store("missing").get("notes/missing.txt")).rejects.toMatchObject({
-      code: "BLOB_R0027",
-      message: "Unknown Blob store \"missing\". Configured stores: \"default\".",
+      code: "BLOB_STORE_NOT_FOUND",
+      message: "Blob store \"missing\" was not found. Stores: \"default\".",
     })
   })
 
@@ -750,7 +750,7 @@ describe("blob runtime", () => {
     setBlobRuntimeConfig({ store: { access: "private", driver: "vercel", secretEnv: { token: "MEDIA_BLOB_TOKEN" }, token: "********" } })
 
     await expect(blob.put("notes/hello.txt", "hello")).resolves.toMatchObject([
-      expect.objectContaining({ cause: expect.objectContaining({ code: "BLOB_R0044", message: expect.stringContaining("`MEDIA_BLOB_TOKEN`") }) }),
+      expect.objectContaining({ cause: expect.objectContaining({ code: "BLOB_RUNTIME_ENV_MISSING", message: expect.stringContaining("`MEDIA_BLOB_TOKEN`") }) }),
       undefined,
     ])
     expect(vercelBlobMock.put).not.toHaveBeenCalled()
@@ -779,8 +779,8 @@ describe("blob runtime", () => {
     expect(vercelBlobMock.put).toHaveBeenNthCalledWith(3, "second.txt", "second", expect.objectContaining({ token: "second-token" }))
     expect(vercelBlobMock.put).toHaveBeenNthCalledWith(4, "second.txt", "second", expect.objectContaining({ token: "second-token" }))
     setBlobRuntimeConfig(false)
-    expect((await blob.list())[0]).toMatchObject({ cause: { code: "BLOB_R0023" } })
-    expect((await blob.store("assets").list())[0]).toMatchObject({ cause: { code: "BLOB_R0023" } })
+    expect((await blob.list())[0]).toMatchObject({ cause: { code: "BLOB_DISABLED" } })
+    expect((await blob.store("assets").list())[0]).toMatchObject({ cause: { code: "BLOB_DISABLED" } })
   })
 
   it("does not resolve inherited named stores at runtime", async () => {
@@ -802,8 +802,8 @@ describe("blob runtime", () => {
     })
 
     await expect(blob.store("inherited").get("notes/inherited.txt")).rejects.toMatchObject({
-      code: "BLOB_R0027",
-      message: "Unknown Blob store \"inherited\". Configured stores: \"default\".",
+      code: "BLOB_STORE_NOT_FOUND",
+      message: "Blob store \"inherited\" was not found. Stores: \"default\".",
     })
     expect(vercelBlobMock.get).not.toHaveBeenCalled()
   })
@@ -1364,7 +1364,7 @@ describe("blob runtime", () => {
     await cloudflareRequest(config, env, async () => expectBlobSuccess(await blob.put("notes/worker.txt", "hello")))
     expect(await cloudflareRequest(config, env, async () => expectBlobSuccess(await blob.list()))).toMatchObject({ blobs: [{ pathname: "notes/worker.txt" }] })
     expect(await cloudflareRequest(config, env, async () => blob.sign("notes/worker.txt", { expiresIn: 60, method: "GET" })))
-      .toMatchObject([expect.objectContaining({ cause: expect.objectContaining({ code: "BLOB_R0044", message: expect.stringContaining("`TEST_MEDIA_KEY`") }) }), undefined])
+      .toMatchObject([expect.objectContaining({ cause: expect.objectContaining({ code: "BLOB_RUNTIME_ENV_MISSING", message: expect.stringContaining("`TEST_MEDIA_KEY`") }) }), undefined])
     const signed = await cloudflareRequest(config, { ...env, R2_ACCOUNT_ID: "account", TEST_MEDIA_KEY: "worker-key", TEST_MEDIA_SECRET: "worker-secret" }, async () => expectBlobSuccess(await blob.sign("notes/worker.txt", { expiresIn: 60, method: "GET" })))
     expect(signed.url).toContain("worker-key")
   })

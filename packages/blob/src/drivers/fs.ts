@@ -8,6 +8,7 @@ import { number, object, optional, parse, record, safeParse, string } from "vali
 import { logFailure } from "@vite-hub/internal/runtime/request-log"
 
 import type { BlobDriverAdapter, BlobDriverMultipartUpload, BlobListOptions, BlobListResult, BlobMultipartOptions, BlobObject, BlobPutBody, BlobPutOptions, ResolvedFsBlobStoreConfig } from "../types.ts"
+import { fsCapabilities } from "../capabilities.ts"
 import { blobErrorDiagnostics, blobErrors } from "../error-diagnostics.ts"
 import { bareETag } from "../internal/etag.ts"
 import isBlob from "../internal/is-blob.ts"
@@ -31,7 +32,7 @@ const uploadIdPattern = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12
 
 function resolveMultipartDir(root: string, uploadId: string) {
   if (!uploadIdPattern.test(uploadId)) {
-    throw blobErrorDiagnostics.BLOB_R0032({ message: `Unknown multipart upload: ${uploadId}` })
+    throw blobErrorDiagnostics.BLOB_MULTIPART_UPLOAD_UNKNOWN({ message: `Unknown multipart upload: ${uploadId}` })
   }
   return resolve(root, ".vitehub", "multipart", uploadId)
 }
@@ -103,12 +104,12 @@ function resolveRoot(options: ResolvedFsBlobStoreConfig) {
 function resolveBlobPath(root: string, pathname: string) {
   const path = resolve(root, pathname)
   if (!isInside(root, path)) {
-    throw blobErrorDiagnostics.BLOB_R0005({ message: `Blob pathname escapes the configured base: ${pathname}` })
+    throw blobErrorDiagnostics.BLOB_FS_PATH_UNSAFE({ message: `Blob pathname escapes the configured base: ${pathname}` })
   }
   const relativePath = relative(root, path)
   const normalizedRelativePath = relativePath.toLowerCase()
   if (normalizedRelativePath === ".vitehub" || normalizedRelativePath.startsWith(`.vitehub${sep}`)) {
-    throw blobErrorDiagnostics.BLOB_R0005({ message: `Blob pathname uses a reserved internal path: ${pathname}` })
+    throw blobErrorDiagnostics.BLOB_FS_PATH_UNSAFE({ message: `Blob pathname uses a reserved internal path: ${pathname}` })
   }
   return path
 }
@@ -121,10 +122,10 @@ async function assertNoSymlinkPath(root: string, path: string) {
     try {
       const stats = await lstat(current)
       if (stats.isSymbolicLink()) {
-        throw blobErrorDiagnostics.BLOB_R0005({ message: `Blob pathname crosses a symbolic link: ${path}` })
+        throw blobErrorDiagnostics.BLOB_FS_PATH_UNSAFE({ message: `Blob pathname crosses a symbolic link: ${path}` })
       }
       if (stats.isFile() && stats.nlink > 1) {
-        throw blobErrorDiagnostics.BLOB_R0005({ message: `Blob pathname crosses a hard link: ${path}` })
+        throw blobErrorDiagnostics.BLOB_FS_PATH_UNSAFE({ message: `Blob pathname crosses a hard link: ${path}` })
       }
     }
     catch (error) {
@@ -626,7 +627,7 @@ export function createDriver(options: ResolvedFsBlobStoreConfig): BlobDriverAdap
               const partPath = resolve(dir, String(part.partNumber))
               await assertNoSymlinkPath(root, partPath)
               const input = await open(partPath, "r").catch((error: unknown) => {
-                if (isNotFound(error)) throw blobErrorDiagnostics.BLOB_R0032({ message: `Multipart upload ${uploadId} has no part ${part.partNumber}.` })
+                if (isNotFound(error)) throw blobErrorDiagnostics.BLOB_MULTIPART_UPLOAD_UNKNOWN({ message: `Multipart upload ${uploadId} has no part ${part.partNumber}.` })
                 throw error
               })
               const etag = createHash("sha1")
@@ -646,7 +647,7 @@ export function createDriver(options: ResolvedFsBlobStoreConfig): BlobDriverAdap
                 await input.close()
               }
               if (`"${etag.digest("hex")}"` !== part.etag) {
-                throw blobErrorDiagnostics.BLOB_R0032({ message: `Part ${part.partNumber} of multipart upload ${uploadId} does not match its etag.` })
+                throw blobErrorDiagnostics.BLOB_MULTIPART_UPLOAD_UNKNOWN({ message: `Part ${part.partNumber} of multipart upload ${uploadId} does not match its etag.` })
               }
             }
           }
@@ -690,6 +691,7 @@ export function createDriver(options: ResolvedFsBlobStoreConfig): BlobDriverAdap
 
   const driver: BlobDriverAdapter<ResolvedFsBlobStoreConfig> = {
     name: "fs",
+    capabilities: fsCapabilities,
     async checkHealth() {
       await assertNoSymlinkPath(root, root)
       const directory = await opendir(root).catch(ignoreNotFound)
@@ -725,11 +727,11 @@ export function createDriver(options: ResolvedFsBlobStoreConfig): BlobDriverAdap
         state = JSON.parse(await readFile(statePath, "utf8")) as FsMultipartState
       }
       catch (error) {
-        if (isNotFound(error)) throw blobErrorDiagnostics.BLOB_R0032({ message: `Unknown multipart upload: ${uploadId}` })
+        if (isNotFound(error)) throw blobErrorDiagnostics.BLOB_MULTIPART_UPLOAD_UNKNOWN({ message: `Unknown multipart upload: ${uploadId}` })
         throw error
       }
       if (state.pathname !== pathname) {
-        throw blobErrorDiagnostics.BLOB_R0032({ message: `Multipart upload ${uploadId} belongs to another pathname.` })
+        throw blobErrorDiagnostics.BLOB_MULTIPART_UPLOAD_UNKNOWN({ message: `Multipart upload ${uploadId} belongs to another pathname.` })
       }
       return multipartUpload(uploadId, state)
     },

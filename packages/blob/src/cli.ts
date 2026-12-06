@@ -57,7 +57,7 @@ interface ParsedBlobArgs {
   yes: boolean
 }
 
-const usageError = (message: string) => blobErrorDiagnostics.BLOB_R0029({ message })
+const usageError = (message: string) => blobErrorDiagnostics.BLOB_CLI_USAGE_INVALID({ message })
 
 const missingPathError = v.object({ code: v.picklist(["ENOENT", "ENOTDIR"]) })
 
@@ -157,7 +157,7 @@ function parseArgs(command: BlobCommand, args: readonly string[]): ParsedBlobArg
     }
     const store = readCliOptionValue(args, index, "store", usageError)
     if (store) {
-      if (!store.value.trim()) throw blobErrorDiagnostics.BLOB_R0029({ message: "--store needs a nonempty name." })
+      if (!store.value.trim()) throw blobErrorDiagnostics.BLOB_CLI_USAGE_INVALID({ message: "--store needs a nonempty name." })
       parsed.store = store.value
       index += store.consumed
       continue
@@ -174,22 +174,22 @@ function parseArgs(command: BlobCommand, args: readonly string[]): ParsedBlobArg
       break
     }
     if (matched) continue
-    if (arg.startsWith("-")) throw blobErrorDiagnostics.BLOB_R0029({ message: `Unknown option: ${arg}.` })
+    if (arg.startsWith("-")) throw blobErrorDiagnostics.BLOB_CLI_USAGE_INVALID({ message: `Unknown option: ${arg}.` })
     positionals.push(arg)
   }
   const expected = (command.pathname ? 1 : 0) + (command.file ? 1 : 0)
-  if (positionals.length > expected) throw blobErrorDiagnostics.BLOB_R0029({ message: `Unexpected argument: ${positionals[expected]}.` })
+  if (positionals.length > expected) throw blobErrorDiagnostics.BLOB_CLI_USAGE_INVALID({ message: `Unexpected argument: ${positionals[expected]}.` })
   if (command.pathname) parsed.pathname = positionals[0]
   if (command.file) parsed.file = positionals[1]
   if (parsed.help) return parsed
-  if (command.pathname && !parsed.pathname) throw blobErrorDiagnostics.BLOB_R0029({ message: "Missing pathname." })
-  if (command.file && !parsed.file) throw blobErrorDiagnostics.BLOB_R0029({ message: "Missing file." })
+  if (command.pathname && !parsed.pathname) throw blobErrorDiagnostics.BLOB_CLI_USAGE_INVALID({ message: "Missing pathname." })
+  if (command.file && !parsed.file) throw blobErrorDiagnostics.BLOB_CLI_USAGE_INVALID({ message: "Missing file." })
   if (parsed.limit !== undefined && parsed.limit > blobDevMaximumListLimit) {
-    throw blobErrorDiagnostics.BLOB_R0029({ message: `--limit must be at most ${blobDevMaximumListLimit}.` })
+    throw blobErrorDiagnostics.BLOB_CLI_USAGE_INVALID({ message: `--limit must be at most ${blobDevMaximumListLimit}.` })
   }
-  if (parsed.output !== undefined && !parsed.output.trim()) throw blobErrorDiagnostics.BLOB_R0029({ message: "--output needs a nonempty path." })
+  if (parsed.output !== undefined && !parsed.output.trim()) throw blobErrorDiagnostics.BLOB_CLI_USAGE_INVALID({ message: "--output needs a nonempty path." })
   if (command.name === "get" && parsed.json && !parsed.output) {
-    throw blobErrorDiagnostics.BLOB_R0029({ message: "--json needs --output, because stdout carries the file bytes otherwise." })
+    throw blobErrorDiagnostics.BLOB_CLI_USAGE_INVALID({ message: "--json needs --output, because stdout carries the file bytes otherwise." })
   }
   return parsed
 }

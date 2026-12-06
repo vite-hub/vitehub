@@ -83,11 +83,11 @@ describe("blob.delete({ prefix }) on fs", () => {
   it("rejects an empty or unsafe prefix before it lists anything", async () => {
     const storage = await fsStorage()
     await storage.put("a.txt", "x")
-    await expect(storage.delete({ prefix: "" })).rejects.toMatchObject({ code: "BLOB_R0034", status: 400 })
-    await expect(storage.delete({} as { prefix: string })).rejects.toMatchObject({ code: "BLOB_R0034" })
-    await expect(storage.delete({ prefix: "../a" })).rejects.toMatchObject({ code: "BLOB_R0034" })
+    expect((await storage.delete({ prefix: "" }))[0]).toMatchObject({ code: "BLOB_DELETE_PREFIX_EMPTY", status: 400 })
+    expect((await storage.delete({} as { prefix: string }))[0]).toMatchObject({ code: "BLOB_DELETE_PREFIX_EMPTY" })
+    await expect(storage.delete({ prefix: "../a" })).rejects.toMatchObject({ code: "BLOB_PATHNAME_INVALID" })
     for (const prefix of ["/", "///", "%2F"]) {
-      await expect(storage.delete({ prefix })).rejects.toMatchObject({ code: "BLOB_R0034", status: 400 })
+      expect((await storage.delete({ prefix }))[0]).toMatchObject({ code: "BLOB_DELETE_PREFIX_EMPTY", status: 400 })
     }
     expect(await pathnames(storage)).toEqual(["a.txt"])
   })

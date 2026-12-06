@@ -19,7 +19,7 @@ const R2_CREDENTIAL_ENV = {
 
 /**
  * An R2 HTTP credential. The binding does not use it, so the driver reads it only for HTTP access and signed URLs.
- * When the config read it from an env variable, only that variable is read, and a missing variable fails with `BLOB_R0044`.
+ * When the config read it from an env variable, only that variable is read, and a missing variable fails with `BLOB_RUNTIME_ENV_MISSING`.
  */
 export function r2Credential(options: ResolvedCloudflareR2BlobStoreConfig, option: keyof typeof R2_CREDENTIAL_ENV): string | undefined {
   const name = options.secretEnv?.[option]

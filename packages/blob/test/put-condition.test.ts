@@ -140,7 +140,7 @@ describe("put() with a condition on fs", () => {
 })
 
 describe("put() condition checks", () => {
-  it("throws BLOB_PUT_CONDITION_UNSUPPORTED for a driver without putIf", async () => {
+  it("returns BLOB_OPERATION_UNSUPPORTED for a driver without putIf", async () => {
     const driver: BlobDriverAdapter<object> = {
       name: "custom",
       options: {},
@@ -152,7 +152,7 @@ describe("put() condition checks", () => {
       put: vi.fn(),
     }
     const custom = createBlobStorage(driver, "default", { images: false })
-    await expect(custom.put("a.txt", "a", { overwrite: false })).rejects.toMatchObject({ code: "BLOB_PUT_CONDITION_UNSUPPORTED", message: expect.stringContaining("\"custom\"") })
+    expect((await custom.put("a.txt", "a", { overwrite: false }))[0]).toMatchObject({ code: "BLOB_OPERATION_UNSUPPORTED", data: { driver: "custom", operation: "createOnly" } })
     expect(driver.put).not.toHaveBeenCalled()
   })
 
@@ -239,9 +239,9 @@ describe("put() with a condition through files-sdk", () => {
     expect((await storage.put("a.txt", "a", { ifMatch: "current" }))[0]?.code).toBe("BLOB_OPERATION_FAILED")
   })
 
-  it("throws BLOB_PUT_CONDITION_UNSUPPORTED when the adapter cannot check the condition", async () => {
+  it("returns BLOB_OPERATION_UNSUPPORTED when the adapter cannot check the condition", async () => {
     const { storage, upload } = filesStorage({ create: false, replace: false })
-    await expect(storage.put("a.txt", "a", { overwrite: false })).rejects.toMatchObject({ code: "BLOB_PUT_CONDITION_UNSUPPORTED" })
+    expect((await storage.put("a.txt", "a", { overwrite: false }))[0]).toMatchObject({ code: "BLOB_OPERATION_UNSUPPORTED", data: { operation: "createOnly" } })
     expect(upload).not.toHaveBeenCalled()
   })
 })
