@@ -521,7 +521,7 @@ const share = defineOperation({
     if (typeof draft.url !== "string" || !draft.url) throw withStatus(contentErrorDiagnostics.CONTENT_PAGE_URL_MISSING({ document }), 409)
     const requestBase = requestSite(context.request)
     const configuredSite = content.seo?.site
-    const site = configuredSite === undefined ? requestBase : siteOrigin(configuredSite)
+    const site = requestBase ?? (configuredSite === undefined ? undefined : siteOrigin(configuredSite))
     if (site === undefined) throw withStatus(contentErrorDiagnostics.CONTENT_PAGE_URL_MISSING({ document, path: draft.url }), 409)
     return { url: siteDraftLink(site, { section: "content", collection: collection.name, id }) }
   }),

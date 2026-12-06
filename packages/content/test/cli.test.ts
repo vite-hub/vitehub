@@ -863,6 +863,7 @@ describe("Content operations", () => {
       workspace: await historyWorkspace(),
       authorize: ({ user }) => user?.id === "editor",
       collections: { posts: documents({ path: "posts/*.md", fields: { slug: z.string() }, url: "/blog/:slug" }) },
+      seo: { site: "https://www.example.com" },
       logger: false,
     })
     cleanup.push(() => content.dispose())

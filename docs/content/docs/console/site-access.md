@@ -99,7 +99,7 @@ The segment grants nothing, because the Console checks the person and the team w
 | Development server | Every visitor. |
 | Production | Members of the Console team that Site access signed in: the `console` role. |
 
-An app with Content also gets a **Content** tool for the same people: a tab with **Draft** and **Published**. A page link with `?vitehub=content` shows the tool to every visitor, and the Console checks the person before it shows a draft. A share link, `/_vitehub/site?kind=preview&section=content&collection=…&id=…`, makes the Console sign the preview at once for a member who is signed in, with no intent cookie and no Console page. See [Draft and Published on the page](/docs/content/preview#draft-and-published-on-the-page).
+An app with Content also gets a **Content** tool for the same people: a switch with **Draft** and **Published** in the pill. A page link with `?vitehub=content` shows the tool to every visitor, and the Console checks the person before it shows a draft. A share link, `/_vitehub/site?kind=preview&section=content&collection=…&id=…`, makes the Console sign the preview at once for a member who is signed in, with no intent cookie and no Console page. See [Draft and Published on the page](/docs/content/preview#draft-and-published-on-the-page).
 
 The pill shows only when the page has a hint: `?vitehub` in the URL, the `vitehub-tools=1` cookie of an earlier visit, or a new site cookie or app Auth session. Without Auth on a development server, open a page with `?vitehub` once. A page on `http:` with a non-loopback host, such as a LAN address, has no **Console** segment, because the Console cannot open that URL.
 

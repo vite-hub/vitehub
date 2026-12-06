@@ -114,12 +114,12 @@ async function visitApp(cookie: string | undefined, project?: string) {
   return { response, appState, location: response.headers.get("location") ?? "" }
 }
 
-async function verifyAt(project: LinkedConsoleProject, location: string, appState: string) {
+async function verifyAt(project: LinkedConsoleProject, location: string, appState: string, kind: "site" | "preview" = "site") {
   const url = new URL(location)
   expect(`${url.origin}${url.pathname}`).toBe("https://app.example.com/portal/_vitehub/site")
   const keys = readConsolePublicKeys({ [project.keyVariable]: project.publicKey })
   if (!(keys instanceof Map)) throw new Error(keys.message)
-  return await verifySiteToken({ token: url.searchParams.get("token")!, keys, origin: "https://app.example.com/portal", state: appState })
+  return await verifySiteToken({ token: url.searchParams.get("token")!, keys, origin: "https://app.example.com/portal", state: appState, kinds: [kind] })
 }
 
 describe("Site access in the Console", () => {
@@ -635,6 +635,47 @@ describe("Impersonation and Content preview in the Console", () => {
       const response = await visit.fetch(new Request(`${consoleOrigin}/visit?${query}`))
       return { response, appState, intent, location: response.headers.get("location") ?? "" }
     }
+
+    async function addProject(kind: "site" | "signed") {
+      const { client, project } = await setup()
+      const now = Date.now()
+      await client.execute({ sql: "insert into organization (id, name, slug, created_at) values (?, ?, ?, ?)", args: ["t-other", "Other team", "t-other", now] })
+      await client.execute({ sql: "insert into member (id, organization_id, user_id, role, created_at) values (?, ?, ?, ?, ?)", args: ["m2", "t-other", "u-ada", "owner", now] })
+      const store = createConsoleProjectStore(state.db as ConsoleDatabase, consoleSecret, "t-other")
+      const input = { url: appUrl, createdBy: "u-ada" }
+      const other = (await (kind === "site" ? store.registerSite(input) : store.create(input)))!
+      await client.execute({ sql: "update console_projects set created_at = 0 where id = ?", args: [other.id] })
+      state.user = { id: "u-ada" }
+      app.answer = { ok: true, value: { path: "/blog/hello" } }
+      return { project, other }
+    }
+
+    it("skips a Hosted Comments registration unless the link pins it", async () => {
+      const { project, other } = await addProject("site")
+      expect((await draftVisit(appUrl, { project: other.id })).response.status).toBe(404)
+      expect(app.calls).toEqual([])
+      const { location, appState } = await draftVisit(appUrl)
+      expect(await verifyAt(project, location, appState, "preview")).toMatchObject({ ok: true, claims: { target } })
+      expect(app.calls).toEqual([{ operation: "documents.preview", user: "u-ada" }])
+    })
+
+    it("tries another registration only after a signing failure on an unpinned link", async () => {
+      const { project, other } = await addProject("signed")
+      const fetchApp = vi.mocked(fetch)
+      const stale = () => Promise.resolve(Response.json({ code: "CONSOLE_KEY_UNKNOWN", message: "Key no longer installed." }, { status: 401 }))
+      fetchApp.mockImplementationOnce(stale)
+      expect((await draftVisit(appUrl, { project: other.id })).response.status).toBe(401)
+      expect(fetchApp).toHaveBeenCalledTimes(1)
+
+      fetchApp.mockImplementationOnce(stale)
+      const { location, appState } = await draftVisit(appUrl)
+      expect(await verifyAt(project, location, appState, "preview")).toMatchObject({ ok: true, claims: { target } })
+      expect(fetchApp).toHaveBeenCalledTimes(3)
+
+      app.answer = { ok: false, code: "CONSOLE_ACCESS_DENIED", message: "No draft access.", status: 403 }
+      expect((await draftVisit(appUrl)).response.status).toBe(403)
+      expect(fetchApp).toHaveBeenCalledTimes(4)
+    })
 
     it("signs the preview token for a signed-in member in one answer, with no intent cookie", async () => {
       const { project } = await setup()

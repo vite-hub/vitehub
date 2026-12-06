@@ -145,6 +145,7 @@ interface SiteActionRefusal {
   status: number
   code: string
   message: string
+  retryProject?: boolean
 }
 
 const siteActionShapes = "Send { \"kind\": \"impersonate\", \"target\": { \"action\": \"start\", \"userId\": \"…\" } }, { \"kind\": \"impersonate\", \"target\": { \"action\": \"stop\" } }, or { \"kind\": \"preview\", \"target\": { \"section\": \"…\", \"collection\": \"…\", \"id\": \"…\" } }."
@@ -154,7 +155,12 @@ async function siteActionPath(caller: ConsoleTeamCaller, projectId: string, kind
   if (!action) return { status: 400, code: "CONSOLE_SITE_ACTION_INVALID", message: siteActionShapes }
   const result = await callProjectOperation(caller, projectId, action.operation, action.input)
   if (!result) return { status: 404, code: "CONSOLE_PROJECT_NOT_FOUND", message: "There is no such project, or VITEHUB_CONSOLE_SECRET changed since it was linked." }
-  if (!result.ok) return { status: result.status >= 500 ? 502 : result.status, code: result.error.code ?? "CONSOLE_SITE_FORBIDDEN", message: `The app refused it: ${result.error.message}` }
+  if (!result.ok) return {
+    status: result.status >= 500 ? 502 : result.status,
+    code: result.error.code ?? "CONSOLE_SITE_FORBIDDEN",
+    message: `The app refused it: ${result.error.message}`,
+    retryProject: result.status === 401 && (result.error.code === "CONSOLE_KEY_UNKNOWN" || result.error.code === "CONSOLE_SIGNATURE_INVALID"),
+  }
   const path = field(result.value, "path")
   if (typeof path !== "string" || !isSitePath(path)) return { status: 502, code: "CONSOLE_SITE_ACTION_INVALID", message: `The app answered ${action.operation} without { "path": "/…" }.` }
   return { path }
@@ -190,20 +196,23 @@ async function intentVisit(request: Request, user: { id: string, name?: unknown,
     ? await db.select({ id: consoleProjects.id, teamId: consoleProjects.teamId, url: consoleProjects.url }).from(consoleProjects).where(eq(consoleProjects.id, intent.project)).limit(1)
     : []
   if (!project || project.url !== visit.app) return linkProblem(400, "This link from the Console is for another app. Start again from the Console.", headers)
-  return signedActionVisit(user, project, intent, visit, headers)
+  const person = await siteMember(db, project, user.id)
+  if (!person) return linkProblem(403, "Only members of the team open the site from the Console.", headers)
+  return (await signedActionVisit(user, project, person, intent, visit, headers)).response
 }
 
-async function signedActionVisit(user: { id: string, name?: unknown, email?: unknown, emailVerified?: unknown }, project: { id: string, teamId: string }, action: { kind: ConsoleSiteIntent["kind"], target: SiteTokenTarget }, visit: { state: string, id: string }, headers: Headers): Promise<Response> {
-  const person = await siteMember(useDatabase("default").db, project, user.id)
-  const caller = person ? await consoleTeamCaller(consoleCallerUser(user), project.teamId) : undefined
-  if (!person || !caller || caller instanceof Response) return linkProblem(403, "Only members of the team open the site from the Console.", headers)
-  const allowed = await siteActionPath(caller, project.id, action.kind, action.target)
-  if (!("path" in allowed)) return linkProblem(allowed.status, `${allowed.message} (${allowed.code})`, headers)
+async function signedActionVisit(user: { id: string, name?: unknown, email?: unknown, emailVerified?: unknown }, project: { id: string, teamId: string }, person: ConsoleSitePerson, action: { kind: ConsoleSiteIntent["kind"], target: SiteTokenTarget }, visit: { state: string, id: string }, headers = new Headers()): Promise<{ response: Response, retryProject?: boolean }> {
+  const caller = await consoleTeamCaller(consoleCallerUser(user), project.teamId)
+  if (!caller || caller instanceof Response) return { response: linkProblem(403, "Only members of the team open the site from the Console.", headers) }
   const target = await caller.projects.target(project.id)
-  if (!target) return linkProblem(404, "There is no such project, or VITEHUB_CONSOLE_SECRET changed since it was linked.", headers)
+  if (!target) return { response: linkProblem(404, "There is no such project, or VITEHUB_CONSOLE_SECRET changed since it was linked.", headers), retryProject: true }
+  const allowed = await siteActionPath(caller, project.id, action.kind, action.target)
+  if (!("path" in allowed)) return {
+    response: linkProblem(allowed.status, `${allowed.message} (${allowed.code})`, headers),
+    retryProject: allowed.retryProject === true,
+  }
   const location = await signedLocation({ project: target.project, key: target.key, person, roles: [], state: visit.state, path: allowed.path, kind: action.kind, target: action.target, intent: visit.id })
-  if (location instanceof Response) return location
-  return seeOther(location, headers)
+  return { response: location instanceof Response ? location : seeOther(location, headers) }
 }
 
 function previewConsolePath(target: SiteTokenTarget): string {
@@ -213,12 +222,17 @@ function previewConsolePath(target: SiteTokenTarget): string {
 async function previewVisit(user: { id: string, name?: unknown, email?: unknown, emailVerified?: unknown } | null, visit: { app: string, state: string, only: string | null, id: string, target: SiteTokenTarget }): Promise<Response> {
   if (!user) return seeOther(`/open?${new URLSearchParams({ project: visit.app, path: previewConsolePath(visit.target), ...(visit.only ? { app: visit.only } : {}) })}`)
   const db = useDatabase("default").db
-  const projects = (await db.select({ id: consoleProjects.id, teamId: consoleProjects.teamId }).from(consoleProjects).where(eq(consoleProjects.url, visit.app)))
+  const projects = (await db.select({ id: consoleProjects.id, teamId: consoleProjects.teamId }).from(consoleProjects).where(eq(consoleProjects.url, visit.app)).orderBy(consoleProjects.createdAt, consoleProjects.id))
     .filter(project => !visit.only || project.id === visit.only)
+  let unavailable: Response | undefined
   for (const project of projects) {
-    if (await siteMember(db, project, user.id)) return signedActionVisit(user, project, { kind: "preview", target: visit.target }, visit, new Headers())
+    const person = await siteMember(db, project, user.id)
+    if (!person) continue
+    const { response, retryProject } = await signedActionVisit(user, project, person, { kind: "preview", target: visit.target }, visit)
+    if (visit.only || !retryProject) return response
+    unavailable ??= response
   }
-  return linkProblem(403, "Only members of the team open the site from the Console.")
+  return unavailable ?? linkProblem(403, "Only members of the team open the site from the Console.")
 }
 
 export const siteVisitRoute = withAnonymousAuthorization(() => true, async (request: Request, authorization) => {

@@ -281,6 +281,25 @@ describe("loadViteHubPageTools", () => {
     pill()
   })
 
+  it("shows the notices of the tools on the pill, and removes them when the tools stop", async () => {
+    page("/?vitehub")
+    session({ tools: [comments, consoleTool] })
+    const { load, started } = modules()
+    await loadViteHubPageTools({ load })
+    const { element, exit } = pill()
+    const mark = element.shadowRoot!.querySelector<HTMLButtonElement>("button.mark")!
+    started[0]!.notice("This page shows a draft")
+    expect(element.getAttribute("notice")).toBe("This page shows a draft")
+    expect(mark.getAttribute("aria-label")).toBe("Hide ViteHub tools. This page shows a draft")
+    started[1]!.notice("2 comments wait")
+    expect(element.getAttribute("notice")).toBe("This page shows a draft. 2 comments wait")
+    started[0]!.notice(undefined)
+    expect(element.getAttribute("notice")).toBe("2 comments wait")
+    exit.click()
+    await exited()
+    expect(element.hasAttribute("notice")).toBe(false)
+  })
+
   it("gives a tool a tab outside the bar's clip, and removes it when the tools stop", async () => {
     page("/?vitehub")
     session({ tools: [consoleTool] })
