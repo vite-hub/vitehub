@@ -75,6 +75,25 @@ describe("receive()", () => {
     expect(error?.code).toBe("CHANNEL_INVALID_RECEIVE")
   })
 
+  it.each([false, true])("rejects non-JSON data before claiming the ID (Queue: %s)", async (queued) => {
+    const paid = vi.fn<ChannelHandler>()
+    const enqueue = vi.fn(async (_job: ChannelEventJob) => undefined)
+    const id = crypto.randomUUID()
+    const definition = defineChannel({
+      adapter: { kind: "billing", receive: (createdAt: Date | string) => ({ name: "paid", id, data: { createdAt } }) },
+      on: { paid },
+    })
+    setChannelRuntimeRegistry({ billing: async () => ({ default: definition }) }, undefined, queued ? { enqueue } : {})
+    const channel = useChannel("billing" as string)
+    const [error] = await channel.receive(new Date())
+
+    expect(error?.code).toBe("CHANNEL_INVALID_RECEIVE")
+    expect(enqueue).not.toHaveBeenCalled()
+    expect(paid).not.toHaveBeenCalled()
+    const [, receipt] = await channel.receive("2026-01-01")
+    expect(receipt?.status).toBe(queued ? "queued" : "handled")
+  })
+
   it("frees the event id when the handler throws, so the next receive runs it again", async () => {
     let calls = 0
     const channel = createChannel("bluesky", firehose(() => {
