@@ -61,7 +61,7 @@ Use [Comments](/docs/comments) for public or team threads pinned to a page. Use 
 
 ::product-features
   :::product-feature-item{title="Spam guard by default" icon="i-lucide-shield" to="/docs/forms/protect#the-checks-in-order"}
-  The default guard checks method, content type, origin, body size, and the honeypot field. It limits each address to five messages per minute. Counts live in memory without Rate Limit KV.
+  The default guard checks method, content type, origin, body size, and the honeypot field. It limits each address to five messages per minute. Counts live in the Database, or in memory without one.
   :::
 
   :::product-feature-item{title="Standard Schema validation" icon="i-lucide-check-circle" to="/docs/forms/configure#write-the-schema"}
