@@ -45,7 +45,7 @@ export const workflowErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     WORKFLOW_OPERATION_FAILED: {
       why: "The Workflow operation failed.",
-      fix: "Read `error.cause` for the error of the Workflow runtime. Check the Workflow handler and the provider, then retry.",
+      fix: "Read `error.cause` for the error of the Workflow runtime. Check the `run` function of the Workflow and the provider, then retry.",
     },
     WORKFLOW_OPERATION_UNSUPPORTED: {
       why: ({ note, operation, provider }: { note?: string, operation: string, provider: string }) => note === undefined
@@ -136,7 +136,7 @@ export const workflowErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     WORKFLOW_CONCURRENCY_BINDING_MISSING: {
       why: ({ name }: { name: string }) => `[vitehub] The Workflow ${JSON.stringify(name)} sets \`concurrency\`, but the Worker has no \`VITEHUB_WORKFLOW_CONCURRENCY\` Durable Object binding to count its runs. The build adds the binding when it reads \`concurrency\` as a number in the \`defineWorkflow()\` call.`,
-      fix: "Write `concurrency` as a number literal in the object that the Workflow file passes to `defineWorkflow()`, such as `defineWorkflow({ concurrency: 3, handler })`, and build again.",
+      fix: "Write `concurrency` as a number literal in the object that the Workflow file passes to `defineWorkflow()`, such as `defineWorkflow({ concurrency: 3, async run(event, step) { ... } })`, and build again.",
     },
     WORKFLOW_CONCURRENCY_INVALID: {
       why: ({ value }: { value: string }) => `[vitehub] \`defineWorkflow()\` received \`concurrency: ${value}\`. It must be a whole number of 1 or more.`,
@@ -315,7 +315,7 @@ export const workflowErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     WORKFLOW_VERCEL_RUN_UNSUPPORTED: {
       why: ({ file, reason }: { file: string, reason: string }) => `[vitehub] ${file}: ${reason}`,
-      fix: "On Vercel, the build moves `run` and each `step.do()` callback into Workflow DevKit functions. Write `run` in the `defineWorkflow()` object, call `step.do(name, options?, callback)` directly in `run`, write the options as an object literal with a whole number `retries.limit`, write each callback inline or import it, and call `step` methods only in `run`.",
+      fix: "On Vercel, the build moves `run` and each `step.do()` callback into Workflow DevKit functions. Write `run` in the `defineWorkflow()` object, call `step.do(name, options?, callback)` directly in `run`, write the options as an object literal without spread, with a whole number `retries.limit`, write each callback inline or import it, use `step` only to call its methods in `run`, and do not pass it to a function or save it in a variable.",
       data: ({ file, reason }: { file: string, reason: string }) => ({ file, reason }),
     },
   },

@@ -215,12 +215,31 @@ function declaredNames(run: FunctionNode): Set<string> {
   return names
 }
 
+function hasSpread(object: ESTree.ObjectExpression): boolean {
+  return object.properties.some(property => property.type === "SpreadElement")
+}
+
+function assertStepUsedOnlyForCalls(body: Node, stepName: string, file: string): void {
+  const called = new Set<Node>()
+  walk(body, (node) => {
+    if (node.type === "CallExpression" && node.callee.type === "MemberExpression" && !node.callee.computed && node.callee.property.type === "Identifier") called.add(node.callee.object)
+  })
+  walk(body, (node, parent) => {
+    if (node.type !== "Identifier" || node.name !== stepName || called.has(node)) return
+    if (parent?.type === "MemberExpression" && parent.property === node && !parent.computed) return
+    if (parent?.type === "Property" && parent.key === node && !parent.computed && !parent.shorthand) return
+    throw fail(file, `Use \`${stepName}\` only to call its methods in \`run\`, such as \`${stepName}.do(name, callback)\` or \`${stepName}.sleep(name, duration)\`. Do not pass it to a function, save it in a variable, or read a method without calling it. The build cannot move such a call to a step.`)
+  })
+}
+
 function readMaxRetries(file: string, step: string, options: Expression | undefined): number {
   if (options === undefined) return defaultRetryLimit
   if (options.type !== "ObjectExpression") throw fail(file, `Write the options of step.do(${step}) as an object literal. The build reads \`retries.limit\` from it.`)
+  if (hasSpread(options)) throw fail(file, `Do not spread into the options of step.do(${step}). Write \`retries\` and \`timeout\` in the object literal, because the build reads \`retries.limit\` from it.`)
   const retries = findProperty(options, "retries")
   if (retries === undefined) return defaultRetryLimit
   if (retries.value?.type !== "ObjectExpression") throw fail(file, `Write \`retries\` of step.do(${step}) as an object literal. The build reads \`retries.limit\` from it.`)
+  if (hasSpread(retries.value)) throw fail(file, `Do not spread into \`retries\` of step.do(${step}). Write \`limit\`, \`delay\` and \`backoff\` in the object literal, because the build reads \`retries.limit\` from it.`)
   const limit = findProperty(retries.value, "limit")
   if (limit === undefined) return defaultRetryLimit
   const value = limit.value === undefined ? undefined : staticValue(limit.value)
@@ -247,6 +266,7 @@ export function checkWorkflowSource(source: string, file: string): CheckedWorkfl
   const runNames = declaredNames(run)
   const steps: WorkflowStepCall[] = []
   if (stepParam && run.body) {
+    assertStepUsedOnlyForCalls(run.body, stepParam.name, file)
     walk(run.body, (node) => {
       if (node.type !== "CallExpression" || node.callee.type !== "MemberExpression" || node.callee.computed) return
       const { object, property: method } = node.callee

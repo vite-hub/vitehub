@@ -36,6 +36,20 @@ export default defineWorkflow({
 })
 `
 
+function workflowWith(body: string, head = ""): string {
+  return `import { defineWorkflow } from "@vite-hub/workflow"
+
+${head}
+export default defineWorkflow({
+  async run(event, step) {
+${body}
+  },
+})
+`
+}
+
+const file = "/app/server/workflows/billing.ts"
+
 const roots: string[] = []
 
 afterAll(async () => {
@@ -57,6 +71,39 @@ describe("checkWorkflowSource", () => {
 
   it("rejects a destructured step", () => {
     expect(() => checkWorkflowSource(destructuredStep, "/app/server/workflows/billing.ts")).toThrow(expect.objectContaining({ code: "WORKFLOW_VERCEL_RUN_UNSUPPORTED" }))
+  })
+})
+
+describe("checkWorkflowSource step use", () => {
+  it.each([
+    ["passes step to a function", workflowWith("    return await notify(step)", "declare function notify(step: unknown): Promise<void>")],
+    ["saves step in a variable", workflowWith("    const s = step\n    return await s.do(\"charge\", async () => 1)")],
+    ["reads a method without a call", workflowWith("    const run = step.do\n    return await run(\"charge\", async () => 1)")],
+    ["calls a method by a computed key", workflowWith("    return await step[\"do\"](\"charge\", async () => 1)")],
+  ])("rejects a run that %s", (_name, source) => {
+    expect(() => checkWorkflowSource(source, file)).toThrow(expect.objectContaining({ code: "WORKFLOW_VERCEL_RUN_UNSUPPORTED", data: expect.objectContaining({ reason: expect.stringContaining("only to call its methods") }) }))
+  })
+
+  it("accepts step method calls and a property that is named step", () => {
+    const source = workflowWith("    await step.sleep(\"pause\", \"1m\")\n    const row = { step: 1 }\n    return await step.do(\"charge\", async () => row.step)")
+    expect(checkWorkflowSource(source, file).steps).toHaveLength(1)
+  })
+})
+
+describe("checkWorkflowSource step options", () => {
+  it.each([
+    ["spreads into the options", "const shared = { timeout: \"1m\" }", "{ ...shared, retries: { limit: 2 } }", "Do not spread into the options"],
+    ["spreads into retries", "const shared = { delay: \"1s\" }", "{ retries: { ...shared, limit: 2 } }", "Do not spread into `retries`"],
+    ["passes options by name", "const options = { retries: { limit: 2 } }", "options", "object literal"],
+    ["passes retries by name", "const retries = { limit: 2 }", "{ retries }", "`retries` of step.do"],
+  ])("rejects a step that %s", (_name, head, options, message) => {
+    const source = workflowWith(`    return await step.do("charge", ${options}, async () => 1)`, head)
+    expect(() => checkWorkflowSource(source, file)).toThrow(expect.objectContaining({ code: "WORKFLOW_VERCEL_RUN_UNSUPPORTED", data: expect.objectContaining({ reason: expect.stringContaining(message) }) }))
+  })
+
+  it("reads the limit from literal options", () => {
+    const source = workflowWith("    return await step.do(\"charge\", { timeout: \"1m\", retries: { limit: 5 } }, async () => 1)")
+    expect(checkWorkflowSource(source, file).steps[0]?.maxRetries).toBe(5)
   })
 })
 
