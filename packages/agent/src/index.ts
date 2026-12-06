@@ -3904,10 +3904,9 @@ function createWorkflowAgentInvocationController<CALL_OPTIONS, TOutput>(
   }
   const controllerOptions: BackedAgentInvocationOptions<TOutput | Response> = {
     cancel: async () => {
-      // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
       const [error, cancelled] = await handle.cancel(run.id)
       if (error) throw error
-      const snapshot = agentInvocationSnapshotFromWorkflow(cancelled as AgentWorkflowRun<TOutput>)
+      const snapshot = agentInvocationSnapshotFromWorkflow<TOutput>(cancelled)
       return await reconcileJournal(snapshot)
     },
     errorOutcome: workflowOperationOutcome,
@@ -3915,8 +3914,7 @@ function createWorkflowAgentInvocationController<CALL_OPTIONS, TOutput>(
     inspect: async () => {
       const [error, found] = await handle.get(run.id)
       if (error) throw error
-      // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-      return await reconcileJournal(agentInvocationSnapshotFromWorkflow(found as AgentWorkflowRun<TOutput>))
+      return await reconcileJournal(agentInvocationSnapshotFromWorkflow<TOutput>(found))
     },
     result: Promise.resolve(run),
   }

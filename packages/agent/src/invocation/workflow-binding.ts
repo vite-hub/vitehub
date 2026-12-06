@@ -14,7 +14,7 @@ import { agentParentNames } from "../internal/agent-definition-identity.ts"
 import { isRuntimeObject } from "../internal/runtime-type.ts"
 import { cloneWorkflowJsonValue, workflowBytesToBase64 } from "../internal/workflow-portability.ts"
 import { agentChannelDeliveryWorkflowContextKey, isAgentChannelDeliveryWorkflowBinding } from "../internal/channel-delivery.ts"
-import type { AgentInvocationSnapshot } from "../agent-invocation.ts"
+import type { AgentInvocationSnapshot, AgentInvocationStatus } from "../agent-invocation.ts"
 import type { ParsedAgentMessageMetaState } from "../internal/message-meta.ts"
 import { retainedUserMessages } from "../internal/input-attachments.ts"
 import { type Message, materializeMessageAttachmentData, isAttachmentPart, isAttachmentBlob, isArrayBufferValue, isUint8ArrayValue } from "../messages.ts"
@@ -64,7 +64,7 @@ export interface AgentWorkflowRun<TOutput = unknown> {
   payload?: unknown
   driver: string
   result?: TOutput
-  status: "cancelled" | "completed" | "failed" | "queued" | "running" | "unknown"
+  status: "cancelled" | "completed" | "failed" | "paused" | "queued" | "running" | "unknown" | "waiting"
 }
 export type AgentWorkflowOutput<TOutput> = TOutput extends Response ? AgentRunResult : TOutput | AgentRunResult
 export const agentWorkflowNames: Set<string> = new Set<string>()
@@ -232,19 +232,27 @@ export function defaultAgentWorkflowRuntime(): DefaultAgentWorkflowRuntimeBindin
   return { discoveryDefault: true, kind: "workflow" }
 }
 
+/** A run that waits for an event or is paused still lives, so the invocation is `running`. */
+function agentInvocationStatusFromWorkflow(status: AgentWorkflowRun["status"]): AgentInvocationStatus | undefined {
+  switch (status) {
+    case "queued": return "pending"
+    case "paused":
+    case "waiting": return "running"
+    case "unknown": return undefined
+    default: return status
+  }
+}
+
 export function agentInvocationSnapshotFromWorkflow<TOutput>(
-  run: AgentWorkflowRun<TOutput>,
+  run: AgentWorkflowRun<unknown>,
 ): AgentInvocationSnapshot<TOutput> | undefined {
-  const status = run.status === "queued"
-    ? "pending"
-    : run.status === "unknown"
-      ? undefined
-      : run.status
+  const status = agentInvocationStatusFromWorkflow(run.status)
   if (!status) return undefined
   return {
     ...(run.status === "failed" && run.error !== undefined ? { error: run.error } : {}),
     id: run.id,
-    ...(run.result !== undefined ? { output: run.result } : {}),
+    // SAFETY: The Agent workflow returns its output as `TOutput`. The run view types it as the JSON value of it.
+    ...(run.result !== undefined ? { output: run.result as TOutput } : {}),
     status,
   }
 }
