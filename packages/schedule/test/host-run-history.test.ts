@@ -6,7 +6,10 @@ import { afterEach, describe, expect, it } from "vitest"
 
 import { createScheduleNitroConfig } from "../src/vite.ts"
 
-type InternalOptions = Parameters<typeof createScheduleNitroConfig>[0]
+type InternalOptions = NonNullable<Parameters<typeof createScheduleNitroConfig>[0]> & {
+  memoryProcessStores?: boolean
+  runDatabase?: { from: string, name: string }
+}
 
 const roots: string[] = []
 const runDatabase = { from: "@vite-hub/database", name: "default" }
