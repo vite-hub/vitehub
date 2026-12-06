@@ -54,21 +54,23 @@ it("rejects an extra options argument", () => {
 
 it("types Queue error codes", () => {
   expectTypeOf<QueueErrorCode>().toEqualTypeOf<
+    | "QUEUE_IDEMPOTENCY_NEEDS_DATABASE"
     | "QUEUE_PROVIDER_FAILED"
     | "QUEUE_PROVIDER_INVALID_RESPONSE"
     | "QUEUE_TRANSACTION_DATABASE_MISMATCH"
     | "QUEUE_UNSUPPORTED_OPTION"
     | "RUNTIME_DURATION_INVALID"
   >()
-  expectTypeOf<CloudflareQueueErrorCode>().toEqualTypeOf<"QUEUE_PROVIDER_FAILED" | "QUEUE_UNSUPPORTED_OPTION" | "RUNTIME_DURATION_INVALID">()
-  expectTypeOf<VercelQueueErrorCode>().toEqualTypeOf<Exclude<QueueErrorCode, "QUEUE_TRANSACTION_DATABASE_MISMATCH">>()
+  expectTypeOf<CloudflareQueueErrorCode>().toEqualTypeOf<"QUEUE_IDEMPOTENCY_NEEDS_DATABASE" | "QUEUE_PROVIDER_FAILED" | "QUEUE_UNSUPPORTED_OPTION" | "RUNTIME_DURATION_INVALID">()
+  expectTypeOf<VercelQueueErrorCode>().toEqualTypeOf<Exclude<QueueErrorCode, "QUEUE_IDEMPOTENCY_NEEDS_DATABASE" | "QUEUE_TRANSACTION_DATABASE_MISMATCH">>()
 })
 
 it("types the codes of each method", () => {
   expectTypeOf(sendQueue<"welcome">).returns.toEqualTypeOf<Promise<Result<QueueSendResult, QueueErrorCode>>>()
   expectTypeOf(dynamicQueue.send).returns.toEqualTypeOf<Promise<Result<QueueSendResult, QueueErrorCode>>>()
-  expectTypeOf<CloudflareQueueClient["send"]>().returns.toEqualTypeOf<Promise<Result<QueueSendResult, "QUEUE_PROVIDER_FAILED" | "QUEUE_UNSUPPORTED_OPTION" | "RUNTIME_DURATION_INVALID">>>()
+  expectTypeOf<CloudflareQueueClient["send"]>().returns.toEqualTypeOf<Promise<Result<QueueSendResult, CloudflareQueueErrorCode>>>()
   expectTypeOf<CloudflareQueueClient["sendBatch"]>().returns.toEqualTypeOf<Promise<Result<QueueSendResult[], "QUEUE_PROVIDER_FAILED" | "QUEUE_UNSUPPORTED_OPTION" | "RUNTIME_DURATION_INVALID">>>()
+  expectTypeOf<{ idempotencyKey: string }>().not.toMatchTypeOf<NonNullable<Parameters<CloudflareQueueClient["sendBatch"]>[1]>>()
   expectTypeOf<VercelQueueClient["send"]>().returns.toEqualTypeOf<Promise<Result<QueueSendResult, "QUEUE_PROVIDER_FAILED" | "QUEUE_PROVIDER_INVALID_RESPONSE" | "QUEUE_UNSUPPORTED_OPTION" | "RUNTIME_DURATION_INVALID">>>()
   expectTypeOf(deferQueue<"welcome">).returns.toEqualTypeOf<void>()
 })
@@ -88,7 +90,7 @@ it("narrows Queue results by the error element", async () => {
   if (client.provider === "cloudflare") {
     const [sendError] = await client.send({ email: "ada@example.test" })
     if (sendError) {
-      expectTypeOf(sendError.code).toEqualTypeOf<"QUEUE_PROVIDER_FAILED" | "QUEUE_UNSUPPORTED_OPTION" | "RUNTIME_DURATION_INVALID">()
+      expectTypeOf(sendError.code).toEqualTypeOf<CloudflareQueueErrorCode>()
       // @ts-expect-error A Cloudflare send never returns an invalid provider response.
       void (sendError.code === "QUEUE_PROVIDER_INVALID_RESPONSE")
     }

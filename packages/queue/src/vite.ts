@@ -82,7 +82,10 @@ const mergeNoExternal = createNoExternalAddition(queuePackageName)
 const databaseVitePluginName = "@vite-hub/database/vite"
 
 interface DatabaseVitePlugin {
-  api?: { getConfig?: () => { databases: Record<string, { dialect?: string } | undefined> } | undefined }
+  api?: {
+    getConfig?: () => { databases: Record<string, { dialect?: string } | undefined> } | undefined
+    whenConfigResolved?: () => Promise<void> | undefined
+  }
 }
 
 function findDatabasePlugin(plugins: readonly PluginOption[] | undefined): DatabaseVitePlugin | undefined {
@@ -313,7 +316,7 @@ export function hubQueue(options?: QueueOptions, internalOptions: QueueVitePlugi
   }
   let databasePlugin: DatabaseVitePlugin | undefined
   let postgresDatabase = false
-  const database = () => ({ import: internalOptions.databaseImport, postgres: postgresDatabase })
+  const database = () => ({ default: databasePlugin?.api?.getConfig?.()?.databases.default !== undefined, import: internalOptions.databaseImport, postgres: postgresDatabase })
   let generatedOwner: ViteHubGeneratedOwner = "app"
   const nodeWrites = new Map<string, {
     cloudflareQueues: boolean
@@ -448,6 +451,7 @@ export function hubQueue(options?: QueueOptions, internalOptions: QueueVitePlugi
       const nitro = await mergeNitroConfig(config, configuredNitro, queue, outputRoot, configuredDefinitions)
       ;(config as { nitro?: unknown }).nitro = nitro
       databasePlugin = findDatabasePlugin(config.plugins) ?? databasePlugin
+      await databasePlugin?.api?.whenConfigResolved?.()
       const host = resolveQueueHost(config, nitro)
       postgresDatabase = host === "node" && hasPostgresDefaultDatabase(databasePlugin)
       hosting = resolveQueueHosting(queue, host, postgresDatabase)

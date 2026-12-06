@@ -77,12 +77,15 @@
     "pathe": "catalog:unjs"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "catalog:database",
     "@types/node": "catalog:tooling",
     "@vercel/functions": "catalog:vercel",
     "@vercel/queue": "catalog:vercel",
     "@vite-hub/database": "workspace:*",
     "@vite-hub/internal": "workspace:*",
+    "drizzle-orm": "catalog:database",
     "fast-check": "catalog:tooling",
+    "miniflare": "4.20260730.0",
     "postgres": "catalog:database",
     "publint": "catalog:tooling",
     "typescript": "catalog:tooling",

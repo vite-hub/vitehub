@@ -164,6 +164,9 @@ describe("cloudflare queue runtime", () => {
     }, undefined]
     await expect(client.send({ id: 1 }, { region: "weur" })).resolves.toMatchObject(unsupportedRegion)
     await expect(client.sendBatch([{ body: { id: 2 } }], { region: "weur" })).resolves.toMatchObject(unsupportedRegion)
+    const unsupportedKey = [{ code: "QUEUE_UNSUPPORTED_OPTION", why: "The cloudflare queue provider does not support the enqueue option `idempotencyKey`." }, undefined]
+    await expect(client.sendBatch([{ body: {} }], { idempotencyKey: "once" } as never)).resolves.toMatchObject(unsupportedKey)
+    await expect(client.sendBatch([{ body: {}, idempotencyKey: "once" } as never])).resolves.toMatchObject(unsupportedKey)
     expect(send).not.toHaveBeenCalled()
     expect(sendBatch).not.toHaveBeenCalled()
 
