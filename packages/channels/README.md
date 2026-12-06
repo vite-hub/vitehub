@@ -163,7 +163,11 @@ export default defineChannel({
 
 ```ts fragment
 const [error, received] = await useChannel("bluesky").receive(post);
+if (error) throw error;
+console.log(received.status, received.id);
 ```
+
+`receive()` never throws. It returns a `ChannelReceiveOutcome` tuple: `[undefined, { channel, id, name, status }]` or `[error, undefined]`. `id` and `name` are not set when the adapter skipped the event.
 
 The Channel runs the `on` handler once per event ID. The IDs live with the send keys, so with a Database every server shares them. When the app has a Queue, `hubChannels()` contributes the `vitehub-channels` Queue: `receive()` returns `status: "queued"`, and a handler that throws or returns a failed `Result` runs again with the Queue retries. Without a Queue, the handler runs in the call and returns `status: "handled"`; a throw returns `CHANNEL_RECEIVE_FAILED` and frees the event ID. A repeat returns `status: "duplicate"`, and an event without a handler returns `status: "ignored"`. `createChannel(name, definition, { enqueue })` sends each event to another Queue; its handler calls `runChannelEvent(job)` from `@vite-hub/channels/server`.
 
