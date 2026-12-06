@@ -308,7 +308,7 @@ export default defineDaemon({
     docs: "/docs/daemon",
     enabledByDiscovery: ["daemons"],
     hosts: {
-      cloudflare: unsupported("ViteHub does not write Daemon output for Cloudflare yet. The build fails with `DAEMON_HOST_NOT_YET`."),
+      cloudflare: native("durable-object", "Durable Object", "One SQLite Durable Object `ViteHubDaemon` per Daemon runs it. Each Worker isolate calls `ensure()` once, and an alarm every 30 s starts `run()` again after a deploy or an eviction. A deploy or an eviction stops it without `onStop()`."),
       deno: unsupported("The build fails with `DAEMON_HOST_UNSUPPORTED`."),
       dev: native("process", "process", "The dev server runs each Daemon and restarts it when a file changes.", "single-host"),
       netlify: unsupported("The build fails with `DAEMON_HOST_UNSUPPORTED`."),

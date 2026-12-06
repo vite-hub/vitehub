@@ -38,6 +38,7 @@ describe("useFormSubmit", () => {
     await submit.send()
     expect((await store.list()).map(row => row.data)).toEqual([{ email: "ada@example.com", message: "Hello there" }])
     expect(submit.sent.value).toEqual(expect.any(String))
+    expect(submit.data.value).toEqual({ id: submit.sent.value })
     expect(getInput(form)).toEqual({ email: "", message: "" })
   })
 

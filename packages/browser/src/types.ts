@@ -24,7 +24,23 @@ export interface BrowserContentOptions {
 }
 
 export interface BrowserFeatures {
+  /**
+   * On a driver: the driver can load Chromium extensions. On a session: the session loaded the extensions that
+   * `open({ extensions })` asked for. Only `localBrowser()` can load extensions.
+   */
+  extensions?: boolean
   liveHandoff: boolean
+}
+
+/** Unpacked Chromium extensions for a Browser Session. */
+export interface BrowserExtensions {
+  /** Folders that hold the `manifest.json` of an unpacked extension, absolute or relative to the working directory. */
+  paths: string[]
+  /**
+   * With `true`, the default, `open()` fails with `BROWSER_EXTENSIONS_UNSUPPORTED` when the driver cannot load
+   * extensions. With `false`, the session opens without them, and `inspect().features.extensions` is `false`.
+   */
+  required?: boolean
 }
 
 export type BrowserIsolation = "process" | "provider" | "trusted-host"
@@ -36,6 +52,8 @@ export interface BrowserDriverInfo {
 }
 
 export interface BrowserDriverOpenOptions {
+  /** Unpacked Chromium extensions to load. Only `localBrowser()` can load them. */
+  extensions?: BrowserExtensions
   idleTimeoutMs?: number
 }
 
@@ -82,7 +100,7 @@ export type BrowserSessionState = "closed" | "controlled" | "handed-off" | "rele
 
 export interface BrowserSessionInfo {
   expiresAt?: string
-  features: BrowserFeatures
+  features: Required<BrowserFeatures>
   id: string
   provider: string
   state: BrowserSessionState
@@ -238,8 +256,10 @@ export interface BrowserPageOptions {
   userAgent?: string
 }
 
-/** A Browser Definition: `defineBrowser({ handler, viewport, userAgent })`. */
+/** A Browser Definition: `defineBrowser({ handler, viewport, userAgent, extensions })`. */
 export interface BrowserDefinition<TInput = unknown, TResult = unknown> extends BrowserPageOptions {
+  /** Unpacked Chromium extensions for each session that `browser.open()` opens. Only `localBrowser()` can load them. */
+  extensions?: BrowserExtensions
   handler: BrowserDefinitionHandler<TInput, TResult>
 }
 
