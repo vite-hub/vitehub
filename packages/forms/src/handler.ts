@@ -42,7 +42,7 @@ function checkJson(value: unknown, seen: Set<object>): void {
   if (value === null || typeof value === "string" || typeof value === "boolean" || (typeof value === "number" && Number.isFinite(value))) return
   if (typeof value !== "object" || seen.has(value)) throw formsDiagnostics.FORMS_SUBMIT_ANSWER_INVALID()
   const prototype: unknown = Object.getPrototypeOf(value)
-  if (!Array.isArray(value) && prototype !== Object.prototype && prototype !== null) throw formsDiagnostics.FORMS_SUBMIT_ANSWER_INVALID()
+  if (!Array.isArray(value) && prototype !== null && Object.getPrototypeOf(prototype) !== null) throw formsDiagnostics.FORMS_SUBMIT_ANSWER_INVALID()
   seen.add(value)
   for (const entry of Array.isArray(value) ? value : Object.values(value)) checkJson(entry, seen)
   seen.delete(value)
