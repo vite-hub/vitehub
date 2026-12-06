@@ -8928,7 +8928,7 @@ describe("server helpers", () => {
         run: () =>
           ({
             id: `workflow-${workflowStatus}`,
-            provider: "vercel",
+            driver: "vercel",
             status: workflowStatus,
           }) as never,
       },
