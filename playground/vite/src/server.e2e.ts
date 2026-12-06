@@ -306,7 +306,6 @@ app.post("/api/tests/rate-limit", async (event) => {
   assertCloudflareRateLimit(event)
   const key = getQuery(event).key
   await requireRateLimit(event, "e2e-rate-limit-key", {
-    enforcement: "best-effort",
     key: typeof key === "string" && key.length > 0 ? key : undefined,
     limit: 5,
     window: "10s",
@@ -317,7 +316,6 @@ app.post("/api/tests/rate-limit", async (event) => {
 app.post("/api/tests/rate-limit/address", async (event) => {
   assertCloudflareRateLimit(event)
   await requireRateLimit(event, "e2e-rate-limit-address", {
-    enforcement: "best-effort",
     limit: 1_000,
     window: "10s",
   })

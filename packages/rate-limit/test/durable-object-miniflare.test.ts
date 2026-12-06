@@ -2,20 +2,28 @@ import { fileURLToPath } from "node:url"
 
 import { build } from "esbuild"
 import { Miniflare } from "miniflare"
-import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 
 const source = (path: string) => fileURLToPath(new URL(`../src/${path}`, import.meta.url))
 
 const worker = `
 import { durableObjectRateLimitDriver, rateLimitDurableObject } from ${JSON.stringify(source("drivers/durable-object.ts"))}
-export { ViteHubRateLimit } from ${JSON.stringify(source("runtime/cloudflare-counter.ts"))}
+import { ViteHubRateLimit as Counter } from ${JSON.stringify(source("runtime/cloudflare-counter.ts"))}
+
+export class ViteHubRateLimit extends Counter {
+  async storage() {
+    const tables = this.ctx.storage.sql.exec("SELECT name FROM sqlite_master WHERE type = 'table' AND substr(name, 1, 4) <> '_cf_'").toArray().map(row => row.name)
+    return { alarm: await this.ctx.storage.getAlarm(), tables }
+  }
+}
 
 export default {
   async fetch(request, env) {
     const url = new URL(request.url)
-    const input = { key: url.searchParams.get("key"), limit: Number(url.searchParams.get("limit")), name: "api", token: url.searchParams.get("token") ?? undefined, windowMs: 60_000 }
+    const input = { key: url.searchParams.get("key"), limit: Number(url.searchParams.get("limit")), name: "api", token: url.searchParams.get("token") ?? undefined, windowMs: Number(url.searchParams.get("window") ?? 60_000) }
     const driver = durableObjectRateLimitDriver({ binding: env.VITEHUB_RATE_LIMIT })
     if (url.pathname === "/windows") return Response.json(await rateLimitDurableObject(env.VITEHUB_RATE_LIMIT, undefined, "api", input.key).windows())
+    if (url.pathname === "/storage") return Response.json(await rateLimitDurableObject(env.VITEHUB_RATE_LIMIT, undefined, "api", input.key).storage())
     const [error, result] = await driver[url.pathname.slice(1)](input)
     return Response.json(error ? { error: error.code } : result ?? null)
   },
@@ -48,8 +56,8 @@ afterAll(async () => {
   await miniflare?.dispose()
 })
 
-async function call(path: string, key: string, limit = 5, token = ""): Promise<unknown> {
-  const response = await miniflare.dispatchFetch(`http://localhost/${path}?key=${encodeURIComponent(key)}&limit=${limit}${token && `&token=${token}`}`)
+async function call(path: string, key: string, limit = 5, token = "", window = 60_000): Promise<unknown> {
+  const response = await miniflare.dispatchFetch(`http://localhost/${path}?key=${encodeURIComponent(key)}&limit=${limit}&window=${window}${token && `&token=${token}`}`)
   return await response.json()
 }
 
@@ -75,5 +83,18 @@ describe("the ViteHubRateLimit Durable Object in workerd", { timeout: 60_000 }, 
     await call("reset", "refund", 1)
     expect(await call("windows", "refund", 1)).toEqual([])
     await expect(call("consume", "refund", 1)).resolves.toMatchObject({ allowed: true })
+  })
+
+  it("deletes all storage of a key when the alarm finds no live window", async () => {
+    const window = 3_000
+    expect(await call("storage", "idle", 2, "", window)).toEqual({ alarm: null, tables: [] })
+    await new Promise(resolve => setTimeout(resolve, window - Date.now() % window + 100))
+    await expect(call("consume", "idle", 2, "", window)).resolves.toMatchObject({ allowed: true, used: 1 })
+    expect(await call("storage", "idle", 2, "", window)).toEqual({ alarm: expect.any(Number), tables: ["windows"] })
+
+    await vi.waitFor(async () => {
+      expect(await call("storage", "idle", 2, "", window)).toEqual({ alarm: null, tables: [] })
+    }, { interval: 100, timeout: 15_000 })
+    await expect(call("consume", "idle", 2, "", window)).resolves.toMatchObject({ allowed: true, used: 1 })
   })
 })
