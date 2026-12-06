@@ -582,10 +582,10 @@ const removedWorkflowKeys = new Map([
   ["rootStep", "Delete `rootStep`. Put the code in `run(event, step)` and wrap each unit of work in `step.do(name, fn)`."],
 ])
 
-function reportRemovedWorkflowExport(ctx: RuleContext, name: string, range: unknown): void {
+function reportRemovedWorkflowExport(ctx: RuleContext, name: string, node: unknown): void {
   const fix = removedWorkflowExports.get(name)
   if (!fix) return
-  ctx.report(diagnostics.VHUB0033({ why: `\`${name}()\` no longer exists in \`vite-hub/workflow\`. A Workflow client comes from \`useWorkflow(name)\`.`, fix }), { range })
+  ctx.report(diagnostics.VHUB0033({ why: `\`${name}()\` no longer exists in \`vite-hub/workflow\`. A Workflow client comes from \`useWorkflow(name)\`.`, fix }), { range: ctx.range(node) })
 }
 
 function checkWorkflowDefinition(ctx: RuleContext, options: unknown): void {
@@ -632,7 +632,7 @@ export const noRemovedApis: DoctorRule = createRule({
         if (module === "workflow" && isNodeType(node, "ImportDeclaration") && Array.isArray(node.specifiers)) {
           for (const specifier of node.specifiers) {
             const imported = isNode(specifier) && isIdentifier(specifier.imported) ? specifier.imported.name : undefined
-            if (imported && removedWorkflowExports.has(imported)) reportRemovedWorkflowExport(ctx, imported, ctx.range(specifier))
+            if (imported && removedWorkflowExports.has(imported)) reportRemovedWorkflowExport(ctx, imported, specifier)
           }
         }
         const table = module ? renamedExports.find(entry => entry.modules(module)) : undefined
@@ -652,7 +652,7 @@ export const noRemovedApis: DoctorRule = createRule({
         const options = callArguments(node)[0]
         const callee = unwrap(node.callee)
         if (isIdentifier(callee) && removedWorkflowExports.has(callee.name) && !r.binding(callee)) {
-          reportRemovedWorkflowExport(ctx, callee.name, ctx.range(node))
+          reportRemovedWorkflowExport(ctx, callee.name, node)
         }
         else if (calls(r, node, ["workflow"], "defineWorkflow")) {
           checkWorkflowDefinition(ctx, options)
