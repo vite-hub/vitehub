@@ -42,7 +42,7 @@ export default defineEventHandler(async (event) => {
 })
 ```
 
-`error.code` is typed as the codes that the method can return. `useQueue(name).send()` can return `QUEUE_OPERATION_UNSUPPORTED`, `QUEUE_PAYLOAD_INVALID`, `QUEUE_PROVIDER_FAILED`, `QUEUE_PROVIDER_INVALID_RESPONSE`, [`QUEUE_TRANSACTION_DATABASE_MISMATCH`](/docs/queue/diagnostics/queue_transaction_database_mismatch), `QUEUE_UNSUPPORTED_OPTION`, [`RUNTIME_DELAY_INVALID`](/docs/runtime/diagnostics/runtime_delay_invalid), or [`RUNTIME_DURATION_INVALID`](/docs/runtime/diagnostics/runtime_duration_invalid). A Cloudflare `send()` never returns `QUEUE_PROVIDER_INVALID_RESPONSE`, and only the postgres provider returns `QUEUE_TRANSACTION_DATABASE_MISMATCH`.
+`error.code` is typed as the codes that the method can return. `useQueue(name).send()` can return `QUEUE_OPERATION_UNSUPPORTED`, [`QUEUE_PAYLOAD_INVALID`](/docs/queue/diagnostics/queue_payload_invalid), `QUEUE_PROVIDER_FAILED`, `QUEUE_PROVIDER_INVALID_RESPONSE`, [`QUEUE_TRANSACTION_DATABASE_MISMATCH`](/docs/queue/diagnostics/queue_transaction_database_mismatch), `QUEUE_UNSUPPORTED_OPTION`, [`RUNTIME_DELAY_INVALID`](/docs/runtime/diagnostics/runtime_delay_invalid), or [`RUNTIME_DURATION_INVALID`](/docs/runtime/diagnostics/runtime_duration_invalid). A Cloudflare `send()` never returns `QUEUE_PROVIDER_INVALID_RESPONSE`, and only the postgres provider returns `QUEUE_TRANSACTION_DATABASE_MISMATCH`.
 
 A number, an invalid `delay`, or an invalid value for supported `retention` returns `RUNTIME_DURATION_INVALID`. An invalid `Date` returns `RUNTIME_DELAY_INVALID`. If the driver does not support `retention`, it returns `QUEUE_OPERATION_UNSUPPORTED` instead. See [Queue enqueue options](/docs/queue/server-api#queue-enqueue-options) for accepted values.
 
@@ -73,10 +73,6 @@ new ViteHubError('WELCOME_EMAIL_REJECTED', 'Welcome email was rejected.', {
 ```
 
 ## Runtime errors
-
-### QUEUE_PAYLOAD_INVALID
-
-The payload does not match the `schema` of the Queue Definition. `error.data` has `queue` and `issues`, the paths that failed. ViteHub sends nothing. Fix the payload, or change the `schema`.
 
 ### QUEUE_PROVIDER_FAILED
 

@@ -4,6 +4,7 @@ import { join } from "node:path"
 
 import { ViteHubError } from "@vite-hub/runtime"
 import { afterEach, describe, expect, it, vi } from "vitest"
+import * as v from "valibot"
 
 import { queueErrorDiagnostics } from "../src/error-diagnostics.ts"
 import { queueOperations } from "../src/operations.ts"
@@ -101,6 +102,18 @@ describe("queue operations", () => {
     setQueueRuntimeRegistry(registry)
 
     await expect(run("queue.send", { delay: "soon", payload: {}, queue: "welcome" })).rejects.toMatchObject({ code: "RUNTIME_DURATION_INVALID", status: 400 })
+    expect(send).not.toHaveBeenCalled()
+  })
+
+  it("fails with status 400 for a payload that the schema rejects", async () => {
+    const send = vi.fn(async () => ({ messageId: "message-1" }))
+    setQueueRuntimeConfig(
+      { driver: "vercel", region: "iad1" } as never,
+      async () => await createVercelQueueClient({ client: { handleCallback: () => async () => new Response(), send }, driver: "vercel", topic: "welcome" }),
+    )
+    setQueueRuntimeRegistry({ welcome: async () => ({ run: async () => {}, schema: v.object({ userId: v.number() }) }) })
+
+    await expect(run("queue.send", { payload: { userId: "7" }, queue: "welcome" })).rejects.toMatchObject({ code: "QUEUE_PAYLOAD_INVALID", status: 400 })
     expect(send).not.toHaveBeenCalled()
   })
 

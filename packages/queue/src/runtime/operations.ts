@@ -97,17 +97,18 @@ const statuses: Readonly<Record<string, number>> = {
   QUEUE_JOBS_UNAVAILABLE: 409,
   QUEUE_JOB_NOT_FOUND: 404,
   QUEUE_JOB_RUNNING: 409,
+  QUEUE_PAYLOAD_INVALID: 400,
   QUEUE_PROVIDER_FAILED: 502,
   QUEUE_PROVIDER_INVALID_RESPONSE: 502,
   QUEUE_UNSUPPORTED_OPTION: 400,
 }
 
 function isOperationUnsupported(error: unknown): error is ResultError<"QUEUE_OPERATION_UNSUPPORTED"> {
-  return error instanceof Error && "code" in error && error.code === "QUEUE_OPERATION_UNSUPPORTED"
+  return typeof error === "object" && error !== null && "code" in error && error.code === "QUEUE_OPERATION_UNSUPPORTED"
 }
 
 function failure(error: unknown): unknown {
-  if (runtimeErrorDiagnostics.RUNTIME_DURATION_INVALID.is(error)) return Object.assign(error, { status: 400, statusMessage: redactInspectionText(error.message) })
+  if (runtimeErrorDiagnostics.RUNTIME_DURATION_INVALID.is(error) || runtimeErrorDiagnostics.RUNTIME_DELAY_INVALID.is(error)) return Object.assign(error, { status: 400, statusMessage: redactInspectionText(error.message) })
   if (isOperationUnsupported(error)) return Object.assign(error, { statusMessage: redactInspectionText(error.message) })
   if (!isQueueError(error)) return error
   return Object.assign(error, { status: statuses[error.code] ?? 500, statusMessage: redactInspectionText(error.message) })
