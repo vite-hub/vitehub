@@ -47,7 +47,7 @@ A form route accepts nested objects and arrays. Keep the schema as a flat object
 
 ## Store messages
 
-A `server/forms/` folder turns on the default Database when `database` is unset and adds the `vitehub_form_submissions` table. Generate and apply the migration after you add your first form:
+A `server/forms/` folder turns on the default Database when `database` is unset. Forms adds the `vitehub_form_submissions` table only when a form stores submissions. Generate and apply the migration after you add your first form that stores submissions:
 
 ```bash [commands/migrate]
 vitehub database generate
@@ -75,7 +75,7 @@ export default defineForm({
 
 Forms with `store: false` do not reserve keys or deduplicate retries. See [Retries](/docs/forms/server-api#retries).
 
-When every form sets `store: false`, Forms adds no table to the Database, so the app can keep a Postgres Database. The `vitehub_form_submissions` table is SQLite only.
+When every form sets `store: false` inline in `defineForm()`, Forms adds no table to the Database, so the app can keep a Postgres Database. The `vitehub_form_submissions` table is SQLite only. If the table already exists, the inbox still shows past submissions, and Auth account deletion still removes the user's submissions.
 
 ## Send an email for each message
 
