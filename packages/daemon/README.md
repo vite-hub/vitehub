@@ -46,6 +46,10 @@ export default defineDaemon<number>({
 
 `vite dev` runs Daemons on every host and restarts one when its file changes.
 
+## Contributed Daemons
+
+A ViteHub Vite plugin can add a Daemon from its `vitehub.daemons(context)` hook. It returns `{ name, definition: { module }, reason? }` entries, where `module` is an absolute file path with a default export Daemon. Contributed Daemons run, show, and restart like files in `server/daemons/`. A name that a file uses too fails with `DAEMON_DEFINITION_INVALID`. For example, `@vite-hub/agent` adds `discord-gateway/<channel>` for a `discord()` Channel with an `on.mention` handler.
+
 ## Inspect
 
 ```sh
