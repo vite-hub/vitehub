@@ -1,7 +1,7 @@
 import { Buffer } from "node:buffer"
 
 import { createMemoryLeaseStore, getInstanceId, parseDuration } from "@vite-hub/runtime"
-import { onShutdown } from "@vite-hub/runtime/internal/shutdown"
+import { onShutdown, runShutdownDrains } from "@vite-hub/runtime/internal/shutdown"
 
 import { daemonErrors } from "./errors.ts"
 import { defaultDaemonShutdownTimeout } from "./index.ts"
@@ -330,6 +330,8 @@ export interface StartDaemonsOptions {
    * and the files of `.vitehub/data/daemons/`, so run one server.
    */
   database?: () => { store: DaemonStore, leases: LeaseStore }
+  /** Whether this server runs the Daemon. Default: `DAEMONS` is not `false`. */
+  enabled?: (name: string) => boolean
   timing?: Partial<DaemonTiming>
 }
 
@@ -347,10 +349,10 @@ export function startDaemons(app: ShutdownApp, options: StartDaemonsOptions): Da
   }
   const store = shared?.store ?? createFileDaemonStore()
   const leases = shared?.leases ?? createMemoryLeaseStore()
-  const enabled = daemonsEnabled()
+  const enabled = options.enabled ?? (() => daemonsEnabled())
   const hosts = Object.entries(options.daemons).map(([name, definition]) => {
     const previousHostStopped = registry().get(name)?.stop()
-    const host = startDaemonHost({ name, definition, store, leases, enabled, timing: options.timing, after: previousHostStopped })
+    const host = startDaemonHost({ name, definition, store, leases, enabled: enabled(name), timing: options.timing, after: previousHostStopped })
     registry().set(name, host)
     return host
   })
@@ -359,6 +361,25 @@ export function startDaemons(app: ShutdownApp, options: StartDaemonsOptions): Da
     await Promise.all(hosts.map(host => host.stop()))
     for (const host of hosts) if (registry().get(host.name) === host) registry().delete(host.name)
   }, undefined, { timeoutMs: timeoutMs + 5_000 })
+  return hosts
+}
+
+/**
+ * Starts the Daemons of a Vercel build. The server Function runs none of them and answers `daemon.*` operations from the
+ * Database. The container of a Vercel Daemon runs the same server code with `VITEHUB_DAEMON=<name>`: it runs that Daemon
+ * and stays on until SIGTERM, when it runs the shutdown drains of the app and exits.
+ */
+export function startVercelDaemons(app: ShutdownApp, options: Omit<StartDaemonsOptions, "enabled">): DaemonHost[] {
+  const only = process.env.VITEHUB_DAEMON
+  const hosts = startDaemons(app, { ...options, enabled: name => name === only })
+  if (!only) return hosts
+  const keepAlive = setInterval(() => {}, 2 ** 31 - 1)
+  const stop = () => void runShutdownDrains(app).finally(() => {
+    clearInterval(keepAlive)
+    process.exit(0)
+  })
+  process.once("SIGTERM", stop)
+  process.once("SIGINT", stop)
   return hosts
 }
 
