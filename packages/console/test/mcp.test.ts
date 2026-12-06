@@ -12,11 +12,12 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { authSqliteSchema } from "vite-hub/auth/schema"
 import { mcpOAuth, serveMcpOAuthDiscovery, verifyMcpRequest } from "vite-hub/auth/mcp"
 import { createMcpHandler } from "@vite-hub/mcp/runtime"
-import { consoleOperations, defineConsoleOperation, teamsList } from "@vite-hub/internal/console-operations"
+import { consoleOAuthScopes, consoleOperations, defineConsoleOperation, teamsList } from "@vite-hub/internal/console-operations"
 import { readConsolePublicKeys, verifyConsoleSignature } from "@vite-hub/internal/console-signature"
 
 import { authorizeHostedComments, handleHostedCommentsApi, redeemHostedComments } from "../src/hosted-comments.ts"
 import { consoleSchema } from "../src/projects.ts"
+import { consoleMcpInstructions } from "../src/mcp-instructions.ts"
 import { consoleMcpTool } from "../server/utils/mcp.ts"
 import { operationRpcRequest, operationRpcResponse } from "../../internal/test-utils/operation-rpc.ts"
 
@@ -506,6 +507,35 @@ describe("OAuth scopes of account operations", () => {
     expect(refused.response.headers.get("www-authenticate")).toContain("insufficient_scope")
     const allowed = createMcpHandler({ name: "ViteHub", route: "/mcp/account", tools: scoped, verify: callerWith(["teams:write"]) })
     expect((await rpc(allowed, "/mcp/account", "tools/call", { arguments: {}, name: "list_teams" }, tokens.ada)).body!.result.structuredContent).toMatchObject({ teams: [{ id: teamId }] })
+  })
+
+  it("tells the agent in the server instructions which scopes unlock tools", async () => {
+    const server = createMcpHandler({ instructions: consoleMcpInstructions, name: "ViteHub", publicRoute: "/mcp", route: "/mcp/account", tools, verify: callerWith([]) })
+    const { body } = await rpc(server, "/mcp/account", "initialize", { capabilities: {}, clientInfo: { name: "test", version: "1" }, protocolVersion: "2025-11-25" }, tokens.ada)
+    const instructions = Reflect.get(Object(body!.result), "instructions")
+    expect(typeof instructions).toBe("string")
+    for (const scope of Object.keys(consoleOAuthScopes)) expect(instructions).toContain(scope)
+    expect(instructions).toContain("whoami")
+  })
+
+  it("reports in whoami the scopes of the grant and the tools that the missing ones unlock", async () => {
+    const limited = createMcpHandler({ name: "ViteHub", publicRoute: "/mcp", route: "/mcp/account", tools, verify: callerWith([]) })
+    const { body } = await rpc(limited, "/mcp/account", "tools/call", { arguments: {}, name: "whoami" }, tokens.ada)
+    const { granted, missing } = (body!.result.structuredContent as { scopes: { granted: string[], missing: Array<{ scope: string, tools: string[] }> } }).scopes
+    expect(granted).toEqual([])
+    expect(missing.map(entry => entry.scope)).toEqual(["teams:write", "keys:write"])
+    expect(missing.find(entry => entry.scope === "teams:write")!.tools).toEqual(expect.arrayContaining(["invite_member", "move_app"]))
+    expect(missing.find(entry => entry.scope === "keys:write")!.tools).toEqual(expect.arrayContaining(["create_api_key"]))
+
+    const partial = createMcpHandler({ name: "ViteHub", publicRoute: "/mcp", route: "/mcp/account", tools, verify: callerWith(["keys:write"]) })
+    const half = (await rpc(partial, "/mcp/account", "tools/call", { arguments: {}, name: "whoami" }, tokens.ada)).body!.result.structuredContent as { scopes: { granted: string[], missing: Array<{ scope: string }> } }
+    expect(half.scopes.granted).toEqual(["keys:write"])
+    expect(half.scopes.missing.map(entry => entry.scope)).toEqual(["teams:write"])
+
+    const full = createMcpHandler({ name: "ViteHub", publicRoute: "/mcp", route: "/mcp/account", tools, verify: callerWith(Object.keys(consoleOAuthScopes)) })
+    const all = (await rpc(full, "/mcp/account", "tools/call", { arguments: {}, name: "whoami" }, tokens.ada)).body!.result.structuredContent as { scopes: { granted: string[], missing: unknown[] } }
+    expect(all.scopes.granted).toEqual(Object.keys(consoleOAuthScopes))
+    expect(all.scopes.missing).toEqual([])
   })
 
   it("exposes credential writes only to grants with keys:write", async () => {
