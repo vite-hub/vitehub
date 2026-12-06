@@ -21,11 +21,9 @@ const workflowDrivers = new Set(["cloudflare", "openworkflow", "vercel"])
 const workflowRunStatuses = new Set(["completed", "failed", "queued", "running", "unknown"])
 
 export function isWorkflowRun(value: unknown): value is { error?: { message?: unknown }, id: string, metadata?: unknown, driver: string, result?: unknown, status: string } {
-  if (typeof value !== "object" || value === null) return false
-  const run = value as { driver?: unknown, id?: unknown, status?: unknown }
-  const driver = run.driver
-  const status = run.status
-  return typeof run.id === "string"
+  if (typeof value !== "object" || value === null || !("id" in value) || !("driver" in value) || !("status" in value)) return false
+  const { driver, status } = value
+  return typeof value.id === "string"
     && typeof driver === "string"
     && workflowDrivers.has(driver)
     && typeof status === "string"
