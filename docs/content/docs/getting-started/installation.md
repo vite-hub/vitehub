@@ -125,7 +125,7 @@ You can also put the options in an optional `vitehub.config.ts`. See [Config fil
 Create `server/api/health.get.ts`, if the create command did not write it. The file path sets the route: `GET /api/health`.
 
 ```ts [server/api/health.get.ts]
-import { defineEventHandler } from "nitro/h3"
+import { defineEventHandler } from "vite-hub/server"
 
 export default defineEventHandler(() => ({ ok: true }))
 ```

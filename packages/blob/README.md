@@ -12,7 +12,7 @@
 ## Install
 
 ```sh
-pnpm add vite-hub @vite-hub/blob valibot
+pnpm add vite-hub @vite-hub/blob nitro valibot
 pnpm add -D vite
 ```
 

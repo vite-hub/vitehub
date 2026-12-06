@@ -1,6 +1,6 @@
 ---
 title: Hosts
-description: Choose a deployment host, and see what ViteHub builds for each host.
+description: Choose a deployment host for your app, and see what ViteHub builds for that host.
 navigation.title: Overview
 navigation.order: 40
 navigation.group: Choose a target

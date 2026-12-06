@@ -88,7 +88,7 @@ Use each primitive alone, or use them together in one app.
 
 ```ts
 // server/api/settings.get.ts
-import { defineEventHandler } from "h3";
+import { defineEventHandler } from "nitro/h3";
 import { kv } from "vite-hub/kv";
 
 export default defineEventHandler(async () => {

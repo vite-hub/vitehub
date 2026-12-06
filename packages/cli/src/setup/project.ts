@@ -219,12 +219,12 @@ function layerValue(lower: ConfigValue, higher: ConfigValue): ConfigValue {
 }
 
 function mergeLeaves(lower: JsonObject, higher: JsonObject): JsonObject {
-  const merged: { [key: string]: JsonValue } = { ...lower }
+  const merged = new Map(Object.entries(lower))
   for (const [key, value] of Object.entries(higher)) {
-    const current = merged[key]
-    merged[key] = isJsonObject(value) && isJsonObject(current) ? mergeLeaves(current, value) : value
+    const current = merged.get(key)
+    merged.set(key, isJsonObject(value) && isJsonObject(current) ? mergeLeaves(current, value) : value)
   }
-  return merged
+  return Object.fromEntries(merged)
 }
 
 /**
