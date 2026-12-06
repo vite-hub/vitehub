@@ -1,6 +1,6 @@
 import { isRecord } from "@vite-hub/internal/object"
 
-import type { BlueskyApis, BlueskyNotification, BlueskyPostRecord, BlueskyStrongRef } from "@vite-hub/connections/bluesky"
+import type { BlueskyApis, BlueskyPostRecord } from "@vite-hub/connections/bluesky"
 import type { ConnectionClient } from "@vite-hub/connections"
 
 import type { ChannelEvent, ChannelPullOptions, ChannelPullPage, ChannelSendReceipt } from "./types.ts"
@@ -29,6 +29,11 @@ export interface BlueskyImage {
   aspectRatio?: { width: number, height: number }
 }
 
+interface BlueskyStrongRef {
+  uri: string
+  cid: string
+}
+
 /** A strong reference to the root and the parent of a thread. A mention event has the pair in `data.reply`. */
 export interface BlueskyReplyRefs {
   root: BlueskyStrongRef
@@ -37,7 +42,7 @@ export interface BlueskyReplyRefs {
 
 /** A post that `send()` creates. A string is a post with text only. */
 export interface BlueskyPost {
-  /** At most 300 graphemes. Links that start with `https://` and `@handle.domain` mentions become facets. */
+  /** At most 300 graphemes and 3,000 UTF-8 bytes. `https://` links and `@handle.domain` mentions become facets. */
   text: string
   /** A link card. Use it or `images`, not both. */
   card?: BlueskyLinkCard
@@ -67,13 +72,26 @@ export interface BlueskyMention {
   reply: BlueskyReplyRefs
 }
 
+interface BlueskyNotificationInput {
+  uri: string
+  cid: string
+  author: BlueskyMention["author"]
+  reason: string
+  record: unknown
+}
+
+interface FirehoseCid {
+  readonly asCID: unknown
+  toString(): string
+}
+
 /** A post event of Jetstream, or of `@atproto/sync`'s Firehose. Only `create` events of posts become mentions. */
 export type BlueskyCommitEvent
   = | { did: string, kind: "commit", commit: { operation: string, collection: string, rkey: string, cid?: string, record?: unknown } }
-    | { did: string, event: string, collection: string, rkey: string, cid?: string, record?: unknown }
+    | { did: string, event: string, collection: string, rkey: string, commit?: FirehoseCid, cid?: string | FirehoseCid, record?: unknown }
 
 /** What `receive()` takes: a Jetstream or Firehose post event, or an item of `listNotifications`. */
-export type BlueskyInbound = BlueskyCommitEvent | BlueskyNotification
+export type BlueskyInbound = BlueskyCommitEvent | BlueskyNotificationInput
 
 export interface BlueskyAdapterOptions {
   /** The name of the Connection that has the `bluesky()` provider. */
@@ -98,6 +116,9 @@ export interface BlueskyChannelAdapter {
 
 const imageLimit = 1_000_000
 const textLimit = 300
+const textByteLimit = 3_000
+const pullOverlapMs = 5 * 60_000
+const pullPageBudget = 10
 const labels = new Set<string>(["porn", "sexual", "nudity", "graphic-media"])
 const postCollection = "app.bsky.feed.post"
 
@@ -109,10 +130,20 @@ function isStrongRef(value: unknown): value is BlueskyStrongRef {
   return isRecord(value) && typeof value.uri === "string" && typeof value.cid === "string"
 }
 
+function readCid(value: unknown): string | undefined {
+  if (typeof value === "string") return value
+  if (!isRecord(value) || value.asCID !== value || typeof value.toString !== "function") return
+  const cid: unknown = value.toString()
+  if (typeof cid === "string") return cid
+}
+
 function readPost(message: BlueskyMessage): BlueskyPost {
   const post = typeof message === "string" ? { text: message } : message
   if (typeof post.text !== "string") throw invalid("A Bluesky post needs `text`.")
-  if (graphemeLength(post.text) > textLimit) throw invalid(`The post text has ${graphemeLength(post.text)} graphemes. Bluesky allows ${textLimit}.`)
+  const bytes = new TextEncoder().encode(post.text).length
+  if (bytes > textByteLimit) throw invalid(`The post text is ${bytes} bytes. Bluesky allows ${textByteLimit}.`)
+  const graphemes = graphemeLength(post.text)
+  if (graphemes > textLimit) throw invalid(`The post text has ${graphemes} graphemes. Bluesky allows ${textLimit}.`)
   if (post.card && post.images?.length) throw invalid("A post has a link card or images, not both.")
   if (post.images && post.images.length > 4) throw invalid("A post has at most 4 images.")
   for (const image of post.images ?? []) {
@@ -151,7 +182,7 @@ function mentionsDid(record: unknown, did: string): boolean {
  *
  * `send()` takes text or `{ text, card, images, labels, reply }`. `receive()` reads a Jetstream or Firehose post event,
  * or an item of `listNotifications`, into a `mention` event with the post URI as its ID. `pull()` reads the mention
- * notifications since a cursor, for a Schedule.
+ * notifications with a five-minute overlap at the cursor, for a Schedule.
  *
  * @example
  * export default defineChannel({
@@ -254,28 +285,42 @@ export function bluesky(options: BlueskyAdapterOptions): BlueskyChannelAdapter {
         const data = mentionFrom(event.uri, event.cid, author.did, typeof author.handle === "string" ? author.handle : undefined, event.record)
         return data && { name: "mention", id: data.uri, data }
       }
-      const commit: Record<string, unknown> = isRecord(event.commit) ? { ...event.commit, did: event.did, action: event.commit.operation } : { ...event, action: event.event }
-      if (commit.action !== "create" || commit.collection !== postCollection || typeof commit.did !== "string" || typeof commit.rkey !== "string" || typeof commit.cid !== "string") return
+      const jetstream = event.kind === "commit"
+      const commit = jetstream ? event.commit : event
+      if (!isRecord(commit) || (jetstream ? commit.operation : commit.event) !== "create" || commit.collection !== postCollection || typeof event.did !== "string" || typeof commit.rkey !== "string") return
+      const cid = readCid(commit.cid)
+      if (!cid) return
       const self = await did()
-      if (commit.did === self || !mentionsDid(commit.record, self)) return
-      const data = mentionFrom(`at://${commit.did}/${postCollection}/${commit.rkey}`, commit.cid, commit.did, undefined, commit.record)
+      if (event.did === self || !mentionsDid(commit.record, self)) return
+      const data = mentionFrom(`at://${event.did}/${postCollection}/${commit.rkey}`, cid, event.did, undefined, commit.record)
       return data && { name: "mention", id: data.uri, data }
     },
 
     async pull({ cursor, limit = 50 }: ChannelPullOptions): Promise<ChannelPullPage> {
+      const checkpoint = cursor === undefined ? -Infinity : Date.parse(cursor)
+      if (Number.isNaN(checkpoint)) throw new Error("Use the cursor from the last successful Bluesky pull.")
+      const since = checkpoint - pullOverlapMs
       const { bsky } = await client()
-      const fresh: BlueskyNotification[] = []
+      const events: BlueskyNotificationInput[] = []
+      let newest = checkpoint
+      let nextCursor = cursor
       let page: string | undefined
-      for (let pages = 0; pages < 10; pages++) {
+      for (let pages = 0; pages < pullPageBudget; pages++) {
         const [error, listed] = await bsky.notification.listNotifications({ reasons: ["mention"], limit, ...(page ? { cursor: page } : {}) })
         if (error) throw error
-        const newer = listed.notifications.filter(item => cursor === undefined || Date.parse(item.indexedAt) > Date.parse(cursor))
-        fresh.push(...newer)
+        for (const item of listed.notifications) {
+          const time = Date.parse(item.indexedAt)
+          if (time < since) return { events: events.reverse(), cursor: nextCursor }
+          events.push(item)
+          if (time > newest) {
+            newest = time
+            nextCursor = item.indexedAt
+          }
+        }
         page = listed.cursor
-        if (!page || cursor === undefined || newer.length < listed.notifications.length) break
+        if (!page || cursor === undefined) return { events: events.reverse(), cursor: nextCursor }
       }
-      fresh.reverse()
-      return { events: fresh, cursor: fresh.at(-1)?.indexedAt ?? cursor }
+      throw new Error(`The Bluesky pull did not finish in ${pullPageBudget} pages. Keep the last cursor and retry with a larger page limit.`)
     },
   }
 }

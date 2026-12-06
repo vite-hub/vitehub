@@ -65,7 +65,7 @@ export const blueskyErrors = /*#__PURE__*/ defineErrors({
     },
     BLUESKY_POST_INVALID: {
       why: ({ detail }: { detail: string }) => detail,
-      fix: "Send text of at most 300 graphemes, with one link card or up to 4 images, each with `alt` text and at most 1 MB. Labels are `porn`, `sexual`, `nudity`, or `graphic-media`.",
+      fix: "Send text of at most 300 graphemes and 3,000 UTF-8 bytes, with one link card or up to 4 images, each with `alt` text and at most 1 MB. Labels are `porn`, `sexual`, `nudity`, or `graphic-media`.",
     },
     BLUESKY_REPLY_NOT_ALLOWED: {
       why: ({ did }: { did: string }) => `The adapter does not reply to ${did}, because it is not in \`replyTo.dids\`.`,

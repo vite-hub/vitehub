@@ -296,7 +296,7 @@ export default defineChannel({
 
 | Field | Value |
 | --- | --- |
-| `text` | At most 300 graphemes. A link that starts with `https://` becomes a link facet, and `@handle.domain` becomes a mention facet with the DID that the PDS resolves. A handle that does not resolve stays plain text. Tags and links without a scheme are plain text. |
+| `text` | At most 300 graphemes and 3,000 UTF-8 bytes. A link that starts with `https://` becomes a link facet, and `@handle.domain` becomes a mention facet with the DID that the PDS resolves. A handle that does not resolve stays plain text. Tags and links without a scheme are plain text. |
 | `card` | A link card: `{ uri, title, description?, thumb? }`. `thumb` is a `Blob` of at most 1 MB that the adapter uploads. |
 | `images` | Up to 4 `{ data, alt, aspectRatio? }`. Each `data` is a `Blob` of at most 1 MB, and each image needs `alt` text. Use `card` or `images`, not both. |
 | `labels` | Self labels: `porn`, `sexual`, `nudity`, or `graphic-media`. |
@@ -318,7 +318,9 @@ Anyone can mention a public account. Set `replyTo: { dids }` and the adapter ref
 await useChannel('bluesky').receive(event)
 ```
 
-`pull()` reconciles what the live feed missed. It reads `listNotifications` for the reason `mention`, oldest first, gives each item to `receive()`, and returns a `cursor`. Keep the cursor and pass it to the next `pull()`. Without a cursor, `pull()` reads one page. With one, it reads pages until it reaches the cursor, at most 10 pages.
+`pull()` reads `listNotifications` for the reason `mention` and gives each item to `receive()`, oldest first. Without a cursor, it reads only the newest page. With a cursor, it also reads from five minutes before that cursor to catch late mentions. Channel dedupe skips posts it already received. Mentions older than this overlap are not guaranteed to be found.
+
+Save the cursor only after a successful pull. If 10 pages do not cover the overlap, `pull()` returns `CHANNEL_PULL_FAILED` without processing that scan or advancing the cursor. Keep the old cursor and try a larger `limit` (up to 100 per page).
 
 ```ts [server/schedules/mentions.ts] fragment
 const cursor = await kv.get('bluesky:cursor')

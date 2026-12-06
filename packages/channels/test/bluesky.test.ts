@@ -1,8 +1,6 @@
 import { createHash } from "node:crypto"
-import { createServer } from "node:http"
-import type { IncomingMessage, ServerResponse } from "node:http"
 
-import { AtpAgent, RichText } from "@atproto/api"
+import { AtpAgent, BlobRef, RichText } from "@atproto/api"
 import { createClient } from "@libsql/client"
 import { drizzle } from "drizzle-orm/libsql"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
@@ -30,38 +28,41 @@ const blobCids = ["bafkreibme22gw2h7y2h7tg2fhqotaqjucnbc24deqo72b6mkl2egezxhvy",
 
 const encode = (value: object) => Buffer.from(JSON.stringify(value)).toString("base64url")
 
-async function fakePds() {
+function fakePds() {
   const hits: Hit[] = []
   const blobs = new Map<string, string>()
-  const state = { notifications: [] as Array<Record<string, unknown>>, posts: 0, tokens: new Set<string>() }
-  const json = (response: ServerResponse, status: number, body: unknown) => void response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body))
-  const server = createServer(async (request: IncomingMessage, response: ServerResponse) => {
-    const chunks: Buffer[] = []
-    for await (const chunk of request) chunks.push(Buffer.from(chunk))
-    const url = new URL(request.url ?? "/", "http://pds.test")
-    const hit: Hit = { body: Buffer.concat(chunks), method: request.method ?? "GET", path: url.pathname.replace("/xrpc/", ""), query: url.searchParams, ...(request.headers["content-type"] ? { contentType: request.headers["content-type"] } : {}) }
+  const state = { notifications: [] as Array<Record<string, unknown>>, posts: 0, tokens: new Set<string>(), offline: false }
+  const origin = "https://pds.test"
+  const json = (status: number, body: unknown) => Response.json(body, { status })
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    if (state.offline) throw new TypeError("PDS offline")
+    const request = new Request(input, init)
+    const url = new URL(request.url)
+    if (url.origin !== origin) throw new Error(`Unexpected PDS origin: ${url.origin}`)
+    const contentType = request.headers.get("content-type") ?? undefined
+    const hit: Hit = { body: Buffer.from(await request.arrayBuffer()), method: request.method, path: url.pathname.replace("/xrpc/", ""), query: url.searchParams, contentType }
     hits.push(hit)
     if (hit.path === "com.atproto.server.createSession") {
       const body: { password?: string } = JSON.parse(hit.body.toString())
-      if (body.password !== PASSWORD) return json(response, 401, { error: "AuthenticationRequired" })
+      if (body.password !== PASSWORD) return json(401, { error: "AuthenticationRequired" })
       const exp = Math.floor(Date.now() / 1000) + 7200
       const accessJwt = `${encode({ alg: "HS256" })}.${encode({ exp, scope: "access", sub: DID })}.sig`
       state.tokens.add(accessJwt)
-      return json(response, 200, { accessJwt, refreshJwt: `${encode({ alg: "HS256" })}.${encode({ exp: exp + 86_400, scope: "refresh", sub: DID })}.sig`, did: DID, handle: HANDLE, active: true })
+      return json(200, { accessJwt, refreshJwt: `${encode({ alg: "HS256" })}.${encode({ exp: exp + 86_400, scope: "refresh", sub: DID })}.sig`, did: DID, handle: HANDLE, active: true })
     }
-    if (!state.tokens.has(request.headers.authorization?.replace(/^Bearer /, "") ?? "")) return json(response, 400, { error: "ExpiredToken" })
+    if (!state.tokens.has(request.headers.get("authorization")?.replace(/^Bearer /, "") ?? "")) return json(400, { error: "ExpiredToken" })
     if (hit.path === "com.atproto.identity.resolveHandle") {
-      return hit.query.get("handle") === "bob.test" ? json(response, 200, { did: "did:plc:bob" }) : json(response, 400, { error: "InvalidRequest" })
+      return hit.query.get("handle") === "bob.test" ? json(200, { did: "did:plc:bob" }) : json(400, { error: "InvalidRequest" })
     }
     if (hit.path === "com.atproto.repo.uploadBlob") {
       const digest = createHash("sha256").update(hit.body).digest("hex")
       if (!blobs.has(digest)) blobs.set(digest, blobCids[blobs.size % blobCids.length]!)
       const cid = blobs.get(digest)
-      return json(response, 200, { blob: { $type: "blob", ref: { $link: cid }, mimeType: hit.contentType, size: hit.body.length } })
+      return json(200, { blob: { $type: "blob", ref: { $link: cid }, mimeType: hit.contentType, size: hit.body.length } })
     }
     if (hit.path === "com.atproto.repo.createRecord") {
       state.posts += 1
-      return json(response, 200, { uri: `at://${DID}/app.bsky.feed.post/${state.posts}`, cid: postCid })
+      return json(200, { uri: `at://${DID}/app.bsky.feed.post/${state.posts}`, cid: postCid })
     }
     if (hit.path === "app.bsky.notification.listNotifications") {
       const reasons = hit.query.getAll("reasons")
@@ -69,28 +70,25 @@ async function fakePds() {
       const offset = Number(hit.query.get("cursor") ?? 0)
       const limit = Number(hit.query.get("limit") ?? 50)
       const page = items.slice(offset, offset + limit)
-      return json(response, 200, { notifications: page, ...(offset + limit < items.length ? { cursor: String(offset + limit) } : {}) })
+      return json(200, { notifications: page, ...(offset + limit < items.length ? { cursor: String(offset + limit) } : {}) })
     }
-    json(response, 404, { error: "MethodNotImplemented" })
-  })
-  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve))
-  const address = server.address()
-  if (!address || typeof address === "string") throw new Error("no port")
-  return { close: () => new Promise<void>(resolve => server.close(() => resolve())), hits, origin: `http://127.0.0.1:${address.port}`, state }
+    return json(404, { error: "MethodNotImplemented" })
+  }
+  return { fetch, hits, origin, state }
 }
 
-let pds: Awaited<ReturnType<typeof fakePds>>
+let pds: ReturnType<typeof fakePds>
 
 beforeEach(async () => {
-  pds = await fakePds()
+  pds = fakePds()
   const store = createDatabaseConnectionStore({ activityRetention: false, db: drizzle({ client: createClient({ url: ":memory:" }) }), encryptionKeys: [new Uint8Array(32).fill(3)] })
-  setConnectionsRuntime({ definitions: { bluesky: defineConnection({ provider: blueskyProvider({ handle: HANDLE, service: pds.origin }) }) }, store })
+  setConnectionsRuntime({ definitions: { bluesky: defineConnection({ provider: blueskyProvider({ handle: HANDLE, service: pds.origin }) }) }, store, fetch: pds.fetch })
   await getConnectionsRuntime().setKey({ actor: "user:admin", key: PASSWORD, name: "bluesky" })
+  pds.hits.length = 0
 })
 
-afterEach(async () => {
+afterEach(() => {
   setConnectionsRuntime(undefined)
-  await pds.close()
 })
 
 function created(): Array<{ collection: string, record: unknown, repo: string }> {
@@ -104,7 +102,7 @@ function channel(options: { replyTo?: { dids: string[] } } = {}, on: Record<stri
 const png = (size: number, fill = 7) => new Blob([new Uint8Array(size).fill(fill)], { type: "image/png" })
 
 async function atprotoAgent(): Promise<AtpAgent> {
-  const agent = new AtpAgent({ service: pds.origin })
+  const agent = new AtpAgent({ service: pds.origin, fetch: pds.fetch })
   await agent.login({ identifier: HANDLE, password: PASSWORD })
   return agent
 }
@@ -208,9 +206,16 @@ describe("send()", () => {
   })
 
   it("counts graphemes, not code units", async () => {
+    const flag = "🇺🇸"
+    expect((await channel().send(flag.repeat(300)))[0]).toBeUndefined()
+    expect((await channel().send(flag.repeat(301)))[0]).toMatchObject({ cause: { code: "BLUESKY_POST_INVALID" } })
+  })
+
+  it("rejects text above 3,000 UTF-8 bytes before uploading media", async () => {
     const family = "👨‍👩‍👧"
-    expect((await channel().send(family.repeat(300)))[0]).toBeUndefined()
-    expect((await channel().send(family.repeat(301)))[0]).toMatchObject({ cause: { code: "BLUESKY_POST_INVALID" } })
+    const [error] = await channel().send({ text: family.repeat(300), images: [{ data: png(16), alt: "Preview" }] })
+    expect(error).toMatchObject({ code: "CHANNEL_SEND_FAILED", cause: { code: "BLUESKY_POST_INVALID" } })
+    expect(pds.hits).toEqual([])
   })
 })
 
@@ -228,7 +233,7 @@ let posts = 0
 function mentionFixtures() {
   const rkey = `3kmention${++posts}`
   const uri = `at://${OWNER}/app.bsky.feed.post/${rkey}`
-  const jetstream = { did: OWNER, time_us: 1, kind: "commit", commit: { rev: "r", operation: "create", collection: "app.bsky.feed.post", rkey, cid: postCid, record: mentionRecord } }
+  const jetstream = { did: OWNER, time_us: 1, kind: "commit" as const, commit: { rev: "r", operation: "create", collection: "app.bsky.feed.post", rkey, cid: postCid, record: mentionRecord } }
   const notification = { uri, cid: postCid, author: { did: OWNER, handle: "owner.test" }, reason: "mention", record: mentionRecord, isRead: false, indexedAt: "2026-12-06T10:00:05.000Z" }
   return { jetstream, notification, uri }
 }
@@ -276,10 +281,16 @@ describe("receive()", () => {
     expect(seen).toEqual([uri])
   })
 
-  it("reads a Firehose create event", async () => {
-    const { uri } = mentionFixtures()
-    const result = await channel({}, { mention: () => {} }).receive({ did: OWNER, event: "create", collection: "app.bsky.feed.post", rkey: uri.split("/").at(-1), cid: postCid, record: mentionRecord } as never)
-    expect(result[1]).toMatchObject({ id: uri, status: "handled" })
+  it("normalizes Firehose CIDs and deduplicates the same post from Jetstream", async () => {
+    const { jetstream, uri } = mentionFixtures()
+    const { collection, rkey, record } = jetstream.commit
+    const cid = BlobRef.fromJsonRef({ cid: postCid, mimeType: "image/png" }).ref
+    const firehose = { did: OWNER, event: "create", collection, rkey, record, cid, commit: cid }
+    const seen: unknown[] = []
+    const mentions = channel({}, { mention: event => void seen.push(event.data) })
+    expect((await mentions.receive(firehose))[1]).toMatchObject({ id: uri, status: "handled" })
+    expect((await mentions.receive(jetstream))[1]).toMatchObject({ id: uri, status: "duplicate" })
+    expect(seen).toMatchObject([{ uri, cid: postCid, reply: { parent: { uri, cid: postCid } } }])
   })
 
   it("skips posts that do not mention the account, other collections, deletes, our own posts, and other notifications", async () => {
@@ -300,7 +311,7 @@ describe("receive()", () => {
 describe("pull()", () => {
   const item = (rkey: string, indexedAt: string, reason = "mention") => ({ ...mentionFixtures().notification, uri: `at://${OWNER}/app.bsky.feed.post/${rkey}`, reason, indexedAt })
 
-  it("reads mention notifications since the cursor, oldest first, and skips what it saw", async () => {
+  it("reads late and equal-time mentions oldest first and deduplicates what it saw", async () => {
     pds.state.notifications = [item("3kc", "2026-12-06T10:03:00.000Z"), item("3kl", "2026-12-06T10:02:30.000Z", "like"), item("3kb", "2026-12-06T10:02:00.000Z"), item("3ka", "2026-12-06T10:01:00.000Z")]
     const seen: string[] = []
     const mentions = channel({}, { mention: event => void seen.push(event.id) })
@@ -311,28 +322,42 @@ describe("pull()", () => {
     expect(first?.cursor).toBe("2026-12-06T10:03:00.000Z")
     expect(seen.map(id => id.split("/").at(-1))).toEqual(["3ka", "3kb", "3kc"])
 
-    pds.state.notifications.unshift(item("3kd", "2026-12-06T10:04:00.000Z"))
+    pds.state.notifications.splice(1, 0, item("3kequal", "2026-12-06T10:03:00.000Z"), item("3klate", "2026-12-06T10:02:45.000Z"))
     const [, second] = await mentions.pull({ cursor: first?.cursor })
-    expect(second?.results.map(result => result.id?.split("/").at(-1))).toEqual(["3kd"])
-    expect(second?.cursor).toBe("2026-12-06T10:04:00.000Z")
-
-    const [, third] = await mentions.pull({ cursor: second?.cursor })
-    expect(third).toEqual({ channel: "bluesky", cursor: "2026-12-06T10:04:00.000Z", results: [] })
-    expect(seen).toHaveLength(4)
+    expect(second?.results.map(result => result.status)).toEqual(["duplicate", "duplicate", "handled", "handled", "duplicate"])
+    expect(second?.cursor).toBe(first?.cursor)
+    expect(seen.map(id => id.split("/").at(-1))).toEqual(["3ka", "3kb", "3kc", "3klate", "3kequal"])
   })
 
-  it("reads each page until it reaches the cursor", async () => {
-    pds.state.notifications = [3, 2, 1].map(minute => item(`3k${minute}`, `2026-12-06T10:0${minute}:00.000Z`))
-    const [, result] = await channel({}, { mention: () => {} }).pull({ cursor: "2026-12-06T10:00:30.000Z", limit: 1 })
-    expect(result?.results).toHaveLength(3)
-    expect(pds.hits.filter(hit => hit.path === "app.bsky.notification.listNotifications")).toHaveLength(3)
+  it("does not advance the cursor past an incomplete scan", async () => {
+    pds.state.notifications = Array.from({ length: 11 }, (_, index) => item(`3k${index}`, "2026-12-06T10:03:00.000Z"))
+    const seen: string[] = []
+    const mentions = channel({}, { mention: event => void seen.push(event.id) })
+    const cursor = "2026-12-06T10:00:30.000Z"
+
+    const [error, incomplete] = await mentions.pull({ cursor, limit: 1 })
+    expect(error).toMatchObject({ code: "CHANNEL_PULL_FAILED" })
+    expect(incomplete).toBeUndefined()
+    expect(seen).toEqual([])
+    expect(pds.hits.filter(hit => hit.path === "app.bsky.notification.listNotifications")).toHaveLength(10)
+
+    const [retryError, complete] = await mentions.pull({ cursor, limit: 2 })
+    expect(retryError).toBeUndefined()
+    expect(complete?.cursor).toBe("2026-12-06T10:03:00.000Z")
+    expect(seen).toHaveLength(11)
+  })
+
+  it("includes the overlap boundary and stops at older notifications across pages", async () => {
+    pds.state.notifications = [8, 3, 3, 2, 1].map((minute, index) => item(`3k${index}`, `2026-12-06T10:0${minute}:00.000Z`))
+    const [, result] = await channel({}, { mention: () => {} }).pull({ cursor: "2026-12-06T10:08:00.000Z", limit: 1 })
+    expect(result?.results.map(event => event.id?.split("/").at(-1))).toEqual(["3k2", "3k1", "3k0"])
+    expect(pds.hits.filter(hit => hit.path === "app.bsky.notification.listNotifications")).toHaveLength(4)
   })
 
   it("returns CHANNEL_PULL_FAILED when the PDS fails", async () => {
-    await pds.close()
+    pds.state.offline = true
     const [error] = await channel().pull()
     expect(error).toMatchObject({ code: "CHANNEL_PULL_FAILED" })
-    pds = await fakePds()
   })
 
   it("returns CHANNEL_INVALID_RECEIVE for an adapter without pull()", async () => {

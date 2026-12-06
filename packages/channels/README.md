@@ -182,11 +182,11 @@ export default defineChannel({
 });
 ```
 
-`send()` takes text or `{ text, card, images, labels, reply }`. `card` is a link card with a `thumb` of at most 1 MB. `images` are up to 4 `{ data, alt }` of at most 1 MB each. `labels` are `porn`, `sexual`, `nudity`, or `graphic-media`. `reply` is `{ root, parent }`, and a `mention` event has it in `event.data.reply`. The record equals the one that `@atproto/api` builds. Text is at most 300 graphemes. A link with `https://` and an `@handle.domain` mention become facets; tags and links without a scheme stay plain text.
+`send()` takes text or `{ text, card, images, labels, reply }`. `card` is a link card with a `thumb` of at most 1 MB. `images` are up to 4 `{ data, alt }` of at most 1 MB each. `labels` are `porn`, `sexual`, `nudity`, or `graphic-media`. `reply` is `{ root, parent }`, and a `mention` event has it in `event.data.reply`. The record equals the one that `@atproto/api` builds. Text is at most 300 graphemes and 3,000 UTF-8 bytes. A link with `https://` and an `@handle.domain` mention become facets; tags and links without a scheme stay plain text.
 
 `replyTo: { dids }` refuses a reply to a post of any other DID, before it calls the PDS. `send()` returns `CHANNEL_SEND_FAILED` with `error.cause.code` `BLUESKY_REPLY_NOT_ALLOWED`. Anyone can mention a public account, so set it when the Channel answers mentions.
 
-`receive(raw)` takes a Jetstream post event, a Firehose `create` event, or an item of `listNotifications`. Posts that mention the Connection account become `mention` events with the post URI as ID, so the same post from two sources runs the handler once. `pull({ cursor })` reads mention notifications since the cursor, oldest first, gives each to `receive()`, and returns the next `cursor`:
+`receive(raw)` takes a Jetstream post event, a Firehose `create` event, or an item of `listNotifications`. Posts that mention the Connection account become `mention` events with the post URI as ID, so the same post from two sources runs the handler once. `pull({ cursor })` reads mention notifications with a five-minute overlap before the cursor, oldest first, and gives each to `receive()` for dedupe. If 10 pages do not cover the overlap, the pull fails without advancing the cursor. Save the next cursor only on success:
 
 ```ts fragment
 const [error, pulled] = await useChannel("bluesky").pull({ cursor });
