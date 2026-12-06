@@ -60,6 +60,9 @@ const defaultContainerBrokerImage = "mitmproxy/mitmproxy:12.2.3";
 
 const brokerAlias = "vitehub-broker";
 const brokerPort = 8080;
+/** The image of a container Sandbox when the driver sets no `image`. It has Node, npm, Corepack, and git. */
+export const defaultContainerImage = "node:24-bookworm";
+
 const sandboxRoot = "/vitehub";
 const sandboxHome = `${sandboxRoot}/home`;
 const sandboxWorkspace = `${sandboxRoot}/workspace`;

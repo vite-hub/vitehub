@@ -34,7 +34,8 @@ export type SandboxDriverName = "cloudflare" | "container" | "crabbox" | "truste
 
 /**
  * A driver that `vitehub({ sandbox: { driver } })` can hold: a built-in name, or a built-in with options that are
- * plain data, such as `{ kind: "vercel", ports: [3000] }`. `"cloudflare"` uses the Sandbox Durable Object bound as `SANDBOX`.
+ * plain data, such as `{ kind: "vercel", ports: [3000] }`. `"cloudflare"` uses the Sandbox Durable Object bound as `SANDBOX`, and
+ * `"container"` uses the `node:24-bookworm` image.
  */
 export type SandboxConfigDriver =
   | SandboxDriverName
@@ -97,7 +98,8 @@ export interface SandboxHandle {
  * const [error, result] = await sandbox.exec("node", ["--version"], { timeout: "30s" })
  * ```
  */
-export function useSandbox<Context = undefined>(id?: string, options: UseSandboxOptions<Context> = {}): SandboxHandle {
+export function useSandbox<Context = undefined>(id?: string, options?: UseSandboxOptions<Context>): SandboxHandle
+export function useSandbox(id?: string, options: UseSandboxOptions<unknown> = {}): SandboxHandle {
   const { driver: option, context, ...definition } = options
   const driver = resolveSandboxDriver(option)
   const { capabilities, name } = driver

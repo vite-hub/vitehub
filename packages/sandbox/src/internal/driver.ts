@@ -9,6 +9,7 @@ import {
   vercelCapabilities,
 } from "../capabilities.ts"
 import { sandboxErrors } from "../errors.ts"
+import { defaultContainerImage } from "./container.ts"
 import { getSandboxDriver } from "./state.ts"
 
 import type { SandboxCapabilities } from "../capabilities.ts"
@@ -64,7 +65,7 @@ function detectDriver(): SandboxDriver | undefined {
 }
 
 function runtimeOf(driver: SandboxDriver): SandboxRuntimeDefinition {
-  if (driver === "container") return { kind: "container" }
+  if (driver === "container") return { kind: "container", image: defaultContainerImage }
   if (driver !== "cloudflare") return driver
   const namespace = hostNamespace()
   if (!isNamespace(namespace)) throw sandboxErrors.SANDBOX_DRIVER_MISSING()
