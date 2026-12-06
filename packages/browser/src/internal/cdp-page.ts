@@ -90,6 +90,18 @@ function screenshotParams(options: BrowserScreenshotOptions, kitesurf: boolean) 
   return { format: type, fullPage, quality, scale }
 }
 
+const KITESURF_MIN_SIDE = 16
+const KITESURF_MAX_SIDE = 2560
+const KITESURF_MAX_PIXELS = 2560 * 1440
+
+function assertKitesurfViewport({ width, height }: { width: number, height: number }) {
+  const fits = (side: number) => side >= KITESURF_MIN_SIDE && side <= KITESURF_MAX_SIDE
+  if (fits(width) && fits(height) && width * height <= KITESURF_MAX_PIXELS) return
+  throw browserErrorDiagnostics.BROWSER_DEFINITION_INVALID({
+    reason: `Kitesurf cannot use a ${width} × ${height} viewport. Each side must be from ${KITESURF_MIN_SIDE} to ${KITESURF_MAX_SIDE} pixels, and the viewport can have at most 2560 × 1440 pixels. Use a smaller viewport. ${useChromium}`,
+  })
+}
+
 interface ScreenshotBounds { height: number, width: number, x: number, y: number }
 interface PageSize extends ScreenshotBounds { fullHeight: number, fullWidth: number }
 
@@ -187,6 +199,8 @@ class CDPBrowserLocator implements BrowserLocator {
 
 /** Controls the page target that the connection names, else the first page target of the browser, or a new one. */
 export async function attachCDPPage(client: CDPClient, options: BrowserPageOptions = {}): Promise<AttachedPage> {
+  const kitesurf = client.engine === "kitesurf"
+  if (kitesurf && options.viewport) assertKitesurfViewport(options.viewport)
   const setupDeadline = Date.now() + DEFAULT_TIMEOUT_MS
   const setup = <TResult>(promise: Promise<TResult>, operation: string) => withBrowserTimeout(
     promise,
@@ -251,7 +265,6 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
     "read the browser page frame tree",
   )
   const mainFrameId = frameTree.frameTree?.frame?.id
-  const kitesurf = client.engine === "kitesurf"
   if (options.viewport) {
     const { width, height } = options.viewport
     await setup(send("Emulation.setDeviceMetricsOverride", {
@@ -260,15 +273,6 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
       mobile: false,
       width,
     }), "set the browser page viewport")
-    if (kitesurf) {
-      const { result } = await setup(send<EvaluateResponse>("Runtime.evaluate", {
-        expression: `innerWidth === ${width} && innerHeight === ${height}`,
-        returnByValue: true,
-      }), "check the Kitesurf viewport")
-      if (result?.value !== true) {
-        throw browserErrorDiagnostics.BROWSER_DEFINITION_INVALID({ reason: `Kitesurf did not apply the requested ${width} × ${height} viewport. Use a smaller viewport. ${useChromium}` })
-      }
-    }
   }
   if (options.userAgent) {
     await setup(send("Emulation.setUserAgentOverride", { userAgent: options.userAgent }), "set the browser page user agent")

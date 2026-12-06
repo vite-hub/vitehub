@@ -814,20 +814,64 @@ describe("CDP page", () => {
     }, "page-session")
   })
 
-  it("rejects a viewport that Kitesurf clamps", async () => {
+  it("applies a Kitesurf viewport that the engine keeps until the first navigation", async () => {
     const fake = fakeClient("kitesurf")
-    fake.send.mockImplementation(async (method: string) => {
+    let requested = { width: 1280, height: 720 }
+    let applied = { width: 1280, height: 720 }
+    fake.send.mockImplementation(async (method: string, params?: { width?: number, height?: number }) => {
       if (method === "Target.getTargets") return { targetInfos: [{ targetId: "page", type: "page" }] }
       if (method === "Target.attachToTarget") return { sessionId: "page-session" }
-      if (method === "Runtime.evaluate") return { result: { value: false } }
+      if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "main-frame" } } }
+      if (method === "Emulation.setDeviceMetricsOverride") requested = { width: params!.width!, height: params!.height! }
+      if (method === "Page.navigate") {
+        applied = requested
+        return { loaderId: "document-loader" }
+      }
+      if (method === "Runtime.evaluate") return { result: { value: applied.width === requested.width && applied.height === requested.height } }
       return {}
     })
-    await expect(attachCDPPage(fake.client, { viewport: { width: 3000, height: 1000 } })).rejects.toMatchObject({
+
+    const { page } = await attachCDPPage(fake.client, { viewport: { width: 1280, height: 800 } })
+    expect(fake.send).toHaveBeenCalledWith("Emulation.setDeviceMetricsOverride", {
+      deviceScaleFactor: 1, height: 800, mobile: false, width: 1280,
+    }, "page-session")
+    expect(fake.send).not.toHaveBeenCalledWith("Runtime.evaluate", expect.anything(), "page-session")
+
+    const navigation = page.goto("https://example.com/")
+    await vi.waitFor(() => expect(fake.send).toHaveBeenCalledWith("Page.navigate", expect.anything(), "page-session"))
+    fake.emit("Page.lifecycleEvent", { frameId: "main-frame", loaderId: "document-loader", name: "load" })
+    await navigation
+    expect(applied).toEqual({ width: 1280, height: 800 })
+  })
+
+  it.each([
+    [{ width: 3000, height: 1000 }],
+    [{ width: 1280, height: 2600 }],
+    [{ width: 2560, height: 1600 }],
+    [{ width: 15, height: 800 }],
+  ])("rejects the Kitesurf viewport %j before it opens the page", async (viewport) => {
+    const fake = fakeClient("kitesurf")
+    await expect(attachCDPPage(fake.client, { viewport })).rejects.toMatchObject({
       code: "BROWSER_DEFINITION_INVALID",
-      message: expect.stringContaining('engine: "chromium"'),
+      message: expect.stringMatching(/from 16 to 2560 pixels.*2560 × 1440 pixels.*engine: "chromium"/),
     })
-    expect(fake.send).toHaveBeenCalledWith("Runtime.evaluate", {
-      expression: "innerWidth === 3000 && innerHeight === 1000", returnByValue: true,
+    expect(fake.send).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    [{ width: 2560, height: 1440 }],
+    [{ width: 16, height: 2560 }],
+  ])("accepts the Kitesurf viewport %j at the engine limits", async (viewport) => {
+    const fake = fakeClient("kitesurf")
+    await attachCDPPage(fake.client, { viewport })
+    expect(fake.send).toHaveBeenCalledWith("Emulation.setDeviceMetricsOverride", { deviceScaleFactor: 1, mobile: false, ...viewport }, "page-session")
+  })
+
+  it("accepts a viewport over the Kitesurf limits on Chromium", async () => {
+    const fake = fakeClient()
+    await attachCDPPage(fake.client, { viewport: { width: 3000, height: 1000 } })
+    expect(fake.send).toHaveBeenCalledWith("Emulation.setDeviceMetricsOverride", {
+      deviceScaleFactor: 1, height: 1000, mobile: false, width: 3000,
     }, "page-session")
   })
 
