@@ -2,6 +2,8 @@ import { isRecord } from "@vite-hub/internal/object"
 import { leaseTable } from "@vite-hub/runtime"
 import { sql } from "drizzle-orm"
 
+import { daemonErrors } from "./errors.ts"
+
 import type { LeaseRecord } from "@vite-hub/runtime"
 import type { SQL } from "drizzle-orm"
 import type { DaemonRecord, DaemonRecordPatch, DaemonStore } from "./store.ts"
@@ -21,7 +23,7 @@ async function rows(db: DaemonDatabase, statement: SQL): Promise<Record<string, 
   const result = db.execute ? await db.execute(statement) : await db.all(statement)
   const records = isRecord(result) ? result.rows : result
   if (!Array.isArray(records) || !records.every(isRecord)) {
-    throw new TypeError("Expected the Daemon database to return an array of row objects.")
+    throw daemonErrors.DAEMON_DATABASE_RESULT_INVALID()
   }
   return records
 }

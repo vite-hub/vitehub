@@ -3,6 +3,11 @@ import { defineErrors } from "@vite-hub/runtime"
 export const daemonErrors = /*#__PURE__*/ defineErrors({
   docs: "https://vitehub.dev/docs/daemon/diagnostics",
   codes: {
+    DAEMON_DATABASE_RESULT_INVALID: {
+      status: 500,
+      why: "The Daemon Database did not return an array of row objects.",
+      fix: "Use a ViteHub Default Database. If you supply a custom adapter, return an array of row objects or an object with a `rows` array.",
+    },
     DAEMON_DEFINITION_INVALID: {
       why: ({ message }: { message: string }) => message,
       fix: "Default-export `defineDaemon({ run })` from each file of `server/daemons/` or each `*.daemon.ts` file. `run` is a function. `shutdownTimeout` is a duration such as `\"25s\"`. `memory` is a string literal such as `\"1GB\"` or `\"512MB\"`.",
