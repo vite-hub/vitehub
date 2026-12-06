@@ -82,7 +82,7 @@ export type BlobOperation = "copy" | "delete" | "get" | "head" | "list" | "media
  * `BLOB_INVALID_CURSOR` reports a list `cursor` that no `list()` result of the store returned.
  * `BLOB_PATHNAME_TOO_LONG` reports a pathname above the host limit, such as 1024 bytes on Cloudflare R2.
  */
-export type BlobErrorCode = "BLOB_CONFLICT" | "BLOB_INVALID_CURSOR" | "BLOB_NOT_FOUND" | "BLOB_OPERATION_FAILED" | "BLOB_PATHNAME_TOO_LONG"
+export type BlobErrorCode = "BLOB_CONFLICT" | "BLOB_INVALID_CURSOR" | "BLOB_NOT_FOUND" | "BLOB_OPERATION_FAILED" | "BLOB_PATHNAME_TOO_LONG" | "BLOB_STORE_ACCESS_MISMATCH"
 
 /**
  * Options of `blob.sign()`. `expiresIn` is how long the link works: a whole number of seconds, or a duration such as
