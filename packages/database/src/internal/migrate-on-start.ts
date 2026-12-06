@@ -97,6 +97,7 @@ interface RenderMigrateOnStartOptions {
   databases: string[]
   localDatabases?: string[]
   dev?: boolean
+  postgresServers?: boolean
   registryImport: string
   migrationsImport: string
   runtimeImport: string
@@ -131,7 +132,7 @@ export function renderMigrateOnStartPlugin(config: ResolvedDBViteConfig, options
       `import { ensureLocalDatabaseMigrations } from ${JSON.stringify(options.runtimeImport)}`,
       `import migrations from ${JSON.stringify(options.migrationsImport)}`,
       "",
-      `export default () => ensureLocalDatabaseMigrations({ databases, load: async () => migrations }, ${JSON.stringify(databases)})`,
+      `export default () => ensureLocalDatabaseMigrations({ databases, load: async () => migrations }, ${JSON.stringify(databases)}${options.postgresServers ? ", { postgresServers: true }" : ""})`,
       "",
     ].join("\n")
   }

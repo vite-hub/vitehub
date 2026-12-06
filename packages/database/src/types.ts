@@ -86,8 +86,9 @@ export interface DatabaseIntegrationOptions {
    * `file:` URL, such as the default local file. Postgres migrations hold an advisory lock, so several instances can
    * start together; run one server process per SQLite file. `true` migrates every database. `false` turns it off.
    *
-   * The development server also migrates its local databases, a SQLite file or PGlite, when it starts. It logs a
-   * migration that fails or loses data and keeps running. `false` turns this off too.
+   * The development server also migrates its local databases, a SQLite file or PGlite, when it starts. When the app
+   * sets `migrateOnStart`, `true` or an object, it migrates Postgres servers too. It logs a migration that fails or
+   * loses data and keeps running. `false` turns this off too.
    */
   migrateOnStart?: boolean | {
     /** Apply migrations that drop tables or columns or delete rows. */

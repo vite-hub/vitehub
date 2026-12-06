@@ -513,6 +513,7 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
     const source = renderMigrateOnStartPlugin(runtimeConfig, {
       databases,
       dev,
+      postgresServers: dev && settings.explicit,
       localDatabases: dev ? [] : selectLocalStartDatabases(runtimeConfig, settings, host),
       registryImport: resolveRuntimeModule(packageDir, "runtime/registry"),
       migrationsImport: DB_INTERNAL_VIRTUAL_MIGRATIONS_ID,
