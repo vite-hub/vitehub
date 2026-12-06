@@ -31,7 +31,7 @@ function deferred() {
 
 describe("send({ idempotencyKey })", () => {
   it("calls the adapter once for one key and returns the first receipt", async () => {
-    const send = vi.fn(async (_text: string, options: { idempotencyKey?: string }) => ({ id: `message-${send.mock.calls.length}`, key: options.idempotencyKey }))
+    const send = vi.fn(async (_text: string, options: { idempotencyKey?: string }) => ({ id: `message-${send.mock.calls.length}`, raw: { key: options.idempotencyKey } }))
     const alerts = createChannel("alerts-once", { adapter: { kind: "log", send } })
 
     const first = await alerts.send("Build finished.", { idempotencyKey: "build:1" })
@@ -39,16 +39,31 @@ describe("send({ idempotencyKey })", () => {
     const other = await alerts.send("Build finished.", { idempotencyKey: "build:2" })
 
     expect(send).toHaveBeenCalledTimes(2)
-    expect(first[1]).toMatchObject({ channel: "alerts-once", id: "message-1", key: "build:1" })
+    expect(first[1]).toMatchObject({ channel: "alerts-once", id: "message-1", raw: { key: "build:1" } })
     expect(repeat).toEqual(first)
     expect(other[1]?.id).toBe("message-2")
   })
 
   it("keeps the keys of each Channel apart", async () => {
     const send = vi.fn(async () => ({ id: "message" }))
-    await createChannel("alerts-a", { adapter: { kind: "log", send } }).send("Hi", { idempotencyKey: "same" })
-    await createChannel("alerts-b", { adapter: { kind: "log", send } }).send("Hi", { idempotencyKey: "same" })
+    await createChannel("ops:billing", { adapter: { kind: "log", send } }).send("Hi", { idempotencyKey: "42" })
+    const [, receipt] = await createChannel("ops", { adapter: { kind: "log", send } }).send("Hi", { idempotencyKey: "billing:42" })
+    expect(receipt?.channel).toBe("ops")
     expect(send).toHaveBeenCalledTimes(2)
+  })
+
+  it("returns the original raw data once and omits non-JSON data from replay", async () => {
+    const raw = { sequenceId: 42n }
+    const send = vi.fn(async () => ({ id: "message-1", raw }))
+    const channel = createChannel("alerts-raw", { adapter: { kind: "log", send } })
+
+    const [error, original] = await channel.send("Hi", { idempotencyKey: "raw" })
+    expect(error).toBeUndefined()
+    expect(original?.raw).toBe(raw)
+    expect(await channel.send("Hi", { idempotencyKey: "raw" })).toEqual([
+      undefined, { channel: "alerts-raw", deliveryId: original?.deliveryId, id: "message-1" },
+    ])
+    expect(send).toHaveBeenCalledTimes(1)
   })
 
   it("frees the key when the send fails", async () => {
@@ -90,21 +105,36 @@ describe("send({ idempotencyKey })", () => {
     const send = vi.fn(async (_text: string, _options: { idempotencyKey?: string }) => ({ id: "message-1" }))
     const chat = createChannel("chat-own-keys", { adapter: { kind: "chat", handlesIdempotencyKey: true, send } })
 
-    await chat.send("Hi", { idempotencyKey: "build:1" })
-    await chat.send("Hi", { idempotencyKey: "build:1" })
+    const [, first] = await chat.send("Hi", { idempotencyKey: "build:1" })
+    const [, second] = await chat.send("Hi", { idempotencyKey: "build:1" })
 
     expect(send).toHaveBeenCalledTimes(2)
     expect(send).toHaveBeenLastCalledWith("Hi", { idempotencyKey: "build:1" })
+    expect(first?.id).toBe("message-1")
+    expect(second?.id).toBe(first?.id)
+    expect(second?.deliveryId).not.toBe(first?.deliveryId)
   })
 
   it("returns CHANNEL_STORE_FAILED when the store fails", async () => {
     const send = vi.fn(async () => ({ id: "message-1" }))
     const cause = new Error("database unavailable")
-    const store: ChannelStore = { useLeases: () => { throw cause }, withIdempotency: async () => { throw cause } }
+    const store: ChannelStore = { withIdempotency: async () => { throw cause } }
     const [error] = await createChannel("alerts-store", { adapter: { kind: "log", send } }, { store }).send("Hi", { idempotencyKey: "build:1" })
     expect(error?.code).toBe("CHANNEL_STORE_FAILED")
     expect(error?.cause).toBe(cause)
     expect(send).not.toHaveBeenCalled()
+  })
+
+  it("reports a receipt write failure after delivery", async () => {
+    const send = vi.fn(async () => ({ id: "message-1" }))
+    const cause = new Error("database unavailable")
+    const store: ChannelStore = { withIdempotency: async (_key, fn) => { await fn(); throw cause } }
+    const [error, receipt] = await createChannel("alerts-receipt-store", { adapter: { kind: "log", send } }, { store }).send("Hi", { idempotencyKey: "build:1" })
+
+    expect(error?.code).toBe("CHANNEL_RECEIPT_STORE_FAILED")
+    expect(error?.cause).toBe(cause)
+    expect(receipt).toBeUndefined()
+    expect(send).toHaveBeenCalledTimes(1)
   })
 })
 
@@ -188,7 +218,6 @@ const databases: [string, () => Promise<[IdempotencyDatabase, IdempotencyDatabas
   }],
   ...postgresClients.length ? [["Postgres", async () => {
     await postgresClients[0]!`DROP TABLE IF EXISTS vitehub_idempotency_keys`
-    await postgresClients[0]!`DROP TABLE IF EXISTS vitehub_leases`
     return [drizzlePostgres({ client: postgresClients[0]! }), drizzlePostgres({ client: postgresClients[1]! })]
   }] satisfies [string, () => Promise<[IdempotencyDatabase, IdempotencyDatabase]>]] : [],
 ]

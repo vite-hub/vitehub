@@ -19,39 +19,34 @@ export interface ChannelSendResult extends ChannelSendReceipt {
 }
 
 /** Codes of the errors that `send()` returns. */
-export type ChannelErrorCode = "CHANNEL_DEFINITION_FAILED" | "CHANNEL_INVALID_SEND" | "CHANNEL_SEND_FAILED" | "CHANNEL_SEND_IN_PROGRESS" | "CHANNEL_SEND_PACED" | "CHANNEL_STORE_FAILED"
+export type ChannelErrorCode = "CHANNEL_DEFINITION_FAILED" | "CHANNEL_INVALID_SEND" | "CHANNEL_RECEIPT_STORE_FAILED" | "CHANNEL_SEND_FAILED" | "CHANNEL_SEND_IN_PROGRESS" | "CHANNEL_SEND_PACED" | "CHANNEL_STORE_FAILED"
 
 /** Options of `send()` that every Channel accepts, next to the options of its adapter. The adapter also receives them. */
 export interface ChannelDeliveryOptions {
   /**
-   * Sends the message once for this key, such as `"invoice:42"`. A later send with the same key through the same
-   * Channel does not call the adapter and returns the receipt of the first send. A send that fails frees the key. The
-   * key answers repeats for one year.
+   * Channels-managed keys replay the first receipt for one year without calling the adapter. A failed send frees
+   * the key. Adapters with `handlesIdempotencyKey: true` manage their own keys and receive a separate call for
+   * each send, with a new `deliveryId` in the Channel receipt even if the adapter reuses a provider receipt.
    */
   idempotencyKey?: string
-  /**
-   * Sends at most one message through this Channel per interval, such as `"15m"`. Inside the interval, `send()` does
-   * not call the adapter and returns `CHANNEL_SEND_PACED` with `error.retryAfter` in seconds. A send that fails does
-   * not use up the interval.
-   */
+  /** Spaces new sends through this Channel, such as `"15m"`. A failed send frees the lease. */
   interval?: Duration
 }
 
-/** The error of a send inside the `interval` of an earlier send. */
+/** A new send blocked by the interval of an earlier send. */
 export interface ChannelSendPacedError extends ResultError<"CHANNEL_SEND_PACED"> {
-  /** Seconds until the interval ends, such as `540`. Pass it to `job.retry({ delay: error.retryAfter })`. */
+  /** Seconds until the interval ends. For Queue retries, cap each delay at 3600 seconds. */
   readonly retryAfter: number
 }
 
-/** The error that `send()` returns. Check `error.code` to read `retryAfter` of `CHANNEL_SEND_PACED`. */
+/** The error that `send()` returns. Check `error.code` to read `retryAfter` on `CHANNEL_SEND_PACED`. */
 export type ChannelSendError = ResultError<Exclude<ChannelErrorCode, "CHANNEL_SEND_PACED">> | ChannelSendPacedError
 
 /** What `send()` returns: `[undefined, receipt]` or `[error, undefined]`. */
 export type ChannelSendOutcome = [error: ChannelSendError, data: undefined] | [error: undefined, data: ChannelSendResult]
 
 /**
- * Where Channels keeps `idempotencyKey` and `interval`. `vitehub()` passes the app's Database, so every server shares
- * them. Without it, they live in the memory of the process.
+ * Where Channels keeps send keys and interval leases. With a Database, servers share them. Otherwise, they live in memory.
  */
 export interface ChannelStore {
   /**
@@ -59,9 +54,9 @@ export interface ChannelStore {
    * while `fn` runs gets an error. When `fn` throws, the key is free again. `withIdempotency()` of
    * `vite-hub/database` has this contract.
    */
-  withIdempotency: <T>(key: string, fn: () => Promise<T>, options: { ttl: number }) => Promise<Result<T>>
-  /** The leases that space sends with `interval`, such as `useLeases()` of `vite-hub/database`. */
-  useLeases: () => LeaseStore
+  withIdempotency: (key: string, fn: () => Promise<ChannelSendResult>, options: { ttl: number }) => Promise<Result<ChannelSendResult>>
+  /** The leases that space sends, such as `useLeases()` from `vite-hub/database`. Defaults to memory. */
+  useLeases?: () => LeaseStore
 }
 
 /**
@@ -81,6 +76,8 @@ export interface ChannelAdapter<TSendOptions = never, TMessage = string> {
    * adapter and does not store it.
    */
   readonly handlesIdempotencyKey?: boolean
+  /** For adapters that own idempotency: await `beforePost` once before a new post, and skip it on receipt replays. */
+  sendPaced?: (message: TMessage, options: TSendOptions, beforePost: () => Promise<void>) => MaybePromise<ChannelSendReceipt>
 }
 
 /** The request of an inbound webhook, as the adapter's `event` and `id` functions receive it. */

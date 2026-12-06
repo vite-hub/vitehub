@@ -1,0 +1,9 @@
+---
+title: App env operations
+description: The ViteHub MCP tools and `vitehub` CLI commands that do what the Console does for the env values that the Console keeps for an app.
+navigation: false
+---
+
+The Console, the ViteHub MCP, and the `vitehub` CLI run the same operations for the env values that the Console keeps for an app, with the same permission rules. The CLI namespaces are `app-env`.
+
+No operation of this group is available yet. This page lists each one with its MCP tool, its CLI command, its role, and its OAuth scope when it ships. See [ViteHub MCP](/docs/console/mcp#one-list-of-account-operations) for how the operations work.

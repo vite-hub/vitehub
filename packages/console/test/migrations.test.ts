@@ -27,4 +27,24 @@ describe("Console migrations", () => {
     const sessions = await import("node:fs/promises").then(fs => fs.readFile(resolve(folder, "20261124092954_hosted_comments_sessions/migration.sql"), "utf8"))
     expect(sessions).not.toMatch(/\b(?:DROP TABLE|ALTER TABLE|INSERT INTO)\b/)
   })
+
+  it("add the account-wide flag to API keys and keep every existing key bound to its team", async () => {
+    const { cp, mkdtemp, readFile } = await import("node:fs/promises")
+    const { tmpdir } = await import("node:os")
+    const added = "20261205150000_cli_account_wide_keys"
+    const before = await mkdtemp(resolve(tmpdir(), "console-migrations-"))
+    await cp(folder, before, { filter: source => !source.includes(added), recursive: true })
+    const client = createClient({ url: ":memory:" })
+    const db = drizzle({ client })
+    await migrate(db, { migrationsFolder: before })
+    const now = Date.now()
+    await client.execute({ sql: "insert into user (id, name, email, email_verified, created_at, updated_at) values ('u1', 'Ada', 'ada@example.com', 0, ?, ?)", args: [now, now] })
+    await client.execute({ sql: "insert into organization (id, name, slug, created_at) values ('t1', 'Acme', 'acme', ?)", args: [now] })
+    await client.execute({ sql: "insert into console_api_keys (id, team_id, user_id, name, start, key_hash, created_at, expires_at) values ('k1', 't1', 'u1', 'CI', 'vhk_abcd', 'hash', ?, ?)", args: [now, now + 1000] })
+
+    await migrate(db, { migrationsFolder: folder })
+    expect((await client.execute("select * from pragma_table_info('console_api_keys') where name = 'account_wide'")).rows[0]).toMatchObject({ dflt_value: "false", notnull: 1, type: "INTEGER" })
+    expect((await client.execute("select account_wide from console_api_keys where id = 'k1'")).rows[0]).toMatchObject({ account_wide: 0 })
+    expect(await readFile(resolve(folder, added, "migration.sql"), "utf8")).toMatch(/^(?:--[^\n]*\n)?ALTER TABLE `console_api_keys` ADD `account_wide` integer DEFAULT false NOT NULL;$/)
+  })
 })

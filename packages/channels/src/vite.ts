@@ -26,7 +26,7 @@ export interface ChannelsOptions {
 }
 
 export interface ChannelsViteInput {
-  /** The module that exports `withIdempotency()` and `useLeases()` when the app has a Database. `vitehub()` passes `"vite-hub/database"`. */
+  /** The module that exports `withIdempotency()` when the app has a Database. `vitehub()` passes `"vite-hub/database"`. */
   databaseImport?: string
 }
 
@@ -35,7 +35,10 @@ export interface ChannelsVitePluginAPI {
   refresh: () => DiscoveredChannelDefinition[]
 }
 
-export type ChannelsVitePlugin = Plugin<ChannelsVitePluginAPI> & { api: ChannelsVitePluginAPI, vitehub: ViteHubInspectionPluginMetadata }
+export type ChannelsVitePlugin = Plugin<ChannelsVitePluginAPI> & {
+  api: ChannelsVitePluginAPI
+  vitehub: ViteHubInspectionPluginMetadata & { databases: { name: string, reason: string }[] }
+}
 
 export interface ChannelInspectionOptions {
   projectRoot: string
@@ -155,6 +158,7 @@ export function hubChannels(options: ChannelsOptions = {}, input: ChannelsViteIn
       refresh,
     },
     vitehub: {
+      databases: [{ name: "channel-send-keys", reason: "Share Channel send keys across server instances." }],
       inspect: () => ({
         definitions: [{
           kind: "channel",
