@@ -93,6 +93,9 @@ Available namespaces:
 | `vitehub login` | Available | ViteHub CLI | Sign in to a ViteHub Console with the device flow and save an API key for this machine. The key acts on every team that you are in. `--console` names a self-hosted Console. Put `--team <id|slug>` before a command to pick the team of a Console call. Does not load the project config. |
 | `vitehub logout` | Available | ViteHub CLI | Revoke the saved API key on the Console and remove it from this machine. Does not load the project config. |
 | `vitehub whoami` | Available | ViteHub CLI | Show the person, the projects, and the team that the call acts on for the Console API key, and whether the key is account-wide. Does not load the project config. |
+| `vitehub account` | Available | ViteHub CLI | [Rename your account](/docs/console/account/account) in the Console. Does not load the project config. |
+| `vitehub keys` | Available | ViteHub CLI | [List, create, and revoke the API keys](/docs/console/account/keys) of a team in the Console. Does not load the project config. |
+| `vitehub mcp-connections` | Available | ViteHub CLI | [List and revoke the MCP connections](/docs/console/account/keys) of your account in the Console. Does not load the project config. |
 | `vitehub teams` | Available | ViteHub CLI | [List your teams](/docs/cli/project#list-your-teams) in the Console and mark the default team of the API key. Does not load the project config. |
 | `vitehub apps` | Available | ViteHub CLI | [List, link, check, and unlink apps](/docs/cli/project#link-an-app-to-a-console) in the Console. Does not load the project config. |
 | `vitehub app-env` | Available | ViteHub CLI | [List, set, reveal, and delete the env values of an app](/docs/console/account/app-env) in the Console. Does not load the project config. |
