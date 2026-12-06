@@ -228,6 +228,7 @@ Available namespaces:
 | `vitehub prepare` | Available | Daemon Package | Write the `daemons` of `vercel.json`, `Dockerfile.vitehub`, and its `.dockerignore` for the `vercel` host. Commit them. Other hosts need no prepared files. |
 | `vitehub resolve` | Available | Workspace Package | Keep the local version of binary files that both sides changed. |
 | `vitehub types prepare` | Available | ViteHub Framework | Prepare generated TypeScript declarations for editors and type checking. |
+| `vitehub inspect capabilities` | Available | ViteHub CLI | Show what the driver of each primitive can do, with the reason for each missing capability. |
 | `vitehub inspect config` | Available | ViteHub CLI | Print the final ViteHub options and the source of each option: `vitehub.config.ts`, `nuxt.config`, inline, or default. |
 | `vitehub inspect definitions` | Available | ViteHub CLI plus package inspection contributors | List the Definitions that each active package discovered. |
 | `vitehub inspect output` | Available | ViteHub CLI plus package inspection contributors | List generated Provider Output files with secrets redacted. |
