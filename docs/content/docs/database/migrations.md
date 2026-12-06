@@ -146,13 +146,13 @@ A Node server with only `.output` can apply pending migrations before its first 
 
 | Database | `vite dev`, `nuxt dev` | Default Node build | `migrateOnStart: true` |
 | --- | --- | --- | --- |
-| Postgres | PGlite only | Migrates | Migrates |
+| Postgres | PGlite only, and a server when the app sets `migrateOnStart` | Migrates | Migrates |
 | Local SQLite `file:` URL | Migrates | Migrates | Migrates |
 | SQLite URL from the environment | Migrates local files only | Migrates local files, skips remote libSQL | Migrates local files, fails for remote libSQL |
 | D1 over HTTP | No | No | Migrates in `d1_migrations` |
 | Remote libSQL | No | No | `DATABASE_MIGRATE_ON_START_UNSUPPORTED` |
 
-On Node, the default migrates Postgres, including URLs from the environment, and local SQLite files. ViteHub selects a literal SQLite `file:` URL at build time. When a SQLite URL is known only at runtime, ViteHub checks it at startup and migrates only if it opens a local file. Set `true` to include D1 over HTTP; opting in also fails on remote libSQL with `DATABASE_MIGRATE_ON_START_UNSUPPORTED`. Set `false` to use only the CLI. On other hosts, `true` fails the build with the same diagnostic. Dev servers log failures and keep running.
+On Node, the default migrates Postgres, including URLs from the environment, and local SQLite files. ViteHub selects a literal SQLite `file:` URL at build time. When a SQLite URL is known only at runtime, ViteHub checks it at startup and migrates only if it opens a local file. Set `true` to include D1 over HTTP; opting in also fails on remote libSQL with `DATABASE_MIGRATE_ON_START_UNSUPPORTED`. Set `false` to use only the CLI. On other hosts, `true` fails the build with the same diagnostic. Dev servers log failures and keep running. A dev server migrates a Postgres server only when the app sets `migrateOnStart` to `true` or an object, so the default never changes a shared database from a laptop.
 
 ::tabs{sync="framework"}
 :::tabs-item{label="Nuxt"}
