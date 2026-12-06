@@ -130,7 +130,7 @@ async function requiredPeerSpecs() {
   const chatCatalog = await catalogDependencySpecs("chat", ["@chat-adapter/discord"])
   const vercelCatalog = await catalogDependencySpecs("vercel", ["@vercel/functions"])
   return {
-    ...await catalogDependencySpecs("auth", ["better-auth", "@better-auth/oauth-provider"]),
+    ...await catalogDependencySpecs("auth", ["better-auth", "@better-auth/drizzle-adapter", "@better-auth/oauth-provider"]),
     ...agentCatalog,
     ...browserCatalog,
     ...chatCatalog,
