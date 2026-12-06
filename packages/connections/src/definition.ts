@@ -1,6 +1,6 @@
 import * as v from "valibot"
 
-import { isSafeEndpoint, isValidApiKeyProvider } from "./api-key.ts"
+import { apiKeyOrigin, isSafeEndpoint, isValidApiKeyProvider } from "./api-key.ts"
 import { chatgptProviderSchema } from "./chatgpt.ts"
 import { connectionsErrorDiagnostics } from "./error-diagnostics.ts"
 import type { ConnectionApiSelection, ConnectionDefinition, ConnectionInstancesDefinition } from "./types.ts"
@@ -13,7 +13,7 @@ const accessRuleSchema = v.union([v.literal("mcp"), v.pipe(v.unknown(), v.check(
 }))])
 const apiCatalogsSchema = v.record(v.string(), v.object({
   rootUrl: v.string(),
-  methods: v.record(v.string(), v.tuple([v.string(), v.string(), v.boolean()])),
+  methods: v.record(v.string(), v.tuple([v.string(), v.string(), v.union([v.boolean(), v.literal("binary")])])),
   highRisk: v.optional(v.array(v.string())),
 }))
 const mcpSchema = v.optional(v.pipe(v.string(), v.check(isSafeEndpoint)))
@@ -80,8 +80,25 @@ const apiKeyDefinitionSchema = v.looseObject({
   scopes: v.optional(v.undefined()),
   ...rulesSchema,
 })
+const blueskyDefinitionSchema = v.looseObject({
+  provider: v.pipe(
+    v.nonNullish(v.unknown()),
+    v.check(provider => Object.prototype.hasOwnProperty.call(provider, "kind")),
+    v.strictObject({
+      kind: v.literal("bluesky"),
+      id: v.literal("bluesky"),
+      handle: v.union([v.pipe(v.string(), v.minLength(1)), v.function()]),
+      service: v.pipe(v.string(), v.check(value => apiKeyOrigin(value) === value)),
+      apis: apiCatalogsSchema,
+      requests: requestsSchema,
+    }),
+    v.check(provider => Object.values(provider.apis).every(catalog => URL.canParse(catalog.rootUrl) && new URL(catalog.rootUrl).origin === provider.service)),
+  ),
+  scopes: v.optional(v.undefined()),
+  ...rulesSchema,
+})
 const definitionSchema = v.pipe(
-  v.union([oauthDefinitionSchema, apiKeyDefinitionSchema, v.strictObject({
+  v.union([oauthDefinitionSchema, apiKeyDefinitionSchema, blueskyDefinitionSchema, v.strictObject({
     provider: chatgptProviderSchema,
     access: v.record(v.string(), v.strictObject({ read: v.optional(v.boolean()) })),
     docs: v.optional(v.string()),
