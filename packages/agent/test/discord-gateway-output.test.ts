@@ -65,10 +65,13 @@ describe("the generated Discord Gateway Daemon", () => {
 export default defineAgent({ channels: ["support"], runtime: false, driver: { run: () => "ok" } })
 `)
     const nodeHostOptions = { processDiscordGateway: true, routes: { discordGateway: true } }
-    await configure({ root, plugins: [hubAgent(nodeHostOptions)], nitro: { preset: "node-server" } } as UserConfig)
+    const agent = hubAgent(nodeHostOptions)
+    await configure({ root, plugins: [agent], nitro: { preset: "node-server" } } as UserConfig)
     expect(readFileSync(generated(), "utf8")).toContain("export default discordGatewayDaemon(\"support\")")
-    const route = (await readdir(join(root, ".vitehub"), { recursive: true })).find(path => path.endsWith("chat-webhook-route.ts"))
-    expect(readFileSync(join(root, ".vitehub", route!), "utf8")).toContain("hasDiscordGatewayChannel(agent, [\"support\"])")
+    if (typeof agent.config !== "function" || typeof agent.configResolved !== "function") throw new Error("Expected the Agent config hooks.")
+    await Reflect.apply(agent.config, {}, [{ root }, { command: "build", mode: "production" }])
+    await Reflect.apply(agent.configResolved, {}, [{ command: "build", plugins: [], root }])
+    expect(readFileSync(join(root, ".vitehub/agent/chat-webhook-route.ts"), "utf8")).toContain("hasDiscordGatewayChannel(agent, [\"support\"])")
   })
 
   it("runs in the ViteHubDaemon Durable Object on Cloudflare", async () => {
