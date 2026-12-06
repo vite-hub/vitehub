@@ -7,15 +7,6 @@ const causeText = (cause: unknown) => cause instanceof Error ? cause.message : S
 export const sandboxErrors = /*#__PURE__*/ defineErrors({
   docs: "https://vitehub.dev/docs/sandbox/diagnostics",
   codes: {
-    SANDBOX_DRIVER_MISSING: {
-      why: "`useSandbox()` found no Sandbox driver. No `driver` option was passed, no driver was configured, and the host has no Sandbox.",
-      fix: "Pass a driver, such as `useSandbox(id, { driver: \"vercel\" })`, or call `configureSandbox({ driver })` once when the server starts. On Cloudflare, bind the Sandbox Durable Object as `SANDBOX`.",
-    },
-    SANDBOX_OPEN_FAILED: {
-      why: ({ driver, cause }: { driver: string, cause: unknown }) => `The ${driver} driver could not open the Sandbox: ${causeText(cause)}`,
-      fix: "Read `error.cause` for the error of the driver. Check the credentials and the bindings of the host, then call the operation again.",
-      status: 502,
-    },
     SANDBOX_CLOSED: {
       why: "The Sandbox was closed with `close()`, so it cannot run more operations.",
       fix: "Call `useSandbox(id)` again to open a new session.",
@@ -26,9 +17,13 @@ export const sandboxErrors = /*#__PURE__*/ defineErrors({
       fix: "Read `error.cause`. A command that ran and failed returns an `exitCode` other than `0`, not this error. Check the `timeout`, the `signal`, and that the command exists in the Sandbox.",
       status: 502,
     },
-    SANDBOX_PROCESS_FAILED: {
-      why: ({ command, cause }: { command: string, cause: unknown }) => `The process ${JSON.stringify(command)} did not start: ${causeText(cause)}`,
-      fix: "Read `error.cause`. Check that the command exists in the Sandbox.",
+    SANDBOX_DRIVER_MISSING: {
+      why: "`useSandbox()` found no Sandbox driver. No `driver` option was passed, no driver was configured, and the host has no Sandbox.",
+      fix: "Pass a driver, such as `useSandbox(id, { driver: \"vercel\" })`, or call `configureSandbox({ driver })` once when the server starts. On Cloudflare, bind the Sandbox Durable Object as `SANDBOX`.",
+    },
+    SANDBOX_FILE_FAILED: {
+      why: ({ operation, path, cause }: { operation: string, path: string, cause: unknown }) => `\`${operation}\` failed for ${JSON.stringify(path)}: ${causeText(cause)}`,
+      fix: "Read `error.cause` for the error of the driver. Check that the path is in the Sandbox and that its user can write the folder.",
       status: 502,
     },
     SANDBOX_FILE_NOT_FOUND: {
@@ -36,14 +31,19 @@ export const sandboxErrors = /*#__PURE__*/ defineErrors({
       fix: "Check the path, or call `exists(path)` first. A relative path starts at the working folder of the Sandbox.",
       status: 404,
     },
-    SANDBOX_FILE_FAILED: {
-      why: ({ operation, path, cause }: { operation: string, path: string, cause: unknown }) => `\`${operation}\` failed for ${JSON.stringify(path)}: ${causeText(cause)}`,
-      fix: "Read `error.cause` for the error of the driver. Check that the path is in the Sandbox and that its user can write the folder.",
+    SANDBOX_OPEN_FAILED: {
+      why: ({ driver, cause }: { driver: string, cause: unknown }) => `The ${driver} driver could not open the Sandbox: ${causeText(cause)}`,
+      fix: "Read `error.cause` for the error of the driver. Check the credentials and the bindings of the host, then call the operation again.",
       status: 502,
     },
     SANDBOX_PORT_FAILED: {
       why: ({ port, cause }: { port: number, cause: unknown }) => `Port ${port} could not be exposed: ${causeText(cause)}`,
       fix: "Read `error.cause`. On Vercel, declare the port when the Sandbox is created.",
+      status: 502,
+    },
+    SANDBOX_PROCESS_FAILED: {
+      why: ({ command, cause }: { command: string, cause: unknown }) => `The process ${JSON.stringify(command)} did not start: ${causeText(cause)}`,
+      fix: "Read `error.cause`. Check that the command exists in the Sandbox.",
       status: 502,
     },
   },

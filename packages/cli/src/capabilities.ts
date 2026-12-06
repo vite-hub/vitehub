@@ -47,7 +47,7 @@ const workflowReader: CapabilityReader = {
 const sandboxReader: CapabilityReader = {
   primitive: "sandbox",
   async read({ rootDir }) {
-    const drivers = await importFromProject<DriverCapabilities>(rootDir, "@vite-hub/sandbox/capabilities")
+    const drivers = await importFromProject(rootDir, "@vite-hub/sandbox/capabilities")
     return Object.values(drivers).map(capabilities => toReport(capabilities))
   },
 }
