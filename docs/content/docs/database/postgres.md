@@ -205,12 +205,14 @@ export default defineEventHandler(() => {
 `tx.$query(text, params)` runs one SQL statement on the transaction of `db.transaction()` and returns its rows as objects. Write the parameters as `$1`, `$2`, and pass them in the array. Use it for SQL that the Drizzle builder cannot express, or for code that already holds the SQL text. It works on postgres.js, node-postgres, Drizzle's Postgres driver, and PGlite, and it rolls back with the transaction.
 
 ```ts [server/api/notes.post.ts]
-import { defineEventHandler, readBody } from 'vite-hub/server'
+import { defineEventHandler, HTTPError, readBody } from 'vite-hub/server'
 import { useDatabase } from 'vite-hub/database'
 
 export default defineEventHandler(async (event) => {
   const { db } = useDatabase('replicas')
-  const { title } = await readBody<{ title: string }>(event)
+  const body = await readBody<{ title?: unknown }>(event)
+  const title = body?.title
+  if (typeof title !== 'string') throw new HTTPError({ status: 400, statusText: 'A title is required.' })
   return await db.transaction(async tx => tx.$query('insert into notes (title) values ($1) returning id, title', [title]))
 })
 ```

@@ -5,6 +5,7 @@ import { defineRelations } from "drizzle-orm"
 import { pgTable, serial, text } from "drizzle-orm/pg-core"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
+import { createDrizzlePostgresDatabase } from "../src/runtime/drizzle-postgres.ts"
 import { withDevPglite } from "../src/runtime/pglite.ts"
 import { createNodePostgresDatabase } from "../src/runtime/node-postgres.ts"
 import { createPostgresDatabase } from "../src/runtime/postgres.ts"
@@ -80,19 +81,22 @@ describe("tx.$query", () => {
   })
 })
 
-describe.skipIf(!url).each(["postgres-js", "node-postgres"] as const)("tx.$query on a Postgres server with %s", (driver) => {
+describe.skipIf(!url).each([
+  ["postgres-js", createPostgresDatabase],
+  ["node-postgres", createNodePostgresDatabase],
+  ["drizzle-postgres", createDrizzlePostgresDatabase],
+] as const)("tx.$query on a Postgres server with %s", (driver, createDatabase) => {
   it("binds positional parameters, returns rows, and rolls back with the transaction", async () => {
-    const definition = { connection: { url: url! }, dialect: "postgresql" as const, name: "default", relations: defineRelations({ notes }), schema: { notes } }
-    const db = driver === "node-postgres"
-      ? createNodePostgresDatabase({ ...definition, driver }, { binding: "HYPERDRIVE" })
-      : createPostgresDatabase(definition, { binding: "HYPERDRIVE" })
+    const definition = { connection: { url: url! }, dialect: "postgresql" as const, driver, name: "default", relations: defineRelations({ notes }), schema: { notes } }
+    const db = createDatabase(definition, { binding: "HYPERDRIVE" })
     try {
       await db.execute("drop table if exists transaction_query_notes")
       await db.execute("create table transaction_query_notes (id serial primary key, title text not null)")
       expect(await db.transaction(async tx => tx.$query("insert into transaction_query_notes (title) values ($1), ($2) returning title", ["a", "b"]))).toEqual([{ title: "a" }, { title: "b" }])
       await expect(db.transaction(async (tx) => {
         await tx.$query("insert into transaction_query_notes (title) values ($1)", ["lost"])
-        await tx.transaction(async nested => nested.$query("insert into transaction_query_notes (title) values ($1)", ["nested"]))
+        const nestedRows = await tx.transaction(async nested => nested.$query("insert into transaction_query_notes (title) values ($1) returning title", ["nested"]))
+        expect(nestedRows).toEqual([{ title: "nested" }])
         throw new Error("abort")
       })).rejects.toThrow("abort")
       expect(await db.transaction(async tx => tx.$query("select count(*)::int as count from transaction_query_notes", []))).toEqual([{ count: 2 }])

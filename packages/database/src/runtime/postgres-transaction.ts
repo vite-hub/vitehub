@@ -7,7 +7,9 @@ function readRows(value: unknown): Record<string, unknown>[] {
   return Array.isArray(rows) ? rows.filter(isRecord) : []
 }
 
-function createTransactionQuery(transaction: object, active: () => boolean) {
+export type PostgresTransactionQueryOptions = { mode: "object" }
+
+function createTransactionQuery(transaction: object, active: () => boolean, queryOptions?: PostgresTransactionQueryOptions) {
   return async (text: string, params: readonly unknown[] = []): Promise<Record<string, unknown>[]> => {
     if (!active()) throw databaseErrorDiagnostics.DATABASE_TRANSACTION_ENDED()
     const internals: unknown = Reflect.get(transaction, "_")
@@ -15,11 +17,11 @@ function createTransactionQuery(transaction: object, active: () => boolean) {
     const client: unknown = isRecord(session) ? session.client : undefined
     const query = isRecord(client) ? client.query : isRecordOrFunction(client) ? client.unsafe : undefined
     if (typeof query !== "function") throw databaseErrorDiagnostics.DATABASE_TRANSACTION_QUERY_UNSUPPORTED()
-    return readRows(await query.call(client, text, params))
+    return readRows(await query.apply(client, queryOptions ? [text, params, queryOptions] : [text, params]))
   }
 }
 
-export function trackPostgresTransactionScopes(database: object, parentActive: () => boolean = () => true): void {
+export function trackPostgresTransactionScopes(database: object, queryOptions?: PostgresTransactionQueryOptions, parentActive: () => boolean = () => true): void {
   const transaction: unknown = Reflect.get(database, "transaction")
   if (typeof transaction !== "function") return
   Object.defineProperty(database, "transaction", {
@@ -29,8 +31,8 @@ export function trackPostgresTransactionScopes(database: object, parentActive: (
       return Reflect.apply(transaction, this, [async (tx: object) => {
         let open = true
         const active = () => open && parentActive()
-        Object.defineProperty(tx, "$query", { value: createTransactionQuery(tx, active) })
-        trackPostgresTransactionScopes(tx, active)
+        Object.defineProperty(tx, "$query", { value: createTransactionQuery(tx, active, queryOptions) })
+        trackPostgresTransactionScopes(tx, queryOptions, active)
         try {
           return await callback(tx)
         }

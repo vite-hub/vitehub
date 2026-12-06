@@ -11,6 +11,7 @@ import { keepOwnClient } from "./request-stats.ts"
 import type { AnyRelations } from "drizzle-orm"
 import type { PgAsyncDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core"
 import type { DatabaseConfigValue, PostgresDatabaseDefinition, RuntimePostgresDatabase } from "../types.ts"
+import type { PostgresTransactionQueryOptions } from "./postgres-transaction.ts"
 
 /** A Drizzle database without `$replica`. The client proxy adds it. */
 export type PostgresDrizzle<TRelations extends AnyRelations> = PgAsyncDatabase<PgQueryResultHKT, TRelations>
@@ -24,6 +25,7 @@ export interface PostgresDatabaseDefaults {
 /** One open client of a Postgres driver, with the Drizzle database on it. */
 export interface PostgresDriverClient<TRelations extends AnyRelations> {
   db: PostgresDrizzle<TRelations>
+  transactionQueryOptions?: PostgresTransactionQueryOptions
   /** Lets queries that already started finish, then closes the client. */
   end: () => unknown
 }
@@ -150,7 +152,7 @@ export function createDriverPostgresDatabase<TSchema extends Record<string, unkn
     const options = { relations, ...max === undefined ? {} : { max } }
     const primary = connect<TRelations>({ ...options, ...connection.url ? { url: connection.url } : {} })
     const replicas = connection.replicas.map(url => connect<TRelations>({ ...options, url }))
-    for (const { db } of [primary, ...replicas]) trackPostgresTransactionScopes(db)
+    for (const { db, transactionQueryOptions } of [primary, ...replicas]) trackPostgresTransactionScopes(db, transactionQueryOptions)
     const [first, ...rest] = replicas.map(replica => replica.db)
     const db = first ? keepOwnClient(withReplicas(primary.db, [first, ...rest]), Reflect.get(primary.db, "$client")) : primary.db
     return { clients: [primary, ...replicas], db, key: connection.key }
