@@ -1,9 +1,11 @@
 import { relativeDefinitionFile } from "@vite-hub/internal/inspect"
 
 import { discoverRateLimitDeclarations } from "./discovery.ts"
+import { readRateLimitManifest } from "./internal/manifest.ts"
 
 import type { ViteHubConsoleSectionContribution } from "@vite-hub/internal/console"
 import type { ViteHubDefinitionSummary } from "@vite-hub/internal/inspect"
+import type { RateLimitManifestEntry } from "./internal/manifest.ts"
 import type { RateLimitDeclaration } from "./types.ts"
 
 export interface RateLimitInspectionOptions {
@@ -12,12 +14,23 @@ export interface RateLimitInspectionOptions {
   scanDirs?: string[]
 }
 
-function summarizeRateLimitDeclaration(projectRoot: string, declaration: RateLimitDeclaration): ViteHubDefinitionSummary {
+const counterScopes = {
+  global: "one counter that every instance shares",
+  location: "one counter in each location",
+  process: "one counter in each server process or Worker isolate",
+}
+
+function counterGuarantee(entry: RateLimitManifestEntry): string {
+  return `${entry.provider}, ${entry.capabilities.enforcement}, ${counterScopes[entry.capabilities.scope]}`
+}
+
+function summarizeRateLimitDeclaration(projectRoot: string, declaration: RateLimitDeclaration, counter: RateLimitManifestEntry | undefined): ViteHubDefinitionSummary {
   return {
     fields: [
       { label: "Limit", value: String(declaration.policy.limit) },
       { label: "Window", value: declaration.policy.window },
       { label: "Enforcement", value: declaration.policy.enforcement === "strict" ? "Strict" : "Best effort" },
+      ...(counter ? [{ label: "Counter", value: counterGuarantee(counter) }] : []),
       { label: "Provider failure", value: declaration.policy.failure === "allow" ? "Allow" : "Deny" },
       { label: "Source location", value: `${declaration.source.line}:${declaration.source.column}` },
     ],
@@ -27,10 +40,14 @@ function summarizeRateLimitDeclaration(projectRoot: string, declaration: RateLim
   }
 }
 
-/** Lists `requireRateLimit()` declarations as serializable inspection summaries. */
+/**
+ * Lists `requireRateLimit()` declarations as serializable inspection summaries. After a build or dev server writes the
+ * Rate Limit manifest, each summary also shows the counter store and its guarantee.
+ */
 export function inspectRateLimitDefinitions(options: RateLimitInspectionOptions): ViteHubDefinitionSummary[] {
+  const counters = new Map(readRateLimitManifest(options.projectRoot)?.rateLimits.map(entry => [entry.name, entry]))
   return discoverRateLimitDeclarations({ rootDir: options.rootDir, scanDirs: options.scanDirs })
-    .map(declaration => summarizeRateLimitDeclaration(options.projectRoot, declaration))
+    .map(declaration => summarizeRateLimitDeclaration(options.projectRoot, declaration, counters.get(declaration.name)))
 }
 
 /** Console section that lists discovered Rate Limit Definitions. `vitehub inspect definitions` reads the same data. */
@@ -42,6 +59,6 @@ export const rateLimitConsoleSection: ViteHubConsoleSectionContribution<RateLimi
   read: inspectRateLimitDefinitions,
   view: {
     kind: "definition-catalog",
-    notice: "The page lists the policies. Enter a key to read its live counter or to reset it. Counters depend on the provider: a Cloudflare binding cannot be read or reset, a memory counter exists only in this server process, and a kv counter is shared by every process that uses the KV store.",
+    notice: "The page lists the policies. Enter a key to read its live counter or to reset it. Counters depend on the provider: a Cloudflare binding counts in each Worker isolate and cannot be read or reset, a memory counter exists only in this server process, and a kv counter is one atomic counter that every process and isolate that uses the KV store shares.",
   },
 }

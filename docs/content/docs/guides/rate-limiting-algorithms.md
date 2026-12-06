@@ -103,7 +103,7 @@ ViteHub Rate Limit counts and rejects. It does not queue or delay. The algorithm
 
 **Cloudflare provider.** On a Cloudflare host, ViteHub writes a [Workers Rate Limiting binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/) per Rate Limit ID, with your `limit` and a `period` of 10 or 60 seconds. Cloudflare does not document the algorithm. It says counts are local to each Cloudflare location and eventually consistent, so requests can pass the limit before counts reach other instances. The binding returns only success or failure, so there is no `retryAfter` and no `Retry-After` header. A window other than 10 or 60 seconds fails the build, and so does `enforcement: 'strict'`.
 
-The build writes these guarantees to `.vitehub/rate-limit/manifest.json`. Memory reports `enforcement: "strict"`, `scope: "process"`, and `rejectedAttempts: "not-counted"`. Cloudflare reports `enforcement: "best-effort"`, `scope: "location"`, `rejectedAttempts: "unknown"`, and `windows: [10000, 60000]`. See [Rate Limit hosts](/docs/rate-limit/hosts#inspect-generated-guarantees).
+The build writes these guarantees to `.vitehub/rate-limit/manifest.json`. Memory reports `enforcement: "strict"`, `scope: "process"`, and `rejectedAttempts: "not-counted"`. The Cloudflare binding reports `enforcement: "best-effort"`, `scope: "process"`, because it counts in each Worker isolate, `rejectedAttempts: "unknown"`, and `windows: [10000, 60000]`. See [Rate Limit hosts](/docs/rate-limit/hosts#inspect-generated-guarantees).
 
 If the edge burst is a problem, use a shorter window and smaller limit. `limit: 2, window: '10s'` allows at most 4 requests in 2 seconds at an edge, not 20. The sustained rate goes from 10 to 12 per minute.
 

@@ -19,7 +19,7 @@ describe("Cloudflare Rate Limit driver", () => {
     expect(limiter.capabilities).toMatchObject({
       enforcement: "best-effort",
       rejectedAttempts: "unknown",
-      scope: "location",
+      scope: "process",
       windows: [10_000, 60_000],
     })
   })

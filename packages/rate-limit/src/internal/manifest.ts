@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
 
 import { writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
@@ -14,7 +15,7 @@ const rateLimitManifestPath = ".vitehub/rate-limit/manifest.json"
 
 type RateLimitManifestProvider = "cloudflare" | "kv" | "memory"
 
-interface RateLimitManifestEntry {
+export interface RateLimitManifestEntry {
   name: string
   provider: RateLimitManifestProvider
   capabilities: RateLimitDriverCapabilities
@@ -49,6 +50,20 @@ function createRateLimitManifest(
         return { name: definition.name, provider: counter, capabilities: resolveProviderCapabilities(counter) }
       }),
   }
+}
+
+/** The manifest of the last build or dev server, or `undefined` before the first one. */
+export function readRateLimitManifest(rootDir: string): RateLimitManifest | undefined {
+  let text: string
+  try {
+    text = readFileSync(resolve(rootDir, rateLimitManifestPath), "utf8")
+  }
+  catch {
+    return
+  }
+  // SAFETY: writeRateLimitManifest() writes this file.
+  const manifest = JSON.parse(text) as RateLimitManifest
+  return manifest.schemaVersion === 2 ? manifest : undefined
 }
 
 export async function writeRateLimitManifest(

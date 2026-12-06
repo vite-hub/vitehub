@@ -29,6 +29,7 @@ function isCloudflareBinding(value: unknown): value is CloudflareRateLimitBindin
 
 interface RateLimitRequestScope {
   clientAddress?: string
+  cloudflare: boolean
   cloudflareEnv?: Record<string, unknown>
   headers: RateLimitRequest["headers"]
 }
@@ -55,17 +56,21 @@ function isRequestEvent(input: RateLimitRequestEvent): input is ViteHubContext {
 }
 
 function getRequestScope(input: RateLimitRequestEvent): RateLimitRequestScope {
-  if (!isRequestEvent(input)) return { cloudflareEnv: getActiveCloudflareEnv(), headers: input.headers }
+  if (!isRequestEvent(input)) {
+    const cloudflareEnv = getActiveCloudflareEnv()
+    return { cloudflare: cloudflareEnv !== undefined, cloudflareEnv, headers: input.headers }
+  }
   const standard = getStandardContext(input)
   return {
     clientAddress: standard.runtime?.clientAddress,
+    cloudflare: standard.runtime?.cloudflare !== undefined,
     cloudflareEnv: standard.runtime?.cloudflare?.env,
     headers: standard.req.headers,
   }
 }
 
-function getRequestKey(scope: RateLimitRequestScope, driver: "cloudflare" | "kv" | "memory"): string | undefined {
-  return driver === "cloudflare"
+function getRequestKey(scope: RateLimitRequestScope): string | undefined {
+  return scope.cloudflare
     ? scope.headers.get("cf-connecting-ip") || scope.clientAddress
     : scope.clientAddress
 }
@@ -130,7 +135,7 @@ async function resolveRateLimitCall(
 ): Promise<Result<RateLimitCall, "RATE_LIMIT_R0013">> {
   const driver = await resolveRateLimitDriver()
   const scope = getRequestScope(event)
-  const key = options.key ?? getRequestKey(scope, driver) ?? (getViteHubTestMode() ? "test-client" : undefined)
+  const key = options.key ?? getRequestKey(scope) ?? (getViteHubTestMode() ? "test-client" : undefined)
   if (!key) {
     return [checkError("RATE_LIMIT_R0013", `[vitehub] \`${guard}()\` could not determine a request key. Pass key when limiting by user or tenant or when the request has no client address.`), undefined]
   }

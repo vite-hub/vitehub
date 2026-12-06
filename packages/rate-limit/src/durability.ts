@@ -19,7 +19,13 @@ const memory: Durability = {
  */
 export function rateLimitDurability(input: RateLimitDurabilityInput, context: DurabilityContext): Durability[] {
   if (input.driver === "cloudflare") {
-    return [{ primitive: "rate-limit", store: "cloudflare", scope: "shared", reason: "Cloudflare Rate Limiting bindings count for every Worker." }]
+    return [{
+      primitive: "rate-limit",
+      store: "cloudflare",
+      scope: "process",
+      reason: "The Workers Rate Limiting binding counts 10s and 1m windows in each Worker isolate, so calls can pass the limit (https://github.com/cloudflare/developer-platform/issues/123). Other windows count in the default KV store.",
+      fix: "Set `rateLimit: { driver: \"kv\" }` with a default KV store that has a shared atomic increment, such as Upstash, Redis, or a Postgres Database.",
+    }]
   }
   if (input.driver !== "kv") return [memory]
   const kv = context.find("kv")
