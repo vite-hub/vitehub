@@ -143,9 +143,20 @@ export interface ContentDevPublishResult {
   previews?: Array<{ collection: string, id: string, locale?: string, url: string, expiresAt: string }>
 }
 
-/** `content.share`: the page URL of one document with `?vitehub=content`, which opens its draft for a person who may read it. */
+/** `content.share`: the app link `<app URL>/_vitehub/site?kind=preview&…` of one document, which opens its draft for a person who may read it. */
 export interface ContentDevShareResult {
   url: string
+}
+
+/** `content.render`: one page rendered in the app. `html` is the body, cut at 256 KiB, and `truncated` says so. */
+export interface ContentDevRenderResult {
+  ref: "draft" | "published"
+  path: string
+  status: number
+  contentType: string | null
+  location?: string
+  html: string
+  truncated: boolean
 }
 
 export interface ContentDevSchedulesResult {

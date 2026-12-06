@@ -72,14 +72,23 @@ describe("vitehub/prefer-vite-hub-imports", () => {
       "server/api/c.ts": "import { defineHandler } from \"vite-hub/server\"\nimport { useStorage } from \"nitro/storage\"\nexport default defineHandler(() => useStorage())\n",
     })
     expect(suggestions.sort()).toEqual([
-      "Import `vite-hub/server` instead of `h3`.",
-      "Import `vite-hub/server` instead of `h3`.",
+      "Check your imports against Nitro 3's H3 API and migrate any incompatible APIs before switching to `vite-hub/server`.",
+      "Check your imports against Nitro 3's H3 API and migrate any incompatible APIs before switching to `vite-hub/server`.",
       "Import `vite-hub/server` instead of `nitro/h3`.",
     ])
     expect(await report({
       "package.json": manifest({ dependencies: { h3: "*", nitro: "*" } }),
       "server/api/a.ts": "import { defineHandler } from \"h3\"\nexport default defineHandler(() => \"ok\")\n",
     })).toEqual([])
+  })
+
+  it("recommends migrating H3 1 APIs before changing the import path", async () => {
+    expect(await report({
+      "package.json": manifest({ dependencies: { "vite-hub": "*", "h3": "^1.15.0", "nitro": "*" } }),
+      "server/utils/stream.ts": "export { isStream } from \"h3\"\n",
+    })).toEqual([
+      "Check your imports against Nitro 3's H3 API and migrate any incompatible APIs before switching to `vite-hub/server`.",
+    ])
   })
 
   it("accepts the comment marks stylesheet, which pages read as text", async () => {

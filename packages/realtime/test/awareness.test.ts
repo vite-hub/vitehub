@@ -3,7 +3,7 @@ import * as encoding from "lib0/encoding"
 import * as awarenessProtocol from "y-protocols/awareness"
 import * as Y from "yjs"
 
-import { createRealtimeAwarenessOwners } from "../src/awareness.ts"
+import { applyRealtimeAwarenessUpdate, compactRealtimeAwareness, createRealtimeAwarenessOwners } from "../src/awareness.ts"
 
 const rooms: awarenessProtocol.Awareness[] = []
 
@@ -374,5 +374,76 @@ describe("realtime awareness ownership", () => {
     owners.apply(room, peer, update([1], null, 2), identity)
     expect(room.getStates().has(1)).toBe(false)
     expect(owners.release(peer)).toEqual([1])
+  })
+})
+
+describe("awareness quota", () => {
+  function fullSize(room: awarenessProtocol.Awareness): number {
+    const clients = [...room.getStates().keys()]
+    return clients.length ? awarenessProtocol.encodeAwarenessUpdate(room, clients).byteLength : 0
+  }
+
+  it("accepts and rejects the same updates as a full re-encode of the room", () => {
+    const failingSend = ({ removed }: { removed: number[] }, origin: unknown) => {
+      if (removed.length && origin === "timeout") throw new Error("send failed")
+    }
+    let room = roomAwareness()
+    let twin = roomAwareness()
+    room.on("update", failingSend)
+    const limit = 400
+    let seed = 7
+    const next = (bound: number) => Math.floor((seed = (seed * 1103515245 + 12345) % 2147483648) / 65536) % bound
+    const clocks = new Map<number, number>()
+    let rejected = 0
+    let timedOut = 0
+    for (let step = 0; step < 600; step++) {
+      const present = [...room.getStates().keys()]
+      if (present.length && next(6) === 0) {
+        const gone = present.filter(() => next(3) === 0)
+        if (gone.length) {
+          expect(() => awarenessProtocol.removeAwarenessStates(room, gone, "timeout")).toThrow("send failed")
+          awarenessProtocol.removeAwarenessStates(twin, gone, "timeout")
+          timedOut += gone.length
+          if (next(2) === 0) for (const client of gone) clocks.set(client, (clocks.get(client) ?? 0) + 1)
+        }
+      }
+      if (step % 150 === 149) {
+        room = compactRealtimeAwareness(room)
+        twin = compactRealtimeAwareness(twin)
+        rooms.push(room, twin)
+        room.on("update", failingSend)
+      }
+      const clients = Array.from(new Set(Array.from({ length: 1 + next(3) }, () => 1 + next(40))))
+      const remove = next(5) === 0
+      const stale = next(7) === 0
+      const encoder = encoding.createEncoder()
+      encoding.writeVarUint(encoder, clients.length)
+      for (const client of clients) {
+        const clock = stale ? Math.max(0, (clocks.get(client) ?? 0) - 1) : (clocks.get(client) ?? 0) + 1
+        if (!stale) clocks.set(client, clock)
+        encoding.writeVarUint(encoder, client)
+        encoding.writeVarUint(encoder, clock)
+        encoding.writeVarString(encoder, JSON.stringify(remove ? null : { note: "n".repeat(next(30)) }))
+      }
+      const input = encoding.toUint8Array(encoder)
+      const candidate = roomAwareness()
+      if (twin.getStates().size) awarenessProtocol.applyAwarenessUpdate(candidate, awarenessProtocol.encodeAwarenessUpdate(twin, [...twin.getStates().keys()]), "twin")
+      awarenessProtocol.applyAwarenessUpdate(candidate, input, "twin")
+      const expected = fullSize(candidate) <= limit
+      let accepted = true
+      try {
+        applyRealtimeAwarenessUpdate(room, input, "peer", limit)
+      }
+      catch {
+        accepted = false
+        rejected++
+      }
+      expect(accepted).toBe(expected)
+      if (expected) awarenessProtocol.applyAwarenessUpdate(twin, input, "twin")
+      expect(Object.fromEntries(room.getStates())).toEqual(Object.fromEntries(twin.getStates()))
+    }
+    expect(rejected).toBeGreaterThan(10)
+    expect(rejected).toBeLessThan(590)
+    expect(timedOut).toBeGreaterThan(10)
   })
 })

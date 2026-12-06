@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import { createConsoleKeyPair, readConsolePublicKeys } from "../src/console-signature.ts"
-import { createSiteIntent, createSiteState, isSiteIntent, isSitePath, readSiteTokenTarget, siteActionOperation, siteStateHash, siteTokenUrl, siteVisitUrl, signSiteToken, verifySiteToken } from "../src/site-token.ts"
+import { createSiteIntent, createSiteState, isSiteIntent, isSitePath, readSiteTokenTarget, readSiteVisitPreview, siteActionOperation, siteDraftLink, siteStateHash, siteTokenUrl, siteVisitUrl, signSiteToken, verifySiteToken } from "../src/site-token.ts"
 
 import type { SiteTokenClaims, SiteTokenTarget } from "../src/site-token.ts"
 
@@ -174,5 +174,24 @@ describe("impersonate and preview tokens", () => {
     expect(`${url.origin}${url.pathname}`).toBe("https://console.test/visit")
     expect(Object.fromEntries(url.searchParams)).toEqual({ app: origin, state: "s", return: "/", project: "p1", intent })
     expect(new URL(siteVisitUrl({ console: "https://console.test", app: origin, state: "s", path: "/" })).searchParams.has("intent")).toBe(false)
+  })
+
+  it("name a preview in the draft link and in the Console visit", () => {
+    const target = { section: "content", collection: "posts", id: "blog/hello" }
+    const link = new URL(siteDraftLink(`${origin}/portal/`, target))
+    expect(`${link.origin}${link.pathname}`).toBe(`${origin}/portal/_vitehub/site`)
+    expect(Object.fromEntries(link.searchParams)).toEqual({ kind: "preview", ...target })
+    expect(readSiteVisitPreview(link.searchParams)).toEqual(target)
+    const intent = createSiteIntent()
+    const visit = new URL(siteVisitUrl({ console: "https://console.test", app: origin, state: "s", path: "/", intent, preview: target }))
+    expect(Object.fromEntries(visit.searchParams)).toEqual({ app: origin, state: "s", return: "/", intent, kind: "preview", ...target })
+    expect(readSiteVisitPreview(visit.searchParams)).toEqual(target)
+  })
+
+  it("read a preview from a query only when it names a document that a preview can open", () => {
+    const read = (query: string) => readSiteVisitPreview(new URLSearchParams(query))
+    expect(read("")).toBeUndefined()
+    expect(read("section=content&collection=posts&id=hello")).toBeUndefined()
+    for (const query of ["kind=impersonate&action=start&userId=u1", "kind=preview", "kind=preview&section=content&collection=posts", "kind=preview&section=content&id=hello"]) expect(read(query), query).toBeUndefined()
   })
 })

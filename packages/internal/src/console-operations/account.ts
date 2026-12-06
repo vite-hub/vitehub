@@ -1,0 +1,34 @@
+import * as v from "valibot"
+
+import { defineConsoleOperation, teamInput } from "./define.ts"
+
+import type { ConsoleCallerUser } from "../console-signature.ts"
+
+export interface ConsoleWhoami {
+  user: ConsoleCallerUser
+  team: { id: string, name: string }
+  roles: string[]
+  projectIds: string[] | null
+  /** The CLI key of the call. Only a call with a key has it. An account-wide key acts on every team of the person. */
+  key?: { id: string, expiresAt: number, accountWide: boolean }
+}
+
+export const accountWhoami = defineConsoleOperation<ConsoleWhoami>()({
+  name: "account.whoami",
+  kind: "read",
+  description: "Show the person that the tools act as, and the team and roles that they act on: the team that you pass, else the team that the person opened last in the Console. Only owners and admins may link and unlink apps. With a CLI key, key.accountWide is true when the key acts on every team that you are in.",
+  input: v.object({ team: teamInput }),
+  mcp: { name: "whoami", title: "Who am I", idempotent: true },
+  cli: { namespace: "whoami", command: "whoami", default: true },
+})
+
+export const accountUpdate = defineConsoleOperation<{ user: ConsoleCallerUser }>()({
+  name: "account.update",
+  kind: "write",
+  description: "Change the display name of your account, the name that the Console shows to your teams. Whitespace is trimmed. Only the person's own session or an account-wide CLI key from `vitehub login` may do it. Passkeys and the GitHub link need a browser and stay in the Console.",
+  input: v.object({ name: v.pipe(v.string(), v.maxLength(100), v.description("The new display name")) }),
+  mcp: { name: "update_account", title: "Rename your account", idempotent: true },
+  cli: { namespace: "account", command: "update", positional: ["name"] },
+})
+
+export const accountOperations = [accountWhoami, accountUpdate] as const

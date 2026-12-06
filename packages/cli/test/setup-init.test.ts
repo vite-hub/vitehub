@@ -52,7 +52,7 @@ describe("vitehub init", () => {
     if (host === "cloudflare") expect(files["pnpm-workspace.yaml"]).toBe("allowBuilds:\n  esbuild: false\n  workerd: false\n")
     expect(JSON.parse(files["package.json"]!)).toEqual({ ...JSON.parse(await readFile(join(installation, "package.fixture.json"), "utf8")), name: "my-app" })
     expect(files["tsconfig.json"]).toBe(await readFile(join(installation, "tsconfig.json"), "utf8"))
-    expect(files["server/api/health.get.ts"]).toBe(await readFile(join(installation, "server/api/health.get.ts"), "utf8"))
+    expect(files["server/api/health.get.ts"]).toBe('import { defineEventHandler } from "vite-hub/server"\n\nexport default defineEventHandler(() => ({ ok: true }))\n')
     expect(files[".gitignore"]).toBe(`node_modules\n.output\n.vitehub\n${{ cloudflare: ".wrangler\n", netlify: ".netlify\n", vercel: ".vercel\n" }[host as string] ?? ""}.env*\n!.env.example\n`)
 
     const fixture = (await readFile(join(installation, "vite.config.ts"), "utf8")).replace("vitehub()", "VITEHUB")
@@ -521,7 +521,7 @@ describe("vitehub init", () => {
     expect(result.exitCode, result.stdout).toBe(0)
     expect(calls[0]).toEqual([...(pm === "yarn" ? ["npx", "--yes"] : ["pnpm", "dlx"]), nuxiPackage, "init", "site", "--template", "gh:nuxt/starter#d4367031fe43d93d4e2a339f73b519ec35e78b38", ...(nightly ? ["--nightly", "5x"] : []), "--packageManager", pm, "--no-install", "--no-gitInit", "--no-modules"])
     expect(calls.slice(1)).toEqual([[pm, "add", ...result.json.install.packages]])
-    expect(result.json.install.packages).toEqual([nightly ? "vite-hub" : "vite-hub@>=0.5.1 <1", "h3@^2.0.8", "valibot", ...(nightly ? [] : [nuxtNitroPackage]), "@vite-hub/kv", "@upstash/redis"])
+    expect(result.json.install.packages).toEqual([nightly ? "vite-hub" : "vite-hub@>=0.5.1 <1", "valibot", ...(nightly ? [] : [nuxtNitroPackage]), "@vite-hub/kv", "@upstash/redis"])
     expect(result.json).toMatchObject({ framework: "nuxt", mode: "create", scaffold: { command: expect.stringContaining(nuxiPackage) }, status: "applied" })
     const config = await readFile(join(parent, "site/nuxt.config.ts"), "utf8")
     expect(locateViteHubConfig("nuxt.config.ts", config)).toMatchObject({ ok: true, site: { form: "nuxt-module-tuple", keys: { kv: { value: true }, host: { value: "vercel" } } } })
@@ -540,7 +540,7 @@ describe("vitehub init", () => {
     expect(result.exitCode, result.stdout).toBe(0)
     expect(result.json).toMatchObject({ framework: "nuxt", mode: "create", status: "planned" })
     expect(result.json.scaffold?.command.includes("--nightly 5x")).toBe(flags.length > 0)
-    expect(result.json.install.packages).toEqual([flags.length ? "vite-hub" : "vite-hub@>=0.5.1 <1", "h3@^2.0.8", "valibot", ...nitro, "@vite-hub/kv"])
+    expect(result.json.install.packages).toEqual([flags.length ? "vite-hub" : "vite-hub@>=0.5.1 <1", "valibot", ...nitro, "@vite-hub/kv"])
     if (!flags.length) expect(result.json.install.command).toContain("'vite-hub@>=0.5.1 <1'")
     expect(result.json.changes.some(change => change.path === "pnpm-workspace.yaml" && change.after === "allowBuilds:\n  esbuild: false\n")).toBe(flags.length === 0)
     expect(result.json.stack.command).toBe(`pnpm dlx vite-hub init site --host node --features kv ${replay.join(" ")} --pm pnpm --yes`)
@@ -724,10 +724,8 @@ describe("vitehub init", () => {
     }
   })
 
-  it("installs the packages that the installation docs list", async () => {
-    const docs = await readFile(join(repository, "docs/content/docs/getting-started/installation.md"), "utf8")
-    expect(docs).toContain(`pnpm add ${initPackages.vite.prod.join(" ")}\n`)
-    expect(docs).toContain(`pnpm add -D ${initPackages.vite.dev.join(" ")}\n`)
-    expect(docs).toContain(`pnpm add ${initPackages.nuxt.prod.join(" ")}\n`)
+  it("scaffolds without installing a direct H3 dependency", () => {
+    expect(initPackages.vite).toEqual({ prod: ["vite-hub", "nitro@3.0.261103-rc", "valibot"], dev: ["vite@^8", "typescript@^6", "@types/node@^24"] })
+    expect(initPackages.nuxt).toEqual({ prod: ["vite-hub", "valibot"], dev: [] })
   })
 })

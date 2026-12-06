@@ -1,5 +1,5 @@
 import { desc, eq } from "drizzle-orm"
-import { HTTPError } from "nitro/h3"
+import { HTTPError } from "vite-hub/server"
 import { useDatabase } from "vite-hub/database"
 import { defineMcpTool } from "vite-hub/mcp"
 import { z } from "zod"

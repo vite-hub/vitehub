@@ -26,6 +26,7 @@ The command finds every module in the app that a codemod supports and runs those
 | [`docus`](/docs/codemods/nuxt-modules#docus) | A Docus site to [`@vite-hub/docs`](/docs/docs-site) |
 | [`nuxt-content`](/docs/codemods/nuxt-modules#nuxt-content) | Nuxt Content collections to ViteHub [Content](/docs/content) Sources |
 | [`nuxt-server-imports`](/docs/codemods/nuxt-modules#nuxt-server-imports) | Server files that use ViteHub helpers without an import, to explicit imports |
+| [`vite-hub-server`](/docs/codemods/nuxt-modules#vite-hub-server) | Imports from `h3` or `nitro/h3`, to `vite-hub/server` |
 
 ## Move owner plugins into `vitehub()`
 

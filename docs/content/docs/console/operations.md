@@ -17,17 +17,15 @@ An **operation** is one named action of your app, such as `content.publish` or `
 
 ## Define an operation
 
-Create a file in `server/operations/` and export the operation as its default:
+Create a file in `server/operations/<section>/` and export the operation as its default. The folder is the section and the file name is the verb, so ViteHub names this operation `reports.list`:
 
-```ts [server/operations/reports.ts]
+```ts [server/operations/reports/list.ts]
 import * as v from 'valibot'
 import { defineOperation } from 'vite-hub/operations'
-import { listReports } from './lib/reports'
+import { listReports } from '../../lib/reports'
 
 export default defineOperation({
-  name: 'reports.list',
   description: 'List the reports of a team, newest first.',
-  section: 'reports',
   kind: 'read',
   input: v.object({
     team: v.string(),
@@ -40,22 +38,24 @@ export default defineOperation({
 })
 ```
 
-```ts [server/operations/lib/reports.ts]
+```ts [server/lib/reports.ts]
 export async function listReports(team: string, options: { limit: number, viewer?: string }) {
   const reports = [{ team, title: 'Weekly sales', viewer: options.viewer ?? null }]
   return reports.slice(0, options.limit)
 }
 ```
 
-- ViteHub reads each file directly in `server/operations/`. Files in subfolders, such as `server/operations/lib/`, are helpers.
-- A file with several operations exports them as a list: `export default [defineOperation({ ... }), defineOperation({ ... })]`.
-- The `vitehub` CLI and the build load the file with Vite, so `./lib/reports` needs no extension, and the aliases and `resolve.tsconfigPaths` of your Vite config work. Import modules that only the server build has, such as Nitro virtual modules, inside `run`.
+- ViteHub reads each file in `server/operations/` and in one level of subfolders. It does not scan `server/operations/lib/`. In other subfolders, a file with no operation in its default export is skipped.
+- `server/operations/<section>/<verb>.ts` gives `name: '<section>.<verb>'` and `section: '<section>'`. Use lower case words, with `-` when you need one, such as `list-all.ts`.
+- An explicit `name` or `section` always wins, and ViteHub does not compare it with the path. Without `section`, the part of `name` before the dot is the section.
+- A file in `server/operations/` itself, such as `server/operations/reports.ts`, has no section folder, so it needs a `name`. It is a good place for a few operations that share a section: `export default [defineOperation({ name: 'reports.list', ... }), defineOperation({ name: 'reports.get', ... })]`. Each operation of a list needs a `name`.
+- The `vitehub` CLI and the build load the file with Vite, so `../../lib/reports` needs no extension, and the aliases and `resolve.tsconfigPaths` of your Vite config work. Import modules that only the server build has, such as Nitro virtual modules, inside `run`.
 
 | Field | Meaning |
 | --- | --- |
-| `name` | `<section>.<verb>` in lower case, unique in the app. |
+| `name` | `<section>.<verb>` in lower case, unique in the app. In `server/operations/<section>/<verb>.ts`, it defaults to the path. |
 | `description` | One sentence, used as the CLI help line and the tool description. |
-| `section` | The Console section that grants access, such as `content`. `false` lets any Console user call it, and a function reads it from the input. |
+| `section` | The Console section that grants access, such as `content`. It defaults to the folder, or to the part of `name` before the dot. `false` lets any Console user call it, and a function reads it from the input. |
 | `kind` | `read` never changes state, `write` changes state, `destructive` deletes or publishes. |
 | `input` | A Standard Schema, such as Valibot. Its JSON Schema makes the CLI options and the tool input. |
 | `output` | Optional. A Standard Schema of the result. |
@@ -227,12 +227,12 @@ A failure has `e` instead, with `code`, `message` and `status`, plus `fix`, `doc
 | [Rate Limit](/docs/cli/primitives#read-and-reset-rate-limit-counters) | `rate-limit.peek`, `rate-limit.reset` |
 | Task plugin (`tasks` section) | `task.list`, `task.run` |
 | [Queue](/docs/queue) (Queues section) | `queue.list`, `queue.send` |
-| [Content](/docs/content/cli) | `content.collections`, `content.list`, `content.resolve`, `content.show`, `content.status`, `content.diff`, `content.share`, `content.revisions`, `content.save`, `content.remove`, `content.restore`, `content.publish`, `content.schedule`, `content.unschedule`, `content.schedules`, `content.sitemap`, `content.previews` |
+| [Content](/docs/content/cli) | `content.collections`, `content.list`, `content.resolve`, `content.show`, `content.status`, `content.diff`, `content.share`, `content.render`, `content.revisions`, `content.save`, `content.remove`, `content.restore`, `content.publish`, `content.schedule`, `content.unschedule`, `content.schedules`, `content.sitemap`, `content.previews` |
 | [Workflow](/docs/workflows) (Workflows section) | `workflow.start`, `workflow.get`, `workflow.cancel`, `workflow.resume`, `workflow.runs-list`, `workflow.runs-clear` (development only) |
 | [Schedule](/docs/schedule) (Schedules section) | `schedule.runs`, `schedule.attempts`, `schedule.run`, `schedule.list`, `schedule.start`, `schedule.cancel` |
 | [Workspace](/docs/workspace) (Workspaces section) | `workspace.history`, `workspace.refs`, `workspace.show` |
 
-`blob.put`, `blob.delete`, `kv.set` and `kv.delete` write, so a read-only role needs `'blob:read'` or `'kv:read'`. `databases.browse` and `databases.tables` run as `vitehub database rows` and `tables`, and the Workspace operations, which read kept history, as `vitehub workspace history`, `refs` and `get`. An app without `server/content.ts` has no Content operations.
+`blob.put`, `blob.delete`, `kv.set` and `kv.delete` write, so a read-only role needs `'blob:read'` or `'kv:read'`. `databases.browse` and `databases.tables` run as `vitehub database rows` and `tables`, and the Workspace operations, which read kept history, as `vitehub workspace history`, `refs` and `get`. `content.render` has no CLI command, because it returns page HTML for agents. An app without `server/content.ts` has no Content operations.
 
 The task operations exist only when the app has tasks, and `task.run` is `destructive`, so the CLI asks for `--yes` and Agents need approval. The Console shows no `tasks` section, but `authorize` can grant it by name. Queue has no peek, because the provider-independent Queue contract cannot read a backlog.
 
