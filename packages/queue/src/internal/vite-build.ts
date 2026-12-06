@@ -485,7 +485,7 @@ export function renderNetlifyQueueWorkload({ event, name }: NetlifyQueueWorkload
     "  if (result?.outcome === \"done\") return",
     "  if (result?.outcome === \"retry\") throw new ErrorRetryAfterDelay({ forceDelayTime: true, message: `[vitehub] Queue \"${queue}\" retries the job.`, retryDelay: Math.max(1, Number(result.delayMs) || 0) })",
     "  if (result?.outcome === \"fail\") throw new ErrorDoNotRetry(String(result.message))",
-    "  throw Error(`[vitehub] The Queue route answered ${response.status} for \"${queue}\".`)",
+    "  throw new Error(`[vitehub] The Queue route answered ${response.status} for \"${queue}\".`)",
     "})",
     "",
     `export const asyncWorkloadConfig = ${JSON.stringify({ events: [event], maxRetries: retriesLimit })}`,

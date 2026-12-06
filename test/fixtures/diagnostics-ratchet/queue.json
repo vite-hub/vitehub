@@ -1,5 +1,7 @@
 {
-  "rawErrors": {},
+  "rawErrors": {
+    "packages/queue/src/internal/vite-build.ts": 1
+  },
   "codesWithoutFix": [],
   "invariants": {
     "packages/queue/src/providers/postgres.ts": 2
