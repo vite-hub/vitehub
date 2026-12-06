@@ -90,6 +90,11 @@ describe("Cloudflare R2 binding put() with contentLength", () => {
     expect(identityObject?.size).toBe(3)
     expect(await readText(storage, "stream/identity.txt")).toBe("xyz")
 
+    const arrayBufferStream = new ReadableStream<ArrayBuffer>({ start(controller) { controller.enqueue(encoder.encode("ab").buffer); controller.close() } })
+    const [bufferError] = await storage.put("stream/array-buffer.txt", arrayBufferStream, { contentLength: "2", contentType: "text/plain" })
+    expect(bufferError).toBeUndefined()
+    expect(await readText(storage, "stream/array-buffer.txt")).toBe("ab")
+
     const [createError, created] = await storage.put("stream/create.txt", unknownLengthStream("abc"), { contentLength: "3", contentType: "text/plain", overwrite: false })
     expect(createError).toBeUndefined()
     expect(created?.size).toBe(3)
@@ -111,11 +116,14 @@ describe("Cloudflare R2 binding put() with contentLength", () => {
     await expectFailedPut(storage, "stream/empty-mismatch.txt", delayedStream(undefined, () => new Uint8Array([1])), { contentLength: "0" }, { code: "BLOB_PUT_STREAM_INVALID" })
     const nonByte = new ReadableStream({ start(controller) { controller.enqueue("x"); controller.close() } })
     await expectFailedPut(storage, "stream/empty-non-byte.txt", nonByte, { contentLength: "0" }, { code: "BLOB_PUT_STREAM_INVALID" })
+
+    const stuckCancel = new ReadableStream<Uint8Array>({ start(controller) { controller.enqueue(new Uint8Array([1])) }, cancel: () => new Promise(() => {}) })
+    await expectFailedPut(storage, "stream/empty-stuck-cancel.txt", stuckCancel, { contentLength: "0" }, { code: "BLOB_PUT_STREAM_INVALID" })
   })
 
   it("fails without storing a truncated object when the stream length or chunk type is invalid", async () => {
     const storage = r2Storage()
-    await expectFailedPut(storage, "stream/short.txt", unknownLengthStream("ab"), { contentLength: "3" }, { message: "expected bytes" })
+    await expectFailedPut(storage, "stream/short.txt", unknownLengthStream("ab"), { contentLength: "3" }, { code: "BLOB_PUT_STREAM_INVALID" })
     await expectFailedPut(storage, "stream/long.txt", unknownLengthStream("abcd"), { contentLength: "3" }, { code: "BLOB_PUT_STREAM_INVALID" })
     await expectFailedPut(storage, "stream/delayed-long.txt", delayedStream("abc", () => encoder.encode("d")), { contentLength: "3" }, { code: "BLOB_PUT_STREAM_INVALID" })
     await expectFailedPut(storage, "stream/long-create.txt", unknownLengthStream("abcd"), { contentLength: "3", overwrite: false }, { code: "BLOB_PUT_STREAM_INVALID" })
