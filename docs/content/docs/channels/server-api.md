@@ -396,7 +396,7 @@ export default defineChannel({
 })
 ```
 
-`event.id` is the platform message ID, and `event.data` is a `ChatMention`:
+`event.id` is the platform message ID, and `event.data` is a `ChatMention`. To type a handler that you write in another file, import `ChatMention` from `vite-hub/channels/adapters` and `ChannelEvent` from `vite-hub/channels`, and take `ChannelEvent<ChatMention>`:
 
 | Field | Value |
 | --- | --- |
