@@ -2,7 +2,7 @@ import { and, count, eq, gt, like, notLike, sql } from "drizzle-orm"
 import { authSqliteSchema } from "vite-hub/auth/schema"
 import { useDatabase } from "vite-hub/database"
 
-import { isPasskeyEmail } from "../../src/accounts.ts"
+import { githubInvitationEmail, isGitHubInvitationEmail, isPasskeyEmail } from "../../src/accounts.ts"
 import { invitationLogin } from "../../src/invitation-privacy.ts"
 import { ConsoleOperationProblem } from "./context.ts"
 
@@ -98,7 +98,7 @@ async function ownEmail(userId: string, verifiedOnly = false): Promise<string | 
 }
 
 async function githubEmail(login: string): Promise<string> {
-  const unknown = (): ConsoleOperationProblem => problem(404, "CONSOLE_GITHUB_USER_UNKNOWN", `Nobody with the GitHub login ${login} has signed in to this Console with GitHub.`, "Pass the email of the person as email instead.")
+  const unknown = (): ConsoleOperationProblem => problem(404, "CONSOLE_GITHUB_USER_UNKNOWN", `GitHub has no user with the login ${login}.`, "Check the login, or pass the email of the person as email instead.")
   if (!githubLoginPattern.test(login)) throw problem(400, "CONSOLE_INVITATION_INVALID", `${login} is not a GitHub login.`, "Pass the GitHub login without @, such as octocat, or pass email.")
   const response = await fetch(`https://api.github.com/users/${encodeURIComponent(login)}`, { headers: { "accept": "application/vnd.github+json", "user-agent": "ViteHub Console" } })
     .catch(() => undefined)
@@ -108,9 +108,13 @@ async function githubEmail(login: string): Promise<string> {
   if (typeof id !== "number") throw problem(502, "CONSOLE_GITHUB_UNAVAILABLE", `GitHub did not answer for the login ${login}.`, "Try again, or pass the email of the person as email.")
   const [linked] = await db().select({ email: user.email }).from(account).innerJoin(user, eq(user.id, account.userId))
     .where(and(eq(account.providerId, "github"), eq(account.accountId, String(id)))).limit(1)
-  if (!linked) throw unknown()
+  if (!linked) return githubInvitationEmail(id)
   if (isPasskeyEmail(linked.email)) throw problem(409, "CONSOLE_GITHUB_EMAIL_MISSING", `The Console account of ${login} has no email address.`, "Pass the email of the person as email instead.")
   return linked.email.toLowerCase()
+}
+
+function signInHint(invitee: string, email: string): string {
+  return isGitHubInvitationEmail(email) ? `They sign in to the Console with the GitHub account ${invitee}, then open the link.` : "They sign in with that email and accept."
 }
 
 async function invitationEmail(input: { email?: string | undefined, github?: string | undefined }): Promise<{ email: string, invitee: string, id: string }> {
@@ -118,7 +122,7 @@ async function invitationEmail(input: { email?: string | undefined, github?: str
   const github = input.github?.trim().replace(/^@/u, "")
   if ((email === undefined || email === "") === (github === undefined || github === "")) throw problem(400, "CONSOLE_INVITATION_INVALID", "Pass the email or the GitHub login of the person to invite, not both and not neither.")
   if (email) {
-    if (!emailPattern.test(email) || isPasskeyEmail(email)) throw problem(400, "CONSOLE_INVITATION_INVALID", `${email} is not an email address that can accept an invitation.`)
+    if (!emailPattern.test(email) || isPasskeyEmail(email) || isGitHubInvitationEmail(email)) throw problem(400, "CONSOLE_INVITATION_INVALID", `${email} is not an email address that can accept an invitation.`)
     return { email, id: crypto.randomUUID(), invitee: email }
   }
   const login = (github ?? "").toLowerCase()
@@ -181,14 +185,14 @@ export const membersHandlers: ConsoleOperationGroup<"invitations" | "members"> =
       requireOwnerFor(pending.role ?? "member", owner, "renew an invitation for an owner")
       await db().update(invitation).set({ expiresAt }).where(eq(invitation.id, pending.id))
       const renewed = invitationEntry({ ...pending, expiresAt }, origin)
-      return { created: false, invitation: renewed, next: `${invitee} already had a pending invitation. Send them ${renewed.link}. The Console sends no email.` }
+      return { created: false, invitation: renewed, next: `${invitee} already had a pending invitation. Send them ${renewed.link}. ${signInHint(invitee, email)} The Console sends no email.` }
     }
     const [{ total = 0 } = {}] = await db().select({ total: count() }).from(invitation).where(and(eq(invitation.organizationId, caller.teamId), eq(invitation.status, "pending"), gt(invitation.expiresAt, new Date())))
     if (total >= invitationLimit) throw problem(403, "CONSOLE_INVITATION_LIMIT", `The team has ${invitationLimit} pending invitations.`, "Cancel an invitation first.")
     const row = { createdAt: new Date(), email, expiresAt, id: invitationId, inviterId: caller.user.id, organizationId: caller.teamId, role: input.role, status: "pending" }
     await db().insert(invitation).values(row)
     const created = invitationEntry(row, origin)
-    return { created: true, invitation: created, next: `Send ${invitee} the link ${created.link}. They sign in with that email and accept. The Console sends no email.` }
+    return { created: true, invitation: created, next: `Send ${invitee} the link ${created.link}. ${signInHint(invitee, email)} The Console sends no email.` }
   },
   "invitations.resend": async ({ id }, { identity, member: callerOf, origin }) => {
     const caller = await callerOf()

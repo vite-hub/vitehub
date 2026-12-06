@@ -80,7 +80,7 @@ export const invitationsList = defineConsoleOperation<{ invitations: ConsoleInvi
 export const invitationsCreate = defineConsoleOperation<{ invitation: ConsoleInvitation, created: boolean, next: string }>()({
   name: "invitations.create",
   kind: "write",
-  description: "Invite a person to a team. Pass the email of the person, or github, the GitHub login of a person who signed in to this Console with GitHub: the invitation goes to that Console account and its email is never shown to you. If nobody with that GitHub login signed in to the Console, the call fails: pass email instead. Only owners and admins may invite, and only an owner can invite an owner. The Console sends no email for an invitation: give the invited person the link of the answer. If the email already has a pending invitation, the call returns it with a new expiry.",
+  description: "Invite a person to a team. Pass the email of the person, or github, the GitHub login of any existing GitHub account. The invitation is bound to the GitHub id of that login and shows only @login. If that GitHub account has not signed in to the Console yet, the invitation waits, and the person gets it when they sign in with that GitHub account. A login that GitHub does not know fails. Only owners and admins may invite, and only an owner can invite an owner. The Console sends no email for an invitation: give the invited person the link of the answer. If the email already has a pending invitation, the call returns it with a new expiry.",
   input: v.object({
     team: teamInput,
     email: v.optional(v.pipe(v.string(), v.description("The email address of the person to invite. Pass email or github, not both."))),

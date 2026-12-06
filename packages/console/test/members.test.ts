@@ -261,17 +261,44 @@ describe("the member and invitation operations", () => {
       expect(await request("cancel-invitation", { invitationId: stored.id })).toMatchObject({ id: stored.id, email: "@invitee" })
     })
 
-    it("tells the caller to pass an email when nobody with that GitHub login signed in", async () => {
-      stubGitHub({ stranger: 1234, ghost: 9 })
-      const unknown = await refusal(run("invitations.create", { github: "stranger" }, "owner"))
-      expect(unknown).toMatchObject({ code: "CONSOLE_GITHUB_USER_UNKNOWN", status: 404 })
-      expect(unknown?.fix).toContain("email")
-      expect((await refusal(run("invitations.create", { github: "nobody-here" }, "owner")))?.code).toBe("CONSOLE_GITHUB_USER_UNKNOWN")
+    it("invites a GitHub login that has not signed in, and shows only the login", async () => {
+      stubGitHub({ octocat: 583_232 })
+      const result = await run("invitations.create", { github: "@Octocat" }, "owner")
+      expect(result).toMatchObject({ created: true, invitation: { invitee: "@octocat" } })
+      expect(JSON.stringify(result)).not.toContain("github.invalid")
+      expect((result as { next: string }).next).toContain("GitHub account @octocat")
+      const [stored] = await db().select().from(invitation)
+      expect(stored?.email).toBe("583232@github.invalid")
+      expect(stored?.id).toMatch(/^gh\.octocat\./u)
+      const listed = await run("invitations.list", {}, "admin")
+      expect(listed).toMatchObject({ invitations: [{ invitee: "@octocat" }] })
+      expect(JSON.stringify(listed)).not.toContain("github.invalid")
+      const again = await run("invitations.create", { github: "octocat", role: "admin" }, "admin")
+      expect(again).toMatchObject({ created: false, invitation: { id: stored?.id, role: "member" } })
+      expect(await db().select().from(invitation)).toHaveLength(1)
+    })
+
+    it("refuses a GitHub login that GitHub does not know, a missing email, and a bad login", async () => {
+      stubGitHub({ ghost: 9 })
+      expect((await refusal(run("invitations.create", { github: "nobody-here" }, "owner")))).toMatchObject({ code: "CONSOLE_GITHUB_USER_UNKNOWN", status: 404 })
       expect((await refusal(run("invitations.create", { github: "ghost" }, "owner")))?.code).toBe("CONSOLE_GITHUB_EMAIL_MISSING")
       expect((await refusal(run("invitations.create", { github: "not a login" }, "owner")))?.code).toBe("CONSOLE_INVITATION_INVALID")
       stubGitHub({ down: "down" })
       expect((await refusal(run("invitations.create", { github: "down" }, "owner")))?.status).toBe(502)
       expect(await db().select().from(invitation)).toEqual([])
+    })
+
+    it("refuses an email invitation to the github.invalid address of a waiting GitHub invitation", async () => {
+      expect((await refusal(run("invitations.create", { email: "583232@github.invalid" }, "owner")))?.code).toBe("CONSOLE_INVITATION_INVALID")
+      expect((await refusal(run("invitations.create", { email: "583232@GitHub.Invalid" }, "owner")))?.code).toBe("CONSOLE_INVITATION_INVALID")
+      expect(await db().select().from(invitation)).toEqual([])
+    })
+
+    it("does not list or let a Console account accept a waiting GitHub invitation", async () => {
+      stubGitHub({ octocat: 583_232 })
+      const { invitation: created } = await run("invitations.create", { github: "octocat" }, "owner") as { invitation: { id: string } }
+      expect((await run("invitations.mine", {}, "invitee") as { invitations: unknown[] }).invitations).toEqual([])
+      expect((await refusal(run("invitations.accept", { id: created.id }, "invitee")))?.code).toBe("CONSOLE_INVITATION_RECIPIENT")
     })
 
     it("resends with a new expiry and cancels", async () => {
