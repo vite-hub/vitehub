@@ -296,11 +296,16 @@ describe.skipIf(!postgresUrl)("first thread of a scope on Postgres at REPEATABLE
       trackPostgresTransactionScopes(database)
       const comments = install({ database: database as unknown as CommentsDatabase, postgres: true })
       const doc = `rr-${randomUUID().slice(0, 8)}`
+      // Hold each counter insert for a moment, so both creates have their snapshot before either one commits.
+      await database.execute(sql.raw(`create or replace function vitehub_counter_barrier() returns trigger language plpgsql as $$ begin perform pg_sleep(0.5); return new; end $$`))
+      await database.execute(sql.raw(`drop trigger if exists vitehub_counter_barrier on vitehub_comment_counters`))
+      await database.execute(sql.raw(`create trigger vitehub_counter_barrier before insert on vitehub_comment_counters for each row when (new.scope = 'doc:${doc}') execute function vitehub_counter_barrier()`))
       const results = await Promise.all([ada, grace].map(author => comments.create({ subject: { kind: "doc", id: `${doc}@1` }, body: "A comment", author })))
       expect(results.map(([error]) => error)).toEqual([undefined, undefined])
       expect(results.map(([, thread]) => thread?.n).sort()).toEqual([1, 2])
     }
     finally {
+      await client.unsafe("drop trigger if exists vitehub_counter_barrier on vitehub_comment_counters")
       await client.end()
     }
   })

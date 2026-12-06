@@ -21,6 +21,8 @@ function createTransactionQuery(transaction: object, active: () => boolean, quer
   }
 }
 
+type TransactionHandle = Record<string, unknown>
+
 const retryCodes = new Set(["40001", "40P01"])
 const maxRetries = 3
 
@@ -35,8 +37,8 @@ function shouldRetry(error: unknown): boolean {
 export function trackPostgresTransactionScopes(database: object, queryOptions?: PostgresTransactionQueryOptions, parentActive?: () => boolean): void {
   const transaction: unknown = Reflect.get(database, "transaction")
   if (typeof transaction !== "function") return
-  const run = function (this: object, callback: (tx: object) => unknown, options: unknown[]) {
-    return Reflect.apply(transaction, this, [async (tx: object) => {
+  const run = function (this: TransactionHandle, callback: (tx: TransactionHandle) => unknown, options: unknown[]) {
+    return Reflect.apply(transaction, this, [async (tx: TransactionHandle) => {
       let open = true
       const active = () => open && (parentActive?.() ?? true)
       Object.defineProperty(tx, "$query", { value: createTransactionQuery(tx, active, queryOptions) })
@@ -53,7 +55,7 @@ export function trackPostgresTransactionScopes(database: object, queryOptions?: 
   Object.defineProperty(database, "transaction", {
     configurable: true,
     writable: true,
-    async value(this: object, callback: (tx: object) => unknown, ...options: unknown[]) {
+    async value(this: TransactionHandle, callback: (tx: TransactionHandle) => unknown, ...options: unknown[]) {
       for (let attempt = 0; ; attempt++) {
         try {
           return await run.call(this, callback, options)
