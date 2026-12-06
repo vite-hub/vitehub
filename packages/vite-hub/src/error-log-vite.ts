@@ -1,15 +1,39 @@
-import { generatedNitroErrorHandler, generatedNitroPlugin } from "./generated-nitro-plugin.ts"
+import { ownModule } from "@vite-hub/internal/build/paths"
+import { VITEHUB_NUXT_HINTS } from "@vite-hub/internal/hints"
+
+import { generatedNitroErrorHandler, generatedNitroPlugin, type GeneratedNitroContext } from "./generated-nitro-plugin.ts"
 
 import type { Plugin } from "vite"
+
+/** Where the generated Nitro modules build the dev error report, or undefined when they do not build one. */
+export interface ErrorReportTarget {
+  /** The `error-report` module of vite-hub. */
+  module: string
+  /** The directory that report paths are relative to. */
+  cwd: string
+  /** Answer a request that accepts HTML with the report page. Nuxt keeps its own error page. */
+  page: boolean
+}
+
+function errorReportTarget(enabled: boolean, { env, config, projectRoot, nitro }: GeneratedNitroContext): ErrorReportTarget | undefined {
+  if (!enabled || env.command !== "serve") return
+  if ((nitro?.options.devServer.runner || process.env.NITRO_DEV_RUNNER) === "miniflare") return
+  return { module: ownModule(import.meta.url, "error-report"), cwd: projectRoot, page: !Reflect.get(config, VITEHUB_NUXT_HINTS) }
+}
+
+function reportImport(report: ErrorReportTarget, names: string[]): string[] {
+  return [`import { ${names.join(", ")} } from ${JSON.stringify(report.module)}`, `const cwd = ${JSON.stringify(report.cwd)}`]
+}
 
 /**
  * Render the Nitro plugin that logs unhandled request errors with their message, stack, status, code, fix, and cause chain.
  * h3 logs only the sanitized HTTPError, and Cloudflare Workers serialize it through toJSON(), which drops all of these.
  * The plugin leaves H3 logging in place. Errors that a route throws on purpose, such as a 401, are not logged by this hook.
+ * With a `report`, `vite dev` prints the error report as terminal text, with the source lines of the failing frame.
  */
-export function renderErrorLogNitroPlugin(): string {
+export function renderErrorLogNitroPlugin(report?: ErrorReportTarget): string {
   return [
-    `import { normalizeRuntimeDiagnosticError } from "vite-hub/runtime"`,
+    ...report ? reportImport(report, ["createErrorReport", "renderAnsi"]) : [`import { normalizeRuntimeDiagnosticError } from "vite-hub/runtime"`],
     "",
     "export default function viteHubErrorLogPlugin(nitroApp) {",
     `  nitroApp.hooks.hook("error", (error, context) => {`,
@@ -19,7 +43,9 @@ export function renderErrorLogNitroPlugin(): string {
     "    const url = request?.url ? new URL(request.url, \"http://localhost\") : undefined",
     "    const route = request ? `${request.method} ${url?.pathname ?? \"\"}` : (context?.tags ?? []).join(\",\") || \"server\"",
     "    const thrown = error?.unhandled === true && error.cause !== undefined ? error.cause : error",
-    "    console.error(`[vitehub] Unhandled error in ${route}`, normalizeRuntimeDiagnosticError(thrown, { includeStack: true }))",
+    report
+      ? "    return createErrorReport(thrown, { cwd }).then(report => console.error(`[vitehub] Unhandled error in ${route}\\n${renderAnsi(report, { cwd })}`))"
+      : "    console.error(`[vitehub] Unhandled error in ${route}`, normalizeRuntimeDiagnosticError(thrown, { includeStack: true }))",
     "  })",
     "}",
     "",
@@ -31,10 +57,13 @@ export function renderErrorLogNitroPlugin(): string {
  * It answers the status and body of `toResponse(error)`: `{ code, why, fix }` in development and `{ code }` in production.
  * h3 keeps a status and a message only for an `HTTPError`, so without it the client gets a bare 500.
  * A request that accepts HTML goes on to the framework's error page.
+ * With a `report`, the development answer adds the serialized error report as `report`, and with `report.page` a
+ * request that accepts HTML gets the report page.
  */
-export function renderResultErrorNitroHandler(): string {
+export function renderResultErrorNitroHandler(report?: ErrorReportTarget): string {
   return [
     `import { isRuntimeDiagnostic, isViteHubError, toResponse } from "vite-hub/runtime"`,
+    ...report ? reportImport(report, ["createErrorReport", ...report.page ? ["renderPage"] : [], "serializeReport"]) : [],
     "",
     `const nuxtLegacyError = Symbol.for("nuxt.compat.h3v1.error")`,
     `const nuxtExplicitCause = Symbol.for("nuxt.compat.h3v1.cause")`,
@@ -68,10 +97,14 @@ export function renderResultErrorNitroHandler(): string {
     "  const thrown = thrownError(error)",
     "  if (!isRuntimeDiagnostic(thrown) && !((Error.isError?.(thrown) ?? thrown instanceof Error) && isViteHubError(thrown))) return",
     "  const prepared = event.res?.errHeaders",
-    "  if (acceptsHtml(event.req.headers.get(\"accept\"))) {",
-    "    if (prepared) varyOnAccept(prepared)",
-    "    return",
-    "  }",
+    ...report?.page
+      ? ["  const html = acceptsHtml(event.req.headers.get(\"accept\"))"]
+      : [
+          "  if (acceptsHtml(event.req.headers.get(\"accept\"))) {",
+          "    if (prepared) varyOnAccept(prepared)",
+          "    return",
+          "  }",
+        ],
     "  const response = toResponse(thrown)",
     "  if (prepared) {",
     "    for (const [name, value] of prepared) {",
@@ -81,9 +114,25 @@ export function renderResultErrorNitroHandler(): string {
     "  }",
     "  if (!response.headers.has(\"cache-control\")) response.headers.set(\"cache-control\", \"no-cache\")",
     "  varyOnAccept(response.headers)",
-    "  if (import.meta.dev) return response",
-    "  const { code } = await response.json()",
-    "  return new Response(JSON.stringify({ code }), { headers: response.headers, status: response.status })",
+    ...report
+      ? [
+          "  const report = await createErrorReport(thrown, { cwd })",
+          ...report.page
+            ? [
+                "  if (html) {",
+                "    response.headers.set(\"content-type\", \"text/html; charset=utf-8\")",
+                "    return new Response(renderPage(report, { cwd }), { headers: response.headers, status: response.status })",
+                "  }",
+              ]
+            : [],
+          "  const body = { ...await response.json(), report: serializeReport(report, { cwd }) }",
+          "  return new Response(JSON.stringify(body), { headers: response.headers, status: response.status })",
+        ]
+      : [
+          "  if (import.meta.dev) return response",
+          "  const { code } = await response.json()",
+          "  return new Response(JSON.stringify({ code }), { headers: response.headers, status: response.status })",
+        ],
     "}",
     "",
   ].join("\n")
@@ -103,12 +152,18 @@ export function renderErrorLogNitroHandler(): string {
   ].join("\n")
 }
 
-/** Register the generated Nitro plugin that logs unhandled request errors with their cause chain. */
-export function errorLogVitePlugin(): Plugin {
-  return generatedNitroPlugin("vite-hub/error-log", "error-log.mjs", renderErrorLogNitroPlugin, { errorHandler: renderErrorLogNitroHandler })
+/**
+ * Register the generated Nitro plugin that logs unhandled request errors with their cause chain. With `errorReport`,
+ * `vite dev` prints the error report.
+ */
+export function errorLogVitePlugin(errorReport: boolean): Plugin {
+  return generatedNitroPlugin("vite-hub/error-log", "error-log.mjs", context => renderErrorLogNitroPlugin(errorReportTarget(errorReport, context)), { errorHandler: renderErrorLogNitroHandler, renderOnBuild: errorReport })
 }
 
-/** Register the generated Nitro error handler that answers a thrown ViteHub error with its status and code. */
-export function resultErrorVitePlugin(): Plugin {
-  return generatedNitroErrorHandler("vite-hub/result-error", "result-error-handler.mjs", renderResultErrorNitroHandler)
+/**
+ * Register the generated Nitro error handler that answers a thrown ViteHub error with its status and code. With
+ * `errorReport`, `vite dev` adds the error report to the answer.
+ */
+export function resultErrorVitePlugin(errorReport: boolean): Plugin {
+  return generatedNitroErrorHandler("vite-hub/result-error", "result-error-handler.mjs", context => renderResultErrorNitroHandler(errorReportTarget(errorReport, context)), errorReport)
 }

@@ -145,7 +145,7 @@ async function nuxtRcAllowsStaticDiscovery(folder: string): Promise<boolean> {
   }
 }
 
-async function nuxtServerDirs(root: string, config: LocateResult | undefined, env: NodeJS.ProcessEnv): Promise<string[] | undefined> {
+export async function nuxtServerDirs(root: string, config: LocateResult | undefined, env: NodeJS.ProcessEnv): Promise<string[] | undefined> {
   const nuxt = config?.ok ? config.site.nuxt : undefined
   if (!nuxt || nuxt.spread) return
   for (const key of nuxtLayerKeys) {

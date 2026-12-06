@@ -19,7 +19,30 @@ export interface ChannelSendResult extends ChannelSendReceipt {
 }
 
 /** Codes of the errors that `send()` returns. */
-export type ChannelErrorCode = "CHANNEL_DEFINITION_FAILED" | "CHANNEL_INVALID_SEND" | "CHANNEL_SEND_FAILED"
+export type ChannelErrorCode = "CHANNEL_DEFINITION_FAILED" | "CHANNEL_INVALID_SEND" | "CHANNEL_RECEIPT_STORE_FAILED" | "CHANNEL_SEND_FAILED" | "CHANNEL_SEND_IN_PROGRESS" | "CHANNEL_STORE_FAILED"
+
+/** Options of `send()` that every Channel accepts, next to the options of its adapter. The adapter also receives them. */
+export interface ChannelDeliveryOptions {
+  /**
+   * Channels-managed keys replay the first receipt for one year without calling the adapter. A failed send frees
+   * the key. Adapters with `handlesIdempotencyKey: true` manage their own keys and receive a separate call for
+   * each send, with a new `deliveryId` in the Channel receipt even if the adapter reuses a provider receipt.
+   */
+  idempotencyKey?: string
+}
+
+/**
+ * Where Channels keeps `idempotencyKey`. `vitehub()` passes the app's Database, so every server shares the keys. Without
+ * it, the keys live in the memory of the process.
+ */
+export interface ChannelStore {
+  /**
+   * Runs `fn` once for `key` and stores its JSON result for `ttl` seconds. A repeat gets the stored result. A repeat
+   * while `fn` runs gets an error. When `fn` throws, the key is free again. `withIdempotency()` of
+   * `vite-hub/database` has this contract.
+   */
+  withIdempotency: (key: string, fn: () => Promise<ChannelSendResult>, options: { ttl: number }) => Promise<Result<ChannelSendResult>>
+}
 
 /**
  * The connection of a Channel to one platform, such as Slack, Teams, Stripe, or your own API.
@@ -33,6 +56,11 @@ export interface ChannelAdapter<TSendOptions = never, TMessage = string> {
    * `useChannel(name).send()` returns `CHANNEL_INVALID_SEND`.
    */
   send?: (message: TMessage, options: TSendOptions) => MaybePromise<ChannelSendReceipt>
+  /**
+   * The adapter deduplicates `idempotencyKey` itself, as the chat adapters do. Channels then passes the key to the
+   * adapter and does not store it.
+   */
+  readonly handlesIdempotencyKey?: boolean
 }
 
 /** The request of an inbound webhook, as the adapter's `event` and `id` functions receive it. */
@@ -225,8 +253,8 @@ export type ChannelMessage<TAdapter> = TAdapter extends { send?: infer TSend }
   : string
 
 type SendArguments<TOptions> = [TOptions] extends [never]
-  ? [options?: Record<string, unknown>]
-  : undefined extends TOptions ? [options?: TOptions] : [options: TOptions]
+  ? [options?: Record<string, unknown> & ChannelDeliveryOptions]
+  : undefined extends TOptions ? [options?: TOptions & ChannelDeliveryOptions] : [options: TOptions & ChannelDeliveryOptions]
 
 export interface ChannelClient<TSendOptions = never, TMessage = string> {
   readonly name: string

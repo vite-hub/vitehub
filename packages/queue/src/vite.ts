@@ -12,7 +12,7 @@ import { normalizeQueueOptions } from "./config.ts"
 import { collectQueueContributions } from "./contributions.ts"
 import { queueDeploymentEnv } from "./deployment-env.ts"
 import { discoverQueueDefinitions } from "./discovery.ts"
-import { createCloudflareQueueBindings, createVercelQueueConsumerRoutes, queueGeneratedPaths, queuePackageName, vercelQueueFunctionEnv, writeQueueNitroIntegration } from "./internal/vite-build.ts"
+import { createCloudflareQueueBindings, createVercelQueueConsumerRoutes, createVercelQueueTrigger, queueGeneratedPaths, queuePackageName, readQueueDefinitionsBuildOptions, vercelQueueFunctionEnv, writeQueueNitroIntegration } from "./internal/vite-build.ts"
 import type { CloudflareQueueBindings, NormalizedQueueOptions } from "./internal/vite-build.ts"
 import { inspectQueueDefinitions, inspectQueueResources } from "./inspect.ts"
 import { createQueueProvisionStep } from "./provision.ts"
@@ -160,16 +160,17 @@ function hostsVercelQueueConsumers(nitro: Record<string, unknown>): boolean {
   return hosting === "vercel" || (hosting === undefined && Boolean(process.env.VERCEL))
 }
 
-function addVercelQueueConsumers(kit: ReturnType<typeof createNitroServerKit>, definitions: DiscoveredQueueDefinition[], root: string | undefined, owner: ViteHubGeneratedOwner) {
+async function addVercelQueueConsumers(kit: ReturnType<typeof createNitroServerKit>, definitions: DiscoveredQueueDefinition[], root: string | undefined, owner: ViteHubGeneratedOwner) {
   const vercel = cloneNitroConfig(kit.config.vercel)
   const functionRules = cloneNitroConfig(vercel.functionRules)
-  for (const consumer of createVercelQueueConsumerRoutes(definitions, owner)) {
+  const options = await readQueueDefinitionsBuildOptions(definitions)
+  for (const [index, consumer] of createVercelQueueConsumerRoutes(definitions, owner).entries()) {
     const rule = cloneNitroConfig(functionRules[consumer.route])
     kit.addHandler({ handler: root ? resolve(root, consumer.handler) : consumer.handler, lazy: false, meta: { ...ownAccessHandlerMeta }, route: consumer.route })
     functionRules[consumer.route] = {
       ...rule,
       environment: { ...cloneNitroConfig(rule.environment), [vercelQueueFunctionEnv]: consumer.consumer },
-      experimentalTriggers: [{ consumer: consumer.consumer, topic: consumer.topic, type: "queue/v2beta" }],
+      experimentalTriggers: [createVercelQueueTrigger(consumer.consumer, consumer.topic, options[index]!)],
     }
   }
   kit.config.vercel = { ...vercel, functionRules }
@@ -220,7 +221,7 @@ async function mergeNitroConfig(config: object, value: unknown, queue: QueueOpti
   const queueHosting = resolveQueueHosting(queue, resolveQueueHost(config, nitro))
   const resolvedVercelQueue = queueHosting === "vercel" ? normalizeQueueOptions(queue, { hosting: queueHosting }) : undefined
   if (resolvedVercelQueue && resolvedVercelQueue.driver === "vercel" && hostsVercelQueueConsumers(nitro)) {
-    addVercelQueueConsumers(kit, definitions, nitroOwnsPaths ? root : undefined, owner)
+    await addVercelQueueConsumers(kit, definitions, nitroOwnsPaths ? root : undefined, owner)
   }
   if (queueHosting !== "cloudflare") {
     contributeCloudflareProviderOutput(providerOutput, { owner: "queue" })
@@ -257,7 +258,7 @@ async function mergeNitroConfig(config: object, value: unknown, queue: QueueOpti
       producers: generatedProducers,
     },
   })
-  if (cloudflareQueues && generated.consumers.some(consumer => consumer.max_retries !== undefined)) {
+  if (cloudflareQueues && generated.consumers.some(consumer => consumer.max_retries !== undefined || consumer.max_concurrency !== undefined)) {
     const modules = Array.isArray(nitro.modules) ? nitro.modules : []
     nitro.modules = [queueWranglerModule(generated.consumers), ...modules]
   }

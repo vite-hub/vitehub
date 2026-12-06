@@ -35,6 +35,7 @@ export type {
   QueueErrorCode,
   QueueHandler,
   QueueJob,
+  QueueJobRetryOptions,
   QueueJobStore,
   QueueRetryDeadResult,
   QueueOptions,

@@ -637,7 +637,7 @@ jobs:
             test/layers.ts test/utils/release-artifacts.ts packages/internal packages/ui/src packages/ui/registry \
             packages/agent packages/auth packages/blob packages/browser packages/bundle packages/channels packages/choices packages/cli packages/comments packages/connections \
             packages/cms packages/content packages/i18n \
-            packages/database packages/device packages/email packages/env packages/forge packages/forms packages/gateways packages/kv packages/markdown-template packages/mcp packages/queue \
+            packages/daemon packages/database packages/device packages/email packages/env packages/forge packages/forms packages/gateways packages/kv packages/markdown-template packages/mcp packages/queue \
             packages/rate-limit packages/realtime packages/runtime packages/sandbox packages/schedule packages/shell packages/source packages/sync \
             packages/vite-hub packages/web-container packages/webhooks packages/workflow packages/workspace \
             package.json pnpm-workspace.yaml pnpm-lock.yaml vite.config.ts .github/workflows/ci.yml .github/actions/setup .github/actions/setup-deno; then
@@ -954,6 +954,7 @@ jobs:
         run: node --test --test-timeout=600000 test/registry-install/install.mjs
 
       - name: Deploy vitehub.dev
+        shell: bash
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -967,7 +968,21 @@ jobs:
           # Auth and Comments keep their tables in D1. The Worker secrets (VITEHUB_SECRET and the Console keys) stay on
           # the Worker between deploys.
           ./node_modules/.bin/wrangler d1 migrations apply vitehub-docs --remote --config docs/.output/server/wrangler.json
-          ./node_modules/.bin/wrangler deploy --config docs/.output/server/wrangler.json
+          deploy_log=$(mktemp)
+          trap 'rm -f "$deploy_log"' EXIT
+          if ./node_modules/.bin/wrangler deploy --config docs/.output/server/wrangler.json >"$deploy_log" 2>&1; then
+            cat "$deploy_log"
+          else
+            status=$?
+            cat "$deploy_log"
+            if ! grep -Fq 'Asset upload failed. Retrying...' "$deploy_log" ||
+               grep -Fq 'Success! Uploaded ' "$deploy_log" ||
+               ! grep -Fq 'Received a malformed response from the API' "$deploy_log"; then
+              exit "$status"
+            fi
+            echo 'Starting a new Cloudflare asset upload session after a malformed API response.'
+            ./node_modules/.bin/wrangler deploy --config docs/.output/server/wrangler.json
+          fi
 
       - name: Check the live site
         run: |

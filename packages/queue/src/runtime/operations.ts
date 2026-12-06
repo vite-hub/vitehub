@@ -3,7 +3,7 @@ import { runtimeErrorDiagnostics } from "@vite-hub/runtime/internal/error-diagno
 
 import { queueErrorDiagnostics } from "../error-diagnostics.ts"
 import { isQueueError, normalizePublicQueueIdentifier } from "../errors.ts"
-import { getQueueRuntimeConfig, getQueueRuntimeJobStore, getQueueRuntimeJobWorkers, listQueueDefinitionNames } from "../internal/runtime/state.ts"
+import { getQueueRuntimeConfig, getQueueRuntimeJobStore, getQueueRuntimeJobWorkers, listQueueDefinitionNames, loadQueueDefinition } from "../internal/runtime/state.ts"
 import { dynamicQueue } from "./client.ts"
 
 import type { LocalQueueJob, LocalQueueJobDetail, LocalQueueStatus, QueueJobStore } from "../providers/local.ts"
@@ -22,10 +22,27 @@ export interface QueueListResult {
    * instance of the app runs them.
    */
   storage?: { base: string, deadLimit?: number, durability: LocalQueueStatus["durability"] }
-  /** `dead`, `pending`, and `running` are job counts of the local and postgres providers. Hosted providers do not report a backlog. */
-  queues: Array<{ dead?: number, name: string, pending?: number, running?: number }>
+  /**
+   * `concurrency` is the most jobs of the queue that run at once and where that limit holds: `deployment` on Cloudflare
+   * and Vercel, `process` on local and postgres. `limit` is missing when the host default applies. `dead`, `pending`, and
+   * `running` are job counts of the local and postgres providers. Hosted providers do not report a backlog.
+   */
+  queues: Array<{ concurrency: QueueConcurrency, dead?: number, name: string, pending?: number, running?: number }>
   /** The postgres provider only: whether this server process runs jobs. `QUEUE_WORKERS=false` sets it to `false`. */
   workers?: boolean
+}
+
+/** How many jobs of one queue run at once, and where the limit holds. */
+export interface QueueConcurrency {
+  /** Missing on Cloudflare and Vercel when the Definition does not set `concurrency`: the host decides. */
+  limit?: number
+  scope: "deployment" | "process"
+}
+
+async function queueConcurrency(name: string, driver: QueueDriver | undefined): Promise<QueueConcurrency> {
+  const limit = (await loadQueueDefinition(name))?.concurrency
+  if (driver === "local" || driver === "postgres") return { limit: limit ?? 1, scope: "process" }
+  return { ...(limit === undefined ? {} : { limit }), scope: "deployment" }
 }
 
 export interface QueueJobsListInput {
@@ -95,6 +112,7 @@ export async function listQueues(): Promise<QueueListResult> {
   const config = getQueueRuntimeConfig()
   if (config === false) throw failure(queueErrorDiagnostics.QUEUE_DISABLED())
   const names = listQueueDefinitionNames()
+  const concurrency = await Promise.all(names.map(name => queueConcurrency(name, config?.driver)))
   if (config?.driver === "local" || config?.driver === "postgres") {
     const status = config.driver === "postgres"
       ? await (await getQueueRuntimeJobStore())?.status()
@@ -105,7 +123,7 @@ export async function listQueues(): Promise<QueueListResult> {
       return {
         provider: config.driver,
         ...(config.driver === "local" && config.rules && config.rules !== "local" ? { rules: config.rules } : {}),
-        queues: names.map(name => ({ name, ...empty, ...status.queues[name] })),
+        queues: names.map((name, index) => ({ concurrency: concurrency[index]!, name, ...empty, ...status.queues[name] })),
         storage: { base: status.base, ...(status.deadLimit === undefined ? {} : { deadLimit: status.deadLimit }), durability: status.durability },
         ...(workers === undefined ? {} : { workers }),
       }
@@ -113,7 +131,7 @@ export async function listQueues(): Promise<QueueListResult> {
   }
   return {
     ...(config ? { provider: config.driver } : {}),
-    queues: names.map(name => ({ name })),
+    queues: names.map((name, index) => ({ concurrency: concurrency[index]!, name })),
   }
 }
 

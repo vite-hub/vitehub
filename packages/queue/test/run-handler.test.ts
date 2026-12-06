@@ -1,6 +1,7 @@
 import { expect, it, vi } from "vitest"
 
 import { runQueueJob } from "../src/internal/run-handler.ts"
+import { QueueRetryLater } from "../src/internal/retry-later.ts"
 
 const job = { attempts: 1, id: "job", payload: {} }
 
@@ -56,4 +57,35 @@ it("does not keep Node alive while waiting for a job", async () => {
   finally {
     schedule.mockRestore()
   }
+})
+
+it.each([[0, 0], [30, 30], [1.2, 2], ["90s", 90], ["1h", 3600]] as const)("returns a retry request for job.retry({ delay: %j })", async (delay, delaySeconds) => {
+  const result = await runQueueJob({
+    handler: ({ retry }) => {
+      retry({ delay })
+      return new Response(null, { status: 500 })
+    },
+  }, job, "test")
+  expect(result).toEqual(new QueueRetryLater(delaySeconds))
+})
+
+it("returns nothing when the handler does not call job.retry", async () => {
+  await expect(runQueueJob({ handler: () => {} }, job, "test")).resolves.toBeUndefined()
+})
+
+it.each([["2h", "2h"], [3601, "3601"]] as const)("rejects job.retry({ delay: %j }) with QUEUE_RETRY_DELAY_TOO_LONG", async (delay, shown) => {
+  await expect(runQueueJob({ handler: ({ retry }) => retry({ delay }) }, job, "send-email")).rejects.toMatchObject({
+    code: "QUEUE_RETRY_DELAY_TOO_LONG",
+    why: `A "send-email" job called \`job.retry()\` with a delay of ${shown}. The longest delay is 1 hour, the Vercel limit, so a job waits the same time on every host.`,
+  })
+})
+
+it.each([-1, Number.NaN, Number.POSITIVE_INFINITY])("rejects job.retry({ delay: %s }) with RUNTIME_DURATION_INVALID", async (delay) => {
+  await expect(runQueueJob({ handler: ({ retry }) => retry({ delay }) }, job, "test")).rejects.toMatchObject({ code: "RUNTIME_DURATION_INVALID" })
+})
+
+it.each([[{ limit: 0 }, 1], [undefined, 4]] as const)("fails job.retry with retries %j in attempt %s with QUEUE_RETRY_EXHAUSTED", async (retries, attempts) => {
+  await expect(runQueueJob({ retries, handler: ({ retry }) => retry({ delay: "1m" }) }, { ...job, attempts }, "test")).rejects.toMatchObject({
+    code: "QUEUE_RETRY_EXHAUSTED",
+  })
 })

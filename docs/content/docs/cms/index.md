@@ -29,7 +29,7 @@ export default defineContent({
 
 ## Pick it when
 
-Pick CMS for ready-made draft storage and roles. Pick Content alone for Markdown or your own storage, or Database for SQL tables.
+Pick CMS for ready-made draft storage and roles. Pick Content alone for read-only Sources or your own Workspace, or Database for SQL tables.
 
 ## Pick a setup
 
@@ -37,13 +37,13 @@ Start with the Blob + Database store. One option changes the store, and the coll
 
 | Setup | You add | You get |
 | --- | --- | --- |
-| [Blob + Database store](/docs/cms/get-started) | `extends: cms` in `server/content.ts` | Drafts, revisions, and published documents in your Blob store and Database, plus scheduled publishing. Runs wherever Blob and Database work, with no GitHub access. |
+| [Blob + Database store](/docs/content/get-started) | `extends: cms` in `server/content.ts` | Drafts, revisions, and published documents in your Blob store and Database, plus scheduled publishing. Runs wherever Blob and Database work, with no GitHub access. |
 | [GitHub store, commits to `main`](/docs/cms/configure#github-store) | `extends: [cms, { repo: 'owner/name' }]`, and `VITEHUB_GITHUB_TOKEN` | Documents are files in your repository. A save is a commit on the `vitehub/content` draft branch. A publish is one commit on `main`. Checkout and Console edits meet in Git. No Blob store. |
 | [GitHub store with pull requests](/docs/cms/configure#pull-request-mode) | `publish: 'pr'` in the same options | A publish opens a pull request into `main`. Review it, wait for checks, and merge it any way you like. The Console shows the link until it merges. |
 
 ::product-features
   :::product-feature-item{title="One preset adds storage" icon="i-lucide-blocks" to="/docs/cms/configure#what-the-preset-adds"}
-  `extends: cms` adds Workspace, Database tables, and Blob by default. Run migrations first. Literal options only.
+  `extends: cms` adds Workspace, Database tables, and Blob by default. Run `vitehub database generate` once. Literal options only.
   :::
 
   :::product-feature-item{title="Store in Blob or GitHub" icon="i-lucide-folder-git-2" to="/docs/cms/configure#github-store"}
@@ -61,7 +61,7 @@ Start with the Blob + Database store. One option changes the store, and the coll
 
 ## Next
 
-- [Publish your first post](/docs/cms/get-started)
+- [Write and publish your first document](/docs/content/get-started)
 - [Configure CMS](/docs/cms/configure)
 - [Compare CMS hosts](/docs/cms/hosts)
 

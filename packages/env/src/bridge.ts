@@ -166,15 +166,14 @@ export function createEnvBridge(options: EnvBridgeOptions): EnvBridge {
           !grant.permissions.every((value: unknown) => ["inspect", "preview", "replace", "use"].includes(value as string))
         )
           throw envBridgeError("operation_failed");
-        if (
+      }
+      return grants.some(
+        (grant) =>
           grant.key === key &&
           grant.actor.id === context.actor.id &&
           grant.actor.kind === context.actor.kind &&
-          grant.permissions.includes(permission)
-        )
-          return true;
-      }
-      return false;
+          grant.permissions.includes(permission),
+      );
     });
   }
   async function audited<T>(
