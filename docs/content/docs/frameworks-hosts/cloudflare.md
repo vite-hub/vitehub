@@ -17,7 +17,7 @@ host-neutral. Cloudflare details stay in the config and generated output.
 | KV | Workers KV binding `KV` |
 | Database | D1 binding from the Database Definition |
 | Queue | Cloudflare Queues with the app name as prefix |
-| Rate Limit | Rate Limiting binding with the app name as namespace |
+| Rate Limit | `VITEHUB_RATE_LIMIT` Durable Object, one exact counter for each key |
 | Sandbox | Cloudflare Sandbox |
 | Workflow | Cloudflare Workflows |
 | Workspace | `memory` Store unless you select Cloudflare Artifacts |
@@ -59,7 +59,7 @@ the project `wrangler.json`. ViteHub then leaves the key as you wrote it.
 | Concern | ViteHub boundary |
 | --- | --- |
 | Workers and generated bundles | Provider Output (generated host files) from production builds. |
-| D1, R2, KV, Queues, Browser Run, Rate Limiting bindings, Workflows, and Sandbox resources | Primitive package configuration, plus Provision Steps where available. |
+| D1, R2, KV, Queues, Browser Run, the Rate Limit Durable Object, Workflows, and Sandbox resources | Primitive package configuration, plus Provision Steps where available. |
 | Credentials | Provider env vars for provisioning, or runtime secrets through Server Env. |
 | Runtime context | Runtime Host Context from the host integration, not global app state. |
 | Agent state | Agent state provider configuration when you select Cloudflare state. |
@@ -161,7 +161,7 @@ CLOUDFLARE_ACCOUNT_ID=... CLOUDFLARE_API_TOKEN=... pnpm vitehub provision run --
 
 ## Generated output
 
-`.output/server` can hold Worker bundles, `wrangler.json`, D1 bindings, queue consumers, Rate Limiting bindings, cron triggers, and package runtime imports.
+`.output/server` can hold Worker bundles, `wrangler.json`, D1 bindings, queue consumers, the Rate Limit Durable Object, cron triggers, and package runtime imports.
 
 In Nuxt, the host turns on Nitro's `cloudflare.deployConfig` by default, so a
 local production build writes `.output/server/wrangler.json`.
@@ -367,13 +367,13 @@ A direct Wrangler command with `--containers-rollout=none` skips ViteHub's deplo
 
 See [Deploy from your machine](/docs/cli/project#deploy-from-your-machine) for the names that deploy checks and the values that it sets.
 
-### Rate Limiting bindings
+### Rate Limit Durable Object
 
-With `vitehub({ host: 'cloudflare', rateLimit: true })`, ViteHub selects the Cloudflare driver and uses the app name as the namespace. Each `requireRateLimit()` policy in a handler adds one `ratelimits` entry to Nitro's Wrangler config. Do not repeat those bindings in `nitro.cloudflare.wrangler`.
+With `vitehub({ host: 'cloudflare', rateLimit: true })`, ViteHub selects the `durable-object` driver. Every Rate Limit counts in the `ViteHubRateLimit` Durable Object: one exact counter for each Rate Limit ID and key, which every Worker isolate and location shares. The build adds the `VITEHUB_RATE_LIMIT` binding to `durable_objects.bindings`, a `new_sqlite_classes` migration with the tag `vitehub-rate-limit-v1`, and the class export to the Worker entry. It keeps a binding or migration for the class that your Wrangler config already declares. Wrangler creates the class on the first deploy, so it needs no provisioning.
 
-Cloudflare enforcement is best-effort, with 10-second or 60-second fixed windows, and the binding makes local checks against a cached count, so calls can pass the limit ([cloudflare/developer-platform#123](https://github.com/cloudflare/developer-platform/issues/123)). To enforce a limit, set `rateLimit: { driver: 'kv' }` with an Upstash, Redis, or Postgres KV store, see [Count every window in KV](/docs/rate-limit/hosts#count-every-window-in-kv). The build rejects `enforcement: 'strict'` on these windows rather than weaken a policy silently. A Rate Limit with another window counts in the default KV store, which needs a shared atomic `increment`, such as Upstash. See [Windows longer than one minute](/docs/rate-limit/hosts#windows-longer-than-one-minute). Updates are shared asynchronously within each location. Inspection reports `scope: 'location'`, unknown rejected-attempt behavior, and `availability: 'never'` for all quota metadata. The binding only allows or rejects.
+Each check is one Durable Object request. Every window works, `enforcement: 'strict'` holds, and refund, peek, and reset work from any isolate. The manifest reports `provider: 'durable-object'` and `scope: 'global'`. If the binding is missing at runtime, the check fails with `RATE_LIMIT_R0009`.
 
-The binding is request-scoped. If it is missing at runtime, the handle's `failure` policy decides whether to deny or allow the request. Rate Limiting bindings do not use Cloudflare KV and need no provisioning.
+To trade exact counts for no Durable Object request, set `rateLimit: { driver: 'cloudflare-binding' }`. Then each `10s` or `1m` policy adds one `ratelimits` entry, with the app name as the namespace, and counts in the best-effort Workers Rate Limiting binding of each Worker isolate, so calls can pass the limit ([cloudflare/developer-platform#123](https://github.com/cloudflare/developer-platform/issues/123)). The build rejects `enforcement: 'strict'` on these windows rather than weaken a policy silently, and other windows still count in the Durable Object. See [Use the Workers Rate Limiting binding](/docs/rate-limit/hosts#use-the-workers-rate-limiting-binding).
 
 ::warning
 Give each Worker and environment its own app name. ViteHub uses it as the namespace, and Cloudflare shares counters across all Workers in an account that use the same namespace id.

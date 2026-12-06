@@ -13,7 +13,6 @@ import { createBuilder, resolveConfig, type Plugin, type PluginOption } from "vi
 import { vitehub } from "vite-hub"
 import { expect, it } from "vitest"
 
-import { createCloudflareRateLimitBindings } from "../../packages/rate-limit/src/internal/cloudflare-bindings.ts"
 
 const execFile = promisify(execFileCallback)
 
@@ -230,13 +229,8 @@ it("derives Cloudflare provider output from the Workers Builds target", async ()
     })
     await builder.buildApp()
 
-    const generatedRateLimit = createCloudflareRateLimitBindings([{
-      name: "image-upload",
-      policy: { failure: "deny", limit: 5, window: "1m" },
-      source: { column: 3, file: "server/api/upload.get.ts", line: 3 },
-    }], deploymentName)[0]
     await expect(readFile(join(root, ".vitehub/rate-limit/manifest.json"), "utf8").then(JSON.parse)).resolves.toMatchObject({
-      rateLimits: [{ name: "image-upload", provider: "cloudflare" }],
+      rateLimits: [{ name: "image-upload", provider: "durable-object" }],
     })
     await expect(readFile(join(root, ".output/deployment.json"), "utf8").then(JSON.parse)).resolves.toMatchObject({
       identity: {
@@ -256,10 +250,9 @@ it("derives Cloudflare provider output from the Workers Builds target", async ()
         expect.objectContaining({ name: `${deploymentName}-sandbox` }),
       ]),
       name: deploymentName,
-      ratelimits: [
-        manualRateLimit,
-        generatedRateLimit,
-      ],
+      durable_objects: { bindings: expect.arrayContaining([{ class_name: "ViteHubRateLimit", name: "VITEHUB_RATE_LIMIT" }]) },
+      migrations: expect.arrayContaining([{ new_sqlite_classes: ["ViteHubRateLimit"], tag: "vitehub-rate-limit-v1" }]),
+      ratelimits: [manualRateLimit],
       r2_buckets: expect.arrayContaining([
         manualBucket,
         { binding: "BLOB", bucket_name: deploymentName },
@@ -285,7 +278,7 @@ it("derives Cloudflare provider output from the Workers Builds target", async ()
     expect(emittedSource).toContain("cloudflare:queue")
     expect(emittedSource).toContain(generatedQueue)
     expect(emittedSource).toContain('requireRateLimit(event, "image-upload"')
-    expect(emittedSource).toContain('bindingPrefix = "RATE_LIMIT"')
+    expect(emittedSource).toMatch(/export \{[^}]*\bViteHubRateLimit\b/)
     expect(emittedSource).not.toMatch(/(?:from|import\()\s*["']@vercel\/(?:functions|queue)["']/)
     expect(existsSync(join(root, ".vercel/output"))).toBe(false)
   } finally {

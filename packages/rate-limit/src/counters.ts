@@ -1,7 +1,11 @@
 import * as v from "valibot"
-import { rateLimitErrorDiagnostics } from "./error-diagnostics.ts"
-import { listRuntimeRateLimiters, resolveRateLimitDriver } from "./runtime/state.ts"
+import { getActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
 
+import { isRateLimitDurableObjectNamespace, rateLimitDurableObject, rateLimitDurableObjectBinding } from "./drivers/durable-object.ts"
+import { rateLimitErrorDiagnostics } from "./error-diagnostics.ts"
+import { getRateLimitRuntimeConfig, listRuntimeRateLimiters, resolveRateLimitDriver } from "./runtime/state.ts"
+
+import type { RateLimitDurableObjectStub } from "./drivers/durable-object.ts"
 import type { RateLimitCounterScope, RateLimiter, RateLimitRuntimeConfig } from "./types.ts"
 import type { Duration } from "@vite-hub/runtime"
 
@@ -38,7 +42,7 @@ export type RateLimitResetInspection =
   | (RateLimitCounterTarget & { scope: RateLimitCounterScope, status: "reset" })
   | (RateLimitCounterTarget & { reason: string, status: "unavailable" | "unsupported" })
 
-const cloudflareRateLimitCounterUnsupportedReason = "The Cloudflare Rate Limiting binding exposes only limit(), which consumes a token. It cannot read or reset a counter. It checks a local cached count and shares updates asynchronously within each location."
+const cloudflareRateLimitCounterUnsupportedReason = "The Cloudflare Rate Limiting binding of the cloudflare-binding driver exposes only limit(), which consumes a token. It cannot read or reset a counter. It checks a local cached count and shares updates asynchronously within each location, so calls can pass the limit. Remove rateLimit.driver to count in the durable-object driver, which can."
 
 const unusedReason = "No request used this Rate Limit in this process since it started, so no counter exists."
 const unusedKVReason = "No request used this Rate Limit in this process since it started, so this process does not know its window. Other processes can still have a counter."
@@ -56,9 +60,56 @@ function assertTarget(name: string, key: string): void {
   }
 }
 
+const missingDurableObjectReason = `The Worker has no ${rateLimitDurableObjectBinding} Durable Object binding. Build the app for the Cloudflare host and deploy it with the generated Wrangler config.`
+
 function limitersFor(target: RateLimitCounterTarget): RateLimiter[] | undefined {
   const limiters = listRuntimeRateLimiters(target.name)
-  return target.provider === "cloudflare" && limiters.length === 0 ? undefined : limiters
+  return target.provider === "cloudflare-binding" && limiters.length === 0 ? undefined : limiters
+}
+
+function durableObjectFor(target: RateLimitCounterTarget): RateLimitDurableObjectStub | undefined {
+  const binding = getActiveCloudflareEnv()?.[rateLimitDurableObjectBinding]
+  if (!isRateLimitDurableObjectNamespace(binding)) return
+  return rateLimitDurableObject(binding, getRateLimitRuntimeConfig().namespace, target.name, target.key)
+}
+
+function windowDuration(windowMs: number): Duration {
+  if (windowMs % 86_400_000 === 0) return `${windowMs / 86_400_000}d`
+  if (windowMs % 3_600_000 === 0) return `${windowMs / 3_600_000}h`
+  if (windowMs % 60_000 === 0) return `${windowMs / 60_000}m`
+  return windowMs % 1_000 === 0 ? `${windowMs / 1_000}s` : `${windowMs}ms`
+}
+
+async function peekDurableObject(target: RateLimitCounterTarget): Promise<RateLimitPeekInspection> {
+  const counter = durableObjectFor(target)
+  if (!counter) return { ...target, reason: missingDurableObjectReason, status: "unavailable" }
+  try {
+    const windows = await counter.windows()
+    const counters = windows.map(window => ({
+      limit: window.limit,
+      remaining: Math.max(0, window.limit - window.admitted - window.rejected),
+      resetAt: window.resetAt,
+      used: window.admitted + window.rejected,
+      window: windowDuration(window.windowMs),
+      windowMs: window.windowMs,
+    }))
+    return { ...target, counters, scope: "global", status: "known" }
+  }
+  catch (error) {
+    return { ...target, reason: unavailableReason(error), status: "unavailable" }
+  }
+}
+
+async function resetDurableObject(target: RateLimitCounterTarget): Promise<RateLimitResetInspection> {
+  const counter = durableObjectFor(target)
+  if (!counter) return { ...target, reason: missingDurableObjectReason, status: "unavailable" }
+  try {
+    await counter.reset()
+    return { ...target, scope: "global", status: "reset" }
+  }
+  catch (error) {
+    return { ...target, reason: unavailableReason(error), status: "unavailable" }
+  }
 }
 
 /**
@@ -68,6 +119,7 @@ function limitersFor(target: RateLimitCounterTarget): RateLimiter[] | undefined 
 export async function peekRateLimit(name: string, key: string): Promise<RateLimitPeekInspection> {
   assertTarget(name, key)
   const target: RateLimitCounterTarget = { key, name: name.trim(), provider: await resolveRateLimitDriver() }
+  if (target.provider === "durable-object") return await peekDurableObject(target)
   const limiters = limitersFor(target)
   if (!limiters) return { ...target, reason: cloudflareRateLimitCounterUnsupportedReason, status: "unsupported" }
   if (limiters.length === 0) return { ...target, reason: target.provider === "kv" ? unusedKVReason : unusedReason, status: "unused" }
@@ -95,6 +147,7 @@ export async function peekRateLimit(name: string, key: string): Promise<RateLimi
 export async function resetRateLimit(name: string, key: string): Promise<RateLimitResetInspection> {
   assertTarget(name, key)
   const target: RateLimitCounterTarget = { key, name: name.trim(), provider: await resolveRateLimitDriver() }
+  if (target.provider === "durable-object") return await resetDurableObject(target)
   const limiters = limitersFor(target)
   if (!limiters) return { ...target, reason: cloudflareRateLimitCounterUnsupportedReason, status: "unsupported" }
   if (limiters.length === 0 && target.provider === "kv") return { ...target, reason: unusedKVReason, status: "unsupported" }

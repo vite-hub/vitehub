@@ -984,7 +984,7 @@ export function renderCloudflareEntry(file: string, options: ViteE2EComposerOpti
     "setWorkflowRuntimeConfig(workflowConfig)",
     `setWorkflowRuntimeRegistry(${artifacts.workflowRegistryFile ? "workflowRegistry" : "undefined"})`,
     "setBlobRuntimeConfig(blobConfig)",
-    ...(options.rateLimit ? ["setRateLimitRuntimeConfig({ driver: 'cloudflare' })"] : []),
+    ...(options.rateLimit ? ["setRateLimitRuntimeConfig({ driver: 'cloudflare-binding' })"] : []),
     "setSandboxTaskRuntimeConfig(sandboxTaskConfig)",
     `setSandboxTaskRuntimeRegistry(${artifacts.alias["#vitehub-sandbox-task-registry"] ? "sandboxTaskRegistry" : "undefined"})`,
     "setWorkspaceRuntimeConfig(workspaceConfig)",
