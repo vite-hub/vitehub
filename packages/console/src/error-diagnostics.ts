@@ -80,6 +80,14 @@ export const consoleErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Reload the Console to see the current data.",
       data: ({ status }: ConsoleMcpFailure) => ({ status }),
     },
+    CONSOLE_OPERATION_NOT_FOUND: {
+      why: ({ name }: { name: string }) => `The Console has no account operation ${JSON.stringify(name)}.`,
+      fix: "Update the vitehub CLI and the Console to the same version. The MCP tools of /mcp/account list the operations.",
+    },
+    CONSOLE_OPERATION_UNCONFIRMED: {
+      why: ({ name }: { name: string }) => `${name} changes or deletes data that you cannot get back.`,
+      fix: ({ key }: { key: string }) => `Ask the user to agree, then send ${key}: true. In the CLI, pass --yes.`,
+    },
     CONSOLE_PROJECT_URL_INVALID: {
       why: ({ value }: { value: string }) => `"${value}" is not a project URL.`,
       fix: "Use the https:// URL of the app, such as https://app.example.com. Plain http:// works only for private hosts on a Console configured to allow them.",

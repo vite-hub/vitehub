@@ -44,7 +44,13 @@ describe("Cloudflare Queue resource names", () => {
     expect(first).not.toBe(second)
   })
 
-  it("keeps digest namespaces disjoint", () => {
+  it("preserves the deployed readable name when the encoded name is too long", () => {
+    expect(getCloudflareQueueName("image-optimization", "site-production-20260719-")).toBe(
+      "site-production-20260719-image-optimization",
+    )
+  })
+
+  it("keeps readable and digest namespaces disjoint", () => {
     const digestName = getCloudflareQueueName("a".repeat(30), "app-")
     const digestShapedLogicalName = digestName.slice("app-".length)
 

@@ -149,7 +149,7 @@ export function normalizeWorkspaceStoreOptions(
   if (store?.driver === "github") return resolveGitHubWorkspaceStore(store, env, input)
   if (store?.driver === "memory") return store
   if (store?.driver === "vercel") return resolveVercelBlobWorkspaceStore(store, env)
-  if (store?.driver === "local" || store?.root) return defu(store, { driver: "local" as const }) as ResolvedWorkspaceStoreOptions
+  if (store?.driver === "local" || store?.root) return { ...store, driver: "local" }
   if (store && "driver" in store) throw workspaceError(`[vitehub] Unsupported workspace store driver: ${String(store.driver)}.`)
 
   if (hosting.includes("cloudflare")) return { driver: "memory" as const }

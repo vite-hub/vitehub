@@ -181,6 +181,7 @@ const generatedOwnerPackageAccess = {
   "@vite-hub/comments": true,
   "@vite-hub/connections": true,
   "@vite-hub/content": true,
+  "@vite-hub/daemon": true,
   "@vite-hub/database": true,
   "@vite-hub/choices": true,
   "@vite-hub/device": false,
@@ -597,6 +598,12 @@ export interface ViteHubOptions {
    * at startup, and why each package is there. Read it with `vitehub bundle`. Off by default.
    */
   bundle?: boolean
+  /**
+   * Daemons in `server/daemons/` and `*.daemon.ts` files: long-running work, such as a stream reader, that one server
+   * of the deployment runs at a time. A Daemon file turns it on. The `node` host runs Daemons. With a Database, servers
+   * share one Lease per Daemon. `DAEMONS=false` keeps a server from running them.
+   */
+  daemon?: boolean
   /** Drizzle Databases in `server/databases/`. Without a Database Definition, an enabled database is one empty default Database. */
   database?: boolean | DatabaseOptions
   /**
@@ -613,6 +620,13 @@ export interface ViteHubOptions {
    * them. On by default. `false` turns Env off.
    */
   env?: false | EnvOptions
+  /**
+   * In `vite dev`, a thrown ViteHub error becomes one error report: a page for a browser request in a Vite app, text
+   * in the terminal, and a `report` field in the JSON answer, with the code, why, fix, docs link, and source lines.
+   * Nuxt keeps its own error page. Miniflare and production keep their existing error handling. `false` turns the
+   * report off. Default: on.
+   */
+  errorReport?: boolean
   /**
    * A health route for load balancers and container health checks, at `/_vitehub/health` unless `route` moves it.
    * It answers `{ ok, version, commit, vitehub }` and checks each Database, KV store, and Blob store of the app in `checks`. It
@@ -1567,6 +1581,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
     ["comments", options.comments],
     ["console agents", configuredConsole && options.agent],
     ["connections", options.connections],
+    ["daemon", options.daemon],
     ["database", options.database && !options.connections],
     ["email", options.email],
     ["i18n", options.i18n],
@@ -1663,8 +1678,9 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
   if (evlogRegistered) plugins.push(observabilityVitePlugin(observabilityOptions, { agent: options.agent, hosting: plan.nitroPreset }))
   if (logs) plugins.push(logsVitePlugin(logs))
   if (browserErrors) plugins.push(browserErrorsVitePlugin())
-  if (!evlogRegistered || observabilityOptions.evlog?.enabled === false) plugins.push(errorLogVitePlugin())
-  plugins.push(resultErrorVitePlugin())
+  const errorReport = options.errorReport !== false
+  if (!evlogRegistered || observabilityOptions.evlog?.enabled === false) plugins.push(errorLogVitePlugin(errorReport))
+  plugins.push(resultErrorVitePlugin(errorReport))
   plugins.push(evlogBridgeVitePlugin())
   const security = resolveSecurityPolicy(options.security)
   plugins.push(requestPolicyVitePlugin(host, options, security))
@@ -1798,7 +1814,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
     } as AgentPluginOptions))
   }
   if (options.browser) plugins.push(requireOptionalOwner(browserVite, "browser").hubBrowser(options.browser === true ? undefined : options.browser))
-  if (options.channels) plugins.push(requireOptionalOwner(channelsVite, "channels").hubChannels(options.channels === true ? undefined : options.channels))
+  if (options.channels) plugins.push(requireOptionalOwner(channelsVite, "channels").hubChannels(options.channels === true ? undefined : options.channels, { databaseImport: "vite-hub/database" }))
   if (options.connections) {
     const { database: databaseName, ...connections } = options.connections === true ? {} : options.connections
     const connectionsOptions: ConnectionsVitePluginOptions = { ...connections, database: "@vite-hub/database/runtime/registry", ...(databaseName !== undefined ? { databaseName } : {}), importBase: "vite-hub/connections" }
@@ -1908,6 +1924,18 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
       providerImportAliases,
       requireKVPluginForProcessStores: true,
     } as ScheduleOptions))
+  }
+  if (options.daemon) {
+    plugins.push(requireOptionalOwner(ownerModules.daemonVite, "daemon").hubDaemon({
+      database: Boolean(options.database),
+      imports: {
+        runtime: "vite-hub/daemon/runtime",
+        operations: "vite-hub/daemon/operations",
+        database: "vite-hub/daemon/database",
+        databases: "@vite-hub/database/runtime/registry",
+        leases: "vite-hub/database",
+      },
+    }))
   }
   if (workflowEnabled) {
     plugins.push(requireOptionalOwner(workflowVite, "workflow").hubWorkflow(

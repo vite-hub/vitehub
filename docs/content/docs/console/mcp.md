@@ -168,8 +168,8 @@ The CLI covers these tasks, but a Console login and a direct app signing key giv
 
 | Tool | CLI |
 | --- | --- |
-| `whoami` | `vitehub whoami` shows the team of the CLI key, not the last team you opened in the Console. |
-| `list_teams` | `vitehub teams list` shows only the team of the CLI key. The key acts only on that team, so the CLI has no `team` input. |
+| `whoami` | `vitehub whoami` shows the team that the call acts on, by default the team of the CLI key, not the last team you opened in the Console. |
+| `list_teams` | `vitehub teams list` lists your teams and marks the default team of the CLI key. It does not need a team selection. Put `--team <id\|slug>` before a command that selects one team, as with the `team` input of the other tools. The key of `vitehub login` is account-wide, and a key made in the Console acts only on its own team. |
 | `list_apps` | `vitehub apps list` |
 | `link_app` | `vitehub apps link <url>` |
 | `check_app` | `vitehub apps check <id>` |
@@ -178,6 +178,39 @@ The CLI covers these tasks, but a Console login and a direct app signing key giv
 | `read_operation`, `run_operation`, `run_destructive_operation` | `vitehub <namespace> <operation> --url <app>` runs an operation that has a CLI command. For a destructive change, the CLI prompts interactively or accepts `--yes` for non-interactive use. |
 
 The `--url` commands above call the app directly. Give the CLI [its own app signing key](/docs/console/signed-requests#make-a-key-for-the-cli). `vitehub login` alone does not sign direct app requests.
+
+### One list of account operations
+
+`whoami`, `list_teams`, `list_apps`, `link_app`, `check_app`, and `unlink_app` come from one list of Console account operations, such as `apps.list`. Their CLI commands come from the same list, so the two cannot drift. The Console runs each operation at `POST /api/operations/<name>` for a Console session or a CLI key. Send the input with `Content-Type: application/json`. Session requests must come from the Console's own origin. To select a team, use the operation's `team` input, not the `x-vitehub-team` header. The answer is `{ "ok": true, "value": ... }`.
+
+Every surface refuses a destructive operation until its confirm key is `true`. For `apps.unlink`, the key is `deleteHostedComments`. The CLI sets it when you confirm at the prompt or pass `--yes`.
+
+The other tools are not in the list. `list_operations`, `read_operation`, `run_operation`, and `run_destructive_operation` send a call to an app operation by its name, with any input. The docs tools read vitehub.dev.
+
+To add an account operation to the ViteHub repository:
+
+1. Add an entry with `defineConsoleOperation()` in `packages/internal/src/console-operations/<group>.ts`. Give its name (`<group>.<verb>`), kind, input schema, description, MCP tool (`mcp: { name, title }`, with a snake case name), and CLI command (`cli: { namespace, command }`). Use `mcp: false` or `cli: false` only with a `reason`. Set `oauthScope` when an agent needs a scope to call it.
+2. Add its handler in `packages/console/server/console-operations/<group>.ts`. The Console typecheck fails until each entry has a handler.
+3. Add `packages/console/server/mcp/tools/<tool>.ts` with one line: `export default consoleMcpTool(<entry>)`.
+4. Map its Console UI action to the operation in `packages/cli/test/console-ui-actions/<group>.ts`.
+5. Print its answer, when the JSON value is not enough, in `packages/cli/src/setup/console-presenters/<group>.ts`, and answer it in `packages/cli/test/fake-console/<group>.ts`.
+6. Describe it on the page of its group, listed below.
+
+Each group has its own file in each folder, so a change to one group touches only its files. The group files list their operation names, `<name>.<verb>`:
+
+| Group file | Operation names and CLI namespaces | Page |
+| --- | --- | --- |
+| `account.ts` | `account` (`whoami`, `account`) | [Account operations](/docs/console/account/account) |
+| `teams.ts` | `teams` | [Team operations](/docs/console/account/teams) |
+| `members.ts` | `members`, `invitations` | [Member and invitation operations](/docs/console/account/members) |
+| `apps.ts` | `apps` | [App operations](/docs/console/account/apps) |
+| `keys.ts` | `keys`, `mcp-connections` | [API key and MCP connection operations](/docs/console/account/keys) |
+| `app-env.ts` | `app-env` | [App env operations](/docs/console/account/app-env) |
+| `access.ts` | `access` | [Site access and comments access operations](/docs/console/account/access) |
+
+`vitehub env` diffs, pushes, and pulls the env of a project, so the Console's app env operations use the namespace `app-env`. The CLI builds a command for each namespace of the list, and `setupCommandNames` in `packages/internal/src/operation-definition.ts` already reserves each name above.
+
+The CLI builds the command from the entry. `packages/cli/test/console-mcp-parity.test.ts` fails when an entry has no MCP tool or no CLI command.
 
 ### Where the MCP and the CLI differ
 
@@ -195,10 +228,23 @@ The MCP and the CLI share an operation catalog, but listing an operation is not 
 
 **Confirmation.** The CLI requires confirmation for `destructive` operations that make changes. Confirm at the prompt or pass `--yes`. It runs `write` operations such as `kv.set` without a prompt. For MCP changes, use `run_destructive_operation` with `confirm: true`, even for `write` operations. The tool rejects a missing or false `confirm` before it contacts the app. The exceptions are `comments.reply`, `comments.resolve`, and `content.save`, which use `run_operation` without confirmation. `content.save` writes only the draft and needs `ifDigest` on MCP, so a stale write fails. Visitors keep the published version until `content.publish`, which still needs confirmation, like `content.remove`.
 
-Saving a draft without confirmation requires an updated app. If a linked app supports signed MCP calls but still requires confirmation for `content.save`, ask the user to approve the save. Only then retry with `run_destructive_operation` and `confirm: true`.
-
 The Console runs each operation with a [signed request](/docs/console/signed-requests), as its UI does, so the app's `console.authorize` gets `via: "console"` and your Console user and decides what the agent may do. The agent's sign-in and the link's key never reach your app or the agent. An operation with `mcp: false` is [hidden from the MCP](#where-the-mcp-and-the-cli-differ). Clients that prompt only for tools marked destructive let agents reply to and resolve comments, and save Content drafts, through `run_operation` without asking. Other changes use `run_destructive_operation`, which is marked destructive. The client decides whether to prompt based on that hint. The agent must ask before passing `confirm: true`: this is the caller's assertion, not proof of consent. The app refuses other changes from signed MCP callers without signed confirmation.
 
 ### Comments that an agent handles
 
 `comments.threads` lists the open comment threads of an app. After the agent makes the change that a thread asks for, it resolves the thread with `comments.resolve` and a reply that says what changed, such as the commit or a link. Resolved threads leave the page, and open ones stay on it. The agent resolves all the threads that it handled in one `run_operation` call, with `{ threads: [{ threadId, reply }] }`. See [Resolve what you handled](/docs/comments/operations/server-api#resolve-what-you-handled).
+
+### Scopes of the account MCP
+
+The account address asks for OAuth scopes only for tools that change teams or keys. Reads, apps, env, and site access need none:
+
+| Scope | Tools that need it |
+| --- | --- |
+| `teams:write` | Teams, members, invitations, and moving an app to another team |
+| `keys:write` | Creating and revoking an API key, and revoking an MCP connection |
+
+The consent screen lists the scopes that the agent asks for. A grant from before a scope existed lacks it, so the person approves the agent again before it can call those tools.
+
+### A Console older than the CLI
+
+The CLI sends each account operation to `POST /api/operations/<name>`. For a self-hosted Console, follow the [server-first upgrade order](/docs/console/self-host#upgrade) before switching to a CLI that uses this endpoint. If the route is missing, the CLI prints `CLI_CONSOLE_OUTDATED` and does not retry through a legacy endpoint. Older CLIs keep working because the Console keeps its older routes, such as `/api/whoami` and `/api/projects`.

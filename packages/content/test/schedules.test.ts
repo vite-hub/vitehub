@@ -309,6 +309,22 @@ describe("scheduled publishing", { timeout: 30_000 }, () => {
     await expect(scheduleFiles(store)).resolves.toMatchObject([{ id: schedule.id, running: renewed }])
   })
 
+  it("skips persisted cancellations while publishing other due schedules", async () => {
+    const { content, store, posts } = await setup()
+    const first = await posts.save("first", { data: { title: "First" }, body: "" })
+    const second = await posts.save("second", { data: { title: "Second" }, body: "" })
+    const at = later()
+    const expectFirst = [{ collection: "posts", id: "first", digest: first.digest }]
+    const cancelled = await content.schedule({ at, expect: expectFirst })
+    const due = await content.schedule({ at, expect: [{ collection: "posts", id: "second", digest: second.digest }] })
+    await rewriteSchedule(store, cancelled.id, stored => ({ ...stored, cancelled: expiredClaim() }))
+
+    await expect(content.schedules()).resolves.toEqual([expect.objectContaining({ id: due.id })])
+    await expect(content.publishDue({ now: at })).resolves.toMatchObject({ published: [{ schedule: due.id }], failed: [] })
+    await expect(posts.get("first")).resolves.toBeNull()
+    await expect(content.schedule({ at, expect: expectFirst })).resolves.toMatchObject({ expect: expectFirst })
+  })
+
   it("settles each schedule once when runs overlap", async () => {
     const { content, posts } = await setup()
     const saved = await posts.save("hello", { data: { title: "Hello" }, body: "" })

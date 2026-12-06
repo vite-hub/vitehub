@@ -3594,11 +3594,6 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     expect(app).not.toContain("export default")
   })
 
-  it.each([false, true])("rejects console.pill %j with the change that replaces it", async (pill) => {
-    const withPill = { ...productionConsole, pill }
-    await expect(viteHubNuxtModule({ console: withPill, host: "node" }, createNuxt(false).nuxt)).rejects.toThrow("Remove console.pill")
-  })
-
   it("sets the self-hosted Console origin from console.url in the Vite define and the Nitro replace", async () => {
     const { nuxt, runNitroConfigHook } = createNuxt(false)
     await viteHubNuxtModule({ console: { ...productionConsole, url: "https://console.example.com/" }, host: "node" }, nuxt)

@@ -33,6 +33,7 @@ function signatureProblem(signature: unknown): [problem: string, fix: string] | 
   if (signature.type !== "stripe") return [`has an unknown \`signature.type\``, "Set `type: 'hmac-sha256'` or `type: 'stripe'`."]
   if (signature.tolerance === undefined) return
   try {
+    // SAFETY: parseDuration checks the value and throws if it is not a duration.
     parseDuration(signature.tolerance as Duration, "tolerance")
   }
   catch {

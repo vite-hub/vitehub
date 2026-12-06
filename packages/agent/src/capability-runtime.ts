@@ -1033,11 +1033,9 @@ async function applyCapabilityWorkspaceContributions<
       }
     }
   }
-  return {
-    definition: sourceResolution.definition,
-    registries,
-    workspace: sourceResolution.workspace as ReadonlyWorkspaceFacade<Name>,
-  }
+  // SAFETY: Source resolution wraps the invocation's existing workspace without changing its name.
+  const resolvedWorkspace = sourceResolution.workspace as ReadonlyWorkspaceFacade<Name>
+  return { definition: sourceResolution.definition, registries, workspace: resolvedWorkspace }
 }
 
 export async function resolveAgentCapabilities<

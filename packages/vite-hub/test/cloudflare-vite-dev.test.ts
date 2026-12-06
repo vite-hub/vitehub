@@ -136,6 +136,56 @@ it.each(["default", "explicit", "shell"] as const)("passes VITEHUB_* shell varia
   }
 }, 120_000)
 
+it("keeps framework HTML and plain diagnostics when a late override selects Miniflare", async () => {
+  const { nitro } = await import(createRequire(import.meta.url).resolve("nitro/vite")) as { nitro: (config?: NitroConfig) => PluginOption }
+  const root = await mkdtemp(join(tmpdir(), "vitehub-miniflare-error-"))
+  const packages = fileURLToPath(new URL("../..", import.meta.url))
+  let server: Awaited<ReturnType<typeof createServer>> | undefined
+  vi.stubEnv("VITEST", undefined)
+  try {
+    await mkdir(join(root, "node_modules"), { recursive: true })
+    await symlink(join(packages, "vite-hub/node_modules/miniflare"), join(root, "node_modules/miniflare"), "dir")
+    await symlink(join(packages, "vite-hub"), join(root, "node_modules/vite-hub"), "dir")
+    await mkdir(join(root, "server/routes"), { recursive: true })
+    await writeFile(join(root, "server/routes/fail.ts"), [
+      'import { defineErrors } from "vite-hub/runtime"',
+      'const errors = defineErrors({ docs: "https://example.test/diagnostics", codes: { INVALID_PROBE: { why: "Invalid probe.", fix: "Use a valid probe.", status: 400 } } })',
+      "export default { fetch() { throw errors.INVALID_PROBE() } }",
+    ].join("\n"))
+    server = await createServer({
+      root,
+      configFile: false,
+      appType: "custom",
+      logLevel: "silent",
+      plugins: [vitehub({ host: "cloudflare", env: false }), nitro({
+        devServer: { runner: "node-worker" },
+        hooks: { "build:before": (nitro) => { nitro.options.devServer.runner = "miniflare" } },
+      })],
+      server: { port: 0, watch: null, fs: { allow: [root, join(packages, "..")] } },
+    })
+    await server.listen()
+    const url = new URL("/fail", server.resolvedUrls!.local[0]!)
+    const requestDiagnostic = () => fetch(url, { headers: { accept: "application/json" } })
+    let response = await requestDiagnostic()
+    for (const deadline = Date.now() + 60_000; response.status === 503 && Date.now() < deadline;) {
+      await response.body?.cancel()
+      await new Promise(resolve => setTimeout(resolve, 250))
+      response = await requestDiagnostic()
+    }
+    expect(response.status, (await response.clone().text()).slice(0, 300)).toBe(400)
+    const page = await fetch(url, { headers: { accept: "text/html" } })
+    expect(page.status).toBe(500)
+    expect(page.headers.get("content-type")).toContain("text/html")
+    expect(await page.text()).toContain("Copy error")
+    expect(await response.json()).toEqual({ code: "INVALID_PROBE", why: "Invalid probe.", fix: "Use a valid probe." })
+  }
+  finally {
+    await server?.close()
+    vi.unstubAllEnvs()
+    await rm(root, { recursive: true, force: true })
+  }
+}, 120_000)
+
 it.each(["late override", "standalone Agent"] as const)("inlines packages for Miniflare selected by %s", async (scenario) => {
   const { nitro } = await import(createRequire(import.meta.url).resolve("nitro/vite")) as { nitro: (config?: NitroConfig) => PluginOption }
   const root = await mkdtemp(join(tmpdir(), "vitehub-dev-loading-"))

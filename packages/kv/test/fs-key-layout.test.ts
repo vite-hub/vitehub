@@ -1,8 +1,9 @@
-import { chmod, mkdir, mkdtemp, readdir, rm } from "node:fs/promises"
+import { createHash } from "node:crypto"
+import { chmod, link, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { expect, it } from "vitest"
+import { expect, it, vi } from "vitest"
 
 import { createHostedKVStorage } from "../src/runtime/hosted-storage.ts"
 
@@ -17,6 +18,28 @@ async function withStore(run: (storage: ReturnType<typeof createHostedKVStorage>
     await rm(base, { force: true, recursive: true })
   }
 }
+
+it("reopens a completed layout without losing values or their expiries", () => withStore(async (storage, base) => {
+  const name = ".unstorage-tmp-vitehub-migration-abc123"
+  const layout = join(base, name)
+  const pointer = join(base, ".unstorage-tmp-vitehub-layout-v1")
+  await mkdir(join(layout, "expires"), { recursive: true })
+  await writeFile(pointer, name)
+  await link(pointer, join(layout, ".unstorage-tmp-vitehub-record"))
+  await writeFile(join(layout, "complete"), "")
+  await writeFile(join(base, "key-theme"), '"dark"')
+  const now = Date.now()
+  const expiry = createHash("sha256").update("theme").digest("hex")
+  await writeFile(join(layout, "expires", expiry), String(now + 60_000))
+  await expect(storage.getItem("theme")).resolves.toBe("dark")
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now + 60_001)
+  try {
+    await expect(storage.getItem("theme")).resolves.toBeNull()
+  }
+  finally {
+    clock.mockRestore()
+  }
+}))
 
 it("keeps application keys separate from layout and temporary names", () => withStore(async (storage, base) => {
   const keys = [".unstorage-tmp-vitehub-layout-v1", ".unstorage-tmp-vitehub-layout-v1:lock", ".unstorage-tmp-1234", "key-.unstorage-tmp-vitehub-layout-v1"]

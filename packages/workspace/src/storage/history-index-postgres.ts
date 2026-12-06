@@ -1,4 +1,4 @@
-import { and, desc, eq, exists, getColumns, gte, isNotNull, isNull, lt, ne, notExists, sql } from "drizzle-orm"
+import { and, desc, eq, exists, getColumns, gte, inArray, isNotNull, isNull, lt, ne, notExists, sql } from "drizzle-orm"
 import { alias } from "drizzle-orm/pg-core"
 
 import { sha256 } from "../core/path.ts"
@@ -57,8 +57,12 @@ async function activeKeys(db: PostgresHistoryDatabase | Transaction, workspace: 
 /** Each write is one transaction that locks the identity row. */
 export function postgresHistoryIndex(db: PostgresHistoryDatabase): HistoryIndex {
   return {
-    async claim(current) {
+    async claim(current, legacy) {
       try {
+        const rows = await db.select({ workspace: workspaces.workspace }).from(workspaces)
+          .where(inArray(workspaces.workspace, legacy === undefined ? [current] : [current, legacy]))
+        if (rows.some(row => row.workspace === current)) return current
+        if (legacy !== undefined && rows.some(row => row.workspace === legacy)) return legacy
         await db.insert(workspaces).values({ workspace: current }).onConflictDoNothing()
         return current
       }

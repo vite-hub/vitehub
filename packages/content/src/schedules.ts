@@ -189,7 +189,8 @@ function parseStored(text: string): StoredSchedule | undefined {
   catch {
     return
   }
-  if (!isRecord(value) || String(value.id) !== value.id || String(value.at) !== value.at || Number.isNaN(Date.parse(value.at))
+  if (!isRecord(value) || (typeof value.cancelled === "string" && value.cancelled.length > 0)
+    || String(value.id) !== value.id || String(value.at) !== value.at || Number.isNaN(Date.parse(value.at))
     || String(value.createdAt) !== value.createdAt || !Array.isArray(value.expect)) return
   const expect = value.expect.flatMap((entry: unknown) => isRecord(entry) && String(entry.collection) === entry.collection && String(entry.id) === entry.id
     && (entry.digest === null || String(entry.digest) === entry.digest)

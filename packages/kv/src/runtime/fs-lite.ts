@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto"
-import { link, mkdir, opendir, readFile, readdir, rename, rm, stat, unlink, writeFile } from "node:fs/promises"
+import { link, lstat, mkdir, opendir, readFile, readdir, rename, rm, stat, unlink, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 
 import type { TransactionOptions } from "unstorage"
@@ -11,7 +11,8 @@ import type { KVRuntimeDriver } from "./driver.ts"
 import { kvErrorDiagnostics } from "../error-diagnostics.ts"
 import { createKVContinuations } from "./continuations.ts"
 
-const layoutName = ".unstorage-tmp-vitehub-layout-v1"
+const layoutName = ".unstorage-tmp-vitehub-flat-v1"
+const layoutRecord = /^\.unstorage-tmp-vitehub-layout-v1(?:-\d+)?$/
 const keyPrefix = "key-"
 const canonicalInteger = /^(?:0|-?[1-9]\d{0,15})$/
 const lockRetries = { retries: 100, minTimeout: 20, maxTimeout: 100 }
@@ -33,6 +34,22 @@ function hasCode(error: unknown, ...codes: string[]): boolean {
 
 async function openLayout(root: string): Promise<string> {
   await mkdir(root, { recursive: true })
+  for (const entry of await readdir(root, { withFileTypes: true })) {
+    if (!entry.isFile() || !layoutRecord.test(entry.name)) continue
+    const path = join(root, entry.name)
+    const name = await readFile(path, "utf8")
+    if (!/^\.unstorage-tmp-vitehub-migration-[a-z\d]{6}$/i.test(name)) continue
+    const layout = join(root, name)
+    const identity = await Promise.all([lstat(path), lstat(join(layout, ".unstorage-tmp-vitehub-record"))]).catch((error: unknown) => {
+      if (hasCode(error, "ENOENT", "ENOTDIR")) return undefined
+      throw error
+    })
+    if (!identity) continue
+    const [record, marker] = identity
+    if (!record.isFile() || !marker.isFile() || record.dev !== marker.dev || record.ino !== marker.ino) continue
+    await stat(join(layout, "complete"))
+    return layout
+  }
   const layout = join(root, layoutName)
   await mkdir(layout, { recursive: true })
   return layout
