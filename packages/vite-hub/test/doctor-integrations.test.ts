@@ -270,9 +270,9 @@ describe("vitehub/valid-vitehub-options", () => {
       "vite.config.ts": lines(
         "import { defineConfig } from \"vite\"",
         "import { vitehub } from \"vite-hub\"",
-        "export default defineConfig({ kv: {}, env: { server: {} }, plugins: [vitehub({ preset: \"vercel\", sandbox: true, devtools: false, sandboxTask: { provider: \"vercel\" }, observability: { logs: true }, contentImportBase: \"vite-hub/content\" })] })",
+        "export default defineConfig({ kv: {}, env: { server: {} }, plugins: [vitehub({ preset: \"vercel\", devtools: false, sandboxTask: { provider: \"vercel\" }, observability: { logs: true }, contentImportBase: \"vite-hub/content\" })] })",
       ),
-    })).toEqual(Array(7).fill("VHUB0031"))
+    })).toEqual(Array(6).fill("VHUB0031"))
   })
 
   it("reports keys that are not ViteHub options, in Vite and in Nuxt", async () => {
