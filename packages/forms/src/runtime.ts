@@ -1,9 +1,12 @@
+import { is } from "drizzle-orm"
+import { PgDatabase } from "drizzle-orm/pg-core"
+
 import { clientAddressKey, createClientRateLimit } from "@vite-hub/internal/runtime/client-rate-limit"
 import { registerViteHubUserData } from "@vite-hub/internal/runtime/user-data"
 
 import { createDrizzleFormsStore } from "./database.ts"
 import { isFormDefinition } from "./define.ts"
-import { formsDiagnostics } from "./errors.ts"
+import { formsDiagnostics, isFormsDiagnostic } from "./errors.ts"
 import { handleFormRequest } from "./handler.ts"
 import { createFormsInbox } from "./inbox.ts"
 import { createMemoryFormsStore } from "./memory.ts"
@@ -61,6 +64,28 @@ const emptyFormsStore: FormsStore = {
   deleteUser: async () => undefined,
 }
 
+function createHistoricalFormsStore(database: () => FormsDatabase): FormsStore {
+  async function withStore<T>(run: (store: FormsStore) => Promise<T>, fallback: T): Promise<T> {
+    const db = database()
+    if (is(db, PgDatabase)) return fallback
+    try {
+      return await run(createDrizzleFormsStore(db))
+    }
+    catch (error) {
+      if (isFormsDiagnostic(error) && error.code === "FORMS_TABLES_MISSING") return fallback
+      throw error
+    }
+  }
+
+  return {
+    ...emptyFormsStore,
+    list: options => withStore(store => store.list(options), []),
+    get: id => withStore(store => store.get(id), undefined),
+    setStatus: (id, status, now) => withStore(store => store.setStatus(id, status, now), undefined),
+    deleteUser: id => withStore(store => store.deleteUser(id), undefined),
+  }
+}
+
 /** The forms and inbox of the running app, for the Console and MCP tools. */
 export interface InstalledForms {
   names: string[]
@@ -95,8 +120,9 @@ export function createFormsHandler(options: FormsRuntimeOptions): { fetch: (requ
     forms.set(name, form)
   }
   const { useDatabase } = options
+  const storesSubmissions = [...forms.values()].some(form => form.options.store !== false)
   const store: FormsStore | undefined = useDatabase
-    ? createDrizzleFormsStore(() => {
+    ? (storesSubmissions ? createDrizzleFormsStore : createHistoricalFormsStore)(() => {
         try {
           return useDatabase(options.database).db
         }

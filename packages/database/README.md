@@ -84,6 +84,8 @@ if (lease) {
 }
 ```
 
+`useScheduleStorage()` from `@vite-hub/database` is the storage that Schedule runs use on Cloudflare. It keeps rows in the table `vitehub_schedule_kv` of the default or only Database, which the first call creates. The Schedule package calls it. You do not need to call it.
+
 ## Vite Integration
 
 Database instances expose Drizzle's `batch()` method on D1, D1 HTTP, and libSQL.
