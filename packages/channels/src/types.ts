@@ -22,7 +22,7 @@ export interface ChannelSendResult extends ChannelSendReceipt {
 export type ChannelErrorCode = "CHANNEL_DEFINITION_FAILED" | "CHANNEL_INVALID_SEND" | "CHANNEL_RECEIPT_STORE_FAILED" | "CHANNEL_SEND_FAILED" | "CHANNEL_SEND_IN_PROGRESS" | "CHANNEL_SEND_PACED" | "CHANNEL_STORE_FAILED"
 
 /** Codes of the errors that `receive()` returns. */
-export type ChannelReceiveErrorCode = "CHANNEL_DEFINITION_FAILED" | "CHANNEL_INVALID_RECEIVE" | "CHANNEL_RECEIVE_FAILED" | "CHANNEL_RECEIVE_IN_PROGRESS" | "CHANNEL_STORE_FAILED"
+export type ChannelReceiveErrorCode = "CHANNEL_DEFINITION_FAILED" | "CHANNEL_INVALID_RECEIVE" | "CHANNEL_PULL_FAILED" | "CHANNEL_RECEIVE_FAILED" | "CHANNEL_RECEIVE_IN_PROGRESS" | "CHANNEL_STORE_FAILED"
 
 /** What `receive()` returns on success. */
 export interface ChannelReceiveResult {
@@ -41,6 +41,33 @@ export interface ChannelReceiveResult {
 
 /** What `receive()` returns: `[undefined, result]` or `[error, undefined]`. */
 export type ChannelReceiveOutcome = Result<ChannelReceiveResult, ChannelReceiveErrorCode>
+
+/** The options of `pull()`. */
+export interface ChannelPullOptions {
+  /** The `cursor` that the last `pull()` returned. Without it, the adapter reads its newest page. */
+  cursor?: string
+  /** The most events that the adapter reads in one page. */
+  limit?: number
+}
+
+/** What an adapter's `pull()` reads: raw events, oldest first, as the adapter's `receive()` takes them. */
+export interface ChannelPullPage {
+  events: unknown[]
+  /** Pass it to the next `pull()`. It stays the same when the adapter found no new events. */
+  cursor?: string
+}
+
+/** What `pull()` returns on success. */
+export interface ChannelPullResult {
+  channel: string
+  /** Pass it to the next `pull()`. */
+  cursor?: string
+  /** One result for each pulled event, in the order that the adapter read them. */
+  results: ChannelReceiveResult[]
+}
+
+/** What `pull()` returns: `[undefined, result]` or `[error, undefined]`. */
+export type ChannelPullOutcome = Result<ChannelPullResult, ChannelReceiveErrorCode>
 
 /** The Queue job that runs one `on` handler. `runChannelEvent()` runs it. */
 export interface ChannelEventJob {
@@ -112,6 +139,11 @@ export interface ChannelAdapter<TSendOptions = never, TMessage = string> {
    * `{ name, id, data }` as is.
    */
   receive?: (raw: never) => MaybePromise<ChannelEvent | undefined>
+  /**
+   * Reads the raw events that the platform has kept since `cursor`, such as a notification list, for a Schedule that
+   * reconciles what a live feed missed. `useChannel(name).pull()` gives each event to `receive()`.
+   */
+  pull?: (options: ChannelPullOptions) => MaybePromise<ChannelPullPage>
 }
 
 /** The request of an inbound webhook, as the adapter's `event` and `id` functions receive it. */
@@ -324,4 +356,10 @@ export interface ChannelClient<TSendOptions = never, TMessage = string, TEvent =
    * runs through the `vitehub-channels` Queue, which retries it when it throws.
    */
   receive: (event: TEvent) => Promise<ChannelReceiveOutcome>
+  /**
+   * Reads the events that the adapter's `pull()` finds since `cursor`, and gives each one to `receive()`. Keep the
+   * returned `cursor` for the next call. Events that an earlier `receive()` took are `duplicate`. Without a `pull()` on
+   * the adapter, it returns `CHANNEL_INVALID_RECEIVE`.
+   */
+  pull: (options?: ChannelPullOptions) => Promise<ChannelPullOutcome>
 }

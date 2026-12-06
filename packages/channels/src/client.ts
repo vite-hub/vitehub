@@ -4,7 +4,7 @@ import { isRecord } from "@vite-hub/internal/object"
 
 import { defineChannel, isChannelDefinition } from "./definition.ts"
 
-import type { ChannelAdapter, ChannelClient, ChannelDefinitionOptions, ChannelEvent, ChannelEventJob, ChannelHandler, ChannelInboundEvent, ChannelMessage, ChannelReceiveOutcome, ChannelReceiveResult, ChannelSendError, ChannelSendOptions, ChannelSendOutcome, ChannelSendReceipt, ChannelSendResult, ChannelStore } from "./types.ts"
+import type { ChannelAdapter, ChannelClient, ChannelDefinitionOptions, ChannelEvent, ChannelEventJob, ChannelHandler, ChannelInboundEvent, ChannelMessage, ChannelPullOptions, ChannelPullOutcome, ChannelPullPage, ChannelReceiveOutcome, ChannelReceiveResult, ChannelSendError, ChannelSendOptions, ChannelSendOutcome, ChannelSendReceipt, ChannelSendResult, ChannelStore } from "./types.ts"
 import { channelErrors } from "./error-diagnostics.ts"
 
 const idempotencyTtlSeconds = 365 * 24 * 60 * 60
@@ -183,7 +183,7 @@ export function createChannel<TAdapter extends ChannelAdapter<never, never>>(
   const store = options.store ?? memoryStore
   const enqueue = options.enqueue
 
-  return {
+  const client = {
     name,
     async receive(raw: unknown): Promise<ChannelReceiveOutcome> {
       const invalid = (detail: string, cause?: unknown): ChannelReceiveOutcome => [channelErrors.CHANNEL_INVALID_RECEIVE({ cause, detail }), undefined]
@@ -235,6 +235,26 @@ export function createChannel<TAdapter extends ChannelAdapter<never, never>>(
         if (failed) return [channelErrors.CHANNEL_RECEIVE_FAILED({ cause, channel: name, name: event.name }), undefined]
         return [channelErrors.CHANNEL_STORE_FAILED({ cause, channel: name }), undefined]
       }
+    },
+    async pull(options: ChannelPullOptions = {}): Promise<ChannelPullOutcome> {
+      const { pull } = adapter
+      if (typeof pull !== "function") {
+        return [channelErrors.CHANNEL_INVALID_RECEIVE({ detail: `Channel "${name}" cannot pull: its "${adapter.kind}" adapter has no \`pull()\`.` }), undefined]
+      }
+      let page: ChannelPullPage
+      try {
+        page = await pull.call(adapter, options)
+      }
+      catch (cause) {
+        return [channelErrors.CHANNEL_PULL_FAILED({ cause, channel: name, kind: adapter.kind }), undefined]
+      }
+      const results: ChannelReceiveResult[] = []
+      for (const raw of page.events) {
+        const [error, result] = await client.receive(raw)
+        if (error) return [error, undefined]
+        results.push(result)
+      }
+      return [undefined, { channel: name, ...(page.cursor === undefined ? {} : { cursor: page.cursor }), results }]
     },
     async send(message: unknown, options?: unknown): Promise<ChannelSendOutcome> {
       const invalid = (detail: string): ChannelSendOutcome => [channelErrors.CHANNEL_INVALID_SEND({ detail }), undefined]
@@ -315,4 +335,5 @@ export function createChannel<TAdapter extends ChannelAdapter<never, never>>(
       }
     },
   }
+  return client
 }
