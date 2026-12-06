@@ -25,6 +25,10 @@ export const workflowErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ id }: { id: string }) => `[vitehub] \`start()\` does not accept the run id ${JSON.stringify(id)}. A run id starts with a letter, a digit, or \`_\`, then uses only letters, digits, \`-\`, and \`_\`, up to 100 characters. Every host reads the same rule.`,
       fix: "Build the id from allowed characters only, for example `checkout-${orderId}` instead of `checkout:${orderId}`. Hash a long or free-form value first.",
     },
+    WORKFLOW_LIST_OPTIONS_INVALID: {
+      why: ({ option, value }: { option: string, value: string }) => `[vitehub] \`list()\` does not accept \`${option}\` ${value}.`,
+      fix: "Pass `limit` as a whole number from 1 to 100, `status` as one of `queued`, `running`, `waiting`, `paused`, `completed`, `failed`, or `cancelled`, and `cursor` as the `cursor` that the previous `list()` returned.",
+    },
     WORKFLOW_RUN_ID_UNSUPPORTED: {
       why: ({ provider }: { provider?: string }) => `The ${provider ?? "Workflow"} provider assigns its own run ID, so \`start()\` cannot use the \`id\` option.`,
       fix: "Remove `id` from the options of `start()`. Store the `id` of the run that it returns.",

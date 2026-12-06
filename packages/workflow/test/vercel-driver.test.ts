@@ -51,6 +51,7 @@ function install(runs: Record<string, StoredRun> = {}) {
     }),
     getRun: vi.fn(toRun),
     listEvents: vi.fn(async (id: string) => runs[id]?.events ?? []),
+    listRuns: async () => ({ data: [], hasMore: false }),
     listSteps: vi.fn(async () => []),
     resumeHook: vi.fn<VercelWorkflowRuntime["resumeHook"]>(async () => ({})),
     start: vi.fn<VercelWorkflowRuntime["start"]>(async (_workflow, _args, options) => {
@@ -95,6 +96,7 @@ it("starts a run with a custom ID once and returns the first run on a second sta
 
   expect(await unwrap(useWorkflow("onboard").start({ n: 1 }, { id: "order-1" }))).toMatchObject({ id: "order-1", driver: "vercel", status: "queued" })
   expect(runtime.start).toHaveBeenCalledWith({ workflowId }, [{ id: "order-1", payload: { n: 1 } }], {
+    attributes: { "vitehub.id": "order-1" },
     experimental_hook: { experimental_minRetention: 30 * 24 * 60 * 60 * 1000, token: vercelRunIdToken("onboard", "order-1") },
   })
   runs.wrun_1!.status = "running"

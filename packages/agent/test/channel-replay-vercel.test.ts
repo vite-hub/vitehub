@@ -68,7 +68,7 @@ function fixture(options: { rejectAcknowledgement?: boolean, failConfirmation?: 
   const getRun = vi.fn((id: string) => runs.get(id) || makeRun(id, native.workflowId, false))
   setVercelWorkflowRuntimeLoader(async () => {
     if (options.failRuntimeLoad) throw new Error("Native SDK unavailable before submission")
-    return { start, getRun, listEvents: async () => [], listSteps: async () => [], resumeHook: async () => ({ runId: "unused" }) }
+    return { start, getRun, listEvents: async () => [], listRuns: async () => ({ data: [], hasMore: false }), listSteps: async () => [], resumeHook: async () => ({ runId: "unused" }) }
   })
   setWorkflowRuntimeConfig({ driver: "vercel" })
   setWorkflowRuntimeRegistry({

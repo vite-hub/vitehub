@@ -42,13 +42,23 @@ export interface WorkflowRunsListResult {
   runs: Array<WorkflowRunView & { stepCount: number }>
 }
 
+/** The statuses that `workflow.list` filters by: each status of a run except `unknown`. */
+export type WorkflowListStatus = Exclude<WorkflowRunStatus, "unknown">
+
+/** Result of `workflow.list`: one page of the runs of one Workflow, newest first, without results. */
+export interface WorkflowListResult {
+  /** Pass it as `cursor` for older runs. It is not set on the last page. */
+  cursor?: string
+  runs: WorkflowRunView[]
+}
+
 /** Result of `workflow.runs-clear`: the number of recorded runs that it removed. */
 export interface WorkflowRunsClearResult {
   cleared: number
 }
 
 /** The operations of `vitehub workflow`. Each maps to one method of `useWorkflow(name)`. */
-export type WorkflowOperationName = "cancel" | "get" | "pause" | "restart" | "resume" | "send-event" | "start" | "start-batch"
+export type WorkflowOperationName = "cancel" | "get" | "list" | "pause" | "restart" | "resume" | "send-event" | "start" | "start-batch"
 
 /** Result of `workflow.start-batch`: the runs that started, and the items that failed with their index. */
 export interface WorkflowBatchRunResult {

@@ -117,7 +117,7 @@ it("reports the error of a failed Vercel run", async () => {
     getRun: () => run,
     resumeHook: async () => ({}),
     start: async () => run,
-  }, { getWorld: async () => ({ events: emptyPages, steps: emptyPages }) })
+  }, { getWorld: async () => ({ events: emptyPages, runs: emptyPages, steps: emptyPages }) })
 
   const inspected = await createVercelDriver("workflow//checkout").get({ id: "wrun_1", name: "checkout", runtimeEvent: undefined })
 

@@ -9,7 +9,7 @@ import { toCloudflareStartParams } from "./delay.ts"
 import { getWorkflowDevRecorder } from "./dev-recorder.ts"
 import { resolveDispatchObserver, startEachWorkflowRun, unsupportedDriverOperation } from "./driver.ts"
 import { createInlineWorkflowDriver } from "./inline.ts"
-import { cancelOpenWorkflowRun, getOpenWorkflowRun, restartOpenWorkflowRun, runOpenWorkflow, sendOpenWorkflowEvent } from "./openworkflow.ts"
+import { cancelOpenWorkflowRun, getOpenWorkflowRun, listOpenWorkflowRunPage, restartOpenWorkflowRun, runOpenWorkflow, sendOpenWorkflowEvent } from "./openworkflow.ts"
 import { runWorkflowProviderOperation } from "./provider-operation.ts"
 import { toWorkflowRunError } from "./run-error.ts"
 import { getWorkflowRuntimeRegistry } from "./state.ts"
@@ -48,6 +48,7 @@ const cloudflareCapabilities: WorkflowCapabilities = Object.freeze({
   customId: true,
   delay: true,
   durable: true,
+  list: false,
   pause: true,
   restart: true,
   resume: true,
@@ -225,6 +226,7 @@ function createCloudflareDriver(binding: CloudflareWorkflowBinding): WorkflowRun
     provider: "cloudflare",
     cancel: async ({ id }) => await cancelCloudflareRun(binding, id),
     get: async ({ id }) => (await readCloudflareRun(binding, id)).run,
+    list: async () => unsupportedDriverOperation("cloudflare", "list"),
     pause: async ({ id }) => await operateCloudflareRun(binding, id, "pause", (instance, status) => finishedRunStatuses.has(status) || status === "paused" ? undefined : () => instance.pause()),
     restart: async ({ id }) => await operateCloudflareRun(binding, id, "restart", instance => () => instance.restart()),
     resume: async ({ id }) => await operateCloudflareRun(binding, id, "resume", (instance, status) => status === "paused" ? () => instance.resume() : undefined),
@@ -241,6 +243,7 @@ const openWorkflowCapabilities: WorkflowCapabilities = Object.freeze({
   customId: true,
   delay: true,
   durable: true,
+  list: true,
   pause: false,
   restart: true,
   resume: false,
@@ -254,6 +257,7 @@ function createOpenWorkflowDriver(config: ResolvedWorkflowOptions): WorkflowRunt
     provider: "openworkflow",
     cancel: async ({ id, name }) => await cancelOpenWorkflowRun(config, name, id),
     get: async ({ id, name }) => await getOpenWorkflowRun(config, name, id),
+    list: async ({ name }, options) => await listOpenWorkflowRunPage(config, name, options),
     pause: async () => unsupportedDriverOperation("openworkflow", "pause"),
     restart: async ({ id, name }) => await restartOpenWorkflowRun(config, name, id),
     resume: async () => unsupportedDriverOperation("openworkflow", "resume"),

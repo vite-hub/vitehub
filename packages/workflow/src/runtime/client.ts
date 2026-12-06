@@ -12,17 +12,18 @@ import { getWorkflowCapabilities, getWorkflowRuntimeDriver } from "./drivers.ts"
 import { validateWorkflowPayload } from "./payload.ts"
 import { safeWorkflowName } from "./provider-operation.ts"
 import { getWorkflowRuntimeConfig, getWorkflowRuntimeEvent, loadWorkflowDefinition, runWithWorkflowRuntimeEvent } from "./state.ts"
-import { getWorkflowTestRun, recordWorkflowTestRun } from "./test-client.ts"
+import { getWorkflowTestRun, listWorkflowTestRuns, recordWorkflowTestRun } from "./test-client.ts"
 
 import type { Result, ResultError } from "@vite-hub/runtime"
 import type { Diagnostic } from "nostics"
 import type { WorkflowProviderFailure } from "../errors.ts"
-import type { ResolvedWorkflowOptions, WorkflowBatchItem, WorkflowBatchResult, WorkflowClient, WorkflowDefinition, WorkflowName, WorkflowPayload, WorkflowRegistry, WorkflowResultErrorCode, WorkflowRun, WorkflowStartOptions } from "../types.ts"
-import type { WorkflowDriverStartRequest, WorkflowDriverTarget, WorkflowRuntimeDriver } from "./driver.ts"
+import type { ResolvedWorkflowOptions, WorkflowBatchItem, WorkflowBatchResult, WorkflowClient, WorkflowDefinition, WorkflowListOptions, WorkflowName, WorkflowPayload, WorkflowRegistry, WorkflowResultErrorCode, WorkflowRun, WorkflowRunList, WorkflowStartOptions } from "../types.ts"
+import type { WorkflowDriverListOptions, WorkflowDriverStartRequest, WorkflowDriverTarget, WorkflowRuntimeDriver } from "./driver.ts"
 
 const resultErrorCodes: ReadonlySet<string> = new Set<WorkflowResultErrorCode>([
   "RUNTIME_DURATION_INVALID",
   "WORKFLOW_EVENT_NOT_WAITING",
+  "WORKFLOW_LIST_OPTIONS_INVALID",
   "WORKFLOW_OPERATION_UNSUPPORTED",
   "WORKFLOW_PAYLOAD_INVALID",
   "WORKFLOW_PROVIDER_OPERATION_FAILED",
@@ -161,6 +162,30 @@ async function sendEvent(name: string, id: string, event: { payload?: unknown, t
   return { id }
 }
 
+const listStatuses: ReadonlySet<unknown> = new Set(["queued", "running", "waiting", "paused", "completed", "failed", "cancelled"])
+
+function invalidListOption(option: string, value: unknown): Error {
+  return workflowErrorDiagnostics.WORKFLOW_LIST_OPTIONS_INVALID({ option, value: JSON.stringify(value) ?? String(value) })
+}
+
+function resolveListOptions(options: WorkflowListOptions = {}): WorkflowDriverListOptions {
+  const { cursor, limit = 20, status } = options
+  if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw invalidListOption("limit", limit)
+  if (status !== undefined && !listStatuses.has(status)) throw invalidListOption("status", status)
+  if (cursor !== undefined && (typeof cursor !== "string" || cursor === "")) throw invalidListOption("cursor", cursor)
+  return { ...(cursor === undefined ? {} : { cursor }), limit, ...(status === undefined ? {} : { status }) }
+}
+
+async function list(name: string, options: WorkflowListOptions | undefined): Promise<WorkflowRunList> {
+  const config = getActiveWorkflowConfig()
+  await loadRequiredWorkflowDefinition(name)
+  const resolved = resolveListOptions(options)
+  const test = getViteHubTestMode()
+  if (test) return listWorkflowTestRuns(test, config.driver, name, resolved)
+  const runtimeEvent = getWorkflowRuntimeEvent()
+  return await getWorkflowRuntimeDriver(config, name, runtimeEvent).list({ name, runtimeEvent }, resolved)
+}
+
 function deferWorkflowStart(name: string, start: () => Promise<unknown>): void {
   const request = getWorkflowRuntimeEvent()
   const promise = runWithWorkflowRuntimeEvent(request, start).then(() => undefined, (error: unknown) => {
@@ -179,6 +204,7 @@ function createWorkflowClient<TPayload, TResult>(name: string): WorkflowClient<T
     cancel: run("cancel"),
     defer: (payload?: unknown, options?: WorkflowStartOptions) => deferWorkflowStart(name, async () => await startOne(name, payload, options, true)),
     get: run("get"),
+    list: async (options?: WorkflowListOptions) => await toWorkflowResult(() => list(name, options)),
     name,
     pause: run("pause"),
     restart: run("restart"),

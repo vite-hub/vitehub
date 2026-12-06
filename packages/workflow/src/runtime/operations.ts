@@ -11,7 +11,7 @@ import { cancelOpenWorkflowRun, findOpenWorkflowRuns, getOpenWorkflowRun, listOp
 import { toWorkflowRunError } from "./run-error.ts"
 import { getInlineWorkflowDefinitions, getWorkflowRuntimeConfig, getWorkflowRuntimeRegistry } from "./state.ts"
 
-import type { WorkflowBatchRunResult, WorkflowOperationName, WorkflowRunResult, WorkflowRunsClearResult, WorkflowRunsListResult, WorkflowRunsListStatus, WorkflowRunStepView, WorkflowRunView, WorkflowSendEventResult } from "../results.ts"
+import type { WorkflowBatchRunResult, WorkflowListResult, WorkflowListStatus, WorkflowOperationName, WorkflowRunResult, WorkflowRunsClearResult, WorkflowRunsListResult, WorkflowRunsListStatus, WorkflowRunStepView, WorkflowRunView, WorkflowSendEventResult } from "../results.ts"
 import type { ResolvedWorkflowOptions, WorkflowDuration, WorkflowRun, WorkflowStartOptions } from "../types.ts"
 import type { WorkflowDevRecorder, WorkflowDevRunRecord } from "./dev-recorder.ts"
 
@@ -24,6 +24,7 @@ const operationStatus: Readonly<Record<string, number>> = {
   WORKFLOW_DEFINITION_NOT_FOUND: 404,
   WORKFLOW_DISABLED: 409,
   WORKFLOW_EVENT_NOT_WAITING: 409,
+  WORKFLOW_LIST_OPTIONS_INVALID: 400,
   WORKFLOW_OPERATION_FAILED: 500,
   WORKFLOW_OPERATION_UNSUPPORTED: 501,
   WORKFLOW_PROVIDER_OPERATION_FAILED: 502,
@@ -174,6 +175,7 @@ type RunInput = { runId: string, workflow?: string }
 export interface WorkflowOperationInputs {
   cancel: RunInput
   get: RunInput
+  list: { cursor?: string, limit?: number, status?: WorkflowListStatus, workflow: string }
   pause: RunInput
   restart: RunInput
   resume: RunInput
@@ -185,6 +187,7 @@ export interface WorkflowOperationInputs {
 export interface WorkflowOperationResults {
   cancel: WorkflowRunResult
   get: WorkflowRunResult
+  list: WorkflowListResult
   pause: WorkflowRunResult
   restart: WorkflowRunResult
   resume: WorkflowRunResult
@@ -244,6 +247,13 @@ async function run(operation: WorkflowOperationName, input: WorkflowOperationInp
     if (error) throw error
     for (const created of batch.created) rememberRun(created.id, workflow)
     return { errors: batch.errors, runs: await Promise.all(batch.created.map(created => toWorkflowRunView(created, workflow))) }
+  }
+  if (operation === "list") {
+    const { workflow, ...options } = input as WorkflowOperationInputs["list"]
+    requireStartable(workflow)
+    const [error, page] = await useWorkflow(workflow).list(options)
+    if (error) throw error
+    return { ...(page.cursor ? { cursor: page.cursor } : {}), runs: await Promise.all(page.runs.map(run => toWorkflowRunView(run, workflow))) }
   }
   const { runId, workflow: named } = input as WorkflowOperationInputs["get"]
   const config = getWorkflowRuntimeConfig()

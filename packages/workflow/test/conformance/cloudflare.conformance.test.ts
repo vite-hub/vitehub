@@ -83,6 +83,7 @@ const host: ConformanceHost = {
     backoffs: ["constant", "exponential", "linear"],
     concurrency: true,
     customId: true,
+    list: false,
     nonRetryableMessage: false,
     observeQueued: false,
     observeWaiting: false,

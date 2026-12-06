@@ -2,7 +2,7 @@ import { defineOperation, table } from "@vite-hub/internal/operations"
 import * as v from "valibot"
 
 import type { AnyOperation, OperationDefinition } from "@vite-hub/internal/operations"
-import type { WorkflowBatchRunResult, WorkflowRunDetailView, WorkflowRunResult, WorkflowRunsClearResult, WorkflowRunsListResult, WorkflowRunsListStatus, WorkflowRunView, WorkflowSendEventResult } from "./results.ts"
+import type { WorkflowBatchRunResult, WorkflowListResult, WorkflowListStatus, WorkflowRunDetailView, WorkflowRunResult, WorkflowRunsClearResult, WorkflowRunsListResult, WorkflowRunsListStatus, WorkflowRunView, WorkflowSendEventResult } from "./results.ts"
 
 const runtime = () => import("./runtime/operations.ts")
 
@@ -46,6 +46,20 @@ const get = defineWorkflowOperation<{ runId: string, workflow?: string }, Workfl
   kind: "read",
   name: "workflow.get",
   run: async input => (await runtime()).runWorkflowOperation("get", input),
+})
+
+const list = defineWorkflowOperation<{ cursor?: string, limit?: number, status?: WorkflowListStatus, workflow: string }, WorkflowListResult>({
+  cli: { format: formatList, positional: ["workflow"] },
+  description: "List the runs of one Workflow, newest first, from its host, like `useWorkflow(name).list()`. Pass the returned `cursor` for older runs. Hosts that cannot list runs, such as Cloudflare, fail with WORKFLOW_OPERATION_UNSUPPORTED.",
+  input: v.strictObject({
+    cursor: v.optional(v.pipe(v.string(), v.minLength(1))),
+    limit: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(100))),
+    status: v.optional(v.picklist(["queued", "running", "waiting", "paused", "completed", "failed", "cancelled"])),
+    workflow: name,
+  }),
+  kind: "read",
+  name: "workflow.list",
+  run: async input => (await runtime()).runWorkflowOperation("list", input),
 })
 
 const cancel = defineWorkflowOperation<{ runId: string, workflow?: string }, WorkflowRunResult>({
@@ -113,6 +127,15 @@ function formatRuns({ runs }: WorkflowRunsListResult): string {
   ])}\n`
 }
 
+function formatList({ cursor, runs }: WorkflowListResult): string {
+  if (runs.length === 0) return "No runs.\n"
+  return [
+    table([["RUN", "STATUS", "CREATED AT", "COMPLETED AT"], ...runs.map(run => [run.id, run.status, run.createdAt ?? "-", run.completedAt ?? "-"])]),
+    ...(cursor ? [`Older runs: --cursor ${cursor}`] : []),
+    "",
+  ].join("\n")
+}
+
 function json(value: unknown): string {
   return JSON.stringify(value ?? null, null, 2)
 }
@@ -168,6 +191,6 @@ const runsClear = defineWorkflowOperation<Record<string, never>, WorkflowRunsCle
  * The `workflow.*` operations: one for each method of `useWorkflow(name)`, and the run history of `vite dev`. The Console,
  * `vitehub workflow`, and agents run them.
  */
-export const workflowOperations: readonly AnyOperation[] = [start, startBatch, get, cancel, pause, resume, restart, sendEvent, runsList, runsClear]
+export const workflowOperations: readonly AnyOperation[] = [start, startBatch, get, list, cancel, pause, resume, restart, sendEvent, runsList, runsClear]
 
-export type { WorkflowBatchRunResult, WorkflowRunDetailView, WorkflowRunResult, WorkflowRunsClearResult, WorkflowRunsListResult, WorkflowRunsListStatus, WorkflowRunStepView, WorkflowRunView, WorkflowSendEventResult } from "./results.ts"
+export type { WorkflowBatchRunResult, WorkflowListResult, WorkflowListStatus, WorkflowRunDetailView, WorkflowRunResult, WorkflowRunsClearResult, WorkflowRunsListResult, WorkflowRunsListStatus, WorkflowRunStepView, WorkflowRunView, WorkflowSendEventResult } from "./results.ts"

@@ -1,5 +1,6 @@
 import type { ViteHubTestMode } from "@vite-hub/runtime/internal/test-mode"
-import type { WorkflowDriver, WorkflowRun } from "../types.ts"
+import type { WorkflowDriver, WorkflowRun, WorkflowRunList } from "../types.ts"
+import type { WorkflowDriverListOptions } from "./driver.ts"
 
 /** One Workflow run that the app started while test mode was on. */
 export interface WorkflowTestRun {
@@ -36,4 +37,16 @@ export function getWorkflowTestRun(test: ViteHubTestMode, provider: WorkflowDriv
   if (!run) return { driver: provider, id, status: "unknown" }
   if (cancel) run.status = "cancelled"
   return toWorkflowRun(run, provider)
+}
+
+/** The recorded runs of one Workflow, newest first. The cursor is the number of runs that earlier pages returned. */
+export function listWorkflowTestRuns(test: ViteHubTestMode, provider: WorkflowDriver, name: string, options: WorkflowDriverListOptions): WorkflowRunList {
+  const runs = workflowTestRuns(test).filter(run => run.workflow === name && (options.status === undefined || run.status === options.status)).reverse()
+  const offset = options.cursor === undefined ? 0 : Number(options.cursor)
+  const page = Number.isInteger(offset) && offset >= 0 ? runs.slice(offset, offset + options.limit) : []
+  const next = offset + page.length
+  return {
+    ...(next < runs.length && page.length ? { cursor: String(next) } : {}),
+    runs: page.map(run => ({ driver: provider, id: run.id, name, status: run.status })),
+  }
 }

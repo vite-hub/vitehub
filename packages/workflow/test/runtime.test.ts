@@ -2251,6 +2251,7 @@ describe("workflow runtime", () => {
       getHookByToken: vi.fn(),
       getRun: vi.fn(() => run),
       listEvents: vi.fn(async () => []),
+      listRuns: async () => ({ data: [], hasMore: false }),
       listSteps: vi.fn(async () => steps),
       resumeHook: vi.fn(async () => ({})),
       start: vi.fn(async () => run),
@@ -2331,6 +2332,7 @@ describe("workflow runtime", () => {
       getHookByToken: vi.fn(),
       getRun: () => run,
       listEvents: async () => [],
+      listRuns: async () => ({ data: [], hasMore: false }),
       listSteps: async () => [{ attempt: 1, status: stepStatus, stepId: "step-unknown", stepName: "wait" }],
       resumeHook: vi.fn(),
       start: vi.fn(async () => run),
@@ -2361,6 +2363,7 @@ describe("workflow runtime", () => {
       },
       getRun: () => run,
       listEvents: async () => [],
+      listRuns: async () => ({ data: [], hasMore: false }),
       listSteps: vi.fn(),
       resumeHook: vi.fn(),
       start: vi.fn(),
@@ -2407,6 +2410,7 @@ describe("workflow runtime", () => {
         getHookByToken: vi.fn(),
         getRun: () => createRun(overrides),
         listEvents: async () => [],
+        listRuns: async () => ({ data: [], hasMore: false }),
         listSteps: async () => [],
         resumeHook: vi.fn(),
         start: vi.fn(),
@@ -2435,6 +2439,7 @@ describe("workflow runtime", () => {
         getHookByToken: vi.fn(),
         getRun: () => createRun(),
         listEvents: async () => [],
+        listRuns: async () => ({ data: [], hasMore: false }),
         listSteps: async () => steps as never,
         resumeHook: vi.fn(),
         start: vi.fn(),
@@ -2447,6 +2452,7 @@ describe("workflow runtime", () => {
       getHookByToken: vi.fn(),
       getRun: () => createRun(),
       listEvents: async () => [],
+      listRuns: async () => ({ data: [], hasMore: false }),
       listSteps: async () => [new Proxy({}, { get: () => { throw stepCause } })] as never,
       resumeHook: vi.fn(),
       start: vi.fn(),
@@ -2460,6 +2466,7 @@ describe("workflow runtime", () => {
       getHookByToken: vi.fn(),
       getRun: vi.fn(),
       listEvents: async () => [],
+      listRuns: async () => ({ data: [], hasMore: false }),
       listSteps: vi.fn(),
       resumeHook: vi.fn(),
       start: async () => ({ runId: 42 }) as never,
@@ -2529,6 +2536,7 @@ describe("workflow runtime", () => {
       getHookByToken: vi.fn(),
       getRun: () => { throw getRunCause },
       listEvents: async () => [],
+      listRuns: async () => ({ data: [], hasMore: false }),
       listSteps: vi.fn(),
       resumeHook: vi.fn(),
       start: vi.fn(),
@@ -2544,6 +2552,7 @@ describe("workflow runtime", () => {
       getHookByToken: vi.fn(),
       getRun: () => createRun(),
       listEvents: async () => [],
+      listRuns: async () => ({ data: [], hasMore: false }),
       listSteps: async () => { throw listCause },
       resumeHook: vi.fn(),
       start: vi.fn(),
@@ -2558,6 +2567,7 @@ describe("workflow runtime", () => {
       getHookByToken: vi.fn(),
       getRun: vi.fn(),
       listEvents: async () => [],
+      listRuns: async () => ({ data: [], hasMore: false }),
       listSteps: vi.fn(),
       resumeHook: vi.fn(),
       start: async () => { throw startCause },
@@ -2572,6 +2582,7 @@ describe("workflow runtime", () => {
       getHookByToken: vi.fn(),
       getRun: () => createRun(async () => { throw cancelCause }),
       listEvents: async () => [],
+      listRuns: async () => ({ data: [], hasMore: false }),
       listSteps: async () => [],
       resumeHook: vi.fn(),
       start: vi.fn(),
@@ -3147,7 +3158,7 @@ describe("Workflow input dispatch", () => {
     setVercelWorkflowRuntimeLoader(async () => {
       expect(onDispatch).not.toHaveBeenCalled()
       if (fails) throw new Error("runtime unavailable")
-      return { start, getHookByToken: vi.fn(), getRun: vi.fn(), listEvents: vi.fn(), listSteps: vi.fn(), resumeHook: vi.fn() }
+      return { start, getHookByToken: vi.fn(), getRun: vi.fn(), listEvents: vi.fn(), listRuns: vi.fn(), listSteps: vi.fn(), resumeHook: vi.fn() }
     })
     setWorkflowRuntimeConfig({ driver: "vercel" })
     setWorkflowRuntimeRegistry(vercelRegistry({

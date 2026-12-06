@@ -1,7 +1,7 @@
 import { unsupportedWorkflowOperation } from "../errors.ts"
 
 import type { WorkflowOperationName } from "../errors.ts"
-import type { WorkflowCapabilities, WorkflowDefinition, WorkflowDriver, WorkflowEvent, WorkflowRun } from "../types.ts"
+import type { WorkflowCapabilities, WorkflowDefinition, WorkflowDriver, WorkflowEvent, WorkflowListOptions, WorkflowRun, WorkflowRunList, WorkflowRunSummary } from "../types.ts"
 
 /**
  * The internal contract of one Workflow host: Cloudflare, Vercel, OpenWorkflow or inline. `useWorkflow()` checks the
@@ -37,6 +37,13 @@ export interface WorkflowRuntimeDriver {
   resume: (target: WorkflowDriverTarget) => Promise<WorkflowRun>
   /** Runs the Workflow again from the start, with the same ID and payload, and forgets the stored step results. */
   restart: (target: WorkflowDriverTarget) => Promise<WorkflowRun>
+  /** Reads one page of the runs of `target.name`, newest first. `options.limit` is set and checked. */
+  list: (target: Omit<WorkflowDriverTarget, "id">, options: WorkflowDriverListOptions) => Promise<WorkflowRunList>
+}
+
+/** The options of `list()` after `useWorkflow()` checked them. */
+export interface WorkflowDriverListOptions extends WorkflowListOptions {
+  limit: number
 }
 
 /** The run that a client operation names. */
@@ -62,6 +69,19 @@ export interface WorkflowDriverStartRequest<TPayload = unknown> extends Workflow
 /** The error of a driver method that the host cannot run. */
 export function unsupportedDriverOperation(provider: WorkflowDriver, operation: WorkflowOperationName): never {
   throw unsupportedWorkflowOperation(provider, operation)
+}
+
+/** The fields of a run that `list()` returns. */
+export function toWorkflowRunSummary(run: WorkflowRun): WorkflowRunSummary {
+  return {
+    ...(run.completedAt ? { completedAt: run.completedAt } : {}),
+    ...(run.createdAt ? { createdAt: run.createdAt } : {}),
+    driver: run.driver,
+    id: run.id,
+    ...(run.name ? { name: run.name } : {}),
+    ...(run.startedAt ? { startedAt: run.startedAt } : {}),
+    status: run.status,
+  }
 }
 
 /** `startBatch()` for a host without a batch call: starts the runs one by one. */

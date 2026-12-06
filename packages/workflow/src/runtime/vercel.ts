@@ -8,7 +8,8 @@
  * same ID gets the first run (DevKit throws `HookConflictError` with it). The other operations find the DevKit run of a
  * custom ID through that Hook. The Hook keeps its token for 30 days from the start, the most that DevKit allows, or
  * until the run ends when it runs longer. After that, the ID is free again. The run of a DevKit ID gets its events through
- * `vercelEventToken(runId)`, so `sendEvent()` with a custom ID reads the run first.
+ * `vercelEventToken(runId)`, so `sendEvent()` with a custom ID reads the run first. A run with a custom ID also has the
+ * DevKit attribute `vitehub.id`, so `list()` reports the custom ID.
  */
 import { isRecord } from "@vite-hub/internal/object"
 
@@ -16,13 +17,13 @@ import { createWorkflowError } from "../errors.ts"
 import { workflowErrorDiagnostics } from "../error-diagnostics.ts"
 import { vercelEventToken } from "../integrations/vercel.ts"
 import { vercelNativeRegistryKey } from "./delay.ts"
-import { startEachWorkflowRun, unsupportedDriverOperation } from "./driver.ts"
+import { startEachWorkflowRun, toWorkflowRunSummary, unsupportedDriverOperation } from "./driver.ts"
 import { isWorkflowBoundaryError, runWorkflowProviderOperation } from "./provider-operation.ts"
 import { toWorkflowRunError } from "./run-error.ts"
 import { getWorkflowRuntimeRegistry } from "./state.ts"
 
-import type { WorkflowCapabilities, WorkflowEvent, WorkflowRun, WorkflowRunError, WorkflowRunStatus, WorkflowRunStep } from "../types.ts"
-import type { WorkflowDriverStartRequest, WorkflowDriverTarget, WorkflowRuntimeDriver } from "./driver.ts"
+import type { WorkflowCapabilities, WorkflowEvent, WorkflowRun, WorkflowRunError, WorkflowRunList, WorkflowRunStatus, WorkflowRunStep } from "../types.ts"
+import type { WorkflowDriverListOptions, WorkflowDriverStartRequest, WorkflowDriverTarget, WorkflowRuntimeDriver } from "./driver.ts"
 import type { VercelRunInput } from "./vercel-step.ts"
 
 export interface VercelRun {
@@ -52,8 +53,11 @@ export interface VercelEvent {
   eventType: string
 }
 
+type VercelRunStatus = "cancelled" | "completed" | "failed" | "pending" | "running"
+
 /** The options of DevKit `start()` that the driver uses. */
 export interface VercelStartOptions {
+  attributes?: Record<string, string>
   experimental_hook?: { experimental_minRetention?: number, token: string }
 }
 
@@ -61,6 +65,8 @@ export interface VercelWorkflowRuntime {
   getHookByToken: (token: string) => Promise<{ runId: string }>
   getRun: (id: string) => VercelRun
   listEvents: (id: string) => Promise<VercelEvent[]>
+  /** One page of the runs of the DevKit entry `workflowName`, newest first, without their input and output. */
+  listRuns: (options: { cursor?: string, limit: number, status?: VercelRunStatus, workflowName: string }) => Promise<{ cursor?: string, data: unknown[], hasMore: boolean }>
   listSteps: (id: string) => Promise<VercelStep[]>
   resumeHook: (token: string, payload: unknown) => Promise<unknown>
   start: (workflow: { workflowId: string }, args: unknown[], options?: VercelStartOptions) => Promise<VercelRun>
@@ -72,6 +78,9 @@ interface VercelWorldPages {
 
 interface VercelWorld {
   events: VercelWorldPages
+  runs: {
+    list: (options: { pagination: { cursor?: string, limit: number, sortOrder: "desc" }, resolveData: "none", status?: VercelRunStatus, workflowName: string }) => Promise<{ cursor?: string | null, data: unknown[], hasMore: boolean }>
+  }
   steps: VercelWorldPages
 }
 
@@ -128,6 +137,14 @@ function createVercelWorkflowRuntime(api: VercelWorkflowApiModule, runtime: Verc
         return { eventType: event.eventType, ...(typeof event.correlationId === "string" ? { correlationId: event.correlationId } : {}) }
       })
     },
+    async listRuns({ cursor, limit, status, workflowName }) {
+      return normalizePage(await (await runtime.getWorld()).runs.list({
+        pagination: { ...(cursor === undefined ? {} : { cursor }), limit, sortOrder: "desc" },
+        resolveData: "none",
+        ...(status === undefined ? {} : { status }),
+        workflowName,
+      }), "run")
+    },
     async listSteps(id) {
       // SAFETY: normalizeSteps validates every provider step before public use.
       return await listAll((await runtime.getWorld()).steps, id, "step") as VercelStep[]
@@ -178,6 +195,8 @@ const statusMap: Record<string, WorkflowRunStatus> = {
 const finishedStatuses: ReadonlySet<WorkflowRunStatus> = new Set(["cancelled", "completed", "failed"])
 
 const devKitRunIdPrefix = "wrun_"
+
+const customIdAttribute = "vitehub.id"
 
 const customIdRetentionMs = 30 * 24 * 60 * 60 * 1000
 
@@ -396,7 +415,7 @@ async function sendEvent(runtime: VercelWorkflowRuntime, workflowId: string, tar
 async function startCustomIdRun(runtime: VercelWorkflowRuntime, workflowId: string, request: WorkflowDriverStartRequest, input: VercelRunInput): Promise<WorkflowRun | undefined> {
   const existingRunId = await runWorkflowProviderOperation("vercel", "start", async () => {
     try {
-      await runtime.start({ workflowId }, [input], { experimental_hook: { experimental_minRetention: customIdRetentionMs, token: vercelRunIdToken(request.name, request.id) } })
+      await runtime.start({ workflowId }, [input], { attributes: { [customIdAttribute]: request.id }, experimental_hook: { experimental_minRetention: customIdRetentionMs, token: vercelRunIdToken(request.name, request.id) } })
       return undefined
     }
     catch (error) {
@@ -409,6 +428,51 @@ async function startCustomIdRun(runtime: VercelWorkflowRuntime, workflowId: stri
   return existing ? await describeRun(runtime, existing, request) : unknownRun(request)
 }
 
+const devKitListStatuses: Readonly<Record<NonNullable<WorkflowDriverListOptions["status"]>, VercelRunStatus | undefined>> = {
+  cancelled: "cancelled",
+  completed: "completed",
+  failed: "failed",
+  paused: undefined,
+  queued: "pending",
+  running: "running",
+  waiting: "running",
+}
+
+async function listRuns(runtime: VercelWorkflowRuntime, workflowId: string, name: string, { cursor, limit, status }: WorkflowDriverListOptions): Promise<WorkflowRunList> {
+  const devKitStatus = status === undefined ? undefined : devKitListStatuses[status]
+  if (status !== undefined && devKitStatus === undefined) return { runs: [] }
+  const page = await runWorkflowProviderOperation("vercel", "list-runs", async () => await runtime.listRuns({
+    ...(cursor === undefined ? {} : { cursor }),
+    limit,
+    ...(devKitStatus === undefined ? {} : { status: devKitStatus }),
+    workflowName: workflowId,
+  }))
+  const runs = await Promise.all(page.data.map(async (record): Promise<WorkflowRun> => {
+    if (!isRecord(record)) throw invalidVercelResult("run")
+    const runId = normalizeRunId(record.runId)
+    const attributes = isRecord(record.attributes) ? record.attributes : {}
+    const customId = attributes[customIdAttribute]
+    let runStatus = normalizeStatus(record.status)
+    if (runStatus === "running") {
+      const events = await runWorkflowProviderOperation("vercel", "list-runs", () => runtime.listEvents(runId))
+      if (hasOpenWait(events)) runStatus = "waiting"
+    }
+    return {
+      completedAt: normalizeDate(record.completedAt ?? undefined, "completion date"),
+      createdAt: normalizeDate(record.createdAt, "creation date"),
+      driver: "vercel",
+      id: typeof customId === "string" && customId ? customId : runId,
+      name,
+      startedAt: normalizeDate(record.startedAt ?? undefined, "start date"),
+      status: runStatus,
+    }
+  }))
+  return {
+    ...(page.hasMore && page.cursor ? { cursor: page.cursor } : {}),
+    runs: (status === undefined ? runs : runs.filter(run => run.status === status)).map(toWorkflowRunSummary),
+  }
+}
+
 /** DevKit has no pause, resume, restart or concurrency limit. */
 export const vercelCapabilities: WorkflowCapabilities = Object.freeze({
   backoffs: Object.freeze(["constant", "linear", "exponential"] as const),
@@ -417,6 +481,7 @@ export const vercelCapabilities: WorkflowCapabilities = Object.freeze({
   customId: true,
   delay: true,
   durable: true,
+  list: true,
   pause: false,
   restart: false,
   resume: false,
@@ -448,6 +513,7 @@ export function createVercelDriver(workflowId: string, onDispatch?: () => void):
     },
     startBatch: async requests => await startEachWorkflowRun(driver, requests),
     get: async target => await inspectRun(await getVercelWorkflowRuntime(), workflowId, target),
+    list: async ({ name }, options) => await listRuns(await getVercelWorkflowRuntime(), workflowId, name, options),
     sendEvent: async (target, event) => await sendEvent(await getVercelWorkflowRuntime(), workflowId, target, event),
     async cancel(target) {
       const runtime = await getVercelWorkflowRuntime()

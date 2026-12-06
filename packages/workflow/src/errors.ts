@@ -25,6 +25,7 @@ const workflowOperationNames = [
   "get",
   "get-run",
   "import",
+  "list",
   "list-runs",
   "list-steps",
   "pause",

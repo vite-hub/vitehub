@@ -23,6 +23,7 @@ function registerWorkflow(built = false) {
       throw new Error("A dev server must not read a Workflow DevKit run.")
     }),
     listEvents: vi.fn(async () => []),
+    listRuns: async () => ({ data: [], hasMore: false }),
     listSteps: vi.fn(async () => []),
     resumeHook: vi.fn(async () => ({})),
     start: vi.fn(async () => {

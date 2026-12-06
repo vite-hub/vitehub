@@ -414,6 +414,8 @@ export interface WorkflowCapabilities {
   delay: boolean
   /** The host keeps runs after a restart of the process. `false` for inline runs. */
   durable: boolean
+  /** `list()` reads the runs of the Workflow. */
+  list: boolean
   pause: boolean
   restart: boolean
   resume: boolean
@@ -425,6 +427,7 @@ export interface WorkflowCapabilities {
 export type WorkflowResultErrorCode =
   | "RUNTIME_DURATION_INVALID"
   | "WORKFLOW_EVENT_NOT_WAITING"
+  | "WORKFLOW_LIST_OPTIONS_INVALID"
   | "WORKFLOW_OPERATION_UNSUPPORTED"
   | "WORKFLOW_PAYLOAD_INVALID"
   | "WORKFLOW_PROVIDER_OPERATION_FAILED"
@@ -434,6 +437,26 @@ export type WorkflowResultErrorCode =
   | "WORKFLOW_START_DELAY_INVALID"
 
 type WorkflowCallResult<T> = Promise<Result<T, WorkflowResultErrorCode>>
+
+/** The options of `list()`. */
+export interface WorkflowListOptions {
+  /** The `cursor` of the previous page. Without it, `list()` starts at the newest run. */
+  cursor?: string
+  /** The most runs in one page: a whole number from 1 to 100. The default is 20. */
+  limit?: number
+  /** Only the runs with this status, as `get()` reports it. */
+  status?: Exclude<WorkflowRunStatus, "unknown">
+}
+
+/** One run in a page of `list()`. `get(id)` reads its payload, result, error and steps. */
+export type WorkflowRunSummary = Pick<WorkflowRun, "completedAt" | "createdAt" | "driver" | "id" | "name" | "startedAt" | "status">
+
+/** One page of `list()`, newest run first. */
+export interface WorkflowRunList {
+  /** Pass it to the next `list()` for older runs. It is not set on the last page. */
+  cursor?: string
+  runs: WorkflowRunSummary[]
+}
 
 /** The client of one Workflow, from `useWorkflow(name)`. Each method returns `[error, data]`. */
 export interface WorkflowClient<TPayload = unknown, TResult = unknown> {
@@ -445,6 +468,8 @@ export interface WorkflowClient<TPayload = unknown, TResult = unknown> {
   defer: (...args: WorkflowStartArguments<TPayload>) => void
   /** Reads a run. A run that the host does not know has `status: "unknown"`. */
   get: (id: string) => WorkflowCallResult<WorkflowHandleRun<TPayload, TResult>>
+  /** Reads the runs of this Workflow, newest first, one page at a time. */
+  list: (options?: WorkflowListOptions) => WorkflowCallResult<WorkflowRunList>
   readonly name: string
   /** Stops a run at the next step boundary. `resume()` continues it. */
   pause: (id: string) => WorkflowCallResult<WorkflowHandleRun<TPayload, TResult>>

@@ -4,13 +4,13 @@ import { deserializeResponse, isSerializedResponse } from "@vite-hub/runtime/int
 import { workflowErrorDiagnostics } from "../error-diagnostics.ts"
 
 import { getWorkflowDevRecorder } from "./dev-recorder.ts"
-import { resolveDispatchObserver } from "./driver.ts"
+import { resolveDispatchObserver, toWorkflowRunSummary } from "./driver.ts"
 import { runSerializedWorkflowHandler, runWithWorkflowRetries, waitInMemory } from "./execute.ts"
 import { emitWorkflowFailed } from "./run-failed.ts"
 import { toWorkflowRunError } from "./run-error.ts"
 
-import type { WorkflowCapabilities, WorkflowDefinition, WorkflowDriver, WorkflowEvent, WorkflowProviderStep, WorkflowRun, WorkflowRunStatus } from "../types.ts"
-import type { WorkflowDriverStartRequest, WorkflowDriverTarget, WorkflowRuntimeDriver } from "./driver.ts"
+import type { WorkflowCapabilities, WorkflowDefinition, WorkflowDriver, WorkflowEvent, WorkflowProviderStep, WorkflowRun, WorkflowRunList, WorkflowRunStatus } from "../types.ts"
+import type { WorkflowDriverListOptions, WorkflowDriverStartRequest, WorkflowDriverTarget, WorkflowRuntimeDriver } from "./driver.ts"
 
 /** Inline runs live in the memory of this process. A restart of the server loses them. */
 export const inlineWorkflowCapabilities: WorkflowCapabilities = Object.freeze({
@@ -20,6 +20,7 @@ export const inlineWorkflowCapabilities: WorkflowCapabilities = Object.freeze({
   customId: true,
   delay: true,
   durable: false,
+  list: true,
   pause: true,
   restart: true,
   resume: true,
@@ -48,6 +49,7 @@ interface InlineRun {
   id: string
   memo: Map<string, unknown>
   name: string
+  order: number
   paused: boolean
   payload: unknown
   result?: unknown
@@ -60,6 +62,7 @@ interface InlineRun {
 }
 
 const runs = new Map<string, InlineRun>()
+let nextOrder = 0
 
 function runKey(name: string, id: string): string {
   return JSON.stringify([name, id])
@@ -93,6 +96,21 @@ export function resetInlineWorkflowRuns(): void {
 function findRun(name: string, id: string): InlineRun | undefined {
   pruneRuns()
   return runs.get(runKey(name, id))
+}
+
+function listRuns(provider: WorkflowDriver, name: string, { cursor, limit, status }: WorkflowDriverListOptions): WorkflowRunList {
+  pruneRuns()
+  const before = cursor === undefined ? Number.POSITIVE_INFINITY : Number(cursor)
+  const matches = [...runs.values()]
+    .filter(run => run.name === name && run.order < before)
+    .map(run => ({ order: run.order, run: toRun(run, provider) }))
+    .filter(({ run }) => status === undefined || run.status === status)
+    .sort((left, right) => right.order - left.order)
+  const page = matches.slice(0, limit)
+  return {
+    ...(matches.length > limit ? { cursor: String(page.at(-1)!.order) } : {}),
+    runs: page.map(({ run }) => toWorkflowRunSummary(run)),
+  }
 }
 
 function toResult(value: unknown): unknown {
@@ -308,6 +326,7 @@ export function createInlineWorkflowDriver(provider: WorkflowDriver): WorkflowRu
         id: request.id,
         memo: new Map(),
         name: request.name,
+        order: nextOrder++,
         paused: false,
         payload: request.payload,
         resumeWaiters: [],
@@ -373,11 +392,13 @@ export function createInlineWorkflowDriver(provider: WorkflowDriver): WorkflowRu
       run.events = []
       run.waiter = undefined
       run.createdAt = new Date()
+      run.order = nextOrder++
       for (const key of ["completedAt", "error", "expiresAt", "result", "startAt", "startedAt"] as const) delete run[key]
       run.status = "queued"
       execute(run, provider)
       return toRun(run, provider)
     },
+    list: async ({ name }, options) => listRuns(provider, name, options),
   }
   return driver
 }

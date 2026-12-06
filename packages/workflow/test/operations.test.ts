@@ -35,6 +35,7 @@ describe("workflow operations", () => {
     expect(registry.list().map(operation => [operation.name, operation.kind, operation.section])).toEqual([
       ["workflow.cancel", "destructive", "workflows"],
       ["workflow.get", "read", "workflows"],
+      ["workflow.list", "read", "workflows"],
       ["workflow.pause", "write", "workflows"],
       ["workflow.restart", "destructive", "workflows"],
       ["workflow.resume", "write", "workflows"],
@@ -47,6 +48,7 @@ describe("workflow operations", () => {
     expect(registry.list().map(operation => operationCliPath(operation))).toEqual([
       { command: "cancel", namespace: "workflow" },
       { command: "runs get", namespace: "workflow" },
+      { command: "list", namespace: "workflow" },
       { command: "pause", namespace: "workflow" },
       { command: "restart", namespace: "workflow" },
       { command: "resume", namespace: "workflow" },
@@ -188,6 +190,18 @@ describe("workflow operations", () => {
   it("starts a batch and lists the items that failed", async () => {
     const batch = await call("workflow.start-batch", { items: [{ payload: { name: "ada" } }, { payload: { name: "grace" }, id: "custom-id" }], workflow: "welcome" })
     expect(batch).toMatchObject({ ok: true, value: { errors: [], runs: [{ workflow: "welcome" }, { workflow: "welcome" }] } })
+  })
+
+  it("lists the runs of one Workflow a page at a time", async () => {
+    const first = await call("workflow.start", { id: "list-a", workflow: "welcome" })
+    const second = await call("workflow.start", { id: "list-b", workflow: "welcome" })
+    if (!first.ok || !second.ok) throw new Error("start failed")
+    const page = await call("workflow.list", { limit: 1, workflow: "welcome" })
+    expect(page).toMatchObject({ ok: true, value: { cursor: expect.any(String), runs: [{ id: "list-b", provider: "vercel", workflow: "welcome" }] } })
+    if (!page.ok) throw new Error("list failed")
+    const { cursor } = page.value as { cursor: string }
+    expect(await call("workflow.list", { cursor, limit: 1, workflow: "welcome" })).toMatchObject({ ok: true, value: { runs: [{ id: "list-a" }] } })
+    expect(await call("workflow.list", { limit: 0, workflow: "welcome" })).toMatchObject({ ok: false })
   })
 
   it("fails with WORKFLOW_OPERATION_UNSUPPORTED where the host has no pause or resume", async () => {

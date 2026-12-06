@@ -28,7 +28,7 @@ function installStepsList(list: (options: unknown) => Promise<{ cursor?: string 
     getRun: () => run,
     resumeHook: async () => ({}),
     start: async () => run,
-  }, { getWorld: async () => ({ events: emptyPages, steps: { list } }) })
+  }, { getWorld: async () => ({ events: emptyPages, runs: emptyPages, steps: { list } }) })
 }
 
 afterEach(() => setVercelWorkflowRuntimeLoader())
@@ -126,7 +126,7 @@ it("preserves Vercel run dates created in another realm", async () => {
     getRun: () => run,
     resumeHook: async () => ({}),
     start: async () => run,
-  }, { getWorld: async () => ({ events: emptyPages, steps: emptyPages }) })
+  }, { getWorld: async () => ({ events: emptyPages, runs: emptyPages, steps: emptyPages }) })
 
   await expect(inspect(run.runId, "workflow-cross-realm-date"))
     .resolves.toMatchObject({ createdAt: new Date("2026-01-01T00:00:00.000Z") })

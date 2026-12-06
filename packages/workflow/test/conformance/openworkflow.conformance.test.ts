@@ -25,6 +25,7 @@ const host: ConformanceHost = {
     backoffs: ["constant", "exponential", "linear"],
     concurrency: true,
     customId: true,
+    list: true,
     observeQueued: true,
     observeWaiting: true,
     pause: false,

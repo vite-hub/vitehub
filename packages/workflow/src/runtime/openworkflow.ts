@@ -3,6 +3,7 @@ import { invariantError } from "@vite-hub/internal/invariant"
 import { readNonRetryableStepResult, resolveWorkflowStepOptions, runSerializedWorkflowHandler, toNonRetryableStepResult, workflowRetryDelay } from "./execute.ts"
 import { parseWorkflowDuration } from "./duration.ts"
 import { createWorkflowError } from "../errors.ts"
+import { toWorkflowRunSummary } from "./driver.ts"
 import { getWorkflowProviderStatus, runWorkflowProviderOperation } from "./provider-operation.ts"
 import { toWorkflowRunError } from "./run-error.ts"
 import { emitWorkflowFailed } from "./run-failed.ts"
@@ -13,9 +14,10 @@ import { loadWorkflowDefinition } from "./state.ts"
 import { resolveOpenWorkflowStorage } from "../internal/openworkflow-storage.ts"
 
 import type { RetryPolicy } from "openworkflow"
+import type { WorkflowDriverListOptions } from "./driver.ts"
 import type { OpenWorkflowEventInbox } from "./openworkflow-events.ts"
 import type { WorkflowRunsListStatus } from "../results.ts"
-import type { ResolvedWorkflowOptions, WorkflowConcurrencySlots, WorkflowDefinition, WorkflowEvent, WorkflowProviderStep, WorkflowRun, WorkflowRunStatus, WorkflowRunStep, WorkflowRuntimeConfigValue, WorkflowRuntimeEnvDeclarationLike, WorkflowStartOptions, WorkflowStepOptions } from "../types.ts"
+import type { ResolvedWorkflowOptions, WorkflowConcurrencySlots, WorkflowDefinition, WorkflowEvent, WorkflowProviderStep, WorkflowRun, WorkflowRunList, WorkflowRunStatus, WorkflowRunStep, WorkflowRuntimeConfigValue, WorkflowRuntimeEnvDeclarationLike, WorkflowStartOptions, WorkflowStepOptions } from "../types.ts"
 import { workflowErrorDiagnostics } from "../error-diagnostics.ts"
 import { defaultOpenWorkflowSqlitePath } from "../internal/openworkflow-defaults.ts"
 
@@ -814,6 +816,33 @@ export async function listOpenWorkflowRuns(config: ResolvedWorkflowOptions, inpu
 }
 
 const terminalOpenWorkflowStatuses: ReadonlySet<WorkflowRunStatus> = new Set(["cancelled", "completed", "failed"])
+
+const openWorkflowListStatuses: Readonly<Record<NonNullable<WorkflowDriverListOptions["status"]>, OpenWorkflowRunStatus | undefined>> = {
+  cancelled: "canceled",
+  completed: "completed",
+  failed: "failed",
+  paused: undefined,
+  queued: "pending",
+  running: "running",
+  waiting: "running",
+}
+
+export async function listOpenWorkflowRunPage(config: ResolvedWorkflowOptions, name: string, { cursor, limit, status }: WorkflowDriverListOptions): Promise<WorkflowRunList> {
+  const nativeStatus = status === undefined ? undefined : openWorkflowListStatuses[status]
+  if (status !== undefined && nativeStatus === undefined) return { runs: [] }
+  const runtime = await getOpenWorkflowRuntime(config)
+  const page = await runWorkflowProviderOperation("openworkflow", "list-runs", async () => await runtime.backend.listWorkflowRuns({
+    ...(cursor === undefined ? {} : { after: cursor }),
+    limit,
+    ...(nativeStatus === undefined ? {} : { status: nativeStatus }),
+    workflowName: name,
+  }))
+  const runs = page.data.map(run => toWorkflowRunSummary(serializeOpenWorkflowRun(run, name)))
+  return {
+    ...(page.pagination.next ? { cursor: page.pagination.next } : {}),
+    runs: status === undefined ? runs : runs.filter(run => run.status === status),
+  }
+}
 
 // doctor-disable-next-line typescript/evidence/no-caller-chosen-result-type -- Workflow handles intentionally retain their definition's payload and result types across provider reads.
 export async function cancelOpenWorkflowRun<TPayload = unknown, TResult = unknown>(

@@ -263,6 +263,44 @@ export function defineConformanceSuite(host: ConformanceHost): void {
       }, TEST_TIMEOUT)
     })
 
+    describe("list", () => {
+      it("lists the runs of a Workflow newest first, a page at a time, or reports the operation as unsupported", async () => {
+        const handle = host.workflow("counted")
+        expect(handle.capabilities.list).toBe(capabilities.list)
+        if (!capabilities.list) {
+          const [error] = await handle.list()
+          expect(error?.code).toBe("WORKFLOW_OPERATION_UNSUPPORTED")
+          return
+        }
+        const first = await finish("counted")
+        const second = await finish("counted")
+        const [error, page] = await handle.list({ limit: 1 })
+        expect(error).toBeUndefined()
+        expect(page?.runs).toEqual([expect.objectContaining({ id: second.id, status: "completed" })])
+        expect(typeof page?.cursor).toBe("string")
+        const [nextError, next] = await handle.list({ cursor: page?.cursor, limit: 1 })
+        expect(nextError).toBeUndefined()
+        expect(next?.runs[0]?.id).toBe(first.id)
+        const [, completed] = await handle.list({ limit: 100, status: "completed" })
+        expect(completed?.runs.map(run => run.id)).toEqual(expect.arrayContaining([first.id, second.id]))
+        const [, failed] = await handle.list({ status: "failed" })
+        expect(failed?.runs.map(run => run.id)).not.toContain(first.id)
+      }, TEST_TIMEOUT)
+
+      it.runIf(capabilities.list && capabilities.customId)("lists a run by the id that start() set", async () => {
+        const id = `conformance-list-${Date.now().toString(36)}`
+        await finish("counted", {}, { id })
+        const [error, page] = await host.workflow("counted").list({ limit: 5 })
+        expect(error).toBeUndefined()
+        expect(page?.runs.map(run => run.id)).toContain(id)
+      }, TEST_TIMEOUT)
+
+      it("rejects an invalid limit", async () => {
+        const [error] = await host.workflow("memo").list({ limit: 0 })
+        expect(error?.code).toBe("WORKFLOW_LIST_OPTIONS_INVALID")
+      })
+    })
+
     describe("schema", () => {
       it("rejects an invalid payload at start with an error code", async () => {
         const [error, run] = await host.workflow("typed").start({ email: "not an address", at: "2027-01-01" })
