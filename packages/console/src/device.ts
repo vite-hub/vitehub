@@ -54,8 +54,8 @@ export interface ConsoleCliOptions {
  * 2. On `/device`, the signed-in person checks the machine name, picks a team, and approves (`/api/auth/cli/approve`)
  *    or denies (`/api/auth/device/deny`).
  * 3. The CLI polls `/api/auth/cli/token`. It answers `authorization_pending`, `slow_down` when the CLI polls faster than
- *    the interval, `access_denied`, or `expired_token`, and after approval an API key for the team that expires in 90
- *    days. The code works once.
+ *    the interval, `access_denied`, or `expired_token`, and after approval an account-wide API key that expires in 90
+ *    days. It acts in every team of the person, and the team that the person chose is its default. The code works once.
  *
  * Better Auth's limiter counts the requests to both endpoints in the `rate_limit` table.
  */
@@ -119,6 +119,7 @@ export function consoleCliDeviceFlow(options: ConsoleCliOptions): BetterAuthPlug
           userId: user.id,
           teamId,
           name: claimedDeviceCode.clientName || "vitehub CLI",
+          accountWide: true,
           days: defaultApiKeyDays,
         })
         if (!created) throw new APIError("BAD_REQUEST", { error: "access_denied", error_description: "You are no longer a member of the team." })
@@ -129,6 +130,7 @@ export function consoleCliDeviceFlow(options: ConsoleCliOptions): BetterAuthPlug
           scope: "",
           key_id: created.apiKey.id,
           team: created.apiKey.team,
+          account_wide: true,
           user: { id: user.id, name: user.name, ...(isPasskeyEmail(user.email) ? {} : { email: user.email }) },
         })
       }),
