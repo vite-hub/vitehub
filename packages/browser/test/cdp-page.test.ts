@@ -869,6 +869,44 @@ describe("CDP page", () => {
     expect(fake.send).toHaveBeenCalledWith("Emulation.setDeviceMetricsOverride", { deviceScaleFactor: 1, mobile: false, ...viewport }, "page-session")
   })
 
+  it("names a Kitesurf page crash instead of a dead session", async () => {
+    const fake = fakeClient("kitesurf")
+    const answer = fake.send.getMockImplementation()
+    const dead = "session is dead (page engine crashed (Maximum call stack size exceeded))"
+    fake.send.mockImplementation(async (method: string, params) => {
+      if (method === "Runtime.evaluate") return { exceptionDetails: { exception: { description: `PageScript.evaluate: ${dead}` }, text: "Uncaught" } }
+      if (method === "Page.captureScreenshot") throw new Error(`Page.captureScreenshot failed: getRenderPort failed: PageScript ${dead}`)
+      return await answer?.(method, params)
+    })
+    const crashed = {
+      code: "BROWSER_PAGE_CRASHED",
+      message: expect.stringContaining("Kitesurf stopped the page (page engine crashed (Maximum call stack size exceeded))"),
+      fix: expect.stringContaining("`browser: { engine: \"chromium\" }`"),
+    }
+
+    const { page } = await attachCDPPage(fake.client)
+    await expect(page.addStyle("body { color: red }")).rejects.toMatchObject(crashed)
+    await expect(page.title()).rejects.toMatchObject(crashed)
+
+    const second = await attachCDPPage(fake.client)
+    await expect(second.page.screenshot()).rejects.toMatchObject(crashed)
+  })
+
+  it("stops a page step when the page target crashes", async () => {
+    const fake = fakeClient("kitesurf")
+    const { page } = await attachCDPPage(fake.client)
+
+    const navigation = expect(page.goto("https://example.com")).rejects.toMatchObject({
+      code: "BROWSER_PAGE_CRASHED",
+      message: expect.stringContaining("Kitesurf stopped the page, so"),
+    })
+    await vi.waitFor(() => expect(fake.send).toHaveBeenCalledWith("Page.navigate", { url: "https://example.com" }, "page-session"))
+    fake.emit("Inspector.targetCrashed", {})
+
+    await navigation
+    await expect(page.evaluate(() => 1)).rejects.toMatchObject({ code: "BROWSER_PAGE_CRASHED" })
+  })
+
   it("accepts a viewport over the Kitesurf limits on Chromium", async () => {
     const fake = fakeClient()
     await attachCDPPage(fake.client, { viewport: { width: 3000, height: 1000 } })

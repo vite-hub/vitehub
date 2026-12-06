@@ -53,6 +53,10 @@ export const browserErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: "Nitro runs Browser in Miniflare, which cannot start a local Chromium process.",
       fix: "Set `browser: { remote: true }` in vitehub() or `hubBrowser({ remote: true })` to use Browser Run, or set Nitro `devServer.runner` to `node-worker` for local Chromium.",
     },
+    BROWSER_PAGE_CRASHED: {
+      why: ({ engine, reason }: { engine: "chromium" | "kitesurf", reason?: string }) => `${engine === "kitesurf" ? "Kitesurf" : "The browser"} stopped the page${reason ? ` (${reason})` : ""}, so the Browser Session cannot run more page steps.`,
+      fix: "Kitesurf cannot run some pages, such as pages with heavy scripts. Set `browser: { engine: \"chromium\" }` in `vitehub()` to use Chromium on Browser Run. On Chromium, open the page again in a new Browser Session.",
+    },
     BROWSER_QUICK_ACTION_REQUIRES_BROWSER_RUN: {
       ...dynamicError,
       fix: "Use `runBrowserContent()` with a URL, or open a session with `browser.open()`. Other quick actions need Cloudflare Browser Run.",
