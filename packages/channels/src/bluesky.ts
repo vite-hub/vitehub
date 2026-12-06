@@ -1,0 +1,281 @@
+import { isRecord } from "@vite-hub/internal/object"
+
+import type { BlueskyApis, BlueskyNotification, BlueskyPostRecord, BlueskyStrongRef } from "@vite-hub/connections/bluesky"
+import type { ConnectionClient } from "@vite-hub/connections"
+
+import type { ChannelEvent, ChannelPullOptions, ChannelPullPage, ChannelSendReceipt } from "./types.ts"
+import { detectFacets, graphemeLength } from "./bluesky-facets.ts"
+import { blueskyErrors } from "./error-diagnostics.ts"
+
+type MaybePromise<T> = T | Promise<T>
+
+/** The labels that a post can give itself. */
+export type BlueskySelfLabel = "porn" | "sexual" | "nudity" | "graphic-media"
+
+/** A link card: an external embed. `thumb` is at most 1 MB. */
+export interface BlueskyLinkCard {
+  uri: string
+  title: string
+  description?: string
+  /** The preview image. A `Blob` carries its content type. */
+  thumb?: Blob
+}
+
+export interface BlueskyImage {
+  /** The image bytes. A `Blob` carries its content type. At most 1 MB. */
+  data: Blob
+  /** The text for people who cannot see the image. */
+  alt: string
+  aspectRatio?: { width: number, height: number }
+}
+
+/** A strong reference to the root and the parent of a thread. A mention event has the pair in `data.reply`. */
+export interface BlueskyReplyRefs {
+  root: BlueskyStrongRef
+  parent: BlueskyStrongRef
+}
+
+/** A post that `send()` creates. A string is a post with text only. */
+export interface BlueskyPost {
+  /** At most 300 graphemes. Links that start with `https://` and `@handle.domain` mentions become facets. */
+  text: string
+  /** A link card. Use it or `images`, not both. */
+  card?: BlueskyLinkCard
+  /** Up to 4 images. Use them or `card`, not both. */
+  images?: BlueskyImage[]
+  /** Self labels, such as `["porn"]`. */
+  labels?: BlueskySelfLabel[]
+  /** Makes the post a reply. */
+  reply?: BlueskyReplyRefs
+  langs?: string[]
+  /** An ISO timestamp. Defaults to now. */
+  createdAt?: string
+}
+
+export type BlueskyMessage = string | BlueskyPost
+
+/** What a `mention` event carries: the post that mentions the account. */
+export interface BlueskyMention {
+  uri: string
+  cid: string
+  author: { did: string, handle?: string }
+  text: string
+  /** The `https://` links in the post facets. */
+  links: string[]
+  createdAt?: string
+  /** Pass it to `send({ reply })` to answer in the same thread. */
+  reply: BlueskyReplyRefs
+}
+
+/** A post event of Jetstream, or of `@atproto/sync`'s Firehose. Only `create` events of posts become mentions. */
+export type BlueskyCommitEvent
+  = | { did: string, kind: "commit", commit: { operation: string, collection: string, rkey: string, cid?: string, record?: unknown } }
+    | { did: string, event: string, collection: string, rkey: string, cid?: string, record?: unknown }
+
+/** What `receive()` takes: a Jetstream or Firehose post event, or an item of `listNotifications`. */
+export type BlueskyInbound = BlueskyCommitEvent | BlueskyNotification
+
+export interface BlueskyAdapterOptions {
+  /** The name of the Connection that has the `bluesky()` provider. */
+  connection: string
+  /** The Connection actor for access rules, such as `"schedule:mentions"`. Defaults to `server`. */
+  actor?: string
+  /**
+   * Allows replies to these accounts only. `send({ reply })` fails with `BLUESKY_REPLY_NOT_ALLOWED` when the parent
+   * post is from another DID. Anyone can mention a public account, so set it when the Channel replies to mentions.
+   * Without it, replies go to any account. A function can read the list from Server Env.
+   */
+  replyTo?: { dids: readonly string[] | (() => MaybePromise<readonly string[]>) }
+}
+
+/** The adapter from `bluesky()`. */
+export interface BlueskyChannelAdapter {
+  readonly kind: "bluesky"
+  send: (message: BlueskyMessage) => Promise<ChannelSendReceipt>
+  receive: (raw: BlueskyInbound) => Promise<ChannelEvent<BlueskyMention> | undefined>
+  pull: (options: ChannelPullOptions) => Promise<ChannelPullPage>
+}
+
+const imageLimit = 1_000_000
+const textLimit = 300
+const labels = new Set<string>(["porn", "sexual", "nudity", "graphic-media"])
+const postCollection = "app.bsky.feed.post"
+
+function invalid(detail: string): Error {
+  return blueskyErrors.BLUESKY_POST_INVALID({ detail })
+}
+
+function isStrongRef(value: unknown): value is BlueskyStrongRef {
+  return isRecord(value) && typeof value.uri === "string" && typeof value.cid === "string"
+}
+
+function readPost(message: BlueskyMessage): BlueskyPost {
+  const post = typeof message === "string" ? { text: message } : message
+  if (typeof post.text !== "string") throw invalid("A Bluesky post needs `text`.")
+  if (graphemeLength(post.text) > textLimit) throw invalid(`The post text has ${graphemeLength(post.text)} graphemes. Bluesky allows ${textLimit}.`)
+  if (post.card && post.images?.length) throw invalid("A post has a link card or images, not both.")
+  if (post.images && post.images.length > 4) throw invalid("A post has at most 4 images.")
+  for (const image of post.images ?? []) {
+    if (typeof image.alt !== "string") throw invalid("Each image needs `alt` text.")
+    if (image.data.size > imageLimit) throw invalid(`An image is ${image.data.size} bytes. Bluesky allows ${imageLimit}.`)
+  }
+  if (post.card?.thumb && post.card.thumb.size > imageLimit) throw invalid(`The link card thumb is ${post.card.thumb.size} bytes. Bluesky allows ${imageLimit}.`)
+  for (const label of post.labels ?? []) {
+    if (!labels.has(label)) throw invalid(`"${label}" is not a self label. Use ${[...labels].join(", ")}.`)
+  }
+  if (post.reply && !(isStrongRef(post.reply.root) && isStrongRef(post.reply.parent))) throw invalid("`reply` needs `root` and `parent`, each with `uri` and `cid`.")
+  return post
+}
+
+function didOfPostUri(uri: string): string | undefined {
+  return /^at:\/\/(did:[^/]+)\//.exec(uri)?.[1]
+}
+
+function mentionFrom(uri: string, cid: string, did: string, handle: string | undefined, record: unknown): BlueskyMention | undefined {
+  if (!isRecord(record) || typeof record.text !== "string") return
+  const self = { uri, cid }
+  const reply = isRecord(record.reply) && isStrongRef(record.reply.root) ? { root: { uri: record.reply.root.uri, cid: record.reply.root.cid }, parent: self } : { root: self, parent: self }
+  const links = Array.isArray(record.facets)
+    ? record.facets.flatMap(facet => isRecord(facet) && Array.isArray(facet.features) ? facet.features : []).flatMap(feature => isRecord(feature) && feature.$type === "app.bsky.richtext.facet#link" && typeof feature.uri === "string" ? [feature.uri] : [])
+    : []
+  return { uri, cid, author: { did, ...(handle ? { handle } : {}) }, text: record.text, links, ...(typeof record.createdAt === "string" ? { createdAt: record.createdAt } : {}), reply }
+}
+
+function mentionsDid(record: unknown, did: string): boolean {
+  if (!isRecord(record) || !Array.isArray(record.facets)) return false
+  return record.facets.some(facet => isRecord(facet) && Array.isArray(facet.features) && facet.features.some(feature => isRecord(feature) && feature.$type === "app.bsky.richtext.facet#mention" && feature.did === did))
+}
+
+/**
+ * Posts to Bluesky and reads mentions, through a Connection with the `bluesky()` provider.
+ *
+ * `send()` takes text or `{ text, card, images, labels, reply }`. `receive()` reads a Jetstream or Firehose post event,
+ * or an item of `listNotifications`, into a `mention` event with the post URI as its ID. `pull()` reads the mention
+ * notifications since a cursor, for a Schedule.
+ *
+ * @example
+ * export default defineChannel({
+ *   adapter: bluesky({ connection: 'bluesky', replyTo: { dids: ['did:plc:owner'] } }),
+ *   on: { mention: event => sendQueue('reply', event.data) },
+ * })
+ */
+export function bluesky(options: BlueskyAdapterOptions): BlueskyChannelAdapter {
+  const { connection, actor } = options
+  let account: Promise<string> | undefined
+
+  async function client(): Promise<ConnectionClient<BlueskyApis>> {
+    const { useConnection } = await import("@vite-hub/connections/server")
+    // SAFETY: The `bluesky()` provider has the BlueskyApis catalog. The name is a runtime string, so the registry types do not know it.
+    return useConnection(connection, actor ? { actor } : {}) as unknown as ConnectionClient<BlueskyApis>
+  }
+
+  function did(): Promise<string> {
+    return account ??= (async () => {
+      const { getConnectionsRuntime } = await import("@vite-hub/connections/server")
+      const id = (await getConnectionsRuntime().inspect(connection)).account?.id
+      if (!id) throw blueskyErrors.BLUESKY_NOT_CONNECTED({ connection })
+      return id
+    })().catch((error: unknown) => {
+      account = undefined
+      throw error
+    })
+  }
+
+  async function checkReply(reply: BlueskyReplyRefs): Promise<void> {
+    if (!options.replyTo) return
+    const { dids } = options.replyTo
+    const allowed = typeof dids === "function" ? await dids() : dids
+    const author = didOfPostUri(reply.parent.uri)
+    if (!author || !allowed.includes(author)) throw blueskyErrors.BLUESKY_REPLY_NOT_ALLOWED({ did: author ?? reply.parent.uri })
+  }
+
+  return {
+    kind: "bluesky",
+
+    async send(message: BlueskyMessage): Promise<ChannelSendReceipt> {
+      const post = readPost(message)
+      if (post.reply) await checkReply(post.reply)
+      const { atproto } = await client()
+      const upload = async (blob: Blob) => {
+        const [error, uploaded] = await atproto.repo.uploadBlob({ requestBody: blob })
+        if (error) throw error
+        return uploaded.blob
+      }
+      const facets = await detectFacets(post.text, async (handle) => {
+        const [error, resolved] = await atproto.identity.resolveHandle({ handle })
+        return error ? undefined : resolved.did
+      })
+      const record: BlueskyPostRecord = {
+        $type: postCollection,
+        text: post.text,
+        // SAFETY: BlueskyPostFacet adds the optional `$type` that `@atproto/api` puts on mention facets.
+        ...(facets ? { facets: facets as BlueskyPostRecord["facets"] } : {}),
+        ...(post.reply ? { reply: { root: post.reply.root, parent: post.reply.parent } } : {}),
+        ...(post.card
+          ? {
+              embed: {
+                $type: "app.bsky.embed.external" as const,
+                external: {
+                  uri: post.card.uri,
+                  title: post.card.title,
+                  description: post.card.description ?? "",
+                  ...(post.card.thumb ? { thumb: await upload(post.card.thumb) } : {}),
+                },
+              },
+            }
+          : {}),
+        ...(post.images?.length
+          ? {
+              embed: {
+                $type: "app.bsky.embed.images" as const,
+                images: await Promise.all(post.images.map(async image => ({
+                  alt: image.alt,
+                  image: await upload(image.data),
+                  ...(image.aspectRatio ? { aspectRatio: image.aspectRatio } : {}),
+                }))),
+              },
+            }
+          : {}),
+        ...(post.labels?.length ? { labels: { $type: "com.atproto.label.defs#selfLabels" as const, values: post.labels.map(val => ({ val })) } } : {}),
+        ...(post.langs ? { langs: post.langs } : {}),
+        createdAt: post.createdAt ?? new Date().toISOString(),
+      }
+      const [error, created] = await atproto.repo.createRecord({ requestBody: { repo: await did(), collection: postCollection, record } })
+      if (error) throw error
+      return { id: created.uri, raw: created }
+    },
+
+    async receive(raw: BlueskyInbound): Promise<ChannelEvent<BlueskyMention> | undefined> {
+      const event: unknown = raw
+      if (!isRecord(event)) return
+      if (typeof event.reason === "string") {
+        const author = event.author
+        if (event.reason !== "mention" || !isRecord(author) || typeof event.uri !== "string" || typeof event.cid !== "string" || typeof author.did !== "string") return
+        const data = mentionFrom(event.uri, event.cid, author.did, typeof author.handle === "string" ? author.handle : undefined, event.record)
+        return data && { name: "mention", id: data.uri, data }
+      }
+      const commit: Record<string, unknown> = isRecord(event.commit) ? { ...event.commit, did: event.did, action: event.commit.operation } : { ...event, action: event.event }
+      if (commit.action !== "create" || commit.collection !== postCollection || typeof commit.did !== "string" || typeof commit.rkey !== "string" || typeof commit.cid !== "string") return
+      const self = await did()
+      if (commit.did === self || !mentionsDid(commit.record, self)) return
+      const data = mentionFrom(`at://${commit.did}/${postCollection}/${commit.rkey}`, commit.cid, commit.did, undefined, commit.record)
+      return data && { name: "mention", id: data.uri, data }
+    },
+
+    async pull({ cursor, limit = 50 }: ChannelPullOptions): Promise<ChannelPullPage> {
+      const { bsky } = await client()
+      const fresh: BlueskyNotification[] = []
+      let page: string | undefined
+      for (let pages = 0; pages < 10; pages++) {
+        const [error, listed] = await bsky.notification.listNotifications({ reasons: ["mention"], limit, ...(page ? { cursor: page } : {}) })
+        if (error) throw error
+        const newer = listed.notifications.filter(item => cursor === undefined || Date.parse(item.indexedAt) > Date.parse(cursor))
+        fresh.push(...newer)
+        page = listed.cursor
+        if (!page || cursor === undefined || newer.length < listed.notifications.length) break
+      }
+      fresh.reverse()
+      return { events: fresh, cursor: fresh.at(-1)?.indexedAt ?? cursor }
+    },
+  }
+}

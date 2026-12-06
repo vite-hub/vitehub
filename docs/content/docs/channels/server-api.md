@@ -277,6 +277,58 @@ export default defineSchedule({
 
 The event IDs live with the send keys: in `vitehub_idempotency_keys` of the app Database for one year, or in process memory without a Database. The webhook route has its own delivery IDs, so a webhook and a `receive()` of the same event both run the handler. Use one of them for each event.
 
+## Post to Bluesky and read mentions
+
+`bluesky()` is the adapter for a Connection with the `bluesky()` provider from `@vite-hub/connections/bluesky`. The Connection signs in with an app password and refreshes the session. The adapter builds the post record, so you do not install `@atproto/api`. Install `@vite-hub/connections` next to `@vite-hub/channels`.
+
+```ts [server/channels/bluesky.ts]
+import { bluesky } from 'vite-hub/channels/adapters'
+import { defineChannel } from 'vite-hub/channels'
+import { sendQueue } from 'vite-hub/queue'
+
+export default defineChannel({
+  adapter: bluesky({ connection: 'bluesky', replyTo: { dids: ['did:plc:owner'] } }),
+  on: { mention: event => sendQueue('reply', event.data) },
+})
+```
+
+`send()` takes text, or `{ text, card, images, labels, reply }`. It returns the post URI as the receipt `id`.
+
+| Field | Value |
+| --- | --- |
+| `text` | At most 300 graphemes. A link that starts with `https://` becomes a link facet, and `@handle.domain` becomes a mention facet with the DID that the PDS resolves. A handle that does not resolve stays plain text. Tags and links without a scheme are plain text. |
+| `card` | A link card: `{ uri, title, description?, thumb? }`. `thumb` is a `Blob` of at most 1 MB that the adapter uploads. |
+| `images` | Up to 4 `{ data, alt, aspectRatio? }`. Each `data` is a `Blob` of at most 1 MB, and each image needs `alt` text. Use `card` or `images`, not both. |
+| `labels` | Self labels: `porn`, `sexual`, `nudity`, or `graphic-media`. |
+| `reply` | `{ root, parent }`, each `{ uri, cid }`. A `mention` event has the pair in `event.data.reply`. |
+
+```ts [server/queues/reply.ts] fragment
+const [error] = await useChannel('bluesky').send({
+  text: 'Scan result: https://vitehub.dev/report',
+  card: { uri: 'https://vitehub.dev/report', title: 'Report', thumb: await fetchThumb() },
+  reply: event.data.reply,
+})
+```
+
+Anyone can mention a public account. Set `replyTo: { dids }` and the adapter refuses a reply whose parent post is from another DID. `send()` then returns `CHANNEL_SEND_FAILED` with `error.cause.code` set to `BLUESKY_REPLY_NOT_ALLOWED`, before it calls the PDS. `dids` is a list or a function that reads it. An empty list refuses every reply. Without `replyTo`, replies go to anyone.
+
+`receive(raw)` reads a Jetstream post event, a Firehose `create` event, or an item of `listNotifications` into a `mention` event. The event ID is the post URI, so one post from the Daemon and from a Schedule runs the handler once. A Jetstream or Firehose event is a mention only when its post has a mention facet with the DID of the Connection account. Other collections, deletes, posts of the account itself, and notifications with another reason are `ignored`.
+
+```ts [server/daemons/firehose.ts] fragment
+await useChannel('bluesky').receive(event)
+```
+
+`pull()` reconciles what the live feed missed. It reads `listNotifications` for the reason `mention`, oldest first, gives each item to `receive()`, and returns a `cursor`. Keep the cursor and pass it to the next `pull()`. Without a cursor, `pull()` reads one page. With one, it reads pages until it reaches the cursor, at most 10 pages.
+
+```ts [server/schedules/mentions.ts] fragment
+const cursor = await kv.get('bluesky:cursor')
+const [error, pulled] = await useChannel('bluesky').pull({ cursor })
+if (error) throw error
+await kv.set('bluesky:cursor', pulled.cursor)
+```
+
+The Connection actor needs `read` and `write` access to `bsky.notification.listNotifications`, `atproto.repo.createRecord`, `atproto.repo.uploadBlob`, and `atproto.identity.resolveHandle`. Pass `actor` to `bluesky()` for a Schedule or Queue actor.
+
 ## Send through a chat adapter
 
 The chat adapters in `vite-hub/channels/adapters` also send: `teams()`, `slack()`, `discord()`, and `telegram()`. Each one sends through one Chat SDK adapter, which it builds on the first send. Text is Markdown. An object goes to the Chat SDK adapter as is, so a card from `Card()` in `chat` shows as an Adaptive Card in Teams and as Block Kit in Slack. Use `{ raw }` for text without Markdown conversion. Enable KV when you use `thread`, `idempotencyKey`, or `replace`.
@@ -430,7 +482,7 @@ The page uses no logo, font, or asset of the chat app and loads nothing from the
 
 ## Errors
 
-`send()` and `receive()` return these errors. Each one has `code`, `why`, `fix`, and `docs`. `error.cause` keeps the lower-level error. `JSON.stringify(error)` does not include `cause`, so an adapter error that contains private data does not leave the server.
+`send()`, `receive()`, and `pull()` return these errors. Each one has `code`, `why`, `fix`, and `docs`. `error.cause` keeps the lower-level error. `JSON.stringify(error)` does not include `cause`, so an adapter error that contains private data does not leave the server.
 
 ### CHANNEL_DEFINITION_FAILED
 
@@ -443,6 +495,10 @@ The text is empty, the options are not an object, or the adapter has no `send`, 
 ### CHANNEL_INVALID_RECEIVE
 
 The adapter could not read the event, the event has no `name` or `id` or lacks JSON-safe `data`, or its `on` target is a trigger. `error.why` names the problem.
+
+### CHANNEL_PULL_FAILED
+
+The adapter's `pull()` threw, for example because the PDS or the Connection failed. `error.cause` keeps the reason. Pull again with the last `cursor`. Events that `receive()` already took are `duplicate`. `pull()` returns `CHANNEL_INVALID_RECEIVE` for an adapter without `pull()`.
 
 ### CHANNEL_RECEIVE_FAILED
 

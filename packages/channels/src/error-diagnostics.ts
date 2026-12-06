@@ -16,6 +16,10 @@ export const channelErrors = /*#__PURE__*/ defineErrors({
       why: ({ detail }: { detail: string }) => detail,
       fix: "Pass non-empty text and an options object. Send through a Channel whose adapter has `send`, such as `slack()` or `{ kind, send }`.",
     },
+    CHANNEL_PULL_FAILED: {
+      why: ({ channel, kind }: { channel: string, kind: string }) => `The "${kind}" adapter of Channel "${channel}" failed to pull events.`,
+      fix: "Read `error.cause` for the adapter error. Pull again with the last `cursor`. Events that `receive()` already took are `duplicate`.",
+    },
     CHANNEL_RECEIPT_STORE_FAILED: {
       why: ({ channel, deliveryId }: { channel: string, deliveryId: string }) => `Channel "${channel}" sent delivery "${deliveryId}" but could not save its receipt.`,
       fix: "Do not retry automatically. Read `error.cause` for the store error and check the delivery in the provider before you send again.",
@@ -51,6 +55,24 @@ export const channelErrors = /*#__PURE__*/ defineErrors({
   },
 })
 
+/** The errors of the Bluesky adapter. `send()` returns them as the `cause` of `CHANNEL_SEND_FAILED`. */
+export const blueskyErrors = /*#__PURE__*/ defineErrors({
+  docs: "https://vitehub.dev/docs/channels/diagnostics",
+  codes: {
+    BLUESKY_NOT_CONNECTED: {
+      why: ({ connection }: { connection: string }) => `The Connection "${connection}" has no Bluesky account yet.`,
+      fix: "Set the app password with `vitehub connections set-key <name>`, then send again.",
+    },
+    BLUESKY_POST_INVALID: {
+      why: ({ detail }: { detail: string }) => detail,
+      fix: "Send text of at most 300 graphemes, with one link card or up to 4 images, each with `alt` text and at most 1 MB. Labels are `porn`, `sexual`, `nudity`, or `graphic-media`.",
+    },
+    BLUESKY_REPLY_NOT_ALLOWED: {
+      why: ({ did }: { did: string }) => `The adapter does not reply to ${did}, because it is not in \`replyTo.dids\`.`,
+      fix: "Reply only to accounts that you list in `bluesky({ replyTo: { dids } })`. Anyone can mention a public account, so list only the DIDs that you trust.",
+    },
+  },
+})
 
 const dynamicError = {
   why: ({ message }: { message?: unknown }) => message === undefined ? "" : String(message),
