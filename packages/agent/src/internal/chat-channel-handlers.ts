@@ -26,6 +26,7 @@ export function withChatChannelHandlers<TChannel extends object>(channel: TChann
 export function chatChannelHandler(agent: unknown, channelId: string | undefined, name: string): ChannelHandler | undefined {
   if (!channelId || !isRuntimeRecord(agent) || !isRuntimeRecord(agent.channels)) return undefined
   const channel: unknown = agent.channels[channelId]
+  // SAFETY: isRuntimeRecord() checked that the channel is an object, and a symbol key reads as unknown.
   const handlers: unknown = isRuntimeRecord(channel) ? (channel as Record<PropertyKey, unknown>)[chatChannelHandlers] : undefined
   if (!isRuntimeRecord(handlers) || !Object.hasOwn(handlers, name)) return undefined
   const handler = handlers[name]
