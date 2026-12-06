@@ -119,10 +119,10 @@ function formatBatch({ errors, runs }: WorkflowBatchRunResult): string {
   ].join("\n")
 }
 
-function formatList({ cursor, runs }: WorkflowListResult): string {
-  if (runs.length === 0) return "No runs.\n"
+function formatList({ cursor, items }: WorkflowListResult): string {
+  if (items.length === 0) return "No runs.\n"
   return [
-    table([["RUN", "STATUS", "CREATED AT", "COMPLETED AT"], ...runs.map(run => [run.id, run.status, run.createdAt ?? "-", run.completedAt ?? "-"])]),
+    table([["RUN", "STATUS", "CREATED AT", "COMPLETED AT"], ...items.map(run => [run.id, run.status, run.createdAt ?? "-", run.completedAt ?? "-"])]),
     ...(cursor ? [`Older runs: --cursor ${cursor}`] : []),
     "",
   ].join("\n")
