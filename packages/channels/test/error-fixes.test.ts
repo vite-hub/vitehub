@@ -14,7 +14,6 @@ const fixedCodes = [
   "CHANNELS_C0007",
   "CHANNELS_C0008",
   "CHANNELS_C0009",
-  "CHANNELS_C0010",
   "CHANNELS_C0011",
 ] as const
 
