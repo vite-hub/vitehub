@@ -1103,6 +1103,7 @@
     "@aws-sdk/s3-request-presigner": "catalog:storage",
     "@azure/identity": "catalog:storage",
     "@azure/storage-blob": "catalog:storage",
+    "@better-auth/drizzle-adapter": "catalog:auth",
     "@better-auth/oauth-provider": "catalog:auth",
     "@better-auth/passkey": "catalog:auth",
     "@cloudflare/sandbox": "catalog:sandbox",
@@ -1216,6 +1217,7 @@
     "@aws-sdk/s3-request-presigner": "^3.700.0",
     "@azure/identity": "catalog:storage",
     "@azure/storage-blob": "catalog:storage",
+    "@better-auth/drizzle-adapter": "catalog:auth",
     "@better-auth/oauth-provider": "catalog:auth",
     "@cloudflare/workers-types": ">=4",
     "@formisch/vue": "^1.2.0",
@@ -1296,6 +1298,9 @@
       "optional": true
     },
     "@azure/storage-blob": {
+      "optional": true
+    },
+    "@better-auth/drizzle-adapter": {
       "optional": true
     },
     "@better-auth/oauth-provider": {
