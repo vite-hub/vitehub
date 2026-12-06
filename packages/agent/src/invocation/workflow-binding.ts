@@ -243,15 +243,14 @@ function agentInvocationStatusFromWorkflow(status: AgentWorkflowRun["status"]): 
 }
 
 export function agentInvocationSnapshotFromWorkflow<TOutput>(
-  run: AgentWorkflowRun<unknown>,
+  run: AgentWorkflowRun<TOutput>,
 ): AgentInvocationSnapshot<TOutput> | undefined {
   const status = agentInvocationStatusFromWorkflow(run.status)
   if (!status) return undefined
   return {
     ...(run.status === "failed" && run.error !== undefined ? { error: run.error } : {}),
     id: run.id,
-    // SAFETY: The Agent workflow returns its output as `TOutput`. The run view types it as the JSON value of it.
-    ...(run.result !== undefined ? { output: run.result as TOutput } : {}),
+    ...(run.result !== undefined ? { output: run.result } : {}),
     status,
   }
 }

@@ -31,7 +31,7 @@ export const viteHubServerImports = {
   schedule: { "vite-hub/schedule": ["cancelSchedule", "getSchedule", "listSchedules", "startSchedule"] },
   seo: { "vite-hub/seo": ["defineSitemap"] },
   source: { "vite-hub/source": ["useSource"] },
-  workflow: { "vite-hub/workflow": ["defineWorkflow", "useWorkflow"] },
+  workflow: { "vite-hub/workflow": ["useWorkflow"] },
   workspace: { "vite-hub/workspace": ["useWorkspace"] },
 } as const
 
