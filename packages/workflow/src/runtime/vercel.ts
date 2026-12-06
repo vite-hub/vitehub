@@ -12,8 +12,8 @@
  * DevKit attribute `vitehub.id`, so `list()` reports the custom ID.
  */
 import { isRecord } from "@vite-hub/internal/object"
-import { defineCapabilities } from "@vite-hub/runtime/capabilities"
 
+import { vercelCapabilities } from "../capabilities.ts"
 import { createWorkflowError } from "../errors.ts"
 import { workflowErrorDiagnostics } from "../error-diagnostics.ts"
 import { vercelEventToken } from "../integrations/vercel.ts"
@@ -23,7 +23,7 @@ import { isWorkflowBoundaryError, runWorkflowProviderOperation } from "./provide
 import { toWorkflowRunError } from "./run-error.ts"
 import { getWorkflowRuntimeRegistry } from "./state.ts"
 
-import type { WorkflowCapabilities, WorkflowEvent, WorkflowRun, WorkflowRunError, WorkflowRunList, WorkflowRunStatus, WorkflowRunStep } from "../types.ts"
+import type { WorkflowEvent, WorkflowRun, WorkflowRunError, WorkflowRunList, WorkflowRunStatus, WorkflowRunStep } from "../types.ts"
 import type { WorkflowDriverListOptions, WorkflowDriverStartRequest, WorkflowDriverTarget, WorkflowRuntimeDriver } from "./driver.ts"
 import type { VercelRunInput } from "./vercel-step.ts"
 
@@ -474,28 +474,6 @@ async function listRuns(runtime: VercelWorkflowRuntime, workflowId: string, name
     items: (status === undefined ? runs : runs.filter(run => run.status === status)).map(toWorkflowRunSummary),
   }
 }
-
-/** DevKit has no pause, resume, restart or concurrency limit. */
-export const vercelCapabilities: WorkflowCapabilities = defineCapabilities("vercel", {
-  backoffs: ["constant", "linear", "exponential"],
-  cancel: true,
-  concurrency: false,
-  customId: true,
-  delay: true,
-  durable: true,
-  list: true,
-  pause: false,
-  restart: false,
-  resume: false,
-  retryMaxDelay: true,
-  sendEvent: true,
-  startBatch: true,
-}, {
-  concurrency: "Workflow DevKit has no shared counter that a concurrency limit needs, so the build fails.",
-  pause: "Workflow DevKit has no call that pauses a run.",
-  restart: "Workflow DevKit has no call that runs a finished run again.",
-  resume: "Workflow DevKit has no paused run to resume.",
-})
 
 /**
  * The driver of a Workflow that the Vercel build compiled into the DevKit entry `workflowId`. A delayed run sleeps

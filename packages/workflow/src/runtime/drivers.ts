@@ -2,11 +2,10 @@ import { deserializeResponse, isSerializedResponse } from "@vite-hub/runtime/int
 import { getCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
 
 import { workflowErrorDiagnostics } from "../error-diagnostics.ts"
-import { defineCapabilities } from "@vite-hub/runtime/capabilities"
+import { cloudflareCapabilities, openWorkflowCapabilities } from "../capabilities.ts"
 import { createWorkflowError } from "../errors.ts"
 import { getCloudflareWorkflowBindingName, isCloudflareInstanceNotFound } from "../integrations/cloudflare.ts"
 
-import { cloudflareCapabilities } from "./cloudflare-capabilities.ts"
 import { toCloudflareStartParams } from "./delay.ts"
 import { getWorkflowDevRecorder } from "./dev-recorder.ts"
 import { resolveDispatchObserver, startEachWorkflowRun, unsupportedDriverOperation } from "./driver.ts"
@@ -224,25 +223,6 @@ function createCloudflareDriver(binding: CloudflareWorkflowBinding): WorkflowRun
     startBatch: async requests => await createCloudflareRuns(binding, requests),
   }
 }
-
-export const openWorkflowCapabilities: WorkflowCapabilities = defineCapabilities("openworkflow", {
-  backoffs: ["constant", "linear", "exponential"],
-  cancel: true,
-  concurrency: true,
-  customId: true,
-  delay: true,
-  durable: true,
-  list: true,
-  pause: false,
-  restart: true,
-  resume: false,
-  retryMaxDelay: true,
-  sendEvent: true,
-  startBatch: true,
-}, {
-  pause: "OpenWorkflow has no call that pauses a run.",
-  resume: "OpenWorkflow has no paused run to resume.",
-})
 
 function createOpenWorkflowDriver(config: ResolvedWorkflowOptions): WorkflowRuntimeDriver {
   const driver: WorkflowRuntimeDriver = {

@@ -1,6 +1,6 @@
 import type { WorkflowDefinition, WorkflowDefinitionRegistry } from "../../src/index.ts"
 import { useWorkflow } from "../../src/index.ts"
-import { inlineWorkflowCapabilities } from "../../src/runtime/inline.ts"
+import { inlineWorkflowCapabilities } from "../../src/capabilities.ts"
 import { resetWorkflowRuntime, setWorkflowRuntimeRegistry } from "../../src/runtime/state.ts"
 import type { ConformanceHandle, ConformanceHost, ConformanceRun, ConformanceStatus } from "./host.ts"
 import { defineConformanceSuite } from "./spec.ts"

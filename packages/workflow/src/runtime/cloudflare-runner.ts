@@ -5,7 +5,7 @@ import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
 import { getCloudflareWorkflowBindingName } from "../integrations/cloudflare.ts"
 
 import { createCloudflareConcurrencySlots } from "./cloudflare-concurrency-counter.ts"
-import { cloudflareCapabilities } from "./cloudflare-capabilities.ts"
+import { cloudflareCapabilities } from "../capabilities.ts"
 import { fromCloudflareStartParams } from "./delay.ts"
 import { parseWorkflowDuration } from "./duration.ts"
 import { resolveWorkflowStepOptions, runSerializedWorkflowHandler } from "./execute.ts"

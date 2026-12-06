@@ -4,18 +4,18 @@ import { join } from "node:path"
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
-import { defineCapabilities, unsupportedOperation } from "../../runtime/src/capabilities.ts"
+import { defineDriverCapabilities, unsupportedOperation } from "../../runtime/src/capabilities.ts"
 import { capabilityCases, defineCapabilityConformance, expectDocsMatrix, readDocsMatrix } from "../test-utils/conformance.ts"
 
 import type { CapabilityCall, CapabilityConformance } from "../test-utils/conformance.ts"
 import type { CapabilityFlags } from "../../runtime/src/capabilities.ts"
 
-const fake = defineCapabilities("fake", { delay: { max: "12h" }, durable: false, list: true, pause: false }, {
+const fake = defineDriverCapabilities("fake", { delay: { max: "12h" }, durable: false, list: true, pause: false }, {
   durable: "The fake driver keeps runs in memory.",
   pause: "The fake driver has no pause.",
 })
 
-const other = defineCapabilities("other", { delay: false, durable: true, list: true, pause: true }, {
+const other = defineDriverCapabilities("other", { delay: false, durable: true, list: true, pause: true }, {
   delay: "The other driver starts each run now.",
 })
 
@@ -49,7 +49,7 @@ defineCapabilityConformance(conformance(other))
 
 describe("capabilityCases()", () => {
   it("fails a false flag without a reason", async () => {
-    const unexplained = defineCapabilities("fake", { list: false } as { list: boolean }, {} as { list: string })
+    const unexplained = defineDriverCapabilities("fake", { list: false } as { list: boolean }, {} as { list: string })
     expect(await failures(conformance(unexplained, { facts: ["list"], operations: {} }))).toEqual(["gives a reason for the false flag list"])
   })
 
@@ -64,7 +64,7 @@ describe("capabilityCases()", () => {
 
   it("fails a boolean flag with no operation and no fact, and capabilities from a plain object", async () => {
     expect(await failures(conformance(fake, { facts: [] }))).toEqual(["has an operation or a fact for each boolean flag"])
-    expect(await failures(conformance({ list: true }, { operations: { list: async () => [undefined, []] } }))).toEqual(["declares the capabilities with defineCapabilities()"])
+    expect(await failures(conformance({ list: true }, { operations: { list: async () => [undefined, []] } }))).toEqual(["declares the capabilities with defineDriverCapabilities()"])
   })
 })
 

@@ -7,19 +7,20 @@ import { inspectCapabilities } from "@vite-hub/runtime/capabilities"
 import type { CapabilityReport, CapabilityValue } from "@vite-hub/runtime/capabilities"
 
 export interface CapabilityReaderInput {
-  options: Readonly<Record<string, unknown>>
   rootDir: string
 }
 
 export interface CapabilityReader {
   primitive: string
-  read: (input: CapabilityReaderInput) => Promise<CapabilityReport>
+  read: (input: CapabilityReaderInput) => Promise<CapabilityReport[]>
 }
 
 type FlagBag = Readonly<Record<string, CapabilityValue>>
 
-function toReport(driver: string, capabilities: FlagBag): CapabilityReport {
-  return inspectCapabilities(capabilities) ?? { driver, flags: { ...capabilities }, reasons: {} }
+function toReport(capabilities: FlagBag): CapabilityReport {
+  const report = inspectCapabilities(capabilities)
+  if (!report) throw new Error("A capabilities export did not come from defineDriverCapabilities().")
+  return report
 }
 
 async function importFromProject<T>(rootDir: string, specifier: string): Promise<T> {
@@ -34,25 +35,13 @@ async function importFromProject<T>(rootDir: string, specifier: string): Promise
   return await import(pathToFileURL(path).href)
 }
 
-interface WorkflowModule {
-  useWorkflow: (name: string) => { capabilities: FlagBag }
-}
-
-interface WorkflowStateModule {
-  setWorkflowRuntimeConfig: (config: { driver: string } | undefined) => void
-}
+type DriverCapabilities = Readonly<Record<string, FlagBag>>
 
 const workflowReader: CapabilityReader = {
   primitive: "workflow",
-  async read({ options, rootDir }) {
-    const [workflow, state] = await Promise.all([
-      importFromProject<WorkflowModule>(rootDir, "@vite-hub/workflow"),
-      importFromProject<WorkflowStateModule>(rootDir, "@vite-hub/workflow/runtime/state"),
-    ])
-    const configured = Reflect.get(Object(options.workflow), "driver")
-    const driver = typeof configured === "string" ? configured : "inline"
-    state.setWorkflowRuntimeConfig(driver === "inline" ? undefined : { driver })
-    return toReport(driver, workflow.useWorkflow("capabilities").capabilities)
+  async read({ rootDir }) {
+    const drivers = await importFromProject<DriverCapabilities>(rootDir, "@vite-hub/workflow/capabilities")
+    return Object.values(drivers).map(capabilities => toReport(capabilities))
   },
 }
 

@@ -1,5 +1,5 @@
 import type { ResolvedWorkflowStepOptions, WorkflowDefinition, WorkflowDuration, WorkflowEvent, WorkflowJson, WorkflowProviderContext, WorkflowProviderStep, WorkflowStep, WorkflowStepContext, WorkflowStepOptions } from "../types.ts"
-import { defineCapabilities, unsupportedOperation } from "@vite-hub/runtime/capabilities"
+import { defineDriverCapabilities, unsupportedOperation } from "@vite-hub/runtime/capabilities"
 import { normalizeRetries, retryDelayMs } from "@vite-hub/runtime/grammar"
 import { isResponse, serializeResponse } from "@vite-hub/runtime/internal/response"
 import { workflowErrorDiagnostics } from "../error-diagnostics.ts"
@@ -178,7 +178,7 @@ export function createMemoryWorkflowStep(memo: Map<string, unknown> = new Map(),
 }
 
 function memoryStepCapabilities(driver: string) {
-  return defineCapabilities(driver, { waitForEvent: false }, { waitForEvent: "The runner of this run gave no durable step, so the run cannot wait for an event." })
+  return defineDriverCapabilities(driver, { waitForEvent: false }, { waitForEvent: "The runner of this run gave no durable step, so the run cannot wait for an event." })
 }
 
 function invalidStep(method: string, reason: string) {

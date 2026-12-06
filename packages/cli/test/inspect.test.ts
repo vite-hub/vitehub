@@ -621,23 +621,33 @@ describe("vitehub inspect capabilities", () => {
     return rootDir
   }
 
-  it("prints the flags of Workflow on the inline driver as JSON", async () => {
+  it("prints the flags and reasons of every Workflow driver as JSON", async () => {
     const rootDir = await createWorkflowProject()
     const result = await run(rootDir, ["inspect", "capabilities", "workflow", "--json"])
 
     expect(result).toMatchObject({ exitCode: 0, stderr: "" })
-    const [report] = JSON.parse(result.stdout).capabilities
-    expect(report).toMatchObject({ driver: "inline", primitive: "workflow" })
-    expect(report.flags).toMatchObject({ cancel: true, durable: false, startBatch: true })
+    const reports: Array<{ driver: string, flags: Record<string, unknown>, primitive: string, reasons: Record<string, string> }> = JSON.parse(result.stdout).capabilities
+    expect(reports.map(report => report.driver).sort()).toEqual(["cloudflare", "inline", "openworkflow", "vercel"])
+    expect(reports.every(report => report.primitive === "workflow")).toBe(true)
+    const byDriver = Object.fromEntries(reports.map(report => [report.driver, report]))
+    expect(byDriver.inline.flags).toMatchObject({ cancel: true, durable: false, startBatch: true })
+    expect(byDriver.cloudflare.flags).toMatchObject({ list: false })
+    expect(byDriver.cloudflare.reasons.list).toContain("no call that lists")
+    expect(byDriver.vercel.flags).toMatchObject({ concurrency: false, pause: false, restart: false, resume: false })
+    expect(byDriver.vercel.reasons.pause).toContain("Workflow DevKit")
+    for (const report of reports) {
+      for (const [key, value] of Object.entries(report.flags)) if (value === false) expect(report.reasons[key], `${report.driver}.${key}`).toBeTruthy()
+    }
   })
 
-  it("prints one line for each flag in human output", async () => {
+  it("prints one line for each flag of each driver in human output", async () => {
     const rootDir = await createWorkflowProject()
     const result = await run(rootDir, ["inspect", "capabilities", "workflow"])
 
     expect(result.exitCode).toBe(0)
-    expect(result.stdout).toContain("workflow  driver: inline")
-    expect(result.stdout).toMatch(/ {2}durable +false/)
+    for (const driver of ["cloudflare", "inline", "openworkflow", "vercel"]) expect(result.stdout).toContain(`workflow  driver: ${driver}`)
+    expect(result.stdout).toMatch(/ {2}durable +false +Inline runs live in the memory/)
+    expect(result.stdout).toMatch(/ {2}pause +false +Workflow DevKit has no call that pauses a run\./)
   })
 
   it("rejects a primitive that has no reader", async () => {

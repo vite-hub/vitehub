@@ -4,7 +4,7 @@ import { join } from "node:path"
 
 import type { WorkflowDefinition, WorkflowDefinitionRegistry } from "../../src/index.ts"
 import { useWorkflow } from "../../src/index.ts"
-import { openWorkflowCapabilities } from "../../src/runtime/drivers.ts"
+import { openWorkflowCapabilities } from "../../src/capabilities.ts"
 import { resetOpenWorkflowRuntime } from "../../src/runtime/openworkflow.ts"
 import { createOpenWorkflowWorker } from "../../src/runtime/openworkflow-worker.ts"
 import { resetWorkflowRuntime, setWorkflowRuntimeConfig, setWorkflowRuntimeRegistry } from "../../src/runtime/state.ts"

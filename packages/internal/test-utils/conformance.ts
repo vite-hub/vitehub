@@ -30,9 +30,9 @@ export function capabilityCases<TFlags extends CapabilityFlags>(options: Capabil
   const report = inspectCapabilities(capabilities)
   const flags = Object.entries(capabilities)
   const cases: CapabilityCase[] = [{
-    name: "declares the capabilities with defineCapabilities()",
+    name: "declares the capabilities with defineDriverCapabilities()",
     run: async () => {
-      expect(report, "handle.capabilities does not come from defineCapabilities()").toBeDefined()
+      expect(report, "handle.capabilities does not come from defineDriverCapabilities()").toBeDefined()
     },
   }, {
     name: "has an operation or a fact for each boolean flag",

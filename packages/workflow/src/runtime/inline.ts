@@ -1,5 +1,5 @@
 import { resolveWaitUntil } from "@vite-hub/internal/runtime/cloudflare-env"
-import { defineCapabilities } from "@vite-hub/runtime/capabilities"
+import { inlineWorkflowCapabilities } from "../capabilities.ts"
 import { deserializeResponse, isSerializedResponse } from "@vite-hub/runtime/internal/response"
 
 import { workflowErrorDiagnostics } from "../error-diagnostics.ts"
@@ -10,25 +10,8 @@ import { runSerializedWorkflowHandler, runWithWorkflowRetries, waitInMemory } fr
 import { emitWorkflowFailed } from "./run-failed.ts"
 import { toWorkflowRunError } from "./run-error.ts"
 
-import type { WorkflowCapabilities, WorkflowDefinition, WorkflowDriver, WorkflowEvent, WorkflowProviderStep, WorkflowRun, WorkflowRunList, WorkflowRunStatus } from "../types.ts"
+import type { WorkflowDefinition, WorkflowDriver, WorkflowEvent, WorkflowProviderStep, WorkflowRun, WorkflowRunList, WorkflowRunStatus } from "../types.ts"
 import type { WorkflowDriverListOptions, WorkflowDriverStartRequest, WorkflowDriverTarget, WorkflowRuntimeDriver } from "./driver.ts"
-
-/** Inline runs live in the memory of this process. A restart of the server loses them. */
-export const inlineWorkflowCapabilities: WorkflowCapabilities = defineCapabilities("inline", {
-  backoffs: ["constant", "linear", "exponential"],
-  cancel: true,
-  concurrency: true,
-  customId: true,
-  delay: true,
-  durable: false,
-  list: true,
-  pause: true,
-  restart: true,
-  resume: true,
-  retryMaxDelay: true,
-  sendEvent: true,
-  startBatch: true,
-}, { durable: "Inline runs live in the memory of this process, so a restart of the server loses them." })
 
 const finishedRunLimit = 1024
 const finishedRunTtl = 5 * 60 * 1000

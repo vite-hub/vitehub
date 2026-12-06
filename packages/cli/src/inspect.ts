@@ -475,7 +475,7 @@ function formatCapability(value: unknown): string {
   return typeof value === "string" ? value : JSON.stringify(value)
 }
 
-async function runCapabilities(args: string[], context: InspectContext, plugins: readonly unknown[]): Promise<number> {
+async function runCapabilities(args: string[], context: InspectContext): Promise<number> {
   const primitives = capabilityReaders.map(reader => reader.primitive)
   const parsed = parseArgs(args.filter(arg => arg.startsWith("-")), { kind: false })
   const names = args.filter(arg => !arg.startsWith("-"))
@@ -503,11 +503,10 @@ async function runCapabilities(args: string[], context: InspectContext, plugins:
     context.stderr.write(`Unknown primitive: ${names[0]}\nAvailable primitives: ${primitives.join(", ")}\n`)
     return 1
   }
-  const options = (await collectViteHubConfigInspection(plugins))?.options ?? {}
   const reports: Array<{ driver: string, flags: Record<string, unknown>, primitive: string, reasons: Record<string, string> }> = []
   for (const reader of readers) {
     try {
-      reports.push({ primitive: reader.primitive, ...await reader.read({ options, rootDir: context.rootDir }) })
+      for (const report of await reader.read({ rootDir: context.rootDir })) reports.push({ primitive: reader.primitive, ...report })
     }
     catch (cause) {
       context.stderr.write(`${reader.primitive}: ${cause instanceof Error ? cause.message : String(cause)}\n`)
@@ -540,7 +539,7 @@ export function createInspectNamespace(plugins: readonly unknown[], operations: 
       {
         description: "Show what the driver of each primitive can do, with the reason for each missing capability.",
         name: "capabilities",
-        run: (args, context) => runCapabilities(args, context, plugins),
+        run: (args, context) => runCapabilities(args, context),
         usage: capabilitiesUsage,
       },
       {
