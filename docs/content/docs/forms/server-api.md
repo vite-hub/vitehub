@@ -47,7 +47,7 @@ export default defineForm({
 | `origins` | `readonly string[]` | app origin | Extra origins allowed to post an HTML `<form>`. [Accept posts from another site](/docs/forms/protect#accept-posts-from-another-site) |
 | `store` | `boolean` | `true` | Stores submissions in the Database; `false` requires `notify` or `onSubmit`. [Store messages](/docs/forms/configure#store-messages) |
 | `notify.email` | `{ to: string \| readonly string[], from?: string, subject?: string \| ((data) => string), replyTo?: keyof TData }` | none | Sends an email alert for each submission. [Send an email for each message](/docs/forms/configure#send-an-email-for-each-message) |
-| `onSubmit` | `(submission: FormSubmission<TData>, context: { request: Request }) => void \| Response \| object \| Promise<void \| Response \| object>` | none | Runs after validation and before storage. A returned `Response` skips storage. A returned object goes to the client next to the `id`. [Run code on each submit](/docs/forms/configure#run-code-on-each-submit) |
+| `onSubmit` | `(submission: FormSubmission<TData>, context: { request: Request }) => void \| Response \| JSON object`, or a promise of that result | none | Runs after validation and before storage. A returned `Response` skips storage. A returned JSON object goes to the client next to the `id`. [Run code on each submit](/docs/forms/configure#run-code-on-each-submit) |
 
 ### `authorize` context
 

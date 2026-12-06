@@ -2,7 +2,7 @@
 import { Field, FieldError, FieldLabel } from "@ui-sdk/vue/field"
 import { Input } from "@ui-sdk/vue/input"
 import * as v from "valibot"
-import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import { createApp, defineComponent, h, nextTick, ref } from "vue"
 import { z } from "zod"
 
@@ -171,8 +171,8 @@ describe("useFormAction", () => {
 })
 
 describe("useFormAction answer", () => {
-  it("holds what onSubmit answers in data, typed from the Definition", async () => {
-    const scan = defineForm({ schema: v.object({ url: v.string() }), store: false, onSubmit: () => ({ status: "queued" as const }) })
+  it("keeps custom JSON data separate from the receipt", async () => {
+    const scan = defineForm({ schema: v.object({ url: v.string() }), store: false, onSubmit: () => Response.json({ id: 42, status: "queued" }) })
     vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => handleFormRequest("scan", scan, new Request(new URL(String(input), location.origin), init)))
     let action!: ReturnType<typeof useFormAction<typeof scan>>
     const ScanForm = defineComponent({
@@ -190,9 +190,8 @@ describe("useFormAction answer", () => {
     }
     expect(action.data.value).toBeUndefined()
     host.querySelector("form")!.requestSubmit()
-    await vi.waitFor(() => expect(action.sent.value).toEqual(expect.any(String)))
-    expect(action.data.value).toEqual({ id: action.sent.value, status: "queued" })
-    expectTypeOf(action.data.value?.status).toEqualTypeOf<"queued" | undefined>()
+    await vi.waitFor(() => expect(action.data.value).toEqual({ id: 42, status: "queued" }))
+    expect(action.sent.value).toBe(true)
   })
 })
 

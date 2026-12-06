@@ -60,11 +60,11 @@ export async function sendContact(email: string, message: string) {
     formIssues: error.issues.filter(issue => issue.path.length === 0).map(issue => issue.message),
     message: error.message,
   }
-  return { ok: true as const, id: data.id }
+  return { ok: true as const, id: typeof data.id === 'string' ? data.id : undefined }
 }
 ```
 
-`data` is the JSON body of the answer: the `id`, and the fields of the object that [`onSubmit`](/docs/forms/configure#send-data-back-to-the-page) returned. Pass the type of the Definition to type it, such as `submitForm<typeof scan>('scan', values)`.
+`data` holds the JSON object of the answer: the `id`, and the fields of the object that [`onSubmit`](/docs/forms/configure#send-data-back-to-the-page) returned. Pass the type of the Definition to infer optional hook fields, such as `submitForm<typeof scan>('scan', values)`. For custom responses, check the field types before use. Only a string `id` is a receipt.
 
 Pass a plain object to send `application/json`, or pass `FormData` to send `application/x-www-form-urlencoded`, which the server decodes to the schema types. Retries with the same values reuse the same `Idempotency-Key`. See [Retries](/docs/forms/server-api#retries).
 
@@ -93,7 +93,7 @@ import { fieldErrors, submitForm } from 'vite-hub/forms/client'
 
 export async function submitWithErrors(form: HTMLFormElement) {
   const [error, data] = await submitForm('contact', new FormData(form))
-  if (!error) return { id: data.id }
+  if (!error) return { id: typeof data.id === 'string' ? data.id : undefined }
 
   return {
     status: error.status,

@@ -130,10 +130,10 @@ export default defineForm({
 import type scan from "../server/forms/scan"
 
 const [error, sent] = await submitForm<typeof scan>("scan", { url })
-if (!error) show(sent.status)
+if (!error && sent.status !== undefined) show(sent.status)
 ```
 
-`submitForm<typeof form>()` and `useFormAction<typeof form>()` take the type of `sent` from the return type of `onSubmit`. A `Response` that `onSubmit` returns has no type: its JSON body arrives in `sent` as `unknown` fields. A retry with the same `Idempotency-Key` answers only `{ id }`.
+Return a JSON object. Convert dates to strings or numbers before returning them. `submitForm<typeof form>()` and `useFormAction<typeof form>()` infer optional fields from the return type of `onSubmit`. A retry with the same `Idempotency-Key` answers only `{ id }`. If the hook can return a custom `Response`, the client reads its JSON object as `unknown` fields. Only a string `id` is a receipt.
 
 `submitForm()` sends JSON for objects or URL-encoded form data for `FormData`, attaches an `Idempotency-Key` UUID reused on retries with the same values, and supports `{ url, base, page, anchor, fetch, signal, idempotencyKey }`.
 

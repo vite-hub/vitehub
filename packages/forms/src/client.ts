@@ -94,8 +94,8 @@ function requestBody(values: Record<string, unknown> | FormData, page: string | 
 const latestSends = new Map<string, { retry: { body: string, key: string } | undefined }>()
 
 /**
- * Sends the values of a form to its route. Returns `[undefined, data]`, where `data` is the JSON body of the answer:
- * the `id` and what `onSubmit` returned, or `[error]` where `error.issues` holds the problem of each field for a 400.
+ * Sends the values of a form to its route. Returns `[undefined, data]`, where `data` holds the JSON object of the
+ * answer, or `[error]` where `error.issues` holds the problem of each field for a 400. Only a string `id` is a receipt.
  * Pass the type of the Definition to type `data`: `submitForm<typeof report>("report", values)`. Pass `FormData` to
  * send the controls of a `<form>`: the server decodes them to the types of the schema, as it does for a post without
  * JavaScript.
@@ -137,7 +137,7 @@ export async function submitForm<TForm = unknown>(name: string, values: Record<s
   const body: unknown = await response.json().catch(() => undefined)
   if (response.ok) {
     if (latestSends.get(url) === send) latestSends.delete(url)
-    // SAFETY: the body is JSON from the route of this form. Its type comes from the Definition that the caller names.
+    // SAFETY: the named Definition describes the route's optional hook fields; custom responses have unknown fields.
     return [undefined, (body && typeof body === "object" ? body : {}) as FormSent<TForm>]
   }
   const message: unknown = body && typeof body === "object" ? Reflect.get(body, "message") : undefined

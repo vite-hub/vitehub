@@ -74,7 +74,7 @@ import { ContactSchema } from '../../shared/schemas'
 
 | Event | Payload | Purpose |
 | --- | --- | --- |
-| `@sent` | `(id: string \| true, data: object)` | Emits the submission `id`, or `true` when the response has no `id`, and the answer of the route. |
+| `@sent` | `(id: string \| true, data: object)` | Emits the string submission `id`, or `true` when there is no string `id`, and the answer of the route. |
 
 ### Work without JavaScript
 

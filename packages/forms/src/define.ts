@@ -3,7 +3,7 @@ import { clientRateLimitIssue } from "@vite-hub/internal/runtime/client-rate-lim
 import { formsDiagnostics } from "./errors.ts"
 
 import type { StandardSchemaV1 } from "@standard-schema/spec"
-import type { DefineFormOptions, FormDefinition } from "./types.ts"
+import type { DefineFormOptions, FormDefinition, FormSubmitAnswer } from "./types.ts"
 
 const fieldPattern = /^[A-Za-z_][\w-]*$/
 
@@ -16,7 +16,7 @@ function invalid(message: string): Error {
  * origin, the size, a honeypot field, and a rate limit, then validates the body with `schema`, stores it, and sends
  * the notifications. Put it in `server/forms/<name>.ts` as the default export.
  */
-export function defineForm<const TSchema extends StandardSchemaV1, TData extends object | undefined = undefined>(options: DefineFormOptions<TSchema, TData>): FormDefinition<TSchema, TData> {
+export function defineForm<const TSchema extends StandardSchemaV1, TData extends FormSubmitAnswer = FormSubmitAnswer>(options: DefineFormOptions<TSchema, TData>): FormDefinition<TSchema, TData> {
   const standard: unknown = options?.schema?.["~standard"]
   if (!standard || typeof standard !== "object" || typeof Reflect.get(standard, "validate") !== "function") {
     throw invalid("`schema` must be a Standard Schema, such as a Valibot or Zod object schema.")

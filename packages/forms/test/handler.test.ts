@@ -309,6 +309,17 @@ describe("handleFormRequest", () => {
     expect(await response.json()).toEqual({ id: expect.any(String), status: "queued" })
   })
 
+  it.each([false, true])("does not store or notify if the hook answer is not JSON (key: %s)", async (withKey) => {
+    const onSubmit = vi.fn(() => ({ jobId: 42n }))
+    // @ts-expect-error BigInt is not a JSON value. The handler also rejects it at runtime.
+    const form = defineForm({ schema: v.object({ message: v.string() }), notify: { email: { to: "owner@example.com" } }, onSubmit })
+    const { store, email, all } = services()
+    const headers = withKey ? { "idempotency-key": crypto.randomUUID() } : undefined
+    await expect(handleFormRequest("contact", form, post({ message: "Hello" }, headers ? { headers } : {}), all)).rejects.toThrow(TypeError)
+    expect(await store.list()).toEqual([])
+    expect(email).not.toHaveBeenCalled()
+  })
+
   it.each([
     ["rejects", async () => { throw new Error("SMTP down") }],
     ["throws", () => { throw new Error("SMTP down") }],

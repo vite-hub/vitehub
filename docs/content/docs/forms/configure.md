@@ -134,13 +134,13 @@ export default defineForm({
 | What `onSubmit` does | Result |
 | --- | --- |
 | Returns nothing (`undefined`) | Stores the message and sends notifications. |
-| Returns an object | Stores the message, sends notifications, and answers `201` with the object next to the `id`. |
+| Returns a JSON object | Stores the message, sends notifications, and answers `201` with the object next to the `id`. |
 | Returns a `Response` | Answers with that `Response` and stores nothing. |
 | Throws an error | Stores nothing. See [Errors thrown by `onSubmit`](/docs/forms/server-api#errors-thrown-by-onsubmit) for the response. |
 
 ### Send data back to the page
 
-Return an object to tell the page what happened. The client gets it next to the `id`:
+Return a JSON object to tell the page what happened. Convert dates to strings or numbers, and use only JSON values. The route checks the result before storage and notification. The client gets the fields next to the `id`:
 
 ```ts [server/forms/scan.ts] fragment
 export default defineForm({
@@ -162,12 +162,12 @@ const { attrs, data } = useFormAction<typeof scan>('scan')
   <form v-bind="attrs">
     <input name="url" type="url" required />
     <button>Scan</button>
-    <p v-if="data">{{ data.status }}</p>
+    <p v-if="data?.status">{{ data.status }}</p>
   </form>
 </template>
 ```
 
-`data.status` takes its type from the return type of `onSubmit`. `submitForm<typeof scan>()` does the same. A `Response` that `onSubmit` returns reaches the client as its JSON body, without a type. A retry with the same `Idempotency-Key` answers `{ id }` only, and does not run `onSubmit` again.
+`data.status` takes its type from the return type of `onSubmit`. `submitForm<typeof scan>()` does the same. Check that the field is present: a retry with the same `Idempotency-Key` answers `{ id }` only, and does not run `onSubmit` again. If the hook can return a custom `Response`, the client reads its JSON object as `unknown` fields.
 
 To forward a submission to a webhook from `onSubmit`, see [Forms: a submit](/docs/webhooks/send-events#forms-a-submit).
 

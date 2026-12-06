@@ -111,7 +111,7 @@ function formSender<TForm = unknown>(name: string, options: SubmitFormOptions) {
     const own = submitter && "form" in submitter && submitter.form === form ? submitter : null
     const [failure, data] = await submitForm<TForm>(name, new FormData(form, own), options).finally(() => { pending.value = false })
     if (!failure) {
-      sent.value = data.id ?? true
+      sent.value = typeof data.id === "string" ? data.id : true
       answer.value = data
       return true
     }

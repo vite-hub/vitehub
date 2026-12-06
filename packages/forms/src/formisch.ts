@@ -39,7 +39,7 @@ export function useFormSubmit<TSchema extends FormSchema>(name: string, form: Fo
     error.value = undefined
     const [failure, data] = await submitForm(name, { ...getInput(form), ...extra }, options).finally(() => { pending = false })
     if (!failure) {
-      sent.value = data.id ?? true
+      sent.value = typeof data.id === "string" ? data.id : true
       answer.value = data
       reset(form)
       return
