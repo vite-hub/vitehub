@@ -1,0 +1,35 @@
+export type NumberUnit = "ms" | "s"
+
+export interface RemovedExport {
+  kind: "removed-export"
+  module: string
+  name: string
+  fix: string
+}
+
+export interface RemovedOption {
+  kind: "removed-option"
+  module: string
+  call: string
+  name: string
+  fix: string
+}
+
+export interface RenamedOption {
+  kind: "renamed-option"
+  module: string
+  call: string
+  from: string
+  to: string
+}
+
+export interface NumberDuration {
+  kind: "number-duration"
+  module: string
+  call: string
+  argument: number
+  option?: string
+  unit: NumberUnit
+}
+
+export type RenameRow = RemovedExport | RemovedOption | RenamedOption | NumberDuration
