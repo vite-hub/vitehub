@@ -76,6 +76,10 @@ function pageScript(script: string | ((arg: never) => unknown), arg: unknown): s
   return `${callable}(${JSON.stringify(arg) ?? ""})`
 }
 
+function kitesurfDeadSessionReason(text: string): string | undefined {
+  return /session is dead \((.+)\)/.exec(text)?.[1]
+}
+
 const useChromium = 'Set `browser: { engine: "chromium" }` to use Chromium on Browser Run.'
 
 function screenshotParams(options: BrowserScreenshotOptions, kitesurf: boolean) {
@@ -285,6 +289,21 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
   const invalidatePage = (error: Error) => {
     pageFailure ??= error
   }
+  let crashFailure: Error | undefined
+  const crashed = new AbortController()
+  const crashPage = (reason?: string) => {
+    crashFailure = browserErrorDiagnostics.BROWSER_PAGE_CRASHED({ engine: kitesurf ? "kitesurf" : "chromium", reason })
+    pageFailure = crashFailure
+    crashed.abort(crashFailure)
+    return crashFailure
+  }
+  const crashError = (text: string) => {
+    const reason = kitesurf ? kitesurfDeadSessionReason(text) : undefined
+    return reason ? crashPage(reason) : crashFailure
+  }
+  client.on("Inspector.targetCrashed", (_params, eventSessionId) => {
+    if (eventSessionId === sessionId && !crashFailure) crashPage()
+  })
   let pageQueue = Promise.resolve()
   const queuePageOperation = <TResult>(operation: () => Promise<TResult>) => {
     let release = () => {}
@@ -402,7 +421,12 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
       if (expired) throw browserProviderError("cdp", operation)
       assertPageUsable()
       started = true
-      return await run()
+      try {
+        return await run()
+      }
+      catch (error) {
+        throw crashError(error instanceof Error ? error.message : String(error)) ?? error
+      }
     })
     return await withBrowserTimeout(queued.promise, () => browserProviderError("cdp", operation), {
       timeoutMs: DEFAULT_TIMEOUT_MS,
@@ -422,7 +446,8 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
     }))
     if (result.exceptionDetails) {
       const { exception, text } = result.exceptionDetails
-      throw browserProviderError("cdp", `${operation} (${exception?.description ?? text ?? "the page threw"})`)
+      const detail = exception?.description ?? text ?? "the page threw"
+      throw crashError(detail) ?? browserProviderError("cdp", `${operation} (${detail})`)
     }
     return result.result?.value
   }
@@ -498,6 +523,7 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
       let expired = false
       let started = false
       const controller = new AbortController()
+      const signal = AbortSignal.any([controller.signal, crashed.signal])
       const barrier = pageQueue.then(async () => {
         if (expired) return
         assertPageUsable()
@@ -512,7 +538,7 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
           rejectLoad = reject
         })
         const abortLoad = () => {
-          if (waitingForLoad) rejectLoad?.(controller.signal.reason ?? browserProviderError("cdp", "cancel navigation after timeout"))
+          if (waitingForLoad) rejectLoad?.(signal.reason ?? browserProviderError("cdp", "cancel navigation after timeout"))
         }
         const stopLoad = client.on("Page.lifecycleEvent", (params, eventSessionId) => {
           const event = params as { loaderId?: unknown, name?: unknown }
@@ -520,15 +546,15 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
           loadedLoaderIds.add(event.loaderId)
           if (event.loaderId === navigationLoaderId) resolveLoad()
         })
-        controller.signal.addEventListener("abort", abortLoad, { once: true })
+        signal.addEventListener("abort", abortLoad, { once: true })
         try {
-          const navigation = await sendWithSignal<{ errorText?: string, loaderId?: string }>(controller.signal, "Page.navigate", { url })
+          const navigation = await sendWithSignal<{ errorText?: string, loaderId?: string }>(signal, "Page.navigate", { url })
           if (navigation.errorText) {
             throw browserProviderError("cdp", `${operation} (${navigation.errorText})`)
           }
           navigationLoaderId = navigation.loaderId
           if (navigationLoaderId && !loadedLoaderIds.has(navigationLoaderId)) {
-            if (controller.signal.aborted) throw controller.signal.reason ?? browserProviderError("cdp", "cancel navigation after timeout")
+            if (signal.aborted) throw signal.reason ?? browserProviderError("cdp", "cancel navigation after timeout")
             waitingForLoad = true
             try {
               await loaded
@@ -539,7 +565,7 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
           }
         }
         finally {
-          controller.signal.removeEventListener("abort", abortLoad)
+          signal.removeEventListener("abort", abortLoad)
           stopLoad()
         }
       })
