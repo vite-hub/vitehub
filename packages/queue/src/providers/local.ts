@@ -5,7 +5,7 @@ import { join, resolve } from "pathe"
 
 import { readQueueTimes } from "../duration.ts"
 import { createQueueMessageId, normalizeQueueEnqueueInput } from "../enqueue.ts"
-import { queueCapabilities, queueUnsupportedEnqueueOptions } from "../capabilities.ts"
+import { queueCapabilities, queueUnsupportedEnqueueOptions } from "../internal/capabilities.ts"
 import { queueBatchOptionsError, queueProviderResult, queueUnsupportedOptionsError } from "../errors.ts"
 import { createQueueDeliveryErrorReport, isNonRetryableQueueError, reportQueueDeliveryError } from "../internal/delivery-error.ts"
 import { decodeQueueJobsCursor, encodeQueueJobsCursor, queueJobsLimit } from "../internal/jobs-cursor.ts"

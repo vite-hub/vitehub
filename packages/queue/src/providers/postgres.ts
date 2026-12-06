@@ -6,7 +6,7 @@ import { isRecord } from "@vite-hub/internal/object"
 
 import { readQueueTimes } from "../duration.ts"
 import { createQueueMessageId, normalizeQueueEnqueueInput } from "../enqueue.ts"
-import { queueCapabilities, queueUnsupportedEnqueueOptions } from "../capabilities.ts"
+import { queueCapabilities, queueUnsupportedEnqueueOptions } from "../internal/capabilities.ts"
 import { isQueueError, queueBatchOptionsError, queueProviderResult, queueUnsupportedOptionsError } from "../errors.ts"
 import { queueErrorDiagnostics } from "../error-diagnostics.ts"
 import { createQueueDeliveryErrorReport, isNonRetryableQueueError, reportQueueDeliveryError } from "../internal/delivery-error.ts"

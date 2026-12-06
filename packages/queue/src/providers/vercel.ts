@@ -1,7 +1,7 @@
 import { isRecord } from "@vite-hub/internal/object"
 import { readVercelOidcTokenFile } from "@vite-hub/internal/runtime/vercel-oidc"
 
-import { queueCapabilities } from "../capabilities.ts"
+import { queueCapabilities } from "../internal/capabilities.ts"
 import { readQueueTimes } from "../duration.ts"
 import { createQueueMessageId, normalizeQueueEnqueueInput } from "../enqueue.ts"
 import { queueBatchOptionsError, queueProviderResult, queueUnsupportedOptionsError } from "../errors.ts"

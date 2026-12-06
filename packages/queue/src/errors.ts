@@ -4,8 +4,8 @@ import type { InferDiagnosticCodes } from "nostics"
 import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
 import type { OperationUnsupportedData } from "@vite-hub/runtime/capabilities"
 
-import { queueOptionCapabilities, queueUnsupportedEnqueueOptions } from "./capabilities.ts"
-import type { QueueCapabilities } from "./capabilities.ts"
+import { queueOptionCapabilities, queueUnsupportedEnqueueOptions } from "./internal/capabilities.ts"
+import type { QueueCapabilities } from "./internal/capabilities.ts"
 import type { QueueDriver, QueueEnqueueOptions } from "./types.ts"
 import { queueErrorDiagnostics, type QueueProviderOperation } from "./error-diagnostics.ts"
 

@@ -5,6 +5,8 @@ export { useQueue } from "./runtime/client.ts"
 export type { QueueCapabilities } from "./capabilities.ts"
 export type {
   DiscoveredQueueDefinition,
+  LocalQueueJob,
+  LocalQueueJobDetail,
   NodeQueueDriver,
   QueueDefinition,
   QueueDefinitionOptions,
@@ -17,6 +19,8 @@ export type {
   QueueHandler,
   QueueJob,
   QueueJobRetryOptions,
+  QueueJobs,
+  QueueJobsErrorCode,
   QueueJobStore,
   QueueModuleDriverOptions,
   QueueName,

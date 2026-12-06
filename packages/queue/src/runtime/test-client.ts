@@ -1,4 +1,4 @@
-import { queueCapabilities } from "../capabilities.ts"
+import { queueCapabilities } from "../internal/capabilities.ts"
 import { readQueueTimes } from "../duration.ts"
 import { normalizeQueueEnqueueInput } from "../enqueue.ts"
 import { queueBatchOptionsError, queueUnsupportedOptionsError } from "../errors.ts"

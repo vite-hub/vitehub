@@ -12,6 +12,7 @@ export default defineConfig({
       onlyBundle: false,
     },
     entry: [
+      "src/capabilities.ts",
       "src/cloudflare.ts",
       "src/durability.ts",
       "src/index.ts",

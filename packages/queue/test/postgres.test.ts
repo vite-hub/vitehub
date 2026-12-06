@@ -11,7 +11,7 @@ import { registerRunScope } from "@vite-hub/runtime/internal/run-scope"
 import { createNodePostgresDatabase } from "../../database/src/runtime/node-postgres.ts"
 import { createPostgresDatabase } from "../../database/src/runtime/postgres.ts"
 
-import { queueCapabilities } from "../src/capabilities.ts"
+import { queueCapabilities } from "../src/internal/capabilities.ts"
 import { queueUnsupportedOptionsError } from "../src/errors.ts"
 import { closePostgresQueues, createPostgresQueueRuntimeClient, resolvePostgresQueueConnection, startPostgresQueue } from "../src/internal/runtime/postgres-client.ts"
 import { getQueueRuntimeJobStore, setQueueRuntimeConfig, setQueueRuntimeRegistry } from "../src/internal/runtime/state.ts"

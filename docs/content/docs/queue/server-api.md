@@ -394,8 +394,31 @@ if (error) throw error
 | `region` | `region` | No | Yes | No | No |
 | `retention` | `retention` | No | Yes | No | No |
 | `transaction` | `transaction` | No | No | Yes | No |
+| `jobs` | `useQueue(name).jobs` | No | No | Yes | Yes |
 
 An option whose flag is `false` returns `QUEUE_OPERATION_UNSUPPORTED`, with `operation`, `driver`, and `reason` in `error.data`. ViteHub sends nothing.
+
+### `useQueue(name).jobs`
+
+Reads and changes the stored jobs of one queue. Each call returns `[error, data]`.
+
+```ts [examples/queue-jobs.ts]
+import { useQueue } from 'vite-hub/queue'
+
+const queue = useQueue('welcome-email')
+const [error, page] = await queue.jobs.list({ state: 'dead', limit: 20 })
+if (error) throw error
+for (const job of page.items) await queue.jobs.retry(job.id)
+```
+
+| Call | Returns |
+| --- | --- |
+| `list({ state?, cursor?, limit? })` | `{ items, cursor }`. Pass `cursor` to read the next page. It is `null` on the last page. |
+| `get(id)` | The job with its payload and last error, or `QUEUE_JOB_NOT_FOUND`. |
+| `retry(id)` | Runs a pending or dead job now. |
+| `clear({ state? })` | `{ cleared }`, the number of jobs that it deleted. |
+
+The postgres and local drivers keep the jobs, so `jobs` works there and in `vite dev`. Cloudflare and Vercel do not let ViteHub read the jobs of a queue. There, each call returns `QUEUE_OPERATION_UNSUPPORTED`. Read the jobs in the dashboard of the host.
 
 ### Host types
 

@@ -1,8 +1,8 @@
 import type { DelayInput, Duration, Result } from "@vite-hub/runtime"
-import type { RetryBackoff, Retries } from "@vite-hub/runtime/grammar"
+import type { Page, PageOptions, RetryBackoff, Retries } from "@vite-hub/runtime/grammar"
 import type { StandardSchemaV1 } from "@standard-schema/spec"
 
-import type { QueueCapabilities } from "./capabilities.ts"
+import type { QueueCapabilities } from "./internal/capabilities.ts"
 
 export type QueueDriver = "cloudflare" | "local" | "postgres" | "vercel"
 
@@ -486,10 +486,37 @@ export interface QueueHandle<TPayload = unknown> {
   /** Sends one job after the response, through `waitUntil`. A failure goes to the log and to `onDispatchError`. */
   defer: (payload: TPayload, options?: QueueDeferOptions) => void
   readonly driver: QueueDriver
+  /** The stored jobs of this Queue. When `capabilities.jobs` is `false`, each method returns `QUEUE_OPERATION_UNSUPPORTED`. */
+  readonly jobs: QueueJobs
   readonly name: string
   send: (payload: TPayload, options?: QueueEnqueueOptions) => Promise<Result<QueueSendResult, QueueErrorCode>>
   /** Sends 1 to 100 jobs in one call. */
   sendBatch: (items: QueueSendBatchItem<TPayload>[], options?: QueueSendBatchOptions) => Promise<Result<QueueSendResult[], QueueErrorCode>>
+}
+
+/** Codes that the methods of `useQueue(name).jobs` return. */
+export type QueueJobsErrorCode =
+  | "QUEUE_JOBS_CURSOR_INVALID"
+  | "QUEUE_JOBS_UNAVAILABLE"
+  | "QUEUE_JOB_DUPLICATE"
+  | "QUEUE_JOB_NOT_FOUND"
+  | "QUEUE_JOB_RUNNING"
+  | "QUEUE_OPERATION_UNSUPPORTED"
+  | "QUEUE_PROVIDER_FAILED"
+
+/**
+ * The stored jobs of one Queue, on the local and postgres drivers. A job leaves the store when `run()` succeeds, so
+ * the store has pending, running and dead jobs.
+ */
+export interface QueueJobs {
+  /** Removes the pending or dead jobs of this Queue. Running jobs stay. */
+  clear: (options?: { state?: "dead" | "pending" }) => Promise<Result<{ cleared: number }, QueueJobsErrorCode>>
+  /** The job with this message ID, with its payload. */
+  get: (id: string) => Promise<Result<LocalQueueJobDetail, QueueJobsErrorCode>>
+  /** One page of jobs. Pass `cursor` to read the next page. `limit` is 1 to 1,000. */
+  list: (options?: PageOptions & { state?: LocalQueueJob["state"] }) => Promise<Result<Page<LocalQueueJob>, QueueJobsErrorCode>>
+  /** Runs the job now. A dead job gets a new set of attempts. */
+  retry: (id: string) => Promise<Result<LocalQueueJob, QueueJobsErrorCode>>
 }
 
 /** Discovered Queue Definitions. Generated declarations extend this interface. */

@@ -5,13 +5,14 @@ import { standardIssuePath } from "@vite-hub/internal/standard-schema"
 import { defer } from "@vite-hub/runtime/defer"
 import { getViteHubTestMode } from "@vite-hub/runtime/internal/test-mode"
 
-import { queueCapabilities } from "../capabilities.ts"
+import { queueCapabilities } from "../internal/capabilities.ts"
 import { normalizeQueueOptions } from "../config.ts"
 import { isQueueError, normalizePublicQueueIdentifier, unsupportedQueueOperation } from "../errors.ts"
 import { resolveVercelQueueRegion } from "../internal/vercel-region.ts"
 import { getCloudflareQueueBindingName } from "../integrations/cloudflare.ts"
 import { getVercelQueueTopicName } from "../integrations/vercel.ts"
 
+import { namedQueueJobs } from "./jobs.ts"
 import { createTestQueueClient } from "./test-client.ts"
 import { getOrCreateQueueClient, getQueueRuntimeClientFactory, getQueueRuntimeConfig, getQueueRuntimeEvent, loadQueueDefinition, runWithQueueRuntimeEvent } from "../internal/runtime/state.ts"
 
@@ -19,7 +20,7 @@ import { toResultError } from "@vite-hub/runtime"
 
 import type { StandardSchemaV1 } from "@standard-schema/spec"
 import type { Result } from "@vite-hub/runtime"
-import type { QueueCapabilities } from "../capabilities.ts"
+import type { QueueCapabilities } from "../internal/capabilities.ts"
 import type { CloudflareQueueClient, CloudflareQueueDriverOptions, LocalQueueDriverOptions, PostgresQueueDriverOptions, QueueClient, QueueDeferOptions, QueueDriver, QueueEnqueueOptions, QueueErrorCode, QueueHandle, QueueName, QueuePayload, QueueSendBatchItem, QueueSendBatchOptions, QueueSendResult, VercelQueueDriverOptions } from "../types.ts"
 import type { QueueRuntimeOptions, QueueRuntimeDriverOptions } from "../internal/runtime/types.ts"
 import { queueErrorDiagnostics } from "../error-diagnostics.ts"
@@ -236,6 +237,7 @@ export function namedQueueHandle(name: string): QueueHandle<unknown> {
     get driver() {
       return activeQueueRules().driver
     },
+    jobs: namedQueueJobs(name, activeQueueCapabilities),
     name,
     send: (payload, options) => sendToNamedQueue(name, payload, options),
     sendBatch: (items, options) => sendBatchToNamedQueue(name, items, options),
@@ -243,7 +245,7 @@ export function namedQueueHandle(name: string): QueueHandle<unknown> {
 }
 
 /**
- * Returns the handle of a discovered Queue Definition: `send()`, `sendBatch()`, `defer()`, and `capabilities`. It
+ * Returns the handle of a discovered Queue Definition: `send()`, `sendBatch()`, `defer()`, `jobs`, and `capabilities`. It
  * loads the driver on the first send. Config errors, for example an unknown name, reject that call.
  */
 export function useQueue<TName extends QueueName>(name: TName): QueueHandle<QueuePayload<TName>> {

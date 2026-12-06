@@ -1,7 +1,7 @@
 import * as v from "valibot"
 import { afterEach, expect, it, vi } from "vitest"
 
-import { queueCapabilities } from "../src/capabilities.ts"
+import { queueCapabilities } from "../src/internal/capabilities.ts"
 
 import { defineQueue } from "../src/definition.ts"
 import { normalizeQueueEnqueueInput } from "../src/enqueue.ts"

@@ -2,7 +2,7 @@ import { defineErrors } from "@vite-hub/runtime"
 
 import type { QueueDriver } from "./types.ts"
 
-export type QueueProviderOperation = "create-client" | "send" | "send-batch"
+export type QueueProviderOperation = "create-client" | "jobs" | "send" | "send-batch"
 
 export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
   docs: "https://vitehub.dev/docs/queue/diagnostics",

@@ -5,6 +5,7 @@ import { queueErrorDiagnostics } from "../error-diagnostics.ts"
 import { isQueueError, normalizePublicQueueIdentifier } from "../errors.ts"
 import { getQueueRuntimeConfig, getQueueRuntimeJobStore, getQueueRuntimeJobWorkers, listQueueDefinitionNames, loadQueueDefinition } from "../internal/runtime/state.ts"
 import { sendToNamedQueue } from "./client.ts"
+import { loadQueueJobStore, queueJobsUnavailable } from "./jobs.ts"
 
 import type { LocalQueueJob, LocalQueueJobDetail, LocalQueueStatus, QueueJobStore } from "../providers/local.ts"
 
@@ -168,13 +169,11 @@ export async function sendToQueue(input: QueueSendOperationInput): Promise<Queue
 }
 
 async function localJobs(): Promise<QueueJobStore> {
-  const config = getQueueRuntimeConfig()
-  if (config === false) throw failure(queueErrorDiagnostics.QUEUE_DISABLED())
-  const store = config?.driver === "postgres"
-    ? await getQueueRuntimeJobStore()
-    : config ? (await import("../internal/runtime/local-client.ts")).useLocalQueueEngine(config) : undefined
+  const store = await loadQueueJobStore().catch((error: unknown) => {
+    throw failure(error)
+  })
   if (!store) {
-    throw failure(queueErrorDiagnostics.QUEUE_JOBS_UNAVAILABLE({ driver: config?.driver ?? "configured" }))
+    throw failure(queueJobsUnavailable())
   }
   return store
 }
