@@ -292,15 +292,19 @@ export interface WorkflowProviderContext<TPayload = unknown> {
 export interface WorkflowConcurrencySlots {
   /** Gives the run a place when fewer than `limit` runs hold one. Returns `true` when the run holds a place. */
   acquire: (limit: number) => Promise<boolean>
+  /** Frees the place for other runs. The run keeps a released mark until it ends. */
   release: () => Promise<void>
   /**
-   * Marks that the code of the run starts, on each execution of the handler. Returns `false` when the run no longer
-   * holds its place, for example because the run was canceled and another run took the place. A store keeps the place
-   * of a canceled run only while this mark is set, because only then can its code still run.
+   * Starts or renews the lease of the code of the run, on each execution of the handler and while it runs. Returns
+   * `false` when the run no longer holds its place, for example because the run was canceled and another run took the
+   * place. A store keeps the place of a canceled run only while the lease runs, because only then can its code still run.
+   * Returns `true` after `release()`, so a run that replays after its release step does not ask for a place again.
    */
   enter: () => Promise<boolean>
-  /** Clears the mark of `enter()` when the code of the run stops: it ended, failed, or parked to sleep or wait. */
+  /** Clears the lease of `enter()` when the code of the run stops: it ended, failed, or parked to sleep or wait. */
   leave: () => Promise<void>
+  /** How long a lease lasts in milliseconds. The handler renews it while it runs. A store without a lease omits it. */
+  lease?: number
 }
 
 /** The one object that a Workflow handler receives: the `payload` of the run, the run data, `sleep`, and `steps`. */
