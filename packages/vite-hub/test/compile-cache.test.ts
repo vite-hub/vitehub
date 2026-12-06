@@ -1,8 +1,9 @@
-import { execFile } from "node:child_process"
+import { execFile, spawn } from "node:child_process"
 import { existsSync } from "node:fs"
 import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { setTimeout as sleep } from "node:timers/promises"
 import { promisify } from "node:util"
 
 import { describe, expect, it, onTestFinished } from "vitest"
@@ -28,6 +29,18 @@ describe("writeCompileCacheEntry()", () => {
     expect(stdout.trim()).toBe("started")
     expect(existsSync(join(dir, "server.mjs"))).toBe(true)
     expect((await readdir(join(dir, ".compile-cache"), { recursive: true })).length).toBeGreaterThan(0)
+  })
+
+  it("keeps the cache of a server that a signal kills while it runs", async () => {
+    const dir = await serverDir()
+    await writeFile(join(dir, "server.mjs"), "import './helper.mjs'\nsetInterval(() => {}, 1000)\n")
+    await writeCompileCacheEntry(dir)
+    const child = spawn(process.execPath, [join(dir, "index.mjs")], { env: { PATH: process.env.PATH }, stdio: "ignore" })
+    onTestFinished(() => void child.kill("SIGKILL"))
+    const cacheFiles = () => readdir(join(dir, ".compile-cache"), { recursive: true, withFileTypes: true }).then(entries => entries.filter(entry => entry.isFile()), () => [])
+    for (let attempt = 0; attempt < 100 && (await cacheFiles()).length === 0; attempt++) await sleep(50)
+    child.kill("SIGKILL")
+    expect((await cacheFiles()).length).toBeGreaterThan(0)
   })
 
   it("preserves an existing index even when server.mjs also exists", async () => {
