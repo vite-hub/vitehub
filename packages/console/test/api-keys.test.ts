@@ -355,7 +355,7 @@ describe("POST /api/operations/:name", () => {
   it("refuses an unknown operation and input that does not match the schema", async () => {
     const { db } = await setup()
     const { key } = (await createConsoleApiKey(db, { userId: "u-ada", teamId: "t-ada", name: "CLI" }))!
-    const unknown = await send("apps.rename", {}, asKey(key))
+    const unknown = await send("apps.missing", {}, asKey(key))
     expect(unknown.status).toBe(404)
     expect(await unknown.json()).toMatchObject({ code: "CONSOLE_OPERATION_NOT_FOUND" })
     const invalid = await send("apps.check", {}, asKey(key))
