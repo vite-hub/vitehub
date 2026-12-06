@@ -10,6 +10,7 @@ export interface ConsoleMemberEntry {
   name: string
   /** `null` for an account that signed up with a passkey and has no email address. */
   email: string | null
+  image: string | null
   role: string
   createdAt: string
 }

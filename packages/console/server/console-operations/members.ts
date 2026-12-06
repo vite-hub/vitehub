@@ -46,11 +46,11 @@ function writer(caller: ConsoleMember, identity: ConsoleOperationIdentity, what:
   return manager(caller, what)
 }
 
-function memberEntry(row: { id: string, userId: string, role: string, createdAt: Date, name: string, email: string }): ConsoleMemberEntry {
-  return { createdAt: row.createdAt.toISOString(), email: isPasskeyEmail(row.email) ? null : row.email, id: row.id, name: row.name, role: row.role, userId: row.userId }
+function memberEntry(row: { id: string, userId: string, role: string, createdAt: Date, name: string, email: string, image?: string | null }): ConsoleMemberEntry {
+  return { createdAt: row.createdAt.toISOString(), email: isPasskeyEmail(row.email) ? null : row.email, id: row.id, image: row.image ?? null, name: row.name, role: row.role, userId: row.userId }
 }
 
-const memberColumns = { createdAt: member.createdAt, email: user.email, id: member.id, name: user.name, role: member.role, userId: member.userId }
+const memberColumns = { createdAt: member.createdAt, email: user.email, id: member.id, image: user.image, name: user.name, role: member.role, userId: member.userId }
 
 async function findMember(teamId: string, id: string): Promise<ConsoleMemberEntry> {
   const [row] = await db().select(memberColumns).from(member).innerJoin(user, eq(user.id, member.userId))
