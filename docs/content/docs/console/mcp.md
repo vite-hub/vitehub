@@ -214,7 +214,7 @@ The CLI builds the command from the entry. `packages/cli/test/console-mcp-parity
 
 ### Console actions and operations without a tool or command
 
-Every action of the Console page maps to an account operation, with an MCP tool and a CLI command, except the rows below. `packages/cli/test/console-mcp-parity.test.ts` fails when this table and the lists in the code disagree, and when a Console action is in neither. The first rows are Console actions with no operation. The last row is an operation that misses a tool or a command.
+Each Console action in the parity test's lists maps to an account operation or has a UI-only reason. An account operation has both an MCP tool and a CLI command unless it has an exception. `packages/cli/test/console-mcp-parity.test.ts` checks the lists against the table below. It does not discover actions from Console components. The first rows are UI-only actions. The last row is an operation without an MCP tool.
 
 | Console action or operation | Why |
 | --- | --- |
