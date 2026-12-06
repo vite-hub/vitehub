@@ -92,6 +92,20 @@ describe("Team settings", () => {
     expect(root.textContent).toContain("You have unsaved changes.")
   })
 
+  it("keeps a field dirty that went back to its old value while the request ran", async () => {
+    const root = mount(true)
+    const [name] = [...root.querySelectorAll("input")]
+    await type(name!, "Acme Cloud")
+    root.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }))
+    await vi.waitFor(() => expect(sent).toHaveLength(1))
+    await type(name!, "Acme  Platform")
+    release?.()
+    await vi.waitFor(() => expect(account.value?.teams[0]?.name).toBe("Acme Cloud"))
+    await nextTick()
+    expect(name?.value).toBe("Acme  Platform")
+    expect(root.textContent).toContain("You have unsaved changes.")
+  })
+
   it("rejects a logo that is not https without calling the server", async () => {
     const root = mount()
     const [, logo] = [...root.querySelectorAll("input")]

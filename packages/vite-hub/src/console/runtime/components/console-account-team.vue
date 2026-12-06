@@ -118,9 +118,10 @@ watch(email, () => { inviteProblem.value = undefined; });
 async function invite(): Promise<void> {
   if (inviting.value) return;
   const invitee = email.value.trim();
-  if (!/^[^\s@]+@[^\s@]+$/.test(invitee)) {
+  const field = document.getElementById("vitehub-team-invite-email");
+  if (!invitee || (field instanceof HTMLInputElement && field.validity.typeMismatch)) {
     inviteProblem.value = invitee ? "Enter a valid email address." : "Enter an email address.";
-    document.getElementById("vitehub-team-invite-email")?.focus();
+    field?.focus();
     return;
   }
   inviting.value = true;
@@ -133,7 +134,9 @@ async function invite(): Promise<void> {
     await load();
   }
   catch (error) {
-    inviteProblem.value = error instanceof Error ? error.message : "Try again.";
+    const message = error instanceof Error ? error.message : "Try again.";
+    if (email.value.trim() === invitee) inviteProblem.value = message;
+    else toast.show({ title: `${invitee} was not invited. ${message}` });
   }
   inviting.value = false;
 }

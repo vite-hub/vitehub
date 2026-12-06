@@ -63,8 +63,8 @@ function teamLogo(teamName: string, address: string | undefined) {
 const preview = computed(() => teamLogo(cleanName.value, previewAddress.value));
 const saved = computed(() => teamLogo(savedName.value, savedLogo.value || undefined));
 
-watch(savedName, (value, previous) => { if (name.value === previous) name.value = value; });
-watch(savedLogo, (value, previous) => { if (logo.value === previous) logo.value = value; });
+watch(savedName, (value, previous) => { if (!saving.value && name.value === previous) name.value = value; }, { flush: "sync" });
+watch(savedLogo, (value, previous) => { if (!saving.value && logo.value === previous) logo.value = value; }, { flush: "sync" });
 watch(name, () => { nameProblem.value = undefined; saveProblem.value = undefined; });
 watch(logo, () => { logoProblem.value = undefined; saveProblem.value = undefined; });
 watch(logoAddress, (value) => {
@@ -124,10 +124,13 @@ async function save(): Promise<void> {
     ...(nameChanged.value ? { name: cleanName.value } : {}),
     ...(logoChanged.value ? { logoUrl: cleanLogo.value || null } : {}),
   };
+  const submitted = { name: name.value, logo: logo.value };
   saving.value = true;
   try {
     await updateConsoleTeam(current.id, change);
     remember(current.id, change);
+    if (name.value === submitted.name) name.value = savedName.value;
+    if (logo.value === submitted.logo) logo.value = savedLogo.value;
     toast.show({ title: `Team ${[change.name === undefined ? "" : "name", change.logoUrl === undefined ? "" : "logo"].filter(Boolean).join(" and ")} saved` });
   }
   catch (error) {
