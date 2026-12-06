@@ -70,7 +70,7 @@ export default defineHandler(async (event) => {
 })
 ```
 
-The client gets `{ status: 429, message: 'Too many tries. Wait a minute and try again.', data: { code: 'errorTooManyTries' } }` and the `Retry-After` header. A refusal from the native Cloudflare Rate Limiting binding has no `Retry-After` header because the binding does not report when the window ends. `message` and `code` can be runtime values, such as a translated text. They change only the `429`. The `503` of an unavailable limiter keeps its message. For a different status or body, use `checkRateLimit()`.
+The client gets `{ status: 429, message: 'Too many tries. Wait a minute and try again.', data: { code: 'errorTooManyTries' } }` and the `Retry-After` header. A refusal from the Cloudflare Rate Limiting binding of the `cloudflare-binding` driver has no `Retry-After` header because the binding does not report when the window ends. `message` and `code` can be runtime values, such as a translated text. They change only the `429`. The `503` of an unavailable limiter keeps its message. For a different status or body, use `checkRateLimit()`.
 
 An app error handler that builds its own response must copy `error.headers`, or the client gets no `Retry-After`. The evlog Nitro module (`evlog/nitro/v3`, up to 2.35.1) builds a new response for `/api` routes and drops the header.
 
@@ -91,7 +91,7 @@ export default defineEventHandler(async (event) => {
 })
 ```
 
-`reason` is `limited` when the budget is used up, or `unavailable` when the driver failed and `failure` is `deny`. With `failure: 'allow'`, an unavailable driver returns `allowed: true` with `reason: 'unavailable'`. `error` is set when the check cannot run: `RATE_LIMIT_R0013` for a request without a key, and `RATE_LIMIT_R0009` for a missing Cloudflare binding. Invalid options throw. ViteHub discovers `checkRateLimit()` calls like `requireRateLimit()` calls, so the ID and policy must be static, and both share one budget per ID.
+`reason` is `limited` when the budget is used up, or `unavailable` when the driver failed and `failure` is `deny`. With `failure: 'allow'`, an unavailable driver returns `allowed: true` with `reason: 'unavailable'`. `error` is set when the check cannot run: `RATE_LIMIT_R0013` for a request without a key, and `RATE_LIMIT_R0009` for a missing Cloudflare Durable Object or Rate Limiting binding. Invalid options throw. ViteHub discovers `checkRateLimit()` calls like `requireRateLimit()` calls, so the ID and policy must be static, and both share one budget per ID.
 
 ## Give back a request
 
@@ -123,7 +123,7 @@ export default defineHandler(async (event) => {
 
 - The refund credits only the counter that allowed the request. When that window ended or a reset ran before the refund, the request no longer counts, so the refund does nothing.
 - A decision gives back its request once. A second call, a rejected decision, an unavailable decision, and a prerendered request return `unsupported`.
-- The memory and `kv` drivers support it. The Cloudflare binding for `10s` and `1m` windows does not. On Cloudflare, other windows count in KV, so they support it. See [Deploy to Cloudflare](/docs/rate-limit/hosts#deploy-to-cloudflare).
+- The memory, `kv`, and `durable-object` drivers support it. The Rate Limiting binding of the `cloudflare-binding` driver, for `10s` and `1m` windows, does not. See [Deploy to Cloudflare](/docs/rate-limit/hosts#deploy-to-cloudflare).
 - The decision of `limiter.consume({ key })` from a direct limiter has the same `refund()`.
 
 ## Public imports
@@ -136,6 +136,7 @@ export default defineHandler(async (event) => {
 | `createRateLimiter` from `vite-hub/rate-limit` | Build a direct limiter around a custom driver. |
 | `memoryRateLimitDriver` from `vite-hub/rate-limit/drivers/memory` | Fixed windows in one process. |
 | `kvRateLimitDriver` from `vite-hub/rate-limit/drivers/kv` | Fixed windows in a KV store that every process shares, with `kv` from `vite-hub/kv`. |
+| `durableObjectRateLimitDriver` from `vite-hub/rate-limit/drivers/durable-object` | Fixed windows in the `ViteHubRateLimit` Durable Object, one exact counter that every Worker isolate shares. |
 | `cloudflareRateLimitDriver` from `vite-hub/rate-limit/drivers/cloudflare` | Use a Cloudflare Rate Limiting binding directly. |
 | `hubRateLimit` from `@vite-hub/rate-limit/vite` | The plugin that `vitehub({ rateLimit })` adds, for `vitehub()` and library authors. It adds call discovery, runtime setup, and Provider Output. |
 
@@ -179,7 +180,7 @@ With the evlog Nitro module, added through `vitehub({ observability })` or by ha
 | Field | Meaning |
 | --- | --- |
 | `name`, `limit`, `window` | The stable ID and the policy of the Rate Limit. |
-| `driver` | The driver that counted: `memory`, `kv`, or `cloudflare`. |
+| `driver` | The driver that counted: `memory`, `kv`, `durable-object`, or `cloudflare-binding`. |
 | `keySource` | Where the key came from: `option` for the `key` of the call, `client-address` for the client address. The key itself is not on the event, because it can be an IP address or a user id. |
 | `allowed` | `false` when the guard refused the request. `true` when the limiter was unavailable and the policy has `failure: "allow"`. |
 | `reason` | `limited` or `unavailable`. |

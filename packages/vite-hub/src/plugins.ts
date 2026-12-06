@@ -1079,8 +1079,9 @@ function assertNoProviderKey(options: ViteHubOptions): void {
   }
 }
 
-function buildRateLimitDriver(plan: DeploymentPlan, options: ViteHubOptions): { driver: "cloudflare" | "kv" | "memory", memoryFallback?: true } {
+function buildRateLimitDriver(plan: DeploymentPlan, options: ViteHubOptions): { driver?: "cloudflare-binding" | "durable-object" | "kv" | "memory", memoryFallback?: true } {
   const configured = options.rateLimit && options.rateLimit !== true ? options.rateLimit.driver : undefined
+  if (Reflect.get(cloneRecord(options.rateLimit), "driver") === "cloudflare") return {}
   const kvEnabled = options.kv || (options.cache && options.cache !== true && options.cache.driver === "kv")
   if (configured === "kv") {
     if (!kvEnabled) throw viteHubErrorDiagnostics.VITE_HUB_R0144({ message: "[vitehub] rateLimit.driver is \"kv\", but the app has no KV store. Each server process or Worker isolate would count on its own." })
@@ -1467,9 +1468,9 @@ function deploymentPlugins(
   ]
 }
 
-function explicitRateLimitDriver(options: unknown): "cloudflare" | "memory" | undefined {
+function explicitRateLimitDriver(options: unknown): "cloudflare-binding" | "durable-object" | "memory" | undefined {
   const driver = cloneRecord(options).driver
-  return driver === "cloudflare" || driver === "memory" ? driver : undefined
+  return driver === "cloudflare-binding" || driver === "durable-object" || driver === "memory" ? driver : undefined
 }
 
 function usesHostRateLimit(options: ViteHubOptions["rateLimit"]): boolean {

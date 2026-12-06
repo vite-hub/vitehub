@@ -17,14 +17,9 @@ icon: i-lucide-circle-alert
 
 ## Cloudflare limits
 
-The [Cloudflare Rate Limiting binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/) accepts a `period` of 10 or 60 seconds and is best-effort. It counts in each Worker isolate, so calls can pass the limit ([cloudflare/developer-platform#123](https://github.com/cloudflare/developer-platform/issues/123)). A Rate Limit with another window counts in the default KV store. With `rateLimit: { driver: 'kv' }` and a KV store that has a shared atomic `increment`, every window counts in KV, so these errors do not apply. Otherwise a Cloudflare build fails when a policy needs more:
+On Cloudflare, the default `durable-object` driver counts every window in one exact, global counter, so it accepts every valid policy. Each check is one Durable Object request. See [Deploy to Cloudflare](/docs/rate-limit/hosts#deploy-to-cloudflare).
 
-| Policy | Code |
-| --- | --- |
-| `enforcement: 'strict'` with a `10s` or `1m` window | `RATE_LIMIT_R0015` |
-| `window` other than `10s` or `1m`, for example `30s` or `1h`, and the default KV store has no shared atomic `increment`, such as Cloudflare KV | `RATE_LIMIT_R0016` |
-
-The dev server counts in memory, but checks the same policies when the production build uses the binding: `vitehub({ host: 'cloudflare' })` without `rateLimit.driver`, `vitehub({ rateLimit: { driver: 'cloudflare' } })`, or the Cloudflare Nitro preset with no driver set. Then `vite dev` fails to start with the same code, and saving a file with an unsupported policy logs the error. Without a Cloudflare target, the dev server accepts every valid policy.
+With `rateLimit: { driver: 'cloudflare-binding' }`, `10s` and `1m` windows count in the [Cloudflare Rate Limiting binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/). It is best-effort and counts in each Worker isolate, so calls can pass the limit ([cloudflare/developer-platform#123](https://github.com/cloudflare/developer-platform/issues/123)). A policy with `enforcement: 'strict'` and a `10s` or `1m` window then fails the build with `RATE_LIMIT_R0015`. Other windows count in the Durable Object. The dev server counts in memory, but checks the same policies when the production build uses the binding. Then `vite dev` fails to start with the same code, and saving a file with an unsupported policy logs the error.
 
 ## Memory limits
 
@@ -53,7 +48,7 @@ The build reads the policy of each `checkRateLimit()` and `requireRateLimit()` c
 
 | Code | Cause |
 | --- | --- |
-| `RATE_LIMIT_R0009` | The Cloudflare Rate Limiting binding of the policy is not on the request. Deploy the generated Wrangler configuration. |
+| `RATE_LIMIT_R0009` | The `VITEHUB_RATE_LIMIT` Durable Object binding, or the Cloudflare Rate Limiting binding of the policy, is not on the request. Deploy the generated Wrangler configuration. |
 | `RATE_LIMIT_R0010` | `checkRateLimit()` or `requireRateLimit()` has an empty ID. |
 | `RATE_LIMIT_R0011`, `RATE_LIMIT_R0012` | The call has an unknown option, or `key` is an empty string. |
 | `RATE_LIMIT_R0013` | The request has no client address and the call has no `key`. Pass a user or tenant key. |
@@ -66,11 +61,11 @@ The build reads the policy of each `checkRateLimit()` and `requireRateLimit()` c
 | `RATE_LIMIT_R0027` | The policy asks for `enforcement: 'strict'`, and the driver is best-effort. |
 | `RATE_LIMIT_R0028` | The driver does not support the window of the policy. The message lists the windows it supports. |
 | `RATE_LIMIT_R0029` | `createRateLimiter()` has no driver, or its options cannot be read. |
-| `RATE_LIMIT_R0004` to `RATE_LIMIT_R0006` | The Cloudflare driver has no binding, the binding failed, or it returned an invalid result. A failed binding follows the `failure` of the policy. |
+| `RATE_LIMIT_R0004` to `RATE_LIMIT_R0006` | The `cloudflare-binding` driver has no binding, the binding failed, or it returned an invalid result. A failed binding follows the `failure` of the policy. |
 
 ## KV limits
 
-The `kv` driver reads the current counter generation and uses one atomic `increment` for each request. Counter keys include the policy ID, window length, client key, and window start. Cloudflare adds the deployment namespace. A reset advances the generation so in-flight refunds cannot credit the new counter. Previous counters expire by TTL.
+The `kv` driver reads the current counter generation and uses one atomic `increment` for each request. Counter keys include the policy ID, window length, client key, and window start. On Cloudflare, the keys include the deployment namespace. A reset advances the generation so in-flight refunds cannot credit the new counter. Previous counters expire by TTL.
 
 - Rejected requests also increment the counter, so `used` can be larger than `limit`. The manifest says `rejectedAttempts: "counted"`. A rejected request also adds one to `<counter key>:rejected`. Admission and `remaining` subtract the rejected and refunded requests, so a rejection does not hold a slot and a refund still frees one. While a rejected request runs, a request at the same time can count it and be rejected too. When the `:rejected` write fails, the rejected request holds a slot until the window ends.
 - Each instance computes the window start from its own clock. Keep the server clocks in sync, or requests at the end of a window can count in the next one.
