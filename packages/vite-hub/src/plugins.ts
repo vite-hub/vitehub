@@ -71,7 +71,6 @@ import { appOperationsPlugin } from "./app-operations.ts"
 import { setupDevPlugin } from "./setup-dev.ts"
 import { consoleDeploymentEnv, consoleInvocationRootPlugin, consoleVitePlugin, resolveConsoleOptions, type ConsoleOptions } from "./console/vite.ts"
 import { cloudflareExportConditions, type ViteHubHost } from "./deployment.ts"
-import { isStandaloneNodePreset, nameNitroServerEntry, writeCompileCacheEntry } from "./compile-cache.ts"
 import { writeDockerfile, type DockerfileBuild } from "./dockerfile.ts"
 import { resolveSystemdUnit, systemdUnitName, writeSystemdUnit, type SystemdOptions } from "./systemd.ts"
 import { cloudflareCustomDomainConfig, readProjectWranglerConfig } from "./cloudflare-custom-domain.ts"
@@ -969,7 +968,7 @@ function deploymentNitroModule(
   resolvedPlugins: () => readonly unknown[] | undefined,
   realtime: boolean,
 ) {
-  return (nitro: {
+  return async (nitro: {
     hooks: {
       hook: ((name: "compiled", callback: () => Promise<void>) => void)
         & ((name: "build:config", callback: (nitro: unknown, config: { rolldown?: BundlerConfig, rollup?: BundlerConfig }) => void) => void)
@@ -980,8 +979,14 @@ function deploymentNitroModule(
     options: NitroCompatibilityDateOptions & { cloudflare?: { deployConfig?: boolean, nodeCompat?: boolean, wrangler?: unknown }, commands: Record<string, unknown>, dev?: boolean, output: { dir: string, serverDir: string }, preset?: string, rolldownConfig?: { output?: object | object[] }, rollupConfig?: { output?: object | object[] }, rootDir: string }
   }) => {
     if (hostFromNitroPreset(nitro.options.preset) !== plan.host) return
-    const compileCacheEntry = compileCache && !nitro.options.dev && isStandaloneNodePreset(nitro.options.preset)
-    if (compileCacheEntry) nameNitroServerEntry(nitro.options)
+    let writeCompileCacheEntry: typeof import("./compile-cache.ts").writeCompileCacheEntry | undefined
+    if (compileCache && !nitro.options.dev) {
+      const cache = await import("./compile-cache.ts")
+      if (cache.isStandaloneNodePreset(nitro.options.preset)) {
+        cache.nameNitroServerEntry(nitro.options)
+        writeCompileCacheEntry = cache.writeCompileCacheEntry
+      }
+    }
     if (plan.host === "cloudflare") {
       applyCloudflareCompatibilityDate(nitro.options)
       applyCloudflareNodeCompatOptOut(nitro.options.cloudflare ??= {}, nitro.options.rootDir)
@@ -1021,7 +1026,7 @@ function deploymentNitroModule(
         invariant(serverPackages, "denoServerPackagesPlugin() sets the runtime packages when it writes the Deno server bundle")
         await finalizeDenoDeploymentOutput({ deploymentName: identity.name, outputDir, rootDir, serverPackages, ...resolvedBuildConfig() })
       }
-      const wroteCompileCacheEntry = compileCacheEntry && await writeCompileCacheEntry(nitro.options.output.serverDir)
+      const wroteCompileCacheEntry = await writeCompileCacheEntry?.(nitro.options.output.serverDir) ?? false
       const registry = envPlugin()?.api.getServerEnvRegistry()
       const env = mergeDeploymentEnv([...registry ? deploymentEnvEntries(registry) : [], ...contributedEnv()])
       await finalizeDeploymentPlanOutput({ ...(registry || env.length ? { env } : {}), ...(deploy ? { deploy } : {}), envDir: envDir(), identity, outputDir, plan, rootDir, services })
