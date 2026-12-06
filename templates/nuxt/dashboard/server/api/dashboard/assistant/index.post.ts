@@ -1,4 +1,4 @@
-import { defineEventHandler, HTTPError, readValidatedBody } from "nitro/h3"
+import { defineEventHandler, HTTPError, readValidatedBody } from "vite-hub/server"
 import { runAgent } from "vite-hub/agent"
 import { requireAuth } from "vite-hub/auth/server"
 import { kv } from "vite-hub/kv"
