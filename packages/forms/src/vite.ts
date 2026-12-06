@@ -148,7 +148,7 @@ export function renderFormsHandler(forms: readonly DiscoveredForm[], options: Hu
 /**
  * Forms in a ViteHub app: each `server/forms/<name>.ts` that default-exports `defineForm()` gets the route
  * `POST <base>_vitehub/forms/<name>`, and its submissions go to the `vitehub_form_submissions` table of the
- * default Database.
+ * default Database. The table is added only when a form stores submissions.
  */
 export function hubForms(options: HubFormsOptions = {}): Plugin & { vitehub: { databases: (context: { projectRoot?: string, root?: string, rootDir?: string }) => unknown[], operations: OperationContributions } } {
   const imports: FormsImports = { ...defaultImports, ...options.imports }
@@ -163,7 +163,7 @@ export function hubForms(options: HubFormsOptions = {}): Plugin & { vitehub: { d
         : [],
       databases(context) {
         const root = projectRoot ?? context.projectRoot ?? context.rootDir ?? context.root ?? process.cwd()
-        if (!options.database || !usesForms({ projectRoot: root, ...(serverDirs ? { serverDirs } : {}) })) return []
+        if (!options.database || !storingForms(discoverForms(root, serverDirs)).length) return []
         return [{
           definition: { export: "formsSchema", module: imports.database },
           dialect: "sqlite",

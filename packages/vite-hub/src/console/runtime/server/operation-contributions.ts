@@ -7,6 +7,8 @@ import type { AnyOperation, OperationRegistry } from "@vite-hub/internal/operati
 export interface ConsoleOperationContribution {
   /** The export of the contributed module: one operation or a list of them. */
   operations: unknown
+  /** The path of an app operation file, such as `reports/list`, that names an operation without a `name`. */
+  path?: string
   plugin?: string
 }
 
@@ -29,7 +31,7 @@ let builtin: OperationRegistry | undefined
 export function installConsoleOperations(contributed: readonly ConsoleOperationContribution[] = [], options: { invoke?: boolean } = {}): OperationRegistry {
   const heldBack = new Set<string>()
   const installed = contributed.map(entry => ({
-    operations: operationsOf(entry.operations).filter((operation) => {
+    operations: operationsOf(entry.operations, entry.path).filter((operation) => {
       if (!operation.invoke || options.invoke !== false) return true
       heldBack.add(operation.name)
       return false

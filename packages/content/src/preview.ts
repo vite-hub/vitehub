@@ -565,6 +565,17 @@ export function createContentPreview(options: { enabled: boolean, draftDigest?: 
   }
   frames.set(preview, {
     tagFor,
+    async render(ref, callback) {
+      if (ref === "published") return await scope.run({ published: true }, callback)
+      requireEnabled("render")
+      const grant = previewGrant.issue(Number.POSITIVE_INFINITY)
+      try {
+        return privateResponse(await scope.run({ grant }, callback))
+      }
+      finally {
+        previewGrant.consume(grant)
+      }
+    },
     published() {
       const state = scope.getStore()
       return state !== undefined && "published" in state
@@ -593,6 +604,7 @@ interface ContentPreviewFrameForm {
 
 interface ContentPreviewFrames {
   tagFor(collection: string, id: string): Promise<string | undefined>
+  render(ref: RenderRef, callback: () => unknown): Promise<unknown>
   published(): boolean
   run<TResult>(form: ContentPreviewFrameForm, callback: () => TResult | Promise<TResult>, ifNoneMatch: string | null): Promise<{ result: Awaited<TResult> | Response, tag?: string } | undefined>
 }
@@ -612,6 +624,21 @@ function matchesTag(ifNoneMatch: string, tag: string): boolean {
 }
 
 const frames = new WeakMap<ContentPreview, ContentPreviewFrames>()
+
+type RenderRef = "draft" | "published"
+const renderRequests = new WeakMap<object, RenderRef>()
+
+/** Bind the selected ref to this in-process request object. No credential goes on the wire. */
+export async function dispatchContentRender<T>(request: Request, ref: RenderRef, dispatch: (request: Request) => Promise<T>): Promise<T | undefined> {
+  renderRequests.set(request, ref)
+  try {
+    const result = await dispatch(request)
+    if (!renderRequests.has(request)) return result
+  }
+  finally {
+    renderRequests.delete(request)
+  }
+}
 
 export async function contentPreviewDraftTag(preview: ContentPreview, collection: string, id: string): Promise<string | undefined> {
   return await frames.get(preview)?.tagFor(collection, id)
@@ -913,6 +940,18 @@ export function defineContentPreviewPlugin(content: ContentPreviewHost | Content
     if (nitroApp.fetch instanceof Function) {
       const fetch = nitroApp.fetch
       nitroApp.fetch = (request: unknown, ...rest: unknown[]) => {
+        if (isObjectOrFunction(request)) {
+          const ref = renderRequests.get(request)
+          if (ref) {
+            const next = () => Reflect.apply(fetch, nitroApp, [request, ...rest])
+            return withPreview(() => undefined, (preview) => {
+              const frame = frames.get(preview)
+              if (!frame) return
+              renderRequests.delete(request)
+              return frame.render(ref, next)
+            })
+          }
+        }
         const url = request instanceof Request && String(request.method).toUpperCase() === "POST" ? frameUrl(request.url, request.headers, secureRequest(request)) : undefined
         if (!(request instanceof Request) || !isFrameRequest(request.method, url)) {
           return scoped(request, () => Reflect.apply(fetch, nitroApp, [request, ...rest]))
