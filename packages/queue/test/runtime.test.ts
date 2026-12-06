@@ -1,4 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks"
+import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { runInNewContext } from "node:vm"
 
 import { clearActiveCloudflareEnv, getActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
@@ -1040,6 +1043,26 @@ describe("vercel provider", () => {
     const response = await client.callback(async () => {}, {})(new Request("https://example.com"))
     expect(response).toBeInstanceOf(Response)
     expect(handleCallback).toHaveBeenCalledTimes(1)
+  })
+
+  it("sends with the OIDC token of VERCEL_OIDC_TOKEN_FILE in a Vercel Daemon", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "vitehub-queue-oidc-"))
+    const tokenFile = join(directory, "token")
+    await writeFile(tokenFile, "first-token\n")
+    vi.stubEnv("VERCEL_OIDC_TOKEN_FILE", tokenFile)
+    try {
+      const client = await createVercelQueueClient({ driver: "vercel", region: "iad1", topic: "topic--77656c636f6d65" })
+      await client.send({ email: "ava@example.com" })
+      expect(vercelQueueMock.options).toEqual({ region: "iad1", token: "first-token" })
+      await writeFile(tokenFile, "second-token\n")
+      await client.send({ email: "ava@example.com" })
+      expect(vercelQueueMock.options).toEqual({ region: "iad1", token: "second-token" })
+      expect(vercelQueueMock.send).toHaveBeenCalledTimes(2)
+    }
+    finally {
+      vi.unstubAllEnvs()
+      await rm(directory, { force: true, recursive: true })
+    }
   })
 
   it("sends Vercel batches through sendBatch with an idempotency key on every job", async () => {
