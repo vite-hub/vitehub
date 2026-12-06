@@ -1,6 +1,9 @@
+/* Auth writes only the selected identity's fields. Evlog's context snapshot shares
+ * nested records, so Auth can remove its previous fields when set() cannot. */
 import { AsyncLocalStorage } from "node:async_hooks"
 import { createLogger } from "better-auth"
 import { createAuthMiddleware, getOAuthState, isAPIError } from "better-auth/api"
+import { isRecord } from "@vite-hub/internal/object"
 import { requestLog } from "@vite-hub/internal/runtime/request-log"
 
 import type { BetterAuthOptions, BetterAuthPlugin, GenericEndpointContext } from "better-auth"
@@ -24,6 +27,46 @@ export interface AuthRequestOutcome {
 const authHandlerEvent = new AsyncLocalStorage<ViteHubContext>()
 
 const recorded = new WeakSet<object>()
+
+const identityPriority = { session: 0, agent: 1, roleCheck: 2 } as const
+type IdentitySource = keyof typeof identityPriority
+
+interface RequestIdentity {
+  id: string
+  role?: string
+  impersonatedBy?: string
+}
+
+const requestIdentities = new WeakMap<RequestLog, { source: IdentitySource, identity?: RequestIdentity }>()
+
+/** Record the verified identity, preferring the session actually used by a route role check. */
+export function setAuthRequestIdentity(input: object, source: IdentitySource, user?: { id: string, role?: unknown }, actor?: unknown): void {
+  const log = requestLog(input)
+  if (!log) return
+  const previous = requestIdentities.get(log)
+  if (previous && (identityPriority[previous.source] > identityPriority[source] || (previous.source === source && source !== "roleCheck"))) return
+  const role = typeof user?.role === "string" ? user.role : undefined
+  const impersonatedBy = user && typeof actor === "string" ? actor : undefined
+
+  if (previous?.identity && "getContext" in log && typeof log.getContext === "function") {
+    const context: unknown = log.getContext()
+    if (isRecord(context)) {
+      clearAuthField(context.user, "id", previous.identity.id, user?.id)
+      clearAuthField(context.user, "role", previous.identity.role, role)
+      clearAuthField(context.session, "impersonatedBy", previous.identity.impersonatedBy, impersonatedBy)
+    }
+  }
+
+  requestIdentities.set(log, { source, identity: user && { id: user.id, role, impersonatedBy } })
+  if (user) log.set({
+    user: { id: user.id, ...(role !== undefined ? { role } : {}) },
+    ...(impersonatedBy !== undefined ? { session: { impersonatedBy } } : {}),
+  })
+}
+
+function clearAuthField(record: unknown, key: string, previous: string | undefined, next: string | undefined): void {
+  if (next === undefined && previous !== undefined && isRecord(record) && record[key] === previous) delete record[key]
+}
 
 /** Run a Better Auth handler with the request event that endpoints, hooks, and the logger get. */
 export function runWithAuthEvent<T>(event: ViteHubContext, run: () => T): T {

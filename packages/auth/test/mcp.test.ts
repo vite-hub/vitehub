@@ -2,17 +2,18 @@ import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto"
 import { DatabaseSync } from "node:sqlite"
 
 import { oauthProvider } from "@better-auth/oauth-provider"
-import { bearer, jwt } from "better-auth/plugins"
+import { admin, bearer, jwt } from "better-auth/plugins"
+import { createRequestLogger, initLogger } from "evlog"
 import * as v from "valibot"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { defineAuth } from "../src/index.ts"
 import { deleteUnusedMcpClients, mcpOAuth, mcpTokenInvalidReasons, serveMcpOAuthDiscovery, verifyMcpRequest } from "../src/mcp.ts"
-import { createAuthForRequest, requireCaller } from "../src/internal/server.ts"
+import { createAuthForRequest, requireAuthAccessRoutes, requireCaller } from "../src/internal/server.ts"
 
 import type { BetterAuthPlugin } from "better-auth"
 
-import type { AuthAccessPolicy } from "../src/index.ts"
+import type { AuthAccessConfiguration, AuthAccessPolicy } from "../src/index.ts"
 import type { McpOAuthAuth, McpOAuthOptions, McpTokenInvalidReason } from "../src/mcp.ts"
 
 const app = "https://app.example.com"
@@ -25,7 +26,7 @@ afterEach(() => {
   for (const database of databases.splice(0)) database.close()
 })
 
-async function setup(options: Partial<McpOAuthOptions> = {}, rateLimit = false, policy?: AuthAccessPolicy, trustedProxyHeaders = false, plugins: BetterAuthPlugin[] = mcpOAuth({ loginPage: "/oauth", resource, ...options })) {
+async function setup(options: Partial<McpOAuthOptions> = {}, rateLimit = false, policy?: AuthAccessPolicy, trustedProxyHeaders = false, plugins: BetterAuthPlugin[] = mcpOAuth({ loginPage: "/oauth", resource, ...options }), routes?: AuthAccessConfiguration["routes"]) {
   const database = new DatabaseSync(":memory:")
   databases.push(database)
   const definition = defineAuth(() => ({
@@ -35,7 +36,7 @@ async function setup(options: Partial<McpOAuthOptions> = {}, rateLimit = false, 
     emailAndPassword: { enabled: true },
     plugins,
     ...(rateLimit ? { rateLimit: { enabled: true } } : {}),
-    ...(policy ? { access: { policy } } : {}),
+    ...(policy || routes ? { access: { policy, routes } } : {}),
     secret: "test-secret-at-least-32-bytes-long",
     user: { additionalFields: {
       internalNote: { type: "string", defaultValue: "private", input: false, returned: false },
@@ -455,6 +456,28 @@ describe("requireCaller", () => {
 
     expect(caller?.kind).toBe("agent")
     expect(log.set.mock.calls).toEqual([[{ user: { id: caller?.user.id } }]])
+  })
+
+  it.each([false, true])("keeps role-checked session attribution with an Agent token (Agent first: %s)", async (agentFirst) => {
+    const auth = await setup({}, false, undefined, false, [admin(), ...mcpOAuth({ loginPage: "/oauth", resource })], [{ route: "/api/notes", role: "admin" }])
+    const { accessToken } = await signInAgent(auth)
+    const browser = await auth.post("/sign-up/email", { email: "browser@example.com", name: "Browser", password: "test-password-123" })
+    expect(browser.status).toBe(200)
+    const { user } = v.parse(v.object({ user: v.object({ id: v.string() }) }), await browser.json())
+    auth.database.prepare("UPDATE user SET role = 'admin' WHERE id = ?").run(user.id)
+    auth.database.prepare("UPDATE session SET impersonatedBy = 'operator' WHERE userId = ?").run(user.id)
+    const cookie = browser.headers.getSetCookie().map(value => value.split(";")[0]).join("; ")
+    initLogger({ silent: true })
+    const log = createRequestLogger()
+    const request = Object.assign(apiRequest({ authorization: `Bearer ${accessToken}`, cookie }), { context: { log } })
+    const checkRole = () => requireAuthAccessRoutes(request, [0], auth.definition)
+    if (!agentFirst) await expect(checkRole()).resolves.toBeUndefined()
+    const [error, caller] = await requireCaller(request, auth.definition)
+    expect(error).toBeUndefined()
+    expect(caller).toMatchObject({ kind: "agent", user: { email: "ada@example.com" } })
+    expect(caller?.user.id).not.toBe(user.id)
+    if (agentFirst) await expect(checkRole()).resolves.toBeUndefined()
+    expect(log.emit()).toMatchObject({ user: { id: user.id, role: "admin" }, session: { impersonatedBy: "operator" } })
   })
 
   it.each([true, false])("uses the forwarded origin only with trustedProxyHeaders=%s", async (trusted) => {
