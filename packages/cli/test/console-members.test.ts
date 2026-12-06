@@ -39,7 +39,8 @@ describe("vitehub members and invitations", () => {
     expect(byEmail.stdout).toContain("https://console.example.com/invite/i1")
 
     const byGitHub = await runSetup(["invitations", "create", "--github", "octocat", "--json"], home, env(home), { fetch: console.fetch })
-    expect(byGitHub.json).toMatchObject({ created: true, invitation: { email: "octocat@example.com", role: "member" } })
+    expect(byGitHub.json).toMatchObject({ created: true, invitation: { invitee: "@octocat", role: "member" } })
+    expect(byGitHub.stdout).not.toContain("octocat@")
 
     const unknown = await runSetup(["invitations", "create", "--github", "ghost"], home, env(home), { fetch: console.fetch })
     expect(unknown.exitCode).toBe(1)

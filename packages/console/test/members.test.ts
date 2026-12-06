@@ -106,8 +106,40 @@ describe("the member and invitation operations", () => {
       }
     })
 
+    const keyOf = (accountWide: boolean, person: Person, teamId: string, roles: string[], projectIds: string[] | null = null) =>
+      ({ accountWide, expiresAt: Date.now() + 1000, keyId: "k1", projectIds, roles, teamId, teamName: "Acme", user: { email: `${person}@example.com`, id: person, name: person } })
+    const withKey = (name: string, input: Record<string, unknown>, key: ReturnType<typeof keyOf>) => refusal(runConsoleOperation(name, input, { identity: { key }, origin, surface: "cli" }))
+
+    it("a key made in the Console reads its team but writes nothing and reaches no other team", async () => {
+      const bound = keyOf(false, "owner", "t1", ["owner"])
+      expect(await withKey("members.list", {}, bound)).toBeUndefined()
+      expect(await withKey("invitations.list", {}, bound)).toBeUndefined()
+      for (const [name, input] of [
+        ["members.update", { id: "m-member", role: "admin" }],
+        ["members.remove", { confirm: true, id: "m-member" }],
+        ["invitations.create", { email: "new@example.com" }],
+        ["invitations.resend", { id: "x" }],
+        ["invitations.cancel", { confirm: true, id: "x" }],
+      ] as const) {
+        const problem = await withKey(name, input, bound)
+        expect(problem, name).toMatchObject({ code: "CONSOLE_MEMBER_FORBIDDEN", status: 403 })
+        expect(problem?.fix, name).toContain("vitehub login")
+      }
+      const id = await invite("owner@example.com")
+      const outsider = keyOf(false, "outsider", "t2", ["owner"])
+      expect((await withKey("invitations.mine", {}, outsider))?.status).toBe(403)
+      expect((await withKey("invitations.accept", { id }, outsider))?.status).toBe(403)
+    })
+
+    it("an account-wide key writes and reads invitations like its person", async () => {
+      const wide = keyOf(true, "owner", "t1", ["owner"])
+      expect(await withKey("invitations.create", { email: "new@example.com" }, wide)).toBeUndefined()
+      expect(await withKey("invitations.mine", {}, keyOf(true, "invitee", "t2", []))).toBeUndefined()
+      expect((await withKey("members.update", { id: "m-member", role: "admin" }, keyOf(true, "owner", "t1", ["owner"], ["p1"])))?.status).toBe(403)
+    })
+
     it("a key for some projects manages no members", async () => {
-      const key = { accountWide: false, expiresAt: Date.now() + 1000, keyId: "k1", projectIds: ["p1"], roles: ["owner"], teamId: "t1", teamName: "Acme", user: { email: "owner@example.com", id: "owner", name: "owner" } }
+      const key = keyOf(false, "owner", "t1", ["owner"], ["p1"])
       const problem = await refusal(runConsoleOperation("members.update", { id: "m-member", role: "admin" }, { identity: { key }, origin, surface: "cli" }))
       expect(problem?.status).toBe(403)
       expect((await refusal(runConsoleOperation("invitations.accept", { id: "x" }, { identity: { key }, origin, surface: "cli" })))?.status).toBe(403)
@@ -142,8 +174,8 @@ describe("the member and invitation operations", () => {
 
   describe("invitations", () => {
     it("creates by email, returns the link, and renews a pending one", async () => {
-      const first = await run("invitations.create", { email: "Eve@Example.com", role: "admin" }, "admin") as { created: boolean, invitation: { id: string, email: string, link: string, role: string } }
-      expect(first).toMatchObject({ created: true, invitation: { email: "eve@example.com", role: "admin" } })
+      const first = await run("invitations.create", { email: "Eve@Example.com", role: "admin" }, "admin") as { created: boolean, invitation: { id: string, invitee: string, link: string, role: string } }
+      expect(first).toMatchObject({ created: true, invitation: { invitee: "eve@example.com", role: "admin" } })
       expect(first.invitation.link).toBe(`${origin}/invite/${first.invitation.id}`)
       const again = await run("invitations.create", { email: "eve@example.com" }, "admin") as { created: boolean, invitation: { id: string, role: string } }
       expect(again).toMatchObject({ created: false, invitation: { id: first.invitation.id, role: "member" } })
@@ -160,8 +192,32 @@ describe("the member and invitation operations", () => {
 
     it("resolves a GitHub login to the Console account that signed in with it", async () => {
       stubGitHub({ invitee: 583231 })
-      const result = await run("invitations.create", { github: "@Invitee" }, "owner") as { invitation: { email: string } }
-      expect(result.invitation.email).toBe("invitee@example.com")
+      const result = await run("invitations.create", { github: "@Invitee" }, "owner")
+      expect(result).toMatchObject({ created: true, invitation: { invitee: "@invitee" } })
+      expect(JSON.stringify(result)).not.toContain("invitee@example.com")
+      const [stored] = await db().select().from(invitation)
+      expect(stored?.email).toBe("invitee@example.com")
+      const listed = await run("invitations.list", {}, "admin")
+      expect(listed).toMatchObject({ invitations: [{ invitee: "@invitee" }] })
+      expect(JSON.stringify(listed)).not.toContain("invitee@example.com")
+    })
+
+    it("does not name the email of a GitHub login when the person is already a member or has a pending invitation", async () => {
+      stubGitHub({ invitee: 583231 })
+      await db().insert(invitation).values({ createdAt: new Date(), email: "invitee@example.com", expiresAt: new Date(Date.now() + 3_600_000), id: "i-typed", inviterId: "owner", organizationId: "t1", role: "member", status: "pending" })
+      const renewed = await run("invitations.create", { github: "invitee" }, "admin")
+      expect(renewed).toMatchObject({ created: false, invitation: { invitee: "@invitee" } })
+      expect(JSON.stringify(renewed)).not.toContain("invitee@example.com")
+      await db().insert(member).values({ createdAt: new Date(), id: "m-invitee", organizationId: "t1", role: "member", userId: "invitee" })
+      const known = await refusal(run("invitations.create", { github: "invitee" }, "admin"))
+      expect(known?.code).toBe("CONSOLE_INVITATION_MEMBER")
+      expect(known?.message).not.toContain("invitee@example.com")
+    })
+
+    it("lets the invited person accept an invitation made from a GitHub login", async () => {
+      stubGitHub({ invitee: 583231 })
+      const { invitation: created } = await run("invitations.create", { github: "invitee" }, "owner") as { invitation: { id: string } }
+      expect(await run("invitations.accept", { id: created.id }, "invitee")).toMatchObject({ member: { userId: "invitee" } })
     })
 
     it("tells the caller to pass an email when nobody with that GitHub login signed in", async () => {

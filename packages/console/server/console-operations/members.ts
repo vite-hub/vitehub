@@ -34,6 +34,17 @@ function manager(caller: ConsoleMember, what: string): { owner: boolean } {
   return { owner }
 }
 
+function requireAccountAccess(identity: ConsoleOperationIdentity, what: string): void {
+  if ("key" in identity && !identity.key.accountWide) {
+    throw problem(403, "CONSOLE_MEMBER_FORBIDDEN", `An API key that you made in the Console acts only on its own team and cannot ${what}.`, "Run `vitehub login` to get an account-wide key, or use the MCP.")
+  }
+}
+
+function writer(caller: ConsoleMember, identity: ConsoleOperationIdentity, what: string): { owner: boolean } {
+  requireAccountAccess(identity, what)
+  return manager(caller, what)
+}
+
 function memberEntry(row: { id: string, userId: string, role: string, createdAt: Date, name: string, email: string }): ConsoleMemberEntry {
   return { createdAt: row.createdAt.toISOString(), email: isPasskeyEmail(row.email) ? null : row.email, id: row.id, name: row.name, role: row.role, userId: row.userId }
 }
@@ -52,8 +63,15 @@ async function ownerCount(teamId: string): Promise<number> {
   return rows.filter(row => rolesOf(row.role).includes("owner")).length
 }
 
+const githubInvitationId = /^gh\.([a-z\d-]+)\./u
+
+function inviteeOf(row: { id: string, email: string }): string {
+  const login = githubInvitationId.exec(row.id)?.[1]
+  return login ? `@${login}` : row.email
+}
+
 function invitationEntry(row: { id: string, organizationId: string, email: string, role: string | null, status: string, expiresAt: Date }, origin: string): ConsoleInvitation {
-  return { email: row.email, expiresAt: row.expiresAt.toISOString(), id: row.id, link: `${origin}/invite/${encodeURIComponent(row.id)}`, role: row.role ?? "member", status: row.status, teamId: row.organizationId }
+  return { invitee: inviteeOf(row), expiresAt: row.expiresAt.toISOString(), id: row.id, link: `${origin}/invite/${encodeURIComponent(row.id)}`, role: row.role ?? "member", status: row.status, teamId: row.organizationId }
 }
 
 async function findInvitation(teamId: string, id: string, origin: string): Promise<ConsoleInvitation> {
@@ -68,6 +86,7 @@ function requireOwnerFor(role: string, owner: boolean, what: string): void {
 
 function personId(identity: ConsoleOperationIdentity): string {
   if ("key" in identity) {
+    requireAccountAccess(identity, "read or accept invitations")
     if (identity.key.projectIds) throw problem(403, "CONSOLE_MEMBER_FORBIDDEN", "An API key for some projects cannot read or accept invitations.")
     return identity.key.user.id
   }
@@ -95,15 +114,16 @@ async function githubEmail(login: string): Promise<string> {
   return linked.email.toLowerCase()
 }
 
-async function invitationEmail(input: { email?: string | undefined, github?: string | undefined }): Promise<string> {
+async function invitationEmail(input: { email?: string | undefined, github?: string | undefined }): Promise<{ email: string, invitee: string, id: string }> {
   const email = input.email?.trim().toLowerCase()
   const github = input.github?.trim().replace(/^@/u, "")
   if ((email === undefined || email === "") === (github === undefined || github === "")) throw problem(400, "CONSOLE_INVITATION_INVALID", "Pass the email or the GitHub login of the person to invite, not both and not neither.")
   if (email) {
     if (!emailPattern.test(email) || isPasskeyEmail(email)) throw problem(400, "CONSOLE_INVITATION_INVALID", `${email} is not an email address that can accept an invitation.`)
-    return email
+    return { email, id: crypto.randomUUID(), invitee: email }
   }
-  return githubEmail(github ?? "")
+  const login = (github ?? "").toLowerCase()
+  return { email: await githubEmail(login), id: `gh.${login}.${crypto.randomUUID()}`, invitee: `@${login}` }
 }
 
 export const membersHandlers: ConsoleOperationGroup<"invitations" | "members"> = {
@@ -113,9 +133,9 @@ export const membersHandlers: ConsoleOperationGroup<"invitations" | "members"> =
       .where(eq(member.organizationId, teamId)).orderBy(member.createdAt, member.id)
     return { members: rows.map(memberEntry), team }
   },
-  "members.update": async ({ id, role }, { member: callerOf }) => {
+  "members.update": async ({ id, role }, { identity, member: callerOf }) => {
     const caller = await callerOf()
-    const { owner } = manager(caller, "change roles")
+    const { owner } = writer(caller, identity, "change roles")
     const target = await findMember(caller.teamId, id)
     requireOwnerFor(target.role, owner, "change an owner")
     requireOwnerFor(role, owner, "make an owner")
@@ -125,9 +145,9 @@ export const membersHandlers: ConsoleOperationGroup<"invitations" | "members"> =
     await db().update(member).set({ role }).where(and(eq(member.organizationId, caller.teamId), eq(member.id, id)))
     return { member: { ...target, role } }
   },
-  "members.remove": async ({ id }, { member: callerOf }) => {
+  "members.remove": async ({ id }, { identity, member: callerOf }) => {
     const caller = await callerOf()
-    const { owner } = manager(caller, "remove members")
+    const { owner } = writer(caller, identity, "remove members")
     const target = await findMember(caller.teamId, id)
     requireOwnerFor(target.role, owner, "remove an owner")
     if (rolesOf(target.role).includes("owner") && await ownerCount(caller.teamId) <= 1) {
@@ -145,43 +165,43 @@ export const membersHandlers: ConsoleOperationGroup<"invitations" | "members"> =
       .orderBy(invitation.createdAt)
     return { invitations: rows.map(row => invitationEntry(row, origin)), team: caller.team }
   },
-  "invitations.create": async (input, { member: callerOf, origin }) => {
+  "invitations.create": async (input, { identity, member: callerOf, origin }) => {
     const caller = await callerOf()
-    const { owner } = manager(caller, "invite people")
+    const { owner } = writer(caller, identity, "invite people")
     requireOwnerFor(input.role, owner, "invite an owner")
-    const email = await invitationEmail(input)
+    const { email, id: invitationId, invitee } = await invitationEmail(input)
     const [existing] = await db().select({ id: member.id }).from(member).innerJoin(user, eq(user.id, member.userId))
       .where(and(eq(member.organizationId, caller.teamId), sql`lower(${user.email}) = ${email}`)).limit(1)
-    if (existing) throw problem(409, "CONSOLE_INVITATION_MEMBER", `${email} is already a member of the team.`)
+    if (existing) throw problem(409, "CONSOLE_INVITATION_MEMBER", `${invitee} is already a member of the team.`)
     const expiresAt = new Date(Date.now() + invitationLifetime)
     const [pending] = await db().select().from(invitation)
       .where(and(eq(invitation.organizationId, caller.teamId), eq(invitation.status, "pending"), gt(invitation.expiresAt, new Date()), sql`lower(${invitation.email}) = ${email}`)).limit(1)
     if (pending) {
       requireOwnerFor(pending.role ?? "member", owner, "change an invitation for an owner")
       await db().update(invitation).set({ expiresAt, role: input.role }).where(eq(invitation.id, pending.id))
-      const renewed = invitationEntry({ ...pending, expiresAt, role: input.role }, origin)
-      return { created: false, invitation: renewed, next: `${email} already had a pending invitation. Send them ${renewed.link}. The Console sends no email.` }
+      const renewed = { ...invitationEntry({ ...pending, expiresAt, role: input.role }, origin), invitee }
+      return { created: false, invitation: renewed, next: `${invitee} already had a pending invitation. Send them ${renewed.link}. The Console sends no email.` }
     }
     const [{ total = 0 } = {}] = await db().select({ total: count() }).from(invitation).where(and(eq(invitation.organizationId, caller.teamId), eq(invitation.status, "pending"), gt(invitation.expiresAt, new Date())))
     if (total >= invitationLimit) throw problem(403, "CONSOLE_INVITATION_LIMIT", `The team has ${invitationLimit} pending invitations.`, "Cancel an invitation first.")
-    const row = { createdAt: new Date(), email, expiresAt, id: crypto.randomUUID(), inviterId: caller.user.id, organizationId: caller.teamId, role: input.role, status: "pending" }
+    const row = { createdAt: new Date(), email, expiresAt, id: invitationId, inviterId: caller.user.id, organizationId: caller.teamId, role: input.role, status: "pending" }
     await db().insert(invitation).values(row)
     const created = invitationEntry(row, origin)
-    return { created: true, invitation: created, next: `Send ${email} the link ${created.link}. They sign in with that email and accept. The Console sends no email.` }
+    return { created: true, invitation: created, next: `Send ${invitee} the link ${created.link}. They sign in with that email and accept. The Console sends no email.` }
   },
-  "invitations.resend": async ({ id }, { member: callerOf, origin }) => {
+  "invitations.resend": async ({ id }, { identity, member: callerOf, origin }) => {
     const caller = await callerOf()
-    const { owner } = manager(caller, "resend invitations")
+    const { owner } = writer(caller, identity, "resend invitations")
     const found = await findInvitation(caller.teamId, id, origin)
     requireOwnerFor(found.role, owner, "resend an invitation for an owner")
     const expiresAt = new Date(Date.now() + invitationLifetime)
     await db().update(invitation).set({ expiresAt }).where(eq(invitation.id, id))
     const renewed = { ...found, expiresAt: expiresAt.toISOString() }
-    return { invitation: renewed, next: `Send ${found.email} the link ${renewed.link}. The Console sends no email.` }
+    return { invitation: renewed, next: `Send ${found.invitee} the link ${renewed.link}. The Console sends no email.` }
   },
-  "invitations.cancel": async ({ id }, { member: callerOf, origin }) => {
+  "invitations.cancel": async ({ id }, { identity, member: callerOf, origin }) => {
     const caller = await callerOf()
-    manager(caller, "cancel invitations")
+    writer(caller, identity, "cancel invitations")
     const found = await findInvitation(caller.teamId, id, origin)
     await db().update(invitation).set({ status: "canceled" }).where(eq(invitation.id, id))
     return { canceled: id, invitation: { ...found, status: "canceled" } }

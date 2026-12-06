@@ -3,7 +3,7 @@ import { failure, ok } from "./context.ts"
 import type { FakeGroup } from "./context.ts"
 
 interface FakeMember { id: string, userId: string, name: string, email: string | null, role: string, createdAt: string }
-interface FakeInvitation { id: string, teamId: string, email: string, role: string, status: string, expiresAt: string, link: string }
+interface FakeInvitation { id: string, teamId: string, invitee: string, role: string, status: string, expiresAt: string, link: string }
 
 export function fakeMembers(): FakeGroup<{ invitations: FakeInvitation[], members: FakeMember[] }> {
   const members: FakeMember[] = [
@@ -12,7 +12,7 @@ export function fakeMembers(): FakeGroup<{ invitations: FakeInvitation[], member
   ]
   const invitations: FakeInvitation[] = []
   const forbidden = (what: string) => failure(403, "CONSOLE_MEMBER_FORBIDDEN", `Only owners and admins of the team ${what}.`)
-  const invite = (origin: string, email: string, role: string): FakeInvitation => ({ email, expiresAt: "2026-01-03T00:00:00.000Z", id: `i${invitations.length + 1}`, link: `${origin}/invite/i${invitations.length + 1}`, role, status: "pending", teamId: "t1" })
+  const invite = (origin: string, invitee: string, role: string): FakeInvitation => ({ expiresAt: "2026-01-03T00:00:00.000Z", id: `i${invitations.length + 1}`, link: `${origin}/invite/i${invitations.length + 1}`, role, invitee, status: "pending", teamId: "t1" })
   return {
     handlers: {
       "members.list": ({ role, team }) => ok({ members, team: { ...team, role } }),
@@ -35,15 +35,15 @@ export function fakeMembers(): FakeGroup<{ invitations: FakeInvitation[], member
       "invitations.create": ({ body, origin, role }) => {
         if (role === "member") return forbidden("invite people")
         if (body.github === "ghost") return failure(404, "CONSOLE_GITHUB_USER_UNKNOWN", "Nobody with the GitHub login ghost has signed in to this Console with GitHub.")
-        const email = body.github === "octocat" ? "octocat@example.com" : String(body.email)
-        const created = invite(origin, email, String(body.role ?? "member"))
+        const invitee = body.github === "octocat" ? "@octocat" : String(body.email)
+        const created = invite(origin, invitee, String(body.role ?? "member"))
         invitations.push(created)
-        return ok({ created: true, invitation: created, next: `Send ${email} the link ${created.link}. The Console sends no email.` })
+        return ok({ created: true, invitation: created, next: `Send ${invitee} the link ${created.link}. The Console sends no email.` })
       },
       "invitations.resend": ({ body, role }) => {
         if (role === "member") return forbidden("resend invitations")
         const found = invitations.find(item => item.id === body.id && item.status === "pending")
-        return found ? ok({ invitation: found, next: `Send ${found.email} the link ${found.link}. The Console sends no email.` }) : failure(404, "CONSOLE_INVITATION_NOT_FOUND", "The team has no pending invitation with this id.")
+        return found ? ok({ invitation: found, next: `Send ${found.invitee} the link ${found.link}. The Console sends no email.` }) : failure(404, "CONSOLE_INVITATION_NOT_FOUND", "The team has no pending invitation with this id.")
       },
       "invitations.cancel": ({ body, role }) => {
         if (role === "member") return forbidden("cancel invitations")
@@ -53,9 +53,9 @@ export function fakeMembers(): FakeGroup<{ invitations: FakeInvitation[], member
         found.status = "canceled"
         return ok({ canceled: found.id, invitation: found })
       },
-      "invitations.mine": () => ok({ invitations: [{ email: "ada@example.com", expiresAt: "2026-01-03T00:00:00.000Z", id: "i9", link: "https://console.example.com/invite/i9", role: "admin", status: "pending", teamId: "t2", teamName: "Beta" }] }),
+      "invitations.mine": () => ok({ invitations: [{ expiresAt: "2026-01-03T00:00:00.000Z", id: "i9", invitee: "ada@example.com", link: "https://console.example.com/invite/i9", role: "admin", status: "pending", teamId: "t2", teamName: "Beta" }] }),
       "invitations.accept": ({ body }) => body.id === "i9"
-        ? ok({ invitation: { email: "ada@example.com", expiresAt: "2026-01-03T00:00:00.000Z", id: "i9", link: "https://console.example.com/invite/i9", role: "admin", status: "accepted", teamId: "t2" }, member: { ...members[0]!, role: "admin" }, team: { id: "t2", name: "Beta" } })
+        ? ok({ invitation: { expiresAt: "2026-01-03T00:00:00.000Z", id: "i9", invitee: "ada@example.com", link: "https://console.example.com/invite/i9", role: "admin", status: "accepted", teamId: "t2" }, member: { ...members[0]!, role: "admin" }, team: { id: "t2", name: "Beta" } })
         : failure(404, "CONSOLE_INVITATION_NOT_FOUND", "There is no pending invitation with this id, or it expired."),
     },
     state: { invitations, members },

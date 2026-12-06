@@ -18,7 +18,8 @@ export interface ConsoleMemberEntry {
 export interface ConsoleInvitation {
   id: string
   teamId: string
-  email: string
+  /** The invited email, or `@login` for an invitation made from a GitHub login: the Console never shows the email behind a login. */
+  invitee: string
   role: string
   status: string
   expiresAt: string
@@ -70,7 +71,7 @@ export const membersRemove = defineConsoleOperation<{ removed: string, member: C
 export const invitationsList = defineConsoleOperation<{ invitations: ConsoleInvitation[], team: { id: string, name: string, role: string } }>()({
   name: "invitations.list",
   kind: "read",
-  description: "List the pending invitations of a team, each with its id, email, role, expiry, and the link that the invited person opens to accept. Only owners and admins may list.",
+  description: "List the pending invitations of a team, each with its id, invitee (an email, or @login when it was made from a GitHub login), role, expiry, and the link that the invited person opens to accept. Only owners and admins may list.",
   input: v.object({ team: teamInput }),
   mcp: { name: "list_invitations", title: "List invitations", idempotent: true },
   cli: { namespace: "invitations", command: "list" },
@@ -79,7 +80,7 @@ export const invitationsList = defineConsoleOperation<{ invitations: ConsoleInvi
 export const invitationsCreate = defineConsoleOperation<{ invitation: ConsoleInvitation, created: boolean, next: string }>()({
   name: "invitations.create",
   kind: "write",
-  description: "Invite a person to a team. Pass the email of the person, or github, the GitHub login of a person who signed in to this Console with GitHub: the invitation goes to the email of that Console account. If nobody with that GitHub login signed in to the Console, the call fails: pass email instead. Only owners and admins may invite, and only an owner can invite an owner. The Console sends no email for an invitation: give the invited person the link of the answer. If the email already has a pending invitation, the call returns it with a new expiry.",
+  description: "Invite a person to a team. Pass the email of the person, or github, the GitHub login of a person who signed in to this Console with GitHub: the invitation goes to that Console account and its email is never shown to you. If nobody with that GitHub login signed in to the Console, the call fails: pass email instead. Only owners and admins may invite, and only an owner can invite an owner. The Console sends no email for an invitation: give the invited person the link of the answer. If the email already has a pending invitation, the call returns it with a new expiry.",
   input: v.object({
     team: teamInput,
     email: v.optional(v.pipe(v.string(), v.description("The email address of the person to invite. Pass email or github, not both."))),

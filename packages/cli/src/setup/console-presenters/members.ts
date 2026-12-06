@@ -10,7 +10,7 @@ export const descriptions: ConsoleNamespaceDescriptions = {
 }
 
 function invitationRows(invitations: readonly ConsoleInvitation[]): string {
-  return `${table([["id", "email", "role", "expires", "link"], ...invitations.map(item => [item.id, item.email, item.role, item.expiresAt, item.link])])}\n`
+  return `${table([["id", "invitee", "role", "expires", "link"], ...invitations.map(item => [item.id, item.invitee, item.role, item.expiresAt, item.link])])}\n`
 }
 
 export const presenters: ConsolePresenters = {
@@ -20,11 +20,11 @@ export const presenters: ConsolePresenters = {
   },
   "invitations.cancel": async (call) => {
     const result = await callConsole(call, "invitations.cancel")
-    return write(call, result, `Canceled the invitation of ${result.invitation.email}.\n`)
+    return write(call, result, `Canceled the invitation of ${result.invitation.invitee}.\n`)
   },
   "invitations.create": async (call) => {
     const result = await callConsole(call, "invitations.create")
-    return write(call, result, `${result.created ? "Invited" : "Renewed the invitation of"} ${result.invitation.email} as ${result.invitation.role}.\n${result.next}\n`)
+    return write(call, result, `${result.created ? "Invited" : "Renewed the invitation of"} ${result.invitation.invitee} as ${result.invitation.role}.\n${result.next}\n`)
   },
   "invitations.list": async (call) => {
     const { invitations, team } = await callConsole(call, "invitations.list")
@@ -38,7 +38,7 @@ export const presenters: ConsolePresenters = {
   },
   "invitations.resend": async (call) => {
     const result = await callConsole(call, "invitations.resend")
-    return write(call, result, `Renewed the invitation of ${result.invitation.email}.\n${result.next}\n`)
+    return write(call, result, `Renewed the invitation of ${result.invitation.invitee}.\n${result.next}\n`)
   },
   "members.list": async (call) => {
     const { members, team } = await callConsole(call, "members.list")
