@@ -206,8 +206,8 @@ export function vercelRunIdToken(name: string, id: string): string {
   return `vitehub:run:${name}:${id}`
 }
 
-function isNamedError(error: unknown, name: string): error is Error {
-  return error instanceof Error && error.name === name
+function isNamedError(error: unknown, name: string): boolean {
+  return isRecord(error) && error.name === name
 }
 
 function invalidVercelResult(field: string): Error {
@@ -422,7 +422,7 @@ async function startCustomIdRun(runtime: VercelWorkflowRuntime, workflowId: stri
     }
     catch (error) {
       if (!isNamedError(error, "HookConflictError")) throw error
-      return normalizeRunId(Reflect.get(error, "conflictingRunId"))
+      return normalizeRunId(isRecord(error) ? error.conflictingRunId : undefined)
     }
   })
   if (existingRunId === undefined) return undefined

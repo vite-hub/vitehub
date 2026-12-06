@@ -193,6 +193,7 @@ function freeNames(root: Node): Set<string> {
       const value = fields[key]
       if (typeKeys.has(key) || typeof value !== "object" || value === null) continue
       for (const item of Array.isArray(value) ? value : [value]) {
+        // SAFETY: An object with a string `type` field in the AST is a node.
         if (typeof item === "object" && item !== null && "type" in item && typeof item.type === "string") child(item as Node)
       }
     }

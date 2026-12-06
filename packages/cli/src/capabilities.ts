@@ -19,7 +19,7 @@ export interface CapabilityReader {
 }
 
 function toReport(capabilities: unknown): CapabilityReport {
-  const report = typeof capabilities === "object" && capabilities !== null ? inspectCapabilities(capabilities) : undefined
+  const report = inspectCapabilities(capabilities)
   if (!report) throw invariantError("each export of a capabilities entry comes from defineDriverCapabilities()")
   return report
 }

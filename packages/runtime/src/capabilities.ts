@@ -79,7 +79,8 @@ export function defineDriverCapabilities<const TFlags extends CapabilityFlags>(
 }
 
 /** The driver, the flags and the reasons of an object from {@link defineDriverCapabilities}, or `undefined` for another object. */
-export function inspectCapabilities(capabilities: object): CapabilityReport | undefined {
+export function inspectCapabilities(capabilities: unknown): CapabilityReport | undefined {
+  if (typeof capabilities !== "object" || capabilities === null) return undefined
   const info = readInfo(capabilities)
   if (!info) return undefined
   const flags: Record<string, CapabilityValue> = {}
