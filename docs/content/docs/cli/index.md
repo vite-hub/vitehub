@@ -91,10 +91,10 @@ Available namespaces:
 | `vitehub deploy` | Available | ViteHub CLI | Create the missing host resources, build the app for the default host target, or the one of `--host`, and run the host deploy that the build wrote, with your local login. Pushes the checkout folders of `vitehub.lock`. Loads the project config only after the deploy question, to read the Provision Steps. |
 | `vitehub deployments` | Available | ViteHub CLI | List the deployments of the linked project from the host, and mark the one that receives production traffic. `--host` picks a target. Does not load the project config. |
 | `vitehub drain` | Available | ViteHub CLI | Drain a running Node server before it stops, for systemd `ExecStop`. Does not load the project config. |
-| `vitehub login` | Available | ViteHub CLI | Sign in to a ViteHub Console with the device flow and save an API key for this machine. `--console` names a self-hosted Console. Does not load the project config. |
+| `vitehub login` | Available | ViteHub CLI | Sign in to a ViteHub Console with the device flow and save an API key for this machine. The key acts on every team that you are in. `--console` names a self-hosted Console. Put `--team <id|slug>` before a command to pick the team of a Console call. Does not load the project config. |
 | `vitehub logout` | Available | ViteHub CLI | Revoke the saved API key on the Console and remove it from this machine. Does not load the project config. |
-| `vitehub whoami` | Available | ViteHub CLI | Show the person, team, and projects of the Console API key. Does not load the project config. |
-| `vitehub teams` | Available | ViteHub CLI | [Show the team of your Console key](/docs/cli/project#list-your-teams). Does not load the project config. |
+| `vitehub whoami` | Available | ViteHub CLI | Show the person, the projects, and the team that the call acts on for the Console API key, and whether the key is account-wide. Does not load the project config. |
+| `vitehub teams` | Available | ViteHub CLI | [List your teams](/docs/cli/project#list-your-teams) in the Console and mark the default team of the API key. Does not load the project config. |
 | `vitehub apps` | Available | ViteHub CLI | [List, link, check, and unlink apps](/docs/cli/project#link-an-app-to-a-console) in the Console. Does not load the project config. |
 | `vitehub agent eval` | Opt-in tooling | Agent Package | Run discovered Agent Evals through ViteHub defaults. |
 | `vitehub agent get` | Available | Agent Package | Inspect one Agent by name through the running dev server, or a deployed app with `--url`. |

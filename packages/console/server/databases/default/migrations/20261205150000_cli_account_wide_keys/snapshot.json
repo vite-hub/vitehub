@@ -1,9 +1,9 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "ecfb6440-74b5-4a9c-9758-2f5254ff6aed",
+  "id": "b7d77a92-0434-498f-a2c6-fa9dbd3b6d61",
   "prevIds": [
-    "f20e9725-8e70-4a28-8a05-58bbf643eed1"
+    "80870402-10e5-4699-a990-23e6cedd5105"
   ],
   "ddl": [
     {
@@ -331,6 +331,16 @@
       "notNull": false,
       "autoincrement": false,
       "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "console_api_keys",
+      "name": "account_wide",
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": "false",
       "generated": null,
       "entityType": "columns"
     },
@@ -2826,16 +2836,6 @@
     },
     {
       "table": "session",
-      "name": "impersonated_by",
-      "type": "text",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "session",
       "name": "active_organization_id",
       "type": "text",
       "notNull": false,
@@ -2911,46 +2911,6 @@
       "notNull": true,
       "autoincrement": false,
       "default": "(cast(unixepoch('subsecond') * 1000 as integer))",
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "user",
-      "name": "role",
-      "type": "text",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "user",
-      "name": "banned",
-      "type": "integer",
-      "notNull": false,
-      "autoincrement": false,
-      "default": "false",
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "user",
-      "name": "ban_reason",
-      "type": "text",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "user",
-      "name": "ban_expires",
-      "type": "integer",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
       "generated": null,
       "entityType": "columns"
     },
