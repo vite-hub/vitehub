@@ -1,3 +1,4 @@
+import { browserErrorDiagnostics } from "../error-diagnostics.ts"
 import { browserProviderError } from "../errors.ts"
 import { locatorExpression } from "./cdp-locator.injected.ts"
 import { withBrowserTimeout } from "./timeout.ts"
@@ -9,6 +10,8 @@ import type {
   BrowserLocatorOptions,
   BrowserLocatorWaitOptions,
   BrowserPage,
+  BrowserPageOptions,
+  BrowserScreenshotOptions,
 } from "../types.ts"
 
 const DEFAULT_TIMEOUT_MS = 30_000
@@ -56,6 +59,69 @@ function keyEventMetadata(key: string) {
 function evaluateResult<TResult>(result: { exceptionDetails?: unknown, result?: { value?: TResult } }, operation: string): TResult {
   if (result.exceptionDetails) throw browserProviderError("cdp", operation)
   return result.result?.value as TResult
+}
+
+interface EvaluateResponse {
+  exceptionDetails?: { exception?: { description?: string }, text?: string }
+  result?: { value?: unknown }
+}
+
+function pageScript(script: string | ((arg: never) => unknown), arg: unknown): string {
+  if (typeof script === "string") return script
+  const source = Function.prototype.toString.call(script)
+  const method = /^(?:async\s+)?([$\p{ID_Start}][$\u200C\u200D\p{ID_Continue}]*)\s*\(/u.exec(source)?.[1]
+  const isMethod = method && method !== "function"
+    && (method !== "async" || Object.getPrototypeOf(script) !== Object.getPrototypeOf(async () => {}))
+  const callable = isMethod ? `({${source}})[${JSON.stringify(method)}]` : `(${source})`
+  return `${callable}(${JSON.stringify(arg) ?? ""})`
+}
+
+const useChromium = 'Set `browser: { engine: "chromium" }` to use Chromium on Browser Run.'
+
+function screenshotParams(options: BrowserScreenshotOptions, kitesurf: boolean) {
+  const { type = "png", quality, fullPage = false, scale } = options
+  const invalid = (reason: string) => browserErrorDiagnostics.BROWSER_SCREENSHOT_OPTIONS_INVALID({ reason })
+  if (type !== "png" && type !== "jpeg" && type !== "webp") throw invalid(`\`type\` must be "png", "jpeg", or "webp".`)
+  if (quality !== undefined && type === "png") throw invalid("`quality` applies only to JPEG and WebP images.")
+  if (quality !== undefined && !(Number.isInteger(quality) && quality >= 0 && quality <= 100)) throw invalid("`quality` must be an integer from 0 to 100.")
+  if (scale !== undefined && !(Number.isFinite(scale) && scale > 0)) throw invalid("`scale` must be a number greater than 0.")
+  if (kitesurf && scale !== undefined && scale !== 1) throw invalid(`Kitesurf supports only a screenshot scale of 1. ${useChromium}`)
+  if (kitesurf && quality === 0) throw invalid(`Kitesurf supports screenshot quality from 1 to 100. ${useChromium}`)
+  return { format: type, fullPage, quality, scale }
+}
+
+const KITESURF_MIN_SIDE = 16
+const KITESURF_MAX_SIDE = 2560
+const KITESURF_MAX_PIXELS = 2560 * 1440
+
+function assertKitesurfViewport({ width, height }: { width: number, height: number }) {
+  const fits = (side: number) => side >= KITESURF_MIN_SIDE && side <= KITESURF_MAX_SIDE
+  if (fits(width) && fits(height) && width * height <= KITESURF_MAX_PIXELS) return
+  throw browserErrorDiagnostics.BROWSER_DEFINITION_INVALID({
+    reason: `Kitesurf cannot use a ${width} × ${height} viewport. Each side must be from ${KITESURF_MIN_SIDE} to ${KITESURF_MAX_SIDE} pixels, and the viewport can have at most 2560 × 1440 pixels. Use a smaller viewport. ${useChromium}`,
+  })
+}
+
+interface ScreenshotBounds { height: number, width: number, x: number, y: number }
+interface PageSize extends ScreenshotBounds { fullHeight: number, fullWidth: number }
+
+const pageSizeExpression = `(() => {
+  const root = document.scrollingElement ?? document.documentElement
+  return {
+    fullHeight: Math.max(innerHeight, root.scrollHeight),
+    fullWidth: Math.max(innerWidth, root.scrollWidth),
+    height: innerHeight,
+    width: innerWidth,
+    x: scrollX,
+    y: scrollY,
+  }
+})()`
+
+function decodeBase64(data: string): Uint8Array {
+  const binary = atob(data)
+  const bytes = new Uint8Array(binary.length)
+  for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index)
+  return bytes
 }
 
 class CDPBrowserLocator implements BrowserLocator {
@@ -132,7 +198,9 @@ class CDPBrowserLocator implements BrowserLocator {
 }
 
 /** Controls the page target that the connection names, else the first page target of the browser, or a new one. */
-export async function attachCDPPage(client: CDPClient): Promise<AttachedPage> {
+export async function attachCDPPage(client: CDPClient, options: BrowserPageOptions = {}): Promise<AttachedPage> {
+  const kitesurf = client.engine === "kitesurf"
+  if (kitesurf && options.viewport) assertKitesurfViewport(options.viewport)
   const setupDeadline = Date.now() + DEFAULT_TIMEOUT_MS
   const setup = <TResult>(promise: Promise<TResult>, operation: string) => withBrowserTimeout(
     promise,
@@ -197,6 +265,18 @@ export async function attachCDPPage(client: CDPClient): Promise<AttachedPage> {
     "read the browser page frame tree",
   )
   const mainFrameId = frameTree.frameTree?.frame?.id
+  if (options.viewport) {
+    const { width, height } = options.viewport
+    await setup(send("Emulation.setDeviceMetricsOverride", {
+      deviceScaleFactor: 1,
+      height,
+      mobile: false,
+      width,
+    }), "set the browser page viewport")
+  }
+  if (options.userAgent) {
+    await setup(send("Emulation.setUserAgentOverride", { userAgent: options.userAgent }), "set the browser page user agent")
+  }
 
   let pageFailure: unknown
   const assertPageUsable = () => {
@@ -314,33 +394,97 @@ export async function attachCDPPage(client: CDPClient): Promise<AttachedPage> {
     )
   }
 
-  const evaluatePageText = async (expression: string, operation: string) => {
+  const runQueued = async <TResult>(operation: string, run: () => Promise<TResult>): Promise<TResult> => {
     assertPageUsable()
     let expired = false
     let started = false
-    const evaluation = queuePageOperation(async () => {
+    const queued = queuePageOperation(async () => {
       if (expired) throw browserProviderError("cdp", operation)
       assertPageUsable()
       started = true
-      return await send<{ exceptionDetails?: unknown, result?: { value?: unknown } }>("Runtime.evaluate", {
-        expression,
-        returnByValue: true,
-      })
+      return await run()
     })
-    const result = await withBrowserTimeout(evaluation.promise, () => browserProviderError("cdp", operation), {
+    return await withBrowserTimeout(queued.promise, () => browserProviderError("cdp", operation), {
       timeoutMs: DEFAULT_TIMEOUT_MS,
       onTimeout: (error) => {
         expired = true
-        evaluation.release()
+        queued.release()
         if (started) invalidatePage(error)
       },
     })
-    const value = evaluateResult(result, operation)
+  }
+
+  const evaluatePage = async (expression: string, operation: string) => {
+    const result = await runQueued(operation, () => send<EvaluateResponse>("Runtime.evaluate", {
+      awaitPromise: true,
+      expression,
+      returnByValue: true,
+    }))
+    if (result.exceptionDetails) {
+      const { exception, text } = result.exceptionDetails
+      throw browserProviderError("cdp", `${operation} (${exception?.description ?? text ?? "the page threw"})`)
+    }
+    return result.result?.value
+  }
+
+  const evaluatePageText = async (expression: string, operation: string) => {
+    const value = await evaluatePage(expression, operation)
     if (typeof value !== "string") throw browserProviderError("cdp", operation)
     return value
   }
 
+  function evaluate(expression: string): Promise<unknown>
+  function evaluate<TResult>(fn: () => TResult): Promise<Awaited<TResult>>
+  function evaluate<TArg, TResult>(fn: (arg: TArg) => TResult, arg: TArg): Promise<Awaited<TResult>>
+  async function evaluate(script: string | ((arg: never) => unknown), arg?: unknown): Promise<unknown> {
+    return await evaluatePage(pageScript(script, arg), "evaluate the page function")
+  }
+
   const page: BrowserPage = {
+    async addInitScript(script: string | ((arg: never) => unknown), arg?: unknown) {
+      const source = pageScript(script, arg)
+      await runQueued("add a page init script", () => send("Page.addScriptToEvaluateOnNewDocument", { source }))
+    },
+    async addStyle(css) {
+      const expression = `(() => { const sheet = new CSSStyleSheet(); sheet.replaceSync(${JSON.stringify(css)}); document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet] })()`
+      await evaluatePage(expression, "add page CSS")
+    },
+    evaluate,
+    async screenshot(options = {}) {
+      const { format, fullPage, quality, scale } = screenshotParams(options, kitesurf)
+      const { data } = await runQueued("take a page screenshot", async () => {
+        let bounds: ScreenshotBounds | undefined
+        if (fullPage || (scale !== undefined && scale !== 1)) {
+          const { result } = await send<{ result?: { value?: PageSize } }>("Runtime.evaluate", { expression: pageSizeExpression, returnByValue: true })
+          const size = result?.value
+          if (!size) throw browserProviderError("cdp", "read the page size for a screenshot")
+          if (fullPage && !kitesurf) {
+            const { cssContentSize } = await send<{ cssContentSize: ScreenshotBounds }>("Page.getLayoutMetrics")
+            bounds = {
+              ...cssContentSize,
+              height: Math.max(cssContentSize.height, size.height),
+              width: Math.max(cssContentSize.width, size.width),
+            }
+          }
+          else if (fullPage) {
+            bounds = { height: size.fullHeight, width: size.fullWidth, x: 0, y: 0 }
+          }
+          else {
+            bounds = { height: size.height, width: size.width, x: size.x, y: size.y }
+          }
+        }
+        return await send<{ data: string }>("Page.captureScreenshot", {
+          captureBeyondViewport: fullPage,
+          ...(bounds ? { clip: { ...bounds, scale: scale ?? 1 } } : {}),
+          format,
+          ...(quality === undefined ? {} : { quality }),
+        })
+      })
+      return decodeBase64(data)
+    },
+    async setCookies(cookies) {
+      await runQueued("set browser cookies", () => send("Network.setCookies", { cookies }))
+    },
     async content() {
       const doctype = "document.doctype ? new XMLSerializer().serializeToString(document.doctype) : \"\""
       return await evaluatePageText(`(${doctype}) + (document.documentElement?.outerHTML ?? "")`, "read the page HTML")

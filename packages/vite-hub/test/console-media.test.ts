@@ -15,6 +15,7 @@ import { consoleRpcHeader } from "../src/console/runtime/rpc.ts"
 import { installConsoleAccess, withConsoleAccess } from "../src/console/runtime/server/access.ts"
 import { installConsoleBlob } from "../src/console/runtime/server/blob.ts"
 import { installConsoleDocuments } from "../src/console/runtime/server/documents.ts"
+import { mediaConsoleOperations } from "../src/blob/console/operations.ts"
 import { consoleMediaName } from "../src/blob/console/media.ts"
 import { handleConsoleRpcRequest } from "../src/console/runtime/server/rpc.ts"
 import { installConsoleSections } from "../src/console/runtime/server/sections.ts"
@@ -86,14 +87,28 @@ function media(action: string, body: Record<string, unknown> = {}, section = "co
   }))
 }
 
-async function upload(fields: { crop?: string, file: File, folder?: string, pathname?: string }, headers: Record<string, string> = {}, section = "content") {
-  const { file, ...rest } = fields
-  const input = { ...rest, data: Buffer.from(await file.arrayBuffer()).toString("base64"), filename: file.name, section, ...(file.type ? { contentType: file.type } : {}) }
+async function call(operation: string, input: Record<string, unknown>, headers: Record<string, string> = {}) {
   return respond(new Request("http://localhost/_vitehub/rpc", {
-    body: operationRpcBody("media.upload", input),
+    body: operationRpcBody(operation, input),
     headers: { "content-type": "application/json", [consoleRpcHeader]: "1", ...headers },
     method: "POST",
   }))
+}
+
+async function entry(file: File, alt?: string) {
+  return { data: Buffer.from(await file.arrayBuffer()).toString("base64"), filename: file.name, ...(alt ? { alt } : {}), ...(file.type ? { contentType: file.type } : {}) }
+}
+
+async function uploadMany(files: { alt?: string, file: File }[], folder?: string, headers: Record<string, string> = {}, section = "content") {
+  const entries = await Promise.all(files.map(({ alt, file }) => entry(file, alt)))
+  return call("media.upload", { files: entries, section, ...(folder ? { folder } : {}) }, headers)
+}
+
+async function upload(fields: { file: File, folder?: string }, headers: Record<string, string> = {}, section = "content") {
+  const response = await uploadMany([{ file: fields.file }], fields.folder, headers, section)
+  const uploads: unknown = Object(response.body.value).uploads
+  const first = Array.isArray(uploads) ? uploads[0] : undefined
+  return first ? { ...response, body: { ...response.body, value: first } } : response
 }
 
 function file(name: string, text: string, type = "text/plain"): File {
@@ -145,6 +160,53 @@ describe("Console media library", () => {
     await expect(upload({ file: file("again.txt", "one") })).resolves.toMatchObject({ body: { value: { duplicate: true, file: { pathname: "posts/cover-photo.txt" } } } })
   })
 
+  it("uploads several files in one call, with alt text, and returns each record", async () => {
+    const response = await uploadMany([{ alt: "A cat", file: file("cat.txt", "cat") }, { file: file("dog.txt", "dog") }, { alt: "Ignored", file: file("cat-again.txt", "cat") }], "pets")
+    expect(response).toMatchObject({ status: 200, body: { ok: true, value: { uploads: [
+      { duplicate: false, file: { alt: "A cat", pathname: "pets/cat.txt", url: "/_vitehub/blob/pets/cat.txt" } },
+      { duplicate: false, file: { pathname: "pets/dog.txt", size: 3 } },
+      { duplicate: true, file: { alt: "A cat", pathname: "pets/cat.txt" } },
+    ] } } })
+  })
+
+  it("refuses a call with too many files, or too many bytes in total, before it stores any", async () => {
+    const small = await entry(file("a.txt", "a"))
+    await expect(call("media.upload", { files: Array.from({ length: 21 }, () => small), section: "content" })).resolves.toMatchObject({ status: 400 })
+    await expect(call("media.upload", { files: [], section: "content" })).resolves.toMatchObject({ status: 400 })
+    const half = Buffer.alloc(20 * 1024 * 1024, 1).toString("base64")
+    const other = Buffer.alloc(20 * 1024 * 1024, 2).toString("base64")
+    await expect(call("media.upload", { files: [{ data: half, filename: "one.bin" }, { data: other, filename: "two.bin" }], section: "content" })).resolves.toMatchObject({ status: 413 })
+    await expect(media("list")).resolves.toMatchObject({ body: { value: { items: [] } } })
+  })
+
+  it.each(["📷", "_vitehub"])("refuses filename %j before storing any file in the batch", async (filename) => {
+    await expect(uploadMany([{ file: file("cover.jpg", "cover") }, { file: file(filename, "invalid") }])).resolves.toMatchObject({ body: { code: "MEDIA_INPUT" }, status: 400 })
+    await expect(media("list")).resolves.toMatchObject({ body: { value: { items: [] } } })
+  })
+
+  it.each([undefined, ""])("keeps existing alt text %j unchanged on duplicate uploads", async (alt) => {
+    await upload({ file: file("original.txt", "original") })
+    if (alt !== undefined) await expect(storage.media.update("original.txt", { alt })).resolves.toMatchObject([undefined, { alt }])
+    await expect(uploadMany([{ alt: "New description", file: file("duplicate.txt", "original") }])).resolves.toMatchObject({ status: 200, body: { value: { uploads: [{ duplicate: true, file: { pathname: "original.txt" } }] } } })
+    const [error, record] = await storage.media.get("original.txt")
+    expect(error).toBeFalsy()
+    expect(record?.alt).toBe(alt)
+  })
+
+  it("runs media.crop for a crop image, and refuses a file that is not an image", async () => {
+    await upload({ file: file("a.txt", "a") })
+    await media("update", { crops: { phone: { aspect: "9:16" } }, pathname: "a.txt" })
+    await expect(call("media.crop", { ...await entry(file("a-phone.txt", "phone")), crop: "phone", pathname: "a.txt", section: "content" })).resolves.toMatchObject({ body: { code: "BLOB_R0035" }, status: 400 })
+  })
+
+  it("keeps media.upload open to MCP, and media.crop and media.action closed", () => {
+    const byName = new Map(mediaConsoleOperations.map(operation => [operation.name, operation]))
+    expect(byName.get("media.upload")?.mcp).not.toBe(false)
+    expect(byName.get("media.upload")?.kind).toBe("write")
+    expect(byName.get("media.crop")?.mcp).toBe(false)
+    expect(byName.get("media.action")?.mcp).toBe(false)
+  })
+
   it("stores a 32 MiB upload with a 256 MiB heap", async () => {
     const root = resolve(import.meta.dirname, "..")
     const result = await build({
@@ -173,7 +235,7 @@ describe("Console media library", () => {
       installConsoleAccess({ mode: "open" })
       const access = await consoleOperationAccess({ access: { mode: "agent", sections: "all" }, surface: "agent" })
       const data = Buffer.alloc(maximumConsoleMediaUploadBytes, 120).toString("base64")
-      const result = await uploadConsoleMedia({ data, filename: "valid.bin", contentType: "application/octet-stream", section: "content" }, access)
+      const { uploads: [result] } = await uploadConsoleMedia({ files: [{ data, filename: "valid.bin", contentType: "application/octet-stream" }], section: "content" }, access)
       assert.equal(result.duplicate, false)
       assert.equal(result.file.size, maximumConsoleMediaUploadBytes)
       const [error, stored] = await storage.get(result.file.pathname)
@@ -285,10 +347,10 @@ describe("Console media library", () => {
 
   it("rejects cross-site and oversized uploads, and unknown actions", async () => {
     await expect(upload({ file: file("a.txt", "a") }, { origin: "https://evil.example" })).resolves.toMatchObject({ status: 403 })
-    const huge = new Request("http://localhost/_vitehub/rpc", { body: operationRpcBody("media.upload", { data: "A".repeat(45 * 1024 * 1024) }), headers: { "content-type": "application/json", [consoleRpcHeader]: "1" }, method: "POST" })
+    const huge = new Request("http://localhost/_vitehub/rpc", { body: operationRpcBody("media.upload", { files: [{ data: "A".repeat(45 * 1024 * 1024) }] }), headers: { "content-type": "application/json", [consoleRpcHeader]: "1" }, method: "POST" })
     await expect(respond(huge)).resolves.toMatchObject({ body: { code: "CONSOLE_REQUEST_INVALID" }, status: 413 })
     const malformed = new Request("http://localhost/_vitehub/rpc", {
-      body: operationRpcBody("media.upload", { data: "not base64", filename: "a.txt", section: "content" }),
+      body: operationRpcBody("media.upload", { files: [{ data: "not base64", filename: "a.txt" }], section: "content" }),
       headers: { "content-type": "application/json", [consoleRpcHeader]: "1" },
       method: "POST",
     })

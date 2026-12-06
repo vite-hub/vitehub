@@ -165,7 +165,7 @@ describe("local queue delivery", () => {
     expect(error).toBeUndefined()
     expect(result).toEqual({ messageId: expect.stringMatching(/^queue_/), status: "queued" })
     await vi.waitFor(() => expect(handler).toHaveBeenCalledOnce())
-    expect(handler).toHaveBeenCalledWith({ attempts: 1, id: result?.messageId, payload: { at: "1970-01-01T00:00:00.000Z", email: "ada@example.com" }, signal: expect.any(AbortSignal) })
+    expect(handler).toHaveBeenCalledWith({ attempts: 1, id: result?.messageId, payload: { at: "1970-01-01T00:00:00.000Z", email: "ada@example.com" }, retry: expect.any(Function), signal: expect.any(AbortSignal) })
     await vi.waitFor(async () => expect(await storedJobs()).toEqual([]))
   })
 
@@ -203,6 +203,37 @@ describe("local queue delivery", () => {
     expect(handler).toHaveBeenCalledTimes(defaultMaxAttempts)
     expect(handler.mock.calls.map(([job]) => job.attempts)).toEqual([1, 2, 3, 4])
   }, 10_000)
+
+  it("runs a job again after the job.retry delay, counts the attempt, and logs no error", async () => {
+    const handler = vi.fn(async (job: QueueJob) => job.attempts === 1 ? job.retry({ delay: 1 }) : undefined)
+    const onError = vi.fn()
+    const engine = engineFor({ welcome: { handler, onError } })
+
+    const started = Date.now()
+    await engine.enqueue("welcome", [{ id: "job-1", payload: {} }])
+    await vi.waitFor(() => expect(handler).toHaveBeenCalledOnce())
+    await vi.waitFor(async () => expect((await engine.jobs())[0]).toMatchObject({ attempts: 1, state: "pending" }))
+    expect((await engine.jobs())[0]?.error).toBeUndefined()
+
+    await vi.waitFor(async () => expect(await storedJobs()).toEqual([]), { timeout: 5_000 })
+    expect(Date.now() - started).toBeGreaterThanOrEqual(1_000)
+    expect(handler.mock.calls.map(([job]) => job.attempts)).toEqual([1, 2])
+    expect(onError).not.toHaveBeenCalled()
+    expect(console.error).not.toHaveBeenCalledWith("[vitehub:queue] Queue Delivery failed.", expect.anything())
+  }, 10_000)
+
+  it.each([
+    ["QUEUE_RETRY_EXHAUSTED", { delay: 0 }, [1, 2]],
+    ["QUEUE_RETRY_DELAY_TOO_LONG", { delay: "61m" }, [1]],
+  ] as const)("keeps a job as a dead job with %s after job.retry(%j)", async (code, options, attempts) => {
+    const handler = vi.fn(async (job: QueueJob) => job.retry(options))
+    const engine = engineFor({ welcome: { handler, retries: { limit: 1 } } })
+
+    await engine.enqueue("welcome", [{ id: "job-1", payload: {} }])
+
+    await vi.waitFor(async () => expect(await storedJobs()).toEqual([expect.objectContaining({ error: expect.objectContaining({ code }), state: "dead" })]), { timeout: 5_000 })
+    expect(handler.mock.calls.map(([job]) => job.attempts)).toEqual(attempts)
+  })
 
   it("does not retry a Queue error that a retry cannot fix", async () => {
     const handler = vi.fn(async () => { throw queueErrorDiagnostics.QUEUE_DISABLED() })
@@ -271,7 +302,7 @@ describe("local queue durability", () => {
     const second = engineFor({ welcome: { handler } })
     expect((await second.status()).queues.welcome).toEqual({ dead: 0, pending: 1, running: 0 })
 
-    await vi.waitFor(() => expect(handler).toHaveBeenCalledWith({ attempts: 1, id: "job-1", payload: { email: "ada@example.com" }, signal: expect.any(AbortSignal) }))
+    await vi.waitFor(() => expect(handler).toHaveBeenCalledWith({ attempts: 1, id: "job-1", payload: { email: "ada@example.com" }, retry: expect.any(Function), signal: expect.any(AbortSignal) }))
     await vi.waitFor(async () => expect(await storedJobs()).toEqual([]))
   })
 
@@ -554,12 +585,15 @@ describe("local queue inspection", () => {
   })
 
   it("lists the storage, its durability, and the job counts", async () => {
-    install({ digest: { handler: async () => {} }, welcome: { handler: async () => {} } })
+    install({ digest: { handler: async () => {} }, welcome: { concurrency: 3, handler: async () => {} } })
     await dynamicQueue.send("welcome", {}, { delay: "1m" })
 
     await expect(listQueues()).resolves.toEqual({
       provider: "local",
-      queues: [{ dead: 0, name: "digest", pending: 0, running: 0 }, { dead: 0, name: "welcome", pending: 1, running: 0 }],
+      queues: [
+        { concurrency: { limit: 1, scope: "process" }, dead: 0, name: "digest", pending: 0, running: 0 },
+        { concurrency: { limit: 3, scope: "process" }, dead: 0, name: "welcome", pending: 1, running: 0 },
+      ],
       storage: { base, deadLimit: 100, durability: "single-host" },
     })
   })
@@ -866,6 +900,20 @@ describe("local queue delivery with hosted provider rules", () => {
     }
   })
 
+  it.each(["cloudflare", "local", "vercel"] as const)("caps the retry wait at retries.maxDelay with %s rules", async (rules) => {
+    const handler = vi.fn(async (_job: QueueJob) => { throw new Error("SMTP down") })
+    const engine = rulesEngine(rules, { welcome: { handler, retries: { delay: "1h", limit: 2, maxDelay: "20ms" } } })
+
+    try {
+      await engine.enqueue("welcome", [{ id: "job-1", payload: {} }])
+      await vi.waitFor(async () => expect((await engine.status()).queues.welcome).toEqual({ dead: 1, pending: 0, running: 0 }), { timeout: 5_000 })
+      expect(handler.mock.calls.map(([job]) => job.attempts)).toEqual([1, 2, 3])
+    }
+    finally {
+      engine.close()
+    }
+  })
+
   it.each(["0s", "12h"] as const)("retries job file writes independently of the handler delay %s", async (delay) => {
     const handler = vi.fn(async () => {})
     const engine = rulesEngine("cloudflare", { welcome: { handler, retries: { delay } } })
@@ -969,5 +1017,40 @@ describe("local queue delivery with hosted provider rules", () => {
     expect(causeMessage(range)).toBe("Vercel accepts a `retention` from 60 to 604800 seconds, got 30 seconds.")
     const [unsupported] = await client.send({}, { contentType: "json" })
     expect(unsupported).toMatchObject({ code: "QUEUE_UNSUPPORTED_OPTION", why: "The vercel queue provider does not support the enqueue option `contentType`." })
+  })
+
+  it.each([undefined, "10s"] as const)("expires a Vercel job waiting for a delivery slot (delay: %s)", async (delay) => {
+    const entered = gate()
+    const blocked = gate()
+    const handler = vi.fn(async () => {
+      entered.release()
+      await blocked.promise
+    })
+    const engine = rulesEngine("vercel", { welcome: { handler } })
+    const client = createLocalQueueClient(engine, "welcome")
+    const [startError, running] = await client.send({})
+    expect(startError).toBeUndefined()
+    await entered.promise
+
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] })
+    try {
+      const options = { delay, idempotencyKey: "waiting", retention: "1m" } as const
+      const [sendError, waiting] = await client.send({}, options)
+      expect(sendError).toBeUndefined()
+      await vi.advanceTimersByTimeAsync(60_000)
+
+      await engine.enqueue("welcome", [{ delaySeconds: 120, id: "unrelated", payload: null }])
+      const [resendError, replacement] = await client.send({}, options)
+      expect(resendError).toBeUndefined()
+      expect(replacement?.messageId).not.toBe(waiting!.messageId)
+      expect(await engine.job(waiting!.messageId!)).toMatchObject({ attempts: 0, state: "dead" })
+      expect(handler).toHaveBeenCalledTimes(1)
+    }
+    finally {
+      engine.close()
+      vi.useRealTimers()
+      blocked.release()
+      await vi.waitFor(async () => expect(await engine.job(running!.messageId!)).toBeUndefined())
+    }
   })
 })

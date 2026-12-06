@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -80,4 +80,21 @@ it("gives each queued clear its own lock hold without splitting adjacent reads",
 
   expect(results).toEqual(["value", "value", "value", undefined, undefined, null])
   expect(lock).toHaveBeenCalledTimes(5)
+})
+
+it("gives each concurrent page of 100 keys its own lock hold", async () => {
+  const driver = await createFsLiteKVDriver({ base, driver: "fs-lite" })
+  const keys = Array.from({ length: 100 }, (_, index) => `item-${index}`)
+  try {
+    await Promise.all(keys.map(key => writeFile(join(base, `key-${key}`), "value")))
+    vi.mocked(lock).mockClear()
+
+    const pages = await Promise.all(Array.from({ length: 8 }, () => driver.listKeys({ limit: 100 })))
+
+    for (const page of pages) expect(page.keys.toSorted()).toEqual(keys.toSorted())
+    expect(lock).toHaveBeenCalledTimes(pages.length)
+  }
+  finally {
+    await driver.dispose?.()
+  }
 })

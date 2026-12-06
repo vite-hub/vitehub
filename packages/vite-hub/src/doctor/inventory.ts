@@ -27,6 +27,7 @@ const defaultServerImportOrigins = Object.fromEntries(Array.from(viteHubServerIm
 const inventorySchema = v.object({
   definitions: v.record(v.string(), v.array(definitionSchema)),
   workflowStepFiles: v.optional(v.array(v.object({ name: v.string(), files: v.array(v.string()) }))),
+  auth: v.optional(v.boolean()),
   env: v.optional(v.object({ secret: v.array(v.string()), provider: v.array(v.string()) })),
   serverDirs: v.optional(v.array(v.string())),
   nuxtHubDependents: v.optional(v.array(v.object({ name: v.string(), field: v.picklist(["peerDependencies", "dependencies"]) }))),
@@ -36,6 +37,8 @@ export type ViteHubInventory = {
   definitions: Partial<Record<DefinitionKind, DiscoveredFile[]>>
   /** Numbered step files of Workflow folders, which ViteHub no longer runs. Paths are relative to the project root. */
   workflowStepFiles?: Array<{ name: string, files: string[] }>
+  /** True when the project has an Auth Definition, so ViteHub Auth is enabled. */
+  auth?: boolean
   env?: { secret: string[], provider: string[] }
   serverDirs?: string[]
   nuxtHubDependents?: NuxtHubDependent[]
@@ -375,6 +378,13 @@ export const viteHubInventoryContributor: ProjectInventoryContributor = {
       }
     }))
     const workflowStepFiles = readWorkflowStepFiles(root, serverDirs)
+    let auth = false
+    try {
+      auth = Boolean((await importOptionalOwner("@vite-hub/auth", () => import("@vite-hub/auth/vite")))?.discoverProjectAuthDefinition({ projectRoot: root, serverDirs }))
+    }
+    catch {
+      // A broken Auth Definition fails discovery during dev and build. Rules treat Auth as disabled.
+    }
     let env: ViteHubInventory["env"]
     try {
       env = readEnvFacts(root)
@@ -390,6 +400,7 @@ export const viteHubInventoryContributor: ProjectInventoryContributor = {
     return {
       definitions,
       ...(workflowStepFiles.length ? { workflowStepFiles } : {}),
+      ...(auth ? { auth } : {}),
       serverDirs: serverDirs.map(dir => relative(root, dir).replaceAll("\\", "/")),
       ...(env ? { env } : {}),
       ...(nuxtHubDependents.length ? { nuxtHubDependents } : {}),

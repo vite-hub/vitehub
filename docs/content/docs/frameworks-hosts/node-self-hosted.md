@@ -77,6 +77,19 @@ Copy the whole `.output` directory to the server. With a built-in coding
 provider, build on the server's operating system and CPU type, because the
 build packages only the build machine's native binaries.
 
+The generated `index.mjs` turns on the
+[Node.js compile cache](https://nodejs.org/api/module.html#moduleenablecompilecachecachedir)
+in `.output/server/.compile-cache` and then imports the server, which Nitro
+writes to `server.mjs`. It exports the default export of the server and no
+named export. The first request after a start answers faster,
+because Node.js reuses the compiled code of the server. The first start fills
+the folder. If the process cannot write the folder, the server starts without
+the cache. Set `NODE_DISABLE_COMPILE_CACHE=1` when the server starts to skip
+the cache. Set `node: { compileCache: false }` in `vitehub()` to keep Nitro's
+own `index.mjs` and write no cache entry. If a Nitro build hook emits its own
+`index.mjs` instead of `server.mjs`, ViteHub leaves that entry in place and does
+not set up the cache.
+
 Node.js builds the request URL from the caller's `Host` header, so signed
 Console calls need the public URL of the server. Connections callbacks, Auth,
 and links use it too. Set `vitehub({ publicUrl })` in the build, or set
@@ -328,7 +341,7 @@ docker run --init --stop-timeout 30 -p 3000:3000 --env-file .env -v my-app-data:
 FROM node:24-slim
 WORKDIR /app
 COPY . .output/
-RUN ["install","-d","-o","node","-g","node","/app","/app/.vitehub"]
+RUN ["install","-d","-o","node","-g","node","/app","/app/.vitehub","/app/.output/server/.compile-cache"]
 USER node
 ENV NODE_ENV=production HOST=0.0.0.0 PORT=3000
 EXPOSE 3000

@@ -4,7 +4,7 @@ import { join, relative } from "node:path"
 import { fileURLToPath } from "node:url"
 
 import { editViteHubConfig, locateViteHubConfig } from "@vite-hub/internal/config-edit"
-import { featureIds, features, featureSupport } from "@vite-hub/internal/features"
+import { featureConfigKeys, featureIds, features, featureSupport } from "@vite-hub/internal/features"
 import { describe, expect, it } from "vitest"
 
 import { createProject, fakePackageManager, runSetup } from "./setup-helpers.ts"
@@ -105,6 +105,20 @@ async function addFeature(id: FeatureId, root: string, extra: readonly string[] 
   return { args, first: first.json, firstExit: 2, result: second.json }
 }
 
+it.each(forms)("adds the Content starter without a content key on $host ($framework)", async (form) => {
+  const root = await project(form)
+  const { first, result } = await addFeature("content", root)
+  expect(first.missing?.map(item => item.field) ?? []).not.toContain("workspace.store")
+  expect(result.status).toBe("applied")
+  expect(existsSync(join(root, "server/content.ts"))).toBe(true)
+  const located = locateViteHubConfig(form.configFile, await readFile(join(root, form.configFile), "utf8"))
+  expect(located).toMatchObject({ ok: true })
+  expect(located).not.toHaveProperty(["site", "keys", "content"])
+  expect(located).not.toHaveProperty(["site", "keys", "workspace"])
+  const status = (await runSetup<SetupStatus>(["status", "--json"], root)).json
+  expect(status.features.find(item => item.id === "content")?.enabled).toBe("on")
+})
+
 it.each(forms.filter(({ host }) => host === "deno" || host === "netlify"))("writes the GitHub Workspace store from the hint on $host ($framework)", async (form) => {
   const root = await project(form)
   const first = await add(["workspace"], root)
@@ -140,7 +154,7 @@ describe.each(forms)("setup commands on $host ($framework)", (form) => {
 
   it("adds every supported feature once and rejects the unsupported ones", async () => {
     const results: Record<string, string> = {}
-    for (const id of featureIds) {
+    for (const id of featureConfigKeys) {
       const support = featureSupport(id, form.host)
       const root = await project(form, id)
       const before = await readFile(join(root, form.configFile), "utf8")
@@ -185,12 +199,12 @@ describe.each(forms)("setup commands on $host ($framework)", (form) => {
       expect(await readFile(join(root, form.configFile), "utf8"), id).toBe(after)
       results[id] = `${support.level}: ${firstExit === 0 ? result.status : `exit 2, then ${first.rerun ? "rerun" : "developer input"}`}`
     }
-    expect(Object.keys(results)).toEqual([...featureIds])
+    expect(Object.keys(results)).toEqual([...featureConfigKeys])
   }, 60_000)
 
   it("gives back the original bytes when remove follows add, for every supported feature", async () => {
     const results: Record<string, string> = {}
-    for (const id of featureIds) {
+    for (const id of featureConfigKeys) {
       if (featureSupport(id, form.host).level === "unsupported") continue
       const root = await project(form, id)
       const before = (await runSetup<SetupStatus>(["status", "--json"], root)).json.features

@@ -1,5 +1,5 @@
 import { useObservability } from "@vite-hub/agent/observability"
-import { defineEventHandler } from "nitro/h3"
+import { defineEventHandler } from "vite-hub/server"
 import { inspectServerEnv } from "vite-hub/env"
 import { listWebhookDeliveries } from "vite-hub/webhooks/runtime"
 

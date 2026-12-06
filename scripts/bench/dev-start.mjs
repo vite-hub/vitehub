@@ -7,7 +7,7 @@ import { parseArgs } from "node:util"
 
 import { fingerprint, repoRoot, summarize } from "./lib.mjs"
 
-const usage = `Usage: vp run bench dev-start [--sizes 10,100,1000] [--runs 5] [--warmup 1] [--out file] [--keep]
+const usage = `Usage: vp run bench dev-start [--sizes 10,100,1000] [--runs 5] [--warmup 1] [--out file] [--keep] [--budget file] [--config-file]
 
 Generates one app for each size with that many Definitions spread over Agents, Workflows, Schedules, Queues,
 Rate Limits, and Workspaces. For each run it starts the Vite dev server in a fresh process and records:
@@ -16,7 +16,38 @@ Rate Limits, and Workspaces. For each run it starts the Vite dev server in a fre
   manifest   ms from changing the ID of one Rate Limit until .vitehub/rate-limit/manifest.json names it
   rediscover ms from that change until its hot update hooks finish in all Vite environments
   *Cpu       CPU ms of the dev server process for listen, response, and rediscover
-and counts the Definition files that the process read and parsed in each phase.`
+and counts the Definition files that the process read and parsed in each phase.
+
+--budget file compares the response and rediscover medians of each size with the ms in file, such as
+scripts/bench/dev-start.budget.json, prints a table, and exits 1 when a median is above its budget or a size has none.
+
+--config-file moves the ViteHub options from vite.config.ts to vitehub.config.ts.`
+
+const budgetMetrics = /** @type {const} */ (["response", "rediscover"])
+
+/**
+ * @param {{ definitions: number, response: { median: number }, rediscover: { median: number } }[]} results
+ * @param {Record<string, Partial<Record<"response" | "rediscover", number>>>} budget
+ */
+export function checkBudget(results, budget) {
+  return results.flatMap(result => budgetMetrics.map((metric) => {
+    const limit = budget[result.definitions]?.[metric]
+    const median = result[metric].median
+    return { budget: limit, definitions: result.definitions, median, metric, ok: typeof limit === "number" && median <= limit }
+  }))
+}
+
+/** @param {ReturnType<typeof checkBudget>} rows */
+export function formatBudget(rows) {
+  const lines = rows.map(row => [
+    String(row.definitions).padStart(11),
+    row.metric.padEnd(10),
+    `${row.median} ms`.padStart(11),
+    (typeof row.budget === "number" ? `${row.budget} ms` : "none").padStart(11),
+    row.ok ? "ok" : typeof row.budget === "number" ? `over by ${Math.round((row.median - row.budget) * 10) / 10} ms` : "no budget",
+  ].join("  "))
+  return [`${"Definitions".padStart(11)}  ${"metric".padEnd(10)}  ${"median".padStart(11)}  ${"budget".padStart(11)}  result`, ...lines].join("\n")
+}
 
 const kinds = [
   {
@@ -50,7 +81,7 @@ const manifestFile = ".vitehub/rate-limit/manifest.json"
 const touchedRoute = "server/api/limited/limited-0.get.ts"
 const touchedId = "limit-touched"
 
-export function generateApp(directory, count) {
+export function generateApp(directory, count, { configFile = false } = {}) {
   rmSync(directory, { force: true, recursive: true })
   const server = join(directory, "server")
   for (let index = 0; index < count; index++) {
@@ -64,7 +95,9 @@ export function generateApp(directory, count) {
   mkdirSync(join(server, "api"), { recursive: true })
   writeFileSync(join(server, "api/bench-health.get.ts"), "export default () => ({ ok: true })\n")
   writeFileSync(join(directory, "package.json"), `${JSON.stringify({ name: `bench-dev-start-${count}`, private: true, type: "module" }, null, 2)}\n`)
-  writeFileSync(join(directory, "vite.config.ts"), `import { defineConfig } from "vite"\nimport { vitehub } from "vite-hub"\n\nexport default defineConfig({\n  plugins: [vitehub({ host: "node", kv: true, rateLimit: true })],\n})\n`)
+  const options = `{ host: "node", kv: true, rateLimit: true }`
+  if (configFile) writeFileSync(join(directory, "vitehub.config.ts"), `import { defineVitehubConfig } from "vite-hub"\n\nexport default defineVitehubConfig(${options})\n`)
+  writeFileSync(join(directory, "vite.config.ts"), `import { defineConfig } from "vite"\nimport { vitehub } from "vite-hub"\n\nexport default defineConfig({\n  plugins: [vitehub(${configFile ? "" : options})],\n})\n`)
 }
 
 function counter(appRoot) {
@@ -267,6 +300,8 @@ async function main(argv) {
   const { values } = parseArgs({
     args: argv,
     options: {
+      budget: { type: "string" },
+      "config-file": { type: "boolean" },
       help: { type: "boolean" },
       keep: { type: "boolean" },
       out: { type: "string" },
@@ -279,11 +314,12 @@ async function main(argv) {
     console.log(usage)
     return 0
   }
+  const budget = values.budget ? JSON.parse(readFileSync(values.budget, "utf8")) : undefined
   const machine = fingerprint()
   const results = []
   for (const size of values.sizes.split(",").map(Number)) {
     const appRoot = join(repoRoot, ".bench/dev-start", `app-${size}`)
-    generateApp(appRoot, size)
+    generateApp(appRoot, size, { configFile: values["config-file"] })
     await new Promise(resolvePromise => setTimeout(resolvePromise, 2500))
     for (let index = 0; index < Number(values.warmup); index++) await runChild(appRoot)
     const runs = []
@@ -307,7 +343,10 @@ async function main(argv) {
   const json = `${JSON.stringify({ machine, machineAfter: fingerprint().loadavg, results }, null, 2)}\n`
   if (values.out) await writeFile(values.out, json)
   process.stdout.write(json)
-  return 0
+  if (!budget) return 0
+  const rows = checkBudget(results, budget)
+  console.error(`\nBudget from ${values.budget}:\n${formatBudget(rows)}`)
+  return rows.every(row => row.ok) ? 0 : 1
 }
 
 if (process.argv[2] === "--child") await child(process.argv[3])

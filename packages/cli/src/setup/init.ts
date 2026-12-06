@@ -15,7 +15,7 @@ import { gigetPackage, initTemplateInfo, initTemplates, isCompleteTemplate, temp
 import { askOption, pickableFeatures, terminalPrompts } from "./init-wizard.ts"
 import { declinedBuilds, installPackages, planPnpmBuilds, writePnpmBuilds } from "./install.ts"
 import { gitignoreWith, ignoredFolders } from "./link.ts"
-import { declaresNuxt5, detectPackageManager, nuxtReleases, pnpmWorkspaceFile, readSetupProject } from "./project.ts"
+import { declaresNuxt5, detectPackageManager, nuxtReleases, nuxtServerDirs, pnpmWorkspaceFile, readSetupProject } from "./project.ts"
 import { deriveSetupStack, setupStackLabels } from "./stack.ts"
 import { installCommand, setupStatus } from "./status.ts"
 
@@ -45,13 +45,13 @@ const frameworks: readonly InitFramework[] = ["vite", "nuxt"]
 const packageManagers: readonly SetupPackageManager[] = ["pnpm", "npm", "yarn", "bun"]
 
 /**
- * The packages of a new app, as `getting-started/installation.md` installs them. The Nitro and H3 versions match the
+ * The packages of a new scaffolded app. The Nitro version matches the
  * server integration of ViteHub. A new Nuxt app is Nuxt 4.7, so it also gets `nuxtNitroPackage`. Nuxt 5 supplies Nitro 3. The
- * tutorials import H3 2. Valibot validates request bodies in the docs' route examples.
+ * scaffold imports H3 from `vite-hub/server`. Valibot validates request bodies in the docs' route examples.
  */
 export const initPackages: Readonly<Record<InitFramework, { prod: readonly string[], dev: readonly string[] }>> = {
-  nuxt: { dev: [], prod: ["vite-hub", "h3@^2.0.8", "valibot"] },
-  vite: { dev: ["vite@^8", "typescript@^6", "@types/node@^24"], prod: ["vite-hub", "nitro@3.0.261103-rc", "h3@2.0.8", "valibot"] },
+  nuxt: { dev: [], prod: ["vite-hub", "valibot"] },
+  vite: { dev: ["vite@^8", "typescript@^6", "@types/node@^24"], prod: ["vite-hub", "nitro@3.0.261103-rc", "valibot"] },
 }
 
 const nuxtNitroRange = "^3.0.261103-rc"
@@ -205,7 +205,7 @@ function viteAppFiles(name: string, host: InitHost): Record<string, string> {
       type: "module",
       scripts: { dev: "vite --port 3000 --strictPort", build: "vite build", start: "node .output/server/index.mjs" },
     }, null, 2)}\n`,
-    "server/api/health.get.ts": "import { defineEventHandler } from \"nitro/h3\"\n\nexport default defineEventHandler(() => ({ ok: true }))\n",
+    "server/api/health.get.ts": "import { defineEventHandler } from \"vite-hub/server\"\n\nexport default defineEventHandler(() => ({ ok: true }))\n",
     "tsconfig.json": `{
   "extends": ["vite-hub/tsconfig"],
   "compilerOptions": {
@@ -376,8 +376,9 @@ async function planInit(args: InitInputs, root: string, state: DirState, context
   const willInstall = new Set([...install.prod, ...install.dev].map(packageName))
 
   const configSource = base.get(configFile)!.after
+  const config = locateViteHubConfig(configFile, configSource)
   const planned: SetupProject = {
-    config: locateViteHubConfig(configFile, configSource),
+    config,
     configFile,
     configSource,
     declared: (name, dev) => declared(name, dev) || willInstall.has(name),
@@ -387,7 +388,7 @@ async function planInit(args: InitInputs, root: string, state: DirState, context
     packageManager,
     packageManagerSource: args.pm ? "manifest" : detected.packageManagerSource,
     root,
-    serverDirs: state.kind === "adopt" ? state.project.serverDirs : [],
+    serverDirs: state.kind === "adopt" && framework === "nuxt" ? await nuxtServerDirs(root, config, context.env) : [join(root, "server")],
   }
   const addArgs = addArgsOf(args)
   const parts = (extra: SetupOptions = {}, extraFeatures: readonly FeatureId[] = []): InitCommandParts => {

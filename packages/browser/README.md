@@ -36,7 +36,7 @@ Install `@vite-hub/browser` directly in a library, or when you need explicit pro
 
 Netlify and Deno can use `BROWSER_CDP_URL`, but remote CDP is not tested on those hosts. The build warns if the endpoint is not set at build time.
 
-On Node, `BROWSER_CDP_URL` wins over the local Chromium. A `ws://` or `wss://` URL is the browser WebSocket. An `http://` or `https://` URL is a Chromium with `--remote-debugging-port`. Both forms need support for fresh Browser Contexts: each session opens its own context and page and removes them when it closes. Use the CDP controller to attach to a remote session. The URL can hold a token, so keep it in a secret.
+On Node, `BROWSER_CDP_URL` wins over the local Chromium. A `ws://` or `wss://` URL is the browser WebSocket. An `http://` or `https://` URL is a Chromium with `--remote-debugging-port`. Both forms need support for fresh Browser Contexts: each session opens its own context and page and removes them when it closes. Use the CDP controller to attach to a remote session. The URL can hold a token, so keep it in a secret. If the Chromium wants a bearer token in a header, set `BROWSER_CDP_TOKEN`. ViteHub sends it as `Authorization: Bearer` on the `/json/version` request and on the WebSocket.
 
 Local Chromium checks `BROWSER_EXECUTABLE_PATH`, then the newest Chromium that `npx playwright install chromium` downloaded, then a system Chromium such as `/usr/bin/chromium`. When it finds none, the call fails with `BROWSER_CHROMIUM_NOT_FOUND` and the fix. In a Docker image, run `apt-get install -y chromium`. A root process runs Chromium without its sandbox, because Chromium refuses it as root. When the host blocks the sandbox, the call fails with `BROWSER_CHROMIUM_SANDBOX_UNAVAILABLE`; on a trusted host, set `BROWSER_SANDBOX=false`.
 
@@ -92,8 +92,10 @@ Use a Browser Definition when several callers need the same input and result con
 // server/browsers/page-content.ts
 import { defineBrowser } from "vite-hub/browser"
 
-export default defineBrowser(async (input: { url: string }, { browser }) => {
-  return await browser.content(input.url)
+export default defineBrowser({
+  handler: async (input: { url: string }, { browser }) => {
+    return await browser.content(input.url)
+  },
 })
 ```
 
@@ -121,13 +123,17 @@ Use `browser.open()` inside a Definition when one operation needs navigation, fo
 ```ts
 import { defineBrowser } from "vite-hub/browser"
 
-export default defineBrowser(async (input: { url: string }, { browser }) => {
-  const session = await browser.open()
-  await session.page.goto(input.url)
-  await session.page.locator("h1").waitFor()
-  return await session.page.locator("h1").count()
+export default defineBrowser({
+  handler: async (input: { url: string }, { browser }) => {
+    const session = await browser.open()
+    await session.page.goto(input.url)
+    await session.page.locator("h1").waitFor()
+    return await session.page.locator("h1").count()
+  },
 })
 ```
+
+`viewport` and `userAgent` next to `handler` apply to each page that `browser.open()` opens. The page also has `screenshot()`, `evaluate()`, `addInitScript()`, `addStyle()`, and `setCookies()`. On the default Browser Run engine, Kitesurf, each viewport side must be from 16 to 2560 pixels with at most 2560 × 1440 pixels in total, screenshot scale must be `1`, and JPEG and WebP quality must be from 1 to 100. Use Chromium for other scales or quality `0`.
 
 ViteHub releases the controller and closes Definition-owned sessions after the handler succeeds or fails. Call `session.close()` when the operation can release the session sooner.
 

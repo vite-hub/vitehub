@@ -1382,11 +1382,21 @@ describe("Vite schedule integration", () => {
         .rejects.toMatchObject({ code: "SCHEDULE_B0008", message: expect.stringContaining("names \"cleanpu\", but no Schedule has that name. Schedules: \"cleanup\"") })
     })
 
-    it("fails the build when the Process Runtime would ignore the cron", async () => {
+    it("moves the cron of a Schedule that the Process Runtime runs", async () => {
       const root = await createHourlyCleanup("vitehub-schedule-cron-override-process-")
 
-      await expect(createScheduleNitroConfig({ command: "build", cron: { cleanup: "0 0 * * *" }, root, runtime: { driver: "process" } }))
-        .rejects.toMatchObject({ code: "SCHEDULE_B0008" })
+      for (const command of ["build", "serve"] as const) {
+        await createScheduleNitroConfig({ command, cron: { cleanup: "0 0 * * *" }, root, runtime: { driver: "process" } })
+        const plugin = await readFile(join(root, ".vitehub", "nitro", "schedule", "plugin.ts"), "utf8")
+        expect(plugin).toMatch(/"timings": \{\s*"cleanup": \{\s*"cron": "0 0 \* \* \*",\s*"timeZone": "UTC"\s*\}\s*\}/)
+      }
+    })
+
+    it("fails the build when a Process Runtime cron override is not a cron", async () => {
+      const root = await createHourlyCleanup("vitehub-schedule-cron-override-process-invalid-")
+
+      await expect(createScheduleNitroConfig({ command: "build", cron: { cleanup: "every day" }, root, runtime: { driver: "process" } }))
+        .rejects.toThrow()
     })
 
     it("reports a hint when the Process Runtime claims occurrences in memory", async () => {

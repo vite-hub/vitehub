@@ -404,6 +404,8 @@ References stay portable in Markdown frontmatter and JSON. An alt-text fix in th
 
 The media library edits folders, uploads, alt text, focal points, and crops, and has a picker for `image()` fields and Markdown images.
 
+An agent that has the Console MCP can add several images at once with `media.upload`, and gets the media record of each. It writes the same records as `blob.media.put()`, with alt text per file, so the agent can put each `pathname` in a document. `blob.put` through the MCP skips the media record. See [Upload media from an agent](/docs/content/console#upload-media-from-an-agent).
+
 When another store holds private files, such as the Content workspace, keep media in its own store. Serve it and point `image({ store })` at it. Then `console.authorize` can grant `'blob:media'` for that store alone, so editors and their MCP agents cannot read or change the private store. See [Grant one Blob store](/docs/console/access#grant-one-blob-store).
 
 ## Storage layout

@@ -24,11 +24,11 @@ import { findDataLoss } from "../src/internal/migration-sql.ts"
 import { hubDatabase } from "../src/nuxt.ts"
 import { createCloudflareD1HttpResolver } from "../src/runtime/d1-http.ts"
 import { createLocalSqliteClient } from "../src/runtime/local-client.ts"
-import { ensureDatabaseMigrations, ensureLocalDatabaseMigrations, ensureStartDatabaseMigrations, migrateOnStart, migratePostgres, postgresMigrationLock, readPostgresDatabaseKey } from "../src/runtime/migrate-on-start.ts"
+import { ensureDatabaseMigrations, ensureLocalDatabaseMigrations, ensureStartDatabaseMigrations, migrateOnStart, migratePostgres, postgresMigrationLock, readMigrationStatus, readPostgresDatabaseKey } from "../src/runtime/migrate-on-start.ts"
 import { hubDatabase as hubDatabaseVite } from "../src/vite.ts"
 
 import type { D1Query } from "../src/internal/d1-ledger.ts"
-import type { PostgresMigrationSql } from "../src/runtime/migrate-on-start.ts"
+import type { PostgresMigrationSql, ShippedMigrations } from "../src/runtime/migrate-on-start.ts"
 import type { DatabaseNuxtIntegrationOptions, ResolvedDBViteConfig, ResolvedDrizzleDatabaseConfig } from "../src/types.ts"
 
 const execFileAsync = promisify(execFile)
@@ -511,6 +511,15 @@ describe("database.migrateOnStart", () => {
     }
   })
 
+  it("shares the Databases with the Node copy in vite dev before the first migration exists", async () => {
+    const root = await createProject()
+    const plugin = hubDatabaseVite()
+    const nitroOptions: Parameters<typeof plugin.nitro.setup>[0]["options"] = { dev: true, output: { serverDir: join(root, ".output/server") }, preset: "node-server" }
+    plugin.nitro.setup({ hooks: { hook: () => {} }, options: nitroOptions })
+    await (plugin.configResolved as (config: unknown) => Promise<void>)({ plugins: [], root })
+    expect(nitroOptions.plugins).toEqual([normalizePath(join(root, ".vitehub/nitro/database/dev-registry.mjs"))])
+  })
+
   it.each(["bun", "static"])("rejects the explicit Nuxt preset %s", async (preset) => {
     const root = await createProject()
     await writeMigrations(root, [init])
@@ -674,6 +683,22 @@ describe("migrateOnStart with Cloudflare D1 over HTTP", () => {
     }
     finally {
       await d1.close()
+    }
+  })
+
+  it("reads status from the live D1 HTTP client's custom ledger without writing", async () => {
+    const root = await createD1Project(true)
+    const api = mockCloudflareD1Api(root, "drop-account", "drop-d1")
+    try {
+      await api.rows('CREATE TABLE custom_history (id INTEGER PRIMARY KEY, name TEXT UNIQUE)')
+      await api.rows("INSERT INTO custom_history (name) VALUES ('0000_init.sql')")
+      const db = createCloudflareD1HttpResolver({ cloudflare: { databaseId: "drop-d1", http: { authToken: "proxy-token", url: api.endpoint }, migrationsTable: "custom_history" }, name: "default" }, defineRelations({}), api.request)()
+      const load = async (): Promise<ShippedMigrations> => ({ allowDataLoss: false, databases: { default: { dialect: "sqlite", migrations: [init, seed].map(({ sql, tag, when }) => ({ dataLoss: [], hash: tag, name: tag, statements: [sql], when })) } } })
+      await expect(readMigrationStatus({ databases: { default: { db } }, load })).resolves.toMatchObject([{ migrations: [{ name: init.tag, state: "applied" }, { name: seed.tag, state: "pending" }] }])
+      expect(api.requests.map(({ sql }) => sql)).toEqual([expect.stringMatching(/^SELECT name FROM sqlite_master/), 'SELECT name FROM "custom_history"'])
+    }
+    finally {
+      api.close()
     }
   })
 
@@ -1242,19 +1267,32 @@ describe("ensureMigrations", () => {
     }
   })
 
-  it("ships the migrations to `ensureMigrations()` in a Vite build, and none to Cloudflare", async () => {
+  it("ships the main Vite registry's migrations to hosted builds for status, not applying", async () => {
     const root = await createProject()
-    await writeMigrations(root, [init])
+    await writeMigrations(root, [init, seed])
+    await writeFile(join(root, "wrangler.toml"), '[[d1_databases]]\nbinding = "DB"\ndatabase_name = "app"\nmigrations_table = "custom_history"\n')
     const load = async (config: Record<string, unknown>) => {
       const plugin = hubDatabaseVite({ migrateOnStart: { allowDataLoss: true } })
       await (plugin.configResolved as (config: unknown) => Promise<void>)({ plugins: [], root, ...config })
       const id = (plugin.resolveId as { handler: (id: string) => string | undefined }).handler("#vitehub/database/migrations")
       const code = await (plugin.load as { handler: (id: string) => Promise<string> | undefined }).handler(id!)
-      return JSON.parse(code!.replace(/^export default /, ""))
+      return JSON.parse(code!.replace(/^export default /, "")) as ShippedMigrations
     }
     const node = await load({ command: "build", nitro: { preset: "node-server" } })
-    expect(node).toMatchObject({ allowDataLoss: true, databases: { default: { dialect: "sqlite", migrations: [{ name: init.tag, when: init.when }] } } })
-    expect(await load({ command: "build", nitro: { preset: "cloudflare-module" } })).toEqual({ allowDataLoss: false, databases: {}, unsupported: "The build targets cloudflare." })
+    expect(node).toMatchObject({ allowDataLoss: true, databases: { default: { dialect: "sqlite", migrations: [{ name: init.tag, when: init.when }, { name: seed.tag, when: seed.when }] } } })
+    const cloudflare = await load({ command: "build", nitro: { preset: "cloudflare-module" } })
+    expect(cloudflare).toMatchObject({ databases: { default: { sqliteHistory: { table: "custom_history" } } }, unsupported: "The build targets cloudflare." })
+    const client = createClient({ url: ":memory:" })
+    try {
+      await client.executeMultiple("CREATE TABLE custom_history (name text); INSERT INTO custom_history VALUES ('0000_init.sql'); CREATE TABLE d1_migrations (name text); INSERT INTO d1_migrations VALUES ('0001_seed.sql');")
+      const db = drizzle({ client })
+      const context = { databases: { default: { db: { all: db.all.bind(db) } } }, load: async () => cloudflare }
+      await expect(readMigrationStatus(context)).resolves.toMatchObject([{ migrations: [{ name: init.tag, state: "applied" }, { name: seed.tag, state: "pending" }] }])
+      await expect(ensureDatabaseMigrations(context)).rejects.toMatchObject({ code: "DATABASE_MIGRATE_ON_START_UNSUPPORTED" })
+    }
+    finally {
+      client.close()
+    }
   })
 
   it("rejects a Database that is not configured, and a build that cannot migrate", async () => {

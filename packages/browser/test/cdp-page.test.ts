@@ -1,12 +1,14 @@
+import { runInNewContext } from "node:vm"
+
 import { describe, expect, it, vi } from "vitest"
 
 import { attachCDPPage } from "../src/internal/cdp-page.ts"
 
 import type { CDPClient } from "../src/controllers/cdp.ts"
 
-function fakeClient() {
+function fakeClient(engine?: CDPClient["engine"]) {
   const listeners = new Map<string, Set<(params: unknown, sessionId?: string) => void>>()
-  const send = vi.fn(async (method: string, params?: { expression?: string, type?: string }) => {
+  const send = vi.fn(async (method: string, params?: { expression?: string, source?: string, type?: string, width?: number, height?: number }): Promise<unknown> => {
     if (method === "Target.getTargets") return { targetInfos: [{ targetId: "page", type: "page" }] }
     if (method === "Target.attachToTarget") return { sessionId: "page-session" }
     if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "main-frame" } } }
@@ -19,6 +21,7 @@ function fakeClient() {
     return { result: { value: true } }
   })
   const client: CDPClient = {
+    ...(engine ? { engine } : {}),
     on(method, listener) {
       const methodListeners = listeners.get(method) ?? new Set()
       methodListeners.add(listener)
@@ -88,7 +91,7 @@ describe("CDP page", () => {
 
     await expect(page.title()).resolves.toBe("Docs")
     await expect(page.content()).resolves.toBe("<!DOCTYPE html><html></html>")
-    expect(fake.send).toHaveBeenCalledWith("Runtime.evaluate", { expression: "document.title", returnByValue: true }, "page-session")
+    expect(fake.send).toHaveBeenCalledWith("Runtime.evaluate", { awaitPromise: true, expression: "document.title", returnByValue: true }, "page-session")
   })
 
   it("rejects a non-string result for page text", async () => {
@@ -740,5 +743,193 @@ describe("CDP page", () => {
       code: "BROWSER_PROVIDER_ERROR",
     })
     expect(fake.send).not.toHaveBeenCalledWith("Runtime.evaluate", expect.anything(), "page-session")
+  })
+
+  it("applies the viewport and user agent before the page is used", async () => {
+    const fake = fakeClient()
+    await attachCDPPage(fake.client, { viewport: { width: 1280, height: 800 }, userAgent: "ScreenshotJob/1.0" })
+
+    expect(fake.send).toHaveBeenCalledWith(
+      "Emulation.setDeviceMetricsOverride",
+      { deviceScaleFactor: 1, height: 800, mobile: false, width: 1280 },
+      "page-session",
+    )
+    expect(fake.send).toHaveBeenCalledWith("Emulation.setUserAgentOverride", { userAgent: "ScreenshotJob/1.0" }, "page-session")
+  })
+
+  it("takes a scaled screenshot of the viewport and returns its bytes", async () => {
+    const fake = fakeClient()
+    const { page } = await attachCDPPage(fake.client)
+    fake.send.mockImplementation(async (method: string) => {
+      if (method === "Runtime.evaluate") return { result: { value: { fullHeight: 2400, fullWidth: 1280, height: 800, width: 1280, x: 0, y: 100 } } }
+      if (method === "Page.captureScreenshot") return { data: btoa("\xFF\xD8\xFF") }
+      return {}
+    })
+
+    await expect(page.screenshot({ type: "jpeg", quality: 60, scale: 0.5 })).resolves.toEqual(new Uint8Array([0xFF, 0xD8, 0xFF]))
+    expect(fake.send).toHaveBeenCalledWith("Page.captureScreenshot", {
+      captureBeyondViewport: false,
+      clip: { height: 800, scale: 0.5, width: 1280, x: 0, y: 100 },
+      format: "jpeg",
+      quality: 60,
+    }, "page-session")
+  })
+
+  it.each([
+    { scale: undefined, width: 1265, height: 2500, expectedWidth: 1280, expectedHeight: 2500 },
+    { scale: 0.5, width: 1265, height: 2500, expectedWidth: 1280, expectedHeight: 2500 },
+    { scale: 0.5, width: 1600, height: 785, expectedWidth: 1600, expectedHeight: 800 },
+  ])("keeps full-page bounds at least as large as the viewport ($width × $height at $scale)", async ({ scale, width, height, expectedWidth, expectedHeight }) => {
+    const fake = fakeClient()
+    const { page } = await attachCDPPage(fake.client)
+    fake.send.mockImplementation(async (method: string) => {
+      if (method === "Page.getLayoutMetrics") return { cssContentSize: { height, width, x: 0, y: 0 } }
+      if (method === "Runtime.evaluate") return { result: { value: { width: 1280, height: 800, x: 0, y: 100 } } }
+      return { data: "" }
+    })
+
+    await page.screenshot({ fullPage: true, ...(scale === undefined ? {} : { scale }) })
+    expect(fake.send).toHaveBeenCalledWith("Page.captureScreenshot", {
+      captureBeyondViewport: true,
+      clip: { height: expectedHeight, scale: scale ?? 1, width: expectedWidth, x: 0, y: 0 },
+      format: "png",
+    }, "page-session")
+  })
+
+  it("rejects Kitesurf screenshot options that the engine cannot honor", async () => {
+    const fake = fakeClient("kitesurf")
+    const { page } = await attachCDPPage(fake.client, { viewport: { width: 1280, height: 800 } })
+    for (const options of [{ scale: 0.5 }, { type: "jpeg", quality: 0 }] as const) {
+      await expect(page.screenshot(options)).rejects.toMatchObject({
+        code: "BROWSER_SCREENSHOT_OPTIONS_INVALID",
+        message: expect.stringContaining("Kitesurf"),
+      })
+    }
+    expect(fake.send).not.toHaveBeenCalledWith("Page.captureScreenshot", expect.anything(), "page-session")
+
+    fake.send.mockResolvedValue({ data: "AQ==" })
+    await expect(page.screenshot({ type: "jpeg", quality: 1, scale: 1 })).resolves.toEqual(Uint8Array.of(1))
+    expect(fake.send).toHaveBeenCalledWith("Page.captureScreenshot", {
+      captureBeyondViewport: false, format: "jpeg", quality: 1,
+    }, "page-session")
+  })
+
+  it("applies a Kitesurf viewport that the engine keeps until the first navigation", async () => {
+    const fake = fakeClient("kitesurf")
+    let requested = { width: 1280, height: 720 }
+    let applied = { width: 1280, height: 720 }
+    fake.send.mockImplementation(async (method, params) => {
+      if (method === "Target.getTargets") return { targetInfos: [{ targetId: "page", type: "page" }] }
+      if (method === "Target.attachToTarget") return { sessionId: "page-session" }
+      if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "main-frame" } } }
+      if (method === "Emulation.setDeviceMetricsOverride" && params?.width !== undefined && params.height !== undefined) {
+        requested = { width: params.width, height: params.height }
+      }
+      if (method === "Page.navigate") {
+        applied = requested
+        return { loaderId: "document-loader" }
+      }
+      if (method === "Runtime.evaluate") return { result: { value: applied.width === requested.width && applied.height === requested.height } }
+      return {}
+    })
+
+    const { page } = await attachCDPPage(fake.client, { viewport: { width: 1280, height: 800 } })
+    expect(fake.send).toHaveBeenCalledWith("Emulation.setDeviceMetricsOverride", {
+      deviceScaleFactor: 1, height: 800, mobile: false, width: 1280,
+    }, "page-session")
+    expect(fake.send).not.toHaveBeenCalledWith("Runtime.evaluate", expect.anything(), "page-session")
+
+    const navigation = page.goto("https://example.com/")
+    await vi.waitFor(() => expect(fake.send).toHaveBeenCalledWith("Page.navigate", expect.anything(), "page-session"))
+    fake.emit("Page.lifecycleEvent", { frameId: "main-frame", loaderId: "document-loader", name: "load" })
+    await navigation
+    expect(applied).toEqual({ width: 1280, height: 800 })
+  })
+
+  it.each([
+    [{ width: 3000, height: 1000 }],
+    [{ width: 1280, height: 2600 }],
+    [{ width: 2560, height: 1600 }],
+    [{ width: 15, height: 800 }],
+  ])("rejects the Kitesurf viewport %j before it opens the page", async (viewport) => {
+    const fake = fakeClient("kitesurf")
+    await expect(attachCDPPage(fake.client, { viewport })).rejects.toMatchObject({
+      code: "BROWSER_DEFINITION_INVALID",
+      message: expect.stringMatching(/from 16 to 2560 pixels.*2560 × 1440 pixels.*engine: "chromium"/),
+    })
+    expect(fake.send).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    [{ width: 2560, height: 1440 }],
+    [{ width: 16, height: 2560 }],
+  ])("accepts the Kitesurf viewport %j at the engine limits", async (viewport) => {
+    const fake = fakeClient("kitesurf")
+    await attachCDPPage(fake.client, { viewport })
+    expect(fake.send).toHaveBeenCalledWith("Emulation.setDeviceMetricsOverride", { deviceScaleFactor: 1, mobile: false, ...viewport }, "page-session")
+  })
+
+  it("accepts a viewport over the Kitesurf limits on Chromium", async () => {
+    const fake = fakeClient()
+    await attachCDPPage(fake.client, { viewport: { width: 3000, height: 1000 } })
+    expect(fake.send).toHaveBeenCalledWith("Emulation.setDeviceMetricsOverride", {
+      deviceScaleFactor: 1, height: 1000, mobile: false, width: 3000,
+    }, "page-session")
+  })
+
+  it.each([
+    [{ type: "gif" }, "`type` must be"],
+    [{ quality: 80 }, "`quality` applies only to JPEG and WebP images."],
+    [{ type: "jpeg", quality: 101 }, "`quality` must be an integer from 0 to 100."],
+    [{ scale: 0 }, "`scale` must be a number greater than 0."],
+  ])("rejects screenshot options %j", async (options, reason) => {
+    const fake = fakeClient()
+    const { page } = await attachCDPPage(fake.client)
+
+    await expect(page.screenshot(options as Parameters<typeof page.screenshot>[0])).rejects.toMatchObject({
+      code: "BROWSER_SCREENSHOT_OPTIONS_INVALID",
+      message: expect.stringContaining(reason),
+    })
+    expect(fake.send).not.toHaveBeenCalledWith("Page.captureScreenshot", expect.anything(), "page-session")
+  })
+
+  it("sends init scripts, cookies and evaluated functions with JSON arguments", async () => {
+    const fake = fakeClient()
+    const { page } = await attachCDPPage(fake.client)
+
+    await page.addInitScript((consent: { analytics: boolean }) => consent.analytics, { analytics: false })
+    await page.setCookies([{ name: "consent", value: "yes", domain: "example.com" }])
+    await page.evaluate((count: number) => count + 1, 1)
+
+    expect(fake.send).toHaveBeenCalledWith(
+      "Page.addScriptToEvaluateOnNewDocument",
+      { source: expect.stringMatching(/\(\{"analytics":false\}\)$/) },
+      "page-session",
+    )
+    expect(fake.send).toHaveBeenCalledWith("Network.setCookies", { cookies: [{ name: "consent", value: "yes", domain: "example.com" }] }, "page-session")
+    expect(fake.send).toHaveBeenCalledWith(
+      "Runtime.evaluate",
+      expect.objectContaining({ awaitPromise: true, expression: expect.stringMatching(/\(1\)$/) }),
+      "page-session",
+    )
+  })
+
+  it("serializes method references without changing async arrow functions", async () => {
+    const fake = fakeClient()
+    const { page } = await attachCDPPage(fake.client)
+    const scripts = {
+      add(value: number) { return value + 1 },
+      async double(value: number) { return value * 2 },
+    }
+    const async = async (value: number) => value * 3
+    await page.addInitScript(scripts.add, 10)
+    await page.evaluate(scripts.double, 10)
+    await page.evaluate(async, 10)
+
+    const init = fake.send.mock.calls.find(([method]) => method === "Page.addScriptToEvaluateOnNewDocument")
+    const evaluations = fake.send.mock.calls.filter(([method]) => method === "Runtime.evaluate")
+    expect(runInNewContext(init?.[1]?.source ?? "")).toBe(11)
+    await expect(runInNewContext(evaluations[0]?.[1]?.expression ?? "")).resolves.toBe(20)
+    await expect(runInNewContext(evaluations[1]?.[1]?.expression ?? "")).resolves.toBe(30)
   })
 })

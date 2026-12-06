@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Field Notes</title>
+<style>
+  html{color-scheme:light dark;background:light-dark(#fafaf9,#0c0c0c);color:light-dark(#1c1917,#e7e5e4);font:16px/1.6 system-ui,sans-serif}
+  body{margin:0}
+  main{max-width:34rem;margin:0 auto;padding:3rem 1.5rem 8rem}
+  small{color:light-dark(#57534e,#a8a29e)}
+  h1{margin:.25rem 0 1rem;font-size:1.75rem;line-height:1.2}
+</style>
+<main>
+  <small>Field Notes</small>
+  <h1 data-content-field="posts:hello#title">A slower way to plan a week</h1>
+  <p data-content-field="posts:hello#summary">Pick three things for the week. Give each one a day. Leave the other days open.</p>
+</main>
+<script type="module">
+  import { forceReducedMotion } from "@vite-hub/ui/motion/core"
+  import { loadViteHubPageTools } from "@vite-hub/internal/runtime/page-tools-loader"
+
+  const query = new URLSearchParams(location.search)
+  if (query.has("vitehub-content-preview")) document.querySelector("h1").textContent = "A slower way to plan the week ahead"
+  if (query.has("still")) forceReducedMotion(true)
+  const scripts = {
+    "/content-tool.js": () => import("../../src/page/content.ts"),
+    "/page-tool.js": () => import("../../src/page/console.ts"),
+  }
+  await loadViteHubPageTools({
+    session: async () => ({
+      tools: [
+        { id: "console", label: "Console", icon: "i-lucide-square-terminal", script: "/page-tool.js" },
+        { id: "content", label: "Content", icon: "i-lucide-file-pen-line", script: "/content-tool.js" },
+      ],
+      account: { name: "Sam Rivera", email: "sam@example.com", signOut: "/sign-out" },
+    }),
+    load: script => scripts[script](),
+  })
+  document.documentElement.dataset.ready = ""
+</script>

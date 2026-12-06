@@ -6,6 +6,7 @@ import { delimiter, sep } from "node:path"
 import process from "node:process"
 
 import { locateViteHubConfig } from "@vite-hub/internal/config-edit"
+import { findViteHubConfigFile } from "@vite-hub/internal/build/vite"
 import { dirname, join, resolve } from "pathe"
 import { parse as parseRc } from "rc9"
 import { minVersion, Range, subset, validRange } from "semver"
@@ -30,6 +31,8 @@ export interface SetupProject {
   config: LocateResult | undefined
   /** The text of `configFile` that `config` was read from. */
   configSource?: string
+  /** Root containing the optional standalone config, detected without running it. */
+  viteHubConfigRoot?: string
   /** True when the target manifest declares `name` for production, or for development when `dev` is true. */
   declared: (name: string, dev: boolean) => boolean
   /** The `nuxt` range from the manifest or its pnpm catalog. */
@@ -145,7 +148,7 @@ async function nuxtRcAllowsStaticDiscovery(folder: string): Promise<boolean> {
   }
 }
 
-async function nuxtServerDirs(root: string, config: LocateResult | undefined, env: NodeJS.ProcessEnv): Promise<string[] | undefined> {
+export async function nuxtServerDirs(root: string, config: LocateResult | undefined, env: NodeJS.ProcessEnv): Promise<string[] | undefined> {
   const nuxt = config?.ok ? config.site.nuxt : undefined
   if (!nuxt || nuxt.spread) return
   for (const key of nuxtLayerKeys) {
@@ -202,11 +205,14 @@ export async function readSetupProject(root: string, env: NodeJS.ProcessEnv): Pr
   const configSource = configFile ? await readFile(join(root, configFile), "utf8") : undefined
   let config = configFile && configSource !== undefined ? locateViteHubConfig(configFile, configSource) : undefined
   if (framework === "nuxt" && (!config || (!config.ok && config.reason === "no-vitehub")) && existsSync(join(root, "layers"))) config = { ok: false, reason: "dynamic-options" }
+  const viteRoot = config?.ok ? config.site.viteRoot : undefined
+  const viteHubConfigRoot = typeof viteRoot === "string" ? resolve(root, viteRoot) : root
   const folders = parentFolders(root)
   const require = createRequire(join(root, "package.json"))
   const nuxt = await resolveNuxtSpecifier(root, dependencies.nuxt)
   return {
     config,
+    ...(findViteHubConfigFile(viteHubConfigRoot) ? { viteHubConfigRoot } : {}),
     ...(configFile ? { configFile, configSource } : {}),
     framework,
     declared: (name, dev) => Object.hasOwn(manifest?.dependencies ?? {}, name) || (dev && Object.hasOwn(manifest?.devDependencies ?? {}, name)),

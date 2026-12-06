@@ -43,6 +43,7 @@ jobs:
       - consumer-nuxt-4-7
       - node-floor
       - codemods-node-22
+      - dev-start
       - docs
       - docs-snippets
       - docs-deploy
@@ -636,7 +637,7 @@ jobs:
             test/layers.ts test/utils/release-artifacts.ts packages/internal packages/ui/src packages/ui/registry \
             packages/agent packages/auth packages/blob packages/browser packages/bundle packages/channels packages/choices packages/cli packages/comments packages/connections \
             packages/cms packages/content packages/i18n \
-            packages/database packages/device packages/email packages/env packages/forge packages/forms packages/gateways packages/kv packages/markdown-template packages/mcp packages/queue \
+            packages/daemon packages/database packages/device packages/email packages/env packages/forge packages/forms packages/gateways packages/kv packages/markdown-template packages/mcp packages/queue \
             packages/rate-limit packages/realtime packages/runtime packages/sandbox packages/schedule packages/shell packages/source packages/sync \
             packages/vite-hub packages/web-container packages/webhooks packages/workflow packages/workspace \
             package.json pnpm-workspace.yaml pnpm-lock.yaml vite.config.ts .github/workflows/ci.yml .github/actions/setup .github/actions/setup-deno; then
@@ -766,6 +767,48 @@ jobs:
           cat "$RUNNER_TEMP/current-report.txt"
           grep -F "Nothing to migrate" "$RUNNER_TEMP/current-report.txt"
           grep -F "vite-hub needs Node 24.15+; this shell runs 22.12.0." "$RUNNER_TEMP/current-report.txt"
+
+  # docs/content/docs/development/performance.md publishes the dev-start target. A pull request that changes vite-hub,
+  # a workspace package that vite-hub depends on, the lockfile, or the bench must keep the medians under
+  # scripts/bench/dev-start.budget.json. The package test selector decides, so the bench follows the same graph.
+  dev-start:
+    name: dev-start budget
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Select the check
+        id: changed
+        env:
+          BASE_REF: origin/${{ github.base_ref }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT_NAME" != "pull_request" ]; then
+            echo "The dev-start budget gates pull requests only."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          else
+            selected="$(node test/run-package-task.mjs test --affected "$BASE_REF" --packages vite-hub --list)"
+            if [ -z "$selected" ]; then
+              echo "This change does not affect vite-hub or the bench."
+              echo "run=false" >> "$GITHUB_OUTPUT"
+            else
+              echo "run=true" >> "$GITHUB_OUTPUT"
+            fi
+          fi
+      - if: ${{ steps.changed.outputs.run == 'true' }}
+        uses: ./.github/actions/setup
+        with:
+          prepare-docs: "false"
+      - if: ${{ steps.changed.outputs.run == 'true' }}
+        run: vp run --cache -t vite-hub#build
+      - name: Compare dev-start medians with the budget
+        if: ${{ steps.changed.outputs.run == 'true' }}
+        run: vp run bench dev-start --sizes 10,100 --runs 5 --warmup 1 --budget scripts/bench/dev-start.budget.json
 
   # The workspace and every package except @vite-hub/codemods require Node.js
   # 24.15. Other jobs run the newest Node.js 24. This job runs the tests for built-ins that change between
@@ -911,6 +954,7 @@ jobs:
         run: node --test --test-timeout=600000 test/registry-install/install.mjs
 
       - name: Deploy vitehub.dev
+        shell: bash
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -924,7 +968,21 @@ jobs:
           # Auth and Comments keep their tables in D1. The Worker secrets (VITEHUB_SECRET and the Console keys) stay on
           # the Worker between deploys.
           ./node_modules/.bin/wrangler d1 migrations apply vitehub-docs --remote --config docs/.output/server/wrangler.json
-          ./node_modules/.bin/wrangler deploy --config docs/.output/server/wrangler.json
+          deploy_log=$(mktemp)
+          trap 'rm -f "$deploy_log"' EXIT
+          if ./node_modules/.bin/wrangler deploy --config docs/.output/server/wrangler.json >"$deploy_log" 2>&1; then
+            cat "$deploy_log"
+          else
+            status=$?
+            cat "$deploy_log"
+            if ! grep -Fq 'Asset upload failed. Retrying...' "$deploy_log" ||
+               grep -Fq 'Success! Uploaded ' "$deploy_log" ||
+               ! grep -Fq 'Received a malformed response from the API' "$deploy_log"; then
+              exit "$status"
+            fi
+            echo 'Starting a new Cloudflare asset upload session after a malformed API response.'
+            ./node_modules/.bin/wrangler deploy --config docs/.output/server/wrangler.json
+          fi
 
       - name: Check the live site
         run: |

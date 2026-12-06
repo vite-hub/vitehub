@@ -11,9 +11,9 @@ import { configureCloudflareKV } from "../../../packages/kv/src/integrations/clo
 import { normalizeKVOptions } from "../../../packages/kv/src/config.ts"
 import { normalizeQueueOptions } from "../../../packages/queue/src/config.ts"
 import { discoverQueueDefinitions } from "../../../packages/queue/src/discovery.ts"
-import { getCloudflareQueueBindingName } from "../../../packages/queue/src/integrations/cloudflare.ts"
 import { getCloudflareQueueName } from "../../../packages/queue/src/internal/cloudflare-resource-name.ts"
 import { getVercelQueueTopicName } from "../../../packages/queue/src/integrations/vercel.ts"
+import { createCloudflareQueueBindings, createVercelQueueTrigger, readQueueDefinitionsBuildOptions } from "../../../packages/queue/src/internal/vite-build.ts"
 import { discoverRateLimitDeclarations } from "../../../packages/rate-limit/src/discovery.ts"
 import { createCloudflareRateLimitBindings } from "../../../packages/rate-limit/src/internal/cloudflare-bindings.ts"
 import { discoverScheduleDefinitions } from "../../../packages/schedule/src/discovery.ts"
@@ -95,7 +95,7 @@ interface CloudflareWranglerConfig {
   name?: string
   observability: { enabled: true }
   queues?: {
-    consumers: Array<{ queue: string }>
+    consumers: Array<{ max_batch_size?: number, max_concurrency?: number, max_retries?: number, queue: string }>
     producers: Array<{ binding: string, queue: string }>
   }
   ratelimits?: Array<Record<string, unknown>>
@@ -921,6 +921,7 @@ export function renderCloudflareEntry(file: string, options: ViteE2EComposerOpti
     `import app from ${JSON.stringify(createImportPath(file, appEntry))}`,
     `import { createCloudflareQueueBatchHandler } from ${JSON.stringify(createImportPath(file, resolve(queuePackageDir, "src/providers/cloudflare.ts")))}`,
     `import { createCloudflareQueueRuntimeClient } from ${JSON.stringify(createImportPath(file, resolve(queuePackageDir, "src/internal/runtime/cloudflare-client.ts")))}`,
+    `import { runQueueJob } from ${JSON.stringify(createImportPath(file, resolve(queuePackageDir, "src/internal/run-handler.ts")))}`,
     `import { createQueueJob } from ${JSON.stringify(createImportPath(file, resolve(queuePackageDir, "src/runtime/cloudflare-shared.ts")))}`,
     `import { loadQueueDefinition, runWithQueueRuntimeEvent, setQueueRuntimeConfig, setQueueRuntimeRegistry } from ${JSON.stringify(createImportPath(file, resolve(queuePackageDir, "src/internal/runtime/state.ts")))}`,
     `import { executeStaticSchedule } from ${JSON.stringify(createImportPath(file, resolve(schedulePackageDir, "src/runtime/execute.ts")))}`,
@@ -1030,17 +1031,16 @@ export function renderCloudflareEntry(file: string, options: ViteE2EComposerOpti
     "    if (queueConfig === false || queueConfig?.driver !== 'cloudflare') return",
     "    return await runWithActiveCloudflareEnv(env, async () => {",
     "      try {",
-    "        const definition = await loadQueueDefinition(queueDefinitionNames[batch.queue])",
+    "        const name = queueDefinitionNames[batch.queue]",
+    "        const definition = await loadQueueDefinition(name)",
     "        if (!definition) return",
     "        const runtimeEvent = createCloudflareRuntimeEvent(env, context)",
     "        await createCloudflareQueueBatchHandler({",
     "          concurrency: definition.concurrency,",
     "          onError: definition.onError,",
-    "          onMessage: async (message, currentBatch) => {",
-    "            await runWithQueueRuntimeEvent(runtimeEvent, async () => {",
-    "              await definition.handler(createQueueJob(message, currentBatch))",
-    "            })",
-    "          },",
+    "          retries: definition.retries,",
+    "          onMessage: (message, currentBatch) => runWithQueueRuntimeEvent(runtimeEvent, () => runQueueJob(definition, createQueueJob(message, currentBatch), name)),",
+    "          queue: name,",
     "        })(batch)",
     "      } finally {",
     "        clearActiveCloudflareEnv()",
@@ -1258,16 +1258,6 @@ function sanitizeVercelConsumerName(functionPath: string) {
   return result
 }
 
-function createCloudflareQueueBindings(definitions: Array<{ name: string }>, namePrefix = "") {
-  if (!definitions.length) return undefined
-  return {
-    consumers: definitions.map(definition => ({ queue: getCloudflareQueueName(definition.name, namePrefix) })),
-    producers: definitions.map(definition => ({
-      binding: getCloudflareQueueBindingName(definition.name),
-      queue: getCloudflareQueueName(definition.name, namePrefix),
-    })),
-  }
-}
 
 function createCloudflareR2Bindings(config: false | ResolvedBlobModuleOptions | undefined) {
   if (!config || config.store.driver !== "cloudflare" || !config.store.bucketName) {
@@ -1342,7 +1332,7 @@ async function writeCloudflareOutput(options: ViteE2EComposerOptions, artifacts:
   })
 
   const d1Databases = createCloudflareD1Bindings(options.rootDir, options.db)
-  const queueBindings = createCloudflareQueueBindings(artifacts.queueDefinitions, options.queue ? options.queue.namePrefix : "")
+  const queueBindings = await createCloudflareQueueBindings(artifacts.queueDefinitions, options.queue ? options.queue.namePrefix : "")
   const rateLimitBindings = options.rateLimit
     ? createCloudflareRateLimitBindings(artifacts.rateLimitDeclarations, options.rateLimit.namespace)
     : undefined
@@ -1489,7 +1479,8 @@ async function writeVercelOutput(options: ViteE2EComposerOptions, artifacts: Gen
     seen.add(dir)
   }
 
-  await Promise.all(queueFunctionDirs.map(async ({ definition, dir: functionDir }) => {
+  const buildOptions = await readQueueDefinitionsBuildOptions(queueFunctionDirs.map(({ definition }) => definition))
+  await Promise.all(queueFunctionDirs.map(async ({ definition, dir: functionDir }, index) => {
     const functionSource = resolve(functionDir, "index.source.mjs")
     const functionPath = relative(functionsRoot, functionDir).replace(/\\/g, "/")
     const consumer = sanitizeVercelConsumerName(functionPath)
@@ -1506,11 +1497,7 @@ async function writeVercelOutput(options: ViteE2EComposerOptions, artifacts: Gen
         supportsResponseStreaming: false,
         ...(options.queue && options.queue.driver === "vercel"
           ? {
-              experimentalTriggers: [{
-                consumer,
-                topic: getVercelQueueTopicName(definition.name),
-                type: "queue/v2beta",
-              }],
+              experimentalTriggers: [createVercelQueueTrigger(consumer, getVercelQueueTopicName(definition.name), buildOptions[index]!)],
             }
           : {}),
       }), null, 2)}\n`, "utf8"),

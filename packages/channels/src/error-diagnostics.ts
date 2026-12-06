@@ -12,6 +12,10 @@ export const channelErrors = /*#__PURE__*/ defineErrors({
       why: ({ detail }: { detail: string }) => detail,
       fix: "Pass non-empty text and an options object. Send through a Channel whose adapter has `send`, such as `slack()` or `{ kind, send }`.",
     },
+    CHANNEL_RECEIPT_STORE_FAILED: {
+      why: ({ channel, deliveryId }: { channel: string, deliveryId: string }) => `Channel "${channel}" sent delivery "${deliveryId}" but could not save its receipt.`,
+      fix: "Do not retry automatically. Read `error.cause` for the store error and check the delivery in the provider before you send again.",
+    },
     CHANNEL_TRIGGER_FAILED: {
       why: ({ channel, trigger }: { channel: string, trigger: string }) => `The trigger "${trigger}" of Channel "${channel}" could not start.`,
       fix: "Read `error.cause`. Name a trigger or an `on` handler of the Channel, and call from the persistent server that hosts the Channel, with SQLite or libSQL Agent State and `agent: true`.",
@@ -19,6 +23,18 @@ export const channelErrors = /*#__PURE__*/ defineErrors({
     CHANNEL_SEND_FAILED: {
       why: ({ channel, detail, kind }: { channel: string, detail?: string, kind: string }) => `The "${kind}" adapter of Channel "${channel}" failed to send the message.${detail ? ` ${detail}` : ""}`,
       fix: "Read `error.cause` for the adapter error. Make `send` of a custom adapter resolve to an object, such as `{ id }`. The message can still have reached the recipient, so check before you send it again.",
+    },
+    CHANNEL_SEND_IN_PROGRESS: {
+      why: ({ key }: { key: string }) => `Another send with the idempotency key ${JSON.stringify(key)} is still running.`,
+      fix: "Send again after the first send ends. The repeat then gets the receipt of the first send, or sends the message when the first send failed.",
+    },
+    CHANNEL_SEND_PACED: {
+      why: ({ channel, retryAfter }: { channel: string, retryAfter: number }) => `Channel "${channel}" is in a send interval. The next send can go in ${retryAfter} seconds.`,
+      fix: "Send again after `error.retryAfter` seconds. In a Queue handler, cap each retry delay at 3600 seconds and allow enough attempts for the full wait.",
+    },
+    CHANNEL_STORE_FAILED: {
+      why: ({ channel }: { channel: string }) => `Channel "${channel}" could not read or write its send keys or interval lease.`,
+      fix: "Read `error.cause` for the store error. Name one Database `default` when the app has more than one. Retry when the Database is available again.",
     },
   },
 })
