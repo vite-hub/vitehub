@@ -63,6 +63,11 @@
       "import": "./dist/env.js",
       "default": "./dist/env.js"
     },
+    "./renames": {
+      "types": "./dist/renames/index.d.ts",
+      "import": "./dist/renames/index.js",
+      "default": "./dist/renames/index.js"
+    },
     "./hints": {
       "types": "./dist/hints.d.ts",
       "import": "./dist/hints.js",
