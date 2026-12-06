@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto"
 import { hostname } from "node:os"
 
 import { invariant } from "@vite-hub/internal/invariant"
+import { isRecord } from "@vite-hub/internal/object"
 import postgres from "postgres"
 
 import { readQueueTimes } from "../duration.ts"
@@ -10,7 +11,6 @@ import { isQueueError, postgresUnsupportedEnqueueOptions, queueBatchOptionsError
 import { queueErrorDiagnostics } from "../error-diagnostics.ts"
 import { createQueueDeliveryErrorReport, isNonRetryableQueueError, reportQueueDeliveryError } from "../internal/delivery-error.ts"
 import { decodeQueueJobsCursor, encodeQueueJobsCursor, queueJobsLimit } from "../internal/jobs-cursor.ts"
-import { postgresTransactionQuery } from "../internal/postgres-transaction.ts"
 import { queueRetryPolicy } from "../internal/retries.ts"
 import { runQueueJob } from "../internal/run-handler.ts"
 import { delayMs, localQueueDeliveryRules, retryDeadBatchSize } from "./local.ts"
@@ -393,8 +393,23 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
 
   const identityQuery = `select current_database() as database, extract(epoch from pg_postmaster_start_time())::text as started, to_regclass('${table}')::oid::text as relation`
 
+  function transactionQuery(transaction: QueueTransaction) {
+    if (typeof Reflect.get(transaction, "$query") !== "function") throw queueErrorDiagnostics.QUEUE_TRANSACTION_DATABASE_MISMATCH({ reason: "driver" })
+    return async (text: string, params: readonly unknown[]) => {
+      try {
+        return await transaction.$query(text, params)
+      }
+      catch (error) {
+        const code = isRecord(error) ? error.code : undefined
+        if (code === "DATABASE_TRANSACTION_ENDED") throw queueErrorDiagnostics.QUEUE_TRANSACTION_DATABASE_MISMATCH({ reason: "scope" })
+        if (code === "DATABASE_TRANSACTION_QUERY_UNSUPPORTED") throw queueErrorDiagnostics.QUEUE_TRANSACTION_DATABASE_MISMATCH({ reason: "driver" })
+        throw error
+      }
+    }
+  }
+
   async function enqueueInTransaction(queue: string, prepared: readonly { delaySeconds: number, entry: LocalQueueEntry, text: string | undefined }[], transaction: QueueTransaction) {
-    const query = postgresTransactionQuery(transaction)
+    const query = transactionQuery(transaction)
     await ensureTable()
     const [ours] = await controlClient().unsafe<Record<string, unknown>[]>(identityQuery)
     const [theirs] = await query(identityQuery, [])

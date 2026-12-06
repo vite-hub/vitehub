@@ -25,7 +25,7 @@ pnpm vitehub --help
 `--help` lists the namespaces (command groups) that you have:
 
 - `agent` and `channels` when Agent is on. With the Console on, `agent` also has `list` and `invoke`.
-- `blob`, `daemon`, `database`, `env`, `kv`, `rate-limit`, `schedule`, `workflow`, and `workspace`, each when its feature is on in `vitehub()`.
+- `blob`, `daemon`, `database`, `env`, `kv`, `rate-limit`, `schedule`, `workflow`, and `workspace`, each when its feature is on in `vitehub()`. With Daemon on, `prepare` writes the host files of the Vercel Daemons.
 - `content` when the app defines `server/content.ts`.
 - `console` when `console` is enabled.
 - `types`, `task`, `choices`, and `sandbox` from the framework. `choices` and `sandbox` skip loading the project config, and `sandbox` also runs in a deployed container without Vite.
@@ -62,6 +62,7 @@ Available namespaces:
   secret      Generate and derive application secrets.
   email       Inspect and preview development Email messages.
   daemon      List Daemons, read one with its state, and restart it, on the dev server or on a deployed app.
+  prepare     Write the host files that a deploy reads before it builds the app.
   schedule    Run Static Schedule Definitions, start Schedules from the CLI, and inspect their recorded runs.
   workflow    Start and inspect Workflow runs in development.
   task        List and run Nitro tasks, such as server/tasks/seed.ts, in the running app.
@@ -71,7 +72,7 @@ Available namespaces:
   i18n        Show translation coverage, and move translations to and from PO files.
   choices     List the Choices of the app and run one with a text. Does not load the project config.
   sandbox     Serve and check an SSH Sandbox runner. Does not load the project config.
-  inspect     Inspect discovered Definitions, host resources, and generated Provider Output.
+  inspect     Inspect the final ViteHub options, discovered Definitions, host resources, server routes, and generated Provider Output.
   provision   Idempotently create missing provider resources.
   seed        Write the seed files of Database, KV, and Blob.
 ```
@@ -98,6 +99,8 @@ Available namespaces:
 | `vitehub keys` | Available | ViteHub CLI | [List, create, and revoke API keys](/docs/console/account/keys) in the Console. Does not load the project config. |
 | `vitehub mcp-connections` | Available | ViteHub CLI | [List and revoke the MCP connections](/docs/console/account/keys) of your account in the Console. Does not load the project config. |
 | `vitehub teams` | Available | ViteHub CLI | [List your teams](/docs/cli/project#list-your-teams) in the Console and mark the default team of the API key. Does not load the project config. |
+| `vitehub members` | Available | ViteHub CLI | [List the members of a team, change their roles, and remove them](/docs/console/account/members) in the Console. Does not load the project config. |
+| `vitehub invitations` | Available | ViteHub CLI | [Invite people to a team by email or GitHub login, and resend, cancel, list, and accept invitations](/docs/console/account/members) in the Console. Does not load the project config. |
 | `vitehub apps` | Available | ViteHub CLI | [List, link, check, and unlink apps](/docs/cli/project#link-an-app-to-a-console) in the Console. Does not load the project config. |
 | `vitehub agent eval` | Opt-in tooling | Agent Package | Run discovered Agent Evals through ViteHub defaults. |
 | `vitehub agent get` | Available | Agent Package | Inspect one Agent by name through the running dev server, or a deployed app with `--url`. |
@@ -138,9 +141,9 @@ Available namespaces:
 | `vitehub content pin` | Available | Content Package | Serve one commit of a `github()` Source until `unpin`, for example to roll back. |
 | `vitehub content unpin` | Available | Content Package | Remove the pin of a `github()` Source and move to the latest valid commit. |
 | `vitehub content check` | Available | Content Package | Check frontmatter, links, titles, and descriptions of Content documents. With `--dir`, check a folder without an app. Exits 1 on errors. |
-| `vitehub daemon list` | Available | Daemon Package | List Daemons with their status, holder, last heartbeat, and restarts. |
-| `vitehub daemon get` | Available | Daemon Package | Show one Daemon and its stored state. |
-| `vitehub daemon restart` | Available | Daemon Package | Ask the holder to stop and start one Daemon. |
+| `vitehub daemon list` | Available | Daemon Package | List the Daemons with their status, holder, last heartbeat, restarts, and last error. |
+| `vitehub daemon get` | Available | Daemon Package | Show one Daemon with its stored state, and the role of the server that answered. |
+| `vitehub daemon restart` | Available | Daemon Package | Stop a Daemon and start it again. When another server holds it, the holder restarts it at its next heartbeat. |
 | `vitehub cms roles` | Available | CMS Package | List each CMS role with the Content and Comments actions it allows. See [Roles and access](/docs/cms/access). |
 | `vitehub connections` | Available | Connections Package | Connect OAuth accounts, set API keys, list Connections, read activity, and approve or deny writes. |
 | `vitehub env list` | Available | Env Package | List declared Server Env variables and their status without values. With `--url <app>`, ask a running app, such as a deployment. |
@@ -161,6 +164,7 @@ Available namespaces:
 | `vitehub database drop` | Available | Database Package | Drop every table of a database and its migrations table, after a confirmation or with `--yes`. |
 | `vitehub database reset` | Available | Database Package | Drop every table of a database, then apply its migrations again, after a confirmation or with `--yes`. |
 | `vitehub seed` | Available | CLI Package | Write the Database seed files and the files in `server/seed/kv/` and `server/seed/blob/`, locally or with `--remote` on the deployed app. |
+| `vitehub database migrations` | Available | ViteHub Framework | List the migrations of a database as applied or pending in the live database, with the data loss of the pending ones, from the running app or a deployment. |
 | `vitehub database tables` | Available | ViteHub Framework | List the tables of a database with their columns and relationships, from the running app or a deployment. |
 | `vitehub database rows` | Available | ViteHub Framework | Read one page of rows of a table, sorted or searched, from the running app or a deployment. |
 | `vitehub bundle report` | Available | Bundle Package | Show the client and server size, the startup size, and the largest groups of the last production build. `vitehub bundle` runs it. `--against <report>` compares with a saved report. Needs `bundle: true` in `vitehub()`. |
@@ -215,8 +219,10 @@ Available namespaces:
 | `vitehub hooks uninstall` | Available | Workspace Package | Remove the hooks that `vitehub hooks install` wrote. |
 | `vitehub hooks pre-commit` | Available | Workspace Package | Fail while a checkout folder has conflicts. Works offline. |
 | `vitehub hooks pre-push` | Available | Workspace Package | Run `vitehub push` when the Git push updates the default branch. Fails when that changes `vitehub.lock` or pulls files: commit them and push again. |
+| `vitehub prepare` | Available | Daemon Package | Write the `daemons` of `vercel.json`, `Dockerfile.vitehub`, and its `.dockerignore` for the `vercel` host. Commit them. Other hosts need no prepared files. |
 | `vitehub resolve` | Available | Workspace Package | Keep the local version of binary files that both sides changed. |
 | `vitehub types prepare` | Available | ViteHub Framework | Prepare generated TypeScript declarations for editors and type checking. |
+| `vitehub inspect config` | Available | ViteHub CLI | Print the final ViteHub options and the source of each option: `vitehub.config.ts`, `nuxt.config`, inline, or default. |
 | `vitehub inspect definitions` | Available | ViteHub CLI plus package inspection contributors | List the Definitions that each active package discovered. |
 | `vitehub inspect output` | Available | ViteHub CLI plus package inspection contributors | List generated Provider Output files with secrets redacted. |
 | `vitehub inspect resources` | Available | ViteHub CLI plus package inspection contributors | List the host resources that Definitions map to, with each id and where it came from. |

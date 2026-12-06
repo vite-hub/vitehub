@@ -8,6 +8,17 @@ icon: i-lucide-scan-search
 
 `inspect` and `provision` are built into the CLI, so every ViteHub app has them.
 
+## Inspect the final options
+
+`vitehub inspect config` prints the ViteHub options after ViteHub merges `vitehub.config.ts`, `vitehub:` in `nuxt.config.ts`, and the inline options. For each top-level option it names the layer that set it: `file`, `nuxt.config`, `inline`, or `default`.
+
+```bash [Terminal]
+pnpm vitehub inspect config
+pnpm vitehub inspect config --json
+```
+
+`--json` prints `{ "file", "options", "sources" }`, with secrets redacted. See [Config file](/docs/reference/config-file) for the merge order.
+
 ## Inspect Definitions and Provider Output
 
 `vitehub inspect` prints the summaries the Console shows, without a server or provider call. A Definition is the code that declares one resource, such as a queue or a rate limit. Each active package adds its own kind: `agent`, `auth`, `browser`, `channel`, `collection`, `content`, `database`, `queue`, `rate-limit`, `realtime`, `sandbox`, `schedule`, `workflow`, and `workspace`.
@@ -104,7 +115,7 @@ The generated commands need the Console RPC. `vitehub()` installs it.
 
 Operations that run app code (`workflow.start`, `workflow.resume`, `queue.send`, `task.run`, `schedule.run`, and `schedule.start`) exist only when `console.invoke` is on. It is on in development and off in a production build, so on a deployment these commands answer "Console operation not found" until you set `console: { invoke: true }`. `task.run` is `destructive`: the command asks for `--yes`, and agents and MCP need approval.
 
-The built-in commands are `vitehub agent list|invoke|usage`, `vitehub blob list`, `vitehub kv list|get|has|set|delete`, `vitehub database tables|rows`, `vitehub env get`, `vitehub project get`, `vitehub search query`, `vitehub sections list`, `vitehub documents action`, and `vitehub media action`. `vitehub task list|run` come from the task plugin, and `vitehub queue list|send` from the Queue package. A hand-written command of the same name, such as `vitehub blob list`, wins. `vitehub agent get` and `vitehub agent invocations` are hand-written: they call the `status.get` and `invocations.*` operations of the Console.
+The built-in commands are `vitehub agent list|invoke|usage`, `vitehub blob list`, `vitehub kv list|get|has|set|delete`, `vitehub database tables|rows|migrations`, `vitehub env get`, `vitehub project get`, `vitehub search query`, `vitehub sections list`, `vitehub documents action`, and `vitehub media action`. `vitehub task list|run` come from the task plugin, and `vitehub queue list|send` from the Queue package. A hand-written command of the same name, such as `vitehub blob list`, wins. `vitehub agent get` and `vitehub agent invocations` are hand-written: they call the `status.get` and `invocations.*` operations of the Console.
 
 | Option | Use it for |
 | --- | --- |

@@ -590,7 +590,7 @@ describe("vitehub", () => {
       await callHook(plugin.configResolved, [config])
       const generated = await readFile(join(root, ".vitehub/nitro/console/app-dev.mjs"), "utf8")
       expect(generated).toContain(`installConsoleBlob(${JSON.stringify(root)}, vitehubConsoleBlob, ["default"])`)
-      expect(generated).toContain(`installConsoleDatabase(${JSON.stringify(root)}, vitehubConsoleDatabases, ["default"])`)
+      expect(generated).toContain(`installConsoleDatabase(${JSON.stringify(root)}, vitehubConsoleDatabases, ["default"], vitehubConsoleMigrationStatus)`)
       expect(generated).toContain(`installConsoleDocuments(${JSON.stringify(root)}, { "content":`)
       expect(generated).toMatch(/installConsoleSections\([^\n]+"blob"[^\n]+\["setup"\]\)/)
     }
@@ -767,6 +767,7 @@ describe("vitehub", () => {
       "vite-hub/nitro-order/run",
       "vite-hub/database-owner",
       "vite-hub/definition-features-root",
+      "vite-hub/config-file",
     ])
 
     expect(pluginNames(vitehub({
@@ -849,6 +850,8 @@ describe("vitehub", () => {
       "vite-hub/nitro-order/run",
       "vite-hub/database-owner",
       "vite-hub/definition-features-root",
+      "vite-hub/config-file",
+      "vite-hub/config-file-loader",
     ])
     expect((vitehub({ host: "node" }).flat() as Plugin[]).filter(isIncludedNitroPlugin).map(plugin => plugin.name)).toContain("nitro:main")
     expect(pluginNames(vitehub({ host: "node", sandboxTask: false }))).not.toContain("@vite-hub/sandbox/task/vite")

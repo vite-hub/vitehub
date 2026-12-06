@@ -12,7 +12,7 @@ import { defaultServerConditions, loadEnv } from "vite"
 
 import type { HubCommentsOptions } from "@vite-hub/comments/vite"
 import { describeServerEnv } from "@vite-hub/env/server"
-import { deploymentServerEnvRegistry, hubEnv } from "@vite-hub/env/vite"
+import { buildEnvVariableNames, deploymentServerEnvRegistry, hubEnv } from "@vite-hub/env/vite"
 import { hubBundle } from "@vite-hub/bundle/vite"
 import { hubSource } from "@vite-hub/source/vite"
 import { parsePublicOrigin } from "@vite-hub/runtime/internal/public-url"
@@ -499,6 +499,15 @@ export interface ViteHubNodeOptions {
    * after 10 000 ms. The dev server never logs it.
    */
   eventLoopWarning?: false | EventLoopWarningOptions
+  /**
+   * The production build starts the server through `index.mjs`, which turns on the Node compile cache in
+   * `.output/server/.compile-cache` before it imports the server and writes the cache to disk once the import ends. A
+   * restart that keeps the folder, such as a restart of the same container or a start on a host, compiles less code.
+   * A new container from a Docker image starts with an empty cache, because the image does not hold the folder's files.
+   * `false` writes no entry, and Nitro's own `index.mjs` starts the server. The server starts when the folder
+   * cannot be written. `NODE_DISABLE_COMPILE_CACHE=1` turns the cache off at run time. Default: on.
+   */
+  compileCache?: false
 }
 
 export interface ViteHubOptions {
@@ -952,6 +961,7 @@ function deploymentNitroModule(
   resolvedBuildConfig: () => ResolvedBuildConfig,
   systemd: { drainMs: number, name: string, options: SystemdOptions } | undefined,
   docker: DockerfileBuild | undefined,
+  compileCache: boolean,
   envPlugin: () => EnvVitePlugin | undefined,
   contributedEnv: () => readonly DeploymentEnvEntry[],
   envDir: () => string | false | undefined,
@@ -960,7 +970,7 @@ function deploymentNitroModule(
   resolvedPlugins: () => readonly unknown[] | undefined,
   realtime: boolean,
 ) {
-  return (nitro: {
+  return async (nitro: {
     hooks: {
       hook: ((name: "compiled", callback: () => Promise<void>) => void)
         & ((name: "build:config", callback: (nitro: unknown, config: { rolldown?: BundlerConfig, rollup?: BundlerConfig }) => void) => void)
@@ -968,9 +978,17 @@ function deploymentNitroModule(
       hookOnce: (name: "compiled", callback: () => Promise<void>) => () => void
     }
     logger: { warn(message: string): void }
-    options: NitroCompatibilityDateOptions & { cloudflare?: { deployConfig?: boolean, nodeCompat?: boolean, wrangler?: unknown }, commands: Record<string, unknown>, output: { dir: string, serverDir: string }, preset?: string, rootDir: string }
+    options: NitroCompatibilityDateOptions & { cloudflare?: { deployConfig?: boolean, nodeCompat?: boolean, wrangler?: unknown }, commands: Record<string, unknown>, dev?: boolean, output: { dir: string, serverDir: string }, preset?: string, rolldownConfig?: { output?: object | object[] }, rollupConfig?: { output?: object | object[] }, rootDir: string }
   }) => {
     if (hostFromNitroPreset(nitro.options.preset) !== plan.host) return
+    let writeCompileCacheEntry: typeof import("./compile-cache.ts").writeCompileCacheEntry | undefined
+    if (compileCache && !nitro.options.dev) {
+      const cache = await import("./compile-cache.ts")
+      if (cache.isStandaloneNodePreset(nitro.options.preset)) {
+        cache.nameNitroServerEntry(nitro.options)
+        writeCompileCacheEntry = cache.writeCompileCacheEntry
+      }
+    }
     if (plan.host === "cloudflare") {
       applyCloudflareCompatibilityDate(nitro.options)
       applyCloudflareNodeCompatOptOut(nitro.options.cloudflare ??= {}, nitro.options.rootDir)
@@ -1010,6 +1028,7 @@ function deploymentNitroModule(
         invariant(serverPackages, "denoServerPackagesPlugin() sets the runtime packages when it writes the Deno server bundle")
         await finalizeDenoDeploymentOutput({ deploymentName: identity.name, outputDir, rootDir, serverPackages, ...resolvedBuildConfig() })
       }
+      const wroteCompileCacheEntry = await writeCompileCacheEntry?.(nitro.options.output.serverDir) ?? false
       const registry = envPlugin()?.api.getServerEnvRegistry()
       const env = mergeDeploymentEnv([...registry ? deploymentEnvEntries(registry) : [], ...contributedEnv()])
       await finalizeDeploymentPlanOutput({ ...(registry || env.length ? { env } : {}), ...(deploy ? { deploy } : {}), envDir: envDir(), identity, outputDir, plan, rootDir, services })
@@ -1023,7 +1042,7 @@ function deploymentNitroModule(
         })
         await writeSystemdUnit(outputDir, systemd.name, unit)
       }
-      if (docker) await writeDockerfile(docker, { logger: nitro.logger, outputDir, serverDir: nitro.options.output.serverDir })
+      if (docker) await writeDockerfile({ ...docker, compileCache: wroteCompileCacheEntry }, { logger: nitro.logger, outputDir, serverDir: nitro.options.output.serverDir })
     })
   }
 }
@@ -1302,6 +1321,7 @@ function deploymentPlugins(
             const systemd = plan.host === "node" && systemdOptions
               ? { drainMs: agentDrainMs(options.agent), name: systemdUnitName(systemdOptions, name), options: systemdOptions }
               : undefined
+            const compileCache = plan.host === "node" && options.node?.compileCache !== false
             const docker = plan.host === "node" && options.docker !== false
               ? {
                   ...(options.dataDir ? { dataDir: options.dataDir } : {}),
@@ -1324,7 +1344,7 @@ function deploymentPlugins(
               const publicAssets = Array.isArray(nitro.publicAssets) ? nitro.publicAssets : []
               nitro.publicAssets = [...publicAssets.filter(asset => cloneRecord(asset).dir !== dir), { baseURL: "/", dir, maxAge: 3600 }]
             }
-            const module = deploymentNitroModule(plan, services, identity, requestedServices.includes("sandbox"), () => deployCommandOwned, () => buildConfigRef.current, systemd, docker, () => deploymentEnvPlugin.current, contributedEnv, () => resolvedEnvDir, deploy, cloudflareVars, () => resolvedPlugins, Boolean(options.realtime))
+            const module = deploymentNitroModule(plan, services, identity, requestedServices.includes("sandbox"), () => deployCommandOwned, () => buildConfigRef.current, systemd, docker, compileCache, () => deploymentEnvPlugin.current, contributedEnv, () => resolvedEnvDir, deploy, cloudflareVars, () => resolvedPlugins, Boolean(options.realtime))
             resolvedBuildConfigs.set(module, buildConfigRef)
             nitro.modules = [
               module,
@@ -1938,6 +1958,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
   if (options.daemon) {
     plugins.push(requireOptionalOwner(ownerModules.daemonVite, "daemon").hubDaemon({
       database: Boolean(options.database),
+      vercelBuildArgs: () => buildEnvVariableNames(options.env || undefined),
       imports: {
         runtime: "vite-hub/daemon/runtime",
         operations: "vite-hub/daemon/operations",

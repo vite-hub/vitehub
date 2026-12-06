@@ -84,6 +84,8 @@ if (lease) {
 }
 ```
 
+`useScheduleStorage()` from `@vite-hub/database` is the storage that Schedule runs use on Cloudflare. It keeps rows in the table `vitehub_schedule_kv` of the default or only Database, which the first call creates. The Schedule package calls it. You do not need to call it.
+
 ## Vite Integration
 
 Database instances expose Drizzle's `batch()` method on D1, D1 HTTP, and libSQL.
@@ -317,6 +319,8 @@ Before changing the ledger schema of an existing database, verify which migratio
 `connection.max` caps connections in each query pool, for postgres.js and node-postgres. It defaults to 10, and each replica pool gets the same limit. Dedicated listeners and separate service pools do not count toward it. Inside a Cloudflare request, each query pool keeps its limit of 5. A value outside the whole-number range of 1 to 4,294,967,295 fails with `DATABASE_INVALID_POOL_SIZE`.
 
 Outside a Cloudflare request, when `connection.url` is not set or its environment variable is empty, postgres.js reads the standard PG* environment variables: `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER` (or `PGUSERNAME`), and `PGPASSWORD`. Use them for container deploys that give discrete credentials instead of a URL. A URL always takes precedence. Vercel Functions read them too. Workers ignore PG* variables.
+
+`tx.$query(text, params)` runs one SQL statement with positional `$1`, `$2` parameters on the transaction of `db.transaction()` and returns its rows as objects. It works on postgres.js, node-postgres, Drizzle's Postgres driver, and PGlite, and a nested `tx.transaction()` has it too. It is not named `query`, because Drizzle keeps `tx.query` for its relational API. It rejects with `DATABASE_TRANSACTION_ENDED` after the callback ends. The Queue postgres provider uses it to save a job in the transaction.
 
 `getPostgresConnectionUrl(name = "default")` from `@vite-hub/database` returns the URL that a Postgres Database connects to outside a request: the Hyperdrive binding, then `connection.url`. It returns `undefined` for a Database that is not Postgres, or that connects through PG* variables, throws `DATABASE_MISSING_CONNECTION` when a Postgres Database has no connection, and opens no client. Workflow uses it so that OpenWorkflow keeps its runs in the same database.
 
