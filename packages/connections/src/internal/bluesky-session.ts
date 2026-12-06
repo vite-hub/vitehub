@@ -6,9 +6,10 @@ import { isApiKeyProvider } from "../api-key.ts"
 import { isConnectionError } from "../errors.ts"
 import { connectionsErrorDiagnostics } from "../error-diagnostics.ts"
 
+import type { BlueskySession } from "../bluesky.ts"
 import type { ConnectionBlueskyProvider, ConnectionDefinition, ConnectionTokenResponse } from "../types.ts"
 
-export type BlueskySession = v.InferOutput<typeof blueskySessionSchema>
+export type { BlueskySession } from "../bluesky.ts"
 
 /** The runtime request, which turns a redirect into an error when `redirect` is `"error"`, and the runtime clock. */
 export interface BlueskySessionContext {

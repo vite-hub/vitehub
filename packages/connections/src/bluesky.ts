@@ -193,7 +193,14 @@ export function normalizeHandle(handle: string): string {
   return handle.trim().replace(/^@/, "").toLowerCase()
 }
 
-export const blueskySessionSchema = v.object({
+export interface BlueskySession {
+  accessJwt: string
+  refreshJwt: string
+  did: string
+  handle: string
+}
+
+export const blueskySessionSchema: v.GenericSchema<unknown, BlueskySession> = v.object({
   accessJwt: v.pipe(v.string(), v.minLength(1), v.maxLength(16_384)),
   refreshJwt: v.pipe(v.string(), v.minLength(1), v.maxLength(16_384)),
   did: v.pipe(v.string(), v.startsWith("did:"), v.maxLength(2048)),
