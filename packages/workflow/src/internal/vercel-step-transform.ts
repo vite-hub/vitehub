@@ -43,7 +43,8 @@ export interface VercelStepTransformResult {
 }
 
 function functionName(name: string | undefined, index: number, taken: Set<string>): string {
-  const base = (name ?? "").replace(/[^\w$]+/g, "_").replace(/^_+|_+$/g, "").replace(/^(?=\d)/, "_") || `step${index}`
+  const label = (name ?? "").replace(/[^\w$]+/g, "_").replace(/^_+|_+$/g, "")
+  const base = label ? `step_${label}` : `step${index}`
   let candidate = base
   for (let suffix = 2; taken.has(candidate); suffix++) candidate = `${base}_${suffix}`
   taken.add(candidate)

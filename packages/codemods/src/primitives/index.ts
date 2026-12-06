@@ -1,7 +1,9 @@
 import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 
-import { detectStyle, end, line, parseProgram, quoteString, start, walk } from "@vite-hub/internal/ast"
+import traverse from "@babel/traverse"
+import type { NodePath } from "@babel/traverse"
+import { detectStyle, end, line, parseProgram, quoteString, start } from "@vite-hub/internal/ast"
 import type { Node } from "@vite-hub/internal/ast"
 import { durationText, renames } from "@vite-hub/internal/renames"
 import type { RenameRow } from "@vite-hub/internal/renames"
@@ -45,15 +47,39 @@ function propertyKey(node: Node): string | undefined {
   return undefined
 }
 
-function resultRows(node: Node, present: readonly RenameRow[], names: (module: string) => Map<string, string> | undefined): Extract<RenameRow, { kind: "renamed-result-field" }>[] {
-  if (node.type !== "VariableDeclarator" || node.init?.type !== "AwaitExpression" && node.init?.type !== "CallExpression") return []
+function importedFunction(path: NodePath, callee: Node, module: string, name: string): boolean {
+  if (callee.type !== "Identifier") return false
+  const binding = path.scope.getBinding(callee.name)?.path
+  if (!binding?.isImportSpecifier() || binding.node.importKind === "type") return false
+  const { imported } = binding.node
+  const declaration = binding.parentPath
+  return imported.type === "Identifier" && imported.name === name && declaration.isImportDeclaration()
+    && declaration.node.importKind !== "type" && [`vite-hub/${module}`, `@vite-hub/${module}`].includes(declaration.node.source.value)
+}
+
+function isWorkflowStep(path: NodePath, receiver: string): boolean {
+  const binding = path.scope.getBinding(receiver)
+  const handler = binding?.scope.path
+  if (!binding?.constant || !handler?.isFunction() || handler.node.params[1] !== binding.identifier) return false
+  const property = handler.isObjectMethod() ? handler : handler.parentPath
+  if (!property || propertyKey(property.node) !== "run" || !property.parentPath?.isObjectExpression()) return false
+  if (property.isObjectProperty() && property.node.value !== handler.node) return false
+  const options = property.parentPath
+  const call = options.parentPath
+  return call.isCallExpression() && call.node.arguments[0] === options.node && importedFunction(call, call.node.callee, "workflow", "defineWorkflow")
+}
+
+function resultRows(path: NodePath, receiver: string, present: readonly RenameRow[]): Extract<RenameRow, { kind: "renamed-result-field" }>[] {
+  const binding = path.scope.getBinding(receiver)
+  if (!binding?.constant || !binding.path.isVariableDeclarator()) return []
+  const node = binding.path.node
+  if (node.id.type !== "ArrayPattern" || node.id.elements[1] !== binding.identifier || node.init?.type !== "AwaitExpression" && node.init?.type !== "CallExpression") return []
   const call = node.init.type === "AwaitExpression" ? node.init.argument : node.init
   if (call.type !== "CallExpression" || call.callee.type !== "MemberExpression" || call.callee.computed || call.callee.property.type !== "Identifier") return []
   const entry = call.callee.object
   if (entry.type !== "CallExpression" || entry.callee.type !== "Identifier") return []
   const method = call.callee.property.name
-  const callee = entry.callee.name
-  return present.filter((row): row is Extract<RenameRow, { kind: "renamed-result-field" }> => row.kind === "renamed-result-field" && row.calls.includes(method) && names(row.module)?.get(callee) === row.use)
+  return present.filter((row): row is Extract<RenameRow, { kind: "renamed-result-field" }> => row.kind === "renamed-result-field" && row.calls.includes(method) && importedFunction(binding.path, entry.callee, row.module, row.use))
 }
 
 function memberCall(node: Node): { object: string, property: string } | undefined {
@@ -73,18 +99,12 @@ export function planRenames(file: string, code: string, rows: readonly RenameRow
   const followUps: Planned["followUps"] = []
   let changed = false
   const namesByModule = new Map([...modules].map(module => [module, importedNames(program, module)]))
-  const trackedResults = new Map<string, Extract<RenameRow, { kind: "renamed-result-field" }>[]>()
-  walk(program, (node) => {
-    if (node.type === "VariableDeclarator") {
-      const result = node.id.type === "ArrayPattern" ? node.id.elements[1] : undefined
-      const rows = resultRows(node, present, module => namesByModule.get(module))
-      if (result?.type === "Identifier" && rows.length) trackedResults.set(result.name, rows)
-      return
-    }
+  function visit(path: NodePath) {
+    const node = path.node
     if (node.type === "MemberExpression" || node.type === "OptionalMemberExpression") {
       if (node.computed || node.object.type !== "Identifier" || node.property.type !== "Identifier") return
       const property = node.property
-      const row = trackedResults.get(node.object.name)?.find(entry => entry.from === property.name)
+      const row = resultRows(path, node.object.name, present).find(entry => entry.from === property.name)
       if (row) followUps.push({ line: line(property), message: `The result of \`${row.use}()\` no longer has \`${row.from}\`. Read \`${row.to}\` instead.` })
       return
     }
@@ -102,7 +122,11 @@ export function planRenames(file: string, code: string, rows: readonly RenameRow
     for (const row of present) {
       if (row.kind === "number-duration") {
         const member = memberCall(node)
-        if (!member || `${member.object}.${member.property}` !== row.call) continue
+        if (!member) continue
+        const receiver = row.module === "workflow" && row.call.startsWith("step.")
+          ? isWorkflowStep(path, member.object) && "step"
+          : member.object
+        if (!receiver || `${receiver}.${member.property}` !== row.call) continue
         const argument = node.arguments[row.argument]
         const target = row.option && argument?.type === "ObjectExpression"
           ? argument.properties.find(property => propertyKey(property) === row.option)
@@ -114,8 +138,7 @@ export function planRenames(file: string, code: string, rows: readonly RenameRow
         continue
       }
       if (row.kind === "removed-export" || row.kind === "renamed-result-field") continue
-      const imported = node.callee.type === "Identifier" ? namesByModule.get(row.module)?.get(node.callee.name) : undefined
-      if (imported !== row.call) continue
+      if (!importedFunction(path, node.callee, row.module, row.call)) continue
       const options = node.arguments[0]
       if (options?.type !== "ObjectExpression") continue
       for (const property of options.properties) {
@@ -129,7 +152,8 @@ export function planRenames(file: string, code: string, rows: readonly RenameRow
         }
       }
     }
-  })
+  }
+  traverse(program, { enter: visit })
   return changed || followUps.length ? { after: changed ? output.toString() : undefined, followUps } : undefined
 }
 
