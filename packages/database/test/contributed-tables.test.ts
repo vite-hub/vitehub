@@ -11,7 +11,7 @@ import { collectDatabaseContributions, resolveDatabaseContributionTargets, resol
 import { inspectDatabaseDefinitions } from "../src/inspect.ts"
 import { assertContributedTablesGenerated } from "../src/internal/contributed-tables-check.ts"
 import { writeGeneratedDatabaseArtifacts } from "../src/internal/generated.ts"
-import { hubDatabase } from "../src/vite.ts"
+import { DB_VIRTUAL_SCHEMA_ID, hubDatabase } from "../src/vite.ts"
 
 import type { CollectedDatabaseContribution, DatabaseContribution } from "../src/contributions.ts"
 
@@ -492,8 +492,9 @@ describe("contributed tables at runtime", () => {
       ...(discovery ? { vitehubCliDiscovery: true } : {}),
     })
     try {
+      await server.environments.ssr.pluginContainer.load(`\0${DB_VIRTUAL_SCHEMA_ID}`)
       const schema = plugin.api.getConfig()!.generatedSchemaFilesByDatabase.default!
-      await expect.poll(() => readFile(schema, "utf8"), { timeout: 10_000 }).toContain(" as audits }")
+      expect(await readFile(schema, "utf8")).toContain(" as audits }")
       expect(server.moduleGraph.getModuleById(entry)).toBeUndefined()
       await writeFile(tables, `${tablesSource}export const auditEvents = sqliteTable('audit_events', { id: text('id') })\n`)
 
