@@ -38,7 +38,7 @@ export default defineChannel({
 
 ## Send a message
 
-`useChannel()` returns immediately. `send()` calls the adapter's `send` and returns a `Result` from `vite-hub/runtime`: `[undefined, receipt]` on success or `[error, undefined]` on failure. The message is non-empty text, or an object that the adapter's `send` accepts, such as a card. The options are the adapter's own send options. The receipt has the Channel name, a ViteHub delivery ID, and the optional provider message ID. Check the error before you use the receipt. See [Errors](#errors) for each code.
+`useChannel()` returns immediately. `send()` returns a `ChannelSendOutcome`: `[undefined, receipt]` on success or `[error, undefined]` on failure. The message is non-empty text, or an object that the adapter accepts, such as a card. Pass `interval` and `idempotencyKey` alongside the adapter's options. The receipt has the Channel name, a ViteHub delivery ID, and the optional provider message ID. Check the error before you use the receipt. See [Errors](#errors) for each code.
 
 The optional provider `id` must be a string. Unreadable or non-string IDs are left out of the receipt and the delivery log.
 
@@ -98,6 +98,25 @@ For Channels-managed keys:
 - The first send returns the original receipt. A replay includes the Channel name, delivery ID, provider ID if present, and a JSON copy of `raw` if serializable.
 
 Adapters with `handlesIdempotencyKey: true` do not use Channels replay or retention. Channels calls the adapter and assigns a new `deliveryId` even when the adapter returns a stored provider receipt. The chat adapters (`slack()`, `teams()`, `discord()`, `telegram()`) keep their own keys per recipient or thread, use KV when available, and keep their `update` and `replace` behavior. See [Send through a chat adapter](#send-through-a-chat-adapter).
+
+### Space sends with interval
+
+Use `interval: '15m'` to allow one new send through a Channel every 15 minutes. A blocked send returns `CHANNEL_SEND_PACED` without posting. `error.retryAfter` gives the remaining time in seconds, rounded up.
+
+```ts fragment
+const [error, receipt] = await useChannel('alerts').send('Report ready.', { interval: '15m' })
+if (error?.code === 'CHANNEL_SEND_PACED') {
+  return job.retry({ delay: Math.min(error.retryAfter, 3600) })
+}
+if (error) throw error
+return receipt
+```
+
+Queue caps each retry delay at one hour. For a longer interval, set the Queue retry limit high enough to wait in several steps and still make the send.
+
+- The lease starts when a new send goes through and is released on failure. Sends without `interval` do not use the lease.
+- The app Database shares the lease `channel:<name>:interval` across servers in `vitehub_leases`. Without a Database, the lease lives in process memory.
+- Channels-managed receipt replays do not take a new lease. The built-in chat adapters also check for a stored receipt before taking the lease, and still apply `update` and `replace` to stored messages.
 
 ## Receive webhooks
 
@@ -372,6 +391,10 @@ The adapter threw, or it returned a value that is not an object. `error.cause` k
 ### CHANNEL_SEND_IN_PROGRESS
 
 Another send with the same `idempotencyKey` is still running. Send again after it ends: the repeat then gets its receipt, or sends when the first send failed.
+
+### CHANNEL_SEND_PACED
+
+The Channel is in a send interval. Send again after `error.retryAfter` seconds. For Queue retries, cap each delay at 3600 seconds and allow enough attempts for the full wait.
 
 ### CHANNEL_STORE_FAILED
 

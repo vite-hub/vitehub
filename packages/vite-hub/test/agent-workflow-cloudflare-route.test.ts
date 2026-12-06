@@ -4,7 +4,7 @@ import { join, resolve } from "node:path"
 
 import { Miniflare } from "miniflare"
 import { createBuilder } from "vite"
-import { afterAll, beforeAll, expect, it } from "vitest"
+import { afterAll, assert, beforeAll, expect, it } from "vitest"
 
 import { getCloudflareWorkflowBindingName } from "@vite-hub/workflow"
 import { vitehub } from "vite-hub"
@@ -113,15 +113,17 @@ it.each([
   ["greeter", "an Agent with an agentWorkflow() binding"],
 ])("startAgentInvocation() from a route starts the discovered Workflow of %s (%s) in workerd", async (name) => {
   const started = await run(name)
+  const id = started.id
+  assert(typeof id === "string")
   expect(started).toEqual({
-    id: expect.any(String),
+    id,
     queue: { enqueued: 1 },
-    workflow: { started: 1, runIds: [started.id] },
+    workflow: { started: 2, runIds: [id, `${id}-invocation-recovery`] },
   })
 
   const binding = getCloudflareWorkflowBindingName(name)
   expect(wrangler.workflows?.map(workflow => workflow.binding)).toContain(binding)
-  const instance = await (await worker.getBindings<Record<string, WorkflowBinding>>())[binding]!.get(started.id as string)
+  const instance = await (await worker.getBindings<Record<string, WorkflowBinding>>())[binding]!.get(id)
   await expect.poll(async () => (await instance.status()).status, { interval: 100, timeout: 60_000 }).toMatch(/^(?:complete|errored|terminated)$/)
   const status = await instance.status()
   expect({ error: status.error, status: status.status }).toEqual({ error: undefined, status: "complete" })

@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, statSync } from "node:fs"
 
-import { collectViteHubDefinitionInspectors, collectViteHubProviderOutputEntries, collectViteHubResourceSummaries, redactInspectionValue } from "@vite-hub/internal/inspect"
+import { collectViteHubConfigInspection, collectViteHubDefinitionInspectors, collectViteHubProviderOutputEntries, collectViteHubResourceSummaries, redactInspectionValue } from "@vite-hub/internal/inspect"
 import { PROVISION_STATE_FILE, readProvisionStateSync } from "@vite-hub/internal/provision-state"
 import { isRecord } from "@vite-hub/internal/object"
 import { operationCliPath } from "@vite-hub/internal/operations"
@@ -19,6 +19,7 @@ interface ParsedInspectArgs {
   kind?: string
 }
 
+const configUsage = "vitehub inspect config [--json]"
 const definitionsUsage = "vitehub inspect definitions [--kind <kind>] [--json]"
 const providerOutputUsage = "vitehub inspect output [--json]"
 const resourcesUsage = "vitehub inspect resources [--json]"
@@ -424,11 +425,60 @@ async function runRoutes(args: string[], context: InspectContext, handlers: read
   return 0
 }
 
+async function runConfig(args: string[], context: InspectContext, plugins: readonly unknown[]): Promise<number> {
+  const parsed = parseArgs(args, { kind: false })
+  if (parsed.help) {
+    context.stdout.write([
+      `Usage: ${configUsage}`,
+      "",
+      "Prints the final ViteHub options and where each top-level option comes from:",
+      "file (vitehub.config.ts), nuxt.config, inline (vitehub() or the module options), or default.",
+      "",
+      "Options:",
+      "  --json      Print machine-readable JSON.",
+      "  -h, --help  Show this help.",
+      "",
+    ].join("\n"))
+    return 0
+  }
+  if (parsed.error) {
+    context.stderr.write(`${parsed.error}\nUsage: ${configUsage}\n`)
+    return 1
+  }
+  const config = await collectViteHubConfigInspection(plugins)
+  if (!config) {
+    context.stderr.write("No ViteHub options found. Add vitehub() to the Vite plugins or vite-hub/nuxt to the Nuxt modules.\n")
+    return 1
+  }
+  const options = Object.fromEntries(Object.entries(config.options).map(([key, value]) => [key, redactInspectionValue(value, key)]))
+  const report = { file: config.file ? relative(context.rootDir, config.file) : null, options, sources: config.sources }
+  if (parsed.json) {
+    context.stdout.write(`${JSON.stringify(report, null, 2)}\n`)
+    return 0
+  }
+  const keys = Object.keys(config.sources).sort()
+  const keyWidth = Math.max(6, ...keys.map(key => key.length))
+  const sourceWidth = Math.max(6, ...keys.map(key => config.sources[key]!.length))
+  const lines = [`Config file: ${report.file ?? "none"}`, "", `${"OPTION".padEnd(keyWidth)}  ${"SOURCE".padEnd(sourceWidth)}  VALUE`]
+  for (const key of keys) {
+    lines.push(`${key.padEnd(keyWidth)}  ${config.sources[key]!.padEnd(sourceWidth)}  ${JSON.stringify(options[key])}`)
+  }
+  lines.push("")
+  context.stdout.write(lines.join("\n"))
+  return 0
+}
+
 /** Built-in namespace that renders package-owned inspection data. */
 export function createInspectNamespace(plugins: readonly unknown[], operations: readonly AnyOperation[] = [], handlers: readonly unknown[] = []): ViteHubCliCommandNamespace {
   return {
-    description: "Inspect discovered Definitions, host resources, server routes, and generated Provider Output.",
+    description: "Inspect the final ViteHub options, discovered Definitions, host resources, server routes, and generated Provider Output.",
     features: [
+      {
+        description: "Print the final ViteHub options and the source of each option.",
+        name: "config",
+        run: (args, context) => runConfig(args, context, plugins),
+        usage: configUsage,
+      },
       {
         description: "List Definitions discovered by each active package.",
         name: "definitions",

@@ -61,9 +61,9 @@ export function runWithQueueRuntimeEvent<T>(event: unknown, callback: () => T): 
 }
 
 export function runWithQueueRequestEvent<T>(event: unknown, next: () => T): T {
-  const explicitEnv = event && typeof event === "object" && Object.hasOwn(event, "env")
-  const env = explicitEnv ? (event as { env?: Record<string, unknown> }).env : getCloudflareEnv(event)
-  return runWithActiveCloudflareEnv(env, () => runWithQueueRuntimeEvent(event, next))
+  const explicitEnv = isPlainObject(event) && Object.hasOwn(event, "env")
+  const env = explicitEnv ? event.env : getCloudflareEnv(event)
+  return runWithActiveCloudflareEnv(isPlainObject(env) ? env : undefined, () => runWithQueueRuntimeEvent(event, next))
 }
 
 export function getQueueRuntimeEvent(): unknown {

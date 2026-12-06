@@ -248,7 +248,7 @@ describe("ViteHub MCP at /mcp/account", () => {
     expect(annotations.read_operation).toMatchObject({ destructiveHint: false, readOnlyHint: true })
     expect(annotations.run_operation).toMatchObject({ destructiveHint: false, readOnlyHint: false })
     expect(annotations.run_destructive_operation).toMatchObject({ destructiveHint: true, readOnlyHint: false })
-    for (const name of ["check_app", "get-page", "list-pages", "list_apps", "list_operations", "list_teams", "whoami"]) expect(annotations[name]).toMatchObject({ destructiveHint: false, readOnlyHint: true })
+    for (const name of ["check_app", "get-page", "list-pages", "list_apps", "list_invitations", "list_members", "list_my_invitations", "list_operations", "list_teams", "whoami"]) expect(annotations[name]).toMatchObject({ destructiveHint: false, readOnlyHint: true })
     const { body: apps } = await call("list_apps", {}, tokens.bob)
     expect(apps!.result.structuredContent).toEqual({ apps: [], team: { id: teamId, name: "Acme", role: "member" } })
   })
@@ -506,5 +506,30 @@ describe("OAuth scopes of account operations", () => {
     expect(refused.response.headers.get("www-authenticate")).toContain("insufficient_scope")
     const allowed = createMcpHandler({ name: "ViteHub", route: "/mcp/account", tools: scoped, verify: callerWith(["teams:write"]) })
     expect((await rpc(allowed, "/mcp/account", "tools/call", { arguments: {}, name: "list_teams" }, tokens.ada)).body!.result.structuredContent).toMatchObject({ teams: [{ id: teamId }] })
+  })
+
+  it("requires separate consent to permanently delete a team", async () => {
+    const grant = (scopes: string[]) => createMcpHandler({ name: "ViteHub", publicRoute: "/mcp", route: "/mcp/account", tools, verify: callerWith(scopes) })
+    const old = grant(["teams:write"])
+    const listed = await rpc(old, "/mcp/account", "tools/list", undefined, tokens.ada)
+    expect(listed.body!.result.tools.map(tool => tool.name)).toContain("leave_team")
+    expect(listed.body!.result.tools.map(tool => tool.name)).not.toContain("delete_team")
+    const refused = await rpc(old, "/mcp/account", "tools/call", { arguments: { confirm: true, team: teamId }, name: "delete_team" }, tokens.ada)
+    expect(refused.response.status).toBe(403)
+    expect(refused.response.headers.get("www-authenticate")).toContain("insufficient_scope")
+    const approved = await rpc(grant(["teams:delete"]), "/mcp/account", "tools/list", undefined, tokens.ada)
+    expect(approved.body!.result.tools.map(tool => tool.name)).toContain("delete_team")
+  })
+
+  it("exposes credential writes only to grants with keys:write", async () => {
+    const names = ["create_api_key", "revoke_api_key", "revoke_mcp_connection"]
+    const allowed = createMcpHandler({ name: "ViteHub", publicRoute: "/mcp", route: "/mcp/account", tools, verify: callerWith(["keys:write"]) })
+    const listed = await rpc(allowed, "/mcp/account", "tools/list", undefined, tokens.ada)
+    expect(listed.body!.result.tools.map(tool => tool.name)).toEqual(expect.arrayContaining(names))
+    for (const name of names) {
+      const { response } = await call(name, {}, tokens.ada)
+      expect(response.status, name).toBe(403)
+      expect(response.headers.get("www-authenticate"), name).toContain("insufficient_scope")
+    }
   })
 })

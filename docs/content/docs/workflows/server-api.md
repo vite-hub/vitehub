@@ -82,7 +82,7 @@ With the evlog Nitro module, added through `vitehub({ observability })` or by ha
 { "path": "/api/signup", "status": 200, "workflow": { "started": 1, "runIds": ["reminder-42"] } }
 ```
 
-`started` counts each run ID once. `runIds` lists the first 20. `deferWorkflow()` and `handle.defer()` start the run after the response, so they add nothing.
+`started` counts each run ID once. `runIds` lists the first 20. This includes runs that ViteHub starts during the request, such as an Agent's recovery Workflow. `deferWorkflow()` and `handle.defer()` start the run after the response, so they add nothing.
 
 ## Runtime helpers
 
