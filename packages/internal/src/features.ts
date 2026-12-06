@@ -499,8 +499,8 @@ export default defineSchedule({
     definition: starter("server/workflows", () => `import { defineWorkflow } from "vite-hub/workflow"
 
 export default defineWorkflow<{ id: string }>({
-  handler: async ({ payload }) => {
-    return { id: payload.id }
+  async run(event, step) {
+    return await step.do("load", async () => ({ id: event.payload.id }))
   },
 })
 `, { folder: "index", suffix: "workflow" }),
