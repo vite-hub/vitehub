@@ -164,6 +164,13 @@ describe("cleanup of member app lists", () => {
     expect(await rows("select * from console_member_apps")).toEqual([])
   })
 
+  it("deletes the list when the member leaves the team on their own", async () => {
+    const { docs, restrict, rows, run } = await setup()
+    await restrict("m2", [docs.id])
+    await run("teams.leave", { confirm: true }, "u-bob")
+    expect(await rows("select * from console_member_apps")).toEqual([])
+  })
+
   it("takes an unlinked app out of the lists and keeps a list that becomes empty", async () => {
     const { docs, restrict, rows, shop, store } = await setup()
     await restrict("m2", [docs.id, shop.id])
