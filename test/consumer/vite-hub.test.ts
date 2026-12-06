@@ -245,7 +245,7 @@ export default defineEval({
       ])
       await installApp(nuxtApp, "--no-strict-peer-dependencies")
       const build = await run("pnpm", ["exec", "nuxt", "build"], nuxtApp, { ...process.env, CI: "1", NO_COLOR: "1", NUXT_TELEMETRY_DISABLED: "1" })
-      expect(`${build.stdout}${build.stderr}`, "a bare h3 import turns on the Nitro 2 layer of Nuxt 5").not.toContain("B9003")
+      expect(`${build.stdout}${build.stderr}`, "Nuxt must not report module imports that require Nitro 2 compatibility").not.toContain("B9003")
       await expectNotFound(nuxtApp)
     }
     finally {

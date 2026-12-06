@@ -1,4 +1,4 @@
-import { defineEventHandler, getRouterParam } from "h3"
+import { defineEventHandler, getRouterParam } from "vite-hub/server"
 import { requireAuth } from "vite-hub/auth/server"
 import { kv } from "vite-hub/kv"
 

@@ -69,6 +69,8 @@ Adapters with `handlesIdempotencyKey: true` do not use Channels replay or retent
 
 The message type comes from the adapter's `send`. A message is non-empty text, or an object that the adapter accepts, such as a card from the chat adapters in `vite-hub/channels/adapters`. `ChannelMessage<typeof adapter>` names it.
 
+Pass `interval: "15m"` to space new sends on a Channel. A send blocked by a live lease returns `CHANNEL_SEND_PACED` with `error.retryAfter` in seconds. A failed send releases the lease, and a stored receipt replay does not take one. With a Database the lease is shared across servers; otherwise it lives in process memory. To share leases from `createChannel()`, pass `useLeases` in `store` alongside `withIdempotency`.
+
 ## Discover named Channels
 
 Turn on discovery in `vitehub()`:
@@ -165,7 +167,7 @@ In an iframe, the page hides the app chrome and posts `{ type: "vitehub:channel-
 
 ## Understand delivery and security limits
 
-`send()` returns a `Result` from `@vite-hub/runtime`: `[undefined, receipt]` or `[error, undefined]`. `error.code` is `CHANNEL_INVALID_SEND` for invalid input or an adapter without `send`, `CHANNEL_DEFINITION_FAILED` when the Channel is missing or fails to load, and `CHANNEL_SEND_FAILED` when the adapter fails. For Channels-managed keys, `CHANNEL_SEND_IN_PROGRESS` means another send holds the claim, `CHANNEL_STORE_FAILED` means the store failed before delivery, and `CHANNEL_RECEIPT_STORE_FAILED` means the adapter reported success but the store failed afterward. Check the error before using the receipt. Channels does not retry or time out outbound sends.
+`send()` returns a `ChannelSendOutcome`: `[undefined, receipt]` or `[error, undefined]`. `error.code` is `CHANNEL_INVALID_SEND` for invalid input or an adapter without `send`, `CHANNEL_DEFINITION_FAILED` when the Channel is missing or fails to load, and `CHANNEL_SEND_FAILED` when the adapter fails. `CHANNEL_STORE_FAILED` means the key or lease store failed before delivery. For Channels-managed keys, `CHANNEL_SEND_IN_PROGRESS` means another send holds the claim, and `CHANNEL_RECEIPT_STORE_FAILED` means the adapter reported success but the store failed afterward. Check the error before using the receipt. Channels does not retry or time out outbound sends.
 
 Named clients share one definition load for the active registry. A failed definition load can be retried by a later `send()` call. Replacing the runtime registry invalidates that load for existing clients.
 

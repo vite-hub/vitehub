@@ -446,6 +446,11 @@ export function generatedViteHubWatchIgnoredAddition(ignored: WatchIgnoredValue)
   return values.includes(generatedViteHubFilesPattern) ? undefined : [generatedViteHubFilesPattern]
 }
 
+/** Finds the optional config in this project, without looking in its ancestors. */
+export function findViteHubConfigFile(root: string): string | undefined {
+  return ["ts", "mts", "js", "mjs"].map(ext => resolve(root, `vitehub.config.${ext}`)).find(existsSync)
+}
+
 export function resolveViteHubProjectRoot(root: string, options: { projectRoot?: string } = {}): string {
   const resolvedRoot = resolve(root)
   const temporaryRoot = resolve(tmpdir())

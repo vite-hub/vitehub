@@ -112,6 +112,8 @@ When the build output for the host is missing, both commands build first, as `vi
 
 `env push` reads each value from the shell first, then from `.env.<stage>.local`, `.env.<stage>`, `.env.local`, and `.env`, as Vite does. It reads the files in the `envDir` that the build recorded in `deployment.json`, so `envDir: "config"` reads `config/.env.production`, and `envDir: false` reads the shell only. For each entry it pushes the first name in read order that has a value. It does not push an entry without a local value, and it never deletes a host variable. It prints the names and where each value came from, never a value. Values go to the host CLI on stdin, or in an API request body, never in argv, and host CLI errors have the values replaced by `<redacted>`.
 
+On Cloudflare, `env diff` treats a linked Worker with no deployment as having no secrets when Wrangler reports it as missing. `env push` warns before confirmation: Wrangler deploys secret changes immediately and may deploy placeholder code if Cloudflare reports the Worker as missing during a write. Use `vitehub deploy` to send the values with your application instead.
+
 A secret from an env file must come from a file that git ignores and does not track. `env push` checks every file that the value reads: its own file, the files of the names that it expands with `$NAME`, and the real path of a symlink. When git cannot answer inside a repository, nothing is pushed. A file outside any git repository passes with a warning, because git cannot commit it. A secret from the shell is not checked.
 
 | Host | Names | Values | Stages |
@@ -570,7 +572,7 @@ pnpm vitehub schedule runs list sched_mh1x2y3z_ab12cd34
 pnpm vitehub schedule cancel sched_mh1x2y3z_ab12cd34 --yes
 ```
 
-Every command takes `--json`, `--url <origin>`, and `--timeout <ms>`. `runs list` takes `--limit <n>`. Errors go to stderr, or to the JSON body with `--json`. `schedule.runs` and `schedule.attempts` are `read` operations of the Schedules section.
+Every command takes `--json`, `--url <origin>`, and `--timeout <ms>`. `schedule run` skips the default 30-second CLI deadline for the app request. Transport and host limits still apply. The other commands and Console discovery keep the 30-second default. `runs list` takes `--limit <n>`. Errors go to stderr, or to the JSON body with `--json`. `schedule.runs` and `schedule.attempts` are `read` operations of the Schedules section.
 
 The output redacts URLs with credentials, bearer tokens, and secret assignments in error messages. An unknown run id fails with `SCHEDULE_RUN_NOT_FOUND` (`404`).
 

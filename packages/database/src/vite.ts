@@ -19,6 +19,7 @@ import { databaseDeploymentEnv } from "./deployment-env.ts"
 import { databaseServerEnv } from "./server-env.ts"
 import { databaseErrorDiagnostics } from "./error-diagnostics.ts"
 import { collectDatabaseContributions } from "./contributions.ts"
+import { resolveDefaultDatabase } from "./default-database-name.ts"
 import { cloudflareOptions, mergeCloudflareD1Bindings, mergeCloudflareHyperdriveBindings, resolveCloudflareD1Bindings, resolveCloudflareHyperdriveBindings } from "./internal/cloudflare.ts"
 import { assertD1MigrationTargets, collapseGeneratedWranglerD1Bindings, writeManagedD1Bindings } from "./internal/wrangler-output.ts"
 import { copyD1MigrationFiles } from "./internal/d1-migrations.ts"
@@ -93,6 +94,7 @@ export interface DBVitePluginAPI {
   /** The variables that the Database Definitions read on the deployed host. See `databaseDeploymentEnv()`. */
   deploymentEnv: DeploymentEnvContribution
   getConfig: () => ResolvedDBViteConfig | undefined
+  getDefaultDatabaseName: () => string | undefined
   /** Root that Database Definitions are discovered from, after `database.projectRoot`. */
   getProjectRoot: () => string
   isEnabled: () => boolean
@@ -550,6 +552,10 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
     api: {
       deploymentEnv: context => databaseDeploymentEnv(runtimeConfig, context),
       getConfig: () => runtimeConfig,
+      getDefaultDatabaseName: () => {
+        const resolution = resolveDefaultDatabase(runtimeConfig?.databaseNames ?? [])
+        return resolution.status === "resolved" ? resolution.name : undefined
+      },
       getProjectRoot: databaseRoot,
       isEnabled: () => resolvedOptions() !== false,
       refresh: () => refreshRuntimeConfig(),

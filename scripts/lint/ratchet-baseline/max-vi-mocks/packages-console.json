@@ -8,6 +8,7 @@
   "packages/console/test/mcp-connections.test.ts": 2,
   "packages/console/test/mcp.test.ts": 1,
   "packages/console/test/members-gate.test.ts": 1,
+  "packages/console/test/members.test.ts": 1,
   "packages/console/test/projects.test.ts": 1,
   "packages/console/test/site-access.test.ts": 2
 }
