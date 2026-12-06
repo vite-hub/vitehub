@@ -254,7 +254,7 @@ export function bluesky(options: BlueskyAdapterOptions): BlueskyChannelAdapter {
         const data = mentionFrom(event.uri, event.cid, author.did, typeof author.handle === "string" ? author.handle : undefined, event.record)
         return data && { name: "mention", id: data.uri, data }
       }
-      const commit = isRecord(event.commit) ? { ...event.commit, did: event.did, action: event.commit.operation } : { ...event, action: event.event }
+      const commit: Record<string, unknown> = isRecord(event.commit) ? { ...event.commit, did: event.did, action: event.commit.operation } : { ...event, action: event.event }
       if (commit.action !== "create" || commit.collection !== postCollection || typeof commit.did !== "string" || typeof commit.rkey !== "string" || typeof commit.cid !== "string") return
       const self = await did()
       if (commit.did === self || !mentionsDid(commit.record, self)) return
