@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { installViteHubPageTools, registerViteHubPageTool, respondViteHubPageSession, viteHubSiteVisitorReader } from "@vite-hub/internal/runtime/page-tools"
 import { readViteHubPageSession } from "@vite-hub/internal/runtime/page-tools-shared"
-import { signSiteHandoff, siteStateHash, signSiteToken } from "@vite-hub/internal/site-token"
+import { isSiteIntent, signSiteHandoff, siteStateHash, signSiteToken } from "@vite-hub/internal/site-token"
 
 import { defineComments } from "../../comments/dist/index.js"
 import { createCommentsHandler, defineCommentsPlugin } from "../../comments/dist/runtime/index.js"
@@ -138,6 +138,30 @@ describe("GET /_vitehub/site?return=", () => {
     expect(setCookies(response)["__Host-vitehub-site-state"]).toBe(`__Host-vitehub-site-state=${state}; Path=/; Max-Age=600; HttpOnly; Secure; SameSite=Lax`)
     expect(`${location.origin}${location.pathname}`).toBe("https://console.vitehub.dev/visit")
     expect(Object.fromEntries(location.searchParams)).toEqual({ app: origin, state: await siteStateHash(state), return: "/docs?tab=1" })
+  })
+
+  it("sends a draft link to the Console visit in one hop, with its own intent and the target of the preview", async () => {
+    const draft = { section: "content", collection: "posts", id: "blog/hello" }
+    for (const route of [siteAccessRoute, siteActionRoute]) {
+      const response = await route.fetch(new Request(`${origin}/_vitehub/site?${new URLSearchParams({ kind: "preview", ...draft })}`))
+      expect(response.status).toBe(303)
+      const location = new URL(response.headers.get("location")!)
+      const intent = location.searchParams.get("intent")!
+      expect(isSiteIntent(intent)).toBe(true)
+      const stateCookie = setCookies(response)[`__Host-vitehub-site-state-${intent}`]!
+      expect(stateCookie).toMatch(/Max-Age=120; HttpOnly; Secure; SameSite=Lax$/)
+      expect(Object.keys(setCookies(response))).toEqual([`__Host-vitehub-site-state-${intent}`])
+      expect(`${location.origin}${location.pathname}`).toBe("https://console.vitehub.dev/visit")
+      expect(Object.fromEntries(location.searchParams)).toEqual({ app: origin, state: await siteStateHash(cookieValue(stateCookie)), return: "/", intent, kind: "preview", ...draft })
+    }
+  })
+
+  it("refuses a draft link without a complete target, and sets no cookie", async () => {
+    for (const query of ["kind=preview", "kind=preview&section=content&collection=posts", "kind=other&section=content&collection=posts&id=hello"]) {
+      const response = await siteActionRoute.fetch(new Request(`${origin}/_vitehub/site?${query}`))
+      expect(response.status, query).toBe(400)
+      expect(response.headers.getSetCookie()).toEqual([])
+    }
   })
 
   it("keeps the state of this browser, so the visit of another tab still ends here", async () => {

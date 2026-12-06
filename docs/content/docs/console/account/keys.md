@@ -28,6 +28,8 @@ A key that you made in the Console or with `keys create` is team-bound and canno
 
 ## Confirmation
 
+Omit `projectIds` to allow every project of the team. To restrict the key, supply at least one project ID.
+
 `create_api_key` is a destructive operation, so it needs `confirm: true`, and the CLI asks, or takes `--yes`. A key is a secret, and the answer of the tool puts it in the context of the model. Ask the user before the call, and do not write the key in a file or a log.
 
 `revoke_mcp_connection` can end the connection that the call uses. The MCP client then loses access at once and must ask you to approve again. The call is refused without `confirm: true`.

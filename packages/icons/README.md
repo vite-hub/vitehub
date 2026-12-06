@@ -26,6 +26,7 @@ Server Primitives use their `vite-hub/<name>` import name.
 | `comments` | Comments |
 | `connections` | Connections |
 | `content` | Content |
+| `daemon` | Daemon |
 | `database` | Database |
 | `choices` | Choices |
 | `device` | Device |

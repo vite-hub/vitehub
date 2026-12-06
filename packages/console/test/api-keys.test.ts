@@ -5,6 +5,7 @@ import { drizzle } from "drizzle-orm/libsql"
 import { migrate } from "drizzle-orm/libsql/migrator"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
+import type { ConsoleOperationName, ConsoleOperationOutput } from "@vite-hub/internal/console-operations"
 import type { ConsoleDatabase } from "../src/projects.ts"
 
 const state = vi.hoisted(() => ({ db: undefined as unknown, checkAuthMember: vi.fn() }))
@@ -287,7 +288,7 @@ function send(name: string, body: unknown, headers: Record<string, string>) {
 }
 
 const asKey = (key: string) => ({ authorization: `Bearer ${key}` })
-const asSession = (user: string, team: string) => ({ "x-test-team": team, "x-test-user": user })
+const asSession = (user: string, team: string) => ({ origin: "https://console.test", "x-test-team": team, "x-test-user": user })
 
 describe("POST /api/operations/:name", () => {
   it("runs an operation for a CLI key on the team of the key", async () => {
@@ -340,6 +341,40 @@ describe("POST /api/operations/:name", () => {
     expect(await missing.json()).toEqual(await outsider.json())
   })
 
+  it("keeps the project and its hosted comments when a session request is not same-origin", async () => {
+    const { client, db, link } = await setup()
+    const docs = await link("t-ada", "https://docs.example.com")
+    await client.execute({
+      sql: "insert into console_comment_threads (id, scope, n, subject_kind, subject_id, anchor, status, author_id, created_at, updated_at) values ('thread', ?, 1, 'page', '/guide', '{}', 'open', 'u-ada', 0, 0)",
+      args: [docs.id],
+    })
+    const input = { deleteHostedComments: true, id: docs.id, team: "t-ada" }
+    const requests: Record<string, string>[] = [{}, { origin: "https://sibling.console.test" }, { origin: "https://console.test", "sec-fetch-site": "same-site" }]
+    for (const headers of requests) {
+      const refused = await send("apps.unlink", input, { cookie: "session=ada", ...headers })
+      expect(refused.status).toBe(403)
+      expect(await refused.json()).toMatchObject({ code: "CONSOLE_OPERATION_ORIGIN_FORBIDDEN" })
+    }
+    expect(await createConsoleProjectStore(db, consoleSecret, "t-ada").get(docs.id)).toBeDefined()
+    expect((await client.execute("select id from console_comment_threads")).rows).toEqual([{ id: "thread" }])
+  })
+
+  it("uses the configured public origin behind a proxy", async () => {
+    await setup()
+    vi.stubEnv("VITEHUB_PUBLIC_URL", "https://public.console.test")
+    const response = await send("apps.list", {}, { cookie: "session=ada", origin: "https://public.console.test", "sec-fetch-site": "same-origin" })
+    expect(response.status).toBe(200)
+  })
+
+  it("requires the JSON media type and accepts a charset parameter for bearer keys", async () => {
+    const { db } = await setup()
+    const { key } = (await createConsoleApiKey(db, { userId: "u-ada", teamId: "t-ada", name: "CLI" }))!
+    const refused = await send("apps.list", {}, { ...asKey(key), "content-type": "text/plain" })
+    expect(refused.status).toBe(415)
+    expect(await refused.json()).toMatchObject({ code: "CONSOLE_OPERATION_UNSUPPORTED_MEDIA_TYPE" })
+    expect((await send("apps.list", {}, { ...asKey(key), "content-type": "application/json; charset=utf-8" })).status).toBe(200)
+  })
+
   it("refuses a destructive operation until its confirm key is true", async () => {
     const { db, link } = await setup()
     const docs = await link("t-ada", "https://docs.example.com")
@@ -365,9 +400,9 @@ describe("POST /api/operations/:name", () => {
   })
 })
 
-async function operation(name: string, body: unknown, headers: Record<string, string>) {
+async function operation<Name extends ConsoleOperationName>(name: Name, body: unknown, headers: Record<string, string>) {
   const response = await send(name, body, headers)
-  return { body: await response.json() as { code?: string, ok: boolean, value?: any }, status: response.status }
+  return { body: await response.json() as { code?: string, ok: boolean, value: ConsoleOperationOutput<Name> }, status: response.status }
 }
 
 function grantOf(client: ReturnType<typeof createClient>) {
@@ -380,6 +415,13 @@ function grantOf(client: ReturnType<typeof createClient>) {
 }
 
 describe("Console key, MCP connection, and account operations", () => {
+  it("refuses an empty project allowlist instead of creating a team-wide key", async () => {
+    await setup()
+    const ada = asSession("u-ada", "t-ada")
+    expect(await operation("keys.create", { confirm: true, name: "CI", projectIds: [] }, ada)).toMatchObject({ body: { code: "CONSOLE_OPERATION_INVALID_INPUT" }, status: 400 })
+    expect((await operation("keys.list", {}, ada)).body.value.apiKeys).toEqual([])
+  })
+
   it("lets a member of a team make, list, and revoke their own keys, and refuses a team that they are not in", async () => {
     await setup()
     const ada = asSession("u-ada", "t-ada")
@@ -390,7 +432,7 @@ describe("Console key, MCP connection, and account operations", () => {
 
     const listed = await operation("keys.list", {}, ada)
     expect(JSON.stringify(listed.body)).not.toContain(created.body.value.key)
-    expect(listed.body.value.apiKeys.map((key: { id: string }) => key.id)).toEqual([created.body.value.apiKey.id])
+    expect(listed.body.value.apiKeys.map(key => key.id)).toEqual([created.body.value.apiKey.id])
     expect((await operation("keys.list", { team: "t-ada" }, ada)).body.value.apiKeys).toEqual([])
     expect((await operation("keys.list", {}, asSession("u-bob", "t-bob"))).body.value.apiKeys).toEqual([])
 
@@ -463,5 +505,12 @@ describe("Console key, MCP connection, and account operations", () => {
     expect(renamed.body.value).toEqual({ user: { email: "ada@example.com", id: "u-ada", name: "Ada Lovelace" } })
     expect((await client.execute("select name from user where id = 'u-bob'")).rows[0]!.name).toBe("Bob")
     expect((await operation("account.update", { name: "   " }, asSession("u-ada", "t-ada"))).status).toBe(400)
+  })
+
+  it("refuses an account update from another origin before changing the name", async () => {
+    const { client } = await setup()
+    const refused = await operation("account.update", { name: "Other name" }, { cookie: "session=ada", origin: "https://sibling.console.test" })
+    expect(refused).toMatchObject({ body: { code: "CONSOLE_OPERATION_ORIGIN_FORBIDDEN" }, status: 403 })
+    expect((await client.execute("select name from user where id = 'u-ada'")).rows[0]!.name).toBe("Ada")
   })
 })

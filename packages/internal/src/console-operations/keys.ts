@@ -45,7 +45,7 @@ export const keysCreate = defineConsoleOperation<{ apiKey: ConsoleApiKey, key: s
   input: v.object({
     team: teamInput,
     name: v.pipe(v.string(), v.maxLength(100), v.description("A name to tell the key apart, such as CI")),
-    projectIds: v.optional(v.pipe(v.array(v.string()), v.description("Ids of projects of the team that the key may open. Without them, the key opens every project of the team."))),
+    projectIds: v.optional(v.pipe(v.array(v.string()), v.minLength(1), v.description("One or more ids of projects of the team that the key may open. Omit this field to open every project of the team."))),
     days: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(365), v.description("Days until the key expires, from 1 to 365. The default is 90."))),
     confirm: v.optional(confirmInput),
   }),
