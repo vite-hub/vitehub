@@ -86,7 +86,6 @@ describe("Cloudflare", () => {
       step,
     })).rejects.toMatchObject({ code: "WORKFLOW_STEP_TIMEOUT" })
 
-    // Cloudflare reads milliseconds, and its native timeout is 1 second longer so that the abort of ViteHub comes first.
     expect(configs).toEqual([{ retries: { backoff: "constant", delay: 30_000, limit: 5 }, timeout: 1_020 }])
     expect(signals[0]?.aborted).toBe(true)
   })
