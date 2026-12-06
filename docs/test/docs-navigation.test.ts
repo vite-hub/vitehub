@@ -22,6 +22,7 @@ const serverPrimitiveSections = [
   "comments",
   "connections",
   "content",
+  "daemon",
   "database",
   "device",
   "email",

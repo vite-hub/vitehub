@@ -676,6 +676,7 @@ The app is deployed, but the Workspace push failed. `checkouts.error` has the co
 ```bash [Terminal]
 vitehub login                                         # console.vitehub.dev
 vitehub login --console https://console.example.com   # a self-hosted Console
+vitehub login --no-open                               # print the address, do not open the browser
 ```
 
 ```txt [Output]
@@ -683,20 +684,25 @@ Open https://console.vitehub.dev/device and enter the code WDJB-MJHT
 Or open https://console.vitehub.dev/device?user_code=WDJBMJHT
 Waiting for approval...
 Signed in to https://console.vitehub.dev as Ada (ada@example.com) in team Acme.
+The key works on every team that you are in, and team Acme is its default. Put --team <id|slug> before the command to act on another. Revoke the key in the Console if it leaks.
 The API key expires on 13 Feb 2027. Saved in /home/ada/.config/vitehub/credentials.json.
+
+Next, paste this into your coding agent:
+  Set up ViteHub for me on https://console.vitehub.dev. Fetch https://vitehub.dev/docs/console/agent-setup.md and follow it.
 ```
 
-1. The CLI asks the Console for a code and prints it with the `/device` address.
+1. The CLI asks the Console for a code, prints it with the `/device` address, and opens the page with the code filled in. It opens no browser with `--no-open`, with `--json`, or without a terminal.
 2. In the browser, you sign in, check the machine name and the code, choose a team, and click **Approve** or **Deny**.
-3. The CLI gets an API key for that team, valid for 90 days. The Console keeps only a SHA-256 hash of the key, and the CLI never prints it.
+3. The CLI gets an account-wide API key, valid for 90 days. It acts on every team that you are a member of, and the team that you chose is its default. The Console keeps only a SHA-256 hash of the key, and the CLI never prints it.
+4. After **Approve**, the page shows **Device Authorized** and an **Onboard Your Agent** button. It copies the same prompt that the CLI prints. See [Set up ViteHub with your agent](/docs/console/agent-setup).
 
 The CLI saves the key in `$XDG_CONFIG_HOME/vitehub/credentials.json`, else `~/.config/vitehub/credentials.json`, with mode `600`, one entry for each Console origin. Console commands use `--console` where supported, else `VITEHUB_CONSOLE_URL`, else a literal `console.url` in the ViteHub options of the app in the current folder. If none is set, `vitehub login` uses `https://console.vitehub.dev`. Other commands use the only saved Console if there is one, else `https://console.vitehub.dev`. `vitehub deploy` does not accept `--console`; use `--no-console` to skip linking. Plain `http://` works only for `localhost`.
 
-- `vitehub whoami` shows the person, the team, the role, and the projects of the key.
+- `vitehub whoami` shows the person, whether the key is account-wide, the team that the call acts on and whether you chose it, the role in that team, and the projects of the key. With `--json`, `accountWide` and `teamChosen` carry the same.
 - `vitehub logout` revokes the key on the Console and removes it from the file.
 - In CI, set `VITEHUB_CONSOLE_TOKEN` to an API key from **Account settings** > **API keys** in the Console. The token wins over a saved key only for its Console: `--console` where supported, else `VITEHUB_CONSOLE_URL`, else `https://console.vitehub.dev`. App config can select a saved login, but cannot change where the CLI sends the token.
 
-A key acts as you in one team. A key made in the Console can name some projects of the team: it then opens only those and cannot link or unlink projects. Revoke a key in **Account settings** > **API keys**.
+The key of `vitehub login` is account-wide: it acts on every team that you are in. [Choose the team](#choose-the-team-of-a-console-call) of each call with `--team`. A key made in the Console acts on one team.
 
 ### `CLI_CONSOLE_LOGIN_FAILED`
 
@@ -706,16 +712,38 @@ The device flow did not finish: the Console did not answer, the person denied th
 
 The CLI has no valid key for the Console: there is no saved key, or the Console answered `401` because the key expired or was revoked. Run `vitehub login` for that Console, or set `VITEHUB_CONSOLE_TOKEN` and name its Console with `VITEHUB_CONSOLE_URL` if it is self-hosted.
 
+## Choose the team of a Console call
+
+The key of `vitehub login` is account-wide. Each call acts on one team, and the key does not freeze your role: the Console reads your role in that team on every call, so a change of role applies to the key at once.
+
+- Put `--team <id|slug>` before the command to choose the Console team. After the command, `--team` stays an operation input if the command defines it. `VITEHUB_CONSOLE_TEAM` selects the Console team for every call in a shell or a CI job. The leading flag wins.
+- Without either, the call acts on the default team of the key: the team that you chose when you approved the code. `vitehub teams list` marks it in the `default` column, and `vitehub whoami` names the team that the call acts on.
+- You must be a member of the team. A team that you are not in gets the same answer as a team that does not exist.
+- If you left the default team, name a team with `--team`.
+- Commands that do not call the Console ignore `--team`.
+
+```bash [Terminal]
+vitehub teams list                     # ids and slugs of your teams
+vitehub --team beta apps list          # the apps of team Beta
+vitehub --team beta apps link https://docs.example.com
+```
+
+A key made in the Console (**Account settings** > **API keys**) acts as you in one team only. The Console refuses `--team` for another team with that key. Make an account-wide key with `vitehub login`. A key made in the Console can name some projects of the team: it then opens only those and cannot link or unlink projects. A key of the CLI login keeps such a limit too, when it has one.
+
+::warning
+A leaked login key reaches every team that you are in, with your role in each. Revoke it in **Account settings** > **API keys**, or run `vitehub logout`. It expires after 90 days. Deleting its default team deletes the key. For CI, make a key in the Console, so that it reaches one team.
+::
+
 ## List your teams
 
-`vitehub teams list` shows the team of your Console key and your roles on that team. The `key` column marks that team, and `--json` shows it with `default: true`. The key does not list or act on your other teams. To list all your teams, use the `list_teams` tool of the account MCP.
+`vitehub teams list` lists the teams that you are a member of in the Console, with your roles. It matches the `list_teams` tool of the Console MCP. The `default` column marks the team that a call acts on when you name none: the team of your Console key. A key from `vitehub login` acts on any team in the list when you pass `--team <id|slug>`. A key made in the Console acts only on its own team. With `--json`, the default team has `default: true`.
 
 ```bash [Terminal]
 vitehub teams list
 ```
 
 ```txt [Output]
-id         name  slug  roles   key
+id         name  slug  roles   default
 team_a1b2  Acme  acme  owner   yes
 ```
 
@@ -750,11 +778,15 @@ The app answers signed requests of https://console.vitehub.dev.
 - `apps link` of a URL that the team already linked prints the same link and key again, so you can run it on every deploy. Only owners and admins may link.
 - The variable holds the public key of the link. It is not a secret, but set it as a secret on Cloudflare so that a deploy from the dashboard or `wrangler deploy` keeps it.
 - `apps check` exits with `1` if the deployed app does not accept the Console's signed request.
-- `apps unlink` deletes the private key of the link and the hosted comment threads of the app, so it needs `--delete-hosted-comments`.
+- `apps unlink` deletes the private key of the link and the hosted comment threads of the app. Confirm at the prompt, or pass `--yes` or `--delete-hosted-comments`.
 
 ### `CLI_CONSOLE_REQUEST_FAILED`
 
 The Console refused the request. The message has the Console's code, such as `CONSOLE_PROJECT_FORBIDDEN` for a member who is not an owner or admin, or `CONSOLE_PROJECT_EXISTS` when the team linked the URL as a site. Run `vitehub whoami` to see the team and the role of the key.
+
+### `CLI_CONSOLE_OUTDATED`
+
+The Console does not serve the operation route under `/api/operations/`. For a self-hosted Console, [upgrade the server first](/docs/console/self-host#upgrade) or keep using the older CLI. The older routes, such as `/api/whoami` and `/api/projects`, stay in place for older CLIs.
 
 ## Pull env values from a Console
 
