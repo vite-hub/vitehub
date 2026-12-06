@@ -843,9 +843,9 @@ export default defineSchedule({ cron: '0 8 * * *', handler })
 
 ## VHUB0023
 
-**Give each Channel an adapter that fits its targets.** Rule `vitehub/valid-channel`.
+**Give each Channel an adapter with a kind.** Rule `vitehub/valid-channel`.
 
-`defineChannel()` throws when its module loads if it has no `adapter` or the adapter has no `kind` (`CHANNELS_C0007`). The registry loads the module on the first `send()`, so the error appears as a returned error at that moment. The rule reports these mistakes in object literals. A standalone chat Channel can use `on` functions with `receive()`. If an Agent lists that Channel, the Agent host rejects those functions when it loads the Channel.
+`defineChannel()` throws when its module loads if it has no `adapter` or the adapter has no `kind` (`CHANNELS_C0007`). The registry loads the module on the first `send()`, so the error appears as a returned error at that moment. The rule reports these mistakes in object literals.
 
 ```ts [server/channels/alerts.ts] fails=TS2741
 import { defineChannel } from 'vite-hub/channels'
