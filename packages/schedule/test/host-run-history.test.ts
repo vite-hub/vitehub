@@ -56,4 +56,21 @@ describe("Schedule run history on hosts with a Default Database", () => {
     expect(runner).toContain("import { executeStaticSchedule } from")
     expect(runner).not.toMatch(/import \{ executeStaticSchedule, /)
   })
+
+  it.each([true, false])("records Nitro-owned Vercel wakes with the Process Runtime (memory stores: %s)", async (memoryProcessStores) => {
+    const options = { memoryProcessStores, nitro: { preset: "vercel" }, providerOutput: "nitro", runtime: { driver: "process" } } as const
+    const plugin = await generate(options, "plugin.ts")
+    const runner = await generate(options, "runner.mjs")
+
+    expect(runner).toContain("import { executeStaticSchedule } from")
+    expect(plugin).toContain("kvStore: useScheduleStorage({ database: \"default\" })")
+    expect(plugin).toContain("scheduleRunStore: createKVScheduleRunStore(scheduleStoreOptions)")
+  })
+
+  it("keeps Process Runtime run history on KV when KV is configured on Node", async () => {
+    const plugin = await generate({ memoryProcessStores: false, providerOutput: false, runtime: { driver: "process" } }, "plugin.ts")
+
+    expect(plugin).toContain("kvStore: scheduleKVStorage")
+    expect(plugin).not.toContain("useScheduleStorage")
+  })
 })
