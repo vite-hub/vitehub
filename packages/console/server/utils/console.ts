@@ -4,6 +4,7 @@ import { checkAuthMember, withAuthorization } from "vite-hub/auth/server"
 import { useDatabase } from "vite-hub/database"
 
 import { callOperationRpc, operationRpcPath } from "@vite-hub/internal/operation-rpc"
+import { consoleTeamHeader } from "@vite-hub/internal/operations"
 
 import { consoleErrorDiagnostics } from "../../src/error-diagnostics.ts"
 import { forwardProjectRequest } from "../../src/forward.ts"
@@ -17,6 +18,7 @@ import { consoleSecretProblem, consoleSecretVariable } from "../../src/token-box
 
 import type { ConsoleCallerUser } from "@vite-hub/internal/console-signature"
 import type { Diagnostic } from "nostics"
+import type { ConsoleApiKeyCaller } from "../../src/api-keys.ts"
 import type { ConsoleProjectStore } from "../../src/projects.ts"
 
 export { consoleCallerOf, consoleCallerUser, type ConsoleCallOptions } from "../../src/caller.ts"
@@ -68,7 +70,7 @@ export async function consoleTeamCaller(user: ConsoleCallerUser, teamId: string)
 }
 
 export interface ConsoleKeyCaller extends ConsoleTeamCaller {
-  key: { id: string, expiresAt: number }
+  key: { id: string, expiresAt: number, accountWide: boolean }
   team: { id: string, name: string }
 }
 
@@ -79,22 +81,43 @@ export async function verifyConsoleKey(request: Request) {
   return found ?? consoleProblem(401, "CONSOLE_API_KEY_INVALID", "The API key is unknown, revoked, or expired. Run `vitehub login` again.")
 }
 
-export async function consoleKeyCaller(request: Request): Promise<ConsoleKeyCaller | Response | undefined> {
+export async function consoleKeyHolder(request: Request): Promise<ConsoleApiKeyCaller | Response | undefined> {
   const found = await verifyConsoleKey(request)
   if (!found || found instanceof Response) return found
   const [refused] = await checkAuthMember(found.user.id, request)
   if (refused) return consoleDiagnosticProblem(refused.code === "AUTH_GITHUB_UNAVAILABLE" ? 503 : 403, refused)
-  const projects = useConsoleProjects(found.teamId)
+  return found
+}
+
+export async function consoleKeyCallerOn(found: ConsoleApiKeyCaller, asked?: string): Promise<ConsoleKeyCaller | Response> {
+  let team = { id: found.teamId, name: found.teamName }
+  let roles = found.roles
+  if (asked || !roles.length) {
+    const teams = await consoleTeams(found.user.id)
+    const chosen = asked ? consoleTeamOf(teams, asked) : teams.find(item => item.id === found.teamId)
+    if (!chosen || (!found.accountWide && chosen.id !== found.teamId)) {
+      return consoleProblem(403, "CONSOLE_TEAM_REQUIRED", found.accountWide ? "Choose a team that you are a member of." : "Choose a team that you are a member of. A key that you made in the Console acts only on its own team.")
+    }
+    team = { id: chosen.id, name: chosen.name }
+    roles = chosen.roles
+  }
+  const projects = useConsoleProjects(team.id)
   if (projects instanceof Response) return projects
   return {
-    key: { expiresAt: found.expiresAt, id: found.keyId },
+    key: { accountWide: found.accountWide, expiresAt: found.expiresAt, id: found.keyId },
     projectIds: found.projectIds,
     projects: scopeConsoleProjectStore(projects, found.projectIds),
-    roles: found.roles,
-    team: { id: found.teamId, name: found.teamName },
-    teamId: found.teamId,
+    roles,
+    team,
+    teamId: team.id,
     user: consoleCallerUser(found.user),
   }
+}
+
+export async function consoleKeyCaller(request: Request): Promise<ConsoleKeyCaller | Response | undefined> {
+  const found = await consoleKeyHolder(request)
+  if (!found || found instanceof Response) return found
+  return consoleKeyCallerOn(found, request.headers.get(consoleTeamHeader)?.trim())
 }
 
 export async function createApiKeyFor(userId: string, sessionTeam: unknown, body: unknown): Promise<Response> {
@@ -153,6 +176,33 @@ export async function consoleActiveTeam(userId: string): Promise<{ id: string, n
     .orderBy(member.createdAt)
     .limit(1)
   return team ? { id: String(team.id), name: String(team.name) } : undefined
+}
+
+export interface ConsoleTeam {
+  id: string
+  name: string
+  slug: string
+  logo: string | null
+  roles: string[]
+  default: boolean
+}
+
+export function consoleTeamOf(teams: readonly ConsoleTeam[], ref: string): ConsoleTeam | undefined {
+  return teams.find(team => team.id === ref) ?? teams.find(team => team.slug === ref)
+}
+
+export function consoleKeyTeams(key: { accountWide: boolean, teamId: string, user: { id: string } }): Promise<ConsoleTeam[]> {
+  return consoleTeams(key.user.id, key.accountWide ? { defaultId: key.teamId } : { teamId: key.teamId })
+}
+
+export async function consoleTeams(userId: string, scope: { defaultId?: string } | { teamId: string } = {}): Promise<ConsoleTeam[]> {
+  const { db } = useDatabase("default")
+  const defaultId = "teamId" in scope ? scope.teamId : scope.defaultId
+  const rows = await db.select({ id: organization.id, logo: organization.logo, name: organization.name, role: member.role, slug: organization.slug }).from(member)
+    .innerJoin(organization, eq(organization.id, member.organizationId))
+    .where(and(eq(member.userId, userId), "teamId" in scope ? eq(member.organizationId, scope.teamId) : undefined))
+    .orderBy(member.createdAt, member.id)
+  return rows.map(row => ({ default: row.id === defaultId, id: row.id, logo: row.logo ?? null, name: row.name, roles: String(row.role).split(",").map(role => role.trim()), slug: row.slug }))
 }
 
 export function projectIdOf(request: Request, prefix: "/api/projects/" | "/p/"): string {
