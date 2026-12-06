@@ -173,9 +173,9 @@ export default defineConfig({
 :::
 ::
 
-The keys are schedule names. The new cron replaces the declared one in the host output: Vercel and Netlify cron jobs, Cloudflare cron triggers, and `Deno.cron`. `vitehub inspect definitions` shows it as `Cron`, next to `Declared cron`.
+The keys are schedule names. The new cron replaces the declared one in the host output: Vercel and Netlify cron jobs, Cloudflare cron triggers, `Deno.cron`, and the Process Runtime on a Node server. The override runs in UTC. `vitehub inspect definitions` shows it as `Cron`, next to `Declared cron`.
 
-The build fails with `SCHEDULE_B0008` when a name matches no schedule. It also fails when the Process Runtime runs the schedules, because it always uses the declared cron. With `providerOutput: 'nitro'` or `'standalone'`, the host runs them, so `cron` applies.
+The build fails with `SCHEDULE_B0008` when a name matches no schedule.
 
 ## Define a static schedule
 
