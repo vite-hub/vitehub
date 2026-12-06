@@ -412,7 +412,7 @@ export default defineChannel({
 
 | Field | Value |
 | --- | --- |
-| `thread` | The Chat SDK thread ID. Pass it as `recipient` to `useChannel(name).send()` to reply in the thread. |
+| `thread` | The Chat SDK destination ID. Pass it as `recipient` to `useChannel(name).send()`. For a Discord Gateway mention in a guild text channel, this posts to the channel, not as a reply to the message. In an existing Discord thread or DM, it posts there. |
 | `text` | The message text. |
 | `id` | The platform message ID. |
 | `direct` | `true` for a direct message to the bot. |
@@ -422,14 +422,14 @@ The handler runs once per message ID. Each mention goes through `useChannel(name
 
 ### Keep the Discord Gateway open
 
-Discord sends messages to bots only through its Gateway, a websocket that must stay open. When a `discord()` Channel has an `on.mention` handler, ViteHub turns on Daemons and adds the Daemon `discord-gateway/<channel>`. You write nothing more than the Channel above and the `DISCORD_BOT_TOKEN` variable.
+Discord sends messages to bots through its Gateway, a websocket that must stay open. When a `discord()` Channel has an `on.mention` handler, ViteHub turns on Daemons and adds the Daemon `discord-gateway/<channel>`. To receive messages, set `DISCORD_BOT_TOKEN`. To also send with the default `discord()` adapter, install `@chat-adapter/discord` and set `DISCORD_APPLICATION_ID` and `DISCORD_PUBLIC_KEY` as well.
 
 The Daemon:
 
 - identifies with the `GUILD_MESSAGES` and `DIRECT_MESSAGES` intents and sends heartbeats
-- keeps the session ID and the last sequence number in the Daemon state, so after a drop, a restart, or a deploy it resumes the session and Discord sends the messages it missed
+- keeps the session ID and the last accepted sequence number in the Daemon state, so it can resume and replay missed messages; if the Channel rejects a handoff, the Daemon reconnects without advancing past that message
 - connects again after a failure with a backoff of 1 s that doubles up to 60 s
-- keeps one connection for each bot, because the Daemon Lease runs it on one server
+- keeps one automatic connection per app because the Daemon Lease runs it on one server; only one Discord Channel can have an `on.mention` handler because they share the bot token
 - sends each `MESSAGE_CREATE` that mentions the bot, or that is a direct message to it, to `useChannel(name).receive()`
 
 A message that Discord sends again after a resume runs the handler once. An invalid token stops the Daemon with `AGENT_R0896`. The Daemon runs on the node, Cloudflare, and Vercel hosts. See [Daemon hosts](/docs/daemon/hosts). `vitehub daemon get discord-gateway/<channel>` shows its status, and `vitehub inspect definitions` shows why ViteHub added it.

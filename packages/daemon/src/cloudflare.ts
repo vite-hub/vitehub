@@ -4,6 +4,8 @@
  * storage. The Worker calls `ensure()` once per isolate, and an alarm starts `run()` again after a deploy or an
  * eviction. Cloudflare stops an object with no warning, so `onStop()` runs only on `restart()`.
  */
+import { runWithActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
+import { isRecord } from "@vite-hub/internal/object"
 import { createMemoryLeaseStore } from "@vite-hub/runtime"
 
 import { daemonErrors } from "./errors.ts"
@@ -70,7 +72,7 @@ function createObjectStore(storage: DaemonObjectState["storage"]): DaemonStore {
  * The work of one Daemon object. The object is the only holder of its Daemon, so it runs the Node host with a Lease
  * in memory, and keeps the record and the state in Durable Object storage.
  */
-export function createDaemonObject(state: DaemonObjectState, options: DaemonObjectOptions): DaemonObject {
+export function createDaemonObject(state: DaemonObjectState, options: DaemonObjectOptions, env?: Record<string, unknown>): DaemonObject {
   const alarmMs = options.alarmMs ?? daemonAlarmMs
   const store = createObjectStore(state.storage)
   let host: DaemonHost | undefined
@@ -84,7 +86,7 @@ export function createDaemonObject(state: DaemonObjectState, options: DaemonObje
     const definition = findDefinition(name)
     if (!definition) throw daemonErrors.DAEMON_NOT_FOUND({ name })
     await state.storage.put("name", name)
-    host = startDaemonHost({ name, definition, store, leases: createMemoryLeaseStore(), owner: state.id.toString(), timing: options.timing })
+    host = runWithActiveCloudflareEnv(env, () => startDaemonHost({ name, definition, store, leases: createMemoryLeaseStore(), owner: state.id.toString(), timing: options.timing }))
     return host
   }
 
@@ -100,7 +102,8 @@ export function createDaemonObject(state: DaemonObjectState, options: DaemonObje
       await state.storage.setAlarm(Date.now() + alarmMs)
     },
     async restart(name) {
-      return await (await start(name)).restart()
+      const current = await start(name)
+      return await runWithActiveCloudflareEnv(env, () => current.restart())
     },
     read: () => store.read(""),
   }
@@ -119,7 +122,7 @@ export function createDaemonObjectClass(Base: DurableObjectBase, options: Daemon
 
     constructor(state: DaemonObjectState, env: unknown) {
       super(state, env)
-      this.#daemon = createDaemonObject(state, options)
+      this.#daemon = createDaemonObject(state, options, isRecord(env) ? env : undefined)
     }
 
     ensure(name: string) {

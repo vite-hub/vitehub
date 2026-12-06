@@ -3343,7 +3343,9 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
         const channels = channelRoot
           ? discoverStandaloneChannels(resolve(context.root, channelRoot))
           : discoverStandaloneChannels(context.projectRoot, context.serverDirs?.map(directory => resolve(context.projectRoot, directory)))
-        return await Promise.all(channels.filter(channel => channel.gateway).map(async (channel) => {
+        const gatewayChannels = channels.filter(channel => channel.gateway)
+        if (gatewayChannels.length > 1) throw agentDiagnostics.AGENT_DISCORD_GATEWAY_CHANNEL_CONFLICT({ channels: gatewayChannels.map(channel => channel.name) })
+        return await Promise.all(gatewayChannels.map(async (channel) => {
           const module = resolve(context.projectRoot, ".vitehub/nitro/agent/discord-gateway", `${channel.name}.mjs`)
           await writeFileIfChanged(module, renderDiscordGatewayDaemon(channel.name))
           return {

@@ -82,6 +82,76 @@ describe("the Discord Gateway Daemon", () => {
     expect(state.current()).toEqual({ botUserId: "bot-1", resumeUrl: fake.url, seq: 7, sessionId: "session-1" })
   })
 
+  it("replays a failed handoff even if a later dispatch arrives before disconnect", { timeout: 10_000 }, async () => {
+    const sockets: TestSocket[] = []
+    class TestSocket extends EventTarget {
+      readyState = 1
+      sent: unknown[] = []
+      constructor() {
+        super()
+        sockets.push(this)
+      }
+
+      send(data: string) {
+        this.sent.push(JSON.parse(data))
+      }
+
+      receive(data: object) {
+        this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(data) }))
+      }
+
+      close() {
+        this.readyState = 3
+        this.dispatchEvent(new CloseEvent("close", { code: 4000 }))
+      }
+    }
+    const handled: string[] = []
+    const { promise: failed, resolve: rejectHandoff } = Promise.withResolvers<void>()
+    const mention = vi.fn<ChannelHandler>(async (event) => {
+      if (event.id === "failed" && mention.mock.calls.length === 1) {
+        await failed
+        return [new Error("Queue is unavailable"), undefined]
+      }
+      handled.push(event.id)
+    })
+    setChannelRuntimeRegistry({ support: async () => defineChannel({ adapter: discord(), on: { mention } }) })
+    const state = memoryState()
+    const controller = new AbortController()
+    const running = discordGatewayDaemon("support", { WebSocket: TestSocket as unknown as typeof WebSocket, token: "fake-token", backoffMs: 10 }).run({ signal: controller.signal, state })
+
+    try {
+      await until(() => sockets.length === 1, "the first socket opens")
+      const first = sockets[0]!
+      first.receive({ op: 10, d: { heartbeat_interval: 60_000 } })
+      first.receive({ op: 0, t: "READY", s: 1, d: { session_id: "session-1", user: { id: "bot-1" } } })
+      await until(() => state.current()?.seq === 1, "READY is saved")
+      const earlier = messageCreate(2, { id: "failed", content: "first", guildId: null })
+      const later = messageCreate(3, { id: "later", content: "second", guildId: null })
+      first.receive(earlier)
+      await until(() => mention.mock.calls.length === 1, "the first handoff starts")
+      first.receive(later)
+      first.receive({ op: 1 })
+      expect(first.sent).toContainEqual({ op: 1, d: 3 })
+      first.close()
+      rejectHandoff()
+
+      await until(() => sockets.length === 2, "the next socket opens")
+      const second = sockets[1]!
+      second.receive({ op: 10, d: { heartbeat_interval: 60_000 } })
+      expect(second.sent).toContainEqual({ op: 6, d: { token: "fake-token", session_id: "session-1", seq: 1 } })
+      expect(handled).toEqual([])
+      second.receive(earlier)
+      second.receive(later)
+      await until(() => handled.length === 2, "Discord replays both mentions")
+      expect(handled).toEqual(["failed", "later"])
+    }
+    finally {
+      rejectHandoff()
+      controller.abort()
+      await running
+    }
+  })
+
   it("resumes a saved session in a new process", { timeout: 30_000 }, async () => {
     const fake = gateway = await startFakeGateway({ heartbeatInterval: 1_000 })
     const controller = new AbortController()
