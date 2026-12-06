@@ -1,5 +1,6 @@
 import type { WorkflowDefinition, WorkflowDefinitionRegistry } from "../../src/index.ts"
 import { useWorkflow } from "../../src/index.ts"
+import { inlineWorkflowCapabilities } from "../../src/runtime/inline.ts"
 import { resetWorkflowRuntime, setWorkflowRuntimeRegistry } from "../../src/runtime/state.ts"
 import type { ConformanceHandle, ConformanceHost, ConformanceRun, ConformanceStatus } from "./host.ts"
 import { defineConformanceSuite } from "./spec.ts"
@@ -10,17 +11,8 @@ function inlineRegistry(definitions: Record<string, WorkflowDefinition>): Workfl
 
 const host: ConformanceHost = {
   name: "inline",
-  capabilities: {
-    backoffs: ["constant", "exponential", "linear"],
-    concurrency: true,
-    customId: true,
-    list: true,
-    validatesCursor: true,
-    observeQueued: true,
-    observeWaiting: true,
-    pause: true,
-    restart: true,
-  },
+  capabilities: inlineWorkflowCapabilities,
+  behavior: { observeQueued: true, observeWaiting: true, validatesCursor: true },
   async setup(definitions) {
     resetWorkflowRuntime()
     setWorkflowRuntimeRegistry(inlineRegistry(definitions))

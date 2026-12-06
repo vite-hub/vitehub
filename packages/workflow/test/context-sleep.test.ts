@@ -25,7 +25,7 @@ const nap = defineWorkflow({
 const napTwice = defineWorkflow<{ until: string }>({
   run: async (event, step) => {
     calls.push("before")
-    await step.sleep("first", 1_000)
+    await step.sleep("first", "1 second")
     calls.push("middle")
     await step.sleepUntil("second", new Date(event.payload.until))
     calls.push("after")
@@ -52,7 +52,7 @@ describe("Cloudflare", () => {
 
   it("rejects a duration that no provider reads the same way", async () => {
     const sleep = vi.fn(async () => {})
-    for (const value of ["1 fortnight", "-1 day", "", -1, Number.NaN, Number.POSITIVE_INFINITY, new Date(Number.NaN)]) {
+    for (const value of ["1 fortnight", "-1 day", "", 1_000, -1, Number.NaN, Number.POSITIVE_INFINITY, new Date(Number.NaN)]) {
       const definition = defineWorkflow({ run: async (_event, step) => await step.sleep("nap", value as never) })
       await expect(runOnCloudflare(definition, { do: async (_name, _options, run) => await run(), sleep }), String(value)).rejects.toMatchObject({ code: "WORKFLOW_SLEEP_DURATION_INVALID" })
     }

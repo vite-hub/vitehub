@@ -4,6 +4,7 @@ import { join } from "node:path"
 
 import type { WorkflowDefinition, WorkflowDefinitionRegistry } from "../../src/index.ts"
 import { useWorkflow } from "../../src/index.ts"
+import { openWorkflowCapabilities } from "../../src/runtime/drivers.ts"
 import { resetOpenWorkflowRuntime } from "../../src/runtime/openworkflow.ts"
 import { createOpenWorkflowWorker } from "../../src/runtime/openworkflow-worker.ts"
 import { resetWorkflowRuntime, setWorkflowRuntimeConfig, setWorkflowRuntimeRegistry } from "../../src/runtime/state.ts"
@@ -21,17 +22,8 @@ let worker: OpenWorkflowWorker | undefined
 
 const host: ConformanceHost = {
   name: "openworkflow (sqlite)",
-  capabilities: {
-    backoffs: ["constant", "exponential", "linear"],
-    concurrency: true,
-    customId: true,
-    list: true,
-    validatesCursor: true,
-    observeQueued: true,
-    observeWaiting: true,
-    pause: false,
-    restart: true,
-  },
+  capabilities: openWorkflowCapabilities,
+  behavior: { observeQueued: true, observeWaiting: true, validatesCursor: true },
   async setup(definitions) {
     resetWorkflowRuntime()
     await resetOpenWorkflowRuntime()

@@ -1,7 +1,9 @@
-import type { ResolvedWorkflowStepOptions, WorkflowDefinition, WorkflowDuration, WorkflowEvent, WorkflowJson, WorkflowProviderContext, WorkflowProviderStep, WorkflowStep, WorkflowStepContext, WorkflowStepRetries } from "../types.ts"
+import type { ResolvedWorkflowStepOptions, WorkflowDefinition, WorkflowDuration, WorkflowEvent, WorkflowJson, WorkflowProviderContext, WorkflowProviderStep, WorkflowStep, WorkflowStepContext, WorkflowStepOptions } from "../types.ts"
+import { defineCapabilities, unsupportedOperation } from "@vite-hub/runtime/capabilities"
+import { normalizeRetries, retryDelayMs } from "@vite-hub/runtime/grammar"
 import { isResponse, serializeResponse } from "@vite-hub/runtime/internal/response"
 import { workflowErrorDiagnostics } from "../error-diagnostics.ts"
-import { isNonRetryableError, NonRetryableError, unsupportedWorkflowOperation } from "../errors.ts"
+import { isNonRetryableError, NonRetryableError } from "../errors.ts"
 import { runInWorkflowPlace } from "./concurrency.ts"
 import { getWorkflowDevRecorder } from "./dev-recorder.ts"
 import { parseWorkflowDuration } from "./duration.ts"
@@ -9,19 +11,13 @@ import { isRecord } from "@vite-hub/internal/object"
 
 export type { ResolvedWorkflowStepOptions }
 
-const defaultRetries = {
-  backoff: "exponential",
-  delay: "10 seconds",
-  limit: 3,
-} satisfies Required<WorkflowStepRetries>
-
 const stepOptionKeys = new Set(["retries", "timeout"])
-const retryOptionKeys = new Set(["backoff", "delay", "limit"])
-const backoffs = new Set(["constant", "exponential", "linear"])
 
 /**
- * Checks the options of a step and fills in the default retries. `step.do()` and every provider read the options
- * through this function, so an invalid value fails the same way everywhere.
+ * Checks the options of a step and fills in the default retries. `step.do()` and every host read the options
+ * through this function, so an invalid value fails the same way everywhere. An invalid `retries` throws
+ * `RUNTIME_RETRIES_INVALID`. A `timeout` or `delay` that is not a duration throws `RUNTIME_DURATION_INVALID`. Another
+ * invalid option throws `WORKFLOW_STEP_OPTIONS_INVALID`.
  */
 export function resolveWorkflowStepOptions(step: string, options: unknown): ResolvedWorkflowStepOptions {
   const invalid = (option: string, value: unknown) => workflowErrorDiagnostics.WORKFLOW_STEP_OPTIONS_INVALID({
@@ -29,31 +25,16 @@ export function resolveWorkflowStepOptions(step: string, options: unknown): Reso
     step,
     value: typeof value === "string" ? JSON.stringify(value) : String(value),
   })
-  if (options === undefined) return { retries: { ...defaultRetries } }
+  if (options === undefined) return { retries: normalizeRetries(undefined) }
   if (!isRecord(options)) throw invalid("options", options)
   for (const key of Object.keys(options)) if (!stepOptionKeys.has(key)) throw invalid(key, options[key])
 
-  const retries = options.retries ?? {}
-  if (!isRecord(retries)) throw invalid("retries", retries)
-  for (const key of Object.keys(retries)) if (!retryOptionKeys.has(key)) throw invalid(`retries.${key}`, retries[key])
-  const { backoff = defaultRetries.backoff, delay = defaultRetries.delay, limit = defaultRetries.limit } = retries
-  if (typeof limit !== "number" || !Number.isInteger(limit) || limit < 0) throw invalid("retries.limit", limit)
-  if (parseWorkflowDuration(delay) === undefined) throw invalid("retries.delay", delay)
-  if (typeof backoff !== "string" || !backoffs.has(backoff)) throw invalid("retries.backoff", backoff)
-
   const timeout = options.timeout
-  if (timeout !== undefined && !parseWorkflowDuration(timeout)) throw invalid("timeout", timeout)
-  // SAFETY: The checks above accept only a backoff name and durations.
-  return { retries: { backoff: backoff as Required<WorkflowStepRetries>["backoff"], delay: delay as WorkflowDuration, limit }, ...(timeout === undefined ? {} : { timeout: timeout as WorkflowDuration }) }
-}
-
-/** The wait in milliseconds before retry number `retry` (1 for the first retry). */
-export function workflowRetryDelay(retries: Required<WorkflowStepRetries>, retry: number): number {
-  // SAFETY: `resolveWorkflowStepOptions` accepted `delay`, so it is a valid duration.
-  const delay = parseWorkflowDuration(retries.delay)!
-  if (retries.backoff === "constant") return delay
-  if (retries.backoff === "linear") return delay * retry
-  return delay * 2 ** (retry - 1)
+  if (timeout !== undefined && parseWorkflowDuration(timeout, "timeout") <= 0) throw invalid("timeout", timeout)
+  // SAFETY: normalizeRetries() checks the retries at runtime.
+  const retries = normalizeRetries(options.retries as WorkflowStepOptions["retries"])
+  // SAFETY: The check above accepted only a duration string.
+  return { retries, ...(timeout === undefined ? {} : { timeout: timeout as WorkflowDuration }) }
 }
 
 /**
@@ -71,7 +52,7 @@ export async function runWithWorkflowRetries<TResult>(
     }
     catch (error) {
       if (isNonRetryableError(error) || number > options.retries.limit) throw error
-      await wait(workflowRetryDelay(options.retries, number), number)
+      await wait(retryDelayMs(options.retries, number), number)
     }
   }
 }
@@ -108,7 +89,7 @@ export async function runWorkflowStepAttempt<TResult>(
   let cancel = () => {}
   try {
     if (milliseconds === undefined) return await run({ attempt, signal: controller.signal })
-    const label = typeof timeout === "number" ? `${timeout} ms` : String(timeout)
+    const label = String(timeout)
     const expired = new Promise<never>((_resolve, reject) => {
       cancel = onTimeout(milliseconds, () => {
         const error = workflowErrorDiagnostics.WORKFLOW_STEP_TIMEOUT({ step, timeout: label })
@@ -196,6 +177,10 @@ export function createMemoryWorkflowStep(memo: Map<string, unknown> = new Map(),
   }
 }
 
+function memoryStepCapabilities(driver: string) {
+  return defineCapabilities(driver, { waitForEvent: false }, { waitForEvent: "The runner of this run gave no durable step, so the run cannot wait for an event." })
+}
+
 function invalidStep(method: string, reason: string) {
   return workflowErrorDiagnostics.WORKFLOW_STEP_INVALID({ method, reason })
 }
@@ -204,7 +189,7 @@ function invalidStep(method: string, reason: string) {
  * Builds the `step` of `run(event, step)` on the primitives of one host. Each name gets a call-count suffix after its
  * first use (`send`, `send#2`, `send#3`), so a loop can repeat a name and the host still stores each call apart.
  */
-export function createWorkflowStep(provider: WorkflowProviderStep, context: Pick<WorkflowProviderContext, "provider" | "signal">): WorkflowStep {
+export function createWorkflowStep(provider: WorkflowProviderStep, context: Pick<WorkflowProviderContext, "driver" | "signal">): WorkflowStep {
   const counts = new Map<string, number>()
   const key = (method: string, name: unknown): string => {
     if (typeof name !== "string" || !name) throw invalidStep(method, "needs a non-empty name as its first argument.")
@@ -241,7 +226,7 @@ export function createWorkflowStep(provider: WorkflowProviderStep, context: Pick
       if (!isRecord(options)) throw invalidStep("waitForEvent", "takes options as an object: `{ type, timeout }`.")
       if (options.type !== undefined && (typeof options.type !== "string" || !options.type)) throw invalidStep("waitForEvent", "needs `type` to be a non-empty string.")
       const timeout = options.timeout === undefined ? undefined : toDuration(stepName, options.timeout)
-      if (!provider.waitForEvent) throw unsupportedWorkflowOperation(context.provider, "wait-for-event")
+      if (!provider.waitForEvent) throw unsupportedOperation("WORKFLOW", memoryStepCapabilities(context.driver), "waitForEvent")
       const event = await provider.waitForEvent(stepName, { type: options.type ?? name, ...(timeout === undefined ? {} : { timeout }) })
       // SAFETY: `TPayload` is the payload type that the caller of `sendEvent()` sends for this event type.
       return event as WorkflowEvent<TPayload> | null

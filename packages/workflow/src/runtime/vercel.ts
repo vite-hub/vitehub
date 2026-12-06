@@ -12,6 +12,7 @@
  * DevKit attribute `vitehub.id`, so `list()` reports the custom ID.
  */
 import { isRecord } from "@vite-hub/internal/object"
+import { defineCapabilities } from "@vite-hub/runtime/capabilities"
 
 import { createWorkflowError } from "../errors.ts"
 import { workflowErrorDiagnostics } from "../error-diagnostics.ts"
@@ -171,7 +172,7 @@ async function getVercelWorkflowRuntime(): Promise<VercelWorkflowRuntime> {
   }
   catch (error) {
     if (isWorkflowBoundaryError(error)) throw error
-    throw createWorkflowError({ cause: error, code: "VERCEL_WORKFLOW_SDK_LOAD_FAILED", details: { provider: "vercel" } })
+    throw createWorkflowError({ cause: error, code: "VERCEL_WORKFLOW_SDK_LOAD_FAILED", details: { driver: "vercel" } })
   }
 }
 
@@ -441,7 +442,7 @@ const devKitListStatuses: Readonly<Record<NonNullable<WorkflowDriverListOptions[
 
 async function listRuns(runtime: VercelWorkflowRuntime, workflowId: string, name: string, { cursor, limit, status }: WorkflowDriverListOptions): Promise<WorkflowRunList> {
   const devKitStatus = status === undefined ? undefined : devKitListStatuses[status]
-  if (status !== undefined && devKitStatus === undefined) return { runs: [] }
+  if (status !== undefined && devKitStatus === undefined) return { cursor: null, items: [] }
   const page = await runWorkflowProviderOperation("vercel", "list-runs", async () => await runtime.listRuns({
     ...(cursor === undefined ? {} : { cursor }),
     limit,
@@ -469,14 +470,14 @@ async function listRuns(runtime: VercelWorkflowRuntime, workflowId: string, name
     }
   }))
   return {
-    ...(page.hasMore && page.cursor ? { cursor: page.cursor } : {}),
-    runs: (status === undefined ? runs : runs.filter(run => run.status === status)).map(toWorkflowRunSummary),
+    cursor: page.hasMore && page.cursor ? page.cursor : null,
+    items: (status === undefined ? runs : runs.filter(run => run.status === status)).map(toWorkflowRunSummary),
   }
 }
 
 /** DevKit has no pause, resume, restart or concurrency limit. */
-export const vercelCapabilities: WorkflowCapabilities = Object.freeze({
-  backoffs: Object.freeze(["constant", "linear", "exponential"] as const),
+export const vercelCapabilities: WorkflowCapabilities = defineCapabilities("vercel", {
+  backoffs: ["constant", "linear", "exponential"],
   cancel: true,
   concurrency: false,
   customId: true,
@@ -486,8 +487,14 @@ export const vercelCapabilities: WorkflowCapabilities = Object.freeze({
   pause: false,
   restart: false,
   resume: false,
+  retryMaxDelay: true,
   sendEvent: true,
   startBatch: true,
+}, {
+  concurrency: "Workflow DevKit has no shared counter that a concurrency limit needs, so the build fails.",
+  pause: "Workflow DevKit has no call that pauses a run.",
+  restart: "Workflow DevKit has no call that runs a finished run again.",
+  resume: "Workflow DevKit has no paused run to resume.",
 })
 
 /**
@@ -496,7 +503,7 @@ export const vercelCapabilities: WorkflowCapabilities = Object.freeze({
  */
 export function createVercelDriver(workflowId: string, onDispatch?: () => void): WorkflowRuntimeDriver {
   const driver: WorkflowRuntimeDriver = {
-    provider: "vercel",
+    driver: "vercel",
     capabilities: vercelCapabilities,
     async start<TPayload>(request: WorkflowDriverStartRequest<TPayload>): Promise<WorkflowRun<TPayload>> {
       const { customId, name, payload, startAt } = request
@@ -525,9 +532,9 @@ export function createVercelDriver(workflowId: string, onDispatch?: () => void):
       await runWorkflowProviderOperation("vercel", "cancel", async () => await run.cancel())
       return await describeRun(runtime, run, target)
     },
-    pause: async () => unsupportedDriverOperation("vercel", "pause"),
-    resume: async () => unsupportedDriverOperation("vercel", "resume"),
-    restart: async () => unsupportedDriverOperation("vercel", "restart"),
+    pause: async () => unsupportedDriverOperation(vercelCapabilities, "pause"),
+    resume: async () => unsupportedDriverOperation(vercelCapabilities, "resume"),
+    restart: async () => unsupportedDriverOperation(vercelCapabilities, "restart"),
   }
   return driver
 }

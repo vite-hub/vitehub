@@ -1,12 +1,14 @@
 import { redactInspectionText, redactInspectionValue } from "@vite-hub/internal/inspect"
 import { isRecord } from "@vite-hub/internal/object"
 
+import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
 import { deserializeResponse, isSerializedResponse } from "@vite-hub/runtime/internal/response"
 import { getViteHubTestMode } from "@vite-hub/runtime/internal/test-mode"
 
 import { workflowErrorDiagnostics } from "../error-diagnostics.ts"
 import { useWorkflow } from "./client.ts"
 import { getWorkflowDevRecorder } from "./dev-recorder.ts"
+import { openWorkflowCapabilities } from "./drivers.ts"
 import { cancelOpenWorkflowRun, findOpenWorkflowRuns, getOpenWorkflowRun } from "./openworkflow.ts"
 import { toWorkflowRunError } from "./run-error.ts"
 import { getInlineWorkflowDefinitions, getWorkflowRuntimeConfig, getWorkflowRuntimeRegistry } from "./state.ts"
@@ -139,7 +141,6 @@ export async function toWorkflowRunView(run: WorkflowRun<unknown, unknown>, work
 function runtimeFailure(operation: WorkflowOperationName, provider: string, error: unknown): Error {
   if (hasStatus(error)) return error
   const code = errorCode(error)
-  if (code === "WORKFLOW_OPERATION_UNSUPPORTED") return failure(workflowErrorDiagnostics.WORKFLOW_OPERATION_UNSUPPORTED({ cause: error, operation, provider }))
   if (code === "WORKFLOW_DISABLED") return failure(workflowErrorDiagnostics.WORKFLOW_DISABLED({ cause: error }))
   if (code === "WORKFLOW_DEFINITION_NOT_FOUND") return failure(workflowErrorDiagnostics.WORKFLOW_DEFINITION_NOT_FOUND({ cause: error }))
   if (error instanceof Error && code === "VERCEL_WORKFLOW_SDK_LOAD_FAILED") {
@@ -169,7 +170,7 @@ function rememberRun(id: string, workflow: string): void {
   }
 }
 
-type StartItem = { delay?: number | string, id?: string, payload?: unknown }
+type StartItem = { delay?: string, id?: string, payload?: unknown }
 type RunInput = { runId: string, workflow?: string }
 
 export interface WorkflowOperationInputs {
@@ -253,7 +254,7 @@ async function run(operation: WorkflowOperationName, input: WorkflowOperationInp
     requireStartable(workflow)
     const [error, page] = await useWorkflow(workflow).list(options)
     if (error) throw error
-    return { ...(page.cursor ? { cursor: page.cursor } : {}), runs: await Promise.all(page.runs.map(run => toWorkflowRunView(run, workflow))) }
+    return { ...(page.cursor ? { cursor: page.cursor } : {}), runs: await Promise.all(page.items.map(run => toWorkflowRunView(run, workflow))) }
   }
   const { runId, workflow: named } = input as WorkflowOperationInputs["get"]
   const config = getWorkflowRuntimeConfig()
@@ -317,7 +318,7 @@ async function inspectOpenWorkflowRun(config: ResolvedWorkflowOptions, operation
   const [record] = recorded
   if (record) {
     if (operation === "get") return await inspectRecordedRun(record)
-    throw failure(workflowErrorDiagnostics.WORKFLOW_OPERATION_UNSUPPORTED({ operation: "cancellation", provider: "openworkflow" }))
+    throw unsupportedOperation("WORKFLOW", openWorkflowCapabilities, "cancel", "The dev server recorded this run in memory. OpenWorkflow has no stored run to cancel.")
   }
   return await inspectRuntimeRun(operation, runId, name, true)
 }

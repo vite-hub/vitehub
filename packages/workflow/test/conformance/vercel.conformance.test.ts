@@ -12,9 +12,9 @@ import type { Expression } from "@vite-hub/internal/build/scan-module"
 import type { WorkflowDefinition, WorkflowDefinitionRegistry } from "../../src/index.ts"
 import { useWorkflow } from "../../src/index.ts"
 import { transformVercelWorkflowSource } from "../../src/internal/vercel-step-transform.ts"
+import { vercelCapabilities, setVercelWorkflowRuntimeLoader, setVercelWorkflowRuntimeModules } from "../../src/runtime/vercel.ts"
 import { vercelNativeRegistryKey } from "../../src/runtime/delay.ts"
 import { resetWorkflowRuntime, setWorkflowRuntimeConfig, setWorkflowRuntimeRegistry } from "../../src/runtime/state.ts"
-import { setVercelWorkflowRuntimeLoader, setVercelWorkflowRuntimeModules } from "../../src/runtime/vercel.ts"
 import type { ConformanceHandle, ConformanceHost, ConformanceRun, ConformanceStatus } from "./host.ts"
 import { resetProbe } from "./probe.ts"
 import { defineConformanceSuite } from "./spec.ts"
@@ -94,17 +94,8 @@ let world: LocalWorld | undefined
 
 const host: ConformanceHost = {
   name: "vercel (Workflow DevKit local world)",
-  capabilities: {
-    backoffs: ["constant", "exponential", "linear"],
-    concurrency: false,
-    customId: true,
-    list: true,
-    observeQueued: false,
-    observeRunBody: false,
-    observeWaiting: true,
-    pause: false,
-    restart: false,
-  },
+  capabilities: vercelCapabilities,
+  behavior: { observeQueued: false, observeRunBody: false, observeWaiting: true },
   async setup(defined: Record<string, WorkflowDefinition>) {
     const sources = await readDefinitionSources()
     await rm(dir, { force: true, recursive: true })

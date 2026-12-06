@@ -2,9 +2,11 @@ import { deserializeResponse, isSerializedResponse } from "@vite-hub/runtime/int
 import { getCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
 
 import { workflowErrorDiagnostics } from "../error-diagnostics.ts"
+import { defineCapabilities } from "@vite-hub/runtime/capabilities"
 import { createWorkflowError } from "../errors.ts"
 import { getCloudflareWorkflowBindingName, isCloudflareInstanceNotFound } from "../integrations/cloudflare.ts"
 
+import { cloudflareCapabilities } from "./cloudflare-capabilities.ts"
 import { toCloudflareStartParams } from "./delay.ts"
 import { getWorkflowDevRecorder } from "./dev-recorder.ts"
 import { resolveDispatchObserver, startEachWorkflowRun, unsupportedDriverOperation } from "./driver.ts"
@@ -41,21 +43,6 @@ function isAgentTurn(definition: Pick<WorkflowDefinition, "internalAgentInvocati
   return Boolean(definition?.internalAgentWorkflow || definition?.internalAgentInvocationRecovery)
 }
 
-const cloudflareCapabilities: WorkflowCapabilities = Object.freeze({
-  backoffs: Object.freeze(["constant", "linear", "exponential"] as const),
-  cancel: true,
-  concurrency: true,
-  customId: true,
-  delay: true,
-  durable: true,
-  list: false,
-  pause: true,
-  restart: true,
-  resume: true,
-  sendEvent: true,
-  startBatch: true,
-})
-
 function resolveCloudflareBinding(event: unknown, binding: string | undefined, name: string, recovery: boolean): CloudflareWorkflowBinding | undefined {
   const env = getCloudflareEnv(event)
   const bindingName = recovery ? getCloudflareWorkflowBindingName(name) : binding || getCloudflareWorkflowBindingName(name)
@@ -68,7 +55,7 @@ function resolveCloudflareBinding(event: unknown, binding: string | undefined, n
 function invalidCloudflareWorkflowStart() {
   return createWorkflowError({
     code: "WORKFLOW_PROVIDER_OPERATION_FAILED",
-    details: { acknowledgement: "unknown", operation: "create", provider: "cloudflare", reason: "Cloudflare Workflow provider returned an invalid workflow instance." },
+    details: { acknowledgement: "unknown", driver: "cloudflare", operation: "create", reason: "Cloudflare Workflow provider returned an invalid workflow instance." },
   })
 }
 
@@ -225,10 +212,10 @@ async function createCloudflareRuns<TPayload>(binding: CloudflareWorkflowBinding
 function createCloudflareDriver(binding: CloudflareWorkflowBinding): WorkflowRuntimeDriver {
   return {
     capabilities: cloudflareCapabilities,
-    provider: "cloudflare",
+    driver: "cloudflare",
     cancel: async ({ id, name }) => await cancelCloudflareRun(binding, name, id),
     get: async ({ id, name }) => (await readCloudflareRun(binding, name, id)).run,
-    list: async () => unsupportedDriverOperation("cloudflare", "list"),
+    list: async () => unsupportedDriverOperation(cloudflareCapabilities, "list"),
     pause: async ({ id, name }) => await operateCloudflareRun(binding, name, id, "pause", (instance, status) => finishedRunStatuses.has(status) || status === "paused" ? undefined : () => instance.pause()),
     restart: async ({ id, name }) => await operateCloudflareRun(binding, name, id, "restart", instance => () => instance.restart()),
     resume: async ({ id, name }) => await operateCloudflareRun(binding, name, id, "resume", (instance, status) => status === "paused" ? () => instance.resume() : undefined),
@@ -238,8 +225,8 @@ function createCloudflareDriver(binding: CloudflareWorkflowBinding): WorkflowRun
   }
 }
 
-const openWorkflowCapabilities: WorkflowCapabilities = Object.freeze({
-  backoffs: Object.freeze(["constant", "linear", "exponential"] as const),
+export const openWorkflowCapabilities: WorkflowCapabilities = defineCapabilities("openworkflow", {
+  backoffs: ["constant", "linear", "exponential"],
   cancel: true,
   concurrency: true,
   customId: true,
@@ -249,20 +236,24 @@ const openWorkflowCapabilities: WorkflowCapabilities = Object.freeze({
   pause: false,
   restart: true,
   resume: false,
+  retryMaxDelay: true,
   sendEvent: true,
   startBatch: true,
+}, {
+  pause: "OpenWorkflow has no call that pauses a run.",
+  resume: "OpenWorkflow has no paused run to resume.",
 })
 
 function createOpenWorkflowDriver(config: ResolvedWorkflowOptions): WorkflowRuntimeDriver {
   const driver: WorkflowRuntimeDriver = {
     capabilities: openWorkflowCapabilities,
-    provider: "openworkflow",
+    driver: "openworkflow",
     cancel: async ({ id, name }) => await cancelOpenWorkflowRun(config, name, id),
     get: async ({ id, name }) => await getOpenWorkflowRun(config, name, id),
     list: async ({ name }, options) => await listOpenWorkflowRunPage(config, name, options),
-    pause: async () => unsupportedDriverOperation("openworkflow", "pause"),
+    pause: async () => unsupportedDriverOperation(openWorkflowCapabilities, "pause"),
     restart: async ({ id, name }) => await restartOpenWorkflowRun(config, name, id),
-    resume: async () => unsupportedDriverOperation("openworkflow", "resume"),
+    resume: async () => unsupportedDriverOperation(openWorkflowCapabilities, "resume"),
     sendEvent: async ({ id, name }, event) => await sendOpenWorkflowEvent(config, name, id, event),
     start: async ({ customId, definition, id, name, rawPayload, runtimeEvent, startAt }) => await runOpenWorkflow(config, name, rawPayload, definition, customId ? { id } : {}, resolveDispatchObserver(runtimeEvent), startAt),
     startBatch: async requests => await startEachWorkflowRun(driver, requests),
