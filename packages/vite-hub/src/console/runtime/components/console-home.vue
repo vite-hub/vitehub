@@ -284,11 +284,11 @@ onBeforeUnmount(() => {
                 <dl>
                   <div v-if="build.host" class="vitehub-overview__detail">
                     <dt class="vitehub-overview__detail-key">Host</dt>
-                    <dd class="vitehub-overview__detail-value"><span>{{ consoleHostLabels[build.host.name] }}</span><span class="truncate font-mono text-xs text-muted">{{ build.host.preset }}</span></dd>
+                    <dd class="vitehub-overview__detail-value"><span>{{ consoleHostLabels[build.host.name] }}</span><span class="min-w-0 truncate font-mono text-xs text-muted" :title="build.host.preset">{{ build.host.preset }}</span></dd>
                   </div>
                   <div v-if="build.framework" class="vitehub-overview__detail">
                     <dt class="vitehub-overview__detail-key">Framework</dt>
-                    <dd class="vitehub-overview__detail-value"><span>{{ consoleFrameworkLabels[build.framework.name] }}</span><span v-if="build.framework.version" class="truncate font-mono text-xs">{{ build.framework.version }}</span></dd>
+                    <dd class="vitehub-overview__detail-value"><span>{{ consoleFrameworkLabels[build.framework.name] }}</span><span v-if="build.framework.version" class="min-w-0 truncate font-mono text-xs" :title="build.framework.version">{{ build.framework.version }}</span></dd>
                   </div>
                   <div v-if="projects.info.value?.vitehub" class="vitehub-overview__detail">
                     <dt class="vitehub-overview__detail-key">ViteHub</dt>
@@ -297,7 +297,7 @@ onBeforeUnmount(() => {
                   <div v-if="build.commit" class="vitehub-overview__detail">
                     <dt class="vitehub-overview__detail-key">Source</dt>
                     <dd class="vitehub-overview__detail-value font-mono text-xs">
-                      <span v-if="build.commit.branch" class="truncate">{{ build.commit.branch }}</span>
+                      <span v-if="build.commit.branch" class="min-w-0 truncate" :title="build.commit.branch">{{ build.commit.branch }}</span>
                       <span class="shrink-0 text-muted">{{ build.commit.sha.slice(0, 7) }}</span>
                       <a
                         v-if="compareUrl"
@@ -346,7 +346,7 @@ onBeforeUnmount(() => {
                         <span class="vitehub-console__overview-icon" aria-hidden="true">
                           <Status :tone="session.tone" />
                         </span>
-                        <span class="vitehub-console__overview-name">{{ session.agentName || "Agent Invocation" }}</span>
+                        <span class="vitehub-console__overview-name" :title="session.agentName">{{ session.agentName || "Agent Invocation" }}</span>
                         <span class="vitehub-console__overview-description font-mono text-xs" :title="session.context">{{ session.context }}</span>
                         <span class="vitehub-console__overview-meta">
                           <span class="font-sans">{{ session.status }}</span>

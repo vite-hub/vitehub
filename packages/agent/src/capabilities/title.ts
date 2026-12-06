@@ -467,7 +467,7 @@ async function generateTitle(context: AgentCapabilityRuntimeContext, options: Ti
   }
   const recoverGeneration = (error: unknown, fallbackOnError = false): string => {
     if (parentSignal?.aborted) throw error
-    if (timeoutSignal.aborted || fallbackOnError) return options.driver ? fallback : heuristicTitle(templateInput.text, maxLength, fallback)
+    if (timeoutSignal.aborted || fallbackOnError) return options.driver ? fallback : heuristicTitle(stripChatEntityMarkup(input.text), maxLength, fallback)
     throw error
   }
 
@@ -549,7 +549,7 @@ async function generateTitle(context: AgentCapabilityRuntimeContext, options: Ti
     return recoverGeneration(error)
   }
 
-  return heuristicTitle(templateInput.text, maxLength, fallback)
+  return heuristicTitle(stripChatEntityMarkup(input.text), maxLength, fallback)
 }
 
 function withTitleParallel<T>(

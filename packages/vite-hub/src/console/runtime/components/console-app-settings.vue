@@ -18,6 +18,7 @@ import { resolveConsoleRouteName } from "../console-route";
 import { consoleSectionGroupLabels, groupConsoleSections, resolveConsoleSectionGroup } from "../sections";
 import ConsoleAccountUnlink from "./console-account-unlink.vue";
 import ConsoleHostedCommentsEmbed from "./console-hosted-comments-embed.vue";
+import ConsoleSearch from "./console-search.vue";
 import ConsoleAppLogo from "./console-app-logo.vue";
 import ConsoleCopyPrompt from "./console-copy-prompt.vue";
 import ConsolePageHeader from "./console-page-header.vue";
@@ -28,7 +29,7 @@ import ConsoleSettingsValue from "./console-settings-value.vue";
 import Icon from "./console-icon.vue";
 import ConsoleDashboardPanel from "./console-dashboard-panel.vue";
 
-const props = defineProps<{ sectionsBase: string }>();
+const props = defineProps<{ agentsBase: string; definitionsBase: string; kvBase: string; searchBase: string; sectionsBase: string }>();
 
 const route = useRoute();
 const router = useRouter();
@@ -126,6 +127,13 @@ onBeforeUnmount(() => unsubscribe?.());
 </script>
 
 <template>
+  <ConsoleSearch
+    :agents-base="agentsBase"
+    :definitions-base="definitionsBase"
+    :kv-base="kvBase"
+    :search-base="searchBase"
+    :sections-base="sectionsBase"
+  />
   <ConsoleDashboardPanel id="console-app-settings">
     <template #header>
       <ConsolePageHeader title="Settings" :toggle="false" />

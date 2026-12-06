@@ -8305,6 +8305,23 @@ describe("agent message protocol", () => {
     expect(finish.mock.calls[0]![0].extensions.get("title")).toEqual({ title: "Need help with invoices today" })
   })
 
+  it("builds the heuristic title from the start of a long message", async () => {
+    const { defineAgent } = await import("../src/index.ts")
+    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
+    const finish = vi.fn()
+    const agent = defineAgent({
+      capabilities: [title()],
+      driver: { run: () => ({ text: "ok" }) },
+      hooks: { "agent:finish": finish },
+    })
+
+    await runAgentWithContext(agent, { memo: vi.fn(), runtime: "unknown", waitUntil: vi.fn() }, {
+      messages: [createMessage({ role: "user", text: `Need help with invoices today. ${"filler words ".repeat(1_000)}"commit": "7f4f27a"` })],
+    })
+
+    expect(finish.mock.calls[0]![0].extensions.get("title")).toEqual({ title: expect.stringMatching(/^Need help with invoices/) })
+  })
+
   it("renders instruction-like user messages as source text in the default title prompt", async () => {
     const generateText = vi.fn(async () => ({ text: '"Vuelo SK-142 mañana"' }))
     const aiSdk = {

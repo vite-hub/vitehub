@@ -15,7 +15,7 @@ function follow(event: MouseEvent, id: string): void {
 </script>
 
 <template>
-  <div class="vitehub-settings">
+  <div class="vitehub-settings" :data-menu="sections.length > 1 ? '' : undefined">
     <nav v-if="sections.length > 1" class="vitehub-settings__menu" :aria-label="label">
       <a
         v-for="section in sections"
@@ -72,9 +72,18 @@ function follow(event: MouseEvent, id: string): void {
 .vitehub-settings__cards {
   display: grid;
   gap: 1.25rem;
-  grid-column: 2;
   grid-template-columns: minmax(0, 1fr);
   min-width: 0;
+}
+
+/* A page with a menu puts its cards in the second column. Without a menu the cards are the only column. */
+.vitehub-settings[data-menu] .vitehub-settings__cards {
+  grid-column: 2;
+}
+
+.vitehub-settings:not([data-menu]) {
+  grid-template-columns: minmax(0, 47.5rem);
+  justify-content: center;
 }
 
 @media (max-width: 56rem) {
@@ -88,7 +97,7 @@ function follow(event: MouseEvent, id: string): void {
     position: static;
   }
 
-  .vitehub-settings__cards {
+  .vitehub-settings[data-menu] .vitehub-settings__cards {
     grid-column: 1;
   }
 }
