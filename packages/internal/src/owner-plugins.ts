@@ -27,6 +27,7 @@ export const ownerPlugins: Readonly<Record<string, OwnerPlugin>> = {
   hubConnections: { sources: ["@vite-hub/connections/vite"], key: "connections", form: "feature" },
   hubContent: { sources: ["@vite-hub/content/vite"] },
   hubDatabase: { sources: ["@vite-hub/database/vite"], key: "database", form: "feature" },
+  hubDaemon: { sources: ["@vite-hub/daemon/vite"], key: "daemon", form: "feature" },
   hubEmail: { sources: ["@vite-hub/email/vite"], key: "email", form: "feature" },
   hubEnv: { sources: ["@vite-hub/env/vite", "vite-hub/env/vite"], key: "env", form: "off-or-object" },
   hubForms: { sources: ["@vite-hub/forms/vite"] },

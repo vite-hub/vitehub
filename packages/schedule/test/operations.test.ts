@@ -59,7 +59,7 @@ describe("schedule operations", () => {
     ])
   })
 
-  it("lets `vitehub schedule run` wait for the handler", () => {
+  it("skips the default CLI deadline only for `vitehub schedule run`", () => {
     expect(scheduleOperations.filter(operation => operation.cli && operation.cli.longRunning).map(operation => operation.name)).toEqual(["schedule.run"])
   })
 

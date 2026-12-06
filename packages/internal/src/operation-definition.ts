@@ -115,7 +115,7 @@ export interface OperationDefinition<Input, Output> {
     format?: (output: Output) => string
     /** `vitehub <namespace>` runs this command when no command is named. */
     default?: boolean
-    /** The command waits for the answer until the handler returns. Without it the CLI gives up after 30 seconds. `--timeout <ms>` still sets a limit. */
+    /** Skip the default 30-second CLI deadline for the app request. `--timeout <ms>` still sets a deadline, and transport and host limits still apply. */
     longRunning?: boolean
   }
   /** Largest request body in bytes. It can raise the 64 KiB default but not lower it. */
@@ -202,8 +202,10 @@ function checkDefinition(definition: unknown): void {
 
 /** The default limit of a call, in bytes. */
 export const defaultRequestBytes: number = 64 * 1_024
+const consoleCommandNames: readonly string[] = ["whoami", "apps", "teams", "members", "invitations", "keys", "mcp-connections", "account", "app-env", "access"]
+
 /** The top-level setup commands of the CLI, such as `vitehub status`. They run before the project config loads. */
-export const setupCommandNames: readonly string[] = ["init", "add", "remove", "status", "catalog", "link", "unlink", "deploy", "deployments", "drain", "login", "logout", "update", "whoami", "apps"]
+export const setupCommandNames: readonly string[] = ["init", "add", "remove", "status", "catalog", "link", "unlink", "deploy", "deployments", "drain", "login", "logout", "update", ...consoleCommandNames]
 
 /** CLI namespaces owned by built-in commands. */
 export const reservedOperationNamespaces: readonly string[] = ["inspect", "provision", "seed", ...setupCommandNames]
@@ -213,15 +215,17 @@ export const reservedOperationFlags: readonly string[] = ["input", "json", "time
 
 /**
  * Define one operation. The Console, the CLI, MCP, and agent tools call the same definition. Contribute it with
- * `vitehub: { operations: [{ module, export }] }` on a Vite plugin.
+ * `vitehub: { operations: [{ module, export }] }` on a Vite plugin. `flags` are the CLI flags that an input key cannot
+ * use; they default to `reservedOperationFlags`.
  */
-export function defineOperation<Input, Output>(definition: OperationDefinition<Input, Output>): OperationDefinition<Input, Output> {
+export function defineOperation<Input, Output>(definition: OperationDefinition<Input, Output>, options: { flags?: readonly string[] } = {}): OperationDefinition<Input, Output> {
+  const { flags = reservedOperationFlags } = options
   checkDefinition(definition)
   const defined = { ...definition, input: withValibotJsonSchema(definition.input) }
   const properties = operationInputJsonSchema(defined as unknown as AnyOperation).properties
-  const clashes = isObject(properties) ? Object.keys(properties).filter(key => reservedOperationFlags.includes(key)) : []
+  const clashes = isObject(properties) ? Object.keys(properties).filter(key => flags.includes(key)) : []
   if (clashes.length) {
-    throw invalidDefinition(definition.name, `the input key ${clashes.map(key => JSON.stringify(key)).join(", ")} is a CLI flag of every command (${reservedOperationFlags.join(", ")}). Rename it.`)
+    throw invalidDefinition(definition.name, `the input key ${clashes.map(key => JSON.stringify(key)).join(", ")} is a CLI flag of every command (${flags.join(", ")}). Rename it.`)
   }
   return defined
 }
