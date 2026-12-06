@@ -212,6 +212,44 @@ Each group has its own file in each folder, so a change to one group touches onl
 
 The CLI builds the command from the entry. `packages/cli/test/console-mcp-parity.test.ts` fails when an entry has no MCP tool or no CLI command.
 
+### Console actions and operations without a tool or command
+
+Every action of the Console page maps to an account operation, with an MCP tool and a CLI command, except the rows below. `packages/cli/test/console-mcp-parity.test.ts` fails when this table and the lists in the code disagree, and when a Console action is in neither. The first rows are Console actions with no operation. The last row is an operation that misses a tool or a command.
+
+| Console action or operation | Why |
+| --- | --- |
+| `account-page-open` | It runs in the browser only and changes no Console data. |
+| `github-link` | It needs the OAuth redirect of GitHub in the browser. |
+| `passkey-add` | It needs a passkey ceremony of the browser (WebAuthn), and removing a sign-in method needs the signed-in browser session, so a key cannot lock the person out. |
+| `passkey-remove` | It needs a passkey ceremony of the browser (WebAuthn), and removing a sign-in method needs the signed-in browser session, so a key cannot lock the person out. |
+| `app-copy-link` | It runs in the browser only and changes no Console data. |
+| `app-favorite` | The favorite is kept in the browser. |
+| `app-open` | It runs in the browser only and changes no Console data. |
+| `app-switch` | It runs in the browser only and changes no Console data. |
+| `app-visit` | It runs in the browser only and changes no Console data. |
+| `team-switch` | Every tool takes team, and the default team is the one that you opened last in the Console, so a CLI call or an MCP call needs no switch. |
+| `invitation-copy-link` | It runs in the browser only and changes no Console data. |
+| `env-value-copy` | It runs in the browser only and changes no Console data. |
+| `comments-open-page` | It runs in the browser only and changes no Console data. |
+| `site-copy-invite` | It runs in the browser only and changes no Console data. |
+| `site-open` | It runs in the browser only and changes no Console data. |
+| `site-open-as-app` | It runs in the browser only and changes no Console data. |
+| `site-token-visit` | It runs in the browser only and changes no Console data. |
+| `mcp-client-call` | It runs in the app through the operation RPC of the Console page, not as an account operation. |
+| `mcp-client-connect` | It runs in the app through the operation RPC of the Console page, not as an account operation. |
+| `mcp-client-disconnect` | It runs in the app through the operation RPC of the Console page, not as an account operation. |
+| `mcp-client-items` | It runs in the app through the operation RPC of the Console page, not as an account operation. |
+| `mcp-client-prompt` | It runs in the app through the operation RPC of the Console page, not as an account operation. |
+| `mcp-client-read` | It runs in the app through the operation RPC of the Console page, not as an account operation. |
+| `mcp-client-reconnect` | It runs in the app through the operation RPC of the Console page, not as an account operation. |
+| `sign-in-not-now` | It is a sign-in step of the browser. The CLI signs in with `vitehub login`, and the MCP with OAuth. |
+| `sign-out` | It is a sign-in step of the browser. The CLI signs in with `vitehub login`, and the MCP with OAuth. |
+| `signin-github` | It is a sign-in step of the browser. The CLI signs in with `vitehub login`, and the MCP with OAuth. |
+| `signin-passkey` | It is a sign-in step of the browser. The CLI signs in with `vitehub login`, and the MCP with OAuth. |
+| `signup-passkey` | It is a sign-in step of the browser. The CLI signs in with `vitehub login`, and the MCP with OAuth. |
+| `theme-select` | It runs in the browser only and changes no Console data. |
+| `app-env.reveal` | MCP: A secret value that an MCP tool returns stays in the model's context and its logs. Reveal values in the Console, or with `vitehub app-env reveal` in a terminal. |
+
 ### Where the MCP and the CLI differ
 
 The MCP and the CLI share an operation catalog, but listing an operation is not the same as being able to run it. For example, `vitehub project get` can list `site.access` even though it has no CLI command. The MCP can run it when the app has Site access and the caller has permission.

@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 
 import { consoleOperations, defineConsoleOperation, teamsList } from "@vite-hub/internal/console-operations"
@@ -59,12 +60,25 @@ describe("the Console account operations, the Console MCP, and the CLI", () => {
     expect(help.stdout).toContain("Usage:")
   })
 
-  it("maps each Console UI action to an operation, to a reason, or to pending", () => {
-    const names = new Set<string>(consoleOperations.map(({ name }) => name))
+  it("maps each Console UI action to an operation with an MCP tool and a CLI command, or to a reason", () => {
     for (const [action, mapping] of Object.entries(consoleUiActions)) {
-      if (mapping === "pending") continue
-      if ("operation" in mapping) expect(names, action).toContain(mapping.operation)
-      else expect(mapping.uiOnly, action).toMatch(/\w+ \w+/)
+      if ("operation" in mapping) {
+        const operation = consoleOperations.find(({ name }) => name === mapping.operation)
+        expect(operation, action).toBeDefined()
+        if (!operation?.mcp || !operation.cli) expect(operation?.reason, action).toBeTruthy()
+      }
+      else expect(mapping.uiOnly.trim(), action).toMatch(/\w+ \w+/)
     }
+  })
+
+  it("lists each exception in the docs, with the same reason", () => {
+    const docs = readFileSync(fileURLToPath(new URL("../../../docs/content/docs/console/mcp.md", import.meta.url)), "utf8")
+    const section = docs.split(/^### Console actions and operations without a tool or command$/m)[1]?.split(/^##/m)[0] ?? ""
+    const rows = [...section.matchAll(/^\| `([^`]+)` \| (.+) \|$/gm)].map(([, name, reason]) => [name!, reason!] as const)
+    const expected = [
+      ...Object.entries(consoleUiActions).flatMap(([action, mapping]) => "uiOnly" in mapping ? [[action, mapping.uiOnly] as const] : []),
+      ...consoleOperations.flatMap(({ mcp, cli, name, reason }) => !mcp || !cli ? [[name, `${[!mcp && "MCP", !cli && "CLI"].filter(Boolean).join(" and ")}: ${reason}`] as const] : []),
+    ]
+    expect(rows).toEqual(expected)
   })
 })
