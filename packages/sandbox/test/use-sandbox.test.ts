@@ -6,7 +6,8 @@ import { afterEach, describe, expect, expectTypeOf, it } from "vitest"
 
 import { inspectCapabilities } from "@vite-hub/runtime/capabilities"
 
-import { configureSandbox, useSandbox } from "../src/index.ts"
+import { useSandbox } from "../src/index.ts"
+import { setSandboxDriver } from "../src/internal/state.ts"
 import * as drivers from "../src/capabilities.ts"
 
 import type { CommandResult } from "../src/index.ts"
@@ -14,7 +15,7 @@ import type { CommandResult } from "../src/index.ts"
 const roots: string[] = []
 
 afterEach(async () => {
-  configureSandbox({ driver: undefined })
+  setSandboxDriver(undefined)
   await Promise.all(roots.splice(0).map(async root => await rm(root, { force: true, recursive: true })))
 })
 
@@ -65,10 +66,34 @@ describe("useSandbox", () => {
     expect(error?.code).toBe("SANDBOX_CLOSED")
   })
 
-  it("reads the driver of configureSandbox, and throws without one", async () => {
+  it("reads the driver of the app config, and throws without one", async () => {
     expect(() => useSandbox()).toThrow(expect.objectContaining({ code: "SANDBOX_DRIVER_MISSING" }))
-    configureSandbox({ driver: "trusted-host" })
-    expect(useSandbox().driver).toBe("trusted-host")
+    setSandboxDriver("container")
+    expect(useSandbox().driver).toBe("container")
+    expect(useSandbox().capabilities.ports).toBe(false)
+  })
+
+  it("opens the session of the driver and shares it with close", async () => {
+    const cwd = await root()
+    const sandbox = useSandbox(undefined, { driver: "trusted-host", cwd })
+    const [planError, plan] = await sandbox.plan()
+    expect(planError).toBeUndefined()
+    expect(plan?.runtime).toBe("trusted-host")
+    const [error, session] = await sandbox.open()
+    expect(error).toBeUndefined()
+    if (!session) throw new Error("The Sandbox did not open.")
+    expect((await sandbox.open())[1]).toBe(session)
+    expect((await session.exec("pwd")).stdout.trim()).toBe(session.cwd)
+    await sandbox.close()
+    expect((await sandbox.open())[0]?.code).toBe("SANDBOX_CLOSED")
+  })
+
+  it("passes context to the option functions", async () => {
+    const cwd = await root()
+    const sandbox = useSandbox(undefined, { context: { cwd }, cwd: context => context.cwd, driver: "trusted-host" })
+    const [, plan] = await sandbox.plan()
+    expect(plan?.workspace.path).toBe(cwd)
+    await sandbox.close()
   })
 
   it("gives a reason for each false flag of each driver", () => {

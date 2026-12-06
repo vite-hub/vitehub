@@ -5,8 +5,8 @@ import type { CrabboxOptions } from "./internal/crabbox.ts";
 import type { TrustedHostOptions } from "./internal/trusted-host.ts";
 import type { VercelSandboxOptions } from "./vercel.ts";
 
-export { configureSandbox, useSandbox } from "./use-sandbox.ts";
-export type { SandboxCommandOptions, SandboxDriver, SandboxHandle, SandboxProcessOptions, UseSandboxOptions } from "./use-sandbox.ts";
+export { useSandbox } from "./use-sandbox.ts";
+export type { SandboxCommandOptions, SandboxConfigDriver, SandboxDriver, SandboxDriverName, SandboxHandle, SandboxProcessOptions, UseSandboxOptions } from "./use-sandbox.ts";
 export type { SandboxCapabilities } from "./capabilities.ts";
 export { sandboxErrors } from "./errors.ts";
 export type { SandboxErrorCode } from "./errors.ts";

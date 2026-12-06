@@ -13,10 +13,16 @@ import {
 } from "./capabilities.ts"
 import { sandboxErrors } from "./errors.ts"
 import { resolveSandbox } from "./internal/resolve.ts"
+import { getSandboxDriver } from "./internal/state.ts"
 
 import type { SandboxCapabilities } from "./capabilities.ts"
 import type { SandboxErrorCode } from "./errors.ts"
-import type { SandboxDefinition, SandboxProcess, SandboxRuntimeDefinition, SandboxSession } from "./index.ts"
+import type { CloudflareDurableObjectNamespace } from "./cloudflare.ts"
+import type { Sandbox, SandboxDefinition, SandboxPlan, SandboxProcess, SandboxRuntimeDefinition, SandboxSession } from "./index.ts"
+import type { ContainerSandboxOptions } from "./internal/container.ts"
+import type { CrabboxOptions } from "./internal/crabbox.ts"
+import type { TrustedHostOptions } from "./internal/trusted-host.ts"
+import type { VercelSandboxOptions } from "./vercel.ts"
 import type { Result, ResultError } from "@vite-hub/runtime"
 import type { Duration } from "@vite-hub/runtime/duration"
 import type {
@@ -32,12 +38,28 @@ import type {
   WriteFileOptions,
 } from "@vite-hub/runtime/execution"
 
-/** A driver: a built-in name, a built-in with its options, such as `{ kind: "vercel", ports: [3000] }`, or a custom runtime. */
-export type SandboxDriver = SandboxRuntimeDefinition
+/** The name of a built-in driver. */
+export type SandboxDriverName = "cloudflare" | "container" | "crabbox" | "trusted-host" | "vercel"
 
-/** The options of `useSandbox()`. Each one is optional. The driver comes from `configureSandbox()` or the host when it is not set. */
-export interface UseSandboxOptions extends Omit<SandboxDefinition<undefined>, "runtime"> {
+/**
+ * A driver that `vitehub({ sandbox: { driver } })` can hold: a built-in name, or a built-in with options that are
+ * plain data, such as `{ kind: "vercel", ports: [3000] }`. `"cloudflare"` uses the Sandbox Durable Object bound as `SANDBOX`.
+ */
+export type SandboxConfigDriver =
+  | SandboxDriverName
+  | ({ kind: "container" } & ContainerSandboxOptions)
+  | ({ kind: "crabbox" } & CrabboxOptions)
+  | ({ kind: "trusted-host" } & TrustedHostOptions)
+  | ({ kind: "vercel" } & Omit<VercelSandboxOptions, "create">)
+
+/** A driver: a config driver, a built-in with options that are not plain data, or a custom runtime. */
+export type SandboxDriver = SandboxConfigDriver | SandboxRuntimeDefinition
+
+/** The options of `useSandbox()`. Each one is optional. The driver comes from `vitehub({ sandbox: { driver } })` or the host when it is not set. */
+export interface UseSandboxOptions<Context = undefined> extends Omit<SandboxDefinition<Context>, "runtime"> {
   driver?: SandboxDriver
+  /** The value that each option function gets, such as `cwd: context => context.path`. */
+  context?: Context
 }
 
 /** The options of `exec()`. `stdin` can also be bytes. */
@@ -63,6 +85,13 @@ export interface SandboxHandle {
   spawn: (command: string, args?: readonly string[], options?: SandboxProcessOptions) => SandboxResult<SandboxProcess>
   /** A URL that reaches `port` of the Sandbox. */
   expose: (port: number, options?: { protocol?: "http" | "https" | "ws" }) => SandboxResult<URL>
+  /** What the driver prepares for this Sandbox: the runtime, the workspace path, the Home state and the toolchain. */
+  plan: () => SandboxResult<SandboxPlan>
+  /**
+   * Opens the Sandbox now and returns the session of the driver, for code that drives it directly, such as a
+   * Workspace Session host. `signal` stops the open. The handle shares this session and closes it in `close()`.
+   */
+  open: (options?: { signal?: AbortSignal | undefined }) => SandboxResult<SandboxSession>
   /** Stops the Sandbox. Calls after it return `SANDBOX_CLOSED`. */
   close: () => Promise<void>
 }
@@ -81,13 +110,6 @@ function customCapabilities(name: string): SandboxCapabilities {
   }, { networkPolicy: missing, credentials: missing })
 }
 
-let configuredDriver: SandboxDriver | undefined
-
-/** Sets the driver of each `useSandbox()` call that passes no `driver`. Call it once when the server starts. */
-export function configureSandbox(options: { driver: SandboxDriver | undefined }): void {
-  configuredDriver = options.driver
-}
-
 const builtInCapabilities: ReadonlyMap<string, SandboxCapabilities> = new Map([
   ["cloudflare", cloudflareCapabilities],
   ["container", containerCapabilities],
@@ -97,13 +119,20 @@ const builtInCapabilities: ReadonlyMap<string, SandboxCapabilities> = new Map([
 ])
 
 function detectDriver(): SandboxDriver | undefined {
-  const namespace: unknown = Reflect.get(Object(getActiveCloudflareEnv()), "SANDBOX")
-  if (isNamespace(namespace)) return { kind: "cloudflare", namespace }
+  if (isNamespace(Reflect.get(Object(getActiveCloudflareEnv()), "SANDBOX"))) return "cloudflare"
   if (typeof process !== "undefined" && process.env.VERCEL) return "vercel"
   return undefined
 }
 
-function isNamespace(value: unknown): value is { get: (id: unknown) => unknown, idFromName: (name: string) => unknown } {
+function runtimeOf(driver: SandboxDriver): SandboxRuntimeDefinition {
+  if (driver === "container") return { kind: "container" }
+  if (driver !== "cloudflare") return driver
+  const namespace: unknown = Reflect.get(Object(getActiveCloudflareEnv()), "SANDBOX")
+  if (!isNamespace(namespace)) throw sandboxErrors.SANDBOX_DRIVER_MISSING()
+  return { kind: "cloudflare", namespace }
+}
+
+function isNamespace(value: unknown): value is CloudflareDurableObjectNamespace {
   return typeof value === "object" && value !== null && typeof Reflect.get(value, "get") === "function" && typeof Reflect.get(value, "idFromName") === "function"
 }
 
@@ -124,29 +153,43 @@ function missingDriver(): never {
 
 /**
  * A Sandbox session where code runs: commands, processes, files and ports. `id` names a Sandbox that a host keeps,
- * such as a Cloudflare Sandbox. The driver is `options.driver`, else the one of `configureSandbox()`, else the
- * Sandbox of the host. It throws `SANDBOX_DRIVER_MISSING` when there is none.
+ * such as a Cloudflare Sandbox. The driver is `options.driver`, else the one of `vitehub({ sandbox: { driver } })`, else
+ * the Sandbox of the host. It throws `SANDBOX_DRIVER_MISSING` when there is none.
  *
  * ```ts
  * const sandbox = useSandbox()
  * const [error, result] = await sandbox.exec("node", ["--version"], { timeout: "30s" })
  * ```
  */
-export function useSandbox(id?: string, options: UseSandboxOptions = {}): SandboxHandle {
-  const { driver: optionDriver, ...definition } = options
-  const driver = optionDriver ?? configuredDriver ?? detectDriver() ?? missingDriver()
+export function useSandbox<Context = undefined>(id?: string, options: UseSandboxOptions<Context> = {}): SandboxHandle {
+  const { driver: optionDriver, context, ...definition } = options
+  const driver = optionDriver ?? getSandboxDriver() ?? detectDriver() ?? missingDriver()
   const name = driverName(driver)
   const capabilities = driverCapabilities(driver)
+  let resolving: Promise<Sandbox> | undefined
   let opening: Promise<SandboxSession> | undefined
   let closed = false
 
   const unsupported = (operation: keyof SandboxCapabilities & string, reason?: string): [ResultError<SandboxErrorCode>, undefined] =>
     [unsupportedOperation("SANDBOX", capabilities, operation, reason), undefined]
 
-  async function session(): SandboxResult<SandboxSession> {
+  async function resolved(): SandboxResult<Sandbox> {
     if (closed) return [sandboxErrors.SANDBOX_CLOSED(), undefined]
-    opening ??= resolveSandbox({ ...definition, runtime: driver }, undefined).then(sandbox => sandbox.open(id === undefined ? {} : { id }))
     try {
+      resolving ??= Promise.resolve().then(async () => await resolveSandbox({ ...definition, runtime: runtimeOf(driver) }, context))
+      return [undefined, await resolving]
+    }
+    catch (cause) {
+      resolving = undefined
+      return [sandboxErrors.SANDBOX_OPEN_FAILED({ cause, driver: name }), undefined]
+    }
+  }
+
+  async function session(signal?: AbortSignal): SandboxResult<SandboxSession> {
+    const [error, sandbox] = await resolved()
+    if (error) return [error, undefined]
+    try {
+      opening ??= sandbox.open({ ...(id === undefined ? {} : { id }), ...(signal ? { signal } : {}) })
       return [undefined, await opening]
     }
     catch (cause) {
@@ -284,6 +327,11 @@ export function useSandbox(id?: string, options: UseSandboxOptions = {}): Sandbo
         return [sandboxErrors.SANDBOX_PORT_FAILED({ cause, port }), undefined]
       }
     },
+    async plan(): SandboxResult<SandboxPlan> {
+      const [error, sandbox] = await resolved()
+      return error ? [error, undefined] : [undefined, sandbox.plan]
+    },
+    open: async (options: { signal?: AbortSignal | undefined } = {}) => await session(options.signal),
     async close() {
       if (closed) return
       closed = true

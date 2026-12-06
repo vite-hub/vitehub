@@ -18,8 +18,8 @@ export const sandboxErrors = /*#__PURE__*/ defineErrors({
       status: 502,
     },
     SANDBOX_DRIVER_MISSING: {
-      why: "`useSandbox()` found no Sandbox driver. No `driver` option was passed, no driver was configured, and the host has no Sandbox.",
-      fix: "Pass a driver, such as `useSandbox(id, { driver: \"vercel\" })`, or call `configureSandbox({ driver })` once when the server starts. On Cloudflare, bind the Sandbox Durable Object as `SANDBOX`.",
+      why: "`useSandbox()` found no Sandbox driver. No `driver` option was passed, `vitehub({ sandbox })` sets no driver, and the host has no Sandbox.",
+      fix: "Pass a driver, such as `useSandbox(id, { driver: \"vercel\" })`, or set it for the app with `vitehub({ sandbox: { driver: \"vercel\" } })`. On Cloudflare, bind the Sandbox Durable Object as `SANDBOX`.",
     },
     SANDBOX_FILE_FAILED: {
       why: ({ operation, path, cause }: { operation: string, path: string, cause: unknown }) => `\`${operation}\` failed for ${JSON.stringify(path)}: ${causeText(cause)}`,

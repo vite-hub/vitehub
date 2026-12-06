@@ -591,8 +591,9 @@ async function handleWorkspaceDevRequest(server: ViteDevServer, req: IncomingMes
   const args = command.args as string[] | undefined
   const paths = command.paths as string[] | undefined
   const timeout = typeof command.timeout === "number" && Number.isFinite(command.timeout) ? command.timeout : undefined
-  const { resolveSandbox } = await import("@vite-hub/" + "sandbox/internal/resolve") as typeof import("@vite-hub/sandbox/internal/resolve")
-  const host = await (await resolveSandbox({ runtime: "trusted-host" }, {})).open({ signal: abortSignal })
+  const { useSandbox } = await import("@vite-hub/" + "sandbox") as typeof import("@vite-hub/sandbox")
+  const [error, host] = await useSandbox(undefined, { driver: "trusted-host" }).open({ signal: abortSignal })
+  if (error) throw error
   const input = {
     abortSignal,
     ...(args ? { args } : {}),

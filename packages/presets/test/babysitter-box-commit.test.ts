@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, expect, it, vi } from "vitest";
-import { resolveSandbox } from "@vite-hub/sandbox/internal/resolve";
+import { useSandbox } from "@vite-hub/sandbox";
 import { importSandboxCommit } from "../src/babysitter/box-commit.ts";
 import { commitGitHubPullRequestWorkspace } from "../src/github/repair.ts";
 import { importSandboxRepairFiles, importSandboxRepairWorkspace, publishSandboxDependencies } from "../src/babysitter/box-repair.ts";
@@ -31,7 +31,8 @@ async function fixture() {
   await git(checkout, "commit", "-m", "base");
   const base = await git(checkout, "rev-parse", "HEAD");
   await git(root, "clone", checkout, remote);
-  const session = await (await resolveSandbox({ runtime: "trusted-host", cwd: remote }, {})).open();
+  const [error, session] = await useSandbox(undefined, { driver: "trusted-host", cwd: remote }).open();
+  if (error) throw error;
   return { checkout, remote, base, session, signal: new AbortController().signal };
 }
 

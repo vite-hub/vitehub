@@ -532,8 +532,9 @@ function withWorkspaceCommandRun(agent: AgentInput, command: { abortSignal?: Abo
   Object.defineProperty(clone, Symbol.for("vitehub.agentWorkspaceCommandRun"), { value: true })
   clone.run = async (context) => {
     if (!context.workspace) throw agentDiagnostics.AGENT_R0876({ message: "[vitehub] Agent Dev Loop command requires an Agent with a Workspace." })
-    const { resolveSandbox } = await import("@vite-hub/" + "sandbox/internal/resolve") as typeof import("@vite-hub/sandbox/internal/resolve")
-    const host = await (await resolveSandbox({ runtime: "trusted-host" }, {})).open({ signal: command.abortSignal })
+    const { useSandbox } = await import("@vite-hub/" + "sandbox") as typeof import("@vite-hub/sandbox")
+    const [error, host] = await useSandbox(undefined, { driver: "trusted-host" }).open({ signal: command.abortSignal })
+    if (error) throw error
     try {
       return await runWorkspaceDevCommand({
         abortSignal: command.abortSignal,

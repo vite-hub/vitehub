@@ -71,7 +71,7 @@ const sandbox = useSandbox("babysitter", {
 });
 ```
 
-`useSandbox(id?, options?)` returns one handle on every host. The driver comes from the `driver` option, from `configureSandbox({ driver })`, or from the host: a Cloudflare `SANDBOX` binding or Vercel. Every operation returns an `[error, data]` tuple:
+`useSandbox(id?, options?)` returns one handle on every host. The driver comes from the `driver` option, from `vitehub({ sandbox: { driver } })`, or from the host: a Cloudflare `SANDBOX` binding or Vercel. Every operation returns an `[error, data]` tuple:
 
 ```ts
 import { useSandbox } from "@vite-hub/sandbox";
@@ -95,6 +95,10 @@ try {
 ```
 
 An operation that the driver cannot do returns `SANDBOX_OPERATION_UNSUPPORTED` with `error.data.reason`. Read `sandbox.capabilities`, or `vitehub inspect capabilities --json`, before you call it.
+
+Set the driver for the whole app in `vite.config.ts` with `vitehub({ sandbox: { driver: "vercel" } })`. The value is a driver name or a built-in driver with plain options, such as `{ kind: "container", egress: "open" }`.
+
+`sandbox.open()` opens the Sandbox now and returns the session of the driver, for code that drives it directly, such as `useWorkspace(name).startSession({ host })`. `sandbox.plan()` returns what the driver prepares: the runtime, the workspace path, the Home state, and the toolchain. `sandbox.close()` closes that session too.
 
 Binary file reads and writes, directory operations, recursive listing, removal, and command execution are required across runtimes. Long-running processes and exposed ports are explicit optional capabilities through `session.spawn` and `session.ports`. `close()` is idempotent, and every operation rejects after closure.
 

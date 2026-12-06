@@ -86,11 +86,6 @@
       "import": "./dist/internal/host-toolchain.js",
       "default": "./dist/internal/host-toolchain.js"
     },
-    "./internal/resolve": {
-      "types": "./dist/internal/session-api.d.ts",
-      "import": "./dist/internal/session-api.js",
-      "default": "./dist/internal/session-api.js"
-    },
     "./internal/vercel": {
       "types": "./dist/internal/vercel.d.ts",
       "import": "./dist/internal/vercel.js",
@@ -125,6 +120,11 @@
       "types": "./dist/task/vite.d.ts",
       "import": "./dist/task/vite.js",
       "default": "./dist/task/vite.js"
+    },
+    "./vite": {
+      "types": "./dist/vite.d.ts",
+      "import": "./dist/vite.js",
+      "default": "./dist/vite.js"
     },
     "./package.json": "./package.json",
     "./internal/task/runtime": {
