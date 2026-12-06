@@ -611,3 +611,41 @@ describe("vitehub inspect config", () => {
     expect(result.stderr).toContain("No ViteHub options found.")
   })
 })
+
+describe("vitehub inspect capabilities", () => {
+  async function createWorkflowProject() {
+    const rootDir = await createTempDir()
+    await mkdir(join(rootDir, "node_modules/@vite-hub"), { recursive: true })
+    await symlink(resolve(import.meta.dirname, "../../workflow"), join(rootDir, "node_modules/@vite-hub/workflow"), "dir")
+    await writeFile(join(rootDir, "package.json"), JSON.stringify({ name: "app" }))
+    return rootDir
+  }
+
+  it("prints the flags of Workflow on the inline driver as JSON", async () => {
+    const rootDir = await createWorkflowProject()
+    const result = await run(rootDir, ["inspect", "capabilities", "workflow", "--json"])
+
+    expect(result).toMatchObject({ exitCode: 0, stderr: "" })
+    const [report] = JSON.parse(result.stdout).capabilities
+    expect(report).toMatchObject({ driver: "inline", primitive: "workflow" })
+    expect(report.flags).toMatchObject({ cancel: true, durable: false, startBatch: true })
+  })
+
+  it("prints one line for each flag in human output", async () => {
+    const rootDir = await createWorkflowProject()
+    const result = await run(rootDir, ["inspect", "capabilities", "workflow"])
+
+    expect(result.exitCode).toBe(0)
+    expect(result.stdout).toContain("workflow  driver: inline")
+    expect(result.stdout).toMatch(/ {2}durable +false/)
+  })
+
+  it("rejects a primitive that has no reader", async () => {
+    const rootDir = await createTempDir()
+    const result = await run(rootDir, ["inspect", "capabilities", "nope"])
+
+    expect(result.exitCode).toBe(1)
+    expect(result.stderr).toContain("Unknown primitive: nope")
+    expect(result.stderr).toContain("Available primitives: workflow")
+  })
+})
