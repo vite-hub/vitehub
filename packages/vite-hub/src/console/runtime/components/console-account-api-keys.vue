@@ -116,7 +116,7 @@ function lifetime(key: ConsoleApiKey): string {
 
 <template>
   <ConsoleSettingsCard title="API keys" description="A key acts as you, for the CLI and for CI. A key that you make here acts in one team. The key of the CLI sign-in acts in every team that you are in." heading-id="vitehub-settings-api-keys">
-    <p v-if="keys && !keys.length" class="text-sm text-muted">No API keys yet.</p>
+    <p v-if="keys && !keys.length" class="text-sm text-pretty text-muted">No API keys yet. Create one for CI, or sign the CLI in with the command below.</p>
     <ul v-else-if="!loadProblem || keys" class="vitehub-account-list">
       <template v-if="!keys && !loadProblem">
         <li class="vitehub-account-list__row" aria-hidden="true">

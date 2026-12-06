@@ -250,6 +250,18 @@ body {
   line-height: 1rem;
 }
 
+@media (pointer: fine) {
+  .vitehub-account-row-action {
+    position: relative;
+  }
+
+  .vitehub-account-row-action::after {
+    content: "";
+    inset: -0.375rem;
+    position: absolute;
+  }
+}
+
 @media (pointer: coarse) {
   .vitehub-account-row-action {
     justify-content: center;

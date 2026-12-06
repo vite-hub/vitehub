@@ -13,6 +13,7 @@ import ConsoleSettings from "./console-settings.vue";
 import ConsoleSettingsCard from "./console-settings-card.vue";
 import Icon from "./console-icon.vue";
 import ConsoleDialog from "./console-dialog.vue";
+import ConsoleField from "./console-field.vue";
 import ConsoleInput from "./console-input.vue";
 import ConsoleTooltip from "./console-tooltip.vue";
 
@@ -21,6 +22,7 @@ const toast = useConsoleToast();
 const account = computed(() => projects.account.value);
 const name = ref(account.value?.user.name ?? "");
 const saving = ref(false);
+const nameProblem = ref<string>();
 const passkeys = shallowRef<ConsolePasskey[]>();
 const providers = shallowRef<string[]>();
 const githubAvailable = ref(false);
@@ -91,12 +93,13 @@ function closeRemove(): void {
 async function save(): Promise<void> {
   if (saving.value) return;
   saving.value = true;
+  nameProblem.value = undefined;
   try {
     await renameConsoleAccount(name.value);
     window.location.reload();
   }
   catch (error) {
-    toast.show({ title: error instanceof Error ? error.message : "Try again." });
+    nameProblem.value = error instanceof Error ? error.message : "Try again.";
     saving.value = false;
   }
 }
@@ -110,7 +113,9 @@ function added(value: string | undefined): string {
   <ConsoleSettings label="Account settings">
     <ConsoleSettingsCard title="Name">
       <form id="vitehub-settings-name" @submit.prevent="save">
-        <ConsoleInput v-model="name" autocomplete="name" aria-label="Name" required size="md" class="w-full max-w-105" input-class="pointer-coarse:min-h-11" />
+        <ConsoleField :error="nameProblem">
+          <ConsoleInput v-model="name" autocomplete="name" aria-label="Name" size="md" class="w-full max-w-105" input-class="pointer-coarse:min-h-11" @input="nameProblem = undefined" />
+        </ConsoleField>
       </form>
       <template #action>
         <Button class="pointer-coarse:min-h-11" form="vitehub-settings-name" data-variant="solid" data-size="sm" type="submit" :disabled="(!name.trim() || name.trim() === account?.user.name) || saving" :aria-busy="saving || undefined"><Icon v-if="saving" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Save</span></Button>
