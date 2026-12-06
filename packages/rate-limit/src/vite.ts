@@ -242,7 +242,7 @@ export function hubRateLimit(options: RateLimitVitePluginOptions = {}): RateLimi
     }
     const kvWindows = driver === "cloudflare" && !declarations.every(usesCloudflareBinding)
     const namespace = resolveRateLimitNamespace(rateLimit.namespace)
-    const cloudflareKV = kvWindows || (driver === "kv" && targetsCloudflare(config, resolvedNitroOptions ?? (config as { nitro?: unknown }).nitro))
+    const cloudflareKV = kvWindows || (driver === "kv" && targetsCloudflare(config, resolvedNitroOptions ?? ("nitro" in config ? config.nitro : undefined)))
     if (cloudflareKV && namespace) runtimeConfig.namespace = namespace
     await writeRateLimitManifest(root, declarations, effectiveDriver(driver, config))
     await writeFileIfChanged(resolve(root, generatedNitroPlugin), renderRuntimeInstaller(runtimeConfig, kvImport, kvWindows))

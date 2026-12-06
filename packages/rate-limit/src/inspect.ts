@@ -14,14 +14,14 @@ export interface RateLimitInspectionOptions {
   scanDirs?: string[]
 }
 
-const counterScopes = {
-  global: "one counter that every instance shares",
-  location: "one counter in each location",
-  process: "one counter in each server process or Worker isolate",
-}
+const counterScopes = new Map<string, string>([
+  ["global", "one counter that every instance shares"],
+  ["location", "one counter in each location"],
+  ["process", "one counter in each server process or Worker isolate"],
+])
 
 function counterGuarantee(entry: RateLimitManifestEntry): string {
-  return `${entry.provider}, ${entry.capabilities.enforcement}, ${counterScopes[entry.capabilities.scope]}`
+  return `${entry.provider}, ${entry.capabilities.enforcement}, ${counterScopes.get(entry.capabilities.scope) ?? entry.capabilities.scope}`
 }
 
 function summarizeRateLimitDeclaration(projectRoot: string, declaration: RateLimitDeclaration, counter: RateLimitManifestEntry | undefined): ViteHubDefinitionSummary {
