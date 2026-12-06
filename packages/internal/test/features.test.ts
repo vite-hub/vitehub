@@ -152,7 +152,7 @@ describe("feature catalog", () => {
       level: "native",
     })
     expect(featureSupport("rateLimit", "cloudflare")).toMatchObject({
-      driver: "cloudflare",
+      driver: "durable-object",
       guarantee: "native",
       level: "native",
     })

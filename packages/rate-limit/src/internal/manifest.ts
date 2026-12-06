@@ -33,7 +33,7 @@ function resolveProviderCapabilities(provider: RateLimitManifestProvider): RateL
   const driver = provider === "cloudflare-binding"
     ? cloudflareRateLimitDriver({ binding: { limit: async () => ({ success: true }) } })
     : provider === "durable-object"
-      ? durableObjectRateLimitDriver({ binding: { get: () => { throw new Error("unused") }, idFromName: () => undefined } })
+      ? durableObjectRateLimitDriver({ binding: { get: id => id, idFromName: () => undefined } })
       : provider === "kv"
         ? kvRateLimitDriver({ storage: { delete: unusedResult, get: unusedResult, increment: async () => [undefined, 0] } })
         : memoryRateLimitDriver()
