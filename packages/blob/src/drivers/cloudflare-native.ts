@@ -157,6 +157,85 @@ function assertListPageCursor(result: { cursor?: string, truncated?: boolean }) 
   }
 }
 
+type FixedLengthStreamCtor = new (expectedLength: number) => TransformStream<unknown, Uint8Array>
+
+function parseContentLength(value: string | undefined): number | undefined {
+  if (typeof value !== "string" || !/^\d+$/.test(value)) return undefined
+  const length = Number(value)
+  return Number.isSafeInteger(length) ? length : undefined
+}
+
+function chunkBytes(value: unknown): Uint8Array | undefined {
+  if (ArrayBuffer.isView(value)) return new Uint8Array(value.buffer, value.byteOffset, value.byteLength)
+  return value instanceof ArrayBuffer ? new Uint8Array(value) : undefined
+}
+
+async function ignoreCleanup(promise: Promise<unknown> | undefined): Promise<void> {
+  try {
+    await promise
+  }
+  catch {
+    // Cleanup errors do not matter after the write settles or fails.
+  }
+}
+
+async function copyStream(readable: ReadableStream<unknown>, expected: number, writable?: WritableStream<unknown>): Promise<void> {
+  const writer = writable?.getWriter()
+  let reader: ReadableStreamDefaultReader<unknown> | undefined
+  try {
+    reader = readable.getReader()
+    let seen = 0
+    let tail: Uint8Array | undefined
+    for (let item = await reader.read(); !item.done; item = await reader.read()) {
+      const chunk = chunkBytes(item.value)
+      if (!chunk) throw blobErrorDiagnostics.BLOB_PUT_STREAM_INVALID({ problem: "chunk" })
+      if (chunk.byteLength === 0) continue
+      const next = seen + chunk.byteLength
+      if (next > expected) throw blobErrorDiagnostics.BLOB_PUT_STREAM_INVALID({ expected, problem: "length" })
+      if (next === expected) {
+        if (chunk.byteLength > 1) await writer?.write(chunk.subarray(0, chunk.byteLength - 1))
+        tail = chunk.slice(chunk.byteLength - 1)
+      }
+      else {
+        await writer?.write(chunk)
+      }
+      seen = next
+    }
+    if (tail) await writer?.write(tail)
+    await writer?.close()
+  }
+  catch (error) {
+    await ignoreCleanup(writer?.abort(error))
+    await ignoreCleanup(reader?.cancel(error))
+    if (!writer) throw error
+  }
+  finally {
+    reader?.releaseLock()
+    writer?.releaseLock()
+  }
+}
+
+async function withKnownLength<T>(body: BlobPutBody, putOptions: BlobPutOptions, run: (value: BlobPutBody) => Promise<T>): Promise<T> {
+  if (!(body instanceof ReadableStream)) return await run(body)
+  const length = parseContentLength(putOptions.contentLength)
+  const ctor: unknown = length === undefined ? undefined : Reflect.get(globalThis, "FixedLengthStream")
+  if (length === undefined || typeof ctor !== "function") return await run(body)
+  if (length === 0) {
+    await copyStream(body, 0)
+    return await run(new Uint8Array(0))
+  }
+  // SAFETY: workerd exposes FixedLengthStream as a TransformStream constructor taking the byte length.
+  const fixed = new (ctor as FixedLengthStreamCtor)(length)
+  const copying = copyStream(body, length, fixed.writable)
+  try {
+    return await run(fixed.readable)
+  }
+  finally {
+    await ignoreCleanup(fixed.readable.cancel())
+    await copying
+  }
+}
+
 export function createDriver(options: ResolvedCloudflareR2BlobStoreConfig): BlobDriverAdapter<ResolvedCloudflareR2BlobStoreConfig> {
   const putOptionsOf = (body: BlobPutBody, putOptions: BlobPutOptions): R2PutOptionsLike => ({
     customMetadata: putOptions.customMetadata,
@@ -239,13 +318,17 @@ export function createDriver(options: ResolvedCloudflareR2BlobStoreConfig): Blob
       }
     },
     async put(pathname: string, body: BlobPutBody, putOptions: BlobPutOptions = {}) {
-      return mapObject(await getBucket(options).put(pathname, body, putOptionsOf(body, putOptions)))
+      const bucket = getBucket(options)
+      const r2Options = putOptionsOf(body, putOptions)
+      return mapObject(await withKnownLength(body, putOptions, value => bucket.put(pathname, value, r2Options)))
     },
     async putIf(pathname, body, putOptions, condition) {
-      const object = await getBucket(options).put(pathname, body, {
+      const bucket = getBucket(options)
+      const r2Options = {
         ...putOptionsOf(body, putOptions),
         onlyIf: condition.type === "create" ? { etagDoesNotMatch: "*" } : { etagMatches: bareETag(condition.etag) },
-      })
+      }
+      const object = await withKnownLength(body, putOptions, value => bucket.put(pathname, value, r2Options))
       return object ? mapObject(object) : null
     },
     sign: (pathname, signOptions) => signRequest(options, pathname, signOptions),
