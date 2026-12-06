@@ -17,7 +17,8 @@ import { getQueueRuntimeJobStore, setQueueRuntimeConfig, setQueueRuntimeRegistry
 import { createLocalQueueRuntimeClient } from "../src/internal/runtime/local-client.ts"
 import { dynamicQueue, loadQueueClient } from "../src/runtime/client.ts"
 import { createQueueClient } from "../src/runtime/create-client.ts"
-import { createPostgresQueueClient, createPostgresQueueEngine, isPostgresQueueSql } from "../src/providers/postgres.ts"
+import { isPostgresJsSql } from "../src/internal/postgres-driver.ts"
+import { createPostgresQueueClient, createPostgresQueueEngine } from "../src/providers/postgres.ts"
 
 import type { ChildProcess } from "node:child_process"
 import type { PostgresQueueEngine, PostgresQueueEngineOptions } from "../src/providers/postgres.ts"
@@ -37,6 +38,10 @@ async function closeDatabaseClient(client: unknown) {
     throw new Error("Expected a Postgres client with end()")
   }
   await client.end()
+}
+
+function isQueryable(value: unknown): value is { query: (...args: unknown[]) => unknown } {
+  return typeof value === "object" && value !== null && "query" in value && typeof value.query === "function"
 }
 
 function createGate() {
@@ -621,12 +626,19 @@ describe.skipIf(!url)("postgres Queue provider", () => {
     }
   })
 
-  it("runs jobs on the connection URL of a node-postgres Database", async () => {
+  it("runs jobs on the pg Pool of a node-postgres Database when postgres.js is not installed", async () => {
     tables.push("vitehub_queue_jobs")
     vi.stubEnv("QUEUE_POSTGRES_URL", undefined)
     vi.stubEnv("VITEHUB_TEST_QUEUE_DATABASE_URL", url!)
+    vi.doMock("postgres", () => {
+      throw new Error("Cannot find package 'postgres'")
+    })
+    await expect(import("postgres")).rejects.toThrow()
     const definition = defineDatabase({ connection: { url: { kind: "env-variable", source: { kind: "env", name: "VITEHUB_TEST_QUEUE_DATABASE_URL" } } }, dialect: "postgresql", driver: "node-postgres", schema: {} })
     const db = createNodePostgresDatabase(definition, { binding: "DB" })
+    const pool = db.$client
+    if (!isQueryable(pool)) throw new Error("Expected a pg Pool")
+    const query = vi.spyOn(pool, "query")
     const queue = `node_postgres_${randomUUID()}`
     const ran: unknown[] = []
     const config = { database: "default", driver: "postgres" } as const
@@ -635,9 +647,20 @@ describe.skipIf(!url)("postgres Queue provider", () => {
     try {
       startPostgresQueue(config, async () => ({ default: { db } }))
       expect((await dynamicQueue.send(queue, "job"))[0]).toBeUndefined()
+      expect((await dynamicQueue.send(queue, "later", { delay: "1m" }))[0]).toBeUndefined()
       await until(async () => ran, values => values.includes("job"), 8000)
+      const store = await getQueueRuntimeJobStore()
+      expect(store?.base).toBe(`postgres://${new URL(url!).hostname}:${new URL(url!).port}${new URL(url!).pathname} (table vitehub_queue_jobs)`)
+      await until(() => store!.jobs({ queue }), jobs => jobs.length === 1 && jobs[0]?.state === "pending")
+      expect(await store!.clear({ queue })).toBe(1)
+      expect(query.mock.calls.some(([text]) => String(text).includes("vitehub_queue_jobs"))).toBe(true)
+      await db.transaction(async (tx) => {
+        expect((await dynamicQueue.send(queue, "in-transaction", { transaction: tx }))[0]).toBeUndefined()
+      })
+      await until(async () => ran, values => values.includes("in-transaction"), 8000)
     }
     finally {
+      vi.doUnmock("postgres")
       await closePostgresQueues()
       setQueueRuntimeConfig(undefined)
       setQueueRuntimeRegistry(undefined)
@@ -1006,7 +1029,7 @@ describe.skipIf(!url)("postgres Queue sends in a Database transaction", () => {
     await withRuntime("postgres-js", async (db) => {
       const name = table()
       const app = db.$client
-      if (!isPostgresQueueSql(app)) throw new Error("Expected a postgres.js client")
+      if (!isPostgresJsSql(app)) throw new Error("Expected a postgres.js client")
       if (warm) await engine({ table: name }).status()
       const producer = engine({ table: name, connection: { client: app } })
       const client = createPostgresQueueClient(producer, "jobs")
