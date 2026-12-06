@@ -182,6 +182,57 @@ describe("teams.delete", () => {
     expect((await send("teams.delete", { confirm: true, team: "acme" }, asKey(wide.key))).status).toBe(200)
     expect(await slugs(client)).toEqual(["beta"])
   })
+
+  it("keeps account-wide keys of the team by moving them to another team of their owner, and deletes team-bound keys", async () => {
+    const { client, db } = await setup()
+    const now = Date.now()
+    await client.execute({ sql: "insert into organization (id, name, slug, created_at) values ('tp', 'Personal', 'personal-u-owner', ?)", args: [now] })
+    await client.execute({ sql: "insert into member (id, organization_id, user_id, role, created_at) values ('m6', 'tp', 'u-owner', 'owner', ?)", args: [now + 1] })
+    const keep = async (user: string, accountWide: boolean) => (await createConsoleApiKey(db, { accountWide, name: "key", teamId: "t1", userId: user }))!
+    const ownerWide = await keep("u-owner", true)
+    await keep("u-member", true)
+    await keep("u-admin", false)
+    await keep("u-owner", false)
+    expect((await send("teams.delete", { confirm: true, team: "t1" }, asKey(ownerWide.key))).status).toBe(200)
+    const teamOf = async () => Object.fromEntries((await client.execute("select id, team_id from console_api_keys")).rows.map(row => [String(row.id), String(row.team_id)]))
+    expect(await teamOf()).toEqual({ [ownerWide.apiKey.id]: "tp" })
+  })
+
+  it("moves an account-wide key to the oldest other team when its owner has no personal team", async () => {
+    const { client, db } = await setup()
+    const wide = (await createConsoleApiKey(db, { accountWide: true, name: "vitehub CLI", teamId: "t1", userId: "u-owner" }))!
+    expect((await send("teams.delete", { confirm: true, team: "t1" }, asKey(wide.key))).status).toBe(200)
+    expect((await client.execute("select team_id from console_api_keys")).rows.map(row => String(row.team_id))).toEqual(["t2"])
+  })
+
+  it("deletes an account-wide key of a member who has no other team", async () => {
+    const { client, db } = await setup()
+    await createConsoleApiKey(db, { accountWide: true, name: "vitehub CLI", teamId: "t1", userId: "u-member" })
+    expect((await send("teams.delete", { confirm: true, team: "t1" }, asUser("owner"))).status).toBe(200)
+    expect((await client.execute("select id from console_api_keys")).rows).toEqual([])
+  })
+
+  it("refuses to delete a personal team, and to change its slug", async () => {
+    const { client } = await setup()
+    const now = Date.now()
+    await client.execute({ sql: "insert into organization (id, name, slug, created_at) values ('tp', 'Personal', 'personal-u-owner', ?)", args: [now] })
+    await client.execute({ sql: "insert into member (id, organization_id, user_id, role, created_at) values ('m6', 'tp', 'u-owner', 'owner', ?)", args: [now] })
+    const owner = { "x-test-team": "tp", "x-test-user": "u-owner" }
+    expect(await send("teams.delete", { confirm: true, team: "tp" }, owner)).toMatchObject({ json: { code: "CONSOLE_TEAM_PERSONAL" }, status: 409 })
+    expect(await send("teams.update", { slug: "mine", team: "tp" }, owner)).toMatchObject({ json: { code: "CONSOLE_TEAM_PERSONAL" }, status: 409 })
+    expect((await send("teams.update", { name: "Home", team: "tp" }, owner)).status).toBe(200)
+    expect(await slugs(client)).toEqual(["acme", "beta", "personal-u-owner"])
+  })
+
+  it("clears the team of the sessions that opened it", async () => {
+    const { client } = await setup()
+    const now = Date.now()
+    for (const [id, user, team] of [["s1", "u-owner", "t1"], ["s2", "u-admin", "t1"], ["s3", "u-owner", "t2"]]) {
+      await client.execute({ sql: "insert into session (id, expires_at, token, updated_at, user_id, active_organization_id) values (?, ?, ?, ?, ?, ?)", args: [id!, now + 1e6, id!, now, user!, team!] })
+    }
+    expect((await send("teams.delete", { confirm: true, team: "t1" }, asUser("owner"))).status).toBe(200)
+    expect((await client.execute("select id, active_organization_id from session order by id")).rows.map(row => [String(row.id), row.active_organization_id])).toEqual([["s1", null], ["s2", null], ["s3", "t2"]])
+  })
 })
 
 describe("teams.leave", () => {
@@ -195,6 +246,16 @@ describe("teams.leave", () => {
     }
     expect((await client.execute("select user_id from member where organization_id = 't1'")).rows.map(row => String(row.user_id))).toEqual(["u-owner"])
     expect((await send("teams.leave", { confirm: true, team: "t1" }, asUser("member"))).status).toBe(403)
+  })
+
+  it("clears the team of the sessions of the person who left, and keeps the others", async () => {
+    const { client } = await setup()
+    const now = Date.now()
+    for (const [id, user] of [["s1", "u-member"], ["s2", "u-admin"]]) {
+      await client.execute({ sql: "insert into session (id, expires_at, token, updated_at, user_id, active_organization_id) values (?, ?, ?, ?, ?, 't1')", args: [id!, now + 1e6, id!, now, user!] })
+    }
+    expect((await send("teams.leave", { confirm: true, team: "t1" }, asUser("member"))).status).toBe(200)
+    expect((await client.execute("select id, active_organization_id from session order by id")).rows.map(row => [String(row.id), row.active_organization_id])).toEqual([["s1", null], ["s2", "t1"]])
   })
 
   it("lets an owner leave when another owner stays", async () => {
