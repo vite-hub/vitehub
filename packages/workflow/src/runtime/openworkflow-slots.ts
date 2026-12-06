@@ -4,7 +4,6 @@ import type { WorkflowConcurrencySlots } from "../types.ts"
 
 const table = "vitehub_workflow_slots"
 const endedStatuses = ["completed", "succeeded", "failed", "canceled"]
-/** The columns that a table from an older version lacks. */
 const addedColumns = ["lease_until", "released_at"]
 /**
  * How long the lease of a running body lasts. OpenWorkflow lets the body of a canceled run go on until its next step, so
