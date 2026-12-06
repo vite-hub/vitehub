@@ -16,6 +16,7 @@ const viteHubOptionForms: Readonly<Record<keyof ViteHubOptions, ViteHubOptionFor
   comments: "feature",
   connections: "checked-by-owner",
   console: "checked-by-owner",
+  daemon: "boolean",
   dataDir: "checked-by-owner",
   database: "feature",
   deploy: "object",

@@ -13,6 +13,7 @@ import { createCmsCliContributor } from "@vite-hub/cms/vite";
 import { createContentCliContributor } from "@vite-hub/content/cli";
 import { createChoicesCliNamespace } from "@vite-hub/choices/cli";
 import { createDbCliContributor } from "@vite-hub/database/cli";
+import { daemonOperations } from "@vite-hub/daemon/operations";
 import { hubEmail } from "@vite-hub/email/vite";
 import { hubEnv } from "@vite-hub/env/vite";
 import { hubI18n } from "@vite-hub/i18n/vite";
@@ -100,6 +101,7 @@ describe("CLI documentation contract", () => {
       viteHubTaskPlugin(),
       viteHubDurabilityPlugin(),
       viteHubCachePlugin(),
+      { vitehub: { operations: [{ export: "daemonOperations", load: async () => daemonOperations, module: "vite-hub/daemon/operations" }] } },
       { vitehub: { operations: [{ export: "taskOperations", load: async () => taskOperations, module: ownModule(import.meta.url, "task/operations") }] } },
       { vitehub: { operations: [{ export: "consoleOperations", load: async () => (await loadConsoleOperations()).filter((operation) => operation.name.startsWith("databases.") || operation.name === "invocations.usage"), module: "vite-hub/console/server" }] } },
       typesPlugin,

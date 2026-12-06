@@ -303,6 +303,22 @@ describe("onShutdown", () => {
     ])
   })
 
+  it("gives a drain its own time when it is longer than the shared budget", async () => {
+    vi.useFakeTimers()
+    const { runtime } = fakeRuntime()
+    const { app } = fakeApp()
+    let budget: number | undefined
+    onShutdown(app, "daemon", ({ timeoutMs }) => {
+      budget = timeoutMs
+      return new Promise(resolve => setTimeout(resolve, 25_000))
+    }, runtime, { timeoutMs: 30_000 })
+
+    const results = runShutdownDrains(app, runtime)
+    await vi.advanceTimersByTimeAsync(25_000)
+    await expect(results).resolves.toEqual([expect.objectContaining({ name: "daemon", status: "drained" })])
+    expect(budget).toBe(30_000)
+  })
+
   it.each([
     { name: "null prototype", create: () => Object.create(null) as unknown },
     { name: "throwing conversion", create: () => ({ toString() { throw new Error("conversion failed") } }) },
