@@ -6,8 +6,9 @@
  */
 import { createMemoryLeaseStore } from "@vite-hub/runtime"
 
+import { daemonErrors } from "./errors.ts"
 import { daemonTiming, installDaemonHost, startDaemonHost } from "./runtime.ts"
-import { applyDaemonPatch } from "./store.ts"
+import { applyDaemonPatch, parseDaemonRecord } from "./store.ts"
 
 import type { DaemonDefinition } from "./index.ts"
 import type { DaemonHost, DaemonTiming } from "./runtime.ts"
@@ -26,7 +27,7 @@ export const daemonAlarmMs = 30_000
 export interface DaemonObjectState {
   id: { toString(): string }
   storage: {
-    get<Value>(key: string): Promise<Value | undefined>
+    get(key: string): Promise<unknown>
     put(key: string, value: unknown): Promise<void>
     getAlarm(): Promise<number | null>
     setAlarm(time: number): Promise<void>
@@ -53,11 +54,12 @@ export interface DaemonObjectOptions {
 
 function createObjectStore(storage: DaemonObjectState["storage"]): DaemonStore {
   let queue: Promise<void> = Promise.resolve()
+  const read = async () => parseDaemonRecord(await storage.get("record"))
   return {
-    read: async () => await storage.get<DaemonRecord>("record"),
+    read,
     write(_name, patch) {
       queue = queue.catch(() => undefined).then(async () => {
-        await storage.put("record", applyDaemonPatch(await storage.get<DaemonRecord>("record"), patch))
+        await storage.put("record", applyDaemonPatch(await read(), patch))
       })
       return queue
     },
@@ -73,10 +75,14 @@ export function createDaemonObject(state: DaemonObjectState, options: DaemonObje
   const store = createObjectStore(state.storage)
   let host: DaemonHost | undefined
 
+  function findDefinition(name: string) {
+    return Object.hasOwn(options.daemons, name) ? options.daemons[name] : undefined
+  }
+
   async function start(name: string): Promise<DaemonHost> {
     if (host) return host
-    const definition = options.daemons[name]
-    if (!definition) throw new Error(`[vitehub:daemon] This Worker has no Daemon named ${JSON.stringify(name)}.`)
+    const definition = findDefinition(name)
+    if (!definition) throw daemonErrors.DAEMON_NOT_FOUND({ name })
     await state.storage.put("name", name)
     host = startDaemonHost({ name, definition, store, leases: createMemoryLeaseStore(), owner: state.id.toString(), timing: options.timing })
     return host
@@ -88,8 +94,8 @@ export function createDaemonObject(state: DaemonObjectState, options: DaemonObje
       if (await state.storage.getAlarm() === null) await state.storage.setAlarm(Date.now() + alarmMs)
     },
     async alarm() {
-      const name = await state.storage.get<string>("name")
-      if (name === undefined || !options.daemons[name]) return
+      const name = await state.storage.get("name")
+      if (typeof name !== "string" || !findDefinition(name)) return
       await start(name)
       await state.storage.setAlarm(Date.now() + alarmMs)
     },
