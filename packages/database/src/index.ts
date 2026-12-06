@@ -33,6 +33,7 @@ export type {
   PostgresConnectionConfig,
   PostgresDatabaseDefinition,
   PostgresDatabaseDefinitionOptions,
+  PostgresTransaction,
   ResolvedCloudflareD1BindingConfig,
   ResolvedCloudflareHyperdriveConfig,
   ResolvedDBViteConfig,
