@@ -37,9 +37,13 @@ export interface ExecuteMatchingStaticSchedulesOptions {
    */
   timeZoneCrons?: Readonly<Record<string, string>>
   waitUntil?: (promise: PromiseLike<unknown>) => void
+  /** Runs each due Schedule. Default: `executeStaticSchedule()` of this module, which keeps no run record. */
+  run?: (options: ExecuteStaticScheduleOptions) => Promise<unknown>
 }
 
 export interface ExecuteCloudflareStaticSchedulesOptions {
+  /** Runs each due Schedule. Pass the recording `executeStaticSchedule()` of `@vite-hub/schedule/runtime`. */
+  run?: ExecuteMatchingStaticSchedulesOptions["run"]
   /** Cron per Schedule name that the host registered in place of the Definition's cron. */
   cronOverrides?: Readonly<Record<string, string>>
   registry: ScheduleDefinitionRegistry
@@ -253,7 +257,7 @@ async function matchStaticSchedules(
     if (!(matchesTrigger ? matchesTrigger(name, hostCron, cron, override !== undefined) : hostCron === cron)) continue
     if (timeZoneCron !== undefined && !isTimeZoneWakeDue(definition, name, scheduledAt)) continue
     let logged = false
-    const run = executeStaticSchedule({ cron: matchesTrigger ? hostCron : options.cron, definition, name, onRunLogged: () => { logged = true }, scheduledAt, waitUntil: options.waitUntil })
+    const run = (options.run ?? executeStaticSchedule)({ cron: matchesTrigger ? hostCron : options.cron, definition, name, onRunLogged: () => { logged = true }, scheduledAt, waitUntil: options.waitUntil })
     runs.push({ logged: () => logged, name, run })
   }
   const results = await Promise.allSettled(runs.map(({ run }) => run))
@@ -279,6 +283,7 @@ export async function executeCloudflareStaticSchedules(
       cron: scheduled.cron,
       cronOverrides: options.cronOverrides,
       registry: options.registry,
+      run: options.run,
       scheduledAt: scheduled.scheduledAt,
       timeZoneCrons: options.timeZoneCrons,
       waitUntil,
