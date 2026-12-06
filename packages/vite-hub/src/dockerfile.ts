@@ -17,6 +17,8 @@ export interface BuildPlatform {
 
 /** The Dockerfile settings of a build, from `vitehub()`. */
 export interface DockerfileBuild {
+  /** The server starts through the compile cache entry, so the image makes its folder writable for the `node` user. */
+  compileCache?: boolean
   /** An absolute `dataDir` from `vitehub()`. */
   dataDir?: string
   drainMs: number
@@ -28,6 +30,7 @@ export interface DockerfileBuild {
 }
 
 export interface Dockerfile {
+  compileCache?: boolean
   /** `node:<major>-slim`, or `-alpine` when native packages need musl. */
   baseImage: string
   /** Persistence targets in the container. */
@@ -47,6 +50,7 @@ export interface Dockerfile {
 const appDir = "/app"
 const dockerCliImage = "docker:29-cli"
 const dockerSocketMount = "-v /var/run/docker.sock:/var/run/docker.sock --group-add $(stat -c %g /var/run/docker.sock)"
+const compileCacheDir = `${appDir}/.output/server/.compile-cache`
 const defaultDataDir = `${appDir}/.vitehub`
 const dockerArch: Record<string, string> = { arm: "arm/v7", arm64: "arm64", ppc64: "ppc64le", s390x: "s390x", x64: "amd64" }
 
@@ -100,6 +104,7 @@ export function resolveDockerfile(options: DockerfileBuild & { nativePackages: r
   const dataDir = posix.normalize(options.dataDir ?? defaultDataDir).replace(/\/$/, "") || "/"
   const coversDefault = dataDir === defaultDataDir || defaultDataDir.startsWith(dataDir === "/" ? dataDir : `${dataDir}/`)
   return {
+    ...(options.compileCache ? { compileCache: true } : {}),
     baseImage: `node:${major}-${native && platform.libc === "musl" ? "alpine" : "slim"}`,
     dataDirs: coversDefault ? [dataDir] : [defaultDataDir, dataDir],
     drainMs: options.drainMs,
@@ -151,7 +156,7 @@ export function renderDockerfile(dockerfile: Dockerfile): string {
     `WORKDIR ${appDir}`,
     ...(dockerfile.dockerSandbox ? [`COPY --from=${dockerCliImage} /usr/local/bin/docker /usr/local/bin/docker`] : []),
     "COPY . .output/",
-    `RUN ${JSON.stringify(["install", "-d", "-o", "node", "-g", "node", ...new Set([appDir, ...dockerfile.dataDirs])])}`,
+    `RUN ${JSON.stringify(["install", "-d", "-o", "node", "-g", "node", ...new Set([appDir, ...dockerfile.dataDirs, ...dockerfile.compileCache ? [compileCacheDir] : []])])}`,
     "USER node",
     "ENV NODE_ENV=production HOST=0.0.0.0 PORT=3000",
     "EXPOSE 3000",
