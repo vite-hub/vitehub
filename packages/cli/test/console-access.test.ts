@@ -9,10 +9,10 @@ describe("vitehub access", () => {
     const console = fakeConsole()
     const run = (args: string[]) => runSetup<Record<string, unknown>>([...args, "--json"], home, env(home), { fetch: console.fetch })
 
-    const invited = await run(["access", "site-invite", "app1", "Guest", "--grants", "console,comments-write", "--expires-in-days", "7"])
+    const invited = await run(["access", "site-invite", "app1", "Guest", "--grants", "comments-read,comments-write", "--expires-in-days", "7"])
     expect(invited.exitCode, invited.stderr).toBe(0)
-    expect(invited.json).toMatchObject({ invite: { grants: ["console", "comments-write"], name: "Guest" }, url: `${consoleUrl}/i/SECRETi1` })
-    expect(console.requests.at(-1)).toMatchObject({ body: { expiresInDays: 7, grants: ["console", "comments-write"], id: "app1", name: "Guest" } })
+    expect(invited.json).toMatchObject({ invite: { grants: ["comments-read", "comments-write"], name: "Guest" }, url: `${consoleUrl}/i/SECRETi1` })
+    expect(console.requests.at(-1)).toMatchObject({ body: { expiresInDays: 7, grants: ["comments-read", "comments-write"], id: "app1", name: "Guest" } })
 
     const text = await runSetup(["access", "site-list", "app1"], home, env(home), { fetch: console.fetch })
     expect(text.stdout).toMatch(/session\s+name[\s\S]*s1\s+Guest[\s\S]*invite\s+name[\s\S]*i1\s+Guest/)

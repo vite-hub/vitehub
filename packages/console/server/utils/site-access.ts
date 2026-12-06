@@ -39,7 +39,7 @@ import {
   sitePassSetCookie,
   siteTokenLocation,
 } from "../../src/site-access.ts"
-import { allowPrivateProjects, callProjectOperation, canManageProjects, consoleCallerUser, consoleJson, consoleProblem, consoleTeamCaller, projectNotFound, useConsoleProjects } from "./console.ts"
+import { allowPrivateProjects, callProjectOperation, canManageProjects, consoleCallerUser, consoleJson, consoleProblem, consoleTeamCaller, projectNotFound, useConsoleProjects, type ConsoleCallOptions } from "./console.ts"
 
 import type { SiteAccessPolicy, SiteCommentsAgent, SiteTokenTarget } from "@vite-hub/internal/site-token"
 import type { ConsoleSiteGrantRow, ConsoleSiteIntent, ConsoleSitePerson } from "../../src/site-access.ts"
@@ -75,8 +75,8 @@ function field(body: unknown, name: string): unknown {
   return body instanceof Object ? Reflect.get(body, name) : undefined
 }
 
-async function sitePolicy(caller: ConsoleTeamCaller, projectId: string, write: boolean): Promise<SiteAccessPolicy | Response> {
-  const result = await callProjectOperation(caller, projectId, siteAccessOperation, {})
+async function sitePolicy(caller: ConsoleTeamCaller, projectId: string, write: boolean, surface?: ConsoleCallOptions["surface"]): Promise<SiteAccessPolicy | Response> {
+  const result = await callProjectOperation(caller, projectId, siteAccessOperation, {}, surface ? { surface } : undefined)
   if (!result) return projectNotFound()
   if (!result.ok) {
     const status = result.status === 429 ? 429 : result.status >= 500 ? 502 : 403
@@ -298,7 +298,7 @@ function nameOf(caller: ConsoleTeamCaller): string {
   return caller.user.name ?? caller.user.email ?? "Console member"
 }
 
-export async function consoleSiteRoute(request: Request, caller: ConsoleTeamCaller): Promise<Response> {
+export async function consoleSiteRoute(request: Request, caller: ConsoleTeamCaller, operationSurface?: ConsoleCallOptions["surface"]): Promise<Response> {
   const url = new URL(request.url)
   const match = /^\/api\/projects\/([^/]+)\/(site|comments-access)(?:\/([^/]+)(?:\/([^/]+))?)?\/?$/.exec(url.pathname)
   if (!match) return consoleProblem(404, "NOT_FOUND", "Not found.")
@@ -313,7 +313,7 @@ export async function consoleSiteRoute(request: Request, caller: ConsoleTeamCall
   if (!hosted && request.method === "POST" && !isSecureOrigin(project.url)) return consoleProblem(403, "CONSOLE_SITE_ORIGIN_INSECURE", insecureSiteOriginMessage)
   if (hosted && route !== "GET " && !canManageProjects(caller)) return consoleProblem(403, "CONSOLE_SITE_FORBIDDEN", "Only owners and admins of the team invite and remove Comments guests.")
   if (route === "POST open") return openSiteIntent(request, caller, project)
-  const policy: SiteAccessPolicy | Response = hosted ? { write: true, roles: hostedCommentGuestRoles } : await sitePolicy(caller, project.id, route !== "GET ")
+  const policy: SiteAccessPolicy | Response = hosted ? { write: true, roles: hostedCommentGuestRoles } : await sitePolicy(caller, project.id, route !== "GET ", operationSurface)
   if (policy instanceof Response) return policy
   const db = useDatabase("default").db
   const store = createConsoleSiteStore(db, project.id, hosted ? "comments" : "site")
