@@ -1,7 +1,8 @@
+import { configuredAppOrigin } from "@vite-hub/runtime/internal/public-url"
 import { withAuthorization } from "vite-hub/auth/server"
 
 import { ConsoleOperationProblem, runConsoleOperation } from "../../console-operations/index.ts"
-import { consoleActiveTeamOf, consoleCallerUser, consoleJson, consoleKeyCaller } from "../../utils/console.ts"
+import { consoleActiveTeamOf, consoleCallerUser, consoleJson, consoleKeyCaller, consoleProblem } from "../../utils/console.ts"
 
 import type { ConsoleOperationCall } from "../../console-operations/index.ts"
 
@@ -33,11 +34,21 @@ async function run(request: Request, identity: ConsoleOperationCall["identity"],
   }
 }
 
-const withSession = withAuthorization(true, async (request: Request, authorization) =>
-  run(request, { team: consoleActiveTeamOf(authorization.session), user: consoleCallerUser(authorization.user) }, "console"))
+const withSession = withAuthorization(true, async (request: Request, authorization) => {
+  const origin = configuredAppOrigin(request) ?? new URL(request.url).origin
+  const fetchSite = request.headers.get("sec-fetch-site")
+  if (request.headers.get("origin") !== origin || (fetchSite !== null && fetchSite !== "same-origin")) {
+    return consoleProblem(403, "CONSOLE_OPERATION_ORIGIN_FORBIDDEN", "Send session requests from the Console's own origin.")
+  }
+  return run(request, { team: consoleActiveTeamOf(authorization.session), user: consoleCallerUser(authorization.user) }, "console")
+})
 
 export default {
   async fetch(request: Request): Promise<Response> {
+    const mediaType = request.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase()
+    if (mediaType !== "application/json") {
+      return consoleProblem(415, "CONSOLE_OPERATION_UNSUPPORTED_MEDIA_TYPE", "Send the input of the operation with Content-Type: application/json.")
+    }
     const key = await consoleKeyCaller(request)
     if (key === undefined) return withSession(request)
     return key instanceof Response ? key : run(request, { key }, "cli")
