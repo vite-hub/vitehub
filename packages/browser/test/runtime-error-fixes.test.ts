@@ -25,13 +25,6 @@ describe("Browser runtime error fixes", () => {
     }))
   })
 
-  it("names `driver` for the former provider option of createBrowser()", () => {
-    expect(() => createBrowser({ provider: localBrowser({ executablePath: "/usr/bin/chromium" }) } as never)).toThrow(expect.objectContaining({
-      code: "BROWSER_RENAMED_PROVIDER_KEY",
-      fix: expect.stringContaining("`createBrowser({ driver:"),
-    }))
-  })
-
   it("asks for a Chromium path string in localBrowser()", () => {
     expect(() => localBrowser({ executablePath: "" })).toThrow(expect.objectContaining({
       code: "BROWSER_R0007",
@@ -57,7 +50,7 @@ describe("Browser runtime error fixes", () => {
     const handler = async () => "title"
     expect(() => defineBrowser(handler as never)).toThrow(expect.objectContaining({
       code: "BROWSER_DEFINITION_INVALID",
-      message: "`defineBrowser(handler)` was removed.",
+      message: "`defineBrowser()` expects one object with `handler`.",
       fix: expect.stringContaining("defineBrowser({ viewport: { width: 1280, height: 800 }, handler:"),
     }))
   })

@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -322,14 +322,14 @@ describe("kv runtime", () => {
     expect(upstashEval).not.toHaveBeenCalled()
   })
 
-  it("rejects a legacy clear argument without deleting any keys", async () => {
+  it("rejects a string clear argument without deleting any keys", async () => {
     process.env.VITEHUB_HOST = "local"
     fsLiteDriver = createDriverWithoutOptionalMethods()
     const { kv } = await import("../src/runtime/storage.ts")
     expectKVSuccess(await kv.set("drafts:1", true))
     expectKVSuccess(await kv.set("settings:1", true))
 
-    // @ts-expect-error Exercise a legacy JavaScript caller.
+    // @ts-expect-error Exercise a JavaScript caller that passes a string.
     const [error] = await kv.clear("drafts")
     expect(error).toMatchObject({ code: "KV_INVALID_CLEAR_OPTIONS" })
     expect(expectKVSuccess(await kv.get("drafts:1"))).toBe(true)
@@ -671,9 +671,8 @@ describe("kv runtime", () => {
   it("bounds and resumes fs-lite listing", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-kv-list-"))
     try {
-      await mkdir(join(root, "a"))
-      await writeFile(join(root, "a", "x"), "x")
-      await writeFile(join(root, "a0"), "a0")
+      await writeFile(join(root, "key-a%3Ax"), "x")
+      await writeFile(join(root, "key-a0"), "a0")
       const { default: createFsLiteKVDriver } = await import("../src/runtime/fs-lite.ts")
       const driver = await createFsLiteKVDriver({ base: root, driver: "fs-lite" })
 
@@ -709,8 +708,8 @@ describe("kv runtime", () => {
   it("releases the oldest abandoned fs-lite listing when continuation capacity is full", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-kv-continuations-"))
     try {
-      await writeFile(join(root, "one"), "one")
-      await writeFile(join(root, "two"), "two")
+      await writeFile(join(root, "key-one"), "one")
+      await writeFile(join(root, "key-two"), "two")
       const { default: createFsLiteKVDriver } = await import("../src/runtime/fs-lite.ts")
       const driver = await createFsLiteKVDriver({ base: root, driver: "fs-lite" })
       const cursors: string[] = []
@@ -738,8 +737,8 @@ describe("kv runtime", () => {
   it("resumes fs-lite listing across canonically equivalent Unicode names", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-kv-unicode-"))
     try {
-      await writeFile(join(root, "e\u0301"), "decomposed")
-      await writeFile(join(root, "é"), "composed")
+      await writeFile(join(root, "key-e\u0301"), "decomposed")
+      await writeFile(join(root, "key-é"), "composed")
       const { default: createFsLiteKVDriver } = await import("../src/runtime/fs-lite.ts")
       const driver = await createFsLiteKVDriver({ base: root, driver: "fs-lite" })
 
@@ -757,9 +756,9 @@ describe("kv runtime", () => {
   it("resumes fs-lite listing after the cursor file is deleted", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-kv-deleted-cursor-"))
     try {
-      await writeFile(join(root, "a"), "a")
-      await writeFile(join(root, "b"), "b")
-      await writeFile(join(root, "c"), "c")
+      await writeFile(join(root, "key-a"), "a")
+      await writeFile(join(root, "key-b"), "b")
+      await writeFile(join(root, "key-c"), "c")
       const { default: createFsLiteKVDriver } = await import("../src/runtime/fs-lite.ts")
       const driver = await createFsLiteKVDriver({ base: root, driver: "fs-lite" })
 

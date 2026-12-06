@@ -91,12 +91,8 @@ describe("CMS roles", () => {
 describe("the default policy of defineContent({ extends: cms })", () => {
   const collections = { posts: documents({ path: "posts/*.md", fields: { title: z.string() } }) }
 
-  it("rejects a roles value other than true, and the renamed access option", () => {
+  it("rejects a roles value other than true", () => {
     expect(() => defineContent({ extends: [cms, { roles: false as never }], collections, logger: false })).toThrow('option "roles" must be true')
-    expect(() => defineContent({ extends: [cms, { access: "roles" as never }], collections, logger: false })).toThrow(expect.objectContaining({
-      code: "CONTENT_CMS_OPTION_INVALID",
-      message: expect.stringContaining("Replace `access: \"roles\"` with `roles: true`."),
-    }))
   })
 
   it("does not grant access from an unrelated application role", async () => {

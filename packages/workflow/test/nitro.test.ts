@@ -141,7 +141,7 @@ it.each([false, true])("preserves Nitro's Wrangler config while cleaning standal
   try {
     const workflowDir = join(rootDir, "server", "workflows")
     await mkdir(workflowDir, { recursive: true })
-    await writeFile(join(workflowDir, "welcome.ts"), "export default defineWorkflow(async () => 'ok')\n")
+    await writeFile(join(workflowDir, "welcome.ts"), "export default defineWorkflow({ handler: async () => 'ok' })\n")
     const nitro = await createCloudflareWorkflowNitroConfig({ nitro: { preset: "cloudflare-module" }, rootDir, workflow: {} })
     const workflows = (nitro.cloudflare as { wrangler: { workflows: unknown[] } }).wrangler.workflows
     const outputRoot = createDefaultCloudflareOutputRoot(rootDir)
@@ -194,7 +194,7 @@ it("keeps the Nitro Cloudflare middleware after staged Workflow artifacts are pu
   const rootDir = await mkdtemp(join(tmpdir(), "vitehub-workflow-nitro-publish-"))
   try {
     await mkdir(join(rootDir, "server", "workflows"), { recursive: true })
-    await writeFile(join(rootDir, "server", "workflows", "welcome.ts"), "export default defineWorkflow(async () => 'ok')\n")
+    await writeFile(join(rootDir, "server", "workflows", "welcome.ts"), "export default defineWorkflow({ handler: async () => 'ok' })\n")
     const nitro = await createCloudflareWorkflowNitroConfig({ nitro: { preset: "cloudflare-module" }, rootDir, workflow: {} })
     const middleware = (nitro.handlers as Array<{ handler: string, middleware?: boolean }>).find(handler => handler.middleware)!
     const { generateWorkflowProviderOutputs, writeProviderEntries } = await vi.importActual<typeof import("../src/internal/vite-build.ts")>("../src/internal/vite-build.ts")
@@ -241,7 +241,7 @@ it("adds Cloudflare Workflows to the Nitro Worker of a Vite build", async () => 
   try {
     await writeFile(join(rootDir, "package.json"), "{\"type\":\"module\"}\n")
     await mkdir(join(rootDir, "server", "workflows"), { recursive: true })
-    await writeFile(join(rootDir, "server", "workflows", "onboard-user.ts"), "import { defineWorkflow } from '@vite-hub/workflow'\n\nexport default defineWorkflow(async () => ({ ok: true }))\n")
+    await writeFile(join(rootDir, "server", "workflows", "onboard-user.ts"), "import { defineWorkflow } from '@vite-hub/workflow'\n\nexport default defineWorkflow({ handler: async () => ({ ok: true }) })\n")
 
     const nitro = await runConfigHook({ nitro: {}, root: rootDir }, "cloudflare-module")
     expect((nitro.cloudflare as { wrangler: { workflows: unknown[] } }).wrangler.workflows).toEqual([

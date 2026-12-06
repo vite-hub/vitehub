@@ -93,8 +93,6 @@ Select the **Open the preview in a new tab** button in the editor header. A new 
 
 The button needs `url` on the collection, so the document has a page. The Console asks your app first, and the app checks that you may read the document. Then the Console opens the page with a [signed `preview` token](/docs/console/site-access#impersonation-and-content-preview). Your app renders the draft with the [preview frame](/docs/content/preview) of `server/content.ts`.
 
-The side browser with **Draft** and **Published** views, and click to edit, needed the Console that the app served, which is removed.
-
 ## Translations
 
 A collection with [`locales`](/docs/content/configure#locales) shows the locales next to the title, source locale first, such as `EN ES`. A dot gives the state of each translation: green when it is up to date, yellow when the source changed after it, and empty when it is not translated yet. Hover a locale for its name and state. List rows name the translations that need work, such as `ES out of date` or `ES missing`.

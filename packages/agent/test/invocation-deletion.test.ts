@@ -420,8 +420,6 @@ describe("vitehub agent invocations delete and prune", () => {
     const code = await runAgentInvocationsCli(["prune", ...(source === "explicit" ? ["--database", explicitUrl] : [])], {
       env: {
         ...(source === "explicit" || source === "agent" ? { VITEHUB_AGENT_INVOCATIONS_DATABASE_URL: agentUrl } : {}),
-        VITEHUB_CONSOLE_DATABASE_URL: "https://console.example.com",
-        VITEHUB_CONSOLE_DATABASE_AUTH_TOKEN: "console-secret",
         ...(token ? { VITEHUB_AGENT_INVOCATIONS_DATABASE_AUTH_TOKEN: token } : {}),
       },
       rootDir,

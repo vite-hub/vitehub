@@ -4,7 +4,6 @@ import { tmpdir } from "node:os"
 import { expect, it, onTestFinished } from "vitest"
 import { resolve } from "pathe"
 
-import { defineWorkflow } from "../src/definition.ts"
 import { workflowErrorDiagnostics } from "../src/error-diagnostics.ts"
 import { hubWorkflow } from "../src/vite.ts"
 
@@ -59,11 +58,4 @@ it("names both storage options in the fix of two OpenWorkflow stores", async () 
     code: "WORKFLOW_C0012",
     fix: expect.stringContaining("`workflow.postgres.url` and `workflow.sqlite.path`"),
   })
-})
-
-it("names the one-object form in the fix of the removed defineWorkflow(name, handler)", () => {
-  expect(() => defineWorkflow("onboard-user" as never, (async () => {}) as never)).toThrow(expect.objectContaining({
-    code: "WORKFLOW_C0015",
-    fix: expect.stringContaining("defineWorkflow({ handler, native })"),
-  }))
 })

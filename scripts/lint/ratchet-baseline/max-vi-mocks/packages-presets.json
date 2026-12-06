@@ -1,6 +1,5 @@
 {
   "packages/presets/test/babysitter-box-commit.test.ts": 1,
-  "packages/presets/test/babysitter-host.test.ts": 1,
   "packages/presets/test/babysitter-preset.test.ts": 4,
   "packages/presets/test/github-activity-rename.test.ts": 1,
   "packages/presets/test/github-checkout.test.ts": 1,

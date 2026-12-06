@@ -42,13 +42,9 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
     },
     QUEUE_UNSUPPORTED_OPTION: {
       why: ({ options, provider }: { options: string, provider: QueueDriver }) => `The ${provider} queue provider does not support the enqueue option ${options}.`,
-      fix: ({ options }: { options: string, provider: QueueDriver }) => options.includes("Seconds`")
-        ? "Rename `delaySeconds` to `delay` and `retentionSeconds` to `retention`, and write the time as a duration: `{ delay: \"60s\" }` in place of `{ delaySeconds: 60 }`."
-        : options.includes("`id`")
-          ? "Remove `id`. ViteHub generates the message ID. To deduplicate sends, pass `idempotencyKey` on a provider that supports it."
-          : options.includes("`transaction`")
-            ? "Remove `transaction`. Only `sendQueue()` and `send()` on the postgres provider accept it, because they save the job in the same Postgres database. `deferQueue()` sends after the response, when the transaction has ended."
-            : "Remove the option for this provider. The enqueue options table on the Queue Server API page shows which provider supports each option.",
+      fix: ({ options }: { options: string, provider: QueueDriver }) => options.includes("`transaction`")
+        ? "Remove `transaction`. Only `sendQueue()` and `send()` on the postgres provider accept it, because they save the job in the same Postgres database. `deferQueue()` sends after the response, when the transaction has ended."
+        : "Remove the option for this provider. The enqueue options table on the Queue Server API page shows which provider supports each option.",
     },
 
     // Provider cause errors.
@@ -243,10 +239,6 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
     QUEUE_PROVISION_FAILED: {
       why: "Cloudflare returned an invalid queue list during provisioning.",
       fix: "Run `vitehub provision run --host cloudflare --dry-run` again, and check the Cloudflare token permissions.",
-    },
-    QUEUE_RENAMED_PROVIDER_KEY: {
-      why: ({ value }: { value: string }) => `\`queue.provider\` is ${value}. ViteHub renamed this key to \`driver\`, and it does not read \`provider\`, so Queue would not use the driver you chose.`,
-      fix: ({ value }: { value: string }) => `Set \`queue: { driver: ${value} }\`.`,
     },
     QUEUE_RETRIES_LIMIT_INVALID: {
       why: ({ where }: { where: string }) => `${where}: \`retries.limit\` must be a whole number from 0 to 100, written as a number in \`export default defineQueue({ retries: { ... } })\`. The build reads it from the file to set the attempt limit of the Cloudflare consumer and the Vercel trigger. It cannot read a variable, a spread, or a computed key in \`retries\`.`,

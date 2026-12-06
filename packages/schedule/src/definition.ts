@@ -7,10 +7,6 @@ import { scheduleErrorDiagnostics } from "./error-diagnostics.ts"
 
 const scheduleDefinitionKeys = new Set(["manual", "cron", "handler", "timeZone"])
 
-function isCronString(value: unknown): value is string {
-  return value !== null && value !== undefined && String(value) === value
-}
-
 function assertOwnDefinitionFields(input: Record<string, unknown>, keys: ReadonlySet<string>, message: string, diagnostic: (options: { message: string }) => Error): void {
   const inheritedKey = [...keys].find(key => key in input && !Object.hasOwn(input, key))
   if (inheritedKey) {
@@ -26,14 +22,9 @@ function validateCron(cron: unknown): asserts cron is string {
   assertScheduleCronFields(cron, "`defineSchedule()`")
 }
 
-const positionalFormMessage = "`defineSchedule(cron, handler)` was removed. Pass one object: `defineSchedule({ cron: \"0 9 * * *\", handler })`, with `manual` and `timeZone` in the same object."
-
 export function defineSchedule<TResult = unknown>(input: ScheduleDefinitionInput<TResult> & { cron: string }): ScheduleDefinition<TResult> & { cron: string }
 export function defineSchedule<TResult = unknown>(input: ScheduleDefinitionInput<TResult>): ScheduleDefinition<TResult>
-export function defineSchedule<TResult = unknown>(input: ScheduleDefinitionInput<TResult>, ...removed: unknown[]): ScheduleDefinition<TResult> {
-  if (isCronString(input) || removed.length) {
-    throw scheduleErrorDiagnostics.SCHEDULE_C0007({ message: positionalFormMessage })
-  }
+export function defineSchedule<TResult = unknown>(input: ScheduleDefinitionInput<TResult>): ScheduleDefinition<TResult> {
   if (!isPlainObject(input)) {
     throw scheduleErrorDiagnostics.SCHEDULE_C0003({ message: "`defineSchedule()` expects an object with `cron` and `handler`." })
   }

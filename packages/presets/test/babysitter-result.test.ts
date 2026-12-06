@@ -22,13 +22,11 @@ describe("Babysitter provider result", () => {
         text: "Repair pushed",
         wait: { kind: "checks" },
         reviewedHead: "unknown",
-        waitForChecksHead: "unknown",
       }),
     ).toEqual({ value: { disposition: "park", text: "Repair pushed" } });
     expect(diagnostics).toEqual([
       { code: "invalid-wait", field: "wait" },
       { code: "invalid-reviewed-head", field: "reviewedHead" },
-      { code: "invalid-check-head", field: "waitForChecksHead" },
     ]);
   });
 

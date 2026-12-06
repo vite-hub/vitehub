@@ -40,6 +40,7 @@ export interface AgentWorkflowInvocationPayload<CALL_OPTIONS = unknown> {
   invocationClaimToken?: string
   capabilities?: Record<string, boolean>
   input?: AgentRunInput<CALL_OPTIONS>
+  /** Whether the caller passed an abortSignal. A recovery payload leaves it out. */
   callerAbortSignal?: boolean
   parsedInputData?: boolean
   invocationRecovery?: {
@@ -50,7 +51,7 @@ export interface AgentWorkflowInvocationPayload<CALL_OPTIONS = unknown> {
   }
   requestUrl?: string
   parsedMessageMeta?: ParsedAgentMessageMetaState
-  resolvedInvoker?: boolean
+  /** Set when the input had a resolved Invoker. */
   resolvedInvokerReplay?: ReturnType<typeof agentInvokerInputReplayProvenance>
   run?: Partial<AgentRunMetadata>
   trace?: AgentRuntimeContext["trace"]

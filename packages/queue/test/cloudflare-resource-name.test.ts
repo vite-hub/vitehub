@@ -12,16 +12,6 @@ describe("Cloudflare Queue resource names", () => {
     )
   })
 
-  it("reuses the legacy Drop Queue when the encoded name exceeds the provider limit", () => {
-    const prefix = "vitehub-drop-pm-20260719-"
-    const encoded = `${prefix}queue--696d6167652d6f7074696d697a6174696f6e`
-
-    expect(encoded).toHaveLength(68)
-    expect(getCloudflareQueueName("image-optimization", prefix)).toBe(
-      "vitehub-drop-pm-20260719-image-optimization",
-    )
-  })
-
   it("bounds unsafe and long names deterministically without truncation collisions", () => {
     const prefix = `${"deployment".repeat(8)}-`
     const first = getCloudflareQueueName("images/nested/optimization-aaaaaaaa", prefix)
@@ -54,7 +44,13 @@ describe("Cloudflare Queue resource names", () => {
     expect(first).not.toBe(second)
   })
 
-  it("keeps digest and legacy namespaces disjoint", () => {
+  it("preserves the deployed readable name when the encoded name is too long", () => {
+    expect(getCloudflareQueueName("image-optimization", "site-production-20260719-")).toBe(
+      "site-production-20260719-image-optimization",
+    )
+  })
+
+  it("keeps readable and digest namespaces disjoint", () => {
     const digestName = getCloudflareQueueName("a".repeat(30), "app-")
     const digestShapedLogicalName = digestName.slice("app-".length)
 

@@ -1937,9 +1937,7 @@ async function prepareWorkspace(
   const providerMount = checkoutPullRequest ? pullRequest?.mount : undefined
   const provenance = providerSourceProvenance(context, materializedSources, providerMount, checkoutPullRequest ? pullRequest : undefined)
   const gitInit = await session.exec("git", ["init", "-q"], { abortSignal: context.input.abortSignal })
-  // SAFETY: legacy workspace adapters expose `code` while the production contract exposes `exitCode`.
-  const gitInitCode = gitInit.exitCode ?? (gitInit as { code?: number }).code
-  if (gitInitCode !== 0) {
+  if (gitInit.exitCode !== 0) {
     await session.close({ abortSignal: context.input.abortSignal }).catch(() => undefined)
     throw agentDiagnostics.AGENT_WORKSPACE_GIT_INIT_FAILED()
   }
@@ -3158,9 +3156,6 @@ async function startProviderDriver<
   if ((options.reasoningEffort !== undefined || options.reasoningSummary !== undefined)
     && providerEnvironmentOverrides?.T3CODE_CODEX_LAUNCH_ARGS !== undefined) {
     throw agentDiagnostics.AGENT_R0714({ message: "[vitehub] Codex reasoning options cannot be combined with resolved driver.env.T3CODE_CODEX_LAUNCH_ARGS." })
-  }
-  if (options.provider === "codex" && providerEnvironmentOverrides?.T3_MCP_BEARER_TOKEN !== undefined && providerEnvironmentOverrides.VITEHUB_MCP_BEARER_TOKEN === undefined) {
-    throw agentDiagnostics.AGENT_MCP_BEARER_TOKEN_RENAMED()
   }
   if (options.sessionStorePath !== undefined && (typeof options.sessionStorePath !== "string" || !options.sessionStorePath.trim())) {
     throw agentDiagnostics.AGENT_R0715({ message: "[vitehub] driver.sessionStorePath must be a non-empty string." })

@@ -101,20 +101,6 @@ describe("fs Blob metadata after copying the data root", () => {
     await expect(createDriver({ base: plain, driver: "fs" }).head("users/avatar")).resolves.toMatchObject({ contentType: undefined, customMetadata: {} })
   })
 
-  it("keeps old sidecars without a content hash unreadable after a copy", async () => {
-    const original = await tempDir()
-    await createDriver({ base: original, driver: "fs" }).put("users/avatar", "hello", avatar)
-    const metaDir = join(original, ".vitehub", "blob-meta")
-    const [sidecar] = await readdir(metaDir)
-    await writeFile(join(metaDir, sidecar!), JSON.stringify(avatar))
-    await expect(createDriver({ base: original, driver: "fs" }).head("users/avatar")).resolves.toMatchObject(avatar)
-
-    const copied = join(await tempDir(), "data")
-    await copyPreserved(original, copied)
-    await expect(createDriver({ base: copied, driver: "fs" }).head("users/avatar")).resolves.toMatchObject({ contentType: undefined, customMetadata: {} })
-    expect(JSON.parse(await readFile(join(copied, ".vitehub", "blob-meta", sidecar!), "utf8"))).toEqual(avatar)
-  })
-
   it("does not trust a re-keyed sidecar after an in-place write lands before it is published", async () => {
     const original = await tempDir()
     await createDriver({ base: original, driver: "fs" }).put("users/avatar", "hello", avatar)

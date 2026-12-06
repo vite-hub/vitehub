@@ -141,11 +141,6 @@ describe("extractSandboxTaskDefinitionMetadata", () => {
     await expect(extractSandboxTaskDefinitionMetadata(file)).rejects.toThrow("requires a `handler`")
   })
 
-  it("names `handler` when the build reads a `run` option", async () => {
-    const file = await writeDefinition(`export default defineSandboxTask({\n  run: async () => null,\n})`)
-    await expect(extractSandboxTaskDefinitionMetadata(file)).rejects.toThrow(expect.objectContaining({ code: "SANDBOX_TASK_C0014", message: expect.stringMatching(/:2: `defineSandboxTask\(\{ run \}\)` was renamed/) }))
-  })
-
   it("rejects computed options", async () => {
     const file = await writeDefinition(
       `export default defineSandboxTask({ handler: async () => null, timeout: 1000 * 2 })`,

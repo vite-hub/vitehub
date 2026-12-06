@@ -3460,20 +3460,10 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
     for (const key of ["observations", "retention", "databaseUrl"]) expect(registration.has(key)).toBe(false)
   })
 
-  it.each(["databaseUrl", "observations", "retention"])("rejects the removed console.%s option in Nuxt", async (key) => {
-    await expect(viteHubNuxtModule({
-      agent: true,
-      console: { ...productionConsole, [key]: {} },
-      host: "node",
-    }, createNuxt(true).nuxt)).rejects.toThrow(`agent: { invocations: { ${key} } }`)
-  })
-
   it.each([undefined, `${tmp}/vitehub-nuxt/persistent data`])("takes signed calls for bare Console enablement with dataDir %s", async (dataDir) => {
     const production = createNuxt(false)
     await expect(viteHubNuxtModule({ console: true, host: "node", dataDir }, production.nuxt)).resolves.toBeUndefined()
     await expect(readFile(`${tmp}/vitehub-nuxt/.vitehub/nitro/console/app.mjs`, "utf8")).resolves.toContain('installConsoleAccess({ mode: "token" })')
-    await expect(viteHubNuxtModule({ console: JSON.parse('{"auth":"app"}'), host: "node", dataDir }, createNuxt(true).nuxt))
-      .rejects.toMatchObject({ code: "VITE_HUB_B0020" })
   })
 
   it("rejects a production Console without sign-in", async () => {
@@ -3602,11 +3592,6 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     const app = await readFile(`${tmp}/vitehub-nuxt/.vitehub/nitro/console/app.mjs`, "utf8")
     expect(app).not.toContain("installConsolePageTool")
     expect(app).not.toContain("export default")
-  })
-
-  it.each([false, true])("rejects console.pill %j with the change that replaces it", async (pill) => {
-    const withPill = { ...productionConsole, pill }
-    await expect(viteHubNuxtModule({ console: withPill, host: "node" }, createNuxt(false).nuxt)).rejects.toThrow("Remove console.pill")
   })
 
   it("sets the self-hosted Console origin from console.url in the Vite define and the Nitro replace", async () => {

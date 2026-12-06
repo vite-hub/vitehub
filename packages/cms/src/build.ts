@@ -4,7 +4,7 @@ import { join, relative, resolve } from "node:path"
 
 import { renderDatabaseLookup } from "./database-lookup.injected.ts"
 import { cmsErrorDiagnostics } from "./error-diagnostics.ts"
-import { cmsGitHubDefaults, cmsOptionKeys, cmsOptionProblem, cmsOptionsProblem, cmsRenamedAccessProblem, cmsStoreOf } from "./options.ts"
+import { cmsGitHubDefaults, cmsOptionKeys, cmsOptionProblem, cmsOptionsProblem, cmsStoreOf } from "./options.ts"
 
 import type { CmsPresetOptions } from "./index.ts"
 
@@ -281,7 +281,6 @@ function readCmsPresetUsageInternal(source: string, file: string, projectRoot: s
     if (!isNode(property) || key === undefined || property.kind !== "init" || property.method === true) {
       throw presetError(file, projectRoot, "cms preset options must be plain properties with literal values, because the build reads them without running the file.")
     }
-    if (key === "access") throw presetError(file, projectRoot, `cms preset ${cmsRenamedAccessProblem}`)
     if (!cmsOptionKeys.includes(key)) {
       throw presetError(file, projectRoot, `unknown cms preset option ${JSON.stringify(key)}. Use ${cmsOptionKeys.join(", ")}.`)
     }

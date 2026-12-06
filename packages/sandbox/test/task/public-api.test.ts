@@ -34,11 +34,6 @@ describe("sandbox public api", () => {
     } as never)).toThrow("project must be a boolean")
   })
 
-  it("names `handler` when a Definition still passes `run`", () => {
-    expect(() => defineSandboxTask({ run: async () => null } as never))
-      .toThrow(expect.objectContaining({ code: "SANDBOX_TASK_C0014", message: expect.stringContaining("`defineSandboxTask({ handler })`") }))
-  })
-
   it("returns failures as [error, undefined]", async () => {
     const [error, data] = await runSandboxTask("missing")
 

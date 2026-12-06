@@ -1,7 +1,7 @@
 import { defineContentPreset } from "@vite-hub/content"
 
 import { cmsErrorDiagnostics } from "./error-diagnostics.ts"
-import { cmsGitHubDefaults, cmsOptionKeys, cmsOptionProblem, cmsOptionsProblem, cmsRenamedAccessProblem, cmsStoreOf } from "./options.ts"
+import { cmsGitHubDefaults, cmsOptionKeys, cmsOptionProblem, cmsOptionsProblem, cmsStoreOf } from "./options.ts"
 import { createCmsRoles } from "./roles.ts"
 
 import type { ContentAuthorize, ContentPreset } from "@vite-hub/content"
@@ -11,8 +11,6 @@ import type { CmsRoleSet } from "./roles.ts"
 export interface CmsPresetOptions {
   /** Opt into the CMS roles of `admin(cmsAccess)`. Without it, set `defineContent({ authorize })` to allow access. */
   roles?: true
-  /** Renamed to `roles: true`. The preset fails with `CONTENT_CMS_OPTION_INVALID` when it is set. */
-  access?: never
   /**
    * Database that receives the Workspace history tables, and with the GitHub store only the editor sessions table.
    * Defaults to the Database named `default`, or the only one. Without a Database Definition, the tables go to the
@@ -59,7 +57,6 @@ const cmsDefaultAuthorize: ContentAuthorize = async ({ user, action }) => {
 const cms: ContentPreset<CmsPresetOptions> = defineContentPreset<CmsPresetOptions>({
   name: "cms",
   options: {
-    access: undefined,
     blob: "default",
     branch: undefined,
     database: undefined,
@@ -72,7 +69,6 @@ const cms: ContentPreset<CmsPresetOptions> = defineContentPreset<CmsPresetOption
     workspace: "content",
   },
   configure(options) {
-    if (options.access !== undefined) throw cmsErrorDiagnostics.CONTENT_CMS_OPTION_INVALID({ problem: cmsRenamedAccessProblem })
     for (const key of cmsOptionKeys) {
       const problem = cmsOptionProblem(key, Reflect.get(options, key))
       if (problem) throw cmsErrorDiagnostics.CONTENT_CMS_OPTION_INVALID({ problem: `option ${JSON.stringify(key)} ${problem}` })

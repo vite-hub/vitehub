@@ -115,7 +115,7 @@ export const blobErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
         ? `\`${path}.${key}\` is not an option of the \`${driver}\` Blob driver.`
         : `\`${path}.${key}\` is not an option of a Blob store without \`driver\`. ViteHub picks the driver from the host and would ignore it.`,
       fix: ({ drivers, driver, key }: { drivers: readonly string[], driver?: string, key: string, path: string }) => drivers.length && !driver
-        ? `Set \`driver\` to ${drivers.map(name => `"${name}"`).join(" or ")}, which reads \`${key}\`. ViteHub renamed some drivers, so replace an old driver name with one of these.`
+        ? `Set \`driver\` to ${drivers.map(name => `"${name}"`).join(" or ")}, which reads \`${key}\`.`
         : drivers.length
           ? `Remove \`${key}\`, or set \`driver\` to ${drivers.map(name => `"${name}"`).join(" or ")}, which reads it.`
           : `Remove \`${key}\`. A Blob store takes \`driver\`, \`remote\`, and the options of its driver. The top-level \`blob\` object also takes \`serve\`, \`images\`, and \`stores\`.`,
@@ -123,12 +123,8 @@ export const blobErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     // Published numbered errors.
     BLOB_R0027: withFix("Use one of the store names that the message lists, or add the store to `blob.stores` in the Vite config, for example `stores: { default: { driver: \"fs\" }, media: { driver: \"fs\" } }`."),
     BLOB_C0001: {
-      why: ({ driver, renamed }: { driver: string, renamed?: string }) => renamed
-        ? `\`blob.driver\` is ${driver}. ViteHub renamed this driver to "${renamed}", and it does not read ${driver}.`
-        : `\`blob.driver\` ${driver} is not a Blob driver.`,
-      fix: ({ renamed }: { driver: string, renamed?: string }) => renamed
-        ? `Set \`blob: { driver: "${renamed}" }\`.`
-        : "Set `blob.driver` to a supported driver, for example `\"fs\"`, `\"cloudflare\"`, `\"vercel\"`, `\"netlify-blobs\"`, `\"minio\"`, or `\"s3\"`. Check the spelling.",
+      why: ({ driver }: { driver: string }) => `\`blob.driver\` ${driver} is not a Blob driver.`,
+      fix: "Set `blob.driver` to a supported driver, for example `\"fs\"`, `\"cloudflare\"`, `\"vercel\"`, `\"netlify-blobs\"`, `\"minio\"`, or `\"s3\"`. Check the spelling.",
     },
     BLOB_C0002: withFix("Set `blob.serve.headers` to an object of header names and string values, for example `{ \"Cache-Control\": \"public, max-age=300\" }`."),
     BLOB_C0003: withFix("Make each value in `blob.serve.headers` a string, for example `\"public, max-age=300\"`. Write a number as a string."),

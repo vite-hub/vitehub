@@ -45,10 +45,6 @@ export const scheduleErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       ...dynamicError,
       fix: "Set `manual` in `defineSchedule()` to `true` or `false`. Set `timeZone` only together with `cron`, and use an IANA time zone, such as `\"Europe/Madrid\"`.",
     },
-    SCHEDULE_C0007: {
-      ...dynamicError,
-      fix: "Write `defineSchedule({ cron, handler })`.",
-    },
     SCHEDULE_R0003: {
       ...dynamicError,
       fix: "Write `cron` of `defineSchedule()` as a five-field cron string, such as `\"0 9 * * 1\"`, and `timeZone` as a string literal with an IANA name, such as `\"Europe/Madrid\"`.",

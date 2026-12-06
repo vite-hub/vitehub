@@ -222,21 +222,6 @@ async function runChannelItem<TRuntimeConfig extends AgentRuntimeConfig>(
   item: unknown,
 ): Promise<ReplayChannelItem> {
   const stableId = channelMessageRunId(run.channel, key, run)
-  const legacyPrefix = run.dryRun ? "channel-replay-dry-run" : "channel-replay"
-  const legacyId = `${legacyPrefix}:${run.channel}:${key}`
-  let legacy: Awaited<ReturnType<NonNullable<typeof run.invocations>["getByRunId"]>> | undefined
-  try {
-    legacy = !run.force ? await run.invocations?.getByRunId(legacyId, run.agentName) : undefined
-  }
-  catch (error) {
-    return { error: agentErrorMessage(error), id: stableId, key, status: "failed" }
-  }
-  if (legacy && (!legacy.channelId || legacy.channelId === run.channel)) {
-    if (!legacy.channelId && Object.keys(agentChannelOptions(run.agent)).some(channel => channel !== run.channel && legacyId.startsWith(`${legacyPrefix}:${channel}:`))) {
-      return { error: "Cannot identify the owning Channel of the legacy replay Invocation. Use force to replay this item explicitly.", id: stableId, key, status: "failed" }
-    }
-    return { id: stableId, invocationStatus: legacy.status, key, reason: "existing", status: "skipped" }
-  }
   let existing: Awaited<ReturnType<NonNullable<typeof run.invocations>["getByRunId"]>> | undefined
   try {
     existing = !run.force ? await run.invocations?.getByRunId(stableId, run.agentName) : undefined

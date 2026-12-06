@@ -188,23 +188,15 @@ function assertChannelWebhookVerification<TRuntimeConfig extends AgentRuntimeCon
 
 const webhookSecretVariableName = /^[A-Z_][A-Z0-9_]*$/i
 
-const renamedWebhookSignatures: Record<string, string> = { "github-sha256": "`signature: \"github\"`", "stripe-sha256": "`signature: \"stripe\"`" }
-
 /**
- * Webhook registrations use the names of Webhooks and Channels. An old name fails when the Channel or trigger is
- * defined, with the new name in the error, and a `secret` string must be a server variable name.
+ * A webhook `secret` string must be a server variable name, and a Stripe `tolerance` must be a duration.
  */
 export function assertWebhookRegistrationNames(owner: string, webhooks: unknown): void {
   if (!isRuntimeRecord(webhooks) && !Array.isArray(webhooks)) return
   for (const registration of Array.isArray(webhooks) ? webhooks : [webhooks]) {
     if (!isRuntimeRecord(registration)) continue
     const id = typeof registration.id === "string" && registration.id ? registration.id : owner
-    const renamed = (from: string, to: string) => agentDiagnostics.AGENT_WEBHOOK_OPTION_RENAMED({ registration: id, from, to })
-    if (Object.hasOwn(registration, "secretToken")) throw renamed("`secretToken`", "`secret`, the name of the server variable that holds the secret or a function that returns it")
     const signature = registration.signature
-    if (typeof signature === "string" && Object.hasOwn(renamedWebhookSignatures, signature)) throw renamed(`\`signature: "${signature}"\``, renamedWebhookSignatures[signature]!)
-    if (isRuntimeRecord(signature) && Object.hasOwn(signature, "preset")) throw renamed("`signature: { preset }`", "`signature: { type }`")
-    if (isRuntimeRecord(signature) && Object.hasOwn(signature, "toleranceSeconds")) throw renamed("`toleranceSeconds`", "`tolerance`, a duration such as `\"5m\"`")
     if (isRuntimeRecord(signature) && signature.type === "stripe" && signature.tolerance !== undefined) parseDuration(signature.tolerance as Duration, "signature.tolerance")
     if (typeof registration.secret === "string" && !webhookSecretVariableName.test(registration.secret)) {
       throw agentDiagnostics.AGENT_WEBHOOK_SECRET_NAME_INVALID({ registration: id })

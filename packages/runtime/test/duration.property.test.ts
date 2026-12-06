@@ -21,15 +21,13 @@ describe("parseDuration() properties", () => {
     }), propertyRuns())
   })
 
-  it("suggests a duration string that means the same time as a bare number in its legacy unit (#4962)", () => {
-    const sizes = { ms: 1, s: 1_000 } as const
-    fc.assert(fc.property(fc.nat({ max: 10_000_000 }), fc.constantFrom("ms", "s"), (amount, legacyUnit: "ms" | "s") => {
-      const error = durationError(() => parseDuration(amount as never, "delay", undefined, legacyUnit))
+  it("suggests a duration string that means the same time as a bare number of milliseconds (#4962)", () => {
+    fc.assert(fc.property(fc.nat({ max: 10_000_000 }), (amount) => {
+      const error = durationError(() => parseDuration(amount as never, "delay"))
       expect(error.code).toBe("RUNTIME_DURATION_INVALID")
-      const unitName = legacyUnit === "s" ? "seconds" : "milliseconds"
-      expect(error.fix).toEqual(expect.stringContaining(`${amount} ${unitName} is "`))
+      expect(error.fix).toEqual(expect.stringContaining(`${amount} milliseconds is "`))
       const suggestion = /is "([^"]+)"\.$/.exec(String(error.fix))?.[1]
-      expect(parseDuration(suggestion as never)).toBe(amount * sizes[legacyUnit])
+      expect(parseDuration(suggestion as never)).toBe(amount)
     }), propertyRuns())
   })
 })

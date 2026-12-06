@@ -36,9 +36,6 @@ it("types the defineSchedule helper signature", () => {
   expectTypeOf(manual.cron).toEqualTypeOf<string>()
   expectTypeOf(manual.options).toEqualTypeOf<{ manual?: boolean } | undefined>()
 
-  // @ts-expect-error the positional form was removed.
-  defineSchedule("0 9 * * *", () => {})
-
   defineSchedule({ handler: async (context) => {
     expectTypeOf(context.payload).toEqualTypeOf<unknown>()
   } })

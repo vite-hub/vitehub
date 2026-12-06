@@ -10,8 +10,6 @@ function createSandboxTaskDefinition<THandler extends (...args: any[]) => any>(
   functionName: 'defineSandboxTask',
   input: SandboxTaskDefinitionInput<Parameters<THandler>[0], Awaited<ReturnType<THandler>>> & { handler: THandler },
 ): SandboxTaskDefinitionFromHandler<THandler> {
-  if (input instanceof Object && Object.hasOwn(input, 'run'))
-    throw sandboxTaskErrorDiagnostics.SANDBOX_TASK_C0014({ message: `[vitehub] \`${functionName}({ run })\` was renamed. Pass the Sandbox handler as \`handler\`: \`${functionName}({ handler })\`.` })
   const validated = validateDefinitionOptions<SandboxTaskDefinitionInput>(functionName, input, {
     allowedKeys: ['handler', 'timeout', 'env', 'transfer', 'project'],
     invalidKeysMessage: 'supports only portable Sandbox options (handler, timeout, env, transfer, project)',

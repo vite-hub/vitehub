@@ -265,9 +265,6 @@ For each Invocation, the Driver adds to the Sandbox:
 
 ViteHub rejects the Invocation when a declared Home file uses a path that the Driver writes.
 
-> [!WARNING]
-> Breaking change: the Driver no longer writes Skills to all three of `.agents/skills`, `.codex/skills`, and `.claude/skills`. A Codex Sandbox has them only in `$HOME/.agents/skills`, and a Claude Code Sandbox only in `$HOME/.claude/skills`. Outside a Sandbox, the Driver keeps Skills in a private folder outside the checkout. See [Give the provider its Skills](/docs/agents/agent-drivers#give-the-provider-its-skills).
-
 A session lasts one Invocation, so the provider does not resume its session next time. Send the context it needs in the prompt, Home files, or the checkout.
 
 ## Choose a runtime

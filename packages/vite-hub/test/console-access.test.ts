@@ -108,21 +108,6 @@ describe("Console access policies", () => {
     }
   })
 
-  it.each([
-    { option: { auth: "token" }, fix: "Signed calls are the default now. Remove console.auth, or set console: true." },
-    { option: { auth: "app" }, fix: "Apps do not sign people in to the Console. Set console: true" },
-    { option: { auth: { provider: "github", allowedEmails: ["ada@example.com"] } }, fix: "People sign in to the ViteHub Console at https://console.vitehub.dev" },
-    { option: { auth: { provider: "cloudflare-access" } }, fix: "was removed" },
-    { option: { auth: {} }, fix: "was removed" },
-    { option: { origins: ["https://console.vitehub.dev"] }, fix: "console.origins was removed. Apps take no Console calls from browsers." },
-    { option: { mcp: { resource: "https://app.example.com/_vitehub/mcp" } }, fix: "console.mcp was removed. Apps do not serve a Console MCP at /_vitehub/mcp. Agents use the ViteHub MCP of the Console at https://console.vitehub.dev/mcp." },
-    { option: { mcpClient: true }, fix: "console.mcpClient was removed. Apps do not run an MCP client." },
-    { option: { signInPage: "/sign-in" }, fix: "console.signInPage was removed." },
-    { option: { embed: true }, fix: "console.embed was removed." },
-  ])("refuses the removed option $option with its fix", ({ option, fix }) => {
-    expect(() => resolveConsoleOptions(option)).toThrow(expect.objectContaining({ code: "VITE_HUB_B0020", message: expect.stringContaining(fix) }))
-  })
-
   it("refuses an unknown console.auth value", () => {
     expect(() => resolveConsoleOptions({ auth: "public" })).toThrow(expect.objectContaining({ code: "VITE_HUB_B0004" }))
     expect(() => resolveConsoleOptions("yes")).toThrow(expect.objectContaining({ code: "VITE_HUB_B0004" }))

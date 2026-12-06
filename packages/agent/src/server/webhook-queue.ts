@@ -270,16 +270,6 @@ export function isJsonSafe(value: unknown, seen = new Set<object>()): boolean {
   return safe
 }
 
-function migratePersistedForgeContext(input: Record<string, unknown>): Record<string, unknown> {
-  const context = input.context
-  if (!isRuntimeRecord(context)) return input
-  const forge = context.forge || context.codeHost
-  const pullRequest = isRuntimeRecord(context.pullRequest)
-    ? { ...context.pullRequest, ...(!context.pullRequest.forge && context.pullRequest.host ? { forge: context.pullRequest.host } : {}) }
-    : context.pullRequest
-  return { ...input, context: { ...context, ...(forge ? { forge } : {}), ...(pullRequest ? { pullRequest } : {}) } }
-}
-
 export function persistedWebhookInvocation(invocation: { agent?: AgentInput; input: AgentRunInput; run?: unknown; task?: string; requiresPrepare?: boolean }, rehydrate = false): { agentName?: string; input: Record<string, unknown>; run?: unknown; task?: string; requiresPrepare?: true } {
   const input = Object.fromEntries(Object.entries(invocation.input).filter(([key]) => key !== "abortSignal"))
   if (rehydrate && invocation.input.context) {
@@ -287,7 +277,7 @@ export function persistedWebhookInvocation(invocation: { agent?: AgentInput; inp
   }
   return {
     ...(invocation.agent ? { agentName: taskAgentIdentity(invocation.agent).name } : {}),
-    input: migratePersistedForgeContext(input),
+    input,
     ...(invocation.run ? { run: invocation.run } : {}),
     ...(invocation.task !== undefined ? { task: invocation.task } : {}),
     ...(invocation.requiresPrepare ? { requiresPrepare: true as const } : {}),
@@ -978,9 +968,6 @@ export async function executeQueuedWebhookDelivery(
     }
     // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.
     let invocation = delivery.invocation as PersistedInvocation | undefined
-    if (invocation?.input) {
-      invocation = { ...invocation, input: migratePersistedForgeContext(invocation.input as Record<string, unknown>) as AgentRunInput }
-    }
     const replayMatch = await Promise.race([runWithRuntimeCloudflareEnv(context, async () => {
       const match = await findAgentWebhookRegistration(agent, context, request, delivery.webhookId)
       if (match?.registration.channelId) {

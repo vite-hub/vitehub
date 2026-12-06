@@ -867,9 +867,6 @@ export default {
   it.each([
     [["--host"], "Option --host requires a value."],
     [["--host="], "Option --host requires a value."],
-    [["--provider", "cloudflare"], "Option --provider is now --host.\nfix: run `vitehub provision run --host cloudflare`."],
-    [["--provider=vercel"], "Option --provider is now --host.\nfix: run `vitehub provision run --host vercel`."],
-    [["--provider"], "Option --provider is now --host.\nfix: run `vitehub provision run --host <cloudflare|vercel>`."],
     [["--host", "cloudflare", "unexpected"], "Unknown provision argument: unexpected"],
   ])("rejects invalid provision arguments", async (args, message) => {
     const stderr = stream()

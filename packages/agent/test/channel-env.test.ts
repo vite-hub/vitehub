@@ -1164,13 +1164,13 @@ describe("built-in Channel discovery", () => {
 })
 
 describe("Telegram adapter Env requirements", () => {
-  it.each(["vite-hub/channels/adapters", "vite-hub/agent/channels"])("discovers the required token in source that imports %s", async (importPath) => {
+  it("discovers the required token in source that imports vite-hub/channels/adapters", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-channel-env-"))
     try {
       await mkdir(join(root, "server", "agents"), { recursive: true })
       await writeFile(join(root, "server", "agents", "support.ts"), `
         import { defineAgent } from "vite-hub/agent"
-        import { telegram } from "${importPath}"
+        import { telegram } from "vite-hub/channels/adapters"
         export default defineAgent({ channels: { telegram: telegram({ mode: "webhook" }) } })
       `)
       expect(discoverAgentChannelEnv({ rootDir: root }).telegram?.botToken?.required).toBe(true)

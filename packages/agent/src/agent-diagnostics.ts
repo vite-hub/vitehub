@@ -11,7 +11,6 @@ const agentTypeDiagnosticCodes = new Set([
   "AGENT_R1042",
   "AGENT_R1043",
   "AGENT_R1044",
-  "AGENT_WEBHOOK_OPTION_RENAMED",
   "AGENT_WEBHOOK_SECRET_NAME_INVALID",
   "AGENT_STORAGE_PREFIX_INVALID",
   "AGENT_STORAGE_PREFIX_OUTSIDE",
@@ -454,7 +453,6 @@ const agentTypeDiagnosticCodes = new Set([
   "AGENT_INVOCATIONS_DATABASE_WITHOUT_STORE",
   "AGENT_INVOCATIONS_POSTGRES_DRIVER_MISSING",
   "AGENT_INVOCATIONS_POSTGRES_DRIVER_UNSUPPORTED",
-  "AGENT_MCP_BEARER_TOKEN_RENAMED",
   "AGENT_MCP_RETRIES_INVALID",
   "AGENT_MCP_TOOLS_LIST_INVALID",
   "AGENT_OBSERVABILITY_INSTALLED",
@@ -3885,10 +3883,6 @@ const agentDiagnosticHandles = defineDiagnostics({
       ...dynamicError,
       fix: "Run the Agent in the ViteHub server, so the default journal knows the project root, or set agent.invocations to false.",
     },
-    AGENT_R1032: {
-      ...dynamicError,
-      fix: "Rename VITEHUB_CONSOLE_DATABASE_URL to VITEHUB_AGENT_INVOCATIONS_DATABASE_URL, and its token to VITEHUB_AGENT_INVOCATIONS_DATABASE_AUTH_TOKEN.",
-    },
     AGENT_R1033: {
       ...dynamicError,
       fix: "Call getAgentInvocations() in the ViteHub server of an app with Agents, and do not set agent.invocations to false.",
@@ -4610,10 +4604,6 @@ const agentDiagnosticHandles = defineDiagnostics({
       why: "maxRetries must be a non-negative integer",
       fix: "Set `maxRetries` of the model call settings to an integer of 0 or more.",
     },
-    AGENT_MCP_BEARER_TOKEN_RENAMED: {
-      why: "[vitehub] driver.env sets T3_MCP_BEARER_TOKEN. Codex now reads the token of the ViteHub tools MCP server from VITEHUB_MCP_BEARER_TOKEN, so the old variable has no effect.",
-      fix: "Remove `T3_MCP_BEARER_TOKEN` from `driver.env`. ViteHub sets `VITEHUB_MCP_BEARER_TOKEN`. Update any `launch` wrapper that hard-codes the old name to forward the new one. A wrapper that forwards `requiredEnvironment` needs no change.",
-    },
     AGENT_MCP_RETRIES_INVALID: {
       why: "[vitehub] callMcpTool({ retries }) must be a non-negative integer.",
       fix: "Set `retries` in the `callMcpTool()` options to an integer of 0 or more.",
@@ -4868,14 +4858,6 @@ const agentDiagnosticHandles = defineDiagnostics({
       why: ({ key }: { key: string }) => `[vitehub] Channel State lock "${key}" expired before its writes were committed.`,
       fix: "The webhook delivery retries by itself. If it repeats, make the trigger work that holds the Channel State lock shorter than its `ttlMs`.",
     },
-    AGENT_STATE_MIGRATE_ARGUMENT_INVALID: {
-      why: ({ reason }: { reason: string }) => `vitehub agent state migrate: ${reason}`,
-      fix: "Run `vitehub agent state migrate --agent <name> --channel <adapter> --url <libsql-url>`, check the moves it prints, then add `--apply`.",
-    },
-    AGENT_STATE_MIGRATE_DATABASE_MISSING: {
-      why: ({ path }: { path: string }) => `No Agent State database exists at ${path}. vitehub agent state migrate does not create one.`,
-      fix: "Pass `--url` with the `file:` URL or path of the Agent State database that the app used, such as the `url` of the old `messages.state`.",
-    },
     AGENT_STATE_POSTGRES_DRIVER_UNSUPPORTED: {
       why: ({ database }: { database: string }) => `[vitehub] The Postgres Database "${database}" uses a client that Agent State cannot use. Agent State runs on postgres.js, a node-postgres Pool, and PGlite.`,
       fix: "Run the Database on the default postgres.js driver, `driver: \"node-postgres\"`, or `driver: \"pglite\"`, or keep Agent State in libSQL with VITEHUB_AGENT_STATE_URL.",
@@ -4963,10 +4945,6 @@ const agentDiagnosticHandles = defineDiagnostics({
     AGENT_WEBHOOK_HANDLED_RETRY: {
       why: ({ phase, status, reason }: { phase: "delivery" | "rehydration", status: number, reason: string | undefined }) => `[vitehub] Handled webhook ${phase} returned HTTP ${status}${reason ? ` (${reason})` : ""}.`,
       fix: "The webhook queue retries the delivery. Check the trigger handler that answered with 5xx, and answer with 2xx or 4xx to stop the retries.",
-    },
-    AGENT_WEBHOOK_OPTION_RENAMED: {
-      why: ({ registration, from, to }: { registration: string, from: string, to: string }) => `[vitehub] Webhook registration "${registration}" sets ${from}, which is now ${to}.`,
-      fix: "Use the names of Webhooks and Channels: `secret` names the server variable that holds the secret, and `signature` is `\"bearer\"`, `\"github\"`, `\"stripe\"`, `{ type: \"hmac-sha256\" }`, `{ type: \"stripe\", tolerance: \"5m\" }`, or `{ verify }`.",
     },
     AGENT_WEBHOOK_REHYDRATION_CHANGED: {
       why: ({ kind, resolved, expected }: { kind: "Agent" | "task", resolved: string, expected: string }) => `[vitehub] Persisted webhook delivery resolved ${kind} "${resolved}" instead of "${expected}".`,

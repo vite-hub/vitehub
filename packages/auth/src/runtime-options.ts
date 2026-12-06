@@ -28,7 +28,7 @@ import { authErrorDiagnostics } from "./error-diagnostics.ts"
 import { normalizeAuthBasePath } from "./shared.ts"
 import { optionsKey } from "./options-key.ts"
 import { authCloudflareEnv } from "./request.ts"
-import { assertNoRuntimeOption, validateAuthAccessPolicy, validateAuthAccessRouteRoles, validateAuthComponents } from "./definition.ts"
+import { validateAuthAccessPolicy, validateAuthAccessRouteRoles, validateAuthComponents } from "./definition.ts"
 import { createAccessPolicyPlugin } from "./access-policy.ts"
 import { createDeleteAccount, validateDeleteAccount } from "./delete-account.ts"
 import { assertMembersSessionStore, createMembersGate, readMembers, withMemberScopes } from "./members.ts"
@@ -258,7 +258,6 @@ export function resolveAuthOptions(
       // SAFETY: `callback` is true only when definition.options is the AuthDefinitionResolver branch.
       ? (definition.options as AuthDefinitionResolver)(context)
       : definition.options) as AuthRuntimeOptions & Record<string, unknown>
-    if (callback) assertNoRuntimeOption(declared)
     return { declared, trusted: trustsProxyHeaders(declared) }
   }
   let resolved = resolveAt(clientUrlOrigin)

@@ -126,7 +126,7 @@ function lineAt(content: string, index: number): number {
 function isStarter(starter: FeatureStarter, path: string, content: string): boolean {
   const parts = path.replace(/\.[^./]+$/u, "").split("/")
   const name = [parts.at(-1), parts.at(-2), "default"].find(candidate => candidate && starter.file(candidate) === path)
-  return name !== undefined && [starter.template, ...starter.previousTemplates ?? []].some(template => template(name) === content)
+  return name !== undefined && starter.template(name) === content
 }
 
 function optionPrerequisites(id: FeatureId, value: JsonValue | undefined, unknown: boolean): FeatureId[] {

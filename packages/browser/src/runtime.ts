@@ -219,11 +219,7 @@ function isViewportSize(value: unknown): boolean {
  * Defines a Browser task from one object: `defineBrowser({ handler, viewport, userAgent })`. The handler receives
  * `(input, { browser })`. `viewport` and `userAgent` apply to each page that `browser.open()` opens.
  */
-export function defineBrowser<TInput = unknown, TResult = unknown>(definition: BrowserDefinition<TInput, TResult>): BrowserDefinition<TInput, TResult>
-export function defineBrowser<TInput = unknown, TResult = unknown>(definition: BrowserDefinition<TInput, TResult>, ...removed: unknown[]): BrowserDefinition<TInput, TResult> {
-  if (typeof definition === "function" || removed.length) {
-    throw invalidDefinition("`defineBrowser(handler)` was removed.")
-  }
+export function defineBrowser<TInput = unknown, TResult = unknown>(definition: BrowserDefinition<TInput, TResult>): BrowserDefinition<TInput, TResult> {
   if (!isRecord(definition)) throw invalidDefinition("`defineBrowser()` expects one object with `handler`.")
   const unknownKey = Object.keys(definition).find(key => !browserDefinitionKeys.has(key))
   if (unknownKey) throw invalidDefinition(`\`defineBrowser()\` does not support the "${unknownKey}" option.`)

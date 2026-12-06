@@ -27,7 +27,7 @@ import type { Plugin as EsbuildPlugin } from "esbuild"
 import { normalizeWorkflowOptions } from "../config.ts"
 import { discoverWorkflowDefinitions } from "../discovery.ts"
 import { readWorkflowStepOptions } from "./step-options.ts"
-import { createCloudflareWorkflowBindings, getCloudflareWorkflowClassName, getLegacyCloudflareWorkflowClassName } from "../integrations/cloudflare.ts"
+import { createCloudflareWorkflowBindings, getCloudflareWorkflowClassName } from "../integrations/cloudflare.ts"
 import { cloudflareConcurrencyBinding, cloudflareConcurrencyClassName, cloudflareConcurrencyMigrationTag } from "../runtime/cloudflare-concurrency-counter.ts"
 import { generatedNativeEntryKey, generatedNativeRootStepKey, vercelNativeRegistryKey, workflowStartAtKey } from "../runtime/delay.ts"
 
@@ -1025,40 +1025,20 @@ function mergeCloudflareWorkersExternal(external: unknown): unknown {
   return external
 }
 
-function getUniqueLegacyCloudflareWorkflowAliases(definitions: DiscoveredWorkflowDefinition[]): Map<string, string> {
-  const counts = new Map<string, number>()
-  for (const definition of definitions) {
-    const alias = getLegacyCloudflareWorkflowClassName(definition.name)
-    counts.set(alias, (counts.get(alias) || 0) + 1)
-  }
-  const aliases = new Map<string, string>()
-  for (const definition of definitions) {
-    const alias = getLegacyCloudflareWorkflowClassName(definition.name)
-    if (counts.get(alias) === 1) aliases.set(definition.name, alias)
-  }
-  return aliases
-}
-
-function renderCloudflareWorkflowEntrypoint(
-  definition: DiscoveredWorkflowDefinition,
-  legacyAliases: ReadonlyMap<string, string>,
-): string {
+function renderCloudflareWorkflowEntrypoint(definition: DiscoveredWorkflowDefinition): string {
   const className = getCloudflareWorkflowClassName(definition.name)
-  const legacyClassName = legacyAliases.get(definition.name)
   return [
     `export class ${className} extends WorkflowEntrypoint {`,
     "  async run(event, step) {",
     `    return await runViteHubWorkflowDefinition(${JSON.stringify(definition.name)}, this.env || {}, event, step)`,
     "  }",
     "}",
-    ...(legacyClassName ? [`export { ${className} as ${legacyClassName} }`] : []),
     "",
   ].join("\n")
 }
 
 function createCloudflareWorkflowNitroPlugin(entryFile: string, definitions: DiscoveredWorkflowDefinition[], concurrency = false): VitePlugin {
   const moduleId = "virtual:vitehub-workflow-cloudflare-exports"
-  const legacyAliases = getUniqueLegacyCloudflareWorkflowAliases(definitions)
   const resolvedModuleId = `\0${moduleId}`
   const fileName = "workflow-cloudflare-exports.mjs"
   return {
@@ -1084,16 +1064,13 @@ function createCloudflareWorkflowNitroPlugin(entryFile: string, definitions: Dis
           "installViteHubWorkflowRuntime()",
           "",
           ...(concurrency ? [`export { ${cloudflareConcurrencyClassName} } from ${JSON.stringify(workflowRuntimeModule("cloudflare-concurrency"))}`, ""] : []),
-          ...definitions.map(definition => renderCloudflareWorkflowEntrypoint(definition, legacyAliases)),
+          ...definitions.map(definition => renderCloudflareWorkflowEntrypoint(definition)),
         ].join("\n")
       },
     },
     renderChunk(code, chunk) {
       if (!chunk.isEntry || (chunk.fileName !== "index.mjs" && chunk.fileName !== "index.js")) return null
-      const classes = definitions.flatMap(definition => [
-        getCloudflareWorkflowClassName(definition.name),
-        ...(legacyAliases.get(definition.name) ? [legacyAliases.get(definition.name)!] : []),
-      ]).concat(concurrency ? [cloudflareConcurrencyClassName] : []).join(", ")
+      const classes = definitions.map(definition => getCloudflareWorkflowClassName(definition.name)).concat(concurrency ? [cloudflareConcurrencyClassName] : []).join(", ")
       return { code: `${code}\nexport { ${classes} } from './${fileName}'\n`, map: null }
     },
   }
@@ -1474,13 +1451,12 @@ function createWorkflowRegistryIndexContents(definitions: DiscoveredWorkflowDefi
 }
 
 function renderCloudflareWorkerWrapper(definitions: DiscoveredWorkflowDefinition[]) {
-  const legacyAliases = getUniqueLegacyCloudflareWorkflowAliases(definitions)
   return [
     definitions.length ? `import { WorkflowEntrypoint, waitUntil as viteHubWaitUntil } from "cloudflare:workers"` : `import { waitUntil as viteHubWaitUntil } from "cloudflare:workers"`,
     cloudflareWorkflowWrapperImport,
     ...(usesCloudflareConcurrency(definitions) ? [`export { ${cloudflareConcurrencyClassName} } from "./worker.mjs"`] : []),
     "",
-    ...definitions.map(definition => renderCloudflareWorkflowEntrypoint(definition, legacyAliases)),
+    ...definitions.map(definition => renderCloudflareWorkflowEntrypoint(definition)),
     "const viteHubWorker = {",
     "  async fetch(request, env, context) {",
     "    const waitUntil = typeof viteHubWaitUntil === \"function\" ? viteHubWaitUntil : context?.waitUntil?.bind(context)",

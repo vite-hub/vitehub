@@ -46,7 +46,6 @@ export interface PlaygroundTemplate {
   files: TutorialFiles
   /**
    * The files that are not valid UTF-8, such as model weights. The page module of a `playground` page carries them.
-   * `#build/playground-templates.mjs` leaves them out.
    */
   assets?: TutorialAssets
   /** The slug of the snapshot that this template mounts. Templates with the same dependencies share one. */

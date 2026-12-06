@@ -117,12 +117,7 @@
       "import": "./dist/vite.js",
       "default": "./dist/vite.js"
     },
-    "./package.json": "./package.json",
-    "./runtime/cloudflare-env": {
-      "types": "./dist/runtime/state.d.ts",
-      "import": "./dist/runtime/state.js",
-      "default": "./dist/runtime/state.js"
-    }
+    "./package.json": "./package.json"
   },
   "scripts": {
     "build": "vp pack",

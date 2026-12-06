@@ -381,7 +381,6 @@ describe("resolveAuthViteConfig", () => {
   it.each([
     ["signIn: signInPage", "AUTH_C0028"],
     ["signIn: 'login'", "AUTH_C0028"],
-    ["signIn: { provider: 'github', callbackURL: '/app' }", "AUTH_SIGN_IN_CALLBACK_URL_MOVED"],
     ["afterSignIn: '//evil.example'", "AUTH_AFTER_SIGN_IN_INVALID"],
   ])("rejects access.%s", async (value, code) => {
     const rootDir = await createTempProject()
@@ -656,20 +655,6 @@ describe("resolveAuthViteConfig", () => {
       `export default defineAuth(${options})`,
     ])
     expect(() => resolveAuthViteConfig(undefined, rootDir)).toThrow(/statically invariant Database/)
-  })
-
-  it.each([
-    "{ database: authDatabase(), runtime: { database: authDatabase('other') } }",
-    "{ advanced: { cookiePrefix: 'acme' }, runtime: () => ({ advanced: { trustedProxyHeaders: true } }) }",
-    "() => ({ runtime: { secret: 'secret' } })",
-  ])("rejects the removed runtime option at build time: %s", async (options) => {
-    const rootDir = await createTempProject()
-    await writeAuthSource(rootDir, "server/auth.ts", [
-      "import { defineAuth } from 'vite-hub/auth'",
-      "import { authDatabase } from 'vite-hub/auth/database'",
-      `export default defineAuth(${options})`,
-    ])
-    expect(() => resolveAuthViteConfig(undefined, rootDir)).toThrow(expect.objectContaining({ code: "AUTH_C0039" }))
   })
 
   it("uses the last duplicate database property when it owns the tables", async () => {

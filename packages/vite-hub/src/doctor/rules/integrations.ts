@@ -269,11 +269,8 @@ export const rateLimitCapabilityLimiter: DoctorRule = createRule({
         const options = unwrap(callArguments(node)[0])
         if (!isNodeType(options, "ObjectExpression") || objectProperties(options).some(property => property.type === "SpreadElement")) return
         if (objectProperty(options, "limiter")) return
-        const inline = ["limit", "window", "store"].filter(name => objectProperty(options, name))
         ctx.report(diagnostics.VHUB0029({
-          why: inline.length
-            ? `\`rateLimit()\` no longer accepts the inline \`${inline.join("`, `")}\` options. Without \`limiter\`, the Capability throws \`AGENT_R0162\` on the first Invocation.`
-            : "`rateLimit()` needs a `limiter`. Without it, the Capability throws `AGENT_R0162` on the first Invocation.",
+          why: "`rateLimit()` needs a `limiter`. Without it, the Capability throws `AGENT_R0162` on the first Invocation.",
           fix: "Pass a Rate Limiter: `rateLimit({ limiter: createRateLimiter({ driver: memoryRateLimitDriver(), limit: 20, window: \"1m\" }) })`, with `createRateLimiter` from `vite-hub/rate-limit` and `memoryRateLimitDriver` from `vite-hub/rate-limit/drivers/memory`.",
         }), { range: ctx.range(node) })
       },
@@ -495,137 +492,6 @@ export const noNuxtHubLeftovers: DoctorRule = createRule({
   },
 })
 
-
-const removedPaths = new Map([
-  ["vite-hub/box", { replacement: "vite-hub/sandbox", note: "Box was renamed to Sandbox." }],
-  ["vite-hub/sandbox-task", { replacement: "vite-hub/sandbox/task", note: "Sandbox Task moved into the Sandbox package." }],
-  ["@vite-hub/sandbox-task", { replacement: "@vite-hub/sandbox/task", note: "Sandbox Task moved into the Sandbox package." }],
-  ["vite-hub/content/presets/cms", { replacement: "vite-hub/cms", note: "The CMS has its own package." }],
-  ["@vite-hub/content/presets/cms", { replacement: "@vite-hub/cms", note: "The CMS has its own package." }],
-  ["vite-hub/schedule/runtime/driver", { replacement: "`startSchedule()` from `vite-hub/schedule`, with a Definition without `cron` in `server/schedules/`", note: "Runtime Schedules are started with `startSchedule()`." }],
-  ["vite-hub/database/drizzle", { replacement: "vite-hub/database", note: "`db`, `schema`, `useDatabase`, and `chunkParameters` moved to the Database root." }],
-  ["@vite-hub/database/drizzle", { replacement: "@vite-hub/database", note: "`db`, `schema`, `useDatabase`, and `chunkParameters` moved to the Database root." }],
-  ["vite-hub/email/server", { replacement: "vite-hub/email", note: "`email` moved to the Email root." }],
-  ["@vite-hub/email/server", { replacement: "@vite-hub/email", note: "`email` moved to the Email root." }],
-  ["vite-hub/agent/observability", { replacement: "vite-hub/observability", note: "`useObservability()` has its own entry." }],
-  ["#vitehub/env/server", { replacement: "vite-hub/env", note: "`useServerEnv()` and the other Server Env helpers moved to the Env root." }],
-  ...oneEntryPerConcept(),
-])
-
-function oneEntryPerConcept(): [string, { replacement: string, note: string }][] {
-  const moves: [string, string][] = [
-    ...["file", "files", "github", "glob", "markdown"].map((name): [string, string] => [`source/${name}`, "source"]),
-    ...["presets", "provider", "schema", "secret"].map((name): [string, string] => [`env/${name}`, "env"]),
-    ["env/auth", "env/bridge"],
-    ["env/http", "env/bridge"],
-    ["blob/content-type", "blob"],
-    ["blob/ensure", "blob"],
-    ["blob/reference", "blob"],
-    ["browser/actions", "browser"],
-    ["connections/http", "connections"],
-  ]
-  const note = "Each concept has one entry."
-  return [
-    ...moves.flatMap(([from, to]): [string, { replacement: string, note: string }][] => [
-      [`vite-hub/${from}`, { replacement: `vite-hub/${to}`, note }],
-      [`@vite-hub/${from}`, { replacement: `@vite-hub/${to}`, note }],
-    ]),
-    ["vite-hub/task", { replacement: "nitro/task", note: "`vite-hub/task` only re-exported Nitro's task API. Import `defineTask` and `runTask` from `nitro/task`, and the types from `nitro/types`." }],
-  ]
-}
-
-const renamedExports: { modules: (module: string) => boolean, renames: Map<string, string> }[] = [
-  {
-    modules: module => module === "ui" || module.startsWith("ui/"),
-    renames: new Map([
-      ["AgentChat", "Chat"],
-      ["AgentChatMessage", "ChatMessage"],
-      ["AgentChatPrompt", "PromptInput"],
-      ["AgentSession", "ChatSession"],
-      ["AgentMarkdown", "Markdown"],
-      ["AgentCodeView", "CodeView"],
-      ["AgentFile", "FileView"],
-      ["AgentFileDiff", "FileDiff"],
-      ["AgentMultiFileDiff", "MultiFileDiff"],
-      ["AgentPatchDiff", "PatchDiff"],
-      ["AgentUnresolvedFile", "UnresolvedFile"],
-      ["AgentFileTree", "FileTree"],
-      ["AgentToolList", "ToolList"],
-      ["AgentTrace", "TraceRun"],
-      ["useAgentFileTree", "useFileTree"],
-      ["useAgentFileTreeSelection", "useFileTreeSelection"],
-    ]),
-  },
-  {
-    modules: module => module === "agent/capabilities",
-    renames: new Map([["cost", "usage"]]),
-  },
-  {
-    modules: module => module === "schedule" || module === "schedule/runtime",
-    renames: new Map([["defineScheduleTarget", "defineSchedule"], ["schedules", "startSchedule"]]),
-  },
-]
-
-export const noRemovedApis: DoctorRule = createRule({
-  meta: {
-    id: "vitehub/no-removed-apis",
-    title: "Replace removed ViteHub APIs",
-    category: "correctness",
-    severity: "error",
-    requires: { script: true },
-  },
-  create(ctx) {
-    const r = resolver(ctx)
-    return {
-      ...moduleSourceVisitors((node, source) => {
-        const removed = removedPaths.get(source.specifier)
-        if (removed) {
-          ctx.report(diagnostics.VHUB0033({
-            why: `\`${source.specifier}\` no longer exists. ${removed.note}`,
-            fix: `Use ${removed.replacement.includes("`") ? removed.replacement : `\`${removed.replacement}\``}.`,
-          }), { range: ctx.range(node) })
-          return
-        }
-        const module = vitehubModule(source.specifier)
-        const table = module ? renamedExports.find(entry => entry.modules(module)) : undefined
-        if (table && isNodeType(node, "ImportDeclaration") && Array.isArray(node.specifiers)) {
-          for (const specifier of node.specifiers) {
-            const imported = isNode(specifier) && isIdentifier(specifier.imported) ? specifier.imported.name : undefined
-            const replacement = imported && table.renames.get(imported)
-            if (!replacement || !isNode(specifier)) continue
-            ctx.report(diagnostics.VHUB0033({
-              why: `\`${source.specifier}\` no longer exports \`${imported}\`. It was renamed to \`${replacement}\`.`,
-              fix: `Import \`${replacement}\` from \`${source.specifier}\`.`,
-            }), { range: ctx.range(specifier) })
-          }
-        }
-      }),
-      CallExpression(node) {
-        const options = callArguments(node)[0]
-        if (calls(r, node, ["agent/capabilities"], "gmail")) {
-          const mode = objectProperty(options, "mode")
-          if (mode) {
-            ctx.report(diagnostics.VHUB0033({
-              why: "`gmail()` no longer reads `mode`. ViteHub ignores it, so the Agent gets only the default `search` and `read` tools.",
-              fix: "Use `operations`, for example `gmail({ operations: [\"search\", \"read\", \"draft\"] })`, and allow `gmail.users.drafts.create` in the Connection rules.",
-            }), { range: ctx.range(mode) })
-          }
-        }
-        else if (calls(r, node, ["content", "content/collections"], "documents")) {
-          const route = objectProperty(options, "route")
-          if (route) {
-            ctx.report(diagnostics.VHUB0033({
-              why: "`documents()` no longer reads `route`. ViteHub ignores it, so document URLs, the sitemap, and `resolve()` fall back to the document id.",
-              fix: "Rename `route` to `url`.",
-            }), { range: ctx.range(route) })
-          }
-        }
-      },
-    }
-  },
-})
-
-
 export const markdownFilePath: DoctorRule = createRule({
   meta: {
     id: "vitehub/markdown-file-path",
@@ -728,7 +594,6 @@ export const rules: DoctorRule[] = [
   noOwnerPlugins,
   validViteHubOptions,
   noNuxtHubLeftovers,
-  noRemovedApis,
   markdownFilePath,
   commentsEntry,
 ]

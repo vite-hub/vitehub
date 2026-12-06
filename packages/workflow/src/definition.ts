@@ -19,11 +19,7 @@ const workflowDefinitionKeys: ReadonlySet<string> = new Set(["concurrency", "han
  * })
  * ```
  */
-export function defineWorkflow<TPayload = undefined, TResult = unknown>(definition: WorkflowDefinition<TPayload, TResult>, ...removed: unknown[]): WorkflowDefinition<TPayload, TResult> {
-  if (typeof definition === "string" || typeof definition === "function" || removed.length) {
-    throw workflowErrorDiagnostics.WORKFLOW_C0015({ message: "`defineWorkflow(name, handler, options)` was removed. The file path is the Workflow name. Pass one object: `defineWorkflow({ handler, ...options })`." })
-  }
-
+export function defineWorkflow<TPayload = undefined, TResult = unknown>(definition: WorkflowDefinition<TPayload, TResult>): WorkflowDefinition<TPayload, TResult> {
   if (!isRecord(definition)) {
     throw workflowErrorDiagnostics.WORKFLOW_C0015({ message: "`defineWorkflow()` expects one object with `handler`." })
   }

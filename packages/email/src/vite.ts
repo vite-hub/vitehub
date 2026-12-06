@@ -173,8 +173,6 @@ function renderResolvedOptions(value: unknown, reference: string): string {
   ).join(", ")} }`
 }
 
-const renamedEmailDrivers = new Map([["cloudflare-email", "cloudflare"]])
-
 function isDriverModulePath(driver: unknown): driver is EmailDriverModulePath {
   return typeof driver === "string" && (driver.startsWith("./") || driver.startsWith("../"))
 }
@@ -213,7 +211,7 @@ function relativeImport(from: string, to: string): string {
 
 function resolveDriverImport(driver: string): string {
   if (driver !== "resend" && driver !== "smtp" && driver !== "cloudflare" && driver !== "log") {
-    throw emailErrorDiagnostics.EMAIL_UNKNOWN_DRIVER({ driver: JSON.stringify(driver) ?? String(driver), renamed: renamedEmailDrivers.get(String(driver)) })
+    throw emailErrorDiagnostics.EMAIL_UNKNOWN_DRIVER({ driver: JSON.stringify(driver) ?? String(driver) })
   }
   const extension = import.meta.url.endsWith(".ts") ? "ts" : "js"
   return fileURLToPath(new URL(`./drivers/${driver}.${extension}`, import.meta.url))
@@ -262,9 +260,6 @@ function resolveOutboxOptions(value: unknown): ResolvedEmailOutboxOptions | unde
   if (value === false) return
   if (value !== undefined && !isRecord(value)) {
     throw emailErrorDiagnostics.EMAIL_INVALID_OUTBOX({ problem: "type" })
-  }
-  if (value && "deliver" in value) {
-    throw emailErrorDiagnostics.EMAIL_INVALID_OUTBOX({ problem: "deliver" })
   }
   const limit = value?.limit ?? 50
   if (!v.is(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(1000)), limit)) {

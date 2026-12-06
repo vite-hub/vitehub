@@ -12,7 +12,7 @@ import { runScheduleFrom } from "../src/runtime/execute.ts"
 import { readScheduleConsoleRecords } from "../src/runtime/console.ts"
 import { installProcessScheduleRuntime } from "../src/runtime/process.ts"
 import { resetScheduleRuntime, setScheduleRunStore } from "../src/runtime/state.ts"
-import { createKVScheduleRunStore, createMemoryScheduleRunStore, joinKey } from "../src/runtime/store.ts"
+import { createKVScheduleRunStore, createMemoryScheduleRunStore } from "../src/runtime/store.ts"
 
 import type { ProcessScheduleEntry, ProcessWakeContext, ProcessWakeDriver, ProcessWakeDriverOptions } from "../src/internal/process-wake-runtime.ts"
 import type { ScheduleDefinition } from "../src/types.ts"
@@ -69,41 +69,6 @@ describe("Process Schedule Runtime", () => {
       await storage.dispose()
       await rm(base, { recursive: true, force: true })
     }
-  })
-
-  it("recovers a retained run and attempt without legacy indexes", async () => {
-    const data = new Map<string, unknown>()
-    const scheduleRunStore = createKVScheduleRunStore({ kvStore: {
-      delete: key => data.delete(key),
-      get: <T,>(key: string) => data.get(key) as T | undefined,
-      has: key => data.has(key),
-      keys: (base = "") => [...data.keys()].filter(key => key.startsWith(base)),
-      set: (key, value) => { data.set(key, value) },
-    } })
-    const at = "2026-07-11T09:00:00.000Z"
-    const runId = `srun_static_daily_${at}`
-    data.set(joinKey("vitehub:schedule", "schedule-runs", runId), {
-      id: runId, scheduleId: "daily", target: "daily", scheduledAt: at,
-      createdAt: at, updatedAt: at, startedAt: at, status: "running", attemptCount: 1,
-    })
-    data.set(joinKey("vitehub:schedule", "schedule-run-attempts", "interrupted"), {
-      id: "interrupted", runId, createdAt: at, updatedAt: at, startedAt: at, status: "running",
-    })
-    const handler = vi.fn()
-    const controller = await installProcessScheduleRuntime({
-      catchUpMs: 120_000,
-      now: () => new Date("2026-07-11T09:01:20.000Z"),
-      registry: { daily: async () => ({ cron: "0 9 * * *", handler }) },
-      scheduleRunStore,
-    })
-    try {
-      await vi.waitFor(() => expect(handler).toHaveBeenCalledOnce())
-    }
-    finally {
-      await controller.close()
-    }
-    expect(await scheduleRunStore.getAttempt("interrupted")).toMatchObject({ status: "failed" })
-    expect(await scheduleRunStore.getRun(runId)).toMatchObject({ status: "succeeded" })
   })
 
   it("runs a due Static Schedule and records the run", async () => {
