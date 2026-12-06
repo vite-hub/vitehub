@@ -179,7 +179,7 @@ function readStandaloneChannelPaths(file: string, name: string): { gateway: bool
  * An inbound Channel that no Agent lists gets its routes without an Agent Definition. A folder with an `index` module
  * is one Channel named after the folder, and its other files are helpers.
  */
-export function discoverStandaloneChannels(rootDir: string, serverDirs = [resolve(rootDir, "server")]): StandaloneChannel[] {
+export function discoverStandaloneChannels(rootDir: string, serverDirs: string[] = [resolve(rootDir, "server")]): StandaloneChannel[] {
   const registry = discoverChannelDefinitions({ rootDir, serverDirs })
   const registryNames = new Set(registry.map(channel => channel.name))
   const modules = mergeDefinitions("channel", discoverServerChannelModules(serverDirs), registry)

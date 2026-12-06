@@ -14,7 +14,7 @@ export const discordGatewayUrl = "wss://gateway.discord.gg/?v=10&encoding=json"
  * `GUILD_MESSAGES` and `DIRECT_MESSAGES`. Discord sends the content of a message that mentions the bot, and of a direct
  * message, without the privileged `MESSAGE_CONTENT` intent.
  */
-export const discordGatewayIntents = (1 << 9) | (1 << 12)
+export const discordGatewayIntents: number = (1 << 9) | (1 << 12)
 
 /** What the Daemon stores in its state, so a new process resumes the session and Discord replays the missed events. */
 export interface DiscordGatewaySession {
