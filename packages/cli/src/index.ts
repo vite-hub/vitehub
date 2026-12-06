@@ -378,8 +378,23 @@ function takeTeamOption(args: string[], env: NodeJS.ProcessEnv): { args: string[
   return team === undefined ? { args, env } : { args: args.slice(index), env: { ...env, VITEHUB_CONSOLE_TEAM: team } }
 }
 
+function hoistUrlOption(args: string[]): string[] {
+  const end = args.includes("--") ? args.indexOf("--") : args.length
+  const rest: string[] = []
+  const url: string[] = []
+  for (let index = 0; index < end; index++) {
+    const arg = args[index]!
+    if (arg.startsWith("--url=")) url.push(arg)
+    else if (arg === "--url" && index + 1 < end) url.push(arg, args[++index]!)
+    else rest.push(arg)
+  }
+  return [...rest, ...url, ...args.slice(end)]
+}
+
 export async function runViteHubCli(options: RunViteHubCliOptions = {}): Promise<number> {
-  const { args, env } = takeTeamOption(options.args || process.argv.slice(2), options.env || process.env)
+  const taken = takeTeamOption(options.args || process.argv.slice(2), options.env || process.env)
+  const { env } = taken
+  const args = hoistUrlOption(taken.args)
   // SAFETY: The default Node stream is adapted to the narrower ViteHub stream contract, as in withStdoutOnStderr().
   const stdout: ViteHubCliStream = { write: options.stdout ? options.stdout.write.bind(options.stdout) : getStableStdoutWrite() as ViteHubCliStream["write"] }
   if (args[0] === "-v" || args[0] === "--version") {
