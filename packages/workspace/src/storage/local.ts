@@ -8,7 +8,7 @@ import { basename, dirname, join, relative, resolve, sep } from "node:path"
 import { pipeline } from "node:stream/promises"
 import { setTimeout as delay } from "node:timers/promises"
 
-import { check, fallback, literal, object, optional, pipe, record, safeParse, string, unknown } from "valibot"
+import { check, fallback, object, optional, pipe, record, safeParse, string, unknown } from "valibot"
 
 import { assertWorkspaceDigest, workspaceConflictError, workspaceError } from "../core/errors.ts"
 import { copyJsonFileMetadata } from "../core/file-metadata.ts"
@@ -957,7 +957,7 @@ class LocalWorkspaceStore implements WorkspaceStore {
     try { value = JSON.parse(content) }
     catch { throw workspaceError(`[vitehub] Invalid Workspace metadata for ${path}.`) }
     const parsed = safeParse(object({
-      path: literal(path),
+      path: pipe(string(), check(storedPath => storedPath.replace(/\/{2,}/g, "/") === path)),
       mediaType: fallback(optional(string()), undefined),
       metadata: fileMetadataSchema,
     }), value)

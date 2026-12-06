@@ -1847,6 +1847,25 @@ describe("local workspace store", () => {
     ]))
   })
 
+  it("reads file metadata written before repeated separators were collapsed", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-workspace-store-"))
+    tempDirs.push(root)
+    const path = "notes/one.txt"
+    const legacyPath = "notes//one.txt"
+    const attributes = { mediaType: "text/plain", metadata: { owner: "notes" } }
+    const sidecar = `${metadataRoot(root)}/${path}/metadata.json`
+    await createLocalWorkspaceStore(root).writeFile(path, { path, content: "hello", ...attributes })
+    await writeFile(sidecar, JSON.stringify({ path: legacyPath, ...attributes }))
+
+    const reopened = createLocalWorkspaceStore(root)
+    await expect(reopened.readFile(path)).resolves.toMatchObject({ path, content: new TextEncoder().encode("hello"), ...attributes })
+    await expect(reopened.stat(path)).resolves.toMatchObject({ path, ...attributes })
+    await expect(reopened.list("notes")).resolves.toEqual([expect.objectContaining({ path, ...attributes })])
+
+    await writeFile(sidecar, JSON.stringify({ path: "notes//other.txt", ...attributes }))
+    await expect(createLocalWorkspaceStore(root).readFile(path)).rejects.toMatchObject({ code: "WORKSPACE_FAILED" })
+  })
+
   it.each([undefined, { source: "old" }])("refreshes cached attributes after another Store writes: %j", async (metadata) => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-workspace-store-"))
     tempDirs.push(root)
