@@ -4,11 +4,11 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { createClient } from "@libsql/client"
+import { defineChannel } from "@vite-hub/channels"
+import { webhook } from "@vite-hub/channels/adapters"
 import fc from "fast-check"
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest"
 
-import { defineChannel } from "../../channels/src/definition.ts"
-import { webhook } from "../../channels/src/adapters.ts"
 import { defineDatabase } from "../../database/src/definition.ts"
 import { withDevPglite } from "../../database/src/runtime/pglite.ts"
 import { createPostgresDatabase } from "../../database/src/runtime/postgres.ts"
@@ -353,14 +353,59 @@ async function leaseCall(state: ViteHubSqliteAgentStateAdapter, held: ModelLease
   }
 }
 
-const resentDebounced: { limit: number, commands: Command[] } = {
-  limit: 1,
-  commands: [
-    { kind: "enqueue", scope: "s2", id: "d3", worker: 0 },
-    { kind: "enqueue", scope: "s2", id: "d1", key: "k2", worker: 0 },
-    { kind: "enqueue", scope: "s2", id: "d3", key: "k2", worker: 0 },
-  ],
-}
+const pinned: { limit: number, commands: Command[] }[] = [
+  {
+    limit: 1,
+    commands: [
+      { kind: "enqueue", scope: "s1", id: "d1", worker: 0 },
+      { kind: "enqueue", scope: "s1", id: "d2", worker: 1 },
+      { kind: "claim", scope: "s1", worker: 0 },
+      { kind: "claim", scope: "s1", worker: 1 },
+    ],
+  },
+  {
+    limit: 1,
+    commands: [
+      { kind: "enqueue", scope: "s2", id: "d3", worker: 0 },
+      { kind: "enqueue", scope: "s2", id: "d1", key: "k2", worker: 0 },
+      { kind: "enqueue", scope: "s2", id: "d3", key: "k2", worker: 0 },
+    ],
+  },
+  {
+    limit: 1,
+    commands: [
+      { kind: "enqueue", scope: "s1", id: "d1", worker: 0 },
+      { kind: "claim", scope: "s1", worker: 0 },
+      { kind: "fail", lease: 0, worker: 0 },
+      { kind: "complete", lease: 0, worker: 1 },
+      { kind: "enqueue", scope: "s1", id: "d1", worker: 1 },
+      { kind: "claim", scope: "s1", worker: 1 },
+    ],
+  },
+  {
+    limit: 1,
+    commands: [
+      { kind: "enqueue", scope: "s1", id: "d2", worker: 0 },
+      { kind: "claim", scope: "s1", worker: 0 },
+      { kind: "tick", ms: 150 },
+      { kind: "claim", scope: "s1", worker: 1 },
+      { kind: "complete", lease: 0, worker: 0 },
+      { kind: "complete", lease: 1, worker: 1 },
+    ],
+  },
+  {
+    limit: 1,
+    commands: [
+      { kind: "enqueue", scope: "s2", id: "d3", worker: 0 },
+      { kind: "claim", scope: "s2", worker: 0 },
+      { kind: "fail", lease: 0, worker: 0 },
+      { kind: "notify", lease: 0, worker: 0 },
+      { kind: "tick", ms: 150 },
+      { kind: "claim", scope: "s2", worker: 1 },
+      { kind: "notify", lease: 1, worker: 1 },
+    ],
+  },
+]
 
 const optInRuns = Boolean(process.env.VITEHUB_PROPERTY_RUNS)
 const soakTimeout = optInRuns ? 3_600_000 : 120_000
@@ -423,7 +468,7 @@ describe("Agent webhook delivery dedupe against one model", () => {
         for (const run of runs) expect(await observe(run.backend.workers[0]), `${run.backend.name} after step ${index} ${JSON.stringify(current)}`).toEqual(modelView(model))
       }
       clock = model.now
-    }), { ...scenarioRuns(), examples: [[resentDebounced]] })
+    }), { ...scenarioRuns(), examples: pinned.map(scenario => [scenario]) })
   }, soakTimeout)
 
   it("gives a Channel `on` handler the delivery ID of the docs: the adapter id, else the SHA-256 of the body", async () => {
