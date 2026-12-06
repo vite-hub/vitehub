@@ -8,7 +8,7 @@ import { connectionsErrorDiagnostics } from "./error-diagnostics.ts"
 import { resolveActivityRetention } from "./internal/activity-retention.ts"
 
 import type { EnvAccessStore, EnvBridge, EnvSecretStore } from "@vite-hub/env/bridge"
-import type { EnvDatabase } from "@vite-hub/env/database"
+import type { EnvStoreDatabase } from "@vite-hub/env/database"
 import type { ConnectionActivityRetention, ConnectionApproval, ConnectionApprovalPage, ConnectionApprovalStatus } from "./types.ts"
 
 export interface ConnectionState {
@@ -174,7 +174,7 @@ async function createPostgresTables(db: ReturnType<typeof envSqlRunner>): Promis
  * Activity, one event per provider request, is pruned by `activityRetention`:
  * 14 days and 10,000 events by default, `false` keeps all activity.
  */
-export function createDatabaseConnectionStore(options: { activityRetention?: ConnectionActivityRetention | false, db: EnvDatabase, encryptionKeys: readonly Uint8Array[] }): ConnectionStore {
+export function createDatabaseConnectionStore(options: { activityRetention?: ConnectionActivityRetention | false, db: EnvStoreDatabase, encryptionKeys: readonly Uint8Array[] }): ConnectionStore {
   const db = envSqlRunner(options.db)
   const envStore = createDatabaseEnvStore({ db: options.db, encryptionKeys: options.encryptionKeys, namespace: "connections" })
   const retention = resolveActivityRetention(options.activityRetention)

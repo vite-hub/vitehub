@@ -7,14 +7,19 @@ import { ViteHubError } from "@vite-hub/runtime";
 import { importSealKey, sealedPayloadPattern, sealKeyId, sealWithKey, unsealWithKey } from "./seal.ts";
 import type { SealKey } from "./seal.ts";
 
-/**
- * A Drizzle SQLite database (`run` and `all`) or a Drizzle Postgres database (`execute`). Postgres is recognized by
- * `execute`, the same way as in `@vite-hub/database`.
- */
+/** A Drizzle SQLite database: libSQL or D1. */
 export interface EnvDatabase {
-  run?(query: SQL): unknown;
-  all?(query: SQL): unknown[] | PromiseLike<unknown[]>;
-  execute?(query: SQL): unknown;
+  run(query: SQL): unknown;
+  all(query: SQL): unknown[] | PromiseLike<unknown[]>;
+}
+/** A Drizzle Postgres database. Postgres is recognized by `execute`, the same way as in `@vite-hub/database`. */
+export interface EnvPostgresDatabase {
+  execute(query: SQL): unknown;
+}
+/** The databases that the Env store and the Connection store accept. */
+export type EnvStoreDatabase = EnvDatabase | EnvPostgresDatabase;
+function isPostgresDatabase(db: EnvStoreDatabase): db is EnvPostgresDatabase {
+  return "execute" in db && typeof db.execute === "function";
 }
 /** One way to run SQL on either dialect. */
 export interface EnvSqlRunner {
@@ -27,8 +32,8 @@ export interface EnvSqlRunner {
   define(query: SQL): Promise<void>;
 }
 /** Wraps a Drizzle SQLite or Postgres database in one `run` and `all` pair. */
-export function envSqlRunner(db: EnvDatabase): EnvSqlRunner {
-  if (db.execute) {
+export function envSqlRunner(db: EnvStoreDatabase): EnvSqlRunner {
+  if (isPostgresDatabase(db)) {
     const execute = db.execute.bind(db);
     const all = async (query: SQL): Promise<unknown[]> => {
       const result = await execute(query);
@@ -39,13 +44,11 @@ export function envSqlRunner(db: EnvDatabase): EnvSqlRunner {
     const run = async (query: SQL) => void (await all(query));
     return { postgres: true, all, run, define: (query) => run(query).catch(() => run(query)) };
   }
-  if (!db.run || !db.all) throw envBridgeError("invalid");
-  const { run, all } = db;
   return {
     postgres: false,
-    all: async (query) => await all.call(db, query),
-    run: async (query) => void (await run.call(db, query)),
-    define: async (query) => void (await run.call(db, query)),
+    all: async (query) => await db.all(query),
+    run: async (query) => void (await db.run(query)),
+    define: async (query) => void (await db.run(query)),
   };
 }
 export interface DatabaseEnvStore {
@@ -137,7 +140,7 @@ async function createEnvTables(db: EnvSqlRunner): Promise<void> {
  * The namespaces that start with `prefix` and hold at least one key, in text order. A Console that keeps one namespace
  * for each project and stage, such as `<project>:production`, finds the stages of a project with it.
  */
-export async function listDatabaseEnvNamespaces(database: EnvDatabase, prefix: string): Promise<string[]> {
+export async function listDatabaseEnvNamespaces(database: EnvStoreDatabase, prefix: string): Promise<string[]> {
   const db = envSqlRunner(database);
   await createEnvTables(db);
   const rows = await db.all(
@@ -169,7 +172,7 @@ function parseStoredJson(payload: string): unknown {
  * `encryptionKeys` is the keyring: the current 32-byte key first, then previous keys that still decrypt older values.
  */
 export function createDatabaseEnvStore(options: {
-  db: EnvDatabase;
+  db: EnvStoreDatabase;
   encryptionKeys: readonly Uint8Array[];
   namespace?: string;
   previews?: boolean;
