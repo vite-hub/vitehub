@@ -1,4 +1,4 @@
-import { defineEventHandler } from "h3"
+import { defineEventHandler } from "vite-hub/server"
 import { requireAuth } from "vite-hub/auth/server"
 import { kv } from "vite-hub/kv"
 
