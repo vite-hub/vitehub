@@ -38,11 +38,11 @@ function findPlugin(plugins: PluginOption[], name: string): Plugin {
   return plugin
 }
 
-function runConfigHook(plugin: Plugin, config = {}): void {
+function runConfigHook(plugin: Plugin, config = {}): unknown {
   const hook = plugin.config
   const handler = isCallable(hook) ? hook : hook?.handler
   if (!isCallable(handler)) throw new TypeError("Expected a callable config hook.")
-  Reflect.apply(handler, undefined, [config, { command: "build", mode: "production" }])
+  return Reflect.apply(handler, undefined, [config, { command: "build", mode: "production" }])
 }
 
 function build(host: ViteHubHost, options: Record<string, unknown>): void {
@@ -62,8 +62,8 @@ describe("feature catalog host checks", () => {
     try {
       await mkdir(join(root, "src"))
       await writeFile(join(root, "src/reader.daemon.ts"), "export default defineDaemon({ run() {} })\n")
-      const daemon = findPlugin(vitehub({ host: "cloudflare" }), "@vite-hub/daemon/vite")
-      expect(() => runConfigHook(daemon, { root, nitro: { preset: "cloudflare-module" } })).toThrow(expect.objectContaining({ code: "DAEMON_HOST_NOT_YET" }))
+      const daemon = findPlugin(vitehub({ host: "netlify" }), "@vite-hub/daemon/vite")
+      await expect(runConfigHook(daemon, { root, nitro: { preset: "netlify" } })).rejects.toMatchObject({ code: "DAEMON_HOST_UNSUPPORTED" })
     }
     finally {
       cwd.mockRestore()

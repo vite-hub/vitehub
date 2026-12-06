@@ -1,0 +1,123 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join, resolve } from "node:path"
+
+import { Miniflare } from "miniflare"
+import { build } from "vite"
+import { afterAll, beforeAll, describe, expect, it } from "vitest"
+
+import { daemonBinding, daemonClassName } from "../src/cloudflare.ts"
+
+import type { DaemonRecord } from "../src/store.ts"
+
+let root: string
+let worker: string
+
+const entry = `import { DurableObject } from "cloudflare:workers"
+import { getActiveCloudflareBinding } from ${JSON.stringify(resolve(import.meta.dirname, "../../internal/src/runtime/cloudflare-env.ts"))}
+import { createDaemonObjectClass } from ${JSON.stringify(resolve(import.meta.dirname, "../src/cloudflare.ts"))}
+
+const counter = {
+  async run({ signal, state, onStop }) {
+    const saved = await state.get() ?? { starts: 0, stops: 0 }
+    if (getActiveCloudflareBinding("DAEMON_TEST") !== "binding") throw new Error("Missing Daemon binding")
+    const current = { ...saved, starts: saved.starts + 1 }
+    await state.set(current)
+    onStop(() => state.set({ ...current, stops: current.stops + 1 }))
+    await new Promise(resolve => signal.addEventListener("abort", resolve))
+  },
+}
+
+export const ${daemonClassName} = createDaemonObjectClass(DurableObject, { daemons: { counter }, alarmMs: 500 })
+
+export default {
+  async fetch(request, env) {
+    const stub = env.${daemonBinding}.get(env.${daemonBinding}.idFromName("counter"))
+    const action = new URL(request.url).pathname
+    if (action === "/ensure") await stub.ensure("counter")
+    if (action === "/restart") return Response.json(await stub.restart("counter"))
+    return Response.json(await stub.read() ?? null)
+  },
+}
+`
+
+beforeAll(async () => {
+  root = await mkdtemp(join(tmpdir(), "vitehub-daemon-cloudflare-"))
+  await writeFile(join(root, "entry.mjs"), entry)
+  await build({
+    configFile: false,
+    logLevel: "silent",
+    root,
+    ssr: { noExternal: true, target: "webworker" },
+    build: {
+      outDir: join(root, "dist"),
+      ssr: join(root, "entry.mjs"),
+      rolldownOptions: { external: [/^cloudflare:/, /^node:/], output: { entryFileNames: "worker.mjs" } },
+    },
+  })
+  worker = join(root, "dist/worker.mjs")
+}, 60_000)
+
+afterAll(async () => {
+  await rm(root, { force: true, recursive: true })
+})
+
+function start(): Miniflare {
+  return new Miniflare({
+    compatibilityDate: "2026-07-30",
+    compatibilityFlags: ["nodejs_compat"],
+    bindings: { DAEMON_TEST: "binding" },
+    durableObjects: { [daemonBinding]: { className: daemonClassName, useSQLite: true } },
+    durableObjectsPersist: join(root, "persist"),
+    modules: true,
+    modulesRoot: join(root, "dist"),
+    scriptPath: worker,
+  })
+}
+
+async function record(runtime: Miniflare, path = "/read"): Promise<DaemonRecord | null> {
+  return await (await runtime.dispatchFetch(`http://daemon${path}`)).json() as DaemonRecord | null
+}
+
+async function until(runtime: Miniflare, check: (record: DaemonRecord | null) => boolean): Promise<DaemonRecord> {
+  const deadline = Date.now() + 10_000
+  let last: DaemonRecord | null = null
+  while (Date.now() < deadline) {
+    last = await record(runtime)
+    if (check(last)) return last!
+    await new Promise(resolve => setTimeout(resolve, 100))
+  }
+  throw new Error(`The Daemon record did not change as expected. Last record: ${JSON.stringify(last)}`)
+}
+
+const state = (record: DaemonRecord | null) => record?.state === undefined ? undefined : JSON.parse(record.state)
+
+describe("the ViteHubDaemon Durable Object", () => {
+  it("runs the Daemon, restarts it with onStop, and starts it again from the alarm after Cloudflare drops it", async () => {
+    const first = start()
+    try {
+      expect(await record(first)).toBeNull()
+      await record(first, "/ensure")
+      const running = await until(first, current => state(current)?.starts === 1)
+      expect(running).toMatchObject({ status: "running", restarts: 0 })
+
+      expect(await (await first.dispatchFetch("http://daemon/restart")).json()).toBe("now")
+      const restarted = await until(first, current => state(current)?.starts === 2)
+      expect(state(restarted)).toEqual({ starts: 2, stops: 1 })
+      expect(restarted.restarts).toBe(1)
+    }
+    finally {
+      await first.dispose()
+    }
+
+    const second = start()
+    try {
+      const resumed = await until(second, current => state(current)?.starts === 3)
+      expect(state(resumed)).toEqual({ starts: 3, stops: 1 })
+      expect(resumed).toMatchObject({ status: "running", restarts: 2 })
+    }
+    finally {
+      await second.dispose()
+    }
+  }, 60_000)
+})

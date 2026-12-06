@@ -217,6 +217,66 @@ export default defineSchedule({
 
 `sendChannelTrigger()` returns `[undefined, { deliveryId, queued }]` or `[error, undefined]` with `CHANNEL_TRIGGER_FAILED`. `queued` is `false` when the queue already had the delivery or the trigger answered without one, such as `ignored()`. The trigger's `context.dispatch()`, `context.pull()`, and `channelState.transaction()` work as on the webhook route. It needs the persistent server that hosts the Channel, with SQLite or libSQL Agent State, like `enqueueChannelTask()`.
 
+## Receive events from server code
+
+`useChannel(name).receive(event)` gives a Channel one inbound event from server code, such as a Daemon that reads a firehose or a Schedule that pulls notifications. The Channel runs the `on` handler of the event once per event ID, also across servers, and retries it when it throws.
+
+The adapter's `receive(raw)` reads the raw platform event into `{ name, id, data }`, or returns `undefined` to skip it. An adapter without `receive()` takes `{ name, id, data }` as is.
+
+Use plain JSON values for `data` with or without a Queue. For example, use an ISO string instead of a `Date`. Values that JSON loses or changes, such as `undefined` fields, sparse arrays, or non-finite numbers, return `CHANNEL_INVALID_RECEIVE` before the event ID is claimed.
+
+```ts [server/queues/reply.ts]
+import { defineQueue } from 'vite-hub/queue'
+
+export default defineQueue<{ uri: string }>({
+  handler: async ({ payload }) => {
+    console.log('reply to', payload.uri)
+  },
+})
+```
+
+```ts [server/channels/bluesky.ts]
+import { defineChannel } from 'vite-hub/channels'
+import { sendQueue } from 'vite-hub/queue'
+
+interface Post { uri: string, text: string }
+
+export default defineChannel({
+  adapter: {
+    kind: 'bluesky',
+    receive: (post: Post) => post.text.includes('@bot') ? { name: 'mention', id: post.uri, data: post } : undefined,
+  },
+  on: {
+    mention: event => sendQueue('reply', { uri: event.data.uri }),
+  },
+})
+```
+
+```ts [server/schedules/mentions.ts] fragment
+import { useChannel } from 'vite-hub/channels/server'
+import { defineSchedule } from 'vite-hub/schedule'
+
+export default defineSchedule({
+  cron: '*/5 * * * *',
+  async handler() {
+    for (const post of await listMentions()) {
+      const [error, received] = await useChannel('bluesky').receive(post)
+      if (error) throw error
+      console.log(received.status, received.id)
+    }
+  },
+})
+```
+
+`receive()` returns `[undefined, { channel, id, name, status }]` or `[error, undefined]`. `status` is:
+
+- `queued`: the `vitehub-channels` Queue runs the handler. A handler that throws or returns a failed `Result` runs again with the Queue retries. `vitehub()` adds this Queue when the app has Queue enabled and discovers a Channel.
+- `handled`: the app has no Queue, so the handler ran in the call. A handler that throws returns `CHANNEL_RECEIVE_FAILED` and frees the event ID, so the next `receive()` of the event runs it again.
+- `duplicate`: an earlier `receive()` took the same event ID. The handler does not run.
+- `ignored`: the adapter skipped the event, or no `on` handler takes its name.
+
+The event IDs live with the send keys: in `vitehub_idempotency_keys` of the app Database for one year, or in process memory without a Database. The webhook route has its own delivery IDs, so a webhook and a `receive()` of the same event both run the handler. Use one of them for each event.
+
 ## Send through a chat adapter
 
 The chat adapters in `vite-hub/channels/adapters` also send: `teams()`, `slack()`, `discord()`, and `telegram()`. Each one sends through one Chat SDK adapter, which it builds on the first send. Text is Markdown. An object goes to the Chat SDK adapter as is, so a card from `Card()` in `chat` shows as an Adaptive Card in Teams and as Block Kit in Slack. Use `{ raw }` for text without Markdown conversion. Enable KV when you use `thread`, `idempotencyKey`, or `replace`.
@@ -321,6 +381,61 @@ ViteHub stores the new receipt, then deletes the old message. A failed delete re
 
 ViteHub stores roots and receipts in KV under the channel name, such as `teams:` or `slack:`, and keeps them until you remove them. Sends with the same key run one after another within one process. Two processes that send with the same new key at the same time can each post a root, so keep one sender per key or one replica.
 
+## Answer chat mentions without an Agent
+
+A chat Channel with an `on: { mention }` handler answers the messages to the bot with code. No model runs and no Agent Definition is needed. The `mention` handler runs for each message that mentions the bot, and for each direct message to it. The Channel serves its webhook route at `/_vitehub/channels/<name>` without an Agent, and in `vite dev` the Channel simulator sends to it.
+
+```ts [server/queues/scan.ts]
+import { defineQueue } from 'vite-hub/queue'
+
+export default defineQueue<{ thread: string, text: string }>({
+  handler: async ({ payload }) => {
+    console.log('scan', payload.thread, payload.text)
+  },
+})
+```
+
+```ts [server/channels/discord.ts]
+import { discord } from 'vite-hub/channels/adapters'
+import { defineChannel } from 'vite-hub/channels'
+import { sendQueue } from 'vite-hub/queue'
+
+export default defineChannel({
+  adapter: discord(),
+  on: {
+    mention: event => sendQueue('scan', { thread: event.data.thread, text: event.data.text }),
+  },
+})
+```
+
+`event.id` is the platform message ID, and `event.data` is a `ChatMention`:
+
+| Field | Value |
+| --- | --- |
+| `thread` | The Chat SDK destination ID. Pass it as `recipient` to `useChannel(name).send()`. For a Discord Gateway mention in a guild text channel, this posts to the channel, not as a reply to the message. In an existing Discord thread or DM, it posts there. |
+| `text` | The message text. |
+| `id` | The platform message ID. |
+| `direct` | `true` for a direct message to the bot. |
+| `author` | `{ id, name, isBot }` of the sender. |
+
+The handler runs once per message ID. Each mention goes through `useChannel(name).receive()`. With a Queue, the mention runs as a job on the `vitehub-channels` Queue, and a handler that throws or returns a failed `Result` runs again as a Queue retry. Without a Queue, the handler runs at once, and a failure frees the ID, so the next delivery of the message runs it again. Keep the handler short and send slow work to a Queue. When an Agent lists the Channel, the `mention` handler answers the mentions instead of the Agent.
+
+### Keep the Discord Gateway open
+
+Discord sends messages to bots through its Gateway, a websocket that must stay open. When a `discord()` Channel has an `on.mention` handler, ViteHub turns on Daemons and adds the Daemon `discord-gateway/<channel>`. To receive messages, set `DISCORD_BOT_TOKEN`. To also send with the default `discord()` adapter, install `@chat-adapter/discord` and set `DISCORD_APPLICATION_ID` and `DISCORD_PUBLIC_KEY` as well.
+
+The Daemon:
+
+- identifies with the `GUILD_MESSAGES` and `DIRECT_MESSAGES` intents and sends heartbeats
+- keeps the session ID and the last accepted sequence number in the Daemon state, so it can resume and replay missed messages; if the Channel rejects a handoff, the Daemon reconnects without advancing past that message
+- connects again after a failure with a backoff of 1 s that doubles up to 60 s
+- keeps one automatic connection per app because the Daemon Lease runs it on one server; only one Discord Channel can have an `on.mention` handler because they share the bot token
+- sends each `MESSAGE_CREATE` that mentions the bot, or that is a direct message to it, to `useChannel(name).receive()`
+
+A message that Discord sends again after a resume runs the handler once. An invalid token stops the Daemon with `AGENT_R0896`. The Daemon runs on the node, Cloudflare, and Vercel hosts. See [Daemon hosts](/docs/daemon/hosts). `vitehub daemon get discord-gateway/<channel>` shows its status, and `vitehub inspect definitions` shows why ViteHub added it.
+
+To read message text, turn on the Message Content intent of the bot in the Discord Developer Portal. Without it, Discord sends an empty `content` for a guild message that does not mention the bot.
+
 ## Draw a chat page for a demo
 
 `renderSimulatorPage()` from `vite-hub/channels/simulator` returns a full HTML page that looks like a direct message with a bot in Slack, Discord, Microsoft Teams, or Telegram. [Simulated Agent Channels](/docs/agents/channels#try-channels-without-credentials) serve the same page. It needs no Vue and no Agent, so it also works for a demo on a landing page or in docs.
@@ -370,7 +485,7 @@ The page uses no logo, font, or asset of the chat app and loads nothing from the
 
 ## Errors
 
-`send()` returns these errors. Each one has `code`, `why`, `fix`, and `docs`. `error.cause` keeps the lower-level error. `JSON.stringify(error)` does not include `cause`, so an adapter error that contains private data does not leave the server.
+`send()` and `receive()` return these errors. Each one has `code`, `why`, `fix`, and `docs`. `error.cause` keeps the lower-level error. `JSON.stringify(error)` does not include `cause`, so an adapter error that contains private data does not leave the server.
 
 ### CHANNEL_DEFINITION_FAILED
 
@@ -379,6 +494,18 @@ No Channel Definition has this name, or its file failed to load. Add `server/cha
 ### CHANNEL_INVALID_SEND
 
 The text is empty, the options are not an object, or the adapter has no `send`, such as `stripe()`. `error.why` names the problem. Pass non-empty text and an options object, and send through a Channel whose adapter sends.
+
+### CHANNEL_INVALID_RECEIVE
+
+The adapter could not read the event, the event has no `name` or `id` or lacks JSON-safe `data`, or its `on` target is a trigger. `error.why` names the problem.
+
+### CHANNEL_RECEIVE_FAILED
+
+The `on` handler threw or returned a failed `Result` in the call, or the Queue did not take the job. `error.cause` keeps the reason. The event ID is free again, so receive the event again to retry it.
+
+### CHANNEL_RECEIVE_IN_PROGRESS
+
+Another `receive()` of the same event ID is still running. Receive the event again later: the repeat then is a `duplicate`, or runs the event when the first `receive()` failed.
 
 ### CHANNEL_TRIGGER_FAILED
 
@@ -398,7 +525,7 @@ The Channel is in a send interval. Send again after `error.retryAfter` seconds. 
 
 ### CHANNEL_STORE_FAILED
 
-Channels could not read or claim the `idempotencyKey`. The adapter did not run. `error.cause` keeps the store error.
+Channels could not read or claim the `idempotencyKey` or the event ID of `receive()`. The adapter and the handler did not run. `error.cause` keeps the store error.
 
 ### CHANNEL_RECEIPT_STORE_FAILED
 

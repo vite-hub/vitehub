@@ -498,7 +498,6 @@ const agentTypeDiagnosticCodes = new Set([
   "AGENT_CHANNEL_HISTORY_TRIGGER_UNKNOWN",
   "AGENT_CHANNEL_MESSAGE_INVALID",
   "AGENT_CHANNEL_MESSAGE_METHOD_INVALID",
-  "AGENT_CHANNEL_ON_ADAPTER_UNSUPPORTED",
   "AGENT_CHANNEL_ON_TRIGGER_NAME_TAKEN",
   "AGENT_CHANNEL_ON_WEBHOOK_TRIGGER",
   "AGENT_GMAIL_AGENT_AMBIGUOUS",
@@ -4408,6 +4407,10 @@ const agentDiagnosticHandles = defineDiagnostics({
       why: ({ message, status }: { message: string, status: number }) => `The dev server answered the Agent Dev Loop with HTTP ${status}: ${message}`,
       fix: "Fix the error that the message names, for example an Agent module that does not load, and run the command again.",
     },
+    AGENT_DISCORD_GATEWAY_CHANNEL_CONFLICT: {
+      why: ({ channels }: { channels: string[] }) => `[vitehub] Discord Channels ${channels.map(name => JSON.stringify(name)).join(", ")} all have an \`on.mention\` handler and use the same Gateway bot token.`,
+      fix: "Keep one Discord Channel with an on.mention handler and route mentions in that handler.",
+    },
     AGENT_DISPATCH_DRY_RUN_WITH_QUEUE: {
       why: ({ channelId }: { channelId: string }) => `[vitehub] Channel "${channelId}" cannot combine dispatch dryRun with queue.`,
       fix: "Remove `dryRun` or `queue` from the `dispatch()` options. A queued dispatch cannot be a dry run.",
@@ -5026,10 +5029,6 @@ const agentDiagnosticHandles = defineDiagnostics({
     AGENT_CHANNEL_NOT_FOUND: {
       why: ({ channel }: { channel: string }) => `[vitehub] Agent has no Channel "${channel}".`,
       fix: "Pass the name of a Channel that the Agent uses, and check the spelling of the name in the message.",
-    },
-    AGENT_CHANNEL_ON_ADAPTER_UNSUPPORTED: {
-      why: ({ kind }: { kind: string }) => `[vitehub] The \`on\` handlers of a "${kind}" Channel need an adapter that receives webhooks, such as webhook() or stripe().`,
-      fix: "Set `defineChannel({ adapter })` to an adapter that receives webhooks, such as `webhook()` or `stripe()`, or remove the `on` handlers.",
     },
     AGENT_CHANNEL_ON_TRIGGER_NAME_TAKEN: {
       why: ({ name }: { name: string }) => `[vitehub] "${name}" is the trigger that runs the \`on\` handlers. Give the "${name}" trigger another name.`,
