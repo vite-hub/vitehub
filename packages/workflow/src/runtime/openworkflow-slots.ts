@@ -11,7 +11,7 @@ const addedColumns = ["lease_until", "released_at"]
  * clears it when the body stops. The lease ends only when no server renews it, because the server that ran the body
  * stopped.
  */
-export const slotLeaseMs = 2 * 60_000
+export const slotLeaseMs: number = 2 * 60_000
 
 export interface SqliteConnection {
   exec: (sql: string) => void
