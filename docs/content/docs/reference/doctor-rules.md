@@ -190,13 +190,13 @@ const { appName } = usePublicEnv()
 
 **Read `[error, value]` results.** Rule `vitehub/destructure-result-tuples`.
 
-Some Runtime Helpers return an `[error, value]` tuple and do not throw on failures. Code that drops the tuple, or uses it as the value, loses the error. A statement such as `await sendQueue('sync', input)` turns a failed send into silence. A tuple is always truthy, so checks such as `if (await kv.has(key))` always pass.
+Some Runtime Helpers return an `[error, value]` tuple and do not throw on failures. Code that drops the tuple, or uses it as the value, loses the error. A statement such as `await useQueue('sync').send(input)` turns a failed send into silence. A tuple is always truthy, so checks such as `if (await kv.has(key))` always pass.
 
 The rule checks these calls:
 
 - every async method of the `kv` and `blob` Runtime Helpers, of stores from `.store(name)`, and of `blob.media`
 - `email.send()` from `vite-hub/email`
-- `sendQueue()`, `dynamicQueue.send()`, and `send()` and `sendBatch()` of a client from `useQueue()` or `dynamicQueue.use()`, also when the code awaits the client
+- `send()` and `sendBatch()` of a handle from `useQueue()`, also when the code awaits the handle
 - The methods of `useWorkflow()` from `vite-hub/workflow` except `defer()`, such as `start()`, `get()`, and `sendEvent()`
 - `runSchedule()` from `vite-hub/schedule`
 - `send()` of a Channel from `useChannel()` or `createChannel()`
@@ -243,20 +243,20 @@ export default defineEventHandler(async () => {
 These excerpts use the app's `sync` Queue Definition.
 
 ```ts [server/utils/dispatch.ts] fragment
-import { sendQueue } from 'vite-hub/queue'
+import { useQueue } from 'vite-hub/queue'
 
 export async function dispatchSync(connectionId: string) {
   // Invalid: a failed send is silent.
-  await sendQueue('sync', { connectionId })
+  await useQueue('sync').send({ connectionId })
 }
 ```
 
 ```ts [server/utils/dispatch.ts] fragment
-import { sendQueue } from 'vite-hub/queue'
+import { useQueue } from 'vite-hub/queue'
 
 export async function dispatchSync(connectionId: string) {
   // Valid
-  const [error] = await sendQueue('sync', { connectionId })
+  const [error] = await useQueue('sync').send({ connectionId })
   if (error) throw error
 }
 ```
@@ -616,23 +616,23 @@ Read [Blob server API](/docs/blob/server-api#use-with-other-schema-libraries).
 
 A Runtime Helper gets a literal name that matches no discovered Definition. The call fails only when it runs, for example with `QUEUE_DEFINITION_NOT_FOUND`.
 
-The rule checks the first argument of `sendQueue()`, `deferQueue()`, `useQueue()`, `useWorkflow()`, `useDatabase()`, `useChannel()`, `runBrowser()`, `runSandboxTask()`, `runSchedule()`, `useConnection()`, and `useAgent()` from `vite-hub/agent/vue`. Workflow names include Agents that run as Workflows, such as an Agent with `runtime: agentWorkflow(name)` in the same file. `useDatabase('default')` always passes.
+The rule checks the first argument of `useQueue()`, `useWorkflow()`, `useDatabase()`, `useChannel()`, `runBrowser()`, `runSandboxTask()`, `runSchedule()`, `useConnection()`, and `useAgent()` from `vite-hub/agent/vue`. Workflow names include Agents that run as Workflows, such as an Agent with `runtime: agentWorkflow(name)` in the same file. `useDatabase('default')` always passes.
 
 ```ts [server/utils/signup.ts] fails=TS2345
-import { sendQueue } from 'vite-hub/queue'
+import { useQueue } from 'vite-hub/queue'
 
 export async function signUp(email: string) {
   // Invalid: the file is server/queues/welcome-email.ts
-  await sendQueue('welcom-email', { email })
+  await useQueue('welcom-email').send({ email })
 }
 ```
 
 ```ts [server/utils/signup.ts]
-import { sendQueue } from 'vite-hub/queue'
+import { useQueue } from 'vite-hub/queue'
 
 export async function signUp(email: string) {
   // Valid
-  const [error] = await sendQueue('welcome-email', { email })
+  const [error] = await useQueue('welcome-email').send({ email })
   if (error) throw error
 }
 ```
@@ -691,25 +691,25 @@ An Agent can extend an Agent from any file, so the rule checks `defineAgent()` o
 
 ## VHUB0016
 
-**Pass Queue options as the third argument.** Rule `vitehub/queue-payload-options`.
+**Pass Queue options as the second argument.** Rule `vitehub/queue-payload-options`.
 
-`sendQueue()`, `deferQueue()`, `dynamicQueue.send()`, and `dynamicQueue.defer()` take the payload and the options as separate arguments. If you wrap the payload with `delay`, `idempotencyKey`, `retention`, or `contentType`, the whole object is sent as the payload and the options do nothing.
+`useQueue(name).send()` and `useQueue(name).defer()` take the payload and the options as separate arguments. If you wrap the payload with `delay`, `idempotencyKey`, `retention`, or `contentType`, the whole object is sent as the payload and the options do nothing.
 
 ```ts [server/utils/signup.ts] fails=TS2353
-import { sendQueue } from 'vite-hub/queue'
+import { useQueue } from 'vite-hub/queue'
 
 export async function signUp(email: string) {
   // Invalid
-  await sendQueue('welcome-email', { payload: { email }, delay: '1m' })
+  await useQueue('welcome-email').send({ payload: { email }, delay: '1m' })
 }
 ```
 
 ```ts [server/utils/signup.ts]
-import { sendQueue } from 'vite-hub/queue'
+import { useQueue } from 'vite-hub/queue'
 
 export async function signUp(email: string) {
   // Valid
-  const [error] = await sendQueue('welcome-email', { email }, { delay: '1m' })
+  const [error] = await useQueue('welcome-email').send({ email }, { delay: '1m' })
   if (error) throw error
 }
 ```
@@ -720,7 +720,7 @@ The rule accepts a `payload` field with no option keys, because that is app data
 
 **Dispatch jobs inside a request.** Rule `vitehub/no-module-scope-dispatch`.
 
-`sendQueue()`, `deferQueue()`, `useWorkflow().start()`, `useWorkflow().defer()`, `runSandboxTask()`, or `runBrowser()` runs at module scope, once, outside a request. ViteHub reads host bindings and `waitUntil` from the active request, so on Cloudflare and Vercel the call can fail or the job can be dropped. The examples enqueue this `warmup` Queue:
+`useQueue(name).send()`, `useQueue(name).sendBatch()`, `useQueue(name).defer()`, `useWorkflow().start()`, `useWorkflow().defer()`, `runSandboxTask()`, or `runBrowser()` runs at module scope, once, outside a request. ViteHub reads host bindings and `waitUntil` from the active request, so on Cloudflare and Vercel the call can fail or the job can be dropped. The examples enqueue this `warmup` Queue:
 
 ```ts [server/queues/warmup.ts]
 import { defineQueue } from 'vite-hub/queue'
@@ -733,19 +733,19 @@ export default defineQueue({
 ```
 
 ```ts [server/plugins/warmup.ts]
-import { sendQueue } from 'vite-hub/queue'
+import { useQueue } from 'vite-hub/queue'
 
 // Invalid
-await sendQueue('warmup', {})
+await useQueue('warmup').send({})
 ```
 
 ```ts [server/api/warmup.post.ts]
 import { defineEventHandler } from 'vite-hub/server'
-import { sendQueue } from 'vite-hub/queue'
+import { useQueue } from 'vite-hub/queue'
 
 // Valid
 export default defineEventHandler(async () => {
-  const [error] = await sendQueue('warmup', {})
+  const [error] = await useQueue('warmup').send({})
   if (error) throw error
 })
 ```
@@ -758,7 +758,7 @@ The rule does not check test files.
 
 Code destructures `[error, value]` from an API that returns no tuple:
 
-- `useQueue()` and `dynamicQueue.use()` return a Queue client. Its `send()` returns the tuple.
+- `useQueue()` returns a Queue handle. Its `send()` returns the tuple.
 - `useWorkflow()` returns a Workflow client. Its `start()` returns the tuple.
 
 ```ts [server/api/welcome.post.ts] fragment

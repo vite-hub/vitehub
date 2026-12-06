@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { closePostgresQueues, createPostgresQueueRuntimeClient, startPostgresQueue } from "../src/internal/runtime/postgres-client.ts"
 import { setQueueRuntimeConfig, setQueueRuntimeRegistry } from "../src/internal/runtime/state.ts"
 import { createPostgresQueueEngine } from "../src/providers/postgres.ts"
-import { dynamicQueue, loadQueueClient } from "../src/runtime/client.ts"
+import { loadQueueClient, namedQueueHandle } from "../src/runtime/client.ts"
 
 import type { PostgresQueueEngine } from "../src/providers/postgres.ts"
 
@@ -51,7 +51,7 @@ it("rejects a connection replacement from a send whose Definition finishes loadi
   let holdDefinition = false
   setQueueRuntimeRegistry({ jobs: async () => {
     if (holdDefinition) { loading.resolve(); await definition.promise }
-    return { handler() {} }
+    return { run() {} }
   } })
   setQueueRuntimeConfig(config, createPostgresQueueRuntimeClient)
   startPostgresQueue(config)
@@ -60,7 +60,7 @@ it("rejects a connection replacement from a send whose Definition finishes loadi
   const engine = created[0]!
   const close = engine.close.bind(engine)
   vi.spyOn(engine, "close").mockImplementation(async () => { draining.resolve(); await drain.promise; await close() })
-  const send = dynamicQueue.send("jobs", "late")
+  const send = namedQueueHandle("jobs").send("late")
   await loading.promise
   const shutdown = closePostgresQueues()
   await draining.promise
@@ -114,14 +114,14 @@ it.each([
   vi.stubEnv("QUEUE_WORKERS", workers)
   const info = vi.spyOn(console, "info").mockImplementation(() => {})
   const config = { driver: "postgres" } as const
-  setQueueRuntimeRegistry({ jobs: async () => ({ handler() {} }) })
+  setQueueRuntimeRegistry({ jobs: async () => ({ run() {} }) })
   setQueueRuntimeConfig(config, createPostgresQueueRuntimeClient)
   startPostgresQueue(config)
   await createPostgresQueueRuntimeClient({ ...config, queue: "jobs" })
   expect(created).toHaveLength(1)
   expect(created[0]!.start).toHaveBeenCalledTimes(started ? 1 : 0)
   expect(info).toHaveBeenCalledWith(expect.stringContaining(started ? "Every instance of the app takes jobs from it." : "with workers: false"))
-  expect((await dynamicQueue.send("jobs", "sent"))[0]).toBeUndefined()
+  expect((await namedQueueHandle("jobs").send("sent"))[0]).toBeUndefined()
   expect(created[0]!.enqueue).toHaveBeenCalledWith("jobs", [expect.objectContaining({ payload: "sent" })], undefined)
 })
 

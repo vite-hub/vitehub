@@ -20,7 +20,7 @@ function importedName(specifier: unknown): string | undefined {
 
 function reportRemovedExport(ctx: RuleContext, row: RemovedExport, node: unknown): void {
   ctx.report(diagnostics.VHUB0033({
-    why: `\`${row.name}()\` no longer exists in \`vite-hub/${row.module}\`.`,
+    why: `\`${/^[A-Z]/.test(row.name) ? row.name : `${row.name}()`}\` no longer exists in \`vite-hub/${row.module}\`.`,
     fix: row.fix,
   }), { range: ctx.range(node) })
 }

@@ -103,7 +103,7 @@ import translator from '../agents/translator'
 import { content } from '../content'
 
 export default defineQueue<{ id: string }>({
-  handler: async ({ payload }) => {
+  run: async ({ payload }) => {
     const english = await content.collection('docs').get(payload.id, { ref: 'draft' })
     if (!english?.source) return
     const prompt = `Translate the docs page with id "${payload.id}" into Spanish. The source digest of the English version to translate is ${english.source.digest}.`
@@ -118,7 +118,7 @@ export default defineQueue<{ id: string }>({
 `write:after` runs once for each changed file after a commit, on every ref. Content saves, Console edits, and `vitehub push` all commit to `draft`. Add the hook to the Workspace that `defineContent({ workspace })` names:
 
 ```ts [server/workspaces/site.ts] fragment
-import { sendQueue } from 'vite-hub/queue'
+import { useQueue } from 'vite-hub/queue'
 import { defineWorkspace } from 'vite-hub/workspace'
 
 export default defineWorkspace({
@@ -127,7 +127,7 @@ export default defineWorkspace({
     'write:after': async ({ operation, path, ref }) => {
       const id = ref === 'draft' && operation === 'writeFile' ? /^docs\/en\/(.+)\.md$/.exec(path)?.[1] : undefined
       if (!id) return
-      const [error] = await sendQueue('translate', { id })
+      const [error] = await useQueue('translate').send({ id })
       if (error) console.error(`Could not enqueue the translation of ${path}:`, error)
     },
   },

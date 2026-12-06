@@ -27,7 +27,7 @@ it.each([
     await writeFile(join(root, "package.json"), '{"name":"public-dispatch","type":"module"}')
     await writeFile(join(root, "src/welcome.queue.ts"), [
       'import { defineQueue } from "vite-hub/queue"',
-      'export default defineQueue<{ email: string }>({ handler: ({ payload }) => payload.email })',
+      'export default defineQueue<{ email: string }>({ run: ({ payload }) => payload.email })',
     ].join("\n"))
     await writeFile(join(scheduleRoot, customScheduleRoot ? "server/schedules/report.ts" : "src/report.schedule.ts"), [
       'import { defineSchedule } from "vite-hub/schedule"',
@@ -60,12 +60,12 @@ it.each([
     expect(scheduleTypes).toContain(`declare module "vite-hub/schedule"`)
     expect(scheduleTypes).toContain(`"report": true`)
     await writeFile(join(root, "consumer.mts"), [
-      'import { sendQueue, useQueue } from "vite-hub/queue"',
-      'const [error] = await sendQueue("welcome", { email: "ada@example.test" })',
-      'if (error) error.code satisfies "QUEUE_PROVIDER_FAILED" | "QUEUE_PROVIDER_INVALID_RESPONSE" | "QUEUE_TRANSACTION_DATABASE_MISMATCH" | "QUEUE_UNSUPPORTED_OPTION" | "RUNTIME_DURATION_INVALID"',
+      'import { useQueue } from "vite-hub/queue"',
+      'const [error] = await useQueue("welcome").send({ email: "ada@example.test" })',
+      'if (error) error.code satisfies "QUEUE_OPERATION_UNSUPPORTED" | "QUEUE_PROVIDER_FAILED" | "QUEUE_PROVIDER_INVALID_RESPONSE" | "QUEUE_TRANSACTION_DATABASE_MISMATCH" | "QUEUE_UNSUPPORTED_OPTION" | "RUNTIME_DURATION_INVALID"',
       'await useQueue("welcome").send({ email: "ada@example.test" })',
       '// @ts-expect-error Queue payload comes from the generated public map.',
-      'await sendQueue("welcome", { count: 1 })',
+      'await useQueue("welcome").send({ count: 1 })',
       'import { runSchedule, startSchedule } from "vite-hub/schedule"',
       'await runSchedule("report")',
       '// @ts-expect-error Schedule names come from the generated registry.',

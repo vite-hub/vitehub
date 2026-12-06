@@ -15,11 +15,9 @@ Set `queue: true` in your ViteHub config, then import from `vite-hub/queue`. Rou
 | Import | Use |
 | --- | --- |
 | `defineQueue` from `vite-hub/queue` | Declare a Queue Definition (one queue file). |
-| `sendQueue`, `deferQueue`, `useQueue` from `vite-hub/queue` | Send jobs and get queue clients, with typed names and payloads. |
-| `dynamicQueue` from `vite-hub/queue` | Send jobs or get clients for names from outside input. |
-| `createQueueClient` from `vite-hub/queue` | Create a direct provider QueueClient. |
+| `useQueue` from `vite-hub/queue` | Get the handle of a queue, with typed names and payloads. |
 | `createQueueMessageId` from `vite-hub/queue` | Make a message id, with an optional prefix. |
-| `QueueErrorCode`, `CloudflareQueueErrorCode`, `VercelQueueErrorCode` from `vite-hub/queue` | Types of the `error.code` that a send returns. See [Queue errors](/docs/queue/limits-and-errors). |
+| `QueueErrorCode`, `QueueCapabilities`, `QueueHandle` from `vite-hub/queue` | Types of the `error.code` that a send returns. See [Queue errors](/docs/queue/limits-and-errors). |
 | `ViteHubError` and `getViteHubErrorShape` from `vite-hub/runtime` | Throw app failures from a handler and read their code. |
 | `handleHostedVercelQueueCallback` from `@vite-hub/queue/runtime/hosted` | Host helper for generated output. Install `@vercel/functions` if you import the Vercel runtime. |
 
@@ -33,7 +31,7 @@ The handler gets one job in the same shape on every provider. The examples on th
 import { defineQueue } from 'vite-hub/queue'
 
 export default defineQueue<{ email: string }>({
-  handler: async ({ payload, id }) => {
+  run: async ({ payload, id }) => {
     console.log(`Processing welcome job ${id} for ${payload.email}`)
   },
 })
@@ -42,13 +40,29 @@ export default defineQueue<{ email: string }>({
 | Field | Type | Description |
 | --- | --- | --- |
 | `payload` | `TPayload` | The payload you sent. |
-| `id` | `string` | The message id. On the local and postgres providers and on Vercel, it is the `messageId` that `sendQueue()` returned. Cloudflare assigns its own id. |
+| `id` | `string` | The message id. On the local and postgres providers and on Vercel, it is the `messageId` that `useQueue(name).send()` returned. Cloudflare assigns its own id. |
 | `attempts` | `number` | Number of delivery attempts. |
 | `metadata` | `unknown` | Provider delivery metadata, if any. |
-| `retry` | `(options: { delay: number \| Duration }) => void` | Runs the job again after `delay`, with no error. See [Retry a job later](#retry-a-job-later). |
+| `retry` | `(options: { delay: Duration \| Date }) => void` | Runs the job again after `delay`, with no error. See [Retry a job later](#retry-a-job-later). |
 | `signal` | `AbortSignal` | Aborts when ViteHub enforces the Queue Definition's `timeout`, or when the postgres provider finds that another worker took the job's claim ([`QUEUE_CLAIM_LOST`](/docs/queue/limits-and-errors#postgres-delivery)). A host can stop the attempt before the signal aborts. |
 
-`sendQueue()` does not return the handler's result.
+`useQueue(name).send()` does not return the handler's result.
+
+### Check the payload
+
+Set `schema` to a [Standard Schema](https://standardschema.dev), such as a Valibot or Zod schema. `send()`, `sendBatch()` and `defer()` check each payload before they send it. A payload that fails returns [`QUEUE_PAYLOAD_INVALID`](/docs/queue/limits-and-errors#queue_payload_invalid) with the failing paths in `error.data.issues`, and ViteHub sends nothing. `run` gets the output type of the schema:
+
+```ts [server/queues/welcome-email.ts]
+import * as v from 'valibot'
+import { defineQueue } from 'vite-hub/queue'
+
+export default defineQueue({
+  schema: v.object({ email: v.pipe(v.string(), v.email()) }),
+  run: async ({ payload }) => {
+    console.log(`Welcome ${payload.email}`)
+  },
+})
+```
 
 ### Retry a failed job
 
@@ -59,14 +73,14 @@ import { defineQueue } from 'vite-hub/queue'
 
 export default defineQueue<{ url: string }>({
   retries: { limit: 10, delay: '30s', backoff: 'exponential', maxDelay: '10m' },
-  handler: async ({ payload }) => {
+  run: async ({ payload }) => {
     const response = await fetch(payload.url, { method: 'POST' })
     if (!response.ok) throw new Error(`The invoice service returned ${response.status}.`)
   },
 })
 ```
 
-`limit` is the number of retries after the first attempt, from 0 to 100. `delay` is the wait before the first retry. `backoff: 'exponential'` doubles the wait after each retry, and `'constant'` keeps it the same. `maxDelay` caps the default wait on every provider. Above, the waits are 30 seconds, 1, 2, 4, and 8 minutes, then 10 minutes for each next retry. A wait is at most 12 hours. On Vercel, ViteHub limits the default wait to 1 hour and shortens it further if the message expires sooner. If there is no time left to retry, ViteHub acknowledges the job.
+`limit` is the number of retries after the first attempt, from 0 to 100. `delay` is the wait before the first retry. `backoff: 'exponential'` doubles the wait after each retry, `'linear'` waits `delay` times the retry number, and `'constant'` keeps it the same. `maxDelay` caps the default wait on every provider. Above, the waits are 30 seconds, 1, 2, 4, and 8 minutes, then 10 minutes for each next retry. A wait is at most 12 hours. On Vercel, ViteHub limits the default wait to 1 hour and shortens it further if the message expires sooner. If there is no time left to retry, ViteHub acknowledges the job.
 
 On Cloudflare, the build writes `limit` as `max_retries` on the consumer, so write it as a number in `export default defineQueue({ ... })`. When the job has no retries left, Cloudflare and Vercel drop it, and local and postgres keep it as a dead job.
 
@@ -81,7 +95,7 @@ import { defineQueue } from 'vite-hub/queue'
 
 export default defineQueue<{ url: string }>({
   retries: { limit: 10 },
-  handler: async (job) => {
+  run: async (job) => {
     const response = await fetch(job.payload.url, { signal: job.signal })
     if (response.status === 202) return job.retry({ delay: '5m' })
     if (!response.ok) throw new Error(`The report service returned ${response.status}.`)
@@ -89,7 +103,7 @@ export default defineQueue<{ url: string }>({
 })
 ```
 
-`delay` is a number of seconds or a duration such as `'5m'`. ViteHub ignores the handler's result and runs the job again after the delay. The attempt counts against `retries.limit`, so the next attempt has a higher `job.attempts`. This is not an error: ViteHub logs no delivery error, and `onError` and `callbackOptions.retry` do not run.
+`delay` is a duration such as `'5m'`, or the `Date` to run at. A number fails with [`RUNTIME_DURATION_INVALID`](/docs/runtime/diagnostics/runtime_duration_invalid). ViteHub ignores the handler's result and runs the job again after the delay. The attempt counts against `retries.limit`, so the next attempt has a higher `job.attempts`. This is not an error: ViteHub logs no delivery error, and `onError` and `callbackOptions.retry` do not run.
 
 - In the last attempt, `job.retry()` fails the job with [`QUEUE_RETRY_EXHAUSTED`](/docs/queue/diagnostics/queue_retry_exhausted). On Cloudflare, ViteHub leaves the message to Cloudflare's retry limit so it can reach a configured dead-letter queue, unless `onError` overrides the action. Other providers handle it like other [Queue errors that a retry cannot fix](/docs/queue/limits-and-errors#errors-in-a-queue-handler).
 - The longest delay is 1 hour, because that is the longest wait on Vercel. A longer delay throws [`QUEUE_RETRY_DELAY_TOO_LONG`](/docs/queue/diagnostics/queue_retry_delay_too_long). To wait longer, call `job.retry()` again in the next attempt.
@@ -117,7 +131,7 @@ import { defineQueue } from 'vite-hub/queue'
 
 export default defineQueue<{ url: string }>({
   timeout: '30s',
-  handler: async ({ payload, signal }) => {
+  run: async ({ payload, signal }) => {
     await fetch(payload.url, { method: 'POST', signal })
   },
 })
@@ -135,7 +149,7 @@ import { defineQueue } from 'vite-hub/queue'
 import { deleteImage } from '../utils/images'
 
 export default defineQueue<{ key?: string }>({
-  handler: async ({ payload }) => {
+  run: async ({ payload }) => {
     if (!payload.key) {
       throw new ViteHubError('EXPIRY_INVALID_PAYLOAD', 'Image expiry payload requires a key.', {
         details: { field: 'key' },
@@ -167,11 +181,11 @@ Error codes and details are public. Keep credentials, provider responses, and pr
 
 ## Enqueue work
 
-Call `sendQueue()` in server code, with the payload and the options as separate arguments. This example delays delivery by 60 seconds on any provider.
+Call `useQueue(name).send()` in server code, with the payload and the options as separate arguments. This example delays delivery by 60 seconds on any provider.
 
 ```ts [server/api/signup.post.ts]
 import { defineEventHandler, HTTPError, readBody } from 'vite-hub/server'
-import { sendQueue } from 'vite-hub/queue'
+import { useQueue } from 'vite-hub/queue'
 
 export default defineEventHandler(async (event) => {
   const body = await readBody<{ email?: unknown }>(event)
@@ -179,7 +193,7 @@ export default defineEventHandler(async (event) => {
     throw new HTTPError({ status: 400, message: 'Send a non-empty email.' })
   }
 
-  const [error, result] = await sendQueue('welcome-email', { email: body.email.trim() }, {
+  const [error, result] = await useQueue('welcome-email').send({ email: body.email.trim() }, {
     delay: '1m',
   })
   if (error) throw error
@@ -191,13 +205,13 @@ The result confirms that the provider accepted the job, not that it ran. ViteHub
 
 ## Queue enqueue options
 
-If the provider does not support an option, it returns `QUEUE_UNSUPPORTED_OPTION` without sending the job. `delay` must be a valid [duration string](/docs/runtime/helpers#write-a-time-as-a-duration). Where the provider supports `retention`, it accepts a valid duration string or a finite, non-negative number of seconds. An invalid value for either supported option returns [`RUNTIME_DURATION_INVALID`](/docs/runtime/diagnostics/runtime_duration_invalid) without sending the job.
+If the driver does not support an option, it returns `QUEUE_OPERATION_UNSUPPORTED` without sending the job. See [`capabilities`](#usequeuenamecapabilities). `delay` must be a valid [duration string](/docs/runtime/helpers#write-a-time-as-a-duration) or a `Date`. Where the provider supports `retention`, it must be a valid duration string. A number or an invalid string returns [`RUNTIME_DURATION_INVALID`](/docs/runtime/diagnostics/runtime_duration_invalid), and an invalid `Date` returns [`RUNTIME_DELAY_INVALID`](/docs/runtime/diagnostics/runtime_delay_invalid), without sending the job.
 
 ### Shared options
 
 | Option | Type | Description |
 | --- | --- | --- |
-| `delay` | `Duration` | Time before delivery, such as `'30s'`, `'5m'`, or `'1 day'`. A number fails with `RUNTIME_DURATION_INVALID`. Cloudflare and Vercel round up to whole seconds. |
+| `delay` | `Duration \| Date` | Time before delivery, such as `'30s'`, `'5m'`, or `'1 day'`, or the `Date` to deliver at. A `Date` in the past sends at once. A number fails with `RUNTIME_DURATION_INVALID`. Cloudflare and Vercel round up to whole seconds. `capabilities.delay.max` is the longest delay of the driver. |
 
 ### Cloudflare options
 
@@ -215,15 +229,15 @@ Vercel only. The app needs `host: 'vercel'`, Queue on, `@vercel/queue`, and a de
 | --- | --- | --- |
 | `idempotencyKey` | `string` | A send with the same key does not add a second job. |
 | `region` | `string` | Send region for this job. |
-| `retention` | `Duration \| number` | How long Vercel keeps the job, such as `'1h'`, or a number of seconds. |
+| `retention` | `Duration` | How long Vercel keeps the job, such as `'1h'`. |
 
 To make repeated sends share a key, pass a stable key of your own:
 
 ```ts [server/utils/enqueue-welcome.ts]
-import { sendQueue } from 'vite-hub/queue'
+import { useQueue } from 'vite-hub/queue'
 
 export async function enqueueWelcome(email: string) {
-  const [error, result] = await sendQueue('welcome-email', { email }, {
+  const [error, result] = await useQueue('welcome-email').send({ email }, {
     idempotencyKey: `welcome:${email}`,
   })
   if (error) throw error
@@ -231,7 +245,7 @@ export async function enqueueWelcome(email: string) {
 }
 ```
 
-The local provider also accepts `idempotencyKey`. While a pending or running job has the same key, `sendQueue()` returns that job's message ID and stores nothing. A dead job frees its key. It rejects `region` and `retention`.
+The local provider also accepts `idempotencyKey`. While a pending or running job has the same key, `useQueue(name).send()` returns that job's message ID and stores nothing. A dead job frees its key. It rejects `region` and `retention`.
 
 Cloudflare rejects `idempotencyKey`, `region`, and `retention`. Vercel deduplication still does not make a handler run exactly once, so keep handlers safe to retry.
 
@@ -249,13 +263,13 @@ Pass `transaction` when a job must exist only if your own rows are saved:
 ```ts [server/api/orders.post.ts] fragment
 import { defineEventHandler } from 'vite-hub/server'
 import { useDatabase } from 'vite-hub/database'
-import { sendQueue } from 'vite-hub/queue'
+import { useQueue } from 'vite-hub/queue'
 
 export default defineEventHandler(async () => {
   const { db, schema } = useDatabase('default')
   return await db.transaction(async (tx) => {
     const [order] = await tx.insert(schema.orders).values({ status: 'paid' }).returning()
-    const [error] = await sendQueue('send-receipt', { orderId: order.id }, { transaction: tx })
+    const [error] = await useQueue('send-receipt').send({ orderId: order.id }, { transaction: tx })
     if (error) throw error
     return order
   })
@@ -266,20 +280,45 @@ If the transaction rolls back, the job is gone too. After the commit, a worker r
 
 Await the send inside `db.transaction()` on a ViteHub Postgres Database. Both postgres.js and node-postgres work. The transaction must reach the database that holds the jobs: the Default Database, or the database of `QUEUE_POSTGRES_URL` when it is set. An ended transaction or a transaction that does not reach the jobs table returns [`QUEUE_TRANSACTION_DATABASE_MISMATCH`](/docs/queue/diagnostics/queue_transaction_database_mismatch) and saves nothing. The delay starts at the send, not at the start of the transaction.
 
-Cloudflare, Vercel, the local provider (including `vite dev`), and the Queue test client return `QUEUE_UNSUPPORTED_OPTION`. `sendBatch()` and `deferQueue()` reject `transaction` on every provider. `deferQueue()` sends after the response, when the transaction has ended.
+Cloudflare, Vercel, the local driver (including `vite dev`), and the Queue test client return `QUEUE_OPERATION_UNSUPPORTED`. `sendBatch()` and `useQueue(name).defer()` reject `transaction` on every provider. `useQueue(name).defer()` sends after the response, when the transaction has ended.
 
 ## Runtime helpers
 
-### `sendQueue(name, payload, options?)`
+### `useQueue(name)`
+
+Returns the handle of a queue at once. It has every Queue operation and the facts about the driver.
+
+```ts [examples/use-queue.ts]
+import { useQueue } from 'vite-hub/queue'
+
+const queue = useQueue('welcome-email')
+const [error] = await queue.send({ email: 'ava@example.com' })
+if (error) throw error
+```
+
+| Member | Use |
+| --- | --- |
+| `send(payload, options?)` | Send one job. Returns `[error, result]`. |
+| `sendBatch(items, options?)` | Send many jobs in one call. Returns `[error, results]`. |
+| `defer(payload, options?)` | Send one job after the response. Returns `void`. |
+| `capabilities` | The options that the active driver supports, with a reason for each one it does not. |
+| `driver` | The active driver: `cloudflare`, `vercel`, `postgres`, or `local`. |
+| `name` | The queue name. |
+
+`send()` and `sendBatch()` load the driver on the first call. Config errors, such as an unknown queue name, reject that call. You can create the handle at module scope, but send and read `driver` or `capabilities` only after the server starts, such as in a request handler. Before that, they throw [`QUEUE_RUNTIME_NOT_INSTALLED`](/docs/queue/limits-and-errors#queue_runtime_not_installed).
+
+For a name from outside input, check it against your own list before you call `useQueue()`. At runtime, an unknown name throws `QUEUE_DEFINITION_NOT_FOUND`. ViteHub does not check the payload shape. Validate outside data yourself.
+
+### `useQueue(name).send(payload, options?)`
 
 Sends one job and returns `[error, result]`.
 
 ```ts [examples/send-queue.ts]
-import { sendQueue } from 'vite-hub/queue'
+import { useQueue } from 'vite-hub/queue'
 
-const [error, result] = await sendQueue('welcome-email', { email: 'ava@example.com' }, { delay: '1m' })
+const [error, result] = await useQueue('welcome-email').send({ email: 'ava@example.com' }, { delay: '1m' })
 if (error) {
-  error.code // 'QUEUE_PROVIDER_FAILED' | 'QUEUE_PROVIDER_INVALID_RESPONSE' | 'QUEUE_TRANSACTION_DATABASE_MISMATCH' | 'QUEUE_UNSUPPORTED_OPTION' | 'RUNTIME_DURATION_INVALID'
+  error.code // 'QUEUE_OPERATION_UNSUPPORTED' | 'QUEUE_PROVIDER_FAILED' | 'QUEUE_PROVIDER_INVALID_RESPONSE' | 'QUEUE_TRANSACTION_DATABASE_MISMATCH' | 'QUEUE_UNSUPPORTED_OPTION' | 'RUNTIME_DURATION_INVALID'
 }
 ```
 
@@ -294,70 +333,67 @@ type QueueSendResult = {
 
 Config errors, such as an unknown queue name or a missing Cloudflare binding, throw. See [Queue limits and errors](/docs/queue/limits-and-errors).
 
-`status: 'queued'` means accepted on every provider. ViteHub does not take a message id from the caller: an `id` option returns `QUEUE_UNSUPPORTED_OPTION`. Use `idempotencyKey` to deduplicate sends. When `messageId` is set, the handler gets the same value as `id`. The local and postgres providers return the id of the stored job. Vercel returns its message id, or `undefined` when it accepts the job for later processing. Cloudflare returns no `messageId`, because its binding does not report the id that the handler gets.
+`status: 'queued'` means accepted on every driver. ViteHub does not take a message id from the caller: an `id` option returns `QUEUE_UNSUPPORTED_OPTION`. Use `idempotencyKey` to deduplicate sends. When `messageId` is set, the handler gets the same value as `id`. The local and postgres drivers return the id of the stored job. Vercel returns its message id, or `undefined` when it accepts the job for later processing. Cloudflare returns no `messageId`, because its binding does not report the id that the handler gets.
 
-### `deferQueue(name, payload, options?)`
+### `useQueue(name).sendBatch(items, options?)`
 
-Sends the job through the request's `waitUntil` and returns `void`.
+Sends many jobs in one call. Each item is `{ body, ...options }`. `sendBatch()` takes no `transaction`. Call `send()` for each job inside the transaction.
 
-```ts [examples/defer-queue.ts]
-import { deferQueue } from 'vite-hub/queue'
-
-deferQueue('welcome-email', { email: 'ava@example.com' })
-```
-
-Use it when the host has `waitUntil` and the response must not wait for the provider. A return does not mean the provider accepted the job. ViteHub logs send failures and passes them to the queue's `onDispatchError`, if set. Its options are `QueueDeferOptions`, which has no `transaction`. Call `sendQueue()` to send in a transaction.
-
-### `useQueue(name)`
-
-Returns the client of a queue at once. `send()` and `sendBatch()` load the provider on the first call and return `[error, result]`. Config errors, such as an unknown queue name, reject that call. `client.provider` names the provider. You can create the client at module scope, but read `provider` and send only after the server starts, such as in a request handler. Before that, they throw [`QUEUE_RUNTIME_NOT_INSTALLED`](/docs/queue/limits-and-errors#queue_runtime_not_installed). For the provider's own object, such as the Cloudflare binding, use [`createQueueClient()`](#createqueueclientoptions).
-
-```ts [examples/use-queue.ts]
+```ts [examples/send-batch.ts]
 import { useQueue } from 'vite-hub/queue'
 
-const queue = useQueue('welcome-email')
-const [error] = await queue.send({ email: 'ava@example.com' })
+const [error, results] = await useQueue('welcome-email').sendBatch([
+  { body: { email: 'ava@example.com' } },
+  { body: { email: 'ada@example.com' }, delay: '1m' },
+])
 if (error) throw error
 ```
 
-| Method | Returns | `error.code` |
-| --- | --- | --- |
-| `send()` on Cloudflare | `Result<QueueSendResult, CloudflareQueueErrorCode>` | `QUEUE_PROVIDER_FAILED`, `QUEUE_UNSUPPORTED_OPTION`, `RUNTIME_DURATION_INVALID` |
-| `sendBatch()` on Cloudflare | `Result<QueueSendResult[], CloudflareQueueErrorCode>` | `QUEUE_PROVIDER_FAILED`, `QUEUE_UNSUPPORTED_OPTION`, `RUNTIME_DURATION_INVALID` |
-| `send()` on Vercel | `Result<QueueSendResult, VercelQueueErrorCode>` | `QUEUE_PROVIDER_FAILED`, `QUEUE_PROVIDER_INVALID_RESPONSE`, `QUEUE_UNSUPPORTED_OPTION`, `RUNTIME_DURATION_INVALID` |
-| `sendBatch()` on Vercel | `Result<QueueSendResult[], VercelQueueErrorCode>` | `QUEUE_PROVIDER_FAILED`, `QUEUE_PROVIDER_INVALID_RESPONSE`, `QUEUE_UNSUPPORTED_OPTION`, `RUNTIME_DURATION_INVALID` |
-
 For Vercel batch retries, give each job the same `idempotencyKey` from the first attempt. Without one, each call makes a new key, so retries are not deduplicated, also after a request failure.
 
-### `dynamicQueue`
+### `useQueue(name).defer(payload, options?)`
 
-Use `dynamicQueue.send(name, payload, options?)`, `dynamicQueue.defer()`, or `dynamicQueue.use()` for names from outside input. They check at runtime that the queue exists, but not the payload shape. Validate outside data yourself.
+Sends the job after the response and returns `void`.
 
-### `createQueueClient(options)`
+```ts [examples/defer-queue.ts]
+import { useQueue } from 'vite-hub/queue'
 
-Creates a provider QueueClient directly. Most apps use `sendQueue()` or `useQueue()` instead. A direct client has no Queue Definition, so it accepts any payload.
-
-A Cloudflare direct client needs a binding object, here `binding` from the Worker host.
-
-```ts [examples/cloudflare-client.ts] fragment
-import { createQueueClient } from 'vite-hub/queue'
-
-await createQueueClient({
-  driver: 'cloudflare',
-  binding,
-})
+useQueue('welcome-email').defer({ email: 'ava@example.com' })
 ```
 
-A Vercel direct client needs an existing topic. Use your own topic and region.
+Use it when the response must not wait for the driver. A return does not mean the driver accepted the job. ViteHub logs send failures and passes them to the queue's `onDispatchError`, if set. Its options are `QueueDeferOptions`, which has no `transaction`. Call `send()` to send in a transaction.
 
-```ts [examples/vercel-client.ts]
-import { createQueueClient } from 'vite-hub/queue'
+### `useQueue(name).capabilities`
 
-await createQueueClient({
-  driver: 'vercel',
-  topic: 'topic--77656c636f6d65',
-  region: 'iad1',
-})
+Tells you which enqueue options the active driver supports. Each `false` flag has a reason, which the error and `vitehub inspect capabilities` show.
+
+```ts [examples/queue-capabilities.ts]
+import { useQueue } from 'vite-hub/queue'
+
+const queue = useQueue('welcome-email')
+const options = queue.capabilities.idempotency ? { idempotencyKey: 'welcome:ava' } : {}
+const [error] = await queue.send({ email: 'ava@example.com' }, options)
+if (error) throw error
+```
+
+| Flag | Option | Cloudflare | Vercel | Postgres | Local |
+| --- | --- | --- | --- | --- | --- |
+| `contentType` | `contentType` | Yes | No | No | No |
+| `delay.max` | `delay` | `'24h'` | `'7d'` | `false`, no limit | `false`, no limit |
+| `idempotency` | `idempotencyKey` | No | Yes | Yes | Yes |
+| `region` | `region` | No | Yes | No | No |
+| `retention` | `retention` | No | Yes | No | No |
+| `transaction` | `transaction` | No | No | Yes | No |
+
+An option whose flag is `false` returns `QUEUE_OPERATION_UNSUPPORTED`, with `operation`, `driver`, and `reason` in `error.data`. ViteHub sends nothing.
+
+### Host types
+
+The types of the Cloudflare and Vercel clients, such as `CloudflareQueueMessageBatch` and `VercelQueueSendResult`, come from `vite-hub/queue/cloudflare` and `vite-hub/queue/vercel`.
+
+```ts [examples/host-types.ts]
+import type { CloudflareQueueMessageBatch } from 'vite-hub/queue/cloudflare'
+import type { VercelQueueCallbackOptions } from 'vite-hub/queue/vercel'
 ```
 
 ## Definition-owned dispatch types
@@ -365,9 +401,9 @@ await createQueueClient({
 The Vite plugin writes `.vitehub/queue.d.ts`. The `vite-hub/tsconfig` setup in [Installation](/docs/getting-started/installation) loads it. With your own TypeScript config, include this file. Nuxt adds it for you. Names and payloads then come from your queue files:
 
 ```ts [examples/typed-dispatch.ts]
-import { sendQueue, useQueue } from 'vite-hub/queue'
+import { useQueue } from 'vite-hub/queue'
 
-const [error] = await sendQueue('welcome-email', { email: 'ada@example.com' }, { delay: '1m' })
+const [error] = await useQueue('welcome-email').send({ email: 'ada@example.com' }, { delay: '1m' })
 if (error) throw error
 const queue = useQueue('welcome-email')
 const [sendError] = await queue.send({ email: 'ada@example.com' })
@@ -377,5 +413,5 @@ if (sendError) throw sendError
 `QueueRegistry` is the generated map of queues. `QueuePayload<'welcome-email'>` gets a payload type. A missing name or wrong payload is a type error. Run Vite or Nuxt prepare after you add a queue. For a standalone TypeScript host, extend `QueueRegistry` with `typeof import('./welcome.queue').default`.
 
 ::note
-The payload and the options are separate arguments: `sendQueue(name, payload, options)` and `client.send(payload, options)`. An object such as `{ payload, delay }` in the payload argument is sent whole as the payload.
+The payload and the options are separate arguments: `useQueue(name).send(payload, options)` and `client.send(payload, options)`. An object such as `{ payload, delay }` in the payload argument is sent whole as the payload.
 ::

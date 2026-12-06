@@ -1,3 +1,4 @@
+import { queueCapabilities } from "../capabilities.ts"
 import { readQueueTimes } from "../duration.ts"
 import { normalizeQueueEnqueueInput } from "../enqueue.ts"
 import { isQueueError, normalizePublicQueueIdentifier, queueBatchOptionsError, queueProviderResult, queueRemovedOptionsError, queueUnsupportedOptionsError } from "../errors.ts"
@@ -8,7 +9,7 @@ import { checkQueueHandlerResponse } from "../internal/handler-response.ts"
 import { queueRetryPolicy } from "../internal/retries.ts"
 import { QueueRetryLater } from "../internal/retry-later.ts"
 
-import { parseDuration } from "@vite-hub/runtime"
+import { parseDelay } from "@vite-hub/runtime"
 
 import type { Result } from "@vite-hub/runtime"
 import type { QueueRetryPolicy } from "../internal/retries.ts"
@@ -22,8 +23,8 @@ interface CloudflareSendOptions {
 
 const cloudflareBindingName = /^[A-Z_]\w{0,127}$/i
 
-function toSendOptions(options: QueueEnqueueOptions = {}): Result<CloudflareSendOptions, "QUEUE_UNSUPPORTED_OPTION" | "RUNTIME_DURATION_INVALID"> {
-  const error = queueUnsupportedOptionsError(options, "cloudflare")
+function toSendOptions(options: QueueEnqueueOptions = {}): Result<CloudflareSendOptions, "QUEUE_OPERATION_UNSUPPORTED" | "QUEUE_UNSUPPORTED_OPTION" | "RUNTIME_DELAY_INVALID" | "RUNTIME_DURATION_INVALID"> {
+  const error = queueUnsupportedOptionsError(options, "cloudflare", queueCapabilities("cloudflare"))
   if (error) return [error, undefined]
   const [timeError, times] = readQueueTimes(options, "ceil")
   if (timeError) return [timeError, undefined]
@@ -43,7 +44,7 @@ function resolveAction(action: CloudflareQueueBatchErrorAction | void, message: 
     const removed = queueRemovedOptionsError("cloudflare", action.retry)
     if (removed) throw removed
     const delay = action.retry?.delay
-    message.retry(delay === undefined ? undefined : { delaySeconds: Math.ceil(parseDuration(delay, "delay", undefined, "s") / 1000) })
+    message.retry(delay === undefined ? undefined : { delaySeconds: Math.ceil(parseDelay(delay, { legacyUnit: "s", option: "delay" }) / 1000) })
     return
   }
 
@@ -138,7 +139,7 @@ export function createCloudflareQueueClient(provider: CloudflareQueueDriverOptio
       return [undefined, { status: "queued" }]
     },
     async sendBatch(items, options) {
-      const removed = queueBatchOptionsError("cloudflare", options, items)
+      const removed = queueBatchOptionsError("cloudflare", queueCapabilities("cloudflare"), options, items)
       if (removed) return [removed, undefined]
       const messages: ({ body: unknown } & CloudflareSendOptions)[] = []
       for (const item of items) {

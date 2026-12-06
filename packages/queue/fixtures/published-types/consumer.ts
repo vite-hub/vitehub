@@ -1,19 +1,25 @@
 import type { Result } from "@vite-hub/runtime"
 
-import { dynamicQueue, type LocalQueueClient, type LocalQueueErrorCode, type LocalQueueDriverOptions, type LocalQueueSendBatchMessage, type QueueErrorCode, type QueueOptions, type QueueSendResult } from "@vite-hub/queue"
+import type { QueueCapabilities, QueueErrorCode, QueueHandle, QueueOptions, QueueSendBatchItem, QueueSendResult } from "@vite-hub/queue"
+import type { CloudflareQueueErrorCode } from "@vite-hub/queue/cloudflare"
+import type { VercelQueueSendResult } from "@vite-hub/queue/vercel"
 
 export const queueOptions = { driver: "cloudflare" } satisfies QueueOptions
 
-export const localOptions = { driver: "local", base: "data/queue", queue: "welcome" } satisfies LocalQueueDriverOptions
-export function enqueueLocal(client: LocalQueueClient<{ email: string }>) {
-  const messages: LocalQueueSendBatchMessage<{ email: string }>[] = [{ body: { email: "ada@example.test" }, idempotencyKey: "signup-ada" }]
-  return client.sendBatch(messages) satisfies Promise<Result<QueueSendResult[], LocalQueueErrorCode>>
+export function enqueueBatch(queue: QueueHandle<{ email: string }>) {
+  const items: QueueSendBatchItem<{ email: string }>[] = [{ body: { email: "ada@example.test" }, idempotencyKey: "signup-ada" }]
+  return queue.sendBatch(items) satisfies Promise<Result<QueueSendResult[], QueueErrorCode>>
 }
 
-const pending = dynamicQueue.send("welcome", { email: "ada@example.test" }) satisfies Promise<Result<QueueSendResult, QueueErrorCode>>
+export function canDeduplicate(queue: QueueHandle<{ email: string }>): boolean {
+  return (queue.capabilities satisfies QueueCapabilities).idempotency
+}
 
-export async function enqueue(): Promise<void> {
-  const [error, sent] = await pending
+export type HostCodes = CloudflareQueueErrorCode
+export type HostResult = VercelQueueSendResult
+
+export async function enqueue(queue: QueueHandle<{ email: string }>): Promise<void> {
+  const [error, sent] = await queue.send({ email: "ada@example.test" })
   if (error) {
     error.code satisfies QueueErrorCode
     error.why satisfies string

@@ -58,7 +58,7 @@ it("gives an operation failure its code, fix, and HTTP status", async () => {
 it("puts a local provider limit in the cause of QUEUE_PROVIDER_FAILED with a fix", async () => {
   const engine = createLocalQueueEngine({
     base,
-    load: async () => ({ handler: async () => {} }),
+    load: async () => ({ run: async () => {} }),
     missing: missingQueueDefinitionError,
     rules: localQueueDeliveryRules.cloudflare,
   })

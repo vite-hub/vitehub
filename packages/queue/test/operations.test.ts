@@ -16,7 +16,7 @@ import { operationCliPath, parseOperationInput } from "@vite-hub/internal/operat
 import type { OperationContext } from "@vite-hub/internal/operations"
 
 const context: OperationContext = { access: { mode: "local", sections: "all" }, surface: "cli", user: null }
-const registry = { welcome: async () => ({ handler: async () => {} }), digest: async () => ({ handler: async () => {} }) }
+const registry = { welcome: async () => ({ run: async () => {} }), digest: async () => ({ run: async () => {} }) }
 
 function operation(name: string) {
   const found = queueOperations.find(candidate => candidate.name === name)
@@ -58,7 +58,7 @@ describe("queue operations", () => {
 
   it("lists the Queue Definitions, the provider, and the concurrency of each queue in the deployment", async () => {
     setQueueRuntimeConfig({ driver: "vercel", region: "iad1" } as never, vi.fn())
-    setQueueRuntimeRegistry({ ...registry, welcome: async () => ({ concurrency: 2, handler: async () => {} }) })
+    setQueueRuntimeRegistry({ ...registry, welcome: async () => ({ concurrency: 2, run: async () => {} }) })
 
     await expect(run("queue.list", {})).resolves.toEqual({
       provider: "vercel",
@@ -146,7 +146,7 @@ describe("queue job operations", () => {
     vi.spyOn(console, "warn").mockImplementation(() => {})
     const config = { base, ...(development ? { development } : {}), driver: "local", rules: "cloudflare" } as const
     setQueueRuntimeConfig(config, createLocalQueueRuntimeClient)
-    setQueueRuntimeRegistry({ welcome: async () => ({ handler, retries: { delay: "0s", limit: retryLimit } }) })
+    setQueueRuntimeRegistry({ welcome: async () => ({ run: handler, retries: { delay: "0s", limit: retryLimit } }) })
     startLocalQueue(config)
   }
 

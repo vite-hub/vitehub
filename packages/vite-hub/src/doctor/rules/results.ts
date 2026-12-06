@@ -49,7 +49,7 @@ function handleKind(r: Resolver, node: unknown, seen = new Set<unknown>()): Hand
     if (called?.module === "gateways" && called.path.length === 0 && gatewayFactories.has(called.name)) return "gateway"
     if (called?.module === "i18n/server" && called.path.length === 0 && called.name === "useTranslations") return "translations"
     if (called?.module === "workflow" && called.name === "useWorkflow" && called.path.length === 0) return "workflowClient"
-    if (called?.module === "queue" && (called.name === "useQueue" && called.path.length === 0 || called.name === "dynamicQueue" && called.path.join(".") === "use")) return "queueClient"
+    if (called?.module === "queue" && called.name === "useQueue" && called.path.length === 0) return "queueClient"
   }
   const binding = r.binding(target)
   if (binding && !binding.origin && isNodeType(binding.declaration, "VariableDeclarator") && isIdentifier(binding.declaration.id)) {
@@ -65,8 +65,6 @@ function tupleCall(r: Resolver, call: { callee: unknown }): string | undefined {
   }
   const reference = r.callee(call)
   if (!reference) return
-  if (reference.module === "queue" && reference.name === "sendQueue" && reference.path.length === 0) return "sendQueue()"
-  if (reference.module === "queue" && reference.name === "dynamicQueue" && reference.path.join(".") === "send") return "dynamicQueue.send()"
   if (reference.module === "schedule" && reference.name === "runSchedule" && reference.path.length === 0) return "runSchedule()"
   if (reference.module === "agent/mcp" && reference.name === "callMcpTool" && reference.path.length === 0) return "callMcpTool()"
   if (reference.module === "agent/server" && ["enqueueChannelTask", "cancelChannelTask"].includes(reference.name) && reference.path.length === 0) return `${reference.name}()`

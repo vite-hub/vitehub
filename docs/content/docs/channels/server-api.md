@@ -127,7 +127,7 @@ import type { StripeEvent } from 'vite-hub/channels/adapters'
 import { defineQueue } from 'vite-hub/queue'
 
 export default defineQueue<StripeEvent>({
-  handler: async ({ payload }) => {
+  run: async ({ payload }) => {
     console.log('fulfil', payload.data.object.id)
   },
 })
@@ -136,12 +136,12 @@ export default defineQueue<StripeEvent>({
 ```ts [server/channels/stripe.ts] fragment
 import { defineChannel } from 'vite-hub/channels'
 import { stripe } from 'vite-hub/channels/adapters'
-import { sendQueue } from 'vite-hub/queue'
+import { useQueue } from 'vite-hub/queue'
 
 export default defineChannel({
   adapter: stripe(),
   on: {
-    'checkout.session.completed': event => sendQueue('fulfil', event.data),
+    'checkout.session.completed': event => useQueue('fulfil').send(event.data),
   },
 })
 ```

@@ -12,9 +12,11 @@ export default defineConfig({
       onlyBundle: false,
     },
     entry: [
+      "src/cloudflare.ts",
       "src/durability.ts",
       "src/index.ts",
       "src/operations.ts",
+      "src/vercel.ts",
       "src/vite.ts",
       "src/internal/runtime/cloudflare-client.ts",
       "src/internal/runtime/cloudflare-vite.ts",

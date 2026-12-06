@@ -130,7 +130,7 @@ describe("Webhooks in a built Nitro 3 app", () => {
     await build(root, options, [sendPlugin])
     const registry = await readFile(join(root, ".vitehub/nitro/webhooks/registry.mjs"), "utf8")
     expect(registry).toContain("createDrizzleWebhookEndpointStore")
-    expect(registry).not.toContain("dynamicQueue")
+    expect(registry).not.toContain("useQueue")
     const key = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64")
     const server = await startBuiltServer(root, { ...ci.env, RECEIVER_ORIGIN: `http://127.0.0.1:${address.port}`, VITEHUB_WEBHOOKS_KEY: key }, { port })
     try {

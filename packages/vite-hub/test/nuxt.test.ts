@@ -5123,7 +5123,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
       ...names("vite-hub/database", "db", "schema", "useDatabase"),
       ...names("vite-hub/env", "checkServiceToken", "requireServiceToken", "useServerEnv", "verifyWebhook"),
       ...names("vite-hub/kv", "kv"),
-      ...names("vite-hub/queue", "defineQueue", "deferQueue", "useQueue", "sendQueue"),
+      ...names("vite-hub/queue", "defineQueue", "useQueue"),
       ...names("vite-hub/rate-limit", "checkRateLimit", "peekRateLimit", "requireRateLimit", "resetRateLimit"),
       ...names("vite-hub/schedule", "cancelSchedule", "getSchedule", "listSchedules", "startSchedule"),
       ...names("vite-hub/source", "useSource"),
@@ -5332,7 +5332,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     const config: Record<string, unknown> = {
       imports: {
         imports: [{ from: "~/server/utils/kv", name: "kv" }],
-        presets: [{ from: "custom-queue", imports: ["defineQueue", ["enqueue", "sendQueue"]] }],
+        presets: [{ from: "custom-queue", imports: ["defineQueue", ["enqueue", "useQueue"]] }],
       },
     }
     await runNitroConfigHook(config)
@@ -5341,9 +5341,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
       { from: "~/server/utils/kv", name: "kv" },
       { from: "vite-hub/kv", name: "kv", priority: -1, disabled: true },
       { from: "vite-hub/queue", name: "defineQueue", priority: -1, disabled: true },
-      { from: "vite-hub/queue", name: "deferQueue", priority: -1 },
-      { from: "vite-hub/queue", name: "useQueue", priority: -1 },
-      { from: "vite-hub/queue", name: "sendQueue", priority: -1, disabled: true },
+      { from: "vite-hub/queue", name: "useQueue", priority: -1, disabled: true },
       { from: "vite-hub/source", name: "useSource", priority: -1 },
     ])
     expect(warn.mock.calls.map(([message]) => String(message)).filter(message => message.includes("auto-import")).map(message => message.split(" already")[0])).toEqual([

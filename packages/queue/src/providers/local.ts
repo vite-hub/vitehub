@@ -5,7 +5,8 @@ import { join, resolve } from "pathe"
 
 import { readQueueTimes } from "../duration.ts"
 import { createQueueMessageId, normalizeQueueEnqueueInput } from "../enqueue.ts"
-import { cloudflareUnsupportedEnqueueOptions, localUnsupportedEnqueueOptions, postgresUnsupportedEnqueueOptions, queueBatchOptionsError, queueProviderResult, queueUnsupportedOptionsError, vercelUnsupportedEnqueueOptions } from "../errors.ts"
+import { queueCapabilities, queueUnsupportedEnqueueOptions } from "../capabilities.ts"
+import { queueBatchOptionsError, queueProviderResult, queueUnsupportedOptionsError } from "../errors.ts"
 import { createQueueDeliveryErrorReport, isNonRetryableQueueError, reportQueueDeliveryError } from "../internal/delivery-error.ts"
 import { decodeQueueJobsCursor, encodeQueueJobsCursor, queueJobsLimit } from "../internal/jobs-cursor.ts"
 import { queueRetryPolicy } from "../internal/retries.ts"
@@ -99,15 +100,15 @@ export const localQueueDeliveryRules: Readonly<Record<LocalQueueRules, LocalQueu
     maxDelaySeconds: day,
     maxPayloadBytes: 128 * 1024 - 100,
     rules: "cloudflare",
-    unsupportedOptions: cloudflareUnsupportedEnqueueOptions,
+    unsupportedOptions: queueUnsupportedEnqueueOptions(queueCapabilities("cloudflare", true)),
   },
   local: {
     rules: "local",
-    unsupportedOptions: localUnsupportedEnqueueOptions,
+    unsupportedOptions: queueUnsupportedEnqueueOptions(queueCapabilities("local", true)),
   },
   postgres: {
     rules: "postgres",
-    unsupportedOptions: [...postgresUnsupportedEnqueueOptions, "transaction"],
+    unsupportedOptions: queueUnsupportedEnqueueOptions(queueCapabilities("postgres", true)),
   },
   vercel: {
     maxBatchJobs: 100,
@@ -115,7 +116,7 @@ export const localQueueDeliveryRules: Readonly<Record<LocalQueueRules, LocalQueu
     maxPayloadBytes: 100 * 1024 * 1024,
     retention: { defaultSeconds: day, maxSeconds: 7 * day, minSeconds: 60 },
     rules: "vercel",
-    unsupportedOptions: vercelUnsupportedEnqueueOptions,
+    unsupportedOptions: queueUnsupportedEnqueueOptions(queueCapabilities("vercel", true)),
   },
 }
 
@@ -675,7 +676,7 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
 }
 
 function unsupportedOptions(options: QueueEnqueueOptions, rules: LocalQueueDeliveryRules) {
-  return queueUnsupportedOptionsError(options, rules.rules, rules.unsupportedOptions)
+  return queueUnsupportedOptionsError(options, rules.rules, queueCapabilities(rules.rules, true))
 }
 
 export function createLocalQueueClient(engine: LocalQueueEngine, queue: string): LocalQueueClient {
@@ -700,13 +701,13 @@ export function createLocalQueueClient(engine: LocalQueueEngine, queue: string):
       return [undefined, { messageId: ids[0], status: "queued" }]
     },
     async sendBatch(items, options) {
-      const removed = queueBatchOptionsError(engine.rules.rules, options, items)
+      const removed = queueBatchOptionsError(engine.rules.rules, queueCapabilities(engine.rules.rules, true), options, items)
       if (removed) return [removed, undefined]
       const entries: LocalQueueEntry[] = []
       for (const item of items) {
         const retention = ("retention" in item ? item.retention : undefined) ?? (options && "retention" in options ? options.retention : undefined)
         // SAFETY: readQueueTimes() checks the value at runtime, and returns RUNTIME_DURATION_INVALID for a wrong one.
-        const [timeError, times] = readQueueTimes({ delay: item.delay ?? options?.delay, retention: retention as Duration | number | undefined }, round)
+        const [timeError, times] = readQueueTimes({ delay: item.delay ?? options?.delay, retention: retention as Duration | undefined }, round)
         if (timeError) return [timeError, undefined]
         entries.push({ ...times, id: createQueueMessageId(), idempotencyKey: item.idempotencyKey, payload: item.body })
       }

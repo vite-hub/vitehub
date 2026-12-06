@@ -5,7 +5,7 @@
  * export of its `vite-hub/*` entry.
  *
  * Rules for an entry:
- * - Runtime helpers that server code calls in a handler, such as `kv` or `sendQueue`.
+ * - Runtime helpers that server code calls in a handler, such as `kv` or `useQueue`.
  * - `define*` helpers only when Nitro alone loads their Definition files. ViteHub also loads Agent, Auth, Comments,
  *   Database, Schedule, Workflow, and Workspace Definitions outside Nitro (Vite SSR, jiti, `runnerImport`, or
  *   provider bundles). Those files and their dependencies keep explicit imports for every helper they use.
@@ -24,7 +24,7 @@ export const viteHubServerImports = {
   env: { "vite-hub/env": ["checkServiceToken", "requireServiceToken", "useServerEnv", "verifyWebhook"] },
   i18n: { "vite-hub/i18n/server": ["getRequestI18n", "useTranslations"] },
   kv: { "vite-hub/kv": ["kv"] },
-  queue: { "vite-hub/queue": ["defineQueue", "deferQueue", "useQueue", "sendQueue"] },
+  queue: { "vite-hub/queue": ["defineQueue", "useQueue"] },
   rateLimit: { "vite-hub/rate-limit": ["checkRateLimit", "peekRateLimit", "requireRateLimit", "resetRateLimit"] },
   realtime: { "vite-hub/realtime": ["defineRealtime"], "vite-hub/realtime/server": ["isRealtimeAvailable", "refreshRealtimeDocument"] },
   sandboxTask: { "vite-hub/sandbox/task": ["runSandboxTask"] },
