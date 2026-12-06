@@ -97,6 +97,7 @@ export type { NormalizedRetention, RetentionSizeLimit } from "./internal/retenti
 import type { ConfigEnv, Plugin, ResolvedConfig, UserConfig, ViteDevServer } from "vite"
 import type { ProviderDeploymentOutputWriter, ProviderOutputCatalog } from "@vite-hub/internal/build/deployment-output"
 import type { ViteHubDefinitionSummary, ViteHubInspectionPluginMetadata } from "@vite-hub/internal/inspect"
+import type { ContributionFactory } from "@vite-hub/internal/contributions"
 import type { OperationContributions } from "@vite-hub/internal/operations"
 import type { CloudflareAgentStateMigration, CloudflareAgentStateRollupTarget, CloudflareAgentStateTarget } from "./cloudflare.ts"
 import type { AgentOptions, AgentSqlStateProviderOptions, DiscoveredAgentDefinition, ResolvedAgentModuleOptions } from "./types.ts"
@@ -116,11 +117,37 @@ interface AgentCliContributingPlugin {
       workflowModules: { index: string, runtimeWorkflow: string, serverInternal: string }
     }
     cli?: unknown
+    daemons?: ContributionFactory
     operations?: OperationContributions
     providerOutput?: {
       prepareSources: (sources: { resolve: (path: string) => string }) => Promise<void>
     }
   }
+}
+
+/**
+ * The first Discord Channel with an `on.mention` handler. `vitehub()` turns Daemons on for it, because a Daemon keeps
+ * the Discord Gateway open.
+ */
+export function findDiscordGatewayChannel(options: { projectRoot: string, serverDirs?: readonly string[] }): StandaloneChannel | undefined {
+  return discoverStandaloneChannels(options.projectRoot, options.serverDirs?.slice()).find(channel => channel.gateway)
+}
+
+function gatewayListenerAgents(channels: readonly StandaloneChannel[] = []): string {
+  if (!channels.length) return "agents"
+  const daemonAgents = channels.filter(channel => channel.gateway).map(channel => channel.agent)
+  return daemonAgents.length
+    ? `{ ...agents, ...Object.fromEntries(Object.entries(standaloneChannelAgents).filter(([name]) => !${JSON.stringify(daemonAgents)}.includes(name))) }`
+    : "{ ...agents, ...standaloneChannelAgents }"
+}
+
+function renderDiscordGatewayDaemon(channel: string): string {
+  return [
+    `import { discordGatewayDaemon } from ${JSON.stringify(agentRuntimeModule("server/internal"))}`,
+    "",
+    `export default discordGatewayDaemon(${JSON.stringify(channel)})`,
+    "",
+  ].join("\n")
 }
 
 export type AgentVitePlugin = Plugin & AgentCliContributingPlugin & Partial<Pick<ProviderOutputEnvironmentOwner, "nitro">> & {
@@ -1993,7 +2020,7 @@ async function generateAgentWebhookRouteHandler(
     ...(options.libsqlState ? generatedChannelsConsoleHost(routeCapabilities, runtimeRouteOption) : options.cloudflareState ? generatedChannelsConsoleHost(routeCapabilities, runtimeRouteOption, true) : []),
     ...(options.processDiscordGateway
       ? [
-          `const discordGatewayHandlers = Object.fromEntries(Object.entries(${options.standaloneChannels?.length ? "{ ...agents, ...standaloneChannelAgents }" : "agents"}).filter(([, agent]) => hasDiscordGatewayChannel(agent)).map(([name, agent]) => [name, createDiscordGatewayHandler(agent)]))`,
+          `const discordGatewayHandlers = Object.fromEntries(Object.entries(${gatewayListenerAgents(options.standaloneChannels)}).filter(([, agent]) => hasDiscordGatewayChannel(agent)).map(([name, agent]) => [name, createDiscordGatewayHandler(agent)]))`,
           `const defaultDiscordGatewayDurationMs = ${JSON.stringify(9 * 60 * 1000)}`,
           "const discordGatewayDurationMs = Number(process.env.VITEHUB_DISCORD_GATEWAY_DURATION_MS || '') || defaultDiscordGatewayDurationMs",
           "",
@@ -3318,6 +3345,21 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
           await prepareRetainedAgentSources(sources, discoverProjectAgentDefinitions(resolved.root, serverDirs),
             discoverAgentChannelModules(serverDirs ?? [join(resolved.root, "server")]), namedChannelModuleResolver(resolved))
         },
+      },
+      async daemons(context) {
+        const channelRoot = frameworkOptions?.channelProjectRoot
+        const channels = channelRoot
+          ? discoverStandaloneChannels(resolve(context.root, channelRoot))
+          : discoverStandaloneChannels(context.projectRoot, context.serverDirs?.map(directory => resolve(context.projectRoot, directory)))
+        return await Promise.all(channels.filter(channel => channel.gateway).map(async (channel) => {
+          const module = resolve(context.projectRoot, ".vitehub/nitro/agent/discord-gateway", `${channel.name}.mjs`)
+          await writeFileIfChanged(module, renderDiscordGatewayDaemon(channel.name))
+          return {
+            name: `discord-gateway/${channel.name}`,
+            definition: { module },
+            reason: `The Discord Channel "${channel.name}" has an \`on.mention\` handler, so a Daemon keeps the Discord Gateway open.`,
+          }
+        }))
       },
       agent: {
         workflowModules: {

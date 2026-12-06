@@ -15,6 +15,11 @@ export interface StandaloneChannel {
    * public Agent Definition. An Agent that lists the Channel by name hosts it instead.
    */
   agent: string
+  /**
+   * Whether the Channel needs the Discord Gateway: its adapter is `discord()` and `on` has a `mention` handler. ViteHub
+   * generates a Daemon that keeps the Gateway open for it.
+   */
+  gateway: boolean
   handler: string
   /**
    * Whether the Channel receives webhooks without an Agent: its adapter is `webhook()` or `stripe()`, or it is a chat
@@ -49,7 +54,7 @@ function standaloneChannelError(file: string, message: string): Error {
   return agentDiagnostics.AGENT_B0024({ message: `[vitehub] Channel ${file}: ${message}` })
 }
 
-function readStandaloneChannelPaths(file: string, name: string): { inbound: boolean, paths: string[] } | undefined {
+function readStandaloneChannelPaths(file: string, name: string): { gateway: boolean, inbound: boolean, paths: string[] } | undefined {
   const module = scanSourceFile(file)
   if (module.errors.length) throw standaloneChannelError(file, `cannot parse the module: ${module.errors[0]!.message}`)
 
@@ -58,6 +63,7 @@ function readStandaloneChannelPaths(file: string, name: string): { inbound: bool
   const channelNamespaces = new Set<string>()
   const adapterFactories = new Set<string>()
   const chatFactories = new Set<string>()
+  const discordFactories = new Set<string>()
   let defaultExport: Expression | undefined
   for (const statement of module.program.body) {
     if (statement.type === "ImportDeclaration") {
@@ -71,6 +77,7 @@ function readStandaloneChannelPaths(file: string, name: string): { inbound: bool
           if (imported === "defineChannel") channelFactories.add(specifier.local.name)
           if (webhookAdapterFactories.has(imported)) adapterFactories.add(specifier.local.name)
           if (chatAdapterFactories.has(imported)) chatFactories.add(specifier.local.name)
+          if (imported === "discord") discordFactories.add(specifier.local.name)
         }
       }
       continue
@@ -147,7 +154,10 @@ function readStandaloneChannelPaths(file: string, name: string): { inbound: bool
     const options = argumentExpression(definition.arguments[0])
     const adapter = resolveValue(property(options, "adapter"))
     const webhookAdapter = adapter?.type === "CallExpression" && isCall(unwrapExpression(adapter.callee), adapterFactories, channelNamespaces, webhookAdapterFactories)
-    const chatHandlers = adapter?.type === "CallExpression" && property(options, "on") !== undefined && isCall(unwrapExpression(adapter.callee), chatFactories, channelNamespaces, chatAdapterFactories)
+    const on = property(options, "on")
+    const chatHandlers = adapter?.type === "CallExpression" && on !== undefined && isCall(unwrapExpression(adapter.callee), chatFactories, channelNamespaces, chatAdapterFactories)
+    const mention = on?.type !== "ObjectExpression" || property(on, "mention") !== undefined || objectProperties(on).some(member => member.node.type === "SpreadElement")
+    const gateway = chatHandlers && mention && isCall(unwrapExpression(adapter.callee), discordFactories, channelNamespaces, new Set(["discord"]))
     const adapterOptions = adapter?.type === "CallExpression" ? argumentExpression(adapter.arguments.at(-1)) : adapter
     const webhooks = property(adapterOptions, "webhooks")
     const registrations = webhookAdapter
@@ -160,7 +170,7 @@ function readStandaloneChannelPaths(file: string, name: string): { inbound: bool
       const { aliases, path } = readPaths(registration, webhookAdapter ? "the adapter " : "webhooks.")
       paths.push(...(path === undefined ? [] : [path]), ...aliases)
     }
-    return { inbound: webhookAdapter || chatHandlers, paths: [...new Set(paths)] }
+    return { gateway, inbound: webhookAdapter || chatHandlers, paths: [...new Set(paths)] }
   }
 }
 
@@ -176,7 +186,7 @@ export function discoverStandaloneChannels(rootDir: string, serverDirs = [resolv
   return modules.flatMap((module) => {
     const read = readStandaloneChannelPaths(module.handler, module.name)
     if (!read && !registryNames.has(module.name)) return []
-    return [{ agent: `channel-${module.name}`, handler: module.handler, inbound: read?.inbound ?? false, name: module.name, paths: read?.paths ?? [] }]
+    return [{ agent: `channel-${module.name}`, gateway: read?.gateway ?? false, handler: module.handler, inbound: read?.inbound ?? false, name: module.name, paths: read?.paths ?? [] }]
   })
 }
 

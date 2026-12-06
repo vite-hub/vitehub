@@ -460,7 +460,23 @@ export default defineChannel({
 | `direct` | `true` for a direct message to the bot. |
 | `author` | `{ id, name, isBot }` of the sender. |
 
-The handler runs once per message ID. A handler that throws or returns a failed `Result` frees the ID, so the next delivery of the message runs it again. Keep the handler short and send slow work to a Queue. When an Agent lists the Channel, the `mention` handler answers the mentions instead of the Agent.
+The handler runs once per message ID. Each mention goes through `useChannel(name).receive()`. With a Queue, the mention runs as a job on the `vitehub-channels` Queue, and a handler that throws or returns a failed `Result` runs again as a Queue retry. Without a Queue, the handler runs at once, and a failure frees the ID, so the next delivery of the message runs it again. Keep the handler short and send slow work to a Queue. When an Agent lists the Channel, the `mention` handler answers the mentions instead of the Agent.
+
+### Keep the Discord Gateway open
+
+Discord sends messages to bots only through its Gateway, a websocket that must stay open. When a `discord()` Channel has an `on.mention` handler, ViteHub turns on Daemons and adds the Daemon `discord-gateway/<channel>`. You write nothing more than the Channel above and the `DISCORD_BOT_TOKEN` variable.
+
+The Daemon:
+
+- identifies with the `GUILD_MESSAGES` and `DIRECT_MESSAGES` intents and sends heartbeats
+- keeps the session ID and the last sequence number in the Daemon state, so after a drop, a restart, or a deploy it resumes the session and Discord sends the messages it missed
+- connects again after a failure with a backoff of 1 s that doubles up to 60 s
+- keeps one connection for each bot, because the Daemon Lease runs it on one server
+- sends each `MESSAGE_CREATE` that mentions the bot, or that is a direct message to it, to `useChannel(name).receive()`
+
+A message that Discord sends again after a resume runs the handler once. An invalid token stops the Daemon with `AGENT_R0896`. The Daemon runs on the node, Cloudflare, and Vercel hosts. See [Daemon hosts](/docs/daemon/hosts). `vitehub daemon get discord-gateway/<channel>` shows its status, and `vitehub inspect definitions` shows why ViteHub added it.
+
+To read message text, turn on the Message Content intent of the bot in the Discord Developer Portal. Without it, Discord sends an empty `content` for a guild message that does not mention the bot.
 
 ## Draw a chat page for a demo
 
