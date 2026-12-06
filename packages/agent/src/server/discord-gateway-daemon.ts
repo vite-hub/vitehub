@@ -147,9 +147,9 @@ export async function runDiscordGateway(options: RunDiscordGatewayOptions): Prom
   async function save(force = false): Promise<void> {
     const value = JSON.stringify(session ?? null)
     if (value === saved || (!force && Date.now() - savedAt < saveMs)) return
+    await options.onSession(session ? { ...session } : null)
     saved = value
     savedAt = Date.now()
-    await options.onSession(session ? { ...session } : null)
   }
 
   function connect(): Promise<ConnectionEnd> {
@@ -158,6 +158,7 @@ export async function runDiscordGateway(options: RunDiscordGatewayOptions): Prom
       let received = session?.seq ?? null
       let acknowledged = true
       let ready = false
+      let handoffFailed = false
       let ending: ConnectionEnd | Error | undefined
       let heartbeat: ReturnType<typeof setTimeout> | undefined
       let queue = Promise.resolve()
@@ -179,9 +180,8 @@ export async function runDiscordGateway(options: RunDiscordGatewayOptions): Prom
         signal.removeEventListener("abort", abort)
         const end = ending ?? { ready, resumable: true }
         void queue.then(() => {
-          if (session) session.seq = received
           if (end instanceof Error) reject(end)
-          else resolve(end)
+          else resolve(handoffFailed ? { ...end, ready: false } : end)
         })
       }
       function startHeartbeat(interval: number) {
@@ -202,12 +202,20 @@ export async function runDiscordGateway(options: RunDiscordGatewayOptions): Prom
       function enqueue(task: () => Promise<void>, failure: string) {
         queue = queue.then(task).catch((error: unknown) => console.error(`[vitehub:agent] ${failure}`, error))
       }
-      function handle(message: DiscordGatewayMessage, seq: number | null) {
+      function handleDispatch(seq: number | null, message?: DiscordGatewayMessage) {
         enqueue(async () => {
-          if (session && isDiscordMention(message, session.botUserId)) await options.onMention(message)
-        }, `The Discord Gateway Daemon could not hand message ${message.id} to the Channel.`)
-        enqueue(async () => {
-          if (!session) return
+          if (!session || handoffFailed) return
+          if (message && isDiscordMention(message, session.botUserId)) {
+            try {
+              await options.onMention(message)
+            }
+            catch (error) {
+              handoffFailed = true
+              console.error(`[vitehub:agent] The Discord Gateway Daemon could not hand message ${message.id} to the Channel.`, error)
+              close({ ready: false, resumable: true })
+              return
+            }
+          }
           session.seq = seq
           await save()
         }, "The Discord Gateway Daemon could not save its session.")
@@ -237,7 +245,6 @@ export async function runDiscordGateway(options: RunDiscordGatewayOptions): Prom
         else if (payload.op === 1) send({ op: 1, d: received })
         else if (payload.op === 7) close({ ready, resumable: true })
         else if (payload.op === 9) {
-          if (payload.d !== true) session = undefined
           close({ ready, resumable: payload.d === true })
         }
         else if (payload.op === 0 && payload.t === "READY" && isRecord(payload.d) && isRecord(payload.d.user)) {
@@ -247,10 +254,9 @@ export async function runDiscordGateway(options: RunDiscordGatewayOptions): Prom
           session = { botUserId: user.id, resumeUrl: typeof resumeUrl === "string" ? resumeUrl : options.url ?? discordGatewayUrl, seq: received, sessionId }
           enqueue(() => save(true), "The Discord Gateway Daemon could not save its session.")
         }
-        else if (payload.op === 0 && payload.t === "RESUMED") ready = true
-        else if (payload.op === 0 && payload.t === "MESSAGE_CREATE") {
-          const message = readMessage(payload.d)
-          if (message) handle(message, received)
+        else if (payload.op === 0 && typeof payload.s === "number") {
+          if (payload.t === "RESUMED") ready = true
+          handleDispatch(payload.s, payload.t === "MESSAGE_CREATE" ? readMessage(payload.d) : undefined)
         }
       })
     })

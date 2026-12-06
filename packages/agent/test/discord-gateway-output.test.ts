@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs"
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
+import { fileURLToPath } from "node:url"
 
 import { Miniflare } from "miniflare"
 import { build, copyPublicAssets, createNitro, prepare } from "nitro/builder"
@@ -9,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { hubDaemon } from "../../daemon/src/vite.ts"
 import { hubAgent } from "../src/vite.ts"
-import { startFakeGateway } from "./fixtures/fake-discord-gateway.ts"
+import { messageCreate, startFakeGateway } from "./fixtures/fake-discord-gateway.ts"
 
 import type { NitroConfig } from "nitro/types"
 import type { ConfigEnv, UserConfig } from "vite"
@@ -74,6 +75,15 @@ export default defineAgent({ channels: ["support"], runtime: false, driver: { ru
     expect(readFileSync(join(root, ".vitehub/agent/chat-webhook-route.ts"), "utf8")).toContain("hasDiscordGatewayChannel(agent, [\"support\"])")
   })
 
+  it("rejects two automatic Discord Gateway Channels without an Agent Definition", async () => {
+    await file("server/channels/support.ts", channel("on: { mention: () => {} }"))
+    await file("server/channels/sales.ts", channel("on: { mention: () => {} }"))
+    await expect(configure({ root, plugins: [hubAgent()], nitro: { preset: "node-server" } } as UserConfig)).rejects.toMatchObject({
+      code: "AGENT_DISCORD_GATEWAY_CHANNEL_CONFLICT",
+    })
+    expect(existsSync(generated())).toBe(false)
+  })
+
   it("runs in the ViteHubDaemon Durable Object on Cloudflare", async () => {
     await file("server/channels/support.ts", channel("on: { mention: () => {} }"))
     await configure({ root, plugins: [hubAgent()], nitro: { preset: "cloudflare-module" } } as UserConfig)
@@ -114,10 +124,21 @@ describe("the Discord Gateway Daemon on Cloudflare", () => {
     await fake.stop()
   })
 
-  it("resumes the session in the Durable Object after the connection drops", async () => {
+  it("claims a Gateway mention in D1 from a cold Durable Object and resumes after a drop", async () => {
     const gateway = resolve(import.meta.dirname, "../src/server/discord-gateway-daemon.ts")
+    const database = resolve(import.meta.dirname, "../../database/src/runtime")
+    const channels = fileURLToPath(import.meta.resolve("@vite-hub/channels"))
+    const channelRuntime = fileURLToPath(import.meta.resolve("@vite-hub/channels/server"))
     await file("server/daemons/gateway.ts", `import { discordGatewayDaemon } from ${JSON.stringify(gateway)}
-export default discordGatewayDaemon("support", { url: ${JSON.stringify(fake.url)}, token: "fake-token", backoffMs: 50, receive: async () => ({ status: "handled" }) })
+import { createConfiguredDatabase } from ${JSON.stringify(join(database, "d1.ts"))}
+import { runIdempotent } from ${JSON.stringify(join(database, "idempotency.ts"))}
+import { defineChannel } from ${JSON.stringify(channels)}
+import { setChannelRuntimeRegistry } from ${JSON.stringify(channelRuntime)}
+const db = createConfiguredDatabase({ name: "default", cloudflare: { binding: "DB" } }, {})
+setChannelRuntimeRegistry({ support: async () => defineChannel({ adapter: { kind: "discord" }, on: { mention: () => {} } }) }, undefined, {
+  store: { withIdempotency: (key, fn, options) => runIdempotent(db, key, fn, options) },
+})
+export default discordGatewayDaemon("support", { url: ${JSON.stringify(fake.url)}, token: "fake-token", backoffMs: 50 })
 `)
     await file("route.mjs", `import { getDaemon } from ${JSON.stringify(resolve(import.meta.dirname, "../../daemon/src/runtime.ts"))}\nexport default async () => Response.json(await getDaemon("gateway"))`)
     const config: UserConfig & { nitro?: NitroConfig } = { root, nitro: { preset: "cloudflare-module" } }
@@ -142,6 +163,7 @@ export default discordGatewayDaemon("support", { url: ${JSON.stringify(fake.url)
     const worker = new Miniflare({
       compatibilityDate: "2026-07-30",
       compatibilityFlags: ["nodejs_compat"],
+      d1Databases: { DB: "channels" },
       durableObjects: { VITEHUB_DAEMON: { className: "ViteHubDaemon", useSQLite: true } },
       modules: modules.map(path => ({ type: "ESModule" as const, path: join(server, path) })),
       modulesRoot: server,
@@ -156,9 +178,16 @@ export default discordGatewayDaemon("support", { url: ${JSON.stringify(fake.url)
       expect(daemon).toMatchObject({ name: "gateway", status: "running" })
       expect(await identified).toMatchObject({ d: { token: "fake-token" } })
 
+      const db = await worker.getD1Database("DB")
+      fake.connections[0]!.send(messageCreate(2, { id: "gateway-message", content: "Can you help?", guildId: null }))
+      await vi.waitFor(async () => {
+        const row = await db.prepare("SELECT result FROM vitehub_idempotency_keys WHERE id = ?").bind('channel-event:["support","gateway-message"]').first()
+        expect(row?.result).toContain('"status":"handled"')
+      }, { timeout: 5_000 })
+
       const resumed = fake.next(payload => payload.op === 6)
       fake.connections[0]!.drop()
-      expect(await resumed).toEqual({ op: 6, d: { token: "fake-token", session_id: "session-1", seq: 1 } })
+      expect(await resumed).toEqual({ op: 6, d: { token: "fake-token", session_id: "session-1", seq: 2 } })
       expect(fake.connections.flatMap(connection => connection.received).filter(payload => payload.op === 2)).toHaveLength(1)
     }
     finally {
