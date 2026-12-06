@@ -1987,7 +1987,7 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
         serverDirs,
       })
       expect(contributions.definitions).toEqual([])
-      expect(contributions.uses).toEqual([expect.objectContaining({ database: "default", dialect: "sqlite", name: "connections", plugin: "@vite-hub/connections/vite" })])
+      expect(contributions.uses).toEqual([expect.objectContaining({ database: "default", name: "connections", plugin: "@vite-hub/connections/vite" })])
       const discover = () => discoverDatabaseDefinitions(`${tmp}/vitehub-nuxt`, { contributions, implicitDefault: true, serverDirs })
       expect(discover().map(isImplicitDefaultDatabase)).toEqual([true])
       await expect(readFile(`${tmp}/vitehub-nuxt/.vitehub/connections/database.ts`, "utf8")).rejects.toThrow()
@@ -5175,7 +5175,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     const config: { imports: { imports: { from: string, name: string }[] } } = { imports: { imports: [] } }
     await runNitroConfigHook(config)
     expect(config.imports.imports.filter(entry => entry.from === "vite-hub/workflow").map(entry => entry.name)).toEqual(
-      enabled ? ["defineWorkflow", "useWorkflow"] : [],
+      enabled ? ["useWorkflow"] : [],
     )
   })
 

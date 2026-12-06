@@ -1,6 +1,7 @@
 import { BlobError, BlobNotFoundError, BlobPreconditionFailedError, completeMultipartUpload, copy, createMultipartUpload, del, get, head, list, put, uploadPart } from "@vercel/blob"
 
 import { isPlainObject } from "@vite-hub/internal/object"
+import { readVercelOidcTokenFile } from "@vite-hub/internal/runtime/vercel-oidc"
 import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
 
 import type { BlobDriverAdapter, BlobDriverMultipartUpload, BlobDriverPutCondition, BlobDriverSignOptions, BlobObject, BlobPutBody, BlobPutOptions, BlobSignedRequest, ResolvedVercelBlobStoreConfig } from "../types.ts"
@@ -133,16 +134,22 @@ async function signVercelUpload(options: ResolvedVercelBlobStoreConfig, pathname
 }
 
 export function createBundledVercelBlobDriver(options: ResolvedVercelBlobStoreConfig): BlobDriverAdapter<ResolvedVercelBlobStoreConfig> {
-  const auth = options.token ? { token: options.token } : {}
+  /** The store token, or in a Vercel Daemon the OIDC token of `VERCEL_OIDC_TOKEN_FILE`, which `@vercel/blob` does not read. */
+  async function auth(): Promise<{ token?: string, oidcToken?: string }> {
+    if (options.token) return { token: options.token }
+    const oidcToken = await readVercelOidcTokenFile()
+    return oidcToken ? { oidcToken } : {}
+  }
 
   async function read(pathname: string) {
     const abortSignal = options.downloadTimeoutMs && options.downloadTimeoutMs > 0
       ? AbortSignal.timeout(options.downloadTimeoutMs)
       : undefined
     try {
-      const metadata = await head(pathname, { ...auth, abortSignal })
+      const credentials = await auth()
+      const metadata = await head(pathname, { ...credentials, abortSignal })
       const result = await get(metadata.url, {
-        ...auth,
+        ...credentials,
         abortSignal,
         access: resolveBlobAccess(metadata.url, options.access),
       })
@@ -155,18 +162,18 @@ export function createBundledVercelBlobDriver(options: ResolvedVercelBlobStoreCo
   }
 
   function multipartUpload(pathname: string, state: VercelMultipartState): BlobDriverMultipartUpload {
-    const partOptions = { ...auth, access: options.access, key: state.key, uploadId: state.uploadId }
+    const partOptions = async () => ({ ...await auth(), access: options.access, key: state.key, uploadId: state.uploadId })
     return {
       pathname,
       uploadId: encodeMultipartState(state),
       async abort() {},
       async complete(parts) {
-        const result = await completeMultipartUpload(pathname, parts, { ...partOptions, contentType: state.contentType })
-        return toBlobObject(await head(result.url, auth))
+        const result = await completeMultipartUpload(pathname, parts, { ...await partOptions(), contentType: state.contentType })
+        return toBlobObject(await head(result.url, await auth()))
       },
       async uploadPart(partNumber, body) {
         // SAFETY: The multipart protocol passes a Blob-compatible body to the Vercel SDK.
-        const part = await uploadPart(pathname, body as Parameters<typeof uploadPart>[1], { ...partOptions, partNumber })
+        const part = await uploadPart(pathname, body as Parameters<typeof uploadPart>[1], { ...await partOptions(), partNumber })
         return { etag: part.etag, partNumber: part.partNumber }
       },
     }
@@ -174,7 +181,7 @@ export function createBundledVercelBlobDriver(options: ResolvedVercelBlobStoreCo
 
   async function write(pathname: string, body: BlobPutBody, putOptions: BlobPutOptions, condition?: BlobDriverPutCondition): Promise<BlobObject> {
     const result = await put(pathname, body as Parameters<typeof put>[1], {
-      ...auth,
+      ...await auth(),
       access: options.access,
       addRandomSuffix: false,
       contentType: putOptions.contentType,
@@ -192,7 +199,7 @@ export function createBundledVercelBlobDriver(options: ResolvedVercelBlobStoreCo
     let uploadedAt = new Date()
     let httpEtag = (result as typeof result & { etag?: string }).etag
     if (!size) {
-      const metadata = await head(result.url, auth)
+      const metadata = await head(result.url, await auth())
       size = metadata.size
       uploadedAt = metadata.uploadedAt
       httpEtag ||= metadata.etag
@@ -218,7 +225,7 @@ export function createBundledVercelBlobDriver(options: ResolvedVercelBlobStoreCo
     capabilities: vercelCapabilities,
     async createMultipartUpload(pathname, multipartOptions) {
       const created = await createMultipartUpload(pathname, {
-        ...auth,
+        ...await auth(),
         access: options.access,
         addRandomSuffix: false,
         allowOverwrite: options.allowOverwrite ?? true,
@@ -231,15 +238,15 @@ export function createBundledVercelBlobDriver(options: ResolvedVercelBlobStoreCo
     },
     async copy(from, to) {
       try {
-        const source = await head(from, auth)
+        const source = await head(from, await auth())
         const result = await copy(source.url, to, {
-          ...auth,
+          ...await auth(),
           access: options.access,
           addRandomSuffix: false,
           allowOverwrite: options.allowOverwrite ?? true,
           contentType: source.contentType,
         })
-        return toBlobObject(await head(result.url, auth))
+        return toBlobObject(await head(result.url, await auth()))
       }
       catch (error) {
         if (isMissingBlobError(error)) return null
@@ -247,7 +254,7 @@ export function createBundledVercelBlobDriver(options: ResolvedVercelBlobStoreCo
       }
     },
     async delete(pathnames) {
-      await del(pathnames, auth)
+      await del(pathnames, await auth())
     },
     async get(pathname) {
       return await (await read(pathname))?.blob() || null
@@ -257,7 +264,7 @@ export function createBundledVercelBlobDriver(options: ResolvedVercelBlobStoreCo
     },
     async head(pathname) {
       try {
-        return toBlobObject(await head(pathname, auth))
+        return toBlobObject(await head(pathname, await auth()))
       }
       catch (error) {
         if (isMissingBlobError(error)) return null
@@ -268,7 +275,7 @@ export function createBundledVercelBlobDriver(options: ResolvedVercelBlobStoreCo
       const { folded, cursor, limit } = listOptions
       const empty = limit === 0
       const result = await list<"folded" | undefined>({
-        ...auth,
+        ...await auth(),
         cursor: toProviderListCursor(cursor),
         limit: empty ? 1 : limit,
         ...(folded ? { mode: "folded" } : {}),

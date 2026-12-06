@@ -121,6 +121,12 @@ export const blobErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
         : `Blob changed while reading its filesystem ${step}.`,
       fix: "Retry the call when the other writes to the same pathname end. Another request or process wrote the object while ViteHub read it.",
     },
+    BLOB_PUT_STREAM_INVALID: {
+      why: ({ expected, problem }: { expected?: number, problem: "chunk" | "length" }) => problem === "length"
+        ? `The ReadableStream body does not have the declared contentLength of ${expected} bytes.`
+        : "The ReadableStream body emitted a chunk that is not a typed array or a DataView.",
+      fix: "Pass the exact byte length of the stream in `contentLength`, and emit `Uint8Array` or other typed array chunks from the `ReadableStream`.",
+    },
     BLOB_RESERVED_PATH: {
       why: ({ operation, pathname }: { operation: string, pathname: string }) => `The ${operation} operation cannot change ${pathname}. ViteHub owns the paths under \`_vitehub/\`.`,
       fix: "Use another pathname. Read access (get, head) stays open.",

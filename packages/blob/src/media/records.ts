@@ -54,6 +54,7 @@ export interface BlobMediaContext {
 
 /** A planned image variant: the pathname to read and the transform that the derived cache stores. */
 export interface MediaVariantPlan {
+  fallbackOnPhotonRejection: boolean
   source: string
   transform: NonNullable<BlobServeResponseOptions["transform"]>
 }
@@ -302,7 +303,7 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
     let color: string | undefined
     const type = (contentType || probe?.contentType || "").split(";")[0]!.trim().toLowerCase()
     if (probe && images && (transformableTypes.has(type) || type === "image/gif")) {
-      const transformer = await selectImageTransformer(images).catch(() => undefined)
+      const transformer = await selectImageTransformer(images, "color").catch(() => undefined)
       if (transformer) color = await averageImageColor(transformer, new Blob([bytes], { type }))
     }
     return { color, hash, probe }
@@ -695,7 +696,7 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
       const object = await driver.head(pathname)
       const type = object?.contentType?.split(";")[0]!.trim().toLowerCase()
       if (!object || !type || !transformableTypes.has(type)) return undefined
-      const transformer = await selectImageTransformer(images)
+      const transformer = await selectImageTransformer(images, "variant")
       if (!transformer) return undefined
       const record = await load(pathname)
       if (!record?.width || !record.height) return undefined
@@ -717,6 +718,7 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
       const origin = crop ? `crop:${variant.crop}${replacement ? `:${replacement.hash.slice(0, 12)}` : ""}` : "original"
       const key = `image:v1;src=${origin};${region}out=${geometry.width}x${geometry.height};fmt=${format};${quality === undefined ? "" : `q=${quality};`}engine=${transformer.name}`
       return {
+        fallbackOnPhotonRejection: images.transformer === "auto" && transformer.name === "photon",
         source: source.pathname,
         transform: { key, run: original => transformer.transform(original, operation) },
       }

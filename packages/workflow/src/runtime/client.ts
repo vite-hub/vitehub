@@ -189,8 +189,8 @@ function deferWorkflowStart(name: string, start: () => Promise<unknown>): void {
   resolveWaitUntil(request)?.(promise)
 }
 
-function createWorkflowClient<TPayload, TResult>(name: string): WorkflowClient<TPayload, TResult> {
-  type Client = WorkflowClient<TPayload, TResult>
+function createWorkflowClient<TName extends WorkflowName>(name: TName): WorkflowClient<WorkflowPayload<TName>, RegistryResult<TName>> {
+  type Client = WorkflowClient<WorkflowPayload<TName>, RegistryResult<TName>>
   const run = (operation: WorkflowOperation) => async (id: string) => await toWorkflowResult(() => operate(name, id, operation))
   const client = {
     get capabilities() {

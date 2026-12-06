@@ -1,10 +1,11 @@
-import { link, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFile } from "node:fs/promises"
+import { link, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 
 import { afterEach, describe, expect, it } from "vitest"
 
 import { createDriver } from "../src/drivers/fs.ts"
+import { generationSidecars, sidecarFiles } from "./fs-sidecars.ts"
 
 const tempDirs: string[] = []
 
@@ -34,7 +35,7 @@ describe("fs blob driver", () => {
     await reopened.delete(pathname)
     await expect(reopened.head(pathname)).resolves.toBeNull()
     await expect(reopened.list()).resolves.toMatchObject({ blobs: [], hasMore: false })
-    await expect(readdir(join(base, ".vitehub", "blob-hashes"))).resolves.toEqual([])
+    expect((await sidecarFiles(base)).filter(path => path.endsWith("hash.json"))).toEqual([])
   })
 
   it("rechecks containment after consuming a streamed body", async () => {
@@ -83,9 +84,8 @@ describe("fs blob driver", () => {
     tempDirs.push(base)
     const driver = createDriver({ base, driver: "fs" })
     await driver.put("safe.txt", "safe")
-    const metadataDirectory = join(base, ".vitehub", "blob-meta")
-    const sidecar = (await readdir(metadataDirectory)).find(name => name.startsWith("generation-"))!
-    await writeFile(join(metadataDirectory, sidecar), JSON.stringify(metadata))
+    const [sidecar] = await generationSidecars(base)
+    await writeFile(sidecar!, JSON.stringify(metadata))
 
     await expect(driver.head("safe.txt")).rejects.toThrow()
     await expect(driver.get("safe.txt")).rejects.toThrow()

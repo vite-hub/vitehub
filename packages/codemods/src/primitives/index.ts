@@ -52,7 +52,8 @@ function resultRows(node: Node, present: readonly RenameRow[], names: (module: s
   const entry = call.callee.object
   if (entry.type !== "CallExpression" || entry.callee.type !== "Identifier") return []
   const method = call.callee.property.name
-  return present.filter((row): row is Extract<RenameRow, { kind: "renamed-result-field" }> => row.kind === "renamed-result-field" && row.calls.includes(method) && names(row.module)?.get(entry.callee.name) === row.use)
+  const callee = entry.callee.name
+  return present.filter((row): row is Extract<RenameRow, { kind: "renamed-result-field" }> => row.kind === "renamed-result-field" && row.calls.includes(method) && names(row.module)?.get(callee) === row.use)
 }
 
 function memberCall(node: Node): { object: string, property: string } | undefined {
@@ -93,8 +94,9 @@ export function planRenames(file: string, code: string, rows: readonly RenameRow
     }
     if (node.type === "MemberExpression" || node.type === "OptionalMemberExpression") {
       if (node.computed || node.object.type !== "Identifier" || node.property.type !== "Identifier") return
-      const row = trackedResults.get(node.object.name)?.find(entry => entry.from === node.property.name)
-      if (row) followUps.push({ line: line(node.property), message: `The result of \`${row.use}()\` no longer has \`${row.from}\`. Read \`${row.to}\` instead.` })
+      const property = node.property
+      const row = trackedResults.get(node.object.name)?.find(entry => entry.from === property.name)
+      if (row) followUps.push({ line: line(property), message: `The result of \`${row.use}()\` no longer has \`${row.from}\`. Read \`${row.to}\` instead.` })
       return
     }
     if (node.type === "ImportDeclaration") {
