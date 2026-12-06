@@ -343,6 +343,8 @@ export type DefineContentOptions<
    * `content.can()` denies every action.
    */
   authorize?: ContentAuthorize<CollectionName<TCollections>>
+  /** Opt in to `content.render` for callers allowed to see every draft, even those denied by document-level policy. */
+  authorizeDraftRender?: (caller: Pick<ContentAuthorizeContext, "user" | "actor">) => boolean | Promise<boolean>
   /**
    * Live co-editing of Markdown documents through Realtime. `auto` (default) turns it on when Realtime is enabled and
    * the host has a room authority, such as a Node server or Cloudflare Durable Objects; the room then holds the edit
@@ -374,6 +376,8 @@ export type DefineContentOptions<
 
 /** Document operations added by `collections`. */
 export interface ContentDocumentsRuntime<TCollections extends ContentCollections = ContentCollections> {
+  /** Whether the caller has the separate, unrestricted draft render grant. Defaults to false. */
+  canRenderDraft(caller: Pick<ContentAuthorizeContext, "user" | "actor">): Promise<boolean>
   /**
    * Every collection and singleton in definition order, with its `name`, `kind`, `format`, `path`, `fields`, and
    * `schema`. Narrow an entry with `kind`. Empty without `collections`.
@@ -539,7 +543,7 @@ export function defineContent<
   if (options.extends !== undefined && options.workspace !== undefined) {
     throw contentErrorDiagnostics.CONTENT_PRESET_WORKSPACE_CONFLICT()
   }
-  const { source, sources, collections, authorize, seo: seoOptions, check: checkOptions = {}, live = "auto", route = true, access, previews = false, ...sharedOptions } = options
+  const { source, sources, collections, authorize, authorizeDraftRender, seo: seoOptions, check: checkOptions = {}, live = "auto", route = true, access, previews = false, ...sharedOptions } = options
   if (previews !== true && previews !== false && (Object(previews) !== previews || typeof previews.source !== "string")) {
     throw contentErrorDiagnostics.CONTENT_R0045({ message: "[vitehub] defineContent({ previews }) must be true, false, or { source: \"<github() Source name>\" }." })
   }
@@ -1006,6 +1010,9 @@ export function defineContent<
     revisions: (collectionOrOptions?: string | ContentRevisionsOptions, id?: string | ContentRevisionsOptions, revisionOptions?: ContentRevisionsOptions) => {
       if (typeof collectionOrOptions !== "string") return requireDocuments().history(collectionOrOptions)
       return typeof id === "string" ? requireDocuments().revisions(collectionOrOptions, id, revisionOptions) : requireDocuments().revisions(collectionOrOptions, undefined, id)
+    },
+    async canRenderDraft(caller: Pick<ContentAuthorizeContext, "user" | "actor">): Promise<boolean> {
+      return await authorizeDraftRender?.(caller) === true
     },
     async can(context: ContentCanContext<CollectionName<TCollections>>): Promise<boolean> {
       if (context === null || Object(context) !== context || !contentActions.has(context.action)) {

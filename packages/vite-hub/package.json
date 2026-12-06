@@ -1085,6 +1085,7 @@
     "birpc": "catalog:runtime",
     "confbox": "^0.3.2",
     "h3": "catalog:unjs",
+    "jiti": "catalog:unjs",
     "my-bad": "catalog:runtime",
     "nostics": "catalog:runtime",
     "ocache": "catalog:runtime",
