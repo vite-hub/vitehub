@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest"
 
 import { sandboxErrorDiagnostics } from "../src/error-diagnostics.ts"
-import { resolveSandbox, type SandboxRuntime } from "../src/index.ts"
+import { resolveSandbox } from "../src/internal/resolve.ts"
+import { type SandboxRuntime } from "../src/index.ts"
 
 const fixedCodes = [
   "SANDBOX_R0020",

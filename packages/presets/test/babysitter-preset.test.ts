@@ -24,8 +24,8 @@ vi.mock("../src/github/repair.ts", async importOriginal => ({
 }));
 const sandboxDefinitions = vi.hoisted(() => vi.fn());
 const remoteSandboxes = vi.hoisted(() => new Map<string, { path: string; closed: boolean }>());
-vi.mock("@vite-hub/sandbox", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@vite-hub/sandbox")>();
+vi.mock("@vite-hub/sandbox/internal/resolve", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@vite-hub/sandbox/internal/resolve")>();
   const resolveSandbox: typeof actual.resolveSandbox = async (definition, context, options) => {
     sandboxDefinitions(definition);
     const sandbox = await actual.resolveSandbox(definition, context, options);

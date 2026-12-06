@@ -5,7 +5,7 @@ import { existsSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 
 import { createCloudflareRuntime } from "../src/cloudflare.ts";
-import { resolveSandbox } from "../src/index.ts";
+import { resolveSandbox } from "../src/internal/resolve.ts";
 import {
   allowsHost,
   createCloudflareSandboxDurableObject,

@@ -6,7 +6,9 @@ import { join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { resolveSandbox, type ContainerSandboxOptions, type SandboxSession } from "../src/index.ts";
+import { resolveSandbox } from "../src/internal/resolve.ts";
+import { type SandboxSession } from "../src/index.ts";
+import type { ContainerSandboxOptions } from "../src/drivers/container.ts";
 
 const temporary: string[] = [];
 

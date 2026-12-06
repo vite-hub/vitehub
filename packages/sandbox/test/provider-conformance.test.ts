@@ -3,7 +3,8 @@ import { posix } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { createCloudflareRuntime, type CloudflareSandboxStub } from "../src/cloudflare.ts";
-import { resolveSandbox, type SandboxFileEntry } from "../src/index.ts";
+import { resolveSandbox } from "../src/internal/resolve.ts";
+import { type SandboxFileEntry } from "../src/index.ts";
 import {
   createVercelRuntime,
   type VercelFileStat,

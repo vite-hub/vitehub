@@ -37,8 +37,8 @@ vi.mock("../src/internal/provider-launch-retry.ts", async importOriginal => ({
 const openedSandboxSession = vi.hoisted(() => ({ current: undefined as import("@vite-hub/sandbox").SandboxSession | undefined }))
 
 const sandboxCloseFailure = vi.hoisted(() => ({ error: undefined as Error | undefined }))
-vi.mock("@vite-hub/sandbox", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@vite-hub/sandbox")>()
+vi.mock("@vite-hub/sandbox/internal/resolve", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@vite-hub/sandbox/internal/resolve")>()
   const resolveSandbox: typeof actual.resolveSandbox = async (definition, context, options) => {
     const sandbox = await actual.resolveSandbox(definition, context, options)
     return {

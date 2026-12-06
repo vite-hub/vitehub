@@ -1,0 +1,80 @@
+import { mkdtemp, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+
+import { afterEach, describe, expect, expectTypeOf, it } from "vitest"
+
+import { inspectCapabilities } from "@vite-hub/runtime/capabilities"
+
+import { configureSandbox, useSandbox } from "../src/index.ts"
+import * as drivers from "../src/capabilities.ts"
+
+import type { CommandResult } from "../src/index.ts"
+
+const roots: string[] = []
+
+afterEach(async () => {
+  configureSandbox({ driver: undefined })
+  await Promise.all(roots.splice(0).map(async root => await rm(root, { force: true, recursive: true })))
+})
+
+async function root() {
+  const path = await mkdtemp(join(tmpdir(), "vitehub-use-sandbox-"))
+  roots.push(path)
+  return path
+}
+
+describe("useSandbox", () => {
+  it("runs a command and returns a tuple with exitCode", async () => {
+    const sandbox = useSandbox(undefined, { driver: "trusted-host", cwd: await root() })
+    const [error, result] = await sandbox.exec("node", ["-e", "process.stdout.write('hi'); process.exit(3)"], { timeout: "30s" })
+    expect(error).toBeUndefined()
+    expect(result).toEqual({ exitCode: 3, stderr: "", stdout: "hi" })
+    expectTypeOf(result).toEqualTypeOf<CommandResult | undefined>()
+    await sandbox.close()
+  })
+
+  it("uses the file grammar of the runtime", async () => {
+    const sandbox = useSandbox(undefined, { driver: "trusted-host", cwd: await root() })
+    expect(await sandbox.files.writeFile("notes/a.txt", "hello", { recursive: true })).toEqual([undefined, undefined])
+    expect(await sandbox.files.appendFile("notes/a.txt", " world")).toEqual([undefined, undefined])
+    expect(await sandbox.files.readFile("notes/a.txt")).toEqual([undefined, "hello world"])
+    expect((await sandbox.files.stat("notes/a.txt"))[1]).toMatchObject({ path: "notes/a.txt", type: "file" })
+    expect(await sandbox.files.copyFile("notes/a.txt", "notes/b.txt")).toEqual([undefined, undefined])
+    expect(await sandbox.files.rename("notes/b.txt", "notes/c.txt")).toEqual([undefined, undefined])
+    const [, entries] = await sandbox.files.list("notes")
+    expect(entries?.map(entry => entry.name).sort()).toEqual(["a.txt", "c.txt"])
+    const [missing] = await sandbox.files.readFile("nope.txt")
+    expect(missing?.code).toBe("SANDBOX_FILE_NOT_FOUND")
+    expect(await sandbox.files.rm("nope.txt", { force: true })).toEqual([undefined, undefined])
+    await sandbox.close()
+  })
+
+  it("returns SANDBOX_OPERATION_UNSUPPORTED with the reason of the driver", async () => {
+    const sandbox = useSandbox("build", { driver: "crabbox" })
+    expect(sandbox.capabilities.execStdin).toBe(false)
+    const [error] = await sandbox.exec("cat", [], { stdin: "x" })
+    expect(error?.code).toBe("SANDBOX_OPERATION_UNSUPPORTED")
+    expect(error?.data).toEqual({ driver: "crabbox", operation: "execStdin", reason: expect.stringContaining("SSH") })
+  })
+
+  it("returns SANDBOX_CLOSED after close", async () => {
+    const sandbox = useSandbox(undefined, { driver: "trusted-host", cwd: await root() })
+    await sandbox.close()
+    const [error] = await sandbox.exec("true")
+    expect(error?.code).toBe("SANDBOX_CLOSED")
+  })
+
+  it("reads the driver of configureSandbox, and throws without one", async () => {
+    expect(() => useSandbox()).toThrow(expect.objectContaining({ code: "SANDBOX_DRIVER_MISSING" }))
+    configureSandbox({ driver: "trusted-host" })
+    expect(useSandbox().driver).toBe("trusted-host")
+  })
+
+  it("gives a reason for each false flag of each driver", () => {
+    for (const capabilities of Object.values(drivers)) {
+      const report = inspectCapabilities(capabilities)
+      for (const [key, value] of Object.entries(report?.flags ?? {})) if (value === false) expect(report?.reasons[key], `${report?.driver}.${key}`).toBeTruthy()
+    }
+  })
+})

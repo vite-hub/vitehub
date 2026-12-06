@@ -1,4 +1,6 @@
-import type { Sandbox, SandboxNetworkPolicy, SandboxOpenOptions, VercelSandboxNetworkPolicy } from '../../../index.ts'
+import type { Sandbox, SandboxOpenOptions } from '../../../index.ts'
+import type { SandboxNetworkPolicy } from '../../../internal/network-policy.ts'
+import type { VercelSandboxNetworkPolicy } from '../../../vercel.ts'
 import type { ContainerSandboxEgress } from '../../../internal/container.ts'
 import { createContainerRuntime } from '../../../internal/container.ts'
 import { resolveRemoteSandboxRuntime } from '../../../internal/remote.ts'

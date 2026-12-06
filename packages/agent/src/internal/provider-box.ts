@@ -76,8 +76,8 @@ export async function openProviderSandbox<Context>(options: {
   files: Readonly<Record<string, string | Uint8Array>>
   signal?: AbortSignal
 }): Promise<ProviderSandboxSession> {
-  // SAFETY: The split specifier keeps @vite-hub/sandbox optional for bundlers. It resolves to the @vite-hub/sandbox module.
-  const { resolveSandbox } = await import("@vite-hub/" + "sandbox") as typeof import("@vite-hub/sandbox")
+  // SAFETY: The split specifier keeps @vite-hub/sandbox optional for bundlers. It resolves to the @vite-hub/sandbox/internal/resolve module.
+  const { resolveSandbox } = await import("@vite-hub/" + "sandbox/internal/resolve") as typeof import("@vite-hub/sandbox/internal/resolve")
   const declared = options.definition.home?.files || {}
   const generated: Record<string, SandboxFile<Context>> = {}
   for (const [path, contents] of Object.entries(options.files)) {

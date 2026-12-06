@@ -46,7 +46,7 @@ Startup and limit values are vendor claims, not our measurements. Sources: [Verc
 | --- | --- |
 | [Sandbox Tasks](/docs/sandbox) with `runSandboxTask()` | Vercel Sandbox, Cloudflare Sandbox, and `container` on the `node` host and in `vite dev`. The container driver defaults to direct outbound access without a broker. See [Sandbox Task network policy](/docs/sandbox/hosts#network-policy). |
 | [Agent Sandboxes](/docs/agents/sandboxes) for Codex and Claude Code | `container`, `trusted-host`, Crabbox, or a custom runtime that forwards process input. |
-| `resolveSandbox()` from `vite-hub/sandbox` | All five, or a custom runtime. |
+| `useSandbox()` from `vite-hub/sandbox` | All five, or a custom runtime. |
 
 An Agent Sandbox starts the Codex or Claude Code process and sends it input while it runs. `container`, `trusted-host`, and Crabbox forward process input, so a provider Driver can use them through the Agent `sandbox` option. Vercel Sandbox and Cloudflare Sandbox do not forward process input.
 
@@ -80,25 +80,23 @@ export default defineConfig({
 :::
 ::
 
-When your server code owns the commands, install `@vercel/sandbox` and open a session directly. `networkPolicy: 'deny-all'` blocks network access, and ViteHub reports `network: 'none'`:
+When your server code owns the commands, install `@vercel/sandbox` and open a Sandbox directly. `networkPolicy: 'deny-all'` blocks network access:
 
 ```ts [server/utils/node-version.ts]
-import { resolveSandbox } from 'vite-hub/sandbox'
+import { useSandbox } from 'vite-hub/sandbox'
 
 export async function nodeVersion() {
-  const sandbox = await resolveSandbox({
-    runtime: { kind: 'vercel', networkPolicy: 'deny-all' },
-  }, {})
-  console.log(sandbox.plan.executionAuthority.network) // 'none'
-
-  const session = await sandbox.open()
+  const sandbox = useSandbox('node-version', {
+    driver: { kind: 'vercel', networkPolicy: 'deny-all' },
+  })
   try {
-    const result = await session.exec('node', ['-v'])
-    if (!result.ok) throw new Error(result.stderr)
+    const [error, result] = await sandbox.exec('node', ['-v'])
+    if (error) throw error
+    if (result.exitCode !== 0) throw new Error(result.stderr)
     return result.stdout
   }
   finally {
-    await session.close()
+    await sandbox.close()
   }
 }
 ```

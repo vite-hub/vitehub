@@ -4,6 +4,7 @@ import { normalizePackageExports, packDefaults } from "@vite-hub/internal/packag
 
 const exportNames: Record<string, string> = {
   "./internal/host-toolchain": "./internal/toolchain",
+  "./internal/session-api": "./internal/resolve",
   "./task/index": "./task",
 }
 
@@ -24,6 +25,13 @@ export default defineConfig({
     },
     entry: [
       "src/index.ts",
+      "src/capabilities.ts",
+      "src/drivers/cloudflare.ts",
+      "src/drivers/container.ts",
+      "src/drivers/crabbox.ts",
+      "src/drivers/trusted-host.ts",
+      "src/drivers/vercel.ts",
+      "src/internal/session-api.ts",
       "src/ssh.ts",
       "src/internal/cloudflare.ts",
       "src/internal/host-toolchain.ts",

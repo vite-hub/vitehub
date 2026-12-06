@@ -11,6 +11,9 @@
       "@vite-hub/sandbox/internal/toolchain": [
         "../../packages/sandbox/src/internal/host-toolchain.ts"
       ],
+      "@vite-hub/sandbox/internal/resolve": [
+        "../../packages/sandbox/src/internal/session-api.ts"
+      ],
       "#vitehub/agent/registry": [
         "../../packages/agent/src/runtime/registry.ts"
       ],

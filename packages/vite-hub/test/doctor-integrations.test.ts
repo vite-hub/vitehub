@@ -122,11 +122,11 @@ describe("vitehub/sandbox-runtime-options", () => {
   it("reports invalid runtimes and conflicting directories", async () => {
     expect(await codes(sandboxRuntimeOptions, {
       "server/utils/sandbox.ts": lines(
-        "import { resolveSandbox } from \"vite-hub/sandbox\"",
-        "export const a = await resolveSandbox({ runtime: \"cloudflare\" }, {})",
-        "export const b = await resolveSandbox({ runtime: { kind: \"docker\" } }, {})",
-        "export const c = await resolveSandbox({ runtime: \"trusted-host\", cwd: \"/srv\", checkout: { remote: \"r\", ref: \"main\", sha: \"x\" } }, {})",
-        "export const d = await resolveSandbox({ runtime: \"crabbox\" }, {})",
+        "import { useSandbox } from \"vite-hub/sandbox\"",
+        "export const a = useSandbox(\"id\", { driver: \"cloudflare\" })",
+        "export const b = useSandbox(\"id\", { driver: { kind: \"docker\" } })",
+        "export const c = useSandbox(\"id\", { driver: \"trusted-host\", cwd: \"/srv\", checkout: { remote: \"r\", ref: \"main\", sha: \"x\" } })",
+        "export const d = useSandbox(\"id\", { driver: \"crabbox\" })",
       ),
       "server/agents/builder.ts": lines(
         "import { defineAgent } from \"vite-hub/agent\"",
@@ -138,12 +138,12 @@ describe("vitehub/sandbox-runtime-options", () => {
   it("accepts valid runtimes and definitions it cannot read", async () => {
     expect(await codes(sandboxRuntimeOptions, {
       "server/utils/sandbox.ts": lines(
-        "import { resolveSandbox } from \"vite-hub/sandbox\"",
-        "export const a = await resolveSandbox({ runtime: { kind: \"cloudflare\", namespace: env.SANDBOX } }, {})",
-        "export const b = await resolveSandbox({ runtime: \"vercel\" }, {})",
-        "export const c = await resolveSandbox({ runtime: \"crabbox\", cwd: \"/srv/app\" }, {})",
-        "export const d = await resolveSandbox({ ...base, runtime: \"crabbox\" }, {})",
-        "export const e = await resolveSandbox({ runtime: customRuntime }, {})",
+        "import { useSandbox } from \"vite-hub/sandbox\"",
+        "export const a = useSandbox(\"id\", { driver: { kind: \"cloudflare\", namespace: env.SANDBOX } })",
+        "export const b = useSandbox(\"id\", { driver: \"vercel\" })",
+        "export const c = useSandbox(\"id\", { driver: \"crabbox\", cwd: \"/srv/app\" })",
+        "export const d = useSandbox(\"id\", { ...base, driver: \"crabbox\" })",
+        "export const e = useSandbox(\"id\", { driver: customRuntime })",
       ),
     })).toEqual([])
   })
@@ -492,6 +492,25 @@ describe("vitehub/no-removed-apis", () => {
     expect(text).toContain("Write `\\\"1s\\\"` instead of `1000`")
     expect(text).toContain("Write `\\\"90s\\\"` instead of `90000`")
     expect(text).toContain("Write `\\\"30s\\\"` instead of `30000`")
+  })
+
+  it("reports the Sandbox rename table", async () => {
+    const files = {
+      "server/api/build.ts": lines(
+        "import { resolveSandbox, type VercelSandboxOptions } from \"vite-hub/sandbox\"",
+        "import { useSandbox } from \"vite-hub/sandbox\"",
+        "export const old = () => resolveSandbox({ runtime: \"vercel\" }, {})",
+        "export const run = async () => {",
+        "  const sandbox = useSandbox()",
+        "  return await sandbox.exec(\"ls\", [], { timeout: 5000 })",
+        "}",
+      ),
+    }
+    const result = await runRuleFixture({ rule: noRemovedApis, framework: "vite", files })
+    const text = JSON.stringify(result.diagnostics)
+    expect(text).toContain("useSandbox(id?")
+    expect(text).toContain("@vite-hub/sandbox/drivers/vercel")
+    expect(text).toContain("Write `\\\"5s\\\"` instead of `5000`")
   })
 
   it("reports renamed result fields of the Workflow rename table", async () => {

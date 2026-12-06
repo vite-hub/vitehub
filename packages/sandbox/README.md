@@ -36,11 +36,11 @@ export default defineConfig({
 ```
 
 ```ts
-import { resolveSandbox } from "@vite-hub/sandbox";
+import { useSandbox } from "@vite-hub/sandbox";
 import { useServerEnv } from "@vite-hub/env";
 
-const sandbox = await resolveSandbox({
-  runtime: { kind: "trusted-host", stateRoot: "/var/lib/vitehub/sandboxes" },
+const sandbox = useSandbox("babysitter", {
+  driver: { kind: "trusted-host", stateRoot: "/var/lib/vitehub/sandboxes" },
   checkout: {
     ref: "refs/pull/985/head",
     remote: "https://github.com/vite-hub/vitehub.git",
@@ -68,37 +68,33 @@ const sandbox = await resolveSandbox({
     },
   },
   requires: [{ name: "GitHub CLI", command: "gh", args: ["auth", "status"] }, "pnpm"],
-}, {});
+});
 ```
 
-Direct callers can inspect preparation without resolving secrets, then open a session:
+`useSandbox(id?, options?)` returns one handle on every host. The driver comes from the `driver` option, from `configureSandbox({ driver })`, or from the host: a Cloudflare `SANDBOX` binding or Vercel. Every operation returns an `[error, data]` tuple:
 
 ```ts
-import { resolveSandbox } from "@vite-hub/sandbox";
+import { useSandbox } from "@vite-hub/sandbox";
 
-const sandbox = await resolveSandbox(
-  {
-    env: { PROJECT_ENV: "test" },
-    requires: ["node", "pnpm"],
-    runtime: "trusted-host",
-  },
-  {},
-);
+const sandbox = useSandbox("build", {
+  driver: "trusted-host",
+  env: { PROJECT_ENV: "test" },
+  requires: ["node", "pnpm"],
+});
 
-console.log(sandbox.plan.runtime, sandbox.plan.requirements, sandbox.plan.executionAuthority);
+console.log(sandbox.driver, sandbox.capabilities);
 
-const session = await sandbox.open();
 try {
-  await session.files.write("workspace/input.bin", new Uint8Array([0, 1, 255]));
-  const result = await session.exec("node", ["workspace/run.mjs"], {
-    cwd: session.cwd,
-    timeout: 30_000,
-  });
-  if (!result.ok) throw new Error(result.stderr);
+  await sandbox.files.writeFile("workspace/input.bin", new Uint8Array([0, 1, 255]));
+  const [error, result] = await sandbox.exec("node", ["workspace/run.mjs"], { timeout: "30s" });
+  if (error) throw error;
+  if (result.exitCode !== 0) throw new Error(result.stderr);
 } finally {
-  await session.close();
+  await sandbox.close();
 }
 ```
+
+An operation that the driver cannot do returns `SANDBOX_OPERATION_UNSUPPORTED` with `error.data.reason`. Read `sandbox.capabilities`, or `vitehub inspect capabilities --json`, before you call it.
 
 Binary file reads and writes, directory operations, recursive listing, removal, and command execution are required across runtimes. Long-running processes and exposed ports are explicit optional capabilities through `session.spawn` and `session.ports`. `close()` is idempotent, and every operation rejects after closure.
 
@@ -128,38 +124,31 @@ console.log(await new Response(child.stdout).text(), await child.wait());
 Hosted runtimes use tagged values from the same root API:
 
 ```ts
-import { resolveSandbox } from "@vite-hub/sandbox";
-import type { CloudflareDurableObjectNamespace } from "@vite-hub/sandbox";
+import { useSandbox } from "@vite-hub/sandbox";
+import type { CloudflareDurableObjectNamespace } from "@vite-hub/sandbox/drivers/cloudflare";
 
 // `namespace` is the Durable Object binding of the Worker, such as `env.SANDBOX`.
-export async function openHostedSandboxes(namespace: CloudflareDurableObjectNamespace) {
-  const cloudflare = await resolveSandbox({
-    runtime: { kind: "cloudflare", namespace },
-  }, {});
-
-  const vercel = await resolveSandbox({
-    runtime: { kind: "vercel", ports: [3000] },
-  }, {});
+export function openHostedSandboxes(namespace: CloudflareDurableObjectNamespace) {
+  const cloudflare = useSandbox("cloudflare", { driver: { kind: "cloudflare", namespace } });
+  const vercel = useSandbox("vercel", { driver: { kind: "vercel", ports: [3000] } });
   return { cloudflare, vercel };
 }
 ```
 
-Use `runtime: "vercel"` for the default Vercel Sandbox configuration. Cloudflare remains tag-only because its Durable Objects namespace is required. The Vercel runtime imports `@vercel/sandbox`. Install it in the app, and the server build includes it.
+Use `driver: "vercel"` for the default Vercel Sandbox configuration. Cloudflare remains tag-only because its Durable Objects namespace is required. The Vercel runtime imports `@vercel/sandbox`. Install it in the app, and the server build includes it.
 
 The Cloudflare runtime talks to the Sandbox Durable Object that the ViteHub Cloudflare host integration generates. That class starts the Container with the Workers Container API, uses `Files` from `@cloudflare/sandbox` 1.x, preserves Durable Object idle reuse, and the runtime bounds each transport operation with a deadline. It retries only operations that are safe to repeat, such as file reads and full file writes, when Cloudflare marks the error `retryable`. It retries a command or a new process only when the Container was not ready to receive it; other errors keep the Cloudflare flag in `error.data.retryable`. A Durable Object without a Container fails at once with `SANDBOX_CLOUDFLARE_CONTAINER_MISSING`. A Container that stops before it runs a command fails with `SANDBOX_CLOUDFLARE_CONTAINER_START_FAILED`, and calls to that Sandbox then fail at once for 30 seconds. Neither code retries, and both keep their code across Durable Object RPC. A Sandbox Task reports them as `SANDBOX_TASK_CLOUDFLARE_CONTAINER_MISSING` and `SANDBOX_TASK_CLOUDFLARE_CONTAINER_START_FAILED`. Sessions with the same Sandbox ID share one Container and its files. `open()` does not delete the Home or workspace files of an earlier or concurrent session; only a `checkout` empties the workspace first. A new Container starts with no files. Pass `getSandbox` to use another Durable Object that implements `CloudflareSandboxStub`. Its `cancelExec(id)` must stop the `exec` command that was started with that `id`, and nothing else. The Vercel runtime exposes only the ports declared when the microVM is created. Both reject host `cwd`; materialize a Workspace into their working tree instead.
 
 Both hosted runtimes take the same `networkPolicy` option for outbound traffic:
 
 ```ts
-import { resolveSandbox } from "@vite-hub/sandbox";
-import type { CloudflareDurableObjectNamespace } from "@vite-hub/sandbox";
+import { useSandbox } from "@vite-hub/sandbox";
+import type { CloudflareDurableObjectNamespace } from "@vite-hub/sandbox/drivers/cloudflare";
 
-export async function openRestrictedSandbox(namespace: CloudflareDurableObjectNamespace) {
-  const sandbox = await resolveSandbox({
-    runtime: { kind: "cloudflare", namespace, networkPolicy: { allow: ["registry.npmjs.org", "*.github.com"] } },
-  }, {});
-  console.log(sandbox.plan.executionAuthority.network); // "restricted"
-  return sandbox;
+export function openRestrictedSandbox(namespace: CloudflareDurableObjectNamespace) {
+  return useSandbox("restricted", {
+    driver: { kind: "cloudflare", namespace, networkPolicy: { allow: ["registry.npmjs.org", "*.github.com"] } },
+  });
 }
 ```
 
@@ -218,11 +207,11 @@ Requirement names, commands, and argv are inspectable declaration metadata. They
 A Sandbox does not assume that Node.js, npm, pnpm, Yarn, or Corepack exist on the host or image. Declare `toolchain` and the Sandbox installs the versions that the project pins:
 
 ```ts fragment
-const sandbox = await resolveSandbox({
-  runtime: { kind: "trusted-host", stateRoot: "/var/lib/vitehub/sandboxes" },
+const sandbox = useSandbox("project", {
+  driver: { kind: "trusted-host", stateRoot: "/var/lib/vitehub/sandboxes" },
   checkout: { ref, remote, sha },
   toolchain: "project",
-}, {});
+});
 ```
 
 `"project"` is short for `{ node: "project", packageManager: "project" }`. The object form accepts:

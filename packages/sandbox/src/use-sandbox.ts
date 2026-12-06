@@ -1,0 +1,295 @@
+import { posix } from "node:path"
+
+import { getActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
+import { defineDriverCapabilities, unsupportedOperation } from "@vite-hub/runtime/capabilities"
+import { parseDuration } from "@vite-hub/runtime/duration"
+
+import {
+  cloudflareCapabilities,
+  containerCapabilities,
+  crabboxCapabilities,
+  trustedHostCapabilities,
+  vercelCapabilities,
+} from "./capabilities.ts"
+import { sandboxErrors } from "./errors.ts"
+import { resolveSandbox } from "./internal/resolve.ts"
+
+import type { SandboxCapabilities } from "./capabilities.ts"
+import type { SandboxErrorCode } from "./errors.ts"
+import type { SandboxDefinition, SandboxProcess, SandboxRuntimeDefinition, SandboxSession } from "./index.ts"
+import type { Result, ResultError } from "@vite-hub/runtime"
+import type { Duration } from "@vite-hub/runtime/duration"
+import type {
+  CommandOptions,
+  CommandResult,
+  FileEntry,
+  FileStat,
+  FileSystem,
+  ListOptions,
+  MkdirOptions,
+  ReadFileOptions,
+  RmOptions,
+  WriteFileOptions,
+} from "@vite-hub/runtime/execution"
+
+/** A driver: a built-in name, a built-in with its options, such as `{ kind: "vercel", ports: [3000] }`, or a custom runtime. */
+export type SandboxDriver = SandboxRuntimeDefinition
+
+/** The options of `useSandbox()`. Each one is optional. The driver comes from `configureSandbox()` or the host when it is not set. */
+export interface UseSandboxOptions extends Omit<SandboxDefinition<undefined>, "runtime"> {
+  driver?: SandboxDriver
+}
+
+/** The options of `exec()`. `stdin` can also be bytes. */
+export interface SandboxCommandOptions extends Omit<CommandOptions, "stdin"> {
+  stdin?: string | Uint8Array
+}
+
+/** The options of `spawn()`. `stdin: true` keeps the input of the process open as `process.stdin`. */
+export interface SandboxProcessOptions extends Omit<CommandOptions, "stdin"> {
+  stdin?: boolean
+}
+
+type SandboxResult<T> = Promise<Result<T, SandboxErrorCode>>
+
+/** A Sandbox session. It opens on the first call, and each operation returns `[error, data]`. */
+export interface SandboxHandle {
+  /** The id that `useSandbox(id)` got, or `undefined` for a new Sandbox. */
+  readonly id: string | undefined
+  readonly driver: string
+  readonly capabilities: SandboxCapabilities
+  readonly files: FileSystem<SandboxErrorCode>
+  exec: (command: string, args?: readonly string[], options?: SandboxCommandOptions) => SandboxResult<CommandResult>
+  spawn: (command: string, args?: readonly string[], options?: SandboxProcessOptions) => SandboxResult<SandboxProcess>
+  /** A URL that reaches `port` of the Sandbox. */
+  expose: (port: number, options?: { protocol?: "http" | "https" | "ws" }) => SandboxResult<URL>
+  /** Stops the Sandbox. Calls after it return `SANDBOX_CLOSED`. */
+  close: () => Promise<void>
+}
+
+function customCapabilities(name: string): SandboxCapabilities {
+  const missing = `The custom driver "${name}" does not declare it.`
+  return defineDriverCapabilities(name, {
+    execStdin: true,
+    spawn: true,
+    ports: true,
+    rename: true,
+    hostCwd: true,
+    homeState: true,
+    networkPolicy: false,
+    credentials: false,
+  }, { networkPolicy: missing, credentials: missing })
+}
+
+let configuredDriver: SandboxDriver | undefined
+
+/** Sets the driver of each `useSandbox()` call that passes no `driver`. Call it once when the server starts. */
+export function configureSandbox(options: { driver: SandboxDriver | undefined }): void {
+  configuredDriver = options.driver
+}
+
+const builtInCapabilities: Readonly<Record<string, SandboxCapabilities>> = {
+  "cloudflare": cloudflareCapabilities,
+  "container": containerCapabilities,
+  "crabbox": crabboxCapabilities,
+  "trusted-host": trustedHostCapabilities,
+  "vercel": vercelCapabilities,
+}
+
+function detectDriver(): SandboxDriver | undefined {
+  const namespace: unknown = Reflect.get(Object(getActiveCloudflareEnv()), "SANDBOX")
+  if (isNamespace(namespace)) return { kind: "cloudflare", namespace }
+  if (typeof process !== "undefined" && process.env.VERCEL) return "vercel"
+  return undefined
+}
+
+function isNamespace(value: unknown): value is { get: (id: unknown) => unknown, idFromName: (name: string) => unknown } {
+  return typeof value === "object" && value !== null && typeof Reflect.get(value, "get") === "function" && typeof Reflect.get(value, "idFromName") === "function"
+}
+
+function driverName(driver: SandboxDriver): string {
+  if (typeof driver === "string") return driver
+  return "kind" in driver ? driver.kind : driver.name
+}
+
+function driverCapabilities(driver: SandboxDriver): SandboxCapabilities {
+  const name = driverName(driver)
+  if (typeof driver === "object" && !("kind" in driver)) return customCapabilities(name)
+  return builtInCapabilities[name] ?? customCapabilities(name)
+}
+
+function missingDriver(): never {
+  throw sandboxErrors.SANDBOX_DRIVER_MISSING()
+}
+
+/**
+ * A Sandbox session where code runs: commands, processes, files and ports. `id` names a Sandbox that a host keeps,
+ * such as a Cloudflare Sandbox. The driver is `options.driver`, else the one of `configureSandbox()`, else the
+ * Sandbox of the host. It throws `SANDBOX_DRIVER_MISSING` when there is none.
+ *
+ * ```ts
+ * const sandbox = useSandbox()
+ * const [error, result] = await sandbox.exec("node", ["--version"], { timeout: "30s" })
+ * ```
+ */
+export function useSandbox(id?: string, options: UseSandboxOptions = {}): SandboxHandle {
+  const { driver: optionDriver, ...definition } = options
+  const driver = optionDriver ?? configuredDriver ?? detectDriver() ?? missingDriver()
+  const name = driverName(driver)
+  const capabilities = driverCapabilities(driver)
+  let opening: Promise<SandboxSession> | undefined
+  let closed = false
+
+  const unsupported = (operation: keyof SandboxCapabilities & string, reason?: string): [ResultError<SandboxErrorCode>, undefined] =>
+    [unsupportedOperation("SANDBOX", capabilities, operation, reason), undefined]
+
+  async function session(): SandboxResult<SandboxSession> {
+    if (closed) return [sandboxErrors.SANDBOX_CLOSED(), undefined]
+    opening ??= resolveSandbox({ ...definition, runtime: driver }, undefined).then(sandbox => sandbox.open(id === undefined ? {} : { id }))
+    try {
+      return [undefined, await opening]
+    }
+    catch (cause) {
+      opening = undefined
+      return [sandboxErrors.SANDBOX_OPEN_FAILED({ cause, driver: name }), undefined]
+    }
+  }
+
+  async function file<T>(operation: string, path: string, run: (session: SandboxSession) => Promise<Result<T, SandboxErrorCode>>): SandboxResult<T> {
+    const [error, open] = await session()
+    if (error) return [error, undefined]
+    try {
+      return await run(open)
+    }
+    catch (cause) {
+      return [sandboxErrors.SANDBOX_FILE_FAILED({ cause, operation, path }), undefined]
+    }
+  }
+
+  async function readBytes(open: SandboxSession, path: string): SandboxResult<Uint8Array> {
+    const bytes = await open.files.read(path)
+    return bytes === null ? [sandboxErrors.SANDBOX_FILE_NOT_FOUND({ path }), undefined] : [undefined, bytes]
+  }
+
+  async function writeBytes(open: SandboxSession, path: string, data: Uint8Array, options: WriteFileOptions = {}): SandboxResult<void> {
+    if (options.recursive && posix.dirname(path) !== ".") await open.files.mkdir(posix.dirname(path), { recursive: true })
+    await open.files.write(path, data)
+    return [undefined, undefined]
+  }
+
+  const encode = (data: string | Uint8Array) => typeof data === "string" ? new TextEncoder().encode(data) : data
+
+  async function readFile(path: string, options?: ReadFileOptions<"utf8">): SandboxResult<string>
+  async function readFile(path: string, options: ReadFileOptions<"binary">): SandboxResult<Uint8Array>
+  async function readFile(path: string, options: ReadFileOptions = {}): SandboxResult<string | Uint8Array> {
+    return await file("readFile", path, async (open) => {
+      const [error, bytes] = await readBytes(open, path)
+      if (error) return [error, undefined]
+      return [undefined, options.encoding === "binary" ? bytes : new TextDecoder().decode(bytes)]
+    })
+  }
+
+  async function stat(path: string): SandboxResult<FileStat> {
+    return await file<FileStat>("stat", path, async (open) => {
+      const parent = posix.dirname(path)
+      const entries = await open.files.list(parent)
+      const target = posix.normalize(path)
+      const entry = entries.find(item => posix.normalize(item.path) === target || posix.join(parent, posix.basename(item.path)) === target)
+      if (!entry) return [sandboxErrors.SANDBOX_FILE_NOT_FOUND({ path }), undefined]
+      return [undefined, { path, size: entry.size ?? 0, type: entry.type }]
+    })
+  }
+
+  const files: FileSystem<SandboxErrorCode> = {
+    readFile,
+    writeFile: async (path, data, options) => await file("writeFile", path, async open => await writeBytes(open, path, encode(data), options)),
+    appendFile: async (path, data, options) => await file("appendFile", path, async (open) => {
+      const before = await open.files.read(path)
+      const added = encode(data)
+      if (!before) return await writeBytes(open, path, added, options)
+      const joined = new Uint8Array(before.length + added.length)
+      joined.set(before)
+      joined.set(added, before.length)
+      return await writeBytes(open, path, joined, options)
+    }),
+    stat,
+    exists: async path => await file("exists", path, async open => [undefined, await open.files.exists(path)]),
+    list: async (path, options: ListOptions = {}) => await file("list", path, async (open) => {
+      const entries = await open.files.list(path, options)
+      return [undefined, entries.map((entry): FileEntry => ({ name: posix.basename(entry.path), path: entry.path, type: entry.type }))]
+    }),
+    mkdir: async (path, options: MkdirOptions = {}) => await file("mkdir", path, async (open) => {
+      await open.files.mkdir(path, options)
+      return [undefined, undefined]
+    }),
+    rm: async (path, options: RmOptions = {}) => await file("rm", path, async (open) => {
+      if (!(await open.files.exists(path))) return options.force ? [undefined, undefined] : [sandboxErrors.SANDBOX_FILE_NOT_FOUND({ path }), undefined]
+      await open.files.remove(path, options.recursive === undefined ? {} : { recursive: options.recursive })
+      return [undefined, undefined]
+    }),
+    rename: async (from, to) => await file("rename", from, async (open) => {
+      if (!open.files.move) return unsupported("rename")
+      await open.files.move(from, to)
+      return [undefined, undefined]
+    }),
+    copyFile: async (from, to) => await file("copyFile", from, async (open) => {
+      const [error, bytes] = await readBytes(open, from)
+      if (error) return [error, undefined]
+      return await writeBytes(open, to, bytes)
+    }),
+  }
+
+  const timeoutOf = (timeout: Duration | undefined) => timeout === undefined ? {} : { timeout: parseDuration(timeout, "timeout") }
+
+  return Object.freeze({
+    id,
+    driver: name,
+    capabilities,
+    files,
+    async exec(command: string, args: readonly string[] = [], options: SandboxCommandOptions = {}): SandboxResult<CommandResult> {
+      if (options.stdin !== undefined && !capabilities.execStdin) return unsupported("execStdin")
+      const [error, open] = await session()
+      if (error) return [error, undefined]
+      const { timeout, ...rest } = options
+      try {
+        const result = await open.exec(command, args, { ...rest, ...timeoutOf(timeout) })
+        return [undefined, { exitCode: result.code, stderr: result.stderr, stdout: result.stdout }]
+      }
+      catch (cause) {
+        return [sandboxErrors.SANDBOX_COMMAND_FAILED({ cause, command }), undefined]
+      }
+    },
+    async spawn(command: string, args: readonly string[] = [], options: SandboxProcessOptions = {}): SandboxResult<SandboxProcess> {
+      if (!capabilities.spawn) return unsupported("spawn")
+      const [error, open] = await session()
+      if (error) return [error, undefined]
+      if (!open.spawn) return unsupported("spawn", `The ${name} session cannot start long-running processes.`)
+      const { timeout, ...rest } = options
+      try {
+        return [undefined, await open.spawn(command, args, { ...rest, ...timeoutOf(timeout) })]
+      }
+      catch (cause) {
+        return [sandboxErrors.SANDBOX_PROCESS_FAILED({ cause, command }), undefined]
+      }
+    },
+    async expose(port: number, options: { protocol?: "http" | "https" | "ws" } = {}): SandboxResult<URL> {
+      if (!capabilities.ports) return unsupported("ports")
+      const [error, open] = await session()
+      if (error) return [error, undefined]
+      if (!open.ports) return unsupported("ports", `The ${name} session declares no port. On Vercel, pass \`ports\` in the driver options.`)
+      try {
+        return [undefined, await open.ports.expose(port, options)]
+      }
+      catch (cause) {
+        return [sandboxErrors.SANDBOX_PORT_FAILED({ cause, port }), undefined]
+      }
+    },
+    async close() {
+      if (closed) return
+      closed = true
+      const pending = opening
+      opening = undefined
+      if (pending) await (await pending.catch(() => undefined))?.close()
+    },
+  })
+}

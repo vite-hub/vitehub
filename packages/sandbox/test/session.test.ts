@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { resolveSandbox } from "../src/index.ts";
+import { resolveSandbox } from "../src/internal/resolve.ts";
 import { createTrustedHostRuntime } from "../src/internal/trusted-host.ts";
 
 describe("SandboxSession", () => {

@@ -8,7 +8,7 @@ import { resolveSandboxTaskProject } from "../../src/task/project.ts"
 import { bundleSandboxTaskDefinition } from "../../src/task/bundle.ts"
 import { executeSandboxTaskDefinition } from "../../src/task/runtime/execute.ts"
 import { createTaskSandbox } from "../../src/task/runtime/task-sandbox.ts"
-import { resolveSandbox } from "@vite-hub/sandbox"
+import { resolveSandbox } from "@vite-hub/sandbox/internal/resolve"
 
 const roots: string[] = []
 

@@ -5,7 +5,8 @@ import { runInNewContext } from "node:vm";
 
 import { describe, expect, it } from "vitest";
 
-import { resolveSandbox, type SandboxDefinition, type SandboxRuntime } from "../src/index.ts";
+import { resolveSandbox } from "../src/internal/resolve.ts";
+import { type SandboxDefinition, type SandboxRuntime } from "../src/index.ts";
 
 describe("Sandbox runtime selection", () => {
   it("accepts default built-ins by literal name", async () => {
@@ -159,11 +160,15 @@ describe("Sandbox runtime selection", () => {
 
   it("loads optional provider peers only where their runtime needs them", async () => {
     const dist = new URL("../dist/", import.meta.url);
-    const [index, cloudflare, vercelEntry] = await Promise.all([
+    const [entry, sessionApi, cloudflare, vercelEntry] = await Promise.all([
       readFile(new URL("index.js", dist), "utf8"),
+      readFile(new URL("internal/session-api.js", dist), "utf8"),
       readFile(new URL("internal/cloudflare.js", dist), "utf8"),
       readFile(new URL("internal/vercel.js", dist), "utf8"),
     ]);
+    const resolveChunk = sessionApi.match(/from "\.\.\/(resolve-[^"]+\.js)"/)?.[1];
+    expect(entry).toContain(`from "./${resolveChunk}"`);
+    const index = await readFile(new URL(resolveChunk!, dist), "utf8");
     const vercelRuntimeChunk = vercelEntry.match(/createVercelRuntime } from "(\.\.\/vercel-[^"]+\.js)"/)?.[1];
     expect(index).toContain(`import("${vercelRuntimeChunk?.slice(1)}")`);
     const vercel = await readFile(new URL(vercelRuntimeChunk!, new URL("internal/", dist)), "utf8");

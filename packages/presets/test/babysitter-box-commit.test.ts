@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, expect, it, vi } from "vitest";
-import { resolveSandbox } from "@vite-hub/sandbox";
+import { resolveSandbox } from "@vite-hub/sandbox/internal/resolve";
 import { importSandboxCommit } from "../src/babysitter/box-commit.ts";
 import { commitGitHubPullRequestWorkspace } from "../src/github/repair.ts";
 import { importSandboxRepairFiles, importSandboxRepairWorkspace, publishSandboxDependencies } from "../src/babysitter/box-repair.ts";

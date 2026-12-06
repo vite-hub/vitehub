@@ -83,6 +83,21 @@ describe("primitives", () => {
     ])
   })
 
+  it("applies the Sandbox table", async () => {
+    const cwd = await createApp({
+      "server/api/build.ts": [
+        "import { resolveSandbox, useSandbox } from \"vite-hub/sandbox\"",
+        "export const old = () => resolveSandbox({ runtime: \"vercel\" }, {})",
+        "export const run = () => useSandbox().exec(\"ls\")",
+        "export const wait = (sandbox: ReturnType<typeof useSandbox>) => sandbox.exec(\"ls\", [], { timeout: 5000 })",
+        "",
+      ].join("\n"),
+    })
+    const run = await runCodemod("primitives", { cwd, dryRun: true })
+    expect(run.result.edits[0]?.after).toContain("{ timeout: \"5s\" }")
+    expect(run.result.followUps.map(followUp => followUp.message).join("\n")).toContain("`resolveSandbox` no longer exists in `vite-hub/sandbox`")
+  })
+
   it("does nothing for an app that is already current", async () => {
     const cwd = await createApp({ "server/a.ts": "import { useWorkflow } from \"vite-hub/workflow\"\nexport const start = () => useWorkflow(\"a\").start({})\n" })
     const run = await runCodemod("primitives", { cwd, dryRun: true })

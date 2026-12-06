@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { resolveSandbox } from "@vite-hub/sandbox"
+import { resolveSandbox } from "@vite-hub/sandbox/internal/resolve"
 
 import { defineWorkspace } from "../src/core/define.ts"
 import { createWorkspace } from "../src/core/workspace.ts"

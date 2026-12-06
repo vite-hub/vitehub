@@ -22,7 +22,7 @@ export const sandboxErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     SANDBOX_R0031: { ...dynamicError, fix: "Set `runtime` to `\"crabbox\"`, `\"trusted-host\"`, or `\"vercel\"`, or to a tagged object such as `{ kind: \"cloudflare\", namespace }`. Check the spelling." },
     SANDBOX_R0032: { ...dynamicError, fix: "Set `runtime` in the Sandbox definition, for example `runtime: \"trusted-host\"`, `runtime: { kind: \"cloudflare\", namespace }`, or a custom runtime object with `name`, `prepare`, and `open`." },
     SANDBOX_R0033: { ...dynamicError, fix: "Set `runtime.kind` to `\"crabbox\"`, `\"trusted-host\"`, `\"cloudflare\"`, `\"container\"`, or `\"vercel\"`. Check the spelling." },
-    SANDBOX_R0034: { ...dynamicError, fix: "Pass a Sandbox definition object with a `runtime` to `resolveSandbox()`, for example `resolveSandbox({ runtime: \"trusted-host\" }, context)`." },
+    SANDBOX_R0034: { ...dynamicError, fix: "Pass a `driver` to `useSandbox()`, for example `useSandbox(\"build\", { driver: \"trusted-host\" })`." },
     SANDBOX_R0035: { ...dynamicError, fix: "Remove `cwd` or `checkout` from the Sandbox definition. Use `cwd` for a directory that you own, or `checkout` for a disposable Git checkout." },
     SANDBOX_R0036: { ...dynamicError, fix: "Return an `executionAuthority` object from the `prepare()` method of the custom runtime that the message names, with `credentials`, `environment`, `filesystem`, `isolation`, `network`, and `processes`." },
     SANDBOX_R0037: { ...dynamicError, fix: "Return `home.state` from the `prepare()` method of the custom runtime that the message names, with a non-empty `identity` for each `home.state` path of the Sandbox definition." },
