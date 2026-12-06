@@ -32,6 +32,7 @@ select different providers. The Nitro and UnJS column describes generic Nitro ou
 | Browser | Local Chromium | Browser Run | Remote CDP | — | — | Local Chromium | Local Chromium |
 | Blob | fs | R2 | Vercel Blob | Netlify Blobs | S3 | Host driver | fs / S3 |
 | Cache | fs-lite | Workers KV | Runtime Cache | KV | Deno KV | Host driver | fs-lite |
+| Daemon | process | — | — | — | — | Nitro plugin | process |
 | Database | SQLite | D1 | libSQL / D1 / Postgres | libSQL / D1 / Postgres | libSQL / D1 / Postgres | Nuxt D1 | SQLite / libSQL / Postgres |
 | Email | Log | Cloudflare Email | Resend | Resend | Resend | Host driver | Resend / SMTP / custom |
 | KV | fs-lite | Workers KV | Upstash | Upstash / Redis | Deno KV | Host driver | Redis / Postgres / fs-lite |
@@ -142,6 +143,7 @@ The Nuxt module has its own check. CI packs the ViteHub packages, installs them 
 | `cache` | Tested | Tested | Tested | Tested |
 | `sync` | Tested | Tested | Tested | Tested |
 | `rate-limit` | Tested | Tested | Tested | Tested |
+| `daemon` | Tested | Tested | Not tested | Tested |
 | `queue` | Tested | Tested | Tested | Tested |
 | `schedule` | Tested | Tested | Tested | Tested |
 | `workflow` | Tested | Tested | Tested | Tested |
@@ -178,6 +180,7 @@ The Nuxt module has its own check. CI packs the ViteHub packages, installs them 
 
 Not tested:
 
+- `daemon`, Cloudflare build: Daemon does not support Cloudflare builds. The Daemon package tests check the build diagnostic.
 - `sandbox`, Cloudflare build: `wrangler dev` does not start the Sandbox Container on a local machine: workerd logs `kj/timer.c++:30: overloaded: operation timed out` and then `exec() cannot be called on a container that is not running`, with rootless Docker and with rootful Docker 29. The repository's local e2e also treats Sandbox as live-only, and the `Sandbox Task Live E2E` job in live-smoke.yml runs it on Cloudflare.
 
 Packages without a row:

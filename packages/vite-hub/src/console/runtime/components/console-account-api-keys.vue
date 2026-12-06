@@ -104,7 +104,7 @@ async function revoke(): Promise<void> {
 
 function access(key: ConsoleApiKey): string {
   const scopeLabel = key.projectIds ? `${key.projectIds.length} ${key.projectIds.length === 1 ? "project" : "projects"}` : "All projects";
-  return `${key.team.name} · ${scopeLabel}`;
+  return key.accountWide ? `Every team · ${scopeLabel} · Default team ${key.team.name}` : `${key.team.name} · ${scopeLabel}`;
 }
 
 function lifetime(key: ConsoleApiKey): string {
@@ -115,7 +115,7 @@ function lifetime(key: ConsoleApiKey): string {
 </script>
 
 <template>
-  <ConsoleSettingsCard title="API keys" description="A key acts as you in one team, for the CLI and for CI." heading-id="vitehub-settings-api-keys">
+  <ConsoleSettingsCard title="API keys" description="A key acts as you, for the CLI and for CI. A key that you make here acts in one team. The key of the CLI sign-in acts in every team that you are in." heading-id="vitehub-settings-api-keys">
     <p v-if="keys && !keys.length" class="text-sm text-muted">No API keys yet.</p>
     <ul v-else-if="!loadProblem || keys" class="vitehub-account-list">
       <template v-if="!keys && !loadProblem">

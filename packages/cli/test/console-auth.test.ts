@@ -12,7 +12,7 @@ const token = `vhk_${"S".repeat(43)}`
 
 const ada: ConsoleCredential["user"] = { email: "ada@example.com", id: "u1", name: "Ada" }
 
-function fakeConsole(options: { deny?: boolean, pending?: number, user?: ConsoleCredential["user"] } = {}) {
+function fakeConsole(options: { accountWide?: boolean, deny?: boolean, pending?: number, user?: ConsoleCredential["user"] } = {}) {
   const user = options.user ?? ada
   const requests: { method: string, path: string, authorization: string | null, body: unknown }[] = []
   let pending = options.pending ?? 1
@@ -29,11 +29,11 @@ function fakeConsole(options: { deny?: boolean, pending?: number, user?: Console
     if (url.pathname === "/api/auth/cli/token") {
       if (options.deny) return Response.json({ error: "access_denied" }, { status: 400 })
       if (pending-- > 0) return Response.json({ error: "authorization_pending" }, { status: 400 })
-      return Response.json({ access_token: token, expires_in: 90 * 86_400, key_id: "key-1", scope: "", team: { id: "t1", name: "Ada's team" }, token_type: "Bearer", user })
+      return Response.json({ access_token: token, ...(options.accountWide ? { account_wide: true } : {}), expires_in: 90 * 86_400, key_id: "key-1", scope: "", team: { id: "t1", name: "Ada's team" }, token_type: "Bearer", user })
     }
-    if (url.pathname === "/api/whoami") {
+    if (url.pathname === "/api/operations/account.whoami") {
       if (revoked || headers.get("authorization") !== `Bearer ${token}`) return Response.json({ code: "CONSOLE_API_KEY_INVALID" }, { status: 401 })
-      return Response.json({ key: { expiresAt: Date.UTC(2027, 1, 13), id: "key-1" }, projectIds: null, roles: ["owner"], team: { id: "t1", name: "Ada's team" }, user })
+      return Response.json({ ok: true, value: { key: { expiresAt: Date.UTC(2027, 1, 13), id: "key-1" }, projectIds: null, roles: ["owner"], team: { id: "t1", name: "Ada's team" }, user } })
     }
     if (url.pathname === "/api/api-keys/current" && init?.method === "DELETE") {
       revoked = true
@@ -69,7 +69,7 @@ describe("vitehub login, whoami, and logout", () => {
     const whoami = await runSetup(["whoami"], home, env, { fetch: console.fetch })
     expect(whoami.exitCode).toBe(0)
     expect(whoami.stdout).toBe(`Ada (ada@example.com) in team Ada's team (owner) on ${consoleUrl}\nKey from ${file}, for every project of the team, expires on 13 Feb 2027.\n`)
-    expect(console.requests.at(-1)).toMatchObject({ authorization: `Bearer ${token}`, path: "/api/whoami" })
+    expect(console.requests.at(-1)).toMatchObject({ authorization: `Bearer ${token}`, method: "POST", path: "/api/operations/account.whoami" })
 
     const json = await runSetup<{ user: { name: string }, source: string }>(["whoami", "--json"], home, env, { fetch: console.fetch })
     expect(json.json).toMatchObject({ console: consoleUrl, schemaVersion: 1, source: file, user: { name: "Ada" } })
@@ -84,6 +84,17 @@ describe("vitehub login, whoami, and logout", () => {
     const after = await runSetup(["whoami", "--json"], home, env, { fetch: console.fetch })
     expect(after.exitCode).toBe(1)
     expect(after.json).toMatchObject({ error: { code: "CLI_CONSOLE_SIGNED_OUT" } })
+  })
+
+  it("tells the person that the key of an account-wide login works on every team", async () => {
+    const home = await createProject()
+    const env = { XDG_CONFIG_HOME: home }
+    const wide = await runSetup(["login", "--console", consoleUrl], home, env, { fetch: fakeConsole({ accountWide: true }).fetch })
+    expect(wide.stdout).toContain("The key works on every team that you are in, and team Ada's team is its default. Put --team <id|slug> before the command to act on another.")
+    const json = await runSetup<{ accountWide: boolean }>(["login", "--console", consoleUrl, "--json"], home, env, { fetch: fakeConsole({ accountWide: true }).fetch })
+    expect(json.json.accountWide).toBe(true)
+    const bound = await runSetup(["login", "--console", consoleUrl], home, env, { fetch: fakeConsole().fetch })
+    expect(bound.stdout).not.toContain("every team")
   })
 
   it("signs in and shows the account of a person who has no email", async () => {
@@ -148,7 +159,7 @@ describe("vitehub login, whoami, and logout", () => {
       const url = new URL(String(input))
       calls.push(url.origin)
       if (new Headers(init?.headers).get("authorization") !== `Bearer ${keys[url.origin]}`) return Response.json({ code: "CONSOLE_API_KEY_INVALID" }, { status: 401 })
-      return Response.json({ key: { expiresAt: Date.UTC(2027, 1, 13), id: "key-1" }, projectIds: null, roles: ["owner"], team: { id: "t1", name: "Ada's team" }, user: { email: "ada@example.com", id: "u1", name: "Ada" } })
+      return Response.json({ ok: true, value: { key: { expiresAt: Date.UTC(2027, 1, 13), id: "key-1" }, projectIds: null, roles: ["owner"], team: { id: "t1", name: "Ada's team" }, user: { email: "ada@example.com", id: "u1", name: "Ada" } } })
     }) as typeof globalThis.fetch
     const env = { XDG_CONFIG_HOME: join(root, "xdg") }
 

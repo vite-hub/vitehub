@@ -36,6 +36,8 @@ export interface ShutdownDrainEntry {
   app: ShutdownApp
   drain: ShutdownDrain
   name: string
+  /** The time that this drain needs. It gets the shared budget or this time, whichever is longer. */
+  timeoutMs?: number
   result?: Promise<ShutdownDrainResult>
 }
 
@@ -113,7 +115,8 @@ function drainErrorMessage(error: unknown): string {
   }
 }
 
-async function runEntry(entry: ShutdownDrainEntry, timeoutMs: number, state: ShutdownState): Promise<ShutdownDrainResult> {
+async function runEntry(entry: ShutdownDrainEntry, sharedMs: number, state: ShutdownState): Promise<ShutdownDrainResult> {
+  const timeoutMs = Math.max(sharedMs, entry.timeoutMs ?? 0)
   const startedAt = Date.now()
   const controller = new AbortController()
   const timers: ReturnType<typeof setTimeout>[] = []
@@ -240,11 +243,12 @@ function installSignalTrap(runtime: ShutdownRuntime, state: ShutdownState): void
  * Registers a drain that ViteHub runs once when the host stops.
  *
  * The drain runs when a server that owns stop signals gets SIGTERM or SIGINT, or when the
- * Nitro app closes. All drains share the budget in `VITEHUB_SHUTDOWN_DRAIN_MS`.
+ * Nitro app closes. All drains share the budget in `VITEHUB_SHUTDOWN_DRAIN_MS`. A drain that
+ * sets `timeoutMs`, such as a Daemon with its `shutdownTimeout`, gets that time when it is longer.
  */
-export function onShutdown(app: ShutdownApp, name: string, drain: ShutdownDrain, runtime: ShutdownRuntime | undefined = currentProcess()): void {
+export function onShutdown(app: ShutdownApp, name: string, drain: ShutdownDrain, runtime: ShutdownRuntime | undefined = currentProcess(), options: { timeoutMs?: number } = {}): void {
   const state = shutdownState(runtime)
-  state.entries.add({ app, drain, name })
+  state.entries.add({ app, drain, name, ...options.timeoutMs ? { timeoutMs: options.timeoutMs } : {} })
   if (!state.apps.has(app)) {
     state.apps.add(app)
     app.hooks.hook("close", () => runShutdownDrains(app, runtime))

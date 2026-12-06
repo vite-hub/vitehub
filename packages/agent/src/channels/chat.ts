@@ -507,12 +507,15 @@ function chatConnector(platform: ChatConnectorPlatform, createAdapter: () => May
 /** A chat adapter that also sends: `useChannel(name).send(message, options)` posts through it. */
 export type ChatChannelAdapter<TChannel, TMessage = ChatMessage> = TChannel & {
   send: (message: TMessage, options: ChatSendOptions) => Promise<{ id?: string }>
+  /** The connector keeps `idempotencyKey` per recipient for `update` and `replace`, so Channels passes it through. */
+  readonly handlesIdempotencyKey: true
 }
 
 function withChatSend<TChannel extends object, TMessage = ChatMessage>(channel: TChannel, createConnector: () => ChatConnector<TMessage>): ChatChannelAdapter<TChannel, TMessage> {
   let connector: ChatConnector<TMessage> | undefined
   return Object.assign(channel, {
     send: async (message: TMessage, options: ChatSendOptions) => await (connector ??= createConnector()).send(message, options),
+    handlesIdempotencyKey: true as const,
   })
 }
 

@@ -11,6 +11,7 @@ import { migrate } from "drizzle-orm/libsql/migrator"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { hashConsoleApiKey, verifyConsoleApiKey } from "../src/api-keys.ts"
+import { renderDevicePage } from "../src/device-page.ts"
 import { consoleCliDeviceFlow, consoleDeviceDisabledPaths } from "../src/device.ts"
 import { consoleSchema } from "../src/projects.ts"
 
@@ -66,7 +67,12 @@ function clock() {
 }
 
 describe("CLI device flow", () => {
-  it("approves a code and gives the CLI an API key for the chosen team, once", async () => {
+  it("shows the scope of the key before approval", async () => {
+    const html = await renderDevicePage().text()
+    expect(html).toMatch(/Default team[\s\S]*acts as you in every team that you are in[\s\S]*id="buttons"/u)
+  })
+
+  it("approves a code and gives the CLI one account-wide key with the chosen default team", async () => {
     const { client, db, person, call, start, poll } = await setup()
     const ada = await person("Ada")
     const advance = clock()
@@ -87,7 +93,7 @@ describe("CLI device flow", () => {
     expect(answer.headers.get("cache-control")).toBe("no-store")
     const token = await answer.json() as { access_token: string, token_type: string, expires_in: number, team: { id: string, name: string } }
     expect(token.access_token).toMatch(/^vhk_[\w-]{43}$/)
-    expect(token).toMatchObject({ token_type: "Bearer", team: { id: ada.team.id, name: "Ada's team" } })
+    expect(token).toMatchObject({ account_wide: true, token_type: "Bearer", team: { id: ada.team.id, name: "Ada's team" } })
     expect(token.expires_in).toBeGreaterThan(89 * 86_400)
     expect(token.expires_in).toBeLessThanOrEqual(90 * 86_400)
 
@@ -95,7 +101,7 @@ describe("CLI device flow", () => {
     expect(rows).toHaveLength(1)
     for (const value of Object.values(rows[0]!)) expect(String(value)).not.toContain(token.access_token.slice(4))
     expect(rows[0]).toMatchObject({ key_hash: await hashConsoleApiKey(token.access_token), name: "vitehub CLI on test-box", team_id: ada.team.id, start: token.access_token.slice(0, 8) })
-    expect(await verifyConsoleApiKey(db, token.access_token)).toMatchObject({ teamId: ada.team.id, user: { id: ada.user.id }, projectIds: null })
+    expect(await verifyConsoleApiKey(db, token.access_token)).toMatchObject({ accountWide: true, teamId: ada.team.id, user: { id: ada.user.id }, projectIds: null })
 
     advance(5_100)
     expect(await (await poll(code.device_code)).json()).toMatchObject({ error: "invalid_grant" })

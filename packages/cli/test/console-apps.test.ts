@@ -18,7 +18,7 @@ describe("vitehub apps", () => {
     expect(linked.exitCode).toBe(0)
     expect(linked.json).toMatchObject({ app: { id: "a1b2c3d4-0", label: "Docs" }, console: consoleUrl, schemaVersion: 1, variable: "VITEHUB_CONSOLE_KEY_CONSOLE_A1B2C3D4=pk" })
     expect(linked.json.next).toContain("vitehub apps check a1b2c3d4-0")
-    expect(console.requests.at(-1)).toMatchObject({ body: { label: "Docs", url: "https://app.example.com" }, method: "POST", path: "/api/projects" })
+    expect(console.requests.at(-1)).toMatchObject({ body: { label: "Docs", url: "https://app.example.com" }, method: "POST", path: "/api/operations/apps.link" })
     expect(linked.stdout).not.toContain(token)
 
     const again = await runSetup(["apps", "link", "https://app.example.com/"], home, env(home), { fetch: console.fetch })
@@ -64,34 +64,58 @@ describe("vitehub apps", () => {
     expect(console.requests.at(-1)?.body).toEqual({ kind: "site", url: "https://site.example.com" })
     const wrong = await runSetup(["apps", "link", "https://site.example.com", "--kind", "app"], home, env(home), { fetch: console.fetch })
     expect(wrong.exitCode).toBe(1)
-    expect(wrong.stderr).toContain("--kind takes only \"site\"")
+    expect(wrong.stderr).toContain("Invalid input for apps.link")
   })
 
-  it("unlinks only with --delete-hosted-comments", async () => {
+  it("unlinks only after a confirmation, and sends the confirm key", async () => {
     const home = await createProject()
     const console = fakeConsole()
     await runSetup(["apps", "link", "https://app.example.com"], home, env(home), { fetch: console.fetch })
-    const refused = await runSetup(["apps", "unlink", "a1b2c3d4-0"], home, env(home), { fetch: console.fetch })
+    const requests = console.requests.length
+    const refused = await runSetup<{ error: { code: string } }>(["apps", "unlink", "a1b2c3d4-0", "--json"], home, env(home), { fetch: console.fetch })
     expect(refused.exitCode).toBe(1)
-    expect(refused.stderr).toContain("--delete-hosted-comments")
-    expect(console.requests.some(request => request.method === "DELETE")).toBe(false)
+    expect(refused.json.error.code).toBe("CLI_R0004")
+    expect(console.requests).toHaveLength(requests)
+    expect(console.apps).toHaveLength(1)
 
-    const unlinked = await runSetup<{ unlinked: string, next: string }>(["apps", "unlink", "a1b2c3d4-0", "--delete-hosted-comments", "--json"], home, env(home), { fetch: console.fetch })
-    expect(unlinked.exitCode).toBe(0)
-    expect(unlinked.json).toMatchObject({ next: "Remove VITEHUB_CONSOLE_KEY_CONSOLE_A1B2C3D4 from the environment of https://app.example.com.", unlinked: "a1b2c3d4-0" })
-    expect(console.requests.at(-1)).toMatchObject({ method: "DELETE", path: "/api/projects/a1b2c3d4-0", search: "?deleteHostedComments=true" })
+    const confirmed = await runSetup<{ unlinked: string, next: string }>(["apps", "unlink", "a1b2c3d4-0", "--yes", "--json"], home, env(home), { fetch: console.fetch })
+    expect(confirmed.exitCode).toBe(0)
+    expect(confirmed.json).toMatchObject({ next: "Remove VITEHUB_CONSOLE_KEY_CONSOLE_A1B2C3D4 from the environment of https://app.example.com.", unlinked: "a1b2c3d4-0" })
+    expect(console.requests.at(-1)).toMatchObject({ body: { deleteHostedComments: true, id: "a1b2c3d4-0" }, method: "POST", path: "/api/operations/apps.unlink" })
     expect(console.apps).toHaveLength(0)
   })
 
-  it("requires a delete acknowledgment before reporting an unlink", async () => {
+  it("takes --delete-hosted-comments as the confirmation", async () => {
     const home = await createProject()
-    const console = fakeConsole({ deleteResponse: new Response("Sign in", { headers: { "content-type": "text/html" } }) })
+    const console = fakeConsole()
     await runSetup(["apps", "link", "https://app.example.com"], home, env(home), { fetch: console.fetch })
-    const result = await runSetup(["apps", "unlink", "a1b2c3d4-0", "--delete-hosted-comments"], home, env(home), { fetch: console.fetch })
+    const unlinked = await runSetup(["apps", "unlink", "a1b2c3d4-0", "--delete-hosted-comments"], home, env(home), { fetch: console.fetch })
+    expect(unlinked.exitCode).toBe(0)
+    expect(unlinked.stdout).toBe("Unlinked https://app.example.com. Remove VITEHUB_CONSOLE_KEY_CONSOLE_A1B2C3D4 from the environment of https://app.example.com.\n")
+    expect(console.requests.at(-1)?.body).toMatchObject({ deleteHostedComments: true })
+    expect(console.apps).toHaveLength(0)
+  })
+
+  it("requires ok: true in the answer before reporting an unlink", async () => {
+    const home = await createProject()
+    const console = fakeConsole({ unlinkResponse: new Response("Sign in", { headers: { "content-type": "text/html" } }) })
+    await runSetup(["apps", "link", "https://app.example.com"], home, env(home), { fetch: console.fetch })
+    const result = await runSetup(["apps", "unlink", "a1b2c3d4-0", "--yes"], home, env(home), { fetch: console.fetch })
     expect(result.exitCode).toBe(1)
     expect(result.stdout).toBe("")
-    expect(result.stderr).toContain("expected status 204")
+    expect(result.stderr).toContain("CLI_CONSOLE_REQUEST_FAILED")
+    expect(result.stderr).toContain("ok: true")
     expect(console.apps).toHaveLength(1)
+  })
+
+  it("names an older Console when it has no operation route", async () => {
+    const home = await createProject()
+    const old = (async () => Response.json({ statusCode: 404, statusMessage: "Not Found" }, { status: 404 })) as unknown as typeof globalThis.fetch
+    const result = await runSetup<{ error: { code: string, why: string, fix: string } }>(["apps", "list", "--json"], home, env(home), { fetch: old })
+    expect(result.exitCode).toBe(1)
+    expect(result.json.error.code).toBe("CLI_CONSOLE_OUTDATED")
+    expect(result.json.error.why).toContain("older than the CLI")
+    expect(result.json.error.fix).toContain("pin")
   })
 
   it("passes the Console's refusal on, and asks for a login without a key", async () => {
@@ -107,6 +131,9 @@ describe("vitehub apps", () => {
 
     const usage = await runSetup(["apps", "check"], home, env(home))
     expect(usage.exitCode).toBe(1)
-    expect(usage.stderr).toContain("Pass one app id.")
+    expect(usage.stderr).toContain("Invalid input for apps.check")
+    const unknown = await runSetup(["apps", "move"], home, env(home))
+    expect(unknown.exitCode).toBe(1)
+    expect(unknown.stderr).toContain("Unknown command `vitehub apps move`")
   })
 })
