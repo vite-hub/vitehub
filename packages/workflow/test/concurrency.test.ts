@@ -256,7 +256,7 @@ describe("OpenWorkflow runs", () => {
     try {
       await expect.poll(() => started, { interval: 20, timeout: 10_000 }).toEqual(["sleeping"])
       await new Promise(resolve => setTimeout(resolve, 300))
-      expect((await unwrap(review.get(sleeping.id))).status).toBe("running")
+      expect((await unwrap(review.get(sleeping.id))).status).toBe("waiting")
       await unwrap(review.cancel(sleeping.id))
       const next = await unwrap(review.start({ name: "next" }, { id: "review-next" }))
       await expect.poll(async () => (await unwrap(review.get(next.id))).status, { interval: 50, timeout: 5_000 }).toBe("completed")
