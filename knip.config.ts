@@ -94,6 +94,7 @@ const bundledInternal: Record<string, string[]> = {
   comments: ["@valibot/to-json-schema", "birpc"],
   connections: ["@valibot/to-json-schema"],
   content: ["@valibot/to-json-schema", "birpc"],
+  daemon: ["@valibot/to-json-schema"],
   database: ["@sqlite.org/sqlite-wasm"],
   email: ["@valibot/to-json-schema", "birpc"],
   env: ["@valibot/to-json-schema"],

@@ -181,6 +181,7 @@ const generatedOwnerPackageAccess = {
   "@vite-hub/comments": true,
   "@vite-hub/connections": true,
   "@vite-hub/content": true,
+  "@vite-hub/daemon": true,
   "@vite-hub/database": true,
   "@vite-hub/choices": true,
   "@vite-hub/device": false,
@@ -597,6 +598,12 @@ export interface ViteHubOptions {
    * at startup, and why each package is there. Read it with `vitehub bundle`. Off by default.
    */
   bundle?: boolean
+  /**
+   * Daemons in `server/daemons/` and `*.daemon.ts` files: long-running work, such as a stream reader, that one server
+   * of the deployment runs at a time. A Daemon file turns it on. The `node` host runs Daemons. With a Database, servers
+   * share one Lease per Daemon. `DAEMONS=false` keeps a server from running them.
+   */
+  daemon?: boolean
   /** Drizzle Databases in `server/databases/`. Without a Database Definition, an enabled database is one empty default Database. */
   database?: boolean | DatabaseOptions
   /**
@@ -1584,6 +1591,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
     ["comments", options.comments],
     ["console agents", configuredConsole && options.agent],
     ["connections", options.connections],
+    ["daemon", options.daemon],
     ["database", options.database && !options.connections],
     ["email", options.email],
     ["i18n", options.i18n],
@@ -1926,6 +1934,18 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
       providerImportAliases,
       requireKVPluginForProcessStores: true,
     } as ScheduleOptions))
+  }
+  if (options.daemon) {
+    plugins.push(requireOptionalOwner(ownerModules.daemonVite, "daemon").hubDaemon({
+      database: Boolean(options.database),
+      imports: {
+        runtime: "vite-hub/daemon/runtime",
+        operations: "vite-hub/daemon/operations",
+        database: "vite-hub/daemon/database",
+        databases: "@vite-hub/database/runtime/registry",
+        leases: "vite-hub/database",
+      },
+    }))
   }
   if (workflowEnabled) {
     plugins.push(requireOptionalOwner(workflowVite, "workflow").hubWorkflow(
