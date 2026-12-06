@@ -1,6 +1,6 @@
 ---
 description: "Fix AGENT_DISCORD_GATEWAY_CHANNEL_CONFLICT in ViteHub. Two Discord Channels with an on.mention handler ask to open the Gateway for the same bot."
-seo.title: "AGENT_DISCORD_GATEWAY_CHANNEL_CONFLICT: two Discord Channels share one Gateway"
+seo.title: "AGENT_DISCORD_GATEWAY_CHANNEL_CONFLICT"
 ---
 
 The build throws `AGENT_DISCORD_GATEWAY_CHANNEL_CONFLICT` when more than one Discord Channel has an `on.mention` handler. The message names the Channels.
