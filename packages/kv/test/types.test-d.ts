@@ -69,7 +69,7 @@ describe("types", () => {
     expectTypeOf(kv.setIfAbsent<string>).returns.toEqualTypeOf<Promise<Result<boolean, "KV_INVALID_KEY" | "KV_INVALID_OPTION" | "KV_INVALID_TTL" | "KV_INVALID_VALUE" | "KV_OPERATION_FAILED" | "KV_UNSUPPORTED_OPERATION">>>()
     expectTypeOf(kv.setIfAbsent<string>).parameter(2).toEqualTypeOf<KVSetOptions | undefined>()
     expectTypeOf(kv.set<string>).parameter(2).toEqualTypeOf<KVSetOptions | undefined>()
-    expectTypeOf(kv.set<string>).returns.toEqualTypeOf<Promise<Result<void, "KV_INVALID_KEY" | "KV_INVALID_OPTION" | "KV_INVALID_TTL" | "KV_KEY_TOO_LONG" | "KV_OPERATION_FAILED" | "KV_VALUE_TOO_LARGE">>>()
+    expectTypeOf(kv.set<string>).returns.toEqualTypeOf<Promise<Result<void, "KV_INVALID_KEY" | "KV_INVALID_OPTION" | "KV_INVALID_TTL" | "KV_INVALID_VALUE" | "KV_KEY_TOO_LONG" | "KV_OPERATION_FAILED" | "KV_VALUE_TOO_LARGE">>>()
     // @ts-expect-error `set()` accepts only `ttl`, the option that every driver honors.
     void kv.set("session", "value", { expirationTtl: 60 })
   })

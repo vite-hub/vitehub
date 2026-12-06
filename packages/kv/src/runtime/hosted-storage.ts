@@ -3,6 +3,7 @@ import { normalizeKey } from "unstorage"
 
 import type { KVPageOptions, KVListPage, ResolvedKVModuleOptions, ResolvedKVStoreConfig } from "../types.ts"
 import { kvErrorDiagnostics } from "../error-diagnostics.ts"
+import { assertKVTextValue } from "../errors.ts"
 import { createLazyKVRuntimeDriver, type KVDatabasesLoader } from "./driver.ts"
 import { normalizeKVListPrefix } from "./list-prefix.ts"
 import { createKVStorage } from "./create-storage.ts"
@@ -90,12 +91,21 @@ export function createHostedKVStorage(config: false | ResolvedKVModuleOptions | 
   if (notice) console.warn(notice)
   const driver = createLazyKVRuntimeDriver({ store, stores: { default: store, [name]: store } }, loadDatabases)
   const base = createKVStorage(driver)
+  const writes: Pick<RuntimeStorage, "setItem" | "setMany"> = base
   const { getAndDeleteItem, incrementItem, setIfAbsentItem, deleteIfEqualsItem } = driver
   return {
     ...base,
     // SAFETY: The KV runtime decodes each stored value into the caller's type, as it does for getItem().
     getMany: base.getMany as RuntimeStorage["getMany"],
     listKeys: options => driver.listKeys({ ...options, prefix: normalizeKVListPrefix(options.prefix) }),
+    setItem: async (key, value, options) => {
+      assertKVTextValue(value, "set")
+      return writes.setItem(key, value, options)
+    },
+    setMany: async (entries, options) => {
+      if (Array.isArray(entries)) for (const entry of entries) assertKVTextValue(Reflect.get(Object(entry), "value"), "setMany")
+      return writes.setMany(entries, options)
+    },
     // doctor-disable-next-line typescript/evidence/no-caller-chosen-result-type -- This implements RuntimeStorage's caller-typed atomic read contract.
     getAndDeleteItem: getAndDeleteItem && (async <T = unknown>(key: string, options?: { type?: "text" }): Promise<T | null> => {
       const value = await getAndDeleteItem(normalizeKey(key))
@@ -103,7 +113,10 @@ export function createHostedKVStorage(config: false | ResolvedKVModuleOptions | 
       return (options?.type === "text" ? value : deserializeValue(value)) as T | null
     }),
     incrementItem: incrementItem && ((key, ttl) => incrementItem(normalizeKey(key), ttl)),
-    setIfAbsentItem: setIfAbsentItem && (async (key, value, ttl) => setIfAbsentItem(normalizeKey(key), serializeValue(value), ttl)),
+    setIfAbsentItem: setIfAbsentItem && (async (key, value, ttl) => {
+      assertKVTextValue(value, "setIfAbsent")
+      return setIfAbsentItem(normalizeKey(key), serializeValue(value), ttl)
+    }),
     deleteIfEqualsItem: deleteIfEqualsItem && (async (key, expected) => deleteIfEqualsItem(normalizeKey(key), serializeValue(expected, "deleteIfEquals"))),
   }
 }

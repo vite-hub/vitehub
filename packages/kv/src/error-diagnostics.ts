@@ -42,10 +42,12 @@ export const kvErrorDiagnostics = /*#__PURE__*/ defineErrors({
       fix: "Pass the TTL in seconds or as a duration, for example `kv.set('session', value, { ttl: 60 })` or `kv.set('session', value, { ttl: \"1h\" })`.",
     },
     KV_INVALID_VALUE: {
-      why: ({ operation, problem }: { operation: "deleteIfEquals" | "setIfAbsent", problem: "missing" | "unserializable" }) => problem === "missing"
-        ? `kv.${operation}() needs a value. Use kv.delete() to remove a key.`
-        : "KV cannot serialize this value.",
-      fix: "Pass a string, a number, a boolean, `null`, an array, a plain object, or an object with `toJSON()` to `kv.setIfAbsent()` or `kv.deleteIfEquals()`. Use `kv.delete()` to remove a key.",
+      why: ({ operation, problem }: { operation: "deleteIfEquals" | "set" | "setIfAbsent" | "setMany", problem: "missing" | "nul" | "unserializable" }) => problem === "nul"
+        ? `kv.${operation}() cannot store a string with a NUL character (\\u0000). The \`database\` driver cuts the string at the NUL on SQLite and rejects it on Postgres.`
+        : problem === "missing"
+          ? `kv.${operation}() needs a value. Use kv.delete() to remove a key.`
+          : "KV cannot serialize this value.",
+      fix: "Pass a string without a NUL character, a number, a boolean, `null`, an array, a plain object, or an object with `toJSON()`. To keep a NUL character, put the string inside an object or an array, because JSON writes it as `\\u0000`. Use `kv.delete()` to remove a key.",
     },
     KV_INVALID_WAIT: {
       why: "`wait` must be zero or a positive number of seconds.",

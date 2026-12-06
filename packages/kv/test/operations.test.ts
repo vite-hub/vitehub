@@ -78,6 +78,17 @@ describe("kv operations", () => {
     expect(await kv.has("x")).toEqual([undefined, false])
   })
 
+  it("returns KV_INVALID_VALUE for a string value with a NUL character and keeps the old value", async () => {
+    expect(await kv.set("document", "original")).toEqual([undefined, undefined])
+    expect((await kv.set("document", "a\u0000b"))[0]?.code).toBe("KV_INVALID_VALUE")
+    expect((await kv.setMany([{ key: "document", value: "a\u0000b" }]))[0]?.code).toBe("KV_INVALID_VALUE")
+    expect((await kv.setIfAbsent("fresh", "a\u0000b"))[0]?.code).toBe("KV_INVALID_VALUE")
+    expect(await kv.get("document")).toEqual([undefined, "original"])
+    expect(await kv.has("fresh")).toEqual([undefined, false])
+    expect(await kv.set("object", { text: "a\u0000b" })).toEqual([undefined, undefined])
+    expect(await kv.get("object")).toEqual([undefined, { text: "a\u0000b" }])
+  })
+
   it("rejects a NUL after a question mark without changing the existing entry", async () => {
     expect(await kv.set("document", "original")).toEqual([undefined, undefined])
     const [error] = await kv.set("document?part\u0000tail", "replacement")
