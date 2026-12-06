@@ -120,6 +120,7 @@ async function invite(): Promise<void> {
   const invitee = email.value.trim();
   if (!/^[^\s@]+@[^\s@]+$/.test(invitee)) {
     inviteProblem.value = invitee ? "Enter a valid email address." : "Enter an email address.";
+    document.getElementById("vitehub-team-invite-email")?.focus();
     return;
   }
   inviting.value = true;
@@ -182,7 +183,7 @@ async function copy(link: string): Promise<void> {
         <div class="flex flex-wrap items-end gap-2">
           <label class="grid min-w-0 flex-1 basis-56 gap-1.5">
             <span class="vitehub-account-label">Email</span>
-            <ConsoleInput id="vitehub-team-invite-email" v-model="email" type="email" autocomplete="off" placeholder="name@example.com" aria-describedby="vitehub-team-invite-help" :invalid="Boolean(inviteProblem)" size="md" class="w-full" />
+            <ConsoleInput id="vitehub-team-invite-email" v-model="email" type="email" autocomplete="off" placeholder="name@example.com" aria-describedby="vitehub-team-invite-help" :invalid="Boolean(inviteProblem)" :aria-invalid="Boolean(inviteProblem) || undefined" size="md" class="w-full" />
           </label>
           <label class="grid w-32 gap-1.5">
             <span class="vitehub-account-label">Role</span>

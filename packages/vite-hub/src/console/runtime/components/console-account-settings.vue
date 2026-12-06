@@ -95,6 +95,7 @@ function closeRemove(): void {
 
 function discard(): void {
   name.value = savedName.value;
+  nameProblem.value = undefined;
 }
 
 async function save(): Promise<void> {
