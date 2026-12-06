@@ -120,7 +120,7 @@ for (const n of args.sizes) {
       raw: async index => await counted.execute({ sql: "update todos set title = ? where id = ?", args: [`raw ${index}`, `big-${pick(index)}`] }),
       vitehub: label => async index => await push(label, "big", [{ id: `upd-${label}-${sequence++}`, key: `big-${pick(index)}`, op: "update", patch: { title: `edit ${index}` } }]),
     },
-    "push delete and insert, 10 mutations": {
+    "push insert, 10 mutations": {
       raw: async () => await counted.batch(Array.from({ length: 10 }, () => ({ sql: "insert into todos (id, owner_id, title, done) values (?, ?, ?, 0)", args: [`raw10-${sequence++}`, "big", "raw"] })), "write"),
       vitehub: label => async () => await push(label, "big", Array.from({ length: 10 }, () => ({ id: `ten-${label}-${sequence++}`, op: "insert", value: { id: `ten-row-${label}-${sequence}`, ownerId: "big", title: "new" } }))),
     },

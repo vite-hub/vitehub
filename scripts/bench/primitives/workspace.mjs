@@ -1,5 +1,5 @@
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
-import { appendFile, readFile, rename, rm, stat, writeFile } from "node:fs/promises"
+import { appendFile, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 
@@ -42,11 +42,12 @@ for (const driver of args.stores.split(",")) {
       handles[label] = { definition, workspace: workspaces[label].createWorkspace(definition) }
     }
     const path = index => `d${index % 100}/f${index}.txt`
+    const smallPath = index => `small/f${index}.txt`
     const seeded = performance.now()
     for (const label of labels) {
       await handles[label].workspace.mkdir("small", { recursive: true })
       await inBatches(n, async index => await handles[label].workspace.writeFile(path(index), `content ${index}`))
-      await inBatches(10, async index => await handles[label].workspace.writeFile(`small/f${index}.txt`, "x"))
+      await inBatches(10, async index => await handles[label].workspace.writeFile(smallPath(index), "x"))
     }
     console.error(`workspace ${driver} n=${n} seeded in ${Math.round(performance.now() - seeded)} ms`)
     mkdirSync(rawRoot, { recursive: true })
@@ -54,6 +55,11 @@ for (const driver of args.stores.split(",")) {
     for (let index = 0; index < n; index++) {
       if (driver === "local") await writeFile(join(rawRoot, path(index)), `content ${index}`)
       else rawMap.set(path(index), `content ${index}`)
+    }
+    if (driver === "local") mkdirSync(join(rawRoot, "small"))
+    for (let index = 0; index < 10; index++) {
+      if (driver === "local") await writeFile(join(rawRoot, smallPath(index)), "x")
+      else rawMap.set(smallPath(index), "x")
     }
     const pick = index => (index * 7919) % n
     let sequence = 0
@@ -84,7 +90,7 @@ for (const driver of args.stores.split(",")) {
         variants: label => async () => await handles[label].workspace.writeFile(`d1/new-${label}-${sequence++}.txt`, "new"),
       },
       "list small directory": {
-        raw: async () => driver === "local" ? await import("node:fs/promises").then(module => module.readdir(join(rawRoot, "d5"))) : [...rawMap.keys()].filter(key => key.startsWith("d5/")).length,
+        raw: async () => driver === "local" ? await readdir(join(rawRoot, "small")) : [...rawMap.keys()].filter(key => key.startsWith("small/")),
         variants: label => async () => await handles[label].workspace.list("small"),
       },
       appendFile: {

@@ -84,11 +84,11 @@ export function applyRealtimeAwarenessUpdate(
 
 interface AwarenessEntrySize {
   bytes: number
+  client: number
   clock: number | undefined
-  state: unknown
 }
 
-const awarenessEntrySizes = new WeakMap<awarenessProtocol.Awareness, Map<number, AwarenessEntrySize>>()
+const awarenessEntrySizes = new WeakMap<awarenessProtocol.Awareness, WeakMap<object, AwarenessEntrySize>>()
 
 function varUintBytes(value: number): number {
   let bytes = 1
@@ -98,25 +98,21 @@ function varUintBytes(value: number): number {
 
 function otherAwarenessBytes(awareness: awarenessProtocol.Awareness, named: ReadonlySet<number>): { bytes: number, count: number } {
   const states = awareness.getStates()
-  const sizes = awarenessEntrySizes.get(awareness) ?? new Map<number, AwarenessEntrySize>()
+  const sizes = awarenessEntrySizes.get(awareness) ?? new WeakMap<object, AwarenessEntrySize>()
   awarenessEntrySizes.set(awareness, sizes)
   let bytes = 0
   let count = 0
   for (const [client, state] of states) {
     if (named.has(client)) continue
     const clock = awareness.meta.get(client)?.clock
-    let size = sizes.get(client)
-    if (!size || size.state !== state || size.clock !== clock) {
-      size = { bytes: awarenessProtocol.encodeAwarenessUpdate(awareness, [client]).byteLength - 1, clock, state }
-      sizes.set(client, size)
+    const key = typeof state === "object" && state !== null ? state : undefined
+    let size = key ? sizes.get(key) : undefined
+    if (!size || size.client !== client || size.clock !== clock) {
+      size = { bytes: awarenessProtocol.encodeAwarenessUpdate(awareness, [client]).byteLength - 1, client, clock }
+      if (key) sizes.set(key, size)
     }
     bytes += size.bytes
     count++
-  }
-  if (sizes.size > states.size * 2 + 16) {
-    for (const client of sizes.keys()) {
-      if (!states.has(client)) sizes.delete(client)
-    }
   }
   return { bytes, count }
 }
