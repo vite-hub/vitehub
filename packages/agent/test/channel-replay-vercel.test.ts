@@ -68,7 +68,7 @@ function fixture(options: { rejectAcknowledgement?: boolean, failConfirmation?: 
   const getRun = vi.fn((id: string) => runs.get(id) || makeRun(id, native.workflowId, false))
   setVercelWorkflowRuntimeLoader(async () => {
     if (options.failRuntimeLoad) throw new Error("Native SDK unavailable before submission")
-    return { start, getRun, listEvents: async () => [], listRuns: async () => ({ data: [], hasMore: false }), listSteps: async () => [], resumeHook: async () => ({ runId: "unused" }) }
+    return { start, getRun, listEvents: async () => [], listRuns: async () => ({ data: [], hasMore: false }), listSteps: async () => [], resumeHook: async () => ({ runId: "unused" }), getHookByToken: async () => ({ runId: "unused" }) }
   })
   setWorkflowRuntimeConfig({ driver: "vercel" })
   setWorkflowRuntimeRegistry({
@@ -81,10 +81,15 @@ function fixture(options: { rejectAcknowledgement?: boolean, failConfirmation?: 
   return { agent, cancel, driver, getRun, identities, invocations, memory, name, primaryStarts, runs, runtime, start, store, allowConfirmation: () => { failConfirmation = false } }
 }
 
+it("starts a caller ID on the native Vercel adapter through a start hook", async () => {
+  const test = fixture()
+  expect(await useWorkflow(test.name).start({}, { id: "logical-id" })).toMatchObject([undefined, { id: "logical-id", status: "queued" }])
+  expect(test.start).toHaveBeenCalledTimes(1)
+  expect(test.start).toHaveBeenCalledWith(expect.anything(), expect.anything(), expect.objectContaining({ experimental_hook: expect.objectContaining({ token: expect.any(String) }) }))
+})
+
 it("uses provider IDs with the real native Vercel adapter and omits caller IDs for primary and recovery starts", async () => {
   const test = fixture()
-  expect(await useWorkflow(test.name).start({}, { id: "logical-id" })).toMatchObject([{ code: "WORKFLOW_RUN_ID_UNSUPPORTED" }, undefined])
-  expect(test.start).not.toHaveBeenCalled()
   expect(await replayChannel(test.agent, "mailbox", { runtime: test.runtime })).toMatchObject({ processed: 1, failed: 0 })
   expect(test.primaryStarts()).toHaveLength(1)
   expect(test.start).toHaveBeenCalledTimes(2)
