@@ -634,7 +634,7 @@ export function featurePackages(id: FeatureId, value: unknown, host: ViteHubHost
   return [...new Set([...definition.packages, ...selected])]
 }
 
-const ownerCheckedPackages: Partial<Record<FeatureId, readonly string[]>> = { email: ["nodemailer"] }
+const ownerCheckedPackages: Partial<Record<FeatureId, readonly string[]>> = { email: ["nodemailer"], queue: ["@netlify/async-workloads"] }
 
 /**
  * Whether `vitehub add` installs `name` for feature `id`, but the feature's owner package checks it itself, because only

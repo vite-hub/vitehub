@@ -73,10 +73,6 @@ new ViteHubError('WELCOME_EMAIL_REJECTED', 'Welcome email was rejected.', {
 
 ## Runtime errors
 
-### QUEUE_NETLIFY_SEND_REFUSED
-
-Netlify did not accept the Async Workloads event, so ViteHub sent nothing. The usual cause is that the Async Workloads extension is off for the team or the site. Turn it on in the Netlify UI, then deploy again. See [Run on Netlify](/docs/queue/hosts#run-on-netlify).
-
 ### QUEUE_PROVIDER_FAILED
 
 ::copy-prompt
@@ -119,10 +115,6 @@ The Cloudflare binding lacks `send()` and `sendBatch()`. Pass a Queue producer b
 
 A process has one local engine per folder. Clients that ask for different dev error display modes cannot share it. Direct clients from `createQueueClient()` always hide plain handler errors. Use `useQueue()` to share the dev runtime, or give the direct client its own `base` folder.
 
-### QUEUE_MISSING_EVENT
-
-A direct Netlify client from `createQueueClient({ driver: 'netlify' })` needs `event`, the Async Workloads event name. `useQueue()` sets it for you.
-
 ### QUEUE_MISSING_QUEUE
 
 A direct local client from `createQueueClient({ driver: 'local' })` needs `queue`, the name of the queue that runs the jobs. `useQueue()` sets it for you.
@@ -134,10 +126,6 @@ Your `@vercel/queue` needs a region. ViteHub reads `queue.region`, then `QUEUE_R
 ### QUEUE_MISSING_TOPIC
 
 A direct Vercel client from `createQueueClient()` needs a `topic`. `useQueue()` sets it for you.
-
-### QUEUE_NETLIFY_SDK_UNAVAILABLE
-
-`@netlify/async-workloads` cannot be loaded. Queue lists it as an optional peer, so a Netlify app installs it. Add it to the app dependencies. Read `error.cause` for the import error.
 
 ### QUEUE_POSTGRES_CLOSING
 
@@ -204,10 +192,6 @@ The Queue runtime got a hosting value that maps to no driver. `vitehub()` stops 
 ### QUEUE_NAME_COLLISION
 
 Two queues get the same Cloudflare queue name or Vercel route. Rename one file.
-
-### QUEUE_NETLIFY_FUNCTIONS_DIRECTORY_TAKEN
-
-The site has its own Netlify functions directory: `netlify/functions`, `netlify-automatic-functions`, or a `functions` setting in `netlify.toml`. Netlify builds only one functions directory, so it would not build the Queue workloads. Move those functions to server routes, or set `queue: false`.
 
 ### QUEUE_PLUGIN_INCOMPATIBLE
 

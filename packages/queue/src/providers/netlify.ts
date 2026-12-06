@@ -22,6 +22,7 @@ async function importAsyncWorkloads(): Promise<Record<string, unknown>> {
   // SAFETY: the generated Nitro plugin stores the `@netlify/async-workloads` module namespace here.
   if (loaded && typeof loaded === "object") return loaded as Record<string, unknown>
   const specifier = "@netlify/async-workloads"
+  // SAFETY: A module namespace is an object, and the caller reads `AsyncWorkloadsClient` from it and checks its type.
   return await import(/* @vite-ignore */ specifier) as Record<string, unknown>
 }
 

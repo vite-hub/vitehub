@@ -130,13 +130,13 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
       why: "The Cloudflare queue binding does not have `send()` and `sendBatch()`.",
       fix: "Pass a Cloudflare Queue producer binding, for example `env.WELCOME_QUEUE`.",
     },
-    QUEUE_MISSING_REGION: {
-      why: "The installed `@vercel/queue` needs a region, and ViteHub cannot find one.",
-      fix: "Set `queue.region` in the Vite config, or set the `QUEUE_REGION` environment variable.",
-    },
     QUEUE_MISSING_EVENT: {
       why: "A direct Netlify queue client needs an `event` name.",
       fix: "Pass the Async Workloads event name as `event` to `createQueueClient()`, or use `useQueue()` for a discovered Queue Definition.",
+    },
+    QUEUE_MISSING_REGION: {
+      why: "The installed `@vercel/queue` needs a region, and ViteHub cannot find one.",
+      fix: "Set `queue.region` in the Vite config, or set the `QUEUE_REGION` environment variable.",
     },
     QUEUE_MISSING_QUEUE: {
       why: "A direct local queue client needs a `queue` name.",

@@ -33,6 +33,7 @@ describe("feature catalog", () => {
     expect(featurePackages("queue", { driver: "netlify" }, "netlify")).toContain("@netlify/async-workloads")
     expect(featurePackages("queue", { driver: "postgres" }, "netlify")).not.toContain("@netlify/async-workloads")
     expect(featurePackages("queue", true, "vercel")).not.toContain("@netlify/async-workloads")
+    expect(isOwnerCheckedPackage("queue", "@netlify/async-workloads")).toBe(true)
   })
 
   it("adds nodemailer only for the SMTP Email driver off Cloudflare, and leaves its check to Email", () => {

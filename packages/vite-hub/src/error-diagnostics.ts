@@ -632,7 +632,7 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Return at most `query.limit` entries from `query()` of the `LogSource`, and keep one page under 4 MB of JSON.",
     },
     VITE_HUB_QUEUE_DRIVER_HOST_UNSUPPORTED: {
-      why: ({ driver, host }: { driver: string, host: string }) => `\`queue.driver: "${driver}"\` needs the "${driver}" host, but the host is "${host}". ${queueDriverDelivery[driver] ?? ""}`.trimEnd(),
+      why: ({ driver, host }: { driver: string, host: string }) => `\`queue.driver: "${driver}"\` needs the "${driver}" host, but the host is "${host}". ${Object.hasOwn(queueDriverDelivery, driver) ? queueDriverDelivery[driver] : ""}`.trimEnd(),
       fix: "Build for the host that the driver names, use `host: \"node\"` with the `postgres` or `local` driver, or set `queue: false`.",
     },
     VITE_HUB_REDIRECTS_FILE_RULE_SKIPPED: {
