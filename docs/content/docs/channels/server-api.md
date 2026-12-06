@@ -223,6 +223,16 @@ export default defineSchedule({
 
 The adapter's `receive(raw)` reads the raw platform event into `{ name, id, data }`, or returns `undefined` to skip it. An adapter without `receive()` takes `{ name, id, data }` as is.
 
+```ts [server/queues/reply.ts]
+import { defineQueue } from 'vite-hub/queue'
+
+export default defineQueue<{ uri: string }>({
+  handler: async ({ payload }) => {
+    console.log('reply to', payload.uri)
+  },
+})
+```
+
 ```ts [server/channels/bluesky.ts]
 import { defineChannel } from 'vite-hub/channels'
 import { sendQueue } from 'vite-hub/queue'
