@@ -60,9 +60,10 @@ For fast unit tests, test the code your handler calls. `pnpm dev` tests sending 
 
 On the Netlify host, Queue uses [Netlify Async Workloads](https://docs.netlify.com/build/async-workloads/). Netlify keeps each job until it runs, so durability comes from Netlify. `queue: true` selects the `netlify` driver.
 
-1. Turn on the Async Workloads extension for the team and the site in the Netlify UI. The build cannot check it. Without it, `sendQueue()` fails with [`QUEUE_NETLIFY_SEND_REFUSED`](/docs/queue/limits-and-errors#queue_netlify_send_refused), and the build log says so once.
+1. Turn on the Async Workloads extension for the team and the site in the Netlify UI. The build cannot check it. Without it, `sendQueue()` fails with [`QUEUE_NETLIFY_SEND_REFUSED`](/docs/queue/diagnostics/queue_netlify_send_refused), and the build log says so once.
 2. Add the client to the app: `pnpm add @netlify/async-workloads`.
-3. Deploy. `vitehub inspect definitions --kind queue` lists the queues of the build.
+3. In the repository's root `netlify.toml`, set `base` under `[build]` (use `"."` for the repository root). In the site's `netlify.toml`, set `directory` under `[functions]` to the generated directory relative to that base. Use `".netlify/v1/vitehub-queue"` if the app and base are the same directory, or for example `"apps/shop/.netlify/v1/vitehub-queue"` if the base is the repository root and the app lives in `apps/shop`.
+4. Deploy. `vitehub inspect definitions --kind queue` lists the queues of the build.
 
 ::tabs{sync="framework"}
 :::tabs-item{label="Nuxt"}
@@ -90,7 +91,7 @@ How ViteHub maps a job:
 
 - `sendQueue()` sends one Async Workloads event, named after the queue. The message ID is the event ID.
 - `delay` becomes `delayUntil`, up to 365 days.
-- `retries.limit` becomes `maxRetries` of the workload. A failed attempt, or `job.retry()`, waits for the `retries` delay or the `job.retry()` delay.
+- `retries.limit` becomes `maxRetries` of the workload. If the server reports a handler failure or `job.retry()`, the workload uses the Queue Definition's retry delay or the delay passed to `job.retry()`. If delivery fails before the server can reply (for example, on a timeout), Netlify uses its default backoff.
 - The Netlify dashboard shows the events and their state. The `queue jobs` commands fail with `QUEUE_JOBS_UNAVAILABLE`.
 
 Limits:
@@ -98,7 +99,7 @@ Limits:
 - Netlify starts due jobs from a scheduler that runs once per minute. A delayed job, or a retry, can run 1 to 2 minutes after its time.
 - One attempt must finish in about 26 seconds, the limit of a normal Async Workloads function.
 - `concurrency` and `maxBatchSize` have no effect. Netlify runs each event alone.
-- The site cannot have its own functions directory. The build fails with [`QUEUE_NETLIFY_FUNCTIONS_DIRECTORY_TAKEN`](/docs/queue/limits-and-errors#queue_netlify_functions_directory_taken).
+- The site cannot use a different functions directory. The explicit `netlify.toml` setting takes precedence over the UI setting so the extension finds the generated workloads. Missing or conflicting settings fail with [`QUEUE_NETLIFY_FUNCTIONS_DIRECTORY_TAKEN`](/docs/queue/diagnostics/queue_netlify_functions_directory_taken).
 - The Async Workloads build step finds no workload when the Netlify CLI runs on Node 24 or newer. Netlify CI runs that step on its own Node. For `netlify deploy --build` on your computer, run the Netlify CLI on Node 22.
 
 ## Host output

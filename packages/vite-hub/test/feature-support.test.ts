@@ -190,6 +190,7 @@ describe("feature catalog host checks", () => {
   })
 
   it.each([
+    { host: "node", driver: "netlify" },
     { host: "netlify", driver: "vercel" },
     { host: "netlify", driver: "cloudflare" },
     { host: "deno", driver: "vercel" },

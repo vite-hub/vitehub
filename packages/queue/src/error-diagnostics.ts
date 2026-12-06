@@ -249,8 +249,8 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
       fix: "Rename one of the two Queue Definition files.",
     },
     QUEUE_NETLIFY_FUNCTIONS_DIRECTORY_TAKEN: {
-      why: ({ directory }: { directory: string }) => `The site sets its own Netlify functions directory (${directory}). The Async Workloads build step reads workloads from that directory only, so it cannot find the workloads that ViteHub generates for Queue.`,
-      fix: "Move the Netlify functions of the site to server routes of the app and remove the functions directory, or set `queue: false`.",
+      why: ({ directory }: { directory: string, functions: string }) => `The Netlify functions configuration (${directory}) does not guarantee discovery of the generated Queue workloads.`,
+      fix: ({ functions }: { directory: string, functions: string }) => `Set \`[build].base\` in the repository netlify.toml (use "." for the repository root) and set \`[functions].directory\` to the generated workload directory relative to that base (currently ${JSON.stringify(functions)}). Remove incompatible overrides and move any existing functions to app server routes, or set \`queue: false\`.`,
     },
     QUEUE_PLUGIN_INCOMPATIBLE: {
       why: "The `hubQueue()` plugin in the Vite config does not expose the Queue Nitro config.",

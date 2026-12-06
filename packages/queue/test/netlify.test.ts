@@ -157,6 +157,9 @@ describe("netlify build", () => {
   it("registers the delivery route and writes the workloads when Nitro builds for Netlify", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-queue-netlify-"))
     roots.push(root)
+    await mkdir(join(root, ".git"))
+    vi.stubEnv("NETLIFY", undefined)
+    vi.stubEnv("NETLIFY_LOCAL", undefined)
     await writeFile(join(root, "welcome.queue.ts"), "export default { retries: { limit: 5 }, handler: async () => undefined }\n")
     const config = { build: { outDir: "dist" }, command: "build", nitro: { preset: "netlify" }, plugins: [{ name: "nitro:main" }], root }
     await (hubQueue({ driver: "netlify" }).config as unknown as (config: Record<string, unknown>) => Promise<void>)(config)
@@ -190,5 +193,38 @@ describe("netlify build", () => {
 
     const [module] = Reflect.get(config.nitro, "modules") as Array<(nitro: unknown) => void>
     expect(() => module!({ hooks: { hook: () => {} }, options: { preset: "netlify", rootDir: root } })).toThrow(expect.objectContaining({ code: "QUEUE_NETLIFY_FUNCTIONS_DIRECTORY_TAKEN" }))
+  })
+
+  it.each([
+    { base: ".", functions: "apps/shop/.netlify/v1/vitehub-queue" },
+    { base: "apps", functions: "shop/.netlify/v1/vitehub-queue" },
+  ])("uses the Netlify base $base rather than the package directory", async ({ base, functions }) => {
+    const repo = await mkdtemp(join(tmpdir(), "vitehub-queue-netlify-monorepo-"))
+    roots.push(repo)
+    const root = join(repo, "apps/shop")
+    await mkdir(root, { recursive: true })
+    await mkdir(join(repo, ".git"))
+    await writeFile(join(repo, "netlify.toml"), `[build]\nbase = "${base}"\n`)
+    await writeFile(join(root, "welcome.queue.ts"), "export default { handler: async () => undefined }\n")
+    const config = { command: "build", nitro: { preset: "netlify" }, root }
+    await (hubQueue({ driver: "netlify" }).config as unknown as (config: Record<string, unknown>) => Promise<void>)(config)
+
+    const [module] = Reflect.get(config.nitro, "modules") as Array<(nitro: unknown) => void>
+    let compiled: (() => Promise<void>) | undefined
+    const nitro = {
+      hooks: { hook: (_name: string, callback: () => Promise<void>) => { compiled = callback } },
+      logger: { info: vi.fn() },
+      options: { netlify: { config: {} }, preset: "netlify", rootDir: root },
+    }
+    vi.stubEnv("NETLIFY", "true")
+    expect(() => module!(nitro)).toThrow(expect.objectContaining({ code: "QUEUE_NETLIFY_FUNCTIONS_DIRECTORY_TAKEN" }))
+    const toml = join(root, "netlify.toml")
+    await writeFile(toml, `[functions]\ndirectory = "${functions}"\n[context.production.functions]\ndirectory = "custom-functions"\n`)
+    expect(() => module!(nitro)).toThrow(expect.objectContaining({ code: "QUEUE_NETLIFY_FUNCTIONS_DIRECTORY_TAKEN" }))
+    await writeFile(toml, `[functions]\ndirectory = "${functions}"\n`)
+    module!(nitro)
+    expect(nitro.options.netlify.config).toEqual({ build: { functions } })
+    await compiled!()
+    expect(await readdir(join(repo, base, functions))).toEqual(["vitehub-queue--77656c636f6d65.mjs"])
   })
 })

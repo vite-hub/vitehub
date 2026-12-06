@@ -6,9 +6,10 @@ import type { ViteHubGeneratedOwner } from "@vite-hub/internal/build/vite"
 import { createNitroServerKit, mergeNitroExternal, ownAccessHandlerMeta } from "@vite-hub/internal/nitro-kit"
 import { getHostingProvider, resolveHost, resolveHostPreset } from "@vite-hub/internal/hosting"
 import { cloneRecord as cloneNitroConfig } from "@vite-hub/internal/object"
+import { parseTOML } from "confbox/toml"
 import { existsSync, readFileSync } from "node:fs"
 import { mkdir, readdir, rm, writeFile } from "node:fs/promises"
-import { resolve } from "pathe"
+import { dirname, relative, resolve } from "pathe"
 
 import { normalizeQueueOptions } from "./config.ts"
 import { collectQueueContributions } from "./contributions.ts"
@@ -186,12 +187,46 @@ function hostsNetlifyQueueWorkloads(nitro: Record<string, unknown>): boolean {
   return getHostingProvider(resolveHost({ nitro })) === "netlify"
 }
 
-function findNetlifyFunctionsDirectory(rootDir: string): string | undefined {
-  for (const directory of ["netlify/functions", "netlify-automatic-functions"]) {
-    if (existsSync(resolve(rootDir, directory))) return directory
+function netlifyQueueBuildPath(rootDir: string, directory: string, frameworkFunctions: unknown): string {
+  const ancestors = [rootDir]
+  while (!existsSync(resolve(ancestors.at(-1)!, ".git"))) {
+    const parent = dirname(ancestors.at(-1)!)
+    if (parent === ancestors.at(-1)) break
+    ancestors.push(parent)
   }
-  const config = resolve(rootDir, "netlify.toml")
-  if (existsSync(config) && /^\s*(?:functions|directory)\s*=/m.test(readFileSync(config, "utf8"))) return "netlify.toml"
+  const repo = existsSync(resolve(ancestors.at(-1)!, ".git")) ? ancestors.at(-1)! : rootDir
+  const configs = ancestors.slice(0, ancestors.indexOf(repo) + 1).filter(parent => existsSync(resolve(parent, "netlify.toml")))
+  const readConfig = (parent: string) => cloneNitroConfig(parseTOML(readFileSync(resolve(parent, "netlify.toml"), "utf8")))
+  const repoConfig = configs.includes(repo) ? readConfig(repo) : {}
+  const siteConfig = configs.length ? readConfig(configs[0]!) : {}
+  const base = cloneNitroConfig(repoConfig.build).base
+  const baseDir = typeof base === "string" ? resolve(repo, base) : repo
+  const functions = relative(baseDir, directory)
+  const refuse = (directory: string) => queueErrorDiagnostics.QUEUE_NETLIFY_FUNCTIONS_DIRECTORY_TAKEN({ directory, functions })
+
+  for (const parent of new Set([rootDir, baseDir])) {
+    for (const name of ["netlify/functions", "netlify-automatic-functions"]) {
+      if (existsSync(resolve(parent, name))) throw refuse(name)
+    }
+  }
+
+  const matches = (path: unknown) => typeof path === "string" && resolve(baseDir, path) === directory
+  const configuredFunctions = (config: Record<string, unknown>) => [cloneNitroConfig(config.build).functions, cloneNitroConfig(config.functions).directory]
+  for (const config of [repoConfig, siteConfig]) {
+    for (const settings of [config, ...Object.values(cloneNitroConfig(config.context)).map(cloneNitroConfig)]) {
+      const build = cloneNitroConfig(settings.build)
+      if (build.base !== undefined && (typeof build.base !== "string" || resolve(repo, build.base) !== baseDir)) throw refuse("Netlify base override")
+      for (const path of configuredFunctions(settings)) {
+        if (path !== undefined && !matches(path)) throw refuse(String(path))
+      }
+    }
+  }
+  if (frameworkFunctions !== undefined && !matches(frameworkFunctions)) throw refuse(String(frameworkFunctions))
+  if (process.env.NETLIFY || process.env.NETLIFY_LOCAL) {
+    if (typeof base !== "string") throw refuse('no explicit [build].base in the repository netlify.toml')
+    if (!configuredFunctions(siteConfig).some(matches)) throw refuse("no explicit functions directory in netlify.toml")
+  }
+  return functions
 }
 
 const queueNetlifyModules = new WeakSet<object>()
@@ -205,12 +240,11 @@ interface NetlifyNitro {
 function queueNetlifyModule(workloads: { options: QueueBuildOptions, workload: ReturnType<typeof createNetlifyQueueWorkloads>[number] }[]) {
   const module = (nitro: NetlifyNitro) => {
     if (nitro.options.preset !== "netlify") return
-    const taken = findNetlifyFunctionsDirectory(nitro.options.rootDir)
-    if (taken) throw queueErrorDiagnostics.QUEUE_NETLIFY_FUNCTIONS_DIRECTORY_TAKEN({ directory: taken })
     const directory = resolve(nitro.options.rootDir, netlifyQueueFunctionsDir)
     const netlify = nitro.options.netlify ??= {}
     const config = netlify.config ??= {}
-    config.build = { ...cloneNitroConfig(config.build), functions: netlifyQueueFunctionsDir }
+    const build = cloneNitroConfig(config.build)
+    config.build = { ...build, functions: netlifyQueueBuildPath(nitro.options.rootDir, directory, build.functions) }
     const route = `${(nitro.options.baseURL ?? "/").replace(/\/+$/, "")}${netlifyQueueConsumerRoute}`
     nitro.hooks.hook("compiled", async () => {
       await mkdir(directory, { recursive: true })
