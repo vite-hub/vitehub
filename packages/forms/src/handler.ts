@@ -95,7 +95,6 @@ export async function handleFormRequest<TSchema extends StandardSchemaV1>(name: 
   const store = options.store === false ? undefined : services.store
   if (options.store !== false && !store) return stop(503, "This form cannot store messages now.")
   const storeFailed = (error: unknown): Response => {
-    // A bad onSubmit answer is the app's bug, so it throws, as any other error of the hook does.
     if (!isFormsDiagnostic(error) || error.code === "FORMS_SUBMIT_ANSWER_INVALID") throw error
     services.log?.(`[vitehub] The ${name} form could not store a submission.`, error)
     return html ? back(request, page, "error", name) : json(500, { code: error.code, message: error.why, fix: error.fix })
