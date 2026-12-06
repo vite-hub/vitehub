@@ -6,11 +6,12 @@ import { getCloudflareWorkflowBindingName } from "../integrations/cloudflare.ts"
 
 import { createCloudflareConcurrencySlots } from "./cloudflare-concurrency-counter.ts"
 import { fromCloudflareStartParams } from "./delay.ts"
+import { parseWorkflowDuration } from "./duration.ts"
 import { resolveWorkflowStepOptions, runSerializedWorkflowHandler } from "./execute.ts"
 import { emitWorkflowFailed } from "./run-failed.ts"
 import { loadWorkflowDefinition, runWithWorkflowRuntimeEvent, setWorkflowRuntimeConfig, setWorkflowRuntimeRegistry } from "./state.ts"
 
-import type { ResolvedWorkflowOptions, WorkflowDefinitionRegistry, WorkflowProviderStep, WorkflowStepOptions } from "../types.ts"
+import type { ResolvedWorkflowOptions, ResolvedWorkflowStepOptions, WorkflowDefinitionRegistry, WorkflowProviderStep } from "../types.ts"
 import { workflowErrorDiagnostics } from "../error-diagnostics.ts"
 import { isNonRetryableError } from "../errors.ts"
 
@@ -18,11 +19,31 @@ export interface CloudflareWorkflowEvent {
   id?: string
   instanceId?: string
   payload?: unknown
+  timestamp?: Date | number | string
 }
 
-/** The `step` of a Cloudflare Workflow: the ViteHub step runner names, and `waitForEvent()`. */
-export interface CloudflareWorkflowStep extends Omit<WorkflowProviderStep, "waitForSignal"> {
-  waitForEvent?: (name: string, options: { timeout?: string, type: string }) => Promise<{ payload?: unknown }>
+/** The options of a native `step.do()`. They have the fields of ViteHub step options, with durations in milliseconds. */
+export interface CloudflareStepConfig {
+  retries: { backoff: "constant" | "exponential" | "linear", delay: number, limit: number }
+  timeout?: number
+}
+
+/** The event that a native `step.waitForEvent()` returns. */
+export interface CloudflareReceivedEvent {
+  payload?: unknown
+  timestamp?: Date | number | string
+  type?: string
+}
+
+/**
+ * The native `step` of a Cloudflare `WorkflowEntrypoint`. The wrapper below maps the ViteHub step options onto it.
+ * `context.attempt` counts the attempts of a step from 1.
+ */
+export interface CloudflareWorkflowStep {
+  do?: <TResult>(name: string, config: CloudflareStepConfig, run: (context?: { attempt?: number }) => Promise<TResult>) => Promise<TResult>
+  sleep?: (name: string, milliseconds: number) => Promise<void>
+  sleepUntil?: (name: string, date: Date) => Promise<void>
+  waitForEvent?: (name: string, options: { timeout: number, type: string }) => Promise<CloudflareReceivedEvent>
 }
 
 export interface RunCloudflareWorkflowOptions {
@@ -34,12 +55,6 @@ export interface RunCloudflareWorkflowOptions {
   registry: WorkflowDefinitionRegistry
   step?: CloudflareWorkflowStep
 }
-
-export function cloudflareSignalEventType(signal: string): string {
-  return `vitehub-${signal}`
-}
-
-const cloudflareSignalTimeout = "365 days"
 
 const cloudflareNonRetryableErrors = new WeakSet<object>()
 
@@ -53,28 +68,61 @@ function translateNonRetryableError(
   return translated
 }
 
+const maxWaitMilliseconds = 365 * 86_400_000
+
+function isCloudflareTimeout(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false
+  const name: unknown = Reflect.get(error, "name")
+  const message: unknown = Reflect.get(error, "message")
+  return name === "WorkflowTimeoutError" || (typeof message === "string" && message.startsWith("WorkflowTimeoutError"))
+}
+
+const nativeTimeoutMarginMilliseconds = 1000
+
+function toCloudflareStepConfig({ retries, timeout }: ResolvedWorkflowStepOptions): CloudflareStepConfig {
+  return {
+    retries: { backoff: retries.backoff, delay: parseWorkflowDuration(retries.delay, "retries.delay"), limit: retries.limit },
+    ...(timeout === undefined ? {} : { timeout: parseWorkflowDuration(timeout, "timeout") + nativeTimeoutMarginMilliseconds }),
+  }
+}
+
 function wrapCloudflareWorkflowStep(
   step: CloudflareWorkflowStep | undefined,
   createNonRetryableError: RunCloudflareWorkflowOptions["createNonRetryableError"],
   env: CloudflareWorkerEnv,
   runtimeEvent: () => unknown,
 ): WorkflowProviderStep | undefined {
-  if (!step?.do) return step
+  if (!step?.do || !step.sleep) return undefined
+  const { sleep } = step
+  const native = step.do
   return {
-    async do<TResult>(name: string, options: WorkflowStepOptions, run: () => TResult | Promise<TResult>): Promise<TResult> {
-      return await step.do!(name, resolveWorkflowStepOptions(name, options), async () => await runWithActiveCloudflareEnv(env, async () => await runWithWorkflowRuntimeEvent(runtimeEvent(), async () => {
+    async do<TResult>(name: string, options: ResolvedWorkflowStepOptions, run: (attempt: number) => Promise<TResult>): Promise<TResult> {
+      let calls = 0
+      return await native(name, toCloudflareStepConfig(options), async context => await runWithActiveCloudflareEnv(env, async () => await runWithWorkflowRuntimeEvent(runtimeEvent(), async () => {
+        calls++
         try {
-          return await run()
+          return await run(typeof context?.attempt === "number" ? context.attempt : calls)
         }
         catch (error) {
           throw translateNonRetryableError(error, createNonRetryableError)
         }
       })))
     },
-    ...(step.sleep ? { sleep: async (name: string, milliseconds: number) => await step.sleep!(name, milliseconds) } : {}),
-    ...(step.sleepUntil ? { sleepUntil: async (name: string, date: Date) => await step.sleepUntil!(name, date) } : {}),
+    sleep: async (name: string, milliseconds: number) => await sleep(name, milliseconds),
+    sleepUntil: async (name: string, date: Date) => date.getTime() > Date.now() && step.sleepUntil ? await step.sleepUntil(name, date) : await sleep(name, 0),
     ...(step.waitForEvent
-      ? { waitForSignal: async (name: string) => (await step.waitForEvent!(name, { timeout: cloudflareSignalTimeout, type: cloudflareSignalEventType(name) })).payload }
+      ? {
+          async waitForEvent(name: string, { timeout, type = name }: { timeout?: number, type?: string }) {
+            try {
+              const event = await step.waitForEvent!(name, { timeout: timeout ?? maxWaitMilliseconds, type })
+              return { payload: event.payload, timestamp: new Date(event.timestamp ?? Date.now()), type: event.type ?? type }
+            }
+            catch (error) {
+              if (isCloudflareTimeout(error)) return null
+              throw error
+            }
+          },
+        }
       : {}),
   }
 }
@@ -94,11 +142,13 @@ export async function runCloudflareWorkflow({ config, createNonRetryableError, e
 
     const { payload, startAt } = fromCloudflareStartParams(event?.payload)
     if (startAt !== undefined) {
-      if (!step?.sleepUntil) throw createWorkflowError({ code: "WORKFLOW_OPERATION_UNSUPPORTED", details: { operation: "delay", provider: "cloudflare" } })
-      await step.sleepUntil("vitehub-delay", new Date(startAt))
+      if (!providerStep?.sleepUntil) throw createWorkflowError({ code: "WORKFLOW_OPERATION_UNSUPPORTED", details: { operation: "delay", provider: "cloudflare" } })
+      await providerStep.sleepUntil("vitehub-delay", new Date(startAt))
     }
 
     const id = event?.instanceId || event?.id
+    const created = event?.timestamp === undefined ? undefined : new Date(event.timestamp)
+    const timestamp = created && Number.isFinite(created.getTime()) ? created : undefined
     const binding = (config && config.driver === "cloudflare" && config.binding) || getCloudflareWorkflowBindingName(name)
     const slots = definition.concurrency === undefined || !providerStep?.do ? undefined : createCloudflareConcurrencySlots(env, name, id, binding)
     try {
@@ -109,13 +159,14 @@ export async function runCloudflareWorkflow({ config, createNonRetryableError, e
         provider: "cloudflare",
         ...(slots ? { slots } : {}),
         step: providerStep,
+        ...(timestamp ? { timestamp } : {}),
       }, definition))
     }
     catch (error) {
       if (id && hasRunFailedListeners() && !definition.internalAgentWorkflow && !definition.internalAgentInvocationRecovery) {
         try {
           if (providerStep?.do) {
-            await providerStep.do("vitehub-notify-terminal-failure", { retries: { limit: 0 } }, async () => {
+            await providerStep.do("vitehub-notify-terminal-failure", resolveWorkflowStepOptions("vitehub-notify-terminal-failure", { retries: { limit: 0 } }), async () => {
               await emitWorkflowFailed(name, id, error, definition)
               return null
             })

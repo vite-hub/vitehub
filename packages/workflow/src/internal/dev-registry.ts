@@ -101,7 +101,7 @@ export function createWorkflowVercelNitroPluginModule(pluginFile: string, vercel
 
 /** The Workflow registry that a Nitro build for Vercel installs instead of the development registry. */
 export interface WorkflowVercelNitroRegistry {
-  /** True when a definition has a `native` entry. The plugin then gives the Workflow DevKit modules to the runtime. */
+  /** True when the build made Workflow DevKit entries. The plugin then gives the Workflow DevKit modules to the runtime. */
   native: boolean
   registryFile: string
 }

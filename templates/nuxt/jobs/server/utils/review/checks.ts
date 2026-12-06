@@ -4,10 +4,7 @@ import type { WorkflowStepContext } from "vite-hub/workflow"
 
 import type { SandboxResult } from "#shared/jobs"
 
-import { log, readRun, saveRun, setStep } from "../../utils/runs"
-
-export const retries = { limit: 0 }
-export const timeout = "15 minutes"
+import { log, readRun, saveRun, setStep } from "../runs"
 
 export default async function checks(input: { runId: string, cloneUrl: string, ref?: string, archive: boolean }, { signal }: WorkflowStepContext) {
   const run = await readRun(input.runId)

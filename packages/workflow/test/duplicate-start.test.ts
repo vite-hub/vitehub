@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
 import { defineWorkflow } from "../src/definition.ts"
-import { startWorkflow } from "../src/runtime/client.ts"
+import { useWorkflow } from "../src/runtime/client.ts"
 import { resetOpenWorkflowRuntime } from "../src/runtime/openworkflow.ts"
 import { enterWorkflowRuntimeEvent, resetWorkflowRuntime, setWorkflowRuntimeConfig, setWorkflowRuntimeRegistry } from "../src/runtime/state.ts"
 import { unwrap } from "./unwrap.ts"
@@ -9,7 +9,7 @@ import { unwrap } from "./unwrap.ts"
 beforeEach(() => {
   resetWorkflowRuntime()
   setWorkflowRuntimeRegistry({
-    checkout: async () => ({ default: defineWorkflow<{ order: number }>({ handler: async ({ payload }) => payload }) }),
+    checkout: async () => ({ default: defineWorkflow<{ order: number }>({ run: event => event.payload }) }),
   })
 })
 
@@ -21,8 +21,8 @@ describe("a second start with the id of an existing run", () => {
   it("returns the stored OpenWorkflow run, not the new payload", async () => {
     setWorkflowRuntimeConfig({ driver: "openworkflow", sqlite: { path: ":memory:" } })
 
-    const first = await unwrap(startWorkflow("checkout", { order: 1 }, { id: "checkout-1" }))
-    const second = await unwrap(startWorkflow("checkout", { order: 2 }, { id: "checkout-1" }))
+    const first = await unwrap(useWorkflow("checkout").start({ order: 1 }, { id: "checkout-1" }))
+    const second = await unwrap(useWorkflow("checkout").start({ order: 2 }, { id: "checkout-1" }))
 
     expect(second.id).toBe(first.id)
     expect(second.payload).toEqual({ order: 1 })
@@ -38,9 +38,9 @@ describe("a second start with the id of an existing run", () => {
       } } } } },
     })
 
-    const second = await unwrap(startWorkflow("checkout", { order: 2 }, { id: "checkout-1" }))
+    const second = await unwrap(useWorkflow("checkout").start({ order: 2 }, { id: "checkout-1" }))
 
-    expect(second).toMatchObject({ id: "checkout-1", provider: "cloudflare", status: "running" })
+    expect(second).toMatchObject({ id: "checkout-1", driver: "cloudflare", status: "running" })
     expect(second.payload).toBeUndefined()
   })
 
@@ -53,10 +53,11 @@ describe("a second start with the id of an existing run", () => {
       } } } } },
     })
 
-    await expect(unwrap(startWorkflow("checkout", { order: 3 }, { id: "checkout-3" }))).resolves.toEqual({
+    await expect(unwrap(useWorkflow("checkout").start({ order: 3 }, { id: "checkout-3" }))).resolves.toEqual({
       id: "checkout-3",
+      name: "checkout",
       payload: { order: 3 },
-      provider: "cloudflare",
+      driver: "cloudflare",
       status: "queued",
     })
   })

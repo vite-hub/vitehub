@@ -4,64 +4,49 @@ import { runInNewContext } from "node:vm"
 import { FatalError } from "workflow"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import type { WorkflowDefinition, WorkflowProviderStep } from "../src/types.ts"
 import { defineWorkflow } from "../src/definition.ts"
 import { NonRetryableError } from "../src/index.ts"
-import { getWorkflowRun, startWorkflow } from "../src/runtime/client.ts"
+import { useWorkflow } from "../src/runtime/client.ts"
 import { runCloudflareWorkflow } from "../src/runtime/cloudflare-runner.ts"
-import { createWorkflowSteps } from "../src/runtime/execute.ts"
 import { resetOpenWorkflowRuntime } from "../src/runtime/openworkflow.ts"
 import { createOpenWorkflowWorker } from "../src/runtime/openworkflow-worker.ts"
+import type { CloudflareWorkflowStep } from "../src/runtime/cloudflare-runner.ts"
 import { resetWorkflowRuntime, setWorkflowRuntimeConfig, setWorkflowRuntimeRegistry } from "../src/runtime/state.ts"
 import { unwrap } from "./unwrap.ts"
 
 const calls: string[] = []
 const caught: unknown[] = []
 
-const declineInRootStep = defineWorkflow({ handler: async () => {
+const declineInRun = defineWorkflow({ run: async () => {
   calls.push("charge")
   throw new NonRetryableError("card declined")
 } })
 
-const declineInStepFile: WorkflowDefinition = {
-  rootStep: false,
-  handler: async (context) => {
-    const steps = createWorkflowSteps(context, [
-      {
-        name: "01.charge.ts",
-        run: () => {
-          calls.push("charge")
-          throw new NonRetryableError("card declined", { cause: new Error("issuer said no") })
-        },
-      },
-      { name: "02.ship.ts", run: () => calls.push("ship") },
-    ])
-    let value = context.payload
-    for (const step of Object.values(steps)) value = await step(value)
-    return value
+const declineInStep = defineWorkflow({
+  run: async (_event, step) => {
+    await step.do("charge", () => {
+      calls.push("charge")
+      throw new NonRetryableError("card declined", { cause: new Error("issuer said no") })
+    })
+    return await step.do("ship", () => calls.push("ship"))
   },
-}
+})
 
-const refundAfterDecline: WorkflowDefinition = {
-  rootStep: false,
-  handler: async (context) => {
-    const steps = createWorkflowSteps(context, [{
-      name: "01.charge.ts",
-      run: () => {
+const refundAfterDecline = defineWorkflow({
+  run: async (_event, step) => {
+    try {
+      await step.do("charge", () => {
         calls.push("charge")
         throw new NonRetryableError("card declined")
-      },
-    }])
-    try {
-      await steps.charge!(undefined)
+      })
     }
     catch (error) {
       caught.push(error)
     }
-    await context.sleep(200)
+    await step.sleep("cool down", 200)
     return "refunded"
   },
-}
+})
 
 beforeEach(() => {
   resetWorkflowRuntime()
@@ -85,8 +70,9 @@ describe("NonRetryableError", () => {
 
 describe("Cloudflare", () => {
   class CloudflareNonRetryableError extends Error {}
-  function cloudflareStep(): WorkflowProviderStep {
+  function cloudflareStep(): CloudflareWorkflowStep {
     return {
+      sleep: async () => {},
       do: async (_name, _options, run) => {
         for (let attempt = 1; ; attempt++) {
           try {
@@ -101,8 +87,8 @@ describe("Cloudflare", () => {
   }
 
   it.each([
-    ["a step file", declineInStepFile],
-    ["a root step", declineInRootStep],
+    ["step.do()", declineInStep],
+    ["run()", declineInRun],
   ])("stops the retries of %s", async (_label, definition) => {
     const createNonRetryableError = vi.fn((error: Error) => new CloudflareNonRetryableError(error.message))
 
@@ -130,7 +116,7 @@ describe("Cloudflare", () => {
       env: {},
       event: { instanceId: "run-1" },
       name: "decline",
-      registry: { decline: async () => ({ default: { handler: () => { calls.push("charge"); throw foreign } } }) },
+      registry: { decline: async () => ({ default: defineWorkflow({ run: () => { calls.push("charge"); throw foreign } }) }) },
       step: cloudflareStep(),
     })).rejects.toThrow(CloudflareNonRetryableError)
 
@@ -140,16 +126,16 @@ describe("Cloudflare", () => {
 
 describe("Inline runs", () => {
   it.each([
-    ["a step file", declineInStepFile],
-    ["a root step", declineInRootStep],
+    ["step.do()", declineInStep],
+    ["run()", declineInRun],
   ])("fail at once from %s and report the message", async (_label, definition) => {
     setWorkflowRuntimeConfig({ driver: "vercel" })
     setWorkflowRuntimeRegistry({ decline: async () => ({ default: definition }) })
 
-    const started = await unwrap(startWorkflow("decline"))
+    const started = await unwrap(useWorkflow("decline").start())
 
     await vi.waitFor(async () => {
-      await expect(unwrap(getWorkflowRun("decline", started.id))).resolves.toMatchObject({
+      await expect(unwrap(useWorkflow("decline").get(started.id))).resolves.toMatchObject({
         error: { message: "card declined", name: "NonRetryableError" },
         status: "failed",
       })
@@ -162,8 +148,8 @@ describe("OpenWorkflow (SQLite)", () => {
   beforeEach(() => {
     setWorkflowRuntimeConfig({ driver: "openworkflow", sqlite: { path: ":memory:" } })
     setWorkflowRuntimeRegistry({
-      decline: async () => ({ default: declineInRootStep }),
-      declineInStep: async () => ({ default: declineInStepFile }),
+      decline: async () => ({ default: declineInRun }),
+      declineInStep: async () => ({ default: declineInStep }),
       refund: async () => ({ default: refundAfterDecline }),
     })
   })
@@ -178,27 +164,27 @@ describe("OpenWorkflow (SQLite)", () => {
     await worker.stop()
   }
 
-  it("fails the run at once when a step file throws it, and reports the step as failed", async () => {
-    const started = await unwrap(startWorkflow("declineInStep"))
+  it("fails the run at once when step.do() throws it, and reports the step as failed", async () => {
+    const started = await unwrap(useWorkflow("declineInStep").start())
 
     await tick()
     await tick()
 
-    const run = await unwrap(getWorkflowRun("declineInStep", started.id))
+    const run = await unwrap(useWorkflow("declineInStep").get(started.id))
     expect(run).toMatchObject({ error: { message: "card declined", name: "NonRetryableError" }, status: "failed" })
     expect(run.steps).toEqual([
-      expect.objectContaining({ attempt: 1, error: { message: "card declined" }, name: "declineInStep/01.charge.ts", status: "failed" }),
+      expect.objectContaining({ attempt: 1, error: { message: "card declined" }, name: "charge", status: "failed" }),
     ])
     expect(calls).toEqual(["charge"])
   })
 
-  it("fails the run at once when a single-file handler throws it", async () => {
-    const started = await unwrap(startWorkflow("decline"))
+  it("fails the run at once when run() throws it", async () => {
+    const started = await unwrap(useWorkflow("decline").start())
 
     await tick()
     await tick()
 
-    await expect(unwrap(getWorkflowRun("decline", started.id))).resolves.toMatchObject({
+    await expect(unwrap(useWorkflow("decline").get(started.id))).resolves.toMatchObject({
       error: { message: "card declined", name: "NonRetryableError" },
       status: "failed",
     })
@@ -206,15 +192,15 @@ describe("OpenWorkflow (SQLite)", () => {
   })
 
   it("throws the same error again on replay, without running the step again", async () => {
-    const started = await unwrap(startWorkflow("refund"))
+    const started = await unwrap(useWorkflow("refund").start())
 
     await tick()
-    await expect(unwrap(getWorkflowRun("refund", started.id))).resolves.toMatchObject({ status: "running" })
+    await expect(unwrap(useWorkflow("refund").get(started.id))).resolves.toMatchObject({ status: "waiting" })
 
     await delay(300)
     await tick()
 
-    await expect(unwrap(getWorkflowRun("refund", started.id))).resolves.toMatchObject({ result: "refunded", status: "completed" })
+    await expect(unwrap(useWorkflow("refund").get(started.id))).resolves.toMatchObject({ result: "refunded", status: "completed" })
     expect(calls).toEqual(["charge"])
     expect(caught).toHaveLength(2)
     for (const error of caught) {

@@ -52,6 +52,7 @@ import { chatFinishDeliveryRegistrarKey } from "../src/internal/chat-finish-deli
 import { createAgentInvocationCancellationError } from "../src/internal/invocation-cancellation.ts"
 import { resolveProviderRuntimePackages } from "../src/internal/provider-runtime-packages.ts"
 import { createAgentInvocationContextStore } from "../src/invocation-context.ts"
+import { portableAgentWorkflowRunId } from "../src/invocation/workflow-binding.ts"
 import { resolveInputAgentInvoker } from "../src/invoker.ts"
 import { getMessageText } from "../src/messages.ts"
 import { runAgentWorkflowDefinition } from "../src/runtime/workflow.ts"
@@ -67,7 +68,8 @@ import { bundleEsmEntry } from "@vite-hub/internal/build/rolldown"
 import { copyNodeRuntimePackages } from "@vite-hub/internal/build/vercel-runtime-packages"
 import { getActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
 import { ViteHubError } from "@vite-hub/runtime"
-import { getCloudflareWorkflowBindingName, getWorkflowRun } from "@vite-hub/workflow"
+import { useWorkflow } from "@vite-hub/workflow"
+import { getCloudflareWorkflowBindingName } from "@vite-hub/workflow/runtime/state"
 import { resetWorkflowRuntime, setWorkflowRuntimeConfig } from "@vite-hub/workflow/runtime/state"
 import { defineWorkspace, file, useWorkspace } from "@vite-hub/workspace"
 import { registerWorkspace } from "@vite-hub/workspace/runtime"
@@ -8663,7 +8665,7 @@ describe("server helpers", () => {
       await vi.waitFor(() => expect(run).toHaveBeenCalledOnce())
       releaseRun()
       await vi.waitFor(async () => {
-        const [, completedRun] = await getWorkflowRun("support-agent", "github:delivery-workflow")
+        const [, completedRun] = await useWorkflow("support-agent").get(await portableAgentWorkflowRunId("github:delivery-workflow"))
         expect(completedRun).toMatchObject({
           result: "accepted github delivery",
           status: "completed",
@@ -8927,7 +8929,7 @@ describe("server helpers", () => {
         run: () =>
           ({
             id: `workflow-${workflowStatus}`,
-            provider: "vercel",
+            driver: "vercel",
             status: workflowStatus,
           }) as never,
       },

@@ -1,6 +1,5 @@
-import { parseDuration } from "@vite-hub/runtime"
-
 import { workflowErrorDiagnostics } from "../error-diagnostics.ts"
+import { parseWorkflowDuration } from "./duration.ts"
 
 import type { WorkflowStartDelay } from "../types.ts"
 
@@ -12,27 +11,22 @@ function isDate(value: unknown): value is Date {
 
 /**
  * The time in milliseconds when a delayed run starts, or `undefined` when the run starts now. A `Date` in the past
- * starts now. A duration that is not valid, such as a number, throws `RUNTIME_DURATION_INVALID`. An invalid `Date`, or
+ * starts now. A duration that is not valid, such as `"soon"` or `-1`, throws `RUNTIME_DURATION_INVALID`. An invalid `Date`, or
  * a time that a `Date` cannot hold, throws `WORKFLOW_START_DELAY_INVALID`.
  */
 export function resolveWorkflowStartAt(delay: WorkflowStartDelay | undefined, now = Date.now()): number | undefined {
   if (delay === undefined) return undefined
-  const startAt = isDate(delay) ? Date.prototype.getTime.call(delay) : now + parseDuration(delay, "delay")
+  const startAt = isDate(delay) ? Date.prototype.getTime.call(delay) : now + parseWorkflowDuration(delay, "delay")
   if (!Number.isFinite(startAt) || startAt > maximumTime) {
     throw workflowErrorDiagnostics.WORKFLOW_START_DELAY_INVALID({ delay: isDate(delay) ? "Invalid Date" : String(delay) })
   }
   return startAt > now ? startAt : undefined
 }
 
-/**
- * Holds the start time of a delayed run: in the Cloudflare params, next to the payload, and in the context of a
- * generated Vercel native entry. The handler never sees it.
- */
+/** Holds the start time of a delayed run in the Cloudflare params, next to the payload. The handler never sees it. */
 export const workflowStartAtKey = "~vitehubStartAt"
 
-/** Marks the Vercel native entry that ViteHub generates for a folder Workflow. Only that entry reads the start time. */
-export const generatedNativeEntryKey = "~vitehubGenerated"
-export const generatedNativeRootStepKey = "~vitehubGeneratedRootStep"
+/** The registry symbol of the Vercel build: a map from each Workflow name to the DevKit ID of its generated entry. */
 export const vercelNativeRegistryKey = "vitehub.vercel.nativeWorkflowRegistry"
 
 /** Cloudflare `create()` has no delay, so a delayed run sends its start time next to the payload. */

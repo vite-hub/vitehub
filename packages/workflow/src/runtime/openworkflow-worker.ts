@@ -47,7 +47,7 @@ async function prepareOpenWorkflowWorker(options: CreateOpenWorkflowWorkerOption
   const runtime = await getOpenWorkflowRuntime(config)
   for (const name of Object.keys(registry).sort()) {
     const definition = await loadWorkflowDefinition(name)
-    if (definition && Object.hasOwn(definition, "handler")) await registerOpenWorkflowDefinition(runtime, name, definition)
+    if (definition) await registerOpenWorkflowDefinition(runtime, name, definition)
   }
 
   return {

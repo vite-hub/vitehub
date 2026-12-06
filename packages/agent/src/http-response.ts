@@ -17,17 +17,17 @@ function isAsyncIterable(value: unknown): value is AsyncIterable<unknown> {
   return !!value && typeof value === "object" && Symbol.asyncIterator in value
 }
 
-const workflowProviders = new Set(["cloudflare", "openworkflow", "vercel"])
+const workflowDrivers = new Set(["cloudflare", "openworkflow", "vercel"])
 const workflowRunStatuses = new Set(["completed", "failed", "queued", "running", "unknown"])
 
-export function isWorkflowRun(value: unknown): value is { error?: { message?: unknown }, id: string, metadata?: unknown, provider: string, result?: unknown, status: string } {
+export function isWorkflowRun(value: unknown): value is { error?: { message?: unknown }, id: string, metadata?: unknown, driver: string, result?: unknown, status: string } {
   if (typeof value !== "object" || value === null) return false
-  const run = value as { id?: unknown, provider?: unknown, status?: unknown }
-  const provider = run.provider
+  const run = value as { driver?: unknown, id?: unknown, status?: unknown }
+  const driver = run.driver
   const status = run.status
   return typeof run.id === "string"
-    && typeof provider === "string"
-    && workflowProviders.has(provider)
+    && typeof driver === "string"
+    && workflowDrivers.has(driver)
     && typeof status === "string"
     && workflowRunStatuses.has(status)
 }
@@ -93,7 +93,7 @@ export function toJsonSafeAgentResult(value: unknown) {
     return {
       id: value.id,
       ...(value.metadata !== undefined ? { metadata: value.metadata } : {}),
-      provider: value.provider,
+      driver: value.driver,
       ...(value.result !== undefined ? { result: value.result } : {}),
       status: value.status,
     }

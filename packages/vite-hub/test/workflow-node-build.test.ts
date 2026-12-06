@@ -71,19 +71,20 @@ it("runs a discovered Workflow from only the deployed Node output", async () => 
       join(root, "server/api/onboard.post.ts"),
       [
         `import { defineEventHandler, readBody } from "h3"`,
-        `import { getWorkflowRun, startWorkflow } from "vite-hub/workflow"`,
+        `import { useWorkflow } from "vite-hub/workflow"`,
         ``,
         `export default defineEventHandler(async (event) => {`,
-        `  const [startError, run] = await startWorkflow("onboard-user", await readBody(event))`,
+        `  const onboard = useWorkflow("onboard-user")`,
+        `  const [startError, run] = await onboard.start(await readBody(event))`,
         `  if (startError) throw startError`,
-        `  let [error, state] = await getWorkflowRun("onboard-user", run.id)`,
+        `  let [error, state] = await onboard.get(run.id)`,
         `  for (let attempt = 0; !error && state.status !== "completed" && attempt < 50; attempt++) {`,
         `    await new Promise(done => setTimeout(done, 20))`,
-        `    ;[error, state] = await getWorkflowRun("onboard-user", run.id)`,
+        `    ;[error, state] = await onboard.get(run.id)`,
         `  }`,
         `  if (error) throw error`,
         `  const result = state.result instanceof Response ? await state.result.json() : state.result`,
-        `  return { provider: run.provider, status: state.status, result }`,
+        `  return { driver: run.driver, status: state.status, result }`,
         `})`,
         ``,
       ].join("\n"),
@@ -114,7 +115,7 @@ it("runs a discovered Workflow from only the deployed Node output", async () => 
 
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toMatchObject({
-      provider: "vercel",
+      driver: "vercel",
       status: "completed",
       result: { id: "user:ada@example.com" },
     });

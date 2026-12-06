@@ -1,5 +1,3 @@
-import { runInNewContext } from "node:vm"
-import { AsyncLocalStorage } from "node:async_hooks"
 import { workflowRuntimeModule } from "../src/internal/runtime-modules.ts"
 import { createHash } from "node:crypto"
 import { existsSync } from "node:fs"
@@ -18,9 +16,7 @@ import { createDefaultCloudflareOutputRoot } from "@vite-hub/internal/build/depl
 import { retainProviderOutputSources } from "@vite-hub/internal/build/provider-output-sources"
 
 import { getCloudflareWorkflowBindingName, getCloudflareWorkflowClassName, getCloudflareWorkflowName } from "../src/integrations/cloudflare.ts"
-import { cleanVercelNativeWorkflowOutput, createWorkflowRegistryContents, discoverWorkflowProviderSourcePaths, discoverWorkflowProviderSources, generateWorkflowProviderOutputs, hasVercelNativeWorkflowEntry, installEmailDefinitionInVercelWorkflowOutput, writeProviderEntries } from "../src/internal/vite-build.ts"
-
-const hostedConsoleLink = (project: string, path: string): string => `https://console.vitehub.dev/open?project=${encodeURIComponent(project)}&path=${encodeURIComponent(path)}`
+import { cleanVercelNativeWorkflowOutput, createWorkflowRegistryContents, discoverWorkflowProviderSourcePaths, discoverWorkflowProviderSources, generateWorkflowProviderOutputs, installEmailDefinitionInVercelWorkflowOutput, writeProviderEntries } from "../src/internal/vite-build.ts"
 
 const workflowBackupRetirement = vi.hoisted<{
   attempts: number
@@ -79,6 +75,10 @@ const buildOutputTestTimeout = 60_000
 const tempNodeModuleBuildDirs = new Set([".vite-temp"])
 const tempDirs: string[] = []
 
+function nativeHash(name: string): string {
+  return createHash("sha256").update(name).digest("hex")
+}
+
 function registryRuntimeFile(registryFile: string): string {
   return join(dirname(registryFile), "registry-runtime.mjs")
 }
@@ -111,77 +111,13 @@ it("attaches startup Skills before deriving the generated Agent Workflow workspa
   expect(registry).toContain('"__vitehubAgentSkill:.agents/skills/review/SKILL.md":{"content":"IyBSZXZpZXcK","encoding":"base64","materialize":"startup","mount":"","workspacePath":".agents/skills/review/SKILL.md"}')
 })
 
-it("detects user-authored native Vercel workflow entries", async () => {
-  const rootDir = await createWorkspaceTempDir("vitehub-workflow-native-entry-")
-  const workflowFile = join(rootDir, "server", "workflows", "welcome.workflow.ts")
-  const nativeFile = join(rootDir, "server", "workflows", "durable.ts")
-  await mkdir(join(rootDir, "server", "workflows"), { recursive: true })
-  await writeFile(workflowFile, `import { durable } from "./durable.js"\nexport default defineWorkflow({ handler: async () => "inline", native: durable })\n`)
-  await writeFile(nativeFile, `export async function durable() {\n  "use workflow"\n}\n`)
-
-  expect(hasVercelNativeWorkflowEntry(rootDir, [{ handler: workflowFile, name: "welcome", source: "vite-suffix" }])).toBe(true)
-})
-
-it("detects compact user-authored native Vercel workflow directives", async () => {
-  const rootDir = await createWorkspaceTempDir("vitehub-workflow-compact-native-entry-")
-  const workflowFile = join(rootDir, "server", "workflows", "welcome.workflow.ts")
-  const nativeFile = join(rootDir, "server", "workflows", "durable.ts")
-  await mkdir(join(rootDir, "server", "workflows"), { recursive: true })
-  await writeFile(workflowFile, `import { durable } from "./durable.js"\nexport default defineWorkflow({ handler: async () => "inline", native: durable })\n`)
-  await writeFile(nativeFile, `export async function durable() { /* durable prologue */ "use workflow"; return "durable" }\n`)
-
-  expect(hasVercelNativeWorkflowEntry(rootDir, [{ handler: workflowFile, name: "welcome", source: "vite-suffix" }])).toBe(true)
-})
-
-it("detects shorthand user-authored native Vercel workflow options", async () => {
-  const rootDir = await createWorkspaceTempDir("vitehub-workflow-shorthand-native-option-")
-  const workflowFile = join(rootDir, "server", "workflows", "welcome.workflow.ts")
-  const nativeFile = join(rootDir, "server", "workflows", "durable.ts")
-  await mkdir(join(rootDir, "server", "workflows"), { recursive: true })
-  await writeFile(workflowFile, `import { durable as native } from "./durable.js"\nexport default defineWorkflow({ handler: async () => "inline", native })\n`)
-  await writeFile(nativeFile, `export async function durable() {\n  "use workflow"\n}\n`)
-
-  expect(hasVercelNativeWorkflowEntry(rootDir, [{ handler: workflowFile, name: "welcome", source: "vite-suffix" }])).toBe(true)
-})
-
-it("ignores workflow directive examples in comments", async () => {
-  const rootDir = await createWorkspaceTempDir("vitehub-workflow-commented-native-entry-")
-  const workflowFile = join(rootDir, "server", "workflows", "welcome.workflow.ts")
-  await mkdir(join(rootDir, "server", "workflows"), { recursive: true })
-  await writeFile(workflowFile, `/*\n"use workflow"\n*/\nexport default defineWorkflow({ handler: async () => "inline" })\n`)
-
-  expect(hasVercelNativeWorkflowEntry(rootDir, [{ handler: workflowFile, name: "welcome", source: "vite-suffix" }])).toBe(false)
-})
-
-it("ignores native entries imported only in comments", async () => {
-  const rootDir = await createWorkspaceTempDir("vitehub-workflow-commented-native-import-")
-  const workflowFile = join(rootDir, "server", "workflows", "welcome.workflow.ts")
-  const nativeFile = join(rootDir, "server", "durable.ts")
-  await mkdir(join(rootDir, "server", "workflows"), { recursive: true })
-  await writeFile(workflowFile, `// import { durable } from "../durable.js"\nexport default defineWorkflow({ handler: async () => "inline" })\n`)
-  await writeFile(nativeFile, `export async function durable() {\n  "use workflow"\n}\n`)
-
-  expect(hasVercelNativeWorkflowEntry(rootDir, [{ handler: workflowFile, name: "welcome", source: "vite-suffix" }])).toBe(false)
-})
-
-it("ignores unrelated native functions imported by inline workflows", async () => {
-  const rootDir = await createWorkspaceTempDir("vitehub-workflow-unrelated-native-import-")
-  const workflowFile = join(rootDir, "server", "workflows", "welcome.workflow.ts")
-  const nativeFile = join(rootDir, "server", "workflows", "durable.ts")
-  await mkdir(join(rootDir, "server", "workflows"), { recursive: true })
-  await writeFile(workflowFile, `import "./durable.js"\nexport default defineWorkflow({ handler: async () => "inline" })\n`)
-  await writeFile(nativeFile, `export async function durable() { "use workflow" }\n`)
-
-  expect(hasVercelNativeWorkflowEntry(rootDir, [{ handler: workflowFile, name: "welcome", source: "vite-suffix" }])).toBe(false)
-})
-
 it("keeps suffix Workflow discovery relative to a nested Vite root", async () => {
   const projectRoot = await createWorkspaceTempDir("vitehub-workflow-project-root-")
   const viteRoot = join(projectRoot, "apps", "web")
   await mkdir(join(viteRoot, "src"), { recursive: true })
   await mkdir(join(projectRoot, "apps", "sibling", "src"), { recursive: true })
-  await writeFile(join(viteRoot, "src", "cleanup.workflow.ts"), "export default defineWorkflow({ handler: async () => undefined })\n")
-  await writeFile(join(projectRoot, "apps", "sibling", "src", "noise.workflow.ts"), "export default defineWorkflow({ handler: async () => undefined })\n")
+  await writeFile(join(viteRoot, "src", "cleanup.workflow.ts"), "export default defineWorkflow({ run: async () => undefined })\n")
+  await writeFile(join(projectRoot, "apps", "sibling", "src", "noise.workflow.ts"), "export default defineWorkflow({ run: async () => undefined })\n")
 
   const artifacts = await writeProviderEntries(projectRoot, false, {}, undefined, false, undefined, viteRoot)
 
@@ -194,7 +130,7 @@ it("serves the named app entry in place of src/server.ts", async () => {
   await mkdir(join(rootDir, "server", "workflows"), { recursive: true })
   await writeFile(join(rootDir, "src", "server.ts"), "export default { fetch: () => new Response('default') }\n")
   await writeFile(join(rootDir, "src", "server-workflow.ts"), "export default { fetch: () => new Response('workflow') }\n")
-  await writeFile(join(rootDir, "server", "workflows", "welcome.ts"), "export default async function welcome() {}\n")
+  await writeFile(join(rootDir, "server", "workflows", "welcome.ts"), "export default { run: async () => undefined }\n")
 
   const defaultEntry = await writeProviderEntries(rootDir, false)
   await expect(readFile(defaultEntry.cloudflareWorkerFile, "utf8")).resolves.toMatch(/import workflowApp from ".*\/src\/server\.ts"/)
@@ -206,14 +142,13 @@ it("serves the named app entry in place of src/server.ts", async () => {
   await expect(readFile(namedEntry.vercelServerFile, "utf8")).resolves.toMatch(/import workflowApp from ".*\/src\/server-workflow\.ts"/)
 })
 
-it("seeds provider source retention with Workflow Definition handlers and steps", { timeout: buildOutputTestTimeout }, async () => {
+it("seeds provider source retention with Workflow Definition handlers", { timeout: buildOutputTestTimeout }, async () => {
   const rootDir = await createWorkspaceTempDir("vitehub-workflow-provider-sources-")
   const handler = join(rootDir, "server", "workflows", "welcome.ts")
   const workflowDirectory = join(rootDir, "server", "workflows", "cleanup")
-  const step = join(rootDir, "server", "workflows", "cleanup", "01-cleanup.ts")
+  const cleanupHandler = join(workflowDirectory, "index.ts")
   const mixedDirectory = join(rootDir, "server", "workflows", "mixed")
   const mixedHandler = join(mixedDirectory, "index.ts")
-  const mixedStep = join(mixedDirectory, "01-mixed.ts")
   const mixedDependencyRoot = join(rootDir, "mixed-dependency")
   const mixedDependency = join(mixedDependencyRoot, "value.mjs")
   const agentHandler = join(rootDir, "server", "agents", "review", "agent.ts")
@@ -231,9 +166,8 @@ it("seeds provider source retention with Workflow Definition handlers and steps"
     mkdir(instructionRoot, { recursive: true }),
   ])
   await writeFile(handler, "export default async function welcome() {}\n")
-  await writeFile(step, "export default async function cleanup() {}\n")
+  await writeFile(cleanupHandler, "export default async function cleanup() {}\n")
   await writeFile(mixedHandler, 'export { value } from "../../../mixed-dependency/value.mjs"\n')
-  await writeFile(mixedStep, "export default async function mixed() {}\n")
   await writeFile(join(mixedDependencyRoot, ".git"), "gitdir: /tmp/mixed-dependency.git\n")
   await writeFile(mixedDependency, 'export const value = "retained"\n')
   await writeFile(agentHandler, "export default defineAgent({ runtime: agentWorkflow() })\n")
@@ -247,12 +181,11 @@ it("seeds provider source retention with Workflow Definition handlers and steps"
   const sources = discoverWorkflowProviderSourcePaths(rootDir)
   expect(sources.sort()).toEqual([
     agentHandler,
+    cleanupHandler,
     handler,
     instructions,
     mixedHandler,
-    mixedStep,
     skillsRoot,
-    step,
     workspaceRoot,
   ].sort())
   expect(sources).not.toContain(workflowDirectory)
@@ -316,11 +249,14 @@ it("publishes staged generated Workflow entries during Provider Output finalizat
   const rootDir = await createWorkspaceTempDir("vitehub-workflow-staged-output-")
   const retainedRoot = join(rootDir, ".vitehub", "workflow-generations", "test", "sources")
   const artifactDir = join(rootDir, ".vitehub", "workflow-generations", "test", "output")
-  const retainedWorkflowFile = join(retainedRoot, "server", "workflows", "cleanup", "01-cleanup.ts")
+  const retainedWorkflowFile = join(retainedRoot, "server", "workflows", "cleanup.ts")
   const retainedAppFile = join(retainedRoot, "src", "server.ts")
-  await mkdir(join(retainedRoot, "server", "workflows", "cleanup"), { recursive: true })
+  await mkdir(join(retainedRoot, "server", "workflows"), { recursive: true })
   await mkdir(join(retainedRoot, "src"), { recursive: true })
-  await writeFile(retainedWorkflowFile, "export default async function cleanup() {}\n")
+  const retainedHelperFile = join(retainedRoot, "server", "utils", "cleanup.ts")
+  await mkdir(dirname(retainedHelperFile), { recursive: true })
+  await writeFile(retainedHelperFile, "export const cleaned = 'cleaned'\n")
+  await writeFile(retainedWorkflowFile, "import { cleaned } from '../utils/cleanup'\nexport default { run: async () => cleaned }\n")
   await writeFile(retainedAppFile, "export default { async fetch() { return new Response('ok') } }\n")
   const artifacts = await writeProviderEntries(
     rootDir,
@@ -331,14 +267,16 @@ it("publishes staged generated Workflow entries during Provider Output finalizat
     undefined,
     retainedRoot,
     artifactDir,
+    undefined,
+    true,
   )
 
   const registryContents = await readFile(registryRuntimeFile(artifacts.registryFile), "utf8")
   expect(registryContents).toContain(pathToFileURL(retainedWorkflowFile).href)
-  expect(registryContents).toContain("workflow//./.vitehub/workflow/vercel-native/")
+  await expect(readFile(artifacts.registryFile, "utf8")).resolves.toContain("workflow//./.vitehub/workflow/vercel-native/")
   const [vercelNativeFile] = artifacts.vercelNativeFiles
-  await expect(readFile(vercelNativeFile!, "utf8")).resolves.toContain(retainedWorkflowFile)
-  expect(() => buildSync({ bundle: true, entryPoints: [vercelNativeFile!], platform: "node", write: false })).not.toThrow()
+  await expect(readFile(vercelNativeFile!, "utf8")).resolves.toContain(JSON.stringify(retainedHelperFile.replace(/\.ts$/, "")))
+  expect(() => buildSync({ bundle: true, entryPoints: [vercelNativeFile!], external: ["workflow"], platform: "node", write: false })).not.toThrow()
   await expect(readFile(artifacts.cloudflareWorkerFile, "utf8")).resolves.toContain(`from ${JSON.stringify(workflowRuntimeModule("cloudflare-vite"))}`)
   await expect(readFile(artifacts.cloudflareWorkerFile, "utf8")).resolves.toContain(`from ${JSON.stringify(workflowRuntimeModule("cloudflare-runner"))}`)
   await expect(readFile(artifacts.vercelServerFile, "utf8")).resolves.toContain(`from ${JSON.stringify(workflowRuntimeModule("vercel-vite"))}`)
@@ -354,25 +292,25 @@ it("publishes staged generated Workflow entries during Provider Output finalizat
     expect(options.vercel?.bundleEntry).toBe(join(publishedDir, "vercel-server.mjs"))
   })
 
-  const publishedWorkflowFile = join(publishedDir, "sources", "server", "workflows", "cleanup", "01-cleanup.ts")
+  const publishedWorkflowFile = join(publishedDir, "sources", "server", "workflows", "cleanup.ts")
   const publishedAppFile = join(publishedDir, "sources", "src", "server.ts")
   await expect(readFile(join(publishedDir, "registry-runtime.mjs"), "utf8")).resolves.toContain(pathToFileURL(publishedWorkflowFile).href)
   await expect(readFile(join(publishedDir, "cloudflare-worker.mjs"), "utf8")).resolves.toContain(`from "./sources/src/server.ts"`)
   await expect(readFile(join(publishedDir, "vercel-server.mjs"), "utf8")).resolves.toContain(`from "./sources/src/server.ts"`)
   await expect(readdir(join(publishedDir, "vercel-native"))).resolves.toHaveLength(1)
   const [publishedNativeFile] = await readdir(join(publishedDir, "vercel-native"))
-  await expect(readFile(join(publishedDir, "vercel-native", publishedNativeFile!), "utf8")).resolves.toContain(publishedWorkflowFile)
+  await expect(readFile(join(publishedDir, "vercel-native", publishedNativeFile!), "utf8")).resolves.toContain(JSON.stringify(join(publishedDir, "sources", "server", "utils", "cleanup")))
   await expect(stat(publishedWorkflowFile)).resolves.toBeDefined()
   await expect(stat(publishedAppFile)).resolves.toBeDefined()
   await rm(join(rootDir, ".vitehub", "workflow-generations", "test"), { force: true, recursive: true })
-  expect(() => buildSync({ bundle: true, entryPoints: [join(publishedDir, "vercel-native", publishedNativeFile!)], platform: "node", write: false })).not.toThrow()
+  expect(() => buildSync({ bundle: true, entryPoints: [join(publishedDir, "vercel-native", publishedNativeFile!)], external: ["workflow"], platform: "node", write: false })).not.toThrow()
 
   const cloudflareViteStub = join(rootDir, "cloudflare-vite-stub.mjs")
   const cloudflareRunnerStub = join(rootDir, "cloudflare-runner-stub.mjs")
   const workflowRuntimeStub = join(rootDir, "workflow-runtime-stub.mjs")
   await writeFile(cloudflareViteStub, "export const createWorkflowCloudflareWorker = options => options\nexport const installWorkflowCloudflareRuntime = () => undefined\n")
   await writeFile(cloudflareRunnerStub, "export const runCloudflareWorkflow = async () => undefined\n")
-  await writeFile(workflowRuntimeStub, "export const createWorkflowSteps = () => []\nexport const takeInlineWorkflowDefinitionForModule = () => undefined\n")
+  await writeFile(workflowRuntimeStub, "export const createWorkflowSteps = () => []\n")
   const runtimeStubs: Record<string, string> = {
     [workflowRuntimeModule("cloudflare-runner")]: cloudflareRunnerStub,
     [workflowRuntimeModule("cloudflare-vite")]: cloudflareViteStub,
@@ -503,36 +441,33 @@ it("preserves staged Workflow imports from configured external server directorie
   const retainedRoot = join(rootDir, ".vitehub", "workflow-generations", "test", "sources")
   const artifactDir = join(rootDir, ".vitehub", "workflow-generations", "test", "output")
   const externalServerDir = join(rootDir, "..", `${basename(rootDir)}-external-server`)
-  const externalWorkflowDir = join(externalServerDir, "workflows", "external-native")
   const externalHandler = join(externalServerDir, "workflows", "external-handler.workflow.ts")
-  const externalStep = join(externalWorkflowDir, "01-external.ts")
   tempDirs.push(externalServerDir)
   await mkdir(retainedRoot, { recursive: true })
-  await mkdir(externalWorkflowDir, { recursive: true })
-  await writeFile(externalHandler, "export default async function external() {}\n")
-  await writeFile(externalStep, "export default async function externalStep() {}\n")
+  await mkdir(join(externalServerDir, "workflows"), { recursive: true })
+  await mkdir(join(externalServerDir, "utils"), { recursive: true })
+  await writeFile(join(externalServerDir, "utils", "greeting.ts"), "export const greeting = 'hello'\n")
+  await writeFile(externalHandler, "import { greeting } from '../utils/greeting'\nexport default { run: async () => greeting }\n")
 
-  const artifacts = await writeProviderEntries(rootDir, false, {}, [externalServerDir], false, undefined, retainedRoot, artifactDir)
+  const artifacts = await writeProviderEntries(rootDir, false, {}, [externalServerDir], false, undefined, retainedRoot, artifactDir, undefined, true)
 
   const registryContents = await readFile(registryRuntimeFile(artifacts.registryFile), "utf8")
   expect(registryContents).toContain(pathToFileURL(externalHandler).href)
-  expect(registryContents).toContain(pathToFileURL(externalStep).href)
   const nativeContents = await Promise.all(artifacts.vercelNativeFiles.map(async file => await readFile(file, "utf8")))
-  expect(nativeContents).toHaveLength(2)
-  expect(nativeContents.filter(contents => contents.includes(externalStep))).toHaveLength(1)
-  expect(nativeContents.filter(contents => contents.includes(externalHandler))).toHaveLength(1)
+  expect(nativeContents).toHaveLength(1)
   for (const file of artifacts.vercelNativeFiles) {
-    expect(() => buildSync({ bundle: true, entryPoints: [file], external: ["workflow"], platform: "node", write: false })).not.toThrow()
+    const { outputFiles } = buildSync({ bundle: true, entryPoints: [file], external: ["workflow"], platform: "node", write: false })
+    expect(outputFiles[0]?.text).toContain("hello")
   }
 })
 
 it("bundles only the host-inferred Cloudflare output with Cloudflare Email imports", async () => {
   const rootDir = await createWorkspaceTempDir("vitehub-workflow-cloudflare-email-")
-  const workflowDir = join(rootDir, "server", "workflows", "recap")
+  const workflowDir = join(rootDir, "server", "workflows")
   const emailDefinition = join(rootDir, "email-definition.mjs")
   await mkdir(workflowDir, { recursive: true })
   await writeFile(emailDefinition, "import { EmailMessage } from 'cloudflare:email'\nexport default EmailMessage\n")
-  await writeFile(join(workflowDir, "01-email.ts"), "import email from '#vitehub/email/definition'\nexport default async function send() { return email }\n")
+  await writeFile(join(workflowDir, "recap.ts"), "import email from '#vitehub/email/definition'\nexport default { run: async () => email }\n")
 
   await generateWorkflowProviderOutputs({
     clientOutDir: join(rootDir, "dist", "client"),
@@ -550,7 +485,7 @@ it("binds the Durable Object that counts runs only when a Cloudflare Workflow se
   const rootDir = await createWorkspaceTempDir("vitehub-workflow-cloudflare-concurrency-")
   const workflowsDir = join(rootDir, "server", "workflows")
   await mkdir(join(workflowsDir, "review"), { recursive: true })
-  await writeFile(join(workflowsDir, "welcome.ts"), "export default { handler: async () => 'welcome' }\n")
+  await writeFile(join(workflowsDir, "welcome.ts"), "export default { run: async () => 'welcome' }\n")
   const build = async () => {
     await generateWorkflowProviderOutputs({ clientOutDir: join(rootDir, "dist", "client"), hosting: "cloudflare-module", rootDir, workflow: undefined })
     const outputRoot = createDefaultCloudflareOutputRoot(rootDir)
@@ -573,7 +508,7 @@ it("binds the Durable Object that counts runs only when a Cloudflare Workflow se
     migrations: [existingMigration],
   }))
 
-  await writeFile(join(workflowsDir, "review", "index.ts"), "const review = { concurrency: 3, handler: async () => 'reviewed' }\nexport default review\n")
+  await writeFile(join(workflowsDir, "review", "index.ts"), "export default { concurrency: 3, run: async () => 'reviewed' }\n")
   const limited = await build()
   expect(limited.entry).toContain("ViteHubWorkflowConcurrency")
   const bindings = [existingBinding, { class_name: "ViteHubWorkflowConcurrency", name: "VITEHUB_WORKFLOW_CONCURRENCY" }]
@@ -599,78 +534,40 @@ it("fails a Vercel build for a Workflow that sets concurrency", { timeout: build
   const rootDir = await createWorkspaceTempDir("vitehub-workflow-vercel-concurrency-")
   const workflowsDir = join(rootDir, "server", "workflows")
   await mkdir(workflowsDir, { recursive: true })
-  await writeFile(join(workflowsDir, "review.ts"), "import { defineWorkflow } from '@vite-hub/workflow'\nexport default defineWorkflow({ concurrency: 3, handler: async () => 'reviewed' })\n")
+  await writeFile(join(workflowsDir, "review.ts"), "import { defineWorkflow } from '@vite-hub/workflow'\nexport default defineWorkflow({ concurrency: 3, run: async () => 'reviewed' })\n")
 
   await expect(generateWorkflowProviderOutputs({ clientOutDir: join(rootDir, "dist"), rootDir, workflow: { driver: "vercel" } }))
     .rejects.toMatchObject({ code: "WORKFLOW_CONCURRENCY_VERCEL_UNSUPPORTED" })
 })
 
-it("keeps generated native step imports scoped to each directory Workflow", async () => {
-  const rootDir = await createWorkspaceTempDir("vitehub-workflow-native-isolation-")
-  for (const name of ["alpha", "beta"]) {
-    const workflowDir = join(rootDir, "server", "workflows", name)
-    await mkdir(workflowDir, { recursive: true })
-    await writeFile(join(workflowDir, `01-${name}.ts`), `export default async function ${name}(input) { return input }\n`)
-  }
-
-  const artifacts = await writeProviderEntries(rootDir, { driver: "vercel" })
-  const nativeContents = await Promise.all(artifacts.vercelNativeFiles.map(file => readFile(file, "utf8")))
-
-  expect(nativeContents).toHaveLength(2)
-  expect(nativeContents.filter(contents => contents.includes("01-alpha.ts"))).toHaveLength(1)
-  expect(nativeContents.filter(contents => contents.includes("01-beta.ts"))).toHaveLength(1)
-  expect(nativeContents.every(contents => !(contents.includes("01-alpha.ts") && contents.includes("01-beta.ts")))).toBe(true)
-})
-
-it("generates one native Vercel root step for a single-file Workflow", async () => {
+it("compiles each discovered Workflow into one Workflow DevKit entry", async () => {
   const rootDir = await createWorkspaceTempDir("vitehub-workflow-native-single-file-")
   const workflowDir = join(rootDir, "server", "workflows")
   await mkdir(workflowDir, { recursive: true })
-  await writeFile(join(workflowDir, "double.ts"), `async function double(value) { "use step"; return value * 2 }
-export default { handler: async ({ id, payload }) => ({ id, native: await double(payload), date: new Date(0), missing: undefined }) }
-`)
-  await writeFile(join(workflowDir, "wait.ts"), "export default { handler: async ({ sleep }) => { await sleep('1 day') } }\n")
+  await writeFile(join(workflowDir, "double.ts"), "export default { run: async ({ payload }, step) => await step.do('double', async () => payload * 2) }\n")
+  await writeFile(join(workflowDir, "wait.ts"), "export default { run: async (_event, step) => { await step.sleep('wait', '1 day') } }\n")
 
   const artifacts = await writeProviderEntries(rootDir, { driver: "vercel" })
   expect(artifacts.vercelNativeFiles).toHaveLength(2)
-  const nativeFile = artifacts.vercelNativeFiles.find(file => file.endsWith(`${createHash("sha256").update("double").digest("hex")}.mjs`))
+  const hash = createHash("sha256").update("double").digest("hex")
+  const nativeFile = artifacts.vercelNativeFiles.find(file => basename(file) === `${hash}.ts`)
   expect(nativeFile).toBeDefined()
   const contents = await readFile(nativeFile!, "utf8")
   const exportName = `${getCloudflareWorkflowClassName("double")}Native`
+  expect(contents).toContain('"use workflow"')
   expect(contents.match(/"use step"/g)).toHaveLength(1)
-  expect(contents).toContain(`export async function ${exportName}(context) {\n  "use workflow"`)
-  const registry = await readFile(registryRuntimeFile(artifacts.registryFile), "utf8")
-  expect(registry).toContain(`workflow//./.vitehub/workflow/vercel-native/${basename(nativeFile!, ".mjs")}//${exportName}`)
-
-  const native = await import(pathToFileURL(nativeFile!).href)
-  const waitFile = artifacts.vercelNativeFiles.find(file => file !== nativeFile)!
-  const wait = await import(pathToFileURL(waitFile).href)
-  await import("workflow")
-  const stepStorage = Reflect.get(globalThis, Symbol.for("WORKFLOW_STEP_CONTEXT_STORAGE"))
-  expect(stepStorage).toBeInstanceOf(AsyncLocalStorage)
-  await stepStorage.run({ workflowMetadata: { workflowRunId: "wrun_test" } }, async () => {
-    await expect(native[exportName]({ name: "double", payload: 21, provider: "vercel" }))
-      .resolves.toEqual({ id: "wrun_test", native: 42, date: "1970-01-01T00:00:00.000Z" })
-    await expect(wait[`${getCloudflareWorkflowClassName("wait")}Native`]({ name: "wait", provider: "vercel" })).rejects.toMatchObject({ code: "WORKFLOW_ROOT_STEP_SLEEP" })
+  expect(contents).toContain(exportName)
+  const { default: registry } = await import(pathToFileURL(artifacts.registryFile).href) as { default: object }
+  expect(Reflect.get(registry, Symbol.for("vitehub.vercel.nativeWorkflowRegistry"))).toMatchObject({
+    double: `workflow//./.vitehub/workflow/vercel-native/${hash}//${exportName}`,
   })
 })
 
-it("generates no native Vercel entry for a single file that brings its own", async () => {
-  const rootDir = await createWorkspaceTempDir("vitehub-workflow-native-single-file-own-")
-  const workflowDir = join(rootDir, "server", "workflows")
-  await mkdir(workflowDir, { recursive: true })
-  await writeFile(join(workflowDir, "durable.ts"), 'export async function durable() {\n  "use workflow"\n  return "durable"\n}\n')
-  await writeFile(join(workflowDir, "welcome.ts"), 'import { durable } from "./durable.ts"\nexport default { handler: async () => "inline", native: durable }\n')
-
-  const artifacts = await writeProviderEntries(rootDir, { driver: "vercel" })
-  expect(artifacts.vercelNativeFiles).toEqual([])
-})
-
-it("builds a single-file Workflow as one Workflow DevKit step", { timeout: buildOutputTestTimeout }, async () => {
+it("builds a single-file Workflow into the Workflow DevKit manifest", { timeout: buildOutputTestTimeout }, async () => {
   const rootDir = await createWorkspaceTempDir("vitehub-workflow-native-single-file-build-")
   const workflowDir = join(rootDir, "server", "workflows")
   await mkdir(workflowDir, { recursive: true })
-  await writeFile(join(workflowDir, "report.ts"), 'export default { handler: async ({ payload }) => `report for ${payload}` }\n')
+  await writeFile(join(workflowDir, "report.ts"), "export default { run: async (event, step) => await step.do('render', async () => `report for ${event.payload}`) }\n")
 
   await generateWorkflowProviderOutputs({ clientOutDir: join(rootDir, "dist"), rootDir, workflow: { driver: "vercel" } })
 
@@ -678,52 +575,30 @@ it("builds a single-file Workflow as one Workflow DevKit step", { timeout: build
   const exportName = `${getCloudflareWorkflowClassName("report")}Native`
   const manifest = await readFile(join(outputDir, "manifest.json"), "utf8")
   expect(manifest).toContain(`workflow//./.vitehub/workflow/vercel-native/${createHash("sha256").update("report").digest("hex")}//${exportName}`)
-  expect(new Set(manifest.match(/"step\/\/\.\/\.vitehub\/workflow\/vercel-native\/[^"]+"/g))).toEqual(new Set([`"step//./.vitehub/workflow/vercel-native/${createHash("sha256").update("report").digest("hex")}//${exportName}Step"`]))
-  const output = await readFile(join(outputDir, "flow.func/index.mjs"), "utf8")
-  const vmStart = output.indexOf("workflowCode =")
-  expect(output.slice(0, vmStart)).toContain("report for ")
-  expect(output.slice(vmStart)).not.toContain("report for ")
-})
-
-it("fails a Vercel build for a folder Workflow with an index handler and no native entry", { timeout: buildOutputTestTimeout }, async () => {
-  const rootDir = await createWorkspaceTempDir("vitehub-workflow-vercel-index-")
-  const workflowDir = join(rootDir, "server", "workflows", "onboard")
-  await mkdir(workflowDir, { recursive: true })
-  await writeFile(join(workflowDir, "index.ts"), `async function createUser(steps, payload) { "use step"; return steps.createUser(payload) }
-export default { handler: async ({ payload, steps }) => ({ native: await createUser(steps, payload) }) }
-`)
-  await writeFile(join(workflowDir, "01.create-user.ts"), "export default async function createUser(input) { return input }\n")
-
-  await expect(generateWorkflowProviderOutputs({ clientOutDir: join(rootDir, "dist"), rootDir, workflow: { driver: "vercel" } }))
-    .rejects.toMatchObject({ code: "WORKFLOW_VERCEL_INDEX_NOT_NATIVE" })
-  await expect(generateWorkflowProviderOutputs({ clientOutDir: join(rootDir, "dist"), rootDir, workflow: { driver: "openworkflow" } })).resolves.toBeDefined()
+  expect(manifest).toMatch(/"step\/\/\.\/\.vitehub\/workflow\/vercel-native\/[0-9a-f]+\/\/[^"]+"/)
 })
 
 it("keeps generated native module paths stable when discovery order changes", async () => {
   const rootDir = await createWorkspaceTempDir("vitehub-workflow-native-identity-")
-  const betaDir = join(rootDir, "server", "workflows", "beta")
-  await mkdir(betaDir, { recursive: true })
-  await writeFile(join(betaDir, "01-beta.ts"), "export default async function beta(input) { return input }\n")
+  const workflowsDir = join(rootDir, "server", "workflows")
+  await mkdir(workflowsDir, { recursive: true })
+  await writeFile(join(workflowsDir, "beta.ts"), "export default { run: async event => event.payload }\n")
 
   const before = await writeProviderEntries(rootDir, { driver: "vercel" })
   const [betaFile] = before.vercelNativeFiles
 
-  const alphaDir = join(rootDir, "server", "workflows", "alpha")
-  await mkdir(alphaDir, { recursive: true })
-  await writeFile(join(alphaDir, "01-alpha.ts"), "export default async function alpha(input) { return input }\n")
+  await writeFile(join(workflowsDir, "alpha.ts"), "export default { run: async event => event.payload }\n")
   const after = await writeProviderEntries(rootDir, { driver: "vercel" })
 
-  expect(betaFile).toMatch(/\/vercel-native\/[a-f0-9]{64}\.mjs$/)
+  expect(betaFile).toMatch(/\/vercel-native\/[a-f0-9]{64}\.ts$/)
   expect(after.vercelNativeFiles).toContain(betaFile)
 })
 
 it("keeps astral Unicode native module identities distinct", async () => {
   const rootDir = await createWorkspaceTempDir("vitehub-workflow-native-unicode-")
-  for (const name of ["😀", "😁"]) {
-    const workflowDir = join(rootDir, "server", "workflows", name)
-    await mkdir(workflowDir, { recursive: true })
-    await writeFile(join(workflowDir, "01-step.ts"), "export default async function step(input) { return input }\n")
-  }
+  const workflowDir = join(rootDir, "server", "workflows")
+  await mkdir(workflowDir, { recursive: true })
+  for (const name of ["😀", "😁"]) await writeFile(join(workflowDir, `${name}.ts`), "export default { run: async event => event.payload }\n")
 
   const artifacts = await writeProviderEntries(rootDir, { driver: "vercel" })
 
@@ -749,9 +624,9 @@ it("preserves WDK optional externals while installing the Email definition", asy
 
 it("resolves app aliases in an Email driver bundled into the native Vercel flow", { timeout: buildOutputTestTimeout }, async () => {
   const rootDir = await createWorkspaceTempDir("vitehub-workflow-email-alias-")
-  const workflowDir = join(rootDir, "server", "workflows", "welcome")
+  const workflowDir = join(rootDir, "server", "workflows")
   await mkdir(workflowDir, { recursive: true })
-  await writeFile(join(workflowDir, "01-step.ts"), "export default async function step(input) { return input }\n")
+  await writeFile(join(workflowDir, "welcome.ts"), "export default { run: async event => event.payload }\n")
   const emailDefinitionFile = join(rootDir, "email-definition.mjs")
   const providerFile = join(rootDir, "provider.mjs")
   await writeFile(emailDefinitionFile, "import driver from './email-driver.mjs'\nexport default { driver }\n")
@@ -785,23 +660,21 @@ it("installs the Email definition when the WDK flow has only named exports", asy
   expect(combinedFlow).toMatch(/globalThis\[(?:\/\*.*?\*\/\s*)?Symbol\.for\(["']vitehub\.email\.definition["']\)\]\s*=/)
 })
 
-it("applies public URL configuration to native Workflow VM and step bundles", { timeout: buildOutputTestTimeout }, async () => {
+it("applies public URL configuration to Vercel Workflow VM and step bundles", { timeout: buildOutputTestTimeout }, async () => {
   const rootDir = await createWorkspaceTempDir("vitehub-workflow-public-url-")
   const workflowDir = join(rootDir, "server", "workflows")
   await mkdir(workflowDir, { recursive: true })
   const runtimeFile = resolve(import.meta.dirname, "../../runtime/src/public-url.ts")
-  await writeFile(join(workflowDir, "native.ts"), `
+  await writeFile(join(workflowDir, "links.ts"), `
 import { resolvePublicUrl, consoleInvocationUrl } from ${JSON.stringify(runtimeFile)}
-export async function linkStep() {
-  "use step"
-  return consoleInvocationUrl(resolvePublicUrl({ agentName: "bot" }), "bot", "step")
-}
-export async function linkWorkflow() {
-  "use workflow"
-  return consoleInvocationUrl(resolvePublicUrl({ agentName: "bot" }), "bot", "flow")
-}
+export default defineWorkflow({
+  run: async (event, step) => {
+    const flow = consoleInvocationUrl(resolvePublicUrl({ agentName: "bot" }), "bot", "flow")
+    const link = await step.do("link", async () => consoleInvocationUrl(resolvePublicUrl({ agentName: "bot" }), "bot", "step"))
+    return { flow, link }
+  },
+})
 `)
-  await writeFile(join(workflowDir, "links.ts"), 'import { linkWorkflow } from "./native.ts"\nexport default { handler: async () => undefined, native: linkWorkflow }\n')
 
   await generateWorkflowProviderOutputs({
     clientOutDir: join(rootDir, "dist"),
@@ -816,14 +689,6 @@ export async function linkWorkflow() {
   const source = output.replace(/\/\/# sourceMappingURL=.*$/gm, "")
   const vmStart = source.indexOf("workflowCode =")
   expect(vmStart).toBeGreaterThan(-1)
-  const vmLiteral = source.slice(vmStart).match(/^workflowCode = (`(?:\\[\s\S]|[^`])*`);/)?.[1]
-  expect(vmLiteral).toBeDefined()
-  const vmCode: string = runInNewContext(vmLiteral!, {})
-  const vmContext = { URL, [Symbol.for("WORKFLOW_USE_STEP")]: vi.fn(() => vi.fn()), __private_workflows: new Map<string, () => Promise<string>>() }
-  runInNewContext(vmCode, vmContext)
-  const workflow = [...vmContext.__private_workflows.entries()].find(([id]) => id.endsWith("//linkWorkflow"))?.[1]
-  expect(workflow).toBeDefined()
-  await expect(workflow!()).resolves.toBe(hostedConsoleLink("https://native.example.com/portal", `/agents/bot/invocations/flow`))
   const steps = source.slice(0, vmStart)
   const vm = source.slice(vmStart)
   for (const bundle of [steps, vm]) {
@@ -834,7 +699,7 @@ export async function linkWorkflow() {
   }
 })
 
-it("bundles native Vercel steps that import a Markdown template and an optional package the app did not install", { timeout: buildOutputTestTimeout }, async () => {
+it("bundles Vercel steps that import a Markdown template and an optional package the app did not install", { timeout: buildOutputTestTimeout }, async () => {
   const rootDir = await createWorkspaceTempDir("vitehub-workflow-native-step-resolution-")
   const workflowDir = join(rootDir, "server", "workflows")
   await mkdir(workflowDir, { recursive: true })
@@ -845,21 +710,18 @@ it("bundles native Vercel steps that import a Markdown template and an optional 
   await writeFile(join(rootDir, "node_modules", "@vite-hub", "kv", "package.json"), JSON.stringify({ name: "@vite-hub/kv", type: "module", exports: {} }))
   await writeFile(join(workflowDir, "prompt.md"), "Summarize the call from {{ data.name }}.\n")
   await writeFile(join(workflowDir, "greeting.template.md"), "Hello {{ data.name }}.\n")
-  await writeFile(join(workflowDir, "summary.ts"), `
+  await writeFile(join(workflowDir, "summarize.ts"), `
 import { loadKV } from "agent-like"
 import renderPrompt from "./prompt.md?markdown-template"
 import renderGreeting from "./greeting.template.md"
-export async function promptStep(name: string) {
-  "use step"
-  if (name === "kv") await loadKV()
-  return await renderGreeting({ name }) + await renderPrompt({ name })
-}
-export async function summary(name: string) {
-  "use workflow"
-  return await promptStep(name)
-}
+export default defineWorkflow({
+  run: async (event, step) => await step.do("prompt", async () => {
+    const name = event.payload
+    if (name === "kv") await loadKV()
+    return await renderGreeting({ name }) + await renderPrompt({ name })
+  }),
+})
 `)
-  await writeFile(join(workflowDir, "summarize.ts"), 'import { summary } from "./summary.ts"\nexport default { handler: async () => undefined, native: summary }\n')
 
   await generateWorkflowProviderOutputs({ clientOutDir: join(rootDir, "dist"), rootDir, workflow: { driver: "vercel" } })
 
@@ -869,23 +731,10 @@ export async function summary(name: string) {
   expect(steps).toContain("Hello {{ data.name }}.")
   expect(steps).toContain('Cannot find package "@vite-hub/kv". Install it to use it in a Workflow.')
   expect(steps).not.toMatch(/import\(["']@vite-hub\/kv["']\)/)
-  expect(steps).toContain('"step//./server/workflows/summary//promptStep"')
+  expect(steps).toContain(`"step//./.vitehub/workflow/vercel-native/${nativeHash("summarize")}//prompt"`)
 })
 
-it("bundles a folder Workflow step that imports a Markdown template for Vercel", { timeout: buildOutputTestTimeout }, async () => {
-  const rootDir = await createWorkspaceTempDir("vitehub-workflow-native-folder-template-")
-  const workflowDir = join(rootDir, "server", "workflows", "review")
-  await mkdir(workflowDir, { recursive: true })
-  await writeFile(join(workflowDir, "report.template.md"), "# Report for {{ data.name }}\n")
-  await writeFile(join(workflowDir, "01.report.ts"), 'import renderReport from "./report.template.md"\nexport default async function report(input: { name: string }) { return await renderReport({ name: input.name }) }\n')
-
-  await generateWorkflowProviderOutputs({ clientOutDir: join(rootDir, "dist"), rootDir, workflow: { driver: "vercel" } })
-
-  const output = await readFile(join(rootDir, ".vercel/output/functions/.well-known/workflow/v1/flow.func/index.mjs"), "utf8")
-  expect(output.slice(0, output.indexOf("workflowCode ="))).toContain("# Report for {{ data.name }}")
-})
-
-it.each(["regular", "symlinked"])("uses the %s project tsconfig for native Vercel steps", { timeout: buildOutputTestTimeout }, async (config) => {
+it.each(["regular", "symlinked"])("uses the %s project tsconfig for Vercel steps", { timeout: buildOutputTestTimeout }, async (config) => {
   const rootDir = await createWorkspaceTempDir("vitehub-workflow-native-tsconfig-")
   const workflowDir = join(rootDir, "server", "workflows")
   await mkdir(workflowDir, { recursive: true })
@@ -902,15 +751,7 @@ it.each(["regular", "symlinked"])("uses the %s project tsconfig for native Verce
   await writeFile(join(rootDir, "server", "helper.ts"), 'export const message = "resolved by the project tsconfig"\n')
   await writeFile(join(workflowDir, "summary.ts"), `
 import { message } from "@app/helper"
-async function summarizeStep() {
-  "use step"
-  return message
-}
-async function summary() {
-  "use workflow"
-  return await summarizeStep()
-}
-export default { handler: async () => undefined, native: summary }
+export default defineWorkflow({ run: async (_event, step) => await step.do("summarize", async () => message) })
 `)
 
   await generateWorkflowProviderOutputs({ clientOutDir: join(rootDir, "dist"), nitroServer: true, rootDir, workflow: { driver: "vercel" } })
@@ -929,15 +770,7 @@ it("lists bundled package steps in the Vercel manifest when package discovery is
   await writeFile(join(packageDir, "index.js"), 'export async function packageStep() { "use step"; return "package step" }\n')
   await writeFile(join(workflowDir, "summary.ts"), `
 import { packageStep } from "step-helpers"
-async function summarizeStep() {
-  "use step"
-  return await packageStep()
-}
-async function summary() {
-  "use workflow"
-  return await summarizeStep()
-}
-export default { handler: async () => undefined, native: summary }
+export default defineWorkflow({ run: async (_event, step) => await step.do("summarize", async () => await packageStep()) })
 `)
 
   vi.stubEnv("WORKFLOW_DISCOVER_NODE_MODULES", "0")
@@ -955,14 +788,13 @@ export default { handler: async () => undefined, native: summary }
   await expect(readFile(join(outputDir, "manifest.json"), "utf8")).resolves.toContain(stepId)
 })
 
-it("keeps native Workflow and step IDs stable across staged builds", { timeout: buildOutputTestTimeout * 2 }, async () => {
+it("keeps Vercel Workflow and step IDs stable across staged builds", { timeout: buildOutputTestTimeout * 2 }, async () => {
   const rootDir = await createWorkspaceTempDir("vitehub-workflow-stable-ids-")
   const workflowDir = join(rootDir, "server", "workflows")
   await mkdir(workflowDir, { recursive: true })
-  const nativeSource = (label: string) => `export async function greet(name: string) {\n  "use step"\n  return "${label} " + name\n}\nexport async function durable(name: string) {\n  "use workflow"\n  return await greet(name)\n}\n`
+  const nativeSource = (label: string) => `export default defineWorkflow({ run: async (event, step) => await step.do("greet", async () => "${label} " + event.payload) })\n`
   await writeFile(join(workflowDir, "durable.ts"), nativeSource("hello"))
   await writeFile(join(workflowDir, "farewell.ts"), nativeSource("bye"))
-  await writeFile(join(workflowDir, "welcome.ts"), 'import { durable } from "./durable.ts"\nexport default { handler: async () => undefined, native: durable }\n')
 
   const buildGeneration = async (generation: string) => {
     const artifactDir = join(rootDir, ".vitehub", "workflow-generations", generation)
@@ -973,10 +805,10 @@ it("keeps native Workflow and step IDs stable across staged builds", { timeout: 
     })
     const definitionRootDir = retained.resolve(rootDir)
     const workflow = { driver: "vercel" as const }
-    const artifacts = await writeProviderEntries(rootDir, workflow, {}, undefined, false, undefined, definitionRootDir, join(artifactDir, "output"))
+    const artifacts = await writeProviderEntries(rootDir, workflow, {}, undefined, false, undefined, definitionRootDir, join(artifactDir, "output"), undefined, true)
     await generateWorkflowProviderOutputs({ artifacts, clientOutDir: join(rootDir, "dist"), definitionRootDir, rootDir, sourceRootDir: retained.resolve(rootDir), workflow })
     const manifest = await readFile(join(rootDir, ".vercel/output/functions/.well-known/workflow/v1/manifest.json"), "utf8")
-    const ids = [...new Set(manifest.match(/(?:workflow|step)\/\/\.\/[^"]+/g))].sort()
+    const ids = [...new Set(manifest.match(/(?:workflow|step)\/\/\.\/\.vitehub\/workflow\/vercel-native\/[^"]+/g))].sort()
     const server = await readFile(join(rootDir, ".vercel/output/functions/__server.func/index.mjs"), "utf8")
     return { ids, server }
   }
@@ -986,8 +818,8 @@ it("keeps native Workflow and step IDs stable across staged builds", { timeout: 
   expect(first.ids).toHaveLength(4)
   expect(second.ids).toEqual(first.ids)
   expect(first.ids.join("\n")).not.toContain("workflow-generations")
-  const durableIds = first.ids.filter(id => id.includes("/durable//"))
-  const farewellIds = first.ids.filter(id => id.includes("/farewell//"))
+  const durableIds = first.ids.filter(id => id.includes(`/${nativeHash("durable")}//`))
+  const farewellIds = first.ids.filter(id => id.includes(`/${nativeHash("farewell")}//`))
   expect(durableIds).toHaveLength(2)
   expect(farewellIds).toHaveLength(2)
   const durableWorkflowId = durableIds.find(id => id.startsWith("workflow//"))
@@ -995,7 +827,7 @@ it("keeps native Workflow and step IDs stable across staged builds", { timeout: 
   expect(second.server).toContain(durableWorkflowId)
 })
 
-it("gives a Schedule function the native Workflow IDs of the flow function on every build", { timeout: buildOutputTestTimeout * 3 }, async () => {
+it("gives a Schedule function the Vercel Workflow IDs of the flow function on every build", { timeout: buildOutputTestTimeout * 3 }, async () => {
   const rootDir = join(await createWorkspaceTempDir("vitehub-workflow-schedule-ids-"), "app")
   await mkdir(join(rootDir, "server", "workflows"), { recursive: true })
   await mkdir(join(rootDir, "src"), { recursive: true })
@@ -1015,15 +847,14 @@ it("gives a Schedule function the native Workflow IDs of the flow function on ev
     "",
   ].join("\n"))
   await writeFile(join(rootDir, "src", "server.ts"), `export default { fetch: () => new Response("ok") }\n`)
-  await writeFile(join(rootDir, "server", "workflows", "durable.ts"), `export async function greet(name: string) {\n  "use step"\n  return "hello " + name\n}\nexport async function durable(name: string) {\n  "use workflow"\n  return await greet(name)\n}\n`)
-  await writeFile(join(rootDir, "server", "workflows", "welcome.ts"), `import { defineWorkflow } from "@vite-hub/workflow"\nimport { durable } from "./durable.ts"\n\nexport default defineWorkflow({ handler: async () => "inline", native: durable })\n`)
   await writeFile(join(rootDir, "src", "message.ts"), `export const message = "hello from a Vite alias"\n`)
-  await writeFile(join(rootDir, "server", "workflows", "report.ts"), `import { message } from "@app/message"
-export default { handler: async () => message }
+  await writeFile(join(rootDir, "server", "workflows", "report.ts"), `import { defineWorkflow } from "@vite-hub/workflow"
+import { message } from "@app/message"
+export default defineWorkflow({ run: async (_event, step) => await step.do("render", async () => message) })
 `)
-  await writeFile(join(rootDir, "src", "nightly.schedule.ts"), `import { defineSchedule } from "@vite-hub/schedule"\nimport { startWorkflow } from "@vite-hub/workflow"\n\nexport default defineSchedule({\n  cron: "0 3 * * *",\n  handler: async () => {\n    const [error] = await startWorkflow("report", "Ava")\n    if (error) throw error\n  },\n})\n`)
+  await writeFile(join(rootDir, "src", "nightly.schedule.ts"), `import { defineSchedule } from "@vite-hub/schedule"\nimport { useWorkflow } from "@vite-hub/workflow"\n\nexport default defineSchedule({\n  cron: "0 3 * * *",\n  handler: async () => {\n    const [error] = await useWorkflow("report").start("Ava")\n    if (error) throw error\n  },\n})\n`)
 
-  const ids = (text: string) => [...new Set(text.match(/(?:workflow|step)\/\/\.\/[^"]+?\/\/(?:durable|greet)/g))].sort()
+  const ids = (text: string) => [...new Set(text.match(/(?:workflow|step)\/\/\.\/\.vitehub\/workflow\/vercel-native\/[^"]+?\/\/\w+/g))].sort()
   const build = async () => {
     await execFileAsync(process.execPath, ["--input-type=module", "-e", `import { build } from ${JSON.stringify(import.meta.resolve("vite"))}; await build()`], {
       cwd: rootDir,
@@ -1041,10 +872,9 @@ export default { handler: async () => message }
   const second = await build()
   expect(first.flowIds).toHaveLength(2)
   expect(second.flowIds).toEqual(first.flowIds)
-  const workflowId = first.flowIds.find(id => id.startsWith("workflow//"))
-  const generatedId = `workflow//./.vitehub/workflow/vercel-native/${createHash("sha256").update("report").digest("hex")}//${getCloudflareWorkflowClassName("report")}Native`
+  const generatedId = `workflow//./.vitehub/workflow/vercel-native/${nativeHash("report")}//${getCloudflareWorkflowClassName("report")}Native`
   for (const { manifest, schedule, scheduleIds } of [first, second]) {
-    expect(scheduleIds).toContain(workflowId)
+    expect(scheduleIds).toContain(generatedId)
     expect(first.flowIds).toEqual(expect.arrayContaining(scheduleIds))
     expect(manifest).toContain(generatedId)
     expect(schedule).not.toContain("schedule-generations")
@@ -1075,14 +905,14 @@ export default { handler: async () => message }
 
 it("restores prior owned native output when Email installation fails", { timeout: buildOutputTestTimeout }, async () => {
   const rootDir = await createWorkspaceTempDir("vitehub-workflow-email-rollback-")
-  const workflowDir = join(rootDir, "server", "workflows", "recap")
+  const workflowDir = join(rootDir, "server", "workflows")
   const workflowRoot = join(rootDir, ".vercel", "output", "functions", ".well-known", "workflow")
   const configFile = join(rootDir, ".vercel", "output", "config.json")
   const externalFile = join(workflowRoot, "v1", "flow.func", "index.mjs")
   const externalRoute = { src: "/.well-known/workflow/v1/flow", dest: "/.well-known/workflow/v1/flow" }
   await mkdir(workflowDir, { recursive: true })
   await mkdir(resolve(externalFile, ".."), { recursive: true })
-  await writeFile(join(workflowDir, "01-collect.ts"), "export default async function collect(input) { return input }\n")
+  await writeFile(join(workflowDir, "recap.ts"), "export default { run: async event => event.payload }\n")
   await writeFile(externalFile, "prior owned flow\n")
   await writeViteHubWorkflowOwnership(workflowRoot, ["v1/flow.func/index.mjs"], [externalRoute])
   await writeFile(configFile, `${JSON.stringify({ routes: [externalRoute] })}\n`)
@@ -1220,7 +1050,7 @@ it("preserves Workflow DevKit output not owned by ViteHub", async () => {
 
 it("rejects native generation that would replace unowned canonical WDK output", { timeout: buildOutputTestTimeout }, async () => {
   const rootDir = await createWorkspaceTempDir("vitehub-workflow-generate-with-unowned-wdk-")
-  const workflowDir = join(rootDir, "server", "workflows", "recap")
+  const workflowDir = join(rootDir, "server", "workflows")
   const workflowRoot = join(rootDir, ".vercel", "output", "functions", ".well-known", "workflow")
   const configFile = join(rootDir, ".vercel", "output", "config.json")
   const externalRoute = { src: "/.well-known/workflow/v1/external", dest: "/.well-known/workflow/v1/external" }
@@ -1229,7 +1059,7 @@ it("rejects native generation that would replace unowned canonical WDK output", 
   await mkdir(workflowDir, { recursive: true })
   await mkdir(workflowRoot, { recursive: true })
   await mkdir(resolve(canonicalFlow, ".."), { recursive: true })
-  await writeFile(join(workflowDir, "01-collect.ts"), "export default async function collect(input) { return input }\n")
+  await writeFile(join(workflowDir, "recap.ts"), "export default { run: async event => event.payload }\n")
   await writeFile(join(workflowRoot, "external.mjs"), "previous ViteHub output\n")
   await writeViteHubWorkflowOwnership(workflowRoot, ["external.mjs"], [])
   await writeFile(join(workflowRoot, "external.mjs"), "external\n")
@@ -1324,7 +1154,7 @@ it("rolls back partial Vercel output when the server bundle fails", async () => 
   const rootDir = await createWorkspaceTempDir("vitehub-workflow-vercel-error-")
   const workflowDir = join(rootDir, "server", "workflows")
   await mkdir(workflowDir, { recursive: true })
-  await writeFile(join(workflowDir, "broken.workflow.ts"), `import "./missing.js"\nexport default async function broken() {}\n`)
+  await writeFile(join(workflowDir, "broken.workflow.ts"), `import "./missing.js"\nexport default { run: async () => undefined }\n`)
 
   await expect(generateWorkflowProviderOutputs({
     clientOutDir: join(rootDir, "dist"),
@@ -1514,9 +1344,9 @@ it("preserves a custom-named Vercel function after ownership changes", async () 
 
 it("serializes native Vercel generation with disabled-provider cleanup", async () => {
   const rootDir = await createWorkspaceTempDir("vitehub-workflow-concurrent-cleanup-")
-  const workflowDir = join(rootDir, "server", "workflows", "recap")
+  const workflowDir = join(rootDir, "server", "workflows")
   await mkdir(workflowDir, { recursive: true })
-  await writeFile(join(workflowDir, "01-collect.ts"), "export default async function collect(input) { return input }\n")
+  await writeFile(join(workflowDir, "recap.ts"), "export default { run: async event => event.payload }\n")
 
   await Promise.all([
     generateWorkflowProviderOutputs({
@@ -1791,8 +1621,7 @@ describe("Vite workflow provider outputs", () => {
     expect(cloudflareWorkerBundleContents).not.toMatch(/\b(?:from\s*|import\s*\(\s*)["']@vite-hub\/workspace(?:\/[^"']*)?["']/)
     const registry = await readFile(join(rootDir, ".vitehub", "workflow", "registry-runtime.mjs"), "utf8")
     expect(registry).toContain("runAgentWorkflowDefinition")
-    expect(registry).toContain("rootStep: false")
-    expect(registry).toContain('agentIdentity: context.payload?.agentIdentity || { name: "nuxt" }')
+    expect(registry).toContain('agentIdentity: event.payload?.agentIdentity || { name: "nuxt" }')
     expect(registry).toContain(`[${JSON.stringify(agentRecoveryName)}]: Object.assign(async () => {`)
     expect(registry).toContain("{ internalAgentInvocationRecovery: true })")
     expect(registry).toContain("workspaceAgentWithSourceRoot")
@@ -1837,28 +1666,17 @@ describe("Vite workflow provider outputs", () => {
       .replace("const baseConfig = {", `const baseConfig = {\n    resolve: { alias: { "@": resolve(import.meta.dirname, ".") } },`)
       .replace(`      plugins: [${playgroundWorkflowPlugin()}],`, `      plugins: [{ name: "email-definition-alias", config: () => ({ resolve: { alias: { "#vitehub/email/definition": resolve(import.meta.dirname, "server/email.ts") } } }) }, ${playgroundWorkflowPlugin()}, { name: "nitro:main", config() {} }],`)
       .replaceAll(playgroundWorkflowPlugin(), playgroundWorkflowPlugin('{ driver: "vercel" }')))
-    const generatedWorkflowDir = join(rootDir, "server", "workflows", "monthly-recap")
-    await mkdir(generatedWorkflowDir, { recursive: true })
+    const generatedWorkflow = join(rootDir, "server", "workflows", "monthly-recap.ts")
+    await mkdir(join(rootDir, "server", "workflows"), { recursive: true })
     await writeFile(join(rootDir, "server", "email.ts"), [
       'export const outboxRuntimeId = "disabled"',
       'export const emailPreview = undefined',
       'export const renderEmailTemplate = undefined',
       'export default { driver: () => ({ send: async () => ({}) }) }',
     ].join("\n"))
-    await writeFile(join(generatedWorkflowDir, "01-collect.ts"), "export default async function collect(input) { return { ...input, collected: true } }\n")
-    await writeFile(join(generatedWorkflowDir, "02-send.ts"), "import { email } from '@vite-hub/email'\nexport default async function send(input) { await email.send(input); return input }\n")
-    await writeFile(join(rootDir, "server", "workflows", "durable.ts"), [
-      `export async function durable() {`,
-      `  "use workflow"`,
-      `  return "durable"`,
-      `}`,
-    ].join("\n"))
-    await writeFile(join(rootDir, "server", "workflows", "native.ts"), [
-      `import { defineWorkflow } from "@vite-hub/workflow"`,
-      `import { durable } from "@/server/workflows/durable.js"`,
-      `export default defineWorkflow({ handler: async () => "inline", native: durable })`,
-    ].join("\n"))
-
+    await rm(join(rootDir, "server", "workflows", "welcome"), { force: true, recursive: true })
+    await writeFile(join(rootDir, "server", "workflows", "welcome.ts"), "export default defineWorkflow({ run: async (_event, step) => await step.do('greet', async () => 'hello') })\n")
+    await writeFile(generatedWorkflow, "import { email } from '@vite-hub/email'\nexport default defineWorkflow({ run: async (event, step) => await step.do('send', async () => { await email.send(event.payload); return event.payload }) })\n")
     const buildVercel = async () => await execFileAsync(process.execPath, ["--input-type=module", "-e", `import { build } from ${JSON.stringify(import.meta.resolve("vite"))}; await build()`], {
       cwd: rootDir,
       env: { ...process.env, VITEHUB_HOST: "vercel", VITEHUB_VITE_MODE: "workflow" },
@@ -1867,7 +1685,7 @@ describe("Vite workflow provider outputs", () => {
 
     expect(existsSync(join(rootDir, "dist", "vite"))).toBe(false)
     expect(existsSync(join(rootDir, ".vercel", "output", "config.json"))).toBe(true)
-    const nativeFileName = (name: string) => `${createHash("sha256").update(name).digest("hex")}.mjs`
+    const nativeFileName = (name: string) => `${nativeHash(name)}.ts`
     await expect(readdir(join(rootDir, ".vitehub", "workflow", "vercel-native")).then(files => files.sort()))
       .resolves.toEqual([nativeFileName("monthly-recap"), nativeFileName("welcome")].sort())
     const generatedNativeFile = join(rootDir, ".vitehub", "workflow", "vercel-native", nativeFileName("monthly-recap"))
@@ -1875,22 +1693,21 @@ describe("Vite workflow provider outputs", () => {
     expect(generatedNative).toContain('"use workflow"')
     expect(generatedNative).toContain('"use step"')
     expect(generatedNative).not.toContain("vitehub.email.definition")
-    const registry = await readFile(join(rootDir, ".vitehub", "workflow", "registry-runtime.mjs"), "utf8")
+    const registry = await readFile(join(rootDir, ".vitehub", "workflow", "registry.mjs"), "utf8")
     const nativeExport = `${getCloudflareWorkflowClassName("monthly-recap")}Native`
-    expect(registry).toContain(nativeExport)
-    expect(registry).toContain(`workflow//./.vitehub/workflow/vercel-native/${basename(nativeFileName("monthly-recap"), ".mjs")}//${nativeExport}`)
+    expect(registry).toContain(`workflow//./.vitehub/workflow/vercel-native/${nativeHash("monthly-recap")}//${nativeExport}`)
     expect(existsSync(join(rootDir, ".vercel", "output", "functions", "__workflow.func"))).toBe(false)
     const startupPlugin = await readFile(join(rootDir, ".vitehub", "nitro", "workflow", "build-plugin.mjs"), "utf8")
     expect(startupPlugin).toContain("setWorkflowRuntimeRegistry(registry)")
     expect(startupPlugin).toContain("setVercelWorkflowRuntimeModules(workflowApi, workflowRuntime)")
     expect(existsSync(join(rootDir, ".vercel", "output", "functions", ".well-known", "workflow", "v1", "flow.func", "index.mjs"))).toBe(true)
     const combinedFlow = await readFile(join(rootDir, ".vercel", "output", "functions", ".well-known", "workflow", "v1", "flow.func", "index.mjs"), "utf8")
-    expect(combinedFlow).toContain("~vitehubStartAt")
+    expect(combinedFlow).toContain("//ViteHubWelcome")
     expect(combinedFlow).toMatch(/globalThis\[(?:\/\*.*?\*\/\s*)?Symbol\.for\(["']vitehub\.email\.definition["']\)\]\s*=/)
     expect(existsSync(join(rootDir, ".vercel", "output", "functions", ".well-known", "workflow", "v1", "webhook", "[token].func", "index.mjs"))).toBe(true)
     expect(await readFile(join(rootDir, ".vercel", "output", "config.json"), "utf8")).toContain("/.well-known/workflow/v1/webhook/")
 
-    await rm(generatedWorkflowDir, { recursive: true })
+    await rm(generatedWorkflow)
     await buildVercel()
     await expect(readdir(join(rootDir, ".vitehub", "workflow", "vercel-native"))).resolves.toEqual([nativeFileName("welcome")])
     expect(existsSync(generatedNativeFile)).toBe(false)
@@ -1903,29 +1720,6 @@ describe("Vite workflow provider outputs", () => {
     expect(workflowRoutes).toEqual([...new Set(workflowRoutes.map(route => JSON.stringify(route)))].map(route => JSON.parse(route)))
 
   }, buildOutputTestTimeout * 2)
-
-  it("rejects native Vercel entries outside discovered definition directories", async () => {
-    const rootDir = await createWorkspaceTempDir("vitehub-workflow-vercel-external-native-")
-    await mkdir(join(rootDir, "server", "durable"), { recursive: true })
-    await mkdir(join(rootDir, "server", "workflows"), { recursive: true })
-    await writeFile(join(rootDir, "server", "durable", "welcome.ts"), [
-      `export async function durable() {`,
-      `  "use workflow"`,
-      `  return "durable"`,
-      `}`,
-    ].join("\n"))
-    await writeFile(join(rootDir, "server", "workflows", "native.ts"), [
-      `import { defineWorkflow } from "@vite-hub/workflow"`,
-      `import { durable } from "../durable/welcome"`,
-      `export default defineWorkflow({ handler: async () => "inline", native: durable })`,
-    ].join("\n"))
-
-    await expect(generateWorkflowProviderOutputs({
-      clientOutDir: join(rootDir, "dist"),
-      rootDir,
-      workflow: { driver: "vercel" },
-    })).rejects.toThrow(/must be colocated with its discovered workflow definition/)
-  }, buildOutputTestTimeout)
 
   it("does not emit provider deployment artifacts for OpenWorkflow provider overrides", async () => {
     const rootDir = await createPlaygroundCopy("vitehub-workflow-openworkflow-override-")

@@ -1,7 +1,7 @@
 import { checkForge, repoRef, useForge } from "vite-hub/forge"
 import { resolvePublicUrl } from "vite-hub/runtime"
 
-import { log, readRun, saveRun, setStep } from "../../utils/runs"
+import { log, readRun, saveRun, setStep } from "../runs"
 import renderReport from "./report.template.md"
 
 export default async function report(input: { runId: string }) {
