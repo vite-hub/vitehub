@@ -1,6 +1,6 @@
 // @ts-expect-error cloudflare:workers is provided by the workerd test runtime.
 import { env } from "cloudflare:workers"
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { createDriver } from "../src/drivers/cloudflare-native.ts"
 import { clearActiveCloudflareEnv, setActiveCloudflareEnv } from "../src/runtime/state.ts"
@@ -161,5 +161,16 @@ describe("Cloudflare R2 binding put() with contentLength", () => {
   it("surfaces source stream errors cleanly without storing a partial object", async () => {
     const storage = r2Storage()
     await expectFailedPut(storage, "stream/failing.txt", delayedStream("abc", () => new Error("boom")), { contentLength: "3" }, { message: "boom" })
+  })
+
+  it("returns an R2 error that comes before the body without waiting for the source", async () => {
+    const storage = r2Storage()
+    const [, existing] = await storage.put("stream/early.txt", "keep", { contentType: "text/plain" })
+    let cancelled = false
+    const waiting = new ReadableStream<Uint8Array>({ cancel() { cancelled = true } })
+    const [error] = await storage.put("stream/early.txt", waiting, { contentLength: "3", ifMatch: `"${existing!.httpEtag}"` })
+    expect(error).toBeDefined()
+    await vi.waitFor(() => expect(cancelled).toBe(true))
+    expect(await readText(storage, "stream/early.txt")).toBe("keep")
   })
 })

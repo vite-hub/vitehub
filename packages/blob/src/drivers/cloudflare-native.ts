@@ -178,11 +178,9 @@ async function ignoreCleanup(promise: Promise<unknown> | undefined): Promise<voi
   }
 }
 
-async function copyStream(readable: ReadableStream<unknown>, expected: number, writable?: WritableStream<unknown>): Promise<void> {
+async function copyStream(reader: ReadableStreamDefaultReader<unknown>, expected: number, writable?: WritableStream<unknown>): Promise<void> {
   const writer = writable?.getWriter()
-  let reader: ReadableStreamDefaultReader<unknown> | undefined
   try {
-    reader = readable.getReader()
     let seen = 0
     let tail: Uint8Array | undefined
     for (let item = await reader.read(); !item.done; item = await reader.read()) {
@@ -205,11 +203,11 @@ async function copyStream(readable: ReadableStream<unknown>, expected: number, w
   }
   catch (error) {
     await ignoreCleanup(writer?.abort(error))
-    await ignoreCleanup(reader?.cancel(error))
+    await ignoreCleanup(reader.cancel(error))
     if (!writer) throw error
   }
   finally {
-    reader?.releaseLock()
+    reader.releaseLock()
     writer?.releaseLock()
   }
 }
@@ -219,19 +217,20 @@ async function withKnownLength<T>(body: BlobPutBody, putOptions: BlobPutOptions,
   const length = parseContentLength(putOptions.contentLength)
   const ctor: unknown = length === undefined ? undefined : Reflect.get(globalThis, "FixedLengthStream")
   if (length === undefined || typeof ctor !== "function") return await run(body)
+  const reader = body.getReader()
   if (length === 0) {
-    await copyStream(body, 0)
+    await copyStream(reader, 0)
     return await run(new Uint8Array(0))
   }
   // SAFETY: workerd exposes FixedLengthStream as a TransformStream constructor taking the byte length.
   const fixed = new (ctor as FixedLengthStreamCtor)(length)
-  const copying = copyStream(body, length, fixed.writable)
+  void copyStream(reader, length, fixed.writable)
   try {
     return await run(fixed.readable)
   }
   finally {
-    await ignoreCleanup(fixed.readable.cancel())
-    await copying
+    void ignoreCleanup(reader.cancel())
+    void ignoreCleanup(fixed.readable.cancel())
   }
 }
 
