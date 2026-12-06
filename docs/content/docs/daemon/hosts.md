@@ -112,7 +112,7 @@ Vercel runs a Daemon in a container that stays on, next to the Functions of the 
 
 The image runs the Vercel bundle on Node.js 24. Select a Node.js 22 or 24 Vercel runtime; Bun bundles cannot run in the generated image. ViteHub declares Docker build arguments for environment-backed `env.public` and `env.define` values that are not marked secret. Set those values in Vercel's project environment. The Dockerfile records only the names, in the build stage, and does not forward server secrets as build arguments.
 
-Run `vitehub prepare` again after you add, remove, or rename a Daemon, or change its `memory` or `shutdownTimeout`. After you remove the last Daemon, set `daemon: true` in `vitehub()` and run `vitehub prepare` to remove the entries, or remove them yourself. A production build compares the files with the Daemons of the app. When they differ, the build fails with [`DAEMON_VERCEL_CONFIG_STALE`](/docs/daemon/diagnostics/daemon_vercel_config_stale). `vitehub inspect output` lists `vercel.json` and `Dockerfile.vitehub`.
+Run `vitehub prepare` again after you add, remove, or rename a Daemon, or change its `memory`, `shutdownTimeout`, or `instances`. After you remove the last Daemon, set `daemon: true` in `vitehub()` and run `vitehub prepare` to remove the entries, or remove them yourself. A production build compares the files with the Daemons of the app. When they differ, the build fails with [`DAEMON_VERCEL_CONFIG_STALE`](/docs/daemon/diagnostics/daemon_vercel_config_stale). `vitehub inspect output` lists `vercel.json` and `Dockerfile.vitehub`.
 
 Each entry in `daemons` looks like this:
 
@@ -131,7 +131,7 @@ Each entry in `daemons` looks like this:
 ```
 
 - The name comes from the Daemon name. `feeds/poller` becomes `feeds-poller`.
-- `instances` is 1 in the first region of `regions` in `vercel.json`, or in `iad1`.
+- `instances` is the `instances` of the Daemon, `1` by default, in the first region of `regions` in `vercel.json`, or in `iad1`. `instances: 0` writes `0`.
 - `memory` is the smallest Vercel size, `1Gi`, `2Gi`, `4Gi`, or `8Gi`, that holds the `memory` of the Daemon. The default is `1Gi`. More than 8 GB fails the build.
 - `terminationGracePeriodSeconds` is the `shutdownTimeout` plus 5 seconds. On a deploy or a stop, Vercel sends SIGTERM. The Daemon gets its `shutdownTimeout` for `onStop()`, and then the container exits.
 
@@ -141,11 +141,18 @@ Vercel runs Daemons only on production deployments. A preview build does not che
 
 ### Quota and cost
 
-On the Hobby plan, the Daemons of a team get 5 Active CPU hours and 420 GB-hours of memory each month. A Daemon of 1 GiB that runs all the time uses the 420 GB-hours in about 17 days. To stop a Daemon and keep its entry, scale it to 0:
+On the Hobby plan, the Daemons of a team get 5 Active CPU hours and 420 GB-hours of memory each month. A Daemon of 1 GiB that runs all the time uses the 420 GB-hours in about 17 days. To stop a Daemon and keep its entry, set `instances: 0` in `defineDaemon()` and run `vitehub prepare`:
 
-```bash [Terminal]
-vercel daemons scale feeds-poller iad1=0
+```ts [server/daemons/feeds/poller.ts] fragment
+export default defineDaemon({
+  instances: 0,
+  async run({ signal }) {
+    // ...
+  },
+})
 ```
+
+The entry in `vercel.json` then has `"instances": { "iad1": 0 }`, and each deploy keeps it. `vercel daemons scale feeds-poller iad1=0` changes one deployment by hand and does not change the file.
 
 ### Queue, Blob, and the token file
 
