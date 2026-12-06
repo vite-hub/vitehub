@@ -455,12 +455,10 @@ export const manualScheduleRun: DoctorRule = createRule({
   },
 })
 
-const chatAdapterNames = ["channelAdapter", "discord", "forgejo", "github", "gitlab", "gmail", "slack", "teams", "telegram", "webChat"]
-
 export const validChannel: DoctorRule = createRule({
   meta: {
     id: "vitehub/valid-channel",
-    title: "Give each Channel an adapter that fits its targets",
+    title: "Give each Channel an adapter with a kind",
     category: "correctness",
     severity: "error",
     requires: { script: true },
@@ -480,16 +478,6 @@ export const validChannel: DoctorRule = createRule({
         }
         if (isNodeType(adapter, "ObjectExpression") && !objectValue(adapter, "kind") && !objectProperties(adapter).some(property => property.type === "SpreadElement")) {
           fail(adapter, "The adapter has no `kind`. `defineChannel()` throws `CHANNELS_C0007` when it loads.", "Add `kind`, the name of the platform, such as `kind: 'alerts'`.")
-        }
-        const chatAdapter = isNodeType(adapter, "CallExpression") && chatAdapterNames.some(name => isExport(r.callee(adapter), ["channels/adapters", "agent/channels"], name))
-        if (!chatAdapter) return
-        const on = unwrap(objectValue(definition, "on"))
-        if (!isNodeType(on, "ObjectExpression")) return
-        for (const property of objectProperties(on)) {
-          if (property.type === "SpreadElement") continue
-          const value = unwrap(property.value)
-          if (!isNodeType(value, "ArrowFunctionExpression") && !isNodeType(value, "FunctionExpression")) continue
-          fail(property, `The \`on\` handler \`${propertyName(property) ?? "?"}\` is on a chat adapter. The Agent host throws \`AGENT_CHANNEL_ON_ADAPTER_UNSUPPORTED\` when it loads the Channel.`, "Use `defineChannelTrigger()` for a chat Channel. Chat messages go to the Agent that lists the Channel.")
         }
       },
     }
