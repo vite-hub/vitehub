@@ -581,8 +581,8 @@ describe("workflow runtime", () => {
     stored.status = "running"
     openWorkflowMock.runs.get(foreign.id).status = "pending"
 
-    await expect(unwrap(workflow.cancel(foreign.id))).resolves.toEqual({ id: foreign.id, driver: "openworkflow", status: "unknown" })
-    await expect(unwrap(useWorkflow("cancel-open").cancel("missing"))).resolves.toEqual({ id: "missing", driver: "openworkflow", status: "unknown" })
+    await expect(unwrap(workflow.cancel(foreign.id))).resolves.toEqual({ id: foreign.id, driver: "openworkflow", name: "cancel-open", status: "unknown" })
+    await expect(unwrap(useWorkflow("cancel-open").cancel("missing"))).resolves.toEqual({ id: "missing", driver: "openworkflow", name: "cancel-open", status: "unknown" })
     expect(openWorkflowMock.cancelWorkflowRun).not.toHaveBeenCalled()
 
     await expect(unwrap(workflow.cancel(started.id))).resolves.toMatchObject({ id: started.id, driver: "openworkflow", status: "cancelled" })
@@ -2295,11 +2295,13 @@ describe("workflow runtime", () => {
 
     await expect(unwrap(useWorkflow("other").get(run.runId))).resolves.toEqual({
       id: "wrun_wdk-1",
+      name: "other",
       driver: "vercel",
       status: "unknown",
     })
     await expect(unwrap(useWorkflow("other").cancel(run.runId))).resolves.toEqual({
       id: "wrun_wdk-1",
+      name: "other",
       driver: "vercel",
       status: "unknown",
     })
@@ -2373,8 +2375,8 @@ describe("workflow runtime", () => {
       welcome: async () => ({ default: { run: async () => "inline" } }),
     }, { welcome: "durable-welcome" }))
 
-    await expect(unwrap(useWorkflow("welcome").get("wrun_missing"))).resolves.toEqual({ id: "wrun_missing", driver: "vercel", status: "unknown" })
-    await expect(unwrap(useWorkflow("welcome").cancel("wrun_missing"))).resolves.toEqual({ id: "wrun_missing", driver: "vercel", status: "unknown" })
+    await expect(unwrap(useWorkflow("welcome").get("wrun_missing"))).resolves.toEqual({ id: "wrun_missing", driver: "vercel", name: "welcome", status: "unknown" })
+    await expect(unwrap(useWorkflow("welcome").cancel("wrun_missing"))).resolves.toEqual({ id: "wrun_missing", driver: "vercel", name: "welcome", status: "unknown" })
   })
 
   it("narrows malformed and hostile Vercel results at the provider boundary", async () => {
@@ -3096,6 +3098,7 @@ describe("workflow runtime", () => {
 
     await expect(unwrap(useWorkflow("welcome").get("missing-1"))).resolves.toEqual({
       id: "missing-1",
+      name: "welcome",
       driver: "cloudflare",
       status: "unknown",
     })

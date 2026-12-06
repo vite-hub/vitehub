@@ -426,6 +426,7 @@ export interface WorkflowCapabilities {
 /** Codes that the methods of `useWorkflow()` return in the `[error, data]` tuple. Config errors throw instead. */
 export type WorkflowResultErrorCode =
   | "RUNTIME_DURATION_INVALID"
+  | "WORKFLOW_EVENT_INVALID"
   | "WORKFLOW_EVENT_NOT_WAITING"
   | "WORKFLOW_LIST_OPTIONS_INVALID"
   | "WORKFLOW_OPERATION_UNSUPPORTED"

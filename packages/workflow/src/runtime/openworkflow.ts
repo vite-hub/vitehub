@@ -46,6 +46,7 @@ interface OpenWorkflowRuntime {
   events: () => OpenWorkflowEventInbox
   findRunId: (name: string, key: string) => Promise<string | undefined>
   findRuns: (id: string, name?: string) => Promise<StoredRunIdentity[]>
+  retireRunKey: (name: string, runId: string, key: string) => Promise<void>
   slots: (workflow: string, run: string) => WorkflowConcurrencySlots
   workflows: Map<string, OpenWorkflowRunnable>
 }
@@ -298,13 +299,14 @@ async function createOpenWorkflowRuntime(
     events: () => events ??= createOpenWorkflowEventInbox(backend, storage),
     findRunId: createRunIdLookup(backend, options),
     findRuns: createStoredRunLookup(backend, options),
+    retireRunKey: createRunKeyRetirement(backend, options),
     slots: (workflow, run) => (slots ??= createOpenWorkflowSlots(backend, storage))(workflow, run),
     workflows: new Map(),
   }
 }
 
 interface SqliteHandle {
-  prepare: (sql: string) => { all: (...values: unknown[]) => unknown[], get: (...values: unknown[]) => unknown }
+  prepare: (sql: string) => { all: (...values: unknown[]) => unknown[], get: (...values: unknown[]) => unknown, run: (...values: unknown[]) => unknown }
 }
 
 interface PostgresHandle {
@@ -341,6 +343,22 @@ function createRunIdLookup(backend: OpenWorkflowBackend, options: OpenWorkflowSt
       return readRowId(row)
     }
     return missingBackendConnection(options.backend)
+  }
+}
+
+function createRunKeyRetirement(backend: OpenWorkflowBackend, options: OpenWorkflowStorageConfig): OpenWorkflowRuntime["retireRunKey"] {
+  const connection: unknown = Reflect.get(backend, options.backend === "sqlite" ? "db" : "pg")
+  return async (name, runId, key) => {
+    if (options.backend === "sqlite" && isSqliteHandle(connection)) {
+      connection.prepare(`UPDATE "workflow_runs" SET "idempotency_key" = ? WHERE "namespace_id" = ? AND "workflow_name" = ? AND "id" = ?`)
+        .run(key, options.namespaceId, name, runId)
+    }
+    else if (options.backend === "postgres" && isPostgresHandle(connection)) {
+      await connection`UPDATE ${connection(options.schema)}.${connection("workflow_runs")} SET "idempotency_key" = ${key} WHERE "namespace_id" = ${options.namespaceId} AND "workflow_name" = ${name} AND "id"::text = ${runId}`
+    }
+    else {
+      missingBackendConnection(options.backend)
+    }
   }
 }
 
@@ -471,8 +489,8 @@ function createOpenWorkflowStepNames(): (name: string) => string {
 
 const openWorkflowInboxStepPrefix = "~vitehubInbox:"
 
-function openWorkflowEventSignal(runId: string, type: string | undefined): string {
-  return type === undefined ? `vitehub:event:${runId}` : `vitehub:event:${runId}:${type}`
+function openWorkflowEventSignal(runId: string, type: string): string {
+  return `vitehub:event:${runId}:${type}`
 }
 
 function toOpenWorkflowEventData(event: WorkflowEvent): OpenWorkflowJsonValue {
@@ -560,7 +578,7 @@ function createOpenWorkflowExecution(step: OpenWorkflowStepApi, runId: string, a
         names(name)
         await step.sleep(name, `${milliseconds}ms`)
       }),
-      waitForEvent: async (name, { timeout, type }) => await control(async () => {
+      waitForEvent: async (name, { timeout, type = name }) => await control(async () => {
         const stepName = names(name)
         const kept = await step.run({ name: `${openWorkflowInboxStepPrefix}${stepName}` }, async () => await inbox().take(runId, type))
         if (kept !== null) return readOpenWorkflowEvent(JSON.parse(kept))
@@ -569,24 +587,6 @@ function createOpenWorkflowExecution(step: OpenWorkflowStepApi, runId: string, a
       }),
     },
   }
-}
-
-/**
- * Sends `value` to a live run that waits for the signal `token`. OpenWorkflow drops early signals and can match
- * a wait left behind by cancellation, so check the run before sending.
- */
-export async function resumeOpenWorkflowSignal(config: ResolvedWorkflowOptions, workflow: string, id: string, token: string, value: unknown): Promise<boolean> {
-  const runtime = await getOpenWorkflowRuntime(config)
-  return await runWorkflowProviderOperation("openworkflow", "resume-signal", async () => {
-    const run = await runtime.backend.getWorkflowRun({ workflowRunId: await runtime.findRunId(workflow, id) ?? id })
-    if (!run || run.workflowName !== workflow || terminalOpenWorkflowStatuses.has(normalizeOpenWorkflowStatus(run.status))) return false
-    const { workflowRunIds } = await runtime.client.sendSignal({
-      // SAFETY: `resumeWorkflow()` documents that the value is JSON, as OpenWorkflow stores it.
-      data: value as OpenWorkflowJsonValue,
-      signal: token,
-    })
-    return workflowRunIds.includes(run.id)
-  })
 }
 
 /**
@@ -653,6 +653,7 @@ function serializeOpenWorkflowRun<TResult = unknown>(run: OpenWorkflowRun, name:
     return {
       driver: "openworkflow",
       id: run?.id || "",
+      name,
       status: "unknown",
     }
   }
@@ -722,6 +723,7 @@ export async function runOpenWorkflow<TPayload = unknown, TResult = unknown>(
   options: WorkflowStartOptions,
   onDispatch?: () => void,
   startAt?: number,
+  fresh = false,
 ): Promise<WorkflowRun<TPayload, TResult>> {
   const runtime = await getOpenWorkflowRuntime(config)
   // SAFETY: Registration preserves this Workflow Definition's payload and result contract in the provider runnable.
@@ -729,7 +731,7 @@ export async function runOpenWorkflow<TPayload = unknown, TResult = unknown>(
   onDispatch?.()
   let firstAcknowledgementUnknown = false
   const handle = await runWorkflowProviderOperation("openworkflow", "run", async () => {
-    const existingId = options.id ? await runtime.findRunId(name, options.id) ?? options.id : undefined
+    const existingId = options.id && !fresh ? await runtime.findRunId(name, options.id) ?? options.id : undefined
     const existing = existingId ? await runtime.backend.getWorkflowRun({ workflowRunId: existingId }) : null
     if (existing?.workflowName === name) return { workflowRun: existing }
     const runOptions = options.id || startAt !== undefined
@@ -768,7 +770,7 @@ export async function getOpenWorkflowRun<TPayload = unknown, TResult = unknown>(
   return await runWorkflowProviderOperation("openworkflow", "get", async () => {
     const workflowRunId = lookup === "provider-id" ? id : await runtime.findRunId(name, id) ?? id
     const run = await runtime.backend.getWorkflowRun({ workflowRunId })
-    if (!run || run.workflowName !== name) return { driver: "openworkflow" as const, id, status: "unknown" as const }
+    if (!run || run.workflowName !== name) return { driver: "openworkflow" as const, id, name, status: "unknown" as const }
     // SAFETY: The caller's Workflow Definition supplies the payload and result types retained by this provider run.
     const serialized = serializeOpenWorkflowRun(run, name) as WorkflowRun<TPayload, TResult>
     return { ...serialized, steps: toWorkflowRunSteps(await listOpenWorkflowStepAttempts(runtime.backend, run.id)) }
@@ -792,9 +794,21 @@ const openWorkflowListStatuses: Readonly<Record<NonNullable<WorkflowDriverListOp
   waiting: "running",
 }
 
+function isOpenWorkflowCursor(cursor: string): boolean {
+  try {
+    const parsed: unknown = JSON.parse(Buffer.from(cursor, "base64").toString("utf8"))
+    return typeof parsed === "object" && parsed !== null && "id" in parsed && typeof parsed.id === "string"
+      && "createdAt" in parsed && !Number.isNaN(new Date(String(parsed.createdAt)).getTime())
+  }
+  catch {
+    return false
+  }
+}
+
 export async function listOpenWorkflowRunPage(config: ResolvedWorkflowOptions, name: string, { cursor, limit, status }: WorkflowDriverListOptions): Promise<WorkflowRunList> {
   const nativeStatus = status === undefined ? undefined : openWorkflowListStatuses[status]
   if (status !== undefined && nativeStatus === undefined) return { runs: [] }
+  if (cursor !== undefined && !isOpenWorkflowCursor(cursor)) throw workflowErrorDiagnostics.WORKFLOW_LIST_OPTIONS_INVALID({ option: "cursor", value: JSON.stringify(cursor) })
   const runtime = await getOpenWorkflowRuntime(config)
   const page = await runWorkflowProviderOperation("openworkflow", "list-runs", async () => await runtime.backend.listWorkflowRuns({
     ...(cursor === undefined ? {} : { after: cursor }),
@@ -842,8 +856,8 @@ export async function sendOpenWorkflowEvent(config: ResolvedWorkflowOptions, nam
     if (terminalOpenWorkflowStatuses.has(normalizeOpenWorkflowStatus(run.status))) return false
     const data = toOpenWorkflowEventData(event)
     const send = async () => {
-      const results = await Promise.all([event.type, undefined].map(async type => await runtime.client.sendSignal({ data, signal: openWorkflowEventSignal(run.id, type) })))
-      return results.some(({ workflowRunIds }) => workflowRunIds.includes(run.id))
+      const { workflowRunIds } = await runtime.client.sendSignal({ data, signal: openWorkflowEventSignal(run.id, event.type) })
+      return workflowRunIds.includes(run.id)
     }
     if (await send()) return true
     const inbox = runtime.events()
@@ -856,15 +870,18 @@ export async function sendOpenWorkflowEvent(config: ResolvedWorkflowOptions, nam
 
 /**
  * Runs the Workflow again with the stored payload. OpenWorkflow cannot reset a run, so this cancels the run when it
- * is live and starts a new one. The new run has a new ID, which the returned run carries, and the old run stays as it
- * ended. A custom ID cannot move, because OpenWorkflow returns the first run for a repeated key.
+ * is live and starts a new one. The old run gives its key to a retired key, and the new run takes the ID that the
+ * caller used. So `get()`, `sendEvent()` and `cancel()` with that ID reach the new run, and the old run stays as it ended.
  */
 export async function restartOpenWorkflowRun(config: ResolvedWorkflowOptions, name: string, id: string): Promise<WorkflowRun> {
   const current = await cancelOpenWorkflowRun(config, name, id)
   if (current.status === "unknown") throw workflowErrorDiagnostics.WORKFLOW_RUN_NOT_FOUND({ run: id })
   const definition = await loadWorkflowDefinition(name)
   if (!definition) throw createWorkflowError({ code: "WORKFLOW_DEFINITION_NOT_FOUND", details: { name } })
-  return await runOpenWorkflow(config, name, current.payload, definition, {})
+  const runtime = await getOpenWorkflowRuntime(config)
+  const oldRunId = await runtime.findRunId(name, current.id) ?? current.id
+  await runWorkflowProviderOperation("openworkflow", "restart", async () => await runtime.retireRunKey(name, oldRunId, `${current.id}~restarted:${oldRunId}`))
+  return await runOpenWorkflow(config, name, current.payload, definition, { id: current.id }, undefined, undefined, true)
 }
 
 export async function resetOpenWorkflowRuntime(): Promise<void> {

@@ -119,14 +119,17 @@ it("rejects an event for a run that ended", async () => {
   expect(error).toMatchObject({ code: "WORKFLOW_EVENT_NOT_WAITING" })
 })
 
-it("restarts a run as a new run with the stored input", async () => {
+it("restarts a run as a new run with the stored input, and the same id reaches the new run", async () => {
   const first = await unwrap(useWorkflow("approval").start({ order: 4 }))
   await tick()
   const restarted = await unwrap(useWorkflow("approval").restart(first.id))
 
-  expect(restarted.id).not.toBe(first.id)
+  expect(restarted.id).toBe(first.id)
   expect(restarted.payload).toEqual({ order: 4 })
-  expect(await unwrap(useWorkflow("approval").get(first.id))).toMatchObject({ status: "cancelled" })
+  expect(await unwrap(useWorkflow("approval").get(first.id))).toMatchObject({ status: "queued" })
+  await unwrap(useWorkflow("approval").sendEvent(first.id, { type: "approved", payload: { by: "ana" } }))
+  await tick(2)
+  expect(await unwrap(useWorkflow("approval").get(first.id))).toMatchObject({ result: { order: 4 }, status: "completed" })
 })
 
 it("does not pause or resume", async () => {

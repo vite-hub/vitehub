@@ -342,7 +342,7 @@ async function readStatus(runtime: VercelWorkflowRuntime, run: VercelRun): Promi
 }
 
 function unknownRun(target: WorkflowDriverTarget): WorkflowRun {
-  return { driver: "vercel", id: target.id, status: "unknown" }
+  return { driver: "vercel", id: target.id, name: target.name, status: "unknown" }
 }
 
 async function inspectRun(runtime: VercelWorkflowRuntime, workflowId: string, target: WorkflowDriverTarget): Promise<WorkflowRun> {
@@ -371,6 +371,7 @@ async function describeRun(runtime: VercelWorkflowRuntime, run: VercelRun, targe
     driver: "vercel",
     id: target.id,
     metadata: { workflow: target.name },
+    name: target.name,
     ...(status === "completed" ? { result } : {}),
     status,
     steps,
@@ -506,10 +507,10 @@ export function createVercelDriver(workflowId: string, onDispatch?: () => void):
         const existing = await startCustomIdRun(runtime, workflowId, request, input)
         // SAFETY: The run of this custom ID belongs to this Workflow, so it has its payload type.
         if (existing) return existing as WorkflowRun<TPayload>
-        return { driver: "vercel", id: request.id, metadata: { workflow: name }, payload, status: "queued" }
+        return { driver: "vercel", id: request.id, metadata: { workflow: name }, name, payload, status: "queued" }
       }
       const id = await runWorkflowProviderOperation("vercel", "start", async () => normalizeRunId((await runtime.start({ workflowId }, [input])).runId))
-      return { driver: "vercel", id, metadata: { workflow: name }, payload, status: "queued" }
+      return { driver: "vercel", id, metadata: { workflow: name }, name, payload, status: "queued" }
     },
     startBatch: async requests => await startEachWorkflowRun(driver, requests),
     get: async target => await inspectRun(await getVercelWorkflowRuntime(), workflowId, target),

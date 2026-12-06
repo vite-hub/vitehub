@@ -16,7 +16,7 @@ import type { WorkflowCapabilities, WorkflowDefinition, WorkflowDriver, Workflow
  *   `capabilities` is `false`.
  */
 export interface WorkflowRuntimeDriver {
-  /** The configured driver. Runs report it as `provider`, also when the host runs them inline. */
+  /** The configured driver. Runs report it as `driver`, also when the host runs them inline. */
   readonly provider: WorkflowDriver
   readonly capabilities: WorkflowCapabilities
   /** Creates one run. When a run with `request.id` exists, returns it and starts nothing. */

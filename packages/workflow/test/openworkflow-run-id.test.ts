@@ -75,7 +75,7 @@ it("reports unknown for an id of another Workflow", async () => {
   })
   await unwrap(useWorkflow("refund").start(undefined, { id: "shared-1" }))
 
-  await expect(unwrap(useWorkflow("checkout").get("shared-1"))).resolves.toEqual({ id: "shared-1", driver: "openworkflow", status: "unknown" })
+  await expect(unwrap(useWorkflow("checkout").get("shared-1"))).resolves.toEqual({ id: "shared-1", driver: "openworkflow", name: "checkout", status: "unknown" })
 })
 
 it("reuses a provider-assigned run id without redirecting inspection or cancellation", async () => {

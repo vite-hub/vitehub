@@ -77,7 +77,7 @@ it("returns the finished run when it finishes before terminate() reaches it", as
 it("reports a missing run as unknown, as the other providers do", async () => {
   const { terminate } = cloudflareBinding({})
 
-  await expect(unwrap(cancelWorkflow("checkout", "missing"))).resolves.toEqual({ id: "missing", driver: "cloudflare", status: "unknown" })
+  await expect(unwrap(cancelWorkflow("checkout", "missing"))).resolves.toEqual({ id: "missing", driver: "cloudflare", name: "checkout", status: "unknown" })
   expect(terminate).not.toHaveBeenCalled()
 })
 

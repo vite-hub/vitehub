@@ -12,6 +12,7 @@ export interface ConformanceCapabilities {
   concurrency: boolean
   customId: boolean
   list: boolean
+  validatesCursor?: boolean
   pause: boolean
   restart: boolean
   observeWaiting: boolean

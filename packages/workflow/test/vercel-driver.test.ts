@@ -120,7 +120,7 @@ it("reads, sends an event to and cancels a run by its custom ID", async () => {
 it("reports a custom ID that no run has as unknown", async () => {
   install()
 
-  expect(await unwrap(useWorkflow("onboard").get("order-404"))).toEqual({ id: "order-404", driver: "vercel", status: "unknown" })
+  expect(await unwrap(useWorkflow("onboard").get("order-404"))).toEqual({ id: "order-404", driver: "vercel", name: "onboard", status: "unknown" })
   expect(await useWorkflow("onboard").sendEvent("order-404", { type: "approved" })).toMatchObject([{ code: "WORKFLOW_RUN_NOT_FOUND" }, undefined])
 })
 
@@ -149,7 +149,7 @@ it.each([
 it("reports a run of another Workflow as unknown", async () => {
   install({ "wrun_1": { events: [], status: "running", workflowName: "workflow//./other//OtherNative" } })
 
-  expect(await unwrap(useWorkflow("onboard").get("wrun_1"))).toEqual({ id: "wrun_1", driver: "vercel", status: "unknown" })
+  expect(await unwrap(useWorkflow("onboard").get("wrun_1"))).toEqual({ id: "wrun_1", driver: "vercel", name: "onboard", status: "unknown" })
 })
 
 it("cancels a running run and returns an ended run as it is", async () => {

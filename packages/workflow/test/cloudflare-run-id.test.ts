@@ -87,7 +87,7 @@ it("inspects an existing cron-generated instance id", async () => {
 
 it("reports a missing instance as unknown after querying the binding", async () => {
   const binding = cloudflareBinding("checkout")
-  await expect(unwrap(getRun("checkout", "checkout:1042"))).resolves.toEqual({ id: "checkout:1042", driver: "cloudflare", status: "unknown" })
+  await expect(unwrap(getRun("checkout", "checkout:1042"))).resolves.toEqual({ id: "checkout:1042", driver: "cloudflare", name: "checkout", status: "unknown" })
   expect(binding.get).toHaveBeenCalledWith("checkout:1042")
 })
 

@@ -270,6 +270,10 @@ export const workflowErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ value }: { value: string }) => `\`workflow.provider\` is ${value}. ViteHub renamed this key to \`driver\`, and it does not read \`provider\`, so Workflow would not use the driver you chose.`,
       fix: ({ value }: { value: string }) => `Set \`workflow: { driver: ${value} }\`.`,
     },
+    WORKFLOW_EVENT_INVALID: {
+      why: ({ type }: { type: string }) => `[vitehub] \`sendEvent()\` needs an event with a \`type\` that is a non-empty string, but it got ${type}.`,
+      fix: "Pass `{ type, payload }` with the `type` that `step.waitForEvent()` waits for. Without a `type` option, a wait uses its step name as the type.",
+    },
     WORKFLOW_EVENT_NOT_WAITING: {
       why: ({ run }: { run: string }) => `[vitehub] The run ${JSON.stringify(run)} ended, so it cannot receive the event.`,
       fix: "Send events only to a run that has not ended. Read the run with `get(id)` first when you do not know its status.",

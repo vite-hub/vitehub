@@ -23,8 +23,8 @@ export interface OpenWorkflowEventInbox {
   discard: (run: string, id: string) => Promise<void>
   /** Stores the event JSON of `run`. Returns the ID of the stored event. */
   put: (run: string, type: string, data: string) => Promise<string>
-  /** Removes the oldest event of `run` with this type (any type when `type` is `undefined`). Returns its JSON. */
-  take: (run: string, type: string | undefined) => Promise<string | null>
+  /** Removes the oldest event of `run` with this type. Returns its JSON. */
+  take: (run: string, type: string) => Promise<string | null>
 }
 
 function readColumn(row: unknown, column: string): unknown {
@@ -60,8 +60,8 @@ function createSqliteInbox(db: SqliteConnection, namespaceId: string): OpenWorkf
     },
     take: async (run, type) => {
       prepare()
-      return readData(db.prepare(`DELETE FROM "${table}" WHERE "id" = (SELECT "id" FROM "${table}" WHERE "namespace_id" = ? AND "workflow_run_id" = ? AND (? IS NULL OR "type" = ?) ORDER BY "id" LIMIT 1) RETURNING "data"`)
-        .get(namespaceId, run, type ?? null, type ?? null))
+      return readData(db.prepare(`DELETE FROM "${table}" WHERE "id" = (SELECT "id" FROM "${table}" WHERE "namespace_id" = ? AND "workflow_run_id" = ? AND "type" = ? ORDER BY "id" LIMIT 1) RETURNING "data"`)
+        .get(namespaceId, run, type))
     },
   }
 }
@@ -90,7 +90,7 @@ function createPostgresInbox(sql: PostgresConnection, namespaceId: string, schem
     },
     take: async (run, type) => {
       await prepare()
-      const [row] = await sql`DELETE FROM ${events()}.${eventTable()} WHERE "id" = (SELECT "id" FROM ${events()}.${eventTable()} WHERE "namespace_id" = ${namespaceId} AND "workflow_run_id" = ${run} AND (${type ?? null}::text IS NULL OR "type" = ${type ?? null}) ORDER BY "id" LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING "data"`
+      const [row] = await sql`DELETE FROM ${events()}.${eventTable()} WHERE "id" = (SELECT "id" FROM ${events()}.${eventTable()} WHERE "namespace_id" = ${namespaceId} AND "workflow_run_id" = ${run} AND "type" = ${type} ORDER BY "id" LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING "data"`
       return readData(row)
     },
   }

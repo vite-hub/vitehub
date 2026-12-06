@@ -15,6 +15,7 @@ const host: ConformanceHost = {
     concurrency: true,
     customId: true,
     list: true,
+    validatesCursor: true,
     observeQueued: true,
     observeWaiting: true,
     pause: true,

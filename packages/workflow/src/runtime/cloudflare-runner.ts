@@ -112,8 +112,7 @@ function wrapCloudflareWorkflowStep(
     sleepUntil: async (name: string, date: Date) => date.getTime() > Date.now() && step.sleepUntil ? await step.sleepUntil(name, date) : await sleep(name, 0),
     ...(step.waitForEvent
       ? {
-          async waitForEvent(name: string, { timeout, type }: { timeout?: number, type?: string }) {
-            if (!type) throw workflowErrorDiagnostics.WORKFLOW_STEP_INVALID({ method: "waitForEvent", reason: "needs `type` on Cloudflare, because Cloudflare matches each event to a wait by its type." })
+          async waitForEvent(name: string, { timeout, type = name }: { timeout?: number, type?: string }) {
             try {
               const event = await step.waitForEvent!(name, { timeout: timeout ?? maxWaitMilliseconds, type })
               return { payload: event.payload, timestamp: new Date(event.timestamp ?? Date.now()), type: event.type ?? type }

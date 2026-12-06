@@ -10,11 +10,10 @@
  */
 import { createHook, getWorkflowMetadata, sleep } from "workflow"
 
-import { workflowErrorDiagnostics } from "../error-diagnostics.ts"
 import { vercelEventToken } from "../integrations/vercel.ts"
-import { parseWorkflowDuration } from "./duration.ts"
+import { createWorkflowStep } from "./execute.ts"
 
-import type { WorkflowDuration, WorkflowEvent, WorkflowJson, WorkflowRunEvent, WorkflowStep, WorkflowStepContext, WorkflowStepOptions, WorkflowWaitForEventOptions } from "../types.ts"
+import type { WorkflowEvent, WorkflowRunEvent, WorkflowStep, WorkflowStepContext, WorkflowStepOptions } from "../types.ts"
 
 export { vercelEventToken }
 
@@ -51,12 +50,6 @@ export function compiledStep(run: VercelStepFunction, captured: Record<string, u
   return callback
 }
 
-function toMilliseconds(name: string, value: WorkflowDuration): number {
-  const milliseconds = parseWorkflowDuration(value)
-  if (milliseconds !== undefined) return milliseconds
-  throw workflowErrorDiagnostics.WORKFLOW_SLEEP_DURATION_INVALID({ name, value: JSON.stringify(value) })
-}
-
 function createEventInbox(runId: string) {
   const hook = createHook<WorkflowEvent>({ token: vercelEventToken(runId) })
   const received: WorkflowEvent[] = []
@@ -75,12 +68,12 @@ function createEventInbox(runId: string) {
     }
   })()
 
-  return async (name: string, options: WorkflowWaitForEventOptions = {}): Promise<WorkflowEvent | null> => {
+  return async (_name: string, { timeout, type }: { timeout?: number, type?: string }): Promise<WorkflowEvent | null> => {
     let timedOut: Promise<boolean> | undefined
     for (;;) {
-      const index = received.findIndex(event => options.type === undefined || event.type === options.type)
+      const index = received.findIndex(event => event.type === type)
       if (index !== -1) return received.splice(index, 1)[0] ?? null
-      if (options.timeout !== undefined) timedOut ??= sleep(toMilliseconds(name, options.timeout)).then(() => true)
+      if (timeout !== undefined) timedOut ??= sleep(timeout).then(() => true)
       const next = arrival.then(() => false)
       if (await (timedOut ? Promise.race([next, timedOut]) : next)) return null
     }
@@ -88,25 +81,25 @@ function createEventInbox(runId: string) {
 }
 
 function createVercelStep(runId: string): WorkflowStep {
-  const waitForEvent = createEventInbox(runId)
-
-  async function stepDo<T>(name: string, ...args: [run: (context: WorkflowStepContext) => T | Promise<T>] | [options: WorkflowStepOptions, run: (context: WorkflowStepContext) => T | Promise<T>]): Promise<WorkflowJson<Awaited<T>>> {
-    const [options, run] = args.length === 1 ? [undefined, args[0]] : args
-    const compiled = compiledSteps.get(run)
-    if (!compiled) {
-      throw new Error(`[vitehub] step.do(${JSON.stringify(name)}) got a callback that the build did not compile. On Vercel, call step.do() in the body of run() and write the callback there.`)
-    }
-    // SAFETY: The generated step function returns the result of the callback that the build compiled for this call.
-    return await compiled.run({ captured: compiled.captured, name, ...(options === undefined ? {} : { options }) }) as WorkflowJson<Awaited<T>>
-  }
-
-  return {
-    do: stepDo,
-    sleep: async (name, duration) => await sleep(toMilliseconds(name, duration)),
+  let compiled: { captured: Record<string, unknown>, run: VercelStepFunction } | undefined
+  const shared = createWorkflowStep({
+    do: async (name, options) => {
+      const step = compiled
+      if (!step) throw new Error(`[vitehub] step.do(${JSON.stringify(name)}) got a callback that the build did not compile. On Vercel, call step.do() in the body of run() and write the callback there.`)
+      // SAFETY: The generated step function returns the result of the callback that the build compiled for this call.
+      return await step.run({ captured: step.captured, name, options }) as never
+    },
+    sleep: async (_name, milliseconds) => await sleep(milliseconds),
     sleepUntil: async (_name, date) => await sleep(date),
-    // SAFETY: The payload type is the caller's claim about what `sendEvent()` sends, as on every host.
-    waitForEvent: waitForEvent as WorkflowStep["waitForEvent"],
+    waitForEvent: createEventInbox(runId),
+  }, { provider: "vercel" })
+  const stepDo: WorkflowStep["do"] = async (name: string, ...args: [unknown] | [unknown, unknown]) => {
+    const callback = args.at(-1)
+    compiled = typeof callback === "function" ? compiledSteps.get(callback) : undefined
+    // SAFETY: The arguments follow one of the overloads of `WorkflowStep.do`.
+    return await (shared.do as (name: string, ...args: unknown[]) => Promise<never>)(name, ...args)
   }
+  return { ...shared, do: stepDo }
 }
 
 /** Reads the run of a generated `"use workflow"` function and makes its `run(event, step)` arguments. */

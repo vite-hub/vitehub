@@ -188,6 +188,30 @@ export function defineConformanceSuite(host: ConformanceHost): void {
         expect(run).toMatchObject({ status: "completed", result: { by: null, timedOut: true } })
       }, TEST_TIMEOUT)
 
+      it("matches an untyped wait to the event whose type is the step name", async () => {
+        const handle = host.workflow("untypedWaiter")
+        const run = await started(handle)
+        await sendWhenWaiting(handle, run.id, { type: "approval", payload: { by: "maxi" } })
+        const result = await host.waitFor("untypedWaiter", run.id, done, WAIT_MS)
+        expect(result).toMatchObject({ status: "completed", result: { by: "maxi", timedOut: false } })
+      }, TEST_TIMEOUT)
+
+      it("does not resolve an untyped wait with an event of another type", async () => {
+        const handle = host.workflow("untypedWaiterTimeout")
+        const run = await started(handle)
+        await sendWhenWaiting(handle, run.id, { type: "other", payload: { by: "wrong" } })
+        const result = await host.waitFor("untypedWaiterTimeout", run.id, done, WAIT_MS)
+        expect(result).toMatchObject({ status: "completed", result: { by: null, timedOut: true } })
+      }, TEST_TIMEOUT)
+
+      it.each([["first", "second"], ["second", "first"]])("resolves two parallel waits when the events come as %s then %s", async (...order) => {
+        const handle = host.workflow("parallelWaiter")
+        const run = await started(handle)
+        for (const type of order) await sendWhenWaiting(handle, run.id, { type, payload: { by: type } })
+        const result = await host.waitFor("parallelWaiter", run.id, done, WAIT_MS)
+        expect(result).toMatchObject({ status: "completed", result: { first: "first", second: "second" } })
+      }, TEST_TIMEOUT)
+
       it("keeps an event that arrives before the run waits", async () => {
         const handle = host.workflow("earlyWaiter")
         const run = await started(handle)
@@ -239,7 +263,8 @@ export function defineConformanceSuite(host: ConformanceHost): void {
           return
         }
         expect(error).toBeUndefined()
-        const result = await host.waitFor("counted", restarted?.id ?? first.id, done, WAIT_MS)
+        expect(restarted?.id).toBe(first.id)
+        const result = await host.waitFor("counted", first.id, done, WAIT_MS)
         expect(result).toMatchObject({ status: "completed", result: "counted" })
         expect(probe.stepRuns.count).toBe(2)
       }, TEST_TIMEOUT)
@@ -294,6 +319,11 @@ export function defineConformanceSuite(host: ConformanceHost): void {
         expect(error).toBeUndefined()
         expect(page?.runs.map(run => run.id)).toContain(id)
       }, TEST_TIMEOUT)
+
+      it.runIf(capabilities.list && capabilities.validatesCursor)("rejects a cursor that the host did not issue", async () => {
+        const [error] = await host.workflow("memo").list({ cursor: "not-a-cursor" })
+        expect(error?.code).toBe("WORKFLOW_LIST_OPTIONS_INVALID")
+      })
 
       it("rejects an invalid limit", async () => {
         const [error] = await host.workflow("memo").list({ limit: 0 })

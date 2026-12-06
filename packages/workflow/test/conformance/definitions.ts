@@ -209,6 +209,30 @@ export function definitions() {
         return { by: approval?.payload.by ?? null, timedOut: approval === null }
       },
     }),
+    untypedWaiter: defineWorkflow({
+      schema: anyPayload,
+      async run(_event, step) {
+        const approval = await step.waitForEvent<{ by: string }>("approval", { timeout: "10 seconds" })
+        return { by: approval?.payload.by ?? null, timedOut: approval === null }
+      },
+    }),
+    untypedWaiterTimeout: defineWorkflow({
+      schema: anyPayload,
+      async run(_event, step) {
+        const approval = await step.waitForEvent<{ by: string }>("approval", { timeout: "3 seconds" })
+        return { by: approval?.payload.by ?? null, timedOut: approval === null }
+      },
+    }),
+    parallelWaiter: defineWorkflow({
+      schema: anyPayload,
+      async run(_event, step) {
+        const [first, second] = await Promise.all([
+          step.waitForEvent<{ by: string }>("first wait", { type: "first", timeout: "20 seconds" }),
+          step.waitForEvent<{ by: string }>("second wait", { type: "second", timeout: "20 seconds" }),
+        ])
+        return { first: first?.payload.by ?? null, second: second?.payload.by ?? null }
+      },
+    }),
     earlyWaiter: defineWorkflow({
       schema: anyPayload,
       async run(_event, step) {

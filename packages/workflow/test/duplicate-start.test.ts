@@ -55,6 +55,7 @@ describe("a second start with the id of an existing run", () => {
 
     await expect(unwrap(useWorkflow("checkout").start({ order: 3 }, { id: "checkout-3" }))).resolves.toEqual({
       id: "checkout-3",
+      name: "checkout",
       payload: { order: 3 },
       driver: "cloudflare",
       status: "queued",

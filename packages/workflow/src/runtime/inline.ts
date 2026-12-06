@@ -34,7 +34,7 @@ const finished: ReadonlySet<WorkflowRunStatus> = new Set(["cancelled", "complete
 
 interface EventWaiter {
   deliver: (event: WorkflowEvent) => void
-  type?: string
+  type: string
 }
 
 interface InlineRun {
@@ -58,7 +58,7 @@ interface InlineRun {
   startAt?: number
   startedAt?: Date
   status: WorkflowRunStatus
-  waiter?: EventWaiter
+  waiters: EventWaiter[]
 }
 
 const runs = new Map<string, InlineRun>()
@@ -101,6 +101,7 @@ function findRun(name: string, id: string): InlineRun | undefined {
 function listRuns(provider: WorkflowDriver, name: string, { cursor, limit, status }: WorkflowDriverListOptions): WorkflowRunList {
   pruneRuns()
   const before = cursor === undefined ? Number.POSITIVE_INFINITY : Number(cursor)
+  if (Number.isNaN(before)) throw workflowErrorDiagnostics.WORKFLOW_LIST_OPTIONS_INVALID({ option: "cursor", value: JSON.stringify(cursor) })
   const matches = [...runs.values()]
     .filter(run => run.name === name && run.order < before)
     .map(run => ({ order: run.order, run: toRun(run, provider) }))
@@ -154,12 +155,12 @@ function cancelReason(): Error {
   return error
 }
 
-function takeBufferedEvent(run: InlineRun, type: string | undefined): WorkflowEvent | undefined {
-  const index = run.events.findIndex(event => type === undefined || event.type === type)
+function takeBufferedEvent(run: InlineRun, type: string): WorkflowEvent | undefined {
+  const index = run.events.findIndex(event => event.type === type)
   return index === -1 ? undefined : run.events.splice(index, 1)[0]
 }
 
-async function waitForEvent(run: InlineRun, type: string | undefined, timeout: number | undefined, signal: AbortSignal): Promise<WorkflowEvent | null> {
+async function waitForEvent(run: InlineRun, type: string, timeout: number | undefined, signal: AbortSignal): Promise<WorkflowEvent | null> {
   const buffered = takeBufferedEvent(run, type)
   if (buffered) return buffered
   signal.throwIfAborted()
@@ -168,7 +169,8 @@ async function waitForEvent(run: InlineRun, type: string | undefined, timeout: n
     const done = () => {
       timer.abort()
       signal.removeEventListener("abort", abort)
-      if (run.waiter === waiter) run.waiter = undefined
+      const index = run.waiters.indexOf(waiter)
+      if (index !== -1) run.waiters.splice(index, 1)
     }
     const abort = () => {
       done()
@@ -179,9 +181,9 @@ async function waitForEvent(run: InlineRun, type: string | undefined, timeout: n
         done()
         resolve(event)
       },
-      ...(type === undefined ? {} : { type }),
+      type,
     }
-    run.waiter = waiter
+    run.waiters.push(waiter)
     signal.addEventListener("abort", abort, { once: true })
     if (timeout !== undefined) {
       void waitInMemory(timeout, timer.signal).then(() => {
@@ -235,7 +237,7 @@ function createInlineStep(run: InlineRun, generation: number, signal: AbortSigna
         return null
       }))
     },
-    waitForEvent: async (name, options) => await once(name, async () => await waiting(() => waitForEvent(run, options.type, options.timeout, signal))),
+    waitForEvent: async (name, { timeout, type = name }) => await once(name, async () => await waiting(() => waitForEvent(run, type, timeout, signal))),
   }
 }
 
@@ -275,7 +277,7 @@ function execute(run: InlineRun, provider: WorkflowDriver): void {
     if (!live()) return
     run.completedAt = new Date()
     run.expiresAt = Date.now() + finishedRunTtl
-    run.waiter = undefined
+    run.waiters = []
   })
   resolveWaitUntil(run.runtimeEvent)?.(promise)
 }
@@ -333,6 +335,7 @@ export function createInlineWorkflowDriver(provider: WorkflowDriver): WorkflowRu
         runtimeEvent: request.runtimeEvent,
         ...(request.startAt === undefined ? {} : { startAt: request.startAt }),
         status: "queued",
+        waiters: [],
       }
       runs.set(runKey(run.name, run.id), run)
       resolveDispatchObserver(request.runtimeEvent)?.()
@@ -353,8 +356,8 @@ export function createInlineWorkflowDriver(provider: WorkflowDriver): WorkflowRu
         throw workflowErrorDiagnostics.WORKFLOW_RUN_NOT_FOUND({ run: target.id })
       }
       if (finished.has(run.status)) throw workflowErrorDiagnostics.WORKFLOW_EVENT_NOT_WAITING({ run: target.id })
-      const waiter = run.waiter
-      if (waiter && (waiter.type === undefined || waiter.type === event.type)) waiter.deliver(event)
+      const waiter = run.waiters.find(({ type }) => type === event.type)
+      if (waiter) waiter.deliver(event)
       else run.events.push(event)
     },
     async cancel(target) {
@@ -368,7 +371,7 @@ export function createInlineWorkflowDriver(provider: WorkflowDriver): WorkflowRu
       run.status = "cancelled"
       run.completedAt = new Date()
       run.expiresAt = Date.now() + finishedRunTtl
-      run.waiter = undefined
+      run.waiters = []
       return toRun(run, provider)
     },
     async pause(target) {
@@ -390,7 +393,7 @@ export function createInlineWorkflowDriver(provider: WorkflowDriver): WorkflowRu
       wake(run)
       run.memo = new Map()
       run.events = []
-      run.waiter = undefined
+      run.waiters = []
       run.createdAt = new Date()
       run.order = nextOrder++
       for (const key of ["completedAt", "error", "expiresAt", "result", "startAt", "startedAt"] as const) delete run[key]

@@ -119,7 +119,7 @@ function hasUnknownWorkflowAcknowledgement(error: unknown): boolean {
   return Boolean(details && typeof details === "object" && Reflect.get(details, "acknowledgement") === "unknown")
 }
 
-async function readCloudflareRun(binding: CloudflareWorkflowBinding, id: string): Promise<{ instance?: CloudflareWorkflowInstance, run: WorkflowRun }> {
+async function readCloudflareRun(binding: CloudflareWorkflowBinding, name: string, id: string): Promise<{ instance?: CloudflareWorkflowInstance, run: WorkflowRun }> {
   const instance = await runWorkflowProviderOperation("cloudflare", "get", async () => {
     try {
       return await binding.get(id)
@@ -129,7 +129,7 @@ async function readCloudflareRun(binding: CloudflareWorkflowBinding, id: string)
       throw error
     }
   })
-  if (!instance) return { run: { driver: "cloudflare", id, status: "unknown" } }
+  if (!instance) return { run: { driver: "cloudflare", id, name, status: "unknown" } }
   const metadata = await runWorkflowProviderOperation("cloudflare", "status", () => instance.status())
   const status = normalizeCloudflareStatus(metadata)
   return {
@@ -139,6 +139,7 @@ async function readCloudflareRun(binding: CloudflareWorkflowBinding, id: string)
       driver: "cloudflare",
       id,
       metadata,
+      name,
       ...(status === "completed" ? { result: cloudflareRunResult(metadata) } : {}),
       status,
     },
@@ -151,11 +152,12 @@ type CloudflareInstanceOperation = "cancel" | "pause" | "restart" | "resume" | "
 
 async function operateCloudflareRun(
   binding: CloudflareWorkflowBinding,
+  name: string,
   id: string,
   operation: CloudflareInstanceOperation,
   act: (instance: CloudflareWorkflowInstance, status: WorkflowRunStatus) => (() => Promise<void>) | undefined,
 ): Promise<WorkflowRun> {
-  const { instance, run } = await readCloudflareRun(binding, id)
+  const { instance, run } = await readCloudflareRun(binding, name, id)
   if (!instance || run.status === "unknown") {
     if (operation === "cancel") return run
     throw workflowErrorDiagnostics.WORKFLOW_RUN_NOT_FOUND({ run: id })
@@ -166,19 +168,19 @@ async function operateCloudflareRun(
     await runWorkflowProviderOperation("cloudflare", operation, call)
   }
   catch (error) {
-    const latest = await readCloudflareRun(binding, id).catch(() => undefined)
+    const latest = await readCloudflareRun(binding, name, id).catch(() => undefined)
     if (latest && finishedRunStatuses.has(latest.run.status)) return latest.run
     throw error
   }
-  return (await readCloudflareRun(binding, id)).run
+  return (await readCloudflareRun(binding, name, id)).run
 }
 
-async function cancelCloudflareRun(binding: CloudflareWorkflowBinding, id: string): Promise<WorkflowRun> {
-  return await operateCloudflareRun(binding, id, "cancel", (instance, status) => finishedRunStatuses.has(status) ? undefined : () => instance.terminate())
+async function cancelCloudflareRun(binding: CloudflareWorkflowBinding, name: string, id: string): Promise<WorkflowRun> {
+  return await operateCloudflareRun(binding, name, id, "cancel", (instance, status) => finishedRunStatuses.has(status) ? undefined : () => instance.terminate())
 }
 
-async function sendCloudflareEvent(binding: CloudflareWorkflowBinding, id: string, event: WorkflowEvent): Promise<void> {
-  const { instance, run } = await readCloudflareRun(binding, id)
+async function sendCloudflareEvent(binding: CloudflareWorkflowBinding, name: string, id: string, event: WorkflowEvent): Promise<void> {
+  const { instance, run } = await readCloudflareRun(binding, name, id)
   if (!instance || run.status === "unknown") throw workflowErrorDiagnostics.WORKFLOW_RUN_NOT_FOUND({ run: id })
   if (finishedRunStatuses.has(run.status)) throw workflowErrorDiagnostics.WORKFLOW_EVENT_NOT_WAITING({ run: id })
   await runWorkflowProviderOperation("cloudflare", "send-event", () => instance.sendEvent({ payload: event.payload, type: event.type }))
@@ -214,23 +216,23 @@ async function createCloudflareRuns<TPayload>(binding: CloudflareWorkflowBinding
       throw retryError
     }
   })
-  return await Promise.all(requests.map(async ({ id, payload }) => created.has(id)
-    ? { driver: "cloudflare", id, payload, status: "queued" } satisfies WorkflowRun<TPayload>
+  return await Promise.all(requests.map(async ({ id, name, payload }) => created.has(id)
+    ? { driver: "cloudflare", id, name, payload, status: "queued" } satisfies WorkflowRun<TPayload>
     // SAFETY: The existing instance belongs to this Workflow, so it has its payload type.
-    : (await readCloudflareRun(binding, id)).run as WorkflowRun<TPayload>))
+    : (await readCloudflareRun(binding, name, id)).run as WorkflowRun<TPayload>))
 }
 
 function createCloudflareDriver(binding: CloudflareWorkflowBinding): WorkflowRuntimeDriver {
   return {
     capabilities: cloudflareCapabilities,
     provider: "cloudflare",
-    cancel: async ({ id }) => await cancelCloudflareRun(binding, id),
-    get: async ({ id }) => (await readCloudflareRun(binding, id)).run,
+    cancel: async ({ id, name }) => await cancelCloudflareRun(binding, name, id),
+    get: async ({ id, name }) => (await readCloudflareRun(binding, name, id)).run,
     list: async () => unsupportedDriverOperation("cloudflare", "list"),
-    pause: async ({ id }) => await operateCloudflareRun(binding, id, "pause", (instance, status) => finishedRunStatuses.has(status) || status === "paused" ? undefined : () => instance.pause()),
-    restart: async ({ id }) => await operateCloudflareRun(binding, id, "restart", instance => () => instance.restart()),
-    resume: async ({ id }) => await operateCloudflareRun(binding, id, "resume", (instance, status) => status === "paused" ? () => instance.resume() : undefined),
-    sendEvent: async ({ id }, event) => await sendCloudflareEvent(binding, id, event),
+    pause: async ({ id, name }) => await operateCloudflareRun(binding, name, id, "pause", (instance, status) => finishedRunStatuses.has(status) || status === "paused" ? undefined : () => instance.pause()),
+    restart: async ({ id, name }) => await operateCloudflareRun(binding, name, id, "restart", instance => () => instance.restart()),
+    resume: async ({ id, name }) => await operateCloudflareRun(binding, name, id, "resume", (instance, status) => status === "paused" ? () => instance.resume() : undefined),
+    sendEvent: async ({ id, name }, event) => await sendCloudflareEvent(binding, name, id, event),
     start: async request => (await createCloudflareRuns(binding, [request]))[0]!,
     startBatch: async requests => await createCloudflareRuns(binding, requests),
   }
@@ -295,12 +297,7 @@ export function getWorkflowRuntimeDriver(
   return createInlineWorkflowDriver(config.driver)
 }
 
-/** The capabilities of the driver of `name`, or the inline ones when the driver cannot be resolved here. */
+/** The capabilities of the driver of `name`. */
 export function getWorkflowCapabilities(config: ResolvedWorkflowOptions, name: string, runtimeEvent: unknown): WorkflowCapabilities {
-  try {
-    return getWorkflowRuntimeDriver(config, name, runtimeEvent).capabilities
-  }
-  catch {
-    return config.driver === "cloudflare" ? cloudflareCapabilities : config.driver === "openworkflow" ? openWorkflowCapabilities : createInlineWorkflowDriver(config.driver).capabilities
-  }
+  return getWorkflowRuntimeDriver(config, name, runtimeEvent).capabilities
 }

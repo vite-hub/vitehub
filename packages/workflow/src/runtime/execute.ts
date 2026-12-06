@@ -242,7 +242,7 @@ export function createWorkflowStep(provider: WorkflowProviderStep, context: Pick
       if (options.type !== undefined && (typeof options.type !== "string" || !options.type)) throw invalidStep("waitForEvent", "needs `type` to be a non-empty string.")
       const timeout = options.timeout === undefined ? undefined : toDuration(stepName, options.timeout)
       if (!provider.waitForEvent) throw unsupportedWorkflowOperation(context.provider, "wait-for-event")
-      const event = await provider.waitForEvent(stepName, { ...(options.type ? { type: options.type } : {}), ...(timeout === undefined ? {} : { timeout }) })
+      const event = await provider.waitForEvent(stepName, { type: options.type ?? name, ...(timeout === undefined ? {} : { timeout }) })
       // SAFETY: `TPayload` is the payload type that the caller of `sendEvent()` sends for this event type.
       return event as WorkflowEvent<TPayload> | null
     },

@@ -22,6 +22,7 @@ import type { WorkflowDriverListOptions, WorkflowDriverStartRequest, WorkflowDri
 
 const resultErrorCodes: ReadonlySet<string> = new Set<WorkflowResultErrorCode>([
   "RUNTIME_DURATION_INVALID",
+  "WORKFLOW_EVENT_INVALID",
   "WORKFLOW_EVENT_NOT_WAITING",
   "WORKFLOW_LIST_OPTIONS_INVALID",
   "WORKFLOW_OPERATION_UNSUPPORTED",
@@ -86,11 +87,11 @@ async function prepareStart(
   options: WorkflowStartOptions = {},
   runtimeEvent: unknown,
 ): Promise<WorkflowDriverStartRequest> {
-  const customId = typeof options.id === "string" && options.id !== ""
+  const customId = options.id !== undefined
   if (customId && !driver.capabilities.customId) {
     throw createWorkflowError({ code: "WORKFLOW_RUN_ID_UNSUPPORTED", details: { ...(safeWorkflowName(name) ? { name } : {}), provider: driver.provider } })
   }
-  if (customId && !runIdPattern.test(options.id!)) throw workflowErrorDiagnostics.WORKFLOW_RUN_ID_INVALID({ id: options.id! })
+  if (customId && (typeof options.id !== "string" || !runIdPattern.test(options.id))) throw workflowErrorDiagnostics.WORKFLOW_RUN_ID_INVALID({ id: String(options.id) })
   const startAt = resolveWorkflowStartAt(options.delay)
   if (startAt !== undefined && !driver.capabilities.delay) throw unsupportedWorkflowOperation(driver.provider, "delay")
   return {
@@ -152,13 +153,14 @@ async function operate(name: string, id: string, operation: WorkflowOperation): 
 async function sendEvent(name: string, id: string, event: { payload?: unknown, type: string }): Promise<{ id: string }> {
   const config = getActiveWorkflowConfig()
   await loadRequiredWorkflowDefinition(name)
+  if (typeof event?.type !== "string" || event.type === "") throw workflowErrorDiagnostics.WORKFLOW_EVENT_INVALID({ type: JSON.stringify(event?.type) ?? String(event?.type) })
   const test = getViteHubTestMode()
   if (test) {
     if (getWorkflowTestRun(test, config.driver, name, id).status === "unknown") throw workflowErrorDiagnostics.WORKFLOW_RUN_NOT_FOUND({ run: id })
     return { id }
   }
   const target: WorkflowDriverTarget = { id, name, runtimeEvent: getWorkflowRuntimeEvent() }
-  await getWorkflowRuntimeDriver(config, name, target.runtimeEvent).sendEvent(target, { payload: event?.payload, timestamp: new Date(), type: event?.type })
+  await getWorkflowRuntimeDriver(config, name, target.runtimeEvent).sendEvent(target, { payload: event.payload, timestamp: new Date(), type: event.type })
   return { id }
 }
 
