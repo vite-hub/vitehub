@@ -1,5 +1,8 @@
+import { isRecord } from "@vite-hub/internal/object"
 import { leaseTable } from "@vite-hub/runtime"
 import { sql } from "drizzle-orm"
+
+import { daemonErrors } from "./errors.ts"
 
 import type { LeaseRecord } from "@vite-hub/runtime"
 import type { SQL } from "drizzle-orm"
@@ -17,11 +20,12 @@ const columns = `(name text primary key, state text, holder text, status text no
   restarts integer not null, last_error text, last_error_at bigint, restart_requested_at bigint)`
 
 async function rows(db: DaemonDatabase, statement: SQL): Promise<Record<string, unknown>[]> {
-  if (db.execute) {
-    const result = await db.execute(statement)
-    return Array.isArray(result) ? result : Reflect.get(Object(result), "rows")
+  const result = db.execute ? await db.execute(statement) : await db.all(statement)
+  const records = isRecord(result) ? result.rows : result
+  if (!Array.isArray(records) || !records.every(isRecord)) {
+    throw daemonErrors.DAEMON_DATABASE_RESULT_INVALID()
   }
-  return await db.all(statement) as Record<string, unknown>[]
+  return records
 }
 
 const number = (value: unknown) => value === null || value === undefined ? undefined : Number(value)

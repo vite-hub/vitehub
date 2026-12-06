@@ -110,6 +110,8 @@ Vercel runs a Daemon in a container that stays on, next to the Functions of the 
    - `Dockerfile.vitehub.dockerignore`.
 3. Commit the three files and deploy to production.
 
+The image runs the Vercel bundle on Node.js 24. Select a Node.js 22 or 24 Vercel runtime; Bun bundles cannot run in the generated image. ViteHub declares Docker build arguments for environment-backed `env.public` and `env.define` values that are not marked secret. Set those values in Vercel's project environment. The Dockerfile records only the names, in the build stage, and does not forward server secrets as build arguments.
+
 Run `vitehub prepare` again after you add, remove, or rename a Daemon, or change its `memory` or `shutdownTimeout`. After you remove the last Daemon, set `daemon: true` in `vitehub()` and run `vitehub prepare` to remove the entries, or remove them yourself. A production build compares the files with the Daemons of the app. When they differ, the build fails with [`DAEMON_VERCEL_CONFIG_STALE`](/docs/daemon/diagnostics/daemon_vercel_config_stale). `vitehub inspect output` lists `vercel.json` and `Dockerfile.vitehub`.
 
 Each entry in `daemons` looks like this:

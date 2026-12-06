@@ -61,9 +61,9 @@ function connectionOf(): { controller: BrowserController<CDPClient, PlaywrightBr
   }
 }
 
-const openPage = defineBrowser(async (_input, { browser }) => {
+const openPage = defineBrowser({ handler: async (_input, { browser }) => {
   await browser.open()
-})
+} })
 
 describe("Browser providers per host", () => {
   it("reports the CDP setup diagnostic on a remote-only host without an endpoint", async () => {

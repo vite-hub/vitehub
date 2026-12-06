@@ -28,6 +28,11 @@
       "import": "./dist/cli.js",
       "default": "./dist/cli.js"
     },
+    "./console-operations": {
+      "types": "./dist/console-operations/index.d.ts",
+      "import": "./dist/console-operations/index.js",
+      "default": "./dist/console-operations/index.js"
+    },
     "./console-signature": {
       "types": "./dist/console-signature.d.ts",
       "import": "./dist/console-signature.js",

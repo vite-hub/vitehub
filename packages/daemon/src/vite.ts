@@ -7,6 +7,7 @@ import { discoverDaemons } from "@vite-hub/internal/definition-catalog"
 import { resolveHost } from "@vite-hub/internal/hosting"
 import { relativeDefinitionFile } from "@vite-hub/internal/inspect"
 import { createNitroServerKit } from "@vite-hub/internal/nitro-kit"
+import { isRecord } from "@vite-hub/internal/object"
 
 import { daemonErrors } from "./errors.ts"
 import { daemonMemoryBytes, defaultDaemonShutdownTimeout } from "./index.ts"
@@ -17,6 +18,7 @@ import type { DiscoveredDefinition } from "@vite-hub/internal/definition-catalog
 import type { ViteHubHost } from "@vite-hub/internal/deployment"
 import type { ViteHubInspectionContributor } from "@vite-hub/internal/inspect"
 import type { OperationContributions } from "@vite-hub/internal/operations"
+import type { Nitro } from "nitro/types"
 import type { Plugin, UserConfig } from "vite"
 
 export { discoverDaemons }
@@ -49,6 +51,7 @@ export interface HubDaemonOptions {
   /** The app has a ViteHub Database. Daemons keep their records and Leases in its Default Database. */
   database?: boolean
   imports?: Partial<DaemonImports>
+  vercelBuildArgs?: () => readonly string[]
 }
 
 /** A discovered Daemon with the options that the build reads from its file. */
@@ -110,15 +113,22 @@ export function renderDaemonPlugin(daemons: readonly DiscoveredDefinition[], imp
   ].join("\n")
 }
 
-function checkVercelBuild(projectRoot: string, daemons: readonly DiscoveredDaemon[], database: boolean): void {
+function checkVercelBuild(projectRoot: string, daemons: readonly DiscoveredDaemon[], options: HubDaemonOptions): void {
   const files = daemons.map(daemon => relative(projectRoot, daemon.handler)).join(", ")
-  if (!database) throw daemonErrors.DAEMON_VERCEL_DATABASE_REQUIRED({ files })
+  if (!options.database) throw daemonErrors.DAEMON_VERCEL_DATABASE_REQUIRED({ files })
   if (process.env.VERCEL_ENV === "preview") {
     console.warn(`[vitehub:daemon] Vercel runs Daemons only on production deployments. This preview deployment does not run them: ${files}.`)
     return
   }
-  const stale = staleVercelDaemonFiles(projectRoot, daemons)
+  const stale = staleVercelDaemonFiles(projectRoot, daemons, options.vercelBuildArgs?.())
   if (stale.length) throw daemonErrors.DAEMON_VERCEL_CONFIG_STALE({ files: stale.join(", ") })
+}
+
+function checkVercelRuntime(nitro: Nitro): void {
+  const runtime = nitro.options.vercel?.functions?.runtime
+  if (runtime && !/^nodejs(?:22|24)\.x$/.test(runtime)) {
+    throw daemonErrors.DAEMON_DEFINITION_INVALID({ message: `ViteHub Daemon images run on Node.js 24 and cannot run a Vercel bundle targeting ${runtime}. Select a Node.js 22 or 24 Vercel runtime.` })
+  }
 }
 
 function writeIfChanged(file: string, contents: string): void {
@@ -159,7 +169,7 @@ export function hubDaemon(options: HubDaemonOptions = {}): Plugin & {
                 context.stdout.write(`prepare: the ${host ?? "node"} host needs no prepared files.\n`)
                 return 0
               }
-              const changed = prepareVercelDaemons(projectRoot, readDaemons(projectRoot, serverDirs))
+              const changed = prepareVercelDaemons(projectRoot, readDaemons(projectRoot, serverDirs), options.vercelBuildArgs?.())
               context.stdout.write(changed.length ? `prepare: wrote ${changed.join(", ")}. Commit them.\n` : `prepare: vercel.json and ${vercelDaemonDockerfile} are up to date.\n`)
               return 0
             },
@@ -212,7 +222,8 @@ export function hubDaemon(options: HubDaemonOptions = {}): Plugin & {
           return
         }
         const vercel = env.command === "build" && host === "vercel"
-        if (vercel && isProductionBuild(config, env) && Reflect.get(config, "vitehubCliDiscovery") !== true) checkVercelBuild(projectRoot, daemons, Boolean(options.database))
+        const checkDeployment = vercel && isProductionBuild(config, env) && Reflect.get(config, "vitehubCliDiscovery") !== true
+        if (checkDeployment) checkVercelBuild(projectRoot, daemons, options)
         else if (env.command === "build" && host && host !== "node" && host !== "vercel") {
           const files = daemons.map(daemon => relative(projectRoot, daemon.handler)).join(", ")
           throw host === "cloudflare"
@@ -223,6 +234,14 @@ export function hubDaemon(options: HubDaemonOptions = {}): Plugin & {
         writeIfChanged(plugin, renderDaemonPlugin(daemons, imports, Boolean(options.database), vercel))
         const kit = createNitroServerKit(Reflect.get(config, "nitro"))
         kit.addPlugin(plugin)
+        if (checkDeployment && process.env.VERCEL_ENV !== "preview") {
+          const hooks = isRecord(kit.config.hooks) ? kit.config.hooks : {}
+          const existing = hooks["build:config"]
+          kit.config.hooks = { ...hooks, "build:config": async (nitro: Nitro, build: unknown) => {
+            if (typeof existing === "function") await existing(nitro, build)
+            checkVercelRuntime(nitro)
+          } }
+        }
         Reflect.set(config, "nitro", kit.config)
       },
     },
