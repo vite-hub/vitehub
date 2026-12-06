@@ -9,6 +9,7 @@ import { afterAll, describe, expect, it, vi } from "vitest"
 import { getResolvedFeatureOptions, VITEHUB_FEATURES } from "@vite-hub/internal/build/vite"
 
 import { hubDatabase } from "../src/nuxt.ts"
+import { hubDatabase as hubDatabaseVite } from "../src/vite.ts"
 import { resolveConfigValue } from "../src/config-value.ts"
 import { resolveRuntimeCloudflareConfig } from "../src/internal/cloudflare-config.ts"
 import { runtimeConfig } from "../src/runtime/definition-config.ts"
@@ -1526,6 +1527,33 @@ describe("Database Nuxt integration", () => {
     }
     finally {
       vi.unstubAllEnvs()
+      await rm(rootDir, { force: true, recursive: true })
+    }
+  })
+
+  it("uses the configured Postgres default in local Nitro and Vite inspection", async () => {
+    const rootDir = await mkdtemp(join(tmpdir(), "vitehub-nuxt-postgres-default-"))
+    const buildDir = join(rootDir, ".nuxt")
+    try {
+      const { hooks, nuxt } = createNuxt({ buildDir, dev: true, rootDir, vite: {} })
+      const database = { dialect: "postgresql", driver: "pglite", migrationsSchema: "app" } as const
+      await hubDatabase(database)(undefined, nuxt)
+
+      const vite = nuxt.options.vite as { plugins: ReturnType<typeof hubDatabaseVite>[] }
+      const plugin = vite.plugins[0]!
+      const forwarded = getResolvedFeatureOptions(vite, "database")
+      expect(forwarded).toMatchObject(database)
+      await (plugin.configResolved as (config: unknown) => Promise<void>)({ [VITEHUB_FEATURES]: { database: forwarded }, root: rootDir })
+      const definitions = await plugin.vitehub?.inspect?.()?.definitions?.[0]?.list()
+      expect(definitions).toEqual([expect.objectContaining({ name: "default", fields: expect.arrayContaining([{ label: "Dialect", value: "PostgreSQL" }]) })])
+
+      const nitroConfig: Record<string, unknown> = {}
+      await callHook(hooks, "nitro:config", nitroConfig)
+      const runtimeFile = join(buildDir, "vitehub/database/local-runtime.mjs")
+      expect(nitroConfig.alias).toMatchObject({ "@vite-hub/database/runtime/registry": runtimeFile })
+      await expect(readFile(runtimeFile, "utf8")).resolves.toContain("definition/default.ts")
+    }
+    finally {
       await rm(rootDir, { force: true, recursive: true })
     }
   })
