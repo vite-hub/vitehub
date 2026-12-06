@@ -422,6 +422,26 @@
       "import": "./dist/content/sqlite.js",
       "default": "./dist/content/sqlite.js"
     },
+    "./daemon": {
+      "types": "./dist/daemon.d.ts",
+      "import": "./dist/daemon.js",
+      "default": "./dist/daemon.js"
+    },
+    "./daemon/database": {
+      "types": "./dist/daemon/database.d.ts",
+      "import": "./dist/daemon/database.js",
+      "default": "./dist/daemon/database.js"
+    },
+    "./daemon/operations": {
+      "types": "./dist/daemon/operations.d.ts",
+      "import": "./dist/daemon/operations.js",
+      "default": "./dist/daemon/operations.js"
+    },
+    "./daemon/runtime": {
+      "types": "./dist/daemon/runtime.d.ts",
+      "import": "./dist/daemon/runtime.js",
+      "default": "./dist/daemon/runtime.js"
+    },
     "./database": {
       "types": "./dist/database.d.ts",
       "import": "./dist/database.js",
@@ -1060,6 +1080,8 @@
     "birpc": "catalog:runtime",
     "confbox": "^0.3.2",
     "h3": "catalog:unjs",
+    "jiti": "catalog:unjs",
+    "my-bad": "catalog:runtime",
     "nostics": "catalog:runtime",
     "ocache": "catalog:runtime",
     "pkg-types": "^2.4.0",
@@ -1118,6 +1140,7 @@
     "@vite-hub/comments": "workspace:*",
     "@vite-hub/connections": "workspace:*",
     "@vite-hub/content": "workspace:*",
+    "@vite-hub/daemon": "workspace:*",
     "@vite-hub/database": "workspace:*",
     "@vite-hub/device": "workspace:*",
     "@vite-hub/docs": "workspace:*",
@@ -1207,6 +1230,7 @@
     "@vite-hub/comments": "workspace:*",
     "@vite-hub/connections": "workspace:*",
     "@vite-hub/content": "workspace:*",
+    "@vite-hub/daemon": "workspace:*",
     "@vite-hub/database": "workspace:*",
     "@vite-hub/device": "workspace:*",
     "@vite-hub/docs": "workspace:*",
@@ -1324,6 +1348,9 @@
       "optional": true
     },
     "@vite-hub/content": {
+      "optional": true
+    },
+    "@vite-hub/daemon": {
       "optional": true
     },
     "@vite-hub/database": {

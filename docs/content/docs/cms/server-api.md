@@ -40,7 +40,8 @@ export default defineContent({
 The build reads `server/content.ts` without running it, to add the Workspace and tables. So the file must:
 
 - be a `defineContent()` call, as the default export;
-- write `store` as an object of literal values, not a value built at runtime.
+- write `store` as an object of literal values, not a value built at runtime;
+- if a spread or computed key hides which store to use, set `store` or a literal `workspace` name after it.
 
 The build follows a re-export of the default export from a relative file, such as `export { default } from './content/index'`. When it cannot read the file, the build fails with `CONTENT_B0001`. At runtime, `defineContent()` checks the same rules.
 

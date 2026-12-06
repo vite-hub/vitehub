@@ -1,8 +1,7 @@
 import { existsSync, readFileSync } from "node:fs"
-import { dirname, join, resolve } from "node:path"
+import { resolve } from "node:path"
 
-import { resolveViteHubProjectRoot, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
-import { isRecord } from "@vite-hub/internal/object"
+import { ambiguousContentStorage, resolveViteHubProjectRoot, selectContentStorage, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
 import { findContentEntry } from "@vite-hub/source/vite"
 import { parseAst } from "vite"
 
@@ -22,6 +21,7 @@ const [
   commentsVite,
   connectionsVite,
   contentVite,
+  daemonVite,
   databaseConfig,
   databaseVite,
   emailVite,
@@ -52,6 +52,7 @@ const [
   importOptionalOwner("@vite-hub/comments", () => import("@vite-hub/comments/vite")),
   importOptionalOwner("@vite-hub/connections", () => import("@vite-hub/connections/vite")),
   importOptionalOwner("@vite-hub/content", () => import("@vite-hub/content/vite")),
+  importOptionalOwner("@vite-hub/daemon", () => import("@vite-hub/daemon/vite")),
   importOptionalOwner("@vite-hub/database", () => import("@vite-hub/database/config")),
   importOptionalOwner("@vite-hub/database", () => import("@vite-hub/database/vite")),
   importOptionalOwner("@vite-hub/email", () => import("@vite-hub/email/vite")),
@@ -84,6 +85,7 @@ export const ownerModules = {
   commentsVite,
   connectionsVite,
   contentVite,
+  daemonVite,
   databaseConfig,
   databaseVite,
   emailVite,
@@ -129,45 +131,6 @@ export function hasWebhooksDirectory(projectRoot: string, serverDirs: readonly s
   return (serverDirs ?? ["server"]).some(directory => existsSync(resolve(projectRoot, directory, "webhooks")))
 }
 
-function keyName(property: unknown): string | undefined {
-  if (!isRecord(property) || property.type !== "Property" || !isRecord(property.key)) return
-  const key = property.key
-  return key.type === "Identifier" ? String(key.name) : key.type === "Literal" ? String(key.value) : undefined
-}
-
-function callsDefineContentWithStore(node: unknown): boolean {
-  if (Array.isArray(node)) return node.some(callsDefineContentWithStore)
-  if (!isRecord(node)) return false
-  if (node.type === "CallExpression" && isRecord(node.callee) && node.callee.type === "Identifier" && node.callee.name === "defineContent" && Array.isArray(node.arguments)) {
-    const options = node.arguments[0]
-    if (isRecord(options) && options.type === "ObjectExpression" && Array.isArray(options.properties)) {
-      const keys = options.properties.map(keyName)
-      if (keys.includes("collections") && !keys.includes("workspace")) return true
-    }
-  }
-  return Object.values(node).some(callsDefineContentWithStore)
-}
-
-function usesDefaultContentStore(file: string, seen = new Set<string>()): boolean {
-  if (seen.has(file)) return false
-  seen.add(file)
-  const source = readFileSync(file, "utf8")
-  const program = parseAst(source, { lang: /\.[cm]?tsx$/.test(file) ? "tsx" : /\.[cm]?jsx$/.test(file) ? "jsx" : /\.[cm]?ts$/.test(file) ? "ts" : "js" })
-  if (callsDefineContentWithStore(program.body)) return true
-  for (const statement of program.body) {
-    if (statement.type !== "ExportAllDeclaration" && statement.type !== "ExportNamedDeclaration") continue
-    if (!statement.source?.value.startsWith(".")) continue
-    if (statement.type === "ExportNamedDeclaration" && !statement.specifiers.some(specifier =>
-      specifier.exported.type === "Identifier" ? specifier.exported.name === "default" : specifier.exported.value === "default",
-    )) continue
-    const base = resolve(dirname(file), statement.source.value)
-    const extensions = [".ts", ".tsx", ".js", ".jsx", ".mts", ".cts", ".mjs", ".cjs"]
-    const target = [base, ...extensions.map(ext => `${base}${ext}`), ...extensions.map(ext => join(base, `index${ext}`))].find(candidate => existsSync(candidate))
-    if (target && usesDefaultContentStore(target, seen)) return true
-  }
-  return false
-}
-
 /**
  * Comments, Forms, Sync, Webhooks, and Content are on when the app has `server/comments.ts`, `server/forms/`,
  * `server/sync/`, `server/webhooks/`, or `server/content.ts`. A `server/content.ts` whose `defineContent()` has
@@ -191,8 +154,12 @@ export function optionalOwnerEntriesPlugin(options: { database?: boolean } = {})
       }
       if (hasSyncDirectory(projectRoot, serverDirs)) features.push("sync", "database")
       if (hasWebhooksDirectory(projectRoot, serverDirs)) features.push("webhooks")
-      if (content) features.push("content")
-      if (content && usesDefaultContentStore(content)) features.push("cms", "database", "workspace")
+      if (content) {
+        features.push("content")
+        const selection = selectContentStorage(readFileSync(content, "utf8"), content, parseAst)
+        if (selection.kind === "ambiguous" && !ownerModules.cmsVite) throw new Error(`[vitehub] ${selection.file}: ${ambiguousContentStorage}`)
+        if (selection.kind === "default") features.push("cms", "database", "workspace")
+      }
       assertFeaturePackages([...new Set(features)], {}, false)
     },
   }
@@ -219,6 +186,7 @@ const ownerFacadeFeatures = new Map<string, OptionalFeature>(Object.entries({
   "connections": "connections",
   "console/ui": "console ui",
   "choices": "choices",
+  "daemon": "daemon",
   "device": "device",
   "email": "email",
   "forge": "forge",

@@ -5,6 +5,7 @@ import { drizzle } from "drizzle-orm/libsql"
 import { migrate } from "drizzle-orm/libsql/migrator"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
+import type { ConsoleOperationName, ConsoleOperationOutput } from "@vite-hub/internal/console-operations"
 import type { ConsoleDatabase } from "../src/projects.ts"
 
 const state = vi.hoisted(() => ({ db: undefined as unknown, checkAuthMember: vi.fn() }))
@@ -12,10 +13,12 @@ const state = vi.hoisted(() => ({ db: undefined as unknown, checkAuthMember: vi.
 vi.mock("vite-hub/database", () => ({ useDatabase: () => ({ db: state.db }) }))
 vi.mock("vite-hub/auth/server", () => ({
   checkAuthMember: state.checkAuthMember,
-  withAuthorization: (_access: true, handler: (request: Request, authorization: { user: { id: string }, session: { activeOrganizationId: string } }) => Promise<Response>) => async (request: Request) =>
-    request.headers.get("cookie") === "session=ada"
-      ? handler(request, { user: { id: "u-ada" }, session: { activeOrganizationId: "t-bob" } })
-      : Response.json({ message: "Unauthorized." }, { status: 401 }),
+  withAuthorization: (_required: boolean, handler: (request: Request, authorization: unknown) => Promise<Response>) => async (request: Request) => {
+    const cookie = request.headers.get("cookie") === "session=ada"
+    const user = request.headers.get("x-test-user") ?? (cookie ? "u-ada" : null)
+    if (!user) return Response.json({ message: "Unauthorized." }, { status: 401 })
+    return handler(request, { session: { activeOrganizationId: request.headers.get("x-test-team") ?? (cookie ? "t-bob" : "") }, user: { email: `${user}@example.com`, id: user, name: user } })
+  },
 }))
 
 const { createConsoleApiKey, listConsoleApiKeys, revokeConsoleApiKey, verifyConsoleApiKey } = await import("../src/api-keys.ts")
@@ -24,8 +27,10 @@ const { default: listProjects } = await import("../server/api/projects/index.get
 const { default: linkProject } = await import("../server/api/projects/index.post.ts")
 const { default: unlinkProject } = await import("../server/api/projects/[id]/index.delete.ts")
 const { default: whoami } = await import("../server/api/whoami.get.ts")
-const { default: listTeams } = await import("../server/api/teams.get.ts")
+const { default: teams } = await import("../server/api/teams.get.ts")
 const { default: revoke } = await import("../server/api/api-keys/[id].delete.ts")
+const { default: runOperation } = await import("../server/api/operations/[name].post.ts")
+const { runConsoleOperation } = await import("../server/console-operations/index.ts")
 
 const consoleSecret = "c".repeat(64)
 const clients: ReturnType<typeof createClient>[] = []
@@ -61,20 +66,22 @@ async function setup() {
   return { client, db: db as ConsoleDatabase, link }
 }
 
-const bearer = (key: string, init: RequestInit & { path?: string } = {}) => new Request(`https://console.test${init.path ?? "/api/projects"}`, { ...init, headers: { authorization: `Bearer ${key}`, "content-type": "application/json" } })
+const bearer = (key: string, init: RequestInit & { path?: string, team?: string } = {}) => new Request(`https://console.test${init.path ?? "/api/projects"}`, { ...init, headers: { authorization: `Bearer ${key}`, "content-type": "application/json", ...(init.team ? { "x-vitehub-team": init.team } : {}) } })
+const projectIds = async (response: Response) => ((await response.json()) as { projects: { id: string }[] }).projects.map(project => project.id)
+const whoamiOf = async (key: string, team?: string) => await (await whoami.fetch(bearer(key, { path: "/api/whoami", ...(team ? { team } : {}) }))).json()
 
 describe("Console API keys", () => {
   it("lists only the key's team, but lists all memberships for a session", async () => {
     const { db } = await setup()
     const { key } = (await createConsoleApiKey(db, { userId: "u-ada", teamId: "t-ada", name: "CI" }))!
     const adaTeam = { default: true, id: "t-ada", logo: null, name: "Ada's team", roles: ["owner"], slug: "t-ada" }
-    const session = await listTeams.fetch(new Request("https://console.test/api/teams", { headers: { cookie: "session=ada" } }))
+    const session = await teams.fetch(new Request("https://console.test/api/teams", { headers: { cookie: "session=ada" } }))
     expect(session.status).toBe(200)
     expect(await session.json()).toEqual({ teams: [
       { ...adaTeam, default: false },
       { default: true, id: "t-bob", logo: null, name: "Bob's team", roles: ["member"], slug: "t-bob" },
     ] })
-    const scoped = await listTeams.fetch(bearer(key, { path: "/api/teams" }))
+    const scoped = await teams.fetch(bearer(key, { path: "/api/teams" }))
     expect(scoped.status).toBe(200)
     expect(await scoped.json()).toEqual({ teams: [adaTeam] })
   })
@@ -140,7 +147,7 @@ describe("Console API keys", () => {
     expect(JSON.stringify(listed)).not.toContain(bobs.id)
 
     expect(await (await whoami.fetch(bearer(scoped.key, { path: "/api/whoami" }))).json()).toEqual({
-      key: { expiresAt: scoped.apiKey.expiresAt, id: scoped.apiKey.id },
+      key: { accountWide: false, expiresAt: scoped.apiKey.expiresAt, id: scoped.apiKey.id },
       projectIds: [docs.id],
       roles: ["owner"],
       team: { id: "t-ada", name: "Ada's team" },
@@ -173,5 +180,337 @@ describe("Console API keys", () => {
     expect((await revoke.fetch(bearer(key.key, { method: "DELETE", path: "/api/api-keys/current" }))).status).toBe(204)
     expect(state.checkAuthMember).not.toHaveBeenCalled()
     expect(await verifyConsoleApiKey(db, key.key)).toBeUndefined()
+  })
+
+  describe("account-wide keys, as `vitehub login` makes them", () => {
+    const wide = async (db: ConsoleDatabase, input: { userId?: string, teamId?: string, projectIds?: string[] } = {}) =>
+      (await createConsoleApiKey(db, { accountWide: true, name: "vitehub CLI", teamId: "t-ada", userId: "u-ada", ...input }))!
+
+    it("acts on a second team of the person, by id or slug, with the role in that team", async () => {
+      const { client, db, link } = await setup()
+      await client.execute("update organization set slug = 'bob-co' where id = 't-bob'")
+      const mine = await link("t-ada", "https://docs.example.com")
+      const bobs = await link("t-bob", "https://bob.example.com")
+      const key = await wide(db)
+      expect(key.apiKey).toMatchObject({ accountWide: true, team: { id: "t-ada" } })
+      expect((await listConsoleApiKeys(db, "u-ada"))[0]).toMatchObject({ accountWide: true })
+
+      expect(await projectIds(await listProjects.fetch(bearer(key.key)))).toEqual([mine.id])
+      for (const team of ["t-bob", "bob-co"]) {
+        expect(await projectIds(await listProjects.fetch(bearer(key.key, { team })))).toEqual([bobs.id])
+        expect(await whoamiOf(key.key, team)).toMatchObject({ key: { accountWide: true }, roles: ["member"], team: { id: "t-bob", name: "Bob's team" } })
+      }
+      expect(await whoamiOf(key.key)).toMatchObject({ roles: ["owner"], team: { id: "t-ada" } })
+      expect((await linkProject.fetch(bearer(key.key, { body: JSON.stringify({ url: "https://new.example.com" }), method: "POST", team: "t-bob" }))).status).toBe(403)
+    })
+
+    it("reads the role at each call, so a demotion takes admin operations away at once", async () => {
+      const { client, db } = await setup()
+      const key = await wide(db)
+      const link = (team: string, url: string) => linkProject.fetch(bearer(key.key, { body: JSON.stringify({ url }), method: "POST", team }))
+      expect((await link("t-bob", "https://one.example.com")).status).toBe(403)
+      await client.execute("update member set role = 'admin' where id = 'm3'")
+      expect(await whoamiOf(key.key, "t-bob")).toMatchObject({ roles: ["admin"] })
+      expect((await link("t-bob", "https://one.example.com")).status).toBe(201)
+      await client.execute("update member set role = 'member' where id = 'm3'")
+      expect((await link("t-bob", "https://two.example.com")).status).toBe(403)
+
+      expect((await link("t-ada", "https://own.example.com")).status).toBe(201)
+      await client.execute("update member set role = 'member' where id = 'm1'")
+      expect((await link("t-ada", "https://other.example.com")).status).toBe(403)
+      const [owned] = (await (await listProjects.fetch(bearer(key.key))).json() as { projects: { id: string }[] }).projects
+      expect((await unlinkProject.fetch(bearer(key.key, { method: "DELETE", path: `/api/projects/${owned!.id}?deleteHostedComments=true` }))).status).toBe(403)
+    })
+
+    it("refuses a team that the person is not in with the answer for a team that does not exist", async () => {
+      const { db } = await setup()
+      const bobs = await wide(db, { teamId: "t-bob", userId: "u-bob" })
+      const [notMember, missing] = await Promise.all([whoami.fetch(bearer(bobs.key, { path: "/api/whoami", team: "t-ada" })), whoami.fetch(bearer(bobs.key, { path: "/api/whoami", team: "no-such-team" }))])
+      expect(notMember.status).toBe(403)
+      expect(await notMember.json()).toEqual({ code: "CONSOLE_TEAM_REQUIRED", message: "Choose a team that you are a member of.", ok: false, status: 403 })
+      expect(await missing.json()).toEqual({ code: "CONSOLE_TEAM_REQUIRED", message: "Choose a team that you are a member of.", ok: false, status: 403 })
+      expect((await listProjects.fetch(bearer(bobs.key, { team: "t-ada" }))).status).toBe(403)
+    })
+
+    it("keeps the projects that the key is limited to, in every team", async () => {
+      const { db, link } = await setup()
+      const docs = await link("t-ada", "https://docs.example.com")
+      await link("t-ada", "https://shop.example.com")
+      await link("t-bob", "https://bob.example.com")
+      const key = await wide(db, { projectIds: [docs.id] })
+      expect(await projectIds(await listProjects.fetch(bearer(key.key)))).toEqual([docs.id])
+      expect(await projectIds(await listProjects.fetch(bearer(key.key, { team: "t-bob" })))).toEqual([])
+      expect(await whoamiOf(key.key, "t-bob")).toMatchObject({ projectIds: [docs.id] })
+      expect((await linkProject.fetch(bearer(key.key, { body: JSON.stringify({ url: "https://new.example.com" }), method: "POST", team: "t-ada" }))).status).toBe(403)
+    })
+
+    it("still acts on other teams after the person left the key's team, and then needs a team", async () => {
+      const { client, db } = await setup()
+      const key = await wide(db, { teamId: "t-bob" })
+      await client.execute("delete from member where id = 'm3'")
+      expect(await verifyConsoleApiKey(db, key.key)).toMatchObject({ accountWide: true, roles: [], teamId: "t-bob" })
+      const none = await whoami.fetch(bearer(key.key, { path: "/api/whoami" }))
+      expect(none.status).toBe(403)
+      expect(await none.json()).toMatchObject({ code: "CONSOLE_TEAM_REQUIRED" })
+      expect(await whoamiOf(key.key, "t-ada")).toMatchObject({ roles: ["owner"], team: { id: "t-ada" } })
+    })
+
+    it("lists every team and marks the default one, whatever team the call names", async () => {
+      const { db } = await setup()
+      const key = await wide(db, { teamId: "t-bob" })
+      const expected = [{ default: false, id: "t-ada", name: "Ada's team", roles: ["owner"] }, { default: true, id: "t-bob", name: "Bob's team", roles: ["member"] }]
+      for (const team of [undefined, "t-ada", "no-such-team"]) {
+        const answer = await teams.fetch(bearer(key.key, { path: "/api/teams", ...(team ? { team } : {}) })).then(response => response.json()) as { teams: object[] }
+        expect(answer.teams).toMatchObject(expected)
+      }
+    })
+  })
+
+  it("keeps a key made in the Console to its own team", async () => {
+    const { client, db, link } = await setup()
+    await link("t-bob", "https://bob.example.com")
+    const key = (await createConsoleApiKey(db, { teamId: "t-ada", userId: "u-ada", name: "CI" }))!
+    expect(key.apiKey.accountWide).toBe(false)
+    expect(await client.execute("select account_wide from console_api_keys")).toMatchObject({ rows: [{ account_wide: 0 }] })
+    const refused = { code: "CONSOLE_TEAM_REQUIRED", message: "Choose a team that you are a member of. A key that you made in the Console acts only on its own team.", ok: false, status: 403 }
+    for (const team of ["t-bob", "no-such-team"]) {
+      const response = await listProjects.fetch(bearer(key.key, { team }))
+      expect(response.status).toBe(403)
+      expect(await response.json()).toEqual(refused)
+    }
+    for (const team of ["t-ada", " t-ada "]) expect((await listProjects.fetch(bearer(key.key, { team }))).status).toBe(200)
+    expect(await whoamiOf(key.key, "t-ada")).toMatchObject({ key: { accountWide: false }, team: { id: "t-ada" } })
+  })
+})
+
+function send(name: string, body: unknown, headers: Record<string, string>) {
+  return runOperation.fetch(new Request(`https://console.test/api/operations/${name}`, { body: JSON.stringify(body), headers: { "content-type": "application/json", ...headers }, method: "POST" }))
+}
+
+const asKey = (key: string) => ({ authorization: `Bearer ${key}` })
+const asSession = (user: string, team: string) => ({ origin: "https://console.test", "x-test-team": team, "x-test-user": user })
+
+describe("POST /api/operations/:name", () => {
+  it("runs an operation for a CLI key on the team of the key", async () => {
+    const { db, link } = await setup()
+    const docs = await link("t-ada", "https://docs.example.com")
+    const { key } = (await createConsoleApiKey(db, { userId: "u-ada", teamId: "t-ada", name: "CLI" }))!
+    const apps = await send("apps.list", {}, asKey(key))
+    expect(apps.status).toBe(200)
+    expect(await apps.json()).toMatchObject({ ok: true, value: { apps: [{ id: docs.id }], team: { id: "t-ada", name: "Ada's team", role: "owner" } } })
+    expect(await (await send("teams.list", {}, asKey(key))).json()).toMatchObject({ value: { teams: [{ default: true, id: "t-ada" }] } })
+    expect(await (await send("account.whoami", { team: "t-ada" }, asKey(key))).json()).toMatchObject({ value: { key: { id: expect.any(String) }, team: { id: "t-ada" }, user: { id: "u-ada" } } })
+  })
+
+  it("runs an operation for a session on the team that it opened, or on the team of the input", async () => {
+    const { link } = await setup()
+    const docs = await link("t-ada", "https://docs.example.com")
+    const shop = await link("t-bob", "https://shop.example.com")
+    expect(await (await send("apps.list", {}, asSession("u-ada", "t-bob"))).json()).toMatchObject({ value: { apps: [{ id: shop.id }], team: { id: "t-bob", role: "member" } } })
+    expect(await (await send("apps.list", { team: "t-ada" }, asSession("u-ada", "t-bob"))).json()).toMatchObject({ value: { apps: [{ id: docs.id }], team: { id: "t-ada" } } })
+    expect((await send("apps.list", {}, {})).status).toBe(401)
+  })
+
+  it("refuses a team that the caller is not a member of", async () => {
+    const { db } = await setup()
+    const session = await send("apps.list", { team: "t-ada" }, asSession("u-bob", "t-bob"))
+    expect(session.status).toBe(403)
+    expect(await session.json()).toMatchObject({ code: "CONSOLE_TEAM_REQUIRED", message: "Choose a team that you are a member of.", ok: false })
+    const { key } = (await createConsoleApiKey(db, { userId: "u-ada", teamId: "t-ada", name: "CLI" }))!
+    const other = await send("apps.list", { team: "t-bob" }, asKey(key))
+    expect(other.status).toBe(403)
+    expect(await other.json()).toMatchObject({ code: "CONSOLE_TEAM_REQUIRED" })
+  })
+
+  it("lets an account-wide key name any team of the person in the team input, and ignores the team header", async () => {
+    const { client, db, link } = await setup()
+    await client.execute("update organization set slug = 'bob-co' where id = 't-bob'")
+    await link("t-ada", "https://docs.example.com")
+    const shop = await link("t-bob", "https://shop.example.com")
+    const { key } = (await createConsoleApiKey(db, { accountWide: true, name: "vitehub CLI", teamId: "t-ada", userId: "u-ada" }))!
+    for (const team of ["t-bob", "bob-co"]) {
+      expect(await (await send("apps.list", { team }, asKey(key))).json()).toMatchObject({ value: { apps: [{ id: shop.id }], team: { id: "t-bob", role: "member" } } })
+    }
+    expect(await (await send("account.whoami", {}, asKey(key))).json()).toMatchObject({ value: { key: { accountWide: true }, team: { id: "t-ada" } } })
+    expect(await (await send("apps.list", {}, { ...asKey(key), "x-vitehub-team": "t-bob" })).json()).toMatchObject({ value: { team: { id: "t-ada" } } })
+    expect(await (await send("teams.list", {}, asKey(key))).json()).toMatchObject({ value: { teams: [{ default: true, id: "t-ada" }, { default: false, id: "t-bob" }] } })
+
+    const missing = await send("apps.list", { team: "no-such-team" }, asKey(key))
+    const outsider = await send("apps.list", { team: "t-ada" }, asKey((await createConsoleApiKey(db, { accountWide: true, name: "vitehub CLI", teamId: "t-bob", userId: "u-bob" }))!.key))
+    expect(missing.status).toBe(403)
+    expect(await missing.json()).toEqual(await outsider.json())
+  })
+
+  it("keeps the project and its hosted comments when a session request is not same-origin", async () => {
+    const { client, db, link } = await setup()
+    const docs = await link("t-ada", "https://docs.example.com")
+    await client.execute({
+      sql: "insert into console_comment_threads (id, scope, n, subject_kind, subject_id, anchor, status, author_id, created_at, updated_at) values ('thread', ?, 1, 'page', '/guide', '{}', 'open', 'u-ada', 0, 0)",
+      args: [docs.id],
+    })
+    const input = { deleteHostedComments: true, id: docs.id, team: "t-ada" }
+    const requests: Record<string, string>[] = [{}, { origin: "https://sibling.console.test" }, { origin: "https://console.test", "sec-fetch-site": "same-site" }]
+    for (const headers of requests) {
+      const refused = await send("apps.unlink", input, { cookie: "session=ada", ...headers })
+      expect(refused.status).toBe(403)
+      expect(await refused.json()).toMatchObject({ code: "CONSOLE_OPERATION_ORIGIN_FORBIDDEN" })
+    }
+    expect(await createConsoleProjectStore(db, consoleSecret, "t-ada").get(docs.id)).toBeDefined()
+    expect((await client.execute("select id from console_comment_threads")).rows).toEqual([{ id: "thread" }])
+  })
+
+  it("uses the configured public origin behind a proxy", async () => {
+    await setup()
+    vi.stubEnv("VITEHUB_PUBLIC_URL", "https://public.console.test")
+    const response = await send("apps.list", {}, { cookie: "session=ada", origin: "https://public.console.test", "sec-fetch-site": "same-origin" })
+    expect(response.status).toBe(200)
+  })
+
+  it("requires the JSON media type and accepts a charset parameter for bearer keys", async () => {
+    const { db } = await setup()
+    const { key } = (await createConsoleApiKey(db, { userId: "u-ada", teamId: "t-ada", name: "CLI" }))!
+    const refused = await send("apps.list", {}, { ...asKey(key), "content-type": "text/plain" })
+    expect(refused.status).toBe(415)
+    expect(await refused.json()).toMatchObject({ code: "CONSOLE_OPERATION_UNSUPPORTED_MEDIA_TYPE" })
+    expect((await send("apps.list", {}, { ...asKey(key), "content-type": "application/json; charset=utf-8" })).status).toBe(200)
+  })
+
+  it("refuses a destructive operation until its confirm key is true", async () => {
+    const { db, link } = await setup()
+    const docs = await link("t-ada", "https://docs.example.com")
+    const { key } = (await createConsoleApiKey(db, { userId: "u-ada", teamId: "t-ada", name: "CLI" }))!
+    const refused = await send("apps.unlink", { id: docs.id }, asKey(key))
+    expect(refused.status).toBe(409)
+    expect(await refused.json()).toMatchObject({ code: "CONSOLE_OPERATION_UNCONFIRMED", fix: expect.stringContaining("deleteHostedComments: true") })
+    expect(await createConsoleProjectStore(db, consoleSecret, "t-ada").get(docs.id)).toBeDefined()
+    const unlinked = await send("apps.unlink", { deleteHostedComments: true, id: docs.id }, asKey(key))
+    expect(await unlinked.json()).toMatchObject({ ok: true, value: { unlinked: docs.id } })
+    expect(await createConsoleProjectStore(db, consoleSecret, "t-ada").get(docs.id)).toBeUndefined()
+  })
+
+  it("refuses an unknown operation and input that does not match the schema", async () => {
+    const { db } = await setup()
+    const { key } = (await createConsoleApiKey(db, { userId: "u-ada", teamId: "t-ada", name: "CLI" }))!
+    const unknown = await send("apps.missing", {}, asKey(key))
+    expect(unknown.status).toBe(404)
+    expect(await unknown.json()).toMatchObject({ code: "CONSOLE_OPERATION_NOT_FOUND" })
+    const invalid = await send("apps.check", {}, asKey(key))
+    expect(invalid.status).toBe(400)
+    expect(await invalid.json()).toMatchObject({ code: "CONSOLE_OPERATION_INVALID_INPUT" })
+  })
+})
+
+async function operation<Name extends ConsoleOperationName>(name: Name, body: unknown, headers: Record<string, string>) {
+  const response = await send(name, body, headers)
+  return { body: await response.json() as { code?: string, ok: boolean, value: ConsoleOperationOutput<Name> }, status: response.status }
+}
+
+function grantOf(client: ReturnType<typeof createClient>) {
+  const now = Date.now()
+  return async (clientId: string, userId: string) => {
+    await client.execute({ sql: "insert into oauth_client (id, client_id, redirect_uris, name, disabled, created_at, updated_at) values (?, ?, '[\"http://127.0.0.1/callback\"]', 'Example client', 0, ?, ?)", args: [`row-${clientId}`, clientId, now, now] })
+    await client.execute({ sql: "insert into oauth_consent (id, client_id, user_id, scopes, created_at, updated_at) values (?, ?, ?, '[]', ?, ?)", args: [`consent-${clientId}`, clientId, userId, now, now] })
+    await client.execute({ sql: "insert into oauth_access_token (id, client_id, user_id, scopes, created_at, expires_at) values (?, ?, ?, '[]', ?, ?)", args: [`access-${clientId}`, clientId, userId, now, now + 86_400_000] })
+  }
+}
+
+describe("Console key, MCP connection, and account operations", () => {
+  it("refuses an empty project allowlist instead of creating a team-wide key", async () => {
+    await setup()
+    const ada = asSession("u-ada", "t-ada")
+    expect(await operation("keys.create", { confirm: true, name: "CI", projectIds: [] }, ada)).toMatchObject({ body: { code: "CONSOLE_OPERATION_INVALID_INPUT" }, status: 400 })
+    expect((await operation("keys.list", {}, ada)).body.value.apiKeys).toEqual([])
+  })
+
+  it("lets a member of a team make, list, and revoke their own keys, and refuses a team that they are not in", async () => {
+    await setup()
+    const ada = asSession("u-ada", "t-ada")
+    const created = await operation("keys.create", { confirm: true, days: 30, name: "CI", team: "t-bob" }, ada)
+    expect(created.status).toBe(200)
+    expect(created.body.value.apiKey).toMatchObject({ accountWide: false, name: "CI", projectIds: null, team: { id: "t-bob" } })
+    expect(created.body.value.key).toMatch(/^vhk_/)
+
+    const listed = await operation("keys.list", {}, ada)
+    expect(JSON.stringify(listed.body)).not.toContain(created.body.value.key)
+    expect(listed.body.value.apiKeys.map(key => key.id)).toEqual([created.body.value.apiKey.id])
+    expect((await operation("keys.list", { team: "t-ada" }, ada)).body.value.apiKeys).toEqual([])
+    expect((await operation("keys.list", {}, asSession("u-bob", "t-bob"))).body.value.apiKeys).toEqual([])
+
+    const stranger = await operation("keys.create", { confirm: true, name: "Nope", team: "t-ada" }, asSession("u-bob", "t-bob"))
+    expect(stranger.status).toBe(403)
+    expect(await operation("keys.revoke", { confirm: true, id: created.body.value.apiKey.id }, asSession("u-bob", "t-bob"))).toMatchObject({ body: { code: "CONSOLE_API_KEY_NOT_FOUND" }, status: 404 })
+    expect((await operation("keys.revoke", { confirm: true, id: created.body.value.apiKey.id }, ada)).body.value).toEqual({ revoked: created.body.value.apiKey.id })
+    expect((await operation("keys.list", {}, ada)).body.value.apiKeys).toEqual([])
+  })
+
+  it("stops a key that the person revoked", async () => {
+    const { db } = await setup()
+    const ada = asSession("u-ada", "t-bob")
+    const { body } = await operation("keys.create", { confirm: true, name: "CI" }, ada)
+    const { key, apiKey } = body.value
+    expect(await verifyConsoleApiKey(db, key)).toBeDefined()
+    expect((await listProjects.fetch(new Request("https://console.test/api/projects", { headers: asKey(key) }))).status).toBe(200)
+    await operation("keys.revoke", { confirm: true, id: apiKey.id }, ada)
+    expect((await listProjects.fetch(new Request("https://console.test/api/projects", { headers: asKey(key) }))).status).toBe(401)
+  })
+
+  it("lets an account-wide key manage keys, and refuses a team key and a project-limited key", async () => {
+    const { db } = await setup()
+    const wide = (await createConsoleApiKey(db, { accountWide: true, name: "login", teamId: "t-ada", userId: "u-ada" }))!
+    const team = (await createConsoleApiKey(db, { name: "team", teamId: "t-ada", userId: "u-ada" }))!
+    const limited = (await createConsoleApiKey(db, { accountWide: true, name: "limited", projectIds: ["p1"], teamId: "t-ada", userId: "u-ada" }))!
+    const made = await operation("keys.create", { confirm: true, name: "From CLI" }, asKey(wide.key))
+    expect(made.body.value.apiKey).toMatchObject({ accountWide: false, team: { id: "t-ada" } })
+    expect((await operation("keys.list", {}, asKey(wide.key))).body.value.apiKeys).toHaveLength(4)
+    for (const refused of [team.key, limited.key]) {
+      expect(await operation("keys.list", {}, asKey(refused))).toMatchObject({ body: { code: "CONSOLE_API_KEY_FORBIDDEN" }, status: 403 })
+      expect((await operation("keys.create", { confirm: true, name: "Copy" }, asKey(refused))).status).toBe(403)
+      expect((await operation("keys.revoke", { confirm: true, id: wide.apiKey.id }, asKey(refused))).status).toBe(403)
+      expect((await operation("mcp-connections.list", {}, asKey(refused))).status).toBe(403)
+      expect((await operation("account.update", { name: "Mallory" }, asKey(refused))).status).toBe(403)
+    }
+  })
+
+  it("refuses a destructive call without confirm, also from the MCP", async () => {
+    const { client, db } = await setup()
+    const grant = grantOf(client)
+    await grant("client-1", "u-ada")
+    const { apiKey } = (await createConsoleApiKey(db, { name: "CI", teamId: "t-ada", userId: "u-ada" }))!
+    const mcp = { identity: { user: { id: "u-ada" } }, origin: "https://console.test", surface: "mcp" } as const
+    for (const [name, input] of [["keys.create", { name: "CI" }], ["keys.revoke", { id: apiKey.id }], ["mcp-connections.revoke", { clientId: "client-1" }]] as const) {
+      await expect(runConsoleOperation(name, input, mcp), name).rejects.toMatchObject({ code: "CONSOLE_OPERATION_UNCONFIRMED", status: 409 })
+      await expect(runConsoleOperation(name, { ...input, confirm: false }, mcp), name).rejects.toMatchObject({ status: 400 })
+    }
+    expect((await operation("mcp-connections.list", {}, asSession("u-ada", "t-ada"))).body.value.connections).toHaveLength(1)
+    expect((await operation("keys.list", {}, asSession("u-ada", "t-ada"))).body.value.apiKeys).toHaveLength(1)
+  })
+
+  it("ends the MCP access of a connection that the person revokes", async () => {
+    const { client } = await setup()
+    const grant = grantOf(client)
+    await grant("client-1", "u-ada")
+    await grant("client-2", "u-bob")
+    const ada = asSession("u-ada", "t-ada")
+    expect((await operation("mcp-connections.list", {}, ada)).body.value.connections).toMatchObject([{ clientId: "client-1", name: "Example client" }])
+    expect((await operation("mcp-connections.revoke", { clientId: "client-2", confirm: true }, ada)).status).toBe(404)
+    expect((await operation("mcp-connections.revoke", { clientId: "client-1", confirm: true }, ada)).body.value).toEqual({ revoked: "client-1" })
+    expect((await operation("mcp-connections.list", {}, ada)).body.value.connections).toEqual([])
+    for (const table of ["oauth_consent", "oauth_access_token"]) expect((await client.execute({ sql: `select id from ${table} where client_id = ?`, args: ["client-1"] })).rows).toEqual([])
+    expect((await client.execute({ sql: "select id from oauth_consent where client_id = ?", args: ["client-2"] })).rows).toHaveLength(1)
+  })
+
+  it("renames the account of the person only", async () => {
+    const { client } = await setup()
+    const renamed = await operation("account.update", { name: "  Ada   Lovelace " }, asSession("u-ada", "t-ada"))
+    expect(renamed.body.value).toEqual({ user: { email: "ada@example.com", id: "u-ada", name: "Ada Lovelace" } })
+    expect((await client.execute("select name from user where id = 'u-bob'")).rows[0]!.name).toBe("Bob")
+    expect((await operation("account.update", { name: "   " }, asSession("u-ada", "t-ada"))).status).toBe(400)
+  })
+
+  it("refuses an account update from another origin before changing the name", async () => {
+    const { client } = await setup()
+    const refused = await operation("account.update", { name: "Other name" }, { cookie: "session=ada", origin: "https://sibling.console.test" })
+    expect(refused).toMatchObject({ body: { code: "CONSOLE_OPERATION_ORIGIN_FORBIDDEN" }, status: 403 })
+    expect((await client.execute("select name from user where id = 'u-ada'")).rows[0]!.name).toBe("Ada")
   })
 })

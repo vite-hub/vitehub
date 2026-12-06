@@ -21,7 +21,7 @@ export default defineContent({
 
 `defineContent({ collections })` selects the default store. [`vite-hub`](https://www.npmjs.com/package/vite-hub) then turns on `workspace`, `database`, and `blob` if you left them unset, and adds CMS. A setting you pass wins, and `false` keeps a feature off. `@vite-hub/cms/vite` exports `hubCms()`, which `vitehub()` adds for you. An app that adds it to `plugins` gets Doctor rule [VHUB0040](https://vitehub.dev/docs/reference/doctor-rules#vhub0040).
 
-At build time CMS reads `server/content.ts` without running it. The default store is selected when the `defineContent()` call has a `collections` key and no `workspace` key. A spread that hides `collections` selects nothing. Set `store: { ... }` with literal values to change it. The build then:
+At build time CMS reads `server/content.ts` without running it. The default store is selected when the `defineContent()` call has `collections` or `store`, and `workspace` is absent or `undefined`. If a spread hides the choice, set `store: { ... }` with literal options or `workspace: 'name'` after it. Use `store: {}` for the default settings. The build then:
 
 - writes the Workspace Definition to `.vitehub/content/workspace.mjs` and contributes it as the `content` Workspace (`store.workspace`);
 - adds the `content-history` tables (Blob + Database store) and the `content-sessions` table to the default or only Database (`store.database`);

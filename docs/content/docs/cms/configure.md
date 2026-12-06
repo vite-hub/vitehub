@@ -217,7 +217,7 @@ With the earlier setup, the app has a Database Definition that lists `workspaceH
 
 4. Run `pnpm vitehub database generate`. The tables are unchanged, so it writes no new migration.
 
-If the old Workspace name and its store identity differ, the store cannot use both. Keep the manual setup with `defineContent({ workspace })`.
+If the old Workspace name and its store identity differ, or if the Blob + Database Store uses a custom `prefix`, keep the manual setup with `defineContent({ workspace })` so existing blobs stay readable.
 
 ## Migrate from `extends: cms`
 
@@ -227,6 +227,8 @@ An app that still has `extends` fails the build with `CONTENT_EXTENDS_REMOVED`. 
 2. Change `extends: [cms, { ... }]` to `store: { ... }`, with the same keys.
 3. Change `roles: true` to `authorize: cmsContentAuthorize`, imported from `vite-hub/cms/access`. `admin(cmsAccess)` in the auth config does not change.
 4. Rename the inner `store` option to `type`.
+
+If a spread supplies `collections`, put `store: { ... }` after the last spread or computed key. Use `store: {}` to keep the default settings, or set `workspace: 'name'` to keep an app-owned Workspace.
 
 ```diff [server/content.ts]
 -import { cms } from 'vite-hub/cms'

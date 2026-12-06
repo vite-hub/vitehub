@@ -12,14 +12,17 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { authSqliteSchema } from "vite-hub/auth/schema"
 import { mcpOAuth, serveMcpOAuthDiscovery, verifyMcpRequest } from "vite-hub/auth/mcp"
 import { createMcpHandler } from "@vite-hub/mcp/runtime"
+import { consoleOperations, defineConsoleOperation, teamsList } from "@vite-hub/internal/console-operations"
 import { readConsolePublicKeys, verifyConsoleSignature } from "@vite-hub/internal/console-signature"
 
 import { authorizeHostedComments, handleHostedCommentsApi, redeemHostedComments } from "../src/hosted-comments.ts"
 import { consoleSchema } from "../src/projects.ts"
+import { consoleMcpTool } from "../server/utils/mcp.ts"
 import { operationRpcRequest, operationRpcResponse } from "../../internal/test-utils/operation-rpc.ts"
 
 import type { ConsoleCaller } from "@vite-hub/internal/console-signature"
 import type { McpOAuthAuth } from "vite-hub/auth/mcp"
+import type { McpVerifyResult } from "@vite-hub/mcp/runtime"
 import type { McpToolDefinition } from "vite-hub/mcp"
 import type { H3Event } from "h3"
 
@@ -33,6 +36,7 @@ const appUrl = "https://app.example.com"
 const secret = "s".repeat(64)
 const schema = { ...authSqliteSchema, ...consoleSchema }
 
+const docsAndPassthroughTools = ["get-page", "list-pages", "list_operations", "read_operation", "run_destructive_operation", "run_operation"]
 const tools = Object.fromEntries(Object.entries(import.meta.glob<McpToolDefinition>("../server/mcp/tools/*.ts", { eager: true, import: "default" }))
   .map(([file, tool]) => [file.replace(/^.*\/(.*)\.ts$/, "$1"), tool]))
 
@@ -238,12 +242,13 @@ describe("ViteHub MCP at /mcp/account", () => {
 
   it("lists the docs tools and the account tools to a signed-in member", async () => {
     const { body } = await rpc(accountServer, "/mcp/account", "tools/list", undefined, tokens.bob)
-    expect(body!.result.tools.map(tool => tool.name).sort()).toEqual(["check_app", "get-page", "link_app", "list-pages", "list_apps", "list_operations", "list_teams", "read_operation", "run_destructive_operation", "run_operation", "unlink_app", "whoami"])
+    const contractTools = consoleOperations.flatMap(operation => operation.mcp && !operation.oauthScope ? [operation.mcp.name] : [])
+    expect(body!.result.tools.map(tool => tool.name).sort()).toEqual([...contractTools, ...docsAndPassthroughTools].sort())
     const annotations = Object.fromEntries(body!.result.tools.map(tool => [tool.name, tool.annotations]))
     expect(annotations.read_operation).toMatchObject({ destructiveHint: false, readOnlyHint: true })
     expect(annotations.run_operation).toMatchObject({ destructiveHint: false, readOnlyHint: false })
     expect(annotations.run_destructive_operation).toMatchObject({ destructiveHint: true, readOnlyHint: false })
-    for (const name of ["check_app", "get-page", "list-pages", "list_apps", "list_operations", "list_teams", "whoami"]) expect(annotations[name]).toMatchObject({ destructiveHint: false, readOnlyHint: true })
+    for (const name of ["check_app", "get-page", "list-pages", "list_apps", "list_invitations", "list_members", "list_my_invitations", "list_operations", "list_teams", "whoami"]) expect(annotations[name]).toMatchObject({ destructiveHint: false, readOnlyHint: true })
     const { body: apps } = await call("list_apps", {}, tokens.bob)
     expect(apps!.result.structuredContent).toEqual({ apps: [], team: { id: teamId, name: "Acme", role: "member" } })
   })
@@ -258,10 +263,10 @@ describe("ViteHub MCP at /mcp/account", () => {
     expect(linked.variable).toMatch(/^VITEHUB_CONSOLE_KEY_CONSOLE_[0-9A-F]{8}=[\w-]{43}$/)
     expect(linked.next).toContain("owner or admin of the same team in this Console")
 
-    const kept = await call("unlink_app", { id: linked.app.id }, tokens.bob)
+    const kept = await call("unlink_app", { id: linked.app.id, deleteHostedComments: true }, tokens.bob)
     expect(kept.body!.result).toMatchObject({ content: [{ text: "CONSOLE_PROJECT_FORBIDDEN: Only owners and admins of the team unlink projects." }], isError: true })
     const unconfirmed = await call("unlink_app", { id: linked.app.id }, tokens.ada)
-    expect(unconfirmed.body!.result).toMatchObject({ isError: true })
+    expect(unconfirmed.body!.result).toMatchObject({ content: [{ text: expect.stringMatching(/^CONSOLE_OPERATION_UNCONFIRMED: apps\.unlink .* Fix: .*deleteHostedComments: true/) }], isError: true })
     expect((await call("list_apps", {}, tokens.ada)).body!.result.structuredContent).toMatchObject({ apps: [{ id: linked.app.id }] })
     const removed = await call("unlink_app", { id: linked.app.id, deleteHostedComments: true }, tokens.ada)
     expect(removed.body!.result.structuredContent).toMatchObject({ unlinked: linked.app.id })
@@ -482,5 +487,36 @@ describe("ViteHub MCP at /mcp/account", () => {
     expect(notMember.body!.result).toEqual(unknown.body!.result)
     expect((await call("list_apps", { team: "team-own" }, tokens.ada)).body!.result).toEqual(notMember.body!.result)
     expect((await call("link_app", { team: "bob", url: "https://other.example.com" }, tokens.ada)).body!.result).toEqual(notMember.body!.result)
+  })
+})
+
+describe("OAuth scopes of account operations", () => {
+  const scoped = { list_teams: consoleMcpTool(defineConsoleOperation<{ teams: unknown[] }>()({ ...teamsList, oauthScope: "teams:write" })) }
+  const callerWith = (scopes: string[]) => async (request: Request): Promise<McpVerifyResult> => {
+    const [refused, caller] = await verifyMcpRequest(request, { auth })
+    return refused ? [refused, undefined] : [undefined, { ...caller, scopes: [...caller.scopes, ...scopes] }]
+  }
+
+  it("hides and refuses a tool when the grant lacks the scope of its operation", async () => {
+    const server = createMcpHandler({ name: "ViteHub", route: "/mcp/account", tools: scoped, verify: callerWith([]) })
+    const listed = await rpc(server, "/mcp/account", "tools/list", undefined, tokens.ada)
+    expect(listed.body!.result.tools).toEqual([])
+    const refused = await rpc(server, "/mcp/account", "tools/call", { arguments: {}, name: "list_teams" }, tokens.ada)
+    expect(refused.response.status).toBe(403)
+    expect(refused.response.headers.get("www-authenticate")).toContain("insufficient_scope")
+    const allowed = createMcpHandler({ name: "ViteHub", route: "/mcp/account", tools: scoped, verify: callerWith(["teams:write"]) })
+    expect((await rpc(allowed, "/mcp/account", "tools/call", { arguments: {}, name: "list_teams" }, tokens.ada)).body!.result.structuredContent).toMatchObject({ teams: [{ id: teamId }] })
+  })
+
+  it("exposes credential writes only to grants with keys:write", async () => {
+    const names = ["create_api_key", "revoke_api_key", "revoke_mcp_connection"]
+    const allowed = createMcpHandler({ name: "ViteHub", publicRoute: "/mcp", route: "/mcp/account", tools, verify: callerWith(["keys:write"]) })
+    const listed = await rpc(allowed, "/mcp/account", "tools/list", undefined, tokens.ada)
+    expect(listed.body!.result.tools.map(tool => tool.name)).toEqual(expect.arrayContaining(names))
+    for (const name of names) {
+      const { response } = await call(name, {}, tokens.ada)
+      expect(response.status, name).toBe(403)
+      expect(response.headers.get("www-authenticate"), name).toContain("insufficient_scope")
+    }
   })
 })

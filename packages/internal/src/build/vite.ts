@@ -10,6 +10,7 @@ import type { NuxtServerDirOptions } from "./paths.ts"
 import type { ConfigEnv, EnvironmentOptions, UserConfig, ViteDevServer } from "vite"
 
 export type { NuxtServerDirOptions } from "./paths.ts"
+export { ambiguousContentStorage, isNode, isUndefinedExpression, propertyName, selectContentStorage, stringValue, unwrap, type ContentDefinitionParser } from "./content-storage.ts"
 export { addNuxtVueImports, type NuxtVueImportContext } from "./nuxt-vue-imports.ts"
 
 type NoExternalValue = string | true | RegExp | (string | RegExp)[] | undefined
@@ -444,6 +445,11 @@ export function shouldSkipViteProviderBuild(command: "build" | "serve" | undefin
 export function generatedViteHubWatchIgnoredAddition(ignored: WatchIgnoredValue): string[] | undefined {
   const values = Array.isArray(ignored) ? ignored : [ignored]
   return values.includes(generatedViteHubFilesPattern) ? undefined : [generatedViteHubFilesPattern]
+}
+
+/** Finds the optional config in this project, without looking in its ancestors. */
+export function findViteHubConfigFile(root: string): string | undefined {
+  return ["ts", "mts", "js", "mjs"].map(ext => resolve(root, `vitehub.config.${ext}`)).find(existsSync)
 }
 
 export function resolveViteHubProjectRoot(root: string, options: { projectRoot?: string } = {}): string {

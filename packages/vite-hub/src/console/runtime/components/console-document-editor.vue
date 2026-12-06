@@ -46,7 +46,8 @@ import {
 } from "../client/schema-form";
 import { splitConsoleFrontmatter } from "../client/editor";
 import { useConsoleLiveDocument } from "../client/live";
-import { isRemoteProject, resolveProjectUrl } from "../client/project";
+import { contentDraftShareUrl } from "@vite-hub/content/client";
+import { isRemoteProject, projectAppUrl, resolveProjectUrl } from "../client/project";
 import { consoleLiveDefinition, consoleLiveLabel, consoleLiveUnavailable, consoleTabSession, useConsoleDocumentPresence } from "../client/presence";
 import { clearConsoleLocalDraft, consolePreviewUrl, consolePreviewWidth, consolePublishPreviewUrl, readConsoleLocalDraft, writeConsoleLocalDraft } from "../client/preview";
 import { useConsoleToast } from "../client/toast";
@@ -1792,7 +1793,10 @@ onBeforeUnmount(() => {
 });
 
 function copyShareLink(): void {
-  const link = base.value?.url ? contentDraftShareUrl(resolveProjectUrl(base.value.url), remote ? undefined : window.location.origin) : undefined;
+  const document = base.value;
+  const link = document?.draftSharePath
+    ? new URL(projectAppUrl(document.draftSharePath), window.location.origin).href
+    : document?.url && contentDraftShareUrl(resolveProjectUrl(document.url), remote ? undefined : window.location.origin);
   if (link) void copyMenuValue(link, "Share link");
   else toast.error("Couldn't build the share link of this page.");
 }

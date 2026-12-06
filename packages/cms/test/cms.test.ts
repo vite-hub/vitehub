@@ -59,11 +59,17 @@ const contentImport = "import { defineContent } from 'vite-hub/content'"
 const define = (options: string) => `${contentImport}\nexport default defineContent(${options})\n`
 
 describe("reading the default store from server/content.ts", () => {
-  it("returns nothing when the call has a workspace, no collections, or a spread that hides them", () => {
+  it("returns nothing when the call has a workspace or no collections", () => {
     expect(read(define("{ workspace: 'site', collections: {} }"))).toBeUndefined()
     expect(read(define("{}"))).toBeUndefined()
-    expect(read(define("{ ...shared }"))).toBeUndefined()
+    expect(read(define("{ ...{ route: false } }"))).toBeUndefined()
     expect(read("export default {}\n")).toBeUndefined()
+  })
+
+  it("reports a store choice hidden by a spread or computed key", () => {
+    for (const options of ["{ ...shared }", "{ collections: {}, ...shared }", "{ store: {}, ...shared }", "{ collections: {}, [workspace]: 'site' }"]) {
+      expect(() => read(define(options))).toThrow("After the last spread or computed key")
+    }
   })
 
   it("reads defineContent only from vite-hub/content and @vite-hub/content", () => {
@@ -76,6 +82,7 @@ describe("reading the default store from server/content.ts", () => {
   it("selects the store with collections alone and reads store options as string literals", () => {
     expect(read(define("{ collections: {} }"))).toEqual({ file, options: {} })
     expect(read(define("{ collections: {}, store: undefined }"))).toEqual({ file, options: {} })
+    expect(read(define("{ collections: {}, workspace: undefined }"))).toEqual({ file, options: {} })
     expect(read(define("{ collections: {}, store: { database: 'content', 'blob': `media`, workspace: undefined } } satisfies object"))).toEqual({ file, options: { blob: "media", database: "content" } })
     expect(read(define("{ collections: {}, store: { workspace: 'site' } as const, authorize: () => true }"))).toEqual({ file, options: { workspace: "site" }, authorize: true })
     expect(read(define("{ authorize: cmsContentAuthorize, collections: {} }"))).toEqual({ file, options: {}, authorize: true })
@@ -328,9 +335,9 @@ describe("hubCms()", () => {
     const voidPolicy = await inspect(storeContent.replace("collections: {}", "collections: {}, authorize: void 0"))
     expect(voidPolicy.fields[0]?.fields).toContainEqual({ label: "Access", value: "No policy (all actions denied)" })
     const spread = "const shared = { authorize: () => false }\n" + storeContent
-    const spreadPolicy = await inspect(spread.replace("collections: {}", "collections: {}, ...shared"))
+    const spreadPolicy = await inspect(spread.replace("collections: {}", "collections: {}, ...shared, store: {}"))
     expect(spreadPolicy.fields[0]?.fields).toContainEqual({ label: "Access", value: "Indeterminate (object spread may supply authorize)" })
-    const overriddenSpread = await inspect(spread.replace("collections: {}", "collections: {}, ...shared, authorize: undefined"))
+    const overriddenSpread = await inspect(spread.replace("collections: {}", "collections: {}, ...shared, store: {}, authorize: undefined"))
     expect(overriddenSpread.fields[0]?.fields).toContainEqual({ label: "Access", value: "No policy (all actions denied)" })
     const plain = await inspect("import { defineContent } from 'vite-hub/content'\nexport default defineContent({ workspace: 'site' })\n")
     expect(plain.fields).toEqual([])

@@ -19,8 +19,9 @@ it.each(["cts", "cjs"])("checks Content and all default store owners through a r
   const root = await mkdtemp(join(tmpdir(), "vitehub-optional-cms-"))
   try {
     await mkdir(join(root, "server"))
-    await writeFile(join(root, `server/content.${extension}`), 'export { default } from "./definition"\n')
-    await writeFile(join(root, "server/definition.ts"), 'import { defineContent } from "vite-hub/content"\nexport default defineContent({ collections: {} })\n')
+    await writeFile(join(root, `server/content.${extension}`), 'export { entry as default } from "./bridge"\n')
+    await writeFile(join(root, "server/bridge.ts"), 'export { definition as entry } from "./definition"\n')
+    await writeFile(join(root, "server/definition.ts"), 'import { defineContent as content } from "vite-hub/content"\nexport const definition = content({ collections: {}, workspace: undefined } satisfies object)\n')
     await resolveConfig({ configFile: false, root, plugins: [optionalOwnerEntriesPlugin()] }, "build")
     expect(assertFeaturePackages).toHaveBeenLastCalledWith(["content", "cms", "database", "workspace"], {}, false)
   }
@@ -31,13 +32,13 @@ it.each(["cts", "cjs"])("checks Content and all default store owners through a r
 
 it.each([
   ["collections with their own workspace", "defineContent({ collections: {}, workspace: \"site\" })"],
-  ["a spread that hides collections", "defineContent({ ...shared })"],
+  ["a spread followed by an explicit Workspace", "defineContent({ ...shared, workspace: 'site' })"],
   ["no collections", "defineContent({})"],
 ])("checks only Content for %s", async (_name, call) => {
   const root = await mkdtemp(join(tmpdir(), "vitehub-optional-store-"))
   try {
     await mkdir(join(root, "server"))
-    await writeFile(join(root, "server/content.ts"), `import { defineContent } from "vite-hub/content"\nconst shared = {}\nexport default ${call}\n`)
+    await writeFile(join(root, "server/content.ts"), `import { defineContent } from "vite-hub/content"\nconst shared = {}\ndefineContent({ collections: {} })\nexport default ${call}\n`)
     await resolveConfig({ configFile: false, root, plugins: [optionalOwnerEntriesPlugin()] }, "build")
     expect(assertFeaturePackages).toHaveBeenLastCalledWith(["content"], {}, false)
   }

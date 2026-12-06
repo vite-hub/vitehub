@@ -222,7 +222,7 @@ function ownerOnlyReason(packageName: string, subpath: string): string | undefin
 
 describe("framework package contract", () => {
   it("keeps the root export intentionally small", () => {
-    expect(Object.keys(framework)).toEqual(["detectHost", "vitehub"]);
+    expect(Object.keys(framework)).toEqual(["defineVitehubConfig", "detectHost", "loadVitehubConfig", "vitehub"]);
   });
 
   it("forwards feature APIs from their owner packages", () => {

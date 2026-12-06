@@ -17,6 +17,7 @@ export const featureIds = [
   "connections",
   "console",
   "content",
+  "daemon",
   "database",
   "email",
   "env",
@@ -293,6 +294,31 @@ export default defineAgent({
     packages: [],
     summary: "The Operations endpoint and MCP at `/_vitehub`, which the hosted Console at console.vitehub.dev and the CLI call.",
     title: "Console",
+  }),
+  daemon: feature({
+    definition: starter("server/daemons", name => `import { setInterval } from "node:timers/promises"
+import { defineDaemon } from "vite-hub/daemon"
+
+export default defineDaemon({
+  async run({ signal }) {
+    for await (const _ of setInterval(60_000, undefined, { signal })) console.log("${name} is running")
+  },
+})
+`, { suffix: "daemon" }),
+    docs: "/docs/daemon",
+    enabledByDiscovery: ["daemons"],
+    hosts: {
+      cloudflare: unsupported("ViteHub does not write Daemon output for Cloudflare yet. The build fails with `DAEMON_HOST_NOT_YET`."),
+      deno: unsupported("The build fails with `DAEMON_HOST_UNSUPPORTED`."),
+      dev: native("process", "process", "The dev server runs each Daemon and restarts it when a file changes.", "single-host"),
+      netlify: unsupported("The build fails with `DAEMON_HOST_UNSUPPORTED`."),
+      node: native("process", "process", "A Nitro plugin runs each Daemon on one server. With a Default Database, servers share the Lease `daemon:<name>` in `vitehub_leases`, so one server runs it and another takes over within about 30 s. Without one, run one server. `DAEMONS=false` keeps a server from running Daemons."),
+      vercel: unsupported("ViteHub does not write Daemon output for Vercel yet. The build fails with `DAEMON_HOST_NOT_YET`."),
+    },
+    id: "daemon",
+    packages: ["@vite-hub/daemon"],
+    summary: "Long-running server processes in `server/daemons/`, such as a stream reader, that one server runs at a time.",
+    title: "Daemon",
   }),
   content: feature({
     configKey: false,

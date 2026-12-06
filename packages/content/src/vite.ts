@@ -55,9 +55,11 @@ type BuiltSnapshots = { file: string, snapshots: Record<string, BuiltContentSnap
 async function writeContentOperationsModule(projectRoot: string, file: string): Promise<string> {
   const module = join(projectRoot, ".vitehub/nitro/content/operations.mjs")
   const code = [
-    `import { contentOperations, installContentModule } from ${JSON.stringify(ownModule(import.meta.url, "operations"))}`,
+    `import { contentOperations, installContentModule, installContentRender } from ${JSON.stringify(ownModule(import.meta.url, "operations"))}`,
+    `import { serverFetch } from "nitro"`,
     "",
     `installContentModule(() => import(${JSON.stringify(pathToFileURL(file).href)}))`,
+    "installContentRender(request => serverFetch(request))",
     "",
     "export { contentOperations }",
     "",

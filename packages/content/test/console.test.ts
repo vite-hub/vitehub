@@ -445,6 +445,9 @@ describe("Content Console actions", { timeout: 30_000 }, () => {
     await content.publish()
     await save("later", "Later")
 
+    expect(await actions.get({ collection: "posts", id: "later" }, editor)).toMatchObject({
+      draftSharePath: "/_vitehub/site?kind=preview&section=content&collection=posts&id=later",
+    })
     expect(await actions.resolve({ path: "/blog/hello" }, editor)).toEqual({ collection: "posts", id: "hello", state: "published" })
     await save("hello", "Hello again")
     expect(await actions.resolve({ path: "/blog/hello" }, editor)).toEqual({ collection: "posts", id: "hello", state: "changed" })

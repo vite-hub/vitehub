@@ -54,8 +54,12 @@ async function plannedCloudflareResources(root: string, pluginOptions: PluginOpt
 }
 
 describe("Content default store on libSQL", () => {
-  it("generates the history tables, then saves, publishes, and reads in dev and in a build", async () => {
-    const root = await project()
+  it("generates the store for a spread-in collection and uses it in dev and in a build", async () => {
+    const root = await project({
+      "server/content.ts": contentDefinition
+        .replace("export default defineContent({", "const shared = {")
+        .replace("})\n", "}\nexport default defineContent({ ...shared, workspace: undefined, store: { workspace: 'site' } })\n"),
+    })
     const appPlugins = plugins(root)
     process.env.PATH = `${join(import.meta.dirname, "../node_modules/.bin")}${delimiter}${path}`
 
@@ -93,7 +97,7 @@ describe("Content default store on libSQL", () => {
     }
 
     await build(serverBuild(root, plugins(root)))
-    expect(await readFile(join(root, ".vitehub/vite-runtime/workspace/assets/registry.mjs"), "utf8")).toContain("[\"content\"]: createWorkspaceAssets(")
+    expect(await readFile(join(root, ".vitehub/vite-runtime/workspace/assets/registry.mjs"), "utf8")).toContain("[\"site\"]: createWorkspaceAssets(")
     const output = (await readdir(join(root, "dist"))).find(file => /^server\.m?js$/.test(file))!
     const built = await import(pathToFileURL(join(root, "dist", output)).href) as { run: (id: string) => Promise<RunResult> }
     const result = await built.run("second")
