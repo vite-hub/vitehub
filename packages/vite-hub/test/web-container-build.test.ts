@@ -37,7 +37,7 @@ describe("webContainer in a built Node server", () => {
       expect(await isolation("/docs")).toEqual({ "Cross-Origin-Embedder-Policy": null, "Cross-Origin-Opener-Policy": null })
     }
     finally {
-      server.close()
+      await server.close()
     }
   }, 180_000)
 })

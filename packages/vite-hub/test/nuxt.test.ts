@@ -1987,7 +1987,7 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
         serverDirs,
       })
       expect(contributions.definitions).toEqual([])
-      expect(contributions.uses).toEqual([expect.objectContaining({ database: "default", dialect: "sqlite", name: "connections", plugin: "@vite-hub/connections/vite" })])
+      expect(contributions.uses).toEqual([expect.objectContaining({ database: "default", name: "connections", plugin: "@vite-hub/connections/vite" })])
       const discover = () => discoverDatabaseDefinitions(`${tmp}/vitehub-nuxt`, { contributions, implicitDefault: true, serverDirs })
       expect(discover().map(isImplicitDefaultDatabase)).toEqual([true])
       await expect(readFile(`${tmp}/vitehub-nuxt/.vitehub/connections/database.ts`, "utf8")).rejects.toThrow()
@@ -3098,7 +3098,7 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
       expect(generated).not.toContain(`from "vite-hub/console/server"`)
       expect(generated).toContain(`installConsoleSections("${tmp}/vitehub-nuxt", ["setup","env","databases"])`)
       expect(generated).toContain(`installConsoleDefinitions("${tmp}/vitehub-nuxt", {"databases":{"definitions":[{"fields":[{"label":"Mode","value":"Default"},{"label":"Tables","value":"notes, users"}],"file":"custom-server/databases/default.ts","name":"default","source":"server-databases"}],"kind":"definition-catalog"}}, `)
-      expect(generated).toContain(`installConsoleDatabase("${tmp}/vitehub-nuxt", vitehubConsoleDatabases, ["default"])`)
+      expect(generated).toContain(`installConsoleDatabase("${tmp}/vitehub-nuxt", vitehubConsoleDatabases, ["default"], vitehubConsoleMigrationStatus)`)
       expect(generated).not.toContain("The Console must not evaluate")
       expect(generated).not.toContain("installConsoleInvocations")
     }
@@ -3303,7 +3303,10 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
   })
 
   it("installs only discovered Rate Limit policies for a Rate-Limit-only Console", async () => {
-    const definition = `${tmp}/vitehub-nuxt/packages/policies/rules/upload.ts`
+    const policyRoot = `${tmp}/vitehub-nuxt/packages/console-policies`
+    const definition = `${policyRoot}/rules/upload.ts`
+    const projectRoot = "packages/console-policies"
+    const scanDirs = ["rules"]
     await mkdir(resolve(definition, ".."), { recursive: true })
     await writeFile(
       definition,
@@ -3315,11 +3318,13 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
       ].join("\n"),
     )
     try {
+      const { name, api } = hubRateLimit({ projectRoot, scanDirs, driver: "memory" })
+      mocks.vitehub.mockReturnValue([{ name, api }, { name: "test:example-handler", config: { handler: mocks.objectHook } }])
       const development = createNuxt(true)
       await viteHubNuxtModule({
         comments: false, console: productionConsole,
         host: "node",
-        rateLimit: { projectRoot: "packages/policies", scanDirs: ["rules"] },
+        rateLimit: { projectRoot, scanDirs },
       }, development.nuxt)
       await development.runNitroConfigHook(nitroOptions(development.nuxt))
       expect(development.nuxt.options.nitro).toMatchObject({
@@ -3336,12 +3341,12 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
       expect(generated).toContain(`import(${JSON.stringify(generatedModules.consoleDefinitions)})`)
       expect(generated).not.toContain(`from "vite-hub/console/server"`)
       expect(generated).toContain(`installConsoleSections("${tmp}/vitehub-nuxt", ["setup","env","rate-limits"])`)
-      expect(generated).toContain(`installConsoleDefinitions("${tmp}/vitehub-nuxt", {"rate-limits":{"definitions":[{"fields":[{"label":"Limit","value":"25"},{"label":"Window","value":"10s"},{"label":"Enforcement","value":"Strict"},{"label":"Provider failure","value":"Allow"},{"label":"Source location","value":"2:1"}],"file":"packages/policies/rules/upload.ts","name":"uploads","source":"require-rate-limit"}],"kind":"definition-catalog"}}, `)
+      expect(generated).toContain(`installConsoleDefinitions("${tmp}/vitehub-nuxt", {"rate-limits":{"definitions":[{"fields":[{"label":"Limit","value":"25"},{"label":"Window","value":"10s"},{"label":"Enforcement","value":"Strict"},{"label":"Counter","value":"memory, strict, one counter in each server process or Worker isolate"},{"label":"Provider failure","value":"Allow"},{"label":"Source location","value":"2:1"}],"file":"${projectRoot}/rules/upload.ts","name":"uploads","source":"require-rate-limit"}],"kind":"definition-catalog"}}, `)
       expect(generated).not.toContain("The Console must not evaluate")
       expect(generated).not.toContain("installConsoleInvocations")
     }
     finally {
-      await rm(definition, { force: true })
+      await rm(policyRoot, { force: true, recursive: true })
     }
   })
 

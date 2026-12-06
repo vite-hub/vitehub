@@ -139,7 +139,7 @@ pnpm vitehub reports list --help
 pnpm vitehub reports list acme --url https://app.example.com --json
 ```
 
-Each input key becomes a flag, except the reserved `url`, `timeout`, `json`, `yes` and `input`, which fail with `INTERNAL_R0020`. Two operations on the same `vitehub <namespace> <command>` fail the build with `INTERNAL_B0049`, so rename one with `cli.namespace` or `cli.command`. See [Run any operation](/docs/cli/inspect#run-any-operation) for `--json`, `--yes`, `--url` and credentials.
+Each input key becomes a flag. The flags `--url`, `--timeout`, `--json`, `--yes` and `--input` belong to every command, so an input key with one of these names fails with `INTERNAL_R0020`, unless the key is in `cli.positional` or the operation sets `cli: false`. For example, `cli: { positional: ['url'] }` makes `vitehub pages fetch https://example.com` work, and `--url` still names the app. Two operations on the same `vitehub <namespace> <command>` fail the build with `INTERNAL_B0049`, so rename one with `cli.namespace` or `cli.command`. See [Run any operation](/docs/cli/inspect#run-any-operation) for `--json`, `--yes`, `--url` and credentials.
 
 A `destructive` operation asks for confirmation, or needs `--yes`. The CLI applies the schema's defaults and transforms first, and if the server still parses a call as destructive that the CLI treated as a read, it fails with `INTERNAL_R0026`; check the call and pass `--yes`.
 
@@ -218,7 +218,7 @@ A failure has `e` instead, with `code`, `message` and `status`, plus `fix`, `doc
 
 | Package | Operations |
 | --- | --- |
-| `vite-hub` (Console sections) | `agents.list`, `agents.invoke`, `invocations.list`, `invocations.get`, `invocations.cancel`, `invocations.undo`, `invocations.delete`, `invocations.workspace`, `invocations.capabilities`, `invocations.usage`, `databases.browse`, `databases.tables`, `definitions.list`, `env.get`, `project.get`, `search.query`, `sections.list`, `status.get`, `documents.action`, `media.action` |
+| `vite-hub` (Console sections) | `agents.list`, `agents.invoke`, `invocations.list`, `invocations.get`, `invocations.cancel`, `invocations.undo`, `invocations.delete`, `invocations.workspace`, `invocations.capabilities`, `invocations.usage`, `databases.browse`, `databases.migrations`, `databases.tables`, `definitions.list`, `env.get`, `project.get`, `search.query`, `sections.list`, `status.get`, `documents.action`, `media.action` |
 | [Blob](/docs/cli/primitives#read-and-write-blobs) | `blob.list`, `blob.head`, `blob.get`, `blob.put`, `blob.delete`, `blob.media`, `blob.variants` |
 | [Env](/docs/env) (Env section) | `env.inspect` |
 | [KV](/docs/cli/primitives#read-and-write-kv-keys) | `kv.list`, `kv.get`, `kv.has`, `kv.set`, `kv.delete` |
@@ -232,7 +232,7 @@ A failure has `e` instead, with `code`, `message` and `status`, plus `fix`, `doc
 | [Schedule](/docs/schedule) (Schedules section) | `schedule.runs`, `schedule.attempts`, `schedule.run`, `schedule.list`, `schedule.start`, `schedule.cancel` |
 | [Workspace](/docs/workspace) (Workspaces section) | `workspace.history`, `workspace.refs`, `workspace.show` |
 
-`blob.put`, `blob.delete`, `kv.set` and `kv.delete` write, so a read-only role needs `'blob:read'` or `'kv:read'`. `databases.browse` and `databases.tables` run as `vitehub database rows` and `tables`, and the Workspace operations, which read kept history, as `vitehub workspace history`, `refs` and `get`. `content.render` has no CLI command, because it returns page HTML for agents. An app without `server/content.ts` has no Content operations.
+`blob.put`, `blob.delete`, `kv.set` and `kv.delete` write, so a read-only role needs `'blob:read'` or `'kv:read'`. `databases.browse`, `databases.migrations` and `databases.tables` run as `vitehub database rows`, `migrations` and `tables`, and the Workspace operations, which read kept history, as `vitehub workspace history`, `refs` and `get`. `content.render` has no CLI command, because it returns page HTML for agents. An app without `server/content.ts` has no Content operations.
 
 The task operations exist only when the app has tasks, and `task.run` is `destructive`, so the CLI asks for `--yes` and Agents need approval. The Console shows no `tasks` section, but `authorize` can grant it by name. Queue has no peek, because the provider-independent Queue contract cannot read a backlog.
 

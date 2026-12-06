@@ -282,7 +282,7 @@ export default defineEventHandler((event) => {
 | Option | Type | Description |
 | --- | --- | --- |
 | `contentType` | `string` | Stored MIME type. |
-| `contentLength` | `string` | Expected content length, when the provider supports it. |
+| `contentLength` | `string` | Exact byte length of the body, when the provider supports it. The `cloudflare` driver needs it to write a `ReadableStream` with no known length to R2. A stream of another length fails the write and stores nothing. |
 | `customMetadata` | `Record<string, string>` | Provider custom metadata. |
 | `addRandomSuffix` | `boolean` | Adds a random suffix, when the driver supports it. |
 | `prefix` | `string` | Path prefix, when the driver supports it. |

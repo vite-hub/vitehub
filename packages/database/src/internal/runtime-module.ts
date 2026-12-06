@@ -22,7 +22,7 @@ export function renderDatabaseRuntimeModule(options: RenderDatabaseRuntimeModule
     `import { createUseDatabase${options.shareWithNodeCopy ? ", shareRuntimeDatabases" : ""} } from ${JSON.stringify(options.useDatabaseImport)}`,
     `export { chunkParameters } from ${JSON.stringify(options.chunkParametersImport)}`,
     `import { readPostgresConnectionUrl } from ${JSON.stringify(options.postgresConnectionImport)}`,
-    `import { ensureDatabaseMigrations } from ${JSON.stringify(options.ensureMigrationsImport)}`,
+    `import { ensureDatabaseMigrations, readMigrationStatus } from ${JSON.stringify(options.ensureMigrationsImport)}`,
     ...options.imports,
     "",
     "let configuredDatabases",
@@ -78,6 +78,7 @@ export function renderDatabaseRuntimeModule(options: RenderDatabaseRuntimeModule
       ? `const loadMigrations = () => import(${JSON.stringify(options.migrations.import)}).then(module => module.default)`
       : `const loadMigrations = async () => (${JSON.stringify({ allowDataLoss: false, databases: {}, unsupported: options.migrations.unsupported })})`,
     "export function ensureMigrations(name) { return ensureDatabaseMigrations({ databases, load: loadMigrations }, name === undefined ? undefined : [name]) }",
+    "export function getMigrationStatus(name) { return readMigrationStatus({ databases, load: loadMigrations }, name === undefined ? undefined : [name]) }",
     ...(options.shareWithNodeCopy ? ["export default function shareDatabasesOnStartup() { shareRuntimeDatabases(() => ({ configured: new Set(Object.keys(configured())), databases })) }"] : []),
     "",
   ].join("\n")

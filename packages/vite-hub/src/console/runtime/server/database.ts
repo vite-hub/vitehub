@@ -7,11 +7,12 @@ export function installConsoleDatabase(
   projectRoot: string,
   databases: Record<string, ConsoleDatabaseEntry>,
   names: readonly string[],
+  migrationStatus?: ConsoleDatabaseInspection["migrationStatus"],
 ): ConsoleDatabaseInspection {
   const installedNames = [...new Set(names.filter(name => name.length > 0))]
     .filter(name => Object.hasOwn(databases, name))
     .sort((left, right) => left === "default" ? -1 : right === "default" ? 1 : left.localeCompare(right))
-  return consoleState().database = { databases, names: installedNames }
+  return consoleState().database = { databases, ...migrationStatus && { migrationStatus }, names: installedNames }
 }
 
 export function getConsoleDatabase(): ConsoleDatabaseInspection {

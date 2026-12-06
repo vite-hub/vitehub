@@ -132,8 +132,46 @@ describe("vitehub apps", () => {
     const usage = await runSetup(["apps", "check"], home, env(home))
     expect(usage.exitCode).toBe(1)
     expect(usage.stderr).toContain("Invalid input for apps.check")
-    const unknown = await runSetup(["apps", "move"], home, env(home))
+    const unknown = await runSetup(["apps", "teleport"], home, env(home))
     expect(unknown.exitCode).toBe(1)
-    expect(unknown.stderr).toContain("Unknown command `vitehub apps move`")
+    expect(unknown.stderr).toContain("Unknown command `vitehub apps teleport`")
   })
+
+  it("renames an app and removes its label with an empty one", async () => {
+    const home = await createProject()
+    const console = fakeConsole()
+    await runSetup(["apps", "link", "https://app.example.com", "--label", "Docs"], home, env(home), { fetch: console.fetch })
+    const renamed = await runSetup<{ app: FakeApp }>(["apps", "rename", "a1b2c3d4-0", "Handbook", "--json"], home, env(home), { fetch: console.fetch })
+    expect(renamed.exitCode).toBe(0)
+    expect(renamed.json.app.label).toBe("Handbook")
+    expect(console.requests.at(-1)).toMatchObject({ body: { id: "a1b2c3d4-0", label: "Handbook" }, path: "/api/operations/apps.rename" })
+    const cleared = await runSetup(["apps", "rename", "a1b2c3d4-0", ""], home, env(home), { fetch: console.fetch })
+    expect(cleared.stdout).toBe("Renamed a1b2c3d4-0 to https://app.example.com.\n")
+    const missing = await runSetup(["apps", "rename", "nope", "X"], home, env(home), { fetch: console.fetch })
+    expect(missing.exitCode).toBe(1)
+    expect(missing.stderr).toContain("CONSOLE_PROJECT_NOT_FOUND")
+  })
+
+  it("moves an app only after a confirmation, and shows the refusals of the Console", async () => {
+    const home = await createProject()
+    const console = fakeConsole({ accountWide: true })
+    await runSetup(["apps", "link", "https://app.example.com"], home, env(home), { fetch: console.fetch })
+    const requests = console.requests.length
+    const refused = await runSetup<{ error: { code: string } }>(["apps", "move", "a1b2c3d4-0", "--to", "gamma", "--json"], home, env(home), { fetch: console.fetch })
+    expect(refused.exitCode).toBe(1)
+    expect(refused.json.error.code).toBe("CLI_R0004")
+    expect(console.requests).toHaveLength(requests)
+
+    const member = await runSetup(["apps", "move", "a1b2c3d4-0", "--to", "beta", "--yes"], home, env(home), { fetch: console.fetch })
+    expect(member.exitCode).toBe(1)
+    expect(member.stderr).toContain("CONSOLE_PROJECT_FORBIDDEN")
+    expect(console.apps).toHaveLength(1)
+
+    const moved = await runSetup<{ revokedKeys: number, to: { id: string } }>(["apps", "move", "a1b2c3d4-0", "--to", "gamma", "--yes", "--json"], home, env(home), { fetch: console.fetch })
+    expect(moved.exitCode).toBe(0)
+    expect(moved.json).toMatchObject({ revokedKeys: 1, to: { id: "t3" } })
+    expect(console.requests.at(-1)).toMatchObject({ body: { confirm: true, id: "a1b2c3d4-0", to: "gamma" }, path: "/api/operations/apps.move" })
+    expect(console.apps).toHaveLength(0)
+  })
+
 })

@@ -1,5 +1,6 @@
 import { and, desc, eq, inArray, isNotNull, lt, sql } from "drizzle-orm"
 
+import { workspaceErrorDiagnostics } from "../error-diagnostics.ts"
 import { workspaceHistorySchema } from "./history-schema.ts"
 
 import type { RuntimeDrizzleDatabase } from "@vite-hub/database"
@@ -19,6 +20,13 @@ function active(workspace: string) {
   return sql`exists (select 1 from ${workspaces} where ${workspaces.workspace} = ${workspace} and ${workspaces.deleted} = 0)`
 }
 
+function missingTable(error: unknown): boolean {
+  for (let value = error; value instanceof Error; value = value.cause) {
+    if (/no such table/i.test(value.message)) return true
+  }
+  return false
+}
+
 /** Each write is one atomic batch. */
 export function sqliteHistoryIndex(db: SqliteHistoryDatabase): HistoryIndex {
   const ref = async (workspace: string, name: string) => {
@@ -27,17 +35,23 @@ export function sqliteHistoryIndex(db: SqliteHistoryDatabase): HistoryIndex {
   }
   return {
     async claim(current, legacy) {
-      const [currentRows, legacyRows] = await db.batch([
-        db.select({ workspace: workspaces.workspace }).from(workspaces).where(eq(workspaces.workspace, current)),
-        db.select({ workspace: workspaces.workspace }).from(workspaces).where(eq(workspaces.workspace, legacy ?? current)),
-        db.insert(workspaces).select(sql`
-          select ${current}, 0
-          where not exists (
-            select 1 from ${workspaces} where ${workspaces.workspace} = ${legacy ?? current}
-          )
-        `).onConflictDoNothing(),
-      ])
-      return currentRows[0]?.workspace ?? legacyRows[0]?.workspace ?? current
+      try {
+        const [currentRows, legacyRows] = await db.batch([
+          db.select({ workspace: workspaces.workspace }).from(workspaces).where(eq(workspaces.workspace, current)),
+          db.select({ workspace: workspaces.workspace }).from(workspaces).where(eq(workspaces.workspace, legacy ?? current)),
+          db.insert(workspaces).select(sql`
+            select ${current}, 0
+            where not exists (
+              select 1 from ${workspaces} where ${workspaces.workspace} = ${legacy ?? current}
+            )
+          `).onConflictDoNothing(),
+        ])
+        return currentRows[0]?.workspace ?? legacyRows[0]?.workspace ?? current
+      }
+      catch (error) {
+        if (missingTable(error)) throw workspaceErrorDiagnostics.WORKSPACE_HISTORY_SCHEMA_MISSING({ cause: error })
+        throw error
+      }
     },
 
     async deleted(workspace) {

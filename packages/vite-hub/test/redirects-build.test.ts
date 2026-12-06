@@ -46,7 +46,7 @@ describe("redirects in a built Node server", () => {
       expect(where(await server.fetch("/docs/", { redirect: "manual" }))).toEqual([301, `http://127.0.0.1:${server.port}/docs`])
     }
     finally {
-      server.close()
+      await server.close()
     }
   }, 180_000)
 
@@ -67,7 +67,7 @@ describe("redirects in a built Node server", () => {
       expect(where(await server.fetch("/data", { redirect: "manual" }))).toEqual([301, `http://127.0.0.1:${server.port}/data/`])
     }
     finally {
-      server.close()
+      await server.close()
     }
   }, 180_000)
 
@@ -79,7 +79,7 @@ describe("redirects in a built Node server", () => {
       expect((await server.fetch("/docs/", { redirect: "manual", headers: { "x-forwarded-host": "www.example.com" } })).status).toBe(200)
     }
     finally {
-      server.close()
+      await server.close()
     }
   }, 180_000)
 })

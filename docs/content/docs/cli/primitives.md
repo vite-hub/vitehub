@@ -112,6 +112,8 @@ When the build output for the host is missing, both commands build first, as `vi
 
 `env push` reads each value from the shell first, then from `.env.<stage>.local`, `.env.<stage>`, `.env.local`, and `.env`, as Vite does. It reads the files in the `envDir` that the build recorded in `deployment.json`, so `envDir: "config"` reads `config/.env.production`, and `envDir: false` reads the shell only. For each entry it pushes the first name in read order that has a value. It does not push an entry without a local value, and it never deletes a host variable. It prints the names and where each value came from, never a value. Values go to the host CLI on stdin, or in an API request body, never in argv, and host CLI errors have the values replaced by `<redacted>`.
 
+On Cloudflare, `env diff` treats a linked Worker with no deployment as having no secrets when Wrangler reports it as missing. `env push` warns before confirmation: Wrangler deploys secret changes immediately and may deploy placeholder code if Cloudflare reports the Worker as missing during a write. Use `vitehub deploy` to send the values with your application instead.
+
 A secret from an env file must come from a file that git ignores and does not track. `env push` checks every file that the value reads: its own file, the files of the names that it expands with `$NAME`, and the real path of a symlink. When git cannot answer inside a repository, nothing is pushed. A file outside any git repository passes with a warning, because git cannot commit it. A secret from the shell is not checked.
 
 | Host | Names | Values | Stages |
@@ -313,6 +315,17 @@ pnpm vitehub database rows users --database analytics --offset 20 --url https://
 ```
 
 `database rows` reads at most 100 rows at a time and cuts cells at 32 KiB. `--offset` pages, `--sort <column>` and `--direction asc|desc` sort, and `--search <text>` matches any column. Without a table, it reads the tables only. A table that does not exist fails with `CONSOLE_NOT_FOUND`. `--database` picks a named database. Access needs the `databases` section, and `databases:read` is enough.
+
+## Check Database migrations
+
+`database migrations` runs `databases.migrations`. It lists the migrations that the app ships, and says for each one whether the live database has applied it or it is still pending. A pending migration lists the data loss that `vitehub database migrate` and `migrateOnStart` would refuse, such as a dropped column. It reads the migrations table of the running app's database and never writes, so it works on D1 and Postgres where the Console runs, without Wrangler or `psql`.
+
+```bash [Terminal]
+pnpm vitehub database migrations
+pnpm vitehub database migrations --database analytics --json --url https://app.example.com
+```
+
+A Database that cannot be read has a `problem` and no migrations. A build for a hosted provider ships the migration names and their data loss findings, so the status works there too, but it still cannot apply migrations. See [Migrations](/docs/database/migrations#check-what-is-applied).
 
 ## Read and invalidate the cache
 
