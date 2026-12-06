@@ -1447,7 +1447,7 @@ describe("GitHub workspace store", () => {
       base,
       load: async () => ({
         timeout: failure === "timeout" ? "250ms" : undefined,
-        handler: async () => {
+        run: async () => {
           await createWorkspace(definition).writeFile("mirror/record.md", "half synced\n");
           staged();
           if (failure === "timeout") await new Promise(() => {});
