@@ -232,7 +232,6 @@ export function defaultAgentWorkflowRuntime(): DefaultAgentWorkflowRuntimeBindin
   return { discoveryDefault: true, kind: "workflow" }
 }
 
-/** A run that waits for an event or is paused still lives, so the invocation is `running`. */
 function agentInvocationStatusFromWorkflow(status: AgentWorkflowRun["status"]): AgentInvocationStatus | undefined {
   switch (status) {
     case "queued": return "pending"
@@ -261,8 +260,7 @@ export function workflowOperationOutcome(error: unknown): "unsupported" | "unava
   return typeof error === "object"
     && error !== null
     && "code" in error
-    // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-    && (error as { code?: unknown }).code === "WORKFLOW_OPERATION_UNSUPPORTED"
+    && error.code === "WORKFLOW_OPERATION_UNSUPPORTED"
     ? "unsupported"
     : "unavailable"
 }
