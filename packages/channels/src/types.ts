@@ -259,7 +259,8 @@ export interface ChannelTrigger {
 /** The target of one inbound event. */
 export type ChannelTarget<TData = unknown> = ChannelHandler<TData> | ChannelTrigger
 
-type AdapterEventData<TAdapter> = TAdapter extends WebhookChannelAdapter<infer TData>
+/** `never` for the bare `ChannelDefinition`, so a Channel with any event data is assignable to it. */
+type AdapterEventData<TAdapter> = ChannelAdapter<never, never> extends TAdapter ? never : TAdapter extends WebhookChannelAdapter<infer TData>
   ? TData
   : TAdapter extends { receive?: (raw: never) => MaybePromise<ChannelEvent<infer TData> | undefined> } ? TData : unknown
 

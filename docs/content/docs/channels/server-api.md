@@ -379,6 +379,35 @@ ViteHub stores the new receipt, then deletes the old message. A failed delete re
 
 ViteHub stores roots and receipts in KV under the channel name, such as `teams:` or `slack:`, and keeps them until you remove them. Sends with the same key run one after another within one process. Two processes that send with the same new key at the same time can each post a root, so keep one sender per key or one replica.
 
+## Answer chat mentions without an Agent
+
+A chat Channel with an `on: { mention }` handler answers the messages to the bot with code. No model runs and no Agent Definition is needed. The `mention` handler runs for each message that mentions the bot, and for each direct message to it. The Channel serves its webhook route at `/_vitehub/channels/<name>` without an Agent, and in `vite dev` the Channel simulator sends to it.
+
+```ts [server/channels/discord.ts]
+import { discord } from 'vite-hub/channels/adapters'
+import { defineChannel } from 'vite-hub/channels'
+import { sendQueue } from 'vite-hub/queue'
+
+export default defineChannel({
+  adapter: discord(),
+  on: {
+    mention: event => sendQueue('scan', { thread: event.data.thread, text: event.data.text }),
+  },
+})
+```
+
+`event.id` is the platform message ID, and `event.data` is a `ChatMention`:
+
+| Field | Value |
+| --- | --- |
+| `thread` | The Chat SDK thread ID. Pass it as `recipient` to `useChannel(name).send()` to reply in the thread. |
+| `text` | The message text. |
+| `id` | The platform message ID. |
+| `direct` | `true` for a direct message to the bot. |
+| `author` | `{ id, name, isBot }` of the sender. |
+
+The handler runs once per message ID. A handler that throws or returns a failed `Result` frees the ID, so the next delivery of the message runs it again. Keep the handler short and send slow work to a Queue. When an Agent lists the Channel, the `mention` handler answers the mentions instead of the Agent.
+
 ## Draw a chat page for a demo
 
 `renderSimulatorPage()` from `vite-hub/channels/simulator` returns a full HTML page that looks like a direct message with a bot in Slack, Discord, Microsoft Teams, or Telegram. [Simulated Agent Channels](/docs/agents/channels#try-channels-without-credentials) serve the same page. It needs no Vue and no Agent, so it also works for a demo on a landing page or in docs.
