@@ -482,14 +482,14 @@ export const validChannel: DoctorRule = createRule({
           fail(adapter, "The adapter has no `kind`. `defineChannel()` throws `CHANNELS_C0007` when it loads.", "Add `kind`, the name of the platform, such as `kind: 'alerts'`.")
         }
         const chatAdapter = isNodeType(adapter, "CallExpression") && chatAdapterNames.some(name => isExport(r.callee(adapter), ["channels/adapters", "agent/channels"], name))
-        if (!chatAdapter && !isNodeType(adapter, "ObjectExpression")) return
+        if (!chatAdapter) return
         const on = unwrap(objectValue(definition, "on"))
         if (!isNodeType(on, "ObjectExpression")) return
         for (const property of objectProperties(on)) {
           if (property.type === "SpreadElement") continue
           const value = unwrap(property.value)
           if (!isNodeType(value, "ArrowFunctionExpression") && !isNodeType(value, "FunctionExpression")) continue
-          fail(property, `The \`on\` handler \`${propertyName(property) ?? "?"}\` needs an adapter that receives webhooks. \`defineChannel()\` throws \`CHANNELS_C0010\` when it loads.`, "Use `webhook()` or `stripe()` as the adapter, or `defineChannelTrigger()` for a chat Channel. Chat messages go to the Agent that lists the Channel.")
+          fail(property, `The \`on\` handler \`${propertyName(property) ?? "?"}\` is on a chat adapter. The Agent host throws \`AGENT_CHANNEL_ON_ADAPTER_UNSUPPORTED\` when it loads the Channel.`, "Use `defineChannelTrigger()` for a chat Channel. Chat messages go to the Agent that lists the Channel.")
         }
       },
     }
