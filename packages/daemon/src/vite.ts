@@ -140,7 +140,7 @@ function checkVercelBuild(projectRoot: string, daemons: readonly DiscoveredDaemo
 function checkVercelRuntime(nitro: Nitro): void {
   const runtime = nitro.options.vercel?.functions?.runtime
   if (runtime && !/^nodejs(?:22|24)\.x$/.test(runtime)) {
-    throw daemonErrors.DAEMON_DEFINITION_INVALID({ message: `ViteHub Daemon images run on Node.js 24 and cannot run a Vercel bundle targeting ${runtime}. Select a Node.js 22 or 24 Vercel runtime.` })
+    throw daemonErrors.DAEMON_VERCEL_RUNTIME_UNSUPPORTED({ runtime })
   }
 }
 
