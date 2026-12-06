@@ -1,6 +1,10 @@
+import { createHmac } from "node:crypto"
 import { resolve } from "node:path"
 
 import { createClient } from "@libsql/client"
+import { betterAuth } from "better-auth"
+import { drizzleAdapter } from "better-auth/adapters/drizzle"
+import { organization as organizationPlugin } from "better-auth/plugins"
 import { and, eq } from "drizzle-orm"
 import { drizzle } from "drizzle-orm/libsql"
 import { migrate } from "drizzle-orm/libsql/migrator"
@@ -10,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { consoleOperations } from "@vite-hub/internal/console-operations"
 
 import { ConsoleOperationProblem, runConsoleOperation } from "../server/console-operations/index.ts"
+import { keepInvitationEmailPrivate } from "../src/invitation-privacy.ts"
 
 import type { ConsoleOperationIdentity } from "../server/console-operations/index.ts"
 
@@ -125,10 +130,10 @@ describe("the member and invitation operations", () => {
         expect(problem, name).toMatchObject({ code: "CONSOLE_MEMBER_FORBIDDEN", status: 403 })
         expect(problem?.fix, name).toContain("vitehub login")
       }
-      const id = await invite("owner@example.com")
+      const id = await invite("outsider@example.com")
       const outsider = keyOf(false, "outsider", "t2", ["owner"])
-      expect((await withKey("invitations.mine", {}, outsider))?.status).toBe(403)
-      expect((await withKey("invitations.accept", { id }, outsider))?.status).toBe(403)
+      expect(await withKey("invitations.mine", {}, outsider)).toMatchObject({ code: "CONSOLE_MEMBER_FORBIDDEN", status: 403 })
+      expect(await withKey("invitations.accept", { id }, outsider)).toMatchObject({ code: "CONSOLE_MEMBER_FORBIDDEN", status: 403 })
     })
 
     it("an account-wide key writes and reads invitations like its person", async () => {
@@ -178,9 +183,8 @@ describe("the member and invitation operations", () => {
       expect(first).toMatchObject({ created: true, invitation: { invitee: "eve@example.com", role: "admin" } })
       expect(first.invitation.link).toBe(`${origin}/invite/${first.invitation.id}`)
       const again = await run("invitations.create", { email: "eve@example.com" }, "admin") as { created: boolean, invitation: { id: string, role: string } }
-      expect(again).toMatchObject({ created: false, invitation: { id: first.invitation.id, role: "member" } })
-      const { invitations } = await run("invitations.list", {}, "owner") as { invitations: unknown[] }
-      expect(invitations).toHaveLength(1)
+      expect(again).toMatchObject({ created: false, invitation: { id: first.invitation.id, role: "admin" } })
+      expect(await run("invitations.list", {}, "owner")).toMatchObject({ invitations: [{ id: first.invitation.id, role: "admin" }] })
     })
 
     it("refuses a member, a bad address, both or neither of email and github", async () => {
@@ -218,6 +222,32 @@ describe("the member and invitation operations", () => {
       stubGitHub({ invitee: 583231 })
       const { invitation: created } = await run("invitations.create", { github: "invitee" }, "owner") as { invitation: { id: string } }
       expect(await run("invitations.accept", { id: created.id }, "invitee")).toMatchObject({ member: { userId: "invitee" } })
+    })
+
+    it("keeps the GitHub email private in browser organization responses", async () => {
+      stubGitHub({ invitee: 583231 })
+      await run("invitations.create", { github: "invitee" }, "owner")
+      const emailId = await invite("other@example.com")
+      const [stored] = await db().select().from(invitation).where(eq(invitation.email, "invitee@example.com"))
+      if (!stored) throw new Error("Missing GitHub invitation")
+      const secret = "console-invitation-test-secret-1234567890"
+      const auth = betterAuth({ baseURL: origin, secret, logger: { disabled: true }, database: drizzleAdapter(db(), { provider: "sqlite", schema: authSqliteSchema }), plugins: [organizationPlugin(), keepInvitationEmailPrivate()] })
+      const session = await (await auth.$context).internalAdapter.createSession("owner")
+      const signature = createHmac("sha256", secret).update(session.token).digest("base64")
+      const headers = { cookie: `__Secure-better-auth.session_token=${encodeURIComponent(`${session.token}.${signature}`)}` }
+      const request = async (path: string, body?: { invitationId: string }) => {
+        const response = await auth.handler(new Request(`${origin}/api/auth/organization/${path}`, body
+          ? { method: "POST", headers: { ...headers, "content-type": "application/json", origin }, body: JSON.stringify(body) }
+          : { headers }))
+        expect(response.status, path).toBe(200)
+        const result: unknown = await response.json()
+        expect(JSON.stringify(result)).not.toContain(stored.email)
+        return result
+      }
+      const visible = expect.arrayContaining([expect.objectContaining({ id: stored.id, email: "@invitee" }), expect.objectContaining({ id: emailId, email: "other@example.com" })])
+      expect(await request("list-invitations?organizationId=t1")).toEqual(visible)
+      expect(await request("get-full-organization?organizationId=t1")).toMatchObject({ invitations: visible })
+      expect(await request("cancel-invitation", { invitationId: stored.id })).toMatchObject({ id: stored.id, email: "@invitee" })
     })
 
     it("tells the caller to pass an email when nobody with that GitHub login signed in", async () => {
@@ -267,6 +297,12 @@ describe("the member and invitation operations", () => {
     it("refuses an expired invitation", async () => {
       const id = await invite("invitee@example.com", "member", new Date(Date.now() - 1000))
       expect((await refusal(run("invitations.accept", { id }, "invitee")))?.status).toBe(404)
+    })
+
+    it("does not reveal invitations to an account with an unverified email", async () => {
+      await invite("invitee@example.com")
+      await db().update(user).set({ emailVerified: false }).where(eq(user.id, "invitee"))
+      expect(await run("invitations.mine", {}, "invitee")).toEqual({ invitations: [] })
     })
   })
 })

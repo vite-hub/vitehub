@@ -3,6 +3,7 @@ import { authSqliteSchema } from "vite-hub/auth/schema"
 import { useDatabase } from "vite-hub/database"
 
 import { isPasskeyEmail } from "../../src/accounts.ts"
+import { invitationLogin } from "../../src/invitation-privacy.ts"
 import { ConsoleOperationProblem } from "./context.ts"
 
 import type { ConsoleInvitation, ConsoleMemberEntry, ConsoleMyInvitation } from "@vite-hub/internal/console-operations"
@@ -63,10 +64,8 @@ async function ownerCount(teamId: string): Promise<number> {
   return rows.filter(row => rolesOf(row.role).includes("owner")).length
 }
 
-const githubInvitationId = /^gh\.([a-z\d-]+)\./u
-
 function inviteeOf(row: { id: string, email: string }): string {
-  const login = githubInvitationId.exec(row.id)?.[1]
+  const login = invitationLogin(row.id)
   return login ? `@${login}` : row.email
 }
 
@@ -93,9 +92,9 @@ function personId(identity: ConsoleOperationIdentity): string {
   return identity.user.id
 }
 
-async function ownEmail(userId: string): Promise<string | undefined> {
-  const [row] = await db().select({ email: user.email }).from(user).where(eq(user.id, userId)).limit(1)
-  return row && !isPasskeyEmail(row.email) ? row.email.toLowerCase() : undefined
+async function ownEmail(userId: string, verifiedOnly = false): Promise<string | undefined> {
+  const [row] = await db().select({ email: user.email, verified: user.emailVerified }).from(user).where(eq(user.id, userId)).limit(1)
+  return row && (!verifiedOnly || row.verified) && !isPasskeyEmail(row.email) ? row.email.toLowerCase() : undefined
 }
 
 async function githubEmail(login: string): Promise<string> {
@@ -177,9 +176,9 @@ export const membersHandlers: ConsoleOperationGroup<"invitations" | "members"> =
     const [pending] = await db().select().from(invitation)
       .where(and(eq(invitation.organizationId, caller.teamId), eq(invitation.status, "pending"), gt(invitation.expiresAt, new Date()), sql`lower(${invitation.email}) = ${email}`)).limit(1)
     if (pending) {
-      requireOwnerFor(pending.role ?? "member", owner, "change an invitation for an owner")
-      await db().update(invitation).set({ expiresAt, role: input.role }).where(eq(invitation.id, pending.id))
-      const renewed = { ...invitationEntry({ ...pending, expiresAt, role: input.role }, origin), invitee }
+      requireOwnerFor(pending.role ?? "member", owner, "renew an invitation for an owner")
+      await db().update(invitation).set({ expiresAt }).where(eq(invitation.id, pending.id))
+      const renewed = { ...invitationEntry({ ...pending, expiresAt }, origin), invitee }
       return { created: false, invitation: renewed, next: `${invitee} already had a pending invitation. Send them ${renewed.link}. The Console sends no email.` }
     }
     const [{ total = 0 } = {}] = await db().select({ total: count() }).from(invitation).where(and(eq(invitation.organizationId, caller.teamId), eq(invitation.status, "pending"), gt(invitation.expiresAt, new Date())))
@@ -207,7 +206,7 @@ export const membersHandlers: ConsoleOperationGroup<"invitations" | "members"> =
     return { canceled: id, invitation: { ...found, status: "canceled" } }
   },
   "invitations.mine": async (_input, { identity, origin }) => {
-    const email = await ownEmail(personId(identity))
+    const email = await ownEmail(personId(identity), true)
     if (!email) return { invitations: [] }
     const rows = await db().select({ invitation, teamName: organization.name }).from(invitation).innerJoin(organization, eq(organization.id, invitation.organizationId))
       .where(and(sql`lower(${invitation.email}) = ${email}`, eq(invitation.status, "pending"), gt(invitation.expiresAt, new Date()))).orderBy(invitation.createdAt)
