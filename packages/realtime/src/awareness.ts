@@ -59,20 +59,20 @@ export function applyRealtimeAwarenessUpdate(
   origin: unknown,
   maxStateBytes = maxRoomAwarenessBytes,
 ): void {
+  const named = new Set(readAwarenessClientIds(update))
+  const current = [...named].filter(client => awareness.getStates().has(client))
   const candidateDocument = new Y.Doc()
   const candidate = new awarenessProtocol.Awareness(candidateDocument)
   candidate.setLocalState(null)
   let stateBytes: number
   try {
-    const currentClients = [...awareness.getStates().keys()]
-    if (currentClients.length) {
-      awarenessProtocol.applyAwarenessUpdate(candidate, awarenessProtocol.encodeAwarenessUpdate(awareness, currentClients), origin)
-    }
+    if (current.length) awarenessProtocol.applyAwarenessUpdate(candidate, awarenessProtocol.encodeAwarenessUpdate(awareness, current), origin)
     awarenessProtocol.applyAwarenessUpdate(candidate, update, origin)
-    const candidateClients = [...candidate.getStates().keys()]
-    stateBytes = candidateClients.length
-      ? awarenessProtocol.encodeAwarenessUpdate(candidate, candidateClients).byteLength
-      : 0
+    const kept = [...candidate.getStates().keys()]
+    const keptBytes = kept.length ? awarenessProtocol.encodeAwarenessUpdate(candidate, kept).byteLength - varUintBytes(kept.length) : 0
+    const others = otherAwarenessBytes(awareness, named)
+    const count = others.count + kept.length
+    stateBytes = count ? varUintBytes(count) + others.bytes + keptBytes : 0
   }
   finally {
     candidate.destroy()
@@ -80,6 +80,41 @@ export function applyRealtimeAwarenessUpdate(
   }
   if (stateBytes > maxStateBytes) throw realtimeErrorDiagnostics.REALTIME_AWARENESS_TOO_LARGE()
   awarenessProtocol.applyAwarenessUpdate(awareness, update, origin)
+}
+
+interface AwarenessEntrySize {
+  bytes: number
+  client: number
+  clock: number | undefined
+}
+
+const awarenessEntrySizes = new WeakMap<awarenessProtocol.Awareness, WeakMap<object, AwarenessEntrySize>>()
+
+function varUintBytes(value: number): number {
+  let bytes = 1
+  for (let rest = value; rest >= 128; rest = Math.floor(rest / 128)) bytes++
+  return bytes
+}
+
+function otherAwarenessBytes(awareness: awarenessProtocol.Awareness, named: ReadonlySet<number>): { bytes: number, count: number } {
+  const states = awareness.getStates()
+  const sizes = awarenessEntrySizes.get(awareness) ?? new WeakMap<object, AwarenessEntrySize>()
+  awarenessEntrySizes.set(awareness, sizes)
+  let bytes = 0
+  let count = 0
+  for (const [client, state] of states) {
+    if (named.has(client)) continue
+    const clock = awareness.meta.get(client)?.clock
+    const key = typeof state === "object" && state !== null ? state : undefined
+    let size = key ? sizes.get(key) : undefined
+    if (!size || size.client !== client || size.clock !== clock) {
+      size = { bytes: awarenessProtocol.encodeAwarenessUpdate(awareness, [client]).byteLength - 1, client, clock }
+      if (key) sizes.set(key, size)
+    }
+    bytes += size.bytes
+    count++
+  }
+  return { bytes, count }
 }
 
 export function compactRealtimeAwareness(awareness: awarenessProtocol.Awareness): awarenessProtocol.Awareness {

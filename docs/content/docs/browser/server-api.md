@@ -125,7 +125,9 @@ export default defineBrowser({
 - `evaluate()` and `addInitScript()` send the function source to the page. The function cannot use server variables: pass a JSON value as the second argument, as in `page.evaluate(selector => document.querySelectorAll(selector).length, 'img')`.
 - `setCookies()` takes `url`, or `domain` and an optional `path`. `expires` is Unix time in seconds. The page sends the cookies from the next request.
 
-The default Browser Run engine, Kitesurf, takes unscaled screenshots and accepts quality from 1 to 100. It limits viewport dimensions; if it cannot apply the requested size, `browser.open()` fails instead of using a smaller viewport. Omit `scale` or set it to `1` for captures on Kitesurf.
+The default Browser Run engine, Kitesurf, takes unscaled screenshots and accepts quality from 1 to 100. Each viewport side must be from 16 to 2560 pixels, and the viewport can have at most 2560 × 1440 pixels. For a larger viewport, `browser.open()` throws `BROWSER_DEFINITION_INVALID` before it opens the page, because Kitesurf would use a smaller size without an error. Use Chromium for a larger viewport. Omit `scale` or set it to `1` for captures on Kitesurf.
+
+On Kitesurf, the requested viewport takes effect on the first navigation. Wait for `page.goto()` before you measure the viewport. Before navigation, `innerWidth` and `innerHeight` can still give the default size.
 
 Invalid or unsupported screenshot options fail with [`BROWSER_SCREENSHOT_OPTIONS_INVALID`](/docs/browser/diagnostics/browser_screenshot_options_invalid). `defineBrowser(handler)` with only a function fails with [`BROWSER_DEFINITION_INVALID`](/docs/browser/diagnostics/browser_definition_invalid). Move the function to `handler`.
 

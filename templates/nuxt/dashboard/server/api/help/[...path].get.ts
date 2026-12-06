@@ -1,4 +1,4 @@
-import { defineEventHandler, getRouterParam, HTTPError } from "nitro/h3"
+import { defineEventHandler, getRouterParam, HTTPError } from "vite-hub/server"
 import { renderContentHtml } from "vite-hub/content"
 import content from "../../content"
 
