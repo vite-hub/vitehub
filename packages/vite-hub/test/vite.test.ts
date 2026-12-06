@@ -454,6 +454,11 @@ describe("vitehub", () => {
     expect(pluginNames(vitehub())).toContain("vite-hub/deployment-host")
   })
 
+  it("loads the Sandbox plugin only when the sandbox option is set", async () => {
+    expect(pluginNames(await Promise.all(vitehub({ host: "node" }).flat()))).not.toContain("@vite-hub/sandbox/vite")
+    expect(pluginNames(await Promise.all(vitehub({ host: "node", sandbox: { driver: "vercel" } }).flat()))).toContain("@vite-hub/sandbox/vite")
+  })
+
   it("passes the Queue options of the app with the host's driver to the deployment config", async () => {
     const config = await applyDeploymentConfig({ name: "jobs-app", host: "cloudflare", queue: { cache: true } })
     expect(getResolvedFeatureOptions(config, "queue")).toEqual({ cache: true, namePrefix: "jobs-app-", driver: "cloudflare" })
