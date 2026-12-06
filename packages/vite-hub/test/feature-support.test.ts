@@ -85,7 +85,7 @@ describe("feature catalog host checks", () => {
         expect(queues).toEqual([])
       }
       else {
-        expect(webhook).toContain('dynamicQueue.send("vitehub-content-prewarm", job)')
+        expect(webhook).toContain('useQueue("vitehub-content-prewarm").send(job)')
         expect(queues).toMatchObject([{ name: "vitehub-content-prewarm" }])
       }
     }

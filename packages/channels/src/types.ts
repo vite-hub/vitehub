@@ -210,7 +210,7 @@ export interface ChannelHandlerContext {
 
 /**
  * Handles one inbound event after ViteHub stored the delivery. A throw or a returned failed `Result`, such as the
- * result of `sendQueue()`, retries the delivery.
+ * result of `useQueue(name).send()`, retries the delivery.
  */
 export type ChannelHandler<TData = unknown> = (event: ChannelEvent<TData>, context: ChannelHandlerContext) => unknown
 

@@ -1,5 +1,7 @@
 import type { Duration, Result } from "@vite-hub/runtime"
 
+import type { QueueCapabilities } from "./capabilities.ts"
+
 export type QueueDriver = "cloudflare" | "local" | "postgres" | "vercel"
 
 /** The Queue drivers that run jobs in a Node server process. */
@@ -324,8 +326,8 @@ export interface QueueDefinition<TPayload = unknown, TResult = unknown> extends 
 }
 
 /**
- * Options of `sendQueue()` and `send()`. ViteHub generates the message ID. To deduplicate sends, pass `idempotencyKey`
- * on a provider that supports it.
+ * Options of `send()`. ViteHub generates the message ID. To deduplicate sends, pass `idempotencyKey` when
+ * `capabilities.idempotency` is `true`. An option that the driver lacks returns `QUEUE_OPERATION_UNSUPPORTED`.
  */
 export interface QueueEnqueueOptions {
   contentType?: CloudflareQueueContentType
@@ -339,7 +341,7 @@ export interface QueueEnqueueOptions {
    * The postgres provider only: a Drizzle transaction of a Postgres Database, the `tx` of `db.transaction(async tx => ...)`.
    * The job is saved in that transaction, so it exists only when the transaction commits, and it runs after the commit.
    * The jobs table must be in the same database as the transaction, else `send()` returns
-   * `QUEUE_TRANSACTION_DATABASE_MISMATCH`. Other providers return `QUEUE_UNSUPPORTED_OPTION`.
+   * `QUEUE_TRANSACTION_DATABASE_MISMATCH`. Other drivers return `QUEUE_OPERATION_UNSUPPORTED`: read `capabilities.transaction`.
    */
   transaction?: QueueTransaction
 }
@@ -366,6 +368,7 @@ export interface NormalizedQueueEnqueueInput<TPayload = unknown> {
 
 /** Codes that Queue operations return in the `[error, data]` tuple. Config errors throw instead. */
 export type QueueErrorCode =
+  | "QUEUE_OPERATION_UNSUPPORTED"
   | "QUEUE_PROVIDER_FAILED"
   | "QUEUE_PROVIDER_INVALID_RESPONSE"
   | "QUEUE_TRANSACTION_DATABASE_MISMATCH"
@@ -373,13 +376,13 @@ export type QueueErrorCode =
   | "RUNTIME_DURATION_INVALID"
 
 /** Codes that `send()` and `sendBatch()` of a Cloudflare QueueClient return. */
-export type CloudflareQueueErrorCode = "QUEUE_PROVIDER_FAILED" | "QUEUE_UNSUPPORTED_OPTION" | "RUNTIME_DURATION_INVALID"
+export type CloudflareQueueErrorCode = "QUEUE_OPERATION_UNSUPPORTED" | "QUEUE_PROVIDER_FAILED" | "QUEUE_UNSUPPORTED_OPTION" | "RUNTIME_DURATION_INVALID"
 
 /** Codes that `send()` and `sendBatch()` of a local QueueClient return. */
-export type LocalQueueErrorCode = "QUEUE_PROVIDER_FAILED" | "QUEUE_UNSUPPORTED_OPTION" | "RUNTIME_DURATION_INVALID"
+export type LocalQueueErrorCode = "QUEUE_OPERATION_UNSUPPORTED" | "QUEUE_PROVIDER_FAILED" | "QUEUE_UNSUPPORTED_OPTION" | "RUNTIME_DURATION_INVALID"
 
 /** Codes that `send()` and `sendBatch()` of a postgres QueueClient return. */
-export type PostgresQueueErrorCode = "QUEUE_PROVIDER_FAILED" | "QUEUE_TRANSACTION_DATABASE_MISMATCH" | "QUEUE_UNSUPPORTED_OPTION" | "RUNTIME_DURATION_INVALID"
+export type PostgresQueueErrorCode = "QUEUE_OPERATION_UNSUPPORTED" | "QUEUE_PROVIDER_FAILED" | "QUEUE_TRANSACTION_DATABASE_MISMATCH" | "QUEUE_UNSUPPORTED_OPTION" | "RUNTIME_DURATION_INVALID"
 
 /** One job in `sendBatch()` of a local or postgres QueueClient. */
 export interface LocalQueueSendBatchMessage<T = unknown> {
@@ -454,11 +457,32 @@ interface QueueClientMap<TPayload> {
 
 export type QueueClient<P extends QueueDriver = QueueDriver, TPayload = unknown> = QueueClientMap<TPayload>[P]
 
+/** One job of `sendBatch()` on a Queue handle. Options of the job override the options of the batch. */
+export interface QueueSendBatchItem<TPayload = unknown> extends QueueSendBatchOptions {
+  body: TPayload
+}
+
+/** Options of `sendBatch()`, for every job of the batch. A batch takes no `transaction`. */
+export type QueueSendBatchOptions = Omit<QueueEnqueueOptions, "transaction"> & { transaction?: never }
+
+/** Options of `defer()`. A deferred send runs after the response, when a Database transaction has ended. */
+export type QueueDeferOptions = Omit<QueueEnqueueOptions, "transaction"> & { transaction?: never }
+
 /**
- * The client that `useQueue()` and `dynamicQueue.use()` return. `send()` and `sendBatch()` load the provider on the
- * first call. `provider` is `local` in `vite dev` and in tests. Use `createQueueClient()` for the provider's `native` object.
+ * The handle that `useQueue(name)` returns. Each method returns `[error, data]`, except `defer()`. `send()` and
+ * `sendBatch()` load the driver on the first call. In `vite dev` and in tests, `driver` is `local`.
  */
-export type NamedQueueClient<P extends QueueDriver = QueueDriver, TPayload = unknown> = P extends QueueDriver ? Pick<QueueClientMap<TPayload>[P], "provider" | "send" | "sendBatch"> : never
+export interface QueueHandle<TPayload = unknown> {
+  /** What the driver can do. An option whose flag is `false` returns `QUEUE_OPERATION_UNSUPPORTED`. */
+  readonly capabilities: QueueCapabilities
+  /** Sends one job after the response, through `waitUntil`. A failure goes to the log and to `onDispatchError`. */
+  defer: (payload: TPayload, options?: QueueDeferOptions) => void
+  readonly driver: QueueDriver
+  readonly name: string
+  send: (payload: TPayload, options?: QueueEnqueueOptions) => Promise<Result<QueueSendResult, QueueErrorCode>>
+  /** Sends 1 to 100 jobs in one call. */
+  sendBatch: (items: QueueSendBatchItem<TPayload>[], options?: QueueSendBatchOptions) => Promise<Result<QueueSendResult[], QueueErrorCode>>
+}
 
 /** Discovered Queue Definitions. Generated declarations extend this interface. */
 export interface QueueRegistry {}
@@ -507,7 +531,7 @@ export interface LocalQueueDeliveryRules {
   retention?: { defaultSeconds: number, maxSeconds: number, minSeconds: number }
   /** The provider whose documented rules these are. */
   rules: LocalQueueRules
-  /** Enqueue options that fail with `QUEUE_UNSUPPORTED_OPTION`. */
+  /** Enqueue options that fail with `QUEUE_OPERATION_UNSUPPORTED`. */
   unsupportedOptions: readonly ("contentType" | "idempotencyKey" | "region" | "retention" | "transaction")[]
 }
 

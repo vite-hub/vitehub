@@ -13,8 +13,8 @@ import { closeLocalQueues, startLocalQueue, useLocalQueueEngine } from "../src/i
 import { missingQueueDefinitionError, setQueueRuntimeConfig, setQueueRuntimeRegistry } from "../src/internal/runtime/state.ts"
 import { createLocalQueueClient, createLocalQueueEngine as newLocalQueueEngine, localQueueDeadLimit, localQueueDeliveryRules } from "../src/providers/local.ts"
 import { defaultQueueRetries } from "../src/internal/retries.ts"
-import { dynamicQueue } from "../src/runtime/client.ts"
-import { createQueueClient } from "../src/runtime/create-client.ts"
+import { namedQueueHandle } from "../src/runtime/client.ts"
+import { createQueueClient } from "../src/internal/runtime/create-client.ts"
 import { listQueues } from "../src/runtime/operations.ts"
 import { createLocalQueueRuntimeClient } from "../src/internal/runtime/local-client.ts"
 
@@ -126,7 +126,7 @@ describe("local queue delivery", () => {
     })
     install({ welcome: { handler: async () => { events.push("handler") } } })
 
-    await dynamicQueue.send("welcome", {})
+    await namedQueueHandle("welcome").send({})
 
     await vi.waitFor(() => expect(events).toEqual(["enter", "handler", "leave"]))
   })
@@ -156,11 +156,11 @@ describe("local queue delivery", () => {
     ])))
   })
 
-  it("runs the Queue Definition after sendQueue() accepts the job", async () => {
+  it("runs the Queue Definition after namedQueueHandle().send() accepts the job", async () => {
     const handler = vi.fn(async (_job: QueueJob) => {})
     install({ welcome: { handler } })
 
-    const [error, result] = await dynamicQueue.send("welcome", { at: new Date(0), email: "ada@example.com" })
+    const [error, result] = await namedQueueHandle("welcome").send({ at: new Date(0), email: "ada@example.com" })
 
     expect(error).toBeUndefined()
     expect(result).toEqual({ messageId: expect.stringMatching(/^queue_/), status: "queued" })
@@ -180,7 +180,7 @@ describe("local queue delivery", () => {
   it("waits for delay", async () => {
     const handler = vi.fn(async () => {})
     install({ welcome: { handler } })
-    const queue = dynamicQueue.use("welcome")
+    const queue = namedQueueHandle("welcome")
 
     const started = Date.now()
     await queue.send({}, { delay: "300ms" })
@@ -421,7 +421,7 @@ describe("local queue client", () => {
 
     const [error] = await client.send({}, { contentType: "json", region: "iad1" })
 
-    expect(error).toMatchObject({ code: "QUEUE_UNSUPPORTED_OPTION", why: "The local queue provider does not support the enqueue option `contentType` and `region`." })
+    expect(error).toMatchObject({ code: "QUEUE_OPERATION_UNSUPPORTED", why: "The local driver cannot run `contentType`. The local driver keeps payloads as JSON. `contentType` is a Cloudflare option." })
     expect(await storedJobs()).toEqual([])
   })
 
@@ -586,7 +586,7 @@ describe("local queue inspection", () => {
 
   it("lists the storage, its durability, and the job counts", async () => {
     install({ digest: { handler: async () => {} }, welcome: { concurrency: 3, handler: async () => {} } })
-    await dynamicQueue.send("welcome", {}, { delay: "1m" })
+    await namedQueueHandle("welcome").send({}, { delay: "1m" })
 
     await expect(listQueues()).resolves.toEqual({
       provider: "local",
@@ -944,7 +944,7 @@ describe("local queue delivery with hosted provider rules", () => {
     const client = createLocalQueueClient(engine, "welcome")
 
     const [unsupported] = await client.send({}, { idempotencyKey: "once" })
-    expect(unsupported).toMatchObject({ code: "QUEUE_UNSUPPORTED_OPTION", why: "The cloudflare queue provider does not support the enqueue option `idempotencyKey`." })
+    expect(unsupported).toMatchObject({ code: "QUEUE_OPERATION_UNSUPPORTED", why: "The cloudflare driver cannot run `idempotency`. Cloudflare Queues has no idempotency key, so each send makes a new job." })
     const [accepted] = await client.send({}, { contentType: "json" })
     expect(accepted).toBeUndefined()
 
@@ -1016,7 +1016,7 @@ describe("local queue delivery with hosted provider rules", () => {
     const [range] = await client.send({}, { retention: 30 })
     expect(causeMessage(range)).toBe("Vercel accepts a `retention` from 60 to 604800 seconds, got 30 seconds.")
     const [unsupported] = await client.send({}, { contentType: "json" })
-    expect(unsupported).toMatchObject({ code: "QUEUE_UNSUPPORTED_OPTION", why: "The vercel queue provider does not support the enqueue option `contentType`." })
+    expect(unsupported).toMatchObject({ code: "QUEUE_OPERATION_UNSUPPORTED", why: "The vercel driver cannot run `contentType`. Vercel Queues sends payloads as JSON. `contentType` is a Cloudflare option." })
   })
 
   it.each([undefined, "10s"] as const)("expires a Vercel job waiting for a delivery slot (delay: %s)", async (delay) => {

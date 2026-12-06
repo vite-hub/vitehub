@@ -737,15 +737,15 @@ export default {
 
           export default defineEventHandler(async (event) => {
             const id = String(getQuery(event).id)
-            const [error, result] = await sendQueue("welcome", { id })
+            const [error, result] = await useQueue("welcome").send({ id })
             if (error) throw error
             return { queued: Boolean(result), env: typeof useServerEnv() }
           })
 
           // Each line fails the typecheck when its auto-import is \`any\`, because the directive is then unused.
           export function typeChecks() {
-            // @ts-expect-error sendQueue needs a Queue name.
-            void sendQueue()
+            // @ts-expect-error useQueue needs a Queue name.
+            void useQueue()
             // @ts-expect-error kv.get needs a key.
             void kv.get()
             // @ts-expect-error useServerEnv takes at most one event.
@@ -793,7 +793,7 @@ export default {
       await installApp(appDir, "--no-strict-peer-dependencies")
       await run("pnpm", ["run", "typecheck"], appDir)
       const declarations = await readFile(join(appDir, ".nuxt/types/server-imports.d.ts"), "utf8")
-      for (const name of ["defineQueue", "kv", "sendQueue", "useServerEnv"]) expect(declarations).toContain(name)
+      for (const name of ["defineQueue", "kv", "useQueue", "useServerEnv"]) expect(declarations).toContain(name)
       await run("pnpm", ["run", "build"], appDir)
       await withNodeServer(join(appDir, ".output/server/index.mjs"), appDir, async (origin) => {
         const queued = await fetch(`${origin}/api/welcome?id=first`, { method: "POST" })

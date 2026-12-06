@@ -1,22 +1,15 @@
 import type { Result, ResultError } from "@vite-hub/runtime"
 import type { InferDiagnosticCodes } from "nostics"
 
+import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
+import type { OperationUnsupportedData } from "@vite-hub/runtime/capabilities"
+
+import { queueOptionCapabilities, queueUnsupportedEnqueueOptions } from "./capabilities.ts"
+import type { QueueCapabilities } from "./capabilities.ts"
 import type { QueueDriver, QueueEnqueueOptions } from "./types.ts"
 import { queueErrorDiagnostics, type QueueProviderOperation } from "./error-diagnostics.ts"
 
 export type { QueueProviderOperation }
-
-export const cloudflareUnsupportedEnqueueOptions = ["idempotencyKey", "region", "retention", "transaction"] as const
-export const localUnsupportedEnqueueOptions = ["contentType", "region", "retention", "transaction"] as const
-export const postgresUnsupportedEnqueueOptions = ["contentType", "region", "retention"] as const
-export const vercelUnsupportedEnqueueOptions = ["contentType", "transaction"] as const
-
-const unsupportedEnqueueOptions = {
-  cloudflare: cloudflareUnsupportedEnqueueOptions,
-  local: localUnsupportedEnqueueOptions,
-  postgres: postgresUnsupportedEnqueueOptions,
-  vercel: vercelUnsupportedEnqueueOptions,
-} as const
 
 const removedEnqueueOptions = ["delaySeconds", "id", "retentionSeconds"] as const
 
@@ -25,20 +18,25 @@ export function queueRemovedOptionsError(provider: QueueDriver, options?: object
   if (removed.length) return queueErrorDiagnostics.QUEUE_UNSUPPORTED_OPTION({ options: formatQueueOptionNames(removed), provider })
 }
 
-export function queueBatchOptionsError(provider: QueueDriver, options: { transaction?: unknown } | undefined, items: readonly { transaction?: unknown }[]): ResultError<"QUEUE_UNSUPPORTED_OPTION"> | undefined {
+/** The error of an operation or option that the Queue driver cannot run, with the reason from its capabilities. */
+export function unsupportedQueueOperation(capabilities: QueueCapabilities, operation: keyof QueueCapabilities, reason?: string): ResultError<"QUEUE_OPERATION_UNSUPPORTED", OperationUnsupportedData> {
+  return unsupportedOperation("QUEUE", capabilities, operation, reason)
+}
+
+export function queueBatchOptionsError(provider: QueueDriver, capabilities: QueueCapabilities, options: { transaction?: unknown } | undefined, items: readonly { transaction?: unknown }[]): ResultError<"QUEUE_OPERATION_UNSUPPORTED" | "QUEUE_UNSUPPORTED_OPTION"> | undefined {
   const removed = queueRemovedOptionsError(provider, options, items)
   if (removed) return removed
   if (options?.transaction !== undefined || items.some(item => item.transaction !== undefined)) {
-    return queueErrorDiagnostics.QUEUE_UNSUPPORTED_OPTION({ options: "`transaction`", provider })
+    return unsupportedQueueOperation(capabilities, "transaction", "`sendBatch()` takes no transaction. Call `send()` for each job inside the transaction.")
   }
 }
 
 /** Shared pre-dispatch option validation for provider clients and the test backend. */
-export function queueUnsupportedOptionsError(options: QueueEnqueueOptions, provider: QueueDriver, names: readonly (keyof QueueEnqueueOptions)[] = unsupportedEnqueueOptions[provider]): ResultError<"QUEUE_UNSUPPORTED_OPTION"> | undefined {
-  const unsupported = [...removedEnqueueOptions.filter(option => Object.hasOwn(options, option)), ...names.filter(option => options[option] !== undefined)]
-  return unsupported.length
-    ? queueErrorDiagnostics.QUEUE_UNSUPPORTED_OPTION({ options: formatQueueOptionNames(unsupported), provider })
-    : undefined
+export function queueUnsupportedOptionsError(options: QueueEnqueueOptions, provider: QueueDriver, capabilities: QueueCapabilities): ResultError<"QUEUE_OPERATION_UNSUPPORTED" | "QUEUE_UNSUPPORTED_OPTION"> | undefined {
+  const removed = queueRemovedOptionsError(provider, options)
+  if (removed) return removed
+  const option = queueUnsupportedEnqueueOptions(capabilities).find(name => options[name] !== undefined)
+  if (option) return unsupportedQueueOperation(capabilities, queueOptionCapabilities[option])
 }
 
 type QueueCatalogCode = InferDiagnosticCodes<typeof queueErrorDiagnostics>

@@ -19,7 +19,7 @@ const queueDefinitionKeys: ReadonlySet<string> = new Set(["cache", "callbackOpti
 
 /**
  * Defines a Queue from one object: `defineQueue({ handler, concurrency })`. The handler receives one object,
- * `{ payload, id, attempts, metadata, signal }`. The payload type of `handler` types `sendQueue()` for this Queue.
+ * `{ payload, id, attempts, metadata, signal }`. The payload type of `handler` types `useQueue(name).send()` for this Queue.
  */
 export function defineQueue<TPayload = unknown, TResult = unknown>(definition: QueueDefinition<TPayload, TResult>): QueueDefinition<TPayload, TResult>
 export function defineQueue<TPayload = unknown, TResult = unknown>(definition: QueueDefinition<TPayload, TResult>, ...removed: unknown[]): QueueDefinition<TPayload, TResult> {

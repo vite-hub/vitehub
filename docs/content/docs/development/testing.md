@@ -118,7 +118,7 @@ Auth creates the user when no user has this email. Other fields, such as the `ro
 | KV | An `fs-lite` store in a folder under `.vitehub/test` | `kv.get()`, `kv.list()` |
 | Blob | An `fs` store in a folder under `.vitehub/test` | `blob.get()`, `blob.list()` |
 | Database | In-memory SQLite with the migrations of each Definition | `useDatabase(name).db` |
-| Queue | A list of the jobs that `sendQueue()`, `deferQueue()`, and `useQueue()` sent. No handler runs. | `hub.jobs` |
+| Queue | A list of the jobs that `useQueue(name).send()`, `useQueue(name).defer()`, and `useQueue()` sent. No handler runs. | `hub.jobs` |
 | Workflow | A list of the runs that `useWorkflow(name).start()`, `startBatch()`, and `defer()` started. No `run` function runs. A second start with the same run id returns the first run. | `hub.workflows`, `useWorkflow(name).get()`, `.list()` |
 | Schedule | `hub.runSchedule()` runs a Definition once, with a run record in memory. No cron fires in a test. | The returned run record |
 | Email | A list of the messages that `email.send()` accepted. No provider runs. | `hub.emails` |

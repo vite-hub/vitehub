@@ -41,14 +41,12 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
       fix: "Await the send inside `db.transaction()` on the ViteHub Database that holds the jobs: the Default Database, or the database of `QUEUE_POSTGRES_URL` when it is set. Pass the callback's `tx` to the send.",
     },
     QUEUE_UNSUPPORTED_OPTION: {
-      why: ({ options, provider }: { options: string, provider: QueueDriver }) => `The ${provider} queue provider does not support the enqueue option ${options}.`,
+      why: ({ options, provider }: { options: string, provider: QueueDriver }) => `The ${provider} queue driver no longer reads the enqueue option ${options}.`,
       fix: ({ options }: { options: string, provider: QueueDriver }) => options.includes("Seconds`")
         ? "Rename `delaySeconds` to `delay` and `retentionSeconds` to `retention`, and write the time as a duration: `{ delay: \"60s\" }` in place of `{ delaySeconds: 60 }`."
         : options.includes("`id`")
           ? "Remove `id`. ViteHub generates the message ID. To deduplicate sends, pass `idempotencyKey` on a provider that supports it."
-          : options.includes("`transaction`")
-            ? "Remove `transaction`. Only `sendQueue()` and `send()` on the postgres provider accept it, because they save the job in the same Postgres database. `deferQueue()` sends after the response, when the transaction has ended."
-            : "Remove the option for this provider. The enqueue options table on the Queue Server API page shows which provider supports each option.",
+          : "Remove the option. It no longer exists.",
     },
 
     // Provider cause errors.
@@ -132,7 +130,7 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
     },
     QUEUE_MISSING_QUEUE: {
       why: "A direct local queue client needs a `queue` name.",
-      fix: "Pass the name of a Queue Definition as `queue` to `createQueueClient()`, or use `useQueue()`.",
+      fix: "Send through `useQueue(name)` with the name of a Queue Definition.",
     },
     QUEUE_LOCAL_MODE_MISMATCH: {
       why: "The local Queue directory already has an engine with a different development error disclosure mode.",
@@ -140,7 +138,7 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
     },
     QUEUE_MISSING_TOPIC: {
       why: "A direct Vercel queue client needs a `topic`.",
-      fix: "Pass `topic` to `createQueueClient()`, or use `useQueue()` for a discovered Queue Definition.",
+      fix: "Send through `useQueue(name)` with the name of a discovered Queue Definition.",
     },
     QUEUE_POSTGRES_CLOSING: {
       why: "The Postgres Queue runtime is shutting down and cannot accept more jobs or connections.",

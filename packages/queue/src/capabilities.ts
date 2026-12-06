@@ -1,0 +1,82 @@
+import { defineCapabilities } from "@vite-hub/runtime/capabilities"
+
+import type { QueueDriver, QueueEnqueueOptions } from "./types.ts"
+
+/**
+ * What the driver of a Queue can do. `useQueue(name).capabilities` returns it. A send with an option whose flag is
+ * `false` returns `QUEUE_OPERATION_UNSUPPORTED` with the reason.
+ */
+export type QueueCapabilities = {
+  /** `send({ contentType })` sets how Cloudflare encodes the payload. */
+  readonly contentType: boolean
+  /** `send({ idempotencyKey })` sends one job for each key. */
+  readonly idempotency: boolean
+  /** `send({ region })` picks the Vercel region of the job. */
+  readonly region: boolean
+  /** `send({ retention })` sets how long the host keeps the job. */
+  readonly retention: boolean
+  /** `send({ transaction })` saves the job in a Postgres transaction. */
+  readonly transaction: boolean
+}
+
+const transactionReason = "cannot join a Database transaction, because it keeps jobs outside Postgres."
+
+const cloudflare = defineCapabilities("cloudflare", { contentType: true, idempotency: false, region: false, retention: false, transaction: false }, {
+  idempotency: "Cloudflare Queues has no idempotency key, so each send makes a new job.",
+  region: "Cloudflare Queues picks the location of the queue. `region` is a Vercel option.",
+  retention: "Cloudflare Queues sets retention on the queue, not on one job.",
+  transaction: `Cloudflare Queues ${transactionReason}`,
+})
+
+const local = defineCapabilities("local", { contentType: false, idempotency: true, region: false, retention: false, transaction: false }, {
+  contentType: "The local driver keeps payloads as JSON. `contentType` is a Cloudflare option.",
+  region: "The local driver runs jobs in this process. `region` is a Vercel option.",
+  retention: "The local driver keeps a job until it runs or dies. `retention` is a Vercel option.",
+  transaction: `The local driver ${transactionReason}`,
+})
+
+const postgresReasons = {
+  contentType: "The postgres driver keeps payloads as JSON. `contentType` is a Cloudflare option.",
+  region: "The postgres driver keeps jobs in one database. `region` is a Vercel option.",
+  retention: "The postgres driver keeps a job until it runs or dies. `retention` is a Vercel option.",
+}
+
+const postgres = defineCapabilities("postgres", { contentType: false, idempotency: true, region: false, retention: false, transaction: true }, postgresReasons)
+
+const vercel = defineCapabilities("vercel", { contentType: false, idempotency: true, region: true, retention: true, transaction: false }, {
+  contentType: "Vercel Queues sends payloads as JSON. `contentType` is a Cloudflare option.",
+  transaction: `Vercel Queues ${transactionReason}`,
+})
+
+const localPostgres = defineCapabilities("local", { contentType: false, idempotency: true, region: false, retention: false, transaction: false }, {
+  ...postgresReasons,
+  transaction: `The local driver of \`vite dev\` and tests ${transactionReason}`,
+})
+
+const capabilities: Readonly<Record<QueueDriver, QueueCapabilities>> = { cloudflare, local, postgres, vercel }
+
+/**
+ * The capabilities of the jobs that follow the rules of `rules`. `local` is `true` when the local driver or test mode
+ * stores the jobs: it follows the limits of `rules`, but it has no Postgres transaction.
+ */
+export function queueCapabilities(rules: QueueDriver, local = false): QueueCapabilities {
+  return local && rules === "postgres" ? localPostgres : capabilities[rules]
+}
+
+export type QueueCapabilityOption = Extract<keyof QueueEnqueueOptions, "contentType" | "idempotencyKey" | "region" | "retention" | "transaction">
+
+/** The capability flag that each enqueue option needs. */
+export const queueOptionCapabilities: Readonly<Record<QueueCapabilityOption, keyof QueueCapabilities>> = {
+  contentType: "contentType",
+  idempotencyKey: "idempotency",
+  region: "region",
+  retention: "retention",
+  transaction: "transaction",
+}
+
+const optionNames: readonly QueueCapabilityOption[] = ["contentType", "idempotencyKey", "region", "retention", "transaction"]
+
+/** The enqueue options that fail with `QUEUE_OPERATION_UNSUPPORTED` under these capabilities. */
+export function queueUnsupportedEnqueueOptions(flags: QueueCapabilities): QueueCapabilityOption[] {
+  return optionNames.filter(name => !flags[queueOptionCapabilities[name]])
+}

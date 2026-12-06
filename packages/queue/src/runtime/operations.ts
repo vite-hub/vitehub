@@ -4,11 +4,11 @@ import { runtimeErrorDiagnostics } from "@vite-hub/runtime/internal/error-diagno
 import { queueErrorDiagnostics } from "../error-diagnostics.ts"
 import { isQueueError, normalizePublicQueueIdentifier } from "../errors.ts"
 import { getQueueRuntimeConfig, getQueueRuntimeJobStore, getQueueRuntimeJobWorkers, listQueueDefinitionNames, loadQueueDefinition } from "../internal/runtime/state.ts"
-import { dynamicQueue } from "./client.ts"
+import { sendToNamedQueue } from "./client.ts"
 
 import type { LocalQueueJob, LocalQueueJobDetail, LocalQueueStatus, QueueJobStore } from "../providers/local.ts"
 
-import type { Duration } from "@vite-hub/runtime"
+import type { Duration, ResultError } from "@vite-hub/runtime"
 import type { LocalQueueRules, QueueEnqueueOptions, QueueDriver, QueueRetryDeadResult } from "../types.ts"
 
 export interface QueueListResult {
@@ -102,8 +102,13 @@ const statuses: Readonly<Record<string, number>> = {
   QUEUE_UNSUPPORTED_OPTION: 400,
 }
 
+function isOperationUnsupported(error: unknown): error is ResultError<"QUEUE_OPERATION_UNSUPPORTED"> {
+  return error instanceof Error && "code" in error && error.code === "QUEUE_OPERATION_UNSUPPORTED"
+}
+
 function failure(error: unknown): unknown {
   if (runtimeErrorDiagnostics.RUNTIME_DURATION_INVALID.is(error)) return Object.assign(error, { status: 400, statusMessage: redactInspectionText(error.message) })
+  if (isOperationUnsupported(error)) return Object.assign(error, { statusMessage: redactInspectionText(error.message) })
   if (!isQueueError(error)) return error
   return Object.assign(error, { status: statuses[error.code] ?? 500, statusMessage: redactInspectionText(error.message) })
 }
@@ -145,7 +150,7 @@ export async function sendToQueue(input: QueueSendOperationInput): Promise<Queue
   }
   let result
   try {
-    result = await dynamicQueue.send(queue, input.payload, options)
+    result = await sendToNamedQueue(queue, input.payload, options)
   }
   catch (error) {
     throw failure(error)

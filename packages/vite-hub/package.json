@@ -657,6 +657,16 @@
       "import": "./dist/queue.js",
       "default": "./dist/queue.js"
     },
+    "./queue/cloudflare": {
+      "types": "./dist/queue/cloudflare.d.ts",
+      "import": "./dist/queue/cloudflare.js",
+      "default": "./dist/queue/cloudflare.js"
+    },
+    "./queue/vercel": {
+      "types": "./dist/queue/vercel.d.ts",
+      "import": "./dist/queue/vercel.js",
+      "default": "./dist/queue/vercel.js"
+    },
     "./rate-limit": {
       "types": "./dist/rate-limit.d.ts",
       "import": "./dist/rate-limit.js",

@@ -1,10 +1,13 @@
 import { expectTypeOf, it } from "vitest"
 import type { Plugin } from "vite"
 
-import { deferQueue, dynamicQueue, sendQueue, useQueue } from "../src/runtime/client.ts"
+import { useQueue } from "../src/runtime/client.ts"
 import { defineQueue } from "../src/definition.ts"
 import type { Result } from "@vite-hub/runtime"
-import type { CloudflareQueueClient, CloudflareQueueErrorCode, LocalQueueDriverOptions, QueueErrorCode, QueueJob, QueueJobRetryOptions, QueueSendResult, ResolvedLocalQueueOptions, VercelQueueClient, VercelQueueErrorCode } from "../src/index.ts"
+import type { QueueCapabilities, QueueErrorCode, QueueHandle, QueueJob, QueueJobRetryOptions, QueueSendResult } from "../src/index.ts"
+import type { CloudflareQueueClient, CloudflareQueueErrorCode } from "../src/cloudflare.ts"
+import type { VercelQueueClient, VercelQueueErrorCode } from "../src/vercel.ts"
+import type { LocalQueueDriverOptions, ResolvedLocalQueueOptions } from "../src/types.ts"
 import { hubQueue } from "../src/vite.ts"
 import { startPostgresQueue } from "../src/internal/runtime/postgres-client.ts"
 
@@ -54,27 +57,29 @@ it("rejects an extra options argument", () => {
 
 it("types Queue error codes", () => {
   expectTypeOf<QueueErrorCode>().toEqualTypeOf<
+    | "QUEUE_OPERATION_UNSUPPORTED"
     | "QUEUE_PROVIDER_FAILED"
     | "QUEUE_PROVIDER_INVALID_RESPONSE"
     | "QUEUE_TRANSACTION_DATABASE_MISMATCH"
     | "QUEUE_UNSUPPORTED_OPTION"
     | "RUNTIME_DURATION_INVALID"
   >()
-  expectTypeOf<CloudflareQueueErrorCode>().toEqualTypeOf<"QUEUE_PROVIDER_FAILED" | "QUEUE_UNSUPPORTED_OPTION" | "RUNTIME_DURATION_INVALID">()
+  expectTypeOf<CloudflareQueueErrorCode>().toEqualTypeOf<"QUEUE_OPERATION_UNSUPPORTED" | "QUEUE_PROVIDER_FAILED" | "QUEUE_UNSUPPORTED_OPTION" | "RUNTIME_DURATION_INVALID">()
   expectTypeOf<VercelQueueErrorCode>().toEqualTypeOf<Exclude<QueueErrorCode, "QUEUE_TRANSACTION_DATABASE_MISMATCH">>()
 })
 
 it("types the codes of each method", () => {
-  expectTypeOf(sendQueue<"welcome">).returns.toEqualTypeOf<Promise<Result<QueueSendResult, QueueErrorCode>>>()
-  expectTypeOf(dynamicQueue.send).returns.toEqualTypeOf<Promise<Result<QueueSendResult, QueueErrorCode>>>()
-  expectTypeOf<CloudflareQueueClient["send"]>().returns.toEqualTypeOf<Promise<Result<QueueSendResult, "QUEUE_PROVIDER_FAILED" | "QUEUE_UNSUPPORTED_OPTION" | "RUNTIME_DURATION_INVALID">>>()
-  expectTypeOf<CloudflareQueueClient["sendBatch"]>().returns.toEqualTypeOf<Promise<Result<QueueSendResult[], "QUEUE_PROVIDER_FAILED" | "QUEUE_UNSUPPORTED_OPTION" | "RUNTIME_DURATION_INVALID">>>()
-  expectTypeOf<VercelQueueClient["send"]>().returns.toEqualTypeOf<Promise<Result<QueueSendResult, "QUEUE_PROVIDER_FAILED" | "QUEUE_PROVIDER_INVALID_RESPONSE" | "QUEUE_UNSUPPORTED_OPTION" | "RUNTIME_DURATION_INVALID">>>()
-  expectTypeOf(deferQueue<"welcome">).returns.toEqualTypeOf<void>()
+  expectTypeOf<QueueHandle["send"]>().returns.toEqualTypeOf<Promise<Result<QueueSendResult, QueueErrorCode>>>()
+  expectTypeOf<QueueHandle["sendBatch"]>().returns.toEqualTypeOf<Promise<Result<QueueSendResult[], QueueErrorCode>>>()
+  expectTypeOf<QueueHandle["capabilities"]>().toEqualTypeOf<QueueCapabilities>()
+  expectTypeOf<CloudflareQueueClient["send"]>().returns.toEqualTypeOf<Promise<Result<QueueSendResult, "QUEUE_OPERATION_UNSUPPORTED" | "QUEUE_PROVIDER_FAILED" | "QUEUE_UNSUPPORTED_OPTION" | "RUNTIME_DURATION_INVALID">>>()
+  expectTypeOf<CloudflareQueueClient["sendBatch"]>().returns.toEqualTypeOf<Promise<Result<QueueSendResult[], "QUEUE_OPERATION_UNSUPPORTED" | "QUEUE_PROVIDER_FAILED" | "QUEUE_UNSUPPORTED_OPTION" | "RUNTIME_DURATION_INVALID">>>()
+  expectTypeOf<VercelQueueClient["send"]>().returns.toEqualTypeOf<Promise<Result<QueueSendResult, "QUEUE_OPERATION_UNSUPPORTED" | "QUEUE_PROVIDER_FAILED" | "QUEUE_PROVIDER_INVALID_RESPONSE" | "QUEUE_UNSUPPORTED_OPTION" | "RUNTIME_DURATION_INVALID">>>()
+  expectTypeOf<QueueHandle["defer"]>().returns.toEqualTypeOf<void>()
 })
 
 it("narrows Queue results by the error element", async () => {
-  const [error, result] = await sendQueue("welcome", { email: "ada@example.test" })
+  const [error, result] = await useQueue("welcome").send({ email: "ada@example.test" })
   if (error) {
     expectTypeOf(error.code).toEqualTypeOf<QueueErrorCode>()
     expectTypeOf(error.why).toEqualTypeOf<string>()
@@ -85,14 +90,7 @@ it("narrows Queue results by the error element", async () => {
 
   const client = useQueue("welcome")
   expectTypeOf(client).not.toMatchTypeOf<PromiseLike<unknown>>()
-  if (client.provider === "cloudflare") {
-    const [sendError] = await client.send({ email: "ada@example.test" })
-    if (sendError) {
-      expectTypeOf(sendError.code).toEqualTypeOf<"QUEUE_PROVIDER_FAILED" | "QUEUE_UNSUPPORTED_OPTION" | "RUNTIME_DURATION_INVALID">()
-      // @ts-expect-error A Cloudflare send never returns an invalid provider response.
-      void (sendError.code === "QUEUE_PROVIDER_INVALID_RESPONSE")
-    }
-  }
+  expectTypeOf(client.driver).toEqualTypeOf<"cloudflare" | "local" | "postgres" | "vercel">()
 })
 
 const welcome = defineQueue<{ email: string }>({ handler: ({ payload }) => payload.email })
@@ -106,19 +104,19 @@ declare module "../src/types.ts" {
 }
 
 it("checks dispatch against the selected Queue Definition", async () => {
-  await sendQueue("welcome", { email: "ada@example.test" }, { delay: "1s" })
-  await sendQueue("welcome", { email: "ada@example.test" }, { retention: 3600 })
-  await sendQueue("welcome", { email: "ada@example.test" }, { retention: "1 hour" })
-  // @ts-expect-error `delay` is a duration string such as "1m". A number of seconds is only for a lifetime.
-  await sendQueue("welcome", { email: "ada@example.test" }, { delay: 60 })
-  // @ts-expect-error `delaySeconds` is now `delay`.
-  await sendQueue("welcome", { email: "ada@example.test" }, { delaySeconds: 60 })
-  deferQueue("audit", { payload: "event", region: "business", id: "row-1" })
-  const tx = { _: { session: {} }, rollback: (): never => { throw new Error("rollback") } }
-  await sendQueue("welcome", { email: "ada@example.test" }, { transaction: tx })
-  // @ts-expect-error `deferQueue()` sends after the response, when the transaction has ended.
-  deferQueue("welcome", { email: "ada@example.test" }, { transaction: tx })
   const client = useQueue("welcome")
+  await client.send({ email: "ada@example.test" }, { delay: "1s" })
+  await client.send({ email: "ada@example.test" }, { retention: 3600 })
+  await client.send({ email: "ada@example.test" }, { retention: "1 hour" })
+  // @ts-expect-error `delay` is a duration string such as "1m". A number of seconds is only for a lifetime.
+  await client.send({ email: "ada@example.test" }, { delay: 60 })
+  // @ts-expect-error `delaySeconds` is now `delay`.
+  await client.send({ email: "ada@example.test" }, { delaySeconds: 60 })
+  useQueue("audit").defer({ payload: "event", region: "business", id: "row-1" })
+  const tx = { _: { session: {} }, rollback: (): never => { throw new Error("rollback") } }
+  await client.send({ email: "ada@example.test" }, { transaction: tx })
+  // @ts-expect-error `defer()` sends after the response, when the transaction has ended.
+  client.defer({ email: "ada@example.test" }, { transaction: tx })
   const batchOptions = { delay: "1m" as const, transaction: tx }
   const batchItem = { body: { email: "ada@example.test" }, transaction: tx }
   // @ts-expect-error Batch options cannot carry a transaction.
@@ -128,12 +126,12 @@ it("checks dispatch against the selected Queue Definition", async () => {
   // @ts-expect-error ViteHub generates the message ID. Use `idempotencyKey` to deduplicate.
   await client.send({ email: "ada@example.test" }, { id: "job-1" })
   // @ts-expect-error Payload belongs to welcome, not audit.
-  await sendQueue("welcome", { payload: "event", region: "business", id: "row-1" })
+  await client.send({ payload: "event", region: "business", id: "row-1" })
   // @ts-expect-error No envelope form remains.
-  await sendQueue("welcome", { payload: { email: "ada@example.test" }, delay: "1s" })
+  await client.send({ payload: { email: "ada@example.test" }, delay: "1s" })
   // @ts-expect-error Named clients retain their definition's payload.
   await client.send({ count: 1 })
-  if (client.provider === "cloudflare") {
+  if (client.capabilities.contentType) {
     await client.sendBatch([{ body: { email: "ada@example.test" } }])
     // @ts-expect-error A batch does not accept a message ID.
     await client.sendBatch([{ body: { email: "ada@example.test" } }], { id: "job-1" })
@@ -142,11 +140,10 @@ it("checks dispatch against the selected Queue Definition", async () => {
   }
   const selected: "welcome" | "audit" = Math.random() > 0.5 ? "welcome" : "audit"
   // @ts-expect-error A union name cannot accept input valid for only one possible target.
-  await sendQueue(selected, { email: "ada@example.test" })
+  await useQueue(selected).send({ email: "ada@example.test" })
   // @ts-expect-error Missing definition name.
   useQueue("missing")
   const name: string = "external-name"
-  // @ts-expect-error Operational names require explicit dynamic dispatch.
-  deferQueue(name, { email: "ada@example.test" })
-  await dynamicQueue.send(name, { arbitrary: true })
+  // @ts-expect-error A name from outside input must be checked against the registry first.
+  useQueue(name)
 })

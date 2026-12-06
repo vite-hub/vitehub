@@ -11,12 +11,13 @@ import { registerRunScope } from "@vite-hub/runtime/internal/run-scope"
 import { createNodePostgresDatabase } from "../../database/src/runtime/node-postgres.ts"
 import { createPostgresDatabase } from "../../database/src/runtime/postgres.ts"
 
+import { queueCapabilities } from "../src/capabilities.ts"
 import { queueUnsupportedOptionsError } from "../src/errors.ts"
 import { closePostgresQueues, createPostgresQueueRuntimeClient, resolvePostgresQueueConnection, startPostgresQueue } from "../src/internal/runtime/postgres-client.ts"
 import { getQueueRuntimeJobStore, setQueueRuntimeConfig, setQueueRuntimeRegistry } from "../src/internal/runtime/state.ts"
 import { createLocalQueueRuntimeClient } from "../src/internal/runtime/local-client.ts"
-import { dynamicQueue, loadQueueClient } from "../src/runtime/client.ts"
-import { createQueueClient } from "../src/runtime/create-client.ts"
+import { loadQueueClient, namedQueueHandle } from "../src/runtime/client.ts"
+import { createQueueClient } from "../src/internal/runtime/create-client.ts"
 import { createPostgresQueueClient, createPostgresQueueEngine, isPostgresQueueSql } from "../src/providers/postgres.ts"
 
 import type { ChildProcess } from "node:child_process"
@@ -181,7 +182,7 @@ describe.skipIf(!url)("postgres Queue provider", () => {
   it("rejects the enqueue options that the local provider rejects", async () => {
     const client = createPostgresQueueClient(engine({ table: table() }), "jobs")
     const [error] = await client.send({}, { contentType: "json" })
-    expect(error?.code).toBe("QUEUE_UNSUPPORTED_OPTION")
+    expect(error?.code).toBe("QUEUE_OPERATION_UNSUPPORTED")
   })
 
   it("limits running handlers even when the planner favors a nested loop", async () => {
@@ -280,7 +281,7 @@ describe.skipIf(!url)("postgres Queue provider", () => {
       handler: async () => {
         started = true
         await gate.promise
-        if (outcome === "dead") throw queueUnsupportedOptionsError({ contentType: "json" }, "postgres")
+        if (outcome === "dead") throw queueUnsupportedOptionsError({ contentType: "json" }, "postgres", queueCapabilities("postgres"))
         if (outcome !== "complete") throw new Error("handler failed")
       },
       table: name,
@@ -570,7 +571,7 @@ describe.skipIf(!url)("postgres Queue provider", () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => {})
     const name = table()
     const consumer = engine({
-      handler: () => { throw queueUnsupportedOptionsError({ contentType: "json" }, "postgres") },
+      handler: () => { throw queueUnsupportedOptionsError({ contentType: "json" }, "postgres", queueCapabilities("postgres")) },
       table: name,
     })
     try {
@@ -634,7 +635,7 @@ describe.skipIf(!url)("postgres Queue provider", () => {
     setQueueRuntimeConfig(config, createPostgresQueueRuntimeClient)
     try {
       startPostgresQueue(config, async () => ({ default: { db } }))
-      expect((await dynamicQueue.send(queue, "job"))[0]).toBeUndefined()
+      expect((await namedQueueHandle(queue).send("job"))[0]).toBeUndefined()
       await until(async () => ran, values => values.includes("job"), 8000)
     }
     finally {
@@ -679,7 +680,7 @@ describe.skipIf(!url)("postgres Queue provider", () => {
       }
       expect(await loadQueueClient(queue)).toBe(held)
       expect((await held.send("held"))[0]).toBeUndefined()
-      expect((await dynamicQueue.send(queue, "named"))[0]).toBeUndefined()
+      expect((await namedQueueHandle(queue).send("named"))[0]).toBeUndefined()
       expect((await held.sendBatch([{ body: "batch" }]))[0]).toBeUndefined()
       await until(async () => ran, values => ["held", "named", "batch"].every(value => values.includes(value)), 8000)
     }
@@ -985,7 +986,7 @@ describe.skipIf(!url)("postgres Queue sends in a Database transaction", () => {
 
       await expect(db.transaction(async (tx) => {
         await tx.execute(`insert into ${orders} values ('rolled-back')`)
-        expect((await dynamicQueue.send(queue, "rolled-back", { transaction: tx }))[0]).toBeUndefined()
+        expect((await namedQueueHandle(queue).send("rolled-back", { transaction: tx }))[0]).toBeUndefined()
         throw new Error("rollback")
       })).rejects.toThrow("rollback")
       expect(await sql!`select id from ${sql!(orders)}`).toEqual([])
@@ -994,7 +995,7 @@ describe.skipIf(!url)("postgres Queue sends in a Database transaction", () => {
       await db.transaction(async (tx) => {
         await tx.execute("set local time zone 'America/New_York'")
         await tx.execute(`insert into ${orders} values ('committed')`)
-        expect((await dynamicQueue.send(queue, "committed", { transaction: tx }))[0]).toBeUndefined()
+        expect((await namedQueueHandle(queue).send("committed", { transaction: tx }))[0]).toBeUndefined()
         expect(await jobsOf(queue)).toEqual([])
       })
       await until(async () => ran, values => values.includes("committed"), 8000)
@@ -1077,13 +1078,13 @@ describe.skipIf(!url)("postgres Queue sends in a Database transaction", () => {
     vi.stubEnv("QUEUE_POSTGRES_URL", otherUrl())
     await withRuntime("postgres-js", async (db, queue) => {
       await db.transaction(async (tx) => {
-        const [error] = await dynamicQueue.send(queue, "lost", { transaction: tx })
+        const [error] = await namedQueueHandle(queue).send("lost", { transaction: tx })
         expect(error).toMatchObject({ code: "QUEUE_TRANSACTION_DATABASE_MISMATCH", why: expect.stringContaining("another database") })
         await expect(tx.execute("select 1")).resolves.toBeDefined()
       })
-      const [driverError] = await dynamicQueue.send(queue, "no-transaction", { transaction: db as unknown as QueueTransaction })
+      const [driverError] = await namedQueueHandle(queue).send("no-transaction", { transaction: db as unknown as QueueTransaction })
       expect(driverError).toMatchObject({ code: "QUEUE_TRANSACTION_DATABASE_MISMATCH", why: expect.stringContaining("not a Drizzle transaction") })
-      await expect(dynamicQueue.send(queue, "outside", { delay: "1h" })).resolves.toMatchObject([undefined, { status: "queued" }])
+      await expect(namedQueueHandle(queue).send("outside", { delay: "1h" })).resolves.toMatchObject([undefined, { status: "queued" }])
       const other = postgres(otherUrl(), { onnotice: () => {} })
       try {
         expect(await other`select payload from vitehub_queue_jobs where queue = ${queue}`).toEqual([{ payload: "outside" }])

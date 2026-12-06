@@ -4,7 +4,7 @@ import postgres from "postgres"
 
 import { closePostgresQueues, createPostgresQueueRuntimeClient, startPostgresQueue } from "../../src/internal/runtime/postgres-client.ts"
 import { setQueueRuntimeConfig, setQueueRuntimeRegistry } from "../../src/internal/runtime/state.ts"
-import { dynamicQueue } from "../../src/runtime/client.ts"
+import { namedQueueHandle } from "../../src/runtime/client.ts"
 import { listQueues } from "../../src/runtime/operations.ts"
 
 const queue = process.env.QUEUE_NAME ?? ""
@@ -23,7 +23,7 @@ setQueueRuntimeConfig(config, createPostgresQueueRuntimeClient)
 startPostgresQueue(config)
 
 for (let index = 0; index < Number(process.env.SEND ?? 0); index++) {
-  const [error] = await dynamicQueue.send(queue, `${server}-${index}`)
+  const [error] = await namedQueueHandle(queue).send(`${server}-${index}`)
   if (error) throw error
 }
 console.log(`list ${JSON.stringify(await listQueues())}`)

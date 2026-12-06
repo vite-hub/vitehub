@@ -375,9 +375,9 @@ export default { env: { public: { appName: env({ default: "Acme" }) } } }`),
     const snippet = (label: string, code: string) => ({ code, file: join(pageRoot, label), fragment: false, label, line: 1, page: "registry-page.md", pageRoot })
     const snippets = [
       snippet(`server/queues/welcome-email.${extension}`, "import { defineQueue } from 'vite-hub/queue'\nexport default defineQueue<{ email: string }>({ handler: async () => {} })"),
-      snippet("server/api/signup.ts", "import { sendQueue } from 'vite-hub/queue'\nexport const sent = sendQueue('welcome-email', { email: 'ada@example.com' })"),
-      snippet("server/api/typo.ts", "import { sendQueue } from 'vite-hub/queue'\nexport const sent = sendQueue('welcom-email', { email: 'ada@example.com' })"),
-      snippet("server/api/payload.ts", "import { sendQueue } from 'vite-hub/queue'\nexport const sent = sendQueue('welcome-email', { address: 'ada@example.com' })"),
+      snippet("server/api/signup.ts", "import { useQueue } from 'vite-hub/queue'\nexport const sent = useQueue('welcome-email').send({ email: 'ada@example.com' })"),
+      snippet("server/api/typo.ts", "import { useQueue } from 'vite-hub/queue'\nexport const sent = useQueue('welcom-email').send({ email: 'ada@example.com' })"),
+      snippet("server/api/payload.ts", "import { useQueue } from 'vite-hub/queue'\nexport const sent = useQueue('welcome-email').send({ address: 'ada@example.com' })"),
     ]
     const { failures } = checkSnippets(snippets, await generatedDeclarations(snippets))
 

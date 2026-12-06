@@ -12,7 +12,7 @@ import { channelsErrorDiagnostics } from "./error-diagnostics.ts"
  * @example
  * export default defineChannel({
  *   adapter: webhook({ signature: 'github', secret: 'PREFECT_WEBHOOK_SECRET' }),
- *   on: { webhook: event => sendQueue('triage', event.data) },
+ *   on: { webhook: event => useQueue('triage').send(event.data) },
  * })
  */
 export function webhook<TData = unknown>(options: WebhookAdapterOptions<TData>): WebhookChannelAdapter<TData> {
@@ -56,7 +56,7 @@ export interface StripeAdapterOptions {
  * @example
  * export default defineChannel({
  *   adapter: stripe(),
- *   on: { 'checkout.session.completed': event => sendQueue('fulfil', event.data) },
+ *   on: { 'checkout.session.completed': event => useQueue('fulfil').send(event.data) },
  * })
  */
 export function stripe(options: StripeAdapterOptions = {}): WebhookChannelAdapter<StripeEvent> {

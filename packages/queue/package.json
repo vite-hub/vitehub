@@ -46,6 +46,11 @@
       "import": "./dist/index.js",
       "default": "./dist/index.js"
     },
+    "./cloudflare": {
+      "types": "./dist/cloudflare.d.ts",
+      "import": "./dist/cloudflare.js",
+      "default": "./dist/cloudflare.js"
+    },
     "./durability": {
       "types": "./dist/durability.d.ts",
       "import": "./dist/durability.js",
@@ -55,6 +60,11 @@
       "types": "./dist/runtime/hosted.d.ts",
       "import": "./dist/runtime/hosted.js",
       "default": "./dist/runtime/hosted.js"
+    },
+    "./vercel": {
+      "types": "./dist/vercel.d.ts",
+      "import": "./dist/vercel.js",
+      "default": "./dist/vercel.js"
     },
     "./vite": {
       "types": "./dist/vite.d.ts",

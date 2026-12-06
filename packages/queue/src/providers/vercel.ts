@@ -1,5 +1,6 @@
 import { isRecord } from "@vite-hub/internal/object"
 
+import { queueCapabilities } from "../capabilities.ts"
 import { readQueueTimes } from "../duration.ts"
 import { createQueueMessageId, normalizeQueueEnqueueInput } from "../enqueue.ts"
 import { queueBatchOptionsError, queueProviderResult, queueUnsupportedOptionsError } from "../errors.ts"
@@ -119,7 +120,7 @@ export async function createVercelQueueClient(provider: VercelQueueDriverOptions
     topic,
     async send(payload, options) {
       const normalized = normalizeQueueEnqueueInput(payload, options)
-      const optionsError = queueUnsupportedOptionsError(normalized.options, "vercel")
+      const optionsError = queueUnsupportedOptionsError(normalized.options, "vercel", queueCapabilities("vercel"))
       if (optionsError) return [optionsError, undefined]
       const [timeError, times] = readQueueTimes(normalized.options, "ceil")
       if (timeError) return [timeError, undefined]
@@ -136,7 +137,7 @@ export async function createVercelQueueClient(provider: VercelQueueDriverOptions
       return [undefined, { status: "queued", messageId }]
     },
     async sendBatch(items, options) {
-      const removed = queueBatchOptionsError("vercel", options, items)
+      const removed = queueBatchOptionsError("vercel", queueCapabilities("vercel"), options, items)
       if (removed) return [removed, undefined]
       const messages: { delaySeconds?: number, idempotencyKey: string, payload: unknown, retentionSeconds?: number }[] = []
       for (const item of items) {

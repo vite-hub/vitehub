@@ -15,7 +15,7 @@ icon: i-lucide-send
 ```ts [server/channels/stripe.ts] fragment
 import { defineChannel } from 'vite-hub/channels'
 import { stripe } from 'vite-hub/channels/adapters'
-import { sendQueue } from 'vite-hub/queue'
+import { useQueue } from 'vite-hub/queue'
 
 // The file name makes this the "stripe" Channel.
 export default defineChannel({
@@ -25,7 +25,7 @@ export default defineChannel({
     // Runs once per Stripe event ID, after ViteHub stores it.
     // A failed Result retries the event.
     'checkout.session.completed': event =>
-      sendQueue('fulfil', event.data),
+      useQueue('fulfil').send(event.data),
   },
 })
 ```

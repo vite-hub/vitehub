@@ -1,3 +1,4 @@
+import { queueCapabilities } from "../capabilities.ts"
 import { readQueueTimes } from "../duration.ts"
 import { normalizeQueueEnqueueInput } from "../enqueue.ts"
 import { isQueueError, normalizePublicQueueIdentifier, queueBatchOptionsError, queueProviderResult, queueRemovedOptionsError, queueUnsupportedOptionsError } from "../errors.ts"
@@ -22,8 +23,8 @@ interface CloudflareSendOptions {
 
 const cloudflareBindingName = /^[A-Z_]\w{0,127}$/i
 
-function toSendOptions(options: QueueEnqueueOptions = {}): Result<CloudflareSendOptions, "QUEUE_UNSUPPORTED_OPTION" | "RUNTIME_DURATION_INVALID"> {
-  const error = queueUnsupportedOptionsError(options, "cloudflare")
+function toSendOptions(options: QueueEnqueueOptions = {}): Result<CloudflareSendOptions, "QUEUE_OPERATION_UNSUPPORTED" | "QUEUE_UNSUPPORTED_OPTION" | "RUNTIME_DURATION_INVALID"> {
+  const error = queueUnsupportedOptionsError(options, "cloudflare", queueCapabilities("cloudflare"))
   if (error) return [error, undefined]
   const [timeError, times] = readQueueTimes(options, "ceil")
   if (timeError) return [timeError, undefined]
@@ -138,7 +139,7 @@ export function createCloudflareQueueClient(provider: CloudflareQueueDriverOptio
       return [undefined, { status: "queued" }]
     },
     async sendBatch(items, options) {
-      const removed = queueBatchOptionsError("cloudflare", options, items)
+      const removed = queueBatchOptionsError("cloudflare", queueCapabilities("cloudflare"), options, items)
       if (removed) return [removed, undefined]
       const messages: ({ body: unknown } & CloudflareSendOptions)[] = []
       for (const item of items) {

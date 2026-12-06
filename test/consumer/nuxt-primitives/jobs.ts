@@ -74,12 +74,12 @@ export const jobs: PrimitiveRow[] = [
       "server/api/primitives/queue.ts": `
         import { defineEventHandler, getQuery } from "nitro/h3"
         import { kv } from "vite-hub/kv"
-        import { sendQueue } from "vite-hub/queue"
+        import { useQueue } from "vite-hub/queue"
 
         export default defineEventHandler(async (event) => {
           const key = String(getQuery(event).key)
           if (event.req.method === "POST") {
-            const [error, result] = await sendQueue("primitive-job", { key })
+            const [error, result] = await useQueue("primitive-job").send({ key })
             if (error) throw error
             return { status: result.status }
           }

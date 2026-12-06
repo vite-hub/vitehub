@@ -10,7 +10,7 @@ import { collectViteHubDefinitionInspectors, collectViteHubResourceSummaries } f
 import { normalizeQueueOptions } from "../src/config.ts"
 import { closeLocalQueues, createLocalQueueRuntimeClient, startLocalQueue } from "../src/internal/runtime/local-client.ts"
 import { setQueueRuntimeConfig, setQueueRuntimeRegistry } from "../src/internal/runtime/state.ts"
-import { dynamicQueue } from "../src/runtime/client.ts"
+import { namedQueueHandle } from "../src/runtime/client.ts"
 import { collectQueueContributions, hubQueue } from "../src/vite.ts"
 
 import type { QueueContributingPlugin, QueueContributionContext } from "../src/vite.ts"
@@ -88,7 +88,7 @@ describe("contributed Queue Definitions", () => {
     setQueueRuntimeRegistry(generated)
     startLocalQueue(queueConfig)
 
-    const queue = dynamicQueue.use(queueName)
+    const queue = namedQueueHandle(queueName)
     const sentAt = Date.now()
     const [error, sent] = await queue.send({ id: "hook_1", revision: 1 }, { delay: "300ms" })
     expect(error).toBeUndefined()

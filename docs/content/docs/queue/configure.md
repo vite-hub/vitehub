@@ -91,7 +91,7 @@ export default defineConfig({
 
 ### `queue: false`
 
-Turns Queue off. The server then has no Queue runtime, so `sendQueue()` throws `QUEUE_DEFINITION_NOT_FOUND`. It adds no Vercel consumer functions. In Vitest, the generated test setup installs the `false` config, so Queue calls throw `QUEUE_DISABLED`.
+Turns Queue off. The server then has no Queue runtime, so `useQueue(name).send()` throws `QUEUE_DEFINITION_NOT_FOUND`. It adds no Vercel consumer functions. In Vitest, the generated test setup installs the `false` config, so Queue calls throw `QUEUE_DISABLED`.
 
 ## Drivers
 
@@ -106,13 +106,13 @@ ViteHub has no Queue Provider for Deno. The local driver keeps jobs on one host,
 
 ### Cloudflare names
 
-Without `binding`, the binding comes from the queue name, such as `QUEUE_77656C636F6D65` for `welcome`. Cloudflare queue names are `<namePrefix>queue--<hex-name>`. A name over 63 characters becomes a readable prefix plus a digest. Do not depend on these names. Call `sendQueue()` with the queue name.
+Without `binding`, the binding comes from the queue name, such as `QUEUE_77656C636F6D65` for `welcome`. Cloudflare queue names are `<namePrefix>queue--<hex-name>`. A name over 63 characters becomes a readable prefix plus a digest. Do not depend on these names. Call `useQueue(name).send()` with the queue name.
 
 ### Vercel region and topics
 
 Without `region`, ViteHub reads `QUEUE_REGION`, then `VERCEL_REGION`, then the headers of a Vercel request.
 
-Vercel topic names are `topic--<hex-name>`. Do not depend on them. Call `sendQueue()` with the queue name.
+Vercel topic names are `topic--<hex-name>`. Do not depend on them. Call `useQueue(name).send()` with the queue name.
 
 ## Define a queue
 
@@ -156,7 +156,7 @@ export default defineQueue<{ reportId: string }>({
 | `maxBatchSize` | `number` | Cloudflare | The most messages in one batch, from 1 to 100. Cloudflare's default is 10. Write it as a number in `export default defineQueue({ ... })`: the build reads it from the file and writes `max_batch_size` on the consumer. |
 | `onError` | `(error, message, batch) => 'ack' \| 'retry' \| { retry: { delay?: Duration } } \| void` | Cloudflare | Handles delivery errors. See [Handle failures](/docs/queue/server-api#handle-failures). |
 | `callbackOptions` | `{ retry?: VercelQueueRetryHandler, visibilityTimeoutSeconds?: number }` | Vercel | Callback options for `@vercel/queue` for this queue. |
-| `onDispatchError` | `(error, context) => unknown \| Promise<unknown>` | All | Handles dispatch errors from `deferQueue()`, not delivery errors. |
+| `onDispatchError` | `(error, context) => unknown \| Promise<unknown>` | All | Handles dispatch errors from `useQueue(name).defer()`, not delivery errors. |
 | `retries` | `{ limit?: number, delay?: Duration, backoff?: 'constant' \| 'exponential', maxDelay?: Duration }` | All | How a failed job retries. `limit` is the number of retries after the first attempt, from 0 to 100. Default `3`. `delay` is the wait before the first retry. Default `'10 seconds'`. `backoff: 'exponential'`, the default, doubles the wait after each retry. `'constant'` keeps it. `maxDelay` is the longest wait, such as `'5m'`: the backoff stops growing there. A wait is at most 12 hours, or 1 hour on Vercel, where message expiry can shorten it further. See [Retry a failed job](/docs/queue/server-api#retry-a-failed-job). |
 | `timeout` | `Duration` | All | ViteHub's time limit for one attempt, such as `'30s'` or `'5 minutes'`. Default `'15 minutes'`. A host can stop the attempt before ViteHub reaches this limit. See [Time out a job](/docs/queue/server-api#time-out-a-job). |
 
@@ -189,7 +189,7 @@ export function myPackage(): Plugin & QueueContributingPlugin {
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `name` | `string` | Queue name for `sendQueue()` and provider output. Letters, numbers, `.`, `_`, `-`, and `/`. |
+| `name` | `string` | Queue name for `useQueue(name).send()` and provider output. Letters, numbers, `.`, `_`, `-`, and `/`. |
 | `definition.module` | `string` | Absolute file path or `file:` URL of a module with `export default defineQueue(...)`. |
 | `definition.export` | `string` | Must be `default`. Default `default`. |
 | `reason` | `string` | Optional. Why the package adds it. Shown by `vitehub inspect definitions` and the Console. |

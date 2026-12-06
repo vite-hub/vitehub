@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest"
 
 import { normalizeQueueOptions } from "../src/config.ts"
-import { createQueueClient } from "../src/runtime/create-client.ts"
 
 describe("normalizeQueueOptions", () => {
   it("defaults the driver from hosting", () => {
@@ -64,13 +63,6 @@ describe("normalizeQueueOptions", () => {
       code: "QUEUE_RENAMED_PROVIDER_KEY",
       fix: expect.stringContaining('`queue: { driver: "vercel" }`'),
     }))
-  })
-
-  it("rejects the former provider key of createQueueClient() instead of picking the Vercel client", async () => {
-    await expect(createQueueClient({ provider: "cloudflare", binding: {} } as never)).rejects.toMatchObject({
-      code: "QUEUE_RENAMED_PROVIDER_KEY",
-      fix: expect.stringContaining('`queue: { driver: "cloudflare" }`'),
-    })
   })
 
   it.each([true, "cloudflare"])("rejects %j and shows the default for each Queue config form", options => {
