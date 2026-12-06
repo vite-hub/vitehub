@@ -16,7 +16,7 @@ async function startRun(run: ConsoleWorkflowRunView) {
   mocks.start.mockResolvedValueOnce(run)
   const button = { inheritAttrs: false, props: ["label"], emits: ["click"], template: "<button v-bind=\"$attrs\" @click=\"$emit('click')\">{{ label }}</button>" }
   const wrapper = mount(WorkflowActions, {
-    props: { base: "/_vitehub/api/workflow", canResume: false, canStart: true, workflow: run.workflow },
+    props: { base: "/_vitehub/api/workflow", operations: ["workflow.start"], workflow: run.workflow },
     global: { stubs: { CopyButton: { template: "<button />" }, UButton: button, UTooltip: { template: "<slot />" } } },
   })
   await wrapper.findAll("button").find(button => button.text() === "Start")!.trigger("click")

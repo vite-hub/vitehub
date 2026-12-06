@@ -46,9 +46,9 @@ export function parseConsoleWorkflowPayload(raw: string): unknown {
   }
 }
 
-/** Runs states that can still change, so the page keeps offering Refresh and Cancel. */
+/** Run states that can still change, so the page keeps offering Refresh and Cancel. */
 export function isConsoleWorkflowRunActive(status: string): boolean {
-  return status === "queued" || status === "running"
+  return status === "queued" || status === "running" || status === "waiting" || status === "paused"
 }
 
 export async function startConsoleWorkflow(base: string, workflow: string, payload: unknown): Promise<ConsoleWorkflowRunView> {
@@ -63,6 +63,12 @@ export async function cancelConsoleWorkflow(base: string, run: Pick<ConsoleWorkf
   return parseConsoleWorkflowRun(await requestConsole(base, { body: { action: "cancel", runId: run.id, workflow: run.workflow }, method: "POST" }))
 }
 
-export async function resumeConsoleWorkflow(base: string, token: string, payload: unknown): Promise<void> {
-  await requestConsole(base, { body: { action: "resume", ...(payload === undefined ? {} : { payload }), token }, method: "POST" })
+/** Pauses, resumes or restarts a run. The Workflow host can answer WORKFLOW_OPERATION_UNSUPPORTED. */
+export async function controlConsoleWorkflow(base: string, action: "pause" | "restart" | "resume", run: Pick<ConsoleWorkflowRunView, "id" | "workflow">): Promise<ConsoleWorkflowRunView> {
+  return parseConsoleWorkflowRun(await requestConsole(base, { body: { action, runId: run.id, workflow: run.workflow }, method: "POST" }))
+}
+
+/** Sends an event to a run that waits in `step.waitForEvent()`. */
+export async function sendConsoleWorkflowEvent(base: string, run: Pick<ConsoleWorkflowRunView, "id" | "workflow">, type: string, payload: unknown): Promise<void> {
+  await requestConsole(base, { body: { action: "send-event", ...(payload === undefined ? {} : { payload }), runId: run.id, type, workflow: run.workflow }, method: "POST" })
 }
