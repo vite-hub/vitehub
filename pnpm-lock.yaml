@@ -5099,6 +5099,9 @@ importers:
       esbuild:
         specifier: catalog:tooling
         version: 0.28.2
+      fast-check:
+        specifier: catalog:tooling
+        version: 4.11.0
       miniflare:
         specifier: 4.20260730.0
         version: 4.20260730.0

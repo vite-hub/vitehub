@@ -58,7 +58,7 @@ describe("trustProxy and sameOriginWrites in a built Node server", () => {
       expect((await server.fetch("/api/notes", { method: "POST", headers: { authorization: "Bearer t", origin: "https://evil.test" } })).status).toBe(200)
     }
     finally {
-      server.close()
+      await server.close()
     }
 
     const origin = "https://shop.example.com"
@@ -74,7 +74,7 @@ describe("trustProxy and sameOriginWrites in a built Node server", () => {
       expect((await sendToHost(publicServer.port, "/_vitehub", { host: "shop.example.com" })).location).toBeTruthy()
     }
     finally {
-      publicServer.close()
+      await publicServer.close()
     }
   }, 120_000)
 })

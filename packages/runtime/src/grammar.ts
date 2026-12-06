@@ -38,7 +38,7 @@ export const retryBackoffs: readonly RetryBackoff[] = Object.freeze(["constant",
 const retryKeys: ReadonlySet<string> = new Set(["backoff", "delay", "limit", "maxDelay"])
 
 function isRetryBackoff(value: unknown): value is RetryBackoff {
-  return typeof value === "string" && (retryBackoffs as readonly string[]).includes(value)
+  return retryBackoffs.some(backoff => backoff === value)
 }
 
 function describe(value: unknown): string {
@@ -115,5 +115,5 @@ export const finalRunStatuses: readonly RunStatus[] = Object.freeze(["completed"
 
 /** `true` for a final {@link RunStatus}: `completed`, `failed` or `cancelled`. */
 export function isFinalRunStatus(status: unknown): status is "completed" | "failed" | "cancelled" {
-  return typeof status === "string" && (finalRunStatuses as readonly string[]).includes(status)
+  return finalRunStatuses.some(final => final === status)
 }

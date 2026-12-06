@@ -141,7 +141,6 @@ export const docsPageRedirects = {
   "/docs/concepts/channels-api": "/docs/agents/channels",
   "/docs/concepts/server-primitives-for-any-host": "/docs/getting-started/server-primitives",
   "/docs/console/usage": "/docs/console/agents",
-  "/docs/workflows/concepts": "/docs/workflows",
   "/docs/development/console": "/docs/console",
   "/docs/development/mcp": "/docs/console/mcp",
   "/docs/development/operations": "/docs/console/operations",
@@ -626,6 +625,7 @@ export function createDocsRedirectRouteRules(redirects: Record<string, string> =
     "/blog": "/learn",
     "/guides": "/learn",
     "/learn/decisions": "/learn/choices",
+    "/docs/workflows/concepts": "/docs/workflows",
   })) {
     routeRules[from] = { redirect: { status: 301, to } };
   }

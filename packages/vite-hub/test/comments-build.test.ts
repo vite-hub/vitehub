@@ -104,7 +104,7 @@ describe("Comments in a built Nitro 3 app", () => {
       expect((await call<CommentThread[]>("comments.list", { status: "open" })).map(thread => thread.id)).toEqual([created.id])
     }
     finally {
-      server.close()
+      await server.close()
     }
   }, 240_000)
 
