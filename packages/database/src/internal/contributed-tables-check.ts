@@ -62,3 +62,17 @@ export async function assertContributedTablesGenerated(config: ResolvedDBViteCon
   }
   if (missing.length || restore.length) throw databaseErrorDiagnostics.DATABASE_CONTRIBUTED_TABLES_NOT_GENERATED({ databases, missing, restore })
 }
+
+/**
+ * In dev, the missing migrations do not stop the server. Warn with the diagnostic and tell the developer
+ * to generate them and start the dev server again.
+ */
+export async function warnContributedTablesNotGenerated(config: ResolvedDBViteConfig, warn: (message: string) => void, options: { alias?: Record<string, string> } = {}): Promise<void> {
+  try {
+    await assertContributedTablesGenerated(config, options)
+  }
+  catch (error) {
+    if (!(error instanceof Error) || !("code" in error) || error.code !== "DATABASE_CONTRIBUTED_TABLES_NOT_GENERATED") throw error
+    warn(`${"why" in error ? error.why : error.message}\nRun \`vitehub database generate\`, then start the dev server again.`)
+  }
+}

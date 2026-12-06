@@ -520,6 +520,34 @@ describe("database.migrateOnStart", () => {
     expect(nitroOptions.plugins).toEqual([normalizePath(join(root, ".vitehub/nitro/database/dev-registry.mjs"))])
   })
 
+  it("warns in vite dev when a contributed table has no migration, and stays quiet once one creates it", async () => {
+    const root = await createProject()
+    await rm(join(root, "server/databases/default.ts"))
+    const tables = join(root, "tables.mjs")
+    await writeFile(tables, [
+      'import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core"',
+      'export const usersSchema = { users: sqliteTable("users", { id: integer("id").primaryKey(), name: text("name").notNull() }) }',
+    ].join("\n"))
+    const contributor = { name: "users-owner", vitehub: { databases: [{ definition: { export: "usersSchema", module: tables }, name: "users" }] } }
+    const start = async () => {
+      const logger = { error: vi.fn(), warn: vi.fn() }
+      await (hubDatabaseVite().configResolved as (config: unknown) => Promise<void>)({ command: "serve", logger, plugins: [contributor], resolve: { alias: [] }, root })
+      return logger
+    }
+
+    const missing = await start()
+    await vi.waitFor(() => expect(missing.warn).toHaveBeenCalledTimes(1))
+    expect(missing.warn.mock.calls[0]?.[0]).toContain('the table "users"')
+    expect(missing.warn.mock.calls[0]?.[0]).toContain("vitehub database generate")
+    expect(missing.error).not.toHaveBeenCalled()
+
+    await writeMigrations(root, [init])
+    const generated = await start()
+    await new Promise(done => setTimeout(done, 500))
+    expect(generated.warn).not.toHaveBeenCalled()
+    expect(generated.error).not.toHaveBeenCalled()
+  })
+
   it.each(["bun", "static"])("rejects the explicit Nuxt preset %s", async (preset) => {
     const root = await createProject()
     await writeMigrations(root, [init])

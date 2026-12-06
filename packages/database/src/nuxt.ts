@@ -24,7 +24,7 @@ import { renderNuxtContentDatabasePlugin, resolveNuxtContentDatabase, type NuxtC
 import { generatedDatabaseTypesFile, removeGeneratedDatabaseTypes, renderContributionImport, renderContributionRelationsImport, renderMergedRelations, writeGeneratedDatabaseArtifacts } from "./internal/generated.ts"
 import { resolveSourceImport } from "./internal/source-dependencies.ts"
 import { assertDistinctLoadedSchemas, loadContributedDatabaseSchema, loadDefinitionSchemas, mergeLoadedSchemas } from "./internal/schema-tables.ts"
-import { assertContributedTablesGenerated } from "./internal/contributed-tables-check.ts"
+import { assertContributedTablesGenerated, warnContributedTablesNotGenerated } from "./internal/contributed-tables-check.ts"
 import { assertDrizzlePostgresHost, drizzlePostgresDatabases, installDrizzlePostgresTransport } from "./internal/drizzle-postgres.ts"
 import { collectDatabaseContributions, describeDatabaseContribution } from "./contributions.ts"
 import { assertDefinitionD1Resources, assertHostedDatabaseRuntimeResources, assertVercelDatabaseConnections, hasRemoteDefinitionRuntime, unsetConnectionUrlEnv, usesD1HttpOnly, usesLongRunningServerEntry, usesRemoteLibsql, writeHostedDatabaseRuntimeModules } from "./internal/vite-build.ts"
@@ -197,6 +197,7 @@ export function hubDatabase(options: DatabaseNuxtIntegrationOptions = {}): Datab
         ...(serverDirs ?? [resolve(root, "server")]).map(directory => resolve(directory, "databases")),
         resolve(root, "src"),
       ])
+      let warnedContributedTables = false
       const refreshLocalRuntime = () => {
         const refresh = async () => {
           if (!localNitroConfig || closed) return
@@ -210,6 +211,10 @@ export function hubDatabase(options: DatabaseNuxtIntegrationOptions = {}): Datab
           }
           else {
             await removeGeneratedDatabaseTypes(root)
+          }
+          if (runtime && !warnedContributedTables) {
+            warnedContributedTables = true
+            await warnContributedTablesNotGenerated(runtime, message => console.warn(message), { alias: nuxtOptions.alias })
           }
           const migrateOnStart = resolveMigrateOnStart(resolvedOptions)
           const ownRegistry = isRecord(localNitroConfig.alias) && localNitroConfig.alias[databaseRegistryImport] === resolve(generatedRoot, generatedNitroLocalDatabaseRuntime)

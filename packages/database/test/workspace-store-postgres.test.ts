@@ -60,7 +60,7 @@ describe("Blob + Database Store on PGlite", () => {
     const store = createBlobDatabaseWorkspaceStore({ blob: await sharedBlob(), database: drizzle({ client }), workspace: "handbook" })
 
     await expect(store.history.head()).rejects.toMatchObject({
-      code: "WORKSPACE_POSTGRES_HISTORY_SCHEMA_MISSING",
+      code: "WORKSPACE_HISTORY_SCHEMA_MISSING",
       fix: expect.stringContaining("vitehub database migrate"),
       cause: { cause: { code: "42P01" } },
     })
