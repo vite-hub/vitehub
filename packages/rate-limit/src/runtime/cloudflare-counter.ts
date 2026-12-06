@@ -50,7 +50,7 @@ export class ViteHubRateLimit extends DurableObject<Record<string, unknown>> {
       write: (windows) => {
         if (!table) {
           if (!windows.length) return
-          sql.exec(`CREATE TABLE windows (window_ms INTEGER PRIMARY KEY, id TEXT NOT NULL, rate_limit INTEGER NOT NULL, admitted INTEGER NOT NULL, rejected INTEGER NOT NULL, reset_at INTEGER NOT NULL)`)
+          sql.exec(`CREATE TABLE IF NOT EXISTS windows (window_ms INTEGER PRIMARY KEY, id TEXT NOT NULL, rate_limit INTEGER NOT NULL, admitted INTEGER NOT NULL, rejected INTEGER NOT NULL, reset_at INTEGER NOT NULL)`)
           table = true
         }
         sql.exec("DELETE FROM windows")

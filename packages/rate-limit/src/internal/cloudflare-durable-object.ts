@@ -63,6 +63,7 @@ export function rateLimitDurableObjectResource(): ViteHubResourceSummary {
     definition: "Rate limits",
     host: "cloudflare",
     kind: "cloudflare-durable-object",
+    migration: rateLimitDurableObjectMigrationTag,
     name: rateLimitDurableObjectClassName,
     note: "One Durable Object for each Rate Limit name and key. Wrangler creates the class from the vitehub-rate-limit-v1 migration in the generated wrangler.json.",
     owner: "rate-limit",
