@@ -100,7 +100,7 @@ ViteHub stores local data in `.vitehub/data/` instead of `.data/`. Stop the old 
 - **Blob.** Start `pnpm nuxt dev` and re-upload each file with `pnpm vitehub blob put <pathname> .data/blob/<pathname> --content-type <type>`.
 - **Redis and Upstash KV.** Keep the same `base` if NuxtHub set one; otherwise rename confirmed NuxtHub KV root keys to `vitehub:kv:default:` with `RENAMENX` before cutting over.
 
-Before deploying, run `pnpm nuxt build`, check `pnpm vitehub inspect output --json`, and run [Vite Doctor](/docs/reference/doctor-rules#vhub0032) to catch leftover NuxtHub references.
+Before deploying, run `pnpm nuxt build`, check `pnpm vitehub inspect output --json`, and run [Vite Doctor](/docs/reference/doctor-rules#vhub0032) to catch leftover NuxtHub references. An Agent or CI can read the result [as machine output](/docs/reference/doctor-rules#use-doctor-output-in-an-agent-or-ci).
 ::
 
 ## Next steps

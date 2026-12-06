@@ -74,7 +74,7 @@ A catalog checks its own errors. `errors.is(error)` accepts any code of the cata
 
 ### Dev error report
 
-In `vite dev`, ViteHub turns a thrown ViteHub error into one error report with [my-bad](https://github.com/danielroe/my-bad). The report has the code, the `why` as the message, the `fix` as the hint, the docs link, and the source lines of the failing frame. You see the same report in three forms:
+In `vite dev` on a Node runner, ViteHub turns a thrown ViteHub error into one error report with [my-bad](https://github.com/danielroe/my-bad). The report has the code, the `why` as the message, the `fix` as the hint, the docs link, and the source lines of the failing frame. You see the same report in three forms:
 
 | Where | What you get |
 | --- | --- |
@@ -84,7 +84,7 @@ In `vite dev`, ViteHub turns a thrown ViteHub error into one error report with [
 
 An Agent reads the JSON form with `curl -H "accept: application/json" http://localhost:5173/api/notes`.
 
-Production answers do not change. `vitehub({ errorReport: false })` turns the report off, and `vite dev` then answers as production does, but with `{ code, why, fix }`.
+Production answers do not change. With the Miniflare dev runner or `vitehub({ errorReport: false })`, `vite dev` keeps the framework error page and the existing terminal log. JSON diagnostics contain `{ code, why, fix }` without a `report` field.
 
 ## Diagnostic codes
 

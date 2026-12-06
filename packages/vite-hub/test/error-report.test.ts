@@ -37,7 +37,10 @@ describe("generated error report", () => {
   it("keeps the framework error page of a Nuxt app", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-error-report-nuxt-"))
     onTestFinished(() => rm(root, { force: true, recursive: true }))
-    await configure(root, "serve", { [VITEHUB_NUXT_HINTS]: true })
+    const config = await configure(root, "serve", { [VITEHUB_NUXT_HINTS]: true })
+    const nitro = await createNitro({ ...config, rootDir: root, dev: true, devServer: { runner: "node-worker" }, logLevel: 0 })
+    onTestFinished(() => nitro.close())
+    await nitro.hooks.callHook("build:before", nitro)
     const handler = await readFile(join(root, ".vitehub/nitro/result-error-handler.mjs"), "utf8")
     expect(handler).toContain("serializeReport")
     expect(handler).not.toContain("renderPage")

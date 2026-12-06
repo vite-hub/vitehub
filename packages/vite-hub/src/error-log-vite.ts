@@ -15,8 +15,9 @@ export interface ErrorReportTarget {
   page: boolean
 }
 
-function errorReportTarget(enabled: boolean, { env, config, projectRoot }: GeneratedNitroContext): ErrorReportTarget | undefined {
+function errorReportTarget(enabled: boolean, { env, config, projectRoot, nitro }: GeneratedNitroContext): ErrorReportTarget | undefined {
   if (!enabled || env.command !== "serve") return
+  if ((nitro?.options.devServer.runner || process.env.NITRO_DEV_RUNNER) === "miniflare") return
   return { module: ownModule(import.meta.url, "error-report"), cwd: projectRoot, page: !Reflect.get(config, VITEHUB_NUXT_HINTS) }
 }
 
@@ -156,7 +157,7 @@ export function renderErrorLogNitroHandler(): string {
  * `vite dev` prints the error report.
  */
 export function errorLogVitePlugin(errorReport: boolean): Plugin {
-  return generatedNitroPlugin("vite-hub/error-log", "error-log.mjs", context => renderErrorLogNitroPlugin(errorReportTarget(errorReport, context)), { errorHandler: renderErrorLogNitroHandler })
+  return generatedNitroPlugin("vite-hub/error-log", "error-log.mjs", context => renderErrorLogNitroPlugin(errorReportTarget(errorReport, context)), { errorHandler: renderErrorLogNitroHandler, renderOnBuild: errorReport })
 }
 
 /**
@@ -164,5 +165,5 @@ export function errorLogVitePlugin(errorReport: boolean): Plugin {
  * `errorReport`, `vite dev` adds the error report to the answer.
  */
 export function resultErrorVitePlugin(errorReport: boolean): Plugin {
-  return generatedNitroErrorHandler("vite-hub/result-error", "result-error-handler.mjs", context => renderResultErrorNitroHandler(errorReportTarget(errorReport, context)))
+  return generatedNitroErrorHandler("vite-hub/result-error", "result-error-handler.mjs", context => renderResultErrorNitroHandler(errorReportTarget(errorReport, context)), errorReport)
 }

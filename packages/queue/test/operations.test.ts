@@ -56,11 +56,17 @@ describe("queue operations", () => {
     ])
   })
 
-  it("lists the Queue Definitions and the provider", async () => {
+  it("lists the Queue Definitions, the provider, and the concurrency of each queue in the deployment", async () => {
     setQueueRuntimeConfig({ driver: "vercel", region: "iad1" } as never, vi.fn())
-    setQueueRuntimeRegistry(registry)
+    setQueueRuntimeRegistry({ ...registry, welcome: async () => ({ concurrency: 2, handler: async () => {} }) })
 
-    await expect(run("queue.list", {})).resolves.toEqual({ provider: "vercel", queues: [{ name: "digest" }, { name: "welcome" }] })
+    await expect(run("queue.list", {})).resolves.toEqual({
+      provider: "vercel",
+      queues: [
+        { concurrency: { scope: "deployment" }, name: "digest" },
+        { concurrency: { limit: 2, scope: "deployment" }, name: "welcome" },
+      ],
+    })
   })
 
   it("fails to list when Queue is disabled", async () => {
@@ -134,13 +140,13 @@ describe("queue job operations", () => {
     base = undefined
   })
 
-  async function installDev(handler: (job: { attempts: number, payload: unknown }) => unknown, development = true) {
+  async function installDev(handler: (job: { attempts: number, payload: unknown }) => unknown, { development = true, retryLimit = 3 } = {}) {
     base = await mkdtemp(join(tmpdir(), "vitehub-queue-jobs-"))
     vi.spyOn(console, "error").mockImplementation(() => {})
     vi.spyOn(console, "warn").mockImplementation(() => {})
     const config = { base, ...(development ? { development } : {}), driver: "local", rules: "cloudflare" } as const
     setQueueRuntimeConfig(config, createLocalQueueRuntimeClient)
-    setQueueRuntimeRegistry({ welcome: async () => ({ handler, retries: { delay: "0s" } }) })
+    setQueueRuntimeRegistry({ welcome: async () => ({ handler, retries: { delay: "0s", limit: retryLimit } }) })
     startLocalQueue(config)
   }
 
@@ -170,7 +176,7 @@ describe("queue job operations", () => {
       expect(await run("queue.jobs-list", {})).toMatchObject({ jobs: [] })
     })
     expect(handler).toHaveBeenCalledTimes(5)
-    expect(handler).toHaveBeenLastCalledWith({ attempts: 1, id, payload: { email: "ada@example.com" }, signal: expect.any(AbortSignal) })
+    expect(handler).toHaveBeenLastCalledWith({ attempts: 1, id, payload: { email: "ada@example.com" }, retry: expect.any(Function), signal: expect.any(AbortSignal) })
 
     const { messageId: later } = await run("queue.send", { delay: "1h", payload: {}, queue: "welcome" }) as { messageId: string }
     await expect(run("queue.jobs-list", {})).resolves.toMatchObject({ jobs: [{ id: later, state: "pending" }] })
@@ -194,7 +200,7 @@ describe("queue job operations", () => {
   })
 
   it("keeps the fixed message for a plain Error outside `vite dev`", async () => {
-    await installDev(async () => { throw new Error("SMTP down for ada@example.com") }, false)
+    await installDev(async () => { throw new Error("SMTP down for ada@example.com") }, { development: false })
 
     const { messageId: id } = await run("queue.send", { payload: {}, queue: "welcome" }) as { messageId: string }
     await vi.waitFor(async () => {
@@ -218,7 +224,7 @@ describe("queue job operations", () => {
     const handler = vi.fn(async () => {
       if (fail) throw new Error("boom")
     })
-    await installDev(handler)
+    await installDev(handler, { retryLimit: 0 })
 
     const ids: string[] = []
     for (const payload of [1, 2, 3]) ids.push((await run("queue.send", { payload, queue: "welcome" }) as { messageId: string }).messageId)

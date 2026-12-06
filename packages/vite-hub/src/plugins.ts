@@ -616,7 +616,8 @@ export interface ViteHubOptions {
   /**
    * In `vite dev`, a thrown ViteHub error becomes one error report: a page for a browser request in a Vite app, text
    * in the terminal, and a `report` field in the JSON answer, with the code, why, fix, docs link, and source lines.
-   * Nuxt keeps its own error page. Production answers do not change. `false` turns it off. Default: on.
+   * Nuxt keeps its own error page. Miniflare and production keep their existing error handling. `false` turns the
+   * report off. Default: on.
    */
   errorReport?: boolean
   /**

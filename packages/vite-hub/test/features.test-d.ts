@@ -1,6 +1,6 @@
 import { expectTypeOf, it } from "vitest"
 
-import type { FeatureId } from "@vite-hub/internal/features"
+import type { FeatureConfigKey } from "@vite-hub/internal/features"
 import type { SandboxTaskOptions } from "vite-hub"
 
 import type { ViteHubOptions } from "../src/index.ts"
@@ -10,5 +10,5 @@ it("exports the Sandbox Task owner options", () => {
 })
 
 it("lists every feature key of ViteHubOptions", () => {
-  expectTypeOf<FeatureId>().toEqualTypeOf<Exclude<keyof ViteHubOptions, "bundle" | "cloudflare" | "dataDir" | "deploy" | "device" | "docker" | "errorReport" | "health" | "logs" | "name" | "node" | "host" | "publicUrl" | "redirects" | "sameOriginWrites" | "security" | "seo" | "systemd" | "trustProxy" | "webContainer" | "webhooks">>()
+  expectTypeOf<FeatureConfigKey>().toEqualTypeOf<Exclude<keyof ViteHubOptions, "bundle" | "cloudflare" | "dataDir" | "deploy" | "device" | "docker" | "errorReport" | "health" | "logs" | "name" | "node" | "host" | "publicUrl" | "redirects" | "sameOriginWrites" | "security" | "seo" | "systemd" | "trustProxy" | "webContainer" | "webhooks">>()
 })
