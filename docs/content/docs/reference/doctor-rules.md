@@ -845,7 +845,7 @@ export default defineSchedule({ cron: '0 8 * * *', handler })
 
 **Give each Channel an adapter that fits its targets.** Rule `vitehub/valid-channel`.
 
-`defineChannel()` throws when its module loads if it has no `adapter` or the adapter has no `kind` (`CHANNELS_C0007`), or if an `on` handler sits on an adapter that does not receive webhooks (`CHANNELS_C0010`). Handlers need `webhook()` or `stripe()`. A chat adapter such as `slack()` sends its messages to the Agent that lists the Channel. The registry loads the module on the first `send()`, so the error appears as a returned error at that moment. The rule reports these mistakes in object literals.
+`defineChannel()` throws when its module loads if it has no `adapter` or the adapter has no `kind` (`CHANNELS_C0007`). The registry loads the module on the first `send()`, so the error appears as a returned error at that moment. A chat adapter such as `slack()` sends its messages to the Agent that lists the Channel, so an `on` handler on it fails when the Agent host loads the Channel. The rule reports these mistakes in object literals.
 
 ```ts [server/channels/alerts.ts] fails=TS2741
 import { defineChannel } from 'vite-hub/channels'
@@ -853,7 +853,6 @@ import { defineChannel } from 'vite-hub/channels'
 // Invalid
 export default defineChannel({
   adapter: { send: async () => ({}) },
-  on: { webhook: event => console.log(event) },
 })
 ```
 

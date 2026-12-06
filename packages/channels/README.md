@@ -5,7 +5,7 @@
 [![license](https://img.shields.io/static/v1?label=license&message=Apache-2.0&color=blue)](https://github.com/vite-hub/vitehub/blob/main/LICENSE)
 [![docs](https://img.shields.io/static/v1?label=docs&message=vitehub.dev&color=blue)](https://vitehub.dev/docs)
 
-`@vite-hub/channels` defines Channels: one connection to a platform, such as Slack, Teams, Stripe, or your own API, for messages in both directions. A Channel sends through its adapter, and a Channel with an HTTP sender adapter receives webhooks and sends each event to a target.
+`@vite-hub/channels` defines Channels: one connection to a platform, such as Slack, Teams, Stripe, or your own API, for messages in both directions. A Channel sends through its adapter. A Channel with an HTTP sender adapter receives webhooks, server code gives it events with `receive()`, and it sends each event to a target.
 
 Apps turn on Channels with `vitehub({ channels })` and use the `vite-hub/channels` imports. Use this owner package directly in a library.
 
@@ -142,6 +142,31 @@ export default defineChannel({
 
 `on` maps event names to targets: a handler, or a trigger from `defineChannelTrigger()` in `@vite-hub/agent/channels`. A handler that throws or returns a failed `Result` runs again. Chat adapters, such as `slack()` and `teams()`, come from `@vite-hub/agent/channels` because they need the Chat SDK.
 
+## Receive events from server code
+
+`useChannel(name).receive(event)` gives a Channel one inbound event from server code, such as a Daemon that reads a firehose or a Schedule that pulls notifications. The adapter's `receive(raw)` reads the raw event into `{ name, id, data }`, or returns `undefined` to skip it. An adapter without `receive()` takes `{ name, id, data }` as is.
+
+```ts
+// server/channels/bluesky.ts
+import { defineChannel } from "@vite-hub/channels";
+
+export default defineChannel({
+  adapter: {
+    kind: "bluesky",
+    receive: (post: { uri: string; text: string }) => ({ name: "mention", id: post.uri, data: post }),
+  },
+  on: {
+    mention: (event) => console.log(event.id, event.data.text),
+  },
+});
+```
+
+```ts fragment
+const [error, received] = await useChannel("bluesky").receive(post);
+```
+
+The Channel runs the `on` handler once per event ID. The IDs live with the send keys, so with a Database every server shares them. When the app has a Queue, `hubChannels()` contributes the `vitehub-channels` Queue: `receive()` returns `status: "queued"`, and a handler that throws or returns a failed `Result` runs again with the Queue retries. Without a Queue, the handler runs in the call and returns `status: "handled"`; a throw returns `CHANNEL_RECEIVE_FAILED` and frees the event ID. A repeat returns `status: "duplicate"`, and an event without a handler returns `status: "ignored"`. `createChannel(name, definition, { enqueue })` sends each event to another Queue; its handler calls `runChannelEvent(job)` from `@vite-hub/channels/server`.
+
 ## Draw a chat page for a demo
 
 `@vite-hub/channels/simulator` renders a full HTML page that looks like a direct message in Slack, Discord, Microsoft Teams, or Telegram. It needs no Vue and no Agent. The page uses no logo, font, or asset of the chat app, loads nothing from the network, and shows a strip that says it is an unofficial simulator. Agent simulated Channels use the same page.
@@ -166,6 +191,8 @@ Add `route` to make it a live chat: the page POSTs the whole conversation to tha
 In an iframe, the page hides the app chrome and posts `{ type: "vitehub:channel-reply" }` to its parent when a reply ends.
 
 ## Understand delivery and security limits
+
+`receive()` returns `CHANNEL_INVALID_RECEIVE` for an event that the adapter cannot read, `CHANNEL_RECEIVE_FAILED` when the handler or the Queue fails, and `CHANNEL_RECEIVE_IN_PROGRESS` while another `receive()` holds the event ID.
 
 `send()` returns a `ChannelSendOutcome`: `[undefined, receipt]` or `[error, undefined]`. `error.code` is `CHANNEL_INVALID_SEND` for invalid input or an adapter without `send`, `CHANNEL_DEFINITION_FAILED` when the Channel is missing or fails to load, and `CHANNEL_SEND_FAILED` when the adapter fails. `CHANNEL_STORE_FAILED` means the key or lease store failed before delivery. For Channels-managed keys, `CHANNEL_SEND_IN_PROGRESS` means another send holds the claim, and `CHANNEL_RECEIPT_STORE_FAILED` means the adapter reported success but the store failed afterward. Check the error before using the receipt. Channels does not retry or time out outbound sends.
 
