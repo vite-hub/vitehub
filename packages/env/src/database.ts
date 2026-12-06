@@ -32,7 +32,9 @@ export function envSqlRunner(db: EnvDatabase): EnvSqlRunner {
     const execute = db.execute.bind(db);
     const all = async (query: SQL): Promise<unknown[]> => {
       const result = await execute(query);
-      return Array.isArray(result) ? result : ((result as { rows?: unknown[] }).rows ?? []);
+      if (Array.isArray(result)) return result;
+      const rows = typeof result === "object" && result !== null && "rows" in result ? result.rows : undefined;
+      return Array.isArray(rows) ? rows : [];
     };
     const run = async (query: SQL) => void (await all(query));
     return { postgres: true, all, run, define: (query) => run(query).catch(() => run(query)) };
