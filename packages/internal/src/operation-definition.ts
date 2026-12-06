@@ -115,6 +115,8 @@ export interface OperationDefinition<Input, Output> {
     format?: (output: Output) => string
     /** `vitehub <namespace>` runs this command when no command is named. */
     default?: boolean
+    /** Skip the default 30-second CLI deadline for the app request. `--timeout <ms>` still sets a deadline, and transport and host limits still apply. */
+    longRunning?: boolean
   }
   /** Largest request body in bytes. It can raise the 64 KiB default but not lower it. */
   maxRequestBytes?: number
@@ -143,7 +145,7 @@ export interface OperationDefinition<Input, Output> {
 /** An operation of any input and output, as a registry holds it. */
 export interface AnyOperation extends Omit<OperationDefinition<unknown, unknown>, "cli" | "input" | "mcp" | "output" | "readOnlyWhen" | "run" | "scope" | "section"> {
   readOnlyWhen?: (input: never) => boolean
-  cli?: false | { namespace?: string, command?: string, default?: boolean, positional?: string[], format?: (output: never) => string }
+  cli?: false | { namespace?: string, command?: string, default?: boolean, longRunning?: boolean, positional?: string[], format?: (output: never) => string }
   mcp?: false | { title?: string, format?: (output: never) => string }
   input: StandardSchemaV1
   output?: StandardSchemaV1
