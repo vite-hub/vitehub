@@ -70,6 +70,7 @@ function mount(actions: () => readonly ViteHubPageAction[]) {
     menu: () => [...menu.shadowRoot!.querySelectorAll<HTMLButtonElement>("[role^=menuitem]")].map(item => item.dataset.item),
     hidden: () => bar.hidden,
     button: (id: string) => bar.shadowRoot!.querySelector<HTMLButtonElement>(`button[data-action="${id}"]`)!,
+    item: (id: string) => menu.shadowRoot!.querySelector<HTMLElement>(`[data-item="${id}"]`)!,
     panel,
     open: () => panel.dispatchEvent(Object.assign(new Event("beforetoggle"), { newState: "open" })),
     check: (selector: string, checked: boolean) => {
@@ -136,4 +137,16 @@ it("shows an action that is on in the bar while it is on, and hides an empty bar
 it("shows a count on an action that is not pressed", () => {
   const pill = mount(() => [{ ...comments[0]!, count: 3 }])
   expect(pill.button("comments").querySelector(".count")?.textContent).toBe("3")
+})
+
+it("keeps a disabled action in its place and does not run it, in the bar and in the menu", () => {
+  let runs = 0
+  const step = { id: "previous", label: "Previous", icon: "M0 0", keys: "K", disabled: true, press: () => { runs++ } }
+  const pill = mount(() => [{ ...step, bar: true }, { ...step, id: "next", label: "Next", keys: "J" }])
+  expect(pill.bar()).toEqual(["previous"])
+  expect(pill.button("previous").disabled).toBe(true)
+  const item = pill.item("next")
+  expect(item.getAttribute("aria-disabled")).toBe("true")
+  item.click()
+  expect(runs).toBe(0)
 })

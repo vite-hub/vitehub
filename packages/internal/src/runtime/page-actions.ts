@@ -40,6 +40,8 @@ export interface ViteHubPageAction {
   pressed?: boolean
   /** A number next to the name, such as the open comments. */
   count?: number
+  /** Whether the action cannot run now, such as Previous on the first item. It keeps its place and does nothing. */
+  disabled?: boolean
   /** The tooltip. Default: the name and the key. */
   title?: string
   /** Whether the action is in the bar by default. Default: in the menu. */
@@ -149,6 +151,7 @@ const barStyles = `${viteHubPillButtonStyles}
 .units{gap:8px}
 .unit{gap:2px}
 button.icon{padding:0 7px}
+button:disabled{opacity:.35;cursor:default}
 .count{min-width:16px;padding:0 4px;border-radius:4px;background:var(--vitehub-pill-hover);font-size:10px;line-height:17px;text-align:center;font-variant-numeric:tabular-nums}`
 
 const panelStyles = `.customize{position:fixed;inset:auto;box-sizing:border-box;width:min(340px,var(--menu-width));margin:0;padding:0;overflow:hidden;flex-direction:column;border:1px solid var(--vitehub-pill-line);border-radius:var(--vitehub-pill-radius,12px);background:var(--vitehub-pill-glass,#171717);color:var(--vitehub-pill-text);line-height:1.3;box-shadow:var(--vitehub-pill-shadow,0 16px 40px rgb(0 0 0/30%));color-scheme:dark;pointer-events:auto}
@@ -237,6 +240,7 @@ export function mountViteHubPageActions(options: ViteHubPageActionsOptions): Vit
     else button.setAttribute("aria-label", count ? `${action.label}, ${count}` : action.label)
     if (action.pressed === undefined) button.removeAttribute("aria-pressed")
     else button.setAttribute("aria-pressed", String(action.pressed))
+    button.disabled = action.disabled === true
     presses.set(action.id, action.press)
     return button
   }
@@ -270,6 +274,7 @@ export function mountViteHubPageActions(options: ViteHubPageActionsOptions): Vit
         ...action.icon ? { icon: action.icon } : {},
         ...action.keys ? { keys: action.keys } : {},
         ...action.pressed === undefined ? {} : { checked: action.pressed },
+        ...action.disabled ? { disabled: true } : {},
         press: action.press,
       }))
       if (rest.length === 0) continue

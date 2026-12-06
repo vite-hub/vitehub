@@ -39,6 +39,8 @@ export interface ViteHubPageMenuItem {
    * and the More button shows a dot while any item is on.
    */
   checked?: boolean
+  /** Whether the item cannot run now. It stays in the menu and does nothing. */
+  disabled?: boolean
   press: () => void
 }
 
@@ -67,6 +69,7 @@ const menuStyles = `[role=menu]{position:fixed;inset:auto;box-sizing:border-box;
 [role^=menuitem] span{overflow:hidden;text-overflow:ellipsis}
 [role^=menuitem][hidden]{display:none}
 [role^=menuitem][aria-disabled=true]{cursor:progress}
+[role^=menuitem][data-disabled]{opacity:.4;cursor:default}
 [role^=menuitem] .end{display:flex;align-items:center;gap:6px;margin-left:auto;padding-left:16px}
 [role^=menuitem] .end svg{color:var(--vitehub-pill-strong)}
 [role^=menuitem] kbd{box-sizing:border-box;display:inline-grid;place-items:center;min-width:18px;height:18px;padding:0 4px;border-radius:4px;background:rgb(255 255 255/8%);font:500 11px/1 ui-sans-serif,system-ui,sans-serif;color:var(--vitehub-pill-muted)}
@@ -202,6 +205,10 @@ export function mountViteHubPageMenu(options: ViteHubPageAccountOptions): ViteHu
         const { item } = menuItem("", entry.label)
         if (entry.icon) item.prepend(strokeIcon(entry.icon))
         item.dataset.item = entry.id
+        if (entry.disabled) {
+          item.setAttribute("aria-disabled", "true")
+          item.dataset.disabled = ""
+        }
         if (entry.keys) item.setAttribute("aria-keyshortcuts", entry.keys)
         if (entry.checked !== undefined) {
           item.setAttribute("role", "menuitemcheckbox")
@@ -215,6 +222,7 @@ export function mountViteHubPageMenu(options: ViteHubPageAccountOptions): ViteHu
           item.append(end)
         }
         item.addEventListener("click", () => {
+          if (entry.disabled) return
           if (open) menu.hidePopover()
           entry.press()
         }, { signal })
