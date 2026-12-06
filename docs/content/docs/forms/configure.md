@@ -155,11 +155,11 @@ export default defineForm({
 import type scan from '../../server/forms/scan'
 import { useFormAction } from 'vite-hub/forms/vue'
 
-const { submit, data } = useFormAction<typeof scan>('scan')
+const { attrs, data } = useFormAction<typeof scan>('scan')
 </script>
 
 <template>
-  <form method="post" action="/_vitehub/forms/scan" @submit="submit">
+  <form v-bind="attrs">
     <input name="url" type="url" required />
     <button>Scan</button>
     <p v-if="data">{{ data.status }}</p>

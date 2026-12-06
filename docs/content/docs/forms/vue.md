@@ -115,13 +115,13 @@ With [ui-sdk](https://ui-sdk.dev), bind `:invalid` to `errors.<field>` and call 
 <script setup lang="ts">
 import { Field, FieldError, FieldLabel } from '@ui-sdk/vue/field'
 import { Input } from '@ui-sdk/vue/input'
-import { FormHoneypot, formRoute, useFormAction } from 'vite-hub/forms/vue'
+import { FormHoneypot, useFormAction } from 'vite-hub/forms/vue'
 
-const { submit, errors, sent, error, pending, clear } = useFormAction('contact')
+const { attrs, errors, sent, error, pending, clear } = useFormAction('contact')
 </script>
 
 <template>
-  <form method="post" :action="formRoute('contact')" @submit="submit">
+  <form v-bind="attrs">
     <FormHoneypot />
     <Field name="email" :invalid="errors.email ? true : undefined">
       <FieldLabel>Email</FieldLabel>
@@ -135,7 +135,7 @@ const { submit, errors, sent, error, pending, clear } = useFormAction('contact')
 </template>
 ```
 
-Setting `method="post"` and `:action="formRoute('contact')"` lets the form post before hydration or without JavaScript.
+`attrs` holds `method="post"`, the `action` of the form route, and `onSubmit`. With `method` and `action`, the form posts before hydration or without JavaScript. To set the attributes yourself, bind `submit` to `@submit` and use `formRoute('contact')` for the `action`.
 
 | Returns | Purpose |
 | --- | --- |

@@ -149,13 +149,13 @@ For an array field, `errors[name]` from `useFormAction()` shows the first item e
 <script setup lang="ts">
 import { Field, FieldError, FieldLabel } from "@ui-sdk/vue/field"
 import { Input } from "@ui-sdk/vue/input"
-import { FormHoneypot, formRoute, useFormAction } from "@vite-hub/forms/vue"
+import { FormHoneypot, useFormAction } from "@vite-hub/forms/vue"
 
-const { submit, errors, sent, clear } = useFormAction("contact")
+const { attrs, errors, sent, clear } = useFormAction("contact")
 </script>
 
 <template>
-  <form method="post" :action="formRoute('contact')" @submit="submit">
+  <form v-bind="attrs">
     <FormHoneypot />
     <Field name="email" :invalid="errors.email ? true : undefined">
       <FieldLabel>Email</FieldLabel>

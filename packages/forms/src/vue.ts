@@ -23,8 +23,13 @@ interface QueryRouter {
 /** What `useFormAction()` returns. */
 export interface FormActionState<TForm = unknown> {
   /**
-   * Sends the controls of the form by their `name`: `<form @submit="submit">`. It cancels the browser post, so give
-   * the form `method="post"` and `:action="formRoute(name)"` and it still works before the app loads.
+   * The attributes of the `<form>`: `<form v-bind="attrs">`. `method` and `action` let the browser post the form
+   * before the app loads or without JavaScript, and `onSubmit` is `submit`.
+   */
+  attrs: { method: "post", action: string, onSubmit: (event: SubmitEvent) => Promise<void> }
+  /**
+   * Sends the controls of the form by their `name`. It cancels the browser post. `attrs` binds it for you; use it
+   * alone when you set the attributes of the form yourself.
    */
   submit: (event: SubmitEvent) => Promise<void>
   /** The server error of each field, by `name`, until the next send or `clear()`. */
@@ -69,7 +74,7 @@ function nativeFieldErrors(form: HTMLFormElement, failure: FormSubmitError): For
  * type it: `useFormAction<typeof report>("report")`.
  *
  * ```vue
- * <form method="post" :action="formRoute('contact')" @submit="submit">
+ * <form v-bind="attrs">
  *   <Field name="email" :invalid="errors.email ? true : undefined">
  *     <Input type="email" required @value-change="clear('email')" />
  *     <FieldError v-if="errors.email" match>{{ errors.email }}</FieldError>
@@ -86,7 +91,8 @@ export function useFormAction<TForm = unknown>(name: string, options: SubmitForm
     if (!(form instanceof HTMLFormElement)) return
     if (await send(form, event.submitter)) form.reset()
   }
-  return { submit, ...state }
+  const attrs: FormActionState["attrs"] = { method: "post", action: options.url ?? formRoute(name, options.base), onSubmit: submit }
+  return { attrs, submit, ...state }
 }
 
 function formSender<TForm = unknown>(name: string, options: SubmitFormOptions) {
@@ -230,7 +236,7 @@ const AutoFormControl = defineComponent({
  * `submitForm()`, bind it with `v-model` and send its value under the same name.
  *
  * ```vue
- * <form method="post" :action="formRoute('contact')" @submit="submit">
+ * <form v-bind="attrs">
  *   <FormHoneypot />
  * </form>
  * ```
