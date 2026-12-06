@@ -301,6 +301,7 @@ export const AutoForm = defineComponent({
   setup(props, { emit, slots }) {
     const fields = computed(() => describeFormFields(props.schema))
     const values = ref(initialValues(props.schema, fields.value))
+    // SAFETY: the getters return the optional `anchor` and `base` props, which match the optional fields of SubmitFormOptions.
     const { send, sent, data, errors: serverErrors, error: serverError, pending, clear } = formSender(props.name, {
       get anchor() { return props.anchor },
       get base() { return props.base },
