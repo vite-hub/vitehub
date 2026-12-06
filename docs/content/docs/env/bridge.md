@@ -216,6 +216,7 @@ A grant covers one actor kind (`user`, `agent`, or `service`), one actor ID, and
 - The bridge rejects any context that Env did not create with `ENV_BRIDGE_UNTRUSTED`: `{ actor }`, `{ actor, admin: true }`, a spread copy, or a JSON copy. TypeScript rejects them too. Grants are stored per actor, so a context you build cannot claim another actor's grants.
 - A verified Agent token can add a `scope`, which limits the Agent's grants. A context with a `scope` never gets admin access.
 - A revoke applies from the next permission check. It cannot take back a secret that an operation already read.
+- A custom `EnvAccessStore` that returns a malformed grant for a key fails every check of that key with `ENV_BRIDGE_OPERATION_FAILED`, wherever the grant is in the list. Valid grants next to it give no access until you fix or remove it.
 - Never accept actor IDs, admin flags, or token scopes from a request body.
 
 Env management in the Console (**Manage credential**, Access, and Activity) needed the Console that the app served, which is removed. Preview works alone. Replace also needs `inspect`, because a replace needs the revision.

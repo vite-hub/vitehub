@@ -4,7 +4,7 @@ import { join, relative } from "node:path"
 import { fileURLToPath } from "node:url"
 
 import { locateViteHubConfig } from "@vite-hub/internal/config-edit"
-import { featureIds, featureSupport } from "@vite-hub/internal/features"
+import { featureConfigKeys, featureIds, featureSupport } from "@vite-hub/internal/features"
 import { describe, expect, it } from "vitest"
 import { parse } from "yaml"
 
@@ -15,6 +15,25 @@ import type { ViteHubHost } from "@vite-hub/internal/deployment"
 import type { SetupAddPlan, SetupError, SetupMissing, SetupStatus } from "../src/setup/index.ts"
 
 const docsHosts = fileURLToPath(new URL("../../../fixtures/docs-hosts/", import.meta.url))
+
+const contentStarter = `import { cms } from "vite-hub/cms"
+import { defineContent } from "vite-hub/content"
+import { documents } from "vite-hub/content/collections"
+import { z } from "zod"
+
+export default defineContent({
+  extends: cms,
+  collections: {
+    posts: documents({
+      path: "posts/**/*.md",
+      fields: {
+        title: z.string(),
+        date: z.coerce.date(),
+      },
+    }),
+  },
+})
+`
 
 async function copyFixture(name: string): Promise<string> {
   const root = await createProject()
@@ -416,8 +435,81 @@ describe("vitehub add", () => {
     expect(existsSync(join(root, "server/queues/jobs.ts"))).toBe(false)
   })
 
+  it("adds the Content starter and its packages without a vitehub() key", async () => {
+    const config = viteConfig('{ host: "node" }')
+    const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": config })
+    const result = await add(["content", "--no-install", "--yes"], root)
+    expect(result.exitCode, result.stdout).toBe(0)
+    expect(result.json.changes.map(change => [change.kind, change.path])).toEqual([["create", "server/content.ts"]])
+    expect(await readFile(join(root, "server/content.ts"), "utf8")).toBe(contentStarter)
+    expect(await readFile(join(root, "vite.config.ts"), "utf8")).toBe(config)
+    expect(result.json.install.packages).toEqual(expect.arrayContaining(["@vite-hub/content", "@vite-hub/cms", "zod", "@vite-hub/database", "@vite-hub/workspace", "@vite-hub/blob"]))
+    expect(result.json.install.packages.some(name => name.startsWith("drizzle-orm@"))).toBe(true)
+    expect(result.json.install.devPackages.some(name => name.startsWith("drizzle-kit@"))).toBe(true)
+    expect(result.json.nextSteps).toEqual(expect.arrayContaining([
+      expect.stringContaining("Run `vitehub database generate`"),
+      expect.stringContaining("https://vitehub.dev/docs/content/get-started"),
+    ]))
+    const status = (await runSetup<SetupStatus>(["status", "--json"], root)).json
+    expect(status.features.find(feature => feature.id === "content")?.enabled).toBe("on")
+
+    const again = await add(["content", "--no-install", "--yes"], root)
+    expect(again.exitCode, again.stdout).toBe(0)
+    expect(again.json).toMatchObject({ changes: [], status: "unchanged" })
+  })
+
+  it.each([
+    ["Sources", 'import { defineContent } from "vite-hub/content"\nexport default defineContent({ sources: {} })\n', []],
+    ["GitHub CMS", contentStarter.replace("extends: cms", 'extends: [cms, { store: "github" }]'), ["database", "workspace"]],
+  ] as const)("keeps an existing %s definition and uses its own storage", async (_label, definition, storage) => {
+    const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig('{ host: "node" }'), "server/content.mts": definition })
+    const result = await add(["content", "--no-install", "--yes"], root)
+    expect(result.exitCode, result.stdout).toBe(0)
+    expect(result.json.changes).toEqual([])
+    expect(existsSync(join(root, "server/content.ts"))).toBe(false)
+    for (const id of storage) expect(result.json.install.packages).toContain(`@vite-hub/${id}`)
+    const status = (await runSetup<SetupStatus>(["status", "--json"], root)).json
+    expect(status.features.filter(item => item.reason === "implied" && item.enabled === "on").map(item => item.id).sort()).toEqual([...storage].sort())
+    expect(result.json.install.packages).not.toContain("@vite-hub/blob")
+    expect((await runSetup(["remove", "blob", "--dry-run", "--json"], root)).exitCode).toBe(0)
+  })
+
+  it.each(["blob", "workspace", "database"])("does not write Content with %s disabled", async (id) => {
+    const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig(`{ host: "cloudflare", ${id}: false }`) })
+    const result = await add(["content", "--no-install", "--yes"], root)
+    expect(result.json.error?.why).toContain(`${id}: false`)
+    expect(result.exitCode).not.toBe(0)
+    expect(existsSync(join(root, "server/content.ts"))).toBe(false)
+  })
+
+  it("rejects a Postgres connection for the Content starter", async () => {
+    const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig('{ host: "netlify", database: { connection: { url: "postgresql://db.example/app" } } }') })
+    const result = await add(["content", "--no-install", "--yes"], root)
+    expect(result.json.error?.why).toContain("SQLite")
+    expect(existsSync(join(root, "server/content.ts"))).toBe(false)
+  })
+
+  it("rejects --name and options for Content", async () => {
+    const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig('{ host: "node" }') })
+    const before = await snapshot(root)
+    const named = await add(["content", "--name", "posts", "--no-install", "--yes"], root)
+    expect(named.exitCode).toBe(1)
+    expect(JSON.stringify(named.json.error)).toContain("--name")
+    const option = await add(["content", "--option", "content.x=1", "--no-install", "--yes"], root)
+    expect(option.exitCode).toBe(1)
+    expect(JSON.stringify(option.json.error)).toContain("no key in vitehub()")
+    expect(await snapshot(root)).toEqual(before)
+  })
+
+  it("requires a ViteHub call before adding the Content starter", async () => {
+    const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": "export default { plugins: [] }\n" })
+    const result = await add(["content", "--yes", "--no-install"], root)
+    expect(result.json.error).toMatchObject({ code: "SETUP_CONFIG_MANUAL" })
+    expect(existsSync(join(root, "server/content.ts"))).toBe(false)
+  })
+
   it.each(fixtures)("adds each native feature to a copy of docs-hosts/%s once", async (fixture, host, configFile) => {
-    const native = featureIds.filter(id => featureSupport(id, host).level === "native")
+    const native = featureConfigKeys.filter(id => featureSupport(id, host).level === "native")
     expect(native.length).toBeGreaterThan(5)
     const files = Object.fromEntries(await Promise.all(["vite.config.ts", "nuxt.config.ts"].map(async file => [file, await readFile(join(docsHosts, fixture, file), "utf8").catch(() => undefined)] as const)))
     for (const id of native) {
