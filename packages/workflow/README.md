@@ -208,6 +208,22 @@ Inline runs buffer a returned `Response` body before completion. Each inspection
 
 Inline run inspection uses weak references while execution is active. A reachable execution remains inspectable; an abandoned execution with no remaining owner can be garbage-collected and then reports `unknown`. Completed inline runs are retained for five minutes, up to 1,024 entries per runtime. In `vite dev`, `getWorkflowRun()` also reads the dev run history, which keeps the newest 200 runs until the dev server restarts. Completed history does not evict active executions. If either `WeakRef` or `FinalizationRegistry` is unavailable, active inspection uses strong references capped at 1,024 entries. Starting another run evicts the oldest active inspection entry, even if execution is still reachable; it reports `unknown` and completion does not restore it. Use a durable provider when inspection must survive abandonment or a process restart.
 
+## Host capabilities
+
+`useWorkflow(name).capabilities` tells what the host of the Workflow can do. A method that the host cannot run returns the error `WORKFLOW_OPERATION_UNSUPPORTED`.
+
+| `capabilities` flag | Cloudflare | Vercel | OpenWorkflow | Inline |
+| --- | --- | --- | --- | --- |
+| `cancel`, `sendEvent`, `startBatch`, `customId`, `delay` | yes | yes | yes | yes |
+| `backoffs` | all three | all three | all three | all three |
+| `durable` | yes | yes | yes | no |
+| `list` | no: the binding has no list call | yes | yes | yes |
+| `pause`, `resume` | yes | no | no | yes |
+| `restart` | yes | no | yes | yes |
+| `concurrency` | yes | no: the build fails | yes | yes |
+
+`list({ status?, limit?, cursor? })` returns `[error, { runs, cursor? }]`: the runs of the Workflow, newest first, with `id`, `status` and dates. Pass `cursor` for the next page; the last page has none. A page can hold fewer than `limit` runs before the last page. `get(id)` reads the payload, result and steps of a run. `vitehub workflow list <workflow>` runs it from the CLI.
+
 ## Start a run later
 
 Pass `delay` to start the run later. It accepts a duration such as `"30m"` or `"3 days"`, or a `Date` that the run must not start before. A `Date` in the past starts the run now. `startWorkflow()` returns `RUNTIME_DURATION_INVALID` for an invalid duration, including a bare number, and `WORKFLOW_START_DELAY_INVALID` for an invalid or out-of-range start time. Use a `Date` for a month or a calendar time. `delay` works with `{ id }`.
