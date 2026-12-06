@@ -81,10 +81,15 @@ The generated `index.mjs` turns on the
 [Node.js compile cache](https://nodejs.org/api/module.html#moduleenablecompilecachecachedir)
 in `.output/server/.compile-cache` and then imports the server, which Nitro
 writes to `server.mjs`. It exports the default export of the server and no
-named export. The first request after a start answers faster,
-because Node.js reuses the compiled code of the server. The first start fills
-the folder. If the process cannot write the folder, the server starts without
-the cache. Set `NODE_DISABLE_COMPILE_CACHE=1` when the server starts to skip
+named export. The entry writes the cache to disk once the server import ends,
+so a server that a crash or `kill -9` stops keeps it. A later start that has
+the folder compiles less code. Node.js writes the code that a route loads
+later only when the process exits. In Docker, the folder is in the container
+and not in the image: a restart of the same container keeps the cache, and a
+new container starts with an empty one. To keep the cache for new containers,
+mount a named volume on `/app/.output/server/.compile-cache`. If the process
+cannot write the folder, the server starts without the cache. Set
+`NODE_DISABLE_COMPILE_CACHE=1` when the server starts to skip
 the cache. Set `node: { compileCache: false }` in `vitehub()` to keep Nitro's
 own `index.mjs` and write no cache entry. If a Nitro build hook emits its own
 `index.mjs` instead of `server.mjs`, ViteHub leaves that entry in place and does

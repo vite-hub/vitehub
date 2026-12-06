@@ -3,7 +3,7 @@ import * as v from "valibot"
 
 import type { ConnectionsErrorCode } from "./errors.ts"
 import type { EnvAccessContext } from "@vite-hub/env/bridge"
-import type { EnvDatabase } from "@vite-hub/env/database"
+import type { EnvStoreDatabase } from "@vite-hub/env/database"
 
 /** Maximum name length that fits the Env Bridge `connection/<name>` key. */
 export const CONNECTION_NAME_MAX_LENGTH = 501
@@ -301,7 +301,7 @@ export type ConnectionFetchInit = Pick<RequestInit, "headers" | "method" | "redi
 export type ConnectionDefinitionRegistry = Record<string, () => Promise<unknown>>
 
 /** Loads the ViteHub Database that the default store uses. */
-export type ConnectionsDatabaseLoader = () => Promise<EnvDatabase>
+export type ConnectionsDatabaseLoader = () => Promise<EnvStoreDatabase>
 
 /**
  * How long the database keeps Connection activity. Connections write one activity event per

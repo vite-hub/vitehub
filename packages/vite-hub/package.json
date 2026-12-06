@@ -437,6 +437,11 @@
       "import": "./dist/daemon.js",
       "default": "./dist/daemon.js"
     },
+    "./daemon/cloudflare": {
+      "types": "./dist/daemon/cloudflare.d.ts",
+      "import": "./dist/daemon/cloudflare.js",
+      "default": "./dist/daemon/cloudflare.js"
+    },
     "./daemon/database": {
       "types": "./dist/daemon/database.d.ts",
       "import": "./dist/daemon/database.js",

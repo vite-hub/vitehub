@@ -104,6 +104,7 @@
     "@vite-hub/internal": "workspace:*",
     "drizzle-orm": "catalog:database",
     "miniflare": "4.20260730.0",
+    "postgres": "catalog:database",
     "publint": "catalog:tooling",
     "typescript": "catalog:tooling",
     "vite": "catalog:vite",

@@ -123,6 +123,7 @@ the same behavior.
 | `vite-hub/sandbox` | Sandbox Definitions and built-in runtime selection for trusted-host, Crabbox, Cloudflare Sandbox, and Vercel Sandbox execution. |
 | `vite-hub/sandbox/ssh` | `sshLaunch` for provider Driver launch callbacks and `serveSsh` for a trusted SSH runner. |
 | `vite-hub/daemon` | `defineDaemon()` for `server/daemons/<name>.ts`: long-running work that one server of the deployment runs, with state that survives restarts. Re-exports `@vite-hub/daemon`. |
+| `vite-hub/daemon/cloudflare` | The runtime that generated Cloudflare Workers use to start and manage Daemons in Durable Objects. Re-exports `@vite-hub/daemon/cloudflare`. |
 | `vite-hub/daemon/database` | `createDatabaseDaemonStore()`, the store in the `vitehub_daemons` table. Re-exports `@vite-hub/daemon/database`. |
 | `vite-hub/daemon/operations` | The `daemon.list`, `daemon.get`, and `daemon.restart` operations of `vitehub daemon`, the Console, and MCP. Re-exports `@vite-hub/daemon/operations`. |
 | `vite-hub/daemon/runtime` | `startDaemons()`, `listDaemons()`, `getDaemon()`, `restartDaemon()`, and the file store. The generated Nitro plugin calls `startDaemons()`. Re-exports `@vite-hub/daemon/runtime`. |
