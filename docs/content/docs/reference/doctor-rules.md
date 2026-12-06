@@ -1075,7 +1075,7 @@ Code uses a ViteHub API that a release removed or renamed:
 | `defineWorkflow({ handler })`, `native`, `rootStep`, `context.sleep()` | `defineWorkflow({ run(event, step) })`, no `native` or `rootStep`, `step.sleep()` |
 | `AgentFileTree`, `useAgentFileTree`, `useAgentFileTreeSelection`, `AgentToolList`, `AgentTrace` | `FileTree`, `useFileTree`, `useFileTreeSelection`, `ToolList`, `TraceRun` |
 
-A removed import fails the build. The `mode` and `route` options, and the `handler`, `native`, and `rootStep` keys of `defineWorkflow()`, fail silently or at run time: `gmail()` keeps only the `search` and `read` tools, and document URLs fall back to the document id.
+A removed import fails the build. The `mode` and `route` options fail silently: `gmail()` keeps only the `search` and `read` tools, and document URLs fall back to the document id. The `handler`, `native`, and `rootStep` keys of `defineWorkflow()` fail when ViteHub loads the Workflow, with `WORKFLOW_C0015`, and Doctor reports them before that.
 
 ```ts [server/agents/inbox.ts] fragment
 // Invalid
