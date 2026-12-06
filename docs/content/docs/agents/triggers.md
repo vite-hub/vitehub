@@ -232,7 +232,7 @@ defineChannelTrigger({
 
 ### Identify a webhook delivery
 
-`webhook.deliveryId` identifies the delivery, so ViteHub drops a retry it already accepted. The ID is unique in one webhook scope. A dropped retry changes nothing, also with `debounce`. A delivery that failed after its last attempt is the exception: when the provider sends it again, it runs again. On a Channel Trigger, the Invocation runs under this ID. The default is the SHA-256 (hex) of the raw request body, so a retry with the same body is the same delivery.
+`webhook.deliveryId` identifies the delivery, so ViteHub drops a retry it already accepted. A dropped retry changes nothing, also with `debounce`: it does not replace a queued delivery that has the same `key`. A delivery that failed after its last attempt is the exception: when the provider sends it again, it runs again. On a Channel Trigger, the Invocation runs under this ID. The default is the SHA-256 (hex) of the raw request body, so a retry with the same body is the same delivery.
 
 ```ts fragment
 defineChannelTrigger({

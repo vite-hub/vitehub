@@ -77,11 +77,11 @@ interface Model {
 
 type Claimed = { id: string, attempts: number, failure?: Failure } | null
 
-const scope = fc.constantFrom(...scopes)
+const scope = fc.constantFrom<Scope>("s1", "s1", "s1", "s2")
 const id = fc.constantFrom(...ids)
 const worker = fc.constantFrom<Worker>(0, 1)
 const optionalKey = fc.option(fc.constantFrom(...keys), { nil: undefined, freq: 2 })
-const lease = fc.nat({ max: 7 })
+const lease = fc.oneof(fc.constant(0), fc.nat({ max: 3 }))
 
 const command: fc.Arbitrary<Command> = fc.oneof(
   { arbitrary: fc.record({ kind: fc.constant("enqueue"), scope, id, key: optionalKey, worker }, { requiredKeys: ["kind", "scope", "id", "worker"] }), weight: 6 },
@@ -90,15 +90,15 @@ const command: fc.Arbitrary<Command> = fc.oneof(
   { arbitrary: fc.record({ kind: fc.constant("claims"), scope, count: fc.integer({ min: 2, max: 3 }) }), weight: 2 },
   { arbitrary: fc.record({ kind: fc.constant("complete"), lease, worker }), weight: 4 },
   { arbitrary: fc.record({ kind: fc.constant("retry"), lease, delay: fc.constantFrom(0, 50, 500), increment: fc.boolean(), worker }), weight: 2 },
-  { arbitrary: fc.record({ kind: fc.constant("fail"), lease, worker }), weight: 2 },
-  { arbitrary: fc.record({ kind: fc.constant("notify"), lease, worker }), weight: 2 },
+  { arbitrary: fc.record({ kind: fc.constant("fail"), lease, worker }), weight: 3 },
+  { arbitrary: fc.record({ kind: fc.constant("notify"), lease, worker }), weight: 3 },
   { arbitrary: fc.record({ kind: fc.constant("extend"), lease, worker }), weight: 1 },
   { arbitrary: fc.record({ kind: fc.constant("cancel"), scope, key: fc.constantFrom(...keys) }), weight: 1 },
   { arbitrary: fc.record({ kind: fc.constant("mark"), marker: fc.constantFrom(...markers), ttl: fc.option(fc.constantFrom(50, 500), { nil: undefined }), copies: fc.integer({ min: 1, max: 3 }) }, { requiredKeys: ["kind", "marker", "copies"] }), weight: 2 },
   { arbitrary: fc.record({ kind: fc.constant("tick"), ms: fc.constantFrom(1, 60, 150, 600) }), weight: 4 },
 )
 
-const scenario = fc.record({ limit: fc.constantFrom(1, 2, 50), commands: fc.array(command, { minLength: 1, maxLength: 30 }) })
+const scenario = fc.record({ limit: fc.constantFrom(1, 2, 50), commands: fc.array(command, { minLength: 1, maxLength: 30, size: "max" }) })
 
 function delivery(scopeName: Scope, deliveryId: Id, key: Key | undefined, now: number, limit: number): AgentWebhookQueueDelivery {
   return {
@@ -278,7 +278,7 @@ async function step(model: Model, runs: Run[], ledger: Ledger, current: Command)
       return
     }
     default: {
-      const held = model.leases[current.lease % Math.max(model.leases.length, 1)]
+      const held = model.leases.at(-1 - current.lease % Math.max(model.leases.length, 1))
       if (!held) return
       const expected = applyLease(model, held, current)
       for (const run of runs) {
@@ -389,8 +389,8 @@ const pinned: { limit: number, commands: Command[] }[] = [
       { kind: "claim", scope: "s1", worker: 0 },
       { kind: "tick", ms: 150 },
       { kind: "claim", scope: "s1", worker: 1 },
-      { kind: "complete", lease: 0, worker: 0 },
-      { kind: "complete", lease: 1, worker: 1 },
+      { kind: "complete", lease: 1, worker: 0 },
+      { kind: "complete", lease: 0, worker: 1 },
     ],
   },
   {
@@ -402,7 +402,7 @@ const pinned: { limit: number, commands: Command[] }[] = [
       { kind: "notify", lease: 0, worker: 0 },
       { kind: "tick", ms: 150 },
       { kind: "claim", scope: "s2", worker: 1 },
-      { kind: "notify", lease: 1, worker: 1 },
+      { kind: "notify", lease: 0, worker: 1 },
     ],
   },
 ]
