@@ -157,14 +157,15 @@ button.icon{padding:0 7px}
 button:disabled{opacity:.35;cursor:default}
 .count{min-width:16px;padding:0 4px;border-radius:4px;background:var(--vitehub-pill-hover);font-size:10px;line-height:17px;text-align:center;font-variant-numeric:tabular-nums}`
 
-const panelStyles = `.customize{position:fixed;inset:auto;box-sizing:border-box;width:min(340px,var(--menu-width));margin:0;padding:0;overflow:hidden;flex-direction:column;border:1px solid var(--vitehub-pill-line);border-radius:var(--vitehub-pill-radius,12px);background:var(--vitehub-pill-glass,#171717);color:var(--vitehub-pill-text);line-height:1.3;box-shadow:var(--vitehub-pill-shadow,0 16px 40px rgb(0 0 0/30%));color-scheme:dark;pointer-events:auto}
+const panelStyles = `.customize{position:fixed;inset:auto;box-sizing:border-box;width:min(340px,var(--menu-width));margin:0;padding:0;overflow:hidden;flex-direction:column;border:1px solid var(--vitehub-pill-line);border-radius:var(--vitehub-pill-radius,12px);background:var(--vitehub-pill-surface,#111);color:var(--vitehub-pill-text);line-height:1.3;box-shadow:var(--vitehub-pill-shadow,0 16px 40px rgb(0 0 0/30%));color-scheme:dark;pointer-events:auto}
 .customize:popover-open{display:flex}
+@media(max-width:639px){.customize{width:min(400px,var(--menu-width))}}
 .customize .head{display:flex;align-items:center;gap:8px;padding:6px 6px 2px 12px}
 .customize .head b{flex:1;color:var(--vitehub-pill-strong);font-weight:500}
 .customize .hint{margin:0;padding:0 12px 8px;color:var(--vitehub-pill-muted)}
 .customize ul{margin:0;padding:0;list-style:none}
 .customize .rows{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:0 4px 4px}
-.customize .row{position:relative;border-radius:8px;background:var(--vitehub-pill-glass,#171717)}
+.customize .row{position:relative;border-radius:8px;background:var(--vitehub-pill-surface,#111)}
 .customize .line{display:flex;align-items:center;gap:4px;min-height:36px;padding-right:4px}
 .customize .members .line{padding-left:28px}
 .customize label{display:flex;flex:1;align-items:center;gap:8px;min-width:0;min-height:inherit;cursor:pointer}

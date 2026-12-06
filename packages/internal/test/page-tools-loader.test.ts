@@ -1415,7 +1415,7 @@ describe("the account item", () => {
     const { button, menu } = account()
     vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(width)
     vi.spyOn(document.documentElement, "clientHeight", "get").mockReturnValue(800)
-    vi.spyOn(document.querySelector("vitehub-pill")!, "getBoundingClientRect").mockReturnValue({ top: edge === "bottom" ? 740 : 20, bottom: edge === "bottom" ? 780 : 60 } as DOMRect)
+    vi.spyOn(document.querySelector("vitehub-pill")!, "getBoundingClientRect").mockReturnValue({ top: edge === "bottom" ? 740 : 20, bottom: edge === "bottom" ? 780 : 60, left: at === 0 ? 8 : width - 168, width: 160 } as DOMRect)
     vi.spyOn(button, "getBoundingClientRect").mockReturnValue({ right: at === 0 ? 155 : width - 12 } as DOMRect)
     vi.spyOn(menu, "getBoundingClientRect").mockImplementation(() => {
       expect(shown.has(menu)).toBe(true)
@@ -1423,7 +1423,7 @@ describe("the account item", () => {
     })
     button.click()
     await new Promise(requestAnimationFrame)
-    expect(menu.style.left).toBe(`${at === 0 ? 8 : width - 232}px`)
+    expect(menu.style.left).toBe(`${at === 0 ? 8 : width < 640 ? width - 228 : width - 232}px`)
     expect(menu.style.right).toBe("auto")
     expect(edge === "bottom" ? menu.style.bottom : menu.style.top).toBe("68px")
   })

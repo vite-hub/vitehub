@@ -63,7 +63,7 @@ export interface ViteHubPageMenu {
   update: () => void
 }
 
-const menuStyles = `[role=menu]{position:fixed;inset:auto;box-sizing:border-box;width:max-content;min-width:min(220px,var(--menu-width));max-width:min(300px,var(--menu-width));margin:0;padding:4px;overflow:auto;overscroll-behavior:contain;border:1px solid var(--vitehub-pill-line);border-radius:var(--vitehub-pill-radius,12px);background:var(--vitehub-pill-glass,#171717);color:var(--vitehub-pill-text);line-height:1.3;box-shadow:var(--vitehub-pill-shadow,0 16px 40px rgb(0 0 0/30%));color-scheme:dark;pointer-events:auto}
+const menuStyles = `[role=menu]{position:fixed;inset:auto;box-sizing:border-box;width:max-content;min-width:min(220px,var(--menu-width));max-width:min(300px,var(--menu-width));margin:0;padding:4px;overflow:auto;overscroll-behavior:contain;border:1px solid var(--vitehub-pill-line);border-radius:var(--vitehub-pill-radius,12px);background:var(--vitehub-pill-surface,#111);color:var(--vitehub-pill-text);line-height:1.3;box-shadow:var(--vitehub-pill-shadow,0 16px 40px rgb(0 0 0/30%));color-scheme:dark;pointer-events:auto}
 [role^=menuitem]{display:flex;width:100%;height:32px;justify-content:flex-start;gap:8px}
 [role^=menuitem] svg{width:15px;height:15px;flex:none;color:var(--vitehub-pill-muted)}
 [role^=menuitem] span{overflow:hidden;text-overflow:ellipsis}
@@ -74,7 +74,8 @@ const menuStyles = `[role=menu]{position:fixed;inset:auto;box-sizing:border-box;
 [role^=menuitem] .end svg{color:var(--vitehub-pill-strong)}
 [role^=menuitem] kbd{box-sizing:border-box;display:inline-grid;place-items:center;min-width:18px;height:18px;padding:0 4px;border-radius:4px;background:rgb(255 255 255/8%);font:500 11px/1 ui-sans-serif,system-ui,sans-serif;color:var(--vitehub-pill-muted)}
 [role=menu] hr{height:1px;margin:4px 0;border:0;background:var(--vitehub-pill-line)}
-@media(any-pointer:coarse){[role^=menuitem]{height:44px}}`
+@media(any-pointer:coarse){[role^=menuitem]{height:44px}}
+@media(max-width:639px){[role=menu]{width:min(400px,var(--menu-width));max-width:none}}`
 
 const styles = `${viteHubPillButtonStyles}
 ${menuStyles}
@@ -331,8 +332,10 @@ export function wireViteHubPageMenu(options: { menu: HTMLElement, button: HTMLBu
     const width = document.documentElement.clientWidth
     const box = button.getBoundingClientRect()
     const menuWidth = menu.getBoundingClientRect().width
+    const around = (pill ?? button).getBoundingClientRect()
+    const start = width < 640 ? around.left + (around.width - menuWidth) / 2 : box.right - menuWidth
     menu.style.right = "auto"
-    menu.style.left = `${Math.max(8, Math.min(box.right - menuWidth, width - menuWidth - 8))}px`
+    menu.style.left = `${Math.max(8, Math.min(start, width - menuWidth - 8))}px`
   }
 
   menu.addEventListener("beforetoggle", (event) => {
