@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
 import { defineWorkflow } from "../src/definition.ts"
 import { useWorkflow } from "../src/runtime/client.ts"
-import { resetOpenWorkflowRuntime } from "../src/runtime/openworkflow.ts"
+import { getOpenWorkflowRuntime, resetOpenWorkflowRuntime } from "../src/runtime/openworkflow.ts"
 import { enterWorkflowRuntimeEvent, resetWorkflowRuntime, setWorkflowRuntimeConfig, setWorkflowRuntimeRegistry } from "../src/runtime/state.ts"
 import { unwrap } from "./unwrap.ts"
 
@@ -19,13 +19,16 @@ afterEach(async () => {
 
 describe("a second start with the id of an existing run", () => {
   it("returns the stored OpenWorkflow run, not the new payload", async () => {
-    setWorkflowRuntimeConfig({ driver: "openworkflow", sqlite: { path: ":memory:" } })
+    const config = { driver: "openworkflow", sqlite: { path: ":memory:" } } as const
+    setWorkflowRuntimeConfig(config)
 
     const first = await unwrap(useWorkflow("checkout").start({ order: 1 }, { id: "checkout-1" }))
     const second = await unwrap(useWorkflow("checkout").start({ order: 2 }, { id: "checkout-1" }))
 
     expect(second.id).toBe(first.id)
-    expect(second.payload).toEqual({ order: 1 })
+    expect(second.payload).toBeUndefined()
+    const runtime = await getOpenWorkflowRuntime(config)
+    expect((await runtime.backend.listWorkflowRuns({})).data).toEqual([expect.objectContaining({ input: { order: 1 } })])
   })
 
   it("returns the state of the existing Cloudflare instance, not the new payload", async () => {

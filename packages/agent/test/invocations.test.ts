@@ -6933,16 +6933,16 @@ it("persists Workflow acknowledgement without rotating the handed-off claim and 
   const invocations = defineAgentInvocations({ store })
   const context = runtime("workflow-logical", invocationModule.pendingAgentInvocationAnnotations({}))
   const submitter = await bindAgentInvocations(invocations, context)
-  expect(await submitter?.prepareWorkflowDispatch({ name: "native", driver: "vercel" })).toBe(true)
+  expect(await submitter?.prepareWorkflowDispatch({ name: "native", provider: "vercel" })).toBe(true)
   const token = await submitter?.handoffClaim()
   expect(token).toEqual(expect.any(String))
-  expect(await submitter?.confirmWorkflowDispatch({ name: "native", driver: "vercel", id: "physical" })).toBe(true)
+  expect(await submitter?.confirmWorkflowDispatch({ name: "native", provider: "vercel", id: "physical" })).toBe(true)
   const worker = await bindAgentInvocations(invocations, context, { replaceClaimToken: token })
   expect(worker?.claimStatus).toBe("owned")
-  expect(await worker?.confirmWorkflowDispatch({ name: "native", driver: "vercel", id: "worker-physical" })).toBe(true)
-  expect(await submitter?.confirmWorkflowDispatch({ name: "native", driver: "vercel", id: "stale-physical" })).toBe(false)
+  expect(await worker?.confirmWorkflowDispatch({ name: "native", provider: "vercel", id: "worker-physical" })).toBe(true)
+  expect(await submitter?.confirmWorkflowDispatch({ name: "native", provider: "vercel", id: "stale-physical" })).toBe(false)
   const record = await invocations.getByRunId("workflow-logical")
-  expect(record?.workflow).toEqual({ name: "native", driver: "vercel", id: "worker-physical" })
+  expect(record?.workflow).toEqual({ name: "native", provider: "vercel", id: "worker-physical" })
   const summary = await store.getSummary(record!.id)
   summary!.workflow!.id = "mutated"
   expect((await store.getSummary(record!.id))?.workflow?.id).toBe("worker-physical")
@@ -6956,11 +6956,11 @@ it("retains the physical Workflow ID when clearing dispatch-pending metadata fai
     return memory.update(id, input, claimId)
   } } })
   const journal = await bindAgentInvocations(invocations, runtime("workflow-confirmation", invocationModule.pendingAgentInvocationAnnotations({})))
-  expect(await journal?.prepareWorkflowDispatch({ name: "native", driver: "vercel" })).toBe(true)
+  expect(await journal?.prepareWorkflowDispatch({ name: "native", provider: "vercel" })).toBe(true)
   await journal?.handoffClaim()
-  expect(await journal?.confirmWorkflowDispatch({ name: "native", driver: "vercel", id: "provider-accepted" })).toBe(false)
+  expect(await journal?.confirmWorkflowDispatch({ name: "native", provider: "vercel", id: "provider-accepted" })).toBe(false)
   expect(await invocations.getByRunId("workflow-confirmation")).toMatchObject({
-    workflow: { name: "native", driver: "vercel", id: "provider-accepted" },
+    workflow: { name: "native", provider: "vercel", id: "provider-accepted" },
     annotations: { [invocationModule.pendingAgentInvocationAnnotation]: true },
   })
   await journal?.releaseClaim()
@@ -6974,7 +6974,7 @@ it("persists physical Workflow identity and dispatch intent across independent l
   const invocations = defineAgentInvocations({ store: writer })
   try {
     const journal = await bindAgentInvocations(invocations, runtime("logical-libsql", invocationModule.pendingAgentInvocationAnnotations({})))
-    const intent = { name: "native", driver: "vercel" }
+    const intent = { name: "native", provider: "vercel" }
     expect(await journal?.prepareWorkflowDispatch(intent)).toBe(true)
     const record = await invocations.getByRunId("logical-libsql")
     expect((await reader.getSummary(record!.id))?.workflow).toEqual(intent)

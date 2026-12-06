@@ -1,12 +1,12 @@
 import { setTimeout as delay } from "node:timers/promises"
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { defineWorkflow } from "../src/definition.ts"
 import type { WorkflowDefinition, WorkflowStepContext, WorkflowStepOptions } from "../src/types.ts"
 import { useWorkflow } from "../src/runtime/client.ts"
 import { runCloudflareWorkflow, type CloudflareWorkflowStep } from "../src/runtime/cloudflare-runner.ts"
-import { resolveWorkflowStepOptions, runWorkflowStepAttempt } from "../src/runtime/execute.ts"
+import { resolveWorkflowStepOptions, runWithWorkflowRetries, runWorkflowStepAttempt } from "../src/runtime/execute.ts"
 import { resetOpenWorkflowRuntime } from "../src/runtime/openworkflow.ts"
 import { createOpenWorkflowWorker } from "../src/runtime/openworkflow-worker.ts"
 import { resetWorkflowRuntime, setWorkflowRuntimeConfig, setWorkflowRuntimeRegistry } from "../src/runtime/state.ts"
@@ -61,6 +61,17 @@ describe("step options", () => {
   it("keeps maxDelay as a cap in milliseconds", () => {
     expect(resolveWorkflowStepOptions("sync", { retries: { backoff: "linear", delay: "1s", maxDelay: "5s" } }))
       .toEqual({ retries: { backoff: "linear", delayMs: 1_000, limit: 3, maxDelayMs: 5_000 } })
+  })
+
+  it("caps the scheduled retry delay", async () => {
+    const options = resolveWorkflowStepOptions("sync", { retries: { limit: 2, delay: "100ms", backoff: "exponential", maxDelay: "150ms" } })
+    const wait = vi.fn(async () => {})
+
+    await expect(runWithWorkflowRetries(options, async (attempt) => {
+      if (attempt < 3) throw new Error("retry")
+      return attempt
+    }, wait)).resolves.toBe(3)
+    expect(wait.mock.calls).toEqual([[100, 1], [150, 2]])
   })
 
   it("fails an inline attempt at its timeout and aborts the step's signal", async () => {

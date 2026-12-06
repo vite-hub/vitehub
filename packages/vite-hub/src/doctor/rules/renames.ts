@@ -2,7 +2,7 @@ import { durationText, renames } from "@vite-hub/internal/renames"
 import type { NumberDuration, RemovedExport, RemovedOption, RenamedOption, RenamedResultField, RenameRow } from "@vite-hub/internal/renames"
 import type { RuleContext, ScriptVisitor } from "vite-doctor/extension"
 
-import { callArguments, isIdentifier, isNode, isNodeType, numberValue, objectProperty, unwrap } from "../ast.ts"
+import { callArguments, isIdentifier, isNode, isNodeType, numberValue, objectProperty, parentOf, propertyName, unwrap } from "../ast.ts"
 import type { Resolver } from "../ast.ts"
 import { diagnostics } from "../diagnostics.ts"
 
@@ -73,12 +73,29 @@ function reportDuration(ctx: RuleContext, row: NumberDuration, node: unknown, va
   }), { range: ctx.range(node) })
 }
 
-export function checkNumberDurations(ctx: RuleContext, imports: (module: string) => boolean, node: unknown): void {
+function isWorkflowStep(resolver: Resolver, receiver: unknown): boolean {
+  const binding = resolver.binding(receiver)
+  const handler = binding?.declaration
+  if (!handler || !Array.isArray(handler.params)) return false
+  const parameter = handler.params[1]
+  if (!isIdentifier(parameter) || resolver.binding(parameter) !== binding) return false
+  const property = parentOf(handler)
+  if (property?.type !== "Property" || propertyName(property) !== "run" || property.value !== handler) return false
+  const options = parentOf(property)
+  const call = parentOf(options)
+  if (!isNodeType(options, "ObjectExpression") || callArguments(call)[0] !== options) return false
+  const entry = resolver.callee(call)
+  return entry?.module === "workflow" && entry.name === "defineWorkflow" && entry.path.length === 0
+}
+
+export function checkNumberDurations(ctx: RuleContext, resolver: Resolver, imports: (module: string) => boolean, node: unknown): void {
   const callee = unwrap(isNodeType(node, "CallExpression") ? node.callee : undefined)
   if (!isNodeType(callee, "MemberExpression") || callee.computed === true || !isIdentifier(callee.property) || !isIdentifier(callee.object)) return
-  const path = `${callee.object.name}.${callee.property.name}`
   for (const row of durationRows) {
-    if (row.call !== path || !imports(row.module)) continue
+    const receiver = row.module === "workflow" && row.call.startsWith("step.")
+      ? isWorkflowStep(resolver, callee.object) && "step"
+      : imports(row.module) && callee.object.name
+    if (!receiver || row.call !== `${receiver}.${callee.property.name}`) continue
     const argument = callArguments(node)[row.argument]
     const value = row.option ? numberValue(objectProperty(unwrap(argument), row.option)?.value) : numberValue(argument)
     if (value !== undefined) reportDuration(ctx, row, argument, value)
@@ -98,18 +115,16 @@ function resultRowOf(r: Resolver, init: unknown): RenamedResultField[] {
 }
 
 export function resultFieldVisitors(ctx: RuleContext, r: Resolver): ScriptVisitor {
-  const tracked = new Map<string, RenamedResultField[]>()
   return {
-    VariableDeclarator(node) {
-      if (!isNodeType(node, "VariableDeclarator") || !isNodeType(node.id, "ArrayPattern") || !Array.isArray(node.id.elements)) return
-      const result = node.id.elements[1]
-      const rows = resultRowOf(r, node.init)
-      if (isIdentifier(result) && rows.length) tracked.set(result.name, rows)
-    },
     MemberExpression(node) {
       if (!isNodeType(node, "MemberExpression") || node.computed === true || !isIdentifier(node.object) || !isIdentifier(node.property)) return
+      const binding = r.binding(node.object)
+      const declaration = binding?.declaration
+      if (!isNodeType(declaration, "VariableDeclarator") || !isNodeType(declaration.id, "ArrayPattern") || !Array.isArray(declaration.id.elements)) return
+      const result = declaration.id.elements[1]
+      if (!isIdentifier(result) || r.binding(result) !== binding) return
       const property = node.property.name
-      const row = tracked.get(node.object.name)?.find(entry => entry.from === property)
+      const row = resultRowOf(r, declaration.init).find(entry => entry.from === property)
       if (!row) return
       ctx.report(diagnostics.VHUB0033({
         why: `The result of \`${row.use}()\` (${row.calls.map(call => `\`${call}()\``).join(", ")}) no longer has \`${row.from}\`.`,

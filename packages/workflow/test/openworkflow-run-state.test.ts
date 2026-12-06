@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it } from "vitest"
+import * as v from "valibot"
 
 import { defineWorkflow, useWorkflow } from "../src/index.ts"
 import { resetOpenWorkflowRuntime } from "../src/runtime/openworkflow.ts"
@@ -13,6 +14,10 @@ beforeEach(() => {
   failCreateUser = false
   setWorkflowRuntimeConfig({ driver: "openworkflow", sqlite: { path: ":memory:" } })
   setWorkflowRuntimeRegistry({
+    "transformed": async () => ({ default: defineWorkflow({
+      schema: v.pipe(v.string(), v.transform(Number)),
+      run: event => event.payload,
+    }) }),
     "stamped": async () => ({ default: defineWorkflow({ run: () => ({ at: new Date(0) }) }) }),
     "onboard-user": async () => ({
       default: defineWorkflow<{ email: string }>({
@@ -38,21 +43,34 @@ async function runWorker(): Promise<void> {
   await worker.stop()
 }
 
-it("reads serialized Dates in a completed run's payload and result", async () => {
+it("keeps stored schema input out of public run views and uses it on restart", async () => {
+  const handle = useWorkflow("transformed")
+  const started = await unwrap(handle.start("42"))
+  expect(started).not.toHaveProperty("payload")
+  expect(await unwrap(handle.get(started.id))).not.toHaveProperty("payload")
+  await runWorker()
+  expect(await unwrap(handle.get(started.id))).toMatchObject({ result: 42, status: "completed" })
+
+  expect(await unwrap(handle.restart(started.id))).toMatchObject({ id: started.id, status: "queued" })
+  await runWorker()
+  expect(await unwrap(handle.get(started.id))).toMatchObject({ result: 42, status: "completed" })
+})
+
+it("reads serialized Dates in a completed run's result", async () => {
   const started = await unwrap(useWorkflow("stamped").start({ at: new Date(0) }, { id: "stamped-once" }))
   await runWorker()
 
   const storedValue = { at: "1970-01-01T00:00:00.000Z" }
   const run = await unwrap(useWorkflow("stamped").get(started.id))
-  expect(run).toMatchObject({ payload: storedValue, result: storedValue, status: "completed" })
+  expect(run).toMatchObject({ result: storedValue, status: "completed" })
 })
 
-it("reports the payload, times, and steps that OpenWorkflow stores", async () => {
+it("reports the times and steps that OpenWorkflow stores", async () => {
   const startedAt = Date.now()
   const started = await unwrap(useWorkflow("onboard-user").start({ email: "ada@example.com" }))
 
   const queued = await unwrap(useWorkflow("onboard-user").get(started.id))
-  expect(queued).toMatchObject({ payload: { email: "ada@example.com" }, status: "queued", steps: [] })
+  expect(queued).toMatchObject({ status: "queued", steps: [] })
   expect(queued.createdAt).toBeInstanceOf(Date)
   expect(queued.startedAt).toBeUndefined()
   expect(queued.completedAt).toBeUndefined()
@@ -60,7 +78,7 @@ it("reports the payload, times, and steps that OpenWorkflow stores", async () =>
   await runWorker()
 
   const run = await unwrap(useWorkflow("onboard-user").get(started.id))
-  expect(run).toMatchObject({ payload: { email: "ada@example.com" }, status: "completed" })
+  expect(run.status).toBe("completed")
   expect(run.createdAt?.getTime()).toBeGreaterThanOrEqual(startedAt - 1000)
   expect(run.startedAt).toBeInstanceOf(Date)
   expect(run.completedAt).toBeInstanceOf(Date)

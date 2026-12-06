@@ -800,7 +800,7 @@ async function reserveAgentChannelItem<TRuntimeConfig extends AgentRuntimeConfig
       if (recoveryConfig === false && "discoveryDefault" in binding) return journal
       const handle = await getAgentWorkflowClient<TRuntimeConfig, unknown, unknown>(agent, workflowName, hostDiscovered(context))
       if (!dispatch && recoveryConfig && recoveryConfig.driver === "vercel") throw agentDiagnostics.AGENT_INVOCATION_CLAIM_CONFLICT()
-      if (dispatch && (dispatch.driver !== (recoveryConfig && recoveryConfig.driver) || dispatch.name !== workflowName)) {
+      if (dispatch && (dispatch.provider !== (recoveryConfig && recoveryConfig.driver) || dispatch.name !== workflowName)) {
         throw agentDiagnostics.AGENT_WORKFLOW_REPLAY_UNSAFE({ reason: "Workflow dispatch identity changed" })
       }
       if ((recoveryConfig && recoveryConfig.driver) === "vercel" && dispatch) {
@@ -1049,7 +1049,7 @@ async function runAgentAsWorkflow<
     try {
       await replayJournal.watchCancellation(invocationCancellationDriver(agent))
       replayJournal.abortSignal.throwIfAborted()
-      if (!await replayJournal.prepareWorkflowDispatch({ name: workflowName, driver: (workflowConfig && workflowConfig.driver) || "unknown" })) {
+      if (!await replayJournal.prepareWorkflowDispatch({ name: workflowName, provider: (workflowConfig && workflowConfig.driver) || "unknown" })) {
         throw agentDiagnostics.AGENT_INVOCATION_STORE_UNCONFIRMED({ step: "persist the Workflow dispatch intent" })
       }
       payload.invocationClaimToken = await replayJournal.handoffClaim({ workflowDispatch: true })
@@ -1093,7 +1093,7 @@ async function runAgentAsWorkflow<
     throw error
   }
   const dispatchConfirmed = replayJournal
-    ? await replayJournal.confirmWorkflowDispatch({ name: workflowName, driver: run.driver, id: run.id })
+    ? await replayJournal.confirmWorkflowDispatch({ name: workflowName, provider: run.driver, id: run.id })
     : true
   if (replayJournal && run.driver !== "vercel" && !dispatchConfirmed) {
     const record = context.run?.runId && agent.invocations

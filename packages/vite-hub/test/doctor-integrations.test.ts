@@ -489,24 +489,29 @@ describe("vitehub/no-removed-apis", () => {
   it("reports number durations of the Workflow rename table", async () => {
     const files = {
       "server/workflows/onboard/index.ts": lines(
-        "import { defineWorkflow } from \"vite-hub/workflow\"",
-        "export default defineWorkflow({",
-        "  async run(event, step) {",
-        "    await step.sleep(\"cool down\", 1000)",
-        "    await step.sleep(\"later\", 90000)",
-        "    await step.sleep(\"fine\", \"1s\")",
-        "    await step.do(\"send\", { timeout: 30000 }, async () => 1)",
+        "import { defineWorkflow as define } from \"vite-hub/workflow\"",
+        "export const wait = (step) => step.sleep(\"local\", 2000)",
+        "export const ignore = (define) => define({ run(event, step) { step.sleep(\"other\", 2000) } })",
+        "export default define({",
+        "  async run(event, workflowStep) {",
+        "    await workflowStep.sleep(\"cool down\", 1000)",
+        "    await workflowStep.sleep(\"later\", 90000)",
+        "    await workflowStep.sleep(\"fine\", \"1s\")",
+        "    await workflowStep.do(\"send\", { timeout: 30000 }, async () => 1)",
+        "    await workflowStep.waitForEvent(\"ready\", { timeout: 5000 })",
+        "    const unrelated = (workflowStep) => workflowStep.sleep(\"shadow\", 2000)",
         "  },",
         "})",
       ),
       "server/utils/other.ts": "export const wait = (step: { sleep: (name: string, ms: number) => void }) => step.sleep(\"x\", 1000)\n",
     }
-    expect(await codes(noRemovedApis, files)).toEqual(["VHUB0033", "VHUB0033", "VHUB0033"])
+    expect(await codes(noRemovedApis, files)).toEqual(Array(4).fill("VHUB0033"))
     const result = await runRuleFixture({ rule: noRemovedApis, framework: "vite", files })
     const text = JSON.stringify(result.diagnostics)
     expect(text).toContain("Write `\\\"1s\\\"` instead of `1000`")
     expect(text).toContain("Write `\\\"90s\\\"` instead of `90000`")
     expect(text).toContain("Write `\\\"30s\\\"` instead of `30000`")
+    expect(text).toContain("Write `\\\"5s\\\"` instead of `5000`")
   })
 
   it("reports renamed result fields of the Workflow rename table", async () => {
@@ -515,6 +520,7 @@ describe("vitehub/no-removed-apis", () => {
         "import { useWorkflow } from \"vite-hub/workflow\"",
         "export const list = async () => {",
         "  const [error, page] = await useWorkflow(\"onboard\").list()",
+        "  const unrelated = (page) => page.runs",
         "  return page?.runs",
         "}",
         "export const read = async (id: string) => {",

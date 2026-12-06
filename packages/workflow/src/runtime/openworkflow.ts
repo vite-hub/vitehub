@@ -646,7 +646,7 @@ function normalizeOpenWorkflowRunStatus(run: NonNullable<OpenWorkflowRun>): Work
 }
 
 // doctor-disable-next-line typescript/evidence/no-caller-chosen-result-type -- The registered Workflow Definition determines the provider result type.
-function serializeOpenWorkflowRun<TResult = unknown>(run: OpenWorkflowRun, name: string): WorkflowRun<unknown, TResult> {
+function serializeOpenWorkflowRun<TResult = unknown>(run: OpenWorkflowRun, name: string): WorkflowRun<never, TResult> {
   if (!run || run.workflowName !== name) {
     return {
       driver: "openworkflow",
@@ -672,7 +672,6 @@ function serializeOpenWorkflowRun<TResult = unknown>(run: OpenWorkflowRun, name:
     },
     name,
     driver: "openworkflow",
-    payload: run.input,
     ...(status === "completed" ? { result } : {}),
     status,
   }
@@ -751,8 +750,6 @@ export async function runOpenWorkflow<TPayload = unknown, TResult = unknown>(
     return {
       ...serialized,
       metadata: { ...(options.id ? { idempotencyKey: options.id } : {}), workflow: name },
-      // SAFETY: OpenWorkflow stores the payload of this Workflow Definition as the run input.
-      payload: handle.workflowRun.input as TPayload,
     }
   })
 }
@@ -769,8 +766,7 @@ export async function getOpenWorkflowRun<TPayload = unknown, TResult = unknown>(
     const workflowRunId = lookup === "provider-id" ? id : await runtime.findRunId(name, id) ?? id
     const run = await runtime.backend.getWorkflowRun({ workflowRunId })
     if (!run || run.workflowName !== name) return { driver: "openworkflow" as const, id, name, status: "unknown" as const }
-    // SAFETY: The caller's Workflow Definition supplies the payload and result types retained by this provider run.
-    const serialized = serializeOpenWorkflowRun(run, name) as WorkflowRun<TPayload, TResult>
+    const serialized = serializeOpenWorkflowRun<TResult>(run, name)
     return { ...serialized, steps: toWorkflowRunSteps(await listOpenWorkflowStepAttempts(runtime.backend, run.id)) }
   })
 }
@@ -878,8 +874,13 @@ export async function restartOpenWorkflowRun(config: ResolvedWorkflowOptions, na
   if (!definition) throw createWorkflowError({ code: "WORKFLOW_DEFINITION_NOT_FOUND", details: { name } })
   const runtime = await getOpenWorkflowRuntime(config)
   const oldRunId = await runtime.findRunId(name, current.id) ?? current.id
-  await runWorkflowProviderOperation("openworkflow", "restart", async () => await runtime.retireRunKey(name, oldRunId, `${current.id}~restarted:${oldRunId}`))
-  return await runOpenWorkflow(config, name, current.payload, definition, { id: current.id }, undefined, undefined, true)
+  const input = await runWorkflowProviderOperation("openworkflow", "restart", async () => {
+    const stored = await runtime.backend.getWorkflowRun({ workflowRunId: oldRunId })
+    if (!stored || stored.workflowName !== name) throw workflowErrorDiagnostics.WORKFLOW_RUN_NOT_FOUND({ run: id })
+    await runtime.retireRunKey(name, oldRunId, `${current.id}~restarted:${oldRunId}`)
+    return stored.input
+  })
+  return await runOpenWorkflow(config, name, input, definition, { id: current.id }, undefined, undefined, true)
 }
 
 export async function resetOpenWorkflowRuntime(): Promise<void> {

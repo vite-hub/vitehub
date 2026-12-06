@@ -125,7 +125,6 @@ it("restarts a run as a new run with the stored input, and the same id reaches t
   const restarted = await unwrap(useWorkflow("approval").restart(first.id))
 
   expect(restarted.id).toBe(first.id)
-  expect(restarted.payload).toEqual({ order: 4 })
   expect(await unwrap(useWorkflow("approval").get(first.id))).toMatchObject({ status: "queued" })
   await unwrap(useWorkflow("approval").sendEvent(first.id, { type: "approved", payload: { by: "ana" } }))
   await tick(2)

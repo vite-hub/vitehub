@@ -96,7 +96,7 @@ export type AgentInvocationRecordStatus = AgentInvocationStatus
 
 export interface AgentInvocationWorkflowBinding {
   name: string
-  driver: string
+  provider: string
   /** Absent while provider acknowledgement is unknown. */
   id?: string
 }
