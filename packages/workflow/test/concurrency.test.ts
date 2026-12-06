@@ -3,12 +3,14 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { defineWorkflow } from "../src/definition.ts"
 import { NonRetryableError } from "../src/errors.ts"
 import { cancelWorkflow, getWorkflowRun, startWorkflow } from "../src/runtime/client.ts"
-import { resetInlineWorkflowConcurrency, setWorkflowConcurrencyRetryDelay } from "../src/runtime/concurrency.ts"
+import { resetInlineWorkflowConcurrency, runInWorkflowPlace, setWorkflowConcurrencyRetryDelay } from "../src/runtime/concurrency.ts"
 import { runWorkflowHandler, runWorkflowRootStep } from "../src/runtime/execute.ts"
 import { resetOpenWorkflowRuntime } from "../src/runtime/openworkflow.ts"
 import { startOpenWorkflowWorker } from "../src/runtime/openworkflow-worker.ts"
 import { resetWorkflowRuntime, setWorkflowRuntimeConfig, setWorkflowRuntimeRegistry } from "../src/runtime/state.ts"
 import { unwrap } from "./unwrap.ts"
+
+import type { WorkflowConcurrencySlots, WorkflowProviderContext } from "../src/types.ts"
 
 function trackActive() {
   const state = { active: 0, max: 0, done: 0 }
@@ -82,6 +84,59 @@ describe("inline runs", () => {
     await Promise.all(["review", "deploy"].map(name => runWorkflowHandler({ name, payload: undefined, provider: "cloudflare" }, definition)))
 
     expect(state.max).toBe(2)
+  })
+})
+
+describe("durable runs", () => {
+  function durableContext(slots: WorkflowConcurrencySlots): WorkflowProviderContext {
+    return { name: "review", payload: undefined, provider: "openworkflow", slots, step: { do: async (_name, _options, run) => await run(), sleep: async () => {} } }
+  }
+
+  const openWorkflowParkSignal = Object.assign(new Error("SleepSignal"), { name: "SleepSignal" })
+
+  it.each([
+    ["the park signal", openWorkflowParkSignal],
+    ["the error", new Error("The review failed.")],
+  ])("rethrows %s of the body when the store cannot clear its mark", async (_label, thrown) => {
+    const slots: WorkflowConcurrencySlots = {
+      acquire: async () => true,
+      enter: async () => true,
+      leave: async () => {
+        throw new Error("The store is down.")
+      },
+      release: async () => {},
+    }
+
+    await expect(runInWorkflowPlace(durableContext(slots), 1, async () => {
+      throw thrown
+    })).rejects.toBe(thrown)
+  })
+
+  it("asks again before the body when another run took the place", async () => {
+    const calls: string[] = []
+    const entered = [false, true]
+    const slots: WorkflowConcurrencySlots = {
+      acquire: async () => {
+        calls.push("acquire")
+        return true
+      },
+      enter: async () => {
+        calls.push("enter")
+        return entered.shift() ?? true
+      },
+      leave: async () => {
+        calls.push("leave")
+      },
+      release: async () => {
+        calls.push("release")
+      },
+    }
+
+    expect(await runInWorkflowPlace(durableContext(slots), 1, async () => {
+      calls.push("body")
+      return "reviewed"
+    })).toBe("reviewed")
+    expect(calls).toEqual(["acquire", "enter", "acquire", "enter", "body", "release", "leave"])
   })
 })
 
@@ -173,6 +228,37 @@ describe("OpenWorkflow runs", () => {
     }
     expect(started).toEqual(["canceled", "next"])
     expect((await unwrap(getWorkflowRun("review", canceled.id))).status).toBe("cancelled")
+  }, 20_000)
+
+  it("gives the place of a canceled run that sleeps to the next run at once", async () => {
+    setWorkflowConcurrencyRetryDelay(20)
+    const started: string[] = []
+    setWorkflowRuntimeConfig({ driver: "openworkflow", sqlite: { path: ":memory:" } })
+    const definition = defineWorkflow<{ name: string }>({
+      concurrency: 1,
+      handler: async ({ payload, sleep }) => {
+        started.push(payload.name)
+        if (payload.name === "sleeping") await sleep("1 hour")
+      },
+    })
+    const folderWorkflow = { ...definition, rootStep: false }
+    setWorkflowRuntimeRegistry({ review: async () => ({ default: folderWorkflow }) })
+
+    const sleeping = await unwrap(startWorkflow("review", { name: "sleeping" }, { id: "review-sleeping" }))
+    const controller = new AbortController()
+    await startOpenWorkflowWorker({ concurrency: 2, signal: controller.signal })
+    try {
+      await expect.poll(() => started, { interval: 20, timeout: 10_000 }).toEqual(["sleeping"])
+      await new Promise(resolve => setTimeout(resolve, 300))
+      expect((await unwrap(getWorkflowRun("review", sleeping.id))).status).toBe("running")
+      await unwrap(cancelWorkflow("review", sleeping.id))
+      const next = await unwrap(startWorkflow("review", { name: "next" }, { id: "review-next" }))
+      await expect.poll(async () => (await unwrap(getWorkflowRun("review", next.id))).status, { interval: 50, timeout: 5_000 }).toBe("completed")
+    }
+    finally {
+      controller.abort()
+    }
+    expect(started).toEqual(["sleeping", "next"])
   }, 20_000)
 })
 

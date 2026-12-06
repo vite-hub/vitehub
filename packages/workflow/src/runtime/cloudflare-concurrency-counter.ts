@@ -28,6 +28,7 @@ interface WorkflowInstanceBinding {
 
 interface CounterStub {
   acquire: (run: string, limit: number, binding: string) => Promise<boolean>
+  holds: (run: string) => Promise<boolean>
   release: (run: string) => Promise<void>
 }
 
@@ -82,6 +83,7 @@ export function createCloudflareConcurrencyCounter(state: CounterState, env: Rec
       await state.storage.put(holdersKey, [...holders, run])
       return true
     }),
+    holds: async (run: string): Promise<boolean> => (await readHolders(state.storage)).includes(run),
     release: async (run: string): Promise<void> => await state.blockConcurrencyWhile(async () => {
       const holders = await readHolders(state.storage)
       if (holders.includes(run)) await state.storage.put(holdersKey, holders.filter(holder => holder !== run))
@@ -89,7 +91,10 @@ export function createCloudflareConcurrencyCounter(state: CounterState, env: Rec
   }
 }
 
-/** The place of the Cloudflare instance `run` in the count of the Workflow `name`. */
+/**
+ * The place of the Cloudflare instance `run` in the count of the Workflow `name`. `terminate()` stops the code of a
+ * canceled instance, so the counter needs no mark: `enter()` only checks that the instance still holds its place.
+ */
 export function createCloudflareConcurrencySlots(env: Record<string, unknown>, name: string, run: string | undefined, binding: string): WorkflowConcurrencySlots {
   const namespace = env[cloudflareConcurrencyBinding]
   if (!isCounterNamespace(namespace)) throw workflowErrorDiagnostics.WORKFLOW_CONCURRENCY_BINDING_MISSING({ name })
@@ -97,6 +102,8 @@ export function createCloudflareConcurrencySlots(env: Record<string, unknown>, n
   const counter = () => namespace.get(namespace.idFromName(name))
   return {
     acquire: async limit => await counter().acquire(run, limit, binding),
+    enter: async () => await counter().holds(run),
+    leave: async () => {},
     release: async () => await counter().release(run),
   }
 }

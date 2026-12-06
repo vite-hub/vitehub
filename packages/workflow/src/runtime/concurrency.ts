@@ -42,8 +42,14 @@ async function takeInlinePlace(name: string, limit: number): Promise<() => void>
 /**
  * Runs `run` when the Workflow has a free place for this run. A durable run asks its store in a step and sleeps between
  * tries, so a waiting run holds no server. It frees its place in a step after `run` ends. When the run fails, the store
- * frees the place the next time it counts, because it drops runs that ended. When the run was canceled, it frees the
- * place directly, because the store keeps the place of a canceled run while its body can still run.
+ * frees the place the next time it counts, because it drops runs that ended.
+ *
+ * Each execution marks the place with `enter()` before `run` and clears the mark with `leave()` when `run` stops, also
+ * when the provider parks the run with an error to sleep or wait. The store keeps the place of a canceled run only while
+ * the mark is set. When `enter()` finds no place, another run took it after a cancel or after `release()`, so the run asks
+ * again. A canceled run cannot: the provider refuses its next step, and its body never starts. An error of `leave()`
+ * never replaces the result, the error, or the park signal of `run`: a mark that stays keeps the place of a canceled run
+ * only until the hold of the store ends.
  */
 export async function runInWorkflowPlace<TResult>(
   context: WorkflowProviderContext,
@@ -67,7 +73,8 @@ export async function runInWorkflowPlace<TResult>(
   if (!slots || !step.sleep) throw invariantError(`The ${context.provider} runner started the Workflow ${JSON.stringify(context.name)} without the store that counts its runs.`)
   for (let attempt = 1; ; attempt++) {
     const admitted = await step.do(`vitehub-concurrency-${attempt}`, slotStepOptions, async () => await slots.acquire(limit))
-    if (admitted) break
+    if (admitted && await slots.enter()) break
+    if (admitted) continue
     await step.sleep(`vitehub-concurrency-wait-${attempt}`, Math.min(retryDelay.first * 2 ** (attempt - 1), retryDelay.max))
   }
   try {
@@ -78,8 +85,7 @@ export async function runInWorkflowPlace<TResult>(
     })
     return result
   }
-  catch (error) {
-    await slots.releaseCanceled?.()
-    throw error
+  finally {
+    await slots.leave().catch(() => {})
   }
 }

@@ -286,18 +286,21 @@ export interface WorkflowProviderContext<TPayload = unknown> {
 }
 
 /**
- * @internal The place of one run in the count of its Workflow. Both calls are safe to repeat, because a provider can run
- * a step again after a crash. The store frees the place of a run that ended without `release()`.
+ * @internal The place of one run in the count of its Workflow. `acquire` and `release` are safe to repeat, because a
+ * provider can run a step again after a crash. The store frees the place of a run that ended without `release()`.
  */
 export interface WorkflowConcurrencySlots {
   /** Gives the run a place when fewer than `limit` runs hold one. Returns `true` when the run holds a place. */
   acquire: (limit: number) => Promise<boolean>
   release: () => Promise<void>
   /**
-   * Frees the place only when the run was canceled. A store sets it when a canceled run keeps its place while its body
-   * can still run. The Cloudflare store does not, because `terminate()` stops the body.
+   * Marks that the code of the run starts, on each execution of the handler. Returns `false` when the run no longer
+   * holds its place, for example because the run was canceled and another run took the place. A store keeps the place
+   * of a canceled run only while this mark is set, because only then can its code still run.
    */
-  releaseCanceled?: () => Promise<void>
+  enter: () => Promise<boolean>
+  /** Clears the mark of `enter()` when the code of the run stops: it ended, failed, or parked to sleep or wait. */
+  leave: () => Promise<void>
 }
 
 /** The one object that a Workflow handler receives: the `payload` of the run, the run data, `sleep`, and `steps`. */
