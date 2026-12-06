@@ -1021,7 +1021,7 @@ function deploymentNitroModule(
         invariant(serverPackages, "denoServerPackagesPlugin() sets the runtime packages when it writes the Deno server bundle")
         await finalizeDenoDeploymentOutput({ deploymentName: identity.name, outputDir, rootDir, serverPackages, ...resolvedBuildConfig() })
       }
-      if (compileCacheEntry) await writeCompileCacheEntry(nitro.options.output.serverDir)
+      const wroteCompileCacheEntry = compileCacheEntry && await writeCompileCacheEntry(nitro.options.output.serverDir)
       const registry = envPlugin()?.api.getServerEnvRegistry()
       const env = mergeDeploymentEnv([...registry ? deploymentEnvEntries(registry) : [], ...contributedEnv()])
       await finalizeDeploymentPlanOutput({ ...(registry || env.length ? { env } : {}), ...(deploy ? { deploy } : {}), envDir: envDir(), identity, outputDir, plan, rootDir, services })
@@ -1035,7 +1035,7 @@ function deploymentNitroModule(
         })
         await writeSystemdUnit(outputDir, systemd.name, unit)
       }
-      if (docker) await writeDockerfile({ ...docker, ...(compileCacheEntry ? { compileCache: true } : {}) }, { logger: nitro.logger, outputDir, serverDir: nitro.options.output.serverDir })
+      if (docker) await writeDockerfile({ ...docker, compileCache: wroteCompileCacheEntry }, { logger: nitro.logger, outputDir, serverDir: nitro.options.output.serverDir })
     })
   }
 }

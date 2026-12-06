@@ -1,4 +1,4 @@
-import { writeFile } from "node:fs/promises"
+import { stat, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import { normalizeNitroPreset } from "@vite-hub/internal/deployment"
@@ -24,10 +24,21 @@ export function isStandaloneNodePreset(preset: string | undefined): boolean {
  * Nitro writes its server as `server.mjs`, so chunks that import the entry chunk by name keep working. This writes a
  * small `index.mjs` next to it. The entry turns on the Node compile cache before it imports the server, because static
  * imports compile before the body of a module runs. The entry exports the default export of the server and no named
- * export.
+ * export. Returns false if Nitro did not emit `server.mjs` or already wrote an `index.mjs`.
  */
-export async function writeCompileCacheEntry(serverDir: string): Promise<void> {
-  await writeFile(join(serverDir, "index.mjs"), entry, "utf8")
+export async function writeCompileCacheEntry(serverDir: string): Promise<boolean> {
+  const server = await stat(join(serverDir, serverFile)).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return undefined
+    throw error
+  })
+  if (!server?.isFile()) return false
+  return writeFile(join(serverDir, "index.mjs"), entry, { encoding: "utf8", flag: "wx" }).then(
+    () => true,
+    (error: NodeJS.ErrnoException) => {
+      if (error.code === "EEXIST") return false
+      throw error
+    },
+  )
 }
 
 interface BundlerOutputConfig {

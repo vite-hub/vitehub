@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process"
 import { existsSync } from "node:fs"
-import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { promisify } from "node:util"
@@ -23,11 +23,25 @@ async function serverDir(): Promise<string> {
 describe("writeCompileCacheEntry()", () => {
   it("starts the server through an entry that fills the cache folder", async () => {
     const dir = await serverDir()
-    await writeCompileCacheEntry(dir)
+    expect(await writeCompileCacheEntry(dir)).toBe(true)
     const { stdout } = await run(process.execPath, [join(dir, "index.mjs")], { env: { PATH: process.env.PATH } })
     expect(stdout.trim()).toBe("started")
     expect(existsSync(join(dir, "server.mjs"))).toBe(true)
     expect((await readdir(join(dir, ".compile-cache"), { recursive: true })).length).toBeGreaterThan(0)
+  })
+
+  it("preserves an existing index even when server.mjs also exists", async () => {
+    const dir = await serverDir()
+    await writeFile(join(dir, "index.mjs"), "export default 'nitro'\n")
+    expect(await writeCompileCacheEntry(dir)).toBe(false)
+    expect(await readFile(join(dir, "index.mjs"), "utf8")).toBe("export default 'nitro'\n")
+  })
+
+  it("does not write an index when Nitro did not emit server.mjs", async () => {
+    const dir = await serverDir()
+    await rm(join(dir, "server.mjs"))
+    expect(await writeCompileCacheEntry(dir)).toBe(false)
+    expect(existsSync(join(dir, "index.mjs"))).toBe(false)
   })
 
   it("starts the server when the cache folder cannot be written", async () => {

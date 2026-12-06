@@ -86,7 +86,9 @@ because Node.js reuses the compiled code of the server. The first start fills
 the folder. If the process cannot write the folder, the server starts without
 the cache. Set `NODE_DISABLE_COMPILE_CACHE=1` when the server starts to skip
 the cache. Set `node: { compileCache: false }` in `vitehub()` to keep Nitro's
-own `index.mjs` and write no cache entry.
+own `index.mjs` and write no cache entry. If a Nitro build hook emits its own
+`index.mjs` instead of `server.mjs`, ViteHub leaves that entry in place and does
+not set up the cache.
 
 Node.js builds the request URL from the caller's `Host` header, so signed
 Console calls need the public URL of the server. Connections callbacks, Auth,
