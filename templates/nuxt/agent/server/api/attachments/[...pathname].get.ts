@@ -1,4 +1,4 @@
-import { defineEventHandler, getRouterParam, HTTPError } from "h3"
+import { defineEventHandler, getRouterParam, HTTPError } from "vite-hub/server"
 import { requireAuth } from "vite-hub/auth/server"
 import { blob } from "vite-hub/blob"
 

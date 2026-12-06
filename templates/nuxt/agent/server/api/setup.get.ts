@@ -1,4 +1,4 @@
-import { defineEventHandler } from "h3"
+import { defineEventHandler } from "vite-hub/server"
 import { useConnection } from "vite-hub/connections"
 import { inspectServerEnv, useServerEnv } from "vite-hub/env"
 

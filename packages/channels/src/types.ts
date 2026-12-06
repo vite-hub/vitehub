@@ -1,4 +1,4 @@
-import type { Duration, Result } from "@vite-hub/runtime"
+import type { Duration, LeaseStore, Result, ResultError } from "@vite-hub/runtime"
 
 import type { channelDefinitionBrand } from "./brand.ts"
 
@@ -19,7 +19,7 @@ export interface ChannelSendResult extends ChannelSendReceipt {
 }
 
 /** Codes of the errors that `send()` returns. */
-export type ChannelErrorCode = "CHANNEL_DEFINITION_FAILED" | "CHANNEL_INVALID_SEND" | "CHANNEL_RECEIPT_STORE_FAILED" | "CHANNEL_SEND_FAILED" | "CHANNEL_SEND_IN_PROGRESS" | "CHANNEL_STORE_FAILED"
+export type ChannelErrorCode = "CHANNEL_DEFINITION_FAILED" | "CHANNEL_INVALID_SEND" | "CHANNEL_RECEIPT_STORE_FAILED" | "CHANNEL_SEND_FAILED" | "CHANNEL_SEND_IN_PROGRESS" | "CHANNEL_SEND_PACED" | "CHANNEL_STORE_FAILED"
 
 /** Options of `send()` that every Channel accepts, next to the options of its adapter. The adapter also receives them. */
 export interface ChannelDeliveryOptions {
@@ -29,11 +29,24 @@ export interface ChannelDeliveryOptions {
    * each send, with a new `deliveryId` in the Channel receipt even if the adapter reuses a provider receipt.
    */
   idempotencyKey?: string
+  /** Spaces new sends through this Channel, such as `"15m"`. A failed send frees the lease. */
+  interval?: Duration
 }
 
+/** A new send blocked by the interval of an earlier send. */
+export interface ChannelSendPacedError extends ResultError<"CHANNEL_SEND_PACED"> {
+  /** Seconds until the interval ends. For Queue retries, cap each delay at 3600 seconds. */
+  readonly retryAfter: number
+}
+
+/** The error that `send()` returns. Check `error.code` to read `retryAfter` on `CHANNEL_SEND_PACED`. */
+export type ChannelSendError = ResultError<Exclude<ChannelErrorCode, "CHANNEL_SEND_PACED">> | ChannelSendPacedError
+
+/** What `send()` returns: `[undefined, receipt]` or `[error, undefined]`. */
+export type ChannelSendOutcome = [error: ChannelSendError, data: undefined] | [error: undefined, data: ChannelSendResult]
+
 /**
- * Where Channels keeps `idempotencyKey`. `vitehub()` passes the app's Database, so every server shares the keys. Without
- * it, the keys live in the memory of the process.
+ * Where Channels keeps send keys and interval leases. With a Database, servers share them. Otherwise, they live in memory.
  */
 export interface ChannelStore {
   /**
@@ -42,6 +55,8 @@ export interface ChannelStore {
    * `vite-hub/database` has this contract.
    */
   withIdempotency: (key: string, fn: () => Promise<ChannelSendResult>, options: { ttl: number }) => Promise<Result<ChannelSendResult>>
+  /** The leases that space sends, such as `useLeases()` from `vite-hub/database`. Defaults to memory. */
+  useLeases?: () => LeaseStore
 }
 
 /**
@@ -61,6 +76,8 @@ export interface ChannelAdapter<TSendOptions = never, TMessage = string> {
    * adapter and does not store it.
    */
   readonly handlesIdempotencyKey?: boolean
+  /** For adapters that own idempotency: await `beforePost` once before a new post, and skip it on receipt replays. */
+  sendPaced?: (message: TMessage, options: TSendOptions, beforePost: () => Promise<void>) => MaybePromise<ChannelSendReceipt>
 }
 
 /** The request of an inbound webhook, as the adapter's `event` and `id` functions receive it. */
@@ -258,5 +275,5 @@ type SendArguments<TOptions> = [TOptions] extends [never]
 
 export interface ChannelClient<TSendOptions = never, TMessage = string> {
   readonly name: string
-  send: (message: TMessage, ...options: SendArguments<TSendOptions>) => Promise<Result<ChannelSendResult, ChannelErrorCode>>
+  send: (message: TMessage, ...options: SendArguments<TSendOptions>) => Promise<ChannelSendOutcome>
 }

@@ -71,7 +71,7 @@ export function installCommand(packageManager: SetupPackageManager, prod: readon
   return commands.length ? commands.join(" && ") : undefined
 }
 
-function readHost(project: SetupProject, env: NodeJS.ProcessEnv): SetupStatus["host"] {
+export function readSetupHost(project: SetupProject, env: NodeJS.ProcessEnv, fileOptions?: { host?: unknown }): SetupStatus["host"] {
   const config = project.config
   if (config && !config.ok && config.reason !== "no-vitehub") return { name: "unknown", source: "config" }
   const site = config?.ok ? config.site : undefined
@@ -79,6 +79,11 @@ function readHost(project: SetupProject, env: NodeJS.ProcessEnv): SetupStatus["h
   const fromConfig = host?.kind === "literal" && typeof host.value === "string" ? hostFromNitroPreset(host.value) : undefined
   if (fromConfig) return { name: fromConfig, source: "config" }
   if (host || site?.spread) return { name: "unknown", source: "config" }
+  if (project.viteHubConfigRoot && !fileOptions) return { name: "unknown", source: "config" }
+  if (fileOptions?.host !== undefined) {
+    const fromFile = typeof fileOptions.host === "string" ? hostFromNitroPreset(fileOptions.host) : undefined
+    return { name: fromFile ?? "unknown", source: "config" }
+  }
   const fromEnv = detectHost(env)
   return fromEnv ? { name: fromEnv, source: "env" } : { name: "node", source: "default" }
 }
@@ -179,7 +184,7 @@ function featureFix(project: SetupProject, id: FeatureId, support: SetupFeatureS
 
 /** What the project enables, on which host, and what each enabled feature still needs. Reads the config without running it. */
 export function setupStatus(project: SetupProject, env: NodeJS.ProcessEnv, withoutDefinitions?: ReadonlySet<FeatureId>): SetupStatus {
-  const host = readHost(project, env)
+  const host = readSetupHost(project, env)
   const enabled = new Map(featureIds.map(id => [id, readEnabled(project, id, withoutDefinitions)]))
   const on = featureIds.filter(id => enabled.get(id)!.enabled === "on")
   const keep = featureIds.filter(id => enabled.get(id)!.enabled !== "on" && enabled.get(id)!.reason === "config")

@@ -8,6 +8,17 @@ icon: i-lucide-scan-search
 
 `inspect` and `provision` are built into the CLI, so every ViteHub app has them.
 
+## Inspect the final options
+
+`vitehub inspect config` prints the ViteHub options after ViteHub merges `vitehub.config.ts`, `vitehub:` in `nuxt.config.ts`, and the inline options. For each top-level option it names the layer that set it: `file`, `nuxt.config`, `inline`, or `default`.
+
+```bash [Terminal]
+pnpm vitehub inspect config
+pnpm vitehub inspect config --json
+```
+
+`--json` prints `{ "file", "options", "sources" }`, with secrets redacted. See [Config file](/docs/reference/config-file) for the merge order.
+
 ## Inspect Definitions and Provider Output
 
 `vitehub inspect` prints the summaries the Console shows, without a server or provider call. A Definition is the code that declares one resource, such as a queue or a rate limit. Each active package adds its own kind: `agent`, `auth`, `browser`, `channel`, `collection`, `content`, `database`, `queue`, `rate-limit`, `realtime`, `sandbox`, `schedule`, `workflow`, and `workspace`.

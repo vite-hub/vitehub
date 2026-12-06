@@ -72,7 +72,7 @@ Available namespaces:
   i18n        Show translation coverage, and move translations to and from PO files.
   choices     List the Choices of the app and run one with a text. Does not load the project config.
   sandbox     Serve and check an SSH Sandbox runner. Does not load the project config.
-  inspect     Inspect discovered Definitions, host resources, and generated Provider Output.
+  inspect     Inspect the final ViteHub options, discovered Definitions, host resources, server routes, and generated Provider Output.
   provision   Idempotently create missing provider resources.
   seed        Write the seed files of Database, KV, and Blob.
 ```
@@ -99,6 +99,8 @@ Available namespaces:
 | `vitehub keys` | Available | ViteHub CLI | [List, create, and revoke API keys](/docs/console/account/keys) in the Console. Does not load the project config. |
 | `vitehub mcp-connections` | Available | ViteHub CLI | [List and revoke the MCP connections](/docs/console/account/keys) of your account in the Console. Does not load the project config. |
 | `vitehub teams` | Available | ViteHub CLI | [List your teams](/docs/cli/project#list-your-teams) in the Console and mark the default team of the API key. Does not load the project config. |
+| `vitehub members` | Available | ViteHub CLI | [List the members of a team, change their roles, and remove them](/docs/console/account/members) in the Console. Does not load the project config. |
+| `vitehub invitations` | Available | ViteHub CLI | [Invite people to a team by email or GitHub login, and resend, cancel, list, and accept invitations](/docs/console/account/members) in the Console. Does not load the project config. |
 | `vitehub apps` | Available | ViteHub CLI | [List, link, check, and unlink apps](/docs/cli/project#link-an-app-to-a-console) in the Console. Does not load the project config. |
 | `vitehub agent eval` | Opt-in tooling | Agent Package | Run discovered Agent Evals through ViteHub defaults. |
 | `vitehub agent get` | Available | Agent Package | Inspect one Agent by name through the running dev server, or a deployed app with `--url`. |
@@ -219,6 +221,7 @@ Available namespaces:
 | `vitehub prepare` | Available | Daemon Package | Write the `daemons` of `vercel.json`, `Dockerfile.vitehub`, and its `.dockerignore` for the `vercel` host. Commit them. Other hosts need no prepared files. |
 | `vitehub resolve` | Available | Workspace Package | Keep the local version of binary files that both sides changed. |
 | `vitehub types prepare` | Available | ViteHub Framework | Prepare generated TypeScript declarations for editors and type checking. |
+| `vitehub inspect config` | Available | ViteHub CLI | Print the final ViteHub options and the source of each option: `vitehub.config.ts`, `nuxt.config`, inline, or default. |
 | `vitehub inspect definitions` | Available | ViteHub CLI plus package inspection contributors | List the Definitions that each active package discovered. |
 | `vitehub inspect output` | Available | ViteHub CLI plus package inspection contributors | List generated Provider Output files with secrets redacted. |
 | `vitehub inspect resources` | Available | ViteHub CLI plus package inspection contributors | List the host resources that Definitions map to, with each id and where it came from. |

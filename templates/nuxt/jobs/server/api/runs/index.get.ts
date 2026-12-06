@@ -1,5 +1,5 @@
 import { desc, eq, getColumns } from "drizzle-orm"
-import { defineEventHandler, getQuery } from "nitro/h3"
+import { defineEventHandler, getQuery } from "vite-hub/server"
 import { useDatabase } from "vite-hub/database"
 
 import { runs } from "../../databases/default"

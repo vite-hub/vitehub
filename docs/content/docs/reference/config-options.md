@@ -32,7 +32,7 @@ Cloudflare uses this name for the default Worker, Blob bucket, Queue prefix, Rat
 
 A Definition file turns its feature on, so these features need no key: Agent (`server/agents/`), Auth (`server/auth.ts`), Browser (`server/browsers/`), Channels (`server/channels/`; a Channel that receives webhooks also turns on Agent, which serves its route), Connections (`server/connections/`), Queue (`server/queues/`), Realtime (`server/realtime/`), Schedule (`server/schedules/`), Workflow (`server/workflows/`), and Workspace (`server/workspaces/`). `vitehub()` turns on Blob, Database, KV, Observability, Rate Limit, and Sandbox Task with `true`. Email accepts `true` with the Cloudflare host, where it selects the Cloudflare Email driver; other hosts reject that boolean default and require explicit provider options.
 
-`vitehub()` is the only config place. Call it with no argument for the defaults. Each feature has one key, `<feature>?: boolean | <Feature>Options`, and `vite-hub` exports each option type with that name, such as `KVOptions` and `ObservabilityOptions`. Vite does not read top-level feature keys such as `kv` or `env`. A key that is not a ViteHub option, such as `rate-limit`, fails the build with `VITE_HUB_UNKNOWN_OPTION`, and the fix names the closest option. The shared option check reports `VITE_HUB_INVALID_OPTION` for wrong types such as `blob: 1` or `docker: "yes"` and names the accepted forms. Options such as `console` and `dataDir` have their own validators and can report different errors.
+`vitehub()` is the main config place. The optional [`vitehub.config.ts`](/docs/reference/config-file) is the other one. Call it with no argument for the defaults. Each feature has one key, `<feature>?: boolean | <Feature>Options`, and `vite-hub` exports each option type with that name, such as `KVOptions` and `ObservabilityOptions`. Vite does not read top-level feature keys such as `kv` or `env`. A key that is not a ViteHub option, such as `rate-limit`, fails the build with `VITE_HUB_UNKNOWN_OPTION`, and the fix names the closest option. The shared option check reports `VITE_HUB_INVALID_OPTION` for wrong types such as `blob: 1` or `docker: "yes"` and names the accepted forms. Options such as `console` and `dataDir` have their own validators and can report different errors.
 
 ## Vite Integration options
 
@@ -92,6 +92,8 @@ Prove a miss, a hit, expiry or invalidation, and the selected host output. Never
 | Definition Options | The Definition file (`define*()`) | Queue concurrency, Database tables, Workspace Sources and rules. |
 | Invocation Options | Runtime Helper call | Sandbox Identity, Agent input options, schedule creation input. |
 | Runtime Env | Server Env | Provider tokens, app secrets, request-time runtime values. |
+
+Integration Options can also live in an optional [`vitehub.config.ts`](/docs/reference/config-file). Inline options win over the file.
 
 This page only summarizes provider driver fields. For deep provider setup, read the exported package types. Keep provider choices in Integration Options, unless the package documents an invocation-time option.
 
