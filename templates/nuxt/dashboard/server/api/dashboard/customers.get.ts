@@ -1,5 +1,5 @@
 import { count, desc, eq, max } from "drizzle-orm"
-import { defineEventHandler } from "nitro/h3"
+import { defineEventHandler } from "vite-hub/server"
 import { useDatabase } from "vite-hub/database"
 import { customers, feedback } from "../../databases/default"
 

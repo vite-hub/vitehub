@@ -1,14 +1,18 @@
 /* Resolves the host from the project Nitro config in the Vite config context. A CLI host override bypasses the file. */
 import { existsSync } from "node:fs"
-import { join } from "node:path"
+import { join, resolve } from "node:path"
 import { hostFromNitroPreset } from "@vite-hub/internal/deployment"
 
 import { viteHubErrorDiagnostics } from "./error-diagnostics.ts"
 
 import type { ViteHubOptions } from "./plugins.ts"
-import type { ConfigEnv } from "vite"
+import type { ConfigEnv, UserConfig } from "vite"
 
 const configFiles = ["js", "ts", "mjs", "cjs", "mts", "cts", "json", "jsonc", "json5", "yaml", "yml", "toml"].map(extension => `nitro.config.${extension}`)
+
+export function nitroConfigRoot(config: UserConfig & { vitehubCliRoot?: string }): string {
+  return resolve(config.vitehubCliRoot ?? process.cwd(), config.nitro?.rootDir || config.root || ".")
+}
 
 export function hasNitroConfigFile(root: string): boolean {
   return configFiles.some(file => existsSync(join(root, file)))

@@ -124,7 +124,7 @@ Every route under `/api/**` is for the owner only, so a GitHub webhook gets `401
 
 ```ts
 // server/routes/github.post.ts
-import { defineEventHandler, HTTPError } from "nitro/h3"
+import { defineEventHandler, HTTPError } from "vite-hub/server"
 import { useDatabase } from "vite-hub/database"
 import { verifyWebhook } from "vite-hub/env"
 

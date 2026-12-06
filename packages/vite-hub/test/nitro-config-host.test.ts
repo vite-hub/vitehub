@@ -4,6 +4,7 @@ import { join } from "node:path"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { resolveConfig } from "vite"
 import { nitro } from "nitro/vite"
+import { collectViteHubConfigInspection } from "@vite-hub/internal/inspect"
 
 import type { ConfigEnv } from "vite"
 import type { ViteHubOptions } from "../src/index.ts"
@@ -70,7 +71,24 @@ describe("nitro.config preset as the host", () => {
     const config = await resolveProject(root)
     expect(config.nitro?.preset).toBe("cloudflare-module")
     expect(config.plugins.some(plugin => plugin.name === "vite-hub/deployment-settings")).toBe(true)
+    expect(await collectViteHubConfigInspection(config.plugins)).toMatchObject({ options: { host: "cloudflare" } })
     await expect(resolveProject(root, { host: "vercel" })).rejects.toMatchObject({ code: "VITE_HUB_HOST_PRESET_CONFLICT" })
+  })
+
+  it("uses the Nitro preset after layering the ViteHub config file and inline options", async () => {
+    const root = await project("cloudflare-module")
+    vi.spyOn(process, "cwd").mockReturnValue(root)
+    const file = join(root, "vitehub.config.mjs")
+    await writeFile(file, 'export default { console: false }')
+    const inferred = await resolveProject(root)
+    expect(inferred.nitro?.preset).toBe("cloudflare-module")
+    expect(await collectViteHubConfigInspection(inferred.plugins)).toMatchObject({ file, options: { console: false, host: "cloudflare" } })
+    await writeFile(file, 'export default { console: false, host: "node" }')
+    await expect(resolveProject(root)).rejects.toMatchObject({ code: "VITE_HUB_HOST_PRESET_CONFLICT" })
+    expect((await resolveProject(root, { host: "cloudflare" })).nitro?.preset).toBe("cloudflare-module")
+    vi.stubEnv("VITEHUB_HOST_SOURCE", "cli")
+    vi.stubEnv("VITEHUB_HOST", "cloudflare")
+    expect((await resolveProject(root)).nitro?.preset).toBe("cloudflare-module")
   })
 
   it("loads the preset from the Vite root, not the working directory", async () => {

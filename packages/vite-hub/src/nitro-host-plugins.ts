@@ -3,11 +3,11 @@
  * the selected ViteHub plugins' config hooks before Nitro and install the selected plugins for subsequent phases.
  * Projects without a Nitro config, or with a fixed host, keep their original ViteHub plugin list.
  */
-import { resolve } from "node:path"
 import { mergeConfig } from "vite"
 
 import { withPrintedDiagnostics } from "./hook-errors.ts"
-import { hasCliHost, hasNitroConfigFile, withNitroConfigHost } from "./nitro-config-host.ts"
+import { hasCliHost, hasNitroConfigFile, nitroConfigRoot, withNitroConfigHost } from "./nitro-config-host.ts"
+import { isNitroOrderPlugin, nitroOrderPlugins } from "./nitro-order.ts"
 import { assertViteHubOptions } from "./option-checks.ts"
 import { viteHubPlugins } from "./plugins.ts"
 
@@ -29,6 +29,7 @@ function guarded(options: PluginOption[], skip: (config: UserConfig, env: Config
     if (Array.isArray(option)) return guarded(option, skip)
     if (option instanceof Promise) return option.then(resolved => guarded([resolved], skip))
     const plugin: Plugin = option
+    if (isNitroOrderPlugin(plugin)) return plugin
     const apply = plugin.apply
     plugin.apply = (config, env) => !skip(config, env)
       && (typeof apply === "function" ? apply(config, env) : apply === undefined || apply === env.command)
@@ -43,10 +44,6 @@ async function flatten(options: PluginOption[]): Promise<Plugin[]> {
   }))).flat()
 }
 
-function rootOf(config: UserConfig) {
-  return resolve(config.nitro?.rootDir || config.root || process.cwd())
-}
-
 function hookOrder(hook: Plugin["config"] | Plugin["configEnvironment"] | Plugin["configResolved"]): Order {
   return typeof hook === "object" ? hook.order ?? undefined : undefined
 }
@@ -57,25 +54,21 @@ export function withNitroHostPlugins(options: ViteHubOptions): PluginOption[] {
   if (options.host !== undefined) {
     return [withPrintedDiagnostics({
       name,
-      apply: config => hasNitroConfigFile(rootOf(config)),
+      apply: config => hasNitroConfigFile(nitroConfigRoot(config)),
       config: {
         order: "pre",
-        async handler(config, env) { await withNitroConfigHost(options, rootOf(config), env) },
+        async handler(config, env) { await withNitroConfigHost(options, nitroConfigRoot(config), env) },
       },
     } satisfies Plugin), ...viteHubPlugins(options, false)]
   }
 
   const selections = new WeakMap<ConfigEnv, boolean>()
-  let deferred = hasNitroConfigFile(process.cwd())
-  let fallback: PluginOption[] = []
-  if (!deferred) {
-    try { fallback = viteHubPlugins(options, false) }
-    catch { deferred = true }
-  }
+  const deferred = hasNitroConfigFile(process.cwd())
+  const fallback = deferred ? nitroOrderPlugins() : viteHubPlugins(options, false)
   const select = (config: UserConfig, env: ConfigEnv) => {
     const prior = selections.get(env)
     if (prior !== undefined) return prior
-    const selected = deferred || hasNitroConfigFile(rootOf(config))
+    const selected = deferred || hasNitroConfigFile(nitroConfigRoot(config))
     selections.set(env, selected)
     return selected
   }
@@ -89,8 +82,8 @@ export function withNitroHostPlugins(options: ViteHubOptions): PluginOption[] {
         order,
         async handler(config, env) {
           if (order === "pre") {
-            const resolved = await withNitroConfigHost(options, rootOf(config), env)
-            plugins = (await flatten(viteHubPlugins(resolved, false))).filter(plugin => applies(plugin, config, env))
+            const resolved = await withNitroConfigHost(options, nitroConfigRoot(config), env)
+            plugins = (await flatten(viteHubPlugins(resolved, false))).filter(plugin => !isNitroOrderPlugin(plugin) && applies(plugin, config, env))
             plugins = orders.flatMap(enforce => plugins.filter(plugin => plugin.enforce === enforce))
             config.plugins = [...config.plugins ?? [], ...plugins]
           }
