@@ -89,7 +89,7 @@ describe("inline runs", () => {
 
 describe("durable runs", () => {
   function durableContext(slots: WorkflowConcurrencySlots): WorkflowProviderContext {
-    return { name: "review", payload: undefined, provider: "openworkflow", slots, step: { do: async (_name, _options, run) => await run(), sleep: async () => {} } }
+    return { name: "review", payload: undefined, provider: "openworkflow", slots, step: { do: async (_name, _options, run) => await run(1), sleep: async () => {} } }
   }
 
   const openWorkflowParkSignal = Object.assign(new Error("SleepSignal"), { name: "SleepSignal" })
