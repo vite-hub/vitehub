@@ -1,10 +1,11 @@
 import { runInNewContext } from "node:vm"
+import { createRequestLogger, initLogger } from "evlog"
 import { H3 } from "h3"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { Response as ForeignResponse } from "undici"
 
 import { defineAuth } from "../src/index.ts"
-import { createAuthAccessHandler, requireAuthAccessRoutes, setAuthAccessIdentityResolver, withAuthorization } from "../src/internal/server.ts"
+import { createAuthAccessHandler, requireAuth, requireAuthAccessRoutes, requireAuthorization, setAuthAccessIdentityResolver, withAuthorization } from "../src/internal/server.ts"
 import { requestEvent } from "./request-event.ts"
 import { returnHeaders } from "./session-result.ts"
 
@@ -206,6 +207,56 @@ describe("Auth access handlers", () => {
     expect((await handler(request))?.status).toBe(401)
     expect(log.set.mock.calls).toEqual([[{ auth: { outcome: "refused", status: 401, code: "SIGNED_OUT" } }]])
     expect(provider.getSession).toHaveBeenCalledTimes(2)
+  })
+
+  it.each([null, { ...session, user: { id: "stored-user", role: "admin" } }])("names only the stored session after requireAuth() read the cached one (stored: %j)", async (stored) => {
+    const definition = defineAuth({
+      session: { cookieCache: { enabled: true } },
+      access: { routes: [{ route: "/admin/**", role: "admin" }] },
+    })
+    const handler = createAuthAccessHandler([{ route: "/admin/**", role: true }], definition)
+    provider.getSession.mockImplementation(async (input: { query?: { disableCookieCache?: boolean } }) => input.query?.disableCookieCache
+      ? stored
+      : { session: { ...session.session, impersonatedBy: "previous-actor" }, user: { id: "cached-user", role: "old-role" } })
+    const request = new Request("https://app.example/admin/users")
+    initLogger({ silent: true })
+    const log = createRequestLogger()
+    Object.assign(request, { context: { log } })
+    await requireAuth(request, definition)
+    log.set({ session: { device: "desktop" }, user: { team: "support" } })
+    expect((await handler(request))?.status).toBe(stored ? undefined : 401)
+    await requireAuth(request, definition)
+    const emitted = log.emit()
+    expect(emitted).not.toBeNull()
+    if (stored) expect(emitted?.user).toEqual({ ...stored.user, team: "support" })
+    else {
+      expect(emitted).not.toHaveProperty("user.id")
+      expect(emitted).not.toHaveProperty("user.role")
+    }
+    expect(emitted).toMatchObject({ session: { device: "desktop" }, user: { team: "support" } })
+    expect(emitted).not.toHaveProperty("session.impersonatedBy")
+    expect(provider.getSession).toHaveBeenCalledTimes(2)
+  })
+
+  it.each(["/admin/users", "/custom/auth/profile"])("keeps the guard's identity when no role check runs on %s", async (path) => {
+    const definition = defineAuth({
+      basePath: "/custom/auth",
+      session: { cookieCache: { enabled: true } },
+      access: { routes: [{ route: "/**", role: "admin" }] },
+    })
+    const handler = createAuthAccessHandler([{ route: "/**", role: true }], definition, ["/custom/auth/**"])
+    initLogger({ silent: true })
+    const log = createRequestLogger()
+    const request = Object.assign(new Request(`https://app.example${path}`), { context: { log } })
+    if (path === "/admin/users") {
+      await expect(requireAuthorization(request, () => false, definition)).rejects.toMatchObject({ status: 403 })
+    }
+    else {
+      await expect(handler(request)).resolves.toBeUndefined()
+      await requireAuth(request, definition)
+    }
+    expect(log.emit()?.user).toEqual(session.user)
+    expect(provider.getSession).toHaveBeenCalledTimes(1)
   })
 
   it("passes the stored session to every authorize callback on a role-guarded request", async () => {
