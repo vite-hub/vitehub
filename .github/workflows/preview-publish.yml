@@ -1,0 +1,38 @@
+name: preview publish
+
+# Only on the preview branch, which merges open pull requests for an app that pins pkg.pr.new builds.
+# The ci gate fails there while the merged pull requests are red, so this publishes without it.
+on:
+  push:
+    branches:
+      - preview/combined
+
+permissions:
+  contents: read
+
+concurrency:
+  group: preview-publish-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  publish-preview:
+    name: publish preview packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      PREVIEW_SHA: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          prepare-docs: "false"
+      - run: vp run --no-cache --filter "./packages/*" build
+      - run: |
+          published_version="$(npm view vite-hub@latest version --registry=https://registry.npmjs.org)"
+          node .github/scripts/preview-packages.mjs "$PREVIEW_SHA" "$published_version"
+      - name: Publish preview packages
+        run: |
+          corepack enable pnpm
+          ./node_modules/.bin/pkg-pr-new publish './packages/*' --pnpm --packageManager=pnpm
