@@ -13,6 +13,7 @@ export function memoryDurableObjects(now: () => number = Date.now): RateLimitDur
       if (!counter) {
         let windows: RateLimitCounterWindow[] = []
         counter = createRateLimitCounter({
+          clear: () => { windows = [] },
           read: () => structuredClone(windows),
           setAlarm: () => {},
           write: (next) => { windows = structuredClone(next) },
