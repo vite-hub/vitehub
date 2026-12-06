@@ -126,7 +126,7 @@ The server logs the directory and this durability once when it starts. `vitehub 
 
 ## Run jobs on several Node servers
 
-The postgres driver keeps the jobs in the `vitehub_queue_jobs` table, and every server process of the app takes due jobs from it. Install `postgres` (postgres.js). The jobs use the postgres.js client of the Default Database, so they connect as the Database does, whatever variable or URL its Definition reads. When the Database sets `driver: "node-postgres"`, the jobs open their own postgres.js client on the connection URL of the Database. A node-postgres Database that reads only the PG* variables needs `QUEUE_POSTGRES_URL`. `QUEUE_POSTGRES_URL` on the server overrides it. An explicit `driver: "postgres"` without a Postgres Default Database needs `QUEUE_POSTGRES_URL`.
+The postgres driver keeps the jobs in the `vitehub_queue_jobs` table, and every server process of the app takes due jobs from it. The jobs use the client of the Default Database, postgres.js or the `pg` Pool of `driver: "node-postgres"`, so they connect as the Database does, whatever variable or URL its Definition reads. The app needs no other Postgres package. `QUEUE_POSTGRES_URL` on the server overrides it, and the jobs then open a postgres.js client, so install `postgres` for it. On node-postgres, the workers keep one more connection for `LISTEN`. When it drops, they check for jobs every second until the server restarts. An explicit `driver: "postgres"` without a Postgres Default Database needs `QUEUE_POSTGRES_URL`.
 
 ```ts
 // vite.config.ts

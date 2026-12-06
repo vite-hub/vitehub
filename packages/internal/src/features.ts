@@ -204,7 +204,7 @@ export default defineAgent({
     enabledByDiscovery: sourceFiles("auth"),
     hosts: everywhere("better-auth", "Better Auth"),
     id: "auth",
-    packages: ["@vite-hub/auth", "better-auth", "drizzle-orm"],
+    packages: ["@vite-hub/auth", "better-auth", "@better-auth/drizzle-adapter", "drizzle-orm"],
     summary: "Better Auth sign-in, sessions, and organizations, with tables that ViteHub owns.",
     title: "Auth",
   }),
@@ -308,7 +308,7 @@ export default defineDaemon({
     docs: "/docs/daemon",
     enabledByDiscovery: ["daemons"],
     hosts: {
-      cloudflare: unsupported("ViteHub does not write Daemon output for Cloudflare yet. The build fails with `DAEMON_HOST_NOT_YET`."),
+      cloudflare: native("durable-object", "Durable Object", "One SQLite Durable Object `ViteHubDaemon` per Daemon runs it. Each Worker isolate calls `ensure()` once, and an alarm every 30 s starts `run()` again after a deploy or an eviction. A deploy or an eviction stops it without `onStop()`."),
       deno: unsupported("The build fails with `DAEMON_HOST_UNSUPPORTED`."),
       dev: native("process", "process", "The dev server runs each Daemon and restarts it when a file changes.", "single-host"),
       netlify: unsupported("The build fails with `DAEMON_HOST_UNSUPPORTED`."),

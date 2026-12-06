@@ -56,12 +56,13 @@ it.each([undefined, "vite-hub/workflow"])("retains a deferred start from a Nitro
     const waitUntil = vi.fn((promise: Promise<unknown>) => { pending.push(promise) })
     const createBatch = vi.fn(async () => [{ id: "welcome-1" }])
     const env = { WORKFLOW_CUSTOM: { createBatch } }
-    const module = { exports: {} as { default: (event: object) => void } }
+    type Middleware = <T>(event: object, next: () => T) => Promise<T>
+    const module = { exports: {} as { default: Middleware } }
     runInNewContext(transformSync(source, { loader: "ts", format: "cjs" }).code, {
       module,
       exports: module.exports,
       require(id: string) {
-        if (id === "nitro") return { defineMiddleware: (handler: (event: object) => void) => handler }
+        if (id === "nitro") return { defineMiddleware: (handler: Middleware) => handler }
         if (id === "cloudflare:workers") return { env, waitUntil }
         if (id === workflowRuntimeModule("state")) return workflowState
         throw new Error(`Unexpected middleware import: ${id}`)
@@ -77,12 +78,11 @@ it.each([undefined, "vite-hub/workflow"])("retains a deferred start from a Nitro
       },
     })
     const event = { context: {} }
-    module.exports.default(event)
-    expect(workflowState.getWorkflowRuntimeEvent()).toBe(event)
-    const response = (() => {
+    const response = await module.exports.default(event, () => {
+      expect(workflowState.getWorkflowRuntimeEvent()).toBe(event)
       expect(deferWorkflow("welcome", { email: "test@example.com" }, { id: "welcome-1" })).toBeUndefined()
       return new Response("accepted")
-    })()
+    })
     expect(response.status).toBe(200)
     expect(waitUntil).toHaveBeenCalledOnce()
     expect(createBatch).not.toHaveBeenCalled()
@@ -202,7 +202,7 @@ it("keeps the Nitro Cloudflare middleware after staged Workflow artifacts are pu
 
     await generateWorkflowProviderOutputs({ artifacts, clientOutDir: join(rootDir, "dist"), cloudflareInNitro: true, hosting: "cloudflare-module", rootDir, workflow: {} })
 
-    await expect(readFile(middleware.handler, "utf8")).resolves.toContain("enterWorkflowRuntimeEvent(event)")
+    await expect(readFile(middleware.handler, "utf8")).resolves.toContain("return runWithWorkflowRuntimeEvent(event, next)")
   }
   finally {
     await rm(rootDir, { force: true, recursive: true })

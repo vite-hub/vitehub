@@ -139,7 +139,7 @@ describe("Forms in a built Nitro 3 app", () => {
       expect(wrong.stderr).toContain("status")
     }
     finally {
-      server.close()
+      await server.close()
     }
   }, 240_000)
 })
