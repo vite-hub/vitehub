@@ -12,6 +12,10 @@ export const channelErrors = /*#__PURE__*/ defineErrors({
       why: ({ detail }: { detail: string }) => detail,
       fix: "Pass non-empty text and an options object. Send through a Channel whose adapter has `send`, such as `slack()` or `{ kind, send }`.",
     },
+    CHANNEL_RECEIPT_STORE_FAILED: {
+      why: ({ channel, deliveryId }: { channel: string, deliveryId: string }) => `Channel "${channel}" sent delivery "${deliveryId}" but could not save its receipt.`,
+      fix: "Do not retry automatically. Read `error.cause` for the store error and check the delivery in the provider before you send again.",
+    },
     CHANNEL_TRIGGER_FAILED: {
       why: ({ channel, trigger }: { channel: string, trigger: string }) => `The trigger "${trigger}" of Channel "${channel}" could not start.`,
       fix: "Read `error.cause`. Name a trigger or an `on` handler of the Channel, and call from the persistent server that hosts the Channel, with SQLite or libSQL Agent State and `agent: true`.",

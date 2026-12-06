@@ -55,13 +55,17 @@ The adapter receives `Build finished.` and the original options object. Channels
 
 `deliveryId` is a new UUID for every send. It identifies the attempt in logs and results; it does not deduplicate sends.
 
-Pass `idempotencyKey` to send a message once. A later send with the same key through the same Channel does not call the adapter and returns the first receipt:
+Pass `idempotencyKey` to send a message once. For a Channels-managed key, a later send through the same Channel skips the adapter and returns the stored receipt with the original `deliveryId`:
 
 ```ts fragment
 const [error, receipt] = await alerts.send("Invoice 42 is paid.", { label: "billing", idempotencyKey: "invoice-paid:42" })
 ```
 
-A key answers repeats for one year, and a failed send frees it. With a Database in `vitehub()`, the keys live in its table `vitehub_idempotency_keys` and every server shares them. Without one, they live in the memory of the process. `createChannel(name, definition, { store })` takes another store, such as `{ withIdempotency }` from `vite-hub/database`.
+A completed key answers repeats for one year, and a failed send frees it. A repeat during a claim returns `CHANNEL_SEND_IN_PROGRESS`; Database claims expire after five minutes. With a Database in `vitehub()`, the keys live in `vitehub_idempotency_keys` and every server shares them. Channels requests the implicit default Database if there is no Database Definition. Without a Database, keys live in process memory. `createChannel(name, definition, { store })` takes another store, such as `{ withIdempotency }` from `vite-hub/database`.
+
+The first send returns the original receipt. A replay includes the Channel name, delivery ID, provider ID if present, and a JSON copy of `raw` if serializable. If the adapter reports success but the store cannot save the receipt, `send()` returns `CHANNEL_RECEIPT_STORE_FAILED`. Do not retry it automatically.
+
+Adapters with `handlesIdempotencyKey: true` do not use Channels replay or retention. The chat adapters manage their own keys per recipient or thread, use KV when available, and keep their `update` and `replace` behavior.
 
 The message type comes from the adapter's `send`. A message is non-empty text, or an object that the adapter accepts, such as a card from the chat adapters in `vite-hub/channels/adapters`. `ChannelMessage<typeof adapter>` names it.
 
@@ -161,7 +165,7 @@ In an iframe, the page hides the app chrome and posts `{ type: "vitehub:channel-
 
 ## Understand delivery and security limits
 
-`send()` waits for the adapter and returns a `Result` from `@vite-hub/runtime`: `[undefined, receipt]` or `[error, undefined]`. `error.code` is `CHANNEL_INVALID_SEND` for invalid input or an adapter without `send`, `CHANNEL_DEFINITION_FAILED` when the Channel is missing or fails to load, `CHANNEL_SEND_FAILED` when the adapter fails, `CHANNEL_SEND_IN_PROGRESS` when another send with the same `idempotencyKey` still runs, and `CHANNEL_STORE_FAILED` when the key store fails. `error.cause` keeps the adapter error. Check the error before using the receipt. Outbound sends are not retried, and they have no timeout. Only `idempotencyKey` and the receipt are persisted. Add those behaviors before `send()` or inside the adapter when the delivery contract requires them.
+`send()` returns a `Result` from `@vite-hub/runtime`: `[undefined, receipt]` or `[error, undefined]`. `error.code` is `CHANNEL_INVALID_SEND` for invalid input or an adapter without `send`, `CHANNEL_DEFINITION_FAILED` when the Channel is missing or fails to load, and `CHANNEL_SEND_FAILED` when the adapter fails. For Channels-managed keys, `CHANNEL_SEND_IN_PROGRESS` means another send holds the claim, `CHANNEL_STORE_FAILED` means the store failed before delivery, and `CHANNEL_RECEIPT_STORE_FAILED` means the adapter reported success but the store failed afterward. Check the error before using the receipt. Channels does not retry or time out outbound sends.
 
 Named clients share one definition load for the active registry. A failed definition load can be retried by a later `send()` call. Replacing the runtime registry invalidates that load for existing clients.
 

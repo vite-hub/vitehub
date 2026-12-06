@@ -4,7 +4,7 @@ import { isPlainObject } from "@vite-hub/internal/object"
 import { createChannel } from "../client.ts"
 import { defineChannel, isChannelDefinition, validateChannelDefinition } from "../definition.ts"
 
-import type { AgentChannelLoader, ChannelClient, ChannelDefinition, ChannelDefinitionRegistry } from "../types.ts"
+import type { AgentChannelLoader, ChannelClient, ChannelDefinition, ChannelDefinitionRegistry, ChannelDeliveryOptions } from "../types.ts"
 import type {
   ChannelDefinitionMessage,
   ChannelDefinitionName,
@@ -92,7 +92,7 @@ export function useChannel(name: string): ChannelClient<unknown, unknown> {
 
   return {
     name,
-    async send(message: unknown, options?: unknown) {
+    async send(message: unknown, options?: ChannelDeliveryOptions) {
       let channel: ChannelClient<unknown, unknown>
       try {
         channel = await resolveCachedChannel(name)

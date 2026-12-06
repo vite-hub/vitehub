@@ -75,7 +75,7 @@ Channels passes the original options object to the adapter. It keeps object iden
 
 ### Send once with idempotencyKey
 
-Every Channel accepts `idempotencyKey` next to the options of its adapter. The first send with a key calls the adapter. A later send with the same key through the same Channel does not call the adapter and returns the receipt of the first send, with the same `deliveryId`.
+Every Channel accepts `idempotencyKey` next to the options of its adapter. For a Channels-managed key, the first send calls the adapter. A repeat through the same Channel skips the adapter and returns the stored receipt with the original `deliveryId`.
 
 ```ts [server/api/invoices/[id]/paid.post.ts]
 import { defineEventHandler, getRouterParam } from 'vite-hub/server'
@@ -89,12 +89,15 @@ export default defineEventHandler(async (event) => {
 })
 ```
 
-- A key answers repeats for one year. To send again later, put the time in the key, such as `` `daily-report:${day}` ``.
+For Channels-managed keys:
+
+- A completed key answers repeats for one year. To send again later, put the time in the key, such as `` `daily-report:${day}` ``.
 - A send that fails frees the key, so a retry with the same key calls the adapter again.
-- A repeat while the first send runs returns `CHANNEL_SEND_IN_PROGRESS`.
-- With a Database in `vitehub()`, the keys live in its table `vitehub_idempotency_keys` as `channel:<name>:<key>`, and every server of the app shares them. Without a Database, the keys live in the memory of the process, so a restart or a second server sends again. When the app has more than one Database, name one `default`.
-- The receipt is stored as JSON.
-- The chat adapters (`slack()`, `teams()`, `discord()`, `telegram()`) keep their own keys per recipient for `update` and `replace`, so Channels passes the key to them. See [Send through a chat adapter](#send-through-a-chat-adapter).
+- A repeat while the first send holds its claim returns `CHANNEL_SEND_IN_PROGRESS`. A Database claim expires after five minutes, even if the send is still running.
+- With a Database in `vitehub()`, the keys live in its table `vitehub_idempotency_keys` under the `channel:` prefix, and every server of the app shares them. Channels requests the implicit default Database when the app has no Database Definition. Without a Database, the keys live in the memory of the process. When the app has more than one Database, name one `default`.
+- The first send returns the original receipt. A replay includes the Channel name, delivery ID, provider ID if present, and a JSON copy of `raw` if serializable.
+
+Adapters with `handlesIdempotencyKey: true` do not use Channels replay or retention. The chat adapters (`slack()`, `teams()`, `discord()`, `telegram()`) keep their own keys per recipient or thread, use KV when available, and keep their `update` and `replace` behavior. See [Send through a chat adapter](#send-through-a-chat-adapter).
 
 ## Receive webhooks
 
@@ -372,4 +375,8 @@ Another send with the same `idempotencyKey` is still running. Send again after i
 
 ### CHANNEL_STORE_FAILED
 
-Channels could not read or write the `idempotencyKey` in the Database. The adapter did not run. `error.cause` keeps the Database error.
+Channels could not read or claim the `idempotencyKey`. The adapter did not run. `error.cause` keeps the store error.
+
+### CHANNEL_RECEIPT_STORE_FAILED
+
+The adapter reported success, but Channels could not save the receipt. Do not retry automatically. Read `error.cause` and check the delivery in the provider before you send again.

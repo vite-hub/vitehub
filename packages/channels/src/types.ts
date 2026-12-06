@@ -19,14 +19,13 @@ export interface ChannelSendResult extends ChannelSendReceipt {
 }
 
 /** Codes of the errors that `send()` returns. */
-export type ChannelErrorCode = "CHANNEL_DEFINITION_FAILED" | "CHANNEL_INVALID_SEND" | "CHANNEL_SEND_FAILED" | "CHANNEL_SEND_IN_PROGRESS" | "CHANNEL_STORE_FAILED"
+export type ChannelErrorCode = "CHANNEL_DEFINITION_FAILED" | "CHANNEL_INVALID_SEND" | "CHANNEL_RECEIPT_STORE_FAILED" | "CHANNEL_SEND_FAILED" | "CHANNEL_SEND_IN_PROGRESS" | "CHANNEL_STORE_FAILED"
 
 /** Options of `send()` that every Channel accepts, next to the options of its adapter. The adapter also receives them. */
 export interface ChannelDeliveryOptions {
   /**
-   * Sends the message once for this key, such as `"invoice:42"`. A later send with the same key through the same
-   * Channel does not call the adapter and returns the receipt of the first send. A send that fails frees the key. The
-   * key answers repeats for one year.
+   * Channels-managed keys replay the first receipt for one year without calling the adapter. A failed send frees
+   * the key. Adapters with `handlesIdempotencyKey: true` manage their own keys and do not use Channels replay.
    */
   idempotencyKey?: string
 }
@@ -41,7 +40,7 @@ export interface ChannelStore {
    * while `fn` runs gets an error. When `fn` throws, the key is free again. `withIdempotency()` of
    * `vite-hub/database` has this contract.
    */
-  withIdempotency: <T>(key: string, fn: () => Promise<T>, options: { ttl: number }) => Promise<Result<T>>
+  withIdempotency: (key: string, fn: () => Promise<ChannelSendResult>, options: { ttl: number }) => Promise<Result<ChannelSendResult>>
 }
 
 /**

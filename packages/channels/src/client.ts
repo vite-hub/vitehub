@@ -7,22 +7,21 @@ import { channelErrors } from "./error-diagnostics.ts"
 
 const idempotencyTtlSeconds = 365 * 24 * 60 * 60
 
-const memoryKeys = new Map<string, { expiresAt: number, receipt?: unknown }>()
+const memoryKeys = new Map<string, { expiresAt: number, receipt?: ChannelSendResult }>()
 
 const memoryStore: ChannelStore = {
   async withIdempotency(key, fn, { ttl }) {
     const now = Date.now()
     const held = memoryKeys.get(key)
     if (held && held.expiresAt > now) {
-      if (!("receipt" in held)) return [channelErrors.CHANNEL_SEND_IN_PROGRESS({ key }), undefined]
-      // SAFETY: the entry stores the JSON copy of a result of `fn` for this key.
-      return [undefined, held.receipt as Awaited<ReturnType<typeof fn>>]
+      if (!held.receipt) return [channelErrors.CHANNEL_SEND_IN_PROGRESS({ key }), undefined]
+      return [undefined, structuredClone(held.receipt)]
     }
     const claim = { expiresAt: Number.POSITIVE_INFINITY }
     memoryKeys.set(key, claim)
     try {
       const result = await fn()
-      memoryKeys.set(key, { expiresAt: Date.now() + ttl * 1000, receipt: JSON.parse(JSON.stringify(result)) })
+      memoryKeys.set(key, { expiresAt: Date.now() + ttl * 1000, receipt: result })
       return [undefined, result]
     }
     catch (error) {
@@ -88,6 +87,17 @@ function normalizeSendReceipt(result: object): ChannelSendReceipt {
   return normalized
 }
 
+function replayReceipt({ channel, deliveryId, id, raw }: ChannelSendResult): ChannelSendResult {
+  const json = unlessItThrows(() => JSON.stringify(raw))
+  const replayRaw: unknown = json === undefined ? undefined : JSON.parse(json)
+  return {
+    channel,
+    deliveryId,
+    ...(id === undefined ? {} : { id }),
+    ...(replayRaw === undefined ? {} : { raw: replayRaw }),
+  }
+}
+
 /** A client that sends through the Channel's adapter. `useChannel()` returns the same client for discovered Channels. */
 export function createChannel<TAdapter extends ChannelAdapter<never, never>>(
   name: string,
@@ -140,18 +150,22 @@ export function createChannel<TAdapter extends ChannelAdapter<never, never>>(
       if (idempotencyKey === undefined || adapter.handlesIdempotencyKey) return await deliver()
 
       let failed: Result<ChannelSendResult, ChannelErrorCode> | undefined
+      let delivered: ChannelSendResult | undefined
       try {
-        const [held, receipt] = await store.withIdempotency(`channel:${name}:${idempotencyKey}`, async () => {
+        const [held, receipt] = await store.withIdempotency(`channel:${JSON.stringify([name, idempotencyKey])}`, async () => {
           const result = await deliver()
           if (result[0]) throw (failed = result)[0]
-          return result[1]
+          delivered = result[1]
+          return replayReceipt(delivered)
         }, { ttl: idempotencyTtlSeconds })
+        if (held && delivered) return [channelErrors.CHANNEL_RECEIPT_STORE_FAILED({ cause: held, channel: name, deliveryId: delivered.deliveryId }), undefined]
         if (held) return [channelErrors.CHANNEL_SEND_IN_PROGRESS({ cause: held, key: idempotencyKey }), undefined]
-        return [undefined, receipt]
+        return [undefined, delivered ?? receipt]
       }
       catch (cause) {
+        if (delivered) return [channelErrors.CHANNEL_RECEIPT_STORE_FAILED({ cause, channel: name, deliveryId: delivered.deliveryId }), undefined]
         return failed ?? [channelErrors.CHANNEL_STORE_FAILED({ cause, channel: name }), undefined]
       }
     },
-  } as ChannelClient<ChannelSendOptions<TAdapter>, ChannelMessage<TAdapter>>
+  }
 }
