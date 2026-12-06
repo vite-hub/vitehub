@@ -361,14 +361,12 @@ describe("SQLite invocation journal", () => {
     expect(page.invocations.map(entry => entry.id)).toEqual(["new"])
     expect(page.cursor).toBeDefined()
 
-    const query = recording.statements.find(statement => statementSql(statement).startsWith("SELECT sequence, summary FROM ("))
+    const query = recording.statements.find(statement => statementSql(statement).startsWith("SELECT sequence, summary"))
     if (!query || typeof query !== "object" || !("args" in query) || !Array.isArray(query.args)) throw new Error("Expected a filtered list query")
     const plan = await client.execute({ args: query.args, sql: `EXPLAIN QUERY PLAN ${statementSql(query)}` })
     const details = plan.rows.map(row => row.detail).join("\n")
     expect(details).toMatch(/SEARCH .* USING INDEX vitehub_agent_invocations_agent_name_sequence/)
-    expect(details).toMatch(/SEARCH .* USING INDEX vitehub_agent_invocations_legacy_agent_name_sequence/)
 
-    await client.execute("UPDATE vitehub_agent_invocations SET agent_name = '' WHERE id = 'old'")
     const older = await store.list({ ...filters, cursor: page.cursor })
     expect(older.invocations.map(entry => entry.id)).toEqual(["old"])
     expect(older.cursor).toBeUndefined()

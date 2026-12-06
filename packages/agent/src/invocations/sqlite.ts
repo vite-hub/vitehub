@@ -923,7 +923,7 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
       }
       args.push(limit + 1)
       const where = filters.length ? ` WHERE ${filters.join(" AND ")}` : ""
-      const selectedTable = capabilityId && updatedSince === undefined ? `${table} INDEXED BY ${table}_sequence_capability_ids` : table
+      const selectedTable = capabilityId && !agentName && updatedSince === undefined ? `${table} INDEXED BY ${table}_sequence_capability_ids` : table
       const result = await client.execute({
         args,
         sql: `SELECT sequence, summary
