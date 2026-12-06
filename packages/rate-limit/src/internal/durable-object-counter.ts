@@ -17,6 +17,8 @@ export interface RateLimitCounterWindow {
 
 /** The state of one Durable Object. Each call reads and writes it synchronously, so two calls cannot interleave. */
 export interface RateLimitCounterStore {
+  /** Deletes all state of the Durable Object, so an idle key keeps no storage. */
+  clear: () => void
   read: () => RateLimitCounterWindow[]
   /** Runs `alarm()` of the Durable Object at `time`. */
   setAlarm: (time: number) => void
@@ -64,7 +66,9 @@ export function createRateLimitCounter(store: RateLimitCounterStore, options: Ra
 
   return {
     alarm(): void {
-      save(live(now()), true)
+      const windows = live(now())
+      if (windows.length) save(windows, true)
+      else store.clear()
     },
     consume(limit: number, windowMs: number): RateLimitDriverResult {
       const timestamp = now()

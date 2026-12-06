@@ -9,6 +9,7 @@ type SqlValue = number | string | null
 
 interface CounterState {
   storage: {
+    deleteAll: () => Promise<void>
     setAlarm: (time: number) => Promise<void>
     sql: { exec: (query: string, ...bindings: SqlValue[]) => { toArray: () => Record<string, SqlValue>[] } }
   }
@@ -18,8 +19,8 @@ const columns = "window_ms, id, rate_limit, admitted, rejected, reset_at"
 
 /**
  * Counts the fixed windows of one Rate Limit key. The Rate Limit build exports it from the Worker and binds it as
- * `VITEHUB_RATE_LIMIT`, with one instance for each Rate Limit name and key. It keeps its windows in SQLite, and an alarm
- * deletes the rows of the windows that ended.
+ * `VITEHUB_RATE_LIMIT`, with one instance for each Rate Limit name and key. It keeps its windows in SQLite and creates
+ * the table on the first write. An alarm deletes the windows that ended, and deletes all storage when no window is live.
  */
 export class ViteHubRateLimit extends DurableObject<Record<string, unknown>> {
   private readonly counter: RateLimitCounter
@@ -27,20 +28,31 @@ export class ViteHubRateLimit extends DurableObject<Record<string, unknown>> {
   constructor(ctx: CounterState, env: Record<string, unknown>) {
     super(ctx, env)
     const sql = ctx.storage.sql
-    sql.exec(`CREATE TABLE IF NOT EXISTS windows (window_ms INTEGER PRIMARY KEY, id TEXT NOT NULL, rate_limit INTEGER NOT NULL, admitted INTEGER NOT NULL, rejected INTEGER NOT NULL, reset_at INTEGER NOT NULL)`)
+    let table = sql.exec("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'windows'").toArray().length > 0
     this.counter = createRateLimitCounter({
-      read: () => sql.exec(`SELECT ${columns} FROM windows`).toArray().map(row => ({
-        admitted: Number(row.admitted),
-        id: String(row.id),
-        limit: Number(row.rate_limit),
-        rejected: Number(row.rejected),
-        resetAt: Number(row.reset_at),
-        windowMs: Number(row.window_ms),
-      })),
+      clear: () => {
+        table = false
+        void ctx.storage.deleteAll()
+      },
+      read: () => table
+        ? sql.exec(`SELECT ${columns} FROM windows`).toArray().map(row => ({
+            admitted: Number(row.admitted),
+            id: String(row.id),
+            limit: Number(row.rate_limit),
+            rejected: Number(row.rejected),
+            resetAt: Number(row.reset_at),
+            windowMs: Number(row.window_ms),
+          }))
+        : [],
       setAlarm: (time) => {
         void ctx.storage.setAlarm(time)
       },
       write: (windows) => {
+        if (!table) {
+          if (!windows.length) return
+          sql.exec(`CREATE TABLE windows (window_ms INTEGER PRIMARY KEY, id TEXT NOT NULL, rate_limit INTEGER NOT NULL, admitted INTEGER NOT NULL, rejected INTEGER NOT NULL, reset_at INTEGER NOT NULL)`)
+          table = true
+        }
         sql.exec("DELETE FROM windows")
         for (const window of windows) {
           sql.exec(`INSERT INTO windows (${columns}) VALUES (?, ?, ?, ?, ?, ?)`, window.windowMs, window.id, window.limit, window.admitted, window.rejected, window.resetAt)
