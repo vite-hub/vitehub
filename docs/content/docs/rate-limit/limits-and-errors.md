@@ -19,7 +19,7 @@ icon: i-lucide-circle-alert
 
 On Cloudflare, the default `durable-object` driver counts every window in one exact, global counter, so it accepts every valid policy. Each check is one Durable Object request. See [Deploy to Cloudflare](/docs/rate-limit/hosts#deploy-to-cloudflare).
 
-With `rateLimit: { driver: 'cloudflare-binding' }`, `10s` and `1m` windows count in the [Cloudflare Rate Limiting binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/). It is best-effort and counts in each Worker isolate, so calls can pass the limit ([cloudflare/developer-platform#123](https://github.com/cloudflare/developer-platform/issues/123)). A policy with `enforcement: 'strict'` and a `10s` or `1m` window then fails the build with `RATE_LIMIT_R0015`. Other windows count in the Durable Object. The dev server counts in memory, but checks the same policies when the production build uses the binding. Then `vite dev` fails to start with the same code, and saving a file with an unsupported policy logs the error.
+With `rateLimit: { driver: 'cloudflare-binding' }`, `10s` and `1m` windows count in the [Cloudflare Rate Limiting binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/). It is best-effort. It checks a local cached count and shares updates asynchronously within each location, so calls can pass the limit. A policy with `enforcement: 'strict'` and a `10s` or `1m` window then fails the build with `RATE_LIMIT_R0015`. Other windows count in the Durable Object. The dev server counts in memory, but checks the same policies when the production build uses the binding. Then `vite dev` fails to start with the same code, and saving a file with an unsupported policy logs the error.
 
 ## Memory limits
 

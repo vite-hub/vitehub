@@ -192,7 +192,7 @@ export const rateLimitErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     RATE_LIMIT_B0004: { ...dynamicError, fix: "Write every file that declares a Rate Limit before `vite build` starts. Do not create or change these files from a plugin during the build." },
     RATE_LIMIT_CLOUDFLARE_DRIVER_RENAMED: {
       why: "`rateLimit.driver` is \"cloudflare\". ViteHub renamed the Workers Rate Limiting binding driver to \"cloudflare-binding\". On Cloudflare, the default driver is now \"durable-object\", which counts in one exact counter that every Worker isolate shares.",
-      fix: "Remove `rateLimit.driver` to use the default `durable-object` driver. Set `rateLimit: { driver: \"cloudflare-binding\" }` only to keep the binding, which counts in each Worker isolate and lets calls pass the limit.",
+      fix: "Remove `rateLimit.driver` to use the default `durable-object` driver. Set `rateLimit: { driver: \"cloudflare-binding\" }` only to keep the binding, which checks local cached counts for each location and lets calls pass the limit.",
     },
     RATE_LIMIT_DURABLE_OBJECT_BINDING_INVALID: {
       why: "`durableObjectRateLimitDriver()` needs the `VITEHUB_RATE_LIMIT` Durable Object namespace binding, the object that has `idFromName()` and `get()`.",

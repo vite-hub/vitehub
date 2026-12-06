@@ -202,7 +202,7 @@ export interface CreateRateLimiterOptions extends RateLimitPolicy {
 /**
  * `durable-object` counts in one Cloudflare Durable Object for each Rate Limit name and key, exact and shared by every
  * Worker isolate. It is the default on Cloudflare. `cloudflare-binding` counts 10s and 1m windows in the Workers Rate
- * Limiting binding of each isolate, and other windows in the Durable Object. `kv` counts in the default KV store, shared
+ * Limiting binding, which checks local cached counts for each location, and other windows in the Durable Object. `kv` counts in the default KV store, shared
  * by every server process when KV uses `redis`, `database`, or `upstash`. With another KV driver, it counts in process
  * memory and prints a warning at boot.
  */
