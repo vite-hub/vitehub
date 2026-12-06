@@ -92,7 +92,7 @@ const { authConsole, cmsVite, commentsVite, contentVite, emailVite, queueVite, r
 async function rateLimitInspectionOptions(config?: ResolvedConfig) {
   if (!config) return
   // SAFETY: The Rate Limit owner registers this API under its canonical plugin name.
-  const plugin = config.plugins.find(plugin => plugin.name === "@vite-hub/rate-limit/vite") as RateLimitVitePlugin | undefined
+  const plugin = config.plugins?.find(plugin => plugin.name === "@vite-hub/rate-limit/vite") as RateLimitVitePlugin | undefined
   return await plugin?.api?.getInspectionOptions?.(config)
 }
 
