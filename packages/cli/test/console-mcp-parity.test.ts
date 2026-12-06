@@ -11,6 +11,7 @@ const cliOf: Record<string, string[] | { none: string }> = {
   "link_app": ["apps", "link"],
   "list-pages": { none: "A docs tool. Agents read the same pages at https://vitehub.dev/llms.txt." },
   "list_apps": ["apps", "list"],
+  "list_teams": ["teams", "list"],
   "list_operations": { none: "`vitehub project get --url <app>` lists operation names for the direct CLI caller, not MCP schemas or access." },
   "read_operation": { none: "Use the operation's CLI command with `--url <app>` and a separate app signing key, if the command exists." },
   "run_destructive_operation": { none: "Use the operation's CLI command with `--url <app>` and a separate app signing key, if the command exists. For a destructive change, answer the prompt or pass `--yes`." },

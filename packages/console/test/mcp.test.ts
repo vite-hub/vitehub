@@ -56,6 +56,7 @@ let tokens: Record<"ada" | "bob", string>
 const appCalls: Array<{ caller: ConsoleCaller, headers: Headers, input: unknown, operation: string }> = []
 let linkVariable = ""
 let olderApp = false
+let appRequiresSaveConfirmation = false
 
 async function migrate() {
   const client = createClient({ url: ":memory:" })
@@ -143,6 +144,7 @@ beforeAll(async () => {
     if (operation === "project.get") return answer({ ok: true, value: { name: "probe", operations: ["kv.list", "kv.del", "content.save"], protocol: 1, sections: ["kv", "content"], vitehub: "0.0.1", ...(mcp && !olderApp ? { reference: operationReference } : {}) } })
     if (readOnly && operation !== "kv.list" && !(operation === "content.publish" && Reflect.get(Object(input), "dryRun") === true)) return answer({ code: "CONSOLE_ACCESS_DENIED", message: `${operation} is a write operation, and this caller may only read.`, ok: false, status: 403 })
     if (mcp && operation === "documents.action") return answer({ code: "CONSOLE_ACCESS_DENIED", message: "documents.action is not open to MCP clients. Use it from the Console.", ok: false, status: 403 })
+    if (mcp && operation === "content.save" && appRequiresSaveConfirmation && !confirmed) return answer({ code: "CONSOLE_CONFLICT", message: "content.save requires signed confirmation on the MCP surface.", ok: false, status: 409 })
     if (mcp && operation === "content.save" && Reflect.get(Object(input), "ifDigest") === undefined) return answer({ code: "CONTENT_R0009", message: "content.save requires ifDigest on MCP calls.", ok: false, status: 400 })
     if (mcp && operation === "kv.del" && !confirmed) return answer({ code: "INTERNAL_R0026", message: "Confirm the change.", ok: false, status: 409 })
     return answer({ ok: true, value: { deleted: 1 } })
@@ -160,6 +162,7 @@ afterAll(() => {
 
 beforeEach(() => {
   appCalls.length = 0
+  appRequiresSaveConfirmation = false
 })
 
 const accountServer = createMcpHandler({ name: "ViteHub", publicRoute: "/mcp", route: "/mcp/account", tools, verify: request => verifyMcpRequest(request, { auth }) })
@@ -235,12 +238,12 @@ describe("ViteHub MCP at /mcp/account", () => {
 
   it("lists the docs tools and the account tools to a signed-in member", async () => {
     const { body } = await rpc(accountServer, "/mcp/account", "tools/list", undefined, tokens.bob)
-    expect(body!.result.tools.map(tool => tool.name).sort()).toEqual(["check_app", "get-page", "link_app", "list-pages", "list_apps", "list_operations", "read_operation", "run_destructive_operation", "run_operation", "unlink_app", "whoami"])
+    expect(body!.result.tools.map(tool => tool.name).sort()).toEqual(["check_app", "get-page", "link_app", "list-pages", "list_apps", "list_operations", "list_teams", "read_operation", "run_destructive_operation", "run_operation", "unlink_app", "whoami"])
     const annotations = Object.fromEntries(body!.result.tools.map(tool => [tool.name, tool.annotations]))
     expect(annotations.read_operation).toMatchObject({ destructiveHint: false, readOnlyHint: true })
     expect(annotations.run_operation).toMatchObject({ destructiveHint: false, readOnlyHint: false })
     expect(annotations.run_destructive_operation).toMatchObject({ destructiveHint: true, readOnlyHint: false })
-    for (const name of ["check_app", "get-page", "list-pages", "list_apps", "list_operations", "whoami"]) expect(annotations[name]).toMatchObject({ destructiveHint: false, readOnlyHint: true })
+    for (const name of ["check_app", "get-page", "list-pages", "list_apps", "list_operations", "list_teams", "whoami"]) expect(annotations[name]).toMatchObject({ destructiveHint: false, readOnlyHint: true })
     const { body: apps } = await call("list_apps", {}, tokens.bob)
     expect(apps!.result.structuredContent).toEqual({ apps: [], team: { id: teamId, name: "Acme", role: "member" } })
   })
@@ -339,7 +342,7 @@ describe("ViteHub MCP at /mcp/account", () => {
     expect(listed).not.toHaveProperty("reference")
 
     const beforeWrites = appCalls.length
-    for (const operation of ["kv.del", "kv.set", "blob.put", "content.advance"]) {
+    for (const operation of ["kv.del", "kv.set", "blob.put", "content.advance", "content.publish", "content.remove", "content.restore"]) {
       const refused = await call("run_operation", { confirm: true, id, operation }, tokens.bob)
       expect(refused.body!.result).toMatchObject({ content: [{ text: expect.stringContaining("run_destructive_operation with confirm: true") }], isError: true })
     }
@@ -353,6 +356,10 @@ describe("ViteHub MCP at /mcp/account", () => {
       const result = await call("run_operation", { id, operation }, tokens.bob)
       expect(result.body!.result.isError).toBe(false)
     }
+    const unconfirmedSaveReachesTheApp = await call("run_operation", { id, input: { collection: "posts", id: "hello", text: "# Hi" }, operation: "content.save" }, tokens.bob)
+    expect(unconfirmedSaveReachesTheApp.body!.result).toMatchObject({ content: [{ text: expect.stringContaining("CONTENT_R0009") }], isError: true })
+    const saveDraft = { id, input: { collection: "posts", id: "hello", text: "# Hi", ifDigest: null }, operation: "content.save" }
+    expect((await call("run_operation", saveDraft, tokens.bob)).body!.result.isError).toBe(false)
     const confirmed = await call("run_destructive_operation", { confirm: true, id, input: { key: "a" }, operation: "kv.del" }, tokens.bob)
     expect(confirmed.body!.result).toMatchObject({ isError: false, structuredContent: { deleted: 1 } })
     const set = await call("run_destructive_operation", { confirm: true, id, input: { key: "a", value: 1 }, operation: "kv.set" }, tokens.bob)
@@ -363,6 +370,11 @@ describe("ViteHub MCP at /mcp/account", () => {
     const save = await call("run_destructive_operation", { confirm: true, id, input: { collection: "posts", id: "hello", text: "# Hi" }, operation: "content.save" }, tokens.bob)
     expect(save.body!.result).toMatchObject({ content: [{ text: expect.stringContaining("CONTENT_R0009") }], isError: true })
 
+    appRequiresSaveConfirmation = true
+    const requiresConfirmation = await call("run_operation", saveDraft, tokens.bob)
+    expect(requiresConfirmation.body!.result).toMatchObject({ content: [{ text: expect.stringContaining("CONSOLE_CONFLICT") }], isError: true })
+    expect((await call("run_destructive_operation", { ...saveDraft, confirm: true }, tokens.bob)).body!.result.isError).toBe(false)
+
     for (const { caller, headers } of appCalls) {
       expect(headers.has("authorization")).toBe(false)
       expect(headers.has("x-vitehub-surface")).toBe(false)
@@ -372,9 +384,13 @@ describe("ViteHub MCP at /mcp/account", () => {
     expect(runs.map(entry => entry.caller.via === "console" && [entry.operation, entry.caller.surface, entry.caller.confirmed])).toEqual([
       ["comments.reply", "mcp", undefined],
       ["comments.resolve", "mcp", undefined],
+      ["content.save", "mcp", undefined],
+      ["content.save", "mcp", undefined],
       ["kv.del", "mcp", true],
       ["kv.set", "mcp", true],
       ["documents.action", "mcp", true],
+      ["content.save", "mcp", true],
+      ["content.save", "mcp", undefined],
       ["content.save", "mcp", true],
     ])
     expect(appCalls.filter(entry => entry.operation === "project.get").map(entry => entry.caller.via === "console" && entry.caller.surface)).toEqual(["mcp", "mcp"])
@@ -428,5 +444,43 @@ describe("ViteHub MCP at /mcp/account", () => {
     await db.update(authSqliteSchema.session).set({ activeOrganizationId: "team-own", updatedAt: new Date(Date.now() + 1000) }).where(eq(authSqliteSchema.session.userId, bob!.id))
     expect((await call("list_apps", {}, tokens.bob)).body!.result.structuredContent).toMatchObject({ team: { id: "team-own", role: "owner" } })
     expect((await call("whoami", {}, tokens.bob)).body!.result.structuredContent).toMatchObject({ projectIds: null, roles: ["owner"], team: { id: "team-own", name: "Bob's" }, user: { email: "bob@example.com", id: bob!.id } })
+  })
+
+  it("lists the teams of the person and marks the one opened last", async () => {
+    const { body } = await call("list_teams", {}, tokens.bob)
+    expect(body!.result.structuredContent).toEqual({
+      teams: [
+        { default: false, id: teamId, logo: null, name: "Acme", roles: ["member"], slug: "acme" },
+        { default: true, id: "team-own", logo: null, name: "Bob's", roles: ["owner"], slug: "bob" },
+      ],
+    })
+    expect((await call("list_teams", {}, tokens.ada)).body!.result.structuredContent).toEqual({ teams: [{ default: true, id: teamId, logo: null, name: "Acme", roles: ["owner"], slug: "acme" }] })
+  })
+
+  it("acts on the team that the team input names, by id or by slug", async () => {
+    for (const team of [teamId, "acme"]) {
+      expect((await call("list_apps", { team }, tokens.bob)).body!.result.structuredContent).toMatchObject({ team: { id: teamId, name: "Acme", role: "member" } })
+      expect((await call("whoami", { team }, tokens.bob)).body!.result.structuredContent).toMatchObject({ roles: ["member"], team: { id: teamId, name: "Acme" } })
+    }
+    const denied = await call("link_app", { team: "acme", url: "https://team.example.com" }, tokens.bob)
+    expect(denied.body!.result).toMatchObject({ content: [{ text: "CONSOLE_PROJECT_FORBIDDEN: Only owners and admins of the team link projects." }], isError: true })
+    const linked = await call("link_app", { team: "bob", url: "https://team.example.com" }, tokens.bob)
+    const { id } = (linked.body!.result.structuredContent as { app: { id: string } }).app
+    expect((await call("list_apps", {}, tokens.bob)).body!.result.structuredContent).toMatchObject({ apps: [{ id }], team: { id: "team-own" } })
+    const acme = (await call("list_apps", { team: "acme" }, tokens.bob)).body!.result.structuredContent as { apps: Array<{ id: string }>, team: { id: string } }
+    expect(acme.team.id).toBe(teamId)
+    expect(acme.apps.map(app => app.id)).not.toContain(id)
+    expect((await call("check_app", { id, team: "acme" }, tokens.bob)).body!.result).toMatchObject({ content: [{ text: expect.stringContaining("CONSOLE_PROJECT_NOT_FOUND") }], isError: true })
+    expect((await call("list_operations", { id, team: "acme" }, tokens.bob)).body!.result.isError).toBe(true)
+    expect((await call("read_operation", { id, operation: "kv.list", team: "acme" }, tokens.bob)).body!.result.isError).toBe(true)
+    expect((await call("unlink_app", { deleteHostedComments: true, id, team: "bob" }, tokens.bob)).body!.result.structuredContent).toMatchObject({ unlinked: id })
+  })
+
+  it("refuses a team that the person is not in, the same as a team that does not exist", async () => {
+    const [notMember, unknown] = await Promise.all([call("list_apps", { team: "bob" }, tokens.ada), call("list_apps", { team: "no-such-team" }, tokens.ada)])
+    expect(notMember.body!.result).toMatchObject({ content: [{ text: "CONSOLE_TEAM_REQUIRED: Choose a team that you are a member of." }], isError: true })
+    expect(notMember.body!.result).toEqual(unknown.body!.result)
+    expect((await call("list_apps", { team: "team-own" }, tokens.ada)).body!.result).toEqual(notMember.body!.result)
+    expect((await call("link_app", { team: "bob", url: "https://other.example.com" }, tokens.ada)).body!.result).toEqual(notMember.body!.result)
   })
 })

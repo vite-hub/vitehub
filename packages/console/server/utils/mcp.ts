@@ -1,7 +1,8 @@
 import { HTTPError } from "h3"
 import { isPromptFreeMcpWrite } from "@vite-hub/internal/operations"
+import { z } from "zod"
 
-import { callProjectOperation, consoleActiveTeam, consoleCallerUser, consoleTeamCaller, projectNotFound } from "./console.ts"
+import { callProjectOperation, consoleActiveTeam, consoleCallerUser, consoleProblem, consoleTeamCaller, consoleTeams, projectNotFound } from "./console.ts"
 
 import type { McpToolCaller } from "vite-hub/mcp"
 import type { ConsoleTeamCaller } from "./console.ts"
@@ -19,13 +20,30 @@ export async function consoleToolError(response: Response): Promise<HTTPError> {
   return new HTTPError({ message: `${typeof code === "string" ? `${code}: ` : ""}${text}${typeof fix === "string" && fix ? ` Fix: ${fix}` : ""}`, status: response.status >= 400 && response.status < 500 ? response.status : 400 })
 }
 
-export async function mcpTeamCaller(caller: McpToolCaller | undefined): Promise<McpTeamCaller> {
+export const teamInput = z.string().optional().describe("The id or slug of a team from list_teams. Without it, the tool acts on the team that you opened last in the Console.")
+
+function mcpUser(caller: McpToolCaller | undefined): McpToolCaller["user"] {
   if (!caller) throw new HTTPError({ message: "This tool needs a Console account. Connect to /mcp/account and sign in.", status: 401 })
-  const team = await consoleActiveTeam(caller.user.id)
-  if (!team) throw new HTTPError({ message: "CONSOLE_TEAM_REQUIRED: You are not a member of a team. Open the Console to make one.", status: 403 })
-  const member = await consoleTeamCaller(consoleCallerUser(caller.user), team.id)
+  return caller.user
+}
+
+export async function mcpTeams(caller: McpToolCaller | undefined) {
+  const user = mcpUser(caller)
+  return consoleTeams(user.id, { defaultId: (await consoleActiveTeam(user.id))?.id })
+}
+
+export async function mcpTeamCaller(caller: McpToolCaller | undefined, team?: string): Promise<McpTeamCaller> {
+  const user = mcpUser(caller)
+  const found = team === undefined
+    ? await consoleActiveTeam(user.id)
+    : await consoleTeams(user.id).then(teams => teams.find(item => item.id === team) ?? teams.find(item => item.slug === team))
+  if (!found) {
+    if (team !== undefined) throw await consoleToolError(consoleProblem(403, "CONSOLE_TEAM_REQUIRED", "Choose a team that you are a member of."))
+    throw new HTTPError({ message: "CONSOLE_TEAM_REQUIRED: You are not a member of a team. Open the Console to make one.", status: 403 })
+  }
+  const member = await consoleTeamCaller(consoleCallerUser(user), found.id)
   if (member instanceof Response) throw await consoleToolError(member)
-  return { ...member, team: { ...team, role: member.roles.join(",") } }
+  return { ...member, team: { id: found.id, name: found.name, role: member.roles.join(",") } }
 }
 
 export async function consoleToolAnswer(response: Response): Promise<unknown> {
@@ -33,9 +51,10 @@ export async function consoleToolAnswer(response: Response): Promise<unknown> {
   return response.status === 204 ? null : await response.json()
 }
 
-export async function projectOperation(caller: McpToolCaller | undefined, id: string, operation: string, input: unknown, options: { confirmed?: boolean, readOnly?: boolean } = {}): Promise<unknown> {
-  const member = await mcpTeamCaller(caller)
-  const result = await callProjectOperation(member, id, operation, input, { surface: "mcp", ...options })
+export async function projectOperation(caller: McpToolCaller | undefined, id: string, operation: string, input: unknown, options: { confirmed?: boolean, readOnly?: boolean, team?: string } = {}): Promise<unknown> {
+  const { team, ...callOptions } = options
+  const member = await mcpTeamCaller(caller, team)
+  const result = await callProjectOperation(member, id, operation, input, { surface: "mcp", ...callOptions })
   if (!result) throw await consoleToolError(projectNotFound())
   if (result.ok) return result.value ?? null
   const { code, fix, message } = result.error

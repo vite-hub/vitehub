@@ -16,26 +16,24 @@ icon: i-lucide-monitor
 import { defineBrowser } from 'vite-hub/browser'
 
 // Returns the HTML of a page after it renders
-export default defineBrowser(async (
-  input: { url: string },
-  { browser },
-) => {
-  return await browser.content(input.url)
+export default defineBrowser({
+  handler: async (input: { url: string }, { browser }) => {
+    return await browser.content(input.url)
+  },
 })
 ```
 
-```ts [server/browsers/headings.ts]
+```ts [server/browsers/capture.ts]
 import { defineBrowser } from 'vite-hub/browser'
 
-// Keep one page open for several steps
-export default defineBrowser(async (
-  input: { url: string },
-  { browser },
-) => {
-  const session = await browser.open()
-  await session.page.goto(input.url)
-  await session.page.locator('main').waitFor()
-  return await session.page.locator('h1').count()
+// Takes a JPEG of the first screen of a page
+export default defineBrowser({
+  viewport: { width: 1280, height: 800 },
+  handler: async (input: { url: string }, { browser }) => {
+    const { page } = await browser.open()
+    await page.goto(input.url)
+    return await page.screenshot({ type: 'jpeg', quality: 80 })
+  },
 })
 ```
 

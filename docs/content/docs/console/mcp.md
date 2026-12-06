@@ -147,10 +147,11 @@ The response lists `get-page` and `list-pages`. The docs tools never connect to 
 
 ## Project tools
 
-With the account address, the agent works on the apps of the team that you opened last in the Console, with your role:
+With the account address, the agent works on the apps of one team, with your role in it. Every tool below, except `list_teams`, takes an optional `team`: the id or slug of a team from `list_teams`. You must be a member of that team. Without `team`, the tool acts on the team that you opened last in the Console. A team that you are not in gets the same answer as a team that does not exist.
 
 | Tool | Does |
 | --- | --- |
+| `list_teams` | Lists the teams that you are a member of, each with its id, name, slug, logo, and your roles. `default` is `true` for the team that you opened last. |
 | `whoami` | Shows who the agent acts as, and the team and roles that it acts on. |
 | `list_apps` | Lists the apps that your team linked. |
 | `link_app` | Links an app by its URL, and returns the `VITEHUB_CONSOLE_KEY_<NAME>` line to set on it. With `kind: "site"`, it registers a site for [Hosted Comments](/docs/comments/configure#add-hosted-comments) and returns the script tag to add to its pages. Only owners and admins of the team can link. |
@@ -158,8 +159,8 @@ With the account address, the agent works on the apps of the team that you opene
 | `unlink_app` | Unlinks an app and permanently deletes its hosted comment threads and replies. Pass `deleteHostedComments: true` after the user confirms. Remove the link's variable from the app as well. |
 | `list_operations` | Lists the [operations](/docs/console/operations) of an app that you may call, each with its kind, description, and input JSON Schema. |
 | `read_operation` | Runs a read or dry run, such as `kv.list` or `content.publish` with `dryRun: true`. The app refuses a call that changes data. |
-| `run_operation` | Runs `comments.reply` or `comments.resolve` without confirmation. |
-| `run_destructive_operation` | Runs any other change, including operations of kind `write` such as `kv.set`, `blob.put` and `media.upload`. `media.upload` stores up to 20 files in one call, so one confirmation covers a batch; see [Upload media from an agent](/docs/content/console#upload-media-from-an-agent). Requires `confirm: true`. |
+| `run_operation` | Runs `comments.reply`, `comments.resolve`, or `content.save` without confirmation. Older apps may still require confirmation for `content.save`. |
+| `run_destructive_operation` | Runs changes that require confirmation, including operations of kind `write` such as `kv.set`, `blob.put` and `media.upload`. `media.upload` stores up to 20 files in one call, so one confirmation covers a batch; see [Upload media from an agent](/docs/content/console#upload-media-from-an-agent). Requires `confirm: true`. |
 
 To check a Content draft without a browser, call `read_operation` with `content.render` and `{ "path": "/blog/hello" }`. It returns the HTML of that page rendered from the draft, and `{ "path": "/blog/hello", "ref": "published" }` returns the live page. `content.share` gives a link for a person, and only a signed-in browser can open it. See [Draft and Published on the page](/docs/content/preview#draft-and-published-on-the-page).
 
@@ -170,6 +171,7 @@ The CLI covers these tasks, but a Console login and a direct app signing key giv
 | Tool | CLI |
 | --- | --- |
 | `whoami` | `vitehub whoami` shows the team of the CLI key, not the last team you opened in the Console. |
+| `list_teams` | `vitehub teams list` shows only the team of the CLI key. The key acts only on that team, so the CLI has no `team` input. |
 | `list_apps` | `vitehub apps list` |
 | `link_app` | `vitehub apps link <url>` |
 | `check_app` | `vitehub apps check <id>` |
@@ -193,9 +195,11 @@ The MCP and the CLI share an operation catalog, but listing an operation is not 
 | Content | `documents.action`, `documents.preview` |
 | Blob | `media.action`, `media.crop` |
 
-**Confirmation.** The CLI requires confirmation for `destructive` operations that make changes. Confirm at the prompt or pass `--yes`. It runs `write` operations such as `kv.set` without a prompt. For MCP changes, use `run_destructive_operation` with `confirm: true`, even for `write` operations. The tool rejects a missing or false `confirm` before it contacts the app. The exceptions are `comments.reply` and `comments.resolve`, which use `run_operation` without confirmation.
+**Confirmation.** The CLI requires confirmation for `destructive` operations that make changes. Confirm at the prompt or pass `--yes`. It runs `write` operations such as `kv.set` without a prompt. For MCP changes, use `run_destructive_operation` with `confirm: true`, even for `write` operations. The tool rejects a missing or false `confirm` before it contacts the app. The exceptions are `comments.reply`, `comments.resolve`, and `content.save`, which use `run_operation` without confirmation. `content.save` writes only the draft and needs `ifDigest` on MCP, so a stale write fails. Visitors keep the published version until `content.publish`, which still needs confirmation, like `content.remove`.
 
-The Console runs each operation with a [signed request](/docs/console/signed-requests), as its UI does, so the app's `console.authorize` gets `via: "console"` and your Console user and decides what the agent may do. The agent's sign-in and the link's key never reach your app or the agent. An operation with `mcp: false` is [hidden from the MCP](#where-the-mcp-and-the-cli-differ). Clients that prompt only for tools marked destructive let agents reply to and resolve comments through `run_operation` without asking. Other changes use `run_destructive_operation`, which is marked destructive. The client decides whether to prompt based on that hint. The agent must ask before passing `confirm: true`: this is the caller's assertion, not proof of consent. The app refuses other changes from signed MCP callers without signed confirmation.
+Saving a draft without confirmation requires an updated app. If a linked app supports signed MCP calls but still requires confirmation for `content.save`, ask the user to approve the save. Only then retry with `run_destructive_operation` and `confirm: true`.
+
+The Console runs each operation with a [signed request](/docs/console/signed-requests), as its UI does, so the app's `console.authorize` gets `via: "console"` and your Console user and decides what the agent may do. The agent's sign-in and the link's key never reach your app or the agent. An operation with `mcp: false` is [hidden from the MCP](#where-the-mcp-and-the-cli-differ). Clients that prompt only for tools marked destructive let agents reply to and resolve comments, and save Content drafts, through `run_operation` without asking. Other changes use `run_destructive_operation`, which is marked destructive. The client decides whether to prompt based on that hint. The agent must ask before passing `confirm: true`: this is the caller's assertion, not proof of consent. The app refuses other changes from signed MCP callers without signed confirmation.
 
 ### Comments that an agent handles
 
