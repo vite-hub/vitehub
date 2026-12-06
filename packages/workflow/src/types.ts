@@ -338,13 +338,25 @@ export interface WorkflowProviderContext<TPayload = unknown> {
 }
 
 /**
- * @internal The place of one run in the count of its Workflow. Both calls are safe to repeat, because a provider can run
- * a step again after a crash. The store frees the place of a run that ended without `release()`.
+ * @internal The place of one run in the count of its Workflow. `acquire` and `release` are safe to repeat, because a
+ * provider can run a step again after a crash. The store frees the place of a run that ended without `release()`.
  */
 export interface WorkflowConcurrencySlots {
   /** Gives the run a place when fewer than `limit` runs hold one. Returns `true` when the run holds a place. */
   acquire: (limit: number) => Promise<boolean>
+  /** Frees the place for other runs. The run keeps a released mark until it ends. */
   release: () => Promise<void>
+  /**
+   * Starts or renews the lease of the code of the run, on each execution of the handler and while it runs. Returns
+   * `false` when the run no longer holds its place, for example because the run was canceled and another run took the
+   * place. A store keeps the place of a canceled run only while the lease runs, because only then can its code still run.
+   * Returns `true` after `release()`, so a run that replays after its release step does not ask for a place again.
+   */
+  enter: () => Promise<boolean>
+  /** Clears the lease of `enter()` when the code of the run stops: it ended, failed, or parked to sleep or wait. */
+  leave: () => Promise<void>
+  /** How long a lease lasts in milliseconds. The handler renews it while it runs. A store without a lease omits it. */
+  lease?: number
 }
 
 /**

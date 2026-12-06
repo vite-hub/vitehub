@@ -328,7 +328,7 @@ Build errors:
 
 ## Storage
 
-Manual runs and Process Runtime runs are recorded as Schedule Runs. Host cron runs the handler without a record.
+Manual runs and Process Runtime runs are recorded as Schedule Runs. Nitro-owned cron wakes on Cloudflare and Vercel also record runs when the app has a Default Database. Other host cron wakes run the handler without a record.
 
 | Store | Configure with | Nuance |
 | --- | --- | --- |

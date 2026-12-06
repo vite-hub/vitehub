@@ -237,14 +237,16 @@ function isPackageInstalled(root: string, name: string): boolean {
   }
 }
 
-async function resolveImageModule(config: ResolvedConfig, root: string, blob: BlobViteRuntimeConfig["blob"], cloudflare: boolean, provider?: "cloudflare" | "vercel"): Promise<ImageModule | undefined> {
+async function resolveImageModule(config: ResolvedConfig, root: string, blob: BlobViteRuntimeConfig["blob"], cloudflare: boolean, provider?: "cloudflare" | "vercel", development = false): Promise<ImageModule | undefined> {
   if (!blob || blob.images === false) return undefined
   const transformer = blob.images?.transformer ?? "auto"
-  if (transformer === "photon") {
+  const workersDefault = transformer === "auto" && (cloudflare || provider === "cloudflare") && !development
+  if (transformer === "photon" || workersDefault) {
     const entry = typeof config.createResolver === "function"
       ? await config.createResolver()("@cf-wasm/photon", resolve(root, generatedNitroBlobPlugin)).catch(() => undefined)
       : isPackageInstalled(root, "@cf-wasm/photon") ? "@cf-wasm/photon" : undefined
     if (entry && !entry.startsWith("__vite-optional-peer-dep:")) return "photon"
+    if (workersDefault) return undefined
     throw blobErrorDiagnostics.BLOB_B0007({ message: "[vitehub] `blob.images.transformer` is \"photon\", but the project cannot resolve @cf-wasm/photon. Install it with: pnpm add @cf-wasm/photon" })
   }
   if (cloudflare || provider === "cloudflare") return undefined
@@ -433,7 +435,7 @@ function isAuthDefinitionPath(file: string, rootDir: string, serverDirs: string[
 
 async function refreshBlobGeneratedFiles(config: ResolvedConfig, root: string, blob: BlobViteRuntimeConfig["blob"], cloudflare: boolean, importBase = blobPackageName, provider?: "cloudflare" | "vercel", authorizeModule?: string, development = false, requestBodyLimit?: number): Promise<void> {
   const runtimeFile = resolve(root, generatedNitroBlobRuntime)
-  const imageModule = await resolveImageModule(config, root, blob, cloudflare, provider)
+  const imageModule = await resolveImageModule(config, root, blob, cloudflare, provider, development)
   await writeFileIfChanged(resolve(root, generatedBlobTypes), renderBlobStoreTypes(blob, importBase))
   if (Reflect.get(config, VITEHUB_PREPARE) !== true) {
     await Promise.all([

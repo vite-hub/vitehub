@@ -12,13 +12,9 @@ export const daemonErrors = /*#__PURE__*/ defineErrors({
       why: ({ message }: { message: string }) => message,
       fix: "Default-export `defineDaemon({ run })` from each file of `server/daemons/` or each `*.daemon.ts` file. `run` is a function. `shutdownTimeout` is a duration such as `\"25s\"`. `memory` is a string literal such as `\"1GB\"` or `\"512MB\"`.",
     },
-    DAEMON_HOST_NOT_YET: {
-      why: ({ host, files }: { host: string, files: string }) => `ViteHub does not write Daemon output for the ${host} host yet. These files define Daemons: ${files}.`,
-      fix: "Deploy the app to the node host, such as with Docker, until ViteHub supports Daemons on this host. `vite dev` runs Daemons on every host.",
-    },
     DAEMON_HOST_UNSUPPORTED: {
       why: ({ host, files }: { host: string, files: string }) => `The ${host} host cannot run a Daemon. It has no process that stays on, and no ViteHub output that keeps one on. These files define Daemons: ${files}.`,
-      fix: "Deploy the app to the node host, such as with Docker, or remove the Daemon files. Cloudflare and Vercel support is planned.",
+      fix: "Deploy the app to the node host, such as with Docker, or to the cloudflare or vercel host, or remove the Daemon files.",
     },
     DAEMON_NOT_FOUND: {
       status: 404,
@@ -48,6 +44,14 @@ export const daemonErrors = /*#__PURE__*/ defineErrors({
       status: 500,
       why: ({ name }: { name: string }) => `ViteHub could not read or write the record of the Daemon ${JSON.stringify(name)}.`,
       fix: "Read `cause` for the Database or file system error. With a Database, check that the server can reach it. Without one, check that the server can write `.vitehub/data/daemons/`.",
+    },
+    DAEMON_VERCEL_CONFIG_STALE: {
+      why: ({ files }: { files: string }) => `Vercel builds and runs the Daemons from the \`daemons\` of vercel.json and from Dockerfile.vitehub. These files do not match the Daemons of the app: ${files}.`,
+      fix: "Run `vitehub prepare` and commit vercel.json, Dockerfile.vitehub, and Dockerfile.vitehub.dockerignore. If `vitehub()` sets no `host`, run `VITEHUB_HOST=vercel vitehub prepare`.",
+    },
+    DAEMON_VERCEL_DATABASE_REQUIRED: {
+      why: ({ files }: { files: string }) => `On Vercel, a Daemon runs in its own container and the app runs in Functions. They share the Daemon records and Leases only through a Database. These files define Daemons: ${files}.`,
+      fix: "Add a Database that every container reaches: `server/databases/default.ts` with `dialect: 'postgresql'` and `connection: { url: process.env.DATABASE_URL }`, or a remote libSQL in `TURSO_DATABASE_URL`. A local SQLite file is not shared. See https://vitehub.dev/docs/database/postgres.",
     },
   },
 })
