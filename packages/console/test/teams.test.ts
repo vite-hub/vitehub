@@ -12,6 +12,7 @@ const state = vi.hoisted(() => ({ db: undefined as unknown, checkAuthMember: vi.
 vi.mock("vite-hub/database", () => ({ useDatabase: () => ({ db: state.db }) }))
 vi.mock("vite-hub/auth/server", () => ({
   checkAuthMember: state.checkAuthMember,
+  withAnonymousAuthorization: () => async () => new Response(null, { status: 401 }),
   withAuthorization: (_required: boolean, handler: (request: Request, authorization: unknown) => Promise<Response>) => async (request: Request) => {
     const user = request.headers.get("x-test-user")
     if (!user) return Response.json({ message: "Unauthorized." }, { status: 401 })
@@ -22,6 +23,7 @@ vi.mock("vite-hub/auth/server", () => ({
 const { createConsoleApiKey } = await import("../src/api-keys.ts")
 const { createConsoleProjectStore } = await import("../src/projects.ts")
 const { default: runOperation } = await import("../server/api/operations/[name].post.ts")
+const { default: readAccount } = await import("../server/api/account.get.ts")
 
 const consoleSecret = "c".repeat(64)
 const clients: ReturnType<typeof createClient>[] = []
@@ -64,6 +66,15 @@ async function send(name: string, body: unknown, headers: Record<string, string>
   return { json: await response.json() as { code?: string, ok: boolean, value?: Record<string, unknown> }, status: response.status }
 }
 
+async function expectSessionOn(client: ReturnType<typeof createClient>, id: string, user: string, team: string) {
+  const [persisted] = (await client.execute({ sql: "select active_organization_id from session where id = ?", args: [id] })).rows
+  expect(persisted?.active_organization_id).toBe(team)
+  const headers = { "x-test-team": String(persisted?.active_organization_id), "x-test-user": user }
+  const account = await readAccount.fetch(new Request("https://console.test/api/account", { headers }))
+  expect(await account.json()).toMatchObject({ teamId: team })
+  expect(await send("apps.list", {}, headers)).toMatchObject({ status: 200, json: { value: { team: { id: team } } } })
+}
+
 const slugs = async (client: ReturnType<typeof createClient>) => (await client.execute("select slug from organization order by slug")).rows.map(row => String(row.slug))
 
 describe("teams.create", () => {
@@ -82,6 +93,13 @@ describe("teams.create", () => {
     const made = await send("teams.create", { logoUrl: "https://github.com/vite-hub.png", name: "Docs Team!" }, asUser("outside"))
     expect(made.json.value).toMatchObject({ team: { logo: "https://github.com/vite-hub.png", slug: expect.stringMatching(/^docs-team-[0-9a-f]{6}$/u) } })
     expect((await slugs(client)).length).toBe(3)
+  })
+
+  it.each(["Personal", "Personal Studio"])("does not reserve the generated slug for %s", async (name) => {
+    await setup()
+    const made = await send("teams.create", { name }, asUser("outside"))
+    expect(made.status).toBe(200)
+    expect(made.json.value).toMatchObject({ team: { slug: expect.stringMatching(/^team-personal(?:-studio)?-[0-9a-f]{6}$/u) } })
   })
 
   it("refuses a taken slug, a personal slug, a logo that is not https, and an empty name", async () => {
@@ -166,11 +184,16 @@ describe("teams.delete", () => {
 
   it("refuses while the team has linked apps, and deletes it after they are unlinked", async () => {
     const { client, db } = await setup()
+    const now = Date.now()
+    await client.execute({ sql: "insert into session (id, expires_at, token, updated_at, user_id, active_organization_id) values ('s1', ?, 's1', ?, 'u-owner', 't1')", args: [now + 1e6, now] })
+    await createConsoleApiKey(db, { accountWide: true, name: "vitehub CLI", teamId: "t1", userId: "u-owner" })
     const store = createConsoleProjectStore(db, consoleSecret, "t1")
     const app = (await store.create({ createdBy: "u-owner", url: "https://docs.example.com" }))!
     const refused = await send("teams.delete", { confirm: true, team: "t1" }, asUser("owner"))
     expect(refused).toMatchObject({ json: { code: "CONSOLE_TEAM_HAS_APPS" }, status: 409 })
     expect(await slugs(client)).toEqual(["acme", "beta"])
+    expect((await client.execute("select team_id from console_api_keys")).rows.map(row => row.team_id)).toEqual(["t1"])
+    expect((await client.execute("select active_organization_id from session")).rows.map(row => row.active_organization_id)).toEqual(["t1"])
     expect(await store.remove(app.id)).toBe(true)
     expect((await send("teams.delete", { confirm: true, team: "t1" }, asUser("owner"))).status).toBe(200)
   })
@@ -224,14 +247,15 @@ describe("teams.delete", () => {
     expect(await slugs(client)).toEqual(["acme", "beta", "personal-u-owner"])
   })
 
-  it("clears the team of the sessions that opened it", async () => {
+  it("moves affected sessions to another team or clears them if none remains", async () => {
     const { client } = await setup()
     const now = Date.now()
     for (const [id, user, team] of [["s1", "u-owner", "t1"], ["s2", "u-admin", "t1"], ["s3", "u-owner", "t2"]]) {
       await client.execute({ sql: "insert into session (id, expires_at, token, updated_at, user_id, active_organization_id) values (?, ?, ?, ?, ?, ?)", args: [id!, now + 1e6, id!, now, user!, team!] })
     }
     expect((await send("teams.delete", { confirm: true, team: "t1" }, asUser("owner"))).status).toBe(200)
-    expect((await client.execute("select id, active_organization_id from session order by id")).rows.map(row => [String(row.id), row.active_organization_id])).toEqual([["s1", null], ["s2", null], ["s3", "t2"]])
+    expect((await client.execute("select id, active_organization_id from session order by id")).rows.map(row => [String(row.id), row.active_organization_id])).toEqual([["s1", "t2"], ["s2", null], ["s3", "t2"]])
+    await expectSessionOn(client, "s1", "u-owner", "t2")
   })
 })
 
@@ -248,14 +272,16 @@ describe("teams.leave", () => {
     expect((await send("teams.leave", { confirm: true, team: "t1" }, asUser("member"))).status).toBe(403)
   })
 
-  it("clears the team of the sessions of the person who left, and keeps the others", async () => {
+  it("moves only the departing person's sessions that were on the team", async () => {
     const { client } = await setup()
     const now = Date.now()
-    for (const [id, user] of [["s1", "u-member"], ["s2", "u-admin"]]) {
-      await client.execute({ sql: "insert into session (id, expires_at, token, updated_at, user_id, active_organization_id) values (?, ?, ?, ?, ?, 't1')", args: [id!, now + 1e6, id!, now, user!] })
+    await client.execute({ sql: "insert into member (id, organization_id, user_id, role, created_at) values ('m6', 't2', 'u-member', 'member', ?)", args: [now] })
+    for (const [id, user, team] of [["s1", "u-member", "t1"], ["s2", "u-admin", "t1"], ["s3", "u-member", "t2"]]) {
+      await client.execute({ sql: "insert into session (id, expires_at, token, updated_at, user_id, active_organization_id) values (?, ?, ?, ?, ?, ?)", args: [id!, now + 1e6, id!, now, user!, team!] })
     }
     expect((await send("teams.leave", { confirm: true, team: "t1" }, asUser("member"))).status).toBe(200)
-    expect((await client.execute("select id, active_organization_id from session order by id")).rows.map(row => [String(row.id), row.active_organization_id])).toEqual([["s1", null], ["s2", "t1"]])
+    expect((await client.execute("select id, active_organization_id from session order by id")).rows.map(row => [String(row.id), row.active_organization_id])).toEqual([["s1", "t2"], ["s2", "t1"], ["s3", "t2"]])
+    await expectSessionOn(client, "s1", "u-member", "t2")
   })
 
   it("lets an owner leave when another owner stays", async () => {
@@ -263,6 +289,16 @@ describe("teams.leave", () => {
     await client.execute("update member set role = 'owner' where id = 'm2'")
     expect((await send("teams.leave", { confirm: true, team: "t1" }, asUser("owner"))).status).toBe(200)
     expect((await send("teams.leave", { confirm: true, team: "t1" }, asUser("outside"))).status).toBe(403)
+    expect((await client.execute("select id from member where organization_id = 't1' and role like '%owner%'")).rows).toHaveLength(1)
+  })
+
+  it("keeps one owner when both owners try to leave concurrently", async () => {
+    const { client } = await setup()
+    await client.execute("update member set role = 'admin, owner' where id = 'm2'")
+    const input = { confirm: true, team: "t1" }
+    const results = await Promise.all([send("teams.leave", input, asUser("owner")), send("teams.leave", input, asUser("admin"))])
+    expect(results.map(result => result.status).sort()).toEqual([200, 409])
+    expect(results.find(result => result.status === 409)?.json.code).toBe("CONSOLE_TEAM_LAST_OWNER")
     expect((await client.execute("select id from member where organization_id = 't1' and role like '%owner%'")).rows).toHaveLength(1)
   })
 
