@@ -13,6 +13,17 @@ import type { HistoryFileIndex } from "./history-schema-postgres.ts"
 const { workspaceHistoryWorkspaces: workspaces, workspaceHistoryRefs: refs, workspaceHistoryRevisions: revisions, workspaceHistoryObjects: objects, workspaceHistoryMetadata: metadata } = workspaceHistorySchema
 const crossRef = alias(refs, "cross_ref")
 const { fileIndex: _fileIndex, ...revisionColumns } = getColumns(revisions)
+const revisionSummaryColumns = {
+  id: revisions.id,
+  ref: revisions.ref,
+  parentId: revisions.parentId,
+  sequence: revisions.sequence,
+  createdAt: revisions.createdAt,
+  message: revisions.message,
+  metadata: revisions.metadata,
+  files: revisions.files,
+  bytes: revisions.bytes,
+}
 
 /** A Postgres Drizzle database with the tables of `workspaceHistorySchema` from `@vite-hub/workspace/blob-database/postgres`. */
 export type PostgresHistoryDatabase = PgAsyncDatabase<PgQueryResultHKT, AnyRelations>
@@ -86,22 +97,36 @@ export function postgresHistoryIndex(db: PostgresHistoryDatabase): HistoryIndex 
       return row
     },
 
+    async head(workspace, ref) {
+      const [row] = await db.select({ head: refs.head, revision: revisionSummaryColumns }).from(refs)
+        .leftJoin(revisions, and(
+          eq(revisions.workspace, refs.workspace),
+          eq(revisions.id, refs.head),
+          eq(revisions.committed, true),
+        ))
+        .where(and(eq(refs.workspace, workspace), eq(refs.ref, ref), active(workspace)))
+      return row
+    },
+
     async heads(workspace) {
-      const heads = await db.select({ ref: refs.ref, head: refs.head }).from(refs)
+      return await db.select({ ref: sql<string>`${refs.ref}`.as("ref_name"), revision: revisionSummaryColumns }).from(refs)
+        .innerJoin(revisions, and(
+          eq(revisions.workspace, refs.workspace),
+          eq(revisions.id, refs.head),
+          eq(revisions.committed, true),
+        ))
         .where(and(eq(refs.workspace, workspace), isNotNull(refs.head), active(workspace)))
-      if (!heads.length) return []
-      const rows = await db.select(revisionColumns).from(revisions).where(and(
-        eq(revisions.workspace, workspace), eq(revisions.committed, true), sql`${revisions.id} in ${textValues(heads.map(row => row.head!))}`, active(workspace),
-      ))
-      const byId = new Map(rows.map(row => [row.id, row]))
-      return heads.flatMap(({ ref, head }) => {
-        const revision = byId.get(head!)
-        return revision ? [{ ref, revision }] : []
-      })
     },
 
     async revision(workspace, id) {
       const [row] = await db.select(revisionColumns).from(revisions).where(and(
+        eq(revisions.workspace, workspace), eq(revisions.id, id), eq(revisions.committed, true), active(workspace),
+      ))
+      return row
+    },
+
+    async revisionSummary(workspace, id) {
+      const [row] = await db.select(revisionSummaryColumns).from(revisions).where(and(
         eq(revisions.workspace, workspace), eq(revisions.id, id), eq(revisions.committed, true), active(workspace),
       ))
       return row
@@ -129,7 +154,7 @@ export function postgresHistoryIndex(db: PostgresHistoryDatabase): HistoryIndex 
           where ${inPath(sql`previous_file.key`)} and not (${revisions.fileIndex} ? previous_file.key)
         )
       )`
-      return await db.select(revisionColumns).from(revisions).where(and(
+      return await db.select(revisionSummaryColumns).from(revisions).where(and(
         eq(revisions.workspace, workspace), eq(revisions.ref, ref), eq(revisions.committed, true),
         before === undefined ? undefined : lt(revisions.sequence, before),
         pathFilter,
