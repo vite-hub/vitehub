@@ -66,7 +66,7 @@ async function move(): Promise<void> {
           <ConsoleSelect v-model="target" :items="targets" :disabled="busy || !targets.length" placeholder="Choose a team" size="md" class="w-full" content-align="start" />
         </label>
         <p v-if="!targets.length && !problem" class="text-xs text-muted">You need to be an owner or admin of another team to move the app there.</p>
-        <p v-if="problem" role="alert" class="text-[13px] text-error">{{ problem }}</p>
+        <p v-if="problem" role="alert" class="text-sm text-error">{{ problem }}</p>
       </div>
     </template>
     <template #footer>
