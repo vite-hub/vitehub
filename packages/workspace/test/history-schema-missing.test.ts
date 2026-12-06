@@ -29,5 +29,8 @@ describe("Blob + Database Store on SQLite without the history migration", () => 
       code: "WORKSPACE_HISTORY_SCHEMA_MISSING",
       fix: expect.stringContaining("vitehub database generate"),
     })
+    await expect(store.history.head()).rejects.toMatchObject({
+      fix: expect.not.stringMatching(/add (it|the schema) to its Definition/i),
+    })
   })
 })

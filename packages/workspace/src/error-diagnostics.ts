@@ -144,7 +144,7 @@ export const workspaceErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     WORKSPACE_HISTORY_SCHEMA_MISSING: {
       why: "The Database for this Workspace is missing its history tables. No migration creates them yet.",
-      fix: "Apply the migrations for `workspaceHistorySchema` (`vite-hub/workspace/blob-database/postgres` for Postgres). For a ViteHub Database, add the schema to its Definition, run `vitehub database generate` and `vitehub database migrate`, then start the dev server again. With PGlite, stop the dev server before running `vitehub database migrate` and start it again afterward, because only one process can open the local PGlite folder at a time.",
+      fix: "Run `vitehub database generate`, then start the dev server again. If a generated migration folder has a `snapshot.json` but no `migration.sql`, restore the original `migration.sql` from version control. If neither your Database Definition nor a plugin such as CMS supplies `workspaceHistorySchema`, add it from `vite-hub/workspace/blob-database/postgres` for Postgres first. With PGlite, stop the dev server before running `vitehub database migrate` and start it again afterward, because only one process can open the local PGlite folder at a time.",
     },
     // Registry errors. The generated Workspace registry loads each Definition module when the app first uses it.
     WORKSPACE_REGISTRY_LOAD_FAILED: {

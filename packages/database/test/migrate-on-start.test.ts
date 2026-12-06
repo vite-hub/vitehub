@@ -31,6 +31,19 @@ import type { D1Query } from "../src/internal/d1-ledger.ts"
 import type { PostgresMigrationSql, ShippedMigrations } from "../src/runtime/migrate-on-start.ts"
 import type { DatabaseNuxtIntegrationOptions, ResolvedDBViteConfig, ResolvedDrizzleDatabaseConfig } from "../src/types.ts"
 
+const dev = vi.hoisted(() => ({ checks: [] as Promise<void>[] }))
+vi.mock("../src/internal/contributed-tables-check.ts", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../src/internal/contributed-tables-check.ts")>()
+  return {
+    ...original,
+    warnContributedTablesNotGenerated: (...args: Parameters<typeof original.warnContributedTablesNotGenerated>) => {
+      const check = original.warnContributedTablesNotGenerated(...args)
+      dev.checks.push(check)
+      return check
+    },
+  }
+})
+
 const execFileAsync = promisify(execFile)
 const packageRoot = fileURLToPath(new URL("..", import.meta.url))
 const roots: string[] = []
@@ -535,15 +548,20 @@ describe("database.migrateOnStart", () => {
       return logger
     }
 
+    dev.checks.length = 0
     const missing = await start()
-    await vi.waitFor(() => expect(missing.warn).toHaveBeenCalledTimes(1))
+    await vi.waitFor(() => expect(dev.checks).toHaveLength(1))
+    await dev.checks[0]
+    expect(missing.warn).toHaveBeenCalledTimes(1)
     expect(missing.warn.mock.calls[0]?.[0]).toContain('the table "users"')
     expect(missing.warn.mock.calls[0]?.[0]).toContain("vitehub database generate")
     expect(missing.error).not.toHaveBeenCalled()
 
     await writeMigrations(root, [init])
     const generated = await start()
-    await new Promise(done => setTimeout(done, 500))
+    await vi.waitFor(() => expect(dev.checks).toHaveLength(2))
+    await dev.checks[1]
+    expect(generated.warn).not.toHaveBeenCalled()
     expect(generated.warn).not.toHaveBeenCalled()
     expect(generated.error).not.toHaveBeenCalled()
   })

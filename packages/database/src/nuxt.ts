@@ -114,6 +114,12 @@ interface ResolvedDatabaseNuxtD1Options {
   viteOptions: DatabaseOptions
 }
 
+function stringAliases(alias: unknown): Record<string, string> | undefined {
+  return isRecord(alias)
+    ? Object.fromEntries(Object.entries(alias).filter((entry): entry is [string, string] => String(entry[1]) === entry[1]))
+    : undefined
+}
+
 export function hubDatabase(options: DatabaseNuxtIntegrationOptions = {}): DatabaseNuxtModule {
   // SAFETY: This callback receives both required module metadata methods below before it is returned to Nuxt.
   const module = async function viteHubDatabaseNuxtModule(inlineOptions, nuxt) {
@@ -214,7 +220,7 @@ export function hubDatabase(options: DatabaseNuxtIntegrationOptions = {}): Datab
           }
           if (runtime && !warnedContributedTables) {
             warnedContributedTables = true
-            await warnContributedTablesNotGenerated(runtime, message => console.warn(message), { alias: nuxtOptions.alias })
+            await warnContributedTablesNotGenerated(runtime, message => console.warn(message), { alias: stringAliases(localNitroConfig.alias) })
           }
           const migrateOnStart = resolveMigrateOnStart(resolvedOptions)
           const ownRegistry = isRecord(localNitroConfig.alias) && localNitroConfig.alias[databaseRegistryImport] === resolve(generatedRoot, generatedNitroLocalDatabaseRuntime)
@@ -521,9 +527,7 @@ async function installNitroLocalDatabaseRuntime(
   if (customRegistry) return runtime
 
   const tableNameOptions = {
-    alias: isRecord(config.alias)
-      ? Object.fromEntries(Object.entries(config.alias).filter((entry): entry is [string, string] => String(entry[1]) === entry[1]))
-      : undefined,
+    alias: stringAliases(config.alias),
     onFallback: (message: string) => console.warn(message),
   }
   const loadedContributionsByDatabase = new Map<string, Set<CollectedDatabaseContribution>>()
