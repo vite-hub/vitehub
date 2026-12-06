@@ -4,10 +4,12 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { createNitro, prepare, prerender } from "nitro/builder"
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
+import { vercelDaemonEntries } from "../src/vercel.ts"
 import { discoverDaemons, hubDaemon, readDaemonOptions } from "../src/vite.ts"
 
+import type { ViteHubCliContext } from "@vite-hub/internal/cli"
 import type { ConfigEnv, UserConfig } from "vite"
 
 let root: string
@@ -17,6 +19,8 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
+  vi.unstubAllEnvs()
+  vi.restoreAllMocks()
   await rm(root, { force: true, recursive: true })
 })
 
@@ -108,7 +112,6 @@ describe("hubDaemon", () => {
     ["netlify", "DAEMON_HOST_UNSUPPORTED"],
     ["deno-server", "DAEMON_HOST_UNSUPPORTED"],
     ["cloudflare-module", "DAEMON_HOST_NOT_YET"],
-    ["vercel", "DAEMON_HOST_NOT_YET"],
   ])("fails the %s build with %s", async (preset, code) => {
     await file("server/daemons/reader.ts")
     await expect(configure({ root, nitro: { preset } } as UserConfig)).rejects.toMatchObject({ code })
@@ -118,5 +121,147 @@ describe("hubDaemon", () => {
     await file("server/daemons/reader.ts")
     await expect(configure({ root, nitro: { preset: "node-server" } } as UserConfig)).resolves.toBeDefined()
     await expect(configure({ root, nitro: { preset: "vercel" } } as UserConfig, "serve")).resolves.toBeDefined()
+  })
+})
+
+describe("Vercel", () => {
+  const vercel = { preset: "vercel" }
+
+  async function prepareFiles(plugin: ReturnType<typeof hubDaemon>) {
+    const out: string[] = []
+    const feature = plugin.vitehub.cli.namespaces?.[0]?.features[0]
+    const context = { cwd: root, rootDir: root, stdout: { write: (chunk: string) => out.push(chunk) } }
+    const code = await feature?.run([], context as unknown as ViteHubCliContext)
+    return { code, out: out.join("") }
+  }
+
+  afterEach(() => {
+    vi.unstubAllEnvs()
+    vi.restoreAllMocks()
+  })
+
+  it("maps each Daemon to one instance, the smallest Vercel memory, and its shutdownTimeout plus 5 seconds", () => {
+    expect(vercelDaemonEntries([{ name: "feeds/poller", memory: "1536MB", shutdownTimeout: "40s" }, { name: "reader" }], "fra1")).toEqual({
+      "feeds-poller": { root: "./", entrypoint: "Dockerfile.vitehub#feeds-poller", instances: { fra1: 1 }, resources: { requests: { memory: "2Gi" } }, terminationGracePeriodSeconds: 45 },
+      "reader": { root: "./", entrypoint: "Dockerfile.vitehub#reader", instances: { fra1: 1 }, resources: { requests: { memory: "1Gi" } }, terminationGracePeriodSeconds: 30 },
+    })
+    expect(() => vercelDaemonEntries([{ name: "big", memory: "16GB" }], "iad1")).toThrow(expect.objectContaining({ code: "DAEMON_DEFINITION_INVALID" }))
+    expect(() => vercelDaemonEntries([{ name: "a/b" }, { name: "a-b" }], "iad1")).toThrow(expect.objectContaining({ code: "DAEMON_DEFINITION_INVALID" }))
+  })
+
+  it("fails the build without a Database", async () => {
+    await file("server/daemons/reader.ts")
+    await expect(configure({ root, nitro: vercel } as UserConfig)).rejects.toMatchObject({ code: "DAEMON_VERCEL_DATABASE_REQUIRED" })
+  })
+
+  it.each(["worker1", "a".repeat(65), "vitehub-build"])("rejects the invalid or reserved stage name %s", (name) => {
+    expect(() => vercelDaemonEntries([{ name }], "iad1")).toThrow(expect.objectContaining({ code: "DAEMON_DEFINITION_INVALID" }))
+  })
+
+  it("rejects shutdown grace above 3600 seconds", () => {
+    expect(vercelDaemonEntries([{ name: "reader", shutdownTimeout: "3595s" }], "iad1").reader?.terminationGracePeriodSeconds).toBe(3600)
+    expect(() => vercelDaemonEntries([{ name: "reader", shutdownTimeout: "1h" }], "iad1")).toThrow(expect.objectContaining({ why: expect.stringContaining("3600 seconds") }))
+  })
+
+  it.each([
+    { existing: "a-b", entrypoint: "Dockerfile" },
+    { existing: "a--b", entrypoint: "Dockerfile" },
+    { existing: "a-b", entrypoint: "Dockerfile.vitehub#a-b", root: "./worker" },
+    { existing: "a-b", entrypoint: "Dockerfile.vitehub#custom", root: "./" },
+  ])("preserves unmanaged Daemons when $existing at $entrypoint collides", async ({ existing, ...entry }) => {
+    await file("server/daemons/a/b.ts")
+    const config = JSON.stringify({ daemons: { [existing]: entry } })
+    await file("vercel.json", config)
+    const plugin = await configure({ root, nitro: vercel } as UserConfig, "serve")
+    await expect(prepareFiles(plugin)).rejects.toMatchObject({ why: expect.stringContaining(JSON.stringify(existing)) })
+    expect(await readFile(join(root, "vercel.json"), "utf8")).toBe(config)
+    expect(existsSync(join(root, "Dockerfile.vitehub"))).toBe(false)
+  })
+
+  it("rejects the Bun runtime Nitro resolves before building the bundle", async () => {
+    await file("server/daemons/reader.ts")
+    await file("vercel.json", JSON.stringify({ bunVersion: "1.x" }))
+    const options = { database: true }
+    await prepareFiles(await configure({ root, nitro: vercel } as UserConfig, "serve", options))
+    const config = { root, nitro: { ...vercel, rootDir: root } }
+    await configure(config, "build", options)
+    const nitro = await createNitro(config.nitro)
+    try {
+      await nitro.hooks.callHook("build:before", nitro)
+      await expect(nitro.hooks.callHook("build:config", nitro, { builder: "vite", rollup: {} })).rejects.toMatchObject({ why: expect.stringContaining("bun1.x") })
+    }
+    finally {
+      await nitro.close()
+    }
+  })
+
+  it("fails the build until `vitehub prepare` writes vercel.json and the Dockerfile", async () => {
+    await file("server/daemons/reader.ts", "export default defineDaemon({ memory: \"512MB\", shutdownTimeout: \"40s\", run() {} })\n")
+    await file("pnpm-lock.yaml", "")
+    await file("vercel.json", `${JSON.stringify({ regions: ["fra1"], daemons: { mine: { root: "./worker", entrypoint: "Dockerfile" } } })}\n`)
+    await expect(configure({ root, nitro: vercel } as UserConfig, "build", { database: true })).rejects.toMatchObject({ code: "DAEMON_VERCEL_CONFIG_STALE", why: expect.stringContaining("vercel.json, Dockerfile.vitehub") })
+
+    const config: UserConfig & { nitro?: { plugins?: string[] } } = { root, nitro: vercel } as UserConfig
+    const options = { database: true, vercelBuildArgs: () => ["PUBLIC_TITLE"] }
+    const plugin = await configure(config, "serve", options)
+    expect(await prepareFiles(plugin)).toEqual({ code: 0, out: "prepare: wrote vercel.json, Dockerfile.vitehub, Dockerfile.vitehub.dockerignore. Commit them.\n" })
+    expect(JSON.parse(await readFile(join(root, "vercel.json"), "utf8"))).toEqual({
+      $schema: "https://openapi.vercel.sh/vercel.json",
+      regions: ["fra1"],
+      daemons: {
+        mine: { root: "./worker", entrypoint: "Dockerfile" },
+        reader: { root: "./", entrypoint: "Dockerfile.vitehub#reader", instances: { fra1: 1 }, resources: { requests: { memory: "1Gi" } }, terminationGracePeriodSeconds: 45 },
+      },
+    })
+    expect(await readFile(join(root, "Dockerfile.vitehub"), "utf8")).toBe([
+      "# Generated by `vitehub prepare`. Vercel builds one image for each Daemon in vercel.json from a stage of this file.",
+      "# Run `vitehub prepare` again after you add, remove, or change a Daemon, and commit this file and vercel.json.",
+      "FROM node:24-slim AS vitehub-build",
+      "WORKDIR /app",
+      "COPY . .",
+      "RUN corepack enable && pnpm install --frozen-lockfile",
+      "ARG PUBLIC_TITLE",
+      "RUN VITEHUB_HOST=vercel pnpm run build",
+      "",
+      "FROM node:24-slim AS vitehub-daemon",
+      "# Vercel adds its certificate authority to this bundle, which fetch needs to reach a service binding.",
+      "RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*",
+      "WORKDIR /app",
+      "COPY --from=vitehub-build /app/.vercel/output/functions/__server.func server/",
+      "USER node",
+      "ENV NODE_ENV=production",
+      "STOPSIGNAL SIGTERM",
+      "CMD [\"node\",\"server/index.mjs\"]",
+      "",
+      "FROM vitehub-daemon AS reader",
+      "ENV VITEHUB_DAEMON=\"reader\"",
+      "",
+    ].join("\n"))
+    expect(await readFile(join(root, "Dockerfile.vitehub.dockerignore"), "utf8")).toContain("**/node_modules")
+    expect(await prepareFiles(plugin)).toEqual({ code: 0, out: "prepare: vercel.json and Dockerfile.vitehub are up to date.\n" })
+    expect(plugin.vitehub.inspect()?.providerOutput?.map(entry => entry.path)).toEqual([join(root, "vercel.json"), join(root, "Dockerfile.vitehub")])
+
+    const built: UserConfig & { nitro?: { plugins?: string[] } } = { root, nitro: vercel } as UserConfig
+    await configure(built, "build", options)
+    expect(readFileSync(join(root, ".vitehub/nitro/daemon/plugin.mjs"), "utf8")).toContain("startVercelDaemons(nitroApp, {")
+
+    await file("server/daemons/feeds/poller.ts")
+    await expect(configure({ root, nitro: vercel } as UserConfig, "build", options)).rejects.toMatchObject({ code: "DAEMON_VERCEL_CONFIG_STALE" })
+  })
+
+  it("warns and builds a preview deployment, which runs no Daemon", async () => {
+    await file("server/daemons/reader.ts")
+    vi.stubEnv("VERCEL_ENV", "preview")
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    await expect(configure({ root, nitro: vercel } as UserConfig, "build", { database: true })).resolves.toBeDefined()
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("Vercel runs Daemons only on production deployments"))
+  })
+
+  it("prepares no files for the node host", async () => {
+    await file("server/daemons/reader.ts")
+    const plugin = await configure({ root }, "serve")
+    expect(await prepareFiles(plugin)).toEqual({ code: 0, out: "prepare: the node host needs no prepared files.\n" })
+    expect(existsSync(join(root, "vercel.json"))).toBe(false)
+    expect(plugin.vitehub.inspect()?.providerOutput).toEqual([])
   })
 })

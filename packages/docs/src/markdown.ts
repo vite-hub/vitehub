@@ -34,7 +34,7 @@ export interface DocsDocument {
 
 export interface DocsParserOptions {
   /**
-   * comark-ui's preset options, merged over the built-in ones: `{ typeset: false, chips: false, diagrams: false,
+   * comark-ui's preset options, merged over the built-in ones: `{ typeset: false, chips: false,
    * badge: { download: false } }`. Such as `{ chips: true }` or `{ github: { references: { repo: "owner/name" } } }`.
    * `diagrams: true` draws D2, PlantUML, and Graphviz fences through kroki.io, which receives their source. Set
    * `diagrams: { server }` to use your own Kroki server.
@@ -59,7 +59,7 @@ const languages = [css, diff, html, markdownLanguage, mdc]
 const themes = { light: githubLight, dark: githubDark }
 
 function docsBlocks(options: PresetOptions = {}) {
-  const merged = defu(options, { typeset: false, chips: false, diagrams: false, badge: { download: false } }) as PresetOptions
+  const merged = defu(options, { typeset: false, chips: false, badge: { download: false } }) as PresetOptions
   if (merged.diagrams === false) merged.diagrams = { draw: false }
   const vue = new Map(comarkUi(merged).plugins.map(plugin => [plugin.name, plugin]))
   return comarkUiHtml(merged).plugins.map(plugin => vue.get(plugin.name) ?? plugin)
