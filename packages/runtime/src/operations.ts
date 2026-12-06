@@ -4,6 +4,7 @@
  */
 export { defineOperation } from "@vite-hub/internal/operation-definition"
 export type {
+  AppOperationDefinition,
   OperationAccess,
   OperationActor,
   OperationContext,

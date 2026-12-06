@@ -104,6 +104,10 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ file, resources }: { file: string, resources: string }) => `${file} lacks ${resources}. ViteHub generates these resources for this build, and the Worker fails when code first reads a missing one.`,
       fix: "Check the project Wrangler config and any Nitro hook or module that edits `cloudflare.wrangler` for a step that drops or renames the entry, and remove that step. Run `vitehub inspect resources` to list the resources and their names.",
     },
+    VITE_HUB_CONFIG_FILE_INVALID: {
+      why: ({ file, why }: { file: string, why: string }) => `ViteHub cannot use ${file} because ${why}`,
+      fix: "Make the file export its options as the default export, such as `export default defineVitehubConfig({ kv: true })` with `defineVitehubConfig` from `vite-hub`. Fix the error that the file throws, or delete the file and pass the options to `vitehub()` or `vitehub:` in nuxt.config.ts.",
+    },
     VITE_HUB_DATABASE_PLUGIN_CONFLICT: {
       why: "The Vite config has `vitehub()` and a separate `hubDatabase()` plugin. Database has one owner: the Database that `vitehub()` turns on is the one that the Console, the `databases.*` operations, `vitehub database`, and the integrations that use Database see.",
       fix: "Remove `hubDatabase()` from the Vite plugins. Pass its options as `vitehub({ database: { ... } })`. If you have no options to move, set `database: true` to turn Database on explicitly, for example for a Definition in `src/database.ts`. A Definition in `server/databases/` turns Database on when `database` is unset.",

@@ -258,7 +258,7 @@ Vercel, Netlify, and Deno do not supply a scheduled timestamp to these entries. 
 
 Start a manual run in one of these ways:
 
-- On the dev server: `vitehub schedule run daily-report`. The name is the file name. It supports `--json`. Add `--at 2026-01-31T23:59:00Z` to run as if the cron fired then; the handler gets it as `scheduledAt`.
+- On the dev server: `vitehub schedule run daily-report`. The name is the file name. It supports `--json`. There is no default CLI deadline for the app request, but transport and host limits still apply. Add `--timeout <ms>` to set a CLI deadline. Add `--at 2026-01-31T23:59:00Z` to run as if the cron fired then; the handler gets it as `scheduledAt`.
 - On a deployment: `vitehub schedule run daily-report --url https://app.example.com`.
 - From CI: `--url` [signs the call](/docs/console/signed-requests) with `VITEHUB_CONSOLE_PRIVATE_KEY_<NAME>` when it is set.
 - From the Console.
