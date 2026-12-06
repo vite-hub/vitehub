@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { closeViteHubPagePill, mountViteHubPagePill, readViteHubPageDock, storedViteHubPageDock, viteHubPageSvgIcon, viteHubPageWindowRoom } from "../src/runtime/page-pill.ts"
+import { closeViteHubPagePill, mountViteHubPagePill, noteViteHubPagePill, readViteHubPageDock, storedViteHubPageDock, viteHubPageSvgIcon, viteHubPageWindowRoom } from "../src/runtime/page-pill.ts"
 
 import type { ViteHubPagePillOptions, ViteHubPagePillPlace } from "../src/runtime/page-pill.ts"
 
@@ -47,6 +47,20 @@ it("marks the pill as folding until the shape rests, so the hexagon's ring shows
 })
 
 describe("mountViteHubPagePill", () => {
+  it("marks a notice with a dot and names it on the mark, open and collapsed", () => {
+    const { element, mark } = mount()
+    expect(element.shadowRoot!.querySelector(".notice")).not.toBeNull()
+    noteViteHubPagePill(element, "This page shows a draft")
+    expect(element.getAttribute("notice")).toBe("This page shows a draft")
+    expect([mark.getAttribute("aria-label"), mark.title]).toEqual(["Hide review tools. This page shows a draft", "Hide review tools. This page shows a draft. Drag to move."])
+    mark.click()
+    expect(element.hasAttribute("collapsed")).toBe(true)
+    expect(mark.getAttribute("aria-label")).toBe("Show review tools. This page shows a draft")
+    noteViteHubPagePill(element, undefined)
+    expect(element.hasAttribute("notice")).toBe(false)
+    expect([mark.getAttribute("aria-label"), mark.title]).toEqual(["Show review tools", "Show review tools. Drag to move."])
+  })
+
   it("does not mount or observe when its signal is already aborted", () => {
     const controller = new AbortController()
     controller.abort()

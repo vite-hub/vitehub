@@ -85,6 +85,7 @@ export interface ConsoleDocument {
   conflict?: ConsoleDocumentConflict
   data: Record<string, unknown>
   digest: string
+  draftSharePath?: string
   /** The requested locale has no translation yet, so this is the source locale version. Save the translation with `ifDigest: null`. */
   fallback?: true
   id: string

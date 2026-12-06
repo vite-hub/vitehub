@@ -14,6 +14,7 @@ import { queueErrorDiagnostics } from "../error-diagnostics.ts"
 
 import type { Duration } from "@vite-hub/runtime"
 import type { QueueRetryPolicy } from "../internal/retries.ts"
+import type { QueueRetryLater } from "../internal/retry-later.ts"
 import type { LocalQueueClient, LocalQueueDeliveryRules, LocalQueueJob, LocalQueueRules, LocalQueueStatus, QueueDefinition, QueueDeliveryErrorDetails, QueueEnqueueOptions, QueueJobStore, QueueRetryDeadResult } from "../types.ts"
 
 export type { LocalQueueClearFilter, LocalQueueDeliveryRules, LocalQueueJob, LocalQueueJobDetail, LocalQueueStatus, QueueJobsFilter, QueueJobStore } from "../types.ts"
@@ -383,14 +384,15 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
       storeFailures.delete(job)
       job.attempts = attempts
       let handled = false
+      let retryLater: QueueRetryLater | undefined
       try {
         const definition = await options.load(job.queue)
         if (!definition) throw options.missing(job.queue)
         const limit = Number(definition.concurrency ?? 1)
         concurrency.set(job.queue, Number.isFinite(limit) ? Math.max(1, Math.floor(limit)) : 1)
         schedule()
-        await runQueueJob(definition, { attempts: job.attempts, id: job.id, payload: payload.payload }, job.queue)
-        handled = true
+        retryLater = await runQueueJob(definition, { attempts: job.attempts, id: job.id, payload: payload.payload }, job.queue)
+        handled = !retryLater
       }
       catch (error) {
         const context = { attempts: job.attempts, development: options.development, id: job.id, provider: "local", queue: job.queue } as const
@@ -403,6 +405,10 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
           job.error = createQueueDeliveryErrorReport(error, context).error
           await persist(job, payload)
         }
+      }
+      if (retryLater) {
+        job.availableAt = Date.now() + retryLater.delaySeconds * 1000
+        await persist(job, payload)
       }
       if (handled) await complete(job, payload)
     }

@@ -98,6 +98,8 @@
     "test/console-stored-boot.test.ts",
     // The page pill script, also checked by tsconfig.console.json.
     "src/page",
-    "test/console-page-tool.test.ts"
+    "test/console-page-tool.test.ts",
+    "test/content-page-tool.test.ts",
+    "test/page-content-tool.test.ts"
   ]
 }

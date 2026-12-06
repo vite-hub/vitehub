@@ -15,6 +15,7 @@ export const diagnosticSections: Record<string, string> = {
   "connections": "connections",
   "console": "development",
   "content": "content",
+  "daemon": "daemon",
   "database": "database",
   "device": "device",
   "docs": "docs-site",
