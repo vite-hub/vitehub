@@ -1541,6 +1541,23 @@ describe("migrate on start in development", () => {
     expect(queries[0]).toContain("pg_try_advisory_xact_lock")
   })
 
+  it.each([true, { keep: 2 }])("refuses a Postgres server backup in dev (%j)", async (backup) => {
+    const start = vi.fn(async () => { throw new Error("unexpected Postgres migration") })
+    const log = vi.fn()
+    const settings = resolveMigrateOnStart({ migrateOnStart: { backup } })
+    for (const [name, client] of Object.entries({
+      postgresJs: Object.assign(async () => [], { begin: start, unsafe: start }),
+      nodePostgres: { connect: start, query: start },
+    })) {
+      const databases = { [name]: { db: { $client: client } } }
+      const load = async () => ({ allowDataLoss: false, backup: settings?.backup, databases: { [name]: { dialect: "postgresql" as const, migrations: [migration()] } } })
+      await expect(ensureLocalDatabaseMigrations({ databases, load }, [name], { log, postgresServers: true })).resolves.toBeUndefined()
+      expect(start).not.toHaveBeenCalled()
+      expect(log).toHaveBeenLastCalledWith(expect.stringContaining("DATABASE_MIGRATION_BACKUP_UNSUPPORTED"))
+      expect(log).toHaveBeenLastCalledWith(expect.stringContaining(`cannot copy the database "${name}"`))
+    }
+  })
+
   it("renders the Postgres server option into the plugin", async () => {
     const root = await createProject()
     await writeMigrations(root, [init])
