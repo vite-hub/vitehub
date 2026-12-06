@@ -45,6 +45,11 @@
       "import": "./dist/agent.js",
       "default": "./dist/agent.js"
     },
+    "./bluesky": {
+      "types": "./dist/bluesky.d.ts",
+      "import": "./dist/bluesky.js",
+      "default": "./dist/bluesky.js"
+    },
     "./chatgpt": {
       "types": "./dist/chatgpt.d.ts",
       "import": "./dist/chatgpt.js",
