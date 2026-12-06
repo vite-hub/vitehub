@@ -162,6 +162,8 @@ With the account address, the agent works on the apps of one team, with your rol
 | `run_operation` | Runs `comments.reply`, `comments.resolve`, or `content.save` without confirmation. Older apps may still require confirmation for `content.save`. |
 | `run_destructive_operation` | Runs changes that require confirmation, including operations of kind `write` such as `kv.set`, `blob.put` and `media.upload`. `media.upload` stores up to 20 files in one call, so one confirmation covers a batch; see [Upload media from an agent](/docs/content/console#upload-media-from-an-agent). Requires `confirm: true`. |
 
+To check a Content draft without a browser, call `read_operation` with `content.render` and `{ "path": "/blog/hello" }`. It returns the HTML of that page rendered from the draft, and `{ "path": "/blog/hello", "ref": "published" }` returns the live page. `content.share` gives a link for a person, and only a signed-in browser can open it. See [Draft and Published on the page](/docs/content/preview#draft-and-published-on-the-page).
+
 To link an app, have the agent call `link_app` with its URL, set the returned line in the app's environment with `console: true`, and deploy. `check_app` then answers `linked: true`. A [supported production deploy with `vitehub deploy`](/docs/cli/project#link-the-app-in-the-console) can link the app and set the key for you. Before skipping manual setup, check that `console: true` is set, `--no-console` is not set, and `vitehub whoami` shows an owner or admin login for the same Console and team as MCP `whoami`. Check that deploy reports the expected app link and `linked: true`.
 
 The CLI covers these tasks, but a Console login and a direct app signing key give different access:
@@ -169,11 +171,14 @@ The CLI covers these tasks, but a Console login and a direct app signing key giv
 | Tool | CLI |
 | --- | --- |
 | `whoami` | `vitehub whoami` shows the team that the call acts on, by default the team of the CLI key, not the last team you opened in the Console. |
-| `list_teams` | `vitehub teams list` lists your teams and marks the default team of the CLI key. `--team <id|slug>` is the `team` input of the other tools: the key of `vitehub login` is account-wide, and a key made in the Console acts only on its own team. |
+| `list_teams` | `vitehub teams list` lists your teams and marks the default team of the CLI key. It does not need a team selection. Put `--team <id\|slug>` before a command that selects one team, as with the `team` input of the other tools. The key of `vitehub login` is account-wide, and a key made in the Console acts only on its own team. |
 | `list_apps` | `vitehub apps list` |
 | `link_app` | `vitehub apps link <url>` |
 | `check_app` | `vitehub apps check <id>` |
 | `unlink_app` | `vitehub apps unlink <id> --delete-hosted-comments` |
+| `list_api_keys`, `create_api_key`, `revoke_api_key` | [`vitehub keys`](/docs/console/account/keys) |
+| `list_mcp_connections`, `revoke_mcp_connection` | [`vitehub mcp-connections`](/docs/console/account/keys) |
+| `update_account` | [`vitehub account update <name>`](/docs/console/account/account) |
 | `list_operations` | `vitehub project get --url <app>` reports the operation names allowed for the CLI caller, not the MCP caller's list or schemas. Namespace `--help` shows commands from local config, not remote operations. |
 | `read_operation`, `run_operation`, `run_destructive_operation` | `vitehub <namespace> <operation> --url <app>` runs an operation that has a CLI command. For a destructive change, the CLI prompts interactively or accepts `--yes` for non-interactive use. |
 
@@ -181,7 +186,7 @@ The `--url` commands above call the app directly. Give the CLI [its own app sign
 
 ### One list of account operations
 
-`whoami`, `list_teams`, `list_apps`, `link_app`, `check_app`, and `unlink_app` come from one list of Console account operations, such as `apps.list`. Their CLI commands come from the same list, so the two cannot drift. The Console runs each operation at `POST /api/operations/<name>` for a Console session or a CLI key. Send the input as JSON. The answer is `{ "ok": true, "value": ... }`.
+`whoami`, `list_teams`, `list_apps`, `link_app`, `check_app`, and `unlink_app` come from one list of Console account operations, such as `apps.list`. Their CLI commands come from the same list, so the two cannot drift. The Console runs each operation at `POST /api/operations/<name>` for a Console session or a CLI key. Send the input with `Content-Type: application/json`. Session requests must come from the Console's own origin. To select a team, use the operation's `team` input, not the `x-vitehub-team` header. The answer is `{ "ok": true, "value": ... }`.
 
 Every surface refuses a destructive operation until its confirm key is `true`. For `apps.unlink`, the key is `deleteHostedComments`. The CLI sets it when you confirm at the prompt or pass `--yes`.
 
@@ -253,4 +258,4 @@ The consent screen lists the scopes that the agent asks for. A grant from before
 
 ### A Console older than the CLI
 
-The CLI sends each account operation to `POST /api/operations/<name>`. When a self-hosted Console answers `404` there, the CLI prints `CLI_CONSOLE_OUTDATED`: update the Console, or pin the CLI to the version that it runs. Released CLIs keep working because the Console keeps its older routes, such as `/api/whoami` and `/api/projects`.
+The CLI sends each account operation to `POST /api/operations/<name>`. For a self-hosted Console, follow the [server-first upgrade order](/docs/console/self-host#upgrade) before switching to a CLI that uses this endpoint. If the route is missing, the CLI prints `CLI_CONSOLE_OUTDATED` and does not retry through a legacy endpoint. Older CLIs keep working because the Console keeps its older routes, such as `/api/whoami` and `/api/projects`.

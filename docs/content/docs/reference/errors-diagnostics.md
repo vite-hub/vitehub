@@ -68,9 +68,23 @@ export default defineHandler(async () => {
 })
 ```
 
-Return `toResponse(error)` when the client must get the `why` and `fix` in production too. A request that accepts HTML, such as a page load, goes on to the error page of Nuxt or Nitro. Any other thrown `Error` keeps the sanitized Nitro response, because its message can name server details. The handler runs before the error handlers of your app.
+Return `toResponse(error)` when the client must get the `why` and `fix` in production too. In production, and in a Nuxt app, a request that accepts HTML, such as a page load, goes on to the error page of Nuxt or Nitro. Any other thrown `Error` keeps the sanitized Nitro response, because its message can name server details. The handler runs before the error handlers of your app.
 
 A catalog checks its own errors. `errors.is(error)` accepts any code of the catalog, and `errors.CODE.is(error)` accepts one code. Both narrow `code` and `data`, and both accept an error from another bundled copy or realm. `InferDiagnosticCodes<typeof errors>` from `nostics` is the union of the codes.
+
+### Dev error report
+
+In `vite dev` on a Node runner, ViteHub turns a thrown ViteHub error into one error report with [my-bad](https://github.com/danielroe/my-bad). The report has the code, the `why` as the message, the `fix` as the hint, the docs link, and the source lines of the failing frame. You see the same report in three forms:
+
+| Where | What you get |
+| --- | --- |
+| Browser | A request that accepts HTML gets the report page. "Copy prompt for an agent" copies the code, why, fix, docs link, and source lines. A file link opens the file in VS Code. A Nuxt app keeps the Nuxt error page. |
+| Terminal | The [error log](#production-response) prints the report as text, with the source lines. With `observability` on, evlog logs the error instead. |
+| JSON | The answer keeps `{ code, why, fix }` and adds `report`, the serialized report with its frames and source lines. |
+
+An Agent reads the JSON form with `curl -H "accept: application/json" http://localhost:5173/api/notes`.
+
+Production answers do not change. With the Miniflare dev runner or `vitehub({ errorReport: false })`, `vite dev` keeps the framework error page and the existing terminal log. JSON diagnostics contain `{ code, why, fix }` without a `report` field.
 
 ## Diagnostic codes
 

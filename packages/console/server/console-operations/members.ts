@@ -1,4 +1,4 @@
-import { and, count, eq, gt, sql } from "drizzle-orm"
+import { and, count, eq, gt, like, notLike, sql } from "drizzle-orm"
 import { authSqliteSchema } from "vite-hub/auth/schema"
 import { useDatabase } from "vite-hub/database"
 
@@ -173,12 +173,14 @@ export const membersHandlers: ConsoleOperationGroup<"invitations" | "members"> =
       .where(and(eq(member.organizationId, caller.teamId), sql`lower(${user.email}) = ${email}`)).limit(1)
     if (existing) throw problem(409, "CONSOLE_INVITATION_MEMBER", `${invitee} is already a member of the team.`)
     const expiresAt = new Date(Date.now() + invitationLifetime)
+    const login = invitationLogin(invitationId)
+    const addressType = login ? like(invitation.id, `gh.${login}.%`) : notLike(invitation.id, "gh.%")
     const [pending] = await db().select().from(invitation)
-      .where(and(eq(invitation.organizationId, caller.teamId), eq(invitation.status, "pending"), gt(invitation.expiresAt, new Date()), sql`lower(${invitation.email}) = ${email}`)).limit(1)
+      .where(and(eq(invitation.organizationId, caller.teamId), eq(invitation.status, "pending"), gt(invitation.expiresAt, new Date()), sql`lower(${invitation.email}) = ${email}`, addressType)).limit(1)
     if (pending) {
       requireOwnerFor(pending.role ?? "member", owner, "renew an invitation for an owner")
       await db().update(invitation).set({ expiresAt }).where(eq(invitation.id, pending.id))
-      const renewed = { ...invitationEntry({ ...pending, expiresAt }, origin), invitee }
+      const renewed = invitationEntry({ ...pending, expiresAt }, origin)
       return { created: false, invitation: renewed, next: `${invitee} already had a pending invitation. Send them ${renewed.link}. The Console sends no email.` }
     }
     const [{ total = 0 } = {}] = await db().select({ total: count() }).from(invitation).where(and(eq(invitation.organizationId, caller.teamId), eq(invitation.status, "pending"), gt(invitation.expiresAt, new Date())))

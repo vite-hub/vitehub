@@ -61,7 +61,7 @@ describe("Channel types", () => {
     async function checkSendTuple() {
       const [error, receipt] = await channel.send("Build finished.", { chatId: "chat-1" })
       if (error) {
-        const code: "CHANNEL_DEFINITION_FAILED" | "CHANNEL_INVALID_SEND" | "CHANNEL_SEND_FAILED" = error.code
+        const code: "CHANNEL_DEFINITION_FAILED" | "CHANNEL_INVALID_SEND" | "CHANNEL_RECEIPT_STORE_FAILED" | "CHANNEL_SEND_FAILED" | "CHANNEL_SEND_IN_PROGRESS" | "CHANNEL_STORE_FAILED" = error.code
         const absent: undefined = receipt
         return { absent, code }
       }

@@ -121,6 +121,10 @@ the same behavior.
 | `vite-hub/connections/operations` | The `connections.list`, `connections.connect`, and `connections.revoke` operations of the Console and MCP. Re-exports `@vite-hub/connections/operations`. |
 | `vite-hub/sandbox` | Sandbox Definitions and built-in runtime selection for trusted-host, Crabbox, Cloudflare Sandbox, and Vercel Sandbox execution. |
 | `vite-hub/sandbox/ssh` | `sshLaunch` for provider Driver launch callbacks and `serveSsh` for a trusted SSH runner. |
+| `vite-hub/daemon` | `defineDaemon()` for `server/daemons/<name>.ts`: long-running work that one server of the deployment runs, with state that survives restarts. Re-exports `@vite-hub/daemon`. |
+| `vite-hub/daemon/database` | `createDatabaseDaemonStore()`, the store in the `vitehub_daemons` table. Re-exports `@vite-hub/daemon/database`. |
+| `vite-hub/daemon/operations` | The `daemon.list`, `daemon.get`, and `daemon.restart` operations of `vitehub daemon`, the Console, and MCP. Re-exports `@vite-hub/daemon/operations`. |
+| `vite-hub/daemon/runtime` | `startDaemons()`, `listDaemons()`, `getDaemon()`, `restartDaemon()`, and the file store. The generated Nitro plugin calls `startDaemons()`. Re-exports `@vite-hub/daemon/runtime`. |
 | `vite-hub/database` | Database Definitions and generated `useDatabase()` access. |
 | `vite-hub/env` | Env Declaration helpers, presets, `defineEnvProvider()`, purpose-bound `seal()` and `unseal()`, `parseSchema()`, `SecretEnv`, and generated Env access (`useServerEnv()`, `usePublicEnv()`, `loadServerEnv()`, `deriveSecret()`). |
 | `vite-hub/env/server` | Resolve, load, describe, or inspect an explicit Server Env registry. |
@@ -243,6 +247,7 @@ The `@vite-hub/*/vite` paths export the plugins that `vitehub()` composes, for `
 | `@vite-hub/rate-limit/vite` | The plugin that `vitehub({ rateLimit })` adds. It adds Rate Limit source collection and Provider Output. |
 | `@vite-hub/realtime/vite` | The plugin that `vitehub({ realtime })` adds. It adds Realtime discovery and generated runtime wiring. |
 | `@vite-hub/sandbox/task/vite` | The plugin that `vitehub({ sandboxTask })` adds. |
+| `@vite-hub/daemon/vite` | The plugin that `vitehub()` adds. It finds the files of `server/daemons/` and `*.daemon.ts`, and writes the Nitro plugin that runs the Daemons. |
 | `@vite-hub/schedule/vite` | The plugin that `vitehub({ schedule })` adds. |
 | `@vite-hub/webhooks/vite` | The plugin that `vitehub()` adds when the package is installed. It discovers `server/webhooks/`, contributes the `vitehub-webhooks` Queue and the deliveries table, and writes the webhook name types. |
 | `@vite-hub/workflow/vite` | The plugin that `vitehub({ workflow })` adds. |

@@ -507,4 +507,16 @@ describe("OAuth scopes of account operations", () => {
     const allowed = createMcpHandler({ name: "ViteHub", route: "/mcp/account", tools: scoped, verify: callerWith(["teams:write"]) })
     expect((await rpc(allowed, "/mcp/account", "tools/call", { arguments: {}, name: "list_teams" }, tokens.ada)).body!.result.structuredContent).toMatchObject({ teams: [{ id: teamId }] })
   })
+
+  it("exposes credential writes only to grants with keys:write", async () => {
+    const names = ["create_api_key", "revoke_api_key", "revoke_mcp_connection"]
+    const allowed = createMcpHandler({ name: "ViteHub", publicRoute: "/mcp", route: "/mcp/account", tools, verify: callerWith(["keys:write"]) })
+    const listed = await rpc(allowed, "/mcp/account", "tools/list", undefined, tokens.ada)
+    expect(listed.body!.result.tools.map(tool => tool.name)).toEqual(expect.arrayContaining(names))
+    for (const name of names) {
+      const { response } = await call(name, {}, tokens.ada)
+      expect(response.status, name).toBe(403)
+      expect(response.headers.get("www-authenticate"), name).toContain("insufficient_scope")
+    }
+  })
 })

@@ -206,12 +206,21 @@ describe("the member and invitation operations", () => {
       expect(JSON.stringify(listed)).not.toContain("invitee@example.com")
     })
 
-    it("does not name the email of a GitHub login when the person is already a member or has a pending invitation", async () => {
+    it("keeps email and GitHub links separate when they address the same recipient", async () => {
       stubGitHub({ invitee: 583231 })
-      await db().insert(invitation).values({ createdAt: new Date(), email: "invitee@example.com", expiresAt: new Date(Date.now() + 3_600_000), id: "i-typed", inviterId: "owner", organizationId: "t1", role: "member", status: "pending" })
+      const emailId = await invite("invitee@example.com")
+      const created = await run("invitations.create", { github: "invitee", role: "admin" }, "admin") as { invitation: { id: string } }
+      expect(created).toMatchObject({ created: true, invitation: { invitee: "@invitee" } })
+      expect(created.invitation.id).not.toBe(emailId)
+      expect(JSON.stringify(created)).not.toContain("invitee@example.com")
       const renewed = await run("invitations.create", { github: "invitee" }, "admin")
-      expect(renewed).toMatchObject({ created: false, invitation: { invitee: "@invitee" } })
+      expect(renewed).toMatchObject({ created: false, invitation: { id: created.invitation.id, invitee: "@invitee", role: "admin" } })
       expect(JSON.stringify(renewed)).not.toContain("invitee@example.com")
+      expect(await run("invitations.create", { email: "invitee@example.com" }, "admin")).toMatchObject({ created: false, invitation: { id: emailId, invitee: "invitee@example.com" } })
+    })
+
+    it("does not name the email of a GitHub login when the person is already a member", async () => {
+      stubGitHub({ invitee: 583231 })
       await db().insert(member).values({ createdAt: new Date(), id: "m-invitee", organizationId: "t1", role: "member", userId: "invitee" })
       const known = await refusal(run("invitations.create", { github: "invitee" }, "admin"))
       expect(known?.code).toBe("CONSOLE_INVITATION_MEMBER")
@@ -235,11 +244,11 @@ describe("the member and invitation operations", () => {
       const session = await (await auth.$context).internalAdapter.createSession("owner")
       const signature = createHmac("sha256", secret).update(session.token).digest("base64")
       const headers = { cookie: `__Secure-better-auth.session_token=${encodeURIComponent(`${session.token}.${signature}`)}` }
-      const request = async (path: string, body?: { invitationId: string }) => {
+      const request = async (path: string, body?: Record<string, unknown>, status = 200) => {
         const response = await auth.handler(new Request(`${origin}/api/auth/organization/${path}`, body
           ? { method: "POST", headers: { ...headers, "content-type": "application/json", origin }, body: JSON.stringify(body) }
           : { headers }))
-        expect(response.status, path).toBe(200)
+        expect(response.status, path).toBe(status)
         const result: unknown = await response.json()
         expect(JSON.stringify(result)).not.toContain(stored.email)
         return result
@@ -247,6 +256,8 @@ describe("the member and invitation operations", () => {
       const visible = expect.arrayContaining([expect.objectContaining({ id: stored.id, email: "@invitee" }), expect.objectContaining({ id: emailId, email: "other@example.com" })])
       expect(await request("list-invitations?organizationId=t1")).toEqual(visible)
       expect(await request("get-full-organization?organizationId=t1")).toMatchObject({ invitations: visible })
+      const refused = await request("invite-member", { email: stored.email, organizationId: "t1", resend: true, role: "member" }, 400)
+      expect(JSON.stringify(refused)).not.toContain(stored.id)
       expect(await request("cancel-invitation", { invitationId: stored.id })).toMatchObject({ id: stored.id, email: "@invitee" })
     })
 

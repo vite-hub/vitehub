@@ -676,6 +676,7 @@ The app is deployed, but the Workspace push failed. `checkouts.error` has the co
 ```bash [Terminal]
 vitehub login                                         # console.vitehub.dev
 vitehub login --console https://console.example.com   # a self-hosted Console
+vitehub login --no-open                               # print the address, do not open the browser
 ```
 
 ```txt [Output]
@@ -683,13 +684,17 @@ Open https://console.vitehub.dev/device and enter the code WDJB-MJHT
 Or open https://console.vitehub.dev/device?user_code=WDJBMJHT
 Waiting for approval...
 Signed in to https://console.vitehub.dev as Ada (ada@example.com) in team Acme.
-The key works on every team that you are in, and team Acme is its default. Pass --team <id|slug> to act on another. Revoke the key in the Console if it leaks.
+The key works on every team that you are in, and team Acme is its default. Put --team <id|slug> before the command to act on another. Revoke the key in the Console if it leaks.
 The API key expires on 13 Feb 2027. Saved in /home/ada/.config/vitehub/credentials.json.
+
+Next, paste this into your coding agent:
+  Set up ViteHub for me on https://console.vitehub.dev. Fetch https://vitehub.dev/docs/console/agent-setup.md and follow it.
 ```
 
-1. The CLI asks the Console for a code and prints it with the `/device` address.
+1. The CLI asks the Console for a code, prints it with the `/device` address, and opens the page with the code filled in. It opens no browser with `--no-open`, with `--json`, or without a terminal.
 2. In the browser, you sign in, check the machine name and the code, choose a team, and click **Approve** or **Deny**.
 3. The CLI gets an account-wide API key, valid for 90 days. It acts on every team that you are a member of, and the team that you chose is its default. The Console keeps only a SHA-256 hash of the key, and the CLI never prints it.
+4. After **Approve**, the page shows **Device Authorized** and an **Onboard Your Agent** button. It copies the same prompt that the CLI prints. See [Set up ViteHub with your agent](/docs/console/agent-setup).
 
 The CLI saves the key in `$XDG_CONFIG_HOME/vitehub/credentials.json`, else `~/.config/vitehub/credentials.json`, with mode `600`, one entry for each Console origin. Console commands use `--console` where supported, else `VITEHUB_CONSOLE_URL`, else a literal `console.url` in the ViteHub options of the app in the current folder. If none is set, `vitehub login` uses `https://console.vitehub.dev`. Other commands use the only saved Console if there is one, else `https://console.vitehub.dev`. `vitehub deploy` does not accept `--console`; use `--no-console` to skip linking. Plain `http://` works only for `localhost`.
 
@@ -711,7 +716,7 @@ The CLI has no valid key for the Console: there is no saved key, or the Console 
 
 The key of `vitehub login` is account-wide. Each call acts on one team, and the key does not freeze your role: the Console reads your role in that team on every call, so a change of role applies to the key at once.
 
-- `--team <id|slug>` works with any command, before or after it. `VITEHUB_CONSOLE_TEAM` sets the same for every call of a shell or a CI job. `--team` wins.
+- Put `--team <id|slug>` before the command to choose the Console team. After the command, `--team` stays an operation input if the command defines it. `VITEHUB_CONSOLE_TEAM` selects the Console team for every call in a shell or a CI job. The leading flag wins.
 - Without either, the call acts on the default team of the key: the team that you chose when you approved the code. `vitehub teams list` marks it in the `default` column, and `vitehub whoami` names the team that the call acts on.
 - You must be a member of the team. A team that you are not in gets the same answer as a team that does not exist.
 - If you left the default team, name a team with `--team`.
@@ -719,8 +724,8 @@ The key of `vitehub login` is account-wide. Each call acts on one team, and the 
 
 ```bash [Terminal]
 vitehub teams list                     # ids and slugs of your teams
-vitehub apps list --team beta          # the apps of team Beta
-vitehub apps link https://docs.example.com --team beta
+vitehub --team beta apps list          # the apps of team Beta
+vitehub --team beta apps link https://docs.example.com
 ```
 
 A key made in the Console (**Account settings** > **API keys**) acts as you in one team only. The Console refuses `--team` for another team with that key. Make an account-wide key with `vitehub login`. A key made in the Console can name some projects of the team: it then opens only those and cannot link or unlink projects. A key of the CLI login keeps such a limit too, when it has one.
@@ -773,7 +778,7 @@ The app answers signed requests of https://console.vitehub.dev.
 - `apps link` of a URL that the team already linked prints the same link and key again, so you can run it on every deploy. Only owners and admins may link.
 - The variable holds the public key of the link. It is not a secret, but set it as a secret on Cloudflare so that a deploy from the dashboard or `wrangler deploy` keeps it.
 - `apps check` exits with `1` if the deployed app does not accept the Console's signed request.
-- `apps unlink` deletes the private key of the link and the hosted comment threads of the app, so it needs `--delete-hosted-comments`.
+- `apps unlink` deletes the private key of the link and the hosted comment threads of the app. Confirm at the prompt, or pass `--yes` or `--delete-hosted-comments`.
 
 ### `CLI_CONSOLE_REQUEST_FAILED`
 
@@ -781,7 +786,7 @@ The Console refused the request. The message has the Console's code, such as `CO
 
 ### `CLI_CONSOLE_OUTDATED`
 
-The Console answered `404` for an operation route under `/api/operations/`. A self-hosted Console older than the CLI has no such route. Update the Console, or pin `@vite-hub/cli` to the version that your Console runs. The older routes, such as `/api/whoami` and `/api/projects`, stay in place for released CLIs.
+The Console does not serve the operation route under `/api/operations/`. For a self-hosted Console, [upgrade the server first](/docs/console/self-host#upgrade) or keep using the older CLI. The older routes, such as `/api/whoami` and `/api/projects`, stay in place for older CLIs.
 
 ## Pull env values from a Console
 
