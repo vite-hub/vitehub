@@ -24,6 +24,7 @@ const viteHubOptionForms: Readonly<Record<keyof ViteHubOptions, ViteHubOptionFor
   docker: "boolean",
   email: "feature",
   env: "off-or-object",
+  errorReport: "boolean",
   health: "feature",
   host: "checked-by-owner",
   i18n: "object",
