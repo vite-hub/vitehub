@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
-import { createOperationRegistry, operationCliPath, runOperation } from "@vite-hub/internal/operations"
+import { createOperationRegistry, operationCliOptions, operationCliPath, runOperation } from "@vite-hub/internal/operations"
 
 import { workflowOperations } from "../src/operations.ts"
 import { defineWorkflow } from "../src/definition.ts"
@@ -12,6 +12,12 @@ import { resetWorkflowRuntime, setWorkflowRuntimeConfig, setWorkflowRuntimeRegis
 
 const registry = createOperationRegistry([{ operations: workflowOperations }])
 const access = { mode: "local", sections: "all" } as const
+
+it("prints a continuation cursor even when the list page has no matching runs", () => {
+  const operation = registry.get("workflow.list")!
+  const { format } = operationCliOptions(operation) ?? {}
+  expect(format?.({ cursor: "next-page", runs: [] } as never)).toBe("No runs.\nOlder runs: --cursor next-page\n")
+})
 
 async function call(name: string, input: unknown, sections: "all" | readonly string[] = "all") {
   return await runOperation(registry, name, input, { access: { ...access, sections }, surface: "cli", user: null })

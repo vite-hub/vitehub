@@ -37,7 +37,6 @@ export interface CheckedWorkflow {
   run: FunctionNode
   /** The name of the second parameter of `run`. */
   stepName?: string
-  runNames: Set<string>
   steps: WorkflowStepCall[]
 }
 
@@ -73,7 +72,7 @@ function lexicalNames(statements: readonly Node[]): string[] {
 function varNames(body: Node): string[] {
   const names: string[] = []
   walk(body, (node) => {
-    if (node !== body && isFunction(node)) return false
+    if (node !== body && (isFunction(node) || node.type === "StaticBlock")) return false
     if (node.type === "VariableDeclaration" && node.kind === "var") for (const declarator of node.declarations) bindingNames(declarator.id, names)
   })
   return names
@@ -82,14 +81,16 @@ function varNames(body: Node): string[] {
 const typeKeys = new Set(["returnType", "typeAnnotation", "typeArguments", "typeParameters"])
 const expressionWrappers = new Set(["TSAsExpression", "TSInstantiationExpression", "TSNonNullExpression", "TSSatisfiesExpression", "TSTypeAssertion"])
 
-function freeNames(root: Node): Set<string> {
-  const free = new Set<string>()
-  const visit = (node: Node, scope: readonly ReadonlySet<string>[]): void => {
+type Scope = readonly ReadonlySet<string>[]
+
+function walkScoped(root: Node, enter: (node: Node, scope: Scope) => false | void): void {
+  const visit = (node: Node, scope: Scope): void => {
+    if (enter(node, scope) === false) return
     const child = (value: Node | null | undefined, inner = scope) => {
       if (value) visit(value, inner)
     }
     const withScope = (names: Iterable<string>) => [...scope, new Set(names)]
-    const pattern = (value: Node | null | undefined, inner: readonly ReadonlySet<string>[]): void => {
+    const pattern = (value: Node | null | undefined, inner: Scope): void => {
       if (!value) return
       if (value.type === "AssignmentPattern") {
         pattern(value.left, inner)
@@ -109,25 +110,27 @@ function freeNames(root: Node): Set<string> {
     }
 
     switch (node.type) {
-      case "Identifier":
-        if (!scope.some(names => names.has(node.name))) free.add(node.name)
-        return
       case "FunctionDeclaration":
       case "FunctionExpression":
       case "ArrowFunctionExpression": {
         const names = node.params.flatMap(param => bindingNames(param))
         if (node.type === "FunctionExpression" && node.id) names.push(node.id.name)
-        if (node.body?.type === "BlockStatement") names.push(...varNames(node.body), ...lexicalNames(node.body.body))
         const inner = withScope(names)
         for (const param of node.params) pattern(param, inner)
-        if (node.body?.type === "BlockStatement") for (const statement of node.body.body) child(statement, inner)
+        if (node.body?.type === "BlockStatement") child(node.body, [...inner, new Set(varNames(node.body))])
         else child(node.body, inner)
         return
       }
       case "BlockStatement":
       case "StaticBlock": {
-        const inner = withScope(lexicalNames(node.body))
+        const inner = withScope([...lexicalNames(node.body), ...(node.type === "StaticBlock" ? varNames(node) : [])])
         for (const statement of node.body) child(statement, inner)
+        return
+      }
+      case "SwitchStatement": {
+        child(node.discriminant)
+        const inner = withScope(lexicalNames(node.cases.flatMap(clause => clause.consequent)))
+        for (const clause of node.cases) child(clause, inner)
         return
       }
       case "ForStatement":
@@ -199,21 +202,14 @@ function freeNames(root: Node): Set<string> {
     }
   }
   visit(root, [])
-  return free
 }
 
-function declaredNames(run: FunctionNode): Set<string> {
-  const names = new Set<string>()
-  walk(run, (node) => {
-    if (isFunction(node)) {
-      for (const param of node.params) for (const name of bindingNames(param)) names.add(name)
-      if (node.id) names.add(node.id.name)
-    }
-    else if (node.type === "VariableDeclarator") for (const name of bindingNames(node.id)) names.add(name)
-    else if (node.type === "ClassDeclaration" && node.id) names.add(node.id.name)
-    else if (node.type === "CatchClause") for (const name of bindingNames(node.param)) names.add(name)
+function freeNames(root: Node): Set<string> {
+  const free = new Set<string>()
+  walkScoped(root, (node, scope) => {
+    if (node.type === "Identifier" && !scope.some(names => names.has(node.name))) free.add(node.name)
   })
-  return names
+  return free
 }
 
 function hasSpread(object: ESTree.ObjectExpression): boolean {
@@ -264,11 +260,10 @@ export function checkWorkflowSource(source: string, file: string): CheckedWorkfl
   const stepParam = run.params[1]
   if (stepParam && stepParam.type !== "Identifier") throw fail(file, "Name the second parameter of `run`, such as `step`. Do not destructure it.")
 
-  const runNames = declaredNames(run)
   const steps: WorkflowStepCall[] = []
   if (stepParam && run.body) {
     assertStepUsedOnlyForCalls(run.body, stepParam.name, file)
-    walk(run.body, (node) => {
+    walkScoped(run, (node, scope) => {
       if (node.type !== "CallExpression" || node.callee.type !== "MemberExpression" || node.callee.computed) return
       const { object, property: method } = node.callee
       if (object.type !== "Identifier" || object.name !== stepParam.name || method.type !== "Identifier" || method.name !== "do") return
@@ -280,14 +275,15 @@ export function checkWorkflowSource(source: string, file: string): CheckedWorkfl
       const callback = node.arguments.at(-1) as Expression
       const name = staticString(argumentExpression(node.arguments[0]))
       const maxRetries = readMaxRetries(file, label, node.arguments.length === 3 ? argumentExpression(node.arguments[1]) : undefined)
-      if (callback.type === "Identifier" ? runNames.has(callback.name) : !isFunction(callback)) {
+      const isRunBinding = (name: string) => scope.some(names => names.has(name))
+      if (callback.type === "Identifier" ? isRunBinding(callback.name) : !isFunction(callback)) {
         throw fail(file, `Write the callback of step.do(${label}) inline, or import it. A function made in \`run\` cannot move to the step.`)
       }
-      const captured = [...freeNames(callback)].filter(name => runNames.has(name)).sort()
+      const captured = [...freeNames(callback)].filter(isRunBinding).sort()
       if (captured.includes(stepParam.name)) throw fail(file, `Call \`${stepParam.name}\` methods only in \`run\`, not in the callback of step.do(${label}).`)
       steps.push({ callback, captured, label, maxRetries, ...(name === undefined ? {} : { name }) })
       return false
     })
   }
-  return { module, property, run, runNames, statement, stepName: stepParam?.name, steps }
+  return { module, property, run, statement, stepName: stepParam?.name, steps }
 }
