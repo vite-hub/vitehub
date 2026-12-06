@@ -1,6 +1,8 @@
 /*
  * Counts fixed-window request budgets in the Default Database. One upsert counts a request and returns the count, so
  * every instance of the app, including each Worker isolate, shares one budget.
+ * SQLite only shares completed table initialization: a D1 request can be canceled while its I/O is still pending.
+ * Postgres shares in-flight initialization to avoid racing concurrent table creation on the same connection pool.
  */
 import { parseDuration } from "@vite-hub/runtime"
 import { sql } from "drizzle-orm"
@@ -15,18 +17,18 @@ export type DatabaseRateLimit = (request: Request, name: string, options: { key:
 
 const table = sql.raw("vitehub_rate_limit")
 const sweepInterval = 60_000
-const ready = new WeakMap<object, Promise<void>>()
+const ready = new WeakMap<object, true | Promise<void>>()
 const swept = new WeakMap<object, number>()
 
-function createTable(db: IdempotencyDatabase): Promise<void> {
-  let promise = ready.get(db)
-  if (!promise) {
-    const bigint = db.execute ? sql.raw("BIGINT") : sql.raw("INTEGER")
-    promise = queryRows(db, sql`CREATE TABLE IF NOT EXISTS ${table} (id TEXT PRIMARY KEY NOT NULL, count INTEGER NOT NULL, expires_at ${bigint} NOT NULL)`).then(() => undefined)
-    promise.catch(() => ready.delete(db))
-    ready.set(db, promise)
-  }
-  return promise
+async function createTable(db: IdempotencyDatabase): Promise<void> {
+  const initialization = ready.get(db)
+  if (initialization === true) return
+  if (initialization) return initialization
+  const bigint = db.execute ? sql.raw("BIGINT") : sql.raw("INTEGER")
+  const created = queryRows(db, sql`CREATE TABLE IF NOT EXISTS ${table} (id TEXT PRIMARY KEY NOT NULL, count INTEGER NOT NULL, expires_at ${bigint} NOT NULL)`)
+    .then(() => { ready.set(db, true) })
+  if (db.execute) ready.set(db, created)
+  await created
 }
 
 async function sweep(db: IdempotencyDatabase, now: number): Promise<void> {

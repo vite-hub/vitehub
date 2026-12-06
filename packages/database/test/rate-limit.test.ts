@@ -4,16 +4,51 @@ import { drizzle as drizzleLibsql } from "drizzle-orm/libsql"
 import { drizzle as drizzlePglite } from "drizzle-orm/pglite"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
+import { useDatabaseRateLimit } from "../src/rate-limit.ts"
 import { createDatabaseRateLimit } from "../src/runtime/rate-limit.ts"
+import { sharedRuntimeKey } from "../src/runtime/shared-runtime.ts"
 
+import type { SQL } from "drizzle-orm"
 import type { IdempotencyDatabase } from "../src/runtime/idempotency.ts"
 
 afterEach(() => {
+  vi.unstubAllGlobals()
   vi.useRealTimers()
 })
 
 const request = new Request("https://example.test/")
 const policy = { limit: 2, window: "1m" } as const
+
+it("returns a failed result when no default Database can be selected", async () => {
+  vi.stubGlobal(sharedRuntimeKey, () => ({ configured: new Set(["analytics", "reports"]), databases: {} }))
+
+  await expect(useDatabaseRateLimit()(request, "forms", { key: "a", ...policy })).resolves.toEqual([
+    expect.objectContaining({ code: "DATABASE_NAME_REQUIRED" }),
+    undefined,
+  ])
+})
+
+it("does not wait for another request's unfinished SQLite table creation", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] })
+  const db = drizzleLibsql({ client: createClient({ url: ":memory:" }) })
+  const firstCreate = Promise.withResolvers<void>()
+  const all = vi.fn(async (statement: SQL) => db.all(statement)).mockImplementationOnce(async statement => {
+    await firstCreate.promise
+    return db.all(statement)
+  })
+  const check = createDatabaseRateLimit({ all })
+  const first = check(request, "forms", { key: "a", ...policy })
+  const second = check(request, "forms", { key: "a", ...policy })
+  try {
+    expect(all).toHaveBeenCalledTimes(2)
+    await expect(second).resolves.toEqual([undefined, { allowed: true }])
+  }
+  finally {
+    firstCreate.resolve()
+    await Promise.all([first, second])
+  }
+  await expect(check(request, "forms", { key: "a", ...policy })).resolves.toEqual([undefined, { allowed: false, retryAfter: 60 }])
+})
 
 describe.each([
   ["libSQL", () => drizzleLibsql({ client: createClient({ url: ":memory:" }) }) as unknown as IdempotencyDatabase],
