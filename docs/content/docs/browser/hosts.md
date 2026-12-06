@@ -60,10 +60,12 @@ An app that deploys to several hosts can import Browser on all of them. When the
 ```ts [server/browsers/check-example-domain.ts]
 import { defineBrowser } from 'vite-hub/browser'
 
-export default defineBrowser(async (_input, { browser }) => {
-  const { page } = await browser.open()
-  await page.goto('https://example.com')
-  return { found: (await page.locator('h1', { hasText: 'Example Domain' }).count()) > 0 }
+export default defineBrowser({
+  handler: async (_input, { browser }) => {
+    const { page } = await browser.open()
+    await page.goto('https://example.com')
+    return { found: (await page.locator('h1', { hasText: 'Example Domain' }).count()) > 0 }
+  },
 })
 ```
 

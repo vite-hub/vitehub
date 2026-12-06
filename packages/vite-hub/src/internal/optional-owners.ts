@@ -26,6 +26,7 @@ export type OptionalOwnerPackage
     | "@vite-hub/comments"
     | "@vite-hub/connections"
     | "@vite-hub/content"
+    | "@vite-hub/daemon"
     | "@vite-hub/database"
     | "@vite-hub/choices"
     | "@vite-hub/device"
@@ -68,6 +69,7 @@ export const optionalFeaturePackages = {
   "console agents": consoleFeaturePackages.agents,
   "console ui": ["@vite-hub/ui", "@json-render/core", "@json-render/vue", "@vueuse/core"],
   "content": ["@vite-hub/content"],
+  "daemon": features.daemon.packages,
   "database": features.database.packages,
   "choices": ["@vite-hub/choices"],
   "device": ["@vite-hub/device"],
