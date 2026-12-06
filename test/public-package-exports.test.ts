@@ -108,24 +108,45 @@ describe("public package export contracts", () => {
       ["@vite-hub/ui/vite", "vite"],
       ["@vite-hub/workflow/vite", "vite"],
       ["vite-hub", "vite"],
+      ["vite-hub/blob", "@vite-hub/blob"],
+      ["vite-hub/browser", "@vite-hub/browser"],
+      ["vite-hub/channels/adapters", "@vite-hub/agent"],
+      ["vite-hub/choices/testing", "@vite-hub/choices"],
       ["vite-hub/console/ui", "vue"],
+      ["vite-hub/connections", "@vite-hub/connections"],
+      ["vite-hub/email", "@vite-hub/email"],
       ["vite-hub/forge", "@vite-hub/forge"],
+      ["vite-hub/gateways/ai-sdk", "@vite-hub/gateways"],
       ["vite-hub/i18n", "@vite-hub/i18n"],
       ["vite-hub/i18n/runtime", "@vite-hub/i18n"],
       ["vite-hub/i18n/server", "@vite-hub/i18n"],
       ["vite-hub/i18n/vue", "@vite-hub/i18n"],
+      ["vite-hub/kv", "@vite-hub/kv"],
+      ["vite-hub/markdown-template", "@vite-hub/markdown-template"],
       ["vite-hub/mcp/eval", "@ai-sdk/mcp"],
       ["vite-hub/nuxt", "vite"],
+      ["vite-hub/queue", "@vite-hub/queue"],
+      ["vite-hub/rate-limit/drivers/kv", "@vite-hub/rate-limit"],
+      ["vite-hub/sandbox/task", "@vite-hub/sandbox"],
       ["vite-hub/source/client", "vue"],
       ["vite-hub/source/mcp", "@modelcontextprotocol/sdk"],
       ["vite-hub/ui", "vue"],
       ["vite-hub/ui/headless", "vue"],
       ["vite-hub/ui/vite", "vite"],
+      ["vite-hub/workflow", "@vite-hub/workflow"],
     ])
 
     for (const [specifier, peer] of eagerPeerExports) {
       expect(publicPackageExportContracts.find(contract => contract.specifier === specifier)?.optionalRuntimePeers)
         .toContain(peer)
+    }
+  })
+
+  it("keeps Auth database declarations independent from the Database runtime peer", () => {
+    for (const specifier of ["@vite-hub/auth/database", "vite-hub/auth/database"]) {
+      const contract = publicPackageExportContracts.find(contract => contract.specifier === specifier)!
+      expect(contract.optionalRuntimePeers).toContain("@vite-hub/database")
+      expect(contract.optionalDeclarationPeers).not.toContain("@vite-hub/database")
     }
   })
 
@@ -196,6 +217,7 @@ describe("public package export contracts", () => {
   it("keeps lazy optional peer exports runnable without their declaration peers", () => {
     const lazyPeerExports = new Map<string, string>([
       ["@vite-hub/agent", "@vite-hub/workflow"],
+      ["@vite-hub/agent/server/internal", "@vite-hub/workflow"],
       ["@vite-hub/blob/vite", "vite"],
       ["@vite-hub/browser/controllers/playwright", "playwright-core"],
       ["@vite-hub/browser/vite", "vite"],
@@ -205,6 +227,7 @@ describe("public package export contracts", () => {
       ["@vite-hub/sandbox/task/vite", "vite"],
       ["@vite-hub/workspace/vite", "vite"],
       ["vite-hub/browser/controllers/playwright", "playwright-core"],
+      ["vite-hub/console", "@vite-hub/agent"],
     ])
 
     for (const [specifier, peer] of lazyPeerExports) {
@@ -214,11 +237,11 @@ describe("public package export contracts", () => {
     }
   })
 
-  it("classifies the AI SDK model exports as declaration-only peer consumers", () => {
+  it("requires the AI SDK provider only for model declarations", () => {
     for (const specifier of ["@vite-hub/gateways/ai-sdk", "vite-hub/gateways/ai-sdk"]) {
       const contract = publicPackageExportContracts.find(contract => contract.specifier === specifier)
-      expect(contract?.optionalDeclarationPeers).toEqual(["@ai-sdk/provider"])
-      expect(contract?.optionalRuntimePeers).toEqual([])
+      expect(contract?.optionalDeclarationPeers).toContain("@ai-sdk/provider")
+      expect(contract?.optionalRuntimePeers).not.toContain("@ai-sdk/provider")
     }
   })
 
