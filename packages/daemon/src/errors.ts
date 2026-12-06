@@ -10,7 +10,7 @@ export const daemonErrors = /*#__PURE__*/ defineErrors({
     },
     DAEMON_DEFINITION_INVALID: {
       why: ({ message }: { message: string }) => message,
-      fix: "Default-export `defineDaemon({ run })` from each file of `server/daemons/` or each `*.daemon.ts` file. `run` is a function. `shutdownTimeout` is a duration such as `\"25s\"`. `memory` is a string literal such as `\"1GB\"` or `\"512MB\"`.",
+      fix: "Default-export `defineDaemon({ run })` from each file of `server/daemons/` or each `*.daemon.ts` file. `run` is a function. `shutdownTimeout` is a duration such as `\"25s\"`. `memory` is a string literal such as `\"1GB\"` or `\"512MB\"`. `instances` is the literal `0` or `1`.",
     },
     DAEMON_HOST_NOT_YET: {
       why: ({ host, files }: { host: string, files: string }) => `ViteHub does not write Daemon output for the ${host} host yet. These files define Daemons: ${files}.`,

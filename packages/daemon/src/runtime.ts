@@ -283,7 +283,7 @@ export function startDaemonHost(options: DaemonHostOptions): DaemonHost {
     if (stopping) await writeHeld({ status: "stopped", holder: null }).catch(report)
   }
 
-  const enabled = options.enabled !== false
+  const enabled = options.enabled !== false && definition.instances !== 0
   let loop: LeaseLoop | undefined
   const starting = enabled
     ? Promise.resolve(options.after).catch(report).then(() => {

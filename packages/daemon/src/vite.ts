@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { readFile, writeFile } from "node:fs/promises"
 import { dirname, join, relative, resolve } from "node:path"
 
-import { findDefaultExportCall, objectProperties, scanModule, staticString } from "@vite-hub/internal/build/scan-module"
+import { findDefaultExportCall, objectProperties, scanModule, staticString, staticValue } from "@vite-hub/internal/build/scan-module"
 import { getDeploymentHost, isProductionBuild, resolveViteHubProjectRoot, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
 import { discoverDaemons } from "@vite-hub/internal/definition-catalog"
 import { resolveHost } from "@vite-hub/internal/hosting"
@@ -59,22 +59,33 @@ export interface HubDaemonOptions {
   vercelBuildArgs?: () => readonly string[]
 }
 
-/** A discovered Daemon with the options that the build reads from its file. */
-export interface DiscoveredDaemon extends DiscoveredDefinition {
+/** The options of `defineDaemon()` that the build reads from the file. */
+export interface DaemonBuildOptions {
+  instances?: 0 | 1
   memory?: string
   shutdownTimeout?: string
 }
 
+/** A discovered Daemon with the options that the build reads from its file. */
+export interface DiscoveredDaemon extends DiscoveredDefinition, DaemonBuildOptions {}
+
 /**
- * The `memory` and `shutdownTimeout` literals of `defineDaemon()`. `memory` must be a string literal such as `"1GB"`,
- * because a host can size the Daemon process from it before the app runs.
+ * The `instances`, `memory` and `shutdownTimeout` literals of `defineDaemon()`. `memory` must be a string literal such
+ * as `"1GB"` and `instances` must be `0` or `1`, because a host can size or scale the Daemon before the app runs.
  */
-export function readDaemonOptions(source: string, file: string): { memory?: string, shutdownTimeout?: string } {
+export function readDaemonOptions(source: string, file: string): DaemonBuildOptions {
   const options = findDefaultExportCall(scanModule(source, file), ["defineDaemon"])?.options
   if (!options) return {}
-  const read: { memory?: string, shutdownTimeout?: string } = {}
+  const read: DaemonBuildOptions = {}
   for (const property of objectProperties(options)) {
     if (property.key === "shutdownTimeout") read.shutdownTimeout = staticString(property.value)
+    if (property.key === "instances") {
+      const instances = property.value && staticValue(property.value)
+      if (instances !== 0 && instances !== 1) {
+        throw daemonErrors.DAEMON_DEFINITION_INVALID({ message: `The Daemon ${file} sets \`instances\` to a value that the build cannot read. Use the literal 0 or 1.` })
+      }
+      read.instances = instances
+    }
     if (property.key !== "memory") continue
     const memory = staticString(property.value)
     if (memory === undefined || daemonMemoryBytes(memory) === undefined) {
@@ -306,6 +317,7 @@ export function hubDaemon(options: HubDaemonOptions = {}): Plugin & {
                 fields: [
                   { label: "Shutdown timeout", value: daemon.shutdownTimeout ?? defaultDaemonShutdownTimeout },
                   ...daemon.memory ? [{ label: "Memory", value: daemon.memory }] : [],
+                  ...daemon.instances === 0 ? [{ label: "Instances", value: "0" }] : [],
                 ],
                 file: relativeDefinitionFile(projectRoot, daemon.handler),
                 name: daemon.name,

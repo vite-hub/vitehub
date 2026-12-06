@@ -27,6 +27,7 @@ import { defineDaemon } from 'vite-hub/daemon'
 export default defineDaemon<{ cursor: number }>({
   shutdownTimeout: '25s',
   memory: '1GB',
+  instances: 1,
   async run({ name, signal, state, onStop }) {
     const saved = await state.get()
     const reader = openStream({ cursor: saved?.cursor, signal })
@@ -42,6 +43,7 @@ export default defineDaemon<{ cursor: number }>({
 | `run(context)` | The work. It starts once per deployment, on one server. It must stay pending until `signal` aborts. |
 | `shutdownTimeout` | How long ViteHub waits for `run()` and the `onStop()` callbacks after a stop. A duration such as `'25s'`. Default: `'25s'`. |
 | `memory` | A string literal such as `'1GB'` or `'512MB'`. The build reads it for hosts that size the process of a Daemon. |
+| `instances` | `1` or `0`, as a literal. Default: `1`. With `0`, no server runs the Daemon. See [Turn a Daemon off](#turn-a-daemon-off). |
 
 `run()` gets one context object:
 
@@ -52,7 +54,15 @@ export default defineDaemon<{ cursor: number }>({
 | `state` | `get()` and `set(value)` for one JSON value. See [Keep state](#keep-state). |
 | `onStop(callback)` | Adds a callback that runs when the Daemon stops. See [Stop a Daemon](#stop-a-daemon). |
 
-`memory` must be a string literal, because the build reads the file and does not run it. A value that is not a size, or a `run` that is not a function, fails with `DAEMON_DEFINITION_INVALID`.
+`memory` and `instances` must be literals, because the build reads the file and does not run it. A `memory` that is not a size, an `instances` that is not `0` or `1`, or a `run` that is not a function, fails with `DAEMON_DEFINITION_INVALID`.
+
+### Turn a Daemon off
+
+A Daemon runs on one server at a time, so `instances` is `1` or `0`. Set `instances: 0` to keep the Daemon in the app and run it nowhere. The Daemon stays in `vitehub daemon list` with the role `off`. Set it back to `1` to run the Daemon again.
+
+- On Node and Docker, the server does not start the Daemon.
+- On Vercel, `vitehub prepare` writes `"instances": { "iad1": 0 }` to the entry in `vercel.json`. The change is part of your code, so a deploy keeps it. See [Quota and cost](/docs/daemon/hosts#quota-and-cost).
+- On Cloudflare, Netlify, and Deno, the build fails for every Daemon, also for one with `instances: 0`.
 
 Other ViteHub packages can add Daemons too. A `discord()` Channel with an `on.mention` handler adds `discord-gateway/<channel>`, which keeps the Discord Gateway open. See [Keep the Discord Gateway open](/docs/channels/server-api#keep-the-discord-gateway-open). Added Daemons run, show, and restart like your files. A file with the same name fails with `DAEMON_DEFINITION_INVALID`.
 

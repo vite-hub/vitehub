@@ -51,6 +51,14 @@ describe("discovery", () => {
     expect(() => readDaemonOptions("const size = \"1GB\"\nexport default defineDaemon({ memory: size, run() {} })", "reader.ts")).toThrow(expect.objectContaining({ code: "DAEMON_DEFINITION_INVALID" }))
     expect(() => readDaemonOptions("export default defineDaemon({ memory: \"lots\", run() {} })", "reader.ts")).toThrow(expect.objectContaining({ code: "DAEMON_DEFINITION_INVALID" }))
   })
+
+  it("reads the instances literal, 0 included", () => {
+    expect(readDaemonOptions("export default defineDaemon({ instances: 0, run() {} })", "reader.ts")).toEqual({ instances: 0 })
+    expect(readDaemonOptions("export default defineDaemon({ instances: 1, run() {} })", "reader.ts")).toEqual({ instances: 1 })
+    expect(readDaemonOptions("export default defineDaemon({ run() {} })", "reader.ts")).toEqual({})
+    expect(() => readDaemonOptions("const count = 0\nexport default defineDaemon({ instances: count, run() {} })", "reader.ts")).toThrow(expect.objectContaining({ code: "DAEMON_DEFINITION_INVALID" }))
+    expect(() => readDaemonOptions("export default defineDaemon({ instances: 2, run() {} })", "reader.ts")).toThrow(expect.objectContaining({ code: "DAEMON_DEFINITION_INVALID" }))
+  })
 })
 
 describe("hubDaemon", () => {
@@ -234,6 +242,24 @@ describe("Vercel", () => {
     })
     expect(() => vercelDaemonEntries([{ name: "big", memory: "16GB" }], "iad1")).toThrow(expect.objectContaining({ code: "DAEMON_DEFINITION_INVALID" }))
     expect(() => vercelDaemonEntries([{ name: "a/b" }, { name: "a-b" }], "iad1")).toThrow(expect.objectContaining({ code: "DAEMON_DEFINITION_INVALID" }))
+  })
+
+  it("writes the declared instances to vercel.json, 0 included, and keeps 1 as the default", async () => {
+    expect(vercelDaemonEntries([{ name: "idle", instances: 0 }, { name: "one", instances: 1 }, { name: "plain" }], "fra1")).toMatchObject({
+      idle: { instances: { fra1: 0 } },
+      one: { instances: { fra1: 1 } },
+      plain: { instances: { fra1: 1 } },
+    })
+
+    await file("server/daemons/idle.ts", "export default defineDaemon({ instances: 0, run() {} })\n")
+    await file("server/daemons/plain.ts")
+    const options = { database: true }
+    const plugin = await configure({ root, nitro: vercel } as UserConfig, "serve", options)
+    await prepareFiles(plugin)
+    const written: { daemons: Record<string, { instances: Record<string, number> }> } = JSON.parse(await readFile(join(root, "vercel.json"), "utf8"))
+    expect(written.daemons.idle?.instances).toEqual({ iad1: 0 })
+    expect(written.daemons.plain?.instances).toEqual({ iad1: 1 })
+    await expect(configure({ root, nitro: vercel } as UserConfig, "build", options)).resolves.toBeDefined()
   })
 
   it("fails the build without a Database", async () => {
