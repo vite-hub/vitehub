@@ -385,6 +385,18 @@ ViteHub stores roots and receipts in KV under the channel name, such as `teams:`
 
 A chat Channel with an `on: { mention }` handler answers the messages to the bot with code. No model runs and no Agent Definition is needed. The `mention` handler runs for each message that mentions the bot, and for each direct message to it. The Channel serves its webhook route at `/_vitehub/channels/<name>` without an Agent, and in `vite dev` the Channel simulator sends to it.
 
+This example sends each mention to a `scan` Queue:
+
+```ts [server/queues/scan.ts]
+import { defineQueue } from 'vite-hub/queue'
+
+export default defineQueue<{ thread: string, text: string }>({
+  handler: async ({ payload }) => {
+    console.log('scan', payload.thread, payload.text)
+  },
+})
+```
+
 ```ts [server/channels/discord.ts]
 import { discord } from 'vite-hub/channels/adapters'
 import { defineChannel } from 'vite-hub/channels'
