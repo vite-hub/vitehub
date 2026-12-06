@@ -42,13 +42,9 @@ it("lists the runs that OpenWorkflow stores, newest first", async () => {
   await worker.stop()
   const second = await unwrap(useWorkflow("refund").start(undefined, { id: "refund-2" }))
 
-  expect(await call("workflow.runs-list", {})).toMatchObject({ ok: true, value: { runs: [
-    { id: second.id, provider: "openworkflow", status: "queued", stepCount: 0, workflow: "refund" },
-    { id: first.id, provider: "openworkflow", result: { order: 1 }, status: "completed", stepCount: 1, workflow: "checkout" },
-  ] } })
-  expect(await call("workflow.runs-list", { status: "completed" })).toMatchObject({ ok: true, value: { runs: [{ id: first.id }] } })
-  expect(await call("workflow.runs-list", { workflow: "refund" })).toMatchObject({ ok: true, value: { runs: [{ id: "refund-2" }] } })
-  expect(await call("workflow.runs-list", { limit: 1 })).toMatchObject({ ok: true, value: { runs: [{ id: "refund-2" }] } })
+  expect(await call("workflow.list", { workflow: "refund" })).toMatchObject({ ok: true, value: { runs: [{ id: second.id, provider: "openworkflow", status: "queued", workflow: "refund" }] } })
+  expect(await call("workflow.list", { status: "completed", workflow: "checkout" })).toMatchObject({ ok: true, value: { runs: [{ id: first.id, status: "completed" }] } })
+  expect(await call("workflow.list", { limit: 1, workflow: "checkout" })).toMatchObject({ ok: true, value: { runs: [{ id: first.id }] } })
 })
 
 it("reads a stored run without the Workflow name", async () => {

@@ -6,16 +6,16 @@ import { getViteHubTestMode } from "@vite-hub/runtime/internal/test-mode"
 
 import { workflowErrorDiagnostics } from "../error-diagnostics.ts"
 import { useWorkflow } from "./client.ts"
-import { getWorkflowDevRecorder, workflowDevRunLimit } from "./dev-recorder.ts"
-import { cancelOpenWorkflowRun, findOpenWorkflowRuns, getOpenWorkflowRun, listOpenWorkflowRuns } from "./openworkflow.ts"
+import { getWorkflowDevRecorder } from "./dev-recorder.ts"
+import { cancelOpenWorkflowRun, findOpenWorkflowRuns, getOpenWorkflowRun } from "./openworkflow.ts"
 import { toWorkflowRunError } from "./run-error.ts"
 import { getInlineWorkflowDefinitions, getWorkflowRuntimeConfig, getWorkflowRuntimeRegistry } from "./state.ts"
 
-import type { WorkflowBatchRunResult, WorkflowListResult, WorkflowListStatus, WorkflowOperationName, WorkflowRunResult, WorkflowRunsClearResult, WorkflowRunsListResult, WorkflowRunsListStatus, WorkflowRunStepView, WorkflowRunView, WorkflowSendEventResult } from "../results.ts"
+import type { WorkflowBatchRunResult, WorkflowListResult, WorkflowListStatus, WorkflowOperationName, WorkflowRunResult, WorkflowRunsClearResult, WorkflowRunStepView, WorkflowRunView, WorkflowSendEventResult } from "../results.ts"
 import type { ResolvedWorkflowOptions, WorkflowDuration, WorkflowRun, WorkflowStartOptions } from "../types.ts"
 import type { WorkflowDevRecorder, WorkflowDevRunRecord } from "./dev-recorder.ts"
 
-export type { WorkflowRunResult, WorkflowRunsClearResult, WorkflowRunsListResult, WorkflowRunView }
+export type { WorkflowRunResult, WorkflowRunsClearResult, WorkflowRunView }
 
 const maxRememberedRuns = 1024
 
@@ -329,12 +329,6 @@ async function inspectRuntimeRun(operation: "cancel" | "get" | "pause" | "restar
   return { run: await toWorkflowRunView(found, workflow) }
 }
 
-export interface WorkflowRunsListInput {
-  limit?: number
-  status?: WorkflowRunsListStatus
-  workflow?: string
-}
-
 function devRecorder(): WorkflowDevRecorder {
   if (getWorkflowRuntimeConfig() === false) {
     throw failure(workflowErrorDiagnostics.WORKFLOW_DISABLED())
@@ -369,37 +363,6 @@ function stepView(step: WorkflowDevRunRecord["steps"][number]): WorkflowRunStepV
     startedAt: step.startedAt.toISOString(),
     status: step.status,
   }
-}
-
-type WorkflowRunListView = WorkflowRunsListResult["runs"][number]
-
-async function recordedRunViews(recorder: WorkflowDevRecorder, input: WorkflowRunsListInput, limit: number): Promise<WorkflowRunListView[]> {
-  const records = recorder.list()
-    .filter(record => (input.workflow === undefined || record.workflow === input.workflow) && (input.status === undefined || record.status === input.status))
-    .slice(0, limit)
-  return await Promise.all(records.map(async record => ({ ...await toWorkflowRunView(devRunView(record), record.workflow), stepCount: record.steps.length })))
-}
-
-/**
- * Lists Workflow runs, newest first: the runs that OpenWorkflow stores, and the inline runs that `vite dev` recorded.
- * Other providers keep no history that ViteHub can read, so only `vite dev` lists their inline runs.
- */
-export async function listWorkflowRuns(input: WorkflowRunsListInput): Promise<WorkflowRunsListResult> {
-  const config = getWorkflowRuntimeConfig()
-  const limit = input.limit ?? workflowDevRunLimit
-  if (!config || config.driver !== "openworkflow") {
-    return { runs: await recordedRunViews(devRecorder(), input, limit) }
-  }
-  const recorder = getWorkflowDevRecorder()
-  const [stored, recorded] = await Promise.all([
-    listOpenWorkflowRuns(config, { limit, ...(input.status ? { status: input.status } : {}), ...(input.workflow ? { workflow: input.workflow } : {}) }),
-    recorder ? recordedRunViews(recorder, input, limit) : [],
-  ])
-  const storedViews = await Promise.all(stored.map(async ({ run, stepCount, workflow }) => ({ ...await toWorkflowRunView(run, workflow), stepCount })))
-  const runs = [...storedViews, ...recorded]
-    .sort((left, right) => (right.createdAt ?? "").localeCompare(left.createdAt ?? ""))
-    .slice(0, limit)
-  return { runs }
 }
 
 /** Removes the runs that `vite dev` recorded. A run that is still active finishes but is not listed again. */

@@ -40,7 +40,6 @@ describe("workflow operations", () => {
       ["workflow.restart", "destructive", "workflows"],
       ["workflow.resume", "write", "workflows"],
       ["workflow.runs-clear", "destructive", "workflows"],
-      ["workflow.runs-list", "read", "workflows"],
       ["workflow.send-event", "write", "workflows"],
       ["workflow.start", "write", "workflows"],
       ["workflow.start-batch", "write", "workflows"],
@@ -53,7 +52,6 @@ describe("workflow operations", () => {
       { command: "restart", namespace: "workflow" },
       { command: "resume", namespace: "workflow" },
       { command: "runs clear", namespace: "workflow" },
-      { command: "runs list", namespace: "workflow" },
       { command: "send-event", namespace: "workflow" },
       { command: "start", namespace: "workflow" },
       { command: "start-batch", namespace: "workflow" },
@@ -131,11 +129,11 @@ describe("workflow operations", () => {
     })
     expect(JSON.stringify(await call("workflow.get", { runId: failedId }))).not.toContain("abc.def.ghi")
 
-    expect(await call("workflow.runs-list", {})).toMatchObject({ ok: true, value: { runs: [{ id: failedId, stepCount: 2 }, { id: okId, stepCount: 2 }] } })
-    expect(await call("workflow.runs-list", { status: "failed" })).toMatchObject({ ok: true, value: { runs: [{ id: failedId }] } })
-    expect(await call("workflow.runs-list", { limit: 1, workflow: "onboard" })).toMatchObject({ ok: true, value: { runs: [{ id: okId }] } })
+    expect(await call("workflow.list", { workflow: "onboard" })).toMatchObject({ ok: true, value: { runs: [{ id: okId, status: "completed" }] } })
+    expect(await call("workflow.list", { status: "failed", workflow: "broken" })).toMatchObject({ ok: true, value: { runs: [{ id: failedId }] } })
+    expect(await call("workflow.list", { status: "failed", workflow: "onboard" })).toMatchObject({ ok: true, value: { runs: [] } })
     expect(await call("workflow.get", { runId: "wrun_missing" })).toMatchObject({ code: "WORKFLOW_RUN_UNKNOWN", fix: expect.any(String), ok: false })
-    expect(await call("workflow.runs-list", {}, ["workflows:read"])).toMatchObject({ ok: true })
+    expect(await call("workflow.list", { workflow: "onboard" }, ["workflows:read"])).toMatchObject({ ok: true })
   })
 
   it("clears the runs that `vite dev` recorded", async () => {
@@ -147,20 +145,17 @@ describe("workflow operations", () => {
 
     expect(await call("workflow.runs-clear", {}, ["workflows:read"])).toMatchObject({ ok: false, status: 403 })
     expect(await call("workflow.runs-clear", {})).toEqual({ ok: true, value: { cleared: 1 } })
-    expect(await call("workflow.runs-list", {})).toMatchObject({ ok: true, value: { runs: [] } })
     const read = await call("workflow.get", { runId: id })
     expect(read).toMatchObject({ ok: true, value: { run: { id, status: "completed" } } })
     expect(read.ok && (read.value as { run: object }).run).not.toHaveProperty("steps")
 
     enableWorkflowDevRuns()
     await call("workflow.start", { workflow: "welcome" })
-    expect(await call("workflow.runs-list", {})).toMatchObject({ ok: true, value: { runs: [{ workflow: "welcome" }] } })
     expect(await call("workflow.runs-clear", {})).toEqual({ ok: true, value: { cleared: 1 } })
   })
 
   it("says that a runtime outside `vite dev` keeps no run history", async () => {
     await call("workflow.start", { payload: { name: "ada" }, workflow: "welcome" })
-    expect(await call("workflow.runs-list", {})).toMatchObject({ code: "WORKFLOW_RUNS_UNAVAILABLE", fix: expect.stringContaining("vite dev"), ok: false, status: 409 })
     expect(await call("workflow.runs-clear", {})).toMatchObject({ code: "WORKFLOW_RUNS_UNAVAILABLE", ok: false, status: 409 })
   })
 

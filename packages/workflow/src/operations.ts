@@ -2,7 +2,7 @@ import { defineOperation, table } from "@vite-hub/internal/operations"
 import * as v from "valibot"
 
 import type { AnyOperation, OperationDefinition } from "@vite-hub/internal/operations"
-import type { WorkflowBatchRunResult, WorkflowListResult, WorkflowListStatus, WorkflowRunDetailView, WorkflowRunResult, WorkflowRunsClearResult, WorkflowRunsListResult, WorkflowRunsListStatus, WorkflowRunView, WorkflowSendEventResult } from "./results.ts"
+import type { WorkflowBatchRunResult, WorkflowListResult, WorkflowListStatus, WorkflowRunDetailView, WorkflowRunResult, WorkflowRunsClearResult, WorkflowRunView, WorkflowSendEventResult } from "./results.ts"
 
 const runtime = () => import("./runtime/operations.ts")
 
@@ -119,14 +119,6 @@ function formatBatch({ errors, runs }: WorkflowBatchRunResult): string {
   ].join("\n")
 }
 
-function formatRuns({ runs }: WorkflowRunsListResult): string {
-  if (runs.length === 0) return "No runs.\n"
-  return `${table([
-    ["RUN", "WORKFLOW", "STATUS", "CREATED AT", "STEPS", "ERROR"],
-    ...runs.map(run => [run.id, run.workflow, run.status, run.createdAt ?? "-", String(run.stepCount), run.error?.message ?? "-"]),
-  ])}\n`
-}
-
 function formatList({ cursor, runs }: WorkflowListResult): string {
   if (runs.length === 0) return "No runs.\n"
   return [
@@ -165,19 +157,6 @@ function formatRun({ run }: { run: WorkflowRunView & Partial<Pick<WorkflowRunDet
   ].join("\n")
 }
 
-const runsList = defineWorkflowOperation<{ limit?: number, status?: WorkflowRunsListStatus, workflow?: string }, WorkflowRunsListResult>({
-  cli: { command: "runs list", format: formatRuns },
-  description: "List Workflow runs, newest first: the runs that OpenWorkflow stores, and the inline runs that `vite dev` recorded. Other providers outside `vite dev` fail with WORKFLOW_RUNS_UNAVAILABLE.",
-  input: v.strictObject({
-    limit: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(200))),
-    status: v.optional(v.picklist(["queued", "running", "completed", "failed"])),
-    workflow: v.optional(name),
-  }),
-  kind: "read",
-  name: "workflow.runs-list",
-  run: async input => (await runtime()).listWorkflowRuns(input),
-})
-
 const runsClear = defineWorkflowOperation<Record<string, never>, WorkflowRunsClearResult>({
   cli: { command: "runs clear", format: ({ cleared }) => `Cleared ${cleared} ${cleared === 1 ? "run" : "runs"}.\n` },
   description: "Remove the inline Workflow runs that `vite dev` recorded. Stored OpenWorkflow runs stay. Outside `vite dev` it fails with WORKFLOW_RUNS_UNAVAILABLE.",
@@ -191,6 +170,6 @@ const runsClear = defineWorkflowOperation<Record<string, never>, WorkflowRunsCle
  * The `workflow.*` operations: one for each method of `useWorkflow(name)`, and the run history of `vite dev`. The Console,
  * `vitehub workflow`, and agents run them.
  */
-export const workflowOperations: readonly AnyOperation[] = [start, startBatch, get, list, cancel, pause, resume, restart, sendEvent, runsList, runsClear]
+export const workflowOperations: readonly AnyOperation[] = [start, startBatch, get, list, cancel, pause, resume, restart, sendEvent, runsClear]
 
-export type { WorkflowBatchRunResult, WorkflowListResult, WorkflowListStatus, WorkflowRunDetailView, WorkflowRunResult, WorkflowRunsClearResult, WorkflowRunsListResult, WorkflowRunsListStatus, WorkflowRunStepView, WorkflowRunView, WorkflowSendEventResult } from "./results.ts"
+export type { WorkflowBatchRunResult, WorkflowListResult, WorkflowListStatus, WorkflowRunDetailView, WorkflowRunResult, WorkflowRunsClearResult, WorkflowRunStepView, WorkflowRunView, WorkflowSendEventResult } from "./results.ts"

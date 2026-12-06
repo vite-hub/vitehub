@@ -34,14 +34,6 @@ export interface WorkflowRunDetailView extends WorkflowRunView {
   steps: WorkflowRunStepView[]
 }
 
-/** The statuses that `workflow.runs-list` filters by. */
-export type WorkflowRunsListStatus = Extract<WorkflowRunStatus, "completed" | "failed" | "queued" | "running">
-
-/** Result of `workflow.runs-list`. The runs are newest first and have no steps. */
-export interface WorkflowRunsListResult {
-  runs: Array<WorkflowRunView & { stepCount: number }>
-}
-
 /** The statuses that `workflow.list` filters by: each status of a run except `unknown`. */
 export type WorkflowListStatus = Exclude<WorkflowRunStatus, "unknown">
 

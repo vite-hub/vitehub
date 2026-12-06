@@ -16,7 +16,6 @@ import { resolveOpenWorkflowStorage } from "../internal/openworkflow-storage.ts"
 import type { RetryPolicy } from "openworkflow"
 import type { WorkflowDriverListOptions } from "./driver.ts"
 import type { OpenWorkflowEventInbox } from "./openworkflow-events.ts"
-import type { WorkflowRunsListStatus } from "../results.ts"
 import type { ResolvedWorkflowOptions, WorkflowConcurrencySlots, WorkflowDefinition, WorkflowEvent, WorkflowProviderStep, WorkflowRun, WorkflowRunList, WorkflowRunStatus, WorkflowRunStep, WorkflowRuntimeConfigValue, WorkflowRuntimeEnvDeclarationLike, WorkflowStartOptions, WorkflowStepOptions } from "../types.ts"
 import { workflowErrorDiagnostics } from "../error-diagnostics.ts"
 import { defaultOpenWorkflowSqlitePath } from "../internal/openworkflow-defaults.ts"
@@ -779,40 +778,6 @@ export async function getOpenWorkflowRun<TPayload = unknown, TResult = unknown>(
 export async function findOpenWorkflowRuns(config: ResolvedWorkflowOptions, id: string, name?: string): Promise<StoredRunIdentity[]> {
   const runtime = await getOpenWorkflowRuntime(config)
   return await runWorkflowProviderOperation("openworkflow", "get-run", async () => await runtime.findRuns(id, name))
-}
-
-const openWorkflowRunStatuses: Readonly<Record<WorkflowRunsListStatus, readonly OpenWorkflowRunStatus[]>> = {
-  completed: ["completed", "succeeded"],
-  failed: ["failed"],
-  queued: ["pending"],
-  running: ["running", "sleeping"],
-}
-
-export interface OpenWorkflowRunListing {
-  run: WorkflowRun<unknown, unknown>
-  stepCount: number
-  workflow: string
-}
-
-/** Lists the stored OpenWorkflow runs, newest first, with the number of steps of each run. */
-export async function listOpenWorkflowRuns(config: ResolvedWorkflowOptions, input: { limit: number, status?: WorkflowRunsListStatus, workflow?: string }): Promise<OpenWorkflowRunListing[]> {
-  const runtime = await getOpenWorkflowRuntime(config)
-  return await runWorkflowProviderOperation("openworkflow", "list-runs", async () => {
-    const statuses = input.status ? openWorkflowRunStatuses[input.status] : [undefined]
-    const pages = await Promise.all(statuses.map(async status => await runtime.backend.listWorkflowRuns({
-      limit: input.limit,
-      ...(status ? { status } : {}),
-      ...(input.workflow ? { workflowName: input.workflow } : {}),
-    })))
-    const runs = pages.flatMap(page => page.data)
-      .sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime())
-      .slice(0, input.limit)
-    return await Promise.all(runs.map(async run => ({
-      run: serializeOpenWorkflowRun(run, run.workflowName),
-      stepCount: toWorkflowRunSteps(await listOpenWorkflowStepAttempts(runtime.backend, run.id)).length,
-      workflow: run.workflowName,
-    })))
-  })
 }
 
 const terminalOpenWorkflowStatuses: ReadonlySet<WorkflowRunStatus> = new Set(["cancelled", "completed", "failed"])
