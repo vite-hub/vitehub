@@ -1,0 +1,216 @@
+import { resolve } from "node:path"
+
+import { createClient } from "@libsql/client"
+import { and, eq } from "drizzle-orm"
+import { drizzle } from "drizzle-orm/libsql"
+import { migrate } from "drizzle-orm/libsql/migrator"
+import { authSqliteSchema } from "vite-hub/auth/schema"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+
+import { consoleOperations } from "@vite-hub/internal/console-operations"
+
+import { ConsoleOperationProblem, runConsoleOperation } from "../server/console-operations/index.ts"
+
+import type { ConsoleOperationIdentity } from "../server/console-operations/index.ts"
+
+const state = vi.hoisted(() => ({ db: undefined as unknown }))
+vi.mock("vite-hub/database", () => ({ useDatabase: () => ({ db: state.db }) }))
+
+const origin = "https://console.example.com"
+const { account, invitation, member, organization, user } = authSqliteSchema
+const db = () => state.db as ReturnType<typeof drizzle>
+
+const people = ["owner", "admin", "member", "outsider", "invitee", "second", "passkey"] as const
+type Person = (typeof people)[number]
+
+const as = (person: Person): ConsoleOperationIdentity => ({ team: "t1", user: { id: person } })
+const run = (name: string, input: Record<string, unknown>, person: Person) => runConsoleOperation(name, { team: "t1", ...input }, { identity: as(person), origin, surface: "cli" })
+const refusal = async (promise: Promise<unknown>) => promise.then(() => undefined, (error: unknown) => error instanceof ConsoleOperationProblem ? error : Promise.reject(error))
+
+function stubGitHub(users: Record<string, number | "down">) {
+  vi.stubGlobal("fetch", async (input: Request | URL | string) => {
+    const login = decodeURIComponent(String(input).replace("https://api.github.com/users/", ""))
+    const found = users[login.toLowerCase()]
+    if (found === "down") throw new TypeError("fetch failed")
+    return found === undefined ? new Response("{}", { status: 404 }) : Response.json({ id: found, login })
+  })
+}
+
+beforeEach(async () => {
+  process.env.VITEHUB_CONSOLE_SECRET = "s".repeat(64)
+  const client = createClient({ url: ":memory:" })
+  state.db = drizzle({ client })
+  await migrate(db(), { migrationsFolder: resolve(import.meta.dirname, "../server/databases/default/migrations") })
+  const now = new Date()
+  const email = (person: Person) => person === "passkey" ? "passkey@passkey.invalid" : `${person}@example.com`
+  await db().insert(user).values(people.map(id => ({ createdAt: now, email: email(id), emailVerified: true, id, name: id, updatedAt: now })))
+  await db().insert(organization).values([{ createdAt: now, id: "t1", name: "Acme", slug: "acme" }, { createdAt: now, id: "t2", name: "Beta", slug: "beta" }])
+  await db().insert(member).values([
+    { createdAt: now, id: "m-owner", organizationId: "t1", role: "owner", userId: "owner" },
+    { createdAt: now, id: "m-admin", organizationId: "t1", role: "admin", userId: "admin" },
+    { createdAt: now, id: "m-member", organizationId: "t1", role: "member", userId: "member" },
+    { createdAt: now, id: "m-outsider", organizationId: "t2", role: "owner", userId: "outsider" },
+  ])
+  await db().insert(account).values([
+    { accountId: "583231", createdAt: now, id: "a1", providerId: "github", updatedAt: now, userId: "invitee" },
+    { accountId: "9", createdAt: now, id: "a2", providerId: "github", updatedAt: now, userId: "passkey" },
+  ])
+})
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
+
+const invite = (email: string, role = "member", expiresAt = new Date(Date.now() + 3_600_000), status = "pending") =>
+  db().insert(invitation).values({ createdAt: new Date(), email, expiresAt, id: `i-${email}-${role}`, inviterId: "owner", organizationId: "t1", role, status }).then(() => `i-${email}-${role}`)
+
+describe("the member and invitation operations", () => {
+  it("has a contract entry, an MCP tool, and the teams:write scope for each write", () => {
+    const entries = consoleOperations.filter(({ name }) => name.startsWith("members.") || name.startsWith("invitations."))
+    expect(entries.map(({ name }) => name)).toEqual(["members.list", "members.update", "members.remove", "invitations.list", "invitations.create", "invitations.resend", "invitations.cancel", "invitations.mine", "invitations.accept"])
+    for (const entry of entries) expect(entry.oauthScope === "teams:write", entry.name).toBe(entry.kind !== "read")
+  })
+
+  describe("who may call each operation", () => {
+    const callers: Array<[Person, "allowed" | "refused"]> = [["owner", "allowed"], ["admin", "allowed"], ["member", "refused"], ["outsider", "refused"]]
+
+    it("members.list answers any member and refuses a person outside the team", async () => {
+      for (const person of ["owner", "admin", "member"] as const) {
+        const { members } = await run("members.list", {}, person) as { members: Array<{ id: string }> }
+        expect(members.map(item => item.id).sort(), person).toEqual(["m-admin", "m-member", "m-owner"])
+      }
+      expect((await refusal(run("members.list", {}, "outsider")))?.status).toBe(403)
+    })
+
+    it.each([
+      ["members.update", { id: "m-target", role: "admin" }],
+      ["members.remove", { confirm: true, id: "m-target" }],
+      ["invitations.list", {}],
+      ["invitations.create", { email: "new@example.com" }],
+    ])("%s is for owners and admins", async (name, input) => {
+      for (const [person, expected] of callers) {
+        await db().delete(member).where(eq(member.id, "m-target"))
+        await db().insert(member).values({ createdAt: new Date(), id: "m-target", organizationId: "t1", role: "member", userId: "second" })
+        const problem = await refusal(run(name, input, person))
+        if (expected === "refused") expect(problem?.status, `${name} ${person}`).toBe(403)
+        else expect(problem, `${name} ${person}`).toBeUndefined()
+      }
+    })
+
+    it.each(["invitations.resend", "invitations.cancel"])("%s is for owners and admins", async (name) => {
+      for (const [person, expected] of callers) {
+        const id = await invite(`${person}@x.example`)
+        const problem = await refusal(run(name, { confirm: true, id }, person))
+        if (expected === "refused") expect(problem?.status, person).toBe(403)
+        else expect(problem, person).toBeUndefined()
+      }
+    })
+
+    it("a key for some projects manages no members", async () => {
+      const key = { accountWide: false, expiresAt: Date.now() + 1000, keyId: "k1", projectIds: ["p1"], roles: ["owner"], teamId: "t1", teamName: "Acme", user: { email: "owner@example.com", id: "owner", name: "owner" } }
+      const problem = await refusal(runConsoleOperation("members.update", { id: "m-member", role: "admin" }, { identity: { key }, origin, surface: "cli" }))
+      expect(problem?.status).toBe(403)
+      expect((await refusal(runConsoleOperation("invitations.accept", { id: "x" }, { identity: { key }, origin, surface: "cli" })))?.status).toBe(403)
+    })
+  })
+
+  describe("roles", () => {
+    it("lets an owner make an owner, and an admin not", async () => {
+      expect(await run("members.update", { id: "m-member", role: "owner" }, "owner")).toMatchObject({ member: { role: "owner" } })
+      expect((await refusal(run("members.update", { id: "m-admin", role: "owner" }, "admin")))?.status).toBe(403)
+      expect((await refusal(run("members.update", { id: "m-owner", role: "member" }, "admin")))?.status).toBe(403)
+      expect((await refusal(run("invitations.create", { email: "a@example.com", role: "owner" }, "admin")))?.status).toBe(403)
+    })
+
+    it("keeps one owner", async () => {
+      const demote = await refusal(run("members.update", { id: "m-owner", role: "admin" }, "owner"))
+      expect(demote?.code).toBe("CONSOLE_TEAM_OWNER_REQUIRED")
+      const remove = await refusal(run("members.remove", { confirm: true, id: "m-owner" }, "owner"))
+      expect(remove?.code).toBe("CONSOLE_TEAM_OWNER_REQUIRED")
+      await run("members.update", { id: "m-admin", role: "owner" }, "owner")
+      expect(await run("members.update", { id: "m-owner", role: "admin" }, "owner")).toMatchObject({ member: { role: "admin" } })
+    })
+
+    it("lets an admin remove a member but not an owner, and needs confirm", async () => {
+      expect((await refusal(run("members.remove", { id: "m-member" }, "admin")))?.status).toBe(409)
+      expect(await run("members.remove", { confirm: true, id: "m-member" }, "admin")).toMatchObject({ removed: "m-member" })
+      expect(await db().select().from(member).where(eq(member.id, "m-member"))).toEqual([])
+      expect((await refusal(run("members.remove", { confirm: true, id: "m-owner" }, "admin")))?.status).toBe(403)
+      expect((await refusal(run("members.remove", { confirm: true, id: "m-outsider" }, "owner")))?.status).toBe(404)
+    })
+  })
+
+  describe("invitations", () => {
+    it("creates by email, returns the link, and renews a pending one", async () => {
+      const first = await run("invitations.create", { email: "Eve@Example.com", role: "admin" }, "admin") as { created: boolean, invitation: { id: string, email: string, link: string, role: string } }
+      expect(first).toMatchObject({ created: true, invitation: { email: "eve@example.com", role: "admin" } })
+      expect(first.invitation.link).toBe(`${origin}/invite/${first.invitation.id}`)
+      const again = await run("invitations.create", { email: "eve@example.com" }, "admin") as { created: boolean, invitation: { id: string, role: string } }
+      expect(again).toMatchObject({ created: false, invitation: { id: first.invitation.id, role: "member" } })
+      const { invitations } = await run("invitations.list", {}, "owner") as { invitations: unknown[] }
+      expect(invitations).toHaveLength(1)
+    })
+
+    it("refuses a member, a bad address, both or neither of email and github", async () => {
+      expect((await refusal(run("invitations.create", { email: "member@example.com" }, "owner")))?.code).toBe("CONSOLE_INVITATION_MEMBER")
+      expect((await refusal(run("invitations.create", { email: "nope" }, "owner")))?.code).toBe("CONSOLE_INVITATION_INVALID")
+      expect((await refusal(run("invitations.create", { email: "a@example.com", github: "octocat" }, "owner")))?.code).toBe("CONSOLE_INVITATION_INVALID")
+      expect((await refusal(run("invitations.create", {}, "owner")))?.code).toBe("CONSOLE_INVITATION_INVALID")
+    })
+
+    it("resolves a GitHub login to the Console account that signed in with it", async () => {
+      stubGitHub({ invitee: 583231 })
+      const result = await run("invitations.create", { github: "@Invitee" }, "owner") as { invitation: { email: string } }
+      expect(result.invitation.email).toBe("invitee@example.com")
+    })
+
+    it("tells the caller to pass an email when nobody with that GitHub login signed in", async () => {
+      stubGitHub({ stranger: 1234, ghost: 9 })
+      const unknown = await refusal(run("invitations.create", { github: "stranger" }, "owner"))
+      expect(unknown).toMatchObject({ code: "CONSOLE_GITHUB_USER_UNKNOWN", status: 404 })
+      expect(unknown?.fix).toContain("email")
+      expect((await refusal(run("invitations.create", { github: "nobody-here" }, "owner")))?.code).toBe("CONSOLE_GITHUB_USER_UNKNOWN")
+      expect((await refusal(run("invitations.create", { github: "ghost" }, "owner")))?.code).toBe("CONSOLE_GITHUB_EMAIL_MISSING")
+      expect((await refusal(run("invitations.create", { github: "not a login" }, "owner")))?.code).toBe("CONSOLE_INVITATION_INVALID")
+      stubGitHub({ down: "down" })
+      expect((await refusal(run("invitations.create", { github: "down" }, "owner")))?.status).toBe(502)
+      expect(await db().select().from(invitation)).toEqual([])
+    })
+
+    it("resends with a new expiry and cancels", async () => {
+      const id = await invite("eve@example.com", "member", new Date(Date.now() + 1000))
+      const resent = await run("invitations.resend", { id }, "admin") as { invitation: { expiresAt: string } }
+      expect(new Date(resent.invitation.expiresAt).getTime()).toBeGreaterThan(Date.now() + 40 * 3_600_000)
+      expect(await run("invitations.cancel", { confirm: true, id }, "admin")).toMatchObject({ canceled: id })
+      expect((await refusal(run("invitations.resend", { id }, "admin")))?.status).toBe(404)
+      expect((await refusal(run("invitations.cancel", { id }, "admin")))?.status).toBe(409)
+      expect(await run("invitations.list", {}, "owner")).toMatchObject({ invitations: [] })
+    })
+
+    it("only an owner resends an invitation for an owner", async () => {
+      const id = await invite("boss@example.com", "owner")
+      expect((await refusal(run("invitations.resend", { id }, "admin")))?.status).toBe(403)
+      expect(await refusal(run("invitations.resend", { id }, "owner"))).toBeUndefined()
+    })
+
+    it("lists and accepts an invitation for the signed-in email only", async () => {
+      const id = await invite("invitee@example.com", "admin")
+      await invite("other@example.com")
+      await invite("invitee@example.com", "member", new Date(Date.now() - 1000))
+      const mine = await run("invitations.mine", {}, "invitee") as { invitations: Array<{ id: string, teamName: string }> }
+      expect(mine.invitations.map(item => [item.id, item.teamName])).toEqual([[id, "Acme"]])
+      expect((await run("invitations.mine", {}, "passkey") as { invitations: unknown[] }).invitations).toEqual([])
+
+      expect((await refusal(run("invitations.accept", { id }, "second")))?.code).toBe("CONSOLE_INVITATION_RECIPIENT")
+      expect(await run("invitations.accept", { id }, "invitee")).toMatchObject({ member: { role: "admin", userId: "invitee" }, team: { id: "t1", name: "Acme" } })
+      const [joined] = await db().select().from(member).where(and(eq(member.organizationId, "t1"), eq(member.userId, "invitee")))
+      expect(joined?.role).toBe("admin")
+      expect((await refusal(run("invitations.accept", { id }, "invitee")))?.status).toBe(404)
+    })
+
+    it("refuses an expired invitation", async () => {
+      const id = await invite("invitee@example.com", "member", new Date(Date.now() - 1000))
+      expect((await refusal(run("invitations.accept", { id }, "invitee")))?.status).toBe(404)
+    })
+  })
+})

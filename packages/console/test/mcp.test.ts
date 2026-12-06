@@ -241,12 +241,12 @@ describe("ViteHub MCP at /mcp/account", () => {
 
   it("lists the docs tools and the account tools to a signed-in member", async () => {
     const { body } = await rpc(accountServer, "/mcp/account", "tools/list", undefined, tokens.bob)
-    expect(body!.result.tools.map(tool => tool.name).sort()).toEqual(["check_app", "get-page", "link_app", "list-pages", "list_apps", "list_operations", "list_teams", "read_operation", "run_destructive_operation", "run_operation", "unlink_app", "whoami"])
+    expect(body!.result.tools.map(tool => tool.name).sort()).toEqual(["check_app", "get-page", "link_app", "list-pages", "list_apps", "list_invitations", "list_members", "list_my_invitations", "list_operations", "list_teams", "read_operation", "run_destructive_operation", "run_operation", "unlink_app", "whoami"])
     const annotations = Object.fromEntries(body!.result.tools.map(tool => [tool.name, tool.annotations]))
     expect(annotations.read_operation).toMatchObject({ destructiveHint: false, readOnlyHint: true })
     expect(annotations.run_operation).toMatchObject({ destructiveHint: false, readOnlyHint: false })
     expect(annotations.run_destructive_operation).toMatchObject({ destructiveHint: true, readOnlyHint: false })
-    for (const name of ["check_app", "get-page", "list-pages", "list_apps", "list_operations", "list_teams", "whoami"]) expect(annotations[name]).toMatchObject({ destructiveHint: false, readOnlyHint: true })
+    for (const name of ["check_app", "get-page", "list-pages", "list_apps", "list_invitations", "list_members", "list_my_invitations", "list_operations", "list_teams", "whoami"]) expect(annotations[name]).toMatchObject({ destructiveHint: false, readOnlyHint: true })
     const { body: apps } = await call("list_apps", {}, tokens.bob)
     expect(apps!.result.structuredContent).toEqual({ apps: [], team: { id: teamId, name: "Acme", role: "member" } })
   })

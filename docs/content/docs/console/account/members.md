@@ -4,6 +4,37 @@ description: The ViteHub MCP tools and `vitehub` CLI commands that do what the C
 navigation: false
 ---
 
-The Console, the ViteHub MCP, and the `vitehub` CLI run the same operations for the members of a team and its invitations, with the same permission rules. The CLI namespaces are `members` and `invitations`.
+The Console, the ViteHub MCP, and the `vitehub` CLI run the same operations for the members of a team and its invitations, with the same permission rules. The CLI namespaces are `members` and `invitations`. See [ViteHub MCP](/docs/console/mcp#one-list-of-account-operations) for how the operations work.
 
-No operation of this group is available yet. This page lists each one with its MCP tool, its CLI command, its role, and its OAuth scope when it ships. See [ViteHub MCP](/docs/console/mcp#one-list-of-account-operations) for how the operations work.
+Every operation takes `team`, the id or slug of a team, except `invitations.mine` and `invitations.accept`, which act for you. Without `team`, the call acts on your default team.
+
+## Operations
+
+| Operation | MCP tool | CLI command | Who may call | OAuth scope |
+| --- | --- | --- | --- | --- |
+| `members.list` | `list_members` | `vitehub members list` | Any member | None |
+| `members.update` | `update_member` | `vitehub members update <id> --role <role>` | Owner or admin | `teams:write` |
+| `members.remove` | `remove_member` | `vitehub members remove <id>` | Owner or admin | `teams:write` |
+| `invitations.list` | `list_invitations` | `vitehub invitations list` | Owner or admin | None |
+| `invitations.create` | `invite_member` | `vitehub invitations create --email <address>` or `--github <login>` | Owner or admin | `teams:write` |
+| `invitations.resend` | `resend_invitation` | `vitehub invitations resend <id>` | Owner or admin | `teams:write` |
+| `invitations.cancel` | `cancel_invitation` | `vitehub invitations cancel <id>` | Owner or admin | `teams:write` |
+| `invitations.mine` | `list_my_invitations` | `vitehub invitations mine` | You | None |
+| `invitations.accept` | `accept_invitation` | `vitehub invitations accept <id>` | The invited person | `teams:write` |
+
+`members.remove` and `invitations.cancel` are destructive. The MCP tool needs `confirm: true`, and the CLI asks first, or runs with `--yes`.
+
+## Permission rules
+
+These are the rules of the Console team page.
+
+- Only an owner can make a member an owner, change the role of an owner, remove an owner, or invite an owner.
+- A team always keeps one owner. The last owner cannot be demoted or removed.
+- An API key for some projects manages no members and accepts no invitations.
+- A person accepts an invitation only with the email that it was sent to.
+
+## Invitations
+
+The Console sends no email for an invitation, in the Console or here. `invitations.create` and `invitations.resend` return the `/invite/<id>` link, and you give it to the invited person. An invitation lasts 48 hours, and `resend` gives it 48 hours again. A team has at most 100 pending invitations. Creating an invitation for an email that already has one pending renews that invitation.
+
+Pass `--email` or `--github`, not both. With `--github`, the Console finds the Console account that signed in with that GitHub login, and sends the invitation to the email of that account. If nobody with that login signed in to the Console, or the account has no email, the call fails with a message to pass `--email` instead.
