@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { Button } from "@ui-sdk/vue/button";
-import { computed, ref, useTemplateRef, watch } from "vue";
+import { computed, onBeforeUnmount, ref, useTemplateRef, watch } from "vue";
 
-import { deleteConsoleTeam, leaveConsoleTeam, renameConsoleTeam, setConsoleTeamLogo } from "../client/account";
+import { deleteConsoleTeam, leaveConsoleTeam, updateConsoleTeam } from "../client/account";
 import { canManageConsoleProjects, reloadConsoleAccount, useConsoleProjects } from "../client/project-session";
 import { useConsoleToast } from "../client/toast";
-import ConsoleAvatar from "./console-avatar.vue";
+import ConsoleAppLogo from "./console-app-logo.vue";
 import ConsoleField from "./console-field.vue";
 import Icon from "./console-icon.vue";
 import ConsoleInput from "./console-input.vue";
@@ -42,80 +42,97 @@ const nameField = useTemplateRef("nameField");
 const logoField = useTemplateRef("logoField");
 const nameProblem = ref<string>();
 const logoProblem = ref<string>();
-const logoStatus = ref<string>();
+const saveProblem = ref<string>();
 const saving = ref(false);
 
-const cleanName = computed(() => name.value.replace(/\s+/g, " ").trim());
+const cleanName = computed(() => name.value.trim());
 const cleanLogo = computed(() => logo.value.trim());
-const logoAddress = computed(() => cleanLogo.value.startsWith("https://") && URL.canParse(cleanLogo.value) ? cleanLogo.value : undefined);
-const logoFailed = computed(() => logoAddress.value !== undefined && logoStatus.value === "error");
 const nameChanged = computed(() => cleanName.value !== savedName.value);
 const logoChanged = computed(() => cleanLogo.value !== savedLogo.value);
 const dirty = computed(() => nameChanged.value || logoChanged.value);
-const initials = computed(() => cleanName.value.split(" ").filter(Boolean).slice(0, 2).map(word => word.charAt(0)).join("").toUpperCase());
+const logoAddress = computed(() => cleanLogo.value.startsWith("https://") && URL.canParse(cleanLogo.value) ? cleanLogo.value : undefined);
+
+const previewAddress = ref(savedLogo.value || undefined);
+const previewFailed = ref(false);
+let previewTimer: ReturnType<typeof setTimeout> | undefined;
+
+function teamLogo(teamName: string, address: string | undefined) {
+  return { name: teamName, host: "", letter: teamName.trim().charAt(0).toUpperCase() || "T", ...(address ? { icons: [address] } : {}) };
+}
+
+const preview = computed(() => teamLogo(cleanName.value, previewAddress.value));
+const saved = computed(() => teamLogo(savedName.value, savedLogo.value || undefined));
 
 watch(savedName, (value, previous) => { if (name.value === previous) name.value = value; });
 watch(savedLogo, (value, previous) => { if (logo.value === previous) logo.value = value; });
-watch(cleanName, (value) => { if (value) nameProblem.value = undefined; });
-watch(logoAddress, (value) => { if (value || !cleanLogo.value) logoProblem.value = undefined; });
+watch(name, () => { nameProblem.value = undefined; saveProblem.value = undefined; });
+watch(logo, () => { logoProblem.value = undefined; saveProblem.value = undefined; });
+watch(logoAddress, (value) => {
+  clearTimeout(previewTimer);
+  previewTimer = setTimeout(() => {
+    previewAddress.value = value;
+    previewFailed.value = false;
+  }, 400);
+});
+onBeforeUnmount(() => clearTimeout(previewTimer));
+
+function logoIssue(): string | undefined {
+  if (!cleanLogo.value) return undefined;
+  if (cleanLogo.value.length > 2048) return "Use an address of 2048 characters or fewer.";
+  return logoAddress.value ? undefined : "Use an address that starts with https://.";
+}
+
+function nameIssue(): string | undefined {
+  if (!cleanName.value) return "Enter a team name.";
+  return cleanName.value.length > 80 ? "Use 80 characters or fewer." : undefined;
+}
 
 function checkLogo(): void {
-  if (cleanLogo.value && !logoAddress.value) logoProblem.value = "Use an address that starts with https://.";
+  logoProblem.value = logoIssue();
 }
 
 function discard(): void {
   name.value = savedName.value;
   logo.value = savedLogo.value;
-  nameProblem.value = undefined;
-  logoProblem.value = undefined;
 }
 
-function remember(change: { name?: string, logo?: string }): void {
+function remember(teamId: string, change: { name?: string, logoUrl?: string | null }): void {
   const current = projects.account.value;
   if (!current) return;
   projects.account.value = {
     ...current,
     teams: current.teams.map((item) => {
-      if (item.id !== current.teamId) return item;
+      if (item.id !== teamId) return item;
       const { logo: previous, ...rest } = item;
-      const next = change.logo ?? previous;
+      const next = change.logoUrl === undefined ? previous : change.logoUrl;
       return { ...rest, name: change.name ?? item.name, ...(next ? { logo: next } : {}) };
     }),
   };
 }
 
 async function save(): Promise<void> {
-  if (saving.value || !dirty.value) return;
-  if (!cleanName.value) {
-    nameProblem.value = "Enter a team name.";
-    nameField.value?.inputRef?.focus();
+  const current = team.value;
+  if (!current || saving.value || !dirty.value) return;
+  nameProblem.value = nameIssue();
+  logoProblem.value = logoIssue();
+  saveProblem.value = undefined;
+  if (nameProblem.value || logoProblem.value) {
+    (nameProblem.value ? nameField : logoField).value?.inputRef?.focus();
     return;
   }
-  if (cleanLogo.value && !logoAddress.value) {
-    checkLogo();
-    logoField.value?.inputRef?.focus();
-    return;
-  }
+  const change = {
+    ...(nameChanged.value ? { name: cleanName.value } : {}),
+    ...(logoChanged.value ? { logoUrl: cleanLogo.value || null } : {}),
+  };
   saving.value = true;
-  const changed: string[] = [];
-  let field = nameProblem;
   try {
-    if (nameChanged.value) {
-      await renameConsoleTeam(cleanName.value);
-      remember({ name: cleanName.value });
-      changed.push("name");
-    }
-    field = logoProblem;
-    if (logoChanged.value) {
-      await setConsoleTeamLogo(cleanLogo.value);
-      remember({ logo: cleanLogo.value });
-      changed.push("logo");
-    }
+    await updateConsoleTeam(current.id, change);
+    remember(current.id, change);
+    toast.show({ title: `Team ${[change.name === undefined ? "" : "name", change.logoUrl === undefined ? "" : "logo"].filter(Boolean).join(" and ")} saved` });
   }
   catch (error) {
-    field.value = error instanceof Error ? error.message : "Try again.";
+    saveProblem.value = error instanceof Error ? error.message : "The team was not saved. Try again.";
   }
-  if (changed.length) toast.show({ title: `Team ${changed.join(" and ")} saved` });
   saving.value = false;
 }
 
@@ -173,28 +190,30 @@ function closeLeave(): void {
     <template v-if="section === 'general'">
       <ConsoleSettingsCard v-if="manage" title="General">
         <form id="vitehub-team-settings-general" class="grid gap-5" novalidate @submit.prevent="save" @reset.prevent="discard">
-          <ConsoleField label="Team name" :error="nameProblem">
-            <ConsoleInput ref="nameField" v-model="name" autocomplete="off" spellcheck="false" size="md" class="w-full max-w-105" input-class="pointer-coarse:min-h-11" />
+          <ConsoleField label="Team name" class="max-w-105" :error="nameProblem">
+            <ConsoleInput ref="nameField" v-model="name" autocomplete="off" spellcheck="false" size="md" class="w-full" input-class="pointer-coarse:min-h-11" />
           </ConsoleField>
-          <ConsoleField label="Team logo" help="The https:// address of an image. The Console stores the address and uploads no file. Leave it empty to remove the logo." :error="logoProblem">
-            <div class="flex items-center gap-3">
-              <ConsoleAvatar :src="logoAddress" :text="initials || 'T'" size="xl" aria-hidden="true" @status="logoStatus = $event" />
-              <ConsoleInput ref="logoField" v-model="logo" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://example.com/logo.png" size="md" class="min-w-0 flex-1 max-w-105" input-class="pointer-coarse:min-h-11" @blur="checkLogo" />
+          <ConsoleField label="Team logo" class="max-w-105" help="The https:// address of an image. The Console stores the address and uploads no file. Leave it empty to remove the logo." :error="logoProblem">
+            <div class="flex flex-col gap-3 sm:flex-row sm:items-center">
+              <ConsoleAppLogo :app="preview" class="vitehub-team-logo" @failed="previewFailed = true" />
+              <ConsoleInput ref="logoField" v-model="logo" type="url" autocomplete="off" spellcheck="false" placeholder="https://example.com/logo.png" size="md" class="w-full min-w-0 sm:flex-1" input-class="pointer-coarse:min-h-11" @blur="checkLogo" />
             </div>
-            <p v-if="logoFailed" role="alert" class="mt-1.5 text-xs text-error">The image did not load. Check the address.</p>
+            <p v-if="previewFailed" class="mt-1.5 text-xs text-muted">Couldn't load this image. Teammates will see the initial instead.</p>
           </ConsoleField>
         </form>
-        <template #footer>{{ dirty ? "You have unsaved changes." : "Only owners and admins can change these." }}</template>
+        <template #footer>
+          <span role="status"><span v-if="saveProblem" class="text-error">{{ saveProblem }}</span><template v-else-if="dirty">You have unsaved changes.</template></span>
+        </template>
         <template #action>
           <div class="flex gap-2">
-            <Button class="pointer-coarse:min-h-11" form="vitehub-team-settings-general" data-variant="outline" data-size="sm" type="reset" :disabled="!dirty || saving"><span data-slot="label">Discard</span></Button>
+            <Button v-if="dirty" class="pointer-coarse:min-h-11" form="vitehub-team-settings-general" data-variant="outline" data-size="sm" type="reset" :disabled="saving"><span data-slot="label">Discard</span></Button>
             <Button class="pointer-coarse:min-h-11" form="vitehub-team-settings-general" data-variant="solid" data-size="sm" type="submit" :disabled="!dirty || saving" :aria-busy="saving || undefined"><Icon v-if="saving" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Save</span></Button>
           </div>
         </template>
       </ConsoleSettingsCard>
       <ConsoleSettingsCard v-else title="General">
         <div class="flex items-center gap-3">
-          <ConsoleAvatar :src="savedLogo || undefined" :text="initials || 'T'" size="xl" aria-hidden="true" />
+          <ConsoleAppLogo :app="saved" class="vitehub-team-logo" />
           <ConsoleSettingsValue label="Team name" :value="team?.name" />
         </div>
         <template #footer>Only owners and admins can change these.</template>
@@ -269,3 +288,12 @@ function closeLeave(): void {
     </ConsoleDialog>
   </ConsoleSettings>
 </template>
+
+<style>
+.vitehub-app-logo.vitehub-team-logo {
+  border-radius: 0.5rem;
+  font-size: 1.125rem;
+  height: 3rem;
+  width: 3rem;
+}
+</style>

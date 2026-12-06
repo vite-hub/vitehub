@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Button } from "@ui-sdk/vue/button";
-import { computed, nextTick, onMounted, ref, shallowRef, watchPostEffect } from "vue";
+import { computed, nextTick, onMounted, ref, shallowRef, watch, watchPostEffect } from "vue";
 
 import type { ConsoleSignInMethods, ConsoleTeamDetails, ConsoleTeamMember } from "../client/account";
 import { cancelConsoleInvitation, earlyConsoleTeam, inviteConsoleMember, loadConsoleSignInMethods, loadConsoleTeam, removeConsoleMember, resendConsoleInvitation, updateConsoleMemberRole } from "../client/account";
@@ -59,11 +59,11 @@ async function changeRole(member: ConsoleTeamMember, value: string | number | (s
   await load();
 }
 
-async function resend(id: string, invitee: string): Promise<void> {
+async function renew(id: string, invitee: string): Promise<void> {
   try {
     const link = await resendConsoleInvitation(id);
     const copied = await navigator.clipboard.writeText(link).then(() => true, () => false);
-    toast.show({ title: copied ? `Invite link copied. Send it to ${invitee}.` : "Invite renewed. Copy its link from the list.", duration: 8_000 });
+    toast.show({ title: copied ? `Invite renewed and link copied. Send it to ${invitee}.` : "Invite renewed. Copy its link from the list.", duration: 8_000 });
     await load();
   }
   catch (error) {
@@ -113,15 +113,22 @@ function expires(value: string): string {
   return `Expires ${hours < 24 ? relative.format(hours, "hour") : relative.format(Math.round(hours / 24), "day")}`;
 }
 
+watch(email, () => { inviteProblem.value = undefined; });
+
 async function invite(): Promise<void> {
   if (inviting.value) return;
+  const invitee = email.value.trim();
+  if (!/^[^\s@]+@[^\s@]+$/.test(invitee)) {
+    inviteProblem.value = invitee ? "Enter a valid email address." : "Enter an email address.";
+    return;
+  }
   inviting.value = true;
   inviteProblem.value = undefined;
   try {
-    const link = await inviteConsoleMember(email.value, role.value);
+    const link = await inviteConsoleMember(invitee, role.value);
     const copied = await navigator.clipboard.writeText(link).then(() => true, () => false);
-    toast.show({ title: copied ? `Invite link copied. Send it to ${email.value}.` : "Invite created. Copy its link below.", duration: 8_000 });
-    email.value = "";
+    toast.show({ title: copied ? `Invite link copied. Send it to ${invitee}.` : "Invite created. Copy its link below.", duration: 8_000 });
+    if (email.value.trim() === invitee) email.value = "";
     await load();
   }
   catch (error) {
@@ -171,11 +178,11 @@ async function copy(link: string): Promise<void> {
   <ConsoleSettings label="Members">
     <section v-if="manage" class="grid gap-3" aria-labelledby="vitehub-team-invite">
       <h2 id="vitehub-team-invite" class="vitehub-account-heading">Invite</h2>
-      <form class="grid gap-1.5" @submit.prevent="invite">
+      <form class="grid gap-1.5" novalidate @submit.prevent="invite">
         <div class="flex flex-wrap items-end gap-2">
           <label class="grid min-w-0 flex-1 basis-56 gap-1.5">
             <span class="vitehub-account-label">Email</span>
-            <ConsoleInput id="vitehub-team-invite-email" v-model="email" type="email" autocomplete="off" placeholder="name@example.com" aria-describedby="vitehub-team-invite-help" required size="md" class="w-full" />
+            <ConsoleInput id="vitehub-team-invite-email" v-model="email" type="email" autocomplete="off" placeholder="name@example.com" aria-describedby="vitehub-team-invite-help" :invalid="Boolean(inviteProblem)" size="md" class="w-full" />
           </label>
           <label class="grid w-32 gap-1.5">
             <span class="vitehub-account-label">Role</span>
@@ -183,7 +190,7 @@ async function copy(link: string): Promise<void> {
           </label>
           <Button class="justify-center max-sm:flex-1" data-variant="solid" data-size="md" type="submit" :disabled="inviting" :aria-busy="inviting || undefined"><Icon v-if="inviting" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-user-plus" data-slot="leadingIcon" /><span data-slot="label">Create link</span></Button>
         </div>
-        <p v-if="inviteProblem" id="vitehub-team-invite-help" role="alert" class="text-sm text-error">{{ inviteProblem }}</p>
+        <p v-if="inviteProblem" id="vitehub-team-invite-help" role="alert" class="text-xs text-error">{{ inviteProblem }}</p>
         <p v-else id="vitehub-team-invite-help" class="text-xs text-muted">
           <template v-if="methods?.github">Use their GitHub email.</template>
           <template v-else-if="methods">Use the email on their existing Console account. A new passkey account has no email and cannot accept this invitation.</template>
@@ -208,10 +215,10 @@ async function copy(link: string): Promise<void> {
         <li v-for="member in details?.members ?? []" :key="member.id" class="vitehub-account-list__row flex-wrap">
           <ConsoleAvatar :src="member.user.image ?? undefined" :alt="member.user.name" :text="initials(member.user.name)" size="sm" />
           <span class="grid min-w-0 flex-1 basis-40">
-            <span class="truncate text-sm font-medium text-highlighted">
+            <span class="text-sm font-medium break-words text-highlighted sm:truncate">
               {{ member.user.name }}<span v-if="member.user.id === account?.user.id" class="font-normal text-muted"> (you)</span>
             </span>
-            <span class="truncate text-xs text-muted"><span class="capitalize">{{ member.role }}</span><template v-if="visibleEmail(member.user.email)"> · {{ visibleEmail(member.user.email) }}</template></span>
+            <span class="text-xs break-all text-muted sm:truncate"><span :class="canChangeRole(member) ? 'max-sm:hidden' : undefined"><span class="capitalize">{{ member.role }}</span><template v-if="visibleEmail(member.user.email)"> · </template></span>{{ visibleEmail(member.user.email) }}</span>
           </span>
           <div class="ms-auto flex items-center gap-3 empty:hidden max-sm:w-full max-sm:justify-end">
             <ConsoleSelect v-if="canChangeRole(member)" :model-value="member.role" :items="roleItems" :aria-label="`Role of ${member.user.name}`" size="sm" class="w-28" content-align="end" @update:model-value="changeRole(member, $event)" />
@@ -238,8 +245,8 @@ async function copy(link: string): Promise<void> {
             <ConsoleTooltip text="Copy link">
               <Button class="vitehub-account-row-action" :aria-label="`Copy the invite link for ${invitation.email}`" data-variant="ghost" data-size="xs" data-square @click="copy(invitation.link)"><Icon name="i-lucide-copy" data-slot="leadingIcon" /></Button>
             </ConsoleTooltip>
-            <ConsoleTooltip v-if="manage && (isOwner || invitation.role !== 'owner')" text="Resend invite">
-              <Button class="vitehub-account-row-action" :aria-label="`Resend the invite for ${invitation.email}`" data-variant="ghost" data-size="xs" data-square @click="resend(invitation.id, invitation.email)"><Icon name="i-lucide-send" data-slot="leadingIcon" /></Button>
+            <ConsoleTooltip v-if="manage && (isOwner || invitation.role !== 'owner')" text="Renew and copy link">
+              <Button class="vitehub-account-row-action" :aria-label="`Renew and copy the invite link for ${invitation.email}`" data-variant="ghost" data-size="xs" data-square @click="renew(invitation.id, invitation.email)"><Icon name="i-lucide-send" data-slot="leadingIcon" /></Button>
             </ConsoleTooltip>
             <ConsoleTooltip v-if="manage" text="Cancel invite">
               <Button class="vitehub-account-row-action" :aria-label="`Cancel the invite for ${invitation.email}`" data-variant="ghost" data-size="xs" data-square @click="cancel(invitation.id)"><Icon name="i-lucide-x" data-slot="leadingIcon" /></Button>

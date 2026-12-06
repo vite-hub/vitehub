@@ -130,7 +130,7 @@ function lifetime(key: ConsoleApiKey): string {
       <li v-for="key in keys ?? []" :key="key.id" class="vitehub-account-list__row">
         <Icon name="i-lucide-key-square" class="vitehub-account-icon shrink-0 text-muted" aria-hidden="true" />
         <span class="grid min-w-0 flex-1">
-          <span class="flex min-w-0 items-baseline gap-2">
+          <span class="flex min-w-0 flex-col sm:flex-row sm:items-baseline sm:gap-2">
             <span class="truncate text-sm font-medium text-highlighted">{{ key.name }}</span>
             <code class="shrink-0 font-mono text-xs text-muted">{{ key.start }}…</code>
           </span>
@@ -162,7 +162,7 @@ function lifetime(key: ConsoleApiKey): string {
         </CodeBlock>
       </ConsoleCopyPrompt>
     </div>
-    <template v-if="team" #action>
+    <template v-if="team" #headerAction>
       <Button class="pointer-coarse:min-h-11" data-variant="outline" data-size="sm" @click="creating = true"><Icon name="i-lucide-plus" data-slot="leadingIcon" /><span data-slot="label">Create key</span></Button>
     </template>
 

@@ -20,7 +20,10 @@ import ConsoleTooltip from "./console-tooltip.vue";
 const projects = useConsoleProjects();
 const toast = useConsoleToast();
 const account = computed(() => projects.account.value);
-const name = ref(account.value?.user.name ?? "");
+const savedName = computed(() => account.value?.user.name ?? "");
+const name = ref(savedName.value);
+const cleanName = computed(() => name.value.replace(/\s+/g, " ").trim());
+const dirty = computed(() => cleanName.value !== savedName.value);
 const saving = ref(false);
 const nameProblem = ref<string>();
 const passkeys = shallowRef<ConsolePasskey[]>();
@@ -90,18 +93,24 @@ function closeRemove(): void {
   removeProblem.value = undefined;
 }
 
+function discard(): void {
+  name.value = savedName.value;
+}
+
 async function save(): Promise<void> {
-  if (saving.value) return;
+  if (saving.value || !dirty.value) return;
   saving.value = true;
   nameProblem.value = undefined;
   try {
-    await renameConsoleAccount(name.value);
-    window.location.reload();
+    const saved = await renameConsoleAccount(name.value);
+    const current = projects.account.value;
+    if (current) projects.account.value = { ...current, user: { ...current.user, name: saved } };
+    toast.show({ title: "Name saved" });
   }
   catch (error) {
-    nameProblem.value = error instanceof Error ? error.message : "Try again.";
-    saving.value = false;
+    nameProblem.value = error instanceof Error ? error.message : "The name was not saved. Try again.";
   }
+  saving.value = false;
 }
 
 function added(value: string | undefined): string {
@@ -112,13 +121,19 @@ function added(value: string | undefined): string {
 <template>
   <ConsoleSettings label="Account settings">
     <ConsoleSettingsCard title="Name">
-      <form id="vitehub-settings-name" @submit.prevent="save">
+      <form id="vitehub-settings-name" novalidate @submit.prevent="save" @reset.prevent="discard">
         <ConsoleField :error="nameProblem">
-          <ConsoleInput v-model="name" autocomplete="name" aria-label="Name" size="md" class="w-full max-w-105" input-class="pointer-coarse:min-h-11" @input="nameProblem = undefined" />
+          <ConsoleInput v-model="name" autocomplete="name" aria-label="Name" maxlength="100" size="md" class="w-full max-w-105" input-class="pointer-coarse:min-h-11" @input="nameProblem = undefined" />
         </ConsoleField>
       </form>
+      <template #footer>
+        <span role="status">{{ dirty ? "You have unsaved changes." : "" }}</span>
+      </template>
       <template #action>
-        <Button class="pointer-coarse:min-h-11" form="vitehub-settings-name" data-variant="solid" data-size="sm" type="submit" :disabled="(!name.trim() || name.trim() === account?.user.name) || saving" :aria-busy="saving || undefined"><Icon v-if="saving" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Save</span></Button>
+        <div class="flex gap-2">
+          <Button v-if="dirty" class="pointer-coarse:min-h-11" form="vitehub-settings-name" data-variant="outline" data-size="sm" type="reset" :disabled="saving"><span data-slot="label">Discard</span></Button>
+          <Button class="pointer-coarse:min-h-11" form="vitehub-settings-name" data-variant="solid" data-size="sm" type="submit" :disabled="!dirty || saving" :aria-busy="saving || undefined"><Icon v-if="saving" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Save</span></Button>
+        </div>
       </template>
     </ConsoleSettingsCard>
 

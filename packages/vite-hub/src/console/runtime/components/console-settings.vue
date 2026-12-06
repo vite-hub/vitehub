@@ -15,7 +15,7 @@ function follow(event: MouseEvent, id: string): void {
 </script>
 
 <template>
-  <div class="vitehub-settings" :data-menu="sections.length > 1 ? '' : undefined">
+  <div class="vitehub-settings">
     <nav v-if="sections.length > 1" class="vitehub-settings__menu" :aria-label="label">
       <a
         v-for="section in sections"
@@ -39,15 +39,6 @@ function follow(event: MouseEvent, id: string): void {
   grid-template-columns: 12.5rem minmax(0, 47.5rem);
   margin-inline: auto;
   max-width: 62.5rem;
-}
-
-.vitehub-settings:not([data-menu]) {
-  grid-template-columns: minmax(0, 1fr);
-  max-width: 47.5rem;
-}
-
-.vitehub-settings:not([data-menu]) .vitehub-settings__cards {
-  grid-column: 1;
 }
 
 .vitehub-settings__menu {
