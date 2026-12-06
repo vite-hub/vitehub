@@ -501,7 +501,9 @@ export interface ViteHubNodeOptions {
   eventLoopWarning?: false | EventLoopWarningOptions
   /**
    * The production build starts the server through `index.mjs`, which turns on the Node compile cache in
-   * `.output/server/.compile-cache` before it imports the server, so the first response after a start is faster.
+   * `.output/server/.compile-cache` before it imports the server and writes the cache to disk once the import ends. A
+   * restart that keeps the folder, such as a restart of the same container or a start on a host, compiles less code.
+   * A new container from a Docker image starts with an empty cache, because the image does not hold the folder's files.
    * `false` writes no entry, and Nitro's own `index.mjs` starts the server. The server starts when the folder
    * cannot be written. `NODE_DISABLE_COMPILE_CACHE=1` turns the cache off at run time. Default: on.
    */
@@ -1966,6 +1968,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
         database: "vite-hub/daemon/database",
         databases: "@vite-hub/database/runtime/registry",
         leases: "vite-hub/database",
+        cloudflare: "vite-hub/daemon/cloudflare",
       },
     }))
   }

@@ -24,7 +24,7 @@
     "@vite-hub/schedule": "*",
     "@vite-hub/workflow": "*",
     "@vite-hub/workspace": "*",
-    "better-auth": "1.7.27",
+    "better-auth": "1.7.29",
     "drizzle-orm": "1.0.0-rc.6",
     "vite": "8.3.8",
     "vite-hub": "*"

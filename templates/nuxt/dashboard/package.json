@@ -13,7 +13,7 @@
   },
   "dependencies": {
     "@ai-sdk/openai": "4.0.122",
-    "@better-auth/oauth-provider": "^1.7.27",
+    "@better-auth/oauth-provider": "^1.7.29",
     "@lucide/vue": "^1.80.0",
     "@tailwindcss/vite": "^4.3.5",
     "@ui-sdk/core": "0.1.0-beta.20",
@@ -39,7 +39,7 @@
     "@vite-hub/webhooks": "*",
     "@vite-hub/workspace": "*",
     "ai": "7.0.179",
-    "better-auth": "^1.7.27",
+    "better-auth": "^1.7.29",
     "drizzle-orm": "1.0.0-rc.6",
     "evlog": "^2.37.1",
     "nitro": "^3.0.261103-rc",
