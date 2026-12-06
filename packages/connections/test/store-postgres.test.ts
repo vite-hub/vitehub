@@ -1,0 +1,146 @@
+import { createDatabaseEnvStore } from "@vite-hub/env/database"
+import { sql } from "drizzle-orm"
+import { drizzle } from "drizzle-orm/postgres-js"
+import postgres from "postgres"
+import { afterAll, beforeEach, describe, expect, it } from "vitest"
+
+import { createDatabaseConnectionStore } from "../src/store.ts"
+
+import type { EnvActivity } from "@vite-hub/env/bridge"
+import type { ConnectionApproval } from "../src/types.ts"
+
+const url = process.env.VITEHUB_TEST_POSTGRES_URL
+const encryptionKeys = [new Uint8Array(32).fill(4)]
+const day = 24 * 60 * 60 * 1000
+const tables = ["vitehub_connection_state", "vitehub_connection_authorizations", "vitehub_connection_approvals", "vitehub_connection_refresh_leases", "vitehub_env_secrets", "vitehub_env_activity", "vitehub_env_grants"]
+
+const client = url ? postgres(url, { max: 4, onnotice: () => {} }) : undefined
+const db = client ? drizzle({ client }) : undefined
+
+afterAll(async () => {
+  await client?.end()
+})
+
+let counter = 0
+function event(timestamp = new Date().toISOString()): EnvActivity {
+  counter += 1
+  return { action: "use", actor: { id: "agent", kind: "agent" }, id: `event-${counter}`, key: "connection/mail", operation: "GET /messages", operationId: `operation-${counter}`, outcome: "succeeded", timestamp }
+}
+
+function approval(id: string, name = "mail"): ConnectionApproval {
+  return { action: "messages.send", actor: "agent:test", createdAt: "2026-09-30T00:00:00.000Z", id, input: { to: "a@example.com" }, name, status: "pending" }
+}
+
+describe.skipIf(!url)("Connection store on Postgres", { timeout: 60_000 }, () => {
+  beforeEach(async () => {
+    for (const table of tables) await db!.execute(sql.raw(`DROP TABLE IF EXISTS ${table}`))
+  })
+
+  const create = (activityRetention?: Parameters<typeof createDatabaseConnectionStore>[0]["activityRetention"]) => createDatabaseConnectionStore({ activityRetention, db: db!, encryptionKeys })
+
+  it("stores tokens with revisions and rotates them to a new key", async () => {
+    const store = create()
+    const first = await store.secrets.replace({ key: "connection/mail", value: "token", expectedRevision: null })
+    await expect(store.secrets.replace({ key: "connection/mail", value: "other", expectedRevision: null })).rejects.toMatchObject({ code: "ENV_BRIDGE_CONFLICT" })
+    const second = await store.secrets.replace({ key: "connection/mail", value: "token-2", expectedRevision: first.revision })
+    expect(await store.secrets.read("connection/mail")).toEqual({ revision: second.revision, value: "token-2" })
+
+    const rotated = createDatabaseConnectionStore({ db: db!, encryptionKeys: [new Uint8Array(32).fill(5), ...encryptionKeys] })
+    expect(await rotated.rotate!()).toEqual({ rotated: 1, skipped: 0 })
+    expect(await createDatabaseConnectionStore({ db: db!, encryptionKeys: [new Uint8Array(32).fill(5)] }).secrets.read("connection/mail")).toEqual({ revision: second.revision, value: "token-2" })
+  })
+
+  it("keeps Connection state and writes it only at the token revision", async () => {
+    const store = create()
+    const written = await store.secrets.replace({ key: "connection/mail", value: "token", expectedRevision: null })
+    const state = { name: "mail", scopes: ["mail.read"], status: "connected" as const, updatedAt: "2026-09-30T00:00:00Z", chatgpt: { clientId: "client" } }
+    await store.state.put(state)
+    expect(await store.state.get("mail")).toEqual(state)
+    expect(await store.state.putForToken({ ...state, status: "revoked" }, written.revision)).toBe(true)
+    expect(await store.state.putForToken({ ...state, status: "connected" }, "stale")).toBe(false)
+    expect((await store.state.get("mail"))?.status).toBe("revoked")
+  })
+
+  it("takes an authorization once and drops expired ones", async () => {
+    const store = create()
+    const now = Date.now()
+    const authorization = { actor: "user:local", expiresAt: now + 60_000, name: "mail", redirectUri: "https://app.example.com/cb", state: "console_one", url: "https://auth.example.com/go", verifier: "verifier", client: { id: "id", key: "key" } }
+    await store.authorizations.put(authorization)
+    expect(await store.authorizations.pending({ actor: "user:local", name: "mail", now, redirectUri: authorization.redirectUri })).toEqual(authorization)
+    expect(await store.authorizations.take("console_one")).toEqual(authorization)
+    expect(await store.authorizations.take("console_one")).toBeUndefined()
+    await store.authorizations.put({ ...authorization, expiresAt: now - 1, state: "console_old" })
+    await store.authorizations.put({ ...authorization, state: "console_two" })
+    expect(await store.authorizations.take("console_old")).toBeUndefined()
+  })
+
+  it("claims, expires, and releases refresh leases", async () => {
+    const store = create()
+    const lease = { expiresAt: Date.now() + 60_000, name: "mail", now: Date.now(), owner: "a", revision: "r1" }
+    expect(await store.refreshLeases.claim(lease)).toBe("acquired")
+    expect(await store.refreshLeases.claim({ ...lease, owner: "b" })).toBe("busy")
+    expect(await store.refreshLeases.claim({ ...lease, now: lease.expiresAt + 1, owner: "b" })).toBe("expired")
+    await store.refreshLeases.release("mail", "b")
+    expect(await store.refreshLeases.claim({ ...lease, owner: "b" })).toBe("busy")
+    await store.refreshLeases.release("mail", "a")
+    expect(await store.refreshLeases.claim({ ...lease, owner: "c" })).toBe("acquired")
+  })
+
+  it("runs the approval life cycle with cursors, counts, and leases", async () => {
+    const store = create()
+    for (const id of ["a", "b", "c"]) await store.approvals.create(approval(id, id === "c" ? "files" : "mail"))
+    expect((await store.approvals.list({})).approvals.map(item => item.id)).toEqual(["c", "b", "a"])
+    expect((await store.approvals.list({ before: "c", name: "mail" })).approvals.map(item => item.id)).toEqual(["b", "a"])
+    expect(await store.approvals.pendingCounts(["mail", "files", "none"])).toEqual({ files: 1, mail: 2 })
+    expect(await store.approvals.renew("a", "2026-09-30T00:10:00.000Z")).toBe(false)
+    expect(await store.approvals.transition("a", "pending", "approved", { decidedAt: "2026-09-30T00:01:00.000Z", decidedBy: "user:local", executionExpiresAt: "2026-09-30T00:05:00.000Z" })).toMatchObject({ id: "a", status: "approved" })
+    expect(await store.approvals.transition("a", "pending", "denied")).toBeUndefined()
+    expect(await store.approvals.renew("a", "2026-09-30T00:10:00.000Z")).toBe(true)
+    await store.approvals.recover("2026-09-30T00:20:00.000Z")
+    expect(await store.approvals.get("a")).toMatchObject({ error: "CONNECTIONS_EXECUTION_UNKNOWN", status: "failed" })
+    expect(await store.approvals.get("b")).toMatchObject({ input: { to: "a@example.com" }, status: "pending" })
+  })
+
+  it("pages more than 100 approvals", async () => {
+    const store = create()
+    for (let index = 0; index < 101; index++) await store.approvals.create(approval(`id-${index}`))
+    const page = await store.approvals.list({})
+    expect(page.approvals).toHaveLength(100)
+    expect(page.nextCursor).toBe("id-1")
+  })
+
+  it("prunes activity by age and count and keeps other namespaces", async () => {
+    const store = create({ maxRecords: 2 })
+    const envStore = createDatabaseEnvStore({ db: db!, encryptionKeys, namespace: "connections" })
+    const other = createDatabaseEnvStore({ db: db!, encryptionKeys, namespace: "other" })
+    const old = event(new Date(Date.now() - 15 * day).toISOString())
+    const events = [event(), event(), event()]
+    const otherOld = event(old.timestamp)
+    await other.access.append(otherOld)
+    await envStore.access.append(old)
+    for (const item of events) await envStore.access.append(item)
+    const current = event()
+    await store.access.append(current)
+    const rows = async (namespace: string) => (await db!.execute(sql`SELECT id FROM vitehub_env_activity WHERE namespace = ${namespace} ORDER BY sequence`) as unknown as { id: string }[]).map(row => row.id)
+    expect(await rows("connections")).toEqual([events[2]!.id, current.id])
+    expect(await rows("other")).toEqual([otherOld.id])
+  })
+
+  it("reads activity and grants through the bridge store", async () => {
+    const store = create(false)
+    const first = event()
+    const second = event()
+    await store.access.append(first)
+    await store.access.append(second)
+    expect((await store.access.activity({ before: second.id, key: "connection/mail", limit: 10 })).map(item => item.id)).toEqual([first.id])
+    const grant = { actor: { id: "agent", kind: "agent" as const }, key: "connection/mail", permissions: ["use" as const] }
+    await store.access.setGrant(grant)
+    expect(await store.access.grants("connection/mail")).toEqual([grant])
+    await store.access.revokeGrant(grant.actor, "connection/mail")
+    expect(await store.access.grants("connection/mail")).toEqual([])
+  })
+
+  it("creates its tables once when two stores start together", async () => {
+    await Promise.all([create(), create()].map(store => store.state.get("mail")))
+  })
+})

@@ -7,9 +7,44 @@ import { ViteHubError } from "@vite-hub/runtime";
 import { importSealKey, sealedPayloadPattern, sealKeyId, sealWithKey, unsealWithKey } from "./seal.ts";
 import type { SealKey } from "./seal.ts";
 
+/**
+ * A Drizzle SQLite database (`run` and `all`) or a Drizzle Postgres database (`execute`). Postgres is recognized by
+ * `execute`, the same way as in `@vite-hub/database`.
+ */
 export interface EnvDatabase {
-  run(query: SQL): unknown;
-  all(query: SQL): unknown[] | PromiseLike<unknown[]>;
+  run?(query: SQL): unknown;
+  all?(query: SQL): unknown[] | PromiseLike<unknown[]>;
+  execute?(query: SQL): unknown;
+}
+/** One way to run SQL on either dialect. */
+export interface EnvSqlRunner {
+  /** `true` for a Postgres database. */
+  postgres: boolean;
+  /** Run a statement and return its rows, such as from `RETURNING`. */
+  all(query: SQL): Promise<unknown[]>;
+  run(query: SQL): Promise<void>;
+  /** Run `CREATE ... IF NOT EXISTS`. Postgres fails when two connections create the same table together, so it retries once. */
+  define(query: SQL): Promise<void>;
+}
+/** Wraps a Drizzle SQLite or Postgres database in one `run` and `all` pair. */
+export function envSqlRunner(db: EnvDatabase): EnvSqlRunner {
+  if (db.execute) {
+    const execute = db.execute.bind(db);
+    const all = async (query: SQL): Promise<unknown[]> => {
+      const result = await execute(query);
+      return Array.isArray(result) ? result : ((result as { rows?: unknown[] }).rows ?? []);
+    };
+    const run = async (query: SQL) => void (await all(query));
+    return { postgres: true, all, run, define: (query) => run(query).catch(() => run(query)) };
+  }
+  if (!db.run || !db.all) throw envBridgeError("invalid");
+  const { run, all } = db;
+  return {
+    postgres: false,
+    all: async (query) => await all.call(db, query),
+    run: async (query) => void (await run.call(db, query)),
+    define: async (query) => void (await run.call(db, query)),
+  };
 }
 export interface DatabaseEnvStore {
   /** SQL predicate for atomically updating related records at a secret revision. */
@@ -80,17 +115,18 @@ const revisionRow = v.object({ revision: identifier });
 const listRow = v.object({ key: identifier, revision: identifier, updated_at: timestamp, preview: v.nullable(v.string()) });
 const namespaceRow = v.object({ namespace: v.string() });
 
-async function createEnvTables(db: EnvDatabase): Promise<void> {
-  await db.run(
+async function createEnvTables(db: EnvSqlRunner): Promise<void> {
+  const sequence = db.postgres ? "BIGSERIAL PRIMARY KEY" : "INTEGER PRIMARY KEY AUTOINCREMENT";
+  await db.define(
     sql`CREATE TABLE IF NOT EXISTS vitehub_env_secrets (namespace TEXT NOT NULL, key TEXT NOT NULL, payload TEXT NOT NULL, revision TEXT NOT NULL, updated_at TEXT NOT NULL, preview TEXT, PRIMARY KEY (namespace, key))`,
   );
-  await db.run(
-    sql`CREATE TABLE IF NOT EXISTS vitehub_env_activity (sequence INTEGER PRIMARY KEY AUTOINCREMENT, namespace TEXT NOT NULL, key TEXT NOT NULL, id TEXT NOT NULL UNIQUE, payload TEXT NOT NULL)`,
+  await db.define(
+    sql`CREATE TABLE IF NOT EXISTS vitehub_env_activity (sequence ${sql.raw(sequence)}, namespace TEXT NOT NULL, key TEXT NOT NULL, id TEXT NOT NULL UNIQUE, payload TEXT NOT NULL)`,
   );
-  await db.run(
+  await db.define(
     sql`CREATE INDEX IF NOT EXISTS vitehub_env_activity_key ON vitehub_env_activity (namespace, key, sequence)`,
   );
-  await db.run(
+  await db.define(
     sql`CREATE TABLE IF NOT EXISTS vitehub_env_grants (namespace TEXT NOT NULL, key TEXT NOT NULL, actor_kind TEXT NOT NULL, actor_id TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY (namespace, key, actor_kind, actor_id))`,
   );
 }
@@ -99,7 +135,8 @@ async function createEnvTables(db: EnvDatabase): Promise<void> {
  * The namespaces that start with `prefix` and hold at least one key, in text order. A Console that keeps one namespace
  * for each project and stage, such as `<project>:production`, finds the stages of a project with it.
  */
-export async function listDatabaseEnvNamespaces(db: EnvDatabase, prefix: string): Promise<string[]> {
+export async function listDatabaseEnvNamespaces(database: EnvDatabase, prefix: string): Promise<string[]> {
+  const db = envSqlRunner(database);
   await createEnvTables(db);
   const rows = await db.all(
     sql`SELECT DISTINCT namespace FROM vitehub_env_secrets WHERE substr(namespace, 1, ${prefix.length}) = ${prefix} ORDER BY namespace`,
@@ -138,6 +175,7 @@ export function createDatabaseEnvStore(options: {
   if (!options.encryptionKeys.length || options.encryptionKeys.some((key) => key.byteLength !== 32))
     throw envBridgeError("invalid");
   const namespace = options.namespace ?? "default";
+  const db = envSqlRunner(options.db);
   let keyring: Promise<StoreKey[]> | undefined;
   const keys = () =>
     (keyring ??= Promise.all(
@@ -171,14 +209,14 @@ export function createDatabaseEnvStore(options: {
   }
   let ready: Promise<void> | undefined;
   const initialize = () =>
-    (ready ??= createEnvTables(options.db).catch((error: unknown) => {
+    (ready ??= createEnvTables(db).catch((error: unknown) => {
       ready = undefined;
       throw error;
     }));
   async function row(key: string): Promise<v.InferOutput<typeof secretRow> | undefined> {
     await initialize();
     const stored = (
-      await options.db.all(
+      await db.all(
         sql`SELECT payload, revision, updated_at, preview FROM vitehub_env_secrets WHERE namespace = ${namespace} AND key = ${key}`,
       )
     )[0];
@@ -191,7 +229,7 @@ export function createDatabaseEnvStore(options: {
     async rotate() {
       await initialize();
       const [current] = await keys();
-      const rows = await options.db.all(
+      const rows = await db.all(
         sql`SELECT key, payload, revision FROM vitehub_env_secrets WHERE namespace = ${namespace} ORDER BY key`,
       );
       let rotated = 0;
@@ -204,7 +242,7 @@ export function createDatabaseEnvStore(options: {
         }
         const value = await unseal(stored.key, stored.revision, stored.payload);
         const payload = await seal(stored.key, stored.revision, value);
-        const written = await options.db.all(
+        const written = await db.all(
           sql`UPDATE vitehub_env_secrets SET payload = ${payload} WHERE namespace = ${namespace} AND key = ${stored.key} AND revision = ${stored.revision} AND payload = ${stored.payload} RETURNING key`,
         );
         if (written.length) rotated++;
@@ -220,7 +258,7 @@ export function createDatabaseEnvStore(options: {
     },
     async list() {
       await initialize();
-      const rows = await options.db.all(
+      const rows = await db.all(
         sql`SELECT key, revision, updated_at, preview FROM vitehub_env_secrets WHERE namespace = ${namespace} ORDER BY key`,
       );
       return rows.map((row) => {
@@ -235,7 +273,7 @@ export function createDatabaseEnvStore(options: {
     },
     async remove(key) {
       await initialize();
-      const removed = await options.db.all(
+      const removed = await db.all(
         sql`DELETE FROM vitehub_env_secrets WHERE namespace = ${namespace} AND key = ${key} RETURNING revision`,
       );
       return removed.length > 0;
@@ -268,10 +306,10 @@ export function createDatabaseEnvStore(options: {
             : null;
         const written =
           expectedRevision === null
-            ? await options.db.all(
+            ? await db.all(
                 sql`INSERT INTO vitehub_env_secrets (namespace, key, payload, revision, updated_at, preview) VALUES (${namespace}, ${key}, ${payload}, ${revision}, ${updatedAt}, ${preview}) ON CONFLICT (namespace, key) DO NOTHING RETURNING revision`,
               )
-            : await options.db.all(
+            : await db.all(
                 sql`UPDATE vitehub_env_secrets SET payload = ${payload}, revision = ${revision}, updated_at = ${updatedAt}, preview = ${preview} WHERE namespace = ${namespace} AND key = ${key} AND revision = ${expectedRevision} RETURNING revision`,
               );
         if (!written.length) throw envBridgeError("conflict");
@@ -288,13 +326,13 @@ export function createDatabaseEnvStore(options: {
     access: {
       async append(event) {
         await initialize();
-        await options.db.run(
+        await db.run(
           sql`INSERT INTO vitehub_env_activity (namespace, key, id, payload) VALUES (${namespace}, ${event.key}, ${event.id}, ${JSON.stringify(event)})`,
         );
       },
       async activity({ key, before, limit }) {
         await initialize();
-        const rows = await options.db.all(
+        const rows = await db.all(
           sql`SELECT payload, id FROM vitehub_env_activity WHERE namespace = ${namespace} AND key = ${key} ${before ? sql`AND sequence < (SELECT sequence FROM vitehub_env_activity WHERE id = ${before} AND namespace = ${namespace} AND key = ${key})` : sql``} ORDER BY sequence DESC LIMIT ${Math.min(Math.max(limit, 1), 100)}`,
         );
         return rows.map((row) => {
@@ -306,7 +344,7 @@ export function createDatabaseEnvStore(options: {
       },
       async grants(key) {
         await initialize();
-        const rows = await options.db.all(
+        const rows = await db.all(
           sql`SELECT payload, actor_kind, actor_id FROM vitehub_env_grants WHERE namespace = ${namespace} AND key = ${key} ORDER BY actor_kind, actor_id`,
         );
         return rows.map((row) => {
@@ -323,13 +361,13 @@ export function createDatabaseEnvStore(options: {
       },
       async setGrant(grant) {
         await initialize();
-        await options.db.run(
+        await db.run(
           sql`INSERT INTO vitehub_env_grants (namespace, key, actor_kind, actor_id, payload) VALUES (${namespace}, ${grant.key}, ${grant.actor.kind}, ${grant.actor.id}, ${JSON.stringify(grant)}) ON CONFLICT (namespace, key, actor_kind, actor_id) DO UPDATE SET payload = excluded.payload`,
         );
       },
       async revokeGrant(actor, key) {
         await initialize();
-        await options.db.run(
+        await db.run(
           sql`DELETE FROM vitehub_env_grants WHERE namespace = ${namespace} AND key = ${key} AND actor_kind = ${actor.kind} AND actor_id = ${actor.id}`,
         );
       },
