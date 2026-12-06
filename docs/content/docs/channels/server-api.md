@@ -268,7 +268,7 @@ export default defineSchedule({
 })
 ```
 
-`receive()` returns `[undefined, { channel, id, name, status }]` or `[error, undefined]`. `status` is:
+`receive()` never throws. It returns a tuple, like `send()`: `[undefined, { channel, id, name, status }]` or `[error, undefined]`. Check `error` first, as in the Schedule above. After the check, `received` is set. `id` and `name` are not set when the adapter skipped the event. `error.code` is `CHANNEL_INVALID_RECEIVE`, `CHANNEL_RECEIVE_FAILED`, `CHANNEL_RECEIVE_IN_PROGRESS`, `CHANNEL_DEFINITION_FAILED`, or `CHANNEL_STORE_FAILED`. `status` is:
 
 - `queued`: the `vitehub-channels` Queue runs the handler. A handler that throws or returns a failed `Result` runs again with the Queue retries. `vitehub()` adds this Queue when the app has Queue enabled and discovers a Channel.
 - `handled`: the app has no Queue, so the handler ran in the call. A handler that throws returns `CHANNEL_RECEIVE_FAILED` and frees the event ID, so the next `receive()` of the event runs it again.
