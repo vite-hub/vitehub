@@ -23,6 +23,7 @@ import { inspectScheduleDefinitions } from "./inspect.ts"
 import { getVercelSchedulePath } from "./integrations/vercel.ts"
 import { generateProviderOutputsWithinLock, netlifyScheduleFunctionNames, readDefinitionCrons, readRuntimeDefinitionCrons, readStaticScheduleTiming, readTimeZoneCrons, schedulePackageName } from "./internal/provider-output.ts"
 import { renderScheduleRegistryModule } from "./internal/registry-module.ts"
+import { parseScheduleCronExpression } from "./cron.ts"
 import { cronWithWeekdayNames } from "./runtime/due.ts"
 import { DEFAULT_SCHEDULE_RETENTION } from "./runtime/store.ts"
 
@@ -233,7 +234,6 @@ function hasVitePlugin(plugins: readonly unknown[] | undefined, name: string): b
 function resolveCronOverrides(
   value: unknown,
   definitions: DiscoveredScheduleDefinition[] | undefined,
-  options: Pick<ScheduleOptions, "providerOutput" | "runtime">,
 ): ScheduleCronOverrides | undefined {
   if (value === undefined) return
   if (!isObject(value) || Array.isArray(value)) {
@@ -249,10 +249,6 @@ function resolveCronOverrides(
       throw scheduleErrorDiagnostics.SCHEDULE_B0008({ message: `Schedule \`cron\` names "${name}", but no Schedule has that name. Schedules: ${[...names].map(entry => `"${entry}"`).join(", ") || "none"}.` })
     }
     overrides[name] = cron
-  }
-  const processOwnsWakes = options.runtime !== undefined && options.providerOutput !== "nitro" && options.providerOutput !== "standalone"
-  if (processOwnsWakes && Object.keys(overrides).length) {
-    throw scheduleErrorDiagnostics.SCHEDULE_B0008({ message: "Schedule `cron` sets the cron of host cron output, but the Process Runtime runs each Schedule on the cron it declares. Change the cron in the Schedule, or let the host wake Schedules with `providerOutput: \"nitro\"` or `\"standalone\"`." })
   }
   return overrides
 }
@@ -840,7 +836,7 @@ function selectHostCronDefinitions(definitions: DiscoveredScheduleDefinition[], 
 }
 
 async function inspectScheduleResources(definitions: DiscoveredScheduleDefinition[], options: ScheduleOptions, output: { nitro: boolean, standalone: DiscoveredScheduleDefinition[] }): Promise<ViteHubResourceSummary[]> {
-  const overrides = resolveCronOverrides(options.cron, definitions, options)
+  const overrides = resolveCronOverrides(options.cron, definitions)
   const nitro = await readDefinitionCrons(output.nitro ? selectHostCronDefinitions(definitions, options) : [], overrides)
   const standalone = await readDefinitionCrons(output.standalone.filter(definition => !nitro.has(definition.name)), overrides)
   const resource = (definition: string, cron: string, inStandalone: boolean): ViteHubResourceSummary => ({
@@ -906,7 +902,7 @@ export async function createScheduleNitroConfig(options: ScheduleNitroConfigOpti
     serverDirs: options.serverDirs,
     serverRootDir: roots.projectRoot,
   })
-  const cronOverrides = resolveCronOverrides(options.cron, (options as InternalScheduleNitroConfigOptions).preliminary ? undefined : definitions, options)
+  const cronOverrides = resolveCronOverrides(options.cron, (options as InternalScheduleNitroConfigOptions).preliminary ? undefined : definitions)
   const installNitroPlugin = shouldInstallNitroSchedulePlugin(definitions, options, startableDefinitions.length)
   const nitroPreset = readNitroPreset(options.nitro)
   const nitroDefinitions = selectHostCronDefinitions(definitions, options)
@@ -946,9 +942,14 @@ export async function createScheduleNitroConfig(options: ScheduleNitroConfigOpti
   if (processRuntime) {
     for (const definition of staticDefinitions) assertStaticScheduleCron(definition.handler)
   }
-  const processTimings = processRuntime && options.command === "build"
+  const processTimings = processRuntime
     ? Object.fromEntries(staticDefinitions.flatMap((definition) => {
-        const timing = readStaticScheduleTiming(definition.handler)
+        const override = cronOverrides && Object.hasOwn(cronOverrides, definition.name) ? cronOverrides[definition.name] : undefined
+        if (override) {
+          parseScheduleCronExpression(override, `Schedule \`cron\` for "${definition.name}"`)
+          return [[definition.name, { cron: override, timeZone: "UTC" }]]
+        }
+        const timing = options.command === "build" ? readStaticScheduleTiming(definition.handler) : undefined
         return timing ? [[definition.name, timing]] : []
       }))
     : undefined
@@ -1190,7 +1191,7 @@ export function hubSchedule(options: ScheduleOptions = {}): ScheduleVitePlugin {
       try {
         const discovered = discoverRegistrySchedules()
         const definitions = emitStandaloneProviderOutput ? discovered : []
-        const cron = resolveCronOverrides(options.cron, discovered, options)
+        const cron = resolveCronOverrides(options.cron, discovered)
         const crons = await readDefinitionCrons(definitions, cron)
         const prepareWorkflow = definitions.length
           ? ((config.plugins ?? []) as WorkflowVitePlugin[])

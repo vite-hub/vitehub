@@ -5,6 +5,7 @@ export { useLeases } from "./leases.ts"
 export { useDatabaseRateLimit } from "./rate-limit.ts"
 export { useScheduleStorage } from "./schedule-storage.ts"
 export { db, ensureMigrations, getPostgresConnectionUrl, schema, useDatabase, useDatabaseBinding } from "@vite-hub/database/runtime/registry"
+export type { DatabaseMigrationStatus, MigrationStatusEntry } from "./runtime/migration-status.ts"
 export type { ChunkParametersOptions } from "./runtime/chunk-parameters.ts"
 export type { WithIdempotencyErrorCode, WithIdempotencyOptions } from "./idempotency.ts"
 export type { UseLeasesOptions } from "./leases.ts"
@@ -35,6 +36,7 @@ export type {
   PostgresConnectionConfig,
   PostgresDatabaseDefinition,
   PostgresDatabaseDefinitionOptions,
+  PostgresTransaction,
   ResolvedCloudflareD1BindingConfig,
   ResolvedCloudflareHyperdriveConfig,
   ResolvedDBViteConfig,
