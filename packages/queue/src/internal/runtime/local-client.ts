@@ -29,7 +29,7 @@ export async function createLocalQueueRuntimeClient(options: QueueRuntimeDriverO
     throw queueErrorDiagnostics.QUEUE_DRIVER_MISMATCH({ driver: options.driver, expected: "local" })
   }
   if (!options.queue) throw queueErrorDiagnostics.QUEUE_MISSING_QUEUE()
-  return createLocalQueueClient(getLocalQueueEngine(options), options.queue)
+  return createLocalQueueClient(getLocalQueueEngine(options), options.queue, options.defaultDatabase)
 }
 
 const providerNames: Readonly<Record<LocalQueueRules, string>> = { cloudflare: "Cloudflare", local: "local", postgres: "Postgres", vercel: "Vercel" }

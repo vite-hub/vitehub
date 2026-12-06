@@ -3564,6 +3564,9 @@ importers:
         specifier: catalog:unjs
         version: 2.0.3
     devDependencies:
+      '@electric-sql/pglite':
+        specifier: catalog:database
+        version: 0.5.17
       '@types/node':
         specifier: catalog:tooling
         version: 24.19.2
@@ -3579,9 +3582,15 @@ importers:
       '@vite-hub/internal':
         specifier: workspace:*
         version: link:../internal
+      drizzle-orm:
+        specifier: catalog:database
+        version: 1.0.0-rc.6(@cloudflare/workers-types@5.20261123.1)(@electric-sql/pglite@0.5.17)(@libsql/client@0.18.0)(@opentelemetry/api@1.9.1)(@types/pg@8.23.1)(better-sqlite3@12.9.0)(bun-types@1.4.5)(effect@4.1.5)(pg@8.23.1)(postgres@3.4.9)(sql.js@1.14.2)(valibot@1.5.0(typescript@6.0.3))(zod@4.6.7)
       fast-check:
         specifier: catalog:tooling
         version: 4.11.0
+      miniflare:
+        specifier: 4.20260730.0
+        version: 4.20260730.0
       postgres:
         specifier: catalog:database
         version: 3.4.9

@@ -23,6 +23,7 @@ interface CloudflareQueueSendBatchMessage<T = unknown> extends CloudflareQueueSe
 /** One job in `sendBatch()` of a Cloudflare QueueClient. */
 export interface CloudflareQueueSendBatchItem<T = unknown> {
   body: T
+  idempotencyKey?: never
   transaction?: never
   contentType?: CloudflareQueueContentType
   /** Time before delivery, such as `"1m"`. */
@@ -139,9 +140,16 @@ export interface QueueSharedOptions {
   cache?: boolean
 }
 
+/** Runs `send` once for `key` across every instance of the app. A repeat of the key does not call `send`. */
+export type CloudflareQueueIdempotency = (key: string, send: () => Promise<void>) => Promise<Result<void, string>>
+
 export interface CloudflareQueueDriverOptions extends QueueSharedOptions {
   binding?: string | CloudflareQueueBinding
   driver: "cloudflare"
+  /** Set by the generated server when the app has a Default Database. Without it, `idempotencyKey` returns `QUEUE_IDEMPOTENCY_NEEDS_DATABASE`. */
+  idempotency?: CloudflareQueueIdempotency
+  /** The Queue name, so that the same `idempotencyKey` in two Queues stays apart. */
+  queue?: string
 }
 
 interface CloudflareQueueModuleDriverOptions extends QueueSharedOptions {
@@ -366,6 +374,7 @@ export interface NormalizedQueueEnqueueInput<TPayload = unknown> {
 
 /** Codes that Queue operations return in the `[error, data]` tuple. Config errors throw instead. */
 export type QueueErrorCode =
+  | "QUEUE_IDEMPOTENCY_NEEDS_DATABASE"
   | "QUEUE_PROVIDER_FAILED"
   | "QUEUE_PROVIDER_INVALID_RESPONSE"
   | "QUEUE_TRANSACTION_DATABASE_MISMATCH"
@@ -373,10 +382,10 @@ export type QueueErrorCode =
   | "RUNTIME_DURATION_INVALID"
 
 /** Codes that `send()` and `sendBatch()` of a Cloudflare QueueClient return. */
-export type CloudflareQueueErrorCode = "QUEUE_PROVIDER_FAILED" | "QUEUE_UNSUPPORTED_OPTION" | "RUNTIME_DURATION_INVALID"
+export type CloudflareQueueErrorCode = "QUEUE_IDEMPOTENCY_NEEDS_DATABASE" | "QUEUE_PROVIDER_FAILED" | "QUEUE_UNSUPPORTED_OPTION" | "RUNTIME_DURATION_INVALID"
 
 /** Codes that `send()` and `sendBatch()` of a local QueueClient return. */
-export type LocalQueueErrorCode = "QUEUE_PROVIDER_FAILED" | "QUEUE_UNSUPPORTED_OPTION" | "RUNTIME_DURATION_INVALID"
+export type LocalQueueErrorCode = CloudflareQueueErrorCode
 
 /** Codes that `send()` and `sendBatch()` of a postgres QueueClient return. */
 export type PostgresQueueErrorCode = "QUEUE_PROVIDER_FAILED" | "QUEUE_TRANSACTION_DATABASE_MISMATCH" | "QUEUE_UNSUPPORTED_OPTION" | "RUNTIME_DURATION_INVALID"
@@ -391,7 +400,7 @@ export interface LocalQueueSendBatchMessage<T = unknown> {
 }
 
 /** Codes that `send()` and `sendBatch()` of a Vercel QueueClient return. */
-export type VercelQueueErrorCode = Exclude<QueueErrorCode, "QUEUE_TRANSACTION_DATABASE_MISMATCH">
+export type VercelQueueErrorCode = Exclude<QueueErrorCode, "QUEUE_IDEMPOTENCY_NEEDS_DATABASE" | "QUEUE_TRANSACTION_DATABASE_MISMATCH">
 
 interface QueueClientBase<P extends QueueDriver = QueueDriver> {
   readonly native: unknown
@@ -405,7 +414,7 @@ export interface CloudflareQueueClient<TPayload = unknown> extends QueueClientBa
   readonly binding: CloudflareQueueBinding
   createBatchHandler: <TMessage = unknown>(options: CloudflareQueueBatchHandlerOptions<TMessage>) => (batch: CloudflareQueueMessageBatch<TMessage>) => Promise<void>
   send: (payload: TPayload, options?: QueueEnqueueOptions) => Promise<Result<QueueSendResult, CloudflareQueueErrorCode>>
-  sendBatch: (items: CloudflareQueueSendBatchItem<TPayload>[], options?: Omit<QueueEnqueueOptions, "transaction"> & { transaction?: never }) => Promise<Result<QueueSendResult[], CloudflareQueueErrorCode>>
+  sendBatch: (items: CloudflareQueueSendBatchItem<TPayload>[], options?: Omit<QueueEnqueueOptions, "idempotencyKey" | "transaction"> & { idempotencyKey?: never, transaction?: never }) => Promise<Result<QueueSendResult[], Exclude<CloudflareQueueErrorCode, "QUEUE_IDEMPOTENCY_NEEDS_DATABASE">>>
 }
 
 /**
@@ -431,7 +440,7 @@ export interface VercelQueueClient<TPayload = unknown> extends QueueClientBase<"
 export interface LocalQueueClient<TPayload = unknown> extends QueueClientBase<"local"> {
   readonly queue: string
   send: (payload: TPayload, options?: QueueEnqueueOptions) => Promise<Result<QueueSendResult, LocalQueueErrorCode>>
-  sendBatch: (items: LocalQueueSendBatchMessage<TPayload>[], options?: { delay?: Duration, transaction?: never }) => Promise<Result<QueueSendResult[], LocalQueueErrorCode>>
+  sendBatch: (items: LocalQueueSendBatchMessage<TPayload>[], options?: { delay?: Duration, transaction?: never }) => Promise<Result<QueueSendResult[], Exclude<LocalQueueErrorCode, "QUEUE_IDEMPOTENCY_NEEDS_DATABASE">>>
 }
 
 /**
