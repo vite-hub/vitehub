@@ -104,7 +104,7 @@ let store: ConnectionStore
 
 function runtime(): ConnectionsRuntime {
   const definition = defineConnection({ provider: bluesky({ handle: `@${HANDLE.toUpperCase()}`, service: pds.origin }) })
-  return createConnectionsRuntime({ definitions: { bluesky: definition }, now: () => clock.value, store })
+  return createConnectionsRuntime({ definitions: { bluesky: async () => ({ default: definition }) }, now: () => clock.value, store })
 }
 
 beforeEach(async () => {

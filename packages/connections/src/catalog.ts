@@ -1,3 +1,4 @@
+import { isRuntimeArrayBuffer, isRuntimeBlob, isRuntimeUint8Array } from "@vite-hub/runtime/internal/runtime-type"
 import * as v from "valibot"
 
 import { connectionsErrorDiagnostics } from "./error-diagnostics.ts"
@@ -64,24 +65,9 @@ export interface BinaryBody {
   type: string
 }
 
-function hasTag(value: unknown, tag: string): boolean {
-  return Object.prototype.toString.call(value) === `[object ${tag}]`
-}
-
-/** Tag checks, because a body from another realm or another copy of the class fails `instanceof`. */
-function isBlob(value: unknown): value is Blob {
-  return hasTag(value, "Blob")
-}
-function isArrayBuffer(value: unknown): value is ArrayBuffer {
-  return hasTag(value, "ArrayBuffer")
-}
-function isUint8Array(value: unknown): value is Uint8Array {
-  return hasTag(value, "Uint8Array")
-}
-
 function binaryBody(method: string, value: unknown): BinaryBody {
-  if (isBlob(value)) return { bytes: value, type: value.type || "application/octet-stream" }
-  if (isArrayBuffer(value) || isUint8Array(value)) return { bytes: value, type: "application/octet-stream" }
+  if (isRuntimeBlob(value)) return { bytes: value, type: value.type || "application/octet-stream" }
+  if (isRuntimeArrayBuffer(value) || isRuntimeUint8Array(value)) return { bytes: value, type: "application/octet-stream" }
   throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_INPUT({ method, parameter: "requestBody" })
 }
 
