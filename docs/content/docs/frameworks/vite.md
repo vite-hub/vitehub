@@ -65,7 +65,7 @@ export default defineConfig({
 Create `server/api/health.get.ts`. The file path sets the route: `GET /api/health`.
 
 ```ts [server/api/health.get.ts]
-import { defineEventHandler } from "vite-hub/server"
+import { defineEventHandler } from "nitro/h3"
 
 export default defineEventHandler(() => ({ ok: true }))
 ```
@@ -81,7 +81,7 @@ You get `{"ok":true}`. The path `/` returns `404` until you add a page.
 
 ## Options
 
-Every feature stays off until you turn it on in `vitehub()`. Install the package of the feature first. For KV, run `pnpm add @vite-hub/kv`, then set `kv: true`:
+To turn on KV, run `pnpm add @vite-hub/kv`, then set `kv: true`:
 
 ```ts [vite.config.ts]
 import { defineConfig } from "vite"
@@ -98,10 +98,10 @@ You can also put the options in an optional `vitehub.config.ts` in the project r
 
 ## Server code and imports
 
-Put server code in `server/`. Routes go in `server/api/` and `server/routes/`, and Definitions go in their own folders, such as `server/agents/`. Import the H3 helpers from `vite-hub/server` and each feature from its `vite-hub/*` path. A Vite app has no auto-imports.
+Put server code in `server/`. Routes go in `server/api/` and `server/routes/`, and Definitions go in their own folders, such as `server/agents/`. Import the H3 helpers from `nitro/h3` and each feature from its `vite-hub/*` path. A Vite app has no auto-imports.
 
 ```ts [server/api/visits.get.ts]
-import { defineEventHandler } from "vite-hub/server"
+import { defineEventHandler } from "nitro/h3"
 import { kv } from "vite-hub/kv"
 
 export default defineEventHandler(async () => {
@@ -159,7 +159,7 @@ export default defineConfig({
 })
 ```
 
-`host` also sets the Nitro preset and the default provider of each feature. Build and start the Node output:
+`host` also sets the Nitro preset and the default provider of each feature. If you keep `host: "cloudflare"`, follow the [Cloudflare guide](/docs/frameworks-hosts/cloudflare). To test a production build on your computer with Node, remove the host override or set `host: "node"`, then build and start the Node output:
 
 ```bash [Terminal]
 pnpm build
