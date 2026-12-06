@@ -159,6 +159,14 @@ If the linked app does not supply a direct preview link, the Console copies the 
 
 A link of an earlier ViteHub version is the page URL with `?vitehub=content`. It still works, and it takes 2 more page loads.
 
+An agent has no signed-in browser, so it checks a draft with the `content.render` operation instead. Call it with `read_operation` and `{ "path": "/blog/hello" }`. It renders the page in the app and returns `{ ref, path, status, contentType, location?, html, truncated }`. Add `"ref": "published"` to get the live page for a comparison. Details:
+
+- The path is a page of this site that starts with one `/`. A host or a `//` prefix is refused. When an in-app Agent has no HTTP request, the render uses `seo.site` or `http://localhost` as its origin and still dispatches in process.
+- `ref: "draft"` is the default. It needs `read-draft` for every collection and an explicit `defineContent({ authorizeDraftRender })` grant. Only return `true` from `authorizeDraftRender({ user, actor })` for callers who can see **every** draft: a page can read any document, including ones that your document policy denies. Without this option, draft rendering returns 403.
+- The draft grant stays in process for that render and bypasses Nitro's cache. The request sends no preview cookie or credential, even if a route proxies the request.
+- The page renders without a user. A redirect is not followed: `status` is 3xx and `location` says where it goes.
+- `html` is the response body as text, cut at 256 KiB. `truncated` says when it was cut.
+
 Limits:
 
 - Only the Console team can open the draft. The link gives no access to guests.
