@@ -8,6 +8,7 @@ import { consoleInvocationUrl } from "@vite-hub/runtime/internal/console"
 import { isTraceContentAttributeKey } from "@vite-hub/runtime/internal/trace"
 import { isNativeError } from "@vite-hub/runtime/internal/runtime-type"
 import { emitRunFailed, toRunFailedError } from "@vite-hub/runtime/internal/run-failed"
+import { logStartedWork } from "@vite-hub/internal/runtime/request-log"
 import { registerAgentInvocationRecovery } from "./internal/invocation-recovery.ts"
 import { parentInvocationTrace } from "./internal/invocation-scope.ts"
 import { abortLocalAgentInvocation, createAgentInvocationCancellationError, registerAgentInvocationCancellation } from "./internal/invocation-cancellation.ts"
@@ -3198,6 +3199,10 @@ export function isAgentInvocations(value: unknown): value is AgentInvocations {
   return isRuntimeRecord(value) && (value as Partial<AgentInvocations>)[agentInvocationsBrand] === true
 }
 
+function evlogHostRequest(request: Request | undefined): unknown {
+  return request && "~standard" in request ? request["~standard"] : request
+}
+
 export async function bindAgentInvocations<TRuntimeConfig extends AgentRuntimeConfig>(
   invocations: AgentInvocations | undefined,
   context: AgentRuntimeContext<TRuntimeConfig>,
@@ -3210,7 +3215,9 @@ export async function bindAgentInvocations<TRuntimeConfig extends AgentRuntimeCo
     throw agentDiagnostics.AGENT_R0627({ message: "[vitehub] defineAgent({ invocations }) requires a definition created by defineAgentInvocations()." })
   }
   // SAFETY: Invocation event normalization establishes the asserted invocation contract.
-  return await bind.call(invocations, context, options) as AgentInvocationJournal<TRuntimeConfig>
+  const journal = await bind.call(invocations, context, options) as AgentInvocationJournal<TRuntimeConfig>
+  if (journal) logStartedWork(evlogHostRequest(context.request), "agent", { count: "invocations", ids: "invocationIds" }, [journal.id])
+  return journal
 }
 
 /**

@@ -16,6 +16,7 @@ const loadedRegistryEntries = new Map<string, WorkflowDefinition | undefined>()
 let runtimeRegistryGeneration = 0
 let fallbackEvent: unknown
 const eventStorage = new AsyncLocalStorage<unknown>()
+const requestStorage = new AsyncLocalStorage<unknown>()
 const loadingRegistryStorage = new AsyncLocalStorage<Set<string>>()
 const loadingInlineRegistryStorage = new AsyncLocalStorage<Map<string, WorkflowDefinition>>()
 const loadingGenerationStorage = new AsyncLocalStorage<number>()
@@ -167,16 +168,31 @@ export function registerInlineWorkflowDefinition(name: string, definition: Workf
   loadingDefinitions?.set(name, definition)
 }
 
-export function enterWorkflowRuntimeEvent(event: unknown): void {
-  fallbackEvent = event
+function enterStorage(storage: AsyncLocalStorage<unknown>, event: unknown): void {
   try {
-    eventStorage.enterWith(event)
+    storage.enterWith(event)
   }
   catch {}
 }
 
+export function enterWorkflowRuntimeEvent(event: unknown): void {
+  fallbackEvent = event
+  enterStorage(eventStorage, event)
+}
+
 export function getWorkflowRuntimeEvent(): unknown {
   return eventStorage.getStore() ?? fallbackEvent
+}
+
+export function runWithWorkflowRequestEvent<T>(event: unknown, next: () => T): T {
+  return requestStorage.run(event, next)
+}
+
+/**
+ * The event of the current request or runtime scope, without the provider fallback.
+ */
+export function getWorkflowRequestEvent(): unknown {
+  return requestStorage.getStore() ?? eventStorage.getStore()
 }
 
 export async function runWithWorkflowRuntimeEvent<T>(event: unknown, run: () => T | Promise<T>): Promise<T> {
