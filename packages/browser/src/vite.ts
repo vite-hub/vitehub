@@ -11,7 +11,6 @@ import {
 } from "@vite-hub/internal/build/deployment-output"
 import { writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
 import { ownModule } from "@vite-hub/internal/build/paths"
-import { findProperty, scanModule, unwrapExpression, walk } from "@vite-hub/internal/build/scan-module"
 import { summarizeDefinitions } from "@vite-hub/internal/inspect"
 import { cloneRecord } from "@vite-hub/internal/object"
 import {
@@ -122,6 +121,7 @@ async function warnUnloadableExtensions(
   definitions: ReturnType<typeof discoverBrowserDefinitions>,
   driver: BrowserHostDriver,
 ) {
+  const { findProperty, scanModule, unwrapExpression, walk } = await import("@vite-hub/internal/build/scan-module")
   for (const definition of definitions) {
     const source = await readFile(definition.handler, "utf8")
     let hasExtensions = false
