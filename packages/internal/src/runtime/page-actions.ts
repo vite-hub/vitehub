@@ -92,6 +92,8 @@ const emptyLayout = (): ViteHubPageActionsLayout => ({ order: [], bar: {}, named
 
 const flags = (value: unknown): Record<string, boolean> => Object.fromEntries(Object.entries(Object(value)).filter((entry): entry is [string, boolean] => typeof entry[1] === "boolean"))
 
+const chosen = (choices: Record<string, boolean>, id: string): boolean | undefined => Object.hasOwn(choices, id) ? choices[id] : undefined
+
 /** Reads a stored layout. Anything that is not a layout gives the empty layout, so the defaults apply. */
 export function readViteHubPageActionsLayout(text: string | null): ViteHubPageActionsLayout {
   let value: unknown
@@ -118,8 +120,8 @@ export function arrangeViteHubPageActions(actions: readonly ViteHubPageAction[],
     const key = rowKey(action)
     const row = rows.get(key) ?? { key, label: action.group ?? action.label, actions: [] }
     rows.set(key, row)
-    const bar = layout.bar[action.id] ?? action.bar === true
-    row.actions.push({ action, bar, named: layout.named[action.id] ?? action.named === true })
+    const bar = chosen(layout.bar, action.id) ?? action.bar === true
+    row.actions.push({ action, bar, named: chosen(layout.named, action.id) ?? action.named === true })
   }
   const defaults = [...rows.values()]
   const arranged = layout.order.flatMap(key => rows.get(key) ?? [])
@@ -132,7 +134,7 @@ export function arrangeViteHubPageActions(actions: readonly ViteHubPageAction[],
     let first = arranged.flatMap(row => row.actions).filter(item => item.bar || item.action.pressed).length <= 2
     for (const { actions: items } of arranged) {
       for (const item of items) {
-        if (item.action.id in layout.named) continue
+        if (Object.hasOwn(layout.named, item.action.id)) continue
         item.named &&= first && item.bar
         if (item.named) first = false
       }
@@ -443,7 +445,7 @@ function mountCustomize(options: CustomizeOptions): { panel: HTMLElement, draw: 
   }
 
   panel.addEventListener("toggle", (event) => {
-    if ((event as ToggleEvent).newState === "open") panel.querySelector<HTMLElement>("input")?.focus({ preventScroll: true })
+    if (event.newState === "open") panel.querySelector<HTMLElement>("input")?.focus({ preventScroll: true })
   }, { signal })
   panel.addEventListener("change", (event) => {
     const input = event.target
