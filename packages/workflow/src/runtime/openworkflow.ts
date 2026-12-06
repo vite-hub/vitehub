@@ -1,7 +1,7 @@
 import { deserializeResponse, isSerializedResponse } from "@vite-hub/runtime/internal/response"
 import { invariantError } from "@vite-hub/internal/invariant"
-import { readNonRetryableStepResult, resolveWorkflowStepOptions, runSerializedWorkflowHandler, toNonRetryableStepResult, workflowRetryDelay } from "./execute.ts"
-import { parseWorkflowDuration } from "./duration.ts"
+import { retryDelayMs } from "@vite-hub/runtime/grammar"
+import { readNonRetryableStepResult, runSerializedWorkflowHandler, toNonRetryableStepResult } from "./execute.ts"
 import { createWorkflowError } from "../errors.ts"
 import { toWorkflowRunSummary } from "./driver.ts"
 import { getWorkflowProviderStatus, runWorkflowProviderOperation } from "./provider-operation.ts"
@@ -16,7 +16,7 @@ import { resolveOpenWorkflowStorage } from "../internal/openworkflow-storage.ts"
 import type { RetryPolicy } from "openworkflow"
 import type { WorkflowDriverListOptions } from "./driver.ts"
 import type { OpenWorkflowEventInbox } from "./openworkflow-events.ts"
-import type { ResolvedWorkflowOptions, WorkflowConcurrencySlots, WorkflowDefinition, WorkflowEvent, WorkflowProviderStep, WorkflowRun, WorkflowRunList, WorkflowRunStatus, WorkflowRunStep, WorkflowRuntimeConfigValue, WorkflowRuntimeEnvDeclarationLike, WorkflowStartOptions, WorkflowStepOptions } from "../types.ts"
+import type { ResolvedWorkflowOptions, ResolvedWorkflowStepOptions, WorkflowConcurrencySlots, WorkflowDefinition, WorkflowEvent, WorkflowProviderStep, WorkflowRun, WorkflowRunList, WorkflowRunStatus, WorkflowRunStep, WorkflowRuntimeConfigValue, WorkflowRuntimeEnvDeclarationLike, WorkflowStartOptions } from "../types.ts"
 import { workflowErrorDiagnostics } from "../error-diagnostics.ts"
 import { defaultOpenWorkflowSqlitePath } from "../internal/openworkflow-defaults.ts"
 
@@ -420,7 +420,7 @@ export async function getOpenWorkflowRuntime(config: ResolvedWorkflowOptions): P
   if (cache !== runtimes) {
     throw createWorkflowError({
       code: "OPENWORKFLOW_RUNTIME_RESET",
-      details: { provider: "openworkflow" },
+      details: { driver: "openworkflow" },
     })
   }
   return resolved
@@ -428,11 +428,9 @@ export async function getOpenWorkflowRuntime(config: ResolvedWorkflowOptions): P
 
 const maximumRetryIntervalMs = 365 * 86_400_000
 
-function openWorkflowRetry(name: string, options: WorkflowStepOptions) {
-  const { retries } = resolveWorkflowStepOptions(name, options)
-  // SAFETY: `resolveWorkflowStepOptions` accepted `delay`, so it is a valid duration.
-  const initial = Math.min(parseWorkflowDuration(retries.delay)!, maximumRetryIntervalMs)
-  const delayAfter = (retry: number) => Math.min(workflowRetryDelay({ ...retries, delay: initial }, retry), maximumRetryIntervalMs)
+function openWorkflowRetry({ retries }: ResolvedWorkflowStepOptions) {
+  const initial = Math.min(retries.delayMs, retries.maxDelayMs ?? maximumRetryIntervalMs, maximumRetryIntervalMs)
+  const delayAfter = (retry: number) => Math.min(retryDelayMs({ ...retries, delayMs: initial }, retry), maximumRetryIntervalMs)
   const policy: RetryPolicy = {
     backoffCoefficient: retries.backoff === "exponential" ? 2 : 1,
     initialInterval: `${initial}ms`,
@@ -547,7 +545,7 @@ function createOpenWorkflowExecution(step: OpenWorkflowStepApi, runId: string, a
       do: async (name, options, run) => {
         const output = await control(async () => {
           const stepName = names(name)
-          const { delayAfter, limit, policy } = openWorkflowRetry(name, options)
+          const { delayAfter, limit, policy } = openWorkflowRetry(options)
           const failed = failures.get(stepName) ?? 0
           const last = latest.get(stepName)
           if (last?.status === "failed" && last.finishedAt && failed <= limit) {
@@ -613,7 +611,7 @@ export async function registerOpenWorkflowDefinition(
       id: stored?.idempotencyKey || run.id,
       name,
       payload: await validateWorkflowPayload(name, definition.schema, input),
-      provider: "openworkflow",
+      driver: "openworkflow",
       ...(definition.concurrency === undefined ? {} : { slots: runtime.slots(name, run.id) }),
       step: execution.step,
       timestamp: run.createdAt,
@@ -807,7 +805,7 @@ function isOpenWorkflowCursor(cursor: string): boolean {
 
 export async function listOpenWorkflowRunPage(config: ResolvedWorkflowOptions, name: string, { cursor, limit, status }: WorkflowDriverListOptions): Promise<WorkflowRunList> {
   const nativeStatus = status === undefined ? undefined : openWorkflowListStatuses[status]
-  if (status !== undefined && nativeStatus === undefined) return { runs: [] }
+  if (status !== undefined && nativeStatus === undefined) return { cursor: null, items: [] }
   if (cursor !== undefined && !isOpenWorkflowCursor(cursor)) throw workflowErrorDiagnostics.WORKFLOW_LIST_OPTIONS_INVALID({ option: "cursor", value: JSON.stringify(cursor) })
   const runtime = await getOpenWorkflowRuntime(config)
   const page = await runWorkflowProviderOperation("openworkflow", "list-runs", async () => await runtime.backend.listWorkflowRuns({
@@ -818,8 +816,8 @@ export async function listOpenWorkflowRunPage(config: ResolvedWorkflowOptions, n
   }))
   const runs = page.data.map(run => toWorkflowRunSummary(serializeOpenWorkflowRun(run, name)))
   return {
-    ...(page.pagination.next ? { cursor: page.pagination.next } : {}),
-    runs: status === undefined ? runs : runs.filter(run => run.status === status),
+    cursor: page.pagination.next ?? null,
+    items: status === undefined ? runs : runs.filter(run => run.status === status),
   }
 }
 
@@ -910,7 +908,7 @@ async function closeOpenWorkflowRuntimes(closing: Map<string, Promise<OpenWorkfl
     ? [createWorkflowError({
         cause: entry.reason,
         code: "OPENWORKFLOW_BACKEND_CLOSE_FAILED",
-        details: { provider: "openworkflow" },
+        details: { driver: "openworkflow" },
       })]
     : [])
   if (failures.length === 1) throw failures[0]

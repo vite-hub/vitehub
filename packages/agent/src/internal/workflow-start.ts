@@ -10,9 +10,9 @@ export function isAmbiguousAgentWorkflowStartFailure(error: unknown): boolean {
         details &&
         typeof details === "object" &&
         (details as { acknowledgement?: unknown }).acknowledgement === "unknown" &&
-        (((details as { provider?: unknown }).provider === "cloudflare" &&
+        (((details as { driver?: unknown }).driver === "cloudflare" &&
           (details as { operation?: unknown }).operation === "create") ||
-          ((details as { provider?: unknown }).provider === "openworkflow" &&
+          ((details as { driver?: unknown }).driver === "openworkflow" &&
             (details as { operation?: unknown }).operation === "run")),
       )
     )

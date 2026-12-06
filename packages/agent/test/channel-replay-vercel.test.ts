@@ -57,7 +57,7 @@ function fixture(options: { rejectAcknowledgement?: boolean, failConfirmation?: 
     runs.set(run.runId, run)
     if (isPrimary && options.executeWorker) {
       const context = args[0] as Parameters<typeof runAgentWorkflowDefinition>[1]
-      await runAgentWorkflowDefinition(agent, { ...context, id: run.runId, name, provider: "vercel" }, (definition, workerRuntime, input) => {
+      await runAgentWorkflowDefinition(agent, { ...context, id: run.runId, name, driver: "vercel" }, (definition, workerRuntime, input) => {
         expect(workerRuntime.run?.runId).toBe(run.runId)
         return runAgentInline(definition, workerRuntime, input)
       })
@@ -144,7 +144,7 @@ it("cancels the physical provider run and reconciles the logical journal through
   expect(await useWorkflow(test.name).cancel("wrun_1")).toMatchObject([undefined, { id: "wrun_1", status: "cancelled" }])
   expect(test.cancel).toHaveBeenCalledWith("wrun_1")
   const recoveryContext = vi.mocked(test.start).mock.calls[1]![1][0] as Parameters<typeof runAgentWorkflowDefinition>[1]
-  await runAgentWorkflowDefinition(test.agent, { ...recoveryContext, id: "wrun_2", provider: "vercel", step: { do: async (_name: string, run: () => unknown) => await run(), sleep: async () => {} } as never }, (definition, runtime, input) => runAgentInline(definition, runtime, input))
+  await runAgentWorkflowDefinition(test.agent, { ...recoveryContext, id: "wrun_2", driver: "vercel", step: { do: async (_name: string, run: () => unknown) => await run(), sleep: async () => {} } as never }, (definition, runtime, input) => runAgentInline(definition, runtime, input))
   expect(test.getRun).toHaveBeenCalledWith("wrun_1")
   expect(await test.invocations.getByRunId(channelMessageRunId("mailbox", "m1"), test.name)).toMatchObject({ status: "cancelled", workflow: { id: "wrun_1" } })
   expect(test.driver).not.toHaveBeenCalled()
@@ -189,7 +189,7 @@ it.each([false, true])("keeps discovery-default replay out of inline execution a
   expect(test.driver).not.toHaveBeenCalled()
   expect(test.primaryStarts()).toHaveLength(1)
   const worker = test.primaryStarts()[0]![1][0] as Parameters<typeof runAgentWorkflowDefinition>[1]
-  await runAgentWorkflowDefinition(test.agent, { ...worker, id: "wrun_1", name: test.name, provider: "vercel" }, (definition, workerRuntime, input) => runAgentInline(definition, workerRuntime, input))
+  await runAgentWorkflowDefinition(test.agent, { ...worker, id: "wrun_1", name: test.name, driver: "vercel" }, (definition, workerRuntime, input) => runAgentInline(definition, workerRuntime, input))
   expect(test.driver).toHaveBeenCalledOnce()
   expect(await test.invocations.getByRunId(channelMessageRunId("mailbox", "m1"), test.name)).toMatchObject({ status: "completed" })
 })

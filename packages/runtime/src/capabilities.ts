@@ -62,12 +62,12 @@ function readInfo(capabilities: object): CapabilityInfo | undefined {
  * `vitehub inspect capabilities`, and in the docs matrix. The result is frozen, and `JSON.stringify()` gives the flags.
  *
  * ```ts
- * const capabilities = defineCapabilities("vercel", { pause: false, list: true }, {
+ * const capabilities = defineDriverCapabilities("vercel", { pause: false, list: true }, {
  *   pause: "Vercel Workflow DevKit has no pause.",
  * })
  * ```
  */
-export function defineCapabilities<const TFlags extends CapabilityFlags>(
+export function defineDriverCapabilities<const TFlags extends CapabilityFlags>(
   driver: string,
   flags: TFlags,
   ...reasons: [CapabilityReasonKey<TFlags>] extends [never] ? [reasons?: CapabilityReasons<TFlags>] : [reasons: CapabilityReasons<TFlags>]
@@ -78,7 +78,7 @@ export function defineCapabilities<const TFlags extends CapabilityFlags>(
   return Object.freeze(capabilities)
 }
 
-/** The driver, the flags and the reasons of an object from {@link defineCapabilities}, or `undefined` for another object. */
+/** The driver, the flags and the reasons of an object from {@link defineDriverCapabilities}, or `undefined` for another object. */
 export function inspectCapabilities(capabilities: object): CapabilityReport | undefined {
   const info = readInfo(capabilities)
   if (!info) return undefined
@@ -89,7 +89,7 @@ export function inspectCapabilities(capabilities: object): CapabilityReport | un
 
 /**
  * The error of an operation that the driver cannot run, with the code `<PRIMITIVE>_OPERATION_UNSUPPORTED` and the data
- * `{ operation, driver, reason }`. `operation` is the key of its flag. The reason comes from {@link defineCapabilities},
+ * `{ operation, driver, reason }`. `operation` is the key of its flag. The reason comes from {@link defineDriverCapabilities},
  * or from `reason` when a call goes past a limit. Return it in the `[error, data]` tuple.
  *
  * ```ts

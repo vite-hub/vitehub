@@ -32,6 +32,8 @@ const workflow = [
   "    await step.sleep('later', 90000)",
   "    await step.sleep(\"fine\", \"1s\")",
   "    await step.sleep(\"dynamic\", event.payload.ms)",
+  "    await step.do(\"send\", { timeout: 30000 }, async () => 1)",
+  "    await step.waitForEvent(\"approval\", { timeout: 5000 })",
   "  },",
   "})",
   "",
@@ -45,6 +47,8 @@ describe("primitives", () => {
     expect(edit?.after).toContain("step.sleep(\"cool down\", \"1s\")")
     expect(edit?.after).toContain("step.sleep('later', \"90s\")")
     expect(edit?.after).toContain("step.sleep(\"dynamic\", event.payload.ms)")
+    expect(edit?.after).toContain("{ timeout: \"30s\" }")
+    expect(edit?.after).toContain("{ timeout: \"5s\" }")
     expect(run.result.edits).toHaveLength(1)
   })
 

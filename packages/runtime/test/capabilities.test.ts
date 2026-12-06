@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest"
 
-import { defineCapabilities, inspectCapabilities, unsupportedOperation } from "../src/capabilities.ts"
+import { defineDriverCapabilities, inspectCapabilities, unsupportedOperation } from "../src/capabilities.ts"
 import { toResponse } from "../src/response.ts"
 
-const capabilities = defineCapabilities("vercel", { delay: { max: "7d" }, list: true, pause: false }, {
+const capabilities = defineDriverCapabilities("vercel", { delay: { max: "7d" }, list: true, pause: false }, {
   pause: "Vercel Workflow DevKit has no pause.",
 })
 
-describe("defineCapabilities()", () => {
+describe("defineDriverCapabilities()", () => {
   it("returns the flags as a flat frozen object", () => {
     expect(capabilities).toEqual({ delay: { max: "7d" }, list: true, pause: false })
     expect(JSON.parse(JSON.stringify(capabilities))).toEqual({ delay: { max: "7d" }, list: true, pause: false })
@@ -25,7 +25,7 @@ describe("defineCapabilities()", () => {
   })
 
   it("does not need reasons when no flag is false", () => {
-    expect(inspectCapabilities(defineCapabilities("inline", { pause: true }))?.reasons).toEqual({})
+    expect(inspectCapabilities(defineDriverCapabilities("inline", { pause: true }))?.reasons).toEqual({})
   })
 })
 

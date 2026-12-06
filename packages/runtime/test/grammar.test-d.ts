@@ -1,6 +1,6 @@
 import { describe, expectTypeOf, it } from "vitest"
 
-import { defineCapabilities, unsupportedOperation } from "@vite-hub/runtime/capabilities"
+import { defineDriverCapabilities, unsupportedOperation } from "@vite-hub/runtime/capabilities"
 import { parseDelay } from "@vite-hub/runtime/duration"
 
 import type { OperationUnsupportedData } from "@vite-hub/runtime/capabilities"
@@ -10,31 +10,31 @@ import type { Result, ResultError } from "@vite-hub/runtime"
 
 describe("capability types", () => {
   it("needs a reason for each false flag", () => {
-    defineCapabilities("vercel", { list: true, pause: false }, { pause: "No pause on Vercel." })
-    defineCapabilities("inline", { list: true, pause: true })
+    defineDriverCapabilities("vercel", { list: true, pause: false }, { pause: "No pause on Vercel." })
+    defineDriverCapabilities("inline", { list: true, pause: true })
     // @ts-expect-error A false flag needs a reason.
-    defineCapabilities("vercel", { list: true, pause: false })
+    defineDriverCapabilities("vercel", { list: true, pause: false })
     // @ts-expect-error A false flag needs a reason.
-    defineCapabilities("vercel", { list: true, pause: false }, {})
+    defineDriverCapabilities("vercel", { list: true, pause: false }, {})
     // @ts-expect-error A reason names a flag.
-    defineCapabilities("vercel", { pause: false }, { pause: "No pause.", resume: "No resume." })
+    defineDriverCapabilities("vercel", { pause: false }, { pause: "No pause.", resume: "No resume." })
   })
 
   it("needs a reason for a flag that can be false", () => {
     const pause: boolean = Math.random() > 0.5
     // @ts-expect-error A boolean flag can be false, so it needs a reason.
-    defineCapabilities("custom", { pause })
-    defineCapabilities("custom", { pause }, { pause: "The custom driver has no pause." })
+    defineDriverCapabilities("custom", { pause })
+    defineDriverCapabilities("custom", { pause }, { pause: "The custom driver has no pause." })
   })
 
   it("keeps the literal flags", () => {
-    const capabilities = defineCapabilities("vercel", { delay: { max: "7d" }, pause: false }, { pause: "No pause." })
+    const capabilities = defineDriverCapabilities("vercel", { delay: { max: "7d" }, pause: false }, { pause: "No pause." })
     expectTypeOf(capabilities.pause).toEqualTypeOf<false>()
     expectTypeOf(capabilities.delay.max).toEqualTypeOf<"7d">()
   })
 
   it("types the unsupported code by primitive and the operation by flag", () => {
-    const capabilities = defineCapabilities("vercel", { pause: false }, { pause: "No pause." })
+    const capabilities = defineDriverCapabilities("vercel", { pause: false }, { pause: "No pause." })
     const error = unsupportedOperation("QUEUE", capabilities, "pause")
     expectTypeOf(error).toEqualTypeOf<ResultError<"QUEUE_OPERATION_UNSUPPORTED", OperationUnsupportedData>>()
     // @ts-expect-error The operation is a flag of the capabilities.

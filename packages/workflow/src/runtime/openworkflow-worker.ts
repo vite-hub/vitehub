@@ -135,7 +135,7 @@ export async function startOpenWorkflowWorker(options: StartOpenWorkflowWorkerOp
         throw createWorkflowError({
           cause,
           code: "OPENWORKFLOW_WORKER_STOP_FAILED",
-          details: { provider: "openworkflow" },
+          details: { driver: "openworkflow" },
         })
       })
     return stopTask
@@ -280,7 +280,7 @@ export function installOpenWorkflow(app: OpenWorkflowWorkerApp, options: Install
   const report = (error: unknown): void => {
     const reported = error instanceof ViteHubError
       ? error
-      : createWorkflowError({ cause: error, code: "OPENWORKFLOW_WORKER_FAILED", details: { provider: "openworkflow" } })
+      : createWorkflowError({ cause: error, code: "OPENWORKFLOW_WORKER_FAILED", details: { driver: "openworkflow" } })
     try {
       console.error("[vitehub:workflow]", reported)
       app.captureError?.(reported, { tags: ["vitehub-workflow"] })

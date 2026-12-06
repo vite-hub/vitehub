@@ -495,16 +495,18 @@ describe("vitehub/no-removed-apis", () => {
         "    await step.sleep(\"cool down\", 1000)",
         "    await step.sleep(\"later\", 90000)",
         "    await step.sleep(\"fine\", \"1s\")",
+        "    await step.do(\"send\", { timeout: 30000 }, async () => 1)",
         "  },",
         "})",
       ),
       "server/utils/other.ts": "export const wait = (step: { sleep: (name: string, ms: number) => void }) => step.sleep(\"x\", 1000)\n",
     }
-    expect(await codes(noRemovedApis, files)).toEqual(["VHUB0033", "VHUB0033"])
+    expect(await codes(noRemovedApis, files)).toEqual(["VHUB0033", "VHUB0033", "VHUB0033"])
     const result = await runRuleFixture({ rule: noRemovedApis, framework: "vite", files })
     const text = JSON.stringify(result.diagnostics)
     expect(text).toContain("Write `\\\"1s\\\"` instead of `1000`")
     expect(text).toContain("Write `\\\"90s\\\"` instead of `90000`")
+    expect(text).toContain("Write `\\\"30s\\\"` instead of `30000`")
   })
 
   it("accepts the current Workflow API", async () => {
