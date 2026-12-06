@@ -168,13 +168,15 @@ function unwrap<T>(result: Result<T, BlobErrorCode>): T {
   throw error
 }
 
+const invalidMediaRequestCodes = new Set(["BLOB_IMAGE_INPUT_UNSUPPORTED", "BLOB_MEDIA_ARGUMENT_INVALID", "BLOB_PATHNAME_INVALID", "BLOB_RESERVED_PATH"])
+
 async function blobCall<T>(call: () => Promise<Result<T, BlobErrorCode>>): Promise<T> {
   try {
     return unwrap(await call())
   }
   catch (error) {
     const code: unknown = Reflect.get(Object(error), "code")
-    if (String(code) === code && /^BLOB_R\d+$/.test(code)) throw failure(400, code, error instanceof Error ? error.message : "Invalid media request.")
+    if (String(code) === code && invalidMediaRequestCodes.has(code)) throw failure(400, code, error instanceof Error ? error.message : "Invalid media request.")
     throw error
   }
 }
