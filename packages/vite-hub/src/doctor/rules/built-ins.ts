@@ -1,12 +1,13 @@
 import { join, posix, resolve } from "node:path"
 
-import { findProperty, walk } from "@vite-hub/internal/ast"
+import { findProperty } from "@vite-hub/internal/ast"
+import { locateViteHubConfig } from "@vite-hub/internal/config-edit"
 import { createRule } from "vite-doctor/extension"
 import type { DoctorRule, RuleContext } from "vite-doctor/extension"
 
 import { callArguments, isIdentifier, isNode, isNodeType, isTestFile, numberValue, parentOf, resolver, stringValue, unwrap } from "../ast.ts"
 import type { AstNode } from "../ast.ts"
-import { configObject, configProgram, vitehubConfigObject } from "../config-object.ts"
+import { configObject, frameworkConfig, highestConfigLayer, standaloneConfig } from "../config-object.ts"
 import { diagnostics } from "../diagnostics.ts"
 import { viteHubInventory } from "../inventory.ts"
 import { generatedFile, viteHubPackage } from "./imports.ts"
@@ -101,8 +102,6 @@ function sourceOf(ctx: RuleContext, node: unknown): string | undefined {
 }
 
 const drizzleConfigFile = /(?:^|\/)drizzle\.config\.[cm]?[jt]s$/
-const viteConfigNames = ["ts", "mts", "cts", "js", "mjs", "cjs"].map(extension => `vite.config.${extension}`)
-
 function drizzleTarget(text: string | undefined, databaseDirs: string[]) {
   const config = configObject(text)
   if (!config) return
@@ -118,33 +117,14 @@ function drizzleTarget(text: string | undefined, databaseDirs: string[]) {
 }
 
 function databaseDisabled(read: (path: string) => string | undefined): boolean {
-  let configured = false
-  for (const name of nuxtConfigNames) {
-    const config = configObject(read(name))
-    const options = config && findProperty(config, "vitehub")?.value
-    const database = options?.type === "ObjectExpression" ? findProperty(options, "database")?.value : undefined
-    configured ||= database !== undefined
-    if (database?.type === "BooleanLiteral" && !database.value) return true
-  }
-  for (const name of viteConfigNames) {
-    const program = configProgram(read(name))
-    if (!program) continue
-    const imports = program.body.flatMap(node => node.type === "ImportDeclaration" && node.source.value === "vite-hub"
-      ? node.specifiers.flatMap(specifier => specifier.type === "ImportSpecifier" && specifier.imported.type === "Identifier" && specifier.imported.name === "vitehub" ? [specifier.local.name] : [])
-      : [])
-    let disabled = false
-    walk(program, (node) => {
-      if (node.type !== "CallExpression" || node.callee.type !== "Identifier" || !imports.includes(node.callee.name)) return
-      const options = node.arguments[0]
-      const database = options?.type === "ObjectExpression" ? findProperty(options, "database")?.value : undefined
-      configured ||= database !== undefined
-      if (database?.type === "BooleanLiteral" && !database.value) disabled = true
-    })
-    if (disabled) return true
-  }
-  const file = configured ? undefined : vitehubConfigObject(read)
-  const database = file && findProperty(file.object, "database")?.value
-  return database?.type === "BooleanLiteral" && !database.value
+  const framework = frameworkConfig(read)
+  const higher = framework?.config
+  if (higher && !higher.ok && higher.reason !== "no-vitehub") return false
+  const override = highestConfigLayer(higher, "database")
+  const file = override ? undefined : standaloneConfig(read, framework)
+  const config = file && locateViteHubConfig(file.name, file.text)
+  const database = override?.keys.database ?? (config?.ok ? config.site.layers[0]?.keys.database : undefined)
+  return database?.kind === "literal" && database.value === false
 }
 
 function registersViteHubNuxt(text: string | undefined): boolean {
@@ -210,7 +190,7 @@ export const preferBuiltIns: DoctorRule = createRule({
       const { prefix } = owningPackage(ctx)
       const databaseDirs = serverDirPrefixes(ctx).filter(dir => dir.startsWith(prefix)).map(dir => `${dir.slice(prefix.length)}databases/`)
       const target = drizzleTarget(ctx.file.text, databaseDirs)
-      if (target && !databaseDisabled(path => ctx.fs.readText(join(prefix, path)))) {
+      if (target && !databaseDisabled(path => ctx.fs.readText(resolve(ctx.project.root, prefix, path)))) {
         report("drizzle-config", target, `This Drizzle Kit config reads or writes \`databases/\`, the folder of ViteHub Database Definitions. ViteHub loads every Definition and writes its migrations with ${builtIns.generate.name}, so a second config can drift from the Definitions and write migrations ViteHub does not track.`, `Delete this config and run ${builtIns.generate.name} and ${builtIns.migrate.name}. ${see(builtIns.generate)}`)
       }
     }

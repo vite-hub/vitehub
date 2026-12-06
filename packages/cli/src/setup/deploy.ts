@@ -168,6 +168,10 @@ function supportedHost(host: string): DeployHost {
 async function configuredDeployHost(project: SetupProject, env: NodeJS.ProcessEnv): Promise<string> {
   const status = readSetupHost(project, env)
   if (status.name !== "unknown" || !project.viteHubConfigRoot) return status.name
+  const aboveFile = project.configFile && project.configSource !== undefined ? locateViteHubConfig(project.configFile, project.configSource) : project.config
+  if (aboveFile && (!aboveFile.ok || aboveFile.site.layers.some(layer => layer.keys.host || (layer.spread && !layer.passthrough?.has("host"))))) return status.name
+  const config = project.vitehubConfig?.config
+  if (config?.ok && config.site.layers.some(layer => layer.keys.host?.kind === "literal")) return status.name
   const root = project.viteHubConfigRoot
   return withStdoutOnStderr(async () => {
     const require = createRequire(join(project.root, "package.json"))
@@ -175,8 +179,7 @@ async function configuredDeployHost(project: SetupProject, env: NodeJS.ProcessEn
     if (!isRecord(framework) || typeof framework.loadVitehubConfig !== "function") return status.name
     const loaded: unknown = await framework.loadVitehubConfig(root)
     if (!isRecord(loaded) || !isRecord(loaded.options)) return status.name
-    const aboveFile = project.config?.ok && project.configFile && project.configSource !== undefined ? locateViteHubConfig(project.configFile, project.configSource) : project.config
-    return readSetupHost({ ...project, config: aboveFile }, env, loaded.options).name
+    return readSetupHost({ ...project, config: undefined }, env, loaded.options).name
   })
 }
 
