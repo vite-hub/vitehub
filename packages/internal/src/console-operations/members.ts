@@ -26,6 +26,8 @@ export interface ConsoleInvitation {
   status: string
   expiresAt: string
   link: string
+  /** The apps of the team that the person reaches after accepting, or `null` for every app. */
+  projectIds: string[] | null
 }
 
 /** An invitation of the signed-in person, with the name of its team. */
@@ -74,7 +76,7 @@ export const membersRemove = defineConsoleOperation<{ removed: string, member: C
 export const invitationsList = defineConsoleOperation<{ invitations: ConsoleInvitation[], team: { id: string, name: string, role: string } }>()({
   name: "invitations.list",
   kind: "read",
-  description: "List the pending invitations of a team, each with its id, invitee (an email, or @login when it was made from a GitHub login), role, expiry, and the link that the invited person opens to accept. Only owners and admins may list.",
+  description: "List the pending invitations of a team, each with its id, invitee (an email, or @login when it was made from a GitHub login), role, projectIds (the apps that the person will reach, or null for every app), expiry, and the link that the invited person opens to accept. Only owners and admins may list.",
   input: v.object({ team: teamInput }),
   mcp: { name: "list_invitations", title: "List invitations", idempotent: true },
   cli: { namespace: "invitations", command: "list" },
@@ -83,12 +85,13 @@ export const invitationsList = defineConsoleOperation<{ invitations: ConsoleInvi
 export const invitationsCreate = defineConsoleOperation<{ invitation: ConsoleInvitation, created: boolean, next: string }>()({
   name: "invitations.create",
   kind: "write",
-  description: "Invite a person to a team. Pass the email of the person, or github, the GitHub login of a person who signed in to this Console with GitHub: the invitation goes to that Console account and its email is never shown to you. If nobody with that GitHub login signed in to the Console, the call fails: pass email instead. Only owners and admins may invite, and only an owner can invite an owner. The Console sends no email for an invitation: give the invited person the link of the answer. If the email already has a pending invitation, the call returns it with a new expiry.",
+  description: "Invite a person to a team. Pass the email of the person, or github, the GitHub login of a person who signed in to this Console with GitHub: the invitation goes to that Console account and its email is never shown to you. If nobody with that GitHub login signed in to the Console, the call fails: pass email instead. Only owners and admins may invite, and only an owner can invite an owner. The Console sends no email for an invitation: give the invited person the link of the answer. If the email already has a pending invitation, the call returns it with a new expiry. projectIds limits the new member to those apps of the team (see list_apps), for the role member only; an empty list gives no app. A renewal with projectIds replaces the list of the pending invitation, and a renewal without it keeps the list.",
   input: v.object({
     team: teamInput,
     email: v.optional(v.pipe(v.string(), v.description("The email address of the person to invite. Pass email or github, not both."))),
     github: v.optional(v.pipe(v.string(), v.description("The GitHub login of the person, such as octocat. Pass email or github, not both."))),
     role: v.optional(v.pipe(teamRole, v.description("The role of the new member: member (default), admin, or owner")), "member"),
+    projectIds: v.optional(v.nullable(v.pipe(v.array(v.string()), v.description("The ids of the apps of the team that the new member may reach. An empty list gives no app, null or no value gives every app. Only for the role member.")))),
   }),
   oauthScope: "teams:write",
   mcp: { name: "invite_member", title: "Invite a person to a team" },

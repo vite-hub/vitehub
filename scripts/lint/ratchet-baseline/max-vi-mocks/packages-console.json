@@ -11,6 +11,7 @@
   "packages/console/test/member-apps.test.ts": 1,
   "packages/console/test/members-gate.test.ts": 1,
   "packages/console/test/members.test.ts": 1,
+  "packages/console/test/organization-flow.test.ts": 1,
   "packages/console/test/projects.test.ts": 1,
   "packages/console/test/site-access.test.ts": 2,
   "packages/console/test/teams.test.ts": 2

@@ -14,7 +14,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { consoleOperations } from "@vite-hub/internal/console-operations"
 
 import { ConsoleOperationProblem, runConsoleOperation } from "../server/console-operations/index.ts"
+import { applyInvitationAppsOnAccept } from "../src/invitation-apps.ts"
 import { keepInvitationEmailPrivate } from "../src/invitation-privacy.ts"
+import { consoleMemberApps } from "../src/member-apps.ts"
+import { createConsoleProjectStore } from "../src/projects.ts"
 
 import type { ConsoleOperationIdentity } from "../server/console-operations/index.ts"
 
@@ -65,6 +68,17 @@ beforeEach(async () => {
 afterEach(() => {
   vi.unstubAllGlobals()
 })
+
+function browserAs(person: Person) {
+  const secret = "console-invitation-test-secret-1234567890"
+  const auth = betterAuth({ baseURL: origin, secret, logger: { disabled: true }, database: drizzleAdapter(db(), { provider: "sqlite", schema: authSqliteSchema }), plugins: [organizationPlugin(), keepInvitationEmailPrivate(), applyInvitationAppsOnAccept({ database: db })] })
+  return async (path: string, body: Record<string, unknown>) => {
+    const session = await (await auth.$context).internalAdapter.createSession(person)
+    const signature = createHmac("sha256", secret).update(session.token).digest("base64")
+    const cookie = `__Secure-better-auth.session_token=${encodeURIComponent(`${session.token}.${signature}`)}`
+    return auth.handler(new Request(`${origin}/api/auth/organization/${path}`, { method: "POST", headers: { cookie, "content-type": "application/json", origin }, body: JSON.stringify(body) }))
+  }
+}
 
 const invite = (email: string, role = "member", expiresAt = new Date(Date.now() + 3_600_000), status = "pending") =>
   db().insert(invitation).values({ createdAt: new Date(), email, expiresAt, id: `i-${email}-${role}`, inviterId: "owner", organizationId: "t1", role, status }).then(() => `i-${email}-${role}`)
@@ -314,6 +328,80 @@ describe("the member and invitation operations", () => {
       await invite("invitee@example.com")
       await db().update(user).set({ emailVerified: false }).where(eq(user.id, "invitee"))
       expect(await run("invitations.mine", {}, "invitee")).toEqual({ invitations: [] })
+    })
+  })
+
+  describe("app lists in invitations", () => {
+    async function apps() {
+      const store = createConsoleProjectStore(db(), "s".repeat(64), "t1")
+      const docs = (await store.create({ createdBy: "owner", label: "Docs", url: "https://docs.example.com" }))!
+      const shop = (await store.create({ createdBy: "owner", label: "Shop", url: "https://shop.example.com" }))!
+      return { docs: docs.id, shop: shop.id }
+    }
+    const appRows = (userId: string) => db().select({ projectIds: consoleMemberApps.projectIds }).from(consoleMemberApps).where(and(eq(consoleMemberApps.teamId, "t1"), eq(consoleMemberApps.userId, userId)))
+    const create = async (input: Record<string, unknown>, person: Person = "admin") => (await run("invitations.create", { email: "invitee@example.com", ...input }, person) as { created: boolean, invitation: { id: string, projectIds: string[] | null } })
+
+    it("limits the person to the apps of the invitation when they accept through the operation", async () => {
+      const { docs } = await apps()
+      const { invitation: created } = await create({ projectIds: [docs] })
+      expect(created.projectIds).toEqual([docs])
+      expect(await run("invitations.list", {}, "owner")).toMatchObject({ invitations: [{ id: created.id, projectIds: [docs] }] })
+      expect(await run("invitations.mine", {}, "invitee")).toMatchObject({ invitations: [{ id: created.id, projectIds: [docs] }] })
+      expect(await run("invitations.accept", { id: created.id }, "invitee")).toMatchObject({ invitation: { projectIds: [docs] }, member: { projectIds: [docs], role: "member", userId: "invitee" } })
+      expect(await appRows("invitee")).toEqual([{ projectIds: [docs] }])
+      const { members } = await run("members.list", {}, "owner") as { members: Array<{ userId: string, projectIds: string[] | null }> }
+      expect(members.find(item => item.userId === "invitee")?.projectIds).toEqual([docs])
+    })
+
+    it("gives the same result when the person accepts through the Better Auth endpoint of the page", async () => {
+      const { docs } = await apps()
+      const { invitation: created } = await create({ projectIds: [docs] })
+      const accepted = await browserAs("invitee")("accept-invitation", { invitationId: created.id })
+      expect(accepted.status).toBe(200)
+      expect(await db().select({ role: member.role }).from(member).where(and(eq(member.organizationId, "t1"), eq(member.userId, "invitee")))).toEqual([{ role: "member" }])
+      expect(await appRows("invitee")).toEqual([{ projectIds: [docs] }])
+    })
+
+    it("clears a stale list when the person accepts an invitation without one, on both paths", async () => {
+      const { docs } = await apps()
+      for (const [person, accept] of [
+        ["invitee", (id: string) => run("invitations.accept", { id }, "invitee")],
+        ["second", async (id: string) => expect((await browserAs("second")("accept-invitation", { invitationId: id })).status).toBe(200)],
+      ] as const) {
+        await db().insert(consoleMemberApps).values({ projectIds: [docs], teamId: "t1", userId: person })
+        const { invitation: created } = await create({ email: `${person}@example.com` })
+        expect(created.projectIds).toBeNull()
+        await accept(created.id)
+        expect(await appRows(person), person).toEqual([])
+      }
+    })
+
+    it("does not change the list of a member who calls the endpoint with an invitation for someone else", async () => {
+      const { docs } = await apps()
+      await db().insert(consoleMemberApps).values({ projectIds: [docs], teamId: "t1", userId: "member" })
+      const { invitation: created } = await create({ email: "second@example.com" })
+      expect((await browserAs("member")("accept-invitation", { invitationId: created.id })).status).not.toBe(200)
+      const own = await invite("member@example.com")
+      await browserAs("member")("accept-invitation", { invitationId: own })
+      expect(await appRows("member")).toEqual([{ projectIds: [docs] }])
+    })
+
+    it("refuses a list for a role other than member, and an app of another team", async () => {
+      const { docs } = await apps()
+      expect(await refusal(run("invitations.create", { email: "new@example.com", projectIds: [docs], role: "admin" }, "owner"))).toMatchObject({ code: "CONSOLE_MEMBER_APPS_ROLE_INVALID", status: 400 })
+      const other = (await createConsoleProjectStore(db(), "s".repeat(64), "t2").create({ createdBy: "outsider", url: "https://elsewhere.example.com" }))!
+      expect(await refusal(run("invitations.create", { email: "new@example.com", projectIds: [other.id] }, "owner"))).toMatchObject({ code: "CONSOLE_API_KEY_PROJECT_UNKNOWN", status: 400 })
+      expect(await db().select().from(invitation)).toEqual([])
+    })
+
+    it("replaces the list when an invitation is renewed with one, and keeps it when the renewal omits it", async () => {
+      const { docs, shop } = await apps()
+      const { invitation: first } = await create({ projectIds: [docs] })
+      expect(await create({ projectIds: [shop] })).toMatchObject({ created: false, invitation: { id: first.id, projectIds: [shop] } })
+      expect(await create({})).toMatchObject({ created: false, invitation: { id: first.id, projectIds: [shop] } })
+      expect(await create({ projectIds: null })).toMatchObject({ created: false, invitation: { id: first.id, projectIds: null } })
+      expect(await run("invitations.accept", { id: first.id }, "invitee")).toMatchObject({ member: { projectIds: null } })
+      expect(await appRows("invitee")).toEqual([])
     })
   })
 })
