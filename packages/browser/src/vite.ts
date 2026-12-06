@@ -121,9 +121,19 @@ async function warnUnloadableExtensions(
   definitions: ReturnType<typeof discoverBrowserDefinitions>,
   driver: BrowserHostDriver,
 ) {
+  const { findProperty, scanModule, unwrapExpression, walk } = await import("@vite-hub/internal/build/scan-module")
   for (const definition of definitions) {
     const source = await readFile(definition.handler, "utf8")
-    if (!/\bextensions\s*:/.test(source)) continue
+    let hasExtensions = false
+    walk(scanModule(source, definition.handler).program, (node) => {
+      if (hasExtensions) return false
+      if (node.type !== "CallExpression" || node.callee.type !== "Identifier" || node.callee.name !== "defineBrowser") return
+      const argument = node.arguments[0]
+      if (!argument || argument.type === "SpreadElement") return
+      const options = unwrapExpression(argument)
+      hasExtensions = options.type === "ObjectExpression" && findProperty(options, "extensions") !== undefined
+    })
+    if (!hasExtensions) continue
     config.logger.warn(`[vitehub:browser] Browser Definition "${definition.name}" (${relative(config.root, definition.handler)}) sets \`extensions\`, but the "${driver}" driver of this build cannot load Chromium extensions. \`browser.open()\` fails with BROWSER_EXTENSIONS_UNSUPPORTED, or opens without them when \`extensions.required\` is \`false\`.`)
   }
 }

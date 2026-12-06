@@ -74,9 +74,9 @@ describe("hubBrowser", () => {
     await mkdir(join(root, "server", "browsers"), { recursive: true })
     await writeFile(
       join(root, "server", "browsers", "capture.ts"),
-      "export default defineBrowser({ extensions: { paths: ['./extensions/consent'], required: false }, handler: async () => undefined })\n",
+      "const extensions = { paths: ['./extensions/consent'], required: false }; export default defineBrowser({ extensions, handler: async () => undefined })\n",
     )
-    await writeFile(join(root, "server", "browsers", "title.ts"), "export default defineBrowser({ handler: async () => undefined })\n")
+    await writeFile(join(root, "server", "browsers", "title.ts"), "export default defineBrowser({ handler: async () => ({ extensions: [] }) })\n")
     const warn = vi.fn()
     const plugin = hubBrowser({})
     const config = { build: { outDir: "dist" }, command: "build" as const, logger: { warn }, mode: "production", nitro: { preset }, root }

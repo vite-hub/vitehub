@@ -114,6 +114,33 @@ describe("localBrowser", () => {
     })
   })
 
+  it("rejects a comma in an extension folder path", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-browser-test-"))
+    tempDirectories.push(root)
+    const folder = join(root, "first,second")
+    await mkdir(folder)
+    await writeFile(join(folder, "manifest.json"), "{}")
+
+    await expect(localBrowser().open({ extensions: { paths: [folder] } })).rejects.toMatchObject({
+      code: "BROWSER_EXTENSIONS_INVALID",
+      message: expect.stringContaining("comma"),
+    })
+  })
+
+  it.skipIf(process.platform === "win32")("starts an explicit headless shell without optional extensions", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-browser-test-"))
+    tempDirectories.push(root)
+    const executablePath = join(root, "chrome-headless-shell")
+    const argsFile = join(root, "args.json")
+    await writeFile(executablePath, `#!/usr/bin/env node\nimport { writeFileSync } from "node:fs"\nwriteFileSync(${JSON.stringify(argsFile)}, JSON.stringify(process.argv.slice(2)))\n`)
+    await chmod(executablePath, 0o755)
+
+    await expect(localBrowser({ executablePath }).open({ extensions: { paths: [markerExtension], required: false } })).rejects.toMatchObject({ code: "BROWSER_PROVIDER_ERROR" })
+    const args = await readFile(argsFile, "utf8")
+    expect(args).toContain('"--disable-extensions"')
+    expect(args).not.toContain("--load-extension=")
+  })
+
   it("rejects invalid startup timeouts before opening a browser", () => {
     expect(() => localBrowser({ executablePath: "/chromium", startupTimeout: 0 })).toThrow("startupTimeout must be greater than zero")
     expect(() => localBrowser({ executablePath: "/chromium", startupTimeout: Number.NaN })).toThrow("startupTimeout must be greater than zero")

@@ -133,7 +133,7 @@ Invalid or unsupported screenshot options fail with [`BROWSER_SCREENSHOT_OPTIONS
 
 ## Load extensions
 
-Local Chromium can load unpacked Chromium extensions, such as an extension that accepts cookie banners. Each path is a folder with a `manifest.json`, absolute or relative to the working directory of the server:
+Local Chromium can load unpacked Chromium extensions, such as an extension that accepts cookie banners. Each path is a folder with a `manifest.json`, absolute or relative to the working directory of the server. Do not use commas in these paths.
 
 ```ts [server/browsers/capture.ts]
 import { defineBrowser } from 'vite-hub/browser'
@@ -155,7 +155,8 @@ export default defineBrowser({
 - Only `localBrowser()` loads extensions. It starts a full Chromium, not the Chromium headless shell, because the headless shell cannot load extensions. `npx playwright install chromium` installs both.
 - Browser Run and a remote Chromium at `BROWSER_CDP_URL` cannot load extensions. By default, `browser.open()` then fails with [`BROWSER_EXTENSIONS_UNSUPPORTED`](/docs/browser/diagnostics/browser_extensions_unsupported).
 - With `required: false`, the session opens without the extensions, and `session.inspect().features.extensions` is `false`. Use it to add a fallback, as in the CSS above.
-- A build for Cloudflare, Vercel, Netlify, or Deno warns about each Definition that sets `extensions`.
+- The session reports `features.extensions: true` only after local Chromium confirms that all requested extensions are enabled.
+- A build for Cloudflare, Vercel, Netlify, or Deno warns when it finds an `extensions` property directly in a `defineBrowser({ ... })` call. It does not evaluate variables or spreads to find the property.
 - Google Chrome 137 and newer ignores the flag that loads extensions. Use Chromium or Chrome for Testing.
 
 A low-level client takes the same option: `createBrowser({ driver: localBrowser() }).open({ extensions: { paths } })`.
