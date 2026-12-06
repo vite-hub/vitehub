@@ -47,7 +47,7 @@ const workflowReader: CapabilityReader = {
 const blobReader: CapabilityReader = {
   primitive: "blob",
   async read({ rootDir }) {
-    const drivers = await importFromProject<DriverCapabilities>(rootDir, "@vite-hub/blob/capabilities")
+    const drivers = await importFromProject(rootDir, "@vite-hub/blob/capabilities")
     return Object.values(drivers).map(capabilities => toReport(capabilities))
   },
 }
