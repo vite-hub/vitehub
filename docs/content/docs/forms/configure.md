@@ -75,6 +75,8 @@ export default defineForm({
 
 Forms with `store: false` do not reserve keys or deduplicate retries. See [Retries](/docs/forms/server-api#retries).
 
+When every form sets `store: false`, Forms adds no table to the Database, so the app can keep a Postgres Database. The `vitehub_form_submissions` table is SQLite only.
+
 ## Send an email for each message
 
 Enable [Email](/docs/email) and set [`notify.email`](/docs/forms/server-api#defineform) to email each submission:

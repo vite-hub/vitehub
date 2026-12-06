@@ -56,9 +56,10 @@ describe("renderFormsHandler", () => {
   })
 })
 
+const storing = "import { defineForm } from '@vite-hub/forms'\nexport default defineForm({ schema })\n"
+const notifying = "import { defineForm } from '@vite-hub/forms'\nexport default defineForm({ schema, store: false, notify: { email: { to: 'a@b.c' } } })\n"
+
 describe("hubForms without a Database", () => {
-  const storing = "import { defineForm } from '@vite-hub/forms'\nexport default defineForm({ schema })\n"
-  const notifying = "import { defineForm } from '@vite-hub/forms'\nexport default defineForm({ schema, store: false, notify: { email: { to: 'a@b.c' } } })\n"
   const configure = async (root: string, command: "build" | "serve") => {
     const plugin = hubForms()
     const handler = (plugin.config as { handler: (config: object, env: { command: string, mode: string }) => Promise<void> }).handler
@@ -93,6 +94,15 @@ describe("hubForms without a Database", () => {
   it("keeps submissions in memory on a development server", async () => {
     const root = await configure(app({ "server/forms/contact.ts": storing }), "serve")
     expect(readFileSync(join(root, ".vitehub/nitro/forms/handler.mjs"), "utf8")).toContain("memory: true,")
+  })
+})
+
+describe("hubForms with a Database", () => {
+  const tables = (files: Record<string, string>) => hubForms({ database: true }).vitehub.databases({ projectRoot: app(files) })
+
+  it("adds the submissions table only when a form stores submissions", () => {
+    expect(tables({ "server/forms/notify.ts": notifying })).toEqual([])
+    expect(tables({ "server/forms/contact.ts": storing, "server/forms/notify.ts": notifying })).toMatchObject([{ name: "forms", tables: { formSubmissions: "vitehub_form_submissions" } }])
   })
 })
 
