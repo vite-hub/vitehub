@@ -1,164 +1,191 @@
 ---
 title: Workflows server API
-description: Start, defer, inspect, cancel, and resume Workflow Runs from server code.
+description: Start, read, list, cancel, pause, resume, and restart Workflow runs with useWorkflow(), and the matching vitehub workflow commands.
 navigation.title: Server API
-navigation.order: 5
+navigation.order: 4
 icon: i-lucide-code-2
 ---
 
-## Public imports
+## `useWorkflow(name)`
 
-| Import | Use |
+`useWorkflow(name)` returns the client of one Workflow. In Nuxt, server code can call it without an import. ViteHub writes the names, payloads, and results of your Workflows to `.vitehub/workflow.d.ts`, so a wrong name or payload is a type error.
+
+```ts [server/api/reports.post.ts]
+import { defineEventHandler } from 'vite-hub/server'
+import { useWorkflow } from 'vite-hub/workflow'
+
+export default defineEventHandler(async () => {
+  const reports = useWorkflow('send-report')
+  const [error, run] = await reports.start({ teamId: 'team_1' }, { id: 'report-team_1-2026-12', delay: '10 minutes' })
+  if (error) return Response.json({ code: error.code, message: error.message }, { status: 400 })
+  return { id: run.id, status: run.status }
+})
+```
+
+Each method returns `[error, data]`. A known failure, such as an invalid payload or an operation that the host cannot run, is `error`, with a `code` from the [result codes](/docs/workflows/limits-and-errors#result-codes). A config error, such as a Workflow name that does not exist, throws.
+
+| Method | Returns as `data` |
 | --- | --- |
-| `defineWorkflow` from `vite-hub/workflow` | Declare a workflow. |
-| `startWorkflow`, `deferWorkflow`, `getWorkflowRun`, `cancelWorkflow`, `resumeWorkflow` from `vite-hub/workflow` | Start, defer, inspect, cancel, or resume runs. |
-| `createWorkflow` from `vite-hub/workflow` | Create an inline Workflow Handle in your own code. |
-| `ViteHubError` from `vite-hub/runtime` | Throw your own Workflow failures with stable codes. |
-| `NonRetryableError` from `vite-hub/workflow` | Fail a run at once, with no more retries, on every provider. |
-| `readRequestPayload`, `readValidatedPayload`, `validatePayload` from `vite-hub/workflow` | Read provider request payloads in custom runtime entry points. `readRequestPayload()` returns `unknown`: check it with `validatePayload()`, or call `readValidatedPayload()`. |
-| `getCloudflareWorkflowBindingName` from `vite-hub/workflow` | Compute the generated Cloudflare Workflow binding name for a Workflow name. |
-| `startOpenWorkflowWorker` from `vite-hub/workflow/openworkflow` | Create a worker and start polling in a separate process when `workflow: { worker: false }`. |
-| `createOpenWorkflowWorker` from `vite-hub/workflow/openworkflow` | Create a worker without starting it. Call `await worker.start()` on the returned worker to start polling. |
-| `hubWorkflow` from `@vite-hub/workflow/vite` | The plugin that `vitehub({ workflow })` adds, for `vitehub()` and library authors. It adds Workflow discovery and host output. |
-
-`vite-hub/workflow` also exports the Provider, Definition, Run, Step, Start Options, and Integration Options types.
+| `start(payload, { id?, delay? })` | The run |
+| `startBatch([{ payload, id?, delay? }])` | `{ created, errors }` |
+| `get(id)` | The run |
+| `list({ status?, limit?, cursor? })` | `{ runs, cursor? }` |
+| `cancel(id)` | The run |
+| `pause(id)` | The run |
+| `resume(id)` | The run |
+| `restart(id)` | The run |
+| `sendEvent(id, { type, payload? })` | `{ id }` |
+| `defer(payload, { id?, delay? })` | Nothing. It does not return a tuple. |
+| `capabilities` | What the host can do. A property, not a method. |
+| `name` | The Workflow name. |
 
 ## Start a run
 
-Call `startWorkflow()` from server code.
+`start(payload, options)` checks the payload, starts the run, and returns it at once. The status is `queued` or `running`. It does not wait for the result.
 
-```ts [server/api/onboard.post.ts]
-import { defineEventHandler, readBody } from 'vite-hub/server'
-import { startWorkflow } from 'vite-hub/workflow'
+### Set the run id
 
-export default defineEventHandler(async (event) => {
-  const body = await readBody<{ email: string }>(event)
+Without `id`, the run gets a random id that starts with `wrun_`. Pass `id` to choose it. Every host reads the same rule: a letter, a digit, or `_` first, then letters, digits, `-`, and `_`, up to 100 characters. Another id returns `WORKFLOW_RUN_ID_INVALID`.
 
-  const [error, run] = await startWorkflow('onboard-user', body)
+A second `start()` with the same id starts no new run. It returns the first run. Use an id from your data, such as `order-${orderId}`, to start a job once even when a request comes twice.
+
+### Start later
+
+`delay` is a [duration](/docs/workflows/sleep-and-events#durations), such as `'30 minutes'`, or a `Date`. A `Date` in the past starts the run now. An invalid delay returns `WORKFLOW_START_DELAY_INVALID`.
+
+### Start after the response
+
+`defer(payload, options)` starts the run after the response, through `waitUntil`. It returns nothing and logs a failure. Call `start()` when you need the run id.
+
+### Start many runs
+
+`startBatch(items)` starts one run per item. An item that fails, such as for an invalid payload, goes to `errors` with its `index`, `code`, and `message`. The other items start.
+
+```ts [server/api/reports/batch.post.ts]
+import { defineEventHandler } from 'vite-hub/server'
+import { useWorkflow } from 'vite-hub/workflow'
+
+export default defineEventHandler(async () => {
+  const [error, batch] = await useWorkflow('send-report').startBatch([
+    { payload: { teamId: 'team_1' } },
+    { payload: { teamId: 'team_2' }, id: 'report-team_2' },
+  ])
   if (error) throw error
-  return run
+  return { started: batch.created.map(run => run.id), failed: batch.errors }
 })
 ```
 
-ViteHub writes the names and payload types of your Workflows to `.vitehub/workflow.d.ts`, so a misspelled name or a wrong payload is a type error in `startWorkflow()` and `deferWorkflow()`.
+Cloudflare takes at most 100 items or 1 MiB in one batch.
 
-`startWorkflow()` returns `[error, run]`. Check `error` before you use `run`. A provider failure, an unsupported option, an invalid run `id`, or an invalid `delay` is `error`, and its `code` is a `WorkflowResultErrorCode`. A setup error, such as a Workflow name that does not exist or a disabled Workflow, throws. `getWorkflowRun()`, `cancelWorkflow()`, and `resumeWorkflow()` follow the same rule.
+## Read a run
 
-Pass the run id in the options. Use a stable id when the provider accepts your own ids and must deduplicate or resume the same run. The id that you pass is the run id: `startWorkflow()` returns it, and `getWorkflowRun()` and `cancelWorkflow()` take it, on Cloudflare, OpenWorkflow, and inline runs. A second start with the same id returns the first run. Native Vercel workflows reject an `id`. Let Workflow DevKit assign it, as in [Add a durable Vercel entry](/docs/workflows/configure#add-a-durable-vercel-entry).
-
-## Start a run later
-
-Pass `delay` to start the run later. Use a duration such as `'30m'` or `'3 days'`, or a `Date` that the run must not start before. A `Date` in the past starts the run now. Durations use `ms`, `s`, `m`, `h`, `d`, and `w`, or their long names. Use a `Date` for a month or a calendar time. `startWorkflow()` returns `RUNTIME_DURATION_INVALID` for an invalid duration, including a bare number, and `WORKFLOW_START_DELAY_INVALID` for an invalid or out-of-range start time.
-
-```ts [server/api/signup.post.ts]
-import { defineEventHandler, readBody } from 'vite-hub/server'
-import { startWorkflow } from 'vite-hub/workflow'
-
-export default defineEventHandler(async (event) => {
-  const body = await readBody<{ email: string, userId: string }>(event)
-  if (!body) return new Response('Missing body', { status: 400 })
-
-  const [error, run] = await startWorkflow('send-reminder', body, { delay: '3 days', id: `reminder-${body.userId}` })
-  if (error) throw error
-  return run
-})
-```
-
-| Provider | How the delay works | Status during the delay |
-| --- | --- | --- |
-| OpenWorkflow | The run stays pending in storage until its start time. | `queued` |
-| Cloudflare | The run sleeps until its start time before the handler. A waiting instance does not count toward the concurrency limit. | `running` |
-| Vercel, generated native entry for a single file or for numbered steps without an index handler | The generated entry calls Workflow DevKit `sleep()` before the first step. | `running` |
-| Vercel `native` entry that you wrote | Not supported. `startWorkflow()` returns the error `WORKFLOW_OPERATION_UNSUPPORTED`. | |
-| Inline runs (`vite dev`, Agent turns and `createWorkflow()` on Vercel) | A timer in the server process. It is not durable: a restart loses the run. Outside `vite dev`, the first delayed run of each Workflow logs a warning. | `queued` |
-
-On Cloudflare, ViteHub cannot tell the delay from other sleeps, so the run reports `running`. For a run that repeats, call `startWorkflow()` from a [Schedule](/docs/schedule) handler.
-
-## Runtime helpers
-
-| Helper | Description |
-| --- | --- |
-| `startWorkflow(name, payload?, options?)` | Starts a Workflow Run now, or after `options.delay`. Returns `[error, run]`. |
-| `deferWorkflow(name, payload?, options?)` | Starts a run after the response, through `waitUntil`. Returns nothing. A failure goes to the log. |
-| `getWorkflowRun(name, id)` | Reads the current run state. Returns `[error, run]`. |
-| `cancelWorkflow(name, id)` | Cancels a Cloudflare run, a native Vercel run, or a pending or running OpenWorkflow run. Returns `[error, run]`. |
-| `resumeWorkflow(token, payload)` | Sends `payload` to a run that waits on the token of `context.createSignal()`, or to a Workflow DevKit hook on Vercel. Returns `[error, signal]`. |
-| `createWorkflow(name, options?)` | Returns a handle with `start`, `defer`, `getRun`, and `cancel`. You can pass `handler` in `options`. `start`, `getRun`, and `cancel` return `[error, data]`. |
-| `createWorkflow(name, handler, options?)` | Returns a handle with the handler passed as the second argument. |
-| `createWorkflow({ name, handler, ...options })` | Returns a handle with the name and handler passed in one object. Both are required. |
-
-`WorkflowStartOptions` accepts `id` and `delay`. On providers that accept custom run IDs, use at most 100 characters from `A–Z`, `a–z`, `0–9`, `-`, and `_`. Do not start with `-`. On Cloudflare, `startWorkflow()` returns `WORKFLOW_CLOUDFLARE_RUN_ID_INVALID` for an ID that does not follow these rules, also in `vite dev`. `getWorkflowRun()` can query existing Cloudflare instances whose IDs follow different rules.
-
-Pass an `id` callback to `createWorkflow(name, { id })` or `createWorkflow(name, handler, { id })` to set a default run ID. When `.start()` or `.defer()` has no explicit ID, the handle hashes the callback's return value together with the Workflow name to generate the ID. Native Vercel assigns its own IDs and rejects both explicit and generated custom IDs with `WORKFLOW_RUN_ID_UNSUPPORTED`.
-
-Return a JSON-safe value to get the same `result` from every provider. JSON storage converts a `Date` to a string (or `null` for an invalid date) and removes `undefined` fields. Return a `Response` for binary data, a status, or headers. Then `result` is a `Response`.
-
-Inline runs buffer a returned `Response` body before they complete. Each inspection and duplicate start returns a new `Response`, so reading or cancelling one result does not use up later ones. A failed body read marks the run as failed.
-
-Inspection holds a weak reference to an active inline run:
-
-- A run that your code still reaches stays inspectable. An abandoned run can be garbage-collected and then reports `unknown`.
-- ViteHub keeps completed inline runs for five minutes, up to 1,024 per runtime. Completed runs do not push out active ones. In `vite dev`, `getWorkflowRun()` also reads the dev run history, which keeps the newest 200 runs until the dev server restarts.
-- Without `WeakRef` or `FinalizationRegistry`, inspection uses strong references, up to 1,024. A new run then pushes out the oldest active entry, even if it is still reachable. That entry reports `unknown`, also after it completes.
-
-Use a durable provider when inspection must survive abandonment or a process restart.
-
-Cancellation works for Cloudflare, native Vercel workflows, and OpenWorkflow. On Cloudflare, `cancelWorkflow()` calls `instance.terminate()` on a queued, running, waiting, or paused run, and returns the run with the status `cancelled`. On OpenWorkflow, it cancels a pending or running run in storage. A step that already runs finishes, but its worker records no more steps or result. On both, a finished run keeps its status and a run that does not exist reports `unknown`. On OpenWorkflow, a run of another workflow also reports `unknown`. Inline runs, such as Cloudflare runs in `vite dev` without a binding and inline Vercel runs, return the error `WORKFLOW_OPERATION_UNSUPPORTED`.
-
-A folder Workflow waits for a value with `context.createSignal()`, and `resumeWorkflow(signal.token, value)` sends it. Signals work on Cloudflare, OpenWorkflow, and inline runs. On Vercel, `createSignal()` throws `WORKFLOW_SIGNAL_VERCEL_UNSUPPORTED` for now. There, `resumeWorkflow()` resumes a Workflow DevKit hook token that a native workflow registers with `defineHook()`. See [Wait for a signal](/docs/workflows/limits-and-errors#wait-for-a-signal).
-
-## Workflow Run shape
+`get(id)` returns the run. A run id that the host does not know returns a run with the status `unknown`, not an error.
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `id` | `string` | Run id from the provider or ViteHub. |
-| `provider` | `WorkflowDriver` | Provider of the run. |
-| `status` | `WorkflowRunStatus` | `queued`, `running`, `completed`, `failed`, `cancelled`, or `unknown`. |
-| `result` | `TResult` | The value that the handler returned, as JSON, when completed. A `Response` when the handler returned one. |
-| `payload` | `TPayload` | Original payload when the provider returns it. A start with the id of an existing run returns that run: OpenWorkflow and inline runs report the stored payload, and Cloudflare reports none, because it does not return the payload of an instance. |
-| `error` | `WorkflowRunError` | `{ message, name?, code? }` when the status is `failed`. Every provider sets it. It is safe to send as JSON. |
-| `metadata` | `unknown` | Provider metadata. |
-| `createdAt`, `startedAt`, `completedAt` | `Date` | Run times. OpenWorkflow and native Vercel runs set them. |
-| `steps` | `WorkflowRunStep[]` | One entry per step, with its latest `attempt`, `status`, times, and error `message`. A `context.sleep()` step also has its wake time in `sleepUntil`. OpenWorkflow and native Vercel runs set it in `getWorkflowRun()`. |
+| `id` | `string` | The run id. |
+| `name` | `string` | The Workflow name. |
+| `driver` | `'cloudflare'`, `'vercel'`, or `'openworkflow'` | The configured driver. |
+| `status` | `WorkflowRunStatus` | See [Statuses](#statuses). |
+| `payload` | JSON | The payload after the schema. |
+| `result` | JSON | The value that `run` returned, when `status` is `completed`. |
+| `error` | `{ message, name?, code? }` | Set when `status` is `failed`. |
+| `createdAt`, `startedAt`, `completedAt` | `Date` | Set when the host knows them. |
+| `steps` | `WorkflowRunStep[]` | Each step with `name`, `status`, `attempt`, times, and `error`, when the host reports steps. |
 
-Every provider uses the same statuses. A run that sleeps, waits, or waits between step retries reports `running`. A run that does not exist reports `unknown`. On Cloudflare, `waiting`, `waitingForPause`, and `paused` report `running`, and `terminated` reports `cancelled`. `metadata.status` keeps the Cloudflare status.
+`result` and `payload` are JSON, so their types turn a `Date` into a `string`.
 
-## Inspect a run
+### Statuses
 
-Call `getWorkflowRun()` to read the current run state. For a discovered standalone Workflow, `run.payload` and `run.result` get their types from its handler, as with `startWorkflow()`. `cancelWorkflow()` uses the same names and types. With OpenWorkflow, both calls also accept discovered Agent Workflow names. Their payload and result are `unknown`.
+| Status | Meaning |
+| --- | --- |
+| `queued` | The host keeps the run, and no worker runs it yet. |
+| `running` | A worker runs it. |
+| `waiting` | It sleeps or waits for an event. |
+| `paused` | `pause()` stopped it at a step boundary. |
+| `completed` | `run` returned. `result` is set. |
+| `failed` | A step failed after its last retry, or `run` threw. `error` is set. |
+| `cancelled` | `cancel()` stopped it. |
+| `unknown` | The host does not know the run id. |
 
-```ts [server/api/workflows/[id].get.ts]
-import { defineEventHandler, getRouterParam } from 'vite-hub/server'
-import { getWorkflowRun } from 'vite-hub/workflow'
+Some hosts do not show every status. See [Hosts](/docs/workflows/hosts#what-each-host-reports).
+
+## List runs
+
+`list(options)` returns a page of runs, newest first. Each run has `id`, `name`, `driver`, `status`, and the dates. Call `get(id)` for the payload, result, and steps.
+
+```ts [server/api/reports/failed.get.ts]
+import { defineEventHandler, getQuery } from 'vite-hub/server'
+import { useWorkflow } from 'vite-hub/workflow'
 
 export default defineEventHandler(async (event) => {
-  const [error, run] = await getWorkflowRun('onboard-user', getRouterParam(event, 'id')!)
+  const { cursor } = getQuery<{ cursor?: string }>(event)
+  const [error, page] = await useWorkflow('send-report').list({ status: 'failed', limit: 50, cursor })
+  if (error) throw error
+  return page
+})
+```
+
+- `status` keeps only the runs with that status.
+- `limit` is a whole number from 1 to 100. The default is 20.
+- `cursor` is the `cursor` of the previous page. The last page has no `cursor`.
+
+An invalid option returns `WORKFLOW_LIST_OPTIONS_INVALID`. Cloudflare cannot list runs, so `list()` returns `WORKFLOW_OPERATION_UNSUPPORTED` there.
+
+## Control a run
+
+| Method | What it does |
+| --- | --- |
+| `cancel(id)` | Stops the run. A run that already ended is returned as it is. |
+| `pause(id)` | Stops the run at the next step boundary. |
+| `resume(id)` | Continues a paused run. |
+| `restart(id)` | Runs the Workflow again from the start, with the same id and payload. Saved step results are dropped. |
+| `sendEvent(id, { type, payload })` | Gives an event to [`step.waitForEvent()`](/docs/workflows/sleep-and-events#wait-for-an-event). |
+
+## Check `capabilities`
+
+Not every host can run every method. `capabilities` tells what the host of this Workflow can do, so code can check first:
+
+```ts [server/api/reports/[id]/pause.post.ts]
+import { defineEventHandler, getRouterParam } from 'vite-hub/server'
+import { useWorkflow } from 'vite-hub/workflow'
+
+export default defineEventHandler(async (event) => {
+  const reports = useWorkflow('send-report')
+  if (!reports.capabilities.pause) return Response.json({ message: 'This host cannot pause runs.' }, { status: 409 })
+  const [error, run] = await reports.pause(getRouterParam(event, 'id') ?? '')
   if (error) throw error
   return run
 })
 ```
 
-Run types describe stored data, including on a handle. A `Date` in a payload or result can read back as a string, `null`, or a `Date`, depending on the provider. Use strings or numbers for times to get one type across providers. Start arguments still use the handler's input type.
+| Capability | Meaning |
+| --- | --- |
+| `durable` | Runs survive a restart of the process. `false` for inline runs. |
+| `cancel`, `pause`, `resume`, `restart`, `sendEvent`, `startBatch`, `list` | The method works. |
+| `customId` | `start({ id })` sets the run id. |
+| `delay` | `start({ delay })` starts the run later. |
+| `concurrency` | The host keeps the `concurrency` limit. |
+| `backoffs` | The `retries.backoff` kinds that the host runs. |
 
-TypeScript infers the result type only when it infers all the types of `defineWorkflow()`. With `defineWorkflow<{ email: string }>()`, the result is `unknown`. To get both types, type the payload in the handler:
+A method that the host cannot run returns `WORKFLOW_OPERATION_UNSUPPORTED`. [Hosts](/docs/workflows/hosts#capabilities) has the value of each capability per host.
 
-```ts [server/workflows/onboard-user.ts]
-import { defineWorkflow } from 'vite-hub/workflow'
+## CLI
 
-export default defineWorkflow({
-  handler: async ({ payload }: { payload: { email: string } }) => ({ email: payload.email, welcomed: true }),
-})
-```
+The `vitehub workflow` commands call the same operations on the running app. Add `--json` to get JSON output.
 
-## Required handle input
+| Command | Same as |
+| --- | --- |
+| `vitehub workflow start <workflow> [payload] [--id] [--delay]` | `start()` |
+| `vitehub workflow start-batch <workflow> <items-json>` | `startBatch()` |
+| `vitehub workflow runs get <runId> [--workflow]` | `get()` |
+| `vitehub workflow list <workflow> [--status] [--limit] [--cursor]` | `list()` |
+| `vitehub workflow cancel <runId> [--workflow]` | `cancel()` |
+| `vitehub workflow pause <runId> [--workflow]` | `pause()` |
+| `vitehub workflow resume <runId> [--workflow]` | `resume()` |
+| `vitehub workflow restart <runId> [--workflow]` | `restart()` |
+| `vitehub workflow send-event <runId> <type> [payload]` | `sendEvent()` |
+| `vitehub workflow runs list [--workflow] [--status] [--limit]` | The runs of all Workflows |
+| `vitehub workflow runs clear --yes` | Clears the inline runs that `vite dev` recorded |
 
-A typed Workflow handle requires a payload when its handler requires one. Both `start()` and `defer()` use this rule. A handle with an optional payload or `void` input can still start with no argument. To set start options for a no-input Workflow, pass `undefined` first.
-
-```ts fragment
-const welcome = createWorkflow<{ email: string }>("welcome", async ({ payload }) => {
-  await sendWelcomeEmail(payload.email)
-})
-const [error, run] = await welcome.start({ email: "ada@example.com" })
-```
-
-For a Workflow created outside discovery, use its handle. For a discovered Workflow, use its discovered name with `startWorkflow()` or `deferWorkflow()`, even if its file exports a `createWorkflow()` handle with a different name. These functions read the payload type from `.vitehub/workflow.d.ts` when the default export has a typed handler. A handle export does not supply that handler type.
+`list` prints `Older runs: --cursor <cursor>` when there are more runs. OpenWorkflow finds the Workflow of a run from its id. On other hosts, add `--workflow <name>` for a run that this server did not start.
