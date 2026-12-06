@@ -138,7 +138,10 @@
     "@libsql/client": "catalog:database",
     "@vite-hub/database": "workspace:*",
     "vite": "catalog:vite",
-    "drizzle-orm": "catalog:database"
+    "drizzle-orm": "catalog:database",
+    "@electric-sql/pglite": "catalog:database",
+    "fast-check": "catalog:tooling",
+    "postgres": "catalog:database"
   },
   "peerDependencies": {
     "@vite-hub/database": "workspace:*",
