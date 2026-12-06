@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises"
+import { chmod, mkdir, mkdtemp, readdir, rename, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 
@@ -9,10 +9,22 @@ import { createDriver } from "../src/drivers/fs.ts"
 import { sidecarFiles, sidecarFolder } from "./fs-sidecars.ts"
 
 const tempDirs: string[] = []
+const readOnlyDirs: string[] = []
+const canTestReadOnly = process.platform !== "win32" && process.getuid?.() !== 0
 
 afterEach(async () => {
+  vi.restoreAllMocks()
+  await Promise.all(readOnlyDirs.splice(0).map(dir => chmod(dir, 0o755)))
   await Promise.all(tempDirs.splice(0).map(dir => rm(dir, { force: true, recursive: true })))
 })
+
+async function makeReadOnly(dir: string) {
+  for (const entry of await readdir(dir, { recursive: true, withFileTypes: true })) {
+    if (entry.isDirectory()) readOnlyDirs.push(join(entry.parentPath, entry.name))
+  }
+  readOnlyDirs.push(dir)
+  await Promise.all(readOnlyDirs.map(path => chmod(path, 0o555)))
+}
 
 function sha256(value: string) {
   return createHash("sha256").update(value).digest("hex")
@@ -74,5 +86,38 @@ describe("fs Blob sidecar layout", () => {
     const files = await sidecarFiles(base)
     expect(files.filter(path => path.includes("generation-"))).toHaveLength(50)
     expect(files.filter(path => !/blob-meta\/[\da-f]{2}\/[\da-f]{64}\/[^/]+$/.test(path))).toEqual([])
+  })
+
+  it.skipIf(!canTestReadOnly)("reads an old layout store, partly moved, that the process cannot write", async () => {
+    const { base, long } = await storeInFlatSidecarLayout(3)
+    const meta = join(base, ".vitehub", "blob-meta")
+    const [moved] = (await readdir(meta)).filter(name => name.startsWith(`generation-${sha256("docs/0.txt")}-`))
+    await mkdir(sidecarFolder(base, "docs/0.txt"), { recursive: true })
+    await rename(join(meta, moved!), join(sidecarFolder(base, "docs/0.txt"), moved!.replace(`${sha256("docs/0.txt")}-`, "")))
+    await makeReadOnly(join(base, ".vitehub"))
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    const driver = createDriver({ base, driver: "fs" })
+
+    await expect(driver.head("docs/0.txt")).resolves.toMatchObject({ contentType: "text/plain", customMetadata: { index: "0" } })
+    await expect(driver.head("docs/1.txt")).resolves.toMatchObject({ contentType: "text/plain", customMetadata: { index: "1" } })
+    expect((await driver.get("legacy.md"))?.type).toBe("text/markdown")
+    await expect(driver.head(long)).resolves.toMatchObject({ contentType: "text/x-long" })
+    await expect(driver.list({ prefix: "docs/" })).resolves.toMatchObject({
+      blobs: [0, 1, 2].map(index => ({ pathname: `docs/${index}.txt`, customMetadata: { index: String(index) } })),
+    })
+    expect((await readdir(meta)).filter(name => name.endsWith(".json"))).toHaveLength(4)
+  })
+
+  it.skipIf(!canTestReadOnly)("reads a new layout store that the process cannot write", async () => {
+    const base = await mkdtemp(join(tmpdir(), "vitehub-blob-layout-"))
+    tempDirs.push(base)
+    await createDriver({ base, driver: "fs" }).put("docs/a.txt", "a", { contentType: "text/plain", customMetadata: { name: "a" } })
+    await makeReadOnly(base)
+    vi.resetModules()
+    const reader = (await import("../src/drivers/fs.ts")).createDriver({ base, driver: "fs" })
+
+    await expect(reader.head("docs/a.txt")).resolves.toMatchObject({ contentType: "text/plain", customMetadata: { name: "a" } })
+    expect((await reader.get("docs/a.txt"))?.type).toBe("text/plain")
+    await expect(reader.list()).resolves.toMatchObject({ blobs: [{ pathname: "docs/a.txt" }] })
   })
 })

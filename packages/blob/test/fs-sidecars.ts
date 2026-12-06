@@ -9,7 +9,7 @@ export function sidecarFolder(base: string, pathname: string) {
 
 export async function sidecarFiles(base: string): Promise<string[]> {
   const entries = await readdir(join(base, ".vitehub", "blob-meta"), { recursive: true, withFileTypes: true })
-  return entries.filter(entry => entry.isFile() && entry.name !== "layout-v2").map(entry => join(entry.parentPath, entry.name)).sort()
+  return entries.filter(entry => entry.isFile()).map(entry => join(entry.parentPath, entry.name)).sort()
 }
 
 export async function generationSidecars(base: string): Promise<string[]> {

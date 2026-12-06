@@ -7,7 +7,7 @@ import { promisify } from "node:util"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { createDriver } from "../src/drivers/fs.ts"
-import { generationSidecars } from "./fs-sidecars.ts"
+import { generationSidecars, sidecarFolder } from "./fs-sidecars.ts"
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const fs = await importOriginal<typeof import("node:fs/promises")>()
@@ -135,7 +135,7 @@ describe("fs Blob metadata after copying the data root", () => {
     expect((await driver.get("users/avatar"))?.type).toBe("")
   })
 
-  it("reads one sidecar folder per blob in a list, not the whole metadata folder", async () => {
+  it("reads one sidecar folder per copied blob in a list, once, not the whole metadata folder", async () => {
     const original = await tempDir()
     const writer = createDriver({ base: original, driver: "fs" })
     await Promise.all(Array.from({ length: 20 }, (_, index) => writer.put(`files/${index}`, `body ${index}`, avatar)))
@@ -151,6 +151,25 @@ describe("fs Blob metadata after copying the data root", () => {
     expect(blobs.every(blob => blob.contentType === avatar.contentType)).toBe(true)
     const reads = vi.mocked(readdir).mock.calls.map(([path]) => String(path))
     expect(reads.filter(path => path === metaDir)).toEqual([])
-    expect(reads.filter(path => path.startsWith(`${metaDir}/`))).toHaveLength(20)
+    expect(reads.filter(path => path.startsWith(`${metaDir}/`))).toHaveLength(19)
+
+    vi.mocked(readdir).mockClear()
+    await driver.list({ prefix: "files/" })
+    expect(vi.mocked(readdir).mock.calls.map(([path]) => String(path)).filter(path => path.startsWith(`${metaDir}/`))).toEqual([])
+  })
+
+  it("reads the current generation without listing the sidecar folder, whatever the number of generations", async () => {
+    const base = await tempDir()
+    const driver = createDriver({ base, driver: "fs" })
+    for (let index = 0; index < 50; index++) await driver.put("hot.txt", `body ${index}`, { contentType: "text/plain", customMetadata: { index: String(index) } })
+    const folder = sidecarFolder(base, "hot.txt")
+    await Promise.all(Array.from({ length: 2000 }, (_, index) => writeFile(join(folder, `generation-1-${index}-1.json`), "{}")))
+    expect(await generationSidecars(base)).toHaveLength(2050)
+    vi.mocked(readdir).mockClear()
+
+    await expect(driver.head("hot.txt")).resolves.toMatchObject({ customMetadata: { index: "49" } })
+    expect((await driver.get("hot.txt"))?.type).toBe("text/plain")
+    await expect(driver.list({ prefix: "hot" })).resolves.toMatchObject({ blobs: [{ customMetadata: { index: "49" } }] })
+    expect(vi.mocked(readdir).mock.calls.map(([path]) => String(path)).filter(path => path.startsWith(folder))).toEqual([])
   })
 })
