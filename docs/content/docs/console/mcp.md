@@ -169,7 +169,7 @@ The CLI covers these tasks, but a Console login and a direct app signing key giv
 | Tool | CLI |
 | --- | --- |
 | `whoami` | `vitehub whoami` shows the team that the call acts on, by default the team of the CLI key, not the last team you opened in the Console. |
-| `list_teams` | `vitehub teams list` lists your teams and marks the default team of the CLI key. Put `--team <id|slug>` before a command to select the same team as the `team` input of the other tools. The key of `vitehub login` is account-wide, and a key made in the Console acts only on its own team. |
+| `list_teams` | `vitehub teams list` lists your teams and marks the default team of the CLI key. It does not need a team selection. Put `--team <id\|slug>` before a command that selects one team, as with the `team` input of the other tools. The key of `vitehub login` is account-wide, and a key made in the Console acts only on its own team. |
 | `list_apps` | `vitehub apps list` |
 | `link_app` | `vitehub apps link <url>` |
 | `check_app` | `vitehub apps check <id>` |
@@ -181,7 +181,7 @@ The `--url` commands above call the app directly. Give the CLI [its own app sign
 
 ### One list of account operations
 
-`whoami`, `list_teams`, `list_apps`, `link_app`, `check_app`, and `unlink_app` come from one list of Console account operations, such as `apps.list`. Their CLI commands come from the same list, so the two cannot drift. The Console runs each operation at `POST /api/operations/<name>` for a Console session or a CLI key. Send the input as JSON. The answer is `{ "ok": true, "value": ... }`.
+`whoami`, `list_teams`, `list_apps`, `link_app`, `check_app`, and `unlink_app` come from one list of Console account operations, such as `apps.list`. Their CLI commands come from the same list, so the two cannot drift. The Console runs each operation at `POST /api/operations/<name>` for a Console session or a CLI key. Send the input with `Content-Type: application/json`. Session requests must come from the Console's own origin. To select a team, use the operation's `team` input, not the `x-vitehub-team` header. The answer is `{ "ok": true, "value": ... }`.
 
 Every surface refuses a destructive operation until its confirm key is `true`. For `apps.unlink`, the key is `deleteHostedComments`. The CLI sets it when you confirm at the prompt or pass `--yes`.
 
@@ -254,4 +254,4 @@ The consent screen lists the scopes that the agent asks for. A grant from before
 
 ### A Console older than the CLI
 
-The CLI sends each account operation to `POST /api/operations/<name>`. When a self-hosted Console answers `404` there, the CLI prints `CLI_CONSOLE_OUTDATED`: update the Console, or pin the CLI to the version that it runs. Released CLIs keep working because the Console keeps its older routes, such as `/api/whoami` and `/api/projects`.
+The CLI sends each account operation to `POST /api/operations/<name>`. For a self-hosted Console, follow the [server-first upgrade order](/docs/console/self-host#upgrade) before switching to a CLI that uses this endpoint. If the route is missing, the CLI prints `CLI_CONSOLE_OUTDATED` and does not retry through a legacy endpoint. Older CLIs keep working because the Console keeps its older routes, such as `/api/whoami` and `/api/projects`.
