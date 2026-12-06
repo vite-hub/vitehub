@@ -57,8 +57,11 @@ function isRequestEvent(input: RateLimitRequestEvent): input is ViteHubContext {
 
 function getRequestScope(input: RateLimitRequestEvent): RateLimitRequestScope {
   if (!isRequestEvent(input)) {
-    const cloudflareEnv = getActiveCloudflareEnv()
-    return { cloudflare: cloudflareEnv !== undefined, cloudflareEnv, headers: input.headers }
+    return {
+      cloudflare: globalThis.navigator?.userAgent === "Cloudflare-Workers",
+      cloudflareEnv: getActiveCloudflareEnv(),
+      headers: input.headers,
+    }
   }
   const standard = getStandardContext(input)
   return {

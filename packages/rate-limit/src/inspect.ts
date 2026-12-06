@@ -1,14 +1,15 @@
 import { relativeDefinitionFile } from "@vite-hub/internal/inspect"
 
 import { discoverRateLimitDeclarations } from "./discovery.ts"
-import { readRateLimitManifest } from "./internal/manifest.ts"
+import { createRateLimitManifest, readRateLimitManifest } from "./internal/manifest.ts"
 
 import type { ViteHubConsoleSectionContribution } from "@vite-hub/internal/console"
 import type { ViteHubDefinitionSummary } from "@vite-hub/internal/inspect"
-import type { RateLimitManifestEntry } from "./internal/manifest.ts"
+import type { RateLimitManifestEntry, RateLimitManifestProvider } from "./internal/manifest.ts"
 import type { RateLimitDeclaration } from "./types.ts"
 
 export interface RateLimitInspectionOptions {
+  counterDriver?: RateLimitManifestProvider | false
   projectRoot: string
   rootDir: string
   scanDirs?: string[]
@@ -21,6 +22,7 @@ const counterScopes = new Map<string, string>([
 ])
 
 function counterGuarantee(entry: RateLimitManifestEntry): string {
+  if (entry.provider === "cloudflare") return "cloudflare, best-effort, local checks with counts shared asynchronously within each location"
   return `${entry.provider}, ${entry.capabilities.enforcement}, ${counterScopes.get(entry.capabilities.scope) ?? entry.capabilities.scope}`
 }
 
@@ -45,8 +47,12 @@ function summarizeRateLimitDeclaration(projectRoot: string, declaration: RateLim
  * Rate Limit manifest, each summary also shows the counter store and its guarantee.
  */
 export function inspectRateLimitDefinitions(options: RateLimitInspectionOptions): ViteHubDefinitionSummary[] {
-  const counters = new Map(readRateLimitManifest(options.projectRoot)?.rateLimits.map(entry => [entry.name, entry]))
-  return discoverRateLimitDeclarations({ rootDir: options.rootDir, scanDirs: options.scanDirs })
+  const declarations = discoverRateLimitDeclarations({ rootDir: options.rootDir, scanDirs: options.scanDirs })
+  const manifest = options.counterDriver
+    ? createRateLimitManifest(declarations, options.counterDriver)
+    : options.counterDriver === undefined ? readRateLimitManifest(options.rootDir) : undefined
+  const counters = new Map(manifest?.rateLimits.map(entry => [entry.name, entry]))
+  return declarations
     .map(declaration => summarizeRateLimitDeclaration(options.projectRoot, declaration, counters.get(declaration.name)))
 }
 
@@ -59,6 +65,6 @@ export const rateLimitConsoleSection: ViteHubConsoleSectionContribution<RateLimi
   read: inspectRateLimitDefinitions,
   view: {
     kind: "definition-catalog",
-    notice: "The page lists the policies. Enter a key to read its live counter or to reset it. Counters depend on the provider: a Cloudflare binding counts in each Worker isolate and cannot be read or reset, a memory counter exists only in this server process, and a kv counter is one atomic counter that every process and isolate that uses the KV store shares.",
+    notice: "Enter a key to read or reset its counter. A Cloudflare binding checks a local cached count, shares updates asynchronously within each location, and cannot be read or reset. A memory counter is local to this process. A KV counter is shared by all instances that use the store.",
   },
 }

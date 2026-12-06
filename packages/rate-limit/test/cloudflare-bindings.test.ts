@@ -102,7 +102,7 @@ describe("Cloudflare Rate Limit bindings", () => {
         capabilities: {
           enforcement: "best-effort",
           rejectedAttempts: "unknown",
-          scope: "process",
+          scope: "location",
           windows: [10_000, 60_000],
         },
         name: "upload",

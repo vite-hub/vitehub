@@ -15,8 +15,8 @@ describe("rateLimitDurability", () => {
     expect(rateLimitDurability({ driver: "memory" }, context())).toMatchObject([{ store: "memory", scope: "process" }])
     expect(rateLimitDurability({ driver: "cloudflare" }, context())).toMatchObject([{
       store: "cloudflare",
-      scope: "process",
-      reason: expect.stringContaining("cloudflare/developer-platform/issues/123"),
+      scope: "location",
+      reason: expect.stringContaining("shares updates asynchronously within each location"),
       fix: expect.stringContaining("driver: \"kv\""),
     }])
   })

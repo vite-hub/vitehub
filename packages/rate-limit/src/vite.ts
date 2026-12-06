@@ -17,7 +17,7 @@ import { getHostingProvider, resolveHost } from "@vite-hub/internal/hosting"
 import { cloneRecord as cloneNitroConfig } from "@vite-hub/internal/object"
 
 import { createRateLimitCatalogDiscovery } from "./discovery.ts"
-import { inspectRateLimitDefinitions } from "./inspect.ts"
+import { inspectRateLimitDefinitions, type RateLimitInspectionOptions } from "./inspect.ts"
 import { writeRateLimitManifest } from "./internal/manifest.ts"
 import { resolveKVRateLimitDriver } from "./internal/kv-provider.ts"
 import { assertCloudflareRateLimitPolicies, createCloudflareRateLimitBindings, usesCloudflareBinding } from "./internal/cloudflare-bindings.ts"
@@ -51,6 +51,10 @@ type ResolvedRateLimitDriver = RateLimitRuntimeConfig["driver"]
 
 export type RateLimitVitePluginOptions = RateLimitOptions
 export type RateLimitVitePlugin = Plugin & {
+  api: {
+    getInspectionOptions: (config: ResolvedConfig) => Promise<Omit<RateLimitInspectionOptions, "projectRoot">>
+    validateNitroBuild: (config: ResolvedConfig) => Promise<void>
+  }
   nitro: { name: string, setup: (nitro: { options: { dev?: boolean, preset?: string } }) => void }
   vitehub: ViteHubCliPluginMetadata & ViteHubInspectionPluginMetadata & DurabilityPluginMetadata & { operations: readonly OperationContributionEntry[] }
 }
@@ -250,6 +254,16 @@ export function hubRateLimit(options: RateLimitVitePluginOptions = {}): RateLimi
 
   return {
     api: {
+      async getInspectionOptions(config) {
+        const feature = getResolvedFeatureOptions<RateLimitOptions>(config, "rateLimit") ?? rateLimit
+        const selected = resolveDriver(feature, config.command, resolvedNitroOptions ?? ("nitro" in config ? config.nitro : undefined))!
+        if (selected === "kv") await kvConfigApi(config)?.whenConfigResolved?.()
+        return {
+          counterDriver: effectiveDriver(selected, config),
+          rootDir: resolveViteHubProjectRoot(config.root, { projectRoot: feature.projectRoot }),
+          scanDirs: feature.scanDirs,
+        }
+      },
       async validateNitroBuild(config: ResolvedConfig) {
         resolved = config
         rateLimit = getResolvedFeatureOptions<RateLimitOptions>(config, "rateLimit") ?? rateLimit

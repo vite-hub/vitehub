@@ -3,6 +3,8 @@ import { describeViteHubConsoleDocumentActions, describeViteHubConsoleRuntimeRea
 import { ownerModules } from "../internal/owner-modules.ts"
 
 import type { ViteHubConsoleDocumentSetup, ViteHubConsoleSectionContribution } from "@vite-hub/internal/console"
+import type { RateLimitVitePlugin } from "@vite-hub/rate-limit/vite"
+import type { ResolvedConfig } from "vite"
 import type { ConsoleContributedSection, ConsoleSectionContent } from "./runtime/definitions.ts"
 import type { ConsoleSectionId } from "./runtime/sections.ts"
 
@@ -14,6 +16,7 @@ export interface ConsoleSectionDiscoveryContext {
   plugins?: readonly unknown[]
   projectRoot: string
   queueDiscoveryRoot?: string
+  rateLimitConfig?: ResolvedConfig
   rateLimitDiscoveryRoot?: string
   rateLimitScanDirs?: string[]
   sandboxTaskDiscoveryRoot?: string
@@ -56,7 +59,7 @@ export interface ConsoleRegisteredSection {
 
 function registerConsoleSection<TOptions>(
   section: ViteHubConsoleSectionContribution<TOptions>,
-  options: (context: ConsoleSectionDiscoveryContext) => TOptions,
+  options: (context: ConsoleSectionDiscoveryContext) => TOptions | Promise<TOptions>,
 ): ConsoleRegisteredSection {
   const descriptor: ConsoleContributedSection = describeViteHubConsoleSection(section)
   const runtime = describeViteHubConsoleRuntimeReader(section)
@@ -64,27 +67,34 @@ function registerConsoleSection<TOptions>(
   const registered: { -readonly [K in keyof ConsoleRegisteredSection]: ConsoleRegisteredSection[K] } = {
     descriptor,
     read: async (context) => {
-      const content: ConsoleSectionContent = await readViteHubConsoleSection(section, options(context))
+      const content: ConsoleSectionContent = await readViteHubConsoleSection(section, await options(context))
       return content
     },
   }
   if (runtime) registered.runtime = { export: runtime.export, module: runtime.module }
   if (isViteHubConsoleRuntimeSection(section) && section.entry) {
     const entry = section.entry
-    registered.entry = async context => await entry(options(context))
+    registered.entry = async context => await entry(await options(context))
   }
   if (actions && isViteHubConsoleDocumentEditorSection(section)) {
     const inspect = section.inspect
     registered.documents = {
       actions: { export: actions.export, module: actions.module },
-      entry: async context => await section.entry(options(context)),
-      ...(inspect ? { inspect: async (context: ConsoleSectionDiscoveryContext, entry: string) => await inspect(options(context), entry) } : {}),
+      entry: async context => await section.entry(await options(context)),
+      ...(inspect ? { inspect: async (context: ConsoleSectionDiscoveryContext, entry: string) => await inspect(await options(context), entry) } : {}),
     }
   }
   return registered
 }
 
 const { authConsole, cmsVite, commentsVite, contentVite, emailVite, queueVite, rateLimitVite, sandboxTaskVite, scheduleVite, workflowVite, workspaceVite } = ownerModules
+
+async function rateLimitInspectionOptions(config?: ResolvedConfig) {
+  if (!config) return
+  // SAFETY: The Rate Limit owner registers this API under its canonical plugin name.
+  const plugin = config.plugins.find(plugin => plugin.name === "@vite-hub/rate-limit/vite") as RateLimitVitePlugin | undefined
+  return await plugin?.api?.getInspectionOptions?.(config)
+}
 
 const registeredSections: readonly ConsoleRegisteredSection[] = [
   authConsole && registerConsoleSection(authConsole.authConsoleSection, () => undefined),
@@ -97,10 +107,12 @@ const registeredSections: readonly ConsoleRegisteredSection[] = [
   })),
   commentsVite && registerConsoleSection(commentsVite.commentsConsoleSection, context => ({ projectRoot: context.projectRoot, serverDirs: context.serverDirs })),
   emailVite && registerConsoleSection(emailVite.emailConsoleSection, () => undefined),
-  rateLimitVite && registerConsoleSection(rateLimitVite.rateLimitConsoleSection, context => ({
+  rateLimitVite && registerConsoleSection(rateLimitVite.rateLimitConsoleSection, async context => ({
+    counterDriver: false,
     projectRoot: context.projectRoot,
     rootDir: context.rateLimitDiscoveryRoot ?? context.projectRoot,
     scanDirs: context.rateLimitScanDirs,
+    ...await rateLimitInspectionOptions(context.rateLimitConfig),
   })),
   sandboxTaskVite && registerConsoleSection(sandboxTaskVite.sandboxTaskConsoleSection, context => ({
     projectRoot: context.projectRoot,

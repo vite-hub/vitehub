@@ -22,7 +22,7 @@ The manifest records `enforcement`, counter `scope`, `rejectedAttempts`, and sup
       "capabilities": {
         "enforcement": "best-effort",
         "rejectedAttempts": "unknown",
-        "scope": "process",
+        "scope": "location",
         "windows": [10000, 60000]
       }
     }
@@ -130,7 +130,7 @@ export default defineConfig({
 
 The deployment name comes from `name`, `WRANGLER_CI_OVERRIDE_NAME`, the `package.json` name, or the project directory, in that order.
 
-The Workers Rate Limiting binding is best-effort and has only 10-second and 60-second windows. It counts in each Worker isolate, so the manifest reports `scope: 'process'`, and calls can pass the limit by far ([cloudflare/developer-platform#123](https://github.com/cloudflare/developer-platform/issues/123)). It returns no portable quota metadata, so its `429` has no `Retry-After` header, and it cannot give back a request. A policy with `enforcement: 'strict'` and a `10s` or `1m` window fails the build with `RATE_LIMIT_R0015`. To enforce a limit, [count every window in KV](#count-every-window-in-kv).
+The Workers Rate Limiting binding is best-effort and has only 10-second and 60-second windows. It checks a local cached count and shares updates asynchronously within each location, so the manifest reports `scope: 'location'`. Calls can pass the limit ([cloudflare/developer-platform#123](https://github.com/cloudflare/developer-platform/issues/123)). It returns no portable quota metadata, so its `429` has no `Retry-After` header, and it cannot give back a request. A policy with `enforcement: 'strict'` and a `10s` or `1m` window fails the build with `RATE_LIMIT_R0015`. To enforce a limit, [count every window in KV](#count-every-window-in-kv).
 
 ### Windows longer than one minute
 

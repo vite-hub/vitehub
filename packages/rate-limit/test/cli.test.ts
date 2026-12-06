@@ -55,7 +55,7 @@ const known = {
   status: "known",
 }
 
-const cloudflareReason = "The Cloudflare Rate Limiting binding exposes only limit(), which consumes a token. It cannot read or reset a counter. It counts in each Worker isolate, so calls can pass the limit."
+const cloudflareReason = "The Cloudflare Rate Limiting binding exposes only limit(), which consumes a token. It cannot read or reset a counter. It checks a local cached count and shares updates asynchronously within each location."
 
 describe("Rate Limit review regressions", () => {
   it.each(["2147483648", "4294967296"])("rejects timeout %s before the call", async timeout => {

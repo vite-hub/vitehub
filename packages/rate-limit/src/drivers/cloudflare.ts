@@ -18,8 +18,8 @@ function isBinding(value: unknown): value is CloudflareRateLimitBinding {
 }
 
 /**
- * Counts in a Workers Rate Limiting binding. The binding keeps its counters in each Worker isolate and allows calls past
- * the limit (https://github.com/cloudflare/developer-platform/issues/123), so it reports `process` scope.
+ * Uses a Workers Rate Limiting binding. The binding checks a local cached count and shares updates asynchronously
+ * within a location. Its enforcement is best-effort, not strict.
  */
 export function cloudflareRateLimitDriver(options: CloudflareRateLimitDriverOptions): RateLimitDriver {
   if (!isBinding(options?.binding)) {
@@ -29,7 +29,7 @@ export function cloudflareRateLimitDriver(options: CloudflareRateLimitDriverOpti
     capabilities: {
       enforcement: "best-effort",
       rejectedAttempts: "unknown",
-      scope: "process",
+      scope: "location",
       windows: [10_000, 60_000],
     },
     async consume(input) {

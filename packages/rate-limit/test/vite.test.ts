@@ -34,6 +34,17 @@ async function writeCloudflareDeclaration(root: string): Promise<void> {
 }
 
 describe("hubRateLimit", () => {
+  it.each(['{"schemaVersion":2,"rateLimits":[', '{"schemaVersion":2,"rateLimits":[null]}'])("ignores a malformed optional manifest: %s", async (manifest) => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-rate-limit-inspect-"))
+    roots.push(root)
+    await writeCloudflareDeclaration(root)
+    await mkdir(join(root, ".vitehub/rate-limit"), { recursive: true })
+    await writeFile(join(root, ".vitehub/rate-limit/manifest.json"), manifest)
+    const definitions = inspectRateLimitDefinitions({ projectRoot: root, rootDir: root })
+    expect(definitions.map(definition => definition.name)).toEqual(["upload"])
+    expect(definitions[0]?.fields).not.toContainEqual(expect.objectContaining({ label: "Counter" }))
+  })
+
   it("writes generated files at the project root when Vite runs from app/", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-rate-limit-project-root-"))
     roots.push(root)

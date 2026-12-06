@@ -33,7 +33,7 @@ export const playgroundConsoleContributions = [
     label: "Rate limits",
     view: {
       kind: "definition-catalog",
-      notice: "The page lists the policies. Enter a key to read its live counter or to reset it. Counters depend on the provider: a Cloudflare binding counts in each Worker isolate and cannot be read or reset, a memory counter exists only in this server process, and a kv counter is one atomic counter that every process and isolate that uses the KV store shares.",
+      notice: "Enter a key to read or reset its counter. A Cloudflare binding checks a local cached count, shares updates asynchronously within each location, and cannot be read or reset. A memory counter is local to this process. A KV counter is shared by all instances that use the store.",
     },
   },
   {

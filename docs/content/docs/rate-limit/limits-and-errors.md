@@ -17,7 +17,7 @@ icon: i-lucide-circle-alert
 
 ## Cloudflare limits
 
-The [Cloudflare Rate Limiting binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/) accepts a `period` of 10 or 60 seconds and is best-effort. It counts in each Worker isolate, so calls can pass the limit ([cloudflare/developer-platform#123](https://github.com/cloudflare/developer-platform/issues/123)). A Rate Limit with another window counts in the default KV store. With `rateLimit: { driver: 'kv' }` and a KV store that has a shared atomic `increment`, every window counts in KV, so these errors do not apply. Otherwise a Cloudflare build fails when a policy needs more:
+The [Cloudflare Rate Limiting binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/) accepts a `period` of 10 or 60 seconds and is best-effort. It checks a local cached count and shares updates asynchronously within each location, so calls can pass the limit ([cloudflare/developer-platform#123](https://github.com/cloudflare/developer-platform/issues/123)). A Rate Limit with another window counts in the default KV store. With `rateLimit: { driver: 'kv' }` and a KV store that has a shared atomic `increment`, every window counts in KV, so these errors do not apply. Otherwise a Cloudflare build fails when a policy needs more:
 
 | Policy | Code |
 | --- | --- |
