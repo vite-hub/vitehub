@@ -1,3 +1,4 @@
+import { isRuntimeArrayBuffer, isRuntimeBlob, isRuntimeUint8Array } from "@vite-hub/runtime/internal/runtime-type"
 import * as v from "valibot"
 
 import { connectionsErrorDiagnostics } from "./error-diagnostics.ts"
@@ -65,8 +66,8 @@ export interface BinaryBody {
 }
 
 function binaryBody(method: string, value: unknown): BinaryBody {
-  if (value instanceof Blob) return { bytes: value, type: value.type || "application/octet-stream" }
-  if (value instanceof ArrayBuffer || value instanceof Uint8Array) return { bytes: value, type: "application/octet-stream" }
+  if (isRuntimeBlob(value)) return { bytes: value, type: value.type || "application/octet-stream" }
+  if (isRuntimeArrayBuffer(value) || isRuntimeUint8Array(value)) return { bytes: value, type: "application/octet-stream" }
   throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_INPUT({ method, parameter: "requestBody" })
 }
 

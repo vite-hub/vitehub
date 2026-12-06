@@ -103,7 +103,7 @@ const definitionSchema = v.pipe(
     access: v.record(v.string(), v.strictObject({ read: v.optional(v.boolean()) })),
     docs: v.optional(v.string()),
   })]),
-  v.check(definition => definition.provider.mcp !== undefined || !Object.values(definition.access ?? {}).includes("mcp")),
+  v.check(definition => ("mcp" in definition.provider && definition.provider.mcp !== undefined) || !Object.values(definition.access ?? {}).includes("mcp")),
 )
 const instancesSchema = v.strictObject({
   instances: v.pipe(v.array(v.pipe(v.string(), v.regex(/^[\w.-]{1,128}$/))), v.check(instances => new Set(instances).size === instances.length)),

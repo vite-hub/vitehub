@@ -279,7 +279,7 @@ The typed catalog has the XRPC methods that a social Agent needs:
 | `bsky.feed.getPosts` | `app.bsky.feed.getPosts` |
 | `bsky.notification.listNotifications`, `bsky.notification.updateSeen` | `app.bsky.notification.*` |
 
-```ts
+```ts fragment
 const { atproto, bsky } = useConnection("bluesky", { actor: "schedule:mentions" })
 const [error, page] = await bsky.notification.listNotifications({ reasons: ["mention"] })
 if (error) throw error

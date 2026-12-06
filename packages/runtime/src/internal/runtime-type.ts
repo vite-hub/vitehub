@@ -59,6 +59,47 @@ export function isNativeError(value: unknown): value is Error {
   }
 }
 
+function brandGetter(prototype: object | undefined, key: PropertyKey): ((this: unknown) => unknown) | undefined {
+  return prototype === undefined ? undefined : Object.getOwnPropertyDescriptor(prototype, key)?.get
+}
+
+const blobSizeGetter = /* @__PURE__ */ brandGetter(globalThis.Blob?.prototype, "size")
+const arrayBufferByteLengthGetter = /* @__PURE__ */ brandGetter(ArrayBuffer.prototype, "byteLength")
+const typedArrayPrototype: object | undefined = /* @__PURE__ */ Object.getPrototypeOf(Uint8Array.prototype)
+const typedArrayTagGetter = /* @__PURE__ */ brandGetter(typedArrayPrototype, Symbol.toStringTag)
+
+function hasBrand(getter: ((this: unknown) => unknown) | undefined, value: unknown): boolean {
+  if (!getter) return false
+  try {
+    Reflect.apply(getter, value, [])
+    return true
+  }
+  catch {
+    return false
+  }
+}
+
+/** Recognizes a `Blob` from any realm, through its internal slot. */
+export function isRuntimeBlob(value: unknown): value is Blob {
+  return hasBrand(blobSizeGetter, value)
+}
+
+/** Recognizes an `ArrayBuffer` from any realm, through its internal slot. */
+export function isRuntimeArrayBuffer(value: unknown): value is ArrayBuffer {
+  return hasBrand(arrayBufferByteLengthGetter, value)
+}
+
+/** Recognizes a `Uint8Array` from any realm. A `Buffer` counts, because it is a `Uint8Array`. */
+export function isRuntimeUint8Array(value: unknown): value is Uint8Array {
+  if (!typedArrayTagGetter) return false
+  try {
+    return Reflect.apply(typedArrayTagGetter, value, []) === "Uint8Array"
+  }
+  catch {
+    return false
+  }
+}
+
 function captureResponseChecks() {
   const response: unknown = globalThis.Response
   return {
