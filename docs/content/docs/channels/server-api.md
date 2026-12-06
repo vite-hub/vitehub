@@ -217,6 +217,66 @@ export default defineSchedule({
 
 `sendChannelTrigger()` returns `[undefined, { deliveryId, queued }]` or `[error, undefined]` with `CHANNEL_TRIGGER_FAILED`. `queued` is `false` when the queue already had the delivery or the trigger answered without one, such as `ignored()`. The trigger's `context.dispatch()`, `context.pull()`, and `channelState.transaction()` work as on the webhook route. It needs the persistent server that hosts the Channel, with SQLite or libSQL Agent State, like `enqueueChannelTask()`.
 
+## Receive events from server code
+
+`useChannel(name).receive(event)` gives a Channel one inbound event from server code, such as a Daemon that reads a firehose or a Schedule that pulls notifications. The Channel runs the `on` handler of the event once per event ID, also across servers, and retries it when it throws.
+
+The adapter's `receive(raw)` reads the raw platform event into `{ name, id, data }`, or returns `undefined` to skip it. An adapter without `receive()` takes `{ name, id, data }` as is.
+
+Use plain JSON values for `data` with or without a Queue. For example, use an ISO string instead of a `Date`. Values that JSON loses or changes, such as `undefined` fields, sparse arrays, or non-finite numbers, return `CHANNEL_INVALID_RECEIVE` before the event ID is claimed.
+
+```ts [server/queues/reply.ts]
+import { defineQueue } from 'vite-hub/queue'
+
+export default defineQueue<{ uri: string }>({
+  handler: async ({ payload }) => {
+    console.log('reply to', payload.uri)
+  },
+})
+```
+
+```ts [server/channels/bluesky.ts]
+import { defineChannel } from 'vite-hub/channels'
+import { sendQueue } from 'vite-hub/queue'
+
+interface Post { uri: string, text: string }
+
+export default defineChannel({
+  adapter: {
+    kind: 'bluesky',
+    receive: (post: Post) => post.text.includes('@bot') ? { name: 'mention', id: post.uri, data: post } : undefined,
+  },
+  on: {
+    mention: event => sendQueue('reply', { uri: event.data.uri }),
+  },
+})
+```
+
+```ts [server/schedules/mentions.ts] fragment
+import { useChannel } from 'vite-hub/channels/server'
+import { defineSchedule } from 'vite-hub/schedule'
+
+export default defineSchedule({
+  cron: '*/5 * * * *',
+  async handler() {
+    for (const post of await listMentions()) {
+      const [error, received] = await useChannel('bluesky').receive(post)
+      if (error) throw error
+      console.log(received.status, received.id)
+    }
+  },
+})
+```
+
+`receive()` returns `[undefined, { channel, id, name, status }]` or `[error, undefined]`. `status` is:
+
+- `queued`: the `vitehub-channels` Queue runs the handler. A handler that throws or returns a failed `Result` runs again with the Queue retries. `vitehub()` adds this Queue when the app has Queue enabled and discovers a Channel.
+- `handled`: the app has no Queue, so the handler ran in the call. A handler that throws returns `CHANNEL_RECEIVE_FAILED` and frees the event ID, so the next `receive()` of the event runs it again.
+- `duplicate`: an earlier `receive()` took the same event ID. The handler does not run.
+- `ignored`: the adapter skipped the event, or no `on` handler takes its name.
+
+The event IDs live with the send keys: in `vitehub_idempotency_keys` of the app Database for one year, or in process memory without a Database. The webhook route has its own delivery IDs, so a webhook and a `receive()` of the same event both run the handler. Use one of them for each event.
+
 ## Send through a chat adapter
 
 The chat adapters in `vite-hub/channels/adapters` also send: `teams()`, `slack()`, `discord()`, and `telegram()`. Each one sends through one Chat SDK adapter, which it builds on the first send. Text is Markdown. An object goes to the Chat SDK adapter as is, so a card from `Card()` in `chat` shows as an Adaptive Card in Teams and as Block Kit in Slack. Use `{ raw }` for text without Markdown conversion. Enable KV when you use `thread`, `idempotencyKey`, or `replace`.
@@ -370,7 +430,7 @@ The page uses no logo, font, or asset of the chat app and loads nothing from the
 
 ## Errors
 
-`send()` returns these errors. Each one has `code`, `why`, `fix`, and `docs`. `error.cause` keeps the lower-level error. `JSON.stringify(error)` does not include `cause`, so an adapter error that contains private data does not leave the server.
+`send()` and `receive()` return these errors. Each one has `code`, `why`, `fix`, and `docs`. `error.cause` keeps the lower-level error. `JSON.stringify(error)` does not include `cause`, so an adapter error that contains private data does not leave the server.
 
 ### CHANNEL_DEFINITION_FAILED
 
@@ -379,6 +439,18 @@ No Channel Definition has this name, or its file failed to load. Add `server/cha
 ### CHANNEL_INVALID_SEND
 
 The text is empty, the options are not an object, or the adapter has no `send`, such as `stripe()`. `error.why` names the problem. Pass non-empty text and an options object, and send through a Channel whose adapter sends.
+
+### CHANNEL_INVALID_RECEIVE
+
+The adapter could not read the event, the event has no `name` or `id` or lacks JSON-safe `data`, or its `on` target is a trigger. `error.why` names the problem.
+
+### CHANNEL_RECEIVE_FAILED
+
+The `on` handler threw or returned a failed `Result` in the call, or the Queue did not take the job. `error.cause` keeps the reason. The event ID is free again, so receive the event again to retry it.
+
+### CHANNEL_RECEIVE_IN_PROGRESS
+
+Another `receive()` of the same event ID is still running. Receive the event again later: the repeat then is a `duplicate`, or runs the event when the first `receive()` failed.
 
 ### CHANNEL_TRIGGER_FAILED
 
@@ -398,7 +470,7 @@ The Channel is in a send interval. Send again after `error.retryAfter` seconds. 
 
 ### CHANNEL_STORE_FAILED
 
-Channels could not read or claim the `idempotencyKey`. The adapter did not run. `error.cause` keeps the store error.
+Channels could not read or claim the `idempotencyKey` or the event ID of `receive()`. The adapter and the handler did not run. `error.cause` keeps the store error.
 
 ### CHANNEL_RECEIPT_STORE_FAILED
 
