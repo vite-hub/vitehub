@@ -723,17 +723,6 @@ export class ViteHubSqliteAgentStateAdapter implements AgentWebhookQueueStateAda
   }
 
   private async insertWebhookDelivery(tx: SqliteAgentStateExecutor, delivery: AgentWebhookQueueDelivery, absoluteAvailableAt = false): Promise<boolean> {
-    const debounceKey = delivery.debounceKey
-    if (debounceKey) {
-      await this.sql(
-        tx,
-        `UPDATE ${this.tables.webhookQueue}
-          SET status = 'completed', value = ${this.dialect.supersededValue}, lease_token = NULL, lease_expires_at = NULL
-          WHERE scope = ? AND delivery_id != ? AND ${this.dialect.json("value", "debounceKey")} = ?
-            AND (status = 'queued' OR (status IN ('running', 'steering', 'notifying') AND lease_expires_at <= ${this.dialect.now}))`,
-        [delivery.scope, delivery.deliveryId, this.dialect.encodeWebhookKey(debounceKey)],
-      )
-    }
     const availableAt = delivery.availableAt ?? delivery.enqueuedAt
     await this.sql(
       tx,
@@ -758,7 +747,18 @@ export class ViteHubSqliteAgentStateAdapter implements AgentWebhookQueueStateAda
         absoluteAvailableAt ? availableAt : untilHostTime(availableAt),
       ],
     )
-    return inserted.length > 0
+    if (inserted.length === 0) return false
+    if (delivery.debounceKey) {
+      await this.sql(
+        tx,
+        `UPDATE ${this.tables.webhookQueue}
+          SET status = 'completed', value = ${this.dialect.supersededValue}, lease_token = NULL, lease_expires_at = NULL
+          WHERE scope = ? AND delivery_id != ? AND ${this.dialect.json("value", "debounceKey")} = ?
+            AND (status = 'queued' OR (status IN ('running', 'steering', 'notifying') AND lease_expires_at <= ${this.dialect.now}))`,
+        [delivery.scope, delivery.deliveryId, this.dialect.encodeWebhookKey(delivery.debounceKey)],
+      )
+    }
+    return true
   }
 
   async enqueue(threadId: string, entry: QueueEntry, maxSize: number): Promise<number> {

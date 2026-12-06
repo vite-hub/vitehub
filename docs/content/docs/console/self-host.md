@@ -258,6 +258,8 @@ If the Console runs a signed call to itself, such as for its own Comments, set `
 
 ## Upgrade
 
+Upgrade the Console before upgrading `@vite-hub/cli`. The new `vitehub whoami`, `vitehub teams list`, and `vitehub apps` commands require a Console image that serves `POST /api/operations/<name>`. Keep the older CLI pinned until the new image is running. It works with both images through the legacy API. If you roll back to an image without the operations endpoint, pin the older CLI again.
+
 1. Back up the `/data` volume.
 2. Pull and replace the container. With Docker, run `docker pull ghcr.io/vite-hub/console:main`, then [recreate the container](#apply-configuration-changes). With Compose, run `docker compose pull` and `docker compose up -d --no-build`. On Kubernetes, apply the new image in the manifest or run `kubectl rollout restart deployment/vitehub-console` to pull the current `main` tag.
 
