@@ -18,8 +18,12 @@ import type { WorkflowDuration, WorkflowEvent, WorkflowJson, WorkflowRunEvent, W
 
 export { vercelEventToken }
 
-/** The argument of a generated `"use workflow"` function. `startAt` delays the run until that time in milliseconds. */
+/**
+ * The argument of a generated `"use workflow"` function. `id` is the custom run ID of `start({ id })`. `startAt` delays
+ * the run until that time in milliseconds.
+ */
 export interface VercelRunInput {
+  id?: string
   payload: unknown
   startAt?: number
 }
@@ -110,5 +114,5 @@ export async function startVercelRun(input: VercelRunInput, name: string): Promi
   const metadata = getWorkflowMetadata()
   const step = createVercelStep(metadata.workflowRunId)
   if (typeof input.startAt === "number") await sleep(new Date(input.startAt))
-  return { event: { id: metadata.workflowRunId, name, payload: input.payload, timestamp: metadata.workflowStartedAt }, step }
+  return { event: { id: input.id ?? metadata.workflowRunId, name, payload: input.payload, timestamp: metadata.workflowStartedAt }, step }
 }

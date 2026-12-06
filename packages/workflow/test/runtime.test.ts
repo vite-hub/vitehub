@@ -2229,7 +2229,7 @@ describe("workflow runtime", () => {
       createdAt: Promise.resolve(createdAt),
       exists: Promise.resolve(true),
       returnValue: Promise.resolve({ ok: true }),
-      runId: "wdk-1",
+      runId: "wrun_wdk-1",
       startedAt: Promise.resolve(startedAt),
       get status() {
         return Promise.resolve(status)
@@ -2248,6 +2248,7 @@ describe("workflow runtime", () => {
       },
     ]
     const runtime: VercelWorkflowRuntime = {
+      getHookByToken: vi.fn(),
       getRun: vi.fn(() => run),
       listEvents: vi.fn(async () => []),
       listSteps: vi.fn(async () => steps),
@@ -2270,7 +2271,7 @@ describe("workflow runtime", () => {
     }, { other: "durable-other", welcome: "durable-welcome" }))
 
     const pending = await unwrap(useWorkflow("welcome").start({ message: "hello" }))
-    expect(pending).toMatchObject({ id: "wdk-1", driver: "vercel", status: "queued" })
+    expect(pending).toMatchObject({ id: "wrun_wdk-1", driver: "vercel", status: "queued" })
     expect(waitUntil).not.toHaveBeenCalled()
     expect(runtime.start).toHaveBeenCalledWith({ workflowId: "durable-welcome" }, [{ payload: { message: "hello" } }])
 
@@ -2278,7 +2279,7 @@ describe("workflow runtime", () => {
     await expect(unwrap(useWorkflow("welcome").get(run.runId))).resolves.toMatchObject({
       completedAt,
       createdAt,
-      id: "wdk-1",
+      id: "wrun_wdk-1",
       result: { ok: true },
       startedAt,
       status: "completed",
@@ -2292,12 +2293,12 @@ describe("workflow runtime", () => {
     })
 
     await expect(unwrap(useWorkflow("other").get(run.runId))).resolves.toEqual({
-      id: "wdk-1",
+      id: "wrun_wdk-1",
       driver: "vercel",
       status: "unknown",
     })
     await expect(unwrap(useWorkflow("other").cancel(run.runId))).resolves.toEqual({
-      id: "wdk-1",
+      id: "wrun_wdk-1",
       driver: "vercel",
       status: "unknown",
     })
@@ -2308,26 +2309,6 @@ describe("workflow runtime", () => {
       status: "cancelled",
     })
     expect(run.cancel).toHaveBeenCalledTimes(1)
-  })
-
-  it("rejects caller-assigned ids for Workflow DevKit entries", async () => {
-    setVercelWorkflowRuntimeLoader(async () => ({
-      getRun: vi.fn(),
-      listEvents: async () => [],
-      listSteps: vi.fn(async () => []),
-      resumeHook: vi.fn(),
-      start: vi.fn(),
-    }) as never)
-    setWorkflowRuntimeConfig({ driver: "vercel" })
-    setWorkflowRuntimeRegistry(vercelRegistry({
-      welcome: async () => ({
-        default: { run: async () => "inline" },
-      }),
-    }, { welcome: "durable-welcome" }))
-
-    expect(await useWorkflow("welcome").start({}, { id: "caller-id" })).toMatchObject([{
-      code: "WORKFLOW_RUN_ID_UNSUPPORTED",
-    }, undefined])
   })
 
   it.each([
@@ -2341,12 +2322,13 @@ describe("workflow runtime", () => {
       createdAt: Promise.resolve(new Date()),
       exists: Promise.resolve(true),
       returnValue: Promise.resolve(undefined),
-      runId: "wdk-unknown",
+      runId: "wrun_wdk-unknown",
       startedAt: Promise.resolve(undefined),
       status: Promise.resolve(runStatus),
       workflowName: Promise.resolve("durable-welcome"),
     }
     setVercelWorkflowRuntimeLoader(async () => ({
+      getHookByToken: vi.fn(),
       getRun: () => run,
       listEvents: async () => [],
       listSteps: async () => [{ attempt: 1, status: stepStatus, stepId: "step-unknown", stepName: "wait" }],
@@ -2374,6 +2356,9 @@ describe("workflow runtime", () => {
       },
     } as VercelRun
     setVercelWorkflowRuntimeLoader(async () => ({
+      getHookByToken: async () => {
+        throw Object.assign(new Error("Hook not found"), { name: "HookNotFoundError" })
+      },
       getRun: () => run,
       listEvents: async () => [],
       listSteps: vi.fn(),
@@ -2385,8 +2370,8 @@ describe("workflow runtime", () => {
       welcome: async () => ({ default: { run: async () => "inline" } }),
     }, { welcome: "durable-welcome" }))
 
-    await expect(unwrap(useWorkflow("welcome").get("missing"))).resolves.toEqual({ id: "missing", driver: "vercel", status: "unknown" })
-    await expect(unwrap(useWorkflow("welcome").cancel("missing"))).resolves.toEqual({ id: "missing", driver: "vercel", status: "unknown" })
+    await expect(unwrap(useWorkflow("welcome").get("wrun_missing"))).resolves.toEqual({ id: "wrun_missing", driver: "vercel", status: "unknown" })
+    await expect(unwrap(useWorkflow("welcome").cancel("wrun_missing"))).resolves.toEqual({ id: "wrun_missing", driver: "vercel", status: "unknown" })
   })
 
   it("narrows malformed and hostile Vercel results at the provider boundary", async () => {
@@ -2396,7 +2381,7 @@ describe("workflow runtime", () => {
       createdAt: Promise.resolve(new Date()),
       exists: Promise.resolve(true),
       returnValue: Promise.resolve(undefined),
-      runId: "wdk-malformed",
+      runId: "wrun_wdk-malformed",
       startedAt: Promise.resolve(undefined),
       status: Promise.resolve("pending"),
       workflowName: Promise.resolve("durable-welcome"),
@@ -2419,13 +2404,14 @@ describe("workflow runtime", () => {
     ]
     for (const [overrides, field] of invalidRuns) {
       setVercelWorkflowRuntimeLoader(async () => ({
+        getHookByToken: vi.fn(),
         getRun: () => createRun(overrides),
         listEvents: async () => [],
         listSteps: async () => [],
         resumeHook: vi.fn(),
         start: vi.fn(),
       }))
-      await expectInvalidProviderResult(useWorkflow("welcome").get("wdk-malformed"), "get-run", field)
+      await expectInvalidProviderResult(useWorkflow("welcome").get("wrun_wdk-malformed"), "get-run", field)
     }
 
     const step = {
@@ -2446,29 +2432,32 @@ describe("workflow runtime", () => {
     ]
     for (const [steps, field] of invalidSteps) {
       setVercelWorkflowRuntimeLoader(async () => ({
+        getHookByToken: vi.fn(),
         getRun: () => createRun(),
         listEvents: async () => [],
         listSteps: async () => steps as never,
         resumeHook: vi.fn(),
         start: vi.fn(),
       }))
-      await expectInvalidProviderResult(useWorkflow("welcome").get("wdk-malformed"), "list-steps", field)
+      await expectInvalidProviderResult(useWorkflow("welcome").get("wrun_wdk-malformed"), "list-steps", field)
     }
 
     const stepCause = new Error("provider-secret:step-result")
     setVercelWorkflowRuntimeLoader(async () => ({
+      getHookByToken: vi.fn(),
       getRun: () => createRun(),
       listEvents: async () => [],
       listSteps: async () => [new Proxy({}, { get: () => { throw stepCause } })] as never,
       resumeHook: vi.fn(),
       start: vi.fn(),
     }))
-    await expectProviderFailure(useWorkflow("welcome").get("wdk-malformed"), stepCause, {
+    await expectProviderFailure(useWorkflow("welcome").get("wrun_wdk-malformed"), stepCause, {
       operation: "list-steps",
       provider: "vercel",
     })
 
     setVercelWorkflowRuntimeLoader(async () => ({
+      getHookByToken: vi.fn(),
       getRun: vi.fn(),
       listEvents: async () => [],
       listSteps: vi.fn(),
@@ -2523,7 +2512,7 @@ describe("workflow runtime", () => {
       createdAt: Promise.resolve(new Date("2026-07-18T00:00:00.000Z")),
       exists: Promise.resolve(true),
       returnValue: Promise.resolve(undefined),
-      runId: "wdk-provider-failure",
+      runId: "wrun_wdk-provider-failure",
       startedAt: Promise.resolve(undefined),
       status: Promise.resolve("pending"),
       workflowName: Promise.resolve("durable-welcome"),
@@ -2537,13 +2526,14 @@ describe("workflow runtime", () => {
 
     const getRunCause = Object.assign(new Error("provider-secret:get-run"), { status: 502 })
     setVercelWorkflowRuntimeLoader(async () => ({
+      getHookByToken: vi.fn(),
       getRun: () => { throw getRunCause },
       listEvents: async () => [],
       listSteps: vi.fn(),
       resumeHook: vi.fn(),
       start: vi.fn(),
     }) as never)
-    await expectProviderFailure(useWorkflow("welcome").get("private-run"), getRunCause, {
+    await expectProviderFailure(useWorkflow("welcome").get("wrun_private-run"), getRunCause, {
       operation: "get-run",
       provider: "vercel",
       status: 502,
@@ -2551,19 +2541,21 @@ describe("workflow runtime", () => {
 
     const listCause = new Error("provider-secret:list-steps")
     setVercelWorkflowRuntimeLoader(async () => ({
+      getHookByToken: vi.fn(),
       getRun: () => createRun(),
       listEvents: async () => [],
       listSteps: async () => { throw listCause },
       resumeHook: vi.fn(),
       start: vi.fn(),
     }))
-    await expectProviderFailure(useWorkflow("welcome").get("private-run"), listCause, {
+    await expectProviderFailure(useWorkflow("welcome").get("wrun_private-run"), listCause, {
       operation: "list-steps",
       provider: "vercel",
     })
 
     const startCause = new Error("provider-secret:start")
     setVercelWorkflowRuntimeLoader(async () => ({
+      getHookByToken: vi.fn(),
       getRun: vi.fn(),
       listEvents: async () => [],
       listSteps: vi.fn(),
@@ -2577,13 +2569,14 @@ describe("workflow runtime", () => {
 
     const cancelCause = new Error("provider-secret:cancel")
     setVercelWorkflowRuntimeLoader(async () => ({
+      getHookByToken: vi.fn(),
       getRun: () => createRun(async () => { throw cancelCause }),
       listEvents: async () => [],
       listSteps: async () => [],
       resumeHook: vi.fn(),
       start: vi.fn(),
     }))
-    await expectProviderFailure(useWorkflow("welcome").cancel("private-run"), cancelCause, {
+    await expectProviderFailure(useWorkflow("welcome").cancel("wrun_private-run"), cancelCause, {
       operation: "cancel",
       provider: "vercel",
     })
@@ -3154,7 +3147,7 @@ describe("Workflow input dispatch", () => {
     setVercelWorkflowRuntimeLoader(async () => {
       expect(onDispatch).not.toHaveBeenCalled()
       if (fails) throw new Error("runtime unavailable")
-      return { start, getRun: vi.fn(), listEvents: vi.fn(), listSteps: vi.fn(), resumeHook: vi.fn() }
+      return { start, getHookByToken: vi.fn(), getRun: vi.fn(), listEvents: vi.fn(), listSteps: vi.fn(), resumeHook: vi.fn() }
     })
     setWorkflowRuntimeConfig({ driver: "vercel" })
     setWorkflowRuntimeRegistry(vercelRegistry({

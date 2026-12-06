@@ -18,12 +18,13 @@ function installStepsList(list: (options: unknown) => Promise<{ cursor?: string 
     createdAt: Promise.resolve(new Date("2026-01-01T00:00:00Z")),
     exists: Promise.resolve(true),
     returnValue: Promise.resolve(undefined),
-    runId: "run-pagination",
+    runId: "wrun_pagination",
     startedAt: Promise.resolve(undefined),
     status: Promise.resolve("running"),
     workflowName: Promise.resolve(workflowId),
   }
   setVercelWorkflowRuntimeModules({
+    getHookByToken: async () => ({ runId: run.runId }),
     getRun: () => run,
     resumeHook: async () => ({}),
     start: async () => run,
@@ -47,13 +48,13 @@ it("reads Vercel step pages through empty pages and ignores a final cursor", asy
     return page
   })
 
-  const result = await inspect("run-pagination")
+  const result = await inspect("wrun_pagination")
 
   expect(result.steps).toMatchObject([{ id: "step-one", name: "first", status: "completed" }])
   expect(requests).toEqual([undefined, "one", "two"].map(cursor => ({
     pagination: { cursor, limit: 100, sortOrder: "asc" },
     resolveData: "none",
-    runId: "run-pagination",
+    runId: "wrun_pagination",
   })))
 })
 
@@ -65,14 +66,14 @@ it("reads more than one page of steps without passing the Vercel page limit", as
     const { cursor, limit } = (options as { pagination: { cursor?: string, limit: number } }).pagination
     limits.push(limit)
     if (!Number.isInteger(limit) || limit < 1 || limit > maxLimit) {
-      throw Object.assign(new Error(`GET /v2/runs/run-pagination/steps -> HTTP 400: limit must be between 1 and ${maxLimit}`), { status: 400 })
+      throw Object.assign(new Error(`GET /v2/runs/wrun_pagination/steps -> HTTP 400: limit must be between 1 and ${maxLimit}`), { status: 400 })
     }
     const start = cursor ? Number(cursor) : 0
     const end = Math.min(start + limit, stored.length)
     return { cursor: end < stored.length ? String(end) : null, data: stored.slice(start, end), hasMore: end < stored.length }
   })
 
-  const result = await inspect("run-pagination")
+  const result = await inspect("wrun_pagination")
 
   expect(result.steps?.map(step => step.id)).toEqual(stored.map(step => step.stepId))
   expect(limits).toEqual([100, 100, 100])
@@ -89,7 +90,7 @@ it.each([
     return { cursor, data: [], hasMore: true }
   })
 
-  await expect(inspect("run-pagination")).rejects.toMatchObject({
+  await expect(inspect("wrun_pagination")).rejects.toMatchObject({
     cause: { code: "WORKFLOW_R0026" },
     code: "WORKFLOW_PROVIDER_OPERATION_FAILED",
     details: { operation: "list-steps", provider: "vercel" },
@@ -100,7 +101,7 @@ it.each([
 it.each([undefined, null, ""])("rejects an unfinished page with cursor %j", async (cursor) => {
   installStepsList(async () => ({ cursor, data: [], hasMore: true }))
 
-  await expect(inspect("run-pagination")).rejects.toMatchObject({
+  await expect(inspect("wrun_pagination")).rejects.toMatchObject({
     cause: { code: "WORKFLOW_R0026" },
     code: "WORKFLOW_PROVIDER_OPERATION_FAILED",
     details: { operation: "list-steps", provider: "vercel" },
@@ -115,12 +116,13 @@ it("preserves Vercel run dates created in another realm", async () => {
     createdAt: Promise.resolve(foreignDate),
     exists: Promise.resolve(true),
     returnValue: Promise.resolve(undefined),
-    runId: "run-cross-realm-date",
+    runId: "wrun_cross-realm-date",
     startedAt: Promise.resolve(undefined),
     status: Promise.resolve("running"),
     workflowName: Promise.resolve("workflow-cross-realm-date"),
   }
   setVercelWorkflowRuntimeModules({
+    getHookByToken: async () => ({ runId: run.runId }),
     getRun: () => run,
     resumeHook: async () => ({}),
     start: async () => run,

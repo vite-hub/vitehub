@@ -106,19 +106,20 @@ it("reports the error of a failed Vercel run", async () => {
     createdAt: Promise.resolve(new Date("2026-01-01T00:00:00Z")),
     exists: Promise.resolve(true),
     returnValue,
-    runId: "run-1",
+    runId: "wrun_1",
     startedAt: Promise.resolve(new Date("2026-01-01T00:00:00Z")),
     status: Promise.resolve("failed"),
     workflowName: Promise.resolve("workflow//checkout"),
   }
   const emptyPages = { list: async () => ({ data: [], hasMore: false }) }
   setVercelWorkflowRuntimeModules({
+    getHookByToken: async () => ({ runId: run.runId }),
     getRun: () => run,
     resumeHook: async () => ({}),
     start: async () => run,
   }, { getWorld: async () => ({ events: emptyPages, steps: emptyPages }) })
 
-  const inspected = await createVercelDriver("workflow//checkout").get({ id: "run-1", name: "checkout", runtimeEvent: undefined })
+  const inspected = await createVercelDriver("workflow//checkout").get({ id: "wrun_1", name: "checkout", runtimeEvent: undefined })
 
   expect(inspected).toMatchObject({ status: "failed" })
   expect(inspected.error).toEqual({ message: "payment API returned 503" })

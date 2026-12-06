@@ -1,7 +1,14 @@
 /**
  * The Vercel driver. The build compiles each discovered Workflow into a Workflow DevKit entry
  * (`internal/vercel-step-transform.ts`) and puts the DevKit ID of each entry in the registry. This driver starts and
- * reads the runs through DevKit's `workflow/api`: `start()`, `getRun()` and `resumeHook()`.
+ * reads the runs through DevKit's `workflow/api`: `start()`, `getRun()`, `getHookByToken()` and `resumeHook()`.
+ *
+ * Run IDs: a run that the caller does not name has its DevKit ID (`wrun_...`). `start({ id })` gives the run a DevKit
+ * start Hook with the token `vercelRunIdToken(name, id)`. DevKit admits one run per token, so a second start with the
+ * same ID gets the first run (DevKit throws `HookConflictError` with it). The other operations find the DevKit run of a
+ * custom ID through that Hook. The Hook keeps its token for 30 days from the start, the most that DevKit allows, or
+ * until the run ends when it runs longer. After that, the ID is free again. The run of a DevKit ID gets its events through
+ * `vercelEventToken(runId)`, so `sendEvent()` with a custom ID reads the run first.
  */
 import { isRecord } from "@vite-hub/internal/object"
 
@@ -15,7 +22,7 @@ import { toWorkflowRunError } from "./run-error.ts"
 import { getWorkflowRuntimeRegistry } from "./state.ts"
 
 import type { WorkflowCapabilities, WorkflowEvent, WorkflowRun, WorkflowRunError, WorkflowRunStatus, WorkflowRunStep } from "../types.ts"
-import type { WorkflowDriverTarget, WorkflowRuntimeDriver } from "./driver.ts"
+import type { WorkflowDriverStartRequest, WorkflowDriverTarget, WorkflowRuntimeDriver } from "./driver.ts"
 import type { VercelRunInput } from "./vercel-step.ts"
 
 export interface VercelRun {
@@ -45,12 +52,18 @@ export interface VercelEvent {
   eventType: string
 }
 
+/** The options of DevKit `start()` that the driver uses. */
+export interface VercelStartOptions {
+  experimental_hook?: { experimental_minRetention?: number, token: string }
+}
+
 export interface VercelWorkflowRuntime {
+  getHookByToken: (token: string) => Promise<{ runId: string }>
   getRun: (id: string) => VercelRun
   listEvents: (id: string) => Promise<VercelEvent[]>
   listSteps: (id: string) => Promise<VercelStep[]>
   resumeHook: (token: string, payload: unknown) => Promise<unknown>
-  start: (workflow: { workflowId: string }, args: unknown[]) => Promise<VercelRun>
+  start: (workflow: { workflowId: string }, args: unknown[], options?: VercelStartOptions) => Promise<VercelRun>
 }
 
 interface VercelWorldPages {
@@ -63,6 +76,7 @@ interface VercelWorld {
 }
 
 interface VercelWorkflowApiModule {
+  getHookByToken: VercelWorkflowRuntime["getHookByToken"]
   getRun: (id: string) => VercelRun
   resumeHook: VercelWorkflowRuntime["resumeHook"]
   start: VercelWorkflowRuntime["start"]
@@ -106,6 +120,7 @@ async function listAll(pages: VercelWorldPages, runId: string, label: string): P
 
 function createVercelWorkflowRuntime(api: VercelWorkflowApiModule, runtime: VercelWorkflowRuntimeModule): VercelWorkflowRuntime {
   return {
+    getHookByToken: api.getHookByToken,
     getRun: api.getRun,
     async listEvents(id) {
       return (await listAll((await runtime.getWorld()).events, id, "event")).map((event) => {
@@ -161,6 +176,19 @@ const statusMap: Record<string, WorkflowRunStatus> = {
 }
 
 const finishedStatuses: ReadonlySet<WorkflowRunStatus> = new Set(["cancelled", "completed", "failed"])
+
+const devKitRunIdPrefix = "wrun_"
+
+const customIdRetentionMs = 30 * 24 * 60 * 60 * 1000
+
+/** The token of the DevKit start Hook that maps the custom run ID `id` of the Workflow `name` to its DevKit run. */
+export function vercelRunIdToken(name: string, id: string): string {
+  return `vitehub:run:${name}:${id}`
+}
+
+function isNamedError(error: unknown, name: string): error is Error {
+  return error instanceof Error && error.name === name
+}
 
 function invalidVercelResult(field: string): Error {
   return workflowErrorDiagnostics.WORKFLOW_R0026({ message: `Vercel Workflow provider returned an invalid ${field}.` })
@@ -253,7 +281,7 @@ async function readRunError(run: VercelRun): Promise<WorkflowRunError> {
   return toWorkflowRunError(undefined)
 }
 
-async function findRun(runtime: VercelWorkflowRuntime, workflowId: string, id: string): Promise<VercelRun | undefined> {
+async function readRun(runtime: VercelWorkflowRuntime, workflowId: string, id: string): Promise<VercelRun | null | undefined> {
   return await runWorkflowProviderOperation("vercel", "get-run", async () => {
     const run = runtime.getRun(id)
     const exists = await run.exists
@@ -261,8 +289,30 @@ async function findRun(runtime: VercelWorkflowRuntime, workflowId: string, id: s
     if (!exists) return undefined
     const workflowName = await run.workflowName
     if (typeof workflowName !== "string") throw invalidVercelResult("workflow name")
-    return workflowName === workflowId ? run : undefined
+    return workflowName === workflowId ? run : null
   })
+}
+
+async function findCustomRunId(runtime: VercelWorkflowRuntime, target: WorkflowDriverTarget): Promise<string | undefined> {
+  return await runWorkflowProviderOperation("vercel", "get-run", async () => {
+    try {
+      const hook = await runtime.getHookByToken(vercelRunIdToken(target.name, target.id))
+      return normalizeRunId(isRecord(hook) ? hook.runId : undefined)
+    }
+    catch (error) {
+      if (isNamedError(error, "HookNotFoundError")) return undefined
+      throw error
+    }
+  })
+}
+
+async function findRun(runtime: VercelWorkflowRuntime, workflowId: string, target: WorkflowDriverTarget): Promise<VercelRun | undefined> {
+  if (target.id.startsWith(devKitRunIdPrefix)) {
+    const run = await readRun(runtime, workflowId, target.id)
+    if (run !== undefined) return run ?? undefined
+  }
+  const runId = await findCustomRunId(runtime, target)
+  return runId === undefined ? undefined : await readRun(runtime, workflowId, runId) ?? undefined
 }
 
 async function readStatus(runtime: VercelWorkflowRuntime, run: VercelRun): Promise<WorkflowRunStatus> {
@@ -272,9 +322,16 @@ async function readStatus(runtime: VercelWorkflowRuntime, run: VercelRun): Promi
   return hasOpenWait(events) ? "waiting" : "running"
 }
 
+function unknownRun(target: WorkflowDriverTarget): WorkflowRun {
+  return { driver: "vercel", id: target.id, status: "unknown" }
+}
+
 async function inspectRun(runtime: VercelWorkflowRuntime, workflowId: string, target: WorkflowDriverTarget): Promise<WorkflowRun> {
-  const run = await findRun(runtime, workflowId, target.id)
-  if (!run) return { driver: "vercel", id: target.id, status: "unknown" }
+  const run = await findRun(runtime, workflowId, target)
+  return run ? await describeRun(runtime, run, target) : unknownRun(target)
+}
+
+async function describeRun(runtime: VercelWorkflowRuntime, run: VercelRun, target: WorkflowDriverTarget): Promise<WorkflowRun> {
   const [status, dates, steps] = await Promise.all([
     readStatus(runtime, run),
     runWorkflowProviderOperation("vercel", "get-run", async () => {
@@ -285,7 +342,7 @@ async function inspectRun(runtime: VercelWorkflowRuntime, workflowId: string, ta
         startedAt: normalizeDate(startedAt, "start date"),
       }
     }),
-    runWorkflowProviderOperation("vercel", "list-steps", async () => normalizeSteps(await runtime.listSteps(target.id))),
+    runWorkflowProviderOperation("vercel", "list-steps", async () => normalizeSteps(await runtime.listSteps(run.runId))),
   ])
   const result = status === "completed" ? await runWorkflowProviderOperation("vercel", "get-run", () => run.returnValue) : undefined
   const error = status === "failed" ? await readRunError(run) : undefined
@@ -310,32 +367,54 @@ const eventHookPollMs = 100
 
 async function sendEvent(runtime: VercelWorkflowRuntime, workflowId: string, target: WorkflowDriverTarget, event: WorkflowEvent): Promise<void> {
   const deadline = Date.now() + eventHookWaitMs
+  let runId = target.id.startsWith(devKitRunIdPrefix) ? target.id : undefined
   for (;;) {
-    const resumed = await runWorkflowProviderOperation("vercel", "send-event", async () => {
+    const hookRunId = runId
+    const resumed = hookRunId !== undefined && await runWorkflowProviderOperation("vercel", "send-event", async () => {
       try {
-        await runtime.resumeHook(vercelEventToken(target.id), event)
+        await runtime.resumeHook(vercelEventToken(hookRunId), event)
         return true
       }
       catch (error) {
-        if (error instanceof Error && error.name === "HookNotFoundError") return false
+        if (isNamedError(error, "HookNotFoundError")) return false
         throw error
       }
     })
     if (resumed) return
-    const run = await findRun(runtime, workflowId, target.id)
+    const run = await findRun(runtime, workflowId, target)
     if (!run) throw workflowErrorDiagnostics.WORKFLOW_RUN_NOT_FOUND({ run: target.id })
+    if (run.runId !== runId) {
+      runId = run.runId
+      continue
+    }
     const status = await runWorkflowProviderOperation("vercel", "get-run", async () => normalizeStatus(await run.status))
     if (finishedStatuses.has(status) || Date.now() >= deadline) throw workflowErrorDiagnostics.WORKFLOW_EVENT_NOT_WAITING({ run: target.id })
     await new Promise(resolve => setTimeout(resolve, eventHookPollMs))
   }
 }
 
-/** DevKit has no custom run ID, pause, resume, restart or concurrency limit. */
+async function startCustomIdRun(runtime: VercelWorkflowRuntime, workflowId: string, request: WorkflowDriverStartRequest, input: VercelRunInput): Promise<WorkflowRun | undefined> {
+  const existingRunId = await runWorkflowProviderOperation("vercel", "start", async () => {
+    try {
+      await runtime.start({ workflowId }, [input], { experimental_hook: { experimental_minRetention: customIdRetentionMs, token: vercelRunIdToken(request.name, request.id) } })
+      return undefined
+    }
+    catch (error) {
+      if (!isNamedError(error, "HookConflictError")) throw error
+      return normalizeRunId(Reflect.get(error, "conflictingRunId"))
+    }
+  })
+  if (existingRunId === undefined) return undefined
+  const existing = await readRun(runtime, workflowId, existingRunId)
+  return existing ? await describeRun(runtime, existing, request) : unknownRun(request)
+}
+
+/** DevKit has no pause, resume, restart or concurrency limit. */
 export const vercelCapabilities: WorkflowCapabilities = Object.freeze({
   backoffs: Object.freeze(["constant", "linear", "exponential"] as const),
   cancel: true,
   concurrency: false,
-  customId: false,
+  customId: true,
   delay: true,
   durable: true,
   pause: false,
@@ -353,10 +432,17 @@ export function createVercelDriver(workflowId: string, onDispatch?: () => void):
   const driver: WorkflowRuntimeDriver = {
     provider: "vercel",
     capabilities: vercelCapabilities,
-    async start({ name, payload, startAt }) {
+    async start<TPayload>(request: WorkflowDriverStartRequest<TPayload>): Promise<WorkflowRun<TPayload>> {
+      const { customId, name, payload, startAt } = request
       const runtime = await getVercelWorkflowRuntime()
-      const input: VercelRunInput = { payload, ...(startAt === undefined ? {} : { startAt }) }
+      const input: VercelRunInput = { ...(customId ? { id: request.id } : {}), payload, ...(startAt === undefined ? {} : { startAt }) }
       onDispatch?.()
+      if (customId) {
+        const existing = await startCustomIdRun(runtime, workflowId, request, input)
+        // SAFETY: The run of this custom ID belongs to this Workflow, so it has its payload type.
+        if (existing) return existing as WorkflowRun<TPayload>
+        return { driver: "vercel", id: request.id, metadata: { workflow: name }, payload, status: "queued" }
+      }
       const id = await runWorkflowProviderOperation("vercel", "start", async () => normalizeRunId((await runtime.start({ workflowId }, [input])).runId))
       return { driver: "vercel", id, metadata: { workflow: name }, payload, status: "queued" }
     },
@@ -365,10 +451,12 @@ export function createVercelDriver(workflowId: string, onDispatch?: () => void):
     sendEvent: async (target, event) => await sendEvent(await getVercelWorkflowRuntime(), workflowId, target, event),
     async cancel(target) {
       const runtime = await getVercelWorkflowRuntime()
-      const current = await inspectRun(runtime, workflowId, target)
+      const run = await findRun(runtime, workflowId, target)
+      if (!run) return unknownRun(target)
+      const current = await describeRun(runtime, run, target)
       if (current.status === "unknown" || finishedStatuses.has(current.status)) return current
-      await runWorkflowProviderOperation("vercel", "cancel", async () => await runtime.getRun(target.id).cancel())
-      return await inspectRun(runtime, workflowId, target)
+      await runWorkflowProviderOperation("vercel", "cancel", async () => await run.cancel())
+      return await describeRun(runtime, run, target)
     },
     pause: async () => unsupportedDriverOperation("vercel", "pause"),
     resume: async () => unsupportedDriverOperation("vercel", "resume"),

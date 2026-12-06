@@ -97,7 +97,7 @@ const host: ConformanceHost = {
   capabilities: {
     backoffs: ["constant", "exponential", "linear"],
     concurrency: false,
-    customId: false,
+    customId: true,
     observeQueued: false,
     observeRunBody: false,
     observeWaiting: true,

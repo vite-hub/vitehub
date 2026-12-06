@@ -16,6 +16,9 @@ afterEach(() => {
 function registerWorkflow(built = false) {
   const run = vi.fn(async (email: string) => ({ inline: email }))
   const runtime: VercelWorkflowRuntime = {
+    getHookByToken: vi.fn(async () => {
+      throw new Error("A dev server must not read a Workflow DevKit hook.")
+    }),
     getRun: vi.fn(() => {
       throw new Error("A dev server must not read a Workflow DevKit run.")
     }),
@@ -40,7 +43,7 @@ it("runs a discovered Workflow inline on a development server", async () => {
   const { run, runtime } = registerWorkflow()
 
   const started = await unwrap(useWorkflow("onboard").start({ email: "ada@example.com" }))
-  expect(started).toMatchObject({ metadata: { mode: "inline" }, provider: "vercel" })
+  expect(started).toMatchObject({ driver: "vercel", metadata: { mode: "inline" } })
   await vi.waitFor(async () => {
     await expect(unwrap(useWorkflow("onboard").get(started.id))).resolves.toMatchObject({ status: "completed" })
   })
@@ -56,7 +59,7 @@ it("keeps the run id that the caller passes on a development server", async () =
   enableWorkflowDevRuns()
   registerWorkflow()
 
-  await expect(unwrap(useWorkflow("onboard").start({ email: "ada@example.com" }, { id: "run-1" }))).resolves.toMatchObject({ id: "run-1", provider: "vercel" })
+  await expect(unwrap(useWorkflow("onboard").start({ email: "ada@example.com" }, { id: "run-1" }))).resolves.toMatchObject({ driver: "vercel", id: "run-1" })
 })
 
 it("starts the Workflow on Workflow DevKit when the Vercel build generated its entry", async () => {
