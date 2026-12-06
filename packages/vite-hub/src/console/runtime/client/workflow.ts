@@ -5,7 +5,7 @@ import { viteHubErrorDiagnostics } from "../../../error-diagnostics.ts"
 export interface ConsoleWorkflowRunView {
   error?: string
   id: string
-  provider: string
+  driver: string
   result?: string
   status: string
   workflow: string
@@ -28,7 +28,7 @@ export function parseConsoleWorkflowRun(value: unknown): ConsoleWorkflowRunView 
   return {
     ...(error ? { error } : {}),
     id,
-    provider: text(run.provider) ?? "",
+    driver: text(run.driver) ?? "",
     ...(run.result === undefined ? {} : { result: JSON.stringify(run.result, null, 2) }),
     status,
     workflow: text(run.workflow) ?? "",

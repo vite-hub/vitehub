@@ -25,13 +25,13 @@ async function startRun(run: ConsoleWorkflowRunView) {
 }
 
 it("offers to copy the run ID and the result of a finished run", async () => {
-  const wrapper = await startRun({ id: "wrun_1", provider: "memory", result: "{\n  \"ok\": true\n}", status: "succeeded", workflow: "release" })
+  const wrapper = await startRun({ id: "wrun_1", driver: "memory", result: "{\n  \"ok\": true\n}", status: "succeeded", workflow: "release" })
   expect(wrapper.find("[aria-label=\"Copy run ID\"]").exists()).toBe(true)
   expect(wrapper.find("[aria-label=\"Copy result\"]").exists()).toBe(true)
 })
 
 it("offers no result copy while a run has no result", async () => {
-  const wrapper = await startRun({ id: "wrun_2", provider: "memory", status: "running", workflow: "release" })
+  const wrapper = await startRun({ id: "wrun_2", driver: "memory", status: "running", workflow: "release" })
   expect(wrapper.find("[aria-label=\"Copy run ID\"]").exists()).toBe(true)
   expect(wrapper.find("[aria-label=\"Copy result\"]").exists()).toBe(false)
 })

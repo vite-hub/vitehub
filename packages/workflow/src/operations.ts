@@ -41,7 +41,7 @@ const startBatch = defineWorkflowOperation<{ items: Array<{ delay?: number | str
 
 const get = defineWorkflowOperation<{ runId: string, workflow?: string }, WorkflowRunResult>({
   cli: { command: "runs get", format: formatRun, positional: ["runId"] },
-  description: "Show the status and result of a Workflow run, with its steps when `vite dev` recorded it. OpenWorkflow finds the Workflow of a stored run from its id. On other providers, pass `workflow` for a run that this runtime did not start.",
+  description: "Show the status and result of a Workflow run, with its steps when `vite dev` recorded it. OpenWorkflow finds the Workflow of a stored run from its id. On other drivers, pass `workflow` for a run that this runtime did not start.",
   input: v.object({ runId, workflow: v.optional(name) }),
   kind: "read",
   name: "workflow.get",
@@ -146,7 +146,7 @@ function formatRun({ run }: { run: WorkflowRunView & Partial<Pick<WorkflowRunDet
     `Run: ${run.id}`,
     `Workflow: ${run.workflow}`,
     `Status: ${run.status}`,
-    `Provider: ${run.provider}`,
+    `Driver: ${run.driver}`,
     ...(run.createdAt ? [`Created at: ${run.createdAt}`] : []),
     ...(run.startedAt ? [`Started at: ${run.startedAt}`] : []),
     ...(run.completedAt ? [`Completed at: ${run.completedAt}`] : []),

@@ -21,20 +21,20 @@ afterEach(() => vi.unstubAllGlobals())
 
 describe("Console Workflow actions", () => {
   it("starts a run through workflow.start", async () => {
-    answer = { ok: true, value: { run: { id: "wrun_1", provider: "vercel", status: "queued", workflow: "welcome" } } }
-    await expect(startConsoleWorkflow(base, "welcome", { name: "ada" })).resolves.toEqual({ id: "wrun_1", provider: "vercel", status: "queued", workflow: "welcome" })
+    answer = { ok: true, value: { run: { id: "wrun_1", driver: "vercel", status: "queued", workflow: "welcome" } } }
+    await expect(startConsoleWorkflow(base, "welcome", { name: "ada" })).resolves.toEqual({ id: "wrun_1", driver: "vercel", status: "queued", workflow: "welcome" })
     expect(calls).toEqual([{ input: { payload: { name: "ada" }, workflow: "welcome" }, operation: "workflow.start" }])
   })
 
   it("starts without a payload and shows a result as JSON", async () => {
-    answer = { ok: true, value: { run: { id: "wrun_1", provider: "vercel", result: { reply: "ADA" }, status: "completed", workflow: "welcome" } } }
+    answer = { ok: true, value: { run: { id: "wrun_1", driver: "vercel", result: { reply: "ADA" }, status: "completed", workflow: "welcome" } } }
     const run = await startConsoleWorkflow(base, "welcome", undefined)
     expect(calls[0]).toEqual({ input: { workflow: "welcome" }, operation: "workflow.start" })
     expect(run.result).toBe(JSON.stringify({ reply: "ADA" }, null, 2))
   })
 
   it("reads, cancels, pauses, resumes, restarts, and sends events through their operations", async () => {
-    answer = { ok: true, value: { run: { id: "wrun_1", provider: "vercel", status: "cancelled", workflow: "welcome" } } }
+    answer = { ok: true, value: { run: { id: "wrun_1", driver: "vercel", status: "cancelled", workflow: "welcome" } } }
     await readConsoleWorkflow(base, { id: "wrun_1", workflow: "welcome" })
     await cancelConsoleWorkflow(base, { id: "wrun_1", workflow: "welcome" })
     await controlConsoleWorkflow(base, "pause", { id: "wrun_1", workflow: "welcome" })

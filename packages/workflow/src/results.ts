@@ -7,7 +7,7 @@ export interface WorkflowRunView {
   error?: { code?: string, message: string, name?: string }
   id: string
   metadata?: unknown
-  provider: WorkflowDriver
+  driver: WorkflowDriver
   result?: unknown
   startedAt?: string
   status: WorkflowRunStatus

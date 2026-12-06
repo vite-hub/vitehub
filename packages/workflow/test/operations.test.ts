@@ -67,7 +67,7 @@ describe("workflow operations", () => {
 
   it("starts a run and reads it back without naming the Workflow", async () => {
     const started = await call("workflow.start", { payload: { name: "ada" }, workflow: "welcome" })
-    expect(started).toMatchObject({ ok: true, value: { run: { provider: "vercel", workflow: "welcome" } } })
+    expect(started).toMatchObject({ ok: true, value: { run: { driver: "vercel", workflow: "welcome" } } })
     if (!started.ok) throw new Error("start failed")
     const { id } = (started.value as { run: { id: string } }).run
     await expect.poll(async () => await call("workflow.get", { runId: id })).toMatchObject({
@@ -192,7 +192,7 @@ describe("workflow operations", () => {
     const second = await call("workflow.start", { id: "list-b", workflow: "welcome" })
     if (!first.ok || !second.ok) throw new Error("start failed")
     const page = await call("workflow.list", { limit: 1, workflow: "welcome" })
-    expect(page).toMatchObject({ ok: true, value: { cursor: expect.any(String), runs: [{ id: "list-b", provider: "vercel", workflow: "welcome" }] } })
+    expect(page).toMatchObject({ ok: true, value: { cursor: expect.any(String), runs: [{ id: "list-b", driver: "vercel", workflow: "welcome" }] } })
     if (!page.ok) throw new Error("list failed")
     const { cursor } = page.value as { cursor: string }
     expect(await call("workflow.list", { cursor, limit: 1, workflow: "welcome" })).toMatchObject({ ok: true, value: { runs: [{ id: "list-a" }] } })
