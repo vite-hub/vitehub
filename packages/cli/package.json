@@ -53,6 +53,7 @@
     "@noble/ciphers": "^2.4.0",
     "@noble/hashes": "^2.4.0",
     "@types/json-schema": "catalog:ai",
+    "@valibot/to-json-schema": "catalog:runtime",
     "@vite-hub/runtime": "workspace:*",
     "birpc": "catalog:runtime",
     "diff": "catalog:runtime",
@@ -60,6 +61,7 @@
     "pathe": "catalog:unjs",
     "rc9": "^3.1.0",
     "semver": "^7.8.6",
+    "valibot": "catalog:runtime",
     "yaml": "catalog:tooling"
   },
   "devDependencies": {
@@ -71,7 +73,6 @@
     "@vite-hub/internal": "workspace:*",
     "nuxt": "catalog:nuxt",
     "typescript": "catalog:tooling",
-    "valibot": "catalog:runtime",
     "vite": "catalog:vite",
     "vite-plus": "catalog:tooling",
     "vitest": "catalog:tooling"
