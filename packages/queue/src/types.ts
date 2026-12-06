@@ -382,11 +382,11 @@ export interface QueueEnqueueOptions {
 }
 
 /**
- * A live Drizzle transaction of a ViteHub Postgres Database, on postgres.js or node-postgres. A Drizzle Database is not a
+ * A live Drizzle transaction of a ViteHub Postgres Database, the `tx` of `db.transaction()`. A Drizzle Database is not a
  * transaction: it has no `rollback()`.
  */
 export interface QueueTransaction {
-  readonly _: { readonly session: object }
+  $query: (text: string, params?: readonly unknown[]) => Promise<Record<string, unknown>[]>
   rollback: () => never
 }
 

@@ -164,7 +164,7 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
     },
     QUEUE_POSTGRES_MISSING_CONNECTION: {
       why: ({ database }: { database?: string }) => database
-        ? `The postgres queue provider uses the connection of the Database "${database}", and that Database has no postgres.js client and no connection URL in this runtime.`
+        ? `The postgres queue provider uses the connection of the Database "${database}", and that Database has no postgres.js or node-postgres client and no connection URL in this runtime.`
         : "The postgres queue provider has no connection: the build found no Postgres Default Database, and `QUEUE_POSTGRES_URL` is not set.",
       fix: ({ database }: { database?: string }) => database
         ? `Set \`connection.url\` on the Database "${database}", or set \`QUEUE_POSTGRES_URL\` on the server to the Postgres URL of the jobs.`

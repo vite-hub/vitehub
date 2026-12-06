@@ -200,6 +200,38 @@ export default defineEventHandler(() => {
 - Without replicas, `db.$replica` is `db`. Hyperdrive and PGlite ignore replicas, and Hyperdrive prints one warning.
 - The CLI and migrations use `connection.url` only. `vitehub inspect definitions` shows the replica count.
 
+### Run SQL with positional parameters in a transaction
+
+`tx.$query(text, params)` runs one SQL statement on the transaction of `db.transaction()` and returns its rows as objects. Write the parameters as `$1`, `$2`, and pass them in the array. Use it for SQL that the Drizzle builder cannot express, or for code that already holds the SQL text. It works on postgres.js, node-postgres, Drizzle's Postgres driver, and PGlite, and it rolls back with the transaction.
+
+```ts [server/api/notes.post.ts]
+import { defineEventHandler, HTTPError, readBody } from 'vite-hub/server'
+import { useDatabase } from 'vite-hub/database'
+
+export default defineEventHandler(async (event) => {
+  const { db } = useDatabase('replicas')
+  const body = await readBody<{ title?: unknown }>(event)
+  const title = body?.title
+  if (typeof title !== 'string') throw new HTTPError({ status: 400, statusText: 'A title is required.' })
+  return await db.transaction(async tx => tx.$query('insert into notes (title) values ($1) returning id, title', [title]))
+})
+```
+
+- The name is `$query`, not `query`: Drizzle keeps `tx.query` for its relational API, such as `tx.query.notes.findMany()`.
+- A nested `tx.transaction()` has `$query` too.
+- Await it inside the callback. After the callback ends, `$query` rejects with [`DATABASE_TRANSACTION_ENDED`](/docs/database/diagnostics/database_transaction_ended).
+- The [Queue](/docs/queue/server-api) postgres provider uses it to save a job in your transaction.
+
+### Retry a transaction after a serialization failure
+
+`db.transaction()` on Postgres runs the transaction again when it fails with `40001` (serialization failure) or `40P01` (deadlock). The error or any error in its `cause` chain can carry the code. ViteHub retries up to 3 times, with a short random wait, and then throws the last error. This happens at `REPEATABLE READ` and above, for example when two transactions insert the same new key with `on conflict do nothing`.
+
+> [!WARNING]
+> The callback can run more than once. Keep side effects, such as sending an email or calling an API, outside it, or make them safe to repeat.
+
+- Only the outermost transaction retries. A nested `tx.transaction()` savepoint does not, because the outer transaction must start again.
+- A transaction that has committed never runs again.
+
 ### Run Postgres locally with PGlite
 
 [PGlite](https://pglite.dev) is Postgres in the Node process:

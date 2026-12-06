@@ -62,6 +62,10 @@ if ((process.env.FAKE_HOST_FAIL ?? "").split(",").includes(step)) {
 
 function wrangler() {
   if (argv[0] === "secret" && argv[1] === "put") {
+    if (state.missingWorker) {
+      state.missingWorker = false
+      state.placeholderDeploys = (state.placeholderDeploys ?? 0) + 1
+    }
     state.secrets[argv[2]] = stdin
     state.uploadedSecrets = { ...state.secrets }
     save()

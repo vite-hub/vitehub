@@ -1,4 +1,6 @@
+import { isRecord } from "@vite-hub/internal/object"
 import { getCloudflareEnv, resolveWaitUntil } from "@vite-hub/internal/runtime/cloudflare-env"
+import { logStartedWork } from "@vite-hub/internal/runtime/request-log"
 import { getViteHubTestMode } from "@vite-hub/runtime/internal/test-mode"
 
 import { normalizeQueueOptions } from "../config.ts"
@@ -123,10 +125,30 @@ async function loadQueueClientForSend(name: string): Promise<Result<QueueClient,
   }
 }
 
-async function sendDynamicQueue(name: string, payload: unknown, options?: QueueEnqueueOptions): Promise<Result<QueueSendResult, QueueErrorCode>> {
+async function sendQueueJob(name: string, payload: unknown, options?: QueueEnqueueOptions): Promise<Result<QueueSendResult, QueueErrorCode>> {
   const [error, queue] = await loadQueueClientForSend(name)
   if (error) return [error, undefined]
   return await queue.send(payload, options)
+}
+
+function logEnqueuedJobs(ids: readonly (string | undefined)[]): void {
+  if (ids.length > 0) logStartedWork(getQueueRuntimeEvent(), "queue", { count: "enqueued", ids: "jobIds" }, ids)
+}
+
+function acceptedVercelBatchIds(cause: unknown): (string | undefined)[] {
+  if (!isRecord(cause) || !isQueueError(cause, ["QUEUE_VERCEL_BATCH_REJECTED"]) || !Array.isArray(cause.results)) return []
+  return cause.results.flatMap((entry: unknown) => {
+    if (!isRecord(entry)) return []
+    if (entry.status === "sent" && typeof entry.messageId === "string") return [entry.messageId]
+    if (entry.status === "deferred" && entry.messageId === null) return [undefined]
+    return []
+  })
+}
+
+async function sendDynamicQueue(name: string, payload: unknown, options?: QueueEnqueueOptions): Promise<Result<QueueSendResult, QueueErrorCode>> {
+  const result = await sendQueueJob(name, payload, options)
+  if (result[1]) logEnqueuedJobs([result[1].messageId])
+  return result
 }
 
 type SendBatch = (items: unknown[], options?: unknown) => Promise<Result<QueueSendResult[], QueueErrorCode>>
@@ -136,7 +158,12 @@ async function sendDynamicQueueBatch(name: string, items: unknown[], options?: u
   if (error) return [error, undefined]
   // SAFETY: each provider checks its own batch items and options, and the NamedQueueClient type picks the provider's batch signature.
   const sendBatch = queue.sendBatch as SendBatch
-  return await sendBatch(items, options)
+  const result = await sendBatch(items, options)
+  if (result[1]) logEnqueuedJobs(result[1].map(job => job.messageId))
+  else if (queue.provider === "vercel" && isQueueError(result[0], ["QUEUE_PROVIDER_FAILED"])) {
+    logEnqueuedJobs(acceptedVercelBatchIds(result[0].cause))
+  }
+  return result
 }
 
 function namedQueueProvider(): QueueDriver {
@@ -174,7 +201,7 @@ function deferDynamicQueue(name: string, payload: unknown, options?: QueueDeferO
     if (options && "transaction" in options && options.transaction !== undefined) {
       throw queueErrorDiagnostics.QUEUE_UNSUPPORTED_OPTION({ options: formatQueueOptionNames(["transaction"]), provider: namedQueueProvider() })
     }
-    const [error] = await runWithQueueRuntimeEvent(request, () => sendDynamicQueue(name, payload, options))
+    const [error] = await runWithQueueRuntimeEvent(request, () => sendQueueJob(name, payload, options))
     if (error) throw error
   }
   const handleError = async (error: unknown) => {

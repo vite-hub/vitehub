@@ -1,5 +1,5 @@
 import type { UIMessage } from "ai"
-import { defineEventHandler, getRouterParam, HTTPError, readValidatedBody } from "h3"
+import { defineEventHandler, getRouterParam, HTTPError, readValidatedBody } from "vite-hub/server"
 import { streamAgentTrigger } from "vite-hub/agent"
 import { requireAuth } from "vite-hub/auth/server"
 import { blob } from "vite-hub/blob"

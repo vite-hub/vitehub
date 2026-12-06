@@ -1,3 +1,4 @@
+import { isPlainRecord } from "@vite-hub/internal/object"
 import { operationRpcPath } from "@vite-hub/internal/operation-rpc"
 import { defineOperation } from "@vite-hub/internal/operations"
 import { siteDraftLink } from "@vite-hub/internal/site-token"
@@ -7,6 +8,7 @@ import * as v from "valibot"
 import { compileDocumentsPath, parseDocumentFile, renderDocumentFile } from "./documents.ts"
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
 import { contentInputErrorCodes } from "./input-errors.ts"
+import { dispatchContentRender } from "./preview.ts"
 import { siteOrigin } from "./sitemap.ts"
 import { contentSourceHeadsRuntime } from "./source-heads.ts"
 
@@ -37,6 +39,7 @@ import type {
   ContentDevListResult,
   ContentDevPreviewsResult,
   ContentDevPublishResult,
+  ContentDevRenderResult,
   ContentDevRemoveResult,
   ContentDevRevisionsResult,
   ContentDevSaveResult,
@@ -48,7 +51,7 @@ import type {
   ContentDevUnscheduleResult,
 } from "./results.ts"
 
-type ContentOperationsRuntime = Pick<ContentDocumentsRuntime, "can" | "collection" | "collections" | "hasPolicy" | "head" | "publish" | "revisions" | "schedule" | "schedules" | "sitemap" | "unschedule"> & Partial<Pick<ContentDocumentsRuntime, "preview" | "seo">>
+type ContentOperationsRuntime = Pick<ContentDocumentsRuntime, "can" | "collection" | "collections" | "hasPolicy" | "head" | "publish" | "revisions" | "schedule" | "schedules" | "sitemap" | "unschedule"> & Partial<Pick<ContentDocumentsRuntime, "canRenderDraft" | "preview" | "seo">>
 
 const runtimeMembers = ["can", "collection", "collections", "publish", "revisions", "schedule", "schedules", "sitemap", "unschedule"]
 
@@ -62,6 +65,26 @@ type ContentModuleLoader = () => Promise<Record<string, unknown>>
  */
 export function installContentModule(load: ContentModuleLoader): void {
   Reflect.set(globalThis, contentModuleKey, load)
+}
+
+type ContentPageRender = (request: Request) => Promise<Response>
+
+const contentRenderKey = Symbol.for("vitehub.content.render")
+
+/**
+ * Installs the in-process fetch of the app, which `content.render` uses to render a page. The generated operations
+ * module passes Nitro's `serverFetch`, so the request goes through the same plugins as a visitor's request.
+ */
+export function installContentRender(render: ContentPageRender): void {
+  Reflect.set(globalThis, contentRenderKey, render)
+}
+
+async function renderPage(request: Request): Promise<Response | undefined> {
+  const render: unknown = Reflect.get(globalThis, contentRenderKey)
+  if (!(render instanceof Function)) return undefined
+  const response: unknown = await Reflect.apply(render, undefined, [request])
+  if (!(response instanceof Response)) throw withStatus(new ViteHubError("CONTENT_INVALID", "The app render did not return a Response."), 500)
+  return response
 }
 
 function isRuntime(value: unknown): value is ContentOperationsRuntime {
@@ -357,8 +380,10 @@ async function pathIndexOf(content: ContentOperationsRuntime, collection: AnyCon
   if (head !== null && cached?.head === head) return cached.byPath
   const byPath = new Map<string, string>()
   let cursor: string | undefined
+  let revision: string | undefined
   do {
-    const page = await collection.list({ limit: 1_000, ref: selectedRef, ...(cursor === undefined ? {} : { cursor }) })
+    const page = await collection.list({ limit: 1_000, ...(revision ? { revision } : { ref: selectedRef }), ...(cursor === undefined ? {} : { cursor }) })
+    revision ??= page.revision ?? undefined
     for (const item of page.items) if (item.url !== undefined && item.url !== null) byPath.set(normalizeUrl(item.url), item.id)
     cursor = page.nextCursor ?? undefined
   } while (cursor !== undefined)
@@ -524,6 +549,65 @@ const share = defineOperation({
     const site = requestBase ?? (configuredSite === undefined ? undefined : siteOrigin(configuredSite))
     if (site === undefined) throw withStatus(contentErrorDiagnostics.CONTENT_PAGE_URL_MISSING({ document, path: draft.url }), 409)
     return { url: siteDraftLink(site, { section: "content", collection: collection.name, id }) }
+  }),
+  section: "content",
+})
+
+const maximumRenderBytes = 256 * 1_024
+
+function renderUrl(path: string, site: string): URL {
+  const origin = new URL(site).origin
+  const url = URL.parse(path, origin)
+  if (!url || !path.startsWith("/") || path.startsWith("//") || path.includes("\\") || url.origin !== origin || url.pathname.startsWith("//")) {
+    throw withStatus(new ViteHubError("CONTENT_INVALID", `content.render takes a path of this site that starts with one "/", not ${JSON.stringify(path)}.`), 400, "Pass a path such as /blog/hello, with no host.")
+  }
+  return url
+}
+
+async function readCapped(response: Response): Promise<{ text: string, truncated: boolean }> {
+  if (!response.body) return { text: "", truncated: false }
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let text = ""
+  let bytes = 0
+  for (;;) {
+    const chunk = await reader.read()
+    if (chunk.done) return { text: text + decoder.decode(), truncated: false }
+    const room = maximumRenderBytes - bytes
+    bytes += chunk.value.byteLength
+    text += decoder.decode(chunk.value.subarray(0, room), { stream: true })
+    if (bytes > maximumRenderBytes) {
+      await reader.cancel()
+      return { text: text + decoder.decode(), truncated: true }
+    }
+  }
+}
+
+const render = defineOperation({
+  description: "Render one page of the site in the app and return its HTML, from the draft or from the published content, so you can check a saved draft without a browser. Give a path such as /blog/hello. A redirect is not followed: `location` says where it goes. The page renders without a user, and the HTML stops at 256 KiB. Draft rendering needs `authorizeDraftRender` and `read-draft` access to every collection.",
+  cli: false,
+  input: v.strictObject({ path: text, ref: v.optional(ref) }),
+  kind: "read",
+  name: "content.render",
+  run: async (input, context): Promise<ContentDevRenderResult> => attempt(async () => {
+    const content = await contentRuntime()
+    const access = guard(content, context)
+    const selectedRef = input.ref ?? "draft"
+    const url = renderUrl(input.path, context.request?.url ?? content.seo?.site ?? "http://localhost")
+    if (selectedRef === "draft") {
+      const { actor, user } = context
+      const caller = actor ? { user, actor: { ...actor, meta: isPlainRecord(actor.meta) ? actor.meta : undefined } } : { user }
+      if (!await content.canRenderDraft?.(caller)) {
+        throw withStatus(new ViteHubError("CONTENT_FORBIDDEN", "This caller cannot render unrestricted drafts."), 403, "Set authorizeDraftRender in defineContent() for callers allowed to read every draft.")
+      }
+      await Promise.all(content.collections().map(collection => access.allow("read-draft", collection.name)))
+    }
+    const request = new Request(url, { headers: { accept: "text/html" }, redirect: "manual" })
+    const response = await dispatchContentRender(request, selectedRef, renderPage)
+    if (!response) throw withStatus(new ViteHubError("CONTENT_UNDEFINED", "This app cannot render pages in process."), 409, "Run the app on Nitro 3 with ViteHub, and build it again.")
+    const { text, truncated } = await readCapped(response)
+    const location = response.headers.get("location")
+    return { ref: selectedRef, path: input.path, status: response.status, contentType: response.headers.get("content-type"), ...(location === null ? {} : { location }), html: text, truncated }
   }),
   section: "content",
 })
@@ -896,4 +980,4 @@ const check = defineOperation({
 })
 
 /** The Content operations. The Console, `vitehub content`, and agents call them. `content.can()` is the policy. */
-export const contentOperations: readonly AnyOperation[] = [collections, list, resolveDocument, show, status, diff, share, revisions, save, remove, restore, publish, schedule, unschedule, schedules, sitemap, previews, head, advance, pin, unpin, check]
+export const contentOperations: readonly AnyOperation[] = [collections, list, resolveDocument, show, status, diff, share, render, revisions, save, remove, restore, publish, schedule, unschedule, schedules, sitemap, previews, head, advance, pin, unpin, check]

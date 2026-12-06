@@ -4,6 +4,7 @@
   },
   "codesWithoutFix": [],
   "invariants": {
+    "packages/queue/src/internal/postgres-driver.ts": 3,
     "packages/queue/src/providers/postgres.ts": 2
   }
 }
