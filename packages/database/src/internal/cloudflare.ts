@@ -1,3 +1,8 @@
+import { existsSync, readFileSync, statSync } from "node:fs"
+import { dirname, extname, join, resolve } from "node:path"
+
+import { parseJSONC } from "confbox/jsonc"
+import { parseTOML } from "confbox/toml"
 import { isPlaceholderCloudflareId } from "@vite-hub/internal/build/cloudflare"
 import { isPlainObject } from "@vite-hub/internal/object"
 
@@ -6,6 +11,32 @@ import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
 import { resolveCloudflareD1BindingName } from "./cloudflare-config.ts"
 
 import type { CloudflareD1BindingConfig, DatabaseConfigValue, DatabaseOptions, ResolvedDBViteConfig } from "../types.ts"
+
+export function resolveWranglerMigrationTables(root: string, inline: unknown): Map<string, string> {
+  let directory = resolve(root)
+  let project: unknown
+  while (true) {
+    const file = ["wrangler.json", "wrangler.jsonc", "wrangler.toml"].map(name => join(directory, name)).find(path => existsSync(path) && statSync(path).isFile())
+    if (file) {
+      const source = readFileSync(file, "utf8")
+      if (source.trim()) project = extname(file) === ".toml" ? parseTOML(source) : parseJSONC(source, { allowTrailingComma: true })
+      break
+    }
+    const parent = dirname(directory)
+    if (parent === directory) break
+    directory = parent
+  }
+  const tables = new Map<string, string>()
+  for (const bindings of [inline, isPlainObject(project) ? project.d1_databases : undefined]) {
+    if (!Array.isArray(bindings)) continue
+    for (const binding of bindings) {
+      if (isPlainObject(binding) && typeof binding.binding === "string" && typeof binding.migrations_table === "string" && !tables.has(binding.binding)) {
+        tables.set(binding.binding, binding.migrations_table)
+      }
+    }
+  }
+  return tables
+}
 
 export function cloudflareOptions(
   options: DatabaseOptions | undefined,

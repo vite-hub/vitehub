@@ -20,7 +20,7 @@ import { databaseServerEnv } from "./server-env.ts"
 import { databaseErrorDiagnostics } from "./error-diagnostics.ts"
 import { collectDatabaseContributions } from "./contributions.ts"
 import { resolveDefaultDatabase } from "./default-database-name.ts"
-import { cloudflareOptions, mergeCloudflareD1Bindings, mergeCloudflareHyperdriveBindings, resolveCloudflareD1Bindings, resolveCloudflareHyperdriveBindings } from "./internal/cloudflare.ts"
+import { cloudflareOptions, mergeCloudflareD1Bindings, mergeCloudflareHyperdriveBindings, resolveCloudflareD1Bindings, resolveCloudflareHyperdriveBindings, resolveWranglerMigrationTables } from "./internal/cloudflare.ts"
 import { assertD1MigrationTargets, collapseGeneratedWranglerD1Bindings, writeManagedD1Bindings } from "./internal/wrangler-output.ts"
 import { copyD1MigrationFiles } from "./internal/d1-migrations.ts"
 import { libsqlStartupRule } from "./internal/bundle-startup.ts"
@@ -28,7 +28,7 @@ import { resolveDBViteConfig, serializeGeneratedRegistry } from "./config.ts"
 import { removeGeneratedDatabaseTypes, writeGeneratedDatabaseArtifacts } from "./internal/generated.ts"
 import { pgliteDatabases, renderDatabaseConfigExpression, renderPostgresDatabaseExpression, renderPostgresRuntimeImports, usesD1ReadReplication, usesPostgres, usesSqlite } from "./internal/runtime-config-expression.ts"
 import { assertDefinitionD1Resources, assertHostedDatabaseRuntimeResources, assertVercelDatabaseConnections, dbPackageName, supportsHostedDatabaseRuntime, usesLongRunningServerEntry, usesRemoteLibsql, writeHostedDatabaseRuntimeModules } from "./internal/vite-build.ts"
-import { assertContributedTablesGenerated } from "./internal/contributed-tables-check.ts"
+import { assertContributedTablesGenerated, warnContributedTablesNotGenerated } from "./internal/contributed-tables-check.ts"
 import { assertDrizzlePostgresHost, DRIZZLE_POSTGRES_NODE_ENTRY_AND_TRANSPORT, drizzlePostgresDatabases, keepDrizzlePostgresTransport } from "./internal/drizzle-postgres.ts"
 import { migrateOnStartPluginFile, renderMigrateOnStartPlugin, renderShippedMigrationsModule, resolveMigrateOnStart, selectDevMigrateOnStartDatabases, selectLocalStartDatabases, selectMigrateOnStartDatabases } from "./internal/migrate-on-start.ts"
 import { installMigrateOnDeploy } from "./internal/migrate-on-deploy.ts"
@@ -392,13 +392,15 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
     }
     const refresh = refreshRuntimeConfig()
     if (config.command === "serve") {
-      refresh.catch((error: unknown) => {
-        const message = error instanceof Error ? error.message : String(error)
-        // SAFETY: Vite always sets `logger`. Tests that call this hook pass a partial config without it.
-        const logger = config.logger as ResolvedConfig["logger"] | undefined
-        if (logger) logger.error(message)
-        else console.error(message)
-      })
+      // SAFETY: Vite always sets `logger`. Tests that call this hook pass a partial config without it.
+      const logger = config.logger as ResolvedConfig["logger"] | undefined
+      const report = (log: "warn" | "error") => (message: string) => logger ? logger[log](message) : console[log](message)
+      refresh.then(() => {
+        const database = resolvedOptions()
+        if (runtimeConfig && !(database && "nuxtHostResource" in database)) {
+          return warnContributedTablesNotGenerated(runtimeConfig, report("warn"), { alias: viteStringAliases(config.resolve?.alias) })
+        }
+      }).catch((error: unknown) => report("error")(error instanceof Error ? error.message : String(error)))
     }
     else await refresh
     mergeNitroCloudflareD1Bindings()
@@ -491,8 +493,8 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
 
   function renderViteShippedMigrationsModule() {
     const provider = resolved?.command === "build" ? resolveHostedProvider(resolved, nitroOptions) : undefined
-    if (provider) return `export default ${JSON.stringify({ allowDataLoss: false, databases: {}, unsupported: `The build targets ${provider}.` })}\n`
-    return renderShippedMigrationsModule(runtimeConfig, resolveMigrateOnStart(resolvedOptions()))
+    const tables = provider === "cloudflare" ? resolveWranglerMigrationTables(resolved!.root, nitroOptions?.cloudflare?.wrangler?.d1_databases) : undefined
+    return renderShippedMigrationsModule(runtimeConfig, resolveMigrateOnStart(resolvedOptions()), provider ? `The build targets ${provider}.` : undefined, tables)
   }
 
   function installNitroDevRegistry() {
@@ -748,7 +750,8 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
         return
       }
       assertHostedDatabaseRuntimeResources(runtimeConfig, [provider])
-      const definitionDefaults = await writeHostedDatabaseRuntimeModules(runtimeDir, runtimeConfig, [provider])
+      const tables = provider === "cloudflare" ? resolveWranglerMigrationTables(resolved.root, nitroOptions?.cloudflare?.wrangler?.d1_databases) : undefined
+      const definitionDefaults = await writeHostedDatabaseRuntimeModules(runtimeDir, runtimeConfig, [provider], undefined, tables)
       const runtimeModule = resolve(runtimeDir, `${provider}-runtime.mjs`)
       contributeProviderRuntime(providerOutput, {
         owner: "database",
