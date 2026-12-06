@@ -1,4 +1,4 @@
-import type { WorkflowDefinition, WorkflowListOptions, WorkflowStartOptions } from "../../src/index.ts"
+import type { WorkflowCapabilities, WorkflowDefinition, WorkflowListOptions, WorkflowStartOptions } from "../../src/index.ts"
 
 export type ConformanceStatus = "queued" | "running" | "waiting" | "paused" | "completed" | "failed" | "cancelled" | "unknown"
 
@@ -8,18 +8,12 @@ export interface ConformanceError {
   name?: string
 }
 
-export interface ConformanceCapabilities {
-  concurrency: boolean
-  customId: boolean
-  list: boolean
-  validatesCursor?: boolean
-  pause: boolean
-  restart: boolean
-  observeWaiting: boolean
-  observeQueued: boolean
+export interface ConformanceBehavior {
   nonRetryableMessage?: boolean
+  observeQueued: boolean
   observeRunBody?: boolean
-  backoffs: readonly ("constant" | "exponential" | "linear")[]
+  observeWaiting: boolean
+  validatesCursor?: boolean
 }
 
 export interface ConformanceRun {
@@ -37,12 +31,12 @@ export interface ConformanceBatchResult {
 }
 
 export interface ConformanceRunList {
-  cursor?: string
-  runs: { id: string, status: ConformanceStatus }[]
+  cursor: string | null
+  items: { id: string, status: ConformanceStatus }[]
 }
 
 export interface ConformanceHandle {
-  capabilities: Partial<ConformanceCapabilities>
+  capabilities: WorkflowCapabilities
   start: (payload: unknown, options?: WorkflowStartOptions) => Promise<ConformanceResult<ConformanceRun>>
   startBatch: (items: { payload: unknown, id?: string }[]) => Promise<ConformanceResult<ConformanceBatchResult>>
   get: (id: string) => Promise<ConformanceResult<ConformanceRun>>
@@ -60,7 +54,8 @@ export interface ConformanceClock {
 
 export interface ConformanceHost {
   name: string
-  capabilities: ConformanceCapabilities
+  behavior: ConformanceBehavior
+  capabilities: WorkflowCapabilities
   clock?: ConformanceClock
   setup: (definitions: Record<string, WorkflowDefinition>) => Promise<void>
   workflow: (name: string) => ConformanceHandle

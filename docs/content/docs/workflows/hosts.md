@@ -10,18 +10,20 @@ The same Workflow file and the same `useWorkflow()` calls run on every host. The
 
 ## Capabilities
 
-`useWorkflow(name).capabilities` returns this table for the host of the app. A method with `false` returns `WORKFLOW_OPERATION_UNSUPPORTED`.
+`useWorkflow(name).capabilities` returns this table for the host of the app. A method with `false` returns `WORKFLOW_OPERATION_UNSUPPORTED`. Its `error.data` has the `driver`, the `operation`, and the `reason` from the table. A test runs the table against the capabilities of each driver, so the two cannot differ.
 
 | Capability | Cloudflare | Vercel | OpenWorkflow | Inline (`vite dev`) |
 | --- | --- | --- | --- | --- |
-| `durable` | Yes | Yes | Yes | No |
+| `durable` | Yes | Yes | Yes | No. Runs live in the memory of the dev server. |
 | `cancel`, `sendEvent`, `startBatch` | Yes | Yes | Yes | Yes |
 | `customId`, `delay` | Yes | Yes | Yes | Yes |
-| `backoffs` | All 3 | All 3 | All 3 | All 3 |
-| `list` | No | Yes | Yes | Yes |
-| `pause`, `resume` | Yes | No | No | Yes |
-| `restart` | Yes | No | Yes | Yes |
-| `concurrency` | Yes | No. The build fails. | Yes | Yes |
+| `backoffs` | constant, linear, exponential | constant, linear, exponential | constant, linear, exponential | constant, linear, exponential |
+| `retryMaxDelay` | No. A Cloudflare step retry has no longest wait. | Yes | Yes | Yes |
+| `list` | No. The Workflows binding has no call that lists instances. | Yes | Yes | Yes |
+| `pause` | Yes | No. Workflow DevKit has no call that pauses a run. | No. OpenWorkflow has no call that pauses a run. | Yes |
+| `resume` | Yes | No. Workflow DevKit has no paused run to resume. | No. OpenWorkflow has no paused run to resume. | Yes |
+| `restart` | Yes | No. Workflow DevKit has no call that runs a finished run again. | Yes | Yes |
+| `concurrency` | Yes | No. Workflow DevKit has no shared counter, so the build fails. | Yes | Yes |
 
 ## What each host reports
 
@@ -40,6 +42,7 @@ ViteHub picks the `cloudflare` driver on the `cloudflare` host. The build writes
 - Sleeps and event waits last at most 365 days.
 - `startBatch()` takes at most 100 items or 1 MiB.
 - `list()` is not supported. Store run ids in your own data.
+- `retries.maxDelay` is not supported. A step that sets it fails with `WORKFLOW_OPERATION_UNSUPPORTED`.
 - Without `timeout`, Cloudflare stops a step attempt after 10 minutes. ViteHub adds 1 second to the `timeout` that it gives Cloudflare, so the step `signal` aborts first.
 - `concurrency` uses the `ViteHubWorkflowConcurrency` Durable Object, bound as `VITEHUB_WORKFLOW_CONCURRENCY`. The build adds it.
 - A deployed Worker without the Workflow binding fails with `WORKFLOW_R0036`. Only `vite dev` runs the Workflow inline without it.

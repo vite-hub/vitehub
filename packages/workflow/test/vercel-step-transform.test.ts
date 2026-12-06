@@ -203,7 +203,7 @@ import { track } from "./track.ts"
 export default defineWorkflow({
   async run(event, step) {
     const email = (event.payload as { email: string }).email
-    const user = await step.do("create user", { retries: { limit: 4, delay: 50, backoff: "exponential" }, timeout: "1 minute" }, async ({ attempt, signal }) => {
+    const user = await step.do("create user", { retries: { limit: 4, delay: "50ms", backoff: "exponential" }, timeout: "1 minute" }, async ({ attempt, signal }) => {
       track(event.id, "create user", attempt)
       if (attempt < 5) throw new Error("flaky " + attempt)
       return { aborted: signal.aborted, attempt, email }
@@ -232,7 +232,7 @@ import { track } from "./track.ts"
 
 export default defineWorkflow({
   async run(event, step) {
-    return await step.do("slow", { retries: { limit: 0 }, timeout: 50 }, async ({ attempt, signal }) => {
+    return await step.do("slow", { retries: { limit: 0 }, timeout: "50ms" }, async ({ attempt, signal }) => {
       track(event.id, "slow", attempt)
       await new Promise((_resolve, reject) => signal.addEventListener("abort", () => reject(signal.reason)))
     })
@@ -245,7 +245,7 @@ import { track } from "./track.ts"
 
 export default defineWorkflow({
   async run(event, step) {
-    return await step.do("charge", { retries: { limit: 5, delay: 10 } }, async ({ attempt }) => {
+    return await step.do("charge", { retries: { limit: 5, delay: "10ms" } }, async ({ attempt }) => {
       track(event.id, "charge", attempt)
       throw new NonRetryableError("card declined")
     })
@@ -369,7 +369,7 @@ describe("a compiled Workflow on the Workflow DevKit local world", { timeout: 12
 
   it("fails an attempt at its timeout with WORKFLOW_STEP_TIMEOUT", async () => {
     const run = await start(workflowId("timeout"), [{ payload: {} }])
-    await expect(run.returnValue).rejects.toThrow("ran longer than its timeout of 50 ms")
+    await expect(run.returnValue).rejects.toThrow("ran longer than its timeout of 50ms")
     expect(calls(run.runId, "slow")).toHaveLength(1)
     expect(await run.status).toBe("failed")
   })

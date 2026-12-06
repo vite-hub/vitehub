@@ -1,0 +1,90 @@
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { dirname, join } from "node:path"
+import { fileURLToPath } from "node:url"
+
+import { afterAll, describe, expect, it } from "vitest"
+
+import { runCodemod } from "../src/index.ts"
+import { planRenames } from "../src/primitives/index.ts"
+
+import type { RenameRow } from "@vite-hub/internal/renames"
+
+const scratch = fileURLToPath(new URL("../.tmp/primitives-test/", import.meta.url))
+
+afterAll(() => rm(scratch, { recursive: true, force: true }))
+
+async function createApp(files: Record<string, string>) {
+  await mkdir(scratch, { recursive: true })
+  const cwd = await mkdtemp(join(scratch, "app-"))
+  for (const [file, code] of Object.entries({ "package.json": JSON.stringify({ dependencies: { "vite-hub": "^0.9.0" } }), ...files })) {
+    const path = join(cwd, file)
+    await mkdir(dirname(path), { recursive: true })
+    await writeFile(path, code)
+  }
+  return cwd
+}
+
+const workflow = [
+  "import { defineWorkflow, startWorkflow } from \"vite-hub/workflow\"",
+  "export default defineWorkflow({",
+  "  async handler(event, step) {",
+  "    await step.sleep(\"cool down\", 1000)",
+  "    await step.sleep('later', 90000)",
+  "    await step.sleep(\"fine\", \"1s\")",
+  "    await step.sleep(\"dynamic\", event.payload.ms)",
+  "    await step.do(\"send\", { timeout: 30000 }, async () => 1)",
+  "    await step.waitForEvent(\"approval\", { timeout: 5000 })",
+  "  },",
+  "})",
+  "",
+].join("\n")
+
+describe("primitives", () => {
+  it("turns the number durations of the Workflow table into strings", async () => {
+    const cwd = await createApp({ "server/workflows/a/index.ts": workflow, "server/other.ts": "export const wait = (step: { sleep: (a: string, b: number) => void }) => step.sleep(\"x\", 1000)\n" })
+    const run = await runCodemod("primitives", { cwd, dryRun: true })
+    const edit = run.result.edits.find(entry => entry.path === "server/workflows/a/index.ts")
+    expect(edit?.after).toContain("step.sleep(\"cool down\", \"1s\")")
+    expect(edit?.after).toContain("step.sleep('later', \"90s\")")
+    expect(edit?.after).toContain("step.sleep(\"dynamic\", event.payload.ms)")
+    expect(edit?.after).toContain("{ timeout: \"30s\" }")
+    expect(edit?.after).toContain("{ timeout: \"5s\" }")
+    expect(run.result.edits).toHaveLength(1)
+  })
+
+  it("lists the removed names that it cannot rewrite", async () => {
+    const cwd = await createApp({ "server/workflows/a/index.ts": workflow })
+    const run = await runCodemod("primitives", { cwd, dryRun: true })
+    const messages = run.result.followUps.map(followUp => followUp.message).join("\n")
+    expect(messages).toContain("`startWorkflow` no longer exists")
+    expect(messages).toContain("`defineWorkflow()` no longer reads `handler`")
+  })
+
+  it("does nothing for an app that is already current", async () => {
+    const cwd = await createApp({ "server/a.ts": "import { useWorkflow } from \"vite-hub/workflow\"\nexport const start = () => useWorkflow(\"a\").start({})\n" })
+    const run = await runCodemod("primitives", { cwd, dryRun: true })
+    expect(run.result.edits).toEqual([])
+    expect(run.result.followUps).toEqual([])
+  })
+
+  it("renames options and rewrites option durations of other tables", () => {
+    const rows: RenameRow[] = [
+      { kind: "renamed-option", module: "queue", call: "defineQueue", from: "handler", to: "run" },
+      { kind: "number-duration", module: "queue", call: "queue.send", argument: 1, option: "delay", unit: "s" },
+    ]
+    const code = [
+      "import { defineQueue } from \"@vite-hub/queue\"",
+      "export default defineQueue({ handler })",
+      "export default defineQueue({ handler: async () => {} })",
+      "queue.send(body, { delay: 90 })",
+      "",
+    ].join("\n")
+    expect(planRenames("a.ts", code, rows)?.after).toBe([
+      "import { defineQueue } from \"@vite-hub/queue\"",
+      "export default defineQueue({ run: handler })",
+      "export default defineQueue({ run: async () => {} })",
+      "queue.send(body, { delay: \"90s\" })",
+      "",
+    ].join("\n"))
+  })
+})

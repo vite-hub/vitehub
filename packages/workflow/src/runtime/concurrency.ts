@@ -9,7 +9,7 @@ interface InlinePlaces {
 
 const inlinePlaces = new Map<string, InlinePlaces>()
 const retryDelay = { first: 1_000, max: 60_000 }
-const slotStepOptions = { retries: { backoff: "exponential", delay: "1 second", limit: 5 } } as const
+const slotStepOptions = { retries: { backoff: "exponential", delayMs: 1_000, limit: 5 } } as const
 
 /** @internal Sets the wait between two tries of a run that waits for a place. Tests shorten it. */
 export function setWorkflowConcurrencyRetryDelay(first: number, max = first): void {
@@ -62,7 +62,7 @@ export async function runInWorkflowPlace<TResult>(
       release()
     }
   }
-  if (!step) throw invariantError(`The ${context.provider} runner passed the store that counts the runs of the Workflow ${JSON.stringify(context.name)} without its step primitives.`)
+  if (!step) throw invariantError(`The ${context.driver} runner passed the store that counts the runs of the Workflow ${JSON.stringify(context.name)} without its step primitives.`)
   for (let attempt = 1; ; attempt++) {
     const admitted = await step.do(`vitehub-concurrency-${attempt}`, slotStepOptions, async () => await slots.acquire(limit))
     if (admitted) break

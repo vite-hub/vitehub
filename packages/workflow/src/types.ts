@@ -1,4 +1,6 @@
-import type { Duration, Result } from "@vite-hub/runtime"
+import type { DelayInput, Duration } from "@vite-hub/runtime/duration"
+import type { Page, PageOptions, ResolvedRetries, RetryBackoff, Retries } from "@vite-hub/runtime/grammar"
+import type { Result } from "@vite-hub/runtime"
 
 export type WorkflowDriver = "cloudflare" | "openworkflow" | "vercel"
 
@@ -168,25 +170,20 @@ export interface WorkflowRunStep {
 }
 
 /**
- * A duration: milliseconds, or a string such as `"30s"`, `"5m"`, `"30 seconds"`, or `"1 day"`. Every host and every
- * option (`step.sleep()`, `timeout`, `retries.delay`, `waitForEvent()`, `start({ delay })`) reads it the same way.
+ * A duration string such as `"30s"`, `"5m"`, `"30 seconds"`, or `"1 day"`. Every host and every option
+ * (`step.sleep()`, `timeout`, `retries.delay`, `waitForEvent()`, `start({ delay })`) reads it the same way. A number
+ * is not a duration.
  */
-export type WorkflowDuration = Duration | number
+export type WorkflowDuration = Duration
 
 /**
  * How the wait between retries grows. `constant` keeps `delay`, `linear` waits `delay * retry`, `exponential` doubles
  * it after each retry.
  */
-export type WorkflowStepBackoff = "constant" | "linear" | "exponential"
+export type WorkflowStepBackoff = RetryBackoff
 
 /** When a step runs again after it throws. The defaults are `{ limit: 3, delay: '10 seconds', backoff: 'exponential' }`. */
-export interface WorkflowStepRetries {
-  backoff?: WorkflowStepBackoff
-  /** How long to wait before the first retry. */
-  delay?: WorkflowDuration
-  /** How many times to run the step again after the first attempt fails. `0` runs it once. */
-  limit?: number
-}
+export type WorkflowStepRetries = Retries
 
 /**
  * The options of `step.do()`. `timeout` is the time limit of one attempt: when it passes, the `signal` of the step
@@ -329,7 +326,7 @@ export interface WorkflowProviderContext<TPayload = unknown> {
   id?: string
   name: string
   payload: TPayload
-  provider: WorkflowDriver
+  driver: WorkflowDriver
   /** @internal The shared store of a Workflow that sets `concurrency`. The Cloudflare and OpenWorkflow runners pass it. */
   slots?: WorkflowConcurrencySlots
   /** Aborts when the run is cancelled. ViteHub passes it on to the `signal` of each step. */
@@ -371,12 +368,12 @@ export interface WorkflowProviderStep {
 
 /** The options of a step with the default retries filled in. */
 export interface ResolvedWorkflowStepOptions {
-  retries: Required<WorkflowStepRetries>
+  retries: ResolvedRetries
   timeout?: WorkflowDuration
 }
 
-/** A duration such as `"30m"`, `"3 days"`, or milliseconds, or a `Date` that the run must not start before. */
-export type WorkflowStartDelay = WorkflowDuration | Date
+/** A duration such as `"30m"` or `"3 days"`, or a `Date` that the run must not start before. */
+export type WorkflowStartDelay = DelayInput
 
 export interface WorkflowStartOptions {
   /** Starts the run later. A `Date` in the past starts it now. */
@@ -401,8 +398,11 @@ export interface WorkflowBatchResult<TRun = WorkflowRun> {
   errors: Array<{ code: WorkflowResultErrorCode, index: number, message: string }>
 }
 
-/** What the host of a Workflow can do. A method that the host cannot run returns `WORKFLOW_OPERATION_UNSUPPORTED`. */
-export interface WorkflowCapabilities {
+/**
+ * What the host of a Workflow can do. A method that the host cannot run returns `WORKFLOW_OPERATION_UNSUPPORTED`, and
+ * `inspectCapabilities()` from `@vite-hub/runtime/capabilities` gives the reason of each `false` flag.
+ */
+export type WorkflowCapabilities = Readonly<{
   /** The backoff kinds of `retries.backoff` that the host runs. */
   backoffs: readonly WorkflowStepBackoff[]
   cancel: boolean
@@ -419,12 +419,15 @@ export interface WorkflowCapabilities {
   pause: boolean
   restart: boolean
   resume: boolean
+  /** The host keeps `retries.maxDelay`, the longest wait between two attempts. */
+  retryMaxDelay: boolean
   sendEvent: boolean
   startBatch: boolean
-}
+}>
 
 /** Codes that the methods of `useWorkflow()` return in the `[error, data]` tuple. Config errors throw instead. */
 export type WorkflowResultErrorCode =
+  | "RUNTIME_DELAY_INVALID"
   | "RUNTIME_DURATION_INVALID"
   | "WORKFLOW_EVENT_INVALID"
   | "WORKFLOW_EVENT_NOT_WAITING"
@@ -433,18 +436,12 @@ export type WorkflowResultErrorCode =
   | "WORKFLOW_PAYLOAD_INVALID"
   | "WORKFLOW_PROVIDER_OPERATION_FAILED"
   | "WORKFLOW_RUN_ID_INVALID"
-  | "WORKFLOW_RUN_ID_UNSUPPORTED"
   | "WORKFLOW_RUN_NOT_FOUND"
-  | "WORKFLOW_START_DELAY_INVALID"
 
 type WorkflowCallResult<T> = Promise<Result<T, WorkflowResultErrorCode>>
 
 /** The options of `list()`. */
-export interface WorkflowListOptions {
-  /** The `cursor` of the previous page. Without it, `list()` starts at the newest run. */
-  cursor?: string
-  /** The most runs in one page: a whole number from 1 to 100. The default is 20. */
-  limit?: number
+export interface WorkflowListOptions extends PageOptions {
   /** Only the runs with this status, as `get()` reports it. */
   status?: Exclude<WorkflowRunStatus, "unknown">
 }
@@ -452,12 +449,8 @@ export interface WorkflowListOptions {
 /** One run in a page of `list()`. `get(id)` reads its payload, result, error and steps. */
 export type WorkflowRunSummary = Pick<WorkflowRun, "completedAt" | "createdAt" | "driver" | "id" | "name" | "startedAt" | "status">
 
-/** One page of `list()`, newest run first. */
-export interface WorkflowRunList {
-  /** Pass it to the next `list()` for older runs. It is not set on the last page. */
-  cursor?: string
-  runs: WorkflowRunSummary[]
-}
+/** One page of `list()`, newest run first. `cursor` reads older runs. It is `null` on the last page. */
+export type WorkflowRunList = Page<WorkflowRunSummary>
 
 /** The client of one Workflow, from `useWorkflow(name)`. Each method returns `[error, data]`. */
 export interface WorkflowClient<TPayload = unknown, TResult = unknown> {

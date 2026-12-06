@@ -471,6 +471,29 @@ describe("vitehub/no-removed-apis", () => {
     })).toEqual(Array(3).fill("VHUB0033"))
   })
 
+  it("reports number durations of the Workflow rename table", async () => {
+    const files = {
+      "server/workflows/onboard/index.ts": lines(
+        "import { defineWorkflow } from \"vite-hub/workflow\"",
+        "export default defineWorkflow({",
+        "  async run(event, step) {",
+        "    await step.sleep(\"cool down\", 1000)",
+        "    await step.sleep(\"later\", 90000)",
+        "    await step.sleep(\"fine\", \"1s\")",
+        "    await step.do(\"send\", { timeout: 30000 }, async () => 1)",
+        "  },",
+        "})",
+      ),
+      "server/utils/other.ts": "export const wait = (step: { sleep: (name: string, ms: number) => void }) => step.sleep(\"x\", 1000)\n",
+    }
+    expect(await codes(noRemovedApis, files)).toEqual(["VHUB0033", "VHUB0033", "VHUB0033"])
+    const result = await runRuleFixture({ rule: noRemovedApis, framework: "vite", files })
+    const text = JSON.stringify(result.diagnostics)
+    expect(text).toContain("Write `\\\"1s\\\"` instead of `1000`")
+    expect(text).toContain("Write `\\\"90s\\\"` instead of `90000`")
+    expect(text).toContain("Write `\\\"30s\\\"` instead of `30000`")
+  })
+
   it("accepts the current Workflow API", async () => {
     expect(await codes(noRemovedApis, {
       "server/workflows/onboard/index.ts": lines(

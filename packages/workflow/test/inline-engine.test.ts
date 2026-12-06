@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import type { StandardSchemaV1, WorkflowDefinition, WorkflowRunStatus, WorkflowStepBackoff } from "../src/index.ts"
 import { defineWorkflow, NonRetryableError, useWorkflow } from "../src/index.ts"
-import { createMemoryWorkflowStep, executeWorkflow, workflowRetryDelay } from "../src/runtime/execute.ts"
+import { retryDelayMs } from "@vite-hub/runtime/grammar"
+import { createMemoryWorkflowStep, executeWorkflow } from "../src/runtime/execute.ts"
 import { resetWorkflowRuntime, setWorkflowRuntimeRegistry } from "../src/runtime/state.ts"
 
 function register(definitions: Record<string, WorkflowDefinition>): void {
@@ -73,7 +74,7 @@ describe("step memo", () => {
       },
     })
     const memo = new Map<string, unknown>()
-    const context = { id: "run-1", name: "memo", payload: undefined, provider: "vercel" as const }
+    const context = { id: "run-1", name: "memo", payload: undefined, driver: "vercel" as const }
 
     expect(await executeWorkflow({ ...context, step: createMemoryWorkflowStep(memo) }, definition)).toEqual([1, 2])
     expect(await executeWorkflow({ ...context, step: createMemoryWorkflowStep(memo) }, definition)).toEqual([1, 2])
@@ -88,12 +89,12 @@ describe("step.do() retries", () => {
     ["linear", [20, 40, 60]],
     ["exponential", [20, 40, 80]],
   ] satisfies Array<[WorkflowStepBackoff, number[]]>)("waits with %s backoff", async (backoff, delays) => {
-    expect(delays.map((_, index) => workflowRetryDelay({ backoff, delay: 20, limit: 3 }, index + 1))).toEqual(delays)
+    expect(delays.map((_, index) => retryDelayMs({ backoff, delayMs: 20, limit: 3 }, index + 1))).toEqual(delays)
     const attempts: Array<{ attempt: number, at: number }> = []
     register({
       flaky: defineWorkflow({
         async run(_event, step) {
-          return await step.do("flaky", { retries: { backoff, delay: 20, limit: 3 } }, ({ attempt }) => {
+          return await step.do("flaky", { retries: { backoff, delay: "20ms", limit: 3 } }, ({ attempt }) => {
             attempts.push({ at: performance.now(), attempt })
             if (attempt <= 3) throw new Error(`Attempt ${attempt} failed.`)
             return "done"
@@ -115,7 +116,7 @@ describe("step.do() retries", () => {
     register({
       slow: defineWorkflow({
         async run(_event, step) {
-          await step.do("slow", { retries: { limit: 0 }, timeout: 20 }, async ({ signal }) => await new Promise((resolve) => {
+          await step.do("slow", { retries: { limit: 0 }, timeout: "20ms" }, async ({ signal }) => await new Promise((resolve) => {
             signal.addEventListener("abort", () => {
               aborted = true
               resolve(undefined)
@@ -137,7 +138,7 @@ describe("step.do() retries", () => {
     register({
       fatal: defineWorkflow({
         async run(_event, step) {
-          await step.do("fatal", { retries: { delay: 1, limit: 3 } }, () => {
+          await step.do("fatal", { retries: { delay: "1ms", limit: 3 } }, () => {
             attempts++
             throw new NonRetryableError("The card was declined.")
           })
@@ -158,7 +159,7 @@ describe("sleep", () => {
       nap: defineWorkflow({
         async run(_event, step) {
           const before = Date.now()
-          await step.sleep("nap", 50)
+          await step.sleep("nap", "50ms")
           return Date.now() - before
         },
       }),
@@ -196,8 +197,8 @@ describe("sleep", () => {
 describe("step.waitForEvent()", () => {
   const approval = defineWorkflow({
     async run(event, step) {
-      await step.sleep("settle", 30)
-      return await step.waitForEvent("approval", { timeout: 300, type: "approved" })
+      await step.sleep("settle", "30ms")
+      return await step.waitForEvent("approval", { timeout: "300ms", type: "approved" })
     },
   })
 
@@ -253,7 +254,7 @@ describe("run control", () => {
     register({
       cancel: defineWorkflow({
         async run(_event, step) {
-          await step.waitForEvent("never", { timeout: 5000 })
+          await step.waitForEvent("never", { timeout: "5s" })
           await step.do("after", after)
         },
       }),
@@ -276,7 +277,7 @@ describe("run control", () => {
       pause: defineWorkflow({
         async run(_event, step) {
           await step.do("a", () => steps.push("a"))
-          await step.sleep("gap", 30)
+          await step.sleep("gap", "30ms")
           await step.do("b", () => steps.push("b"))
           return steps.length
         },

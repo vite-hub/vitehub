@@ -14,10 +14,10 @@ function defineWorkflowOperation<Input, Output>(definition: Omit<OperationDefini
   return defineOperation({ ...definition, cli: { namespace: "workflow", ...definition.cli }, section: "workflows", user: false })
 }
 
-const delay = v.union([v.string(), v.pipe(v.number(), v.minValue(0))])
+const delay = v.string()
 const startItem = v.strictObject({ delay: v.optional(delay), id: v.optional(runId), payload: v.optional(v.unknown()) })
 
-const start = defineWorkflowOperation<{ delay?: number | string, id?: string, payload?: unknown, workflow: string }, WorkflowRunResult>({
+const start = defineWorkflowOperation<{ delay?: string, id?: string, payload?: unknown, workflow: string }, WorkflowRunResult>({
   cli: { positional: ["workflow", "payload"] },
   description: "Start a Workflow run by name. The payload is any JSON value. `id` sets the run id and `delay` starts the run later, such as \"10 minutes\". Hosts that cannot do that fail with WORKFLOW_OPERATION_UNSUPPORTED.",
   input: v.object({ delay: v.optional(delay), id: v.optional(runId), payload: v.optional(v.unknown()), workflow: name }),
@@ -28,7 +28,7 @@ const start = defineWorkflowOperation<{ delay?: number | string, id?: string, pa
   run: async input => (await runtime()).runWorkflowOperation("start", input),
 })
 
-const startBatch = defineWorkflowOperation<{ items: Array<{ delay?: number | string, id?: string, payload?: unknown }>, workflow: string }, WorkflowBatchRunResult>({
+const startBatch = defineWorkflowOperation<{ items: Array<{ delay?: string, id?: string, payload?: unknown }>, workflow: string }, WorkflowBatchRunResult>({
   cli: { command: "start-batch", format: formatBatch, positional: ["workflow", "items"] },
   description: "Start many runs of one Workflow. `items` is a JSON array of `{ payload, id?, delay? }`. An item that fails is listed with its index and the others start.",
   input: v.object({ items: v.pipe(v.array(startItem), v.minLength(1), v.maxLength(100)), workflow: name }),

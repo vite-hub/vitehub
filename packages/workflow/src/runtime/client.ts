@@ -1,11 +1,13 @@
 import { resolveWaitUntil } from "@vite-hub/internal/runtime/cloudflare-env"
 import { randomId } from "@vite-hub/internal/runtime/random"
 import { getViteHubErrorShape, isRuntimeDiagnostic, toResultError } from "@vite-hub/runtime"
+import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
+import { isValidId } from "@vite-hub/runtime/grammar"
 import { getViteHubTestMode } from "@vite-hub/runtime/internal/test-mode"
 
 import { normalizeWorkflowOptions } from "../config.ts"
 import { workflowErrorDiagnostics } from "../error-diagnostics.ts"
-import { createWorkflowError, unsupportedWorkflowOperation } from "../errors.ts"
+import { createWorkflowError } from "../errors.ts"
 
 import { resolveWorkflowStartAt } from "./delay.ts"
 import { getWorkflowCapabilities, getWorkflowRuntimeDriver } from "./drivers.ts"
@@ -21,6 +23,7 @@ import type { ResolvedWorkflowOptions, WorkflowBatchItem, WorkflowBatchResult, W
 import type { WorkflowDriverListOptions, WorkflowDriverStartRequest, WorkflowDriverTarget, WorkflowRuntimeDriver } from "./driver.ts"
 
 const resultErrorCodes: ReadonlySet<string> = new Set<WorkflowResultErrorCode>([
+  "RUNTIME_DELAY_INVALID",
   "RUNTIME_DURATION_INVALID",
   "WORKFLOW_EVENT_INVALID",
   "WORKFLOW_EVENT_NOT_WAITING",
@@ -29,9 +32,7 @@ const resultErrorCodes: ReadonlySet<string> = new Set<WorkflowResultErrorCode>([
   "WORKFLOW_PAYLOAD_INVALID",
   "WORKFLOW_PROVIDER_OPERATION_FAILED",
   "WORKFLOW_RUN_ID_INVALID",
-  "WORKFLOW_RUN_ID_UNSUPPORTED",
   "WORKFLOW_RUN_NOT_FOUND",
-  "WORKFLOW_START_DELAY_INVALID",
 ])
 
 function resultError(diagnostic: Diagnostic<unknown>): ResultError<WorkflowResultErrorCode> {
@@ -45,14 +46,11 @@ function toWorkflowResultError(error: unknown): ResultError<WorkflowResultErrorC
   if (!shape || !resultErrorCodes.has(shape.code)) throw error
   const cause: unknown = error instanceof Error ? error.cause : undefined
   // SAFETY: createWorkflowError gives each of these codes the details of its WorkflowErrorDetails branch.
-  const details = (shape.details ?? {}) as Partial<WorkflowProviderFailure> & { operation: string, provider: string }
+  const details = (shape.details ?? {}) as WorkflowProviderFailure
   if (shape.code === "WORKFLOW_PROVIDER_OPERATION_FAILED") {
     return resultError(workflowErrorDiagnostics.WORKFLOW_PROVIDER_OPERATION_FAILED({ ...details, cause }))
   }
-  if (shape.code === "WORKFLOW_RUN_ID_UNSUPPORTED") {
-    return resultError(workflowErrorDiagnostics.WORKFLOW_RUN_ID_UNSUPPORTED({ ...(details.provider ? { provider: details.provider } : {}), cause }))
-  }
-  return resultError(workflowErrorDiagnostics.WORKFLOW_OPERATION_UNSUPPORTED({ cause, operation: details.operation, provider: details.provider }))
+  throw error
 }
 
 async function toWorkflowResult<T>(run: () => Promise<T>): Promise<Result<T, WorkflowResultErrorCode>> {
@@ -76,9 +74,6 @@ async function loadRequiredWorkflowDefinition(name: string): Promise<WorkflowDef
   throw createWorkflowError({ code: "WORKFLOW_DEFINITION_NOT_FOUND", details: safeWorkflowName(name) ? { name } : undefined })
 }
 
-/** A run id that every host accepts: a letter, a digit, or `_`, then letters, digits, `-`, and `_`, up to 100 characters. */
-const runIdPattern = /^[a-zA-Z0-9_][a-zA-Z0-9_-]{0,99}$/
-
 async function prepareStart(
   driver: WorkflowRuntimeDriver,
   name: string,
@@ -88,12 +83,10 @@ async function prepareStart(
   runtimeEvent: unknown,
 ): Promise<WorkflowDriverStartRequest> {
   const customId = options.id !== undefined
-  if (customId && !driver.capabilities.customId) {
-    throw createWorkflowError({ code: "WORKFLOW_RUN_ID_UNSUPPORTED", details: { ...(safeWorkflowName(name) ? { name } : {}), provider: driver.provider } })
-  }
-  if (customId && (typeof options.id !== "string" || !runIdPattern.test(options.id))) throw workflowErrorDiagnostics.WORKFLOW_RUN_ID_INVALID({ id: String(options.id) })
+  if (customId && !driver.capabilities.customId) throw unsupportedOperation("WORKFLOW", driver.capabilities, "customId")
+  if (customId && !isValidId(options.id)) throw workflowErrorDiagnostics.WORKFLOW_RUN_ID_INVALID({ id: String(options.id) })
   const startAt = resolveWorkflowStartAt(options.delay)
-  if (startAt !== undefined && !driver.capabilities.delay) throw unsupportedWorkflowOperation(driver.provider, "delay")
+  if (startAt !== undefined && !driver.capabilities.delay) throw unsupportedOperation("WORKFLOW", driver.capabilities, "delay")
   return {
     customId,
     definition,
@@ -122,7 +115,7 @@ async function startMany(name: string, items: Array<WorkflowBatchItem<unknown>>)
   const definition = await loadRequiredWorkflowDefinition(name)
   const runtimeEvent = getWorkflowRuntimeEvent()
   const driver = getWorkflowRuntimeDriver(config, name, runtimeEvent, definition)
-  if (!driver.capabilities.startBatch) throw unsupportedWorkflowOperation(driver.provider, "start-batch")
+  if (!driver.capabilities.startBatch) throw unsupportedOperation("WORKFLOW", driver.capabilities, "startBatch")
   const requests: WorkflowDriverStartRequest[] = []
   const errors: WorkflowBatchResult["errors"] = []
   for (const [index, item] of items.entries()) {
