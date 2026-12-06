@@ -50,6 +50,7 @@ export function pageTools(options: { open?: boolean, linked?: boolean } = {}) {
     exit: vi.fn(),
     onOpen: vi.fn(),
     beforeExit: vi.fn(),
+    notice: vi.fn(),
     openTool: vi.fn(async () => false),
     menu: vi.fn((entries: readonly ViteHubPageMenuItem[]) => items.replaceChildren(...entries.map((entry) => {
       const item = Object.assign(document.createElement("button"), { type: "button", textContent: entry.label })

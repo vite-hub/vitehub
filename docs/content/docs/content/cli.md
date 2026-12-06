@@ -150,12 +150,12 @@ The diff compares stored files, so it shows frontmatter keys without a field and
 ## Share
 
 ```txt [Output]
-https://example.com/blog/hello?vitehub=content
+https://example.com/_vitehub/site?kind=preview&section=content&collection=posts&id=blog%2Fhello
 ```
 
-`share` prints the page URL of one document with `?vitehub=content` when its published version is at the same address. For an unpublished draft or one whose URL has changed, it prints a link that opens the document preview through the Console without first loading the public page. The link holds no token and the recipient must have draft read access. See [Draft and Published on the page](/docs/content/preview#draft-and-published-on-the-page). The command needs the same `read-draft` access as the other draft reads, and `--json` prints `{ "url" }`.
+`share` prints a link to the draft of one document: the `/_vitehub/site` route of the app with `kind=preview` and the document. The link holds no token, and it works for a published, unpublished, or moved page. A recipient who is signed in to the Console goes to the draft on its page with no Console page in between, and must have draft read access. See [Draft and Published on the page](/docs/content/preview#draft-and-published-on-the-page). The command needs the same `read-draft` access as the other draft reads, and `--json` prints `{ "url" }`.
 
-The document must exist on the draft, and its collection must have a page `url`. Relative page URLs use `seo.site` or, if unset, the request origin and app base path. Direct Console preview links use the app URL from the request, or `seo.site` when there is no suitable request URL. If the required URL cannot be built, the command fails with [`CONTENT_PAGE_URL_MISSING`](/docs/content/diagnostics/content_page_url_missing). A missing or deleted document fails with `CONTENT_NOT_FOUND`.
+The document must exist on the draft, and its collection must have a page `url`. The link uses the request origin and app base path, or `seo.site` when there is no request. If the app URL cannot be built, the command fails with [`CONTENT_PAGE_URL_MISSING`](/docs/content/diagnostics/content_page_url_missing). A missing or deleted document fails with `CONTENT_NOT_FOUND`.
 
 ## Revisions
 
@@ -203,7 +203,7 @@ Fix them with `vitehub content edit <collection> <id>`, then run the command aga
 
 With `--json`, the error is `CONTENT_INVALID` and `details.documents` lists `{ collection, id, path, issues }`.
 
-The operations call `content.can()` with the user of the call: the person that the Console signed, or no user for the CLI. One exception: under `vite dev` without signed calls (`local` access, or `console: { auth: false }`), the CLI has no user and skips the policy. This applies only to a dev server, which serves only loopback requests (`localhost`, `127.0.0.1`, `[::1]`). A deployed app always applies `authorize`. Publishing does not check edit leases, because it does not change drafts.
+The operations call `content.can()` with the user of the call: the person that the Console signed, or no user for the CLI. One exception: under `vite dev` without signed calls (the default `local` access, or `console: { auth: false }`), the CLI has no user and skips the policy. This applies only to a dev server, which serves only loopback requests (`localhost`, `127.0.0.1`, `[::1]`). A deployed app always applies `authorize`. Publishing does not check edit leases, because it does not change drafts.
 
 ## Schedule
 
