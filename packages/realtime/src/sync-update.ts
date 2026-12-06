@@ -8,7 +8,6 @@ type DeleteSet = ReturnType<typeof Y.decodeUpdate>["ds"]
 interface ResolvedStruct {
   clock: number
   end: number
-  gc: boolean
   parent: SharedType | undefined
   parentSub: string | null
 }
@@ -68,6 +67,18 @@ function storedStruct(document: Y.Doc, id: Y.ID): Struct {
   return structs[Y.findIndexSS(structs, id.clock)]!
 }
 
+function resolvedStruct(entries: readonly ResolvedStruct[], clock: number): ResolvedStruct | undefined {
+  let low = 0
+  let high = entries.length - 1
+  while (low <= high) {
+    const middle = (low + high) >> 1
+    const entry = entries[middle]!
+    if (clock < entry.clock) high = middle - 1
+    else if (clock >= entry.end) low = middle + 1
+    else return entry
+  }
+}
+
 export function planRealtimeSyncUpdate(update: Uint8Array, document: Y.Doc, statusKey: string | undefined): RealtimeSyncPlan | undefined {
   const { store } = document
   if (store.pendingStructs || store.pendingDs) return
@@ -81,16 +92,17 @@ export function planRealtimeSyncUpdate(update: Uint8Array, document: Y.Doc, stat
   const status = statusKey === undefined ? undefined : document.share.get(statusKey)
   const ends = new Map<number, number>()
   const resolved = new Map<number, ResolvedStruct[]>()
+  const formattedClients = new Set<number>()
   let changes = false
 
-  const lookup = (id: Y.ID): Pick<ResolvedStruct, "gc" | "parent" | "parentSub"> | undefined => {
+  const lookup = (id: Y.ID): Pick<ResolvedStruct, "parent" | "parentSub"> | undefined => {
     if (id.clock < Y.getState(store, id.client)) {
       const struct = storedStruct(document, id)
-      if (struct instanceof Y.GC) return { gc: true, parent: undefined, parentSub: null }
+      if (struct instanceof Y.GC) return { parent: undefined, parentSub: null }
       if (!(struct.parent instanceof Y.AbstractType)) return
-      return { gc: false, parent: struct.parent, parentSub: struct.parentSub }
+      return { parent: struct.parent, parentSub: struct.parentSub }
     }
-    return resolved.get(id.client)?.find(entry => entry.clock <= id.clock && id.clock < entry.end)
+    return resolvedStruct(resolved.get(id.client) ?? [], id.clock)
   }
 
   for (const struct of decoded.structs) {
@@ -99,12 +111,13 @@ export function planRealtimeSyncUpdate(update: Uint8Array, document: Y.Doc, stat
     const known = Y.getState(store, client)
     const end = ends.get(client)
     if (end === undefined ? clock > known : clock !== end) return
+    if (clock < known && clock + struct.length > known) return
     ends.set(client, clock + struct.length)
     if (clock + struct.length > known) changes = true
     const entries = resolved.get(client) ?? []
     resolved.set(client, entries)
     if (struct instanceof Y.GC) {
-      entries.push({ clock, end: clock + struct.length, gc: true, parent: undefined, parentSub: null })
+      entries.push({ clock, end: clock + struct.length, parent: undefined, parentSub: null })
       continue
     }
     if (!plainContent(struct.content)) return
@@ -116,7 +129,7 @@ export function planRealtimeSyncUpdate(update: Uint8Array, document: Y.Doc, stat
     if ((struct.origin && !left) || (struct.rightOrigin && !right)) return
     let parent: SharedType | undefined
     let parentSub = struct.parentSub
-    if (left?.gc || right?.gc) parent = undefined
+    if ((left && !left.parent) || (right && !right.parent)) parent = undefined
     else if (typeof struct.parent === "string") {
       if (struct.parent === statusKey) return
       parent = document.share.get(struct.parent)
@@ -130,18 +143,21 @@ export function planRealtimeSyncUpdate(update: Uint8Array, document: Y.Doc, stat
     }
     if (parent) {
       if (parent._item?.deleted || within(parent, status)) return
-      if (formatted(parent) && (parentSub !== null || struct.content instanceof Y.ContentDeleted)) return
+      if (formatted(parent)) {
+        if (parentSub !== null || struct.content instanceof Y.ContentDeleted) return
+        formattedClients.add(client)
+      }
       const current = parentSub === null ? undefined : parent._map.get(parentSub)
       if (current && !current.deleted && !plainContent(current.content)) return
     }
-    entries.push({ clock, end: clock + struct.length, gc: !parent, parent, parentSub })
+    entries.push({ clock, end: clock + struct.length, parent, parentSub })
   }
 
   for (const [client, list] of decoded.ds.clients) {
     const known = Y.getState(store, client)
     const end = Math.max(known, ends.get(client) ?? 0)
     for (const { clock, len } of list) {
-      if (clock >= end || clock + len > end) return
+      if (clock >= end || clock + len > end || (clock + len > known && formattedClients.has(client))) return
       const stop = Math.min(clock + len, known)
       if (clock < stop) {
         const structs = store.clients.get(client)!
@@ -153,9 +169,6 @@ export function planRealtimeSyncUpdate(update: Uint8Array, document: Y.Doc, stat
           if (!plainContent(struct.content) || within(parent, status) || formatted(parent)) return
           changes = true
         }
-      }
-      for (const entry of resolved.get(client) ?? []) {
-        if (entry.end > clock && entry.clock < clock + len && formatted(entry.parent)) return
       }
     }
   }

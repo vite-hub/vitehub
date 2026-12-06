@@ -115,13 +115,36 @@ function differential(seed: number) {
     return client
   }
   const clients = [fresh(), fresh(), fresh()]
+  const undo = clients.map(client => new Y.UndoManager(client.getText("body")))
   const held: Uint8Array[] = []
+  const late = new Map<number, Uint8Array>()
+  const direct = (update: Uint8Array) => {
+    for (const document of [fast, full]) Y.applyUpdate(document, update, "server")
+  }
   const counts = { fast: 0, accepted: 0, quota: 0, status: 0, readOnly: 0, missing: 0 }
   for (let step = 0; step < 600; step++) {
-    if (step % 40 === 39) {
+    const due = late.get(step)
+    if (due) direct(due)
+    if (next(8) === 0) {
+      Y.applyUpdate(server, Y.encodeStateAsUpdate(full))
       const before = Y.encodeStateVector(server)
-      server.getMap("status").set("phase", `step ${step}`)
-      for (const document of [fast, full]) Y.applyUpdate(document, Y.encodeStateAsUpdate(server, before), "server")
+      const text = server.getText("body")
+      const write = next(6)
+      if (write === 0) server.getMap("status").set("phase", `step ${step}`)
+      else if (write === 1) text.insert(next(text.length + 1), word())
+      else if (write === 2 && text.length) text.delete(next(text.length), 1)
+      else if (write === 3) server.getMap("fields").set("nested", new Y.Map())
+      else if (write === 4) server.getText("rich").insert(0, word(), { bold: true })
+      else {
+        const first = Y.encodeStateVector(server)
+        text.insert(0, "a")
+        const second = Y.encodeStateVector(server)
+        text.insert(1, "b")
+        late.set(step + 1 + next(6), Y.encodeStateAsUpdate(server, first))
+        direct(Y.encodeStateAsUpdate(server, second))
+        continue
+      }
+      direct(Y.encodeStateAsUpdate(server, before))
     }
     const index = next(clients.length)
     const client = clients[index]!
@@ -141,6 +164,7 @@ function differential(seed: number) {
     else if (kind === 15 && client.getText("rich").length) client.getText("rich").delete(0, 1)
     else if (kind === 16) client.getMap("fields").set("nested", new Y.Map())
     else if (kind === 17) client.getMap<Y.Map<string>>("fields").get("nested")?.set(`k${next(3)}`, word())
+    else if (kind === 18) undo[index]!.undo()
     else body.insert(body.length, word())
     client.off("update", capture)
     const update = updates.length ? Y.mergeUpdates(updates) : Y.encodeStateAsUpdate(client, Y.encodeStateVector(full))
@@ -149,14 +173,14 @@ function differential(seed: number) {
       continue
     }
     const message = next(4) === 0 && held.length ? encodeSyncUpdate(held.shift()!) : encodeSyncUpdate(update)
-    const options = { maxStateBytes: 2400 + next(5) * 300, readOnly: next(12) === 0, protectStatus: next(10) !== 0 }
+    const options = { maxStateBytes: Y.encodeStateAsUpdate(full).byteLength + next(5) * 200 - 100, readOnly: next(12) === 0, protectStatus: next(10) !== 0 }
     const plan = planRealtimeSyncUpdate(decoding.readVarUint8Array(decoding.createDecoder(message.subarray(2))), fast, options.protectStatus ? "status" : undefined)
     if (plan && !options.readOnly && realtimeStateBytes(fast).bytes + plan.bound <= options.maxStateBytes) counts.fast++
     const expected = outcome(() => applyByCopy(message, full, "peer", options))
     const actual = outcome(() => applyRealtimeSyncMessage(message, fast, "peer", options))
     expect(actual, `step ${step}`).toBe(expected)
     expect(Y.encodeStateAsUpdate(fast)).toEqual(Y.encodeStateAsUpdate(full))
-    expect(realtimeStateBytes(fast).bytes).toBeGreaterThanOrEqual(Y.encodeStateAsUpdate(fast).byteLength)
+    if (!fast.store.pendingStructs && !fast.store.pendingDs) expect(realtimeStateBytes(fast).bytes).toBeGreaterThanOrEqual(Y.encodeStateAsUpdate(fast).byteLength)
     if (expected.startsWith("ok")) counts.accepted++
     else if (expected.includes("room quota") || expected.includes("8 MiB")) counts.quota++
     else if (expected.includes("read-only")) counts.readOnly++
@@ -165,12 +189,41 @@ function differential(seed: number) {
     if (!expected.startsWith("ok") || next(5) === 0) {
       clients[index]!.destroy()
       clients[index] = fresh()
+      undo[index] = new Y.UndoManager(clients[index]!.getText("body"))
     }
   }
   return counts
 }
 
 describe("sync update checks", () => {
+  it("rejects a struct that extends a known status write into another map", () => {
+    const documents = [new Y.Doc(), new Y.Doc()]
+    const seedDocument = new Y.Doc()
+    seedDocument.getMap("fields").set("x", "old")
+    seedDocument.getMap("status").set("phase", "ready")
+    const encoder = encoding.createEncoder()
+    for (const value of [1, 1, seedDocument.clientID, Y.getState(seedDocument.store, seedDocument.clientID) - 1]) encoding.writeVarUint(encoder, value)
+    encoding.writeUint8(encoder, 32 | 8)
+    encoding.writeVarUint(encoder, 1)
+    encoding.writeVarString(encoder, "fields")
+    encoding.writeVarString(encoder, "x")
+    encoding.writeVarUint(encoder, 2)
+    encoding.writeAny(encoder, "a")
+    encoding.writeAny(encoder, "b")
+    encoding.writeVarUint(encoder, 0)
+    const message = encodeSyncUpdate(encoding.toUint8Array(encoder))
+    for (const document of documents) {
+      document.getMap("fields")
+      document.getMap("status")
+      Y.applyUpdate(document, Y.encodeStateAsUpdate(seedDocument))
+    }
+    const [fast, full] = documents as [Y.Doc, Y.Doc]
+    const expected = outcome(() => applyByCopy(message, full, "peer", { maxStateBytes: 4096 }))
+    expect(expected).toContain("status")
+    expect(outcome(() => applyRealtimeSyncMessage(message, fast, "peer", { maxStateBytes: 4096 }))).toBe(expected)
+    expect(fast.getMap("status").toJSON()).toEqual({ phase: "ready" })
+  })
+
   it.each([1, 2, 3])("accept and reject the same updates as a full copy of the document, seed %i", (seed) => {
     const counts = differential(seed)
     expect(counts.quota).toBeGreaterThan(10)
