@@ -834,6 +834,7 @@ class LocalWorkspaceStore implements WorkspaceStore {
   #metaCache: { ino: number, mtimeMs: number, size: number, value: Map<string, unknown> } | undefined
   #fileMetadataRoot: string
   #metaPath: string
+  #legacyMetaMove: Promise<void> | undefined
   #ignoreGit: boolean
   #processLocks: boolean
 
@@ -841,7 +842,7 @@ class LocalWorkspaceStore implements WorkspaceStore {
     this.#ignoreGit = options.ignore === "git"
     this.#processLocks = options.locks === "process"
     this.#fileMetadataRoot = `${root}/.vitehub/file-metadata`
-    this.#metaPath = `${root}.meta.json`
+    this.#metaPath = `${root}/.vitehub/metadata.json`
     provideWorkspaceStoreTarget(this, () => this.#storeTarget())
   }
 
@@ -1241,7 +1242,7 @@ class LocalWorkspaceStore implements WorkspaceStore {
     await this.#assertPathComponents(prefix)
     const normalizedPrefix = normalizeWorkspacePath(prefix)
     const current = normalizedPrefix ? resolveInside(this.root, normalizedPrefix) : this.root
-    const privatePaths = [this.#fileMetadataRoot, this.#metaPath]
+    const privatePaths = [this.#fileMetadataRoot]
     let excluded = this.#ignoreGit ? [...options.exclude ?? [], ...await gitIgnoredWorkspacePaths(this.root)] : options.exclude
     if (this.#ignoreGit) excluded = await gitIgnoredWorkspacePathsForPrefix(this.root, current, excluded ?? [])
     const all = await walk(this.root, current, privatePaths, excluded, options.recursive === true)
@@ -1478,6 +1479,7 @@ class LocalWorkspaceStore implements WorkspaceStore {
   }
 
   async getMeta(key: string): Promise<unknown> {
+    await this.#moveLegacyMeta()
     return structuredClone((await this.#readMeta()).get(key))
   }
 
@@ -1486,6 +1488,7 @@ class LocalWorkspaceStore implements WorkspaceStore {
   }
 
   async #setMetaEntries(entries: Readonly<Record<string, unknown>>): Promise<void> {
+    await this.#moveLegacyMeta()
     await this.#pathLock(this.root, ".vitehub/metadata", async () => {
       const metadata = new Map(await this.#readMeta())
       for (const [key, value] of Object.entries(entries)) metadata.set(key, value)
@@ -1517,6 +1520,31 @@ class LocalWorkspaceStore implements WorkspaceStore {
       createdAt: new Date().toISOString(),
       entries,
     }
+  }
+
+  async #moveLegacyMeta(): Promise<void> {
+    const exists = (path: string) => lstat(path).then(() => true, (error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return false
+      throw error
+    })
+    const legacy = `${this.root}.meta.json`
+    const move = this.#legacyMetaMove ??= (async () => {
+      if (!await exists(legacy)) return
+      await this.#pathLock(this.root, ".vitehub/metadata", async () => {
+        if (!await exists(legacy) || await exists(this.#metaPath)) return
+        await rename(legacy, this.#metaPath).catch(async (error: NodeJS.ErrnoException) => {
+          if (error.code !== "EXDEV") throw error
+          const temp = `${this.#metaPath}.${randomUUID()}.tmp`
+          await copyFile(legacy, temp)
+          await rename(temp, this.#metaPath)
+          await rm(legacy, { force: true })
+        })
+      })
+    })()
+    await move.catch((error: unknown) => {
+      if (this.#legacyMetaMove === move) this.#legacyMetaMove = undefined
+      throw error
+    })
   }
 
   async #readMeta(): Promise<Map<string, unknown>> {

@@ -49,7 +49,7 @@ The Blob + Database Store keeps every committed revision on every ref and has no
 
 Local Stores reject symlinks when they read, write, read file metadata, create directories, or resolve a listing prefix. Directory listings skip symlinks. Removing a leaf symlink removes the link itself. Removal cannot follow a symlink in a parent directory. Empty-directory cleanup keeps symlinks.
 
-A Local Store keeps `getMeta` and `setMeta` values, including Source sync state, in `<root>.meta.json`. This file is next to the root, not inside it. To keep it when the instance is replaced, put the parent directory of the root on the volume. Issue [#6316](https://github.com/vite-hub/vitehub/issues/6316) tracks the move of this file into the root.
+A Local Store keeps `getMeta` and `setMeta` values, including Source sync state, in `<root>/.vitehub/metadata.json`, inside the root. When a Store finds `<root>.meta.json` from an older release and the new file does not exist, it moves that file into the root one time.
 
 To include files from another location, use [Source Bindings](/docs/workspace/configure#source-binding-options). Symlink aliases, including links into `.vitehub` metadata, are not valid Workspace paths.
 
