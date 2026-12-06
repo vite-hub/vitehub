@@ -1403,7 +1403,6 @@ describe("Database Nuxt integration", () => {
       await writeFile(join(rootDir, "lib/schema.mjs"), schemaSource)
       const { hooks, nuxt } = createNuxt({ alias: {}, buildDir, dev: true, rootDir, vite: { plugins: [contributor] } })
       await hubDatabase()(undefined, nuxt)
-      // The alias lives only in the Nitro config, as the runtime loader accepts.
       const nitroConfig = { alias: { "users-alias": join(rootDir, "lib") } }
       return { cleanup: async () => { await callHook(hooks, "close", {}); await rm(rootDir, { force: true, recursive: true }) }, hooks, nitroConfig }
     }
