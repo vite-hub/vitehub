@@ -1,0 +1,178 @@
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { dirname, join, relative, resolve } from "node:path"
+
+import { findDefaultExportCall, objectProperties, scanModule, staticString } from "@vite-hub/internal/build/scan-module"
+import { getDeploymentHost, resolveViteHubProjectRoot, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
+import { discoverDaemons } from "@vite-hub/internal/definition-catalog"
+import { resolveHost } from "@vite-hub/internal/hosting"
+import { relativeDefinitionFile } from "@vite-hub/internal/inspect"
+import { createNitroServerKit } from "@vite-hub/internal/nitro-kit"
+
+import { daemonErrors } from "./errors.ts"
+import { daemonMemoryBytes, defaultDaemonShutdownTimeout } from "./index.ts"
+
+import type { DiscoveredDefinition } from "@vite-hub/internal/definition-catalog"
+import type { ViteHubInspectionContributor } from "@vite-hub/internal/inspect"
+import type { OperationContributions } from "@vite-hub/internal/operations"
+import type { Plugin, UserConfig } from "vite"
+
+export { discoverDaemons }
+
+export const DAEMON_VITE_PLUGIN_NAME = "@vite-hub/daemon/vite"
+
+/** The module specifiers that the generated Nitro plugin imports. `vite-hub` passes its own subpaths. */
+export interface DaemonImports {
+  /** `startDaemons`. */
+  runtime: string
+  /** `daemonOperations`. */
+  operations: string
+  /** `createDatabaseDaemonStore`. */
+  database: string
+  /** The Database registry of the app, with `useDatabase()`. */
+  databases: string
+  /** `useLeases()`. */
+  leases: string
+}
+
+const defaultImports: DaemonImports = {
+  runtime: "@vite-hub/daemon/runtime",
+  operations: "@vite-hub/daemon/operations",
+  database: "@vite-hub/daemon/database",
+  databases: "@vite-hub/database/runtime/registry",
+  leases: "@vite-hub/database",
+}
+
+export interface HubDaemonOptions {
+  /** The app has a ViteHub Database. Daemons keep their records and Leases in its Default Database. */
+  database?: boolean
+  imports?: Partial<DaemonImports>
+}
+
+/** A discovered Daemon with the options that the build reads from its file. */
+export interface DiscoveredDaemon extends DiscoveredDefinition {
+  memory?: string
+  shutdownTimeout?: string
+}
+
+/**
+ * The `memory` and `shutdownTimeout` literals of `defineDaemon()`. `memory` must be a string literal such as `"1GB"`,
+ * because a host can size the Daemon process from it before the app runs.
+ */
+export function readDaemonOptions(source: string, file: string): { memory?: string, shutdownTimeout?: string } {
+  const options = findDefaultExportCall(scanModule(source, file), ["defineDaemon"])?.options
+  if (!options) return {}
+  const read: { memory?: string, shutdownTimeout?: string } = {}
+  for (const property of objectProperties(options)) {
+    if (property.key === "shutdownTimeout") read.shutdownTimeout = staticString(property.value)
+    if (property.key !== "memory") continue
+    const memory = staticString(property.value)
+    if (memory === undefined || daemonMemoryBytes(memory) === undefined) {
+      throw daemonErrors.DAEMON_DEFINITION_INVALID({ message: `The Daemon ${file} sets \`memory\` to a value that the build cannot read. Use a string literal such as "1GB" or "512MB".` })
+    }
+    read.memory = memory
+  }
+  return read
+}
+
+function readDaemons(projectRoot: string, serverDirs: readonly string[] | undefined): DiscoveredDaemon[] {
+  return discoverDaemons({ rootDir: projectRoot, serverDirs }).map(daemon => ({ ...daemon, ...readDaemonOptions(readFileSync(daemon.handler, "utf8"), daemon.handler) }))
+}
+
+/** The generated Nitro plugin that starts the Daemons on each server. */
+export function renderDaemonPlugin(daemons: readonly DiscoveredDefinition[], imports: DaemonImports, database: boolean): string {
+  return [
+    "import { definePlugin } from \"nitro\"",
+    `import { startDaemons } from ${JSON.stringify(imports.runtime)}`,
+    ...database
+      ? [
+          `import { createDatabaseDaemonStore } from ${JSON.stringify(imports.database)}`,
+          `import { useDatabase } from ${JSON.stringify(imports.databases)}`,
+          `import { useLeases } from ${JSON.stringify(imports.leases)}`,
+        ]
+      : [],
+    ...daemons.map((daemon, index) => `import daemon${index} from ${JSON.stringify(daemon.handler)}`),
+    "",
+    "export default definePlugin((nitroApp) => {",
+    "  if (import.meta.prerender) return",
+    "  startDaemons(nitroApp, {",
+    `    daemons: { ${daemons.map((daemon, index) => `${JSON.stringify(daemon.name)}: daemon${index}`).join(", ")} },`,
+    ...database ? ["    database: () => ({ store: createDatabaseDaemonStore(() => useDatabase().db), leases: useLeases() }),"] : [],
+    "  })",
+    "})",
+    "",
+  ].join("\n")
+}
+
+function writeIfChanged(file: string, contents: string): void {
+  if (existsSync(file) && readFileSync(file, "utf8") === contents) return
+  mkdirSync(dirname(file), { recursive: true })
+  writeFileSync(file, contents)
+}
+
+/**
+ * Daemons in a ViteHub app: each `server/daemons/<path>.ts` or `<path>.daemon.ts` that default-exports `defineDaemon()`
+ * runs on one server of the deployment. The plugin writes a Nitro plugin that starts them. The node host runs them.
+ * Other hosts fail the build.
+ */
+export function hubDaemon(options: HubDaemonOptions = {}): Plugin & {
+  vitehub: { operations: OperationContributions, inspect: () => ViteHubInspectionContributor | undefined }
+} {
+  const imports: DaemonImports = { ...defaultImports, ...options.imports }
+  let projectRoot = process.cwd()
+  let serverDirs: readonly string[] | undefined
+  return {
+    name: DAEMON_VITE_PLUGIN_NAME,
+    enforce: "pre",
+    vitehub: {
+      operations: () => discoverDaemons({ rootDir: projectRoot, serverDirs }).length
+        ? [{ export: "daemonOperations", load: async () => (await import(/* @vite-ignore */ import.meta.url.endsWith(".ts") ? "./operations.ts" : "./operations.js")).daemonOperations, module: imports.operations }]
+        : [],
+      inspect: () => {
+        const daemons = readDaemons(projectRoot, serverDirs)
+        return daemons.length
+          ? {
+            definitions: [{
+              kind: "daemon",
+              label: "Daemons",
+              list: () => daemons.map(daemon => ({
+                fields: [
+                  { label: "Shutdown timeout", value: daemon.shutdownTimeout ?? defaultDaemonShutdownTimeout },
+                  ...daemon.memory ? [{ label: "Memory", value: daemon.memory }] : [],
+                ],
+                file: relativeDefinitionFile(projectRoot, daemon.handler),
+                name: daemon.name,
+                source: daemon.source ?? "server-daemons",
+              })),
+            }],
+          }
+          : undefined
+      },
+    },
+    config: {
+      handler(config: UserConfig, env) {
+        const configuredRoot: unknown = Reflect.get(config, VITEHUB_PROJECT_ROOT)
+        projectRoot = typeof configuredRoot === "string" ? resolve(configuredRoot) : resolveViteHubProjectRoot(resolve(config.root ?? process.cwd()))
+        const dirs: unknown = Reflect.get(config, VITEHUB_SERVER_DIRS)
+        serverDirs = Array.isArray(dirs) ? dirs.filter((dir): dir is string => typeof dir === "string") : undefined
+        const daemons = readDaemons(projectRoot, serverDirs)
+        const directory = resolve(projectRoot, ".vitehub/nitro/daemon")
+        if (!daemons.length) {
+          rmSync(directory, { force: true, recursive: true })
+          return
+        }
+        const host = resolveHost({ hosting: getDeploymentHost(config), nitro: Reflect.get(config, "nitro") })
+        if (env.command === "build" && host && host !== "node") {
+          const files = daemons.map(daemon => relative(projectRoot, daemon.handler)).join(", ")
+          throw host === "cloudflare" || host === "vercel"
+            ? daemonErrors.DAEMON_HOST_NOT_YET({ host, files })
+            : daemonErrors.DAEMON_HOST_UNSUPPORTED({ host, files })
+        }
+        const plugin = join(directory, "plugin.mjs")
+        writeIfChanged(plugin, renderDaemonPlugin(daemons, imports, Boolean(options.database)))
+        const kit = createNitroServerKit(Reflect.get(config, "nitro"))
+        kit.addPlugin(plugin)
+        Reflect.set(config, "nitro", kit.config)
+      },
+    },
+  }
+}

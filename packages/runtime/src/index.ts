@@ -64,6 +64,7 @@ export type {
 export {
   createMemoryLeaseStore,
   createSqlLeaseStore,
+  leaseTable,
   type Lease,
   type LeaseAcquireOptions,
   type LeaseErrorCode,

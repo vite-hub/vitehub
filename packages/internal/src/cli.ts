@@ -79,6 +79,8 @@ export type ViteHubCliSpawn = (
 export interface ViteHubCliConsoleRoute {
   authorization: string
   target: string
+  /** The team to act on, by id or slug, from `--team` or `VITEHUB_CONSOLE_TEAM`. */
+  team?: string
 }
 
 export interface ViteHubCliContext extends ViteHubCliStreams {
