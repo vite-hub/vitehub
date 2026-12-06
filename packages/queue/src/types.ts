@@ -310,7 +310,7 @@ export type QueueHandler<TPayload = unknown, TResult = unknown> = (job: QueueJob
 /** How the wait between retries grows: `exponential` doubles it after each retry, `constant` keeps it. */
 export type QueueRetryBackoff = "constant" | "exponential"
 
-/** When a failed job runs again. The defaults are `{ limit: 3, delay: '10 seconds', backoff: 'exponential' }`. */
+/** When a failed job runs again. The defaults are `{ limit: 3, delay: '10 seconds', backoff: 'exponential' }`, with no `maxDelay`. */
 export interface QueueRetries {
   backoff?: QueueRetryBackoff
   /** How long to wait before the first retry, such as `"30s"`. A wait is never longer than 12 hours. */
@@ -320,6 +320,11 @@ export interface QueueRetries {
    * write it as a number literal, because the build reads it from the file to set the consumer's `max_retries`.
    */
   limit?: number
+  /**
+   * The longest default wait between two attempts, such as `"5m"`. Cloudflare and Vercel round this cap down to whole
+   * seconds. A default wait is never longer than 12 hours, or 1 hour on Vercel.
+   */
+  maxDelay?: Duration
 }
 
 /** Options of `defineQueue()`, next to `handler`. */

@@ -15,6 +15,7 @@ interface CDPSocket extends EventTarget {
 }
 
 export interface CDPClient {
+  readonly engine?: "kitesurf"
   /** The page target that the connection names, such as the page that `cdpBrowser()` opened for this session. */
   readonly preferredTargetId?: string
   on(method: string, listener: (params: unknown, sessionId?: string) => void): () => void
@@ -123,10 +124,8 @@ async function cloudflareSocket(
 async function localSocket(
   connection: Extract<PlaywrightBrowserConnection, { kind: "cdp" }>,
 ): Promise<CDPSocket> {
-  if (connection.headers && Object.keys(connection.headers).length > 0) {
-    throw browserProviderError("cdp", "connect with authenticated WebSocket headers")
-  }
-  const socket = new WebSocket(connection.endpoint)
+  // SAFETY: Node's WebSocket takes request headers in an options object, which the DOM type does not list.
+  const socket = new (WebSocket as unknown as new (url: string, options?: { headers?: Record<string, string> }) => WebSocket)(connection.endpoint, connection.headers ? { headers: connection.headers } : undefined)
   await new Promise<void>((resolve, reject) => {
     let setupTimer: ReturnType<typeof setTimeout> | undefined
     let settled = false
@@ -221,6 +220,7 @@ export function cdp(options: CDPControllerOptions = {}): BrowserController<CDPCl
 
       return {
         client: {
+          ...(connection.kind === "cloudflare-binding" && connection.engine === "kitesurf" ? { engine: connection.engine } : {}),
           ...(connection.preferredTargetId ? { preferredTargetId: connection.preferredTargetId } : {}),
           on(method, listener) {
             const methodListeners = listeners.get(method) ?? new Set()
