@@ -637,7 +637,7 @@ describe.skipIf(!url)("postgres Queue provider", () => {
       await consumer.start()
       await until(() => consumer.status(), status => status.queues.jobs?.pending === 0 && status.queues.jobs.running === 0)
       expect((await consumer.status()).queues.jobs).toEqual({ dead: 105, pending: 0, running: 0 })
-      expect(await consumer.job(ids[0]!)).toMatchObject({ payload: 0, state: "dead" })
+      expect(await consumer.job(ids[0]!)).toMatchObject({ error: { code: "QUEUE_OPERATION_UNSUPPORTED" }, payload: 0, state: "dead" })
       expect(await consumer.clear({ state: "dead" })).toBe(105)
     }
     finally {
