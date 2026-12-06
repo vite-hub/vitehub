@@ -32,4 +32,12 @@ export const queueRenames: readonly RenameRow[] = [
   { kind: "removed-export", module: "queue", name: "QueueClient", fix: "Use `QueueHandle`, the type of `useQueue(name)`. `QueueEnqueueOptions` types the options of `send()`." },
   { kind: "removed-export", module: "queue", name: "QueueDriverOptions", fix: "Use `QueueHandle`, the type of `useQueue(name)`. `QueueEnqueueOptions` types the options of `send()`." },
   { kind: "removed-export", module: "queue", name: "ResolvedLocalQueueOptions", fix: "Use `QueueHandle`, the type of `useQueue(name)`. `QueueEnqueueOptions` types the options of `send()`." },
+  { kind: "renamed-option", module: "queue", call: "defineQueue", from: "handler", to: "run" },
+  { kind: "number-duration", module: "queue", call: "job.retry", argument: 0, option: "delay", unit: "s" },
+  { kind: "number-duration", module: "queue", call: "queue.send", argument: 1, option: "delay", unit: "s" },
+  { kind: "number-duration", module: "queue", call: "queue.send", argument: 1, option: "retention", unit: "s" },
+  { kind: "number-duration", module: "queue", call: "queue.sendBatch", argument: 1, option: "delay", unit: "s" },
+  { kind: "number-duration", module: "queue", call: "queue.sendBatch", argument: 1, option: "retention", unit: "s" },
+  { kind: "number-duration", module: "queue", call: "queue.defer", argument: 1, option: "delay", unit: "s" },
+  { kind: "number-duration", module: "queue", call: "queue.defer", argument: 1, option: "retention", unit: "s" },
 ]

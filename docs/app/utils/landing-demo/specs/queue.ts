@@ -12,7 +12,7 @@ const spec: QueueSpec = {
     },
     {
       "path": "server/queues/welcome-email.ts",
-      "code": "import { defineQueue } from 'vite-hub/queue'\n\n// The file name is the queue name.\n// This runs later, after the route replies.\nexport default defineQueue<{ email: string }>({\n  handler: async ({ payload, attempts }) => {\n    // Send the email here\n    console.log(payload.email, attempts)\n  },\n})"
+      "code": "import { defineQueue } from 'vite-hub/queue'\n\n// The file name is the queue name.\n// This runs later, after the route replies.\nexport default defineQueue<{ email: string }>({\n  run: async ({ payload, attempts }) => {\n    // Send the email here\n    console.log(payload.email, attempts)\n  },\n})"
     },
     {
       "path": "server/api/reminder.post.ts",
@@ -32,7 +32,7 @@ const spec: QueueSpec = {
       "path": "server/queues/welcome-email.ts",
       "lines": [
         "export default defineQueue<{ email: string }>({",
-        "  handler: async ({ payload, attempts }) => {",
+        "  run: async ({ payload, attempts }) => {",
         "    console.log(payload.email, attempts)",
         "  },",
         "})"

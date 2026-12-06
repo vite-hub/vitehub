@@ -20,7 +20,7 @@ icon: i-lucide-circle-alert
 import { defineQueue } from 'vite-hub/queue'
 
 export default defineQueue<{ email: string }>({
-  handler: async ({ payload }) => {
+  run: async ({ payload }) => {
     console.log(`Welcome ${payload.email}`)
   },
 })
@@ -42,9 +42,9 @@ export default defineEventHandler(async (event) => {
 })
 ```
 
-`error.code` is typed as the codes that the method can return. `useQueue(name).send()` can return `QUEUE_OPERATION_UNSUPPORTED`, `QUEUE_PROVIDER_FAILED`, `QUEUE_PROVIDER_INVALID_RESPONSE`, [`QUEUE_TRANSACTION_DATABASE_MISMATCH`](/docs/queue/diagnostics/queue_transaction_database_mismatch), `QUEUE_UNSUPPORTED_OPTION`, or [`RUNTIME_DURATION_INVALID`](/docs/runtime/diagnostics/runtime_duration_invalid). A Cloudflare `send()` never returns `QUEUE_PROVIDER_INVALID_RESPONSE`, and only the postgres provider returns `QUEUE_TRANSACTION_DATABASE_MISMATCH`.
+`error.code` is typed as the codes that the method can return. `useQueue(name).send()` can return `QUEUE_OPERATION_UNSUPPORTED`, `QUEUE_PAYLOAD_INVALID`, `QUEUE_PROVIDER_FAILED`, `QUEUE_PROVIDER_INVALID_RESPONSE`, [`QUEUE_TRANSACTION_DATABASE_MISMATCH`](/docs/queue/diagnostics/queue_transaction_database_mismatch), `QUEUE_UNSUPPORTED_OPTION`, [`RUNTIME_DELAY_INVALID`](/docs/runtime/diagnostics/runtime_delay_invalid), or [`RUNTIME_DURATION_INVALID`](/docs/runtime/diagnostics/runtime_duration_invalid). A Cloudflare `send()` never returns `QUEUE_PROVIDER_INVALID_RESPONSE`, and only the postgres provider returns `QUEUE_TRANSACTION_DATABASE_MISMATCH`.
 
-An invalid `delay` or an invalid value for supported `retention` returns `RUNTIME_DURATION_INVALID`. If the driver does not support `retention`, it returns `QUEUE_OPERATION_UNSUPPORTED` instead. See [Queue enqueue options](/docs/queue/server-api#queue-enqueue-options) for accepted values.
+A number, an invalid `delay`, or an invalid value for supported `retention` returns `RUNTIME_DURATION_INVALID`. An invalid `Date` returns `RUNTIME_DELAY_INVALID`. If the driver does not support `retention`, it returns `QUEUE_OPERATION_UNSUPPORTED` instead. See [Queue enqueue options](/docs/queue/server-api#queue-enqueue-options) for accepted values.
 
 `JSON.stringify(error)` keeps only `name`, `code`, `why`, `fix`, and `docs`. It drops `cause` and `stack`, because provider errors can hold credentials or private data. Log `cause` only on the server.
 
@@ -73,6 +73,10 @@ new ViteHubError('WELCOME_EMAIL_REJECTED', 'Welcome email was rejected.', {
 ```
 
 ## Runtime errors
+
+### QUEUE_PAYLOAD_INVALID
+
+The payload does not match the `schema` of the Queue Definition. `error.data` has `queue` and `issues`, the paths that failed. ViteHub sends nothing. Fix the payload, or change the `schema`.
 
 ### QUEUE_PROVIDER_FAILED
 
@@ -180,7 +184,7 @@ In `vitehub()`, set `queue: true` for the default driver, `queue: { driver: 'clo
 
 ### QUEUE_INVALID_DEFINITION
 
-`defineQueue()` did not receive one object with a `handler` function, or the object has an option that Queue does not know. The former `defineQueue(handler, options)` form fails with this code too. Move it to `defineQueue({ handler, ...options })`.
+`defineQueue()` did not receive one object with a `run` function, or the object has an option that Queue does not know. The former `defineQueue(handler, options)` form and the former `handler` key fail with this code too. Move the function to `defineQueue({ run, ...options })`. A `schema` that is not a Standard Schema fails with this code as well.
 
 ### QUEUE_INVALID_NAME
 

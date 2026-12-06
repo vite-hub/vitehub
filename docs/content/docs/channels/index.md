@@ -35,7 +35,7 @@ import type { StripeEvent } from 'vite-hub/channels/adapters'
 import { defineQueue } from 'vite-hub/queue'
 
 export default defineQueue<StripeEvent>({
-  handler: async ({ payload }) => {
+  run: async ({ payload }) => {
     // Fulfil the order of payload.data.object
     console.log('fulfil', payload.data.object.id)
   },

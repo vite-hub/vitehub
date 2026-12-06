@@ -1055,7 +1055,7 @@ export function hubSource(options: SourceVitePluginOptions = {}): Plugin & {
           `import { prewarmContentPage } from ${JSON.stringify(options.contentImportBase ?? "@vite-hub/content")}`,
           `import content from ${JSON.stringify(toRuntimeModuleSpecifier(file))}`,
           "",
-          "export default defineQueue({ handler: job => prewarmContentPage(content, job.payload) })",
+          "export default defineQueue({ run: job => prewarmContentPage(content, job.payload) })",
           "",
         ].join("\n"))
         return [{ name: contentPrewarmQueue, definition: { module }, reason: "Prewarms the pages that a GitHub push changed, for the `github()` Sources of `server/content.ts`." }]

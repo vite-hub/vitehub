@@ -62,10 +62,10 @@ it("finalizes a nightly run when Workflow start attempts are exhausted", async (
   startReview.mockRejectedValue(error)
   const job = { id: "message", payload: { runId: "run-late" } }
 
-  await expect(reviewQueue.handler({ ...job, attempts: 3 })).rejects.toThrow(error)
+  await expect(reviewQueue.run({ ...job, attempts: 3 })).rejects.toThrow(error)
   expect(digest).not.toHaveBeenCalled()
 
-  await expect(reviewQueue.handler({ ...job, attempts: 4 })).resolves.toBeUndefined()
+  await expect(reviewQueue.run({ ...job, attempts: 4 })).resolves.toBeUndefined()
   expect(digest).toHaveBeenCalledExactlyOnceWith({ runId: "run-late", failure: { step: "checkout", detail: "Workflow unavailable" } })
 })
 

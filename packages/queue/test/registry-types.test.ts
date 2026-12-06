@@ -14,14 +14,14 @@ it.each(["@vite-hub/queue", "vite-hub/queue"])("checks %s dispatch through gener
     const handler = join(root, "welcome.queue.ts")
     await writeFile(handler, [
       `import { defineQueue } from ${JSON.stringify(importBase)}`,
-      'export default defineQueue<{ email: string }>({ handler: ({ payload }) => payload.email })',
+      'export default defineQueue<{ email: string }>({ run: ({ payload }) => payload.email })',
     ].join("\n"))
     await writeQueueTypes(root, [{ handler, name: "welcome" }], importBase)
     const consumer = join(root, "consumer.ts")
     await writeFile(consumer, [
       `import { useQueue } from ${JSON.stringify(importBase)}`,
       'const [error, result] = await useQueue("welcome").send({ email: "ada@example.test" }, { delay: "5s" })',
-      'if (error) error.code satisfies "QUEUE_OPERATION_UNSUPPORTED" | "QUEUE_PROVIDER_FAILED" | "QUEUE_PROVIDER_INVALID_RESPONSE" | "QUEUE_TRANSACTION_DATABASE_MISMATCH" | "QUEUE_UNSUPPORTED_OPTION" | "RUNTIME_DURATION_INVALID"',
+      'if (error) error.code satisfies "QUEUE_OPERATION_UNSUPPORTED" | "QUEUE_PAYLOAD_INVALID" | "QUEUE_PROVIDER_FAILED" | "QUEUE_PROVIDER_INVALID_RESPONSE" | "QUEUE_TRANSACTION_DATABASE_MISMATCH" | "QUEUE_UNSUPPORTED_OPTION" | "RUNTIME_DELAY_INVALID" | "RUNTIME_DURATION_INVALID"',
       'else result.status satisfies "queued"',
       'const queue = useQueue("welcome")',
       'await queue.send({ email: "ada@example.test" })',

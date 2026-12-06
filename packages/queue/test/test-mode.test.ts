@@ -15,7 +15,7 @@ beforeEach(async () => {
   await mode.reset()
   vi.clearAllMocks()
   setQueueRuntimeConfig({ driver: "local" }, createClient)
-  setQueueRuntimeRegistry({ welcome: async () => ({ handler }), digest: async () => ({ handler }) })
+  setQueueRuntimeRegistry({ welcome: async () => ({ run: handler }), digest: async () => ({ run: handler }) })
 })
 
 afterAll(async () => {
@@ -119,7 +119,7 @@ it.each<QueueDriver>(["local", "vercel"])("deduplicates %s sends and batches by 
 it.each<[QueueDriver, Omit<QueueEnqueueOptions, "transaction">]>([
   ["cloudflare", { idempotencyKey: "key" }],
   ["cloudflare", { region: "iad1" }],
-  ["cloudflare", { retention: 60 }],
+  ["cloudflare", { retention: "60s" }],
   ["vercel", { contentType: "json" }],
   ["local", { region: "iad1" }],
 ])("preserves %s option validation in sends and batches (%j)", async (provider, options) => {
@@ -146,7 +146,7 @@ it("reports a deferred validation failure through the host task and dispatch-err
   const onDispatchError = vi.fn()
   const log = vi.spyOn(console, "error").mockImplementation(() => {})
   setQueueRuntimeConfig({ driver: "cloudflare" })
-  setQueueRuntimeRegistry({ welcome: async () => ({ handler, onDispatchError }) })
+  setQueueRuntimeRegistry({ welcome: async () => ({ run: handler, onDispatchError }) })
   setQueueRuntimeEventDefaults({ waitUntil: (promise: Promise<unknown>) => pending.push(promise) })
   try {
     namedQueueHandle("welcome").defer({}, { region: "iad1" })

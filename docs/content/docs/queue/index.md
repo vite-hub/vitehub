@@ -34,7 +34,7 @@ import { defineQueue } from 'vite-hub/queue'
 // The file name is the queue name.
 // This runs later, after the route replies.
 export default defineQueue<{ email: string }>({
-  handler: async ({ payload, attempts }) => {
+  run: async ({ payload, attempts }) => {
     // Send the email here
     console.log(payload.email, attempts)
   },

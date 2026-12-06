@@ -14,7 +14,12 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
     },
     QUEUE_JOB_TIMEOUT: {
       why: ({ queue, timeout }: { queue: string, timeout: string }) => `A "${queue}" job ran longer than its timeout of ${timeout}. ViteHub aborted the job's signal and failed this attempt.`,
-      fix: "Make the handler finish sooner, or set a longer `timeout` in `defineQueue()`. Pass `job.signal` to `fetch()` and other calls, so they stop when the attempt times out. A handler that ignores the signal keeps running and can overlap the retry.",
+      fix: "Make `run` finish sooner, or set a longer `timeout` in `defineQueue()`. Pass `job.signal` to `fetch()` and other calls, so they stop when the attempt times out. A `run` that ignores the signal keeps running and can overlap the retry.",
+    },
+    QUEUE_PAYLOAD_INVALID: {
+      why: ({ issues, queue }: { issues: string, queue: string }) => `The payload of a "${queue}" job does not match the \`schema\` of its Queue Definition: ${issues}. ViteHub sent nothing.`,
+      fix: "Send a payload that the `schema` of `defineQueue()` accepts. `error.data.issues` lists each problem with its path.",
+      data: ({ paths, queue }: { issues: string, paths: Array<{ message: string, path: string }>, queue: string }) => ({ issues: paths, queue }),
     },
     QUEUE_PROVIDER_FAILED: {
       why: ({ operation, provider }: { operation: QueueProviderOperation, provider: QueueDriver }) => `The ${provider} queue provider failed during ${operation}.`,
@@ -184,7 +189,7 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
     },
     QUEUE_BUILD_OPTIONS_UNREADABLE: {
       why: ({ where }: { where: string }) => `${where}: The build cannot read the Queue options. It reads \`concurrency\`, \`maxBatchSize\`, and \`retries.limit\` from the object of \`export default defineQueue({ ... })\` to configure the Cloudflare consumer and the Vercel trigger, so that object cannot be a variable or use a spread or a computed key.`,
-      fix: "Write the options directly in the object of `export default defineQueue({ ... })`, such as `export default defineQueue({ concurrency: 2, retries: { limit: 5 }, handler })`, without a variable, a spread, or a computed key.",
+      fix: "Write the options directly in the object of `export default defineQueue({ ... })`, such as `export default defineQueue({ concurrency: 2, retries: { limit: 5 }, run })`, without a variable, a spread, or a computed key.",
     },
     QUEUE_CONCURRENCY_INVALID: {
       why: ({ where }: { where: string }) => `${where}: \`concurrency\` must be a whole number of 1 or more, written as a number in \`export default defineQueue({ ... })\`. The build reads it from the file to limit the queue on Cloudflare and Vercel.`,
@@ -212,7 +217,7 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
     },
     QUEUE_INVALID_DEFINITION: {
       why: ({ reason }: { reason: string }) => reason,
-      fix: "Pass one object with a `handler` function and the options next to it, for example `defineQueue({ handler: async ({ payload }) => { ... }, concurrency: 2 })`.",
+      fix: "Pass one object with a `run` function and the options next to it, for example `defineQueue({ run: async ({ payload }) => { ... }, concurrency: 2 })`.",
     },
     QUEUE_INVALID_DRIVER: {
       why: ({ driver }: { driver: string }) => `\`queue.driver\` "${driver}" is not a Queue driver.`,

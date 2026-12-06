@@ -1,4 +1,5 @@
 import { getCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
+import { standardIssuePath } from "@vite-hub/internal/standard-schema"
 import { defer } from "@vite-hub/runtime/defer"
 import { getViteHubTestMode } from "@vite-hub/runtime/internal/test-mode"
 
@@ -12,6 +13,9 @@ import { getVercelQueueTopicName } from "../integrations/vercel.ts"
 import { createTestQueueClient } from "./test-client.ts"
 import { getOrCreateQueueClient, getQueueRuntimeClientFactory, getQueueRuntimeConfig, getQueueRuntimeEvent, loadQueueDefinition, runWithQueueRuntimeEvent } from "../internal/runtime/state.ts"
 
+import { toResultError } from "@vite-hub/runtime"
+
+import type { StandardSchemaV1 } from "@standard-schema/spec"
 import type { Result } from "@vite-hub/runtime"
 import type { QueueCapabilities } from "../capabilities.ts"
 import type { CloudflareQueueClient, CloudflareQueueDriverOptions, LocalQueueDriverOptions, PostgresQueueDriverOptions, QueueClient, QueueDeferOptions, QueueDriver, QueueEnqueueOptions, QueueErrorCode, QueueHandle, QueueName, QueuePayload, QueueSendBatchItem, QueueSendBatchOptions, QueueSendResult, VercelQueueDriverOptions } from "../types.ts"
@@ -121,17 +125,39 @@ async function loadQueueClientForSend(name: string): Promise<Result<QueueClient,
   }
 }
 
-/** Sends one job to the Queue of `name`, for code that holds a name that is not typed, such as the CLI. */
+async function validateQueuePayload(name: string, schema: StandardSchemaV1 | undefined, payload: unknown): Promise<Result<unknown, "QUEUE_PAYLOAD_INVALID">> {
+  if (!schema) return [undefined, payload]
+  const result = await schema["~standard"].validate(payload)
+  if (!result.issues) return [undefined, result.value]
+  const paths = result.issues.map(issue => ({ message: issue.message, path: standardIssuePath(issue).join(".") }))
+  const issues = paths.map(({ message, path }) => path ? `${path}: ${message}` : message).join("; ")
+  return [toResultError(queueErrorDiagnostics.QUEUE_PAYLOAD_INVALID({ issues, paths, queue: name })), undefined]
+}
+
+/**
+ * Sends one job to the Queue of `name`, for code that holds a name that is not typed, such as the CLI. The `schema`
+ * of the Queue Definition checks the payload first.
+ */
 export async function sendToNamedQueue(name: string, payload: unknown, options?: QueueEnqueueOptions): Promise<Result<QueueSendResult, QueueErrorCode>> {
   const [error, queue] = await loadQueueClientForSend(name)
   if (error) return [error, undefined]
-  return await queue.send(payload, options)
+  const [invalid, value] = await validateQueuePayload(name, (await loadNamedQueueDefinition(name))?.schema, payload)
+  if (invalid) return [invalid, undefined]
+  return await queue.send(value, options)
 }
 
 async function sendBatchToNamedQueue(name: string, items: QueueSendBatchItem[], options?: QueueSendBatchOptions): Promise<Result<QueueSendResult[], QueueErrorCode>> {
   const [error, queue] = await loadQueueClientForSend(name)
   if (error) return [error, undefined]
-  return await queue.sendBatch(items, options)
+  const schema = (await loadNamedQueueDefinition(name))?.schema
+  if (!schema || !Array.isArray(items)) return await queue.sendBatch(items, options)
+  const checked: QueueSendBatchItem[] = []
+  for (const item of items) {
+    const [invalid, body] = await validateQueuePayload(name, schema, item.body)
+    if (invalid) return [invalid, undefined]
+    checked.push({ ...item, body })
+  }
+  return await queue.sendBatch(checked, options)
 }
 
 interface ActiveQueueRules {

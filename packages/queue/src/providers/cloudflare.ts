@@ -9,7 +9,7 @@ import { checkQueueHandlerResponse } from "../internal/handler-response.ts"
 import { queueRetryPolicy } from "../internal/retries.ts"
 import { QueueRetryLater } from "../internal/retry-later.ts"
 
-import { parseDuration } from "@vite-hub/runtime"
+import { parseDelay } from "@vite-hub/runtime"
 
 import type { Result } from "@vite-hub/runtime"
 import type { QueueRetryPolicy } from "../internal/retries.ts"
@@ -23,7 +23,7 @@ interface CloudflareSendOptions {
 
 const cloudflareBindingName = /^[A-Z_]\w{0,127}$/i
 
-function toSendOptions(options: QueueEnqueueOptions = {}): Result<CloudflareSendOptions, "QUEUE_OPERATION_UNSUPPORTED" | "QUEUE_UNSUPPORTED_OPTION" | "RUNTIME_DURATION_INVALID"> {
+function toSendOptions(options: QueueEnqueueOptions = {}): Result<CloudflareSendOptions, "QUEUE_OPERATION_UNSUPPORTED" | "QUEUE_UNSUPPORTED_OPTION" | "RUNTIME_DELAY_INVALID" | "RUNTIME_DURATION_INVALID"> {
   const error = queueUnsupportedOptionsError(options, "cloudflare", queueCapabilities("cloudflare"))
   if (error) return [error, undefined]
   const [timeError, times] = readQueueTimes(options, "ceil")
@@ -44,7 +44,7 @@ function resolveAction(action: CloudflareQueueBatchErrorAction | void, message: 
     const removed = queueRemovedOptionsError("cloudflare", action.retry)
     if (removed) throw removed
     const delay = action.retry?.delay
-    message.retry(delay === undefined ? undefined : { delaySeconds: Math.ceil(parseDuration(delay, "delay", undefined, "s") / 1000) })
+    message.retry(delay === undefined ? undefined : { delaySeconds: Math.ceil(parseDelay(delay, { legacyUnit: "s", option: "delay" }) / 1000) })
     return
   }
 

@@ -1,4 +1,7 @@
+import * as v from "valibot"
 import { afterEach, expect, it, vi } from "vitest"
+
+import { queueCapabilities } from "../src/capabilities.ts"
 
 import { defineQueue } from "../src/definition.ts"
 import { normalizeQueueEnqueueInput } from "../src/enqueue.ts"
@@ -8,7 +11,7 @@ import { createPostgresQueueClient, createPostgresQueueEngine, type PostgresQueu
 import { createVercelQueueClient } from "../src/providers/vercel.ts"
 import { namedQueueHandle } from "../src/runtime/client.ts"
 import { setQueueRuntimeConfig, setQueueRuntimeRegistry } from "../src/internal/runtime/state.ts"
-import type { QueueEnqueueOptions, QueueTransaction } from "../src/types.ts"
+import type { QueueDefinition, QueueEnqueueOptions, QueueTransaction } from "../src/types.ts"
 
 afterEach(() => {
   setQueueRuntimeConfig(undefined)
@@ -62,7 +65,7 @@ it.each(["cloudflare", "vercel"] as const)("preserves business option names thro
         },
       })
   setQueueRuntimeConfig({ driver: provider }, async () => client)
-  setQueueRuntimeRegistry({ audit: async () => defineQueue({ handler: () => {} }) })
+  setQueueRuntimeRegistry({ audit: async () => defineQueue({ run: () => {} }) })
 
   const payloads = [
     { payload: "event" },
@@ -159,11 +162,51 @@ it("reports a deferred send with a transaction to onDispatchError and sends noth
   const send = vi.fn(async () => ({ messageId: "provider-id" }))
   const onDispatchError = vi.fn()
   setQueueRuntimeConfig({ driver: "vercel" }, async () => createVercelQueueClient({ driver: "vercel", topic: "audit", client: { send, handleCallback: vi.fn() } }))
-  setQueueRuntimeRegistry({ audit: async () => defineQueue({ handler: () => {}, onDispatchError }) })
+  setQueueRuntimeRegistry({ audit: async () => defineQueue({ run: () => {}, onDispatchError }) })
   vi.spyOn(console, "error").mockImplementation(() => {})
 
   const audit = namedQueueHandle("audit")
   Reflect.apply(audit.defer, audit, ["event", { transaction }])
   await vi.waitFor(() => expect(onDispatchError).toHaveBeenCalledWith(expect.objectContaining({ code: "QUEUE_OPERATION_UNSUPPORTED" }), { name: "audit" }))
   expect(send).not.toHaveBeenCalled()
+})
+
+it("checks the payload with the schema of the Queue Definition and sends nothing when it fails", async () => {
+  const send = vi.fn(async () => ({ messageId: "provider-id" }))
+  const sendBatch = vi.fn(async () => [{ messageId: "provider-id", status: "sent" as const }])
+  setQueueRuntimeConfig({ driver: "vercel" }, async () => createVercelQueueClient({ driver: "vercel", topic: "audit", client: { send, sendBatch, handleCallback: vi.fn() } }))
+  const audit = defineQueue({ schema: v.object({ email: v.pipe(v.string(), v.trim()) }), run: () => {} })
+  setQueueRuntimeRegistry({ audit: async () => audit as QueueDefinition })
+
+  const handle = namedQueueHandle("audit")
+  const [invalid] = await handle.send({ email: 1 })
+  expect(invalid).toMatchObject({ code: "QUEUE_PAYLOAD_INVALID", data: { issues: [{ path: "email" }], queue: "audit" } })
+  const [invalidBatch] = await handle.sendBatch([{ body: { email: "ada@example.com" } }, { body: {} }])
+  expect(invalidBatch).toMatchObject({ code: "QUEUE_PAYLOAD_INVALID" })
+  expect(send).not.toHaveBeenCalled()
+  expect(sendBatch).not.toHaveBeenCalled()
+
+  expect((await handle.send({ email: " ada@example.com " }))[0]).toBeUndefined()
+  expect(send).toHaveBeenCalledWith("audit", { email: "ada@example.com" }, expect.anything())
+})
+
+it("sends with a Date delay as the seconds until that time", async () => {
+  vi.useFakeTimers({ now: 0, toFake: ["Date"] })
+  try {
+    const send = vi.fn(async () => undefined)
+    const client = createCloudflareQueueClient({ driver: "cloudflare", binding: { send, sendBatch: vi.fn() } })
+    expect((await client.send("event", { delay: new Date(90_000) }))[0]).toBeUndefined()
+    expect(send).toHaveBeenCalledWith("event", expect.objectContaining({ delaySeconds: 90 }))
+    expect((await client.send("event", { delay: new Date(Number.NaN) }))[0]).toMatchObject({ code: "RUNTIME_DELAY_INVALID" })
+  }
+  finally {
+    vi.useRealTimers()
+  }
+})
+
+it("tells the longest delay of each driver", () => {
+  expect(queueCapabilities("cloudflare").delay).toEqual({ max: "24h" })
+  expect(queueCapabilities("vercel").delay).toEqual({ max: "7d" })
+  expect(queueCapabilities("local").delay).toEqual({ max: false })
+  expect(queueCapabilities("postgres").delay).toEqual({ max: false })
 })

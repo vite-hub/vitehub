@@ -14,7 +14,7 @@ const config = { driver: "postgres" } as const
 
 setQueueRuntimeRegistry({
   [queue]: async () => ({
-    async handler({ payload }) {
+    async run({ payload }) {
       await runs`insert into ${runs(process.env.RUNS_TABLE ?? "")} (key, worker) values (${String(payload)}, ${server})`
     },
   }),

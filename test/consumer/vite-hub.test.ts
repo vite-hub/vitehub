@@ -397,7 +397,7 @@ export default {
         writeFile(join(appDir, "server/queues/welcome.ts"), [
           'import { blob } from "vite-hub/blob"',
           'import { defineQueue } from "vite-hub/queue"',
-          "export default defineQueue<{ name: string }>({ handler: async ({ payload }) => {",
+          "export default defineQueue<{ name: string }>({ run: async ({ payload }) => {",
           "  const [error] = await blob.put(`welcome/${payload.name}.txt`, payload.name)",
           "  if (error) throw error",
           "} })",
@@ -727,7 +727,7 @@ export default {
           }
         `),
         writeFile(join(appDir, "server/queues/welcome.ts"), `
-          export default defineQueue<{ id: string }>({ handler: async ({ payload }) => {
+          export default defineQueue<{ id: string }>({ run: async ({ payload }) => {
             const [error] = await kv.set(\`welcome:\${payload.id}\`, "done")
             if (error) throw error
           } })

@@ -42,7 +42,7 @@ Create `server/queues/welcome-email.ts`. The file name is the queue name, `welco
 import { defineQueue } from 'vite-hub/queue'
 
 export default defineQueue<{ email: string }>({
-  handler: async ({ payload, id }) => {
+  run: async ({ payload, id }) => {
     console.log(`Processing welcome job ${id} for ${payload.email}`)
   },
 })

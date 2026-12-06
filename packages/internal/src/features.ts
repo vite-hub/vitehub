@@ -472,7 +472,7 @@ ${name === "default" ? "" : `  name: ${JSON.stringify(name)},\n`}  schema: {
     definition: starter("server/queues", name => `import { defineQueue } from "vite-hub/queue"
 
 export default defineQueue<{ id: string }>({
-  handler: async ({ payload }) => {
+  run: async ({ payload }) => {
     console.log("${name}", payload.id)
   },
 })

@@ -65,7 +65,7 @@ export const jobs: PrimitiveRow[] = [
         import { defineQueue } from "vite-hub/queue"
 
         export default defineQueue<{ key: string }>({
-          handler: async ({ payload }) => {
+          run: async ({ payload }) => {
             const [error] = await kv.set(\`primitives:queue:\${payload.key}\`, "consumed")
             if (error) throw error
           },

@@ -1,5 +1,6 @@
 import { defineCapabilities } from "@vite-hub/runtime/capabilities"
 
+import type { Duration } from "@vite-hub/runtime"
 import type { QueueDriver, QueueEnqueueOptions } from "./types.ts"
 
 /**
@@ -9,6 +10,11 @@ import type { QueueDriver, QueueEnqueueOptions } from "./types.ts"
 export type QueueCapabilities = {
   /** `send({ contentType })` sets how Cloudflare encodes the payload. */
   readonly contentType: boolean
+  /**
+   * `send({ delay })` waits before delivery. `max` is the longest delay that the host keeps, such as `"24h"`, or `false`
+   * when the driver has no limit. For a longer wait, start a Workflow and call `step.sleep()`.
+   */
+  readonly delay: { readonly max: Duration | false }
   /** `send({ idempotencyKey })` sends one job for each key. */
   readonly idempotency: boolean
   /** `send({ region })` picks the Vercel region of the job. */
@@ -21,14 +27,14 @@ export type QueueCapabilities = {
 
 const transactionReason = "cannot join a Database transaction, because it keeps jobs outside Postgres."
 
-const cloudflare = defineCapabilities("cloudflare", { contentType: true, idempotency: false, region: false, retention: false, transaction: false }, {
+const cloudflare = defineCapabilities("cloudflare", { contentType: true, delay: { max: "24h" }, idempotency: false, region: false, retention: false, transaction: false }, {
   idempotency: "Cloudflare Queues has no idempotency key, so each send makes a new job.",
   region: "Cloudflare Queues picks the location of the queue. `region` is a Vercel option.",
   retention: "Cloudflare Queues sets retention on the queue, not on one job.",
   transaction: `Cloudflare Queues ${transactionReason}`,
 })
 
-const local = defineCapabilities("local", { contentType: false, idempotency: true, region: false, retention: false, transaction: false }, {
+const local = defineCapabilities("local", { contentType: false, delay: { max: false }, idempotency: true, region: false, retention: false, transaction: false }, {
   contentType: "The local driver keeps payloads as JSON. `contentType` is a Cloudflare option.",
   region: "The local driver runs jobs in this process. `region` is a Vercel option.",
   retention: "The local driver keeps a job until it runs or dies. `retention` is a Vercel option.",
@@ -41,14 +47,14 @@ const postgresReasons = {
   retention: "The postgres driver keeps a job until it runs or dies. `retention` is a Vercel option.",
 }
 
-const postgres = defineCapabilities("postgres", { contentType: false, idempotency: true, region: false, retention: false, transaction: true }, postgresReasons)
+const postgres = defineCapabilities("postgres", { contentType: false, delay: { max: false }, idempotency: true, region: false, retention: false, transaction: true }, postgresReasons)
 
-const vercel = defineCapabilities("vercel", { contentType: false, idempotency: true, region: true, retention: true, transaction: false }, {
+const vercel = defineCapabilities("vercel", { contentType: false, delay: { max: "7d" }, idempotency: true, region: true, retention: true, transaction: false }, {
   contentType: "Vercel Queues sends payloads as JSON. `contentType` is a Cloudflare option.",
   transaction: `Vercel Queues ${transactionReason}`,
 })
 
-const localPostgres = defineCapabilities("local", { contentType: false, idempotency: true, region: false, retention: false, transaction: false }, {
+const localPostgres = defineCapabilities("local", { contentType: false, delay: { max: false }, idempotency: true, region: false, retention: false, transaction: false }, {
   ...postgresReasons,
   transaction: `The local driver of \`vite dev\` and tests ${transactionReason}`,
 })

@@ -1,3 +1,4 @@
+import * as v from "valibot"
 import { expectTypeOf, it } from "vitest"
 import type { Plugin } from "vite"
 
@@ -29,8 +30,8 @@ it("returns a vite plugin", () => {
 })
 
 it("infers queue payload types", () => {
-  const queue = defineQueue<{ email: string }>({ handler: async ({ payload }) => payload.email })
-  expectTypeOf(queue.handler).parameters.toEqualTypeOf<[{
+  const queue = defineQueue<{ email: string }>({ run: async ({ payload }) => payload.email })
+  expectTypeOf(queue.run).parameters.toEqualTypeOf<[{
     attempts: number
     id: string
     metadata?: unknown
@@ -40,41 +41,50 @@ it("infers queue payload types", () => {
   }]>()
 })
 
-it("infers the payload from an annotated handler", () => {
-  const queue = defineQueue({ handler: async ({ payload }: QueueJob<{ email: string }>) => payload.email })
-  expectTypeOf(queue.handler).parameter(0).toEqualTypeOf<QueueJob<{ email: string }>>()
+it("infers the payload from an annotated run", () => {
+  const queue = defineQueue({ run: async ({ payload }: QueueJob<{ email: string }>) => payload.email })
+  expectTypeOf(queue.run).parameter(0).toEqualTypeOf<QueueJob<{ email: string }>>()
 })
 
-it("rejects the removed handler argument", () => {
-  // @ts-expect-error Pass one object with `handler`.
+it("rejects the removed handler argument and key", () => {
+  // @ts-expect-error Pass one object with `run`.
   defineQueue(async () => {})
+  // @ts-expect-error `handler` is now `run`.
+  defineQueue({ handler: async () => {} })
+})
+
+it("types the payload from a Standard Schema", () => {
+  const queue = defineQueue({ schema: v.object({ email: v.string() }), run: async ({ payload }) => payload.email })
+  expectTypeOf(queue.run).parameter(0).toEqualTypeOf<QueueJob<{ email: string }>>()
 })
 
 it("rejects an extra options argument", () => {
   // @ts-expect-error Options belong in the definition object.
-  defineQueue({ handler: async () => {} }, { concurrency: 2 })
+  defineQueue({ run: async () => {} }, { concurrency: 2 })
 })
 
 it("types Queue error codes", () => {
   expectTypeOf<QueueErrorCode>().toEqualTypeOf<
     | "QUEUE_OPERATION_UNSUPPORTED"
+    | "QUEUE_PAYLOAD_INVALID"
     | "QUEUE_PROVIDER_FAILED"
     | "QUEUE_PROVIDER_INVALID_RESPONSE"
     | "QUEUE_TRANSACTION_DATABASE_MISMATCH"
     | "QUEUE_UNSUPPORTED_OPTION"
+    | "RUNTIME_DELAY_INVALID"
     | "RUNTIME_DURATION_INVALID"
   >()
-  expectTypeOf<CloudflareQueueErrorCode>().toEqualTypeOf<"QUEUE_OPERATION_UNSUPPORTED" | "QUEUE_PROVIDER_FAILED" | "QUEUE_UNSUPPORTED_OPTION" | "RUNTIME_DURATION_INVALID">()
-  expectTypeOf<VercelQueueErrorCode>().toEqualTypeOf<Exclude<QueueErrorCode, "QUEUE_TRANSACTION_DATABASE_MISMATCH">>()
+  expectTypeOf<CloudflareQueueErrorCode>().toEqualTypeOf<"QUEUE_OPERATION_UNSUPPORTED" | "QUEUE_PROVIDER_FAILED" | "QUEUE_UNSUPPORTED_OPTION" | "RUNTIME_DELAY_INVALID" | "RUNTIME_DURATION_INVALID">()
+  expectTypeOf<VercelQueueErrorCode>().toEqualTypeOf<Exclude<QueueErrorCode, "QUEUE_PAYLOAD_INVALID" | "QUEUE_TRANSACTION_DATABASE_MISMATCH">>()
 })
 
 it("types the codes of each method", () => {
   expectTypeOf<QueueHandle["send"]>().returns.toEqualTypeOf<Promise<Result<QueueSendResult, QueueErrorCode>>>()
   expectTypeOf<QueueHandle["sendBatch"]>().returns.toEqualTypeOf<Promise<Result<QueueSendResult[], QueueErrorCode>>>()
   expectTypeOf<QueueHandle["capabilities"]>().toEqualTypeOf<QueueCapabilities>()
-  expectTypeOf<CloudflareQueueClient["send"]>().returns.toEqualTypeOf<Promise<Result<QueueSendResult, "QUEUE_OPERATION_UNSUPPORTED" | "QUEUE_PROVIDER_FAILED" | "QUEUE_UNSUPPORTED_OPTION" | "RUNTIME_DURATION_INVALID">>>()
-  expectTypeOf<CloudflareQueueClient["sendBatch"]>().returns.toEqualTypeOf<Promise<Result<QueueSendResult[], "QUEUE_OPERATION_UNSUPPORTED" | "QUEUE_PROVIDER_FAILED" | "QUEUE_UNSUPPORTED_OPTION" | "RUNTIME_DURATION_INVALID">>>()
-  expectTypeOf<VercelQueueClient["send"]>().returns.toEqualTypeOf<Promise<Result<QueueSendResult, "QUEUE_OPERATION_UNSUPPORTED" | "QUEUE_PROVIDER_FAILED" | "QUEUE_PROVIDER_INVALID_RESPONSE" | "QUEUE_UNSUPPORTED_OPTION" | "RUNTIME_DURATION_INVALID">>>()
+  expectTypeOf<CloudflareQueueClient["send"]>().returns.toEqualTypeOf<Promise<Result<QueueSendResult, "QUEUE_OPERATION_UNSUPPORTED" | "QUEUE_PROVIDER_FAILED" | "QUEUE_UNSUPPORTED_OPTION" | "RUNTIME_DELAY_INVALID" | "RUNTIME_DURATION_INVALID">>>()
+  expectTypeOf<CloudflareQueueClient["sendBatch"]>().returns.toEqualTypeOf<Promise<Result<QueueSendResult[], "QUEUE_OPERATION_UNSUPPORTED" | "QUEUE_PROVIDER_FAILED" | "QUEUE_UNSUPPORTED_OPTION" | "RUNTIME_DELAY_INVALID" | "RUNTIME_DURATION_INVALID">>>()
+  expectTypeOf<VercelQueueClient["send"]>().returns.toEqualTypeOf<Promise<Result<QueueSendResult, "QUEUE_OPERATION_UNSUPPORTED" | "QUEUE_PROVIDER_FAILED" | "QUEUE_PROVIDER_INVALID_RESPONSE" | "QUEUE_UNSUPPORTED_OPTION" | "RUNTIME_DELAY_INVALID" | "RUNTIME_DURATION_INVALID">>>()
   expectTypeOf<QueueHandle["defer"]>().returns.toEqualTypeOf<void>()
 })
 
@@ -93,8 +103,8 @@ it("narrows Queue results by the error element", async () => {
   expectTypeOf(client.driver).toEqualTypeOf<"cloudflare" | "local" | "postgres" | "vercel">()
 })
 
-const welcome = defineQueue<{ email: string }>({ handler: ({ payload }) => payload.email })
-const audit = defineQueue<{ payload: string, region: string, id: string }>({ handler: ({ payload }) => payload.id })
+const welcome = defineQueue<{ email: string }>({ run: ({ payload }) => payload.email })
+const audit = defineQueue<{ payload: string, region: string, id: string }>({ run: ({ payload }) => payload.id })
 
 declare module "../src/types.ts" {
   interface QueueRegistry {
@@ -106,9 +116,11 @@ declare module "../src/types.ts" {
 it("checks dispatch against the selected Queue Definition", async () => {
   const client = useQueue("welcome")
   await client.send({ email: "ada@example.test" }, { delay: "1s" })
+  // @ts-expect-error `retention` is a duration string such as "1h".
   await client.send({ email: "ada@example.test" }, { retention: 3600 })
+  await client.send({ email: "ada@example.test" }, { delay: new Date(Date.now() + 60_000) })
   await client.send({ email: "ada@example.test" }, { retention: "1 hour" })
-  // @ts-expect-error `delay` is a duration string such as "1m". A number of seconds is only for a lifetime.
+  // @ts-expect-error `delay` is a duration string such as "1m", or a Date.
   await client.send({ email: "ada@example.test" }, { delay: 60 })
   // @ts-expect-error `delaySeconds` is now `delay`.
   await client.send({ email: "ada@example.test" }, { delaySeconds: 60 })

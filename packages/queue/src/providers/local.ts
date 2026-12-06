@@ -707,7 +707,7 @@ export function createLocalQueueClient(engine: LocalQueueEngine, queue: string):
       for (const item of items) {
         const retention = ("retention" in item ? item.retention : undefined) ?? (options && "retention" in options ? options.retention : undefined)
         // SAFETY: readQueueTimes() checks the value at runtime, and returns RUNTIME_DURATION_INVALID for a wrong one.
-        const [timeError, times] = readQueueTimes({ delay: item.delay ?? options?.delay, retention: retention as Duration | number | undefined }, round)
+        const [timeError, times] = readQueueTimes({ delay: item.delay ?? options?.delay, retention: retention as Duration | undefined }, round)
         if (timeError) return [timeError, undefined]
         entries.push({ ...times, id: createQueueMessageId(), idempotencyKey: item.idempotencyKey, payload: item.body })
       }

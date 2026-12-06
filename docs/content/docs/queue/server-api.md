@@ -31,7 +31,7 @@ The handler gets one job in the same shape on every provider. The examples on th
 import { defineQueue } from 'vite-hub/queue'
 
 export default defineQueue<{ email: string }>({
-  handler: async ({ payload, id }) => {
+  run: async ({ payload, id }) => {
     console.log(`Processing welcome job ${id} for ${payload.email}`)
   },
 })
@@ -43,10 +43,26 @@ export default defineQueue<{ email: string }>({
 | `id` | `string` | The message id. On the local and postgres providers and on Vercel, it is the `messageId` that `useQueue(name).send()` returned. Cloudflare assigns its own id. |
 | `attempts` | `number` | Number of delivery attempts. |
 | `metadata` | `unknown` | Provider delivery metadata, if any. |
-| `retry` | `(options: { delay: number \| Duration }) => void` | Runs the job again after `delay`, with no error. See [Retry a job later](#retry-a-job-later). |
+| `retry` | `(options: { delay: Duration \| Date }) => void` | Runs the job again after `delay`, with no error. See [Retry a job later](#retry-a-job-later). |
 | `signal` | `AbortSignal` | Aborts when ViteHub enforces the Queue Definition's `timeout`, or when the postgres provider finds that another worker took the job's claim ([`QUEUE_CLAIM_LOST`](/docs/queue/limits-and-errors#postgres-delivery)). A host can stop the attempt before the signal aborts. |
 
 `useQueue(name).send()` does not return the handler's result.
+
+### Check the payload
+
+Set `schema` to a [Standard Schema](https://standardschema.dev), such as a Valibot or Zod schema. `send()`, `sendBatch()` and `defer()` check each payload before they send it. A payload that fails returns [`QUEUE_PAYLOAD_INVALID`](/docs/queue/limits-and-errors#queue_payload_invalid) with the failing paths in `error.data.issues`, and ViteHub sends nothing. `run` gets the output type of the schema:
+
+```ts [server/queues/welcome-email.ts]
+import * as v from 'valibot'
+import { defineQueue } from 'vite-hub/queue'
+
+export default defineQueue({
+  schema: v.object({ email: v.pipe(v.string(), v.email()) }),
+  run: async ({ payload }) => {
+    console.log(`Welcome ${payload.email}`)
+  },
+})
+```
 
 ### Retry a failed job
 
@@ -57,14 +73,14 @@ import { defineQueue } from 'vite-hub/queue'
 
 export default defineQueue<{ url: string }>({
   retries: { limit: 10, delay: '30s', backoff: 'exponential', maxDelay: '10m' },
-  handler: async ({ payload }) => {
+  run: async ({ payload }) => {
     const response = await fetch(payload.url, { method: 'POST' })
     if (!response.ok) throw new Error(`The invoice service returned ${response.status}.`)
   },
 })
 ```
 
-`limit` is the number of retries after the first attempt, from 0 to 100. `delay` is the wait before the first retry. `backoff: 'exponential'` doubles the wait after each retry, and `'constant'` keeps it the same. `maxDelay` caps the default wait on every provider. Above, the waits are 30 seconds, 1, 2, 4, and 8 minutes, then 10 minutes for each next retry. A wait is at most 12 hours. On Vercel, ViteHub limits the default wait to 1 hour and shortens it further if the message expires sooner. If there is no time left to retry, ViteHub acknowledges the job.
+`limit` is the number of retries after the first attempt, from 0 to 100. `delay` is the wait before the first retry. `backoff: 'exponential'` doubles the wait after each retry, `'linear'` waits `delay` times the retry number, and `'constant'` keeps it the same. `maxDelay` caps the default wait on every provider. Above, the waits are 30 seconds, 1, 2, 4, and 8 minutes, then 10 minutes for each next retry. A wait is at most 12 hours. On Vercel, ViteHub limits the default wait to 1 hour and shortens it further if the message expires sooner. If there is no time left to retry, ViteHub acknowledges the job.
 
 On Cloudflare, the build writes `limit` as `max_retries` on the consumer, so write it as a number in `export default defineQueue({ ... })`. When the job has no retries left, Cloudflare and Vercel drop it, and local and postgres keep it as a dead job.
 
@@ -79,7 +95,7 @@ import { defineQueue } from 'vite-hub/queue'
 
 export default defineQueue<{ url: string }>({
   retries: { limit: 10 },
-  handler: async (job) => {
+  run: async (job) => {
     const response = await fetch(job.payload.url, { signal: job.signal })
     if (response.status === 202) return job.retry({ delay: '5m' })
     if (!response.ok) throw new Error(`The report service returned ${response.status}.`)
@@ -87,7 +103,7 @@ export default defineQueue<{ url: string }>({
 })
 ```
 
-`delay` is a number of seconds or a duration such as `'5m'`. ViteHub ignores the handler's result and runs the job again after the delay. The attempt counts against `retries.limit`, so the next attempt has a higher `job.attempts`. This is not an error: ViteHub logs no delivery error, and `onError` and `callbackOptions.retry` do not run.
+`delay` is a duration such as `'5m'`, or the `Date` to run at. A number fails with [`RUNTIME_DURATION_INVALID`](/docs/runtime/diagnostics/runtime_duration_invalid). ViteHub ignores the handler's result and runs the job again after the delay. The attempt counts against `retries.limit`, so the next attempt has a higher `job.attempts`. This is not an error: ViteHub logs no delivery error, and `onError` and `callbackOptions.retry` do not run.
 
 - In the last attempt, `job.retry()` fails the job with [`QUEUE_RETRY_EXHAUSTED`](/docs/queue/diagnostics/queue_retry_exhausted). On Cloudflare, ViteHub leaves the message to Cloudflare's retry limit so it can reach a configured dead-letter queue, unless `onError` overrides the action. Other providers handle it like other [Queue errors that a retry cannot fix](/docs/queue/limits-and-errors#errors-in-a-queue-handler).
 - The longest delay is 1 hour, because that is the longest wait on Vercel. A longer delay throws [`QUEUE_RETRY_DELAY_TOO_LONG`](/docs/queue/diagnostics/queue_retry_delay_too_long). To wait longer, call `job.retry()` again in the next attempt.
@@ -115,7 +131,7 @@ import { defineQueue } from 'vite-hub/queue'
 
 export default defineQueue<{ url: string }>({
   timeout: '30s',
-  handler: async ({ payload, signal }) => {
+  run: async ({ payload, signal }) => {
     await fetch(payload.url, { method: 'POST', signal })
   },
 })
@@ -133,7 +149,7 @@ import { defineQueue } from 'vite-hub/queue'
 import { deleteImage } from '../utils/images'
 
 export default defineQueue<{ key?: string }>({
-  handler: async ({ payload }) => {
+  run: async ({ payload }) => {
     if (!payload.key) {
       throw new ViteHubError('EXPIRY_INVALID_PAYLOAD', 'Image expiry payload requires a key.', {
         details: { field: 'key' },
@@ -189,13 +205,13 @@ The result confirms that the provider accepted the job, not that it ran. ViteHub
 
 ## Queue enqueue options
 
-If the driver does not support an option, it returns `QUEUE_OPERATION_UNSUPPORTED` without sending the job. See [`capabilities`](#usequeuenamecapabilities). `delay` must be a valid [duration string](/docs/runtime/helpers#write-a-time-as-a-duration). Where the provider supports `retention`, it accepts a valid duration string or a finite, non-negative number of seconds. An invalid value for either supported option returns [`RUNTIME_DURATION_INVALID`](/docs/runtime/diagnostics/runtime_duration_invalid) without sending the job.
+If the driver does not support an option, it returns `QUEUE_OPERATION_UNSUPPORTED` without sending the job. See [`capabilities`](#usequeuenamecapabilities). `delay` must be a valid [duration string](/docs/runtime/helpers#write-a-time-as-a-duration) or a `Date`. Where the provider supports `retention`, it must be a valid duration string. A number or an invalid string returns [`RUNTIME_DURATION_INVALID`](/docs/runtime/diagnostics/runtime_duration_invalid), and an invalid `Date` returns [`RUNTIME_DELAY_INVALID`](/docs/runtime/diagnostics/runtime_delay_invalid), without sending the job.
 
 ### Shared options
 
 | Option | Type | Description |
 | --- | --- | --- |
-| `delay` | `Duration` | Time before delivery, such as `'30s'`, `'5m'`, or `'1 day'`. A number fails with `RUNTIME_DURATION_INVALID`. Cloudflare and Vercel round up to whole seconds. |
+| `delay` | `Duration \| Date` | Time before delivery, such as `'30s'`, `'5m'`, or `'1 day'`, or the `Date` to deliver at. A `Date` in the past sends at once. A number fails with `RUNTIME_DURATION_INVALID`. Cloudflare and Vercel round up to whole seconds. `capabilities.delay.max` is the longest delay of the driver. |
 
 ### Cloudflare options
 
@@ -213,7 +229,7 @@ Vercel only. The app needs `host: 'vercel'`, Queue on, `@vercel/queue`, and a de
 | --- | --- | --- |
 | `idempotencyKey` | `string` | A send with the same key does not add a second job. |
 | `region` | `string` | Send region for this job. |
-| `retention` | `Duration \| number` | How long Vercel keeps the job, such as `'1h'`, or a number of seconds. |
+| `retention` | `Duration` | How long Vercel keeps the job, such as `'1h'`. |
 
 To make repeated sends share a key, pass a stable key of your own:
 
@@ -363,6 +379,7 @@ if (error) throw error
 | Flag | Option | Cloudflare | Vercel | Postgres | Local |
 | --- | --- | --- | --- | --- | --- |
 | `contentType` | `contentType` | Yes | No | No | No |
+| `delay.max` | `delay` | `'24h'` | `'7d'` | `false`, no limit | `false`, no limit |
 | `idempotency` | `idempotencyKey` | No | Yes | Yes | Yes |
 | `region` | `region` | No | Yes | No | No |
 | `retention` | `retention` | No | Yes | No | No |

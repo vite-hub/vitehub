@@ -38,7 +38,7 @@ describe("Definition inspection parity", () => {
     directories.push(root)
     await writeProjectFile(root, "package.json", "{}\n")
     await writeProjectFile(root, "server/databases/default.ts", "export default defineDatabase({ schema: { notes } })\n")
-    await writeProjectFile(root, "server/queues/email.ts", "export default defineQueue({ handler() {} })\n")
+    await writeProjectFile(root, "server/queues/email.ts", "export default defineQueue({ run() {} })\n")
     await writeProjectFile(root, "server/api/login.post.ts", 'export default defineHandler(async (event) => { await requireRateLimit(event, "login", { limit: 5, window: "1m" }) })\n')
     await writeProjectFile(root, "src/runner.sandbox-task.ts", "export default defineSandboxTask({ handler: async () => ({}) })\n")
     await writeProjectFile(root, "server/schedules/adhoc.ts", "export default defineSchedule({ cron: '0 9 * * *', handler() {} })\n")

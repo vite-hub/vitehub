@@ -51,7 +51,7 @@ it("rejects a connection replacement from a send whose Definition finishes loadi
   let holdDefinition = false
   setQueueRuntimeRegistry({ jobs: async () => {
     if (holdDefinition) { loading.resolve(); await definition.promise }
-    return { handler() {} }
+    return { run() {} }
   } })
   setQueueRuntimeConfig(config, createPostgresQueueRuntimeClient)
   startPostgresQueue(config)
@@ -114,7 +114,7 @@ it.each([
   vi.stubEnv("QUEUE_WORKERS", workers)
   const info = vi.spyOn(console, "info").mockImplementation(() => {})
   const config = { driver: "postgres" } as const
-  setQueueRuntimeRegistry({ jobs: async () => ({ handler() {} }) })
+  setQueueRuntimeRegistry({ jobs: async () => ({ run() {} }) })
   setQueueRuntimeConfig(config, createPostgresQueueRuntimeClient)
   startPostgresQueue(config)
   await createPostgresQueueRuntimeClient({ ...config, queue: "jobs" })

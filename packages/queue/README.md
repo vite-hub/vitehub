@@ -36,11 +36,13 @@ Define the handler in a discoverable file:
 import { defineQueue } from "@vite-hub/queue";
 
 export default defineQueue<{ email: string }>({
-  handler: async ({ payload }) => {
+  run: async ({ payload }) => {
     console.log(`Send welcome email to ${payload.email}`);
   },
 });
 ```
+
+Add `schema`, a Standard Schema such as a Valibot or Zod schema, to check each payload before it is sent. A payload that fails returns `QUEUE_PAYLOAD_INVALID`, and `run` gets the schema output type.
 
 Enqueue it by its discovered name:
 
@@ -200,15 +202,15 @@ ViteHub generates the message ID; an `id` option returns `QUEUE_UNSUPPORTED_OPTI
 
 `useQueue(name).defer()` does not wait for provider acceptance. It schedules enqueue work through the current request's `waitUntil`, logs dispatch failures, and calls the Queue Definition's `onDispatchError` hook when present.
 
-`useQueue(name).capabilities` tells which enqueue options the active driver supports: `contentType`, `idempotency`, `region`, `retention`, and `transaction`. An option whose flag is `false` returns `QUEUE_OPERATION_UNSUPPORTED` with `operation`, `driver`, and `reason`, and sends nothing. The Cloudflare and Vercel client types come from `@vite-hub/queue/cloudflare` and `@vite-hub/queue/vercel`.
+`useQueue(name).capabilities` tells which enqueue options the active driver supports: `contentType`, `idempotency`, `region`, `retention`, and `transaction`. `delay.max` is the longest `delay` of the driver, `"24h"` on Cloudflare and `"7d"` on Vercel, or `false` when local and postgres have no limit. An option whose flag is `false` returns `QUEUE_OPERATION_UNSUPPORTED` with `operation`, `driver`, and `reason`, and sends nothing. The Cloudflare and Vercel client types come from `@vite-hub/queue/cloudflare` and `@vite-hub/queue/vercel`.
 
-`defineQueue({ concurrency: 5, handler })` runs at most 5 jobs of the queue at once. On Cloudflare and Vercel the limit is for the whole deployment: the Vercel trigger gets `maxConcurrency: 5`, and the Cloudflare consumer gets `max_concurrency: 1` and runs up to 5 jobs of a batch at once. On local and postgres the limit is per server process, and the default is 1. The build reads `concurrency` from a number literal in `export default defineQueue({ ... })`. `vitehub queue list` shows each queue's limit and its scope, `deployment` or `process`.
+`defineQueue({ concurrency: 5, run })` runs at most 5 jobs of the queue at once. On Cloudflare and Vercel the limit is for the whole deployment: the Vercel trigger gets `maxConcurrency: 5`, and the Cloudflare consumer gets `max_concurrency: 1` and runs up to 5 jobs of a batch at once. On local and postgres the limit is per server process, and the default is 1. The build reads `concurrency` from a number literal in `export default defineQueue({ ... })`. `vitehub queue list` shows each queue's limit and its scope, `deployment` or `process`.
 
-Set ViteHub's limit for one attempt with `defineQueue({ timeout: "30s", handler })` (default `"15 minutes"`). When ViteHub enforces the limit, `job.signal` aborts and the attempt fails with `QUEUE_JOB_TIMEOUT`, freeing its slot and applying the provider's retry policy. A Vercel function or Cloudflare batch can reach its host limit first, with no abort notification or `QUEUE_JOB_TIMEOUT`. Choose a shorter timeout that leaves time for setup, other messages in the batch, and retry handling. A handler that ignores the signal keeps running and can overlap its retry. Pass `signal` to `fetch()` and other calls.
+Set ViteHub's limit for one attempt with `defineQueue({ timeout: "30s", run })` (default `"15 minutes"`). When ViteHub enforces the limit, `job.signal` aborts and the attempt fails with `QUEUE_JOB_TIMEOUT`, freeing its slot and applying the provider's retry policy. A Vercel function or Cloudflare batch can reach its host limit first, with no abort notification or `QUEUE_JOB_TIMEOUT`. Choose a shorter timeout that leaves time for setup, other messages in the batch, and retry handling. A handler that ignores the signal keeps running and can overlap its retry. Pass `signal` to `fetch()` and other calls.
 
-A failed job retries `retries.limit` times (default `3`) after `retries.delay` (default `"10 seconds"`), which doubles after each retry with the default `backoff: "exponential"` and stays the same with `"constant"`. A wait is at most 12 hours. Every provider follows it: Cloudflare through `message.retry({ delaySeconds })` and the consumer's `max_retries`, which the build reads from a number literal in `export default defineQueue({ retries: { limit } })`, Vercel through the retry directive and the trigger's `maxDeliveries` (`retries.limit + 1`), and local and postgres through the next run time. `defineQueue({ retries: { limit: 10, delay: "30s" }, handler })` keeps a job through an outage of hours.
+A failed job retries `retries.limit` times (default `3`) after `retries.delay` (default `"10 seconds"`), which doubles after each retry with the default `backoff: "exponential"`, grows by `retries.delay` with `"linear"`, and stays the same with `"constant"`. A wait is at most 12 hours. Every provider follows it: Cloudflare through `message.retry({ delaySeconds })` and the consumer's `max_retries`, which the build reads from a number literal in `export default defineQueue({ retries: { limit } })`, Vercel through the retry directive and the trigger's `maxDeliveries` (`retries.limit + 1`), and local and postgres through the next run time. `defineQueue({ retries: { limit: 10, delay: "30s" }, run })` keeps a job through an outage of hours.
 
-When a job cannot run yet but nothing failed, return `job.retry({ delay: "5m" })` from the handler. `delay` is a number of seconds or a duration, at most 1 hour, the Vercel limit. A longer delay throws `QUEUE_RETRY_DELAY_TOO_LONG`. ViteHub ignores the handler's result and runs the job again after the delay: Cloudflare through `message.retry({ delaySeconds })`, Vercel through the retry directive, and local and postgres through the next run time. The attempt counts against `retries.limit`. ViteHub logs no delivery error, and `onError` and `callbackOptions.retry` do not run. In the last attempt, `job.retry()` fails the job with `QUEUE_RETRY_EXHAUSTED`.
+When a job cannot run yet but nothing failed, return `job.retry({ delay: "5m" })` from the handler. `delay` is a duration or the `Date` to run at, at most 1 hour away, the Vercel limit. A longer delay throws `QUEUE_RETRY_DELAY_TOO_LONG`. ViteHub ignores the handler's result and runs the job again after the delay: Cloudflare through `message.retry({ delaySeconds })`, Vercel through the retry directive, and local and postgres through the next run time. The attempt counts against `retries.limit`. ViteHub logs no delivery error, and `onError` and `callbackOptions.retry` do not run. In the last attempt, `job.retry()` fails the job with `QUEUE_RETRY_EXHAUSTED`.
 
 Set `retries.maxDelay`, such as `"5m"`, to cap the default wait. The backoff stops growing at that cap. Cloudflare and Vercel round the cap down to whole seconds. An explicit delay from `job.retry()` or an error hook does not use this cap.
 

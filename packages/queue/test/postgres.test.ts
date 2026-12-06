@@ -54,13 +54,13 @@ function table(): string {
   return name
 }
 
-function engine(options: Partial<PostgresQueueEngineOptions> & { definition?: Omit<QueueDefinition, "handler">, handler?: (job: QueueJob) => unknown, table: string }): PostgresQueueEngine {
-  const definition: QueueDefinition = { ...options.definition, handler: options.handler ?? (() => undefined) }
+function engine(options: Partial<PostgresQueueEngineOptions> & { definition?: Omit<QueueDefinition, "run">, run?: (job: QueueJob) => unknown, table: string }): PostgresQueueEngine {
+  const definition: QueueDefinition = { ...options.definition, run: options.run ?? (() => undefined) }
   const created = createPostgresQueueEngine({
     load: async () => definition,
     missing: queue => new Error(`No Queue Definition ${queue}`),
     pollIntervalMs: 100,
-    queues: () => options.handler ? ["jobs"] : [],
+    queues: () => options.run ? ["jobs"] : [],
     connection: { url: url! },
     ...options,
   })
@@ -164,7 +164,7 @@ describe.skipIf(!url)("postgres Queue provider", () => {
   it("runs a job once with its payload, then deletes it", async () => {
     const name = table()
     const ran: QueueJob[] = []
-    const consumer = engine({ handler: job => void ran.push(job), table: name })
+    const consumer = engine({ run: job => void ran.push(job), table: name })
     await consumer.start()
     const client = createPostgresQueueClient(consumer, "jobs")
     const [error, sent] = await client.send({ hello: "world" })
@@ -211,8 +211,8 @@ describe.skipIf(!url)("postgres Queue provider", () => {
     }
     const consumer = engine({
       connection: { client: connection },
-      handler,
-      load: async () => ({ concurrency: 2, handler }),
+      run: handler,
+      load: async () => ({ concurrency: 2, run: handler }),
       table: name,
     })
     try {
@@ -237,7 +237,7 @@ describe.skipIf(!url)("postgres Queue provider", () => {
       started.push(job)
       await gate.promise
     }
-    const consumer = engine({ handler, load: async () => ({ concurrency: 2, handler }), lockSeconds: 1, table: name })
+    const consumer = engine({ run: handler, load: async () => ({ concurrency: 2, run: handler }), lockSeconds: 1, table: name })
     await consumer.status()
     await sql!.unsafe(`create function ${name}_reject_renew() returns trigger language plpgsql as $$
       begin
@@ -278,7 +278,7 @@ describe.skipIf(!url)("postgres Queue provider", () => {
     const gate = createGate()
     let started = false
     const consumer = engine({
-      handler: async () => {
+      run: async () => {
         started = true
         await gate.promise
         if (outcome === "dead") throw queueUnsupportedOptionsError({ contentType: "json" }, "postgres", queueCapabilities("postgres"))
@@ -325,7 +325,7 @@ describe.skipIf(!url)("postgres Queue provider", () => {
     const second = createGate()
     let first: QueueJob | undefined
     const w1 = engine({
-      handler: async (job) => {
+      run: async (job) => {
         first = job
         staged.getStore()?.push("w1")
         await stalled.promise
@@ -348,7 +348,7 @@ describe.skipIf(!url)("postgres Queue provider", () => {
       await w1.start()
       await createPostgresQueueClient(w1, "jobs").send({})
       await until(async () => first, job => job !== undefined)
-      const w2 = engine({ handler: () => second.promise, table: name, workerId: "w2" })
+      const w2 = engine({ run: () => second.promise, table: name, workerId: "w2" })
       await w2.start()
       await until(async () => (await sql!`select locked_by from ${sql!(name)}`)[0]?.locked_by, worker => worker === "w2")
       await sql!.unsafe(`drop function ${name}_reject_renew() cascade`)
@@ -370,7 +370,7 @@ describe.skipIf(!url)("postgres Queue provider", () => {
   it("honors delay", async () => {
     const name = table()
     const ranAt: number[] = []
-    const consumer = engine({ handler: () => void ranAt.push(Date.now()), table: name })
+    const consumer = engine({ run: () => void ranAt.push(Date.now()), table: name })
     await consumer.start()
     const sentAt = Date.now()
     await createPostgresQueueClient(consumer, "jobs").send({}, { delay: "2s" })
@@ -450,7 +450,7 @@ describe.skipIf(!url)("postgres Queue provider", () => {
     const attempts: number[] = []
     let fail = true
     const consumer = engine({
-      handler: (job) => {
+      run: (job) => {
         attempts.push(job.attempts)
         if (fail) throw new Error("boom")
       },
@@ -479,7 +479,7 @@ describe.skipIf(!url)("postgres Queue provider", () => {
     const outageEnds = Date.now() + 8_000
     const consumer = engine({
       definition: { retries: { backoff: "constant", delay: "1s", limit: 10 } },
-      handler: (job) => {
+      run: (job) => {
         attempts.push(job.attempts)
         if (Date.now() < outageEnds) throw new Error("ECONNREFUSED")
       },
@@ -495,7 +495,7 @@ describe.skipIf(!url)("postgres Queue provider", () => {
   }, 30_000)
 
   it("waits the default 10 seconds before the first retry", async () => {
-    const consumer = engine({ handler: () => { throw new Error("boom") }, table: table() })
+    const consumer = engine({ run: () => { throw new Error("boom") }, table: table() })
     await consumer.start()
     const failed = Date.now()
     const [, sent] = await createPostgresQueueClient(consumer, "jobs").send({})
@@ -505,7 +505,7 @@ describe.skipIf(!url)("postgres Queue provider", () => {
   }, 20_000)
 
   it("caps the retry wait at retries.maxDelay", async () => {
-    const consumer = engine({ definition: { retries: { delay: "1h", maxDelay: "3s" } }, handler: () => { throw new Error("boom") }, table: table() })
+    const consumer = engine({ definition: { retries: { delay: "1h", maxDelay: "3s" } }, run: () => { throw new Error("boom") }, table: table() })
     await consumer.start()
     const failed = Date.now()
     await createPostgresQueueClient(consumer, "jobs").send({})
@@ -517,7 +517,7 @@ describe.skipIf(!url)("postgres Queue provider", () => {
   it("runs a job again after the job.retry delay and counts the attempt", async () => {
     const report = vi.spyOn(console, "error").mockImplementation(() => {})
     const attempts: number[] = []
-    const consumer = engine({ handler: (job) => { attempts.push(job.attempts); return job.attempts === 1 ? job.retry({ delay: "2s" }) : undefined }, table: table() })
+    const consumer = engine({ run: (job) => { attempts.push(job.attempts); return job.attempts === 1 ? job.retry({ delay: "2s" }) : undefined }, table: table() })
     await consumer.start()
     const started = Date.now()
     const [, sent] = await createPostgresQueueClient(consumer, "jobs").send({})
@@ -531,11 +531,11 @@ describe.skipIf(!url)("postgres Queue provider", () => {
   }, 20_000)
 
   it.each([
-    ["QUEUE_RETRY_EXHAUSTED", { delay: 0 }, 2],
+    ["QUEUE_RETRY_EXHAUSTED", { delay: "0s" }, 2],
     ["QUEUE_RETRY_DELAY_TOO_LONG", { delay: "2h" }, 1],
   ] as const)("keeps a job as a dead job with %s after job.retry(%j)", async (code, options, attempts) => {
     vi.spyOn(console, "error").mockImplementation(() => {})
-    const consumer = engine({ definition: { retries: { limit: 1 } }, handler: job => job.retry(options), table: table() })
+    const consumer = engine({ definition: { retries: { limit: 1 } }, run: job => job.retry(options), table: table() })
     await consumer.start()
     await createPostgresQueueClient(consumer, "jobs").send({})
     const [job] = await until(() => consumer.jobs(), jobs => jobs[0]?.state === "dead", 10_000)
@@ -549,7 +549,7 @@ describe.skipIf(!url)("postgres Queue provider", () => {
     const consumer = engine({
       definition: { timeout: "1s" },
       drainTimeoutMs: 100,
-      handler: (job) => {
+      run: (job) => {
         if (job.payload !== "stuck") return void ran.push(job.payload)
         job.signal.addEventListener("abort", () => { aborted = job.signal.reason })
         return new Promise(() => {})
@@ -571,7 +571,7 @@ describe.skipIf(!url)("postgres Queue provider", () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => {})
     const name = table()
     const consumer = engine({
-      handler: () => { throw queueUnsupportedOptionsError({ contentType: "json" }, "postgres", queueCapabilities("postgres")) },
+      run: () => { throw queueUnsupportedOptionsError({ contentType: "json" }, "postgres", queueCapabilities("postgres")) },
       table: name,
     })
     try {
@@ -596,7 +596,7 @@ describe.skipIf(!url)("postgres Queue provider", () => {
     const definition = defineDatabase({ connection: { url: { kind: "env-variable", source: { kind: "env", name: "VITEHUB_TEST_QUEUE_DATABASE_URL" } } }, dialect: "postgresql", schema: {} })
     const db = createPostgresDatabase(definition, { binding: "DB" })
     const ran: QueueJob[] = []
-    setQueueRuntimeRegistry({ jobs: async () => ({ handler: (job: QueueJob) => void ran.push(job) }) })
+    setQueueRuntimeRegistry({ jobs: async () => ({ run: (job: QueueJob) => void ran.push(job) }) })
     try {
       startPostgresQueue({ database: "default", driver: "postgres" }, async () => ({ default: { db } }))
       const client = await createPostgresQueueRuntimeClient({ database: "default", driver: "postgres", queue: "jobs" })
@@ -631,7 +631,7 @@ describe.skipIf(!url)("postgres Queue provider", () => {
     const queue = `node_postgres_${randomUUID()}`
     const ran: unknown[] = []
     const config = { database: "default", driver: "postgres" } as const
-    setQueueRuntimeRegistry({ [queue]: async () => ({ handler: (job: QueueJob) => void ran.push(job.payload) }) })
+    setQueueRuntimeRegistry({ [queue]: async () => ({ run: (job: QueueJob) => void ran.push(job.payload) }) })
     setQueueRuntimeConfig(config, createPostgresQueueRuntimeClient)
     try {
       startPostgresQueue(config, async () => ({ default: { db } }))
@@ -657,7 +657,7 @@ describe.skipIf(!url)("postgres Queue provider", () => {
     const queue = `connection_${randomUUID()}`
     const ran: unknown[] = []
     const config = { database: "default", driver: "postgres" } as const
-    setQueueRuntimeRegistry({ [queue]: async () => ({ handler: (job: QueueJob) => void ran.push(job.payload) }) })
+    setQueueRuntimeRegistry({ [queue]: async () => ({ run: (job: QueueJob) => void ran.push(job.payload) }) })
     setQueueRuntimeConfig(config, createPostgresQueueRuntimeClient)
     try {
       startPostgresQueue(config, async () => ({ default: { db } }))
@@ -699,7 +699,7 @@ describe.skipIf(!url)("postgres Queue provider", () => {
     const queue = `direct_${randomUUID()}`
     const factory = vi.fn(createLocalQueueRuntimeClient)
     const handler = vi.fn()
-    setQueueRuntimeRegistry({ [queue]: async () => ({ handler }) })
+    setQueueRuntimeRegistry({ [queue]: async () => ({ run: handler }) })
     if (mode === "local app") setQueueRuntimeConfig({ driver: "local" }, factory)
     try {
       const client = await createQueueClient({ driver: "postgres", queue })
@@ -720,7 +720,7 @@ describe.skipIf(!url)("postgres Queue provider", () => {
   })
 
   it("reports a dead job whose idempotency key a newer live job holds", async () => {
-    const consumer = engine({ handler: () => { throw new Error("boom") }, retryDelayMs: () => 50, table: table() })
+    const consumer = engine({ run: () => { throw new Error("boom") }, retryDelayMs: () => 50, table: table() })
     await consumer.start()
     const client = createPostgresQueueClient(consumer, "jobs")
     const [, dead] = await client.send({}, { idempotencyKey: "order-1" })
@@ -732,7 +732,7 @@ describe.skipIf(!url)("postgres Queue provider", () => {
   it.each([250, 1100])("retries %i dead jobs of a queue in batches and skips a dead job whose idempotency key a live job or a newer dead job holds", async (count) => {
     const name = table()
     const ran: unknown[] = []
-    const consumer = engine({ handler: job => void ran.push(job.payload), table: name })
+    const consumer = engine({ run: job => void ran.push(job.payload), table: name })
     await consumer.status()
     const t = sql!(name)
     const error = JSON.stringify({ message: "boom", name: "Error" })
@@ -801,7 +801,7 @@ describe.skipIf(!url)("postgres Queue provider", () => {
     let started = false
     let finished = false
     const consumer = engine({
-      async handler() {
+      async run() {
         started = true
         await new Promise(resolve => setTimeout(resolve, 500))
         finished = true
@@ -826,11 +826,11 @@ describe.skipIf(!url)("postgres Queue provider", () => {
     const nextRuns: QueueJob[] = []
     const first = engine({
       connection: { client: sql! }, drainTimeoutMs: 1200, lockSeconds: 1, table: name,
-      handler: async (job) => { firstRuns.push(job); await gate.promise },
+      run: async (job) => { firstRuns.push(job); await gate.promise },
     })
     const next = engine({
       lockSeconds: 1, table: name,
-      handler: async (job) => { nextRuns.push(job); await nextGate.promise },
+      run: async (job) => { nextRuns.push(job); await nextGate.promise },
     })
     try {
       await first.start()
@@ -960,7 +960,7 @@ describe.skipIf(!url)("postgres Queue sends in a Database transaction", () => {
     const queue = `tx_${randomUUID()}`
     const ran: unknown[] = []
     const config = { database: "default", driver: "postgres" } as const
-    setQueueRuntimeRegistry({ [queue]: async () => ({ handler: (job: QueueJob) => void ran.push(job.payload) }) })
+    setQueueRuntimeRegistry({ [queue]: async () => ({ run: (job: QueueJob) => void ran.push(job.payload) }) })
     setQueueRuntimeConfig(config, createPostgresQueueRuntimeClient)
     try {
       if (workers) startPostgresQueue(config, async () => ({ default: { db } }))

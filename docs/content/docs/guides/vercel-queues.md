@@ -63,7 +63,7 @@ import { defineQueue } from 'vite-hub/queue'
 
 // The file name is the queue name: welcome-email
 export default defineQueue<{ email: string }>({
-  handler: async ({ payload, id, attempts }) => {
+  run: async ({ payload, id, attempts }) => {
     console.log(`Welcome job ${id} for ${payload.email}, attempt ${attempts}`)
   },
 })
@@ -169,7 +169,7 @@ import { defineQueue } from 'vite-hub/queue'
 import { getViteHubErrorShape, ViteHubError } from 'vite-hub/runtime'
 
 export default defineQueue<{ email: string }>({
-  handler: async ({ payload }) => {
+  run: async ({ payload }) => {
     if (!payload.email.includes('@')) {
       throw new ViteHubError('WELCOME_INVALID_EMAIL', 'The welcome job has no valid email.')
     }
