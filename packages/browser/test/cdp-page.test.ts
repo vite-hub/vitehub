@@ -8,7 +8,7 @@ import type { CDPClient } from "../src/controllers/cdp.ts"
 
 function fakeClient(engine?: CDPClient["engine"]) {
   const listeners = new Map<string, Set<(params: unknown, sessionId?: string) => void>>()
-  const send = vi.fn(async (method: string, params?: { expression?: string, source?: string, type?: string }): Promise<unknown> => {
+  const send = vi.fn(async (method: string, params?: { expression?: string, source?: string, type?: string, width?: number, height?: number }): Promise<unknown> => {
     if (method === "Target.getTargets") return { targetInfos: [{ targetId: "page", type: "page" }] }
     if (method === "Target.attachToTarget") return { sessionId: "page-session" }
     if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "main-frame" } } }
@@ -818,11 +818,13 @@ describe("CDP page", () => {
     const fake = fakeClient("kitesurf")
     let requested = { width: 1280, height: 720 }
     let applied = { width: 1280, height: 720 }
-    fake.send.mockImplementation(async (method: string, params?: { width?: number, height?: number }) => {
+    fake.send.mockImplementation(async (method, params) => {
       if (method === "Target.getTargets") return { targetInfos: [{ targetId: "page", type: "page" }] }
       if (method === "Target.attachToTarget") return { sessionId: "page-session" }
       if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "main-frame" } } }
-      if (method === "Emulation.setDeviceMetricsOverride") requested = { width: params!.width!, height: params!.height! }
+      if (method === "Emulation.setDeviceMetricsOverride" && params?.width !== undefined && params.height !== undefined) {
+        requested = { width: params.width, height: params.height }
+      }
       if (method === "Page.navigate") {
         applied = requested
         return { loaderId: "document-loader" }
