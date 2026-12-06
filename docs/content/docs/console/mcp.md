@@ -162,6 +162,8 @@ With the account address, the agent works on the apps of one team, with your rol
 | `run_operation` | Runs `comments.reply`, `comments.resolve`, or `content.save` without confirmation. Older apps may still require confirmation for `content.save`. |
 | `run_destructive_operation` | Runs changes that require confirmation, including operations of kind `write` such as `kv.set`, `blob.put` and `media.upload`. `media.upload` stores up to 20 files in one call, so one confirmation covers a batch; see [Upload media from an agent](/docs/content/console#upload-media-from-an-agent). Requires `confirm: true`. |
 
+To check a Content draft without a browser, call `read_operation` with `content.render` and `{ "path": "/blog/hello" }`. It returns the HTML of that page rendered from the draft, and `{ "path": "/blog/hello", "ref": "published" }` returns the live page. `content.share` gives a link for a person, and only a signed-in browser can open it. See [Draft and Published on the page](/docs/content/preview#draft-and-published-on-the-page).
+
 To link an app, have the agent call `link_app` with its URL, set the returned line in the app's environment with `console: true`, and deploy. `check_app` then answers `linked: true`. A [supported production deploy with `vitehub deploy`](/docs/cli/project#link-the-app-in-the-console) can link the app and set the key for you. Before skipping manual setup, check that `console: true` is set, `--no-console` is not set, and `vitehub whoami` shows an owner or admin login for the same Console and team as MCP `whoami`. Check that deploy reports the expected app link and `linked: true`.
 
 The CLI covers these tasks, but a Console login and a direct app signing key give different access:

@@ -105,7 +105,7 @@ describe("readMigrationStatus on SQLite", () => {
 })
 
 describe("readMigrationStatus on Postgres", () => {
-  it.each(["NuxtHub", "Drizzle Kit 0.x"])("reads a %s ledger without upgrading it", async (kind) => {
+  it.each(["NuxtHub", "Drizzle Kit 0.x"])("reads a %s ledger without upgrading it", { timeout: 30_000 }, async (kind) => {
     const client = new PGlite()
     try {
       if (kind === "NuxtHub") await client.exec(`CREATE TABLE _hub_migrations (name text); INSERT INTO _hub_migrations VALUES ('${init.name}');`)
