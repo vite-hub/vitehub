@@ -392,9 +392,11 @@ function renderNitroSchedulePlugin(options: RenderNitroSchedulePluginOptions): s
   const leaseDatabaseImport = processRuntime ? options.leaseDatabaseImport : undefined
   const scheduleStoreOptions = processRuntime?.prefix !== undefined ? { prefix: processRuntime.prefix } : {}
   const memoryStores = processRuntime && options.memoryProcessStores
-  const runStoreFactory = memoryStores ? "createMemoryScheduleRunStore" : "createKVScheduleRunStore"
-  const startedStoreFactory = memoryStores ? "createMemoryStartedScheduleStore" : "createKVStartedScheduleStore"
   const runDatabase = options.runDatabase
+  const processRunsInDatabase = processRuntime && memoryStores && runDatabase !== undefined
+  const memoryRunStore = memoryStores && !processRunsInDatabase
+  const runStoreFactory = memoryRunStore ? "createMemoryScheduleRunStore" : "createKVScheduleRunStore"
+  const startedStoreFactory = memoryStores ? "createMemoryStartedScheduleStore" : "createKVStartedScheduleStore"
   return [
     "import { definePlugin } from 'nitro'",
     ...(installInventory ? [`import { setHostScheduleInventory } from ${JSON.stringify(scheduleStateModule)}`] : []),
@@ -407,12 +409,10 @@ function renderNitroSchedulePlugin(options: RenderNitroSchedulePluginOptions): s
           `import { executeCloudflareStaticSchedules } from ${JSON.stringify(options.runtimeImport ?? scheduleStaticRuntimeModule)}`,
         ]
       : []),
-    ...(runDatabase
-      ? [
-          `import { createKVScheduleRunStore, executeStaticSchedule as executeRecordedSchedule, setScheduleRunStore } from ${JSON.stringify(scheduleRuntimeModule)}`,
-          `import { useScheduleStorage } from ${JSON.stringify(runDatabase.from)}`,
-        ]
+    ...(runDatabase && !processRuntime
+      ? [`import { createKVScheduleRunStore, executeStaticSchedule as executeRecordedSchedule, setScheduleRunStore } from ${JSON.stringify(scheduleRuntimeModule)}`]
       : []),
+    ...(runDatabase ? [`import { useScheduleStorage } from ${JSON.stringify(runDatabase.from)}`] : []),
     ...(processRuntime
       ? [
           `import { logScheduleRuntimeError, normalizeScheduleRuntimeError } from ${JSON.stringify(options.runtimeImport ?? scheduleStaticRuntimeModule)}`,
@@ -435,7 +435,7 @@ function renderNitroSchedulePlugin(options: RenderNitroSchedulePluginOptions): s
     ...(processRuntime
       ? [
           `const processRuntimeOptions = ${JSON.stringify(processRuntimeOptions, null, 2)}`,
-          ...(memoryStores ? [] : [`const scheduleStoreOptions = { ...${JSON.stringify({ ...scheduleStoreOptions, ...(options.retention ? { retention: options.retention } : {}) }, null, 2)}, kvStore: scheduleKVStorage }`]),
+          ...(memoryRunStore ? [] : [`const scheduleStoreOptions = { ...${JSON.stringify({ ...scheduleStoreOptions, ...(options.retention ? { retention: options.retention } : {}) }, null, 2)}, kvStore: ${processRunsInDatabase ? `useScheduleStorage({ database: ${JSON.stringify(runDatabase!.name)} })` : "scheduleKVStorage"} }`]),
           "",
         ]
       : []),
@@ -452,14 +452,14 @@ function renderNitroSchedulePlugin(options: RenderNitroSchedulePluginOptions): s
           "  })",
         ]
       : []),
-    ...(runDatabase
+    ...(runDatabase && !processRuntime
       ? [`  setScheduleRunStore(createKVScheduleRunStore({ kvStore: useScheduleStorage({ database: ${JSON.stringify(runDatabase.name)} })${options.retention ? `, retention: ${JSON.stringify(options.retention)}` : ""} }))`]
       : []),
     ...(providerWake
       ? [
           "  nitroApp.hooks.hook('cloudflare:scheduled', async (event) => {",
           `    await executeCloudflareStaticSchedules(event, { ${[
-            runDatabase ? "run: executeRecordedSchedule, " : "",
+            runDatabase && !processRuntime ? "run: executeRecordedSchedule, " : "",
             Object.keys(options.cronOverrides).length ? `cronOverrides: ${JSON.stringify(options.cronOverrides)}, ` : "",
             "registry: scheduleRegistry",
             Object.keys(options.timeZoneCrons).length ? `, timeZoneCrons: ${JSON.stringify(options.timeZoneCrons)}` : "",
@@ -503,7 +503,7 @@ function renderNitroSchedulePlugin(options: RenderNitroSchedulePluginOptions): s
           ...(leaseDatabaseImport ? ["    ...(leases ? { leases } : {}),"] : []),
           "    onError: captureRuntimeError,",
           "    registry: staticScheduleRegistry,",
-          `    scheduleRunStore: ${runStoreFactory}(${memoryStores ? "" : "scheduleStoreOptions"}),`,
+          `    scheduleRunStore: ${runStoreFactory}(${memoryRunStore ? "" : "scheduleStoreOptions"}),`,
           "  }).then(",
           "    controller => ({ controller }),",
           "    error => {",
@@ -579,13 +579,14 @@ function resolveNitroVercelScheduleRoutes(root: string, schedules: NitroHostSche
   }
 }
 
-function renderNitroScheduleRunner(options: { registryFile: string, runtimeImport: string, schedules: NitroHostSchedule[] }): string {
+function renderNitroScheduleRunner(options: { recordRuns: boolean, registryFile: string, runtimeImport: string, schedules: NitroHostSchedule[] }): string {
   const crons = Object.fromEntries(options.schedules.map(schedule => [schedule.name, schedule.cron]))
   const timeZoneNames = options.schedules.filter(schedule => schedule.inTimeZone).map(schedule => schedule.name)
   return [
     'import { useNitroApp } from "nitro/app"',
     `import scheduleRegistry from ${JSON.stringify(options.registryFile)}`,
-    `import { executeStaticSchedule, isTimeZoneWakeDue, missingScheduleDefinitionError, scheduledWakeTime, unwrapScheduleDefinition } from ${JSON.stringify(options.runtimeImport)}`,
+    `import { ${options.recordRuns ? "" : "executeStaticSchedule, "}isTimeZoneWakeDue, missingScheduleDefinitionError, scheduledWakeTime, unwrapScheduleDefinition } from ${JSON.stringify(options.runtimeImport)}`,
+    ...(options.recordRuns ? [`import { executeStaticSchedule } from ${JSON.stringify(scheduleRuntimeModule)}`] : []),
     "",
     `const crons = ${JSON.stringify(crons)}`,
     `const timeZoneNames = new Set(${JSON.stringify(timeZoneNames)})`,
@@ -805,7 +806,7 @@ async function writeNitroSchedulePlugin(root: string, options: WriteNitroSchedul
     const runnerFile = resolve(root, generatedNitroScheduleRunner)
     const vercelHandlerFile = resolve(root, generatedNitroVercelHandler)
     const runtimeImport = options.runtimeImport ?? scheduleStaticRuntimeModule
-    writes.push(writeFileIfChanged(runnerFile, renderNitroScheduleRunner({ registryFile: providerRegistryFile, runtimeImport, schedules: options.hostSchedules })))
+    writes.push(writeFileIfChanged(runnerFile, renderNitroScheduleRunner({ recordRuns: options.runDatabase !== undefined && !options.processRuntime, registryFile: providerRegistryFile, runtimeImport, schedules: options.hostSchedules })))
     writes.push(writeFileIfChanged(vercelHandlerFile, renderNitroVercelScheduleHandler({ runnerFile, runtimeImport })))
     const vercel = resolveNitroVercelScheduleRoutes(root, options.hostSchedules, options.standaloneScheduleNames)
     for (const { handler, name } of vercel.routes) writes.push(writeFileIfChanged(handler, renderNitroVercelScheduleRoute(vercelHandlerFile, name)))
@@ -911,7 +912,8 @@ export async function createScheduleNitroConfig(options: ScheduleNitroConfigOpti
   const nitroPreset = readNitroPreset(options.nitro)
   const nitroDefinitions = selectHostCronDefinitions(definitions, options)
   const cloudflare = (internal.resolvedNitroPreset ?? nitroPreset).startsWith("cloudflare")
-  const runDatabase = cloudflare && installNitroPlugin && nitroDefinitions.length && !processRuntime ? internal.runDatabase : undefined
+  const recordsHostRuns = (cloudflare || (internal.resolvedNitroPreset ?? nitroPreset).startsWith("vercel")) && nitroDefinitions.length > 0
+  const runDatabase = installNitroPlugin && (processRuntime ? internal.memoryProcessStores : recordsHostRuns) ? internal.runDatabase : undefined
   const standaloneProviderSource = selectStandaloneProviderSource(definitions, options)
   const standaloneDefinitions = (options.runtime === undefined || options.providerOutput === "standalone")
     && shouldEmitStandaloneProviderOutput(definitions, options)
