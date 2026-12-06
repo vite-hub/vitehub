@@ -43,16 +43,16 @@ describe("transformVercelWorkflowSource", () => {
   it("moves run into a workflow function and each step.do() callback into a step function", () => {
     const { code, steps } = compile(onboarding)
     expect(steps).toEqual([
-      { captured: ["email"], functionName: "create_user", maxRetries: 5, name: "create user" },
-      { captured: ["email", "event", "user"], functionName: "welcome", maxRetries: 3, name: "welcome" },
+      { captured: ["email"], functionName: "step_create_user", maxRetries: 5, name: "create user" },
+      { captured: ["email", "event", "user"], functionName: "step_welcome", maxRetries: 3, name: "welcome" },
     ])
     expect(code).not.toContain("export default")
     expect(code).toContain(`export async function onboardingWorkflow(__vitehubInput) {\n  "use workflow"\n  const __vitehubRun = await __vitehubStartRun(__vitehubInput, "onboarding")`)
     expect(code).toContain(`return await (async function (event, step) {`)
-    expect(code).toContain(`async ({ attempt, signal }) => {\n      return await createUser(email, { attempt, signal })\n    })\n}\ncreate_user.maxRetries = 5`)
-    expect(code).toContain(`step.do("create user", { retries: { limit: 5, delay: "10 seconds", backoff: "exponential" }, timeout: "1 minute" }, __vitehubCompiledStep(create_user, { email }))`)
-    expect(code).toContain(`async function welcome(__vitehubInput) {\n  "use step"\n  const { email, event, user } = __vitehubInput.captured`)
-    expect(code).toContain("welcome.maxRetries = 3")
+    expect(code).toContain(`async ({ attempt, signal }) => {\n      return await createUser(email, { attempt, signal })\n    })\n}\nstep_create_user.maxRetries = 5`)
+    expect(code).toContain(`step.do("create user", { retries: { limit: 5, delay: "10 seconds", backoff: "exponential" }, timeout: "1 minute" }, __vitehubCompiledStep(step_create_user, { email }))`)
+    expect(code).toContain(`async function step_welcome(__vitehubInput) {\n  "use step"\n  const { email, event, user } = __vitehubInput.captured`)
+    expect(code).toContain("step_welcome.maxRetries = 3")
   })
 
   it("keeps an imported callback and names steps without a literal name", () => {
@@ -115,6 +115,35 @@ export default defineWorkflow({
 })
 
 describe("Workflow DevKit SWC transform", () => {
+  it.each(["delete", "await", "123", "!!!"])("compiles the step label %j as a valid binding", async (label) => {
+    const { code, steps } = compile(`export default defineWorkflow({
+      async run(event, step) { return await step.do(${JSON.stringify(label)}, () => true) }
+    })`)
+    expect(steps[0]?.name).toBe(label)
+    await expect(applySwcTransform("wf.ts", code, "step", "/app/wf.ts", "/app")).resolves.toHaveProperty("code")
+  })
+
+  it("captures bindings visible at the step call and in parameter defaults", () => {
+    const { steps } = compile(`const format = (value) => String(value)
+      export default defineWorkflow({
+        async run(event, step) {
+          if (event.payload) {
+            const format = event.id
+            await step.do("local", () => format)
+          }
+          await step.do("module callback", format)
+          return await step.do("module helper", () => {
+            const read = (value = event.payload) => {
+              const event = "body local"
+              return format([value, event])
+            }
+            return read()
+          })
+        },
+      })`)
+    expect(steps.map(step => step.captured)).toEqual([["format"], [], ["event"]])
+  })
+
   const swc = async (mode: "workflow" | "step" | "detect") => {
     const { code } = compile(onboarding)
     const result = await applySwcTransform("server/workflows/onboarding.ts", code, mode, "/app/server/workflows/onboarding.ts", "/app")
@@ -124,19 +153,19 @@ describe("Workflow DevKit SWC transform", () => {
   it("turns steps into queued proxies in workflow mode and drops step-only imports", async () => {
     const code = await swc("workflow")
     expect(code).toContain(`onboardingWorkflow.workflowId = "workflow//./server/workflows/onboarding//onboardingWorkflow"`)
-    expect(code).toContain(`var create_user = globalThis[Symbol.for("WORKFLOW_USE_STEP")]("step//./server/workflows/onboarding//create_user")`)
-    expect(code).toContain("create_user.maxRetries = 5")
-    expect(code).toContain("welcome.maxRetries = 3")
+    expect(code).toContain(`var step_create_user = globalThis[Symbol.for("WORKFLOW_USE_STEP")]("step//./server/workflows/onboarding//step_create_user")`)
+    expect(code).toContain("step_create_user.maxRetries = 5")
+    expect(code).toContain("step_welcome.maxRetries = 3")
     expect(code).not.toContain("../lib/users")
     expect(code).not.toContain("vercel-step-attempt")
   })
 
   it("registers each step with its retry limit in step mode", async () => {
     const code = await swc("step")
-    expect(code).toContain(`})(create_user, "step//./server/workflows/onboarding//create_user");`)
-    expect(code).toContain(`})(welcome, "step//./server/workflows/onboarding//welcome");`)
+    expect(code).toContain(`})(step_create_user, "step//./server/workflows/onboarding//step_create_user");`)
+    expect(code).toContain(`})(step_welcome, "step//./server/workflows/onboarding//step_welcome");`)
     expect(code).toContain("You attempted to execute workflow onboardingWorkflow function directly")
-    expect(code).toContain("create_user.maxRetries = 5")
+    expect(code).toContain("step_create_user.maxRetries = 5")
     expect(code).toContain("../lib/users")
   })
 
@@ -150,13 +179,13 @@ export default defineWorkflow({
 })
 `)
     const output = (await applySwcTransform("server/workflows/onboarding.ts", code, "step", "/app/server/workflows/onboarding.ts", "/app")).code
-    expect(output).toMatch(/async function page\(__vitehubInput\) \{\s+const \{ limit \} = __vitehubInput\.captured;\s+return await __vitehubRunStep\(__vitehubInput, async \(\)=>\[\s+limit\s+\]\.map\(\(value\)=>value \* limit\)\);/)
+    expect(output).toMatch(/async function step_page\(__vitehubInput\) \{\s+const \{ limit \} = __vitehubInput\.captured;\s+return await __vitehubRunStep\(__vitehubInput, async \(\)=>\[\s+limit\s+\]\.map\(\(value\)=>value \* limit\)\);/)
   })
 
   it("detects the workflow and its steps", async () => {
     const code = await swc("detect")
     expect(code).toContain(`"onboardingWorkflow":{"workflowId":"workflow//./server/workflows/onboarding//onboardingWorkflow"}`)
-    expect(code).toContain(`"create_user":{"stepId":"step//./server/workflows/onboarding//create_user"}`)
+    expect(code).toContain(`"step_create_user":{"stepId":"step//./server/workflows/onboarding//step_create_user"}`)
   })
 })
 

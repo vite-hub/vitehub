@@ -69,16 +69,20 @@ describe("step memo", () => {
           calls.push("send")
           return calls.length
         })
-        return [first, second]
+        const third = await step.do("send#2", () => {
+          calls.push("send#2")
+          return calls.length
+        })
+        return [first, second, third]
       },
     })
     const memo = new Map<string, unknown>()
     const context = { id: "run-1", name: "memo", payload: undefined, provider: "vercel" as const }
 
-    expect(await executeWorkflow({ ...context, step: createMemoryWorkflowStep(memo) }, definition)).toEqual([1, 2])
-    expect(await executeWorkflow({ ...context, step: createMemoryWorkflowStep(memo) }, definition)).toEqual([1, 2])
-    expect(calls).toEqual(["send", "send"])
-    expect([...memo.keys()]).toEqual(["send", "send#2"])
+    expect(await executeWorkflow({ ...context, step: createMemoryWorkflowStep(memo) }, definition)).toEqual([1, 2, 3])
+    expect(await executeWorkflow({ ...context, step: createMemoryWorkflowStep(memo) }, definition)).toEqual([1, 2, 3])
+    expect(calls).toEqual(["send", "send", "send#2"])
+    expect([...memo.keys()]).toEqual(["send", "send#2", "send##2"])
   })
 })
 

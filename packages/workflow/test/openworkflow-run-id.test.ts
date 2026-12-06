@@ -85,7 +85,8 @@ it("reuses a provider-assigned run id without redirecting inspection or cancella
 
   expect(second.id).toBe(first.id)
   expect((await runtime.backend.listWorkflowRuns({})).data).toHaveLength(1)
-  await expect(unwrap(useWorkflow("checkout").get(first.id))).resolves.toMatchObject({ id: first.id, payload: { order: 1 }, status: "queued" })
+  await expect(unwrap(useWorkflow("checkout").get(first.id))).resolves.toMatchObject({ id: first.id, status: "queued" })
+  await expect(runtime.backend.getWorkflowRun({ workflowRunId: first.id })).resolves.toMatchObject({ input: { order: 1 } })
   await expect(unwrap(useWorkflow("checkout").cancel(first.id))).resolves.toMatchObject({ id: first.id, status: "cancelled" })
   await expect(runtime.backend.getWorkflowRun({ workflowRunId: first.id })).resolves.toMatchObject({ status: "canceled" })
 })

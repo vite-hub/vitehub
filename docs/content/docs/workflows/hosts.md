@@ -85,6 +85,7 @@ OpenWorkflow picks its storage in this order:
 
 - Several servers can share one Postgres database. One server at a time sets up the tables, and each run goes to one worker.
 - Each retry wait lasts at most 365 days.
+- Run views omit `payload`: OpenWorkflow stores the original input for execution and restart, not the schema output that `run` receives.
 - `list({ status })` filters after it reads a page, so a page can be shorter than `limit` while `cursor` is set. Keep paging until `cursor` is null.
 - `pause()` and `resume()` are not supported.
 - `vite dev` keeps runs in the local SQLite file, also when `.env` has a Postgres URL. Set `remote: true` to use that database in dev.

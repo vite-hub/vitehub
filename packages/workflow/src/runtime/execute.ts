@@ -201,8 +201,8 @@ function invalidStep(method: string, reason: string) {
 }
 
 /**
- * Builds the `step` of `run(event, step)` on the primitives of one host. Each name gets a call-count suffix after its
- * first use (`send`, `send#2`, `send#3`), so a loop can repeat a name and the host still stores each call apart.
+ * Builds the `step` of `run(event, step)` on the primitives of one host. Literal `#` characters are doubled so
+ * a label cannot collide with a call-count suffix (`send`, `send#2`, `send#3`).
  */
 export function createWorkflowStep(provider: WorkflowProviderStep, context: Pick<WorkflowProviderContext, "provider" | "signal">): WorkflowStep {
   const counts = new Map<string, number>()
@@ -210,7 +210,8 @@ export function createWorkflowStep(provider: WorkflowProviderStep, context: Pick
     if (typeof name !== "string" || !name) throw invalidStep(method, "needs a non-empty name as its first argument.")
     const count = (counts.get(name) ?? 0) + 1
     counts.set(name, count)
-    return count === 1 ? name : `${name}#${count}`
+    const escaped = name.replaceAll("#", "##")
+    return count === 1 ? escaped : `${escaped}#${count}`
   }
   type StepFunction<T> = (context: WorkflowStepContext) => T | Promise<T>
   async function runStep<T>(name: string, optionsOrRun: unknown, maybeRun?: StepFunction<T>): Promise<WorkflowJson<Awaited<T>>> {

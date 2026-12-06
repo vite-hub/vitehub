@@ -363,7 +363,15 @@ async function describeRun(runtime: VercelWorkflowRuntime, run: VercelRun, targe
     }),
     runWorkflowProviderOperation("vercel", "list-steps", async () => normalizeSteps(await runtime.listSteps(run.runId))),
   ])
-  const result = status === "completed" ? await runWorkflowProviderOperation("vercel", "get-run", () => run.returnValue) : undefined
+  const output = status === "completed" ? await runWorkflowProviderOperation("vercel", "get-run", async () => {
+    try {
+      return { result: await run.returnValue }
+    }
+    catch (error) {
+      if (isNamedError(error, "RunExpiredError")) return {}
+      throw error
+    }
+  }) : {}
   const error = status === "failed" ? await readRunError(run) : undefined
   return {
     ...dates,
@@ -372,7 +380,7 @@ async function describeRun(runtime: VercelWorkflowRuntime, run: VercelRun, targe
     id: target.id,
     metadata: { workflow: target.name },
     name: target.name,
-    ...(status === "completed" ? { result } : {}),
+    ...output,
     status,
     steps,
   }
@@ -387,12 +395,12 @@ const eventHookPollMs = 100
 
 async function sendEvent(runtime: VercelWorkflowRuntime, workflowId: string, target: WorkflowDriverTarget, event: WorkflowEvent): Promise<void> {
   const deadline = Date.now() + eventHookWaitMs
-  let runId = target.id.startsWith(devKitRunIdPrefix) ? target.id : undefined
+  const run = await findRun(runtime, workflowId, target)
+  if (!run) throw workflowErrorDiagnostics.WORKFLOW_RUN_NOT_FOUND({ run: target.id })
   for (;;) {
-    const hookRunId = runId
-    const resumed = hookRunId !== undefined && await runWorkflowProviderOperation("vercel", "send-event", async () => {
+    const resumed = await runWorkflowProviderOperation("vercel", "send-event", async () => {
       try {
-        await runtime.resumeHook(vercelEventToken(hookRunId), event)
+        await runtime.resumeHook(vercelEventToken(run.runId), event)
         return true
       }
       catch (error) {
@@ -401,12 +409,6 @@ async function sendEvent(runtime: VercelWorkflowRuntime, workflowId: string, tar
       }
     })
     if (resumed) return
-    const run = await findRun(runtime, workflowId, target)
-    if (!run) throw workflowErrorDiagnostics.WORKFLOW_RUN_NOT_FOUND({ run: target.id })
-    if (run.runId !== runId) {
-      runId = run.runId
-      continue
-    }
     const status = await runWorkflowProviderOperation("vercel", "get-run", async () => normalizeStatus(await run.status))
     if (finishedStatuses.has(status) || Date.now() >= deadline) throw workflowErrorDiagnostics.WORKFLOW_EVENT_NOT_WAITING({ run: target.id })
     await new Promise(resolve => setTimeout(resolve, eventHookPollMs))

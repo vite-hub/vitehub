@@ -14,6 +14,7 @@ const workflowId = "workflow//./onboard//OnboardNative"
 interface StoredRun {
   events: VercelEvent[]
   result?: unknown
+  resultError?: Error
   status: string
   workflowName: string
 }
@@ -34,7 +35,9 @@ function install(runs: Record<string, StoredRun> = {}) {
       completedAt: Promise.resolve(undefined),
       createdAt: Promise.resolve(new Date("2026-01-01T00:00:00Z")),
       exists: Promise.resolve(Boolean(stored)),
-      returnValue: Promise.resolve(stored?.result),
+      get returnValue() {
+        return stored?.resultError ? Promise.reject(stored.resultError) : Promise.resolve(stored?.result)
+      },
       runId: id,
       startedAt: Promise.resolve(undefined),
       get status() {
@@ -117,6 +120,32 @@ it("reads, sends an event to and cancels a run by its custom ID", async () => {
   expect(await unwrap(useWorkflow("onboard").cancel("order-1"))).toMatchObject({ id: "order-1", status: "cancelled" })
 })
 
+it("gets and dedupes a completed custom-ID run whose result expired", async () => {
+  const runs: Record<string, StoredRun> = {}
+  install(runs)
+  const handle = useWorkflow("onboard")
+  await unwrap(handle.start({}, { id: "order-1" }))
+  runs.wrun_1!.status = "completed"
+  runs.wrun_1!.resultError = Object.assign(new Error("Result expired"), { name: "RunExpiredError" })
+
+  for (const [error, run] of [await handle.get("order-1"), await handle.start({}, { id: "order-1" })]) {
+    expect(error).toBeUndefined()
+    expect(run).toMatchObject({ id: "order-1", status: "completed" })
+    expect(run).not.toHaveProperty("result")
+  }
+  expect(Object.keys(runs)).toEqual(["wrun_1"])
+  runs.wrun_1!.resultError = new Error("Unavailable")
+  const [error] = await handle.get("order-1")
+  expect(error).toBeDefined()
+})
+
+it("does not resume an event hook owned by a different Workflow", async () => {
+  const { runtime } = install({ wrun_1: { events: [], status: "running", workflowName: "another-workflow" } })
+  const [error] = await useWorkflow("onboard").sendEvent("wrun_1", { type: "approved" })
+  expect(error).toMatchObject({ code: "WORKFLOW_RUN_NOT_FOUND" })
+  expect(runtime.resumeHook).not.toHaveBeenCalled()
+})
+
 it("reports a custom ID that no run has as unknown", async () => {
   install()
 
@@ -184,7 +213,7 @@ it("rejects an event for a run that ended or does not exist", async () => {
 
   expect(await useWorkflow("onboard").sendEvent("wrun_1", { type: "approved" })).toMatchObject([{ code: "WORKFLOW_EVENT_NOT_WAITING" }, undefined])
   expect(await useWorkflow("onboard").sendEvent("wrun_404", { type: "approved" })).toMatchObject([{ code: "WORKFLOW_RUN_NOT_FOUND" }, undefined])
-  expect(runtime.resumeHook).toHaveBeenCalledTimes(2)
+  expect(runtime.resumeHook).toHaveBeenCalledTimes(1)
 })
 
 it("stops waiting for the event hook after ten seconds", async () => {
