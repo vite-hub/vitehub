@@ -169,7 +169,7 @@ The CLI covers these tasks, but a Console login and a direct app signing key giv
 | Tool | CLI |
 | --- | --- |
 | `whoami` | `vitehub whoami` shows the team that the call acts on, by default the team of the CLI key, not the last team you opened in the Console. |
-| `list_teams` | `vitehub teams list` lists your teams and marks the default team of the CLI key. `--team <id|slug>` is the `team` input of the other tools: the key of `vitehub login` is account-wide, and a key made in the Console acts only on its own team. |
+| `list_teams` | `vitehub teams list` lists your teams and marks the default team of the CLI key. Put `--team <id|slug>` before a command to select the same team as the `team` input of the other tools. The key of `vitehub login` is account-wide, and a key made in the Console acts only on its own team. |
 | `list_apps` | `vitehub apps list` |
 | `link_app` | `vitehub apps link <url>` |
 | `check_app` | `vitehub apps check <id>` |

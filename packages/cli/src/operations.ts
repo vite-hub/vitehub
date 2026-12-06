@@ -452,6 +452,7 @@ const appTransport: OperationTransport = {
           ...(context.fetch ? { fetch: context.fetch } : {}),
           ...(resolved.roots ? { roots: resolved.roots } : {}),
           signal,
+          ...(proxy?.team ? { team: proxy.team } : {}),
           url: proxy?.target ?? target,
         }
         let result = await callOperation(rpcTarget, operation.name, call.input)

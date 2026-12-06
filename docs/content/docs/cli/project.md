@@ -683,7 +683,7 @@ Open https://console.vitehub.dev/device and enter the code WDJB-MJHT
 Or open https://console.vitehub.dev/device?user_code=WDJBMJHT
 Waiting for approval...
 Signed in to https://console.vitehub.dev as Ada (ada@example.com) in team Acme.
-The key works on every team that you are in, and team Acme is its default. Pass --team <id|slug> to act on another. Revoke the key in the Console if it leaks.
+The key works on every team that you are in, and team Acme is its default. Put --team <id|slug> before the command to act on another. Revoke the key in the Console if it leaks.
 The API key expires on 13 Feb 2027. Saved in /home/ada/.config/vitehub/credentials.json.
 ```
 
@@ -711,7 +711,7 @@ The CLI has no valid key for the Console: there is no saved key, or the Console 
 
 The key of `vitehub login` is account-wide. Each call acts on one team, and the key does not freeze your role: the Console reads your role in that team on every call, so a change of role applies to the key at once.
 
-- `--team <id|slug>` works with any command, before or after it. `VITEHUB_CONSOLE_TEAM` sets the same for every call of a shell or a CI job. `--team` wins.
+- Put `--team <id|slug>` before the command to choose the Console team. After the command, `--team` stays an operation input if the command defines it. `VITEHUB_CONSOLE_TEAM` selects the Console team for every call in a shell or a CI job. The leading flag wins.
 - Without either, the call acts on the default team of the key: the team that you chose when you approved the code. `vitehub teams list` marks it in the `default` column, and `vitehub whoami` names the team that the call acts on.
 - You must be a member of the team. A team that you are not in gets the same answer as a team that does not exist.
 - If you left the default team, name a team with `--team`.
@@ -719,8 +719,8 @@ The key of `vitehub login` is account-wide. Each call acts on one team, and the 
 
 ```bash [Terminal]
 vitehub teams list                     # ids and slugs of your teams
-vitehub apps list --team beta          # the apps of team Beta
-vitehub apps link https://docs.example.com --team beta
+vitehub --team beta apps list          # the apps of team Beta
+vitehub --team beta apps link https://docs.example.com
 ```
 
 A key made in the Console (**Account settings** > **API keys**) acts as you in one team only. The Console refuses `--team` for another team with that key. Make an account-wide key with `vitehub login`. A key made in the Console can name some projects of the team: it then opens only those and cannot link or unlink projects. A key of the CLI login keeps such a limit too, when it has one.

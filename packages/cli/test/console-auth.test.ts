@@ -90,7 +90,7 @@ describe("vitehub login, whoami, and logout", () => {
     const home = await createProject()
     const env = { XDG_CONFIG_HOME: home }
     const wide = await runSetup(["login", "--console", consoleUrl], home, env, { fetch: fakeConsole({ accountWide: true }).fetch })
-    expect(wide.stdout).toContain("The key works on every team that you are in, and team Ada's team is its default. Pass --team <id|slug> to act on another.")
+    expect(wide.stdout).toContain("The key works on every team that you are in, and team Ada's team is its default. Put --team <id|slug> before the command to act on another.")
     const json = await runSetup<{ accountWide: boolean }>(["login", "--console", consoleUrl, "--json"], home, env, { fetch: fakeConsole({ accountWide: true }).fetch })
     expect(json.json.accountWide).toBe(true)
     const bound = await runSetup(["login", "--console", consoleUrl], home, env, { fetch: fakeConsole().fetch })
