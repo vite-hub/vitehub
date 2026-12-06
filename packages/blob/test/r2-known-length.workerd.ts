@@ -90,11 +90,6 @@ describe("Cloudflare R2 binding put() with contentLength", () => {
     expect(identityObject?.size).toBe(3)
     expect(await readText(storage, "stream/identity.txt")).toBe("xyz")
 
-    const arrayBufferStream = new ReadableStream<ArrayBuffer>({ start(controller) { controller.enqueue(encoder.encode("ab").buffer); controller.close() } })
-    const [bufferError] = await storage.put("stream/array-buffer.txt", arrayBufferStream, { contentLength: "2", contentType: "text/plain" })
-    expect(bufferError).toBeUndefined()
-    expect(await readText(storage, "stream/array-buffer.txt")).toBe("ab")
-
     const [createError, created] = await storage.put("stream/create.txt", unknownLengthStream("abc"), { contentLength: "3", contentType: "text/plain", overwrite: false })
     expect(createError).toBeUndefined()
     expect(created?.size).toBe(3)

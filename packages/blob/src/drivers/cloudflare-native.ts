@@ -166,7 +166,6 @@ function parseContentLength(value: string | undefined): number | undefined {
 }
 
 function chunkBytes(value: unknown): Uint8Array | undefined {
-  if (value instanceof ArrayBuffer) return new Uint8Array(value)
   return ArrayBuffer.isView(value) ? new Uint8Array(value.buffer, value.byteOffset, value.byteLength) : undefined
 }
 
