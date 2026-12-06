@@ -12,11 +12,14 @@ const projects = useConsoleProjects()
 const account = projects.account
 const sent: unknown[] = []
 let release: (() => void) | undefined
+let failing = false
 let app: ReturnType<typeof createApp> | undefined
 
 function answer(body: unknown, wait: boolean) {
   sent.push(body)
-  const reply = () => new Response(JSON.stringify({ ok: true, value: { team: { id: "t1" } } }), { headers: { "content-type": "application/json" } })
+  const reply = () => failing
+    ? new Response(JSON.stringify({ ok: false, error: { status: 500, message: "The database is busy." } }), { status: 500, headers: { "content-type": "application/json" } })
+    : new Response(JSON.stringify({ ok: true, value: { team: { id: "t1" } } }), { headers: { "content-type": "application/json" } })
   return wait ? new Promise<Response>((resolve) => { release = () => resolve(reply()) }) : Promise.resolve(reply())
 }
 
@@ -50,6 +53,7 @@ function buttons(root: HTMLElement) {
 
 beforeEach(() => {
   sent.length = 0
+  failing = false
 })
 
 afterEach(() => {
@@ -104,6 +108,24 @@ describe("Team settings", () => {
     await nextTick()
     expect(name?.value).toBe("Acme  Platform")
     expect(root.textContent).toContain("You have unsaved changes.")
+  })
+
+  it("takes a logo saved elsewhere during a failed name save, so the retry sends only the name", async () => {
+    const root = mount(true)
+    const [name, logo] = [...root.querySelectorAll("input")]
+    await type(name!, "Acme Cloud")
+    failing = true
+    root.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }))
+    await vi.waitFor(() => expect(sent).toHaveLength(1))
+    account.value = { ...account.value!, teams: [{ ...account.value!.teams[0]!, logo: "https://logos.example.com/new.svg" }] }
+    release?.()
+    await vi.waitFor(() => expect(root.textContent).toContain("The database is busy."))
+    expect(logo?.value).toBe("https://logos.example.com/new.svg")
+    expect(name?.value).toBe("Acme Cloud")
+    failing = false
+    root.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }))
+    await vi.waitFor(() => expect(sent).toHaveLength(2))
+    expect(sent[1]).toEqual({ team: "t1", name: "Acme Cloud" })
   })
 
   it("rejects a logo that is not https without calling the server", async () => {

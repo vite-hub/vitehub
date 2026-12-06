@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Button } from "@ui-sdk/vue/button";
-import { computed, onBeforeUnmount, ref, useTemplateRef, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef, watch } from "vue";
 
 import { deleteConsoleTeam, leaveConsoleTeam, updateConsoleTeam } from "../client/account";
 import { canManageConsoleProjects, reloadConsoleAccount, useConsoleProjects } from "../client/project-session";
@@ -134,6 +134,9 @@ async function save(): Promise<void> {
     toast.show({ title: `Team ${[change.name === undefined ? "" : "name", change.logoUrl === undefined ? "" : "logo"].filter(Boolean).join(" and ")} saved` });
   }
   catch (error) {
+    if (change.name === undefined && name.value === submitted.name) name.value = savedName.value;
+    if (change.logoUrl === undefined && logo.value === submitted.logo) logo.value = savedLogo.value;
+    await nextTick();
     saveProblem.value = error instanceof Error ? error.message : "The team was not saved. Try again.";
   }
   saving.value = false;
