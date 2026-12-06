@@ -96,7 +96,10 @@ describe("generated Nitro plugin", () => {
   it("registers Photon for the auto transformer on Workers when it is installed", async () => {
     const previousHost = process.env.VITEHUB_HOST
     process.env.VITEHUB_HOST = "cloudflare"
-    onTestFinished(() => previousHost === undefined ? Reflect.deleteProperty(process.env, "VITEHUB_HOST") : process.env.VITEHUB_HOST = previousHost)
+    onTestFinished(() => {
+      if (previousHost === undefined) Reflect.deleteProperty(process.env, "VITEHUB_HOST")
+      else process.env.VITEHUB_HOST = previousHost
+    })
     const worker = () => generatePlugin({ bucketName: "assets", driver: "cloudflare" })
     expect(await worker()).not.toContain("photon")
     await mkdir(join(root, "node_modules/@cf-wasm/photon"), { recursive: true })
