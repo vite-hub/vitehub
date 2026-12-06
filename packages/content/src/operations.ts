@@ -380,8 +380,10 @@ async function pathIndexOf(content: ContentOperationsRuntime, collection: AnyCon
   if (head !== null && cached?.head === head) return cached.byPath
   const byPath = new Map<string, string>()
   let cursor: string | undefined
+  let revision: string | undefined
   do {
-    const page = await collection.list({ limit: 1_000, ref: selectedRef, ...(cursor === undefined ? {} : { cursor }) })
+    const page = await collection.list({ limit: 1_000, ...(revision ? { revision } : { ref: selectedRef }), ...(cursor === undefined ? {} : { cursor }) })
+    revision ??= page.revision ?? undefined
     for (const item of page.items) if (item.url !== undefined && item.url !== null) byPath.set(normalizeUrl(item.url), item.id)
     cursor = page.nextCursor ?? undefined
   } while (cursor !== undefined)

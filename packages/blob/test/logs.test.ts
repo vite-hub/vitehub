@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -6,6 +6,7 @@ import { setEvlogBridge } from "@vite-hub/internal/runtime/request-log"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { createDriver } from "../src/drivers/fs.ts"
+import { sidecarFolder } from "./fs-sidecars.ts"
 import { createBlobStorage } from "../src/storage.ts"
 
 import type { BlobStorage } from "../src/types.ts"
@@ -95,9 +96,7 @@ describe("Blob failures in logs", () => {
     const evlog = evlogStub()
     setEvlogBridge(evlog)
     const console = vi.spyOn(globalThis.console, "error").mockImplementation(() => {})
-    await rm(join(directory, ".vitehub", "blob-hashes"), { recursive: true, force: true })
-    await mkdir(join(directory, ".vitehub"), { recursive: true })
-    await writeFile(join(directory, ".vitehub", "blob-hashes"), "")
+    await mkdir(join(sidecarFolder(directory, "users/42/visa.jpg"), "hash.json"), { recursive: true })
 
     await storage.put("users/42/visa.jpg", "visa", { contentType: "text/plain" })
     await storage.list()

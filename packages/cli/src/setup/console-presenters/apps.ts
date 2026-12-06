@@ -6,7 +6,7 @@ import type { ConsoleApp } from "../console-apps.ts"
 import type { ConsoleNamespaceDescriptions, ConsolePresenters } from "./call.ts"
 
 export const descriptions: ConsoleNamespaceDescriptions = {
-  apps: "List, link, check, and unlink the apps of your team in the ViteHub Console. Each command matches a tool of the Console MCP. Needs `vitehub login`.",
+  apps: "List, link, check, rename, move, and unlink the apps of your team in the ViteHub Console. Each command matches a tool of the Console MCP. Needs `vitehub login`.",
 }
 
 function appName(app: ConsoleApp): string {
@@ -31,6 +31,14 @@ export const presenters: ConsolePresenters = {
     return write(call, { apps, team }, apps.length
       ? `${table([["id", "label", "url", "kind"], ...rows])}\n`
       : `Team ${team.name} has no apps. Run \`vitehub apps link <url>\`, or \`vitehub deploy\` in the app folder.\n`)
+  },
+  "apps.move": async (call) => {
+    const result = await callConsole(call, "apps.move")
+    return write(call, result, `Moved ${appName(result.app)} from ${result.from.name} to ${result.to.name}.${result.revokedKeys ? ` Revoked ${result.revokedKeys} API key${result.revokedKeys === 1 ? "" : "s"} that only named it.` : ""}\n`)
+  },
+  "apps.rename": async (call) => {
+    const { app } = await callConsole(call, "apps.rename")
+    return write(call, { app }, `Renamed ${app.id} to ${appName(app)}.\n`)
   },
   "apps.unlink": async (call) => {
     const result = await callConsole(call, "apps.unlink")
