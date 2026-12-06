@@ -5175,7 +5175,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     const config: { imports: { imports: { from: string, name: string }[] } } = { imports: { imports: [] } }
     await runNitroConfigHook(config)
     expect(config.imports.imports.filter(entry => entry.from === "vite-hub/workflow").map(entry => entry.name)).toEqual(
-      enabled ? ["defineWorkflow", "useWorkflow"] : [],
+      enabled ? ["useWorkflow"] : [],
     )
   })
 

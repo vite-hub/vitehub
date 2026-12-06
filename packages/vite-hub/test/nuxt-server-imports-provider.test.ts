@@ -69,9 +69,9 @@ describe("Nuxt Definition imports outside Nitro", () => {
       }]))
 
       const generated = await import(pathToFileURL(registryFile).href) as {
-        default: { cleanup: () => Promise<{ default: { handler: () => Promise<string> } }> }
+        default: { cleanup: () => Promise<{ default: { run: () => Promise<string> } }> }
       }
-      const invocation = generated.default.cleanup().then(loaded => loaded.default.handler())
+      const invocation = generated.default.cleanup().then(loaded => loaded.default.run())
       if (bindings === "all") await expect(invocation).resolves.toBe("function")
       else await expect(invocation).rejects.toThrow(`${bindings === "none" ? "defineWorkflow" : "kv"} is not defined`)
     }

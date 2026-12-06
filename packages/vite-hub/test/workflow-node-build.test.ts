@@ -48,24 +48,22 @@ it("runs a discovered Workflow from only the deployed Node output", async () => 
   const root = await mkdtemp(join(tmpdir(), "vitehub-workflow-node-build-"));
   const deploymentRoot = await mkdtemp(join(tmpdir(), "vitehub-workflow-node-deployment-"));
   try {
-    await mkdir(join(root, "server/workflows/onboard-user"), { recursive: true });
+    await mkdir(join(root, "server/workflows"), { recursive: true });
     await mkdir(join(root, "server/api"), { recursive: true });
     await symlink(resolve(import.meta.dirname, "../../../node_modules"), join(root, "node_modules"), "dir");
     await writeFile(join(root, "package.json"), JSON.stringify({ private: true, type: "module" }));
     await writeFile(
-      join(root, "server/workflows/onboard-user/index.ts"),
+      join(root, "server/workflows/onboard-user.ts"),
       [
         `import { defineWorkflow } from "vite-hub/workflow"`,
         ``,
-        `export default defineWorkflow<{ email: string }>({ handler: async ({ payload, steps }) => {`,
-        `  return await steps.createUser(payload)`,
-        `} })`,
+        `export default defineWorkflow<{ email: string }>({`,
+        `  async run(event, step) {`,
+        `    return await step.do("create user", async () => ({ id: \`user:\${event.payload.email}\` }))`,
+        `  },`,
+        `})`,
         ``,
       ].join("\n"),
-    );
-    await writeFile(
-      join(root, "server/workflows/onboard-user/01.create-user.ts"),
-      `export default async function createUser(input: { email: string }) {\n  return { id: \`user:\${input.email}\` }\n}\n`,
     );
     await writeFile(
       join(root, "server/api/onboard.post.ts"),
@@ -102,11 +100,8 @@ it("runs a discovered Workflow from only the deployed Node output", async () => 
     await expect(readFile(join(root, ".vitehub/workflow.d.ts"), "utf8")).resolves.toContain([
       `declare module "vite-hub/workflow" {`,
       `  interface WorkflowRegistry {`,
-      `    "onboard-user": typeof import("../server/workflows/onboard-user/index.ts") extends { default: infer TDefault } ? TDefault : unknown`,
+      `    "onboard-user": typeof import("../server/workflows/onboard-user.ts") extends { default: infer TDefault } ? TDefault : unknown`,
       `  }`,
-      `  interface WorkflowStepRegistry {`,
-      `    "onboard-user": {`,
-      `      "createUser": typeof import("../server/workflows/onboard-user/01.create-user.ts").default`,
     ].join("\n"));
 
     await rename(join(root, ".output"), join(deploymentRoot, ".output"));

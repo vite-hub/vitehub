@@ -203,6 +203,7 @@ Available namespaces:
 | `vitehub workflow start` | Available | Workflow Package | Start a discovered Workflow, with an optional run `--id` and `--delay`. |
 | `vitehub workflow start-batch` | Available | Workflow Package | Start many runs of one Workflow from a JSON array. |
 | `vitehub workflow list` | Available | Workflow Package | List the runs of one Workflow, newest first, when the host can list runs. |
+| `vitehub workflow runs` | Available | Workflow Package | Inspect the Workflow runs that `vite dev` recorded with `get` or `clear`. Run `vitehub workflow runs --help` to list its subcommands. |
 | `vitehub workflow runs get` | Available | Workflow Package | Read a Workflow run, with its steps when `vite dev` recorded it. |
 | `vitehub workflow send-event` | Available | Workflow Package | Send an event to a run that waits in `step.waitForEvent()`. |
 | `vitehub workflow pause` | Available | Workflow Package | Pause a run at its next step, when the host can. |
