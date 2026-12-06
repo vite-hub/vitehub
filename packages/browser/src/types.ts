@@ -171,11 +171,11 @@ export interface BrowserPageGotoOptions {
 export interface BrowserScreenshotOptions {
   /** The image format. Default `"png"`. */
   type?: "jpeg" | "png" | "webp"
-  /** The quality of a `"jpeg"` or `"webp"` image, an integer from 0 to 100. */
+  /** The quality of a `"jpeg"` or `"webp"` image, an integer from 0 to 100 (1 to 100 on Kitesurf). */
   quality?: number
   /** Captures the full height of the page, not only the viewport. */
   fullPage?: boolean
-  /** Multiplies the width and height of the image. `0.5` gives half the width and half the height. Default `1`. */
+  /** Multiplies the image dimensions. `0.5` halves them. Default `1`, the only scale on Kitesurf. */
   scale?: number
 }
 
@@ -206,7 +206,7 @@ export interface BrowserPage {
    * Runs a function or an expression in the page and returns its JSON value. The function cannot use variables from
    * the server code: pass them as `arg`, which must be JSON.
    */
-  evaluate<TResult = unknown>(expression: string): Promise<TResult>
+  evaluate(expression: string): Promise<unknown>
   evaluate<TResult>(fn: () => TResult): Promise<Awaited<TResult>>
   evaluate<TArg, TResult>(fn: (arg: TArg) => TResult, arg: TArg): Promise<Awaited<TResult>>
   goto(url: string, options?: BrowserPageGotoOptions): Promise<void>

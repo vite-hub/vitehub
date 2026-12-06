@@ -36,7 +36,7 @@ Install `@vite-hub/browser` directly in a library, or when you need explicit pro
 
 Netlify and Deno can use `BROWSER_CDP_URL`, but remote CDP is not tested on those hosts. The build warns if the endpoint is not set at build time.
 
-On Node, `BROWSER_CDP_URL` wins over the local Chromium. A `ws://` or `wss://` URL is the browser WebSocket. An `http://` or `https://` URL is a Chromium with `--remote-debugging-port`. Both forms need support for fresh Browser Contexts: each session opens its own context and page and removes them when it closes. Use the CDP controller to attach to a remote session. The URL can hold a token, so keep it in a secret.
+On Node, `BROWSER_CDP_URL` wins over the local Chromium. A `ws://` or `wss://` URL is the browser WebSocket. An `http://` or `https://` URL is a Chromium with `--remote-debugging-port`. Both forms need support for fresh Browser Contexts: each session opens its own context and page and removes them when it closes. Use the CDP controller to attach to a remote session. The URL can hold a token, so keep it in a secret. If the Chromium wants a bearer token in a header, set `BROWSER_CDP_TOKEN`. ViteHub sends it as `Authorization: Bearer` on the `/json/version` request and on the WebSocket.
 
 Local Chromium checks `BROWSER_EXECUTABLE_PATH`, then the newest Chromium that `npx playwright install chromium` downloaded, then a system Chromium such as `/usr/bin/chromium`. When it finds none, the call fails with `BROWSER_CHROMIUM_NOT_FOUND` and the fix. In a Docker image, run `apt-get install -y chromium`. A root process runs Chromium without its sandbox, because Chromium refuses it as root. When the host blocks the sandbox, the call fails with `BROWSER_CHROMIUM_SANDBOX_UNAVAILABLE`; on a trusted host, set `BROWSER_SANDBOX=false`.
 
@@ -133,9 +133,9 @@ export default defineBrowser({
 })
 ```
 
-`viewport` and `userAgent` next to `handler` apply to each page that `browser.open()` opens. The page also has `screenshot()`, `evaluate()`, `addInitScript()`, `addStyle()`, and `setCookies()`. They use the Chrome DevTools Protocol, so they work on Browser Run, local Chromium, and a remote Chromium.
+`viewport` and `userAgent` next to `handler` apply to each page that `browser.open()` opens. The page also has `screenshot()`, `evaluate()`, `addInitScript()`, `addStyle()`, and `setCookies()`. On the default Browser Run engine, Kitesurf, the viewport must fit the engine limits, screenshot scale must be `1`, and JPEG and WebP quality must be from 1 to 100. Use Chromium for other scales or quality `0`.
 
-`extensions: { paths, required }` next to `handler` loads unpacked Chromium extensions. Only `localBrowser()` loads them, with a full Chromium and not the headless shell. On Browser Run and a remote Chromium, `browser.open()` fails with `BROWSER_EXTENSIONS_UNSUPPORTED`. With `required: false`, the session opens without them, and `session.inspect().features.extensions` is `false`. A build for a host that cannot load them warns.
+`extensions: { paths, required }` next to `handler` loads unpacked extensions in local Chromium or Chrome for Testing. Do not use commas in extension paths. If the driver cannot confirm that all requested extensions loaded, `browser.open()` fails with `BROWSER_EXTENSIONS_UNSUPPORTED`. With `required: false`, the local driver can open without them, and `session.inspect().features.extensions` is `false`. A build for an unsupported host warns when it finds `extensions` directly in the Definition object.
 
 ViteHub releases the controller and closes Definition-owned sessions after the handler succeeds or fails. Call `session.close()` when the operation can release the session sooner.
 

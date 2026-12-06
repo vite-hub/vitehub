@@ -14,10 +14,11 @@ import type { BrowserDriver } from "../src/types.ts"
 
 const markerExtension = join(import.meta.dirname, "fixtures", "marker-extension")
 
-function fakeDriver(extensions: boolean) {
-  const open = vi.fn<BrowserDriver["open"]>(async () => ({ close() {}, connection: undefined, id: "fake" }))
+function fakeDriver(extensions: boolean, loaded?: boolean) {
+  const close = vi.fn()
+  const open = vi.fn<BrowserDriver["open"]>(async () => ({ close, connection: undefined, features: loaded === undefined ? undefined : { extensions: loaded }, id: "fake" }))
   const driver: BrowserDriver = { features: { extensions, liveHandoff: false }, isolation: "provider", name: "fake", open }
-  return { driver, open }
+  return { close, driver, open }
 }
 
 describe("Browser extensions", () => {
@@ -47,7 +48,7 @@ describe("Browser extensions", () => {
   })
 
   it("passes the extensions to a driver that can load them", async () => {
-    const { driver, open } = fakeDriver(true)
+    const { driver, open } = fakeDriver(true, true)
     const browser = createBrowser({ driver })
 
     const loaded = await browser.open({ extensions: { paths: [markerExtension] } })
@@ -56,6 +57,20 @@ describe("Browser extensions", () => {
     expect(open).toHaveBeenNthCalledWith(1, { extensions: { paths: [markerExtension] }, idleTimeoutMs: undefined })
     expect(loaded.inspect().features.extensions).toBe(true)
     expect(plain.inspect().features.extensions).toBe(false)
+  })
+
+  it.each([undefined, false])("requires explicit session confirmation, not %s", async (loaded) => {
+    const { close, driver } = fakeDriver(true, loaded)
+    const browser = createBrowser({ driver })
+    const paths = [markerExtension]
+
+    await expect(browser.open({ extensions: { paths } })).rejects.toMatchObject({ code: "BROWSER_EXTENSIONS_UNSUPPORTED" })
+    expect(close).toHaveBeenCalledOnce()
+
+    const optional = await browser.open({ extensions: { paths, required: false } })
+    expect(optional.inspect().features.extensions).toBe(false)
+    expect(close).toHaveBeenCalledOnce()
+    await optional.close()
   })
 
   it("rejects invalid extensions before the driver opens", async () => {
@@ -92,7 +107,7 @@ describe.skipIf(!findChromiumExecutable(process.env, { extensions: true }))("Bro
       await session.page.goto(input.url)
       return {
         extensions: session.inspect().features.extensions,
-        marker: await session.page.evaluate<string | null>("document.documentElement.dataset.extension ?? null"),
+        marker: await session.page.evaluate("document.documentElement.dataset.extension ?? null"),
       }
     },
   })

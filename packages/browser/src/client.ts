@@ -358,7 +358,19 @@ class BrowserClientImpl<TConnection> implements BrowserClient<TConnection> {
       idleTimeoutMs,
     })
     const features = mergedFeatures(this.driver.features, providerSession.features)
-    features.extensions = loadExtensions && this.driver.features.extensions === true && providerSession.features?.extensions !== false
+    features.extensions = loadExtensions && this.driver.features.extensions === true && providerSession.features?.extensions === true
+    if (loadExtensions && extensions.required !== false && !features.extensions) {
+      const error = browserErrorDiagnostics.BROWSER_EXTENSIONS_UNSUPPORTED({
+        reason: `The "${this.driver.name}" Browser driver did not confirm that all requested extensions loaded.`,
+      })
+      try {
+        await releaseResource({ providerSession })
+      }
+      catch (closeError) {
+        throw new AggregateError([error, closeError], "[vitehub:browser] Browser extension loading failed and cleanup also failed.")
+      }
+      throw error
+    }
     const session = new BrowserSessionImpl(this, providerSession, features)
     await this.emitAcquisition("browser.session.acquire", session, { providerSession })
     return session

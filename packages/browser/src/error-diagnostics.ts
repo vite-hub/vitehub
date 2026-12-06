@@ -17,6 +17,10 @@ export const browserErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ binding }: { binding: string }) => `This runtime has no Browser Run binding named ${JSON.stringify(binding)}.`,
       fix: "When `vite dev` or `nuxt dev` runs on Node.js, there is no native Browser Run binding. Use your app's build command, then run `wrangler dev` from the app root to preview the Worker locally, or deploy it. In a Worker, check that the Wrangler config has the `browser` binding that `vitehub()` writes.",
     },
+    BROWSER_CDP_TOKEN_INVALID: {
+      why: "The CDP token cannot be sent in an Authorization header.",
+      fix: "Set `BROWSER_CDP_TOKEN` or the `token` option of `cdpBrowser()` to the bearer token from your Chromium provider, with no line breaks.",
+    },
     BROWSER_CDP_URL_INVALID: {
       why: "The CDP URL of the remote Chromium must use the `ws`, `wss`, `http`, or `https` protocol.",
       fix: "Set `BROWSER_CDP_URL` or the `url` option of `cdpBrowser()` to a browser WebSocket or a DevTools HTTP endpoint.",
@@ -69,7 +73,7 @@ export const browserErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     BROWSER_SCREENSHOT_OPTIONS_INVALID: {
       why: ({ reason }: { reason: string }) => reason,
-      fix: "Pass `page.screenshot({ type: \"jpeg\", quality: 80, scale: 0.5 })`: `type` is `\"png\"`, `\"jpeg\"`, or `\"webp\"`, `quality` is an integer from 0 to 100 for JPEG and WebP only, and `scale` is a number greater than 0.",
+      fix: "Set `type` to `\"png\"`, `\"jpeg\"`, or `\"webp\"`. Set `quality` to an integer from 0 to 100 for JPEG and WebP only, and `scale` to a number greater than 0. On Kitesurf, use quality from 1 to 100 and omit `scale` or set it to `1`.",
     },
   },
 })

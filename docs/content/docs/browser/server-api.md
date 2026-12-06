@@ -95,6 +95,8 @@ Navigation and clicks run one at a time, because each can replace the page. A ti
 
 This Definition opens a page as a returning visitor, hides cookie banners, and returns a full-size JPEG and a small copy for a vision model:
 
+The scaled preview needs Chromium. On Browser Run, [set `browser: { engine: 'chromium' }` and install the Chromium peers](/docs/browser/configure#choose-a-session-engine). Local and remote Chromium need no engine option.
+
 ```ts [server/browsers/capture.ts]
 import { defineBrowser } from 'vite-hub/browser'
 
@@ -123,11 +125,13 @@ export default defineBrowser({
 - `evaluate()` and `addInitScript()` send the function source to the page. The function cannot use server variables: pass a JSON value as the second argument, as in `page.evaluate(selector => document.querySelectorAll(selector).length, 'img')`.
 - `setCookies()` takes `url`, or `domain` and an optional `path`. `expires` is Unix time in seconds. The page sends the cookies from the next request.
 
-These methods use the Chrome DevTools Protocol, so they work the same on Browser Run, local Chromium, and a remote Chromium at `BROWSER_CDP_URL`. Invalid screenshot options fail with [`BROWSER_SCREENSHOT_OPTIONS_INVALID`](/docs/browser/diagnostics/browser_screenshot_options_invalid). `defineBrowser(handler)` with only a function fails with [`BROWSER_DEFINITION_INVALID`](/docs/browser/diagnostics/browser_definition_invalid). Move the function to `handler`.
+The default Browser Run engine, Kitesurf, takes unscaled screenshots and accepts quality from 1 to 100. It limits viewport dimensions; if it cannot apply the requested size, `browser.open()` fails instead of using a smaller viewport. Omit `scale` or set it to `1` for captures on Kitesurf.
+
+Invalid or unsupported screenshot options fail with [`BROWSER_SCREENSHOT_OPTIONS_INVALID`](/docs/browser/diagnostics/browser_screenshot_options_invalid). `defineBrowser(handler)` with only a function fails with [`BROWSER_DEFINITION_INVALID`](/docs/browser/diagnostics/browser_definition_invalid). Move the function to `handler`.
 
 ## Load extensions
 
-Local Chromium can load unpacked Chromium extensions, such as an extension that accepts cookie banners. Each path is a folder with a `manifest.json`, absolute or relative to the working directory of the server:
+Local Chromium can load unpacked Chromium extensions, such as an extension that accepts cookie banners. Each path is a folder with a `manifest.json`, absolute or relative to the working directory of the server. Do not use commas in these paths.
 
 ```ts [server/browsers/capture.ts]
 import { defineBrowser } from 'vite-hub/browser'
@@ -149,7 +153,8 @@ export default defineBrowser({
 - Only `localBrowser()` loads extensions. It starts a full Chromium, not the Chromium headless shell, because the headless shell cannot load extensions. `npx playwright install chromium` installs both.
 - Browser Run and a remote Chromium at `BROWSER_CDP_URL` cannot load extensions. By default, `browser.open()` then fails with [`BROWSER_EXTENSIONS_UNSUPPORTED`](/docs/browser/diagnostics/browser_extensions_unsupported).
 - With `required: false`, the session opens without the extensions, and `session.inspect().features.extensions` is `false`. Use it to add a fallback, as in the CSS above.
-- A build for Cloudflare, Vercel, Netlify, or Deno warns about each Definition that sets `extensions`.
+- The session reports `features.extensions: true` only after local Chromium confirms that all requested extensions are enabled.
+- A build for Cloudflare, Vercel, Netlify, or Deno warns when it finds an `extensions` property directly in a `defineBrowser({ ... })` call. It does not evaluate variables or spreads to find the property.
 - Google Chrome 137 and newer ignores the flag that loads extensions. Use Chromium or Chrome for Testing.
 
 A low-level client takes the same option: `createBrowser({ driver: localBrowser() }).open({ extensions: { paths } })`.

@@ -27,6 +27,35 @@ interface RealtimeClient {
 
 export const jobs: PrimitiveRow[] = [
   {
+    id: "daemon",
+    packages: ["@vite-hub/daemon"],
+    files: {
+      "src/packed-reader.daemon.ts": `
+        import { once } from "node:events"
+        import { defineDaemon } from "vite-hub/daemon"
+
+        export default defineDaemon({
+          async run({ signal, state }) {
+            await state.set("started")
+            if (!signal.aborted) await once(signal, "abort")
+          },
+        })
+      `,
+      "server/api/primitives/daemon.get.ts": `
+        import { defineEventHandler } from "nitro/h3"
+        import { getDaemon } from "vite-hub/daemon/runtime"
+
+        export default defineEventHandler(async () => ({ state: (await getDaemon("packed-reader")).state }))
+      `,
+    },
+    async probe({ fetch }) {
+      await eventually(async () => await expectJson(await fetch("/api/primitives/daemon"), { state: "started" }))
+    },
+    exempt: {
+      "cloudflare-build": "Daemon does not support Cloudflare builds. The Daemon package tests check the build diagnostic.",
+    },
+  },
+  {
     id: "queue",
     packages: ["@vite-hub/kv", "@vite-hub/queue"],
     vitehub: () => ({ kv: true, queue: true }),
