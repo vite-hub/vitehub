@@ -186,7 +186,7 @@ async function preservesNames(names: string[]): Promise<boolean> {
 
 describe("Workspace local and memory storages", () => {
   it("give the same results for the same file operations, and keep every path inside the root", async () => {
-    await fc.assert(fc.asyncProperty(fc.array(command, { maxLength: 24 }), play), runs(60))
+    await fc.assert(fc.asyncProperty(fc.array(command, { maxLength: 24 }), commands => play(commands)), runs(60))
   })
 
   it("orders distinct spellings that compare equal in both Stores", async ({ skip }) => {
