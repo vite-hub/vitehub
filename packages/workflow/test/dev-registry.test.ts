@@ -148,13 +148,10 @@ describe("Workflow dev registry", () => {
     await mkdir(nitroDir, { recursive: true })
     await writeFile(join(nitroDir, "package.json"), JSON.stringify({ type: "module", exports: "./index.mjs" }))
     await writeFile(join(nitroDir, "index.mjs"), "export const defineMiddleware = handler => handler\n")
-    const { default: middleware } = await import(/* @vite-ignore */ pathToFileURL(middlewareFile).href) as { default: (event: unknown) => void }
+    const { default: middleware } = await import(/* @vite-ignore */ pathToFileURL(middlewareFile).href) as { default: <T>(event: unknown, next: () => T) => T }
     const state = await import(/* @vite-ignore */ pathToFileURL(workflowRuntimeModule("state")).href) as typeof import("../src/runtime/state.ts")
     const event = { req: new Request("https://shop.example/signup") }
-    const [requestEvent, providerEvent] = await new Promise<unknown[]>(resolve => setImmediate(() => {
-      middleware(event)
-      resolve([state.getWorkflowRequestEvent(), state.getWorkflowRuntimeEvent()])
-    }))
+    const [requestEvent, providerEvent] = middleware(event, () => [state.getWorkflowRequestEvent(), state.getWorkflowRuntimeEvent()])
     expect(requestEvent).toBe(event)
     expect(providerEvent).not.toBe(event)
   })

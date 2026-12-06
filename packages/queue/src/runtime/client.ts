@@ -1,3 +1,4 @@
+import { isRecord } from "@vite-hub/internal/object"
 import { getCloudflareEnv, resolveWaitUntil } from "@vite-hub/internal/runtime/cloudflare-env"
 import { logStartedWork } from "@vite-hub/internal/runtime/request-log"
 import { getViteHubTestMode } from "@vite-hub/runtime/internal/test-mode"
@@ -125,13 +126,23 @@ async function sendQueueJob(name: string, payload: unknown, options?: QueueEnque
   return await queue.send(payload, options)
 }
 
-function logEnqueuedJobs(results: readonly QueueSendResult[]): void {
-  logStartedWork(getQueueRuntimeEvent(), "queue", { count: "enqueued", ids: "jobIds" }, results.map(result => result.messageId))
+function logEnqueuedJobs(ids: readonly (string | undefined)[]): void {
+  if (ids.length > 0) logStartedWork(getQueueRuntimeEvent(), "queue", { count: "enqueued", ids: "jobIds" }, ids)
+}
+
+function acceptedVercelBatchIds(cause: unknown): (string | undefined)[] {
+  if (!isRecord(cause) || !isQueueError(cause, ["QUEUE_VERCEL_BATCH_REJECTED"]) || !Array.isArray(cause.results)) return []
+  return cause.results.flatMap((entry: unknown) => {
+    if (!isRecord(entry)) return []
+    if (entry.status === "sent" && typeof entry.messageId === "string") return [entry.messageId]
+    if (entry.status === "deferred" && entry.messageId === null) return [undefined]
+    return []
+  })
 }
 
 async function sendDynamicQueue(name: string, payload: unknown, options?: QueueEnqueueOptions): Promise<Result<QueueSendResult, QueueErrorCode>> {
   const result = await sendQueueJob(name, payload, options)
-  if (result[1]) logEnqueuedJobs([result[1]])
+  if (result[1]) logEnqueuedJobs([result[1].messageId])
   return result
 }
 
@@ -143,7 +154,10 @@ async function sendDynamicQueueBatch(name: string, items: unknown[], options?: u
   // SAFETY: each provider checks its own batch items and options, and the NamedQueueClient type picks the provider's batch signature.
   const sendBatch = queue.sendBatch as SendBatch
   const result = await sendBatch(items, options)
-  if (result[1]) logEnqueuedJobs(result[1])
+  if (result[1]) logEnqueuedJobs(result[1].map(job => job.messageId))
+  else if (queue.provider === "vercel" && isQueueError(result[0], ["QUEUE_PROVIDER_FAILED"])) {
+    logEnqueuedJobs(acceptedVercelBatchIds(result[0].cause))
+  }
   return result
 }
 

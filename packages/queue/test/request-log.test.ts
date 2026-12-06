@@ -3,7 +3,9 @@ import { afterAll, beforeEach, expect, it, vi } from "vitest"
 import { enableViteHubTestMode } from "@vite-hub/runtime/internal/test-mode-setup"
 
 import { runWithQueueRuntimeEvent, setQueueRuntimeConfig, setQueueRuntimeRegistry } from "../src/internal/runtime/state.ts"
+import { createVercelQueueClient } from "../src/providers/vercel.ts"
 import { dynamicQueue } from "../src/runtime/client.ts"
+import type { VercelQueueBatchSendResult } from "../src/types.ts"
 
 const mode = enableViteHubTestMode()
 
@@ -16,8 +18,46 @@ function requestEvent() {
 
 beforeEach(async () => {
   await mode.reset()
+  enableViteHubTestMode()
   setQueueRuntimeConfig({ driver: "local" }, vi.fn())
   setQueueRuntimeRegistry({ welcome: async () => ({ handler: vi.fn() }) })
+})
+
+it.each(["mixed", "unknown"] as const)("records accepted Vercel jobs without changing the batch error (%s outcomes)", async (outcomes) => {
+  Reflect.deleteProperty(globalThis, Symbol.for("vitehub.test"))
+  const { event, log } = requestEvent()
+  const results = [
+    { status: "sent", messageId: "message-0" },
+    { status: "failed", error: "Unavailable", retryable: true, statusCode: 503 },
+    { status: "deferred", messageId: null },
+  ] satisfies VercelQueueBatchSendResult[]
+  const failure = new Error("Unavailable")
+  const client = await createVercelQueueClient({
+    driver: "vercel",
+    topic: "welcome",
+    client: {
+      handleCallback: vi.fn(),
+      send: vi.fn(),
+      sendBatch: async () => {
+        if (outcomes === "unknown") throw failure
+        return results
+      },
+    },
+  })
+  setQueueRuntimeConfig({ driver: "vercel" }, () => client)
+
+  const [error, sent] = await runWithQueueRuntimeEvent(event, () => dynamicQueue.use("welcome").sendBatch(results.map(() => ({ body: {} }))))
+
+  expect(sent).toBeUndefined()
+  expect(error?.code).toBe("QUEUE_PROVIDER_FAILED")
+  if (outcomes === "mixed") {
+    expect(error?.cause).toMatchObject({ code: "QUEUE_VERCEL_BATCH_REJECTED", results })
+    expect(log.set.mock.calls).toEqual([[{ queue: { enqueued: 2, jobIds: ["message-0"] } }]])
+  }
+  else {
+    expect(error?.cause).toBe(failure)
+    expect(log.set).not.toHaveBeenCalled()
+  }
 })
 
 afterAll(async () => {

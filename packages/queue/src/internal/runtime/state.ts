@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks"
 
 import { isPlainObject } from "@vite-hub/internal/object"
-import { getCloudflareEnv, setActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
+import { getCloudflareEnv, runWithActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
 
 import type { QueueClient, QueueDefinition, QueueDefinitionRegistry, QueueJobStore } from "../../types.ts"
 import type { QueueRuntimeOptions, QueueRuntimeDriverOptions } from "./types.ts"
@@ -60,13 +60,10 @@ export function runWithQueueRuntimeEvent<T>(event: unknown, callback: () => T): 
   return queueEventStorage.run(event, callback)
 }
 
-export function enterQueueRuntimeEvent(event: unknown): void {
-  try {
-    queueEventStorage.enterWith(event)
-  }
-  catch {}
+export function runWithQueueRequestEvent<T>(event: unknown, next: () => T): T {
   const explicitEnv = event && typeof event === "object" && Object.hasOwn(event, "env")
-  setActiveCloudflareEnv(explicitEnv ? (event as { env?: Record<string, unknown> }).env : getCloudflareEnv(event))
+  const env = explicitEnv ? (event as { env?: Record<string, unknown> }).env : getCloudflareEnv(event)
+  return runWithActiveCloudflareEnv(env, () => runWithQueueRuntimeEvent(event, next))
 }
 
 export function getQueueRuntimeEvent(): unknown {

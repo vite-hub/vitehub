@@ -153,11 +153,9 @@ export interface WorkflowDevRegistryFiles {
 function createWorkflowRequestMiddlewareModule(): string {
   return [
     "import { defineMiddleware } from \"nitro\"",
-    `import { enterWorkflowRequestEvent } from ${JSON.stringify(workflowRuntimeModule("state"))}`,
+    `import { runWithWorkflowRequestEvent } from ${JSON.stringify(workflowRuntimeModule("state"))}`,
     "",
-    "export default defineMiddleware((event) => {",
-    "  enterWorkflowRequestEvent(event)",
-    "})",
+    "export default defineMiddleware((event, next) => runWithWorkflowRequestEvent(event, next))",
     "",
   ].join("\n")
 }

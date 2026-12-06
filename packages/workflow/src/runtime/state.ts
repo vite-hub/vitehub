@@ -184,13 +184,12 @@ export function getWorkflowRuntimeEvent(): unknown {
   return eventStorage.getStore() ?? fallbackEvent
 }
 
-export function enterWorkflowRequestEvent(event: unknown): void {
-  enterStorage(requestStorage, event)
+export function runWithWorkflowRequestEvent<T>(event: unknown, next: () => T): T {
+  return requestStorage.run(event, next)
 }
 
 /**
- * The event of the request that runs this code, without the fallback of `getWorkflowRuntimeEvent()`: where
- * `AsyncLocalStorage` cannot enter a request, the fallback can be the event of another request.
+ * The event of the current request or runtime scope, without the provider fallback.
  */
 export function getWorkflowRequestEvent(): unknown {
   return requestStorage.getStore() ?? eventStorage.getStore()
