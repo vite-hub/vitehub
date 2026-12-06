@@ -159,6 +159,15 @@ describe("one holder", () => {
     expect(run).not.toHaveBeenCalled()
     expect(off.role()).toBe("off")
   })
+
+  it("never runs a Daemon that declares 0 instances", async () => {
+    const run = vi.fn()
+    const idle = host("a", defineDaemon({ instances: 0, run }))
+    await sleep(150)
+    expect(run).not.toHaveBeenCalled()
+    expect(idle.role()).toBe("off")
+    expect(() => defineDaemon({ instances: 2 as 1, run })).toThrow(expect.objectContaining({ code: "DAEMON_DEFINITION_INVALID" }))
+  })
 })
 
 describe("stop", () => {
