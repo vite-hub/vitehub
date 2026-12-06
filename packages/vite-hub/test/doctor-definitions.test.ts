@@ -285,12 +285,12 @@ describe("vitehub/manual-schedule-run", () => {
 })
 
 describe("vitehub/valid-channel", () => {
-  it("reports a missing adapter, an adapter without kind, and handlers on adapters that do not receive webhooks", async () => {
+  it("reports a missing adapter, an adapter without kind, and handlers on chat adapters", async () => {
     expect(await codes(validChannel, {
       "server/channels/a.ts": 'import { defineChannel } from "vite-hub/channels"\nexport default defineChannel({ on: {} })\n',
       "server/channels/b.ts": 'import { defineChannel } from "vite-hub/channels"\nexport default defineChannel({ adapter: { send: async () => ({}) }, on: { webhook: event => event } })\n',
       "server/channels/c.ts": 'import { defineChannel } from "vite-hub/channels"\nimport { slack } from "vite-hub/channels/adapters"\nexport default defineChannel({ adapter: slack(), on: { message: () => undefined } })\n',
-    })).toEqual(["VHUB0023", "VHUB0023", "VHUB0023", "VHUB0023"])
+    })).toEqual(["VHUB0023", "VHUB0023", "VHUB0023"])
   })
 
   it("accepts webhook adapters with handlers and chat adapters with triggers", async () => {
@@ -298,6 +298,7 @@ describe("vitehub/valid-channel", () => {
       "server/channels/a.ts": 'import { defineChannel } from "vite-hub/channels"\nimport { stripe } from "vite-hub/channels/adapters"\nexport default defineChannel({ adapter: stripe(), on: { "invoice.paid": event => event } })\n',
       "server/channels/b.ts": 'import { defineChannel } from "vite-hub/channels"\nimport { teams } from "vite-hub/channels/adapters"\nimport { defineChannelTrigger } from "vite-hub/channels"\nexport default defineChannel({ adapter: teams(), on: { digest: defineChannelTrigger({ invoke: () => new Response(null) }) } })\n',
       "server/channels/c.ts": 'import { defineChannel } from "vite-hub/channels"\nexport default defineChannel({ adapter: { kind: "log", send: async () => ({}) } })\n',
+      "server/channels/d.ts": 'import { defineChannel } from "vite-hub/channels"\nexport default defineChannel({ adapter: { kind: "firehose", receive: post => ({ name: "mention", id: post.uri, data: post }) }, on: { mention: event => event } })\n',
     })).toEqual([])
   })
 })
