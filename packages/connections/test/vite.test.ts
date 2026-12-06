@@ -110,9 +110,9 @@ export default { provider: google({ clientSecret: "own-secret", ...credentials, 
     expect([`\0${CONNECTIONS_REGISTRY_ID}`, CONNECTIONS_REGISTRY_ID].map(id => loadFilter.test(id))).toEqual([true, false]);
   });
 
-  it("asks @vite-hub/database for the default SQLite Database when it has a Database module", () => {
+  it("asks @vite-hub/database for the default Database, SQLite or Postgres, when it has a Database module", () => {
     expect(hubConnections({ database: "@vite-hub/database/runtime/registry" }).vitehub.databases()).toEqual([
-      { database: "default", dialect: "sqlite", name: "connections", reason: "Stores Connection grants, approvals, and activity." },
+      { database: "default", name: "connections", reason: "Stores Connection grants, approvals, and activity." },
     ]);
     expect(hubConnections().vitehub.databases()).toEqual([]);
   });
@@ -120,7 +120,7 @@ export default { provider: google({ clientSecret: "own-secret", ...credentials, 
   it.each(["users", "billing/archive", "audit.logs", "1users", "Team_1/archive-2"])("keeps Connection data in the %s Database", async (databaseName) => {
     const plugin = hubConnections({ database: "@vite-hub/database/runtime/registry", databaseName });
     expect(plugin.vitehub.databases()).toEqual([
-      { database: databaseName, dialect: "sqlite", name: "connections", reason: "Stores Connection grants, approvals, and activity." },
+      { database: databaseName, name: "connections", reason: "Stores Connection grants, approvals, and activity." },
     ]);
     const root = await createTempProject();
     const config = { nitro: {}, root, [VITEHUB_NITRO_CONFIG_CONTEXT]: true };

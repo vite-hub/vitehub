@@ -222,6 +222,16 @@ export default defineEventHandler(async (event) => {
 - Await it inside the callback. After the callback ends, `$query` rejects with [`DATABASE_TRANSACTION_ENDED`](/docs/database/diagnostics/database_transaction_ended).
 - The [Queue](/docs/queue/server-api) postgres provider uses it to save a job in your transaction.
 
+### Retry a transaction after a serialization failure
+
+`db.transaction()` on Postgres runs the transaction again when it fails with `40001` (serialization failure) or `40P01` (deadlock). The error or any error in its `cause` chain can carry the code. ViteHub retries up to 3 times, with a short random wait, and then throws the last error. This happens at `REPEATABLE READ` and above, for example when two transactions insert the same new key with `on conflict do nothing`.
+
+> [!WARNING]
+> The callback can run more than once. Keep side effects, such as sending an email or calling an API, outside it, or make them safe to repeat.
+
+- Only the outermost transaction retries. A nested `tx.transaction()` savepoint does not, because the outer transaction must start again.
+- A transaction that has committed never runs again.
+
 ### Run Postgres locally with PGlite
 
 [PGlite](https://pglite.dev) is Postgres in the Node process:
