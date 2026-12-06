@@ -1,4 +1,4 @@
-import { and, asc, eq } from "drizzle-orm"
+import { and, asc, eq, isNotNull, notInArray } from "drizzle-orm"
 import { index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core"
 
 import { createConsoleKeyPair } from "@vite-hub/internal/console-signature"
@@ -181,4 +181,41 @@ export function createConsoleProjectStore(database: ConsoleDatabase | (() => Con
       return removed.length > 0
     },
   }
+}
+
+/** What `moveConsoleProject()` did to the keys of the old team. */
+export interface ConsoleProjectMove {
+  project: ConsoleProject
+  /** The API keys of the old team that only named this project, which the move deleted. */
+  revokedKeys: number
+}
+
+/**
+ * Move a project to another team. It keeps its id, key pair, and hosted comments. The API keys of the old team lose the
+ * project from `project_ids`, and a key left with no project is deleted, because an empty list means every project. The
+ * Console connections of people who are not in the new team go too. Returns `"exists"` when the new team linked the same
+ * URL, and `undefined` when the old team has no such project.
+ */
+export async function moveConsoleProject(db: ConsoleDatabase, id: string, fromTeamId: string, toTeamId: string): Promise<ConsoleProjectMove | "exists" | undefined> {
+  const [found] = await db.select().from(consoleProjects).where(and(eq(consoleProjects.teamId, fromTeamId), eq(consoleProjects.id, id))).limit(1)
+  if (!found) return undefined
+  const [taken] = await db.select({ id: consoleProjects.id }).from(consoleProjects).where(and(eq(consoleProjects.teamId, toTeamId), eq(consoleProjects.url, found.url))).limit(1)
+  if (taken) return "exists"
+  const [moved] = await db.update(consoleProjects).set({ teamId: toTeamId }).where(and(eq(consoleProjects.teamId, fromTeamId), eq(consoleProjects.id, id))).returning()
+  if (!moved) return undefined
+  const keys = await db.select({ id: consoleApiKeys.id, projectIds: consoleApiKeys.projectIds }).from(consoleApiKeys)
+    .where(and(eq(consoleApiKeys.teamId, fromTeamId), isNotNull(consoleApiKeys.projectIds)))
+  let revokedKeys = 0
+  for (const key of keys.filter(key => key.projectIds?.includes(id))) {
+    const rest = (key.projectIds ?? []).filter(projectId => projectId !== id)
+    if (rest.length) await db.update(consoleApiKeys).set({ projectIds: rest }).where(eq(consoleApiKeys.id, key.id))
+    else {
+      await db.delete(consoleApiKeys).where(eq(consoleApiKeys.id, key.id))
+      revokedKeys++
+    }
+  }
+  const { member } = authSqliteSchema
+  const stay = db.select({ userId: member.userId }).from(member).where(eq(member.organizationId, toTeamId))
+  await db.delete(consoleMcpConnections).where(and(eq(consoleMcpConnections.projectId, id), notInArray(consoleMcpConnections.userId, stay)))
+  return { project: toProject(moved), revokedKeys }
 }
