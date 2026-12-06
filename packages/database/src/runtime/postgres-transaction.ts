@@ -21,25 +21,48 @@ function createTransactionQuery(transaction: object, active: () => boolean, quer
   }
 }
 
-export function trackPostgresTransactionScopes(database: object, queryOptions?: PostgresTransactionQueryOptions, parentActive: () => boolean = () => true): void {
+const retryCodes = new Set(["40001", "40P01"])
+const maxRetries = 3
+
+function shouldRetry(error: unknown): boolean {
+  for (let depth = 0; depth < 8 && isRecordOrFunction(error); depth++) {
+    if (typeof error.code === "string" && retryCodes.has(error.code)) return true
+    error = error.cause
+  }
+  return false
+}
+
+export function trackPostgresTransactionScopes(database: object, queryOptions?: PostgresTransactionQueryOptions, parentActive?: () => boolean): void {
   const transaction: unknown = Reflect.get(database, "transaction")
   if (typeof transaction !== "function") return
+  const run = function (this: object, callback: (tx: object) => unknown, options: unknown[]) {
+    return Reflect.apply(transaction, this, [async (tx: object) => {
+      let open = true
+      const active = () => open && (parentActive?.() ?? true)
+      Object.defineProperty(tx, "$query", { value: createTransactionQuery(tx, active, queryOptions) })
+      trackPostgresTransactionScopes(tx, queryOptions, active)
+      try {
+        return await callback(tx)
+      }
+      finally {
+        open = false
+      }
+    }, ...options])
+  }
+
   Object.defineProperty(database, "transaction", {
     configurable: true,
     writable: true,
-    value(this: object, callback: (tx: object) => unknown, ...options: unknown[]) {
-      return Reflect.apply(transaction, this, [async (tx: object) => {
-        let open = true
-        const active = () => open && parentActive()
-        Object.defineProperty(tx, "$query", { value: createTransactionQuery(tx, active, queryOptions) })
-        trackPostgresTransactionScopes(tx, queryOptions, active)
+    async value(this: object, callback: (tx: object) => unknown, ...options: unknown[]) {
+      for (let attempt = 0; ; attempt++) {
         try {
-          return await callback(tx)
+          return await run.call(this, callback, options)
         }
-        finally {
-          open = false
+        catch (error) {
+          if (parentActive || attempt >= maxRetries || !shouldRetry(error)) throw error
+          await new Promise(resolve => setTimeout(resolve, 10 * 2 ** attempt * (0.5 + Math.random())))
         }
-      }, ...options])
+      }
     },
   })
 }
