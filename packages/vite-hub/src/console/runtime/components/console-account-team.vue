@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
 import { computed, nextTick, onMounted, ref, shallowRef, watchPostEffect } from "vue";
 
 import type { ConsoleSignInMethods, ConsoleTeamDetails, ConsoleTeamMember } from "../client/account";
@@ -204,18 +205,20 @@ async function copy(link: string): Promise<void> {
             <div data-slot="skeleton" aria-hidden="true" class="h-3.5 w-40" />
           </li>
         </template>
-        <li v-for="member in details?.members ?? []" :key="member.id" class="vitehub-account-list__row">
+        <li v-for="member in details?.members ?? []" :key="member.id" class="vitehub-account-list__row flex-wrap">
           <ConsoleAvatar :src="member.user.image ?? undefined" :alt="member.user.name" :text="initials(member.user.name)" size="sm" />
-          <span class="grid min-w-0 flex-1">
+          <span class="grid min-w-0 flex-1 basis-40">
             <span class="truncate text-sm font-medium text-highlighted">
               {{ member.user.name }}<span v-if="member.user.id === account?.user.id" class="font-normal text-muted"> (you)</span>
             </span>
             <span class="truncate text-xs text-muted"><span class="capitalize">{{ member.role }}</span><template v-if="visibleEmail(member.user.email)"> · {{ visibleEmail(member.user.email) }}</template></span>
           </span>
-          <ConsoleSelect v-if="canChangeRole(member)" :model-value="member.role" :items="roleItems" :aria-label="`Role of ${member.user.name}`" size="sm" class="w-28" content-align="end" @update:model-value="changeRole(member, $event)" />
-          <ConsoleTooltip v-if="manage && member.role !== 'owner' && member.user.id !== account?.user.id" text="Remove from team">
-            <Button class="vitehub-account-row-action" :aria-label="`Remove ${member.user.name}`" data-variant="ghost" data-size="xs" data-square @click="removing = member"><Icon name="i-lucide-user-minus" data-slot="leadingIcon" /></Button>
-          </ConsoleTooltip>
+          <div class="ms-auto flex items-center gap-3 empty:hidden max-sm:w-full max-sm:justify-end">
+            <ConsoleSelect v-if="canChangeRole(member)" :model-value="member.role" :items="roleItems" :aria-label="`Role of ${member.user.name}`" size="sm" class="w-28" content-align="end" @update:model-value="changeRole(member, $event)" />
+            <ConsoleTooltip v-if="manage && member.role !== 'owner' && member.user.id !== account?.user.id" text="Remove from team">
+              <Button class="vitehub-account-row-action" :aria-label="`Remove ${member.user.name}`" data-variant="ghost" data-size="xs" data-square @click="removing = member"><Icon name="i-lucide-user-minus" data-slot="leadingIcon" /></Button>
+            </ConsoleTooltip>
+          </div>
         </li>
       </ul>
     </section>
@@ -225,21 +228,23 @@ async function copy(link: string): Promise<void> {
         Pending invites <span class="vitehub-account-heading__count">{{ details.invitations.length }}</span>
       </h2>
       <ul class="vitehub-account-list">
-        <li v-for="invitation in details.invitations" :key="invitation.id" class="vitehub-account-list__row">
+        <li v-for="invitation in details.invitations" :key="invitation.id" class="vitehub-account-list__row flex-wrap">
           <span class="grid size-7 shrink-0 place-items-center rounded-full border border-dashed border-accented text-muted" aria-hidden="true"><Icon name="i-lucide-mail" class="size-3.5" /></span>
-          <span class="grid min-w-0 flex-1">
+          <span class="grid min-w-0 flex-1 basis-40">
             <span class="text-sm break-all text-highlighted">{{ invitation.email }}</span>
             <span class="text-xs text-muted"><span class="capitalize">{{ invitation.role }}</span> · {{ expires(invitation.expiresAt) }}</span>
           </span>
-          <ConsoleTooltip text="Copy link">
-            <Button class="vitehub-account-row-action" :aria-label="`Copy the invite link for ${invitation.email}`" data-variant="ghost" data-size="xs" data-square @click="copy(invitation.link)"><Icon name="i-lucide-copy" data-slot="leadingIcon" /></Button>
-          </ConsoleTooltip>
-          <ConsoleTooltip v-if="manage && (isOwner || invitation.role !== 'owner')" text="Resend invite">
-            <Button class="vitehub-account-row-action" :aria-label="`Resend the invite for ${invitation.email}`" data-variant="ghost" data-size="xs" data-square @click="resend(invitation.id, invitation.email)"><Icon name="i-lucide-send" data-slot="leadingIcon" /></Button>
-          </ConsoleTooltip>
-          <ConsoleTooltip v-if="manage" text="Cancel invite">
-            <Button class="vitehub-account-row-action" :aria-label="`Cancel the invite for ${invitation.email}`" data-variant="ghost" data-size="xs" data-square @click="cancel(invitation.id)"><Icon name="i-lucide-x" data-slot="leadingIcon" /></Button>
-          </ConsoleTooltip>
+          <div class="ms-auto flex items-center gap-3 empty:hidden max-sm:w-full max-sm:justify-end">
+            <ConsoleTooltip text="Copy link">
+              <Button class="vitehub-account-row-action" :aria-label="`Copy the invite link for ${invitation.email}`" data-variant="ghost" data-size="xs" data-square @click="copy(invitation.link)"><Icon name="i-lucide-copy" data-slot="leadingIcon" /></Button>
+            </ConsoleTooltip>
+            <ConsoleTooltip v-if="manage && (isOwner || invitation.role !== 'owner')" text="Resend invite">
+              <Button class="vitehub-account-row-action" :aria-label="`Resend the invite for ${invitation.email}`" data-variant="ghost" data-size="xs" data-square @click="resend(invitation.id, invitation.email)"><Icon name="i-lucide-send" data-slot="leadingIcon" /></Button>
+            </ConsoleTooltip>
+            <ConsoleTooltip v-if="manage" text="Cancel invite">
+              <Button class="vitehub-account-row-action" :aria-label="`Cancel the invite for ${invitation.email}`" data-variant="ghost" data-size="xs" data-square @click="cancel(invitation.id)"><Icon name="i-lucide-x" data-slot="leadingIcon" /></Button>
+            </ConsoleTooltip>
+          </div>
         </li>
       </ul>
     </section>
