@@ -33,7 +33,7 @@ export interface CloudflareD1BindingConfig {
   /**
    * Read from D1 read replicas through the Sessions API. Each request gets one D1 session. A request with a method
    * other than GET, HEAD, or OPTIONS starts on the primary and returns a bookmark cookie, so the same client reads its
-   * own writes next. Only native D1 bindings use it. D1 over HTTP and SQLite ignore it.
+   * own writes next. A GET, HEAD, or OPTIONS request returns it only when it wrote. Only native D1 bindings use it. D1 over HTTP and SQLite ignore it.
    */
   readReplication?: boolean
 }

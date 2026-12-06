@@ -121,6 +121,37 @@ describe("D1 read replication", () => {
     expect(constraints).toEqual(["first-primary", "bookmark-1"])
   })
 
+  it("carries the bookmark of a GET that writes, such as an OAuth callback, to the next read (#6396)", async () => {
+    const { binding, constraints } = createReplicatedD1()
+    const db = createDb(true)
+    const callback = createEvent("GET", undefined, "https://app.example/api/auth/callback/github")
+    await inRequest(binding, callback, async () => {
+      await db.select().from(schema.notes)
+      await db.insert(schema.notes).values({ title: "Session" }).returning()
+    })
+    const cookie = callback.res.headers.get("set-cookie")
+    expect(cookie).toBe(`${d1BookmarkCookieName("DB")}=bookmark-1; Path=/; HttpOnly; SameSite=Lax; Secure`)
+
+    await inRequest(binding, createEvent("GET", cookie!.split(";")[0]), async () => {
+      await db.select().from(schema.notes)
+    })
+    expect(constraints).toEqual(["first-unconstrained", "bookmark-1"])
+  })
+
+  it("sets a cookie for a GET that writes through $client or exec()", async () => {
+    for (const write of [
+      (client: { prepare: (query: string) => { bind: () => { run: () => Promise<unknown> } } }) => client.prepare("delete from notes").bind().run(),
+      (client: { exec: (query: string) => Promise<unknown> }) => client.exec("delete from notes"),
+    ]) {
+      const { binding } = createReplicatedD1()
+      const event = createEvent("GET")
+      await inRequest({ ...binding, withSession: (constraint: string) => ({ ...binding.withSession(constraint), exec: async () => ({}) }) }, event, async () => {
+        await write((createDb(true) as unknown as { $client: never }).$client)
+      })
+      expect(event.res.headers.get("set-cookie")).toContain(`${d1BookmarkCookieName("DB")}=bookmark-1`)
+    }
+  })
+
   it("routes direct $client queries through the request's session", async () => {
     const { binding, constraints, queries } = createReplicatedD1()
     const db = createDb(true)

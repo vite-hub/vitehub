@@ -114,8 +114,10 @@ ViteHub then opens one D1 session per request, with the [Sessions API](https://d
 
 | Request | Session starts on | After the request |
 | --- | --- | --- |
-| `GET`, `HEAD`, or `OPTIONS` | The replica that the client's bookmark cookie names, or any replica | No cookie |
+| `GET`, `HEAD`, or `OPTIONS` | The replica that the client's bookmark cookie names, or any replica | No cookie, unless the request ran a statement other than a `SELECT` |
 | Any other method | The primary database | A `vitehub-d1-bookmark-<binding>` cookie with the session's bookmark |
+
+D1 sends every write to the primary, also from a session that started on a replica. So a `GET` that writes, such as an OAuth callback, also gets the cookie, and the page that it redirects to sees the new session. Reads before that write can still come from a replica.
 
 With the cookie, a client's next read sees its own writes. Other clients can read a replica without those writes yet. Code that must read the latest data of all clients must run in a request that can write, such as a `POST` handler.
 

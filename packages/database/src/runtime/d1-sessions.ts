@@ -12,6 +12,7 @@ export interface D1SessionLike {
 interface DatabaseRequest {
   standard: ViteHubStandardProps
   sessions: Map<string, D1SessionLike>
+  bindingsThatRanNonSelect: Set<string>
 }
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"])
@@ -39,24 +40,41 @@ function readCookie(headers: Headers, name: string) {
 }
 
 const writes = (standard: ViteHubStandardProps) => !SAFE_METHODS.has(standard.req.method.toUpperCase())
+const isSelect = (query: unknown) => typeof query === "string" && /^\s*select\b/i.test(query)
 
 /**
  * Runs one request with its own D1 sessions. After the request, a request that can write (a method other than GET,
- * HEAD, or OPTIONS) gets a bookmark cookie for each D1 session that it used.
+ * HEAD, or OPTIONS) gets a bookmark cookie for each D1 session that it used. A GET, HEAD, or OPTIONS request, such as
+ * an OAuth callback, gets one for each D1 session that ran a statement other than a `SELECT`.
  */
 export async function runWithDatabaseRequest<T>(event: ViteHubContext, next: () => T): Promise<Awaited<T>> {
   const standard = getStandardContext(event)
-  const request: DatabaseRequest = { standard, sessions: new Map() }
+  const request: DatabaseRequest = { standard, sessions: new Map(), bindingsThatRanNonSelect: new Set() }
   const result = await requestStorage.run(request, next)
-  if (request.sessions.size && writes(standard)) {
+  if (request.sessions.size) {
     const secure = standard.req.url.startsWith("https:")
     for (const [binding, session] of request.sessions) {
+      if (!writes(standard) && !request.bindingsThatRanNonSelect.has(binding)) continue
       const bookmark = session.getBookmark()
       if (!bookmark) continue
       standard.res.headers?.append("set-cookie", `${d1BookmarkCookieName(binding)}=${encodeURIComponent(bookmark)}; Path=/; HttpOnly; SameSite=Lax${secure ? "; Secure" : ""}`)
     }
   }
   return result
+}
+
+function onNonSelect<TSession extends D1SessionLike>(session: TSession, ranNonSelect: () => void): TSession {
+  return new Proxy(session, {
+    get(target, property) {
+      const value: unknown = Reflect.get(target, property, target)
+      if (typeof value !== "function") return value
+      if (property !== "prepare" && property !== "exec") return value.bind(target)
+      return (query: unknown, ...rest: unknown[]) => {
+        if (!isSelect(query)) ranNonSelect()
+        return Reflect.apply(value, target, [query, ...rest])
+      }
+    },
+  })
 }
 
 /**
@@ -76,7 +94,7 @@ export function useD1Session<TSession extends D1SessionLike>(
     const constraint = writes(request.standard)
       ? "first-primary"
       : readCookie(request.standard.req.headers, d1BookmarkCookieName(bindingName)) ?? "first-unconstrained"
-    session = binding.withSession(constraint)
+    session = onNonSelect(binding.withSession(constraint), () => request.bindingsThatRanNonSelect.add(bindingName))
     request.sessions.set(bindingName, session)
   }
   return session
