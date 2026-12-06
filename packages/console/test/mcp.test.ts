@@ -241,7 +241,8 @@ describe("ViteHub MCP at /mcp/account", () => {
 
   it("lists the docs tools and the account tools to a signed-in member", async () => {
     const { body } = await rpc(accountServer, "/mcp/account", "tools/list", undefined, tokens.bob)
-    expect(body!.result.tools.map(tool => tool.name).sort()).toEqual(["check_app", "get-page", "link_app", "list-pages", "list_apps", "list_operations", "list_teams", "read_operation", "run_destructive_operation", "run_operation", "unlink_app", "whoami"])
+    const accessTools = ["create_site_phone_link", "delete_app_env", "invite_comments_guest", "invite_site_guest", "list_app_env", "list_comments_access", "list_site_access", "revoke_comments_access", "revoke_comments_invite", "revoke_site_invite", "revoke_site_session", "set_app_env"]
+    expect(body!.result.tools.map(tool => tool.name).sort()).toEqual(["check_app", ...accessTools, "get-page", "link_app", "list-pages", "list_apps", "list_operations", "list_teams", "read_operation", "run_destructive_operation", "run_operation", "unlink_app", "whoami"].sort())
     const annotations = Object.fromEntries(body!.result.tools.map(tool => [tool.name, tool.annotations]))
     expect(annotations.read_operation).toMatchObject({ destructiveHint: false, readOnlyHint: true })
     expect(annotations.run_operation).toMatchObject({ destructiveHint: false, readOnlyHint: false })

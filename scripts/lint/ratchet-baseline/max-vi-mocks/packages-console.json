@@ -1,6 +1,7 @@
 {
   "packages/console/test/account-route.test.ts": 3,
   "packages/console/test/api-keys.test.ts": 2,
+  "packages/console/test/console-operations-env-access.test.ts": 2,
   "packages/console/test/env-values.test.ts": 2,
   "packages/console/test/forward-budget.test.ts": 2,
   "packages/console/test/hosted-comments.test.ts": 1,
