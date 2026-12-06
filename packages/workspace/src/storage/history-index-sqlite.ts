@@ -6,6 +6,17 @@ import type { RuntimeDrizzleDatabase } from "@vite-hub/database"
 import type { HistoryIndex } from "./history-index.ts"
 
 const { workspaceHistoryWorkspaces: workspaces, workspaceHistoryRefs: refs, workspaceHistoryRevisions: revisions, workspaceHistoryObjects: objects, workspaceHistoryMetadata: metadata } = workspaceHistorySchema
+const revisionSummaryColumns = {
+  id: revisions.id,
+  ref: revisions.ref,
+  parentId: revisions.parentId,
+  sequence: revisions.sequence,
+  createdAt: revisions.createdAt,
+  message: revisions.message,
+  metadata: revisions.metadata,
+  files: revisions.files,
+  bytes: revisions.bytes,
+}
 
 /** A SQLite, libSQL, or D1 Drizzle database with the tables of `workspaceHistorySchema`. */
 export type SqliteHistoryDatabase = RuntimeDrizzleDatabase<Record<string, unknown>>
@@ -47,22 +58,36 @@ export function sqliteHistoryIndex(db: SqliteHistoryDatabase): HistoryIndex {
 
     ref,
 
+    async head(workspace, name) {
+      const [row] = await db.select({ head: refs.head, revision: revisionSummaryColumns }).from(refs)
+        .leftJoin(revisions, and(
+          eq(revisions.workspace, refs.workspace),
+          eq(revisions.id, refs.head),
+          eq(revisions.committed, true),
+        ))
+        .where(and(eq(refs.workspace, workspace), eq(refs.ref, name), active(workspace)))
+      return row
+    },
+
     async heads(workspace) {
-      const heads = await db.select({ ref: refs.ref, head: refs.head }).from(refs)
+      return await db.select({ ref: sql<string>`${refs.ref}`.as("ref_name"), revision: revisionSummaryColumns }).from(refs)
+        .innerJoin(revisions, and(
+          eq(revisions.workspace, refs.workspace),
+          eq(revisions.id, refs.head),
+          eq(revisions.committed, true),
+        ))
         .where(and(eq(refs.workspace, workspace), isNotNull(refs.head), active(workspace)))
-      if (!heads.length) return []
-      const rows = await db.select().from(revisions).where(and(
-        eq(revisions.workspace, workspace), eq(revisions.committed, true), inArray(revisions.id, heads.map(row => row.head!)), active(workspace),
-      ))
-      const byId = new Map(rows.map(row => [row.id, row]))
-      return heads.flatMap(({ ref, head }) => {
-        const revision = byId.get(head!)
-        return revision ? [{ ref, revision }] : []
-      })
     },
 
     async revision(workspace, id) {
       const [row] = await db.select().from(revisions).where(and(
+        eq(revisions.workspace, workspace), eq(revisions.id, id), eq(revisions.committed, true), active(workspace),
+      ))
+      return row
+    },
+
+    async revisionSummary(workspace, id) {
+      const [row] = await db.select(revisionSummaryColumns).from(revisions).where(and(
         eq(revisions.workspace, workspace), eq(revisions.id, id), eq(revisions.committed, true), active(workspace),
       ))
       return row
@@ -102,7 +127,7 @@ export function sqliteHistoryIndex(db: SqliteHistoryDatabase): HistoryIndex {
             and current_file.key is null
         )
       )`
-      return await db.select().from(revisions).where(and(
+      return await db.select(revisionSummaryColumns).from(revisions).where(and(
         eq(revisions.workspace, workspace), eq(revisions.ref, ref), eq(revisions.committed, true),
         before === undefined ? undefined : lt(revisions.sequence, before),
         pathFilter,
