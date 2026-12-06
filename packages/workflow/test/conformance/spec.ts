@@ -97,6 +97,12 @@ export function defineConformanceSuite(host: ConformanceHost): void {
         expect(probe.stepRuns.item).toBe(3)
       }, TEST_TIMEOUT)
 
+      it("keeps a literal label apart from the numbered call of a repeated label", async () => {
+        const run = await finish("collide")
+        expect(run).toMatchObject({ status: "completed", result: [1, 2, 3] })
+        expect(probe.stepRuns).toEqual({ "send": 2, "send#2": 1 })
+      }, TEST_TIMEOUT)
+
       it("retries with a constant delay and counts the attempts", async () => {
         const run = await finish("retryConstant")
         expect(run).toMatchObject({ status: "completed", result: 3 })
@@ -339,6 +345,16 @@ export function defineConformanceSuite(host: ConformanceHost): void {
         expect(error?.code).toBeTruthy()
         expect(probe.stepRuns.read).toBeUndefined()
       })
+
+      it("reports the schema output as the payload of a run, or no payload", async () => {
+        const handle = host.workflow("typed")
+        const run = await started(handle, { email: "a@example.com", at: "2027-01-01T00:00:00.000Z" })
+        const [error, read] = await handle.get(run.id)
+        expect(error).toBeUndefined()
+        const expected = { email: "a@example.com", at: new Date("2027-01-01T00:00:00.000Z") }
+        for (const view of [run, read]) if (view?.payload !== undefined) expect(view.payload).toEqual(expected)
+        await host.waitFor("typed", run.id, done, WAIT_MS)
+      }, TEST_TIMEOUT)
 
       it("gives the run the transformed payload", async () => {
         const run = await finish("typed", { email: "a@example.com", at: "2027-01-01T00:00:00.000Z" })

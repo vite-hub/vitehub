@@ -25,6 +25,7 @@ export interface ConformanceCapabilities {
 export interface ConformanceRun {
   id: string
   status: ConformanceStatus
+  payload?: unknown
   result?: unknown
   error?: ConformanceError
 }
