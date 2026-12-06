@@ -115,6 +115,24 @@ describe("vitehub status", () => {
     expect((await runSetup<SetupStatus>(["status", "--json"], root)).json.host).toEqual({ name: "node", source: "default" })
   })
 
+  it("reads the host from the preset of nitro.config.ts when host is not set", async () => {
+    const root = await createProject({
+      "nitro.config.ts": `import { defineNitroConfig } from "nitro/config"\nexport default defineNitroConfig({ preset: "cloudflare_module" })\n`,
+      "package.json": pnpmManifest,
+      "vite.config.ts": viteConfig("{ kv: true }"),
+    })
+    expect((await runSetup<SetupStatus>(["status", "--json"], root, { NETLIFY: "true" })).json.host).toEqual({ name: "cloudflare", source: "config" })
+  })
+
+  it("lets host in vitehub() win over the preset of nitro.config.ts", async () => {
+    const root = await createProject({
+      "nitro.config.ts": `export default { preset: "cloudflare_module" }\n`,
+      "package.json": pnpmManifest,
+      "vite.config.ts": viteConfig(`{ host: "vercel" }`),
+    })
+    expect((await runSetup<SetupStatus>(["status", "--json"], root)).json.host).toEqual({ name: "vercel", source: "config" })
+  })
+
   it.each([`{ host: process.env.DEPLOY_TARGET, agent: true }`, `{ host: "vercel", ...shared, agent: true }`])("keeps a dynamic host unknown: %s", async (options) => {
     const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig(options) })
     const { json } = await runSetup<SetupStatus>(["status", "--json"], root, { NETLIFY: "true" })

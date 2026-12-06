@@ -1,5 +1,6 @@
 import { withShortInspect } from "./hook-errors.ts"
 import { startPackageChecks } from "./internal/optional-owners.ts"
+import { hasNitroConfigFile, withNitroConfigHost } from "./nitro-config-host.ts"
 import { includedNitro } from "./nitro-plugin.ts"
 import { viteHubPlugins } from "./plugins.ts"
 
@@ -56,7 +57,10 @@ export type {
 export function vitehub(options: ViteHubOptions = {}): PluginOption[] {
   try {
     startPackageChecks()
-    return [...viteHubPlugins(options, false), includedNitro()]
+    const root = process.cwd()
+    if (!hasNitroConfigFile(root)) return [...viteHubPlugins(options, false), includedNitro()]
+    const plugins = withNitroConfigHost(options, root).then(resolved => viteHubPlugins(resolved, false)).catch((error: unknown) => { throw withShortInspect(error) })
+    return [plugins, includedNitro()]
   }
   catch (error) {
     throw withShortInspect(error)

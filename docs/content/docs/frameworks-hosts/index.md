@@ -30,11 +30,14 @@ Set `host` in this app's ViteHub config to a deployment host that supports the f
 `host` sets the target host, the Nitro preset, and each feature's default provider. Without it, ViteHub detects the host in this order:
 
 1. `VITEHUB_HOST`
-2. `NITRO_PRESET`, then `SERVER_PRESET`
-3. Build variables that the host sets and Nitro reads: `WORKERS_CI` on Cloudflare Workers Builds, `NETLIFY`, `NOW_BUILDER`, `VERCEL` or `VERCEL_ENV`, then `DENO_DEPLOY` or `DENO_DEPLOYMENT_ID`
-4. `node` when none is set
+2. The `preset` in `nitro.config.ts`, such as `cloudflare-module`
+3. `NITRO_PRESET`, then `SERVER_PRESET`
+4. Build variables that the host sets and Nitro reads: `WORKERS_CI` on Cloudflare Workers Builds, `NETLIFY`, `NOW_BUILDER`, `VERCEL` or `VERCEL_ENV`, then `DENO_DEPLOY` or `DENO_DEPLOYMENT_ID`
+5. `node` when none is set
 
-If you set `host` and a variable from step 3 names a different host, the production build fails with [`VITE_HUB_HOST_PROVIDER_CONFLICT`](/docs/development/diagnostics/vite_hub_host_provider_conflict), and dev prints a warning once. Remove `host`, or set `VITEHUB_HOST` to build for another host on purpose.
+If you set `host` and the `preset` in `nitro.config.ts` names a different host, the build fails with [`VITE_HUB_HOST_PRESET_CONFLICT`](/docs/development/diagnostics/vite_hub_host_preset_conflict). Remove one of them, or make them name the same host.
+
+If you set `host` and a variable from step 4 names a different host, the production build fails with [`VITE_HUB_HOST_PROVIDER_CONFLICT`](/docs/development/diagnostics/vite_hub_host_provider_conflict), and dev prints a warning once. Remove `host`, or set `VITEHUB_HOST` to build for another host on purpose.
 
 ViteHub does not detect Cloudflare Pages because the `cloudflare` host builds a Worker. To set host-specific options, call `detectHost()` from `vite-hub`:
 

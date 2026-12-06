@@ -1,3 +1,4 @@
+import { existsSync, readFileSync } from "node:fs"
 import { parse } from "@babel/parser"
 import { cmsPresetStoreSync } from "@vite-hub/cms/preset-discovery"
 import { hasDefinitionFiles, hasServerDatabaseDefinitions } from "@vite-hub/internal/definition-catalog"
@@ -71,6 +72,32 @@ export function installCommand(packageManager: SetupPackageManager, prod: readon
   return commands.length ? commands.join(" && ") : undefined
 }
 
+function parseOrUndefined(source: string) {
+  try {
+    return parse(source, { plugins: ["typescript"], sourceType: "module" }).program
+  }
+  catch {
+    return undefined
+  }
+}
+
+function readNitroConfigPreset(root: string): string | undefined {
+  const file = ["ts", "mts", "cts", "js", "mjs", "cjs"].map(extension => join(root, `nitro.config.${extension}`)).find(path => existsSync(path))
+  if (!file) return
+  const program = parseOrUndefined(readFileSync(file, "utf8"))
+  for (const node of program?.body ?? []) {
+    if (node.type !== "ExportDefaultDeclaration") continue
+    const declaration = node.declaration
+    const config = declaration.type === "CallExpression" ? declaration.arguments[0] : declaration
+    if (config?.type !== "ObjectExpression") return
+    for (const property of config.properties) {
+      if (property.type !== "ObjectProperty" || property.computed) continue
+      const key = property.key.type === "Identifier" ? property.key.name : property.key.type === "StringLiteral" ? property.key.value : undefined
+      if (key === "preset" && property.value.type === "StringLiteral") return property.value.value
+    }
+  }
+}
+
 function readHost(project: SetupProject, env: NodeJS.ProcessEnv): SetupStatus["host"] {
   const config = project.config
   if (config && !config.ok && config.reason !== "no-vitehub") return { name: "unknown", source: "config" }
@@ -79,6 +106,8 @@ function readHost(project: SetupProject, env: NodeJS.ProcessEnv): SetupStatus["h
   const fromConfig = host?.kind === "literal" && typeof host.value === "string" ? hostFromNitroPreset(host.value) : undefined
   if (fromConfig) return { name: fromConfig, source: "config" }
   if (host || site?.spread) return { name: "unknown", source: "config" }
+  const fromNitroConfig = hostFromNitroPreset(readNitroConfigPreset(project.root))
+  if (fromNitroConfig) return { name: fromNitroConfig, source: "config" }
   const fromEnv = detectHost(env)
   return fromEnv ? { name: fromEnv, source: "env" } : { name: "node", source: "default" }
 }
