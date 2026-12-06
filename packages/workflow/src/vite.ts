@@ -425,10 +425,11 @@ export function hubWorkflow(workflow?: WorkflowOptions, internalOptions: Interna
         if (startupBuild && !internalOptions.hosting && !resolveNitroVercelFunctionName(config, "workflow")) return
         const projectRoot = Reflect.get(config, VITEHUB_PROJECT_ROOT)
         devRootDir = resolveViteHubProjectRoot(resolve(config.root || process.cwd()), { projectRoot: typeof projectRoot === "string" ? projectRoot : undefined })
-        const { plugin } = await writeDevRegistry(devRootDir, startupBuild ? undefined : devWorkflow ?? false)
+        const { middleware, plugin } = await writeDevRegistry(devRootDir, startupBuild ? undefined : devWorkflow ?? false)
         devStartupPlugin = plugin
         const kit = createNitroServerKit(Reflect.get(config, "nitro"))
         kit.addPlugin(plugin, "start")
+        if (devWorkflow) kit.addHandler({ handler: middleware, middleware: true, route: "/**" }, "start")
         Reflect.set(config, "nitro", kit.config)
         if (process.env.VITEST) {
           const testConfig: UserConfig & { test: { setupFiles: string[] } } = {

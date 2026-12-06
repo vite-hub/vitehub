@@ -4,7 +4,7 @@ import { join, resolve } from "node:path"
 
 import { Miniflare } from "miniflare"
 import { createBuilder } from "vite"
-import { afterAll, beforeAll, expect, it } from "vitest"
+import { afterAll, assert, beforeAll, expect, it } from "vitest"
 
 import { getCloudflareWorkflowBindingName } from "@vite-hub/workflow/runtime/state"
 import { vitehub } from "vite-hub"
@@ -12,6 +12,7 @@ import { vitehub } from "vite-hub"
 interface Wrangler {
   compatibility_flags?: string[]
   durable_objects: { bindings: Array<{ class_name: string, name: string }> }
+  queues: { producers: Array<{ binding: string, queue: string }> }
   workflows?: Array<{ binding: string, class_name: string, name: string }>
 }
 
@@ -39,11 +40,15 @@ beforeAll(async () => {
   await writeFile(join(root, "package.json"), JSON.stringify({ private: true, type: "module" }))
   await mkdir(join(root, "server/agents"), { recursive: true })
   await mkdir(join(root, "server/api"), { recursive: true })
+  await mkdir(join(root, "server/queues"), { recursive: true })
+  await writeFile(join(root, "server/queues/welcome.ts"), 'import { defineQueue } from "vite-hub/queue"\nexport default defineQueue({ handler() {} })\n')
   await writeFile(join(root, "server/agents/hello.ts"), agent("hello"))
   await writeFile(join(root, "server/agents/greeter.ts"), agent("greeter", "agentWorkflow(\"greeter\")"))
   await writeFile(join(root, "server/api/run.post.ts"), [
     "import { defineEventHandler, getQuery } from \"h3\"",
+    `import { createRequestLogger, initLogger } from ${JSON.stringify(import.meta.resolve("evlog"))}`,
     "import { defineAgent, startAgentInvocation, agentWorkflow } from \"vite-hub/agent\"",
+    "import { sendQueue } from \"vite-hub/queue\"",
     "import { getRuntimeContext } from \"vite-hub/runtime\"",
     "import greeter from \"../agents/greeter\"",
     "import hello from \"../agents/hello\"",
@@ -51,12 +56,19 @@ beforeAll(async () => {
     "// An Agent that the host did not discover, with the Workflow name of a discovered Agent.",
     "const impostor = defineAgent({ runtime: agentWorkflow(\"hello\"), driver: { run: () => \"Hello from impostor\" } })",
     "const agents = { greeter, hello, impostor }",
+    "initLogger({ silent: true })",
     "",
     "export default defineEventHandler(async (event) => {",
     "  const runtime = getRuntimeContext(event)",
+    "  const log = createRequestLogger({ method: event.req.method, path: event.url.pathname })",
+    "  event.req.context.log = log",
     "  try {",
     "    const run = await startAgentInvocation(agents[getQuery(event).agent as keyof typeof agents], runtime, { prompt: \"ping\" })",
-    "    return typeof run === \"object\" && run && \"id\" in run ? { id: run.id } : { inline: run }",
+    "    if (typeof run !== \"object\" || !run || !(\"id\" in run)) return { inline: run }",
+    "    const [error] = await sendQueue(\"welcome\", { id: run.id })",
+    "    if (error) throw error",
+    "    const wideEvent = log.emit({ status: 200 })",
+    "    return { id: run.id, queue: wideEvent?.queue, workflow: wideEvent?.workflow }",
     "  }",
     "  catch (error) {",
     "    return { error: { code: (error as { code?: string }).code, message: (error as Error).message } }",
@@ -67,7 +79,7 @@ beforeAll(async () => {
     "})",
     "",
   ].join("\n"))
-  const builder = await createBuilder({ logLevel: "silent", plugins: [vitehub({ host: "cloudflare", agent: true, workflow: true })], root })
+  const builder = await createBuilder({ logLevel: "silent", plugins: [vitehub({ host: "cloudflare", agent: true, queue: true, workflow: true })], root })
   await builder.buildApp()
 
   const server = join(root, ".output/server")
@@ -79,6 +91,7 @@ beforeAll(async () => {
     durableObjects: Object.fromEntries(wrangler.durable_objects.bindings.map(item => [item.name, item.class_name])),
     modules: ["index.mjs", ...files.filter(file => file !== "index.mjs")].map(file => ({ path: join(server, file), type: "ESModule" as const })),
     modulesRoot: server,
+    queueProducers: Object.fromEntries(wrangler.queues.producers.map(({ binding, queue }) => [binding, queue])),
     workflows: Object.fromEntries((wrangler.workflows ?? []).map(workflow => [workflow.binding, { className: workflow.class_name, name: workflow.name }])),
   })
 }, 300_000)
@@ -100,11 +113,17 @@ it.each([
   ["greeter", "an Agent with an agentWorkflow() binding"],
 ])("startAgentInvocation() from a route starts the discovered Workflow of %s (%s) in workerd", async (name) => {
   const started = await run(name)
-  expect(started).toEqual({ id: expect.any(String) })
+  const id = started.id
+  assert(typeof id === "string")
+  expect(started).toEqual({
+    id,
+    queue: { enqueued: 1 },
+    workflow: { started: 2, runIds: [id, `${id}-invocation-recovery`] },
+  })
 
   const binding = getCloudflareWorkflowBindingName(name)
   expect(wrangler.workflows?.map(workflow => workflow.binding)).toContain(binding)
-  const instance = await (await worker.getBindings<Record<string, WorkflowBinding>>())[binding]!.get(started.id as string)
+  const instance = await (await worker.getBindings<Record<string, WorkflowBinding>>())[binding]!.get(id)
   await expect.poll(async () => (await instance.status()).status, { interval: 100, timeout: 60_000 }).toMatch(/^(?:complete|errored|terminated)$/)
   const status = await instance.status()
   expect({ error: status.error, status: status.status }).toEqual({ error: undefined, status: "complete" })

@@ -127,6 +127,35 @@ describe("Workflow dev registry", () => {
     expect(registry).toContain("server/workflows/welcome.ts")
   })
 
+  it("gives start() the request through a middleware on every host with Workflow enabled", async () => {
+    const projectRoot = await createApp()
+    const middlewareFile = join(projectRoot, workflowDevGeneratedDir, "request-middleware.mjs")
+    const handler = { handler: middlewareFile, middleware: true, route: "/**" }
+    const dev: Record<string, unknown> = { root: projectRoot }
+    await configHook({ driver: "openworkflow" })(dev, { command: "serve", mode: "development" })
+    const build: Record<string, unknown> = { root: projectRoot }
+    const nodeBuild = hubWorkflow({ driver: "openworkflow", sqlite: { path: ".data/workflow.sqlite" } }, { hosting: "node" }).config
+    if (!nodeBuild || typeof nodeBuild === "function") throw new TypeError("Expected config object hook")
+    await (nodeBuild.handler as unknown as ConfigHook)(build, { command: "build", mode: "production" })
+    const disabled: Record<string, unknown> = { root: projectRoot }
+    await configHook(false)(disabled, { command: "serve", mode: "development" })
+
+    expect(dev.nitro).toMatchObject({ handlers: [handler] })
+    expect(build.nitro).toMatchObject({ handlers: [handler] })
+    expect(disabled.nitro).toMatchObject({ handlers: [] })
+
+    const nitroDir = join(projectRoot, "node_modules/nitro")
+    await mkdir(nitroDir, { recursive: true })
+    await writeFile(join(nitroDir, "package.json"), JSON.stringify({ type: "module", exports: "./index.mjs" }))
+    await writeFile(join(nitroDir, "index.mjs"), "export const defineMiddleware = handler => handler\n")
+    const { default: middleware } = await import(/* @vite-ignore */ pathToFileURL(middlewareFile).href) as { default: <T>(event: unknown, next: () => T) => T }
+    const state = await import(/* @vite-ignore */ pathToFileURL(workflowRuntimeModule("state")).href) as typeof import("../src/runtime/state.ts")
+    const event = { req: new Request("https://shop.example/signup") }
+    const [requestEvent, providerEvent] = middleware(event, () => [state.getWorkflowRequestEvent(), state.getWorkflowRuntimeEvent()])
+    expect(requestEvent).toBe(event)
+    expect(providerEvent).not.toBe(event)
+  })
+
   it.each([
     ["a CLI command", { vitehubCliDiscovery: true }, ".vitehub/cli/nitro/workflow"],
     ["the Node test runner", { vitehubCliDiscovery: true, vitehubNodeTest: true }, ".vitehub/node-test/nitro/workflow"],
