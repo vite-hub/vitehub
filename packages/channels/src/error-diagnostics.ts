@@ -10,7 +10,7 @@ export const channelErrors = /*#__PURE__*/ defineErrors({
     },
     CHANNEL_INVALID_RECEIVE: {
       why: ({ detail }: { detail: string }) => detail,
-      fix: "Pass the raw event that the adapter's `receive()` reads, or `{ name, id, data }` with a non-empty `name` and `id` when the adapter has no `receive()`. Give the event name an `on` handler function.",
+      fix: "Pass the raw event that the adapter's `receive()` reads, or `{ name, id, data }` with a non-empty `name` and `id` when the adapter has no `receive()`. Use JSON-safe `data` and give the event name an `on` handler function.",
     },
     CHANNEL_INVALID_SEND: {
       why: ({ detail }: { detail: string }) => detail,

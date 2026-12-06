@@ -109,7 +109,7 @@ export interface ChannelAdapter<TSendOptions = never, TMessage = string> {
   /**
    * Reads one raw platform event that server code gives to `useChannel(name).receive(raw)`, such as a post from a
    * firehose. Return `{ name, id, data }`, or `undefined` to skip the event. Without it, `receive()` takes
-   * `{ name, id, data }` as is.
+   * `{ name, id, data }` as is. In both cases `data` must use JSON values that round-trip without loss.
    */
   receive?: (raw: never) => MaybePromise<ChannelEvent | undefined>
 }
@@ -243,8 +243,8 @@ export interface ChannelHandlerContext {
 }
 
 /**
- * Handles one inbound event, from a webhook or from `receive()`, after ViteHub stored its ID. A throw or a returned
- * failed `Result`, such as the result of `sendQueue()`, retries the event.
+ * Handles one inbound event after ViteHub claims its ID. A throw or a returned failed `Result`, such as the
+ * result of `sendQueue()`, marks the event as failed. Whether it is retried depends on how it was received.
  */
 export type ChannelHandler<TData = unknown> = (event: ChannelEvent<TData>, context: ChannelHandlerContext) => unknown
 
@@ -321,7 +321,8 @@ export interface ChannelClient<TSendOptions = never, TMessage = string, TEvent =
   /**
    * Gives the Channel one inbound event from server code, such as a Daemon that reads a firehose or a Schedule that
    * pulls notifications. The adapter reads it, and a second event with the same ID is a `duplicate`. The `on` handler
-   * runs through the `vitehub-channels` Queue, which retries it when it throws.
+   * runs through the `vitehub-channels` Queue when configured. The normalized event's `data` must be JSON-safe,
+   * whether the handler runs inline or through the Queue.
    */
   receive: (event: TEvent) => Promise<ChannelReceiveOutcome>
 }

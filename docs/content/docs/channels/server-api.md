@@ -223,6 +223,8 @@ export default defineSchedule({
 
 The adapter's `receive(raw)` reads the raw platform event into `{ name, id, data }`, or returns `undefined` to skip it. An adapter without `receive()` takes `{ name, id, data }` as is.
 
+Use plain JSON values for `data` with or without a Queue. For example, use an ISO string instead of a `Date`. Values that JSON loses or changes, such as `undefined` fields, sparse arrays, or non-finite numbers, return `CHANNEL_INVALID_RECEIVE` before the event ID is claimed.
+
 ```ts [server/queues/reply.ts]
 import { defineQueue } from 'vite-hub/queue'
 
@@ -266,9 +268,9 @@ export default defineSchedule({
 })
 ```
 
-`receive()` returns `[undefined, { channel, id, name, status }]` or `[error, undefined]`. `status` is:
+`receive()` never throws. It returns a tuple, like `send()`: `[undefined, { channel, id, name, status }]` or `[error, undefined]`. Check `error` first, as in the Schedule above. After the check, `received` is set. `id` and `name` are not set when the adapter skipped the event. `error.code` is `CHANNEL_INVALID_RECEIVE`, `CHANNEL_RECEIVE_FAILED`, `CHANNEL_RECEIVE_IN_PROGRESS`, `CHANNEL_DEFINITION_FAILED`, or `CHANNEL_STORE_FAILED`. `status` is:
 
-- `queued`: the `vitehub-channels` Queue runs the handler. A handler that throws or returns a failed `Result` runs again with the Queue retries. `vitehub()` adds this Queue when the app has a Queue and a Channel with `on`.
+- `queued`: the `vitehub-channels` Queue runs the handler. A handler that throws or returns a failed `Result` runs again with the Queue retries. `vitehub()` adds this Queue when the app has Queue enabled and discovers a Channel.
 - `handled`: the app has no Queue, so the handler ran in the call. A handler that throws returns `CHANNEL_RECEIVE_FAILED` and frees the event ID, so the next `receive()` of the event runs it again.
 - `duplicate`: an earlier `receive()` took the same event ID. The handler does not run.
 - `ignored`: the adapter skipped the event, or no `on` handler takes its name.
@@ -406,7 +408,7 @@ export default defineChannel({
 | `direct` | `true` for a direct message to the bot. |
 | `author` | `{ id, name, isBot }` of the sender. |
 
-The handler runs once per message ID. A handler that throws or returns a failed `Result` frees the ID, so the next delivery of the message runs it again. Keep the handler short and send slow work to a Queue. When an Agent lists the Channel, the `mention` handler answers the mentions instead of the Agent.
+ViteHub deduplicates handler calls by message ID. If the handler throws or returns a failed `Result`, ViteHub records the failure and releases its claim. It does not retry the handler. A repeat can run the handler again only if the chat provider and adapter deliver it to ViteHub; they can drop repeats before the handler runs. Keep the handler short and use a Queue for work that needs retries. When an Agent lists the Channel, the `mention` handler answers mentions and direct messages instead of the Agent.
 
 ## Draw a chat page for a demo
 
@@ -469,7 +471,7 @@ The text is empty, the options are not an object, or the adapter has no `send`, 
 
 ### CHANNEL_INVALID_RECEIVE
 
-The adapter's `receive()` threw or did not return `{ name, id, data }` or `undefined`, the event of an adapter without `receive()` has no `name` or `id`, or the `on` target of the event is a trigger. `error.why` names the problem.
+The adapter could not read the event, the event has no `name` or `id` or lacks JSON-safe `data`, or its `on` target is a trigger. `error.why` names the problem.
 
 ### CHANNEL_RECEIVE_FAILED
 

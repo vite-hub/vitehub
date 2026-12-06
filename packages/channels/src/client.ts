@@ -6,6 +6,7 @@ import { defineChannel, isChannelDefinition } from "./definition.ts"
 
 import type { ChannelAdapter, ChannelClient, ChannelDefinitionOptions, ChannelEvent, ChannelEventJob, ChannelHandler, ChannelInboundEvent, ChannelMessage, ChannelReceiveOutcome, ChannelReceiveResult, ChannelSendError, ChannelSendOptions, ChannelSendOutcome, ChannelSendReceipt, ChannelSendResult, ChannelStore } from "./types.ts"
 import { channelErrors } from "./error-diagnostics.ts"
+import { isReceiveData } from "./receive-data.ts"
 
 const idempotencyTtlSeconds = 365 * 24 * 60 * 60
 
@@ -158,6 +159,7 @@ function readEvent(value: unknown): ChannelEvent | string {
   const { data, id, name } = value
   if (typeof name !== "string" || !name.trim()) return "an object with a non-empty `name`"
   if (typeof id !== "string" || !id.trim()) return "an object with a non-empty `id`"
+  if (!unlessItThrows(() => isReceiveData(data))) return "an object with JSON-safe `data`"
   return { name, id, data }
 }
 
