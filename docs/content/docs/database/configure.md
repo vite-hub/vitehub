@@ -273,17 +273,48 @@ A Definition in `server/databases/` turns Database on. `src/database.ts` needs `
 
 An app can have an empty schema and hand-written SQL migrations. It needs no `server/databases/default.ts`: the `database` option describes the default Database.
 
-```ts [vite.config.ts]
-vitehub({
-  database: {
-    dialect: 'postgresql',
-    driver: 'node-postgres',
-    migrationsSchema: 'app',
-    connection: { url: process.env.DATABASE_URL },
-    cloudflare: { hyperdriveId: process.env.HYPERDRIVE_ID },
+::tabs{sync="framework"}
+:::tabs-item{label="Nuxt"}
+```ts [nuxt.config.ts]
+import { env } from 'vite-hub/env'
+
+export default defineNuxtConfig({
+  modules: ['vite-hub/nuxt'],
+  vitehub: {
+    database: {
+      dialect: 'postgresql',
+      driver: 'node-postgres',
+      migrationsSchema: 'app',
+      connection: { url: env({ secret: true, source: env.source('DATABASE_URL') }) },
+      cloudflare: { hyperdriveId: env({ source: env.source('HYPERDRIVE_ID') }) },
+    },
   },
 })
 ```
+:::
+
+:::tabs-item{label="Vite"}
+```ts [vite.config.ts]
+import { defineConfig } from 'vite'
+import { vitehub } from 'vite-hub'
+import { env } from 'vite-hub/env'
+
+export default defineConfig({
+  plugins: [
+    vitehub({
+      database: {
+        dialect: 'postgresql',
+        driver: 'node-postgres',
+        migrationsSchema: 'app',
+        connection: { url: env({ secret: true, source: env.source('DATABASE_URL') }) },
+        cloudflare: { hyperdriveId: env({ source: env.source('HYPERDRIVE_ID') }) },
+      },
+    }),
+  ],
+})
+```
+:::
+::
 
 Put the migrations in `server/databases/default/migrations/`. A Definition file replaces these options: when `server/databases/default.ts` exists, ViteHub ignores `dialect`, `driver`, `migrationsSchema`, `connection`, and `cloudflare` for Postgres, and the Definition sets them. `vitehub inspect definitions --kind database` shows the Database as `Implicit`.
 

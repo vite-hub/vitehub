@@ -664,6 +664,12 @@ function resolveDatabaseViteOptions(options: ResolvedDatabaseNuxtIntegrationOpti
   if (options.connection) {
     viteOptions.connection = options.connection
   }
+  if (options.dialect === "postgresql") {
+    viteOptions.dialect = options.dialect
+    viteOptions.driver = options.driver
+    viteOptions.migrationsSchema = options.migrationsSchema
+    viteOptions.cloudflare = options.cloudflare
+  }
   if (options.driver === "cloudflare") {
     viteOptions.driver = "cloudflare"
     viteOptions.binding = options.binding

@@ -2,10 +2,10 @@ import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { tmpdir } from "node:os"
 
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { discoverDatabaseDefinitions, readDatabaseDefinitionReplicas, readStaticDatabaseSchema, resolveDBViteConfig } from "../src/config.ts"
-import { resolveConfigValue } from "../src/config-value.ts"
+import { createRuntimeEnvConfigValue, resolveConfigValue } from "../src/config-value.ts"
 import { resolveCloudflareD1Bindings } from "../src/internal/cloudflare.ts"
 import { resolveRuntimeCloudflareConfig } from "../src/internal/cloudflare-config.ts"
 import { renderDatabaseConfigExpression } from "../src/internal/runtime-config-expression.ts"
@@ -333,6 +333,23 @@ describe("resolveDBViteConfig", () => {
       expect(readStaticDatabaseSchema(resolved!.definitions[0]!.handler)).toEqual({ complete: true, tableNames: [] })
     })
 
+    it("skips empty environment values in the generated Postgres Definition", async () => {
+      const rootDir = await createTempProject()
+      vi.stubEnv("VITEHUB_TEST_PRIMARY", "")
+      vi.stubEnv("VITEHUB_TEST_SECONDARY", "postgres://secondary/app")
+      try {
+        const url = createRuntimeEnvConfigValue(["VITEHUB_TEST_PRIMARY", "VITEHUB_TEST_SECONDARY"])
+        const resolved = resolveDBViteConfig({ dialect: "postgresql", connection: { url, replicas: [url] } }, rootDir, { implicitDefault: true })!
+        const expected = resolveConfigValue(resolved.databases.default?.connection?.url)
+        expect(expected).toBe("postgres://secondary/app")
+        const loaded: unknown = await import(resolved.definitions[0]!.handler)
+        expect(loaded).toMatchObject({ default: { connection: { url: expected, replicas: [expected] } } })
+      }
+      finally {
+        vi.unstubAllEnvs()
+      }
+    })
+
     it("resolves a Postgres default Database that sets only the dialect", async () => {
       const rootDir = await createTempProject()
 
@@ -346,10 +363,12 @@ describe("resolveDBViteConfig", () => {
       const rootDir = await createTempProject()
       const file = await writeDefinition(rootDir, "server/databases/default.ts")
 
-      const resolved = resolveDBViteConfig({ dialect: "postgresql", driver: "node-postgres" }, rootDir, { implicitDefault: true })
+      const resolved = resolveDBViteConfig({ dialect: "postgresql", driver: "node-postgres", connection: { url: "postgres://primary/app" } }, rootDir, { implicitDefault: true })
 
       expect(resolved?.definitions).toEqual([expect.objectContaining({ handler: file, source: "server-databases" })])
       expect(resolved?.databases.default?.dialect).toBe("sqlite")
+      expect(resolved?.databases.default?.connection?.url).toBe("file:.vitehub/data/database/sqlite.db")
+      expect(resolved?.definitionDefaults.connection).toBeUndefined()
     })
 
     it("fails for a driver that the dialect does not have", async () => {

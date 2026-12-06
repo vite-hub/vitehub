@@ -15,7 +15,7 @@ import { argumentExpression, defaultExportExpression, findCalls, objectPropertie
 import { readProvisionStateSync } from "@vite-hub/internal/provision-state"
 import { computePackageDir, createImportPath, resolveRuntimeModule } from "@vite-hub/internal/build/paths"
 
-import { createRuntimeEnvConfigValue, resolveConfigValue, withConfigValueFallback } from "./config-value.ts"
+import { createRuntimeEnvConfigValue, renderConfigValueExpression, resolveConfigValue, withConfigValueFallback } from "./config-value.ts"
 import { cloudflareOptions, isRemoteLibsqlUrl, resolveCloudflareD1Binding } from "./internal/cloudflare.ts"
 import { mergeCloudflareConfig, resolveCloudflareD1BindingName, resolveCloudflareHyperdriveBindingName } from "./internal/cloudflare-config.ts"
 
@@ -758,13 +758,6 @@ function implicitDefaultDatabase(dialect: DatabaseDialect, rootDir: string, post
   return { handler, mode: "default", name: "default", schemaSources: [{ handler, tableNames: [] }], source: implicitDefaultSource, tableNames: [] }
 }
 
-function renderConfigValue(value: DatabaseConfigValue): string {
-  if (typeof value === "string") return JSON.stringify(value)
-  const names = value.source?.names ?? (value.source?.name ? [value.source.name] : [])
-  const fallback = typeof value.default === "string" ? [JSON.stringify(value.default)] : []
-  return [...names.map(name => `process.env[${JSON.stringify(name)}]`), ...fallback].join(" ?? ")
-}
-
 function renderObject(entries: Array<[string, string | undefined]>): string {
   return `{ ${entries.filter((entry): entry is [string, string] => entry[1] !== undefined).map(([key, value]) => `${key}: ${value}`).join(", ")} }`
 }
@@ -772,16 +765,16 @@ function renderObject(entries: Array<[string, string | undefined]>): string {
 function writeConfiguredDefaultDatabase(rootDir: string, options: PostgresDefaultOptions, packageDir: string): string {
   const file = createGeneratedDefinitionPath(rootDir, { fileName: "definition/default.ts", productName: "database" })
   const { cloudflare, connection } = options
-  const replicas = connection?.replicas?.filter((replica): replica is DatabaseConfigValue => replica !== undefined)
+  const replicas = connection?.replicas?.flatMap(replica => renderConfigValueExpression(replica) ?? [])
   const definition = renderObject([
     ["cloudflare", cloudflare && renderObject([
       ["binding", cloudflare.binding === undefined ? undefined : JSON.stringify(cloudflare.binding)],
-      ["hyperdriveId", cloudflare.hyperdriveId === undefined ? undefined : renderConfigValue(cloudflare.hyperdriveId)],
+      ["hyperdriveId", renderConfigValueExpression(cloudflare.hyperdriveId)],
     ])],
     ["connection", connection && renderObject([
       ["max", connection.max === undefined ? undefined : JSON.stringify(connection.max)],
-      ["replicas", replicas && `[${replicas.map(renderConfigValue).join(", ")}]`],
-      ["url", connection.url === undefined ? undefined : renderConfigValue(connection.url)],
+      ["replicas", replicas && `[${replicas.join(", ")}]`],
+      ["url", renderConfigValueExpression(connection.url)],
     ])],
     ["dialect", '"postgresql"'],
     ["driver", options.driver === undefined ? undefined : JSON.stringify(options.driver)],
@@ -844,10 +837,10 @@ function createContributedDatabaseDefinition(
 export function discoverDatabaseDefinitions(rootDir: string, options: DatabaseDiscoveryOptions = {}): DiscoveredDatabaseDefinition[] {
   const definitions = discoverAppDatabaseDefinitions(rootDir, options)
   if (definitions.length) return definitions
-  const implicit = options.implicitDefault || implicitDefaultDatabaseContributions(options.contributions).length > 0
+  const postgres = options.options && options.options.dialect === "postgresql" ? { ...options.options, dialect: options.options.dialect } : undefined
+  const implicit = postgres || options.implicitDefault || implicitDefaultDatabaseContributions(options.contributions).length > 0
   if (!implicit) return []
   const contributed = resolveImplicitDefaultDialect(options.contributions)
-  const postgres = options.options && options.options.dialect === "postgresql" ? { ...options.options, dialect: options.options.dialect } : undefined
   return [implicitDefaultDatabase(postgres ? "postgresql" : contributed, rootDir, postgres)]
 }
 
@@ -994,6 +987,7 @@ export function resolveDBViteConfig(
   const generatedDrizzleConfigFilesByDatabase: Record<string, string> = Object.create(null)
   const generatedSchemaFilesByDatabase: Record<string, string> = Object.create(null)
   const provisionState = context.provisionState ?? readProvisionStateSync(context.provisionRoot ?? rootDir)
+  const sqliteConnection = options?.dialect === "postgresql" ? undefined : options?.connection
   const definitionCloudflareByName = new Map<string, DefinitionCloudflareConfig>()
   for (const definition of definitions) {
     const migrationsDir = getDefaultMigrationsDir(rootDir, definition, context.serverDirs)
@@ -1025,7 +1019,7 @@ export function resolveDBViteConfig(
       ...(definitionCloudflare.readReplication ? { readReplication: definitionCloudflare.readReplication } : {}),
     }
     cloudflareProjections[definition.name] = projection
-    const connection = resolveDefinitionConnection(definition.handler, definition.name, options?.connection)
+    const connection = resolveDefinitionConnection(definition.handler, definition.name, sqliteConnection)
     const defaults = cloudflareOptions(options)
     const effective = mergeCloudflareConfig(defaults, definitionCloudflare.value)
     const defaultD1 = options?.defaultD1
@@ -1080,7 +1074,7 @@ export function resolveDBViteConfig(
   const migrationContributionsByDatabase = selectMigrationContributions(tableContributionsByDatabase, usesByDatabase)
   const definitionDefaults: ResolvedDBViteConfig["definitionDefaults"] = { cloudflareProjections }
   if (options && options.driver === "cloudflare") definitionDefaults.cloudflare = cloudflareOptions(options) ?? (options.defaultD1 ? undefined : {})
-  if (options && options.connection) definitionDefaults.connection = options.connection
+  if (sqliteConnection) definitionDefaults.connection = sqliteConnection
   const bindingOwners = new Map<string, string>()
   for (const definition of definitions) {
     const definitionCloudflare = definitionCloudflareByName.get(definition.name)
