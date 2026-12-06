@@ -133,14 +133,6 @@ export function findDiscordGatewayChannel(options: { projectRoot: string, server
   return discoverStandaloneChannels(options.projectRoot, options.serverDirs?.slice()).find(channel => channel.gateway)
 }
 
-function gatewayListenerAgents(channels: readonly StandaloneChannel[] = []): string {
-  if (!channels.length) return "agents"
-  const daemonAgents = channels.filter(channel => channel.gateway).map(channel => channel.agent)
-  return daemonAgents.length
-    ? `{ ...agents, ...Object.fromEntries(Object.entries(standaloneChannelAgents).filter(([name]) => !${JSON.stringify(daemonAgents)}.includes(name))) }`
-    : "{ ...agents, ...standaloneChannelAgents }"
-}
-
 function renderDiscordGatewayDaemon(channel: string): string {
   return [
     `import { discordGatewayDaemon } from ${JSON.stringify(agentRuntimeModule("server/internal"))}`,
@@ -2020,7 +2012,7 @@ async function generateAgentWebhookRouteHandler(
     ...(options.libsqlState ? generatedChannelsConsoleHost(routeCapabilities, runtimeRouteOption) : options.cloudflareState ? generatedChannelsConsoleHost(routeCapabilities, runtimeRouteOption, true) : []),
     ...(options.processDiscordGateway
       ? [
-          `const discordGatewayHandlers = Object.fromEntries(Object.entries(${gatewayListenerAgents(options.standaloneChannels)}).filter(([, agent]) => hasDiscordGatewayChannel(agent)).map(([name, agent]) => [name, createDiscordGatewayHandler(agent)]))`,
+          `const discordGatewayHandlers = Object.fromEntries(Object.entries(${options.standaloneChannels?.length ? "{ ...agents, ...standaloneChannelAgents }" : "agents"}).filter(([, agent]) => hasDiscordGatewayChannel(agent, ${JSON.stringify(options.standaloneChannels?.filter(channel => channel.gateway).map(channel => channel.name) ?? [])})).map(([name, agent]) => [name, createDiscordGatewayHandler(agent)]))`,
           `const defaultDiscordGatewayDurationMs = ${JSON.stringify(9 * 60 * 1000)}`,
           "const discordGatewayDurationMs = Number(process.env.VITEHUB_DISCORD_GATEWAY_DURATION_MS || '') || defaultDiscordGatewayDurationMs",
           "",
