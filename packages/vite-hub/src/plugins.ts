@@ -614,6 +614,13 @@ export interface ViteHubOptions {
    */
   env?: false | EnvOptions
   /**
+   * In `vite dev`, a thrown ViteHub error becomes one error report: a page for a browser request in a Vite app, text
+   * in the terminal, and a `report` field in the JSON answer, with the code, why, fix, docs link, and source lines.
+   * Nuxt keeps its own error page. Miniflare and production keep their existing error handling. `false` turns the
+   * report off. Default: on.
+   */
+  errorReport?: boolean
+  /**
    * A health route for load balancers and container health checks, at `/_vitehub/health` unless `route` moves it.
    * It answers `{ ok, version, commit, vitehub }` and checks each Database, KV store, and Blob store of the app in `checks`. It
    * answers 503 when one fails, and never shows error text.
@@ -1673,8 +1680,9 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
   if (evlogRegistered) plugins.push(observabilityVitePlugin(observabilityOptions, { agent: options.agent, hosting: plan.nitroPreset }))
   if (logs) plugins.push(logsVitePlugin(logs))
   if (browserErrors) plugins.push(browserErrorsVitePlugin())
-  if (!evlogRegistered || observabilityOptions.evlog?.enabled === false) plugins.push(errorLogVitePlugin())
-  plugins.push(resultErrorVitePlugin())
+  const errorReport = options.errorReport !== false
+  if (!evlogRegistered || observabilityOptions.evlog?.enabled === false) plugins.push(errorLogVitePlugin(errorReport))
+  plugins.push(resultErrorVitePlugin(errorReport))
   plugins.push(evlogBridgeVitePlugin())
   const security = resolveSecurityPolicy(options.security)
   plugins.push(requestPolicyVitePlugin(host, options, security))
