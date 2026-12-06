@@ -1,6 +1,6 @@
 ---
 description: "Fix QUEUE_PAYLOAD_INVALID in ViteHub. A Queue send returns this error when the payload does not match the schema of the Queue Definition."
-seo.title: "QUEUE_PAYLOAD_INVALID: The payload does not match the Queue schema"
+seo.title: "QUEUE_PAYLOAD_INVALID: payload fails the schema"
 ---
 
 `useQueue(name).send()` or `useQueue(name).sendBatch()` returns `QUEUE_PAYLOAD_INVALID`. The payload does not match the `schema` of the Queue Definition, so ViteHub sends nothing.

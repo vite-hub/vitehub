@@ -1,6 +1,6 @@
 ---
 title: Use Vercel Queues in a Vite app with ViteHub
-description: Use Vercel Queues from a Vite app with ViteHub. Define a queue in one file, send jobs with useQueue(name).send(), and let a private Vercel Function run each job.
+description: Use Vercel Queues from a Vite app with ViteHub. Define a queue in one file, send jobs with useQueue().send(), and let a private Vercel Function run each job.
 navigation.title: Vercel Queues
 navigation.order: 24
 navigation.group: Server work
