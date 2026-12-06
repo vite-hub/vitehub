@@ -84,7 +84,8 @@ function readPayload(data: unknown): GatewayPayload | undefined {
   catch {
     return undefined
   }
-  return isRecord(value) && typeof value.op === "number" ? value as unknown as GatewayPayload : undefined
+  if (!isRecord(value) || typeof value.op !== "number") return undefined
+  return { op: value.op, d: value.d, s: typeof value.s === "number" ? value.s : null, t: typeof value.t === "string" ? value.t : null }
 }
 
 function readMessage(value: unknown): DiscordGatewayMessage | undefined {
