@@ -112,6 +112,8 @@ When the build output for the host is missing, both commands build first, as `vi
 
 `env push` reads each value from the shell first, then from `.env.<stage>.local`, `.env.<stage>`, `.env.local`, and `.env`, as Vite does. It reads the files in the `envDir` that the build recorded in `deployment.json`, so `envDir: "config"` reads `config/.env.production`, and `envDir: false` reads the shell only. For each entry it pushes the first name in read order that has a value. It does not push an entry without a local value, and it never deletes a host variable. It prints the names and where each value came from, never a value. Values go to the host CLI on stdin, or in an API request body, never in argv, and host CLI errors have the values replaced by `<redacted>`.
 
+On Cloudflare, `env diff` treats a linked Worker with no deployment as having no secrets when Wrangler reports it as missing. `env push` warns before confirmation: Wrangler deploys secret changes immediately and may deploy placeholder code if Cloudflare reports the Worker as missing during a write. Use `vitehub deploy` to send the values with your application instead.
+
 A secret from an env file must come from a file that git ignores and does not track. `env push` checks every file that the value reads: its own file, the files of the names that it expands with `$NAME`, and the real path of a symlink. When git cannot answer inside a repository, nothing is pushed. A file outside any git repository passes with a warning, because git cannot commit it. A secret from the shell is not checked.
 
 | Host | Names | Values | Stages |
