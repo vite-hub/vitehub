@@ -45,6 +45,16 @@ function propertyKey(node: Node): string | undefined {
   return undefined
 }
 
+function resultRows(node: Node, present: readonly RenameRow[], names: (module: string) => Map<string, string> | undefined): Extract<RenameRow, { kind: "renamed-result-field" }>[] {
+  if (node.type !== "VariableDeclarator" || node.init?.type !== "AwaitExpression" && node.init?.type !== "CallExpression") return []
+  const call = node.init.type === "AwaitExpression" ? node.init.argument : node.init
+  if (call.type !== "CallExpression" || call.callee.type !== "MemberExpression" || call.callee.computed || call.callee.property.type !== "Identifier") return []
+  const entry = call.callee.object
+  if (entry.type !== "CallExpression" || entry.callee.type !== "Identifier") return []
+  const method = call.callee.property.name
+  return present.filter((row): row is Extract<RenameRow, { kind: "renamed-result-field" }> => row.kind === "renamed-result-field" && row.calls.includes(method) && names(row.module)?.get(entry.callee.name) === row.use)
+}
+
 function memberCall(node: Node): { object: string, property: string } | undefined {
   if (node.type !== "CallExpression" || node.callee.type !== "MemberExpression" || node.callee.computed) return undefined
   const { object, property } = node.callee
@@ -62,7 +72,20 @@ export function planRenames(file: string, code: string, rows: readonly RenameRow
   const followUps: Planned["followUps"] = []
   let changed = false
   const namesByModule = new Map([...modules].map(module => [module, importedNames(program, module)]))
+  const trackedResults = new Map<string, Extract<RenameRow, { kind: "renamed-result-field" }>[]>()
   walk(program, (node) => {
+    if (node.type === "VariableDeclarator") {
+      const result = node.id.type === "ArrayPattern" ? node.id.elements[1] : undefined
+      const rows = resultRows(node, present, module => namesByModule.get(module))
+      if (result?.type === "Identifier" && rows.length) trackedResults.set(result.name, rows)
+      return
+    }
+    if (node.type === "MemberExpression" || node.type === "OptionalMemberExpression") {
+      if (node.computed || node.object.type !== "Identifier" || node.property.type !== "Identifier") return
+      const row = trackedResults.get(node.object.name)?.find(entry => entry.from === node.property.name)
+      if (row) followUps.push({ line: line(node.property), message: `The result of \`${row.use}()\` no longer has \`${row.from}\`. Read \`${row.to}\` instead.` })
+      return
+    }
     if (node.type === "ImportDeclaration") {
       for (const row of present) {
         if (row.kind !== "removed-export") continue
@@ -88,7 +111,7 @@ export function planRenames(file: string, code: string, rows: readonly RenameRow
         changed = true
         continue
       }
-      if (row.kind === "removed-export") continue
+      if (row.kind === "removed-export" || row.kind === "renamed-result-field") continue
       const imported = node.callee.type === "Identifier" ? namesByModule.get(row.module)?.get(node.callee.name) : undefined
       if (imported !== row.call) continue
       const options = node.arguments[0]

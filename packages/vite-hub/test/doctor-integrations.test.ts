@@ -494,6 +494,34 @@ describe("vitehub/no-removed-apis", () => {
     expect(text).toContain("Write `\\\"30s\\\"` instead of `30000`")
   })
 
+  it("reports renamed result fields of the Workflow rename table", async () => {
+    const files = {
+      "server/api/runs.ts": lines(
+        "import { useWorkflow } from \"vite-hub/workflow\"",
+        "export const list = async () => {",
+        "  const [error, page] = await useWorkflow(\"onboard\").list()",
+        "  return page?.runs",
+        "}",
+        "export const read = async (id: string) => {",
+        "  const [error, run] = await useWorkflow(\"onboard\").get(id)",
+        "  return run?.provider",
+        "}",
+      ),
+      "server/api/other.ts": lines(
+        "import { useWorkflow } from \"vite-hub/workflow\"",
+        "export const ok = async (page: { runs: string[] }) => page.runs",
+        "export const fine = async () => {",
+        "  const [error, page] = await useWorkflow(\"onboard\").list()",
+        "  return page?.items",
+        "}",
+      ),
+    }
+    expect(await codes(noRemovedApis, files)).toEqual(["VHUB0033", "VHUB0033"])
+    const text = JSON.stringify((await runRuleFixture({ rule: noRemovedApis, framework: "vite", files })).diagnostics)
+    expect(text).toContain("Read `items` instead of `runs`")
+    expect(text).toContain("Read `driver` instead of `provider`")
+  })
+
   it("accepts the current Workflow API", async () => {
     expect(await codes(noRemovedApis, {
       "server/workflows/onboard/index.ts": lines(
