@@ -59,6 +59,8 @@ ViteHub needs `workflow` 5.7.1 or a later 5.x and `@workflow/builders` 5.1.4 or 
 
 - `run` replays in the DevKit sandbox. Code outside `step.do()` must follow the [rules for code in `run`](/docs/workflows/steps#rules-for-code-in-run) and must not use Node APIs. Step callbacks run in a normal function and can use Node APIs.
 - `pause()`, `resume()`, and `restart()` are not supported.
+- A custom run id (`start({ id })`) reserves the run for 30 days after it starts, the longest that the Workflow DevKit hook allows, or until the run ends when it runs longer. After that, the same id starts a new run.
+- `list({ status })` filters after it reads a page, so a page can be shorter than `limit` while `cursor` is set. Keep paging until `cursor` is null.
 - `concurrency` fails the build with `WORKFLOW_CONCURRENCY_VERCEL_UNSUPPORTED`.
 - `sendEvent()` can wait up to 10 seconds when the run has not reached its first step or wait yet.
 
@@ -83,6 +85,7 @@ OpenWorkflow picks its storage in this order:
 
 - Several servers can share one Postgres database. One server at a time sets up the tables, and each run goes to one worker.
 - Each retry wait lasts at most 365 days.
+- `list({ status })` filters after it reads a page, so a page can be shorter than `limit` while `cursor` is set. Keep paging until `cursor` is null.
 - `pause()` and `resume()` are not supported.
 - `vite dev` keeps runs in the local SQLite file, also when `.env` has a Postgres URL. Set `remote: true` to use that database in dev.
 - Set `worker: false` to start no worker in the web servers. Then start one in its own process with `startOpenWorkflowWorker()` from `@vite-hub/workflow/openworkflow`, on the same storage.

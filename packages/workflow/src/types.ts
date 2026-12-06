@@ -201,7 +201,7 @@ export interface WorkflowStepOptions {
 export interface WorkflowStepContext {
   /** The attempt number, `1` for the first run of the step. */
   attempt: number
-  /** Aborts when the `timeout` of the step passes or the run is cancelled. Pass it to `fetch()` and other calls. */
+  /** Aborts when the `timeout` of the step passes. Pass it to `fetch()` and other calls, so they stop with the attempt. */
   signal: AbortSignal
 }
 
@@ -213,7 +213,7 @@ export interface WorkflowEvent<TPayload = unknown> {
 }
 
 export interface WorkflowWaitForEventOptions {
-  /** Waits only for events of this type. Without it, the first event of any type ends the wait. */
+  /** Waits only for events of this type. Without it, the type is the step name, so `waitForEvent('approval')` waits for `sendEvent(id, { type: 'approval' })`. */
   type?: string
   /** How long to wait. When it passes, `waitForEvent()` returns `null`. Without it, the run waits until an event comes. */
   timeout?: WorkflowDuration
@@ -365,7 +365,7 @@ export interface WorkflowProviderStep {
   sleep: (name: string, milliseconds: number) => Promise<void>
   /** Sleeps until a date. Without it, ViteHub sleeps for the time that is left until the date. */
   sleepUntil?: (name: string, date: Date) => Promise<void>
-  /** Waits for an event of `type`, or of any type. Resolves `null` after `timeout` milliseconds. */
+  /** Waits for an event of `type`. ViteHub passes the `type` option, or the step name when the caller sets none. Resolves `null` after `timeout` milliseconds. */
   waitForEvent?: (name: string, options: { timeout?: number, type?: string }) => Promise<WorkflowEvent | null>
 }
 

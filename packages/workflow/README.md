@@ -65,7 +65,7 @@ Give each step a name that is unique in the run. A host stores the result of a s
 | `step.do(name, fn)`, `step.do(name, options, fn)` | Runs `fn` once and stores its result. `fn` gets `{ attempt, signal }`. Options: `retries: { limit, delay, backoff }` and `timeout`. |
 | `step.sleep(name, duration)` | Sleeps for a duration such as `"30s"` or `"1 day"`, or a number of milliseconds. |
 | `step.sleepUntil(name, date)` | Sleeps until a `Date`. A date in the past returns at once. |
-| `step.waitForEvent<T>(name, { type?, timeout? })` | Waits for `sendEvent()`. Returns `{ payload, type, timestamp }`, or `null` when `timeout` passes. An event that comes before the wait is kept for it. |
+| `step.waitForEvent<T>(name, { type?, timeout? })` | Waits for `sendEvent()`. Without `type`, the type is the step name, on every host. Returns `{ payload, type, timestamp }`, or `null` when `timeout` passes. An event that comes before the wait is kept for it. |
 
 The result of a step is JSON on every host: a `Date` comes back as its ISO string, and `undefined` in an object goes away. A duration is milliseconds or a string like `"30s"`, `"5m"`, `"2 hours"`, or `"1 day"`. A month or a year is not a duration: use `step.sleepUntil()` with a `Date`.
 
@@ -103,12 +103,12 @@ wf.defer({ email });
 console.log(wf.capabilities.pause);
 ```
 
-- `start(payload, { id?, delay? })` starts one run. `id` is the run id on every host, with the same rule: start with a letter, a digit, or `_`, then use letters, digits, `-`, and `_`, up to 100 characters. A second `start()` with the same id returns the first run. `delay` takes a duration or a `Date`, and a `Date` in the past starts the run now.
+- `start(payload, { id?, delay? })` starts one run. `id` is the run id on every host, with the same rule: start with a letter, a digit, or `_`, then use letters, digits, `-`, and `_`, up to 100 characters. A second `start()` with the same id returns the first run. On Vercel, the id reserves the run for 30 days after it starts, and after that the same id starts a new run. `delay` takes a duration or a `Date`, and a `Date` in the past starts the run now.
 - `startBatch(items)` starts many runs. A failed item is in `errors` with its index, and the others start.
-- `get(id)` reads the status, payload, result, `error`, `driver`, and steps of a run. A run that the host does not know has `status: "unknown"`.
-- `list({ status?, limit?, cursor? })` returns one page of the runs of the Workflow, newest first, with `id`, `status`, and dates. Pass `cursor` for the next page. `get(id)` reads one run in full.
+- `get(id)` reads the status, `result`, `error`, `driver`, and steps of a run. `name`, `payload`, and `createdAt` are optional, because some hosts do not keep them. A run that the host does not know has `status: "unknown"`.
+- `list({ status?, limit?, cursor? })` returns one page of the runs of the Workflow, newest first, with `id`, `status`, and dates. Pass `cursor` for the next page, and keep paging until `cursor` is null. On Vercel and OpenWorkflow, `status` filters after the page is read, so a page can have fewer runs than `limit`, or none, while `cursor` is set. `get(id)` reads one run in full.
 - `sendEvent(id, { type, payload })` gives an event to `step.waitForEvent()`.
-- `cancel`, `pause`, `resume`, and `restart` (the whole run again, from the start, with the same id and payload) change one run. A run that already ended keeps its status.
+- `cancel`, `pause`, `resume`, and `restart` (the whole run again, from the start, with the same id and payload. Saved step results are dropped) change one run. A run that already ended keeps its status.
 - `defer(payload)` starts a run after the response, through `waitUntil`. It returns nothing and logs a failure.
 - `capabilities` tells what the host can do. A method that the host cannot run returns `WORKFLOW_OPERATION_UNSUPPORTED`.
 
@@ -174,8 +174,8 @@ A Vercel build compiles `run` and each `step.do()` callback into Workflow DevKit
 
 - Write `run` inline in the `defineWorkflow()` object.
 - Name the second parameter `step` and do not destructure it.
-- Call `step.do()` directly in `run`, with a name and a function. Write `retries` and `timeout` as object literals.
-- Call `step` methods only in `run`. A `step` passed to a helper function is not compiled.
+- Call `step.do()` directly in `run`, with a name and a function. Write the options as an object literal with no spread, and `retries` as an object literal with no spread and a whole number `limit`.
+- Use `step` only to call its methods in `run`. Do not pass it to a function, save it in a variable, or call it in a callback.
 
 A build that breaks one of these rules fails with `WORKFLOW_VERCEL_RUN_UNSUPPORTED` and names the file. `vite dev` runs the same code inline.
 

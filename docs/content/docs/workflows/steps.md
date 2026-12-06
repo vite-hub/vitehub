@@ -70,7 +70,7 @@ Without `timeout`, the host limit applies. Cloudflare stops an attempt after 10 
 The callback gets one object:
 
 - `attempt` is `1` on the first run of the step, `2` on the first retry, and so on.
-- `signal` is an `AbortSignal`. It aborts at the timeout and when the run is cancelled.
+- `signal` is an `AbortSignal`. It aborts when the `timeout` of the step passes.
 
 ## Results are JSON
 
@@ -109,8 +109,8 @@ The host runs `run` again on each replay, and saved steps return their results. 
 2. Name the second parameter, such as `step`. Do not destructure it.
 3. Call `step.do()` directly in `run`, with 2 or 3 arguments and no spread.
 4. Write the callback inline, or import it. A function that `run` creates cannot be the callback.
-5. Write the options as an object literal. `retries` must be an object literal and `retries.limit` a whole number. `delay`, `backoff`, and `timeout` can be variables.
-6. Do not call `step` methods in a callback.
+5. Write the options as an object literal with no spread. `retries` must be an object literal with no spread, and `retries.limit` a whole number. `delay`, `backoff`, and `timeout` can be variables.
+6. Use `step` only to call its methods in `run`, such as `step.do()` or `step.sleep()`. Do not pass it to a function, save it in a variable, or call its methods in a callback.
 7. A callback can read values of `run`, such as `invoice` above, only when they are JSON.
 8. Put each side effect and each value that changes, such as `Date.now()`, `Math.random()`, or a database read, in a step.
 

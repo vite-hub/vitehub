@@ -49,6 +49,8 @@ Without `id`, the run gets a random id that starts with `wrun_`. Pass `id` to ch
 
 A second `start()` with the same id starts no new run. It returns the first run. Use an id from your data, such as `order-${orderId}`, to start a job once even when a request comes twice.
 
+On Vercel, a custom id reserves the run for 30 days after it starts, or until the run ends when it runs longer. After that, the same id starts a new run.
+
 ### Start later
 
 `delay` is a [duration](/docs/workflows/sleep-and-events#durations), such as `'30 minutes'`, or a `Date`. A `Date` in the past starts the run now. An invalid delay returns `WORKFLOW_START_DELAY_INVALID`.
@@ -84,16 +86,18 @@ Cloudflare takes at most 100 items or 1 MiB in one batch.
 | Field | Type | Description |
 | --- | --- | --- |
 | `id` | `string` | The run id. |
-| `name` | `string` | The Workflow name. |
+| `name` | `string`, optional | The Workflow name. |
 | `driver` | `'cloudflare'`, `'vercel'`, or `'openworkflow'` | The configured driver. |
 | `status` | `WorkflowRunStatus` | See [Statuses](#statuses). |
-| `payload` | JSON | The payload after the schema. |
+| `payload` | JSON, optional | The payload after the schema. |
 | `result` | JSON | The value that `run` returned, when `status` is `completed`. |
 | `error` | `{ message, name?, code? }` | Set when `status` is `failed`. |
-| `createdAt`, `startedAt`, `completedAt` | `Date` | Set when the host knows them. |
+| `createdAt`, `startedAt`, `completedAt` | `Date`, optional | Set when the host knows them. |
 | `steps` | `WorkflowRunStep[]` | Each step with `name`, `status`, `attempt`, times, and `error`, when the host reports steps. |
 
 `result` and `payload` are JSON, so their types turn a `Date` into a `string`.
+
+Some hosts do not keep every field: `name`, `payload`, and `createdAt` can be missing. ViteHub fills what the host gives it. Read them as optional, and use the name that you passed to `useWorkflow()` when you need the Workflow name.
 
 ### Statuses
 
@@ -126,9 +130,9 @@ export default defineEventHandler(async (event) => {
 })
 ```
 
-- `status` keeps only the runs with that status.
+- `status` keeps only the runs with that status. On Vercel and OpenWorkflow, the filter runs after the host returns a page. So a page can have fewer runs than `limit`, or none, while `cursor` is set.
 - `limit` is a whole number from 1 to 100. The default is 20.
-- `cursor` is the `cursor` of the previous page. The last page has no `cursor`.
+- `cursor` is the `cursor` of the previous page. The last page has no `cursor`. Keep paging until `cursor` is null.
 
 An invalid option returns `WORKFLOW_LIST_OPTIONS_INVALID`. Cloudflare cannot list runs, so `list()` returns `WORKFLOW_OPERATION_UNSUPPORTED` there.
 

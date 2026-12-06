@@ -55,7 +55,7 @@ There is no month or year, because their length changes. Use `step.sleepUntil()`
 
 `step.waitForEvent(name, options)` waits until another request sends an event to the run. It returns `{ type, payload, timestamp }`.
 
-- `type` waits only for events of that type. Without it, the first event of any type ends the wait.
+- `type` waits only for events of that type. Without it, the type is the step name, on every host. So `waitForEvent('approval')` waits for `sendEvent(id, { type: 'approval' })`.
 - `timeout` is the longest wait. When it passes, `waitForEvent()` returns `null`. Without it, the run waits until an event comes.
 
 Send the event with `sendEvent()` from a route, for example from a webhook:
@@ -78,7 +78,7 @@ The event payload is JSON. The type argument of `waitForEvent<T>()` tells TypeSc
 
 ## An early event is kept
 
-An event that comes before the run calls `waitForEvent()` is kept for the run. The next `waitForEvent()` with a matching type returns it at once. So the order of `start()` and `sendEvent()` does not matter.
+An event that comes before the run calls `waitForEvent()` is kept for the run. The next `waitForEvent()` with a matching type, or a matching step name when it sets no `type`, returns it at once. So the order of `start()` and `sendEvent()` does not matter.
 
 An event for a run that already ended returns `WORKFLOW_EVENT_NOT_WAITING`.
 
