@@ -258,6 +258,7 @@ function channelHandlerTrigger<TRuntimeConfig extends AgentRuntimeConfig>(
   for (const [name, handler] of Object.entries(handlers)) {
     tasks[name] = {
       async run(context, { input }) {
+        // SAFETY: the Channel trigger passes the stored `ChannelEvent` as the task input data.
         await runChannelHandler(handler, context.trigger.channelId, input.data as ChannelEvent)
       },
     }
