@@ -3,6 +3,12 @@ import { defineDiagnostics } from "nostics"
 /** The values that a top-level `vitehub()` option accepts, for `VITE_HUB_INVALID_OPTION`. */
 export type ViteHubOptionValueForm = "boolean" | "feature" | "object" | "off-or-object" | "string" | "string-or-function"
 
+const queueDriverDelivery: Record<string, string> = {
+  cloudflare: "Cloudflare Queues deliver jobs only to the consumers of a Cloudflare Worker.",
+  netlify: "Netlify Async Workloads deliver jobs only to the functions of a Netlify deployment.",
+  vercel: "Vercel Queues deliver jobs only to the functions of a Vercel deployment.",
+}
+
 const dynamicError = {
   why: ({ message }: { message?: unknown }) => message === undefined ? "" : String(message),
 }
@@ -626,9 +632,7 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Return at most `query.limit` entries from `query()` of the `LogSource`, and keep one page under 4 MB of JSON.",
     },
     VITE_HUB_QUEUE_DRIVER_HOST_UNSUPPORTED: {
-      why: ({ driver, host }: { driver: string, host: string }) => driver === "cloudflare"
-        ? `\`queue.driver: "cloudflare"\` needs the "cloudflare" host, but the host is "${host}". Cloudflare Queues deliver jobs only to the consumers of a Cloudflare Worker.`
-        : `\`queue.driver: "vercel"\` needs the "vercel" host, but the host is "${host}". Vercel Queues deliver jobs only to the functions of a Vercel deployment.`,
+      why: ({ driver, host }: { driver: string, host: string }) => `\`queue.driver: "${driver}"\` needs the "${driver}" host, but the host is "${host}". ${Object.hasOwn(queueDriverDelivery, driver) ? queueDriverDelivery[driver] : ""}`.trimEnd(),
       fix: "Build for the host that the driver names, use `host: \"node\"` with the `postgres` or `local` driver, or set `queue: false`.",
     },
     VITE_HUB_REDIRECTS_FILE_RULE_SKIPPED: {

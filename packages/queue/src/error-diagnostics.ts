@@ -16,6 +16,10 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
       why: ({ queue, timeout }: { queue: string, timeout: string }) => `A "${queue}" job ran longer than its timeout of ${timeout}. ViteHub aborted the job's signal and failed this attempt.`,
       fix: "Make the handler finish sooner, or set a longer `timeout` in `defineQueue()`. Pass `job.signal` to `fetch()` and other calls, so they stop when the attempt times out. A handler that ignores the signal keeps running and can overlap the retry.",
     },
+    QUEUE_NETLIFY_SEND_REFUSED: {
+      why: ({ event }: { event: string }) => `Netlify did not accept the Async Workloads event "${event}". ViteHub sent nothing.`,
+      fix: "Turn on the Async Workloads extension for the team and the site in the Netlify UI, then deploy again, so the build adds the event router and the `AWL_API_KEY` variable. The function log shows the response of the router.",
+    },
     QUEUE_PROVIDER_FAILED: {
       why: ({ operation, provider }: { operation: QueueProviderOperation, provider: QueueDriver }) => `The ${provider} queue provider failed during ${operation}.`,
       fix: "Read `error.cause` for the provider error. Retry when the provider is available again. Pass `idempotencyKey` on Vercel so that a retry does not enqueue the job two times.",
@@ -84,7 +88,7 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
     },
     QUEUE_JOBS_UNAVAILABLE: {
       why: ({ driver }: { driver: string }) => `The ${driver} queue driver does not let the app read its jobs. Only the local and postgres drivers store jobs that ViteHub can list.`,
-      fix: "Run the app with its dev server (`nuxt dev` or `vite dev`), which runs every job in the dev server, or on a Node server with the local or postgres driver. Read hosted jobs in the Cloudflare or Vercel dashboard.",
+      fix: "Run the app with its dev server (`nuxt dev` or `vite dev`), which runs every job in the dev server, or on a Node server with the local or postgres driver. Read hosted jobs in the Cloudflare, Netlify, or Vercel dashboard.",
     },
     QUEUE_JOB_DUPLICATE: {
       why: "A newer pending or running job has the idempotency key of this dead job, so the dead job cannot run again.",
@@ -126,6 +130,10 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
       why: "The Cloudflare queue binding does not have `send()` and `sendBatch()`.",
       fix: "Pass a Cloudflare Queue producer binding, for example `env.WELCOME_QUEUE`.",
     },
+    QUEUE_MISSING_EVENT: {
+      why: "A direct Netlify queue client needs an `event` name.",
+      fix: "Pass the Async Workloads event name as `event` to `createQueueClient()`, or use `useQueue()` for a discovered Queue Definition.",
+    },
     QUEUE_MISSING_REGION: {
       why: "The installed `@vercel/queue` needs a region, and ViteHub cannot find one.",
       fix: "Set `queue.region` in the Vite config, or set the `QUEUE_REGION` environment variable.",
@@ -141,6 +149,10 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
     QUEUE_MISSING_TOPIC: {
       why: "A direct Vercel queue client needs a `topic`.",
       fix: "Pass `topic` to `createQueueClient()`, or use `useQueue()` for a discovered Queue Definition.",
+    },
+    QUEUE_NETLIFY_SDK_UNAVAILABLE: {
+      why: "`@netlify/async-workloads` cannot be loaded, or it has no `AsyncWorkloadsClient`.",
+      fix: "Add `@netlify/async-workloads` to the app dependencies. Read `error.cause` for the import error.",
     },
     QUEUE_POSTGRES_CLOSING: {
       why: "The Postgres Queue runtime is shutting down and cannot accept more jobs or connections.",
@@ -185,7 +197,7 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
       fix: "Remove `queue.binding`, so that each Queue Definition gets its own generated binding.",
     },
     QUEUE_BUILD_OPTIONS_UNREADABLE: {
-      why: ({ where }: { where: string }) => `${where}: The build cannot read the Queue options. It reads \`concurrency\`, \`maxBatchSize\`, and \`retries.limit\` from the object of \`export default defineQueue({ ... })\` to configure the Cloudflare consumer and the Vercel trigger, so that object cannot be a variable or use a spread or a computed key.`,
+      why: ({ where }: { where: string }) => `${where}: The build cannot read the Queue options. It reads \`concurrency\`, \`maxBatchSize\`, and \`retries.limit\` from the object of \`export default defineQueue({ ... })\` to configure the Cloudflare consumer, the Netlify workload, and the Vercel trigger, so that object cannot be a variable or use a spread or a computed key.`,
       fix: "Write the options directly in the object of `export default defineQueue({ ... })`, such as `export default defineQueue({ concurrency: 2, retries: { limit: 5 }, handler })`, without a variable, a spread, or a computed key.",
     },
     QUEUE_CONCURRENCY_INVALID: {
@@ -218,7 +230,7 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
     },
     QUEUE_INVALID_DRIVER: {
       why: ({ driver }: { driver: string }) => `\`queue.driver\` "${driver}" is not a Queue driver.`,
-      fix: "Set `queue.driver` to \"cloudflare\", \"vercel\", \"local\", or \"postgres\".",
+      fix: "Set `queue.driver` to \"cloudflare\", \"netlify\", \"vercel\", \"local\", or \"postgres\".",
     },
     QUEUE_INVALID_NAME: {
       why: ({ name }: { name: string }) => `The Cloudflare queue name "${name}" can contain only letters, numbers, and dashes, and must start and end with a letter or number.`,
@@ -230,11 +242,15 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
     },
     QUEUE_MISSING_DRIVER: {
       why: ({ hosting }: { hosting: string }) => `ViteHub cannot select a Queue driver for ${hosting} hosting.`,
-      fix: "Set `queue.driver`, select the Cloudflare, Vercel, or Node deployment preset, or set `queue: false`.",
+      fix: "Set `queue.driver`, select the Cloudflare, Netlify, Vercel, or Node deployment preset, or set `queue: false`.",
     },
     QUEUE_NAME_COLLISION: {
       why: ({ first, resolved, second }: { first: string, resolved: string, second: string }) => `The Queue Definitions "${first}" and "${second}" have the same provider name "${resolved}".`,
       fix: "Rename one of the two Queue Definition files.",
+    },
+    QUEUE_NETLIFY_FUNCTIONS_DIRECTORY_TAKEN: {
+      why: ({ directory }: { directory: string, functions: string }) => `The Netlify functions configuration (${directory}) does not guarantee discovery of the generated Queue workloads.`,
+      fix: ({ functions }: { directory: string, functions: string }) => `Set \`[build].base\` in the repository netlify.toml (use "." for the repository root) and set \`[functions].directory\` to the generated workload directory relative to that base (currently ${JSON.stringify(functions)}). Remove incompatible overrides and move any existing functions to app server routes, or set \`queue: false\`.`,
     },
     QUEUE_PLUGIN_INCOMPATIBLE: {
       why: "The `hubQueue()` plugin in the Vite config does not expose the Queue Nitro config.",
@@ -249,7 +265,7 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
       fix: ({ value }: { value: string }) => `Set \`queue: { driver: ${value} }\`.`,
     },
     QUEUE_RETRIES_LIMIT_INVALID: {
-      why: ({ where }: { where: string }) => `${where}: \`retries.limit\` must be a whole number from 0 to 100, written as a number in \`export default defineQueue({ retries: { ... } })\`. The build reads it from the file to set the attempt limit of the Cloudflare consumer and the Vercel trigger. It cannot read a variable, a spread, or a computed key in \`retries\`.`,
+      why: ({ where }: { where: string }) => `${where}: \`retries.limit\` must be a whole number from 0 to 100, written as a number in \`export default defineQueue({ retries: { ... } })\`. The build reads it from the file to set the attempt limit of the Cloudflare consumer, the Netlify workload, and the Vercel trigger. It cannot read a variable, a spread, or a computed key in \`retries\`.`,
       fix: "Write `retries` as an object directly in `export default defineQueue({ ... })`, with `limit` as a whole number from 0 to 100, such as `retries: { limit: 5 }`.",
     },
   },

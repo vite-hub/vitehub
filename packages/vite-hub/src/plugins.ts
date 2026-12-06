@@ -752,7 +752,7 @@ function assertQueueDriverHost(driver: string | undefined, host: ViteHubHost): v
   if ((driver === "local" || driver === "postgres") && host !== "node") {
     throw viteHubErrorDiagnostics.VITE_HUB_R0141({ message: `[vitehub] queue.driver "${driver}" works with the "node" host only. The "${host}" host uses its own Queue. Remove queue.driver, or use the "node" host.` })
   }
-  if ((driver === "cloudflare" || driver === "vercel") && host !== "node" && host !== driver) {
+  if ((driver === "netlify" && host !== "netlify") || ((driver === "cloudflare" || driver === "vercel") && host !== "node" && host !== driver)) {
     throw viteHubErrorDiagnostics.VITE_HUB_QUEUE_DRIVER_HOST_UNSUPPORTED({ driver, host })
   }
 }
