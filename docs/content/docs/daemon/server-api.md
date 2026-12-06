@@ -54,6 +54,8 @@ export default defineDaemon<{ cursor: number }>({
 
 `memory` must be a string literal, because the build reads the file and does not run it. A value that is not a size, or a `run` that is not a function, fails with `DAEMON_DEFINITION_INVALID`.
 
+Other ViteHub packages can add Daemons too. A `discord()` Channel with an `on.mention` handler adds `discord-gateway/<channel>`, which keeps the Discord Gateway open. See [Keep the Discord Gateway open](/docs/channels/server-api#keep-the-discord-gateway-open). Added Daemons run, show, and restart like your files. A file with the same name fails with `DAEMON_DEFINITION_INVALID`.
+
 ## Run and restart
 
 One server of a deployment runs `run()`. When it returns or throws before a stop, ViteHub records `lastError` and starts it again after a wait:
