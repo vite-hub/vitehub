@@ -17,7 +17,7 @@ export interface QueueResolutionInput {
   postgresDatabase?: boolean
 }
 
-const knownDrivers = new Set(["cloudflare", "local", "postgres", "vercel"])
+const knownDrivers = new Set(["cloudflare", "local", "netlify", "postgres", "vercel"])
 
 /** The variable that overrides the connection of the postgres driver at runtime. */
 export const postgresQueueUrlVariable = "QUEUE_POSTGRES_URL"
@@ -38,6 +38,7 @@ function readOwnOption(options: Record<string, unknown>, key: string): unknown {
 
 function inferDriver(hosting: string, postgresDatabase: boolean): QueueDriver {
   if (hosting.includes("cloudflare")) return "cloudflare"
+  if (hosting.includes("netlify")) return "netlify"
   if (hosting === "postgres") return "postgres"
   if (isLocalHosting(hosting)) return postgresDatabase ? "postgres" : "local"
   return "vercel"
@@ -55,7 +56,7 @@ function resolveDriver(options: Record<string, unknown>, hosting: string, postgr
     throw queueErrorDiagnostics.QUEUE_INVALID_DRIVER({ driver })
   }
 
-  if (typeof driver === "undefined" && hosting && !hosting.includes("cloudflare") && !hosting.includes("vercel") && hosting !== "postgres" && !isLocalHosting(hosting)) {
+  if (typeof driver === "undefined" && hosting && !hosting.includes("cloudflare") && !hosting.includes("netlify") && !hosting.includes("vercel") && hosting !== "postgres" && !isLocalHosting(hosting)) {
     throw queueErrorDiagnostics.QUEUE_MISSING_DRIVER({ hosting })
   }
 
@@ -84,6 +85,8 @@ function resolveDriver(options: Record<string, unknown>, hosting: string, postgr
       { driver: "cloudflare" as const },
     )
   }
+
+  if (resolved === "netlify") return defu(shared, { driver: "netlify" as const })
 
   const region = readOwnOption(options, "region")
   return defu(
