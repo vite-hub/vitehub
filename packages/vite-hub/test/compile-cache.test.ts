@@ -38,7 +38,7 @@ describe("writeCompileCacheEntry()", () => {
     const child = spawn(process.execPath, [join(dir, "index.mjs")], { env: { PATH: process.env.PATH }, stdio: "ignore" })
     onTestFinished(() => void child.kill("SIGKILL"))
     const cacheFiles = () => readdir(join(dir, ".compile-cache"), { recursive: true, withFileTypes: true }).then(entries => entries.filter(entry => entry.isFile()), () => [])
-    for (let attempt = 0; attempt < 100 && (await cacheFiles()).length === 0; attempt++) await sleep(50)
+    for (let attempt = 0; attempt < 60 && (await cacheFiles()).length === 0; attempt++) await sleep(50)
     child.kill("SIGKILL")
     expect((await cacheFiles()).length).toBeGreaterThan(0)
   })
