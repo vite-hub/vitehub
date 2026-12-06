@@ -63,39 +63,49 @@ describe("Cloudflare Rate Limit bindings", () => {
   it("rejects unsupported Cloudflare guarantees", async () => {
     const strict = await projectWithDeclaration({ enforcement: "strict", limit: 10, window: "1m" })
     expect(() => createCloudflareRateLimitBindings(strict.declarations, "test")).toThrow("best-effort")
-    expect(() => assertCloudflareRateLimitPolicies(strict.declarations, "database")).toThrow(expect.objectContaining({ code: "RATE_LIMIT_R0015" }))
+    expect(() => assertCloudflareRateLimitPolicies(strict.declarations)).toThrow(expect.objectContaining({ code: "RATE_LIMIT_R0015" }))
   })
 
-  it("counts other windows in KV when the default KV store shares counts", async () => {
+  it("accepts strict windows that the binding cannot count, because they count in the Durable Object", async () => {
     const { declarations } = await projectWithDeclaration({ enforcement: "strict", limit: 10, window: "1h" })
     expect(createCloudflareRateLimitBindings(declarations, "test")).toEqual([])
-    for (const driver of ["database", "redis", "upstash"]) expect(() => assertCloudflareRateLimitPolicies(declarations, driver)).not.toThrow()
-    expect(() => assertCloudflareRateLimitPolicies(declarations, "cloudflare")).toThrow(expect.objectContaining({
-      code: "RATE_LIMIT_R0016",
-      message: expect.stringContaining("the default KV store uses cloudflare, which has no shared atomic increment"),
-    }))
-    expect(() => assertCloudflareRateLimitPolicies(declarations, undefined)).toThrow(expect.objectContaining({
-      code: "RATE_LIMIT_R0016",
-      message: expect.stringContaining("supports only 10s and 1m windows, so ViteHub counts other windows in KV, but the app has no KV store"),
-    }))
+    expect(() => assertCloudflareRateLimitPolicies(declarations)).not.toThrow()
   })
 
-  it("writes kv as the provider of a Rate Limit that counts in KV on Cloudflare", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-rate-limit-kv-window-"))
+  it("writes durable-object as the provider of a Rate Limit that the binding cannot count", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-rate-limit-do-window-"))
     roots.push(root)
     const source = { column: 1, file: join(root, "tutor.ts"), line: 1 }
     await writeRateLimitManifest(root, [
       { guard: "requireRateLimit", name: "tutor", policy: { limit: 5, window: "1d" }, source },
       { guard: "requireRateLimit", name: "upload", policy: { limit: 10, window: "1m" }, source },
-    ], "cloudflare")
+    ], "cloudflare-binding")
 
     const manifest = JSON.parse(await readFile(join(root, ".vitehub", "rate-limit", "manifest.json"), "utf8"))
-    expect(manifest.rateLimits.map((entry: { name: string, provider: string }) => [entry.name, entry.provider])).toEqual([["tutor", "kv"], ["upload", "cloudflare"]])
+    expect(manifest.rateLimits.map((entry: { name: string, provider: string }) => [entry.name, entry.provider])).toEqual([["tutor", "durable-object"], ["upload", "cloudflare-binding"]])
+  })
+
+  it("writes exact global guarantees for the default Durable Object counter", async () => {
+    const { declarations, root } = await projectWithDeclaration()
+    await writeRateLimitManifest(root, declarations, "durable-object")
+
+    await expect(readFile(join(root, ".vitehub", "rate-limit", "manifest.json"), "utf8").then(JSON.parse)).resolves.toEqual({
+      rateLimits: [{
+        capabilities: {
+          enforcement: "strict",
+          rejectedAttempts: "counted",
+          scope: "global",
+        },
+        name: "upload",
+        provider: "durable-object",
+      }],
+      schemaVersion: 3,
+    })
   })
 
   it("writes resolved provider guarantees to the stable manifest", async () => {
     const { declarations, root } = await projectWithDeclaration()
-    await writeRateLimitManifest(root, declarations, "cloudflare")
+    await writeRateLimitManifest(root, declarations, "cloudflare-binding")
 
     await expect(readFile(join(root, ".vitehub", "rate-limit", "manifest.json"), "utf8").then(JSON.parse)).resolves.toEqual({
       rateLimits: [{
@@ -106,9 +116,9 @@ describe("Cloudflare Rate Limit bindings", () => {
           windows: [10_000, 60_000],
         },
         name: "upload",
-        provider: "cloudflare",
+        provider: "cloudflare-binding",
       }],
-      schemaVersion: 2,
+      schemaVersion: 3,
     })
   })
 })

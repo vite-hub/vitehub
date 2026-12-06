@@ -55,7 +55,7 @@ const known = {
   status: "known",
 }
 
-const cloudflareReason = "The Cloudflare Rate Limiting binding exposes only limit(), which consumes a token. It cannot read or reset a counter. It counts in each Worker isolate, so calls can pass the limit."
+const cloudflareReason = "The Cloudflare Rate Limiting binding of the cloudflare-binding driver exposes only limit(), which consumes a token. It cannot read or reset a counter. It counts in each Worker isolate, so calls can pass the limit. Remove rateLimit.driver to count in the durable-object driver, which can."
 
 describe("Rate Limit review regressions", () => {
   it.each(["2147483648", "4294967296"])("rejects timeout %s before the call", async timeout => {
@@ -285,14 +285,14 @@ describe("vitehub rate-limit", () => {
   })
 
   it("exits with 1 when the provider cannot read or reset the counter", async () => {
-    const unsupported = { key: "192.0.2.1", name: "login", provider: "cloudflare", reason: cloudflareReason, status: "unsupported" }
+    const unsupported = { key: "192.0.2.1", name: "login", provider: "cloudflare-binding", reason: cloudflareReason, status: "unsupported" }
     const peek = context()
     await expect(runRateLimitCli(["peek", "login", "192.0.2.1"], peek.context, { fetch: devServer(unsupported) })).resolves.toBe(1)
-    expect(peek.stdout.output()).toBe(`Rate Limit login, key 192.0.2.1\nProvider: cloudflare\nCounter unknown: ${cloudflareReason}\n`)
+    expect(peek.stdout.output()).toBe(`Rate Limit login, key 192.0.2.1\nProvider: cloudflare-binding\nCounter unknown: ${cloudflareReason}\n`)
 
     const reset = context()
     await expect(runRateLimitCli(["reset", "login", "192.0.2.1", "-y"], reset.context, { fetch: devServer(unsupported) })).resolves.toBe(1)
-    expect(reset.stdout.output()).toBe(`Rate Limit login, key 192.0.2.1\nProvider: cloudflare\nNot reset: ${cloudflareReason}\n`)
+    expect(reset.stdout.output()).toBe(`Rate Limit login, key 192.0.2.1\nProvider: cloudflare-binding\nNot reset: ${cloudflareReason}\n`)
 
     const json = context()
     await expect(runRateLimitCli(["reset", "login", "192.0.2.1", "--json", "--yes"], json.context, { fetch: devServer(unsupported) })).resolves.toBe(1)

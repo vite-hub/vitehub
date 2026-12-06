@@ -13,11 +13,12 @@ const kv = (store: string, scope: Durability["scope"]): Durability => ({ primiti
 describe("rateLimitDurability", () => {
   it("reports memory and Cloudflare by provider", () => {
     expect(rateLimitDurability({ driver: "memory" }, context())).toMatchObject([{ store: "memory", scope: "process" }])
-    expect(rateLimitDurability({ driver: "cloudflare" }, context())).toMatchObject([{
+    expect(rateLimitDurability({ driver: "durable-object" }, context())).toMatchObject([{ store: "cloudflare-durable-object", scope: "shared" }])
+    expect(rateLimitDurability({ driver: "cloudflare-binding" }, context())).toMatchObject([{
       store: "cloudflare",
       scope: "process",
       reason: expect.stringContaining("cloudflare/developer-platform/issues/123"),
-      fix: expect.stringContaining("driver: \"kv\""),
+      fix: expect.stringContaining("Remove `rateLimit.driver`"),
     }])
   })
 
