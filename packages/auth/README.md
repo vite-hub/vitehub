@@ -9,14 +9,16 @@
 
 `@vite-hub/auth` defines one server-owned Auth Definition and turns it into a Better Auth server for ViteHub apps.
 
-Apps install `vite-hub`, `@vite-hub/auth`, and `better-auth`, and turn Auth on with `vitehub({ auth: true })`. Better Auth still owns providers, client plugins, adapters, and sign-in UI. `@vite-hub/auth/vite` exports `hubAuth()`, the plugin that `vitehub({ auth })` adds. It is for `vitehub()` and library authors. An app that adds it to `plugins` gets Doctor rule [VHUB0040](https://vitehub.dev/docs/reference/doctor-rules#vhub0040).
+Apps turn Auth on with `vitehub({ auth: true })`. Better Auth still owns providers, client plugins, adapters, and sign-in UI. `@vite-hub/auth/vite` exports `hubAuth()`, the plugin that `vitehub({ auth })` adds. It is for `vitehub()` and library authors. An app that adds it to `plugins` gets Doctor rule [VHUB0040](https://vitehub.dev/docs/reference/doctor-rules#vhub0040).
 
 ## Install
 
 ```sh
-pnpm add vite-hub @vite-hub/auth better-auth drizzle-orm@1.0.0-rc.6 nitro
+pnpm add vite-hub @vite-hub/auth better-auth @better-auth/drizzle-adapter drizzle-orm@1.0.0-rc.6 nitro
 pnpm add -D vite
 ```
+
+`authDatabase()` uses the Relations v2 adapter from the app's `@better-auth/drizzle-adapter` peer. Install it at the same version as `better-auth` and upgrade them together. This does not guarantee that the app's adapter and Better Auth's internal dependency resolve to the same instance.
 
 ## First local session
 

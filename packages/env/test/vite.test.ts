@@ -20,7 +20,7 @@ import { afterAll, afterEach, describe, expect, it, vi } from "vitest"
 
 import { createRuntimeRegistry, validateEnvConfigShape } from "../src/core/resolve.ts"
 import { resolveServerEnv } from "../src/server.ts"
-import { createEnvImportAliases, createEnvTypes, createEnvTypeScriptPaths, env, hubEnv } from "../src/vite.ts"
+import { buildEnvVariableNames, createEnvImportAliases, createEnvTypes, createEnvTypeScriptPaths, env, hubEnv } from "../src/vite.ts"
 import { VITEHUB_ENV_SERVER } from "@vite-hub/internal/build/vite"
 
 import { booleanSchema, stringSchema } from "./helpers.ts"
@@ -948,6 +948,24 @@ describe("Vite plugin", () => {
     expect(plugin.api.getPublicEnv()).toEqual({
       appName: "Quiver",
     })
+  })
+
+  it("lists build argument names without needing project values during preparation", async () => {
+    const root = await temporaryDirectory("vitehub-env-vite-")
+    const options = {
+      public: { title: env({ source: env.source("PUBLIC_TITLE") }) },
+      server: { token: env({ secret: true, source: env.source("SERVER_TOKEN") }) },
+    }
+    expect(buildEnvVariableNames(options)).toEqual(["PUBLIC_TITLE", "VITEHUB_PUBLIC_TITLE"])
+    vi.stubEnv("PUBLIC_TITLE", "Build only")
+    try {
+      const plugin = hubEnv(options)
+      await hookHandler<(config: { root: string }, env: { command: "build", mode: string }) => Promise<unknown>>(plugin.config)({ root }, { command: "build", mode: "production" })
+      expect(plugin.api.getPublicEnv()).toEqual({ title: "Build only" })
+    }
+    finally {
+      vi.unstubAllEnvs()
+    }
   })
 
   it("builds and typechecks a consumer without package imports", async () => {

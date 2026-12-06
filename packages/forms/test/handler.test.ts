@@ -290,6 +290,36 @@ describe("handleFormRequest", () => {
     expect((await store.list()).map(row => row.data)).toEqual([{ target: "/d/ok" }])
   })
 
+  it("answers with the object that onSubmit returns, next to the id, and still stores the message", async () => {
+    const form = defineForm({
+      schema: v.object({ target: v.string() }),
+      onSubmit: ({ data }) => ({ status: data.target === "/d/new" ? "queued" : "recent", queuedAt: 1000 }),
+    })
+    const { store, all } = services()
+    const response = await handleFormRequest("report", form, post({ target: "/d/new" }), all)
+    expect(response.status).toBe(201)
+    expect(await response.json()).toEqual({ id: "id-1", status: "queued", queuedAt: 1000 })
+    expect((await store.list()).map(row => row.data)).toEqual([{ target: "/d/new" }])
+  })
+
+  it("answers with the object that onSubmit returns when the form stores nothing", async () => {
+    const form = defineForm({ schema: v.object({ url: v.string() }), store: false, onSubmit: () => ({ status: "queued" }) })
+    const response = await handleFormRequest("scan", form, post({ url: "https://example.com" }), {})
+    expect(response.status).toBe(201)
+    expect(await response.json()).toEqual({ id: expect.any(String), status: "queued" })
+  })
+
+  it.each([false, true])("does not store or notify if the hook answer is not JSON (key: %s)", async (withKey) => {
+    const onSubmit = vi.fn(() => ({ jobId: 42n }))
+    // @ts-expect-error BigInt is not a JSON value. The handler also rejects it at runtime.
+    const form = defineForm({ schema: v.object({ message: v.string() }), notify: { email: { to: "owner@example.com" } }, onSubmit })
+    const { store, email, all } = services()
+    const headers = withKey ? { "idempotency-key": crypto.randomUUID() } : undefined
+    await expect(handleFormRequest("contact", form, post({ message: "Hello" }, headers ? { headers } : {}), all)).rejects.toMatchObject({ code: "FORMS_SUBMIT_ANSWER_INVALID" })
+    expect(await store.list()).toEqual([])
+    expect(email).not.toHaveBeenCalled()
+  })
+
   it.each([
     ["rejects", async () => { throw new Error("SMTP down") }],
     ["throws", () => { throw new Error("SMTP down") }],
