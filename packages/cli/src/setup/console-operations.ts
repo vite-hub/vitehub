@@ -9,11 +9,12 @@
  * that key. `vitehub apps check` exits with 1 when the app is not linked.
  */
 import { consoleOperationConfirmKey, consoleOperations, findConsoleOperation } from "@vite-hub/internal/console-operations"
+import { operationInputJsonSchema } from "@vite-hub/internal/operations"
 
 import { cliErrorDiagnostics } from "../error-diagnostics.ts"
 import { createOperationNamespaces } from "../operations.ts"
 import { consoleClient } from "./console-apps.ts"
-import { selectConsole } from "./console-auth.ts"
+import { consoleTeamVariable, selectConsole } from "./console-auth.ts"
 import { callConsole, consoleNamespaceDescriptions, consolePresenters, write } from "./console-presenters/index.ts"
 import { setupExitCodes, writeSetupError } from "./envelope.ts"
 
@@ -24,6 +25,13 @@ import type { OperationTransport } from "../operations.ts"
 function consoleOperationOf(operation: AnyOperation) {
   // SAFETY: This transport serves only the commands made from `consoleOperations`.
   return findConsoleOperation(operation.name) as NonNullable<ReturnType<typeof findConsoleOperation>>
+}
+
+function withTeam(operation: AnyOperation, input: Record<string, unknown>, env: NodeJS.ProcessEnv): Record<string, unknown> {
+  const team = env[consoleTeamVariable]?.trim()
+  if (!team || input.team !== undefined) return input
+  const { properties } = operationInputJsonSchema(operation)
+  return typeof properties === "object" && properties !== null && "team" in properties ? { ...input, team } : input
 }
 
 const consoleTransport: OperationTransport = {
@@ -37,7 +45,8 @@ const consoleTransport: OperationTransport = {
         async run(confirmed) {
           try {
             const client = consoleClient(context, credential, AbortSignal.timeout(call.timeout ?? 30_000))
-            const input = confirmed && confirmKey ? { ...call.input, [confirmKey]: true } : call.input
+            const teamInput = withTeam(operation, call.input, context.env)
+            const input = confirmed && confirmKey ? { ...teamInput, [confirmKey]: true } : teamInput
             const shown = { client, context, credential, input, json: call.json }
             const present = consolePresenters[found.name]
             if (present) return await present(shown)

@@ -168,8 +168,8 @@ The CLI covers these tasks, but a Console login and a direct app signing key giv
 
 | Tool | CLI |
 | --- | --- |
-| `whoami` | `vitehub whoami` shows the team of the CLI key, not the last team you opened in the Console. |
-| `list_teams` | `vitehub teams list` marks the key's team and does not take `--team`. Use `--team` on commands that select one team. |
+| `whoami` | `vitehub whoami` shows the team that the call acts on, by default the team of the CLI key, not the last team you opened in the Console. |
+| `list_teams` | `vitehub teams list` lists your teams and marks the default team of the CLI key. It does not need a team selection. Put `--team <id\|slug>` before a command that selects one team, as with the `team` input of the other tools. The key of `vitehub login` is account-wide, and a key made in the Console acts only on its own team. |
 | `list_apps` | `vitehub apps list` |
 | `link_app` | `vitehub apps link <url>` |
 | `check_app` | `vitehub apps check <id>` |
@@ -181,7 +181,7 @@ The `--url` commands above call the app directly. Give the CLI [its own app sign
 
 ### One list of account operations
 
-`whoami`, `list_teams`, `list_apps`, `link_app`, `check_app`, and `unlink_app` come from one list of Console account operations, such as `apps.list`. Their CLI commands come from the same list, so the two cannot drift. The Console runs each operation at `POST /api/operations/<name>` for a Console session or a CLI key. Send the input with `Content-Type: application/json`. Session requests must come from the Console's own origin. The answer is `{ "ok": true, "value": ... }`.
+`whoami`, `list_teams`, `list_apps`, `link_app`, `check_app`, and `unlink_app` come from one list of Console account operations, such as `apps.list`. Their CLI commands come from the same list, so the two cannot drift. The Console runs each operation at `POST /api/operations/<name>` for a Console session or a CLI key. Send the input with `Content-Type: application/json`. Session requests must come from the Console's own origin. To select a team, use the operation's `team` input, not the `x-vitehub-team` header. The answer is `{ "ok": true, "value": ... }`.
 
 Every surface refuses a destructive operation until its confirm key is `true`. For `apps.unlink`, the key is `deleteHostedComments`. The CLI sets it when you confirm at the prompt or pass `--yes`.
 

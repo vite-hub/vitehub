@@ -1,11 +1,12 @@
 export interface FakeApp { id: string, teamId: string, url: string, label: string | null, createdBy: string, createdAt: number, publicKey: string | null, keyVariable: string | null }
 
-export interface FakeConsoleOptions { role?: string, appKnowsKey?: boolean, unlinkResponse?: Response }
+export interface FakeConsoleOptions { accountWide?: boolean, role?: string, appKnowsKey?: boolean, unlinkResponse?: Response }
 
 export interface FakeCall {
   body: Record<string, string | boolean | undefined>
   origin: string
   role: string
+  team: { id: string, name: string }
   options: FakeConsoleOptions
 }
 

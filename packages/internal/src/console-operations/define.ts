@@ -63,7 +63,7 @@ export function consoleOperationConfirmKey(operation: Pick<ConsoleOperation, "co
 const toolName = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/
 
 /** `team` of each operation that acts on one team. */
-export const teamInput = v.optional(v.pipe(v.string(), v.description("The id or slug of a team from list_teams. Without it, the call acts on your default team: the team that you opened last in the Console, or the team of the CLI key.")))
+export const teamInput = v.optional(v.pipe(v.string(), v.description("The id or slug of a team from list_teams. Without it, the call acts on your default team: the team that you opened last in the Console, or the default team of the CLI key. A CLI key from `vitehub login` acts on any team that you are in; a key that you made in the Console acts only on its own team.")))
 
 /** `confirm` of a destructive operation. */
 export const confirmInput = v.pipe(v.literal(true), v.description("The caller asserts that the user agreed to the change."))

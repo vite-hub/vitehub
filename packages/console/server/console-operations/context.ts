@@ -1,9 +1,10 @@
-import { consoleActiveTeam, consoleTeamCaller, consoleTeams } from "../utils/console.ts"
+import { consoleActiveTeam, consoleKeyCallerOn, consoleKeyTeams, consoleTeamCaller, consoleTeamOf, consoleTeams } from "../utils/console.ts"
 
 import type { ConsoleOperationInput, ConsoleOperationName, ConsoleOperationOutput } from "@vite-hub/internal/console-operations"
 import type { ConsoleCallerUser } from "@vite-hub/internal/console-signature"
 import type { Diagnostic } from "nostics"
-import type { ConsoleKeyCaller, ConsoleTeam, ConsoleTeamCaller } from "../utils/console.ts"
+import type { ConsoleApiKeyCaller } from "../../src/api-keys.ts"
+import type { ConsoleTeam, ConsoleTeamCaller } from "../utils/console.ts"
 
 export class ConsoleOperationProblem extends Error {
   constructor(readonly status: number, readonly code: string, message: string, readonly fix?: string) {
@@ -29,7 +30,7 @@ export async function answerOf(response: Response): Promise<unknown> {
   return response.status === 204 ? null : await response.json()
 }
 
-export type ConsoleOperationIdentity = { key: ConsoleKeyCaller } | { user: ConsoleCallerUser, team?: string }
+export type ConsoleOperationIdentity = { key: ConsoleApiKeyCaller } | { user: ConsoleCallerUser, team?: string }
 
 export interface ConsoleMember extends ConsoleTeamCaller {
   team: { id: string, name: string, role: string }
@@ -55,16 +56,14 @@ const teamRequired = "CONSOLE_TEAM_REQUIRED"
 
 export async function consoleOperationMember(identity: ConsoleOperationIdentity, team?: string): Promise<ConsoleMember> {
   if ("key" in identity) {
-    const { key } = identity
-    if (team !== undefined && team !== key.teamId && (await consoleTeams(key.user.id)).find(item => item.slug === team)?.id !== key.teamId) {
-      throw new ConsoleOperationProblem(403, teamRequired, `This API key acts only on team ${key.team.name}.`, "Leave out team, or run `vitehub login` and choose the other team.")
-    }
-    return { ...key, team: { ...key.team, role: key.roles.join(",") } }
+    const caller = await consoleKeyCallerOn(identity.key, team?.trim() || undefined)
+    if (caller instanceof Response) throw await problemOf(caller)
+    return { ...caller, team: { ...caller.team, role: caller.roles.join(",") } }
   }
   const wanted = team ?? (identity.team || undefined)
   const found = wanted === undefined
     ? await consoleActiveTeam(identity.user.id)
-    : await consoleTeams(identity.user.id).then(teams => teams.find(item => item.id === wanted) ?? teams.find(item => item.slug === wanted))
+    : await consoleTeams(identity.user.id).then(teams => consoleTeamOf(teams, wanted))
   if (!found) throw new ConsoleOperationProblem(403, teamRequired, wanted === undefined ? "You are not a member of a team. Open the Console to make one." : "Choose a team that you are a member of.")
   const member = await consoleTeamCaller(identity.user, found.id)
   if (member instanceof Response) throw await problemOf(member)
@@ -72,6 +71,6 @@ export async function consoleOperationMember(identity: ConsoleOperationIdentity,
 }
 
 export async function consoleOperationTeams(identity: ConsoleOperationIdentity): Promise<ConsoleTeam[]> {
-  if ("key" in identity) return consoleTeams(identity.key.user.id, { teamId: identity.key.teamId })
+  if ("key" in identity) return consoleKeyTeams(identity.key)
   return consoleTeams(identity.user.id, { defaultId: identity.team || (await consoleActiveTeam(identity.user.id))?.id })
 }

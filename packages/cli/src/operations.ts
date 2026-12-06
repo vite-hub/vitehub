@@ -350,7 +350,7 @@ export async function throughConsole(url: string, context: Pick<ViteHubCliContex
     context.stderr.write("Warning: Console discovery failed. The CLI will call the app directly if time remains.\n")
   }
   try {
-    const [{ selectConsole }, { consoleClient }] = await Promise.all([import("./setup/console-auth.ts"), import("./setup/console-apps.ts")])
+    const [{ consoleTeamVariable, selectConsole }, { consoleClient }] = await Promise.all([import("./setup/console-auth.ts"), import("./setup/console-apps.ts")])
     const { credential } = await selectConsole(context, undefined, signal)
     if (!credential) return
     const { body } = await consoleClient(context, credential, signal).request("/api/projects")
@@ -365,7 +365,8 @@ export async function throughConsole(url: string, context: Pick<ViteHubCliContex
       if (project === null || typeof project !== "object") continue
       const { id, publicKey, url: linked } = project as Record<string, unknown>
       if (typeof id === "string" && id && typeof publicKey === "string" && publicKey && typeof linked === "string" && sameApp(linked, url)) {
-        return { authorization: `Bearer ${credential.token}`, target: `${credential.origin}/p/${encodeURIComponent(id)}` }
+        const team = context.env[consoleTeamVariable]?.trim()
+        return { authorization: `Bearer ${credential.token}`, target: `${credential.origin}/p/${encodeURIComponent(id)}`, ...(team ? { team } : {}) }
       }
     }
   }
@@ -451,6 +452,7 @@ const appTransport: OperationTransport = {
           ...(context.fetch ? { fetch: context.fetch } : {}),
           ...(resolved.roots ? { roots: resolved.roots } : {}),
           signal,
+          ...(proxy?.team ? { team: proxy.team } : {}),
           url: proxy?.target ?? target,
         }
         let result = await callOperation(rpcTarget, operation.name, call.input)

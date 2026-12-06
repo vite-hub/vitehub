@@ -3,6 +3,8 @@ import { homedir, hostname } from "node:os"
 import { dirname, join } from "node:path"
 import { parseArgs } from "node:util"
 
+import { consoleTeamHeader } from "@vite-hub/internal/operations"
+
 import { cliErrorDiagnostics } from "../error-diagnostics.ts"
 import { setupExitCodes, writeSetupError, writeSetupJson } from "./envelope.ts"
 import { readSetupProject } from "./project.ts"
@@ -15,6 +17,14 @@ export const defaultConsoleUrl = "https://console.vitehub.dev"
 /** An API key for CI. It wins over the saved key for its origin, and `vitehub logout` does not remove it. */
 export const consoleTokenVariable = "VITEHUB_CONSOLE_TOKEN"
 export const consoleUrlVariable = "VITEHUB_CONSOLE_URL"
+/** The team that a Console call acts on, by id or slug. `--team` sets it for one run. Only an account-wide key can name another team than its own. */
+export const consoleTeamVariable = "VITEHUB_CONSOLE_TEAM"
+
+/** The header that names the team of `--team` or `VITEHUB_CONSOLE_TEAM`. Empty without one, so the call acts on the default team of the key. */
+export function consoleTeamHeaders(env: NodeJS.ProcessEnv): Record<string, string> {
+  const team = env[consoleTeamVariable]?.trim()
+  return team ? { [consoleTeamHeader]: team } : {}
+}
 
 const clientId = "vitehub-cli"
 
@@ -135,6 +145,7 @@ interface TokenAnswer {
   access_token: string
   expires_in: number
   key_id: string
+  account_wide?: boolean
   team: { id: string, name: string }
   user: { id: string, name: string, email?: string }
 }
@@ -216,9 +227,10 @@ export const loginCommand: ViteHubCliCommand = {
       const saved = await readCredentials(file)
       const credential: ConsoleCredential = { expiresAt: Date.now() + answer.expires_in * 1000, keyId: answer.key_id, team: answer.team, token: answer.access_token, user: answer.user }
       await writeCredentials(file, { version: 1, consoles: { ...saved.consoles, [origin]: credential } })
-      const result = { console: origin, expiresAt: new Date(credential.expiresAt).toISOString(), file, team: credential.team, user: credential.user }
+      const accountWide = answer.account_wide === true
+      const result = { accountWide, console: origin, expiresAt: new Date(credential.expiresAt).toISOString(), file, team: credential.team, user: credential.user }
       if (json) writeSetupJson(context, result)
-      else context.stdout.write(`Signed in to ${origin} as ${credential.user.name}${credential.user.email ? ` (${credential.user.email})` : ""} in team ${credential.team.name}.\nThe API key expires on ${dateFormat.format(new Date(credential.expiresAt))}. Saved in ${file}.\n`)
+      else context.stdout.write(`Signed in to ${origin} as ${credential.user.name}${credential.user.email ? ` (${credential.user.email})` : ""} in team ${credential.team.name}.\n${accountWide ? `The key works on every team that you are in, and team ${credential.team.name} is its default. Put --team <id|slug> before the command to act on another. Revoke the key in the Console if it leaks.\n` : ""}The API key expires on ${dateFormat.format(new Date(credential.expiresAt))}. Saved in ${file}.\n`)
       if (context.env[consoleTokenVariable]) context.stderr.write(`[vitehub] ${consoleTokenVariable} is set, so commands use it instead of this key.\n`)
       return setupExitCodes.done
     }

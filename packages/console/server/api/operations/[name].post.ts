@@ -2,7 +2,7 @@ import { configuredAppOrigin } from "@vite-hub/runtime/internal/public-url"
 import { withAuthorization } from "vite-hub/auth/server"
 
 import { ConsoleOperationProblem, runConsoleOperation } from "../../console-operations/index.ts"
-import { consoleActiveTeamOf, consoleCallerUser, consoleJson, consoleKeyCaller, consoleProblem } from "../../utils/console.ts"
+import { consoleActiveTeamOf, consoleCallerUser, consoleJson, consoleKeyHolder, consoleProblem } from "../../utils/console.ts"
 
 import type { ConsoleOperationCall } from "../../console-operations/index.ts"
 
@@ -49,7 +49,7 @@ export default {
     if (mediaType !== "application/json") {
       return consoleProblem(415, "CONSOLE_OPERATION_UNSUPPORTED_MEDIA_TYPE", "Send the input of the operation with Content-Type: application/json.")
     }
-    const key = await consoleKeyCaller(request)
+    const key = await consoleKeyHolder(request)
     if (key === undefined) return withSession(request)
     return key instanceof Response ? key : run(request, { key }, "cli")
   },

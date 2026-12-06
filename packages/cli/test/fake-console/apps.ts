@@ -6,7 +6,7 @@ export function fakeApps(): FakeGroup<{ apps: FakeApp[] }> {
   const apps: FakeApp[] = []
   return {
     handlers: {
-      "apps.list": ({ role }) => ok({ apps, team: { id: "t1", name: "Acme", role } }),
+      "apps.list": ({ role, team }) => ok({ apps, team: { ...team, role: team.id === "t1" ? role : "member" } }),
       "apps.link": ({ body, origin, role }) => {
         if (role === "member") return failure(403, "CONSOLE_PROJECT_FORBIDDEN", "Only owners and admins of the team link projects.")
         const link = (app: FakeApp, created: boolean) => {

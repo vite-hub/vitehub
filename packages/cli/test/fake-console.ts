@@ -16,6 +16,8 @@ export const consoleUrl = "https://console.example.com"
 export const consoleToken = `vhk_${"S".repeat(43)}`
 export const consoleEnv = (home: string): NodeJS.ProcessEnv => ({ VITEHUB_CONSOLE_TOKEN: consoleToken, VITEHUB_CONSOLE_URL: consoleUrl, XDG_CONFIG_HOME: home })
 
+const fakeTeamList = [{ id: "t1", name: "Acme", slugs: ["acme"] }, { id: "t2", name: "Beta", slugs: ["beta"] }]
+
 export function fakeConsole(options: FakeConsoleOptions = {}) {
   const groups = {
     access: fakeAccess(),
@@ -41,7 +43,10 @@ export function fakeConsole(options: FakeConsoleOptions = {}) {
     const name = /^\/api\/operations\/([^/]+)$/.exec(url.pathname)?.[1]
     if (!name || method !== "POST") return Response.json({ code: "NOT_FOUND" }, { status: 404 })
     const handler = handlers[name]
-    return handler ? handler({ body, options, origin: url.origin, role }) : failure(404, "CONSOLE_OPERATION_UNKNOWN", `There is no operation ${name}.`)
+    const asked = typeof body.team === "string" ? body.team : undefined
+    const chosen = asked === undefined ? fakeTeamList[0] : fakeTeamList.find(team => team.id === asked || team.slugs.includes(asked))
+    if (!chosen || (!options.accountWide && chosen.id !== "t1")) return failure(403, "CONSOLE_TEAM_REQUIRED", options.accountWide ? "Choose a team that you are a member of." : "Choose a team that you are a member of. A key that you made in the Console acts only on its own team.")
+    return handler ? handler({ body, options, origin: url.origin, role, team: { id: chosen.id, name: chosen.name } }) : failure(404, "CONSOLE_OPERATION_UNKNOWN", `There is no operation ${name}.`)
   }) as typeof globalThis.fetch
   return { apps: groups.apps.state.apps, fetch, requests, state: Object.fromEntries(Object.entries(groups).map(([name, group]) => [name, group.state])) as { [Name in keyof typeof groups]: (typeof groups)[Name]["state"] } }
 }

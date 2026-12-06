@@ -1,12 +1,16 @@
 import { cliErrorDiagnostics } from "../error-diagnostics.ts"
-import { selectConsole } from "./console-auth.ts"
+import { consoleTeamHeaders, selectConsole } from "./console-auth.ts"
 
 import type { ViteHubCliContext } from "@vite-hub/internal/cli"
 import type { ConsoleApp } from "@vite-hub/internal/console-operations"
 
 export type { ConsoleApp }
 
-/** A Console that the CLI calls with the API key of `vitehub login` or `VITEHUB_CONSOLE_TOKEN`. */
+/**
+ * A Console that the CLI calls with the API key of `vitehub login` or `VITEHUB_CONSOLE_TOKEN`. A route that is not an
+ * account operation acts on the team of `--team` or `VITEHUB_CONSOLE_TEAM`, else the default team of the key. An operation
+ * names its team in its `team` input.
+ */
 export interface ConsoleClient {
   origin: string
   request: (path: string, init?: { body?: unknown, method?: string }) => Promise<{ status: number, body: Record<string, unknown> }>
@@ -24,13 +28,13 @@ export async function openConsole(context: Pick<ViteHubCliContext, "cwd" | "env"
 
 const operationsPath = "/api/operations/"
 
-export function consoleClient(context: Pick<ViteHubCliContext, "fetch">, credential: { origin: string, token: string }, signal?: AbortSignal): ConsoleClient {
+export function consoleClient(context: Pick<ViteHubCliContext, "fetch"> & Partial<Pick<ViteHubCliContext, "env">>, credential: { origin: string, token: string }, signal?: AbortSignal): ConsoleClient {
   return {
     origin: credential.origin,
     async request(path, init = {}) {
       const response = await (context.fetch ?? fetch)(`${credential.origin}${path}`, {
         ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
-        headers: { accept: "application/json", authorization: `Bearer ${credential.token}`, ...(init.body === undefined ? {} : { "content-type": "application/json" }) },
+        headers: { accept: "application/json", authorization: `Bearer ${credential.token}`, ...(path.startsWith(operationsPath) ? {} : consoleTeamHeaders(context.env ?? {})), ...(init.body === undefined ? {} : { "content-type": "application/json" }) },
         method: init.method ?? "GET",
         ...(signal ? { redirect: "error", signal } : {}),
       }).catch((error: unknown) => {
