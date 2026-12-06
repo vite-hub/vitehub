@@ -15,8 +15,8 @@ import { providerAccount } from "./account.ts"
 import { createConnectionTransport, isMcpEndpoint } from "./transport.ts"
 import type { StartProviderAttempt } from "./transport.ts"
 import { isApiKeyProvider } from "./api-key.ts"
-import { isBlueskyProvider, normalizeHandle } from "./bluesky.ts"
-import { blueskySessionEnded, blueskyTokenResponse, createBlueskySession, credentialExpired, refreshBlueskySession } from "./internal/bluesky-session.ts"
+import { isBlueskyProvider } from "./bluesky.ts"
+import { blueskyGrantSchema, blueskySessionEnded, blueskyTokenResponse, createBlueskySession, credentialExpired, refreshBlueskySession, requireBlueskyBinding } from "./internal/bluesky-session.ts"
 import { isConnectionError, isEnvBridgeError } from "./errors.ts"
 import { connectionsErrorDiagnostics } from "./error-diagnostics.ts"
 import { isConnectionDefinition, isConnectionInstances } from "./definition.ts"
@@ -55,7 +55,7 @@ const API_KEY_PATTERN = /^[\x21-\x7e]{1,8192}$/
 const FALLBACK_GRANT = "fallback"
 
 interface StoredToken {
-  bluesky?: { password: string }
+  bluesky?: v.InferOutput<typeof blueskyGrantSchema>
   chatgpt?: v.InferOutput<typeof chatgptTokenMetadata>
   client?: { id: string, key: string, secret?: string }
   grantId?: string
@@ -171,7 +171,7 @@ export interface ConnectionsRuntime {
 }
 
 const storedTokenSchema = v.object({
-  bluesky: v.optional(v.object({ password: v.string() })),
+  bluesky: v.optional(blueskyGrantSchema),
   chatgpt: v.optional(chatgptTokenMetadata),
   client: v.optional(v.object({ id: v.string(), key: v.string(), secret: v.optional(v.string()) })),
   grantId: v.optional(v.string()),
@@ -548,7 +548,6 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     requestedScopes?: readonly string[],
   ): StoredToken {
     return {
-      ...(previous?.bluesky ? { bluesky: previous.bluesky } : {}),
       chatgpt: previous?.chatgpt ? { ...previous.chatgpt, idToken: response.id_token ?? previous.chatgpt.idToken, earliestRefreshAt: response.earliest_refresh_at === undefined ? undefined : response.earliest_refresh_at * 1000 } : undefined,
       accountId: previous?.accountId,
       ...(previous?.client ? { client: previous.client } : {}),
@@ -605,6 +604,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       if (!stored) throw connectionsErrorDiagnostics.CONNECTIONS_NOT_CONNECTED({ connection: name })
       if (!stored.revision) throw connectionsErrorDiagnostics.CONNECTIONS_NOT_CONFIGURED({ missing: "revisions" })
       const latest = parseToken(stored.value, name)
+      await requireBlueskyBinding(name, definition.provider, latest.bluesky)
       if (latest.accessToken !== stale && !expiresSoon(latest)) return latest
       if (!force && !expiresSoon(latest)) return latest
       if (!latest.refreshToken) {
@@ -652,7 +652,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     try {
       const markDispatched = () => { dispatched = true; onDispatch() }
       if (isBlueskyProvider(definition.provider)) {
-        response = await refreshBlueskySession(blueskyContext, definition.provider, latest, { name, onDispatch: markDispatched, onResponse: () => { responded = true }, signal: AbortSignal.timeout(REFRESH_WAIT_MS) })
+        response = await refreshBlueskySession(blueskyContext, latest, { name, onDispatch: markDispatched, onResponse: () => { responded = true }, signal: AbortSignal.timeout(REFRESH_WAIT_MS) })
       }
       else {
         const client = await oauthClient(definition, name, { chatgptClientId: latest.chatgpt?.clientId, token: latest })
@@ -677,6 +677,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     }
     if (latest.chatgpt && response.id_token) await verifyChatGPTIdentity({ clientId: latest.chatgpt.clientId, idToken: response.id_token, subject: latest.accountId, request, now: now() })
     const next = toStoredToken(response, latest)
+    if (latest.bluesky) next.bluesky = latest.bluesky
     let revision: string
     try {
       const replacement = await withTokenMutation(name, () => connections.bridge.replace(envContext(connections, name, "replace", "connections"), { expectedRevision: tokenRevision ?? null, key, value: JSON.stringify(next) }))
@@ -832,6 +833,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
           }
           if (expiresSoon(token)) token = await refresh(context.name, context.definition, token.accessToken, false)
           const call = async (current: StoredToken) => {
+            await requireBlueskyBinding(context.name, context.definition.provider, current.bluesky)
             if (context.approved && (!context.approvedGrantId || current.grantId !== context.approvedGrantId)) {
               throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_APPROVAL({ problem: "previous-grant" })
             }
@@ -877,6 +879,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     if (!token?.grantId) {
       throw connectionsErrorDiagnostics.CONNECTIONS_NEEDS_RECONNECT({ apiKey, connection: context.name, problem: "approval" })
     }
+    await requireBlueskyBinding(context.name, context.definition.provider, token.bluesky)
     return token.grantId
   }
 
@@ -1223,9 +1226,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     const bluesky = isBlueskyProvider(loaded.provider)
     const revocationEndpoint = isChatGPTProvider(loaded.provider)
       ? await chatgptRevocationEndpoint(request)
-      : isBlueskyProvider(loaded.provider)
-        ? `${loaded.provider.service}/xrpc/com.atproto.server.deleteSession`
-        : isApiKeyProvider(loaded.provider) ? undefined : (await oauthEndpoints(loaded.provider, input.name, isDiscovered(loaded.provider))).revocationEndpoint
+      : isBlueskyProvider(loaded.provider) || isApiKeyProvider(loaded.provider) ? undefined : (await oauthEndpoints(loaded.provider, input.name, isDiscovered(loaded.provider))).revocationEndpoint
     const owner = await claimMutationLease(input.name)
     let releaseLease = true
     let providerFailure: Error | undefined
@@ -1235,7 +1236,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       const stored = await connections.secrets.inspect(key)
       let revision: string | null = null
       if (stored) {
-        if (!revocationEndpoint && !isApiKeyProvider(loaded.provider)) {
+        if (!revocationEndpoint && !bluesky && !isApiKeyProvider(loaded.provider)) {
           throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_DEFINITION({ problem: "revocation", provider: loaded.provider.id })
         }
         revision = await connections.bridge.use(envContext(connections, input.name, "use", actor), key, "revoke", async (secret, metadata) => {
@@ -1246,9 +1247,11 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
             token = parseToken(secret.unseal(), input.name)
           }
           catch {}
-          if (token && revocationEndpoint) {
+          const service = token?.bluesky?.service
+          const endpoint = service ? `${service}/xrpc/com.atproto.server.deleteSession` : token?.bluesky ? undefined : revocationEndpoint
+          if (token && endpoint) {
             releaseLease = false
-            const response = await request(revocationEndpoint, bluesky ? {
+            const response = await request(endpoint, service ? {
               headers: { authorization: `Bearer ${token.refreshToken ?? ""}` },
               method: "POST",
               redirect: "error",
@@ -1265,11 +1268,11 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
               await response.arrayBuffer()
             }
             else {
-              if (response.status === 400 && revocationEndpoint === "https://oauth2.googleapis.com/revoke") {
+              if (response.status === 400 && endpoint === "https://oauth2.googleapis.com/revoke") {
                 const body: unknown = await response.json().catch(() => undefined)
                 providerRevoked = v.is(v.object({ error: v.literal("invalid_token") }), body)
               }
-              else if (bluesky && await blueskySessionEnded(response)) {
+              else if (service && await blueskySessionEnded(response)) {
                 providerRevoked = true
               }
               else {
@@ -1351,7 +1354,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_REQUEST({ problem: "api-key-format" })
     }
     const session = bluesky ? await createBlueskySession(blueskyContext, bluesky, input.key, AbortSignal.timeout(REFRESH_WAIT_MS)) : undefined
-    const account: ConnectionAccount | undefined = session ? { handle: normalizeHandle(session.handle), id: session.did } : await verifyKey(name, loaded.provider, input.key)
+    const account: ConnectionAccount | undefined = session ? { handle: session.handle, id: session.did } : await verifyKey(name, loaded.provider, input.key)
     const connections = await getStore()
     const key = tokenKey(name)
     const owner = await claimMutationLease(name)
@@ -1360,7 +1363,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     try {
       const current = await connections.secrets.inspect(key)
       const token: StoredToken = session
-        ? { ...toStoredToken(blueskyTokenResponse(session, now()), undefined, []), accountId: session.did, bluesky: { password: input.key }, grantId: randomToken() }
+        ? { ...toStoredToken(blueskyTokenResponse(session, now()), undefined, []), accountId: session.did, bluesky: { handle: session.handle, password: input.key, service: session.service }, grantId: randomToken() }
         : { accessToken: input.key, accountId: account?.id, grantId: randomToken(), scopes: [], tokenType: "api-key" }
       const replacement = await connections.bridge.replace(envContext(connections, name, "replace", actor), { expectedRevision: current?.revision ?? null, key, value: JSON.stringify(token) })
       retainLease = true

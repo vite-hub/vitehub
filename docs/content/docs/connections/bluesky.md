@@ -29,7 +29,7 @@ export default defineConnection({
 
 ## Set the app password
 
-Create an app password in the Bluesky settings. Do not use the account password. Set it in the Console with **Set key**, or pipe it to the CLI:
+Create an app password in the Bluesky settings. Do not use the account password. Pipe the app password to the CLI:
 
 ```sh
 printf %s "$BLUESKY_APP_PASSWORD" | vitehub connections set-key bluesky
@@ -73,6 +73,6 @@ for (const mention of page.notifications) {
 
 Connections refreshes the session before the access token expires, or when the PDS answers `ExpiredToken`. Refreshes run under the durable mutation lease, so many callers cause one `refreshSession`. When the refresh token is no longer valid, Connections signs in again with the sealed app password. If that fails, the Connection needs a new key.
 
-The app password and the tokens go only to `service`. A call to another origin fails with `CONNECTIONS_ORIGIN_NOT_ALLOWED`. A redirect that leaves `service` drops the `authorization` header.
+The app password and the tokens go only to the `service` used at sign-in. If you change the service or handle, run `set-key` again before making calls. A call to another origin fails with `CONNECTIONS_ORIGIN_NOT_ALLOWED`. A redirect that leaves `service` drops the `authorization` header.
 
-`vitehub connections revoke bluesky` ends the session and deletes the stored credential. Revoke the app password in the Bluesky settings too.
+`vitehub connections revoke bluesky` ends the session at the original service and deletes the stored credential. Revoke the app password in the Bluesky settings too.
