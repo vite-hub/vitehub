@@ -165,8 +165,8 @@ export interface ConsolePrimitive {
   readonly id: ConsoleSectionId
   readonly label: string
   /**
-   * The feature that `vitehub add` turns on to give the app this section. Absent when the command cannot do it, such as
-   * for Content, or when the feature alone does not turn the section on, such as Observability for Logs.
+   * The feature that `vitehub add` turns on through a `vitehub({...})` key to give the app this section. Absent when there is
+   * no such key, as for Content, or when the feature alone does not turn the section on, such as Observability for Logs.
    */
   readonly feature?: FeatureId
   /** What the primitive does, from the first line of its documentation. */

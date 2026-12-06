@@ -75,18 +75,28 @@ export const viteHubPageSessionPath = "/_vitehub/page/tools"
  * The URL of the loader script, below the app base. Its version query changes when the loader changes, so caches keep
  * it 5 minutes.
  */
-export const viteHubPageToolsLoader = "/_vitehub/page/assets/loader.js?v=28"
+export const viteHubPageToolsLoader = "/_vitehub/page/assets/loader.js?v=29"
+
+/**
+ * The orange of a notice: the dot that marks a state of the page that the person must not miss, such as a draft view.
+ * It is the amber of the status dots of `@vite-hub/kit`. Its contrast is 7:1 or more on the pill, and 4.7:1 or more on a
+ * chosen button, on a light and on a dark page.
+ */
+export const viteHubPillNoticeColor = "oklch(0.769 0.188 70.08)"
 
 /**
  * The buttons of the pill and of each tool's segment. The pill is always the dark review toolbar of Drop, so it reads
  * the same on every site. The pill sets the `--vitehub-pill-*` colors, and segments inherit them through their shadow
  * roots. A pressed or expanded button is inverted, like the active tool in Drop. A busy button, or every button of a
- * busy segment, is inverted too: a tool that is still loading shows the click at once. A press squashes a button with the
- * press of the motion layer of `@vite-hub/ui/motion`, which the pill installs.
+ * busy segment, is inverted too: a tool that is still loading shows the click at once. A button with `data-chosen` is
+ * the option of a switch that the page shows now, such as Draft: it has a quiet fill, because it reports a state and
+ * runs no tool. A press squashes a button with the press of the motion layer of `@vite-hub/ui/motion`, which the pill
+ * installs.
  */
 export const viteHubPillButtonStyles = `button{all:unset;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:var(--vitehub-pill-justify,center);gap:4px;min-width:28px;height:28px;padding:0 8px;border-radius:8px;font:inherit;white-space:nowrap;color:var(--vitehub-pill-text);cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent;transition-property:background-color,color;transition-duration:150ms;transition-timing-function:cubic-bezier(.23,1,.32,1)}
 @media(hover:hover){button:where(:not(:disabled):hover){background:var(--vitehub-pill-hover);color:var(--vitehub-pill-strong)}}
 button[aria-pressed=true],button[aria-expanded=true]{background:var(--vitehub-pill-on);color:var(--vitehub-pill-on-text)}
+button[data-chosen]{background:rgb(255 255 255/14%);color:var(--vitehub-pill-strong)}
 :host([aria-busy=true]) button,button[aria-busy=true]{background:var(--vitehub-pill-on);color:var(--vitehub-pill-on-text);cursor:progress}
 button:focus-visible{outline:2px solid var(--vitehub-pill-on);outline-offset:1px}
 button svg{width:14px;height:14px;flex:none}

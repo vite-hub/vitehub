@@ -392,7 +392,7 @@ describe("vitehub link", () => {
     expect(dynamicRun.exitCode).toBe(2)
     expect(dynamicRun.json).toMatchObject({ error: { code: "SETUP_LINK_NAME_REQUIRED" }, rerun: "vitehub link --project <name>" })
 
-    const unknown = await runSetup<{ error: SetupError }>(["link", "--json", "--team", "x"], node)
+    const unknown = await runSetup<{ error: SetupError }>(["link", "--json", "--owner", "x"], node)
     expect(unknown.exitCode).toBe(1)
     expect(unknown.json.error.code).toBe("CLI_R0003")
   })
