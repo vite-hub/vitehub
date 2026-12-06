@@ -12,7 +12,7 @@ import { defaultServerConditions, loadEnv } from "vite"
 
 import type { HubCommentsOptions } from "@vite-hub/comments/vite"
 import { describeServerEnv } from "@vite-hub/env/server"
-import { deploymentServerEnvRegistry, hubEnv } from "@vite-hub/env/vite"
+import { buildEnvVariableNames, deploymentServerEnvRegistry, hubEnv } from "@vite-hub/env/vite"
 import { hubBundle } from "@vite-hub/bundle/vite"
 import { hubSource } from "@vite-hub/source/vite"
 import { parsePublicOrigin } from "@vite-hub/runtime/internal/public-url"
@@ -1956,6 +1956,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
   if (options.daemon) {
     plugins.push(requireOptionalOwner(ownerModules.daemonVite, "daemon").hubDaemon({
       database: Boolean(options.database),
+      vercelBuildArgs: () => buildEnvVariableNames(options.env || undefined),
       imports: {
         runtime: "vite-hub/daemon/runtime",
         operations: "vite-hub/daemon/operations",

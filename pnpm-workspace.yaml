@@ -62,14 +62,15 @@ catalogs:
   ai-compat:
     ai: ^6.0.0 || ^7.0.0-0
   auth:
-    "@better-auth/api-key": 1.7.27
-    "@better-auth/cimd": 1.7.27
-    "@better-auth/drizzle-adapter": 1.7.27
-    "@better-auth/oauth-provider": ^1.7.27
-    "@better-auth/passkey": 1.7.27
-    "@better-auth/stripe": 1.7.27
+    "@better-auth/api-key": ^1.7.29
+    "@better-auth/cimd": ^1.7.29
+    # Keeps the range of better-auth so an app installs one copy.
+    "@better-auth/drizzle-adapter": ^1.7.29
+    "@better-auth/oauth-provider": ^1.7.29
+    "@better-auth/passkey": ^1.7.29
+    "@better-auth/stripe": ^1.7.29
     "@noble/hashes": ^2.4.0
-    better-auth: ^1.7.27
+    better-auth: ^1.7.29
     jose: ^6.2.18
   browser:
     "@cloudflare/playwright": ^1.4.0
