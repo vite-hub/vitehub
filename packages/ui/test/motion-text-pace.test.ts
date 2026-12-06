@@ -1,15 +1,27 @@
 // @vitest-environment happy-dom
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { morphText } from "../src/motion.ts";
+import { discardMorph } from "../src/motion/helpers/text.ts";
+
+let label: HTMLElement | undefined;
+
+beforeEach(() => {
+  vi.useFakeTimers();
+});
 
 afterEach(() => {
+  if (label) discardMorph(label);
+  label = undefined;
+  // A letter timer left pending would fire after the test environment ends, with no requestAnimationFrame.
+  expect(vi.getTimerCount()).toBe(0);
+  vi.useRealTimers();
   vi.restoreAllMocks();
   document.body.innerHTML = "";
 });
 
 function typingDelays(from: string, to: string): number[] {
   document.body.innerHTML = `<button><span id="label">${from}</span></button>`;
-  const label = document.querySelector<HTMLElement>("#label")!;
+  label = document.querySelector<HTMLElement>("#label")!;
   morphText(label, from);
   const spy = vi.spyOn(globalThis, "setTimeout");
   morphText(label, to);
