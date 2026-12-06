@@ -2,7 +2,7 @@ import { appearEffect, createSpring, installMotion, pressEffect, springs, writeM
 
 import { mountViteHubPageAccount, viteHubPageExitMenu } from "./page-account.ts"
 import { invariant } from "../invariant.ts"
-import { closeViteHubPagePill, dragViteHubPageDock, mountViteHubPagePill, storedViteHubPageDock, viteHubPageHexagonSize, viteHubPageMarkPath, viteHubPagePillStyles, viteHubPageSvgIcon, viteHubPillMotion } from "./page-pill.ts"
+import { closeViteHubPagePill, dragViteHubPageDock, mountViteHubPagePill, noteViteHubPagePill, storedViteHubPageDock, viteHubPageHexagonSize, viteHubPageMarkPath, viteHubPagePillStyles, viteHubPageSvgIcon, viteHubPillMotion } from "./page-pill.ts"
 import { createViteHubPageWindow, dockViteHubPageWindows, hideViteHubPageWindows, viteHubPageWindowShown, watchViteHubPageWindows } from "./page-tools-window.ts"
 import { keepViteHubPageToolAboveTopLayer } from "./page-top-layer.ts"
 import type { ViteHubPageMenuItem } from "./page-account.ts"
@@ -39,10 +39,17 @@ export interface ViteHubPageToolContext {
   createWindow(options: Omit<ViteHubPageWindowOptions, "signal">): ViteHubPageWindow
   /**
    * Adds a tab to the pill: a `<vitehub-tab slot="tab">` that stands on the bar's inner side, like a tab on top of a chat
-   * box, and grows out from under the bar. Use it for a state of this page that the person must keep in view, such as a
-   * draft preview. Draw it like `bar`, in its own shadow root. It goes away with the tool, or when you remove it.
+   * box, and grows out from under the bar. Use it for a state of this page that the person must keep in view. Draw it like
+   * `bar`, in its own shadow root. It goes away with the tool, or when you remove it.
    */
   createTab(): HTMLElement
+  /**
+   * Sets the notice of this tool: a state of the page that the person must not miss, such as `This page shows a draft`.
+   * While the pill is collapsed, its mark has an orange dot, and the name of the mark ends with the text. Show the state
+   * in `bar` too, because the dot goes away when the pill opens. `undefined` removes the notice, and so does a stop of
+   * the tool.
+   */
+  notice(text: string | undefined): void
   openTool(id: string, path?: string): Promise<boolean>
   /**
    * Sets the items of this tool in the pill's menu, the "More" button at the end of the bar. Each call replaces the
@@ -461,6 +468,8 @@ async function startViteHubPageTools(options: LoadViteHubPageToolsOptions, turne
     items: () => session.tools.map(tool => menuItems.get(tool.id) ?? []),
     signal: pillController.signal,
   })
+  const notices = new Map<string, string>()
+  const note = () => noteViteHubPagePill(pill, [...notices.values()].join(". ") || undefined)
   const windows = new Map<string, ViteHubPageWindow>()
   const windowKey = (id: string) => `vitehub-open:${options.pill?.name ?? sessionRoute}:${id}`
   const remember = (id: string, value: boolean) => { try { sessionStorage.setItem(windowKey(id), String(value)) } catch {} }
@@ -507,6 +516,7 @@ async function startViteHubPageTools(options: LoadViteHubPageToolsOptions, turne
         signal.addEventListener("abort", stop, { once: true })
         attempt.signal.addEventListener("abort", () => {
           if (menuItems.delete(tool.id)) menu.update()
+          if (notices.delete(tool.id)) note()
         }, { once: true })
         try {
           bar.setAttribute("aria-busy", "true")
@@ -548,6 +558,12 @@ async function startViteHubPageTools(options: LoadViteHubPageToolsOptions, turne
               if (attempt.signal.aborted) return
               menuItems.set(tool.id, items)
               menu.update()
+            },
+            notice: (text) => {
+              if (attempt.signal.aborted) return
+              if (text) notices.set(tool.id, text)
+              else notices.delete(tool.id)
+              note()
             },
             createTab: () => {
               const tab = document.createElement("vitehub-tab")

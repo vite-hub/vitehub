@@ -44,5 +44,8 @@ describe("defineQueue", () => {
     expect(defineQueue({ handler: async () => {}, retries }).retries).toBe(retries)
     // @ts-expect-error A number is not a Duration.
     expect(() => defineQueue({ handler: async () => {}, retries: { delay: 30 } })).toThrow(expect.objectContaining({ code: "RUNTIME_DURATION_INVALID" }))
+    expect(defineQueue({ handler: async () => {}, retries: { maxDelay: "5m" } }).retries).toEqual({ maxDelay: "5m" })
+    // @ts-expect-error A number is not a Duration.
+    expect(() => defineQueue({ handler: async () => {}, retries: { maxDelay: 300 } })).toThrow(expect.objectContaining({ code: "RUNTIME_DURATION_INVALID", message: expect.stringContaining("retries.maxDelay") }))
   })
 })

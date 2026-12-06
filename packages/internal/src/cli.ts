@@ -79,6 +79,8 @@ export type ViteHubCliSpawn = (
 export interface ViteHubCliConsoleRoute {
   authorization: string
   target: string
+  /** The team to act on, by id or slug, from `--team` or `VITEHUB_CONSOLE_TEAM`. */
+  team?: string
 }
 
 export interface ViteHubCliContext extends ViteHubCliStreams {
@@ -276,6 +278,7 @@ export interface ViteCliProjectConfig {
   configFile?: string
   plugins: { config: { handler: (config: { root?: string }) => { root: string }, order: "pre" }, enforce: "pre", name: string }[]
   root?: string
+  vitehubCliRoot?: string
 }
 
 /** Let Vite load its config normally, without overriding the root declared by the project. */
@@ -286,6 +289,7 @@ export function viteCliProjectConfig(rootDir: string): ViteCliProjectConfig {
   if (!configFile) return { root: rootDir, plugins: [] }
   return {
     configFile,
+    vitehubCliRoot: rootDir,
     plugins: [{
       name: "vite-hub/cli-discovery-root",
       enforce: "pre" as const,

@@ -537,3 +537,39 @@ describe("Auth access handlers", () => {
     expect(provider.handler).not.toHaveBeenCalled()
   })
 })
+
+describe("requireAuthAccessRoutes sign-in return URLs", () => {
+  const definition = defineAuth({
+    access: {
+      routes: [{ route: "/_vitehub/**" }],
+      afterSignIn: "/dashboard",
+      signIn: { errorCallbackURL: "/sign-in?failed=1", provider: "github" },
+    },
+  })
+
+  beforeEach(() => {
+    provider.betterAuth.mockReset().mockReturnValue({
+      api: { getSession: returnHeaders(provider.getSession) },
+      handler: provider.handler,
+    })
+    provider.getSession.mockReset().mockResolvedValue(null)
+    provider.handler.mockReset().mockImplementation(async () => Response.json({ url: "https://provider.example/sign-in" }))
+  })
+
+  async function signInBody(options?: Parameters<typeof requireAuthAccessRoutes>[4]): Promise<unknown> {
+    const request = new Request("https://app.example/_vitehub/agents", { headers: { accept: "text/html" } })
+    const response = await requireAuthAccessRoutes(request, [0], definition, [], options)
+    expect(response?.status).toBe(302)
+    const signIn: Request = provider.handler.mock.calls[0]?.[0]
+    return await signIn.json()
+  }
+
+  it("returns to the URLs of access.signIn when the guard names none", async () => {
+    await expect(signInBody()).resolves.toMatchObject({ callbackURL: "/dashboard", errorCallbackURL: "/sign-in?failed=1", provider: "github" })
+  })
+
+  it("returns to the URLs that the guard names, in place of those of access.signIn", async () => {
+    const body = signInBody({ signIn: { callbackURL: "/_vitehub/agents", errorCallbackURL: "/_vitehub?auth_error=signin" } })
+    await expect(body).resolves.toMatchObject({ callbackURL: "/_vitehub/agents", errorCallbackURL: "/_vitehub?auth_error=signin", provider: "github" })
+  })
+})

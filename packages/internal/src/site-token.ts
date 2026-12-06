@@ -258,13 +258,32 @@ export function siteTokenUrl(app: string, token: string): string {
 }
 
 /**
- * The Console URL that starts a visit, from the app's `GET /_vitehub/site`, with the `project` and `intent` queries of
- * that request. An `intent` names the impersonation or preview that the member started in the Console.
+ * The preview that a link names without a Console intent: `?kind=preview&section=content&collection=posts&id=hello`, or
+ * `undefined` when the query has no `kind=preview` or a target that the Console could not run. The link works for a
+ * member of the team who is signed in to the Console, and the app operation of the target checks that member again, as
+ * for an intent. A link that someone else made only opens a draft that this member may read.
  */
-export function siteVisitUrl(input: { console: string, app: string, state: string, path: string, project?: string, intent?: string }): string {
+export function readSiteVisitPreview(query: URLSearchParams): SiteTokenTarget | undefined {
+  if (query.get("kind") !== "preview") return undefined
+  const target = readSiteTokenTarget({ section: query.get("section"), collection: query.get("collection"), id: query.get("id") })
+  return target && siteActionOperation("preview", target) ? target : undefined
+}
+
+/**
+ * The Console URL that starts a visit, from the app's `GET /_vitehub/site`, with the `project` and `intent` queries of
+ * that request. An `intent` names the impersonation or preview that the member started in the Console. A `preview` target
+ * asks for a preview without a Console intent, as {@link readSiteVisitPreview} reads it.
+ */
+export function siteVisitUrl(input: { console: string, app: string, state: string, path: string, project?: string, intent?: string, preview?: SiteTokenTarget }): string {
   const query = new URLSearchParams({ app: input.app, state: input.state, return: input.path, ...(input.project ? { project: input.project } : {}) })
   if (input.intent) query.set("intent", input.intent)
+  if (input.preview) for (const [name, value] of Object.entries({ kind: "preview", ...input.preview })) query.set(name, value)
   return `${input.console.replace(/\/+$/, "")}/visit?${query}`
+}
+
+/** The link that opens the draft of one document in a browser that is signed in to the Console: `<app URL>/_vitehub/site?kind=preview&…`. */
+export function siteDraftLink(app: string, target: SiteTokenTarget): string {
+  return `${app.replace(/\/+$/, "")}${siteRoute}?${new URLSearchParams({ kind: "preview", ...target })}`
 }
 
 function siteHandoffBytes(app: string, issuer: string, project: string, path: string, key: string, expires: string) {

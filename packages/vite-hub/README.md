@@ -78,6 +78,8 @@ export default defineConfig({
 });
 ```
 
+The options can also live in an optional `vitehub.config.{ts,mts,js,mjs}` in the project root: `export default defineVitehubConfig({ kv: true })` with `defineVitehubConfig` from `vite-hub`. `vitehub()` and `vite-hub/nuxt` load it. Inline options win over `vitehub:` in `nuxt.config.ts`, which wins over the file. `vitehub inspect config` prints the final options and the source of each one, and `loadVitehubConfig(root)` returns `{ file, options }`. Read [Config file](https://vitehub.dev/docs/reference/config-file).
+
 This registers ViteHub's build integration. Your application still needs a server entry or a framework such as Nuxt. For Nuxt, use the `vite-hub/nuxt` module shown in the [installation guide](https://vitehub.dev/docs/getting-started/installation).
 
 On Nuxt 5, server code imports ViteHub helpers such as `kv`, `db`, and `sendQueue` from their `vite-hub/*` paths. When the app turns on Nuxt's `experimental: { nitroAutoImports: true }`, the module also auto-imports the server helpers of each enabled feature. A name that the app or another module already gives keeps that source, and ViteHub logs one warning. Read [Nuxt server auto-imports](https://vitehub.dev/docs/frameworks-hosts/nuxt-server-auto-imports).
@@ -247,6 +249,8 @@ Vite config resolution and builds also refresh the entry. Defining `files` in th
 
 `vite-hub/server` re-exports the H3 API of Nitro 3 (`nitro/h3`). Import route helpers from it, not from `h3`. The app does not install `h3`, and its routes keep the same imports when ViteHub moves to a new Nitro major.
 
+If you already import from `h3`, check the APIs you use against Nitro 3's H3 API and migrate any incompatible APIs before switching to `vite-hub/server`.
+
 ```ts
 // server/api/notes/[id].get.ts
 import { defineHandler, HTTPError } from "vite-hub/server";
@@ -331,7 +335,7 @@ The Console **Skills** page shows the bundled files of each discovered Agent Def
 
 The Console **Usage** page provides session history with date, Agent, status, and search filters. Open a row to inspect that session in the existing Agents view. History keeps completed, failed, and cancelled Agent Invocations visible even when token or cost evidence is unavailable. Totals use the same filters as the history table. See [Session history and usage](https://vitehub.dev/docs/console/agents#skills-and-usage) for the identity, coverage, and pagination contract.
 
-Apps do not serve the Console UI or its MCP server. The lazy `/_vitehub` routes open the Comments pill when it is enabled, or redirect to the configured Console otherwise. Apps with the pill also serve Site access at `/_vitehub/site`. In an app with Content, the pill also has a **Content** tool with **Draft** and **Published** views of the page. A page link with `?vitehub=content` opens it in Draft view after Console sign-in, if the person may read the draft; the document editor copies this link with **Copy share link**. See [Draft and Published on the page](https://vitehub.dev/docs/content/preview#draft-and-published-on-the-page). At startup, the app registers a loader for Agent operations without loading the Console runtime. The runtime loads on the first Console request or when another feature first needs it.
+Apps do not serve the Console UI or its MCP server. The lazy `/_vitehub` routes open the Comments pill when it is enabled, or redirect to the configured Console otherwise. Apps with the pill also serve Site access at `/_vitehub/site`. In an app with Content, the pill also has a **Content** tool with **Draft** and **Published** views of the page. A page link with `?vitehub=content` opens it in Draft view after Console sign-in, if the person may read the draft; the document editor copies a shorter link, `/_vitehub/site?kind=preview&…`, with **Copy share link**. See [Draft and Published on the page](https://vitehub.dev/docs/content/preview#draft-and-published-on-the-page). At startup, the app registers a loader for Agent operations without loading the Console runtime. The runtime loads on the first Console request or when another feature first needs it.
 
 The hosted Console and the CLI send signed requests to `POST /_vitehub/rpc`. `console: true` takes only requests signed with an Ed25519 key whose public key is in a `VITEHUB_CONSOLE_KEY_<NAME>` runtime env var. A dev server without such a var also answers this machine without a signature, so the local `vitehub` CLI works. `console: { auth: false }` takes calls without a signature from this machine, for development; a production build with it fails with `VITE_HUB_B0022`, even with `authorize` set. `console.auth: "token"`, `console.auth: "app"`, `console.auth: { ... }` (Console Auth), `console.origins`, `console.mcp`, `console.signInPage`, and `console.embed` are removed, and fail the build with `VITE_HUB_B0020` and the fix. See [Move from auth: "app" or Console Auth](https://vitehub.dev/docs/console/migrate#move-from-auth-app-or-console-auth).
 

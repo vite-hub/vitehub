@@ -207,6 +207,7 @@ function ownerOnlyReason(packageName: string, subpath: string): string | undefin
 
   if (subpath === "./package.json") return "package metadata";
   if (specifier === "@vite-hub/channels/adapters") return "subset composed into the Agent adapter facade";
+  if (specifier === "@vite-hub/cms/preset-discovery") return "static CMS discovery for tools that do not load Vite";
   if (packageName === "@vite-hub/cli") return "framework tooling";
   if (/^(?:cli|nitro|nuxt|test|tsconfig|virtual|vite|task\/vite)(?:\/|$)/.test(path))
     return "integration or test tooling";
@@ -220,7 +221,7 @@ function ownerOnlyReason(packageName: string, subpath: string): string | undefin
 
 describe("framework package contract", () => {
   it("keeps the root export intentionally small", () => {
-    expect(Object.keys(framework)).toEqual(["detectHost", "vitehub"]);
+    expect(Object.keys(framework)).toEqual(["defineVitehubConfig", "detectHost", "loadVitehubConfig", "vitehub"]);
   });
 
   it("forwards feature APIs from their owner packages", () => {

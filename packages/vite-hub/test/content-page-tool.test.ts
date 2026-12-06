@@ -24,6 +24,7 @@ function run(linked: boolean) {
     linked,
     createTab,
     createWindow: vi.fn(),
+    notice: vi.fn(),
     openTool: vi.fn(),
     menu: vi.fn(),
     onOpen: vi.fn(),
@@ -31,7 +32,7 @@ function run(linked: boolean) {
     exit: vi.fn(),
   }
   start(context, script)
-  return { tab, createTab }
+  return { bar: context.bar, tab, createTab }
 }
 
 afterEach(() => {
@@ -57,7 +58,7 @@ it("shows nothing on a page without marks that nobody opened for content", () =>
 
 it("shows the Draft and Published switch, not the hint, on a marked page", () => {
   page().body.insertAdjacentHTML("beforeend", "<h1 data-content-field=\"posts:hello#title\">Hello</h1>")
-  const { tab } = run(false)
-  expect([...tab.shadowRoot!.querySelectorAll("button")].map(button => button.textContent)).toEqual(["Draft", "Published"])
-  expect(tab.shadowRoot!.textContent).not.toContain("no content marks")
+  const { bar, createTab } = run(false)
+  expect([...bar.shadowRoot!.querySelectorAll("button")].map(button => button.textContent)).toEqual(["Draft", "Published"])
+  expect(createTab).not.toHaveBeenCalled()
 })

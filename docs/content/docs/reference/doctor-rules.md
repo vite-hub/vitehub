@@ -1164,11 +1164,11 @@ import { blob } from 'vite-hub/blob'
 import { memoryRateLimitDriver } from 'vite-hub/rate-limit/drivers/memory'
 ```
 
-The rule also reports imports from `h3` and `nitro/h3`, type-only imports too, and names `vite-hub/server`. That path re-exports the H3 API of Nitro 3, so the app does not install `h3`.
+The rule also reports imports from `h3` and `nitro/h3`, including type-only imports. `vite-hub/server` re-exports `nitro/h3`, so switching from `nitro/h3` only changes the import path. If you import from `h3` directly, check the APIs you use against Nitro 3's H3 API first and migrate any incompatible APIs (such as H3 1's `isStream`) before switching. Remove the direct `h3` dependency once nothing else uses it.
 
 ```ts [server/api/notes/[id].get.ts] fragment
 // Invalid
-import { defineHandler, HTTPError } from 'h3'
+import { defineHandler, HTTPError } from 'nitro/h3'
 
 // Valid
 import { defineHandler, HTTPError } from 'vite-hub/server'
@@ -1198,6 +1198,9 @@ App code does work that a ViteHub built-in already does. The hand-written copy m
 | A `const` that hard-codes the bound parameter limit, such as `const D1_MAX_BINDINGS = 100` | [`chunkParameters()`](/docs/database/server-api#stay-under-the-bound-parameter-limit) |
 | `--secrets-file` in a file that runs `wrangler deploy --config .output/server/wrangler.json`, the build's Worker | [`vitehub deploy`](/docs/cli/project#check-env-before-a-deploy), which sends only the declared env |
 | `if (await storage.getItem(key)) return` followed by `await storage.setItem(key, <literal>)` | [`kv.setIfAbsent()`](/docs/kv/server-api#use-it-at-runtime), or [`withIdempotency()`](/docs/database/server-api#run-work-once-for-a-key) where KV has no atomic write |
+| A value import of `identifyUser`, `createAuthMiddleware`, or `createAuthIdentifier` from `evlog/better-auth`, in a project with an Auth Definition and no explicit `auth: false` | [The user on the Auth wide event](/docs/auth/server-api#see-auth-outcomes-on-each-request): Auth already sets `user.id`, `user.role`, and `session.impersonatedBy` when a guard reads the session |
+
+`identifyUser` uses a session the app already read. The other two helpers look up the session. Remove a helper only if Auth supplies all the fields and behavior the app needs on those routes. Keep the helper where the app needs extra fields such as `userId`, callbacks, or user logging on routes where no guard reads the session.
 
 ```ts [server/utils/uploads.ts] fragment
 // Invalid
@@ -1220,6 +1223,7 @@ The rule reports each kind once per file. It does not report:
 - a proxy header inside a file that imports `forwardAuth()` from `vite-hub/auth/forward`
 - `--secrets-file` for another Worker config, or with `--env`
 - a cache that stores a computed value, or a check on a `Map`, which has no `await`
+- an `evlog/better-auth` import in a project without an Auth Definition or with explicit `auth: false` in its Vite or Nuxt config, or a type-only import
 - test files, generated files under `.vitehub/`, the source of ViteHub, and packages that do not depend on `vite-hub`. In a workspace, the rule reads the `package.json` of the package that owns the file.
 
 ## VHUB0038

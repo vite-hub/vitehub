@@ -277,6 +277,11 @@ test("the pill controls, Shift+C, Copy prompt, and the All comments panel", { ti
     await tool.getByTitle("Comment on the page (C)").waitFor({ timeout: 5000 })
     const more = tool.getByRole("button", { name: "More" })
     await more.click({ timeout: 5000 })
+    const surface = await tool.getByRole("menu").evaluate((menu) => {
+      const { backgroundColor, borderRadius, boxShadow } = getComputedStyle(menu)
+      return { backgroundColor, borderRadius, boxShadow }
+    })
+    assert.deepEqual(surface, { backgroundColor: "rgb(23, 23, 23)", borderRadius: "12px", boxShadow: "rgba(0, 0, 0, 0.3) 0px 16px 40px 0px" })
     await tool.getByRole("menuitem", { name: "Hide comments" }).click({ timeout: 5000 })
     await tool.getByRole("button", { name: "Show comments" }).click({ timeout: 5000 })
     await more.click({ timeout: 5000 })
