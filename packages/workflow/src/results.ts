@@ -47,40 +47,16 @@ export interface WorkflowRunsClearResult {
   cleared: number
 }
 
-export type WorkflowOperationName = "cancel" | "get" | "resume" | "start"
+/** The operations of `vitehub workflow`. Each maps to one method of `useWorkflow(name)`. */
+export type WorkflowOperationName = "cancel" | "get" | "pause" | "restart" | "resume" | "send-event" | "start" | "start-batch"
 
-interface WorkflowOperationSupport {
-  note: string
-  supported: boolean
+/** Result of `workflow.start-batch`: the runs that started, and the items that failed with their index. */
+export interface WorkflowBatchRunResult {
+  errors: Array<{ code: string, index: number, message: string }>
+  runs: WorkflowRunView[]
 }
 
-const inlineRunNote = "Runs the Workflow inline in the Nitro runtime, as the app does in development. Inline runs are not durable and have no retries."
-
-/**
- * Operations that each provider supports. A supported operation can still fail when the runtime decides, for example
- * cancel on an inline Vercel run.
- */
-export function resolveWorkflowOperationSupport(provider: WorkflowDriver): Record<WorkflowOperationName, WorkflowOperationSupport> {
-  if (provider === "cloudflare") {
-    return {
-      cancel: { note: "Terminates a queued, running, waiting, or paused run through the Cloudflare Workflow binding. A finished run keeps its status. Inline runs return an unsupported error.", supported: true },
-      get: { note: "Reads the run from the Cloudflare Workflow binding when the runtime has one.", supported: true },
-      resume: { note: "Queues a signal through the Cloudflare Workflow binding, or delivers it to an inline run in this process.", supported: true },
-      start: { note: `Uses the Cloudflare Workflow binding when the runtime has one. Otherwise: ${inlineRunNote}`, supported: true },
-    }
-  }
-  if (provider === "openworkflow") {
-    return {
-      cancel: { note: "Cancels a pending or running run in OpenWorkflow storage. A step that is already running finishes, but its worker records no further steps or result.", supported: true },
-      get: { note: "Reads the run from OpenWorkflow storage.", supported: true },
-      resume: { note: "Delivers a signal to a waiting OpenWorkflow run, or to an inline run in this process.", supported: true },
-      start: { note: "Enqueues the run in OpenWorkflow storage. The run stays queued until an OpenWorkflow worker processes the same storage.", supported: true },
-    }
-  }
-  return {
-    cancel: { note: "Only native Vercel Workflow runs can be cancelled. Inline runs return an unsupported error.", supported: true },
-    get: { note: "Reads inline runs, which expire 5 minutes after they finish. Native Vercel Workflow runs need the Workflow DevKit runtime.", supported: true },
-    resume: { note: "Signals need a native Vercel Workflow run and the Workflow DevKit runtime.", supported: true },
-    start: { note: `${inlineRunNote} Native Vercel Workflow Definitions need the Workflow DevKit runtime.`, supported: true },
-  }
+/** Result of `workflow.send-event`: the run that got the event. */
+export interface WorkflowSendEventResult {
+  id: string
 }

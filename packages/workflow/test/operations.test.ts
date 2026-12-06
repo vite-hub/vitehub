@@ -7,6 +7,7 @@ import { defineWorkflow } from "../src/definition.ts"
 import { hubWorkflow } from "../src/vite.ts"
 import { enableWorkflowDevRuns } from "../src/runtime/dev-runs.ts"
 import { useWorkflow } from "../src/runtime/client.ts"
+import { resetOpenWorkflowRuntime } from "../src/runtime/openworkflow.ts"
 import { resetWorkflowRuntime, setWorkflowRuntimeConfig, setWorkflowRuntimeRegistry } from "../src/runtime/state.ts"
 
 const registry = createOperationRegistry([{ operations: workflowOperations }])
@@ -24,25 +25,36 @@ beforeEach(() => {
   })
 })
 
-afterEach(() => resetWorkflowRuntime())
+afterEach(async () => {
+  await resetOpenWorkflowRuntime()
+  resetWorkflowRuntime()
+})
 
 describe("workflow operations", () => {
   it("are the workflow commands of the Workflows Console section", () => {
     expect(registry.list().map(operation => [operation.name, operation.kind, operation.section])).toEqual([
       ["workflow.cancel", "destructive", "workflows"],
       ["workflow.get", "read", "workflows"],
+      ["workflow.pause", "write", "workflows"],
+      ["workflow.restart", "destructive", "workflows"],
       ["workflow.resume", "write", "workflows"],
       ["workflow.runs-clear", "destructive", "workflows"],
       ["workflow.runs-list", "read", "workflows"],
+      ["workflow.send-event", "write", "workflows"],
       ["workflow.start", "write", "workflows"],
+      ["workflow.start-batch", "write", "workflows"],
     ])
     expect(registry.list().map(operation => operationCliPath(operation))).toEqual([
       { command: "cancel", namespace: "workflow" },
       { command: "runs get", namespace: "workflow" },
+      { command: "pause", namespace: "workflow" },
+      { command: "restart", namespace: "workflow" },
       { command: "resume", namespace: "workflow" },
       { command: "runs clear", namespace: "workflow" },
       { command: "runs list", namespace: "workflow" },
+      { command: "send-event", namespace: "workflow" },
       { command: "start", namespace: "workflow" },
+      { command: "start-batch", namespace: "workflow" },
     ])
   })
 
@@ -173,7 +185,22 @@ describe("workflow operations", () => {
     expect(await call("workflow.start", { workflow: "welcome" })).toMatchObject({ code: "WORKFLOW_DISABLED", fix: expect.any(String), ok: false, status: 409 })
   })
 
-  it.skip("delivers an event through the resume operation (TODO(U7))", async () => {
+  it("starts a batch and lists the items that failed", async () => {
+    const batch = await call("workflow.start-batch", { items: [{ payload: { name: "ada" } }, { payload: { name: "grace" }, id: "custom-id" }], workflow: "welcome" })
+    expect(batch).toMatchObject({ ok: true, value: { errors: [], runs: [{ workflow: "welcome" }, { workflow: "welcome" }] } })
+  })
+
+  it("fails with WORKFLOW_OPERATION_UNSUPPORTED where the host has no pause or resume", async () => {
+    setWorkflowRuntimeConfig({ driver: "openworkflow", sqlite: { path: ":memory:" } })
+    const started = await call("workflow.start", { workflow: "welcome" })
+    if (!started.ok) throw new Error("start failed")
+    const { id } = (started.value as { run: { id: string } }).run
+    for (const operation of ["workflow.pause", "workflow.resume"] as const) {
+      expect(await call(operation, { runId: id, workflow: "welcome" })).toMatchObject({ code: "WORKFLOW_OPERATION_UNSUPPORTED", fix: expect.any(String), ok: false })
+    }
+  })
+
+  it("delivers an event through the send-event operation", async () => {
     setWorkflowRuntimeConfig({ driver: "cloudflare" })
     setWorkflowRuntimeRegistry({
       welcome: async () => ({ default: defineWorkflow({ run: async (_event, step) => (await step.waitForEvent<string>("approval", { type: "approval" }))?.payload }) }),
@@ -181,14 +208,22 @@ describe("workflow operations", () => {
     const [, started] = await useWorkflow("welcome").start()
     if (!started) throw new Error("start failed")
 
-    expect(await call("workflow.resume", { token: started.id, payload: "approved" }, ["workflows"])).toMatchObject({ ok: true })
+    expect(await call("workflow.send-event", { payload: "approved", runId: started.id, type: "approval", workflow: "welcome" }, ["workflows"])).toMatchObject({ ok: true })
     await expect.poll(() => call("workflow.get", { runId: started.id, workflow: "welcome" })).toMatchObject({ value: { run: { result: "approved", status: "completed" } }, ok: true })
   })
 
-  it("lets a read-only grant read runs but not start, cancel, or resume", async () => {
+  it("lets a read-only grant read runs but not start, cancel, or control them", async () => {
     const readOnly = ["workflows:read"] as const
     expect(await call("workflow.get", { runId: "wrun_1", workflow: "welcome" }, readOnly)).not.toMatchObject({ status: 403 })
-    for (const [name, input] of [["workflow.start", { workflow: "welcome" }], ["workflow.cancel", { runId: "wrun_1", workflow: "welcome" }], ["workflow.resume", { token: "token" }]] as const) {
+    for (const [name, input] of [
+      ["workflow.start", { workflow: "welcome" }],
+      ["workflow.start-batch", { items: [{}], workflow: "welcome" }],
+      ["workflow.cancel", { runId: "wrun_1", workflow: "welcome" }],
+      ["workflow.pause", { runId: "wrun_1", workflow: "welcome" }],
+      ["workflow.resume", { runId: "wrun_1", workflow: "welcome" }],
+      ["workflow.restart", { runId: "wrun_1", workflow: "welcome" }],
+      ["workflow.send-event", { runId: "wrun_1", type: "approval", workflow: "welcome" }],
+    ] as const) {
       expect(await call(name, input, readOnly)).toMatchObject({ code: "INTERNAL_R0023", ok: false, status: 403 })
     }
   })

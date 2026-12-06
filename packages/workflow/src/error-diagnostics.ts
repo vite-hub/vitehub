@@ -63,9 +63,9 @@ export const workflowErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Pass the name of the Workflow with `--workflow <name>`.",
     },
     WORKFLOW_RUN_UNKNOWN: {
-      why: ({ operation, runId, stored }: { operation: "cancel" | "get", runId: string, stored: boolean }) => stored
+      why: ({ operation, runId, stored }: { operation: string, runId: string, stored: boolean }) => stored
         ? `No run has the id ${runId}. OpenWorkflow storage, the inline runs that \`vite dev\` recorded, and the runs that this runtime started with \`workflow.start\` do not have it.`
-        : `ViteHub needs the Workflow name to ${operation === "get" ? "read" : "cancel"} run ${runId}. Without the name, it finds only ${operation === "get" ? "the inline runs that `vite dev` recorded and " : ""}the runs that this runtime started with \`workflow.start\`.`,
+        : `ViteHub needs the Workflow name to ${operation === "get" ? "read" : operation === "send-event" ? "send an event to" : operation} run ${runId}. Without the name, it finds only ${operation === "get" ? "the inline runs that `vite dev` recorded and " : ""}the runs that this runtime started with \`workflow.start\`.`,
       fix: "Check the run id. On OpenWorkflow, check that the app uses the database that stores the run. On other providers, pass the name of the Workflow with `--workflow <name>`.",
     },
 
