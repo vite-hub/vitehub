@@ -75,9 +75,13 @@ export function createDaemonObject(state: DaemonObjectState, options: DaemonObje
   const store = createObjectStore(state.storage)
   let host: DaemonHost | undefined
 
+  function findDefinition(name: string) {
+    return Object.hasOwn(options.daemons, name) ? options.daemons[name] : undefined
+  }
+
   async function start(name: string): Promise<DaemonHost> {
     if (host) return host
-    const definition = options.daemons[name]
+    const definition = findDefinition(name)
     if (!definition) throw daemonErrors.DAEMON_NOT_FOUND({ name })
     await state.storage.put("name", name)
     host = startDaemonHost({ name, definition, store, leases: createMemoryLeaseStore(), owner: state.id.toString(), timing: options.timing })
@@ -91,7 +95,7 @@ export function createDaemonObject(state: DaemonObjectState, options: DaemonObje
     },
     async alarm() {
       const name = await state.storage.get("name")
-      if (typeof name !== "string" || !options.daemons[name]) return
+      if (typeof name !== "string" || !findDefinition(name)) return
       await start(name)
       await state.storage.setAlarm(Date.now() + alarmMs)
     },
