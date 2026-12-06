@@ -1,4 +1,4 @@
-import { defineEventHandler, HTTPError, readValidatedBody } from "nitro/h3"
+import { defineEventHandler, HTTPError, readValidatedBody } from "vite-hub/server"
 import { requireAuth } from "vite-hub/auth/server"
 import { requireRateLimit } from "vite-hub/rate-limit"
 import { z } from "zod"
