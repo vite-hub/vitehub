@@ -48,11 +48,11 @@ interface NodePostgresClient extends NodePostgresQueryable {
 }
 
 interface NodePostgresPool extends NodePostgresQueryable {
-  Client: new (options: object) => NodePostgresClient
-  connect(): Promise<NodePostgresQueryable & { release: (error?: Error) => void }>
+  Client: new (options: Record<string, unknown>) => NodePostgresClient
+  connect(): Promise<NodePostgresQueryable & { release: (destroy?: boolean) => void }>
   end(): Promise<void>
   on(event: "error", listener: (error: Error) => void): void
-  options: object
+  options: Record<string, unknown>
 }
 
 export function isPostgresJsSql(value: unknown): value is PostgresJsSql {
@@ -99,7 +99,7 @@ function nodePostgresDriver(pool: NodePostgresPool): PostgresQueueDriver {
   return {
     begin: async (run) => {
       const client = await pool.connect()
-      let broken: Error | undefined
+      let broken = false
       try {
         await client.query("begin")
         const result = await run(nodePostgresQuery(client))
@@ -107,8 +107,8 @@ function nodePostgresDriver(pool: NodePostgresPool): PostgresQueueDriver {
         return result
       }
       catch (error) {
-        await client.query("rollback").catch((rollbackError: unknown) => {
-          broken = rollbackError instanceof Error ? rollbackError : new Error(String(rollbackError))
+        await client.query("rollback").catch(() => {
+          broken = true
         })
         throw error
       }
