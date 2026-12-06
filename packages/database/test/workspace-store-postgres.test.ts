@@ -61,7 +61,7 @@ describe("Blob + Database Store on PGlite", () => {
 
     await expect(store.history.head()).rejects.toMatchObject({
       code: "WORKSPACE_HISTORY_SCHEMA_MISSING",
-      fix: expect.stringContaining("vitehub database migrate"),
+      fix: expect.stringContaining("If migrations do not run on startup, apply them with `vitehub database migrate`"),
       cause: { cause: { code: "42P01" } },
     })
 

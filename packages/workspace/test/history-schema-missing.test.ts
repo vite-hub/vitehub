@@ -27,10 +27,7 @@ describe("Blob + Database Store on SQLite without the history migration", () => 
 
     await expect(store.history.head()).rejects.toMatchObject({
       code: "WORKSPACE_HISTORY_SCHEMA_MISSING",
-      fix: expect.stringContaining("vitehub database generate"),
-    })
-    await expect(store.history.head()).rejects.toMatchObject({
-      fix: expect.not.stringMatching(/add (it|the schema) to its Definition/i),
+      fix: expect.stringMatching(/If neither your Database Definition nor a plugin such as CMS supplies `workspaceHistorySchema`, add it from `vite-hub\/workspace\/blob-database` for SQLite/),
     })
   })
 })

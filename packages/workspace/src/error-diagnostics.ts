@@ -143,8 +143,8 @@ export const workspaceErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Delete another ref, such as the ref of one run. To remove files from the working ref, commit without them. To remove the whole Workspace history, call `delete()` on the Blob + Database Store.",
     },
     WORKSPACE_HISTORY_SCHEMA_MISSING: {
-      why: "The Database for this Workspace is missing its history tables. No migration creates them yet.",
-      fix: "Run `vitehub database generate`, then start the dev server again. If a generated migration folder has a `snapshot.json` but no `migration.sql`, restore the original `migration.sql` from version control. If neither your Database Definition nor a plugin such as CMS supplies `workspaceHistorySchema`, add it from `vite-hub/workspace/blob-database/postgres` for Postgres first. With PGlite, stop the dev server before running `vitehub database migrate` and start it again afterward, because only one process can open the local PGlite folder at a time.",
+      why: "The Database for this Workspace is missing its history tables. The migration that creates them may be missing or unapplied.",
+      fix: "If neither your Database Definition nor a plugin such as CMS supplies `workspaceHistorySchema`, add it from `vite-hub/workspace/blob-database` for SQLite or `vite-hub/workspace/blob-database/postgres` for Postgres. For a ViteHub Database, restore the original `migration.sql` if its generated folder still has `snapshot.json`, or run `vitehub database generate` if no migration creates the history tables. If migrations do not run on startup, apply them with `vitehub database migrate` or your deployment's migration command. With PGlite, stop the dev server before running migrations manually because only one process can open the local database folder at a time. Then start the dev server again. For a standalone store, apply the migrations for `workspaceHistorySchema` with your own migration tool.",
     },
     // Registry errors. The generated Workspace registry loads each Definition module when the app first uses it.
     WORKSPACE_REGISTRY_LOAD_FAILED: {
