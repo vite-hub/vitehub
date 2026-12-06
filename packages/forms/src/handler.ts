@@ -38,6 +38,16 @@ function emailMessage<TSchema extends StandardSchemaV1>(name: string, definition
 
 const uuid = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i
 
+function checkJson(value: unknown, seen: Set<object>): void {
+  if (value === null || typeof value === "string" || typeof value === "boolean" || (typeof value === "number" && Number.isFinite(value))) return
+  if (typeof value !== "object" || seen.has(value)) throw new TypeError("onSubmit must return a JSON object.")
+  const prototype: unknown = Object.getPrototypeOf(value)
+  if (!Array.isArray(value) && prototype !== Object.prototype && prototype !== null) throw new TypeError("onSubmit must return a JSON object.")
+  seen.add(value)
+  for (const entry of Array.isArray(value) ? value : Object.values(value)) checkJson(entry, seen)
+  seen.delete(value)
+}
+
 /**
  * Answers one form submission: `POST` with a JSON, URL-encoded, or multipart body. It returns 201 with the id, 400
  * with `issues`, or the status of the check that stopped it. A browser form without JavaScript gets a 303 back to its
@@ -116,13 +126,18 @@ export async function handleFormRequest<TSchema extends StandardSchemaV1>(name: 
     updatedAt: now,
   }
 
-  const prepared: { answer?: Response, message?: FormEmailMessage } = {}
+  const prepared: { answer?: Response, success?: Response, message?: FormEmailMessage } = {}
   const prepare = async () => {
     const result = await options.onSubmit?.(submission, { request })
     if (result instanceof Response) {
       prepared.answer = result
       return false
     }
+    if (result !== undefined) {
+      if (!result || typeof result !== "object" || Array.isArray(result)) throw new TypeError("onSubmit must return a JSON object.")
+      checkJson(result, new Set())
+    }
+    prepared.success = html ? back(request, page, "sent", name) : json(201, { ...result, id: key ?? submission.id })
     const message = emailMessage(name, definition, submission)
     if (message) prepared.message = message
     return true
@@ -167,5 +182,5 @@ export async function handleFormRequest<TSchema extends StandardSchemaV1>(name: 
     }
   }
 
-  return html ? back(request, page, "sent", name) : json(201, { id: key ?? submission.id })
+  return prepared.success ?? stop(500, "The form did not prepare a reply.")
 }
