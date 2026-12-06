@@ -127,6 +127,24 @@ async function project() {
 }
 
 describe("generated operation commands", () => {
+  it("skips the default CLI deadline for a long-running operation", async () => {
+    const slow = defineOperation({ cli: { longRunning: true, positional: ["name"] }, description: "Run a job.", input: v.strictObject({ name: v.string() }), kind: "write", name: "jobs.run", run: ({ name }) => ({ name }), section: "jobs" })
+    const timeout = vi.spyOn(AbortSignal, "timeout")
+    try {
+      expect((await run(["jobs", "run", "nightly"], { operations: [slow], fetch: server(undefined, {}, [slow]) })).code).toBe(0)
+      expect(timeout).not.toHaveBeenCalled()
+      expect((await run(["jobs", "run", "nightly", "--timeout", "500"], { operations: [slow], fetch: server(undefined, {}, [slow]) })).code).toBe(0)
+      expect(timeout).toHaveBeenCalledWith(500)
+      timeout.mockClear()
+      expect((await run(["reports", "list", "acme"])).code).toBe(0)
+      expect(timeout).toHaveBeenCalledWith(30_000)
+      expect((await run(["jobs", "run", "--help"], { operations: [slow] })).stdout).toContain("No default CLI deadline; transport and host limits still apply.")
+    }
+    finally {
+      timeout.mockRestore()
+    }
+  })
+
   it.each([
     { code: "CONSOLE_NOT_FOUND", retry: true, status: 404 },
     { code: "CONSOLE_ACCESS_DENIED", retry: false, status: 403 },
@@ -387,6 +405,31 @@ describe("generated operation commands", () => {
       const removed = await run(["reports", "delete", "r1", "--yes", "--url", "https://app.example.com"], { env, fetch: consoleServer() })
       expect(removed.code, removed.stderr).toBe(0)
       expect(removed.stdout + removed.stderr).not.toContain("vhk_secret")
+    })
+
+    it("keeps the Console discovery deadline for a long-running operation", async () => {
+      const operations = [{ ...list, cli: { ...list.cli, longRunning: true } }]
+      const timeout = vi.spyOn(AbortSignal, "timeout")
+      try {
+        const args = ["reports", "list", "acme", "--url", app.url]
+        const fetch = consoleServer()
+        const result = await run(args, { env, fetch, operations })
+        expect(result.code, result.stderr).toBe(0)
+        expect(timeout.mock.calls).toEqual([[30_000]])
+        expect(fetch.mock.calls[0]?.[1]?.signal).toBe(timeout.mock.results[0]?.value)
+        expect(fetch.mock.calls[1]?.[1]?.signal).not.toBe(fetch.mock.calls[0]?.[1]?.signal)
+
+        timeout.mockClear()
+        fetch.mockClear()
+        const explicit = await run([...args, "--timeout", "5000"], { env, fetch, operations })
+        expect(explicit.code, explicit.stderr).toBe(0)
+        expect(timeout.mock.calls).toEqual([[5000]])
+        expect(fetch.mock.calls[0]?.[1]?.signal).toBe(timeout.mock.results[0]?.value)
+        expect(fetch.mock.calls[1]?.[1]?.signal).toBe(fetch.mock.calls[0]?.[1]?.signal)
+      }
+      finally {
+        timeout.mockRestore()
+      }
     })
 
     it("uses the selected Console team for both discovery and dispatch", async () => {
