@@ -16,4 +16,4 @@ Add a Default Database, on D1 or Postgres, for example a D1 binding in `server/d
 ## Related
 
 - [Queue enqueue options](/docs/queue/server-api#queue-enqueue-options)
-- [Queue errors](/docs/queue/limits-and-errors#queue_idempotency_needs_database)
+- [Queue errors](/docs/queue/limits-and-errors)

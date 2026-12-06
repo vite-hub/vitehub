@@ -326,7 +326,7 @@ async function finalizeNitroReplayPlugins(plugins: Plugin[], config: UserConfig,
     const configResolved = pluginConfigResolvedHandler(plugin)
     if (!configResolved) continue
     // SAFETY: Rollup supplies an opaque plugin context; the replayed hook does not read it.
-    await configResolved.call({} as never, plugin.name === "@vite-hub/agent/vite" ? { ...resolvedConfig, command } : resolvedConfig)
+    await configResolved.call({} as never, plugin.name === "@vite-hub/agent/vite" || plugin.name === "@vite-hub/queue/vite" ? { ...resolvedConfig, command } : resolvedConfig)
   }
 }
 

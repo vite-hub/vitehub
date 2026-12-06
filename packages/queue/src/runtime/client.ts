@@ -100,7 +100,7 @@ export async function loadQueueClient(name: string): Promise<QueueClient> {
   }
 
   const test = getViteHubTestMode()
-  if (test) return createTestQueueClient(test, name, config.driver === "local" ? config.rules ?? "local" : config.driver)
+  if (test) return createTestQueueClient(test, name, config.driver === "local" ? config.rules ?? "local" : config.driver, config.defaultDatabase ?? !!getQueueRuntimeIdempotency())
 
   const bypassCache = definition.cache === false || config.cache === false || config.driver === "cloudflare" || (config.driver === "vercel" && resolveVercelQueueRegion(config.region).requestScoped)
   if (bypassCache) {

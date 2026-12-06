@@ -85,10 +85,6 @@ The provider rejected a send, a batch send, or a client start. `error.why` names
 
 A Vercel response with `messageId: null` means the job is accepted for later processing, and `result.messageId` is `undefined`. A missing or invalid `messageId` is this error. The job may be in the queue, so do not send it again without an `idempotencyKey`. Check your `@vercel/queue` version.
 
-### QUEUE_IDEMPOTENCY_NEEDS_DATABASE
-
-A Cloudflare send has `idempotencyKey`, and the app has no Default Database. ViteHub keeps the key in the Default Database, because a Cloudflare Queue binding cannot deduplicate. ViteHub sent nothing. Add a Default Database, for example a D1 binding, or remove the key. See the [diagnostic](/docs/queue/diagnostics/queue_idempotency_needs_database).
-
 ### QUEUE_UNSUPPORTED_OPTION
 
 The provider does not support an option. Cloudflare rejects `region`, `retention`, and `transaction`. Vercel rejects `contentType` and `transaction`. The local provider rejects `contentType`, `region`, `retention`, and `transaction`. `sendBatch()` and `deferQueue()` reject `transaction` on every provider; deferred sends pass the error to `onDispatchError`. Every provider rejects `delaySeconds` and `retentionSeconds`, which are now `delay` and `retention`. See [Queue Enqueue options](/docs/queue/server-api#queue-enqueue-options).

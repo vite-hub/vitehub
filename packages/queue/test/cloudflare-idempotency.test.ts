@@ -11,25 +11,29 @@ import type { IdempotencyDatabase } from "../../database/src/runtime/idempotency
 import type { CloudflareQueueIdempotency } from "../src/types.ts"
 
 const registry = {} as { db: IdempotencyDatabase }
-const idempotency: CloudflareQueueIdempotency = async (key, send) => { await runIdempotent(registry.db, key, send, { ttl: 86_400 }) }
+const idempotency: CloudflareQueueIdempotency = (key, send) => runIdempotent(registry.db, key, send, { ttl: 86_400 })
 
-const worker = new Miniflare({ compatibilityDate: "2026-07-14", d1Databases: ["DB"], modules: true, script: "export default { fetch() { return new Response('queue idempotency test') } }" })
+let worker: Miniflare | undefined
 const pglite = new PGlite()
 afterAll(async () => {
-  await worker.dispose()
+  await worker?.dispose()
   await pglite.close()
 })
-beforeAll(() => worker.ready)
 
 const databases: [string, () => Promise<IdempotencyDatabase>][] = [
-  ["D1", async () => drizzleD1(await worker.getD1Database("DB"))],
+  ["D1", async () => {
+    worker ??= new Miniflare({ compatibilityDate: "2026-07-14", d1Databases: ["DB"], modules: true, script: "export default { fetch() { return new Response('queue idempotency test') } }" })
+    return drizzleD1(await worker.getD1Database("DB"))
+  }],
   ["Postgres", async () => {
-    await pglite.exec("DROP TABLE IF EXISTS vitehub_idempotency_keys")
+    await pglite.waitReady
     return drizzlePglite({ client: pglite })
   }],
 ]
 
-describe.each(databases)("Cloudflare idempotencyKey on %s", (_name, fresh) => {
+describe.each(databases)("Cloudflare idempotencyKey on %s", (_name, connect) => {
+  beforeAll(async () => { registry.db = await connect() })
+
   function createClient(queue = "detect") {
     const send = vi.fn(async () => {})
     const client = createCloudflareQueueClient({ binding: { send, sendBatch: vi.fn(async () => {}) }, driver: "cloudflare", idempotency, queue })
@@ -37,7 +41,6 @@ describe.each(databases)("Cloudflare idempotencyKey on %s", (_name, fresh) => {
   }
 
   it("sends one message for two sends with the same key", async () => {
-    registry.db = await fresh()
     const { client, send } = createClient()
 
     expect(await client.send({ id: 1 }, { idempotencyKey: "a" })).toEqual([undefined, { status: "queued" }])
@@ -48,17 +51,31 @@ describe.each(databases)("Cloudflare idempotencyKey on %s", (_name, fresh) => {
     expect(send).toHaveBeenCalledTimes(2)
   })
 
-  it("sends once for two sends at the same time", async () => {
-    registry.db = await fresh()
+  it("does not report acceptance while another send holds the key and then fails", async () => {
     const { client, send } = createClient()
 
-    const results = await Promise.all([client.send({}, { idempotencyKey: "race" }), client.send({}, { idempotencyKey: "race" })])
-    expect(results).toEqual([[undefined, { status: "queued" }], [undefined, { status: "queued" }]])
+    let start = () => {}
+    const started = new Promise<void>(resolve => { start = resolve })
+    let fail = () => {}
+    const held = new Promise<void>((_, reject) => { fail = () => reject(new Error("send failed")) })
+    send.mockImplementationOnce(() => { start(); return held })
+    const first = client.send({}, { idempotencyKey: "race" })
+    try {
+      await started
+      expect(await client.send({}, { idempotencyKey: "race" })).toMatchObject([
+        { code: "QUEUE_PROVIDER_FAILED", cause: { code: "DATABASE_IDEMPOTENCY_IN_PROGRESS" } }, undefined,
+      ])
+    }
+    finally {
+      fail()
+      expect(await first).toMatchObject([{ code: "QUEUE_PROVIDER_FAILED" }, undefined])
+    }
     expect(send).toHaveBeenCalledTimes(1)
+    expect(await client.send({}, { idempotencyKey: "race" })).toEqual([undefined, { status: "queued" }])
+    expect(send).toHaveBeenCalledTimes(2)
   })
 
   it("keeps the same key in two Queues apart", async () => {
-    registry.db = await fresh()
     const first = createClient("first")
     const second = createClient("second")
 
@@ -69,7 +86,6 @@ describe.each(databases)("Cloudflare idempotencyKey on %s", (_name, fresh) => {
   })
 
   it("frees the key when the send fails", async () => {
-    registry.db = await fresh()
     const { client, send } = createClient()
     send.mockRejectedValueOnce(new Error("binding down"))
 
