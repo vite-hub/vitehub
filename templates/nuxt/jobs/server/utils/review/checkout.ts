@@ -1,6 +1,6 @@
 import { checkForge, forgeGitCredentials, repoRef, useForge } from "vite-hub/forge"
 
-import { log, readRun, setStep } from "../../utils/runs"
+import { log, readRun, setStep } from "../runs"
 
 export default async function checkout(input: { runId: string }) {
   const run = await readRun(input.runId)
