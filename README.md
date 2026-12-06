@@ -113,7 +113,7 @@ Support is different for each primitive. Read the [support matrix](https://viteh
 ## Get started
 
 ```bash
-pnpm add vite-hub @vite-hub/kv nitro h3
+pnpm add vite-hub @vite-hub/kv nitro
 pnpm add -D vite
 ```
 

@@ -35,10 +35,10 @@ Use these steps to add ViteHub to an app that you already have. Pick your framew
 :::tabs-item{label="Nuxt"}
 **1. Use a Nuxt app on Nitro 3.** On Nuxt 4.7, add the `nitro` package: `pnpm add nuxt@^4.7.0 nitro vue`. Nuxt 5 is only in nightly builds for now: `pnpm add nuxt@npm:nuxt-nightly@5x vue`, with pnpm 11.5 or newer.
 
-**2. Install ViteHub**, with H3 and Valibot for the route examples:
+**2. Install ViteHub**, with Valibot for the route examples:
 
 ```bash pm [commands/install-nuxt]
-pnpm add vite-hub@latest h3@^2.0.8 valibot
+pnpm add vite-hub@latest valibot
 ```
 
 **3. Register the module** in `nuxt.config.ts`. Keep your other options.
@@ -75,7 +75,7 @@ cd vitehub-app
 ```
 
 ```bash pm [commands/install-vite]
-pnpm add vite-hub nitro@3.0.261103-rc h3@2.0.8 valibot
+pnpm add vite-hub nitro@3.0.261103-rc valibot
 pnpm add -D vite@^8 typescript@^6 @types/node@^24
 ```
 
