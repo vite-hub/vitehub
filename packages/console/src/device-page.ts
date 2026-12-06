@@ -82,8 +82,8 @@ export function renderDevicePage(): Response {
         <p id="code-shown"></p>
         <div class="panel">
           <div class="row"><span>Requested by</span><span id="client"></span></div>
-          <div class="row"><span>Team</span><span id="team-name"></span><select id="team" aria-label="Team" hidden></select></div>
-          <p class="note">The CLI gets an API key for this team that acts as you for 90 days.</p>
+          <div class="row"><span>Default team</span><span id="team-name"></span><select id="team" aria-label="Default team" hidden></select></div>
+          <p class="note">For 90 days, the CLI's API key acts as you in every team that you are in. The default team does not limit access.</p>
         </div>
       </div>
       <div id="buttons" class="actions"></div>

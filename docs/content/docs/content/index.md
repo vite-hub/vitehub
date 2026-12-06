@@ -2,12 +2,12 @@
 title: Content
 layout: landing
 navigation.title: Overview
-description: Turn Markdown files into pages your app can read, list, and search, and let people edit drafts and publish them.
+description: Let people edit Markdown drafts and publish them with no deploy, and read, list, and search the documents, or serve read-only files from your repository.
 navigation.order: 1
 icon: i-lucide-file-text
 ---
 
-::product-hero{headline="Turn Markdown files into searchable pages and drafts." tagline="Read, list, and search Markdown from `server/content.ts`, or add editable collections with drafts and publishing." hosts="Node, Docker, Cloudflare, Vercel, Netlify, Deno"}
+::product-hero{headline="Edit Markdown drafts and publish them with no deploy." tagline="Define editable collections in `server/content.ts`, then read, list, and search the documents. Add read-only Sources for files in your repository." hosts="Node, Docker, Cloudflare, Vercel, Netlify, Deno"}
   :landing-demo{name="content"}
 ::
 
@@ -16,15 +16,27 @@ icon: i-lucide-file-text
 import sqlite from 'comark-content/database/sqlite-node'
 import sqliteFullTextSearch
   from 'comark-content/plugins/sqlite-full-text-search'
+import { cms } from 'vite-hub/cms'
 import { defineContent } from 'vite-hub/content'
+import { documents } from 'vite-hub/content/collections'
 import { glob } from 'vite-hub/source'
+import { z } from 'zod'
 
 export default defineContent({
+  // Stores drafts and published posts
+  extends: cms,
   // Keep a search index in SQLite
   plugins: [
     sqliteFullTextSearch({ database: sqlite() }),
   ],
-  // Every Markdown file in your docs folder
+  // Posts that people edit and publish, with no deploy
+  collections: {
+    posts: documents({
+      path: 'posts/**/*.md',
+      fields: { title: z.string() },
+    }),
+  },
+  // Read-only files: every Markdown file in your docs folder
   sources: {
     docs: glob({ cwd: 'docs', include: '**/*.md' }),
   },
@@ -86,15 +98,15 @@ Search uses optional `comark-content` plugins. [Search configuration](/docs/cont
 
 ## Pick it when
 
-Pick Content to query Markdown or collections. Pick CMS for ready-made draft storage, or Source for raw files.
+Pick Content to edit, publish, and query documents. Start with collections. Add Sources for files that change with your code. Pick CMS for storage options and roles, or Source for raw files.
 
 ::product-features
-  :::product-feature-item{title="Read, list, and search pages" icon="i-lucide-search" to="/docs/content/server-api#runtime-api"}
-  `content.get()` reads pages; `/api/content` needs Nitro 3. Search needs `comark-content`; each instance indexes in memory.
+  :::product-feature-item{title="Draft first, publish with no deploy" icon="i-lucide-file-pen-line" to="/docs/content/configure#document-collections"}
+  Collections need `extends: cms` or a history Workspace. `publish()` rejects invalid fields.
   :::
 
-  :::product-feature-item{title="Draft first, validate on publish" icon="i-lucide-file-pen-line" to="/docs/content/configure#document-collections"}
-  Collections need `extends: cms` or a history Workspace. `publish()` rejects invalid fields.
+  :::product-feature-item{title="Read, list, and search pages" icon="i-lucide-search" to="/docs/content/server-api#runtime-api"}
+  `content.get()` reads pages; `/api/content` needs Nitro 3. Search needs `comark-content`; each instance indexes in memory.
   :::
 
   :::product-feature-item{title="Edit leases and scheduled posts" icon="i-lucide-timer" to="/docs/content/editing-together"}
@@ -108,12 +120,13 @@ Pick Content to query Markdown or collections. Pick CMS for ready-made draft sto
 
 ## Next
 
-- [Read a document](/docs/content/get-started)
+- [Write and publish a document](/docs/content/get-started)
+- [Choose collections or Sources](/docs/content/collections-and-sources)
 - [Read the configuration](/docs/content/configure)
 - [Read the server API](/docs/content/server-api)
 
 ::agent-only
-Use Content to parse, query, search, and serve Markdown or other Source content through Comark. It is for application content, not arbitrary code execution.
+Use Content to store, edit, publish, query, search, and serve application content through Comark. Start with `collections` (editable at run time, with drafts and publishing) and add `sources` for read-only files from the repository. See [Collections and Sources](https://vitehub.dev/raw/docs/content/collections-and-sources.md). Content is not for arbitrary code execution.
 
 Use the [Content CLI](https://vitehub.dev/raw/docs/content/cli.md) (`vitehub content list|show|status|diff|edit|publish|schedule --json`) to read, edit, publish, and schedule documents in a running dev server. `edit` honours edit leases unless `--override-lease`.
 

@@ -1,6 +1,6 @@
 ---
 title: Content configuration
-description: Define read-only Sources and editable document collections with defineContent(), choose plugins, and set access.
+description: Define editable document collections and read-only Sources with defineContent(), choose plugins, and set access.
 navigation.title: Configure
 navigation.order: 3
 icon: i-lucide-sliders-horizontal
@@ -8,7 +8,7 @@ icon: i-lucide-sliders-horizontal
 
 ## Definition options
 
-`defineContent(options)` takes read-only Sources, editable collections, or both. Each one becomes a Comark instance, joined with Comark's `contentHub()`. A single `source` becomes the instance `default`.
+`defineContent(options)` takes editable collections, read-only Sources, or both. Start with collections: a publish goes live with no build and no deploy. [Collections and Sources](/docs/content/collections-and-sources) compares them. Each one becomes a Comark instance, joined with Comark's `contentHub()`. A single `source` becomes the instance `default`.
 
 | Option | Type | Description |
 | --- | --- | --- |
@@ -65,7 +65,7 @@ export default defineContent({
 })
 ```
 
-Run `vitehub database generate` and `vitehub database migrate` before the first save. ViteHub needs no feature settings for the preset.
+Run `vitehub database generate` once and commit the migration. The dev server applies it to the local database when it starts. For a hosted deploy, apply it as [Hosts](/docs/cms/hosts#provision-resources) shows. ViteHub needs no feature settings for the preset.
 
 To use your own Workspace, pass its name as `workspace` instead of `extends`. Its Store must keep history, such as the Blob + Database Store with `workspaceHistorySchema` in a Database Definition. For presence and edit leases, add `contentSessionsSchema` from `vite-hub/content/database` to that Database. A Workspace without retained history fails on first use with `CONTENT_R0007`.
 
@@ -361,7 +361,7 @@ The hook starts when `server/content.ts` loads, through the generated Content ro
 
 ### Sources and collections together
 
-A runtime can combine read-only `sources` with `collections`. They share one namespace, so a collection cannot reuse a Source name. Use Sources for content you change in code, such as repository files, and collections for content edited at runtime.
+A runtime can combine read-only `sources` with `collections`. They share one namespace, so a collection cannot reuse a Source name. Use collections for content edited at runtime, and Sources for content you change in code, such as repository files.
 
 ## Access
 

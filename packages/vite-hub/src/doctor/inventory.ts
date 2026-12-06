@@ -27,6 +27,7 @@ const serverImportOriginsSchema = v.record(v.string(), v.object({ name: v.string
 const defaultServerImportOrigins = Object.fromEntries(Array.from(viteHubServerImportSources, ([name, source]) => [name, { name, source }]))
 const inventorySchema = v.object({
   definitions: v.record(v.string(), v.array(definitionSchema)),
+  auth: v.optional(v.boolean()),
   env: v.optional(v.object({ secret: v.array(v.string()), provider: v.array(v.string()) })),
   serverDirs: v.optional(v.array(v.string())),
   nuxtHubDependents: v.optional(v.array(v.object({ name: v.string(), field: v.picklist(["peerDependencies", "dependencies"]) }))),
@@ -34,6 +35,8 @@ const inventorySchema = v.object({
 })
 export type ViteHubInventory = {
   definitions: Partial<Record<DefinitionKind, DiscoveredFile[]>>
+  /** True when the project has an Auth Definition, so ViteHub Auth is enabled. */
+  auth?: boolean
   env?: { secret: string[], provider: string[] }
   serverDirs?: string[]
   nuxtHubDependents?: NuxtHubDependent[]
@@ -355,6 +358,13 @@ export const viteHubInventoryContributor: ProjectInventoryContributor = {
         // Discovery reports its own errors during dev and build. Rules skip a kind that Doctor cannot read.
       }
     }))
+    let auth = false
+    try {
+      auth = Boolean((await importOptionalOwner("@vite-hub/auth", () => import("@vite-hub/auth/vite")))?.discoverProjectAuthDefinition({ projectRoot: root, serverDirs }))
+    }
+    catch {
+      // A broken Auth Definition fails discovery during dev and build. Rules treat Auth as disabled.
+    }
     let env: ViteHubInventory["env"]
     try {
       env = readEnvFacts(root)
@@ -369,6 +379,7 @@ export const viteHubInventoryContributor: ProjectInventoryContributor = {
       : undefined
     return {
       definitions,
+      ...(auth ? { auth } : {}),
       serverDirs: serverDirs.map(dir => relative(root, dir).replaceAll("\\", "/")),
       ...(env ? { env } : {}),
       ...(nuxtHubDependents.length ? { nuxtHubDependents } : {}),

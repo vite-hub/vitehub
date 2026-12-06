@@ -2,7 +2,7 @@ import * as v from "valibot"
 import { describe, expect, it, vi } from "vitest"
 
 import { createConsoleKeyPair } from "../src/console-signature.ts"
-import { callOperation, collectOperationContributions, createOperationRegistry, defineOperation, operationCliPath, operationInputJsonSchema, operationListed, operationSection, operationToolName, projectRootHash, runOperation, table } from "../src/operations.ts"
+import { callOperation, collectOperationContributions, createOperationRegistry, defineOperation, isPromptFreeMcpWrite, operationCliPath, operationInputJsonSchema, operationListed, operationSection, operationToolName, projectRootHash, promptFreeMcpWriteList, runOperation, table } from "../src/operations.ts"
 
 import type { OperationContext } from "../src/operations.ts"
 import { operationRpcResponse } from "../test-utils/operation-rpc.ts"
@@ -306,5 +306,13 @@ it("rejects an operation that claims a setup command name", () => {
 describe("table", () => {
   it("pads every column but the last", () => {
     expect(table([["NAME", "STATUS"], ["queue-a", "ok "], ["b", "failed"]])).toBe("NAME     STATUS\nqueue-a  ok \nb        failed")
+  })
+})
+
+describe("prompt-free MCP writes", () => {
+  it("lists comment replies, comment resolves, and draft saves only", () => {
+    for (const name of ["comments.reply", "comments.resolve", "content.save"]) expect(isPromptFreeMcpWrite(name)).toBe(true)
+    for (const name of ["content.publish", "content.remove", "content.restore", "content.schedule", "comments.reopen", "kv.set"]) expect(isPromptFreeMcpWrite(name)).toBe(false)
+    expect(promptFreeMcpWriteList).toBe("comments.reply, comments.resolve or content.save")
   })
 })
