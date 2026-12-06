@@ -1,5 +1,5 @@
-import { checkProject, linkProject, projectNotFound, unlinkProject } from "../utils/console.ts"
-import { answerOf, problemOf } from "./context.ts"
+import { checkProject, consoleTeamOf, linkProject, moveProject, projectNotFound, renameProject, unlinkProject } from "../utils/console.ts"
+import { ConsoleOperationProblem, answerOf, consoleOperationTeams, problemOf } from "./context.ts"
 
 import type { ConsoleApp, ConsoleOperationOutput } from "@vite-hub/internal/console-operations"
 import type { ConsoleOperationGroup } from "./context.ts"
@@ -9,6 +9,19 @@ function shellQuote(value: string): string {
 }
 
 export const appsHandlers: ConsoleOperationGroup<"apps"> = {
+  "apps.rename": async ({ id, label }, { member }) => {
+    // SAFETY: A `200` of `renameProject()` has the project.
+    const { project } = await answerOf(await renameProject(await member(), id, { label })) as { project: ConsoleApp }
+    return { app: project }
+  },
+  "apps.move": async ({ id, to }, { identity, member }) => {
+    const caller = await member()
+    const target = consoleTeamOf(await consoleOperationTeams(identity), to)
+    if (!target) throw new ConsoleOperationProblem(403, "CONSOLE_TEAM_REQUIRED", "Choose a target team that you are a member of, by id or slug from list_teams.")
+    // SAFETY: A `200` of `moveProject()` has the project and the number of revoked keys.
+    const { project, revokedKeys } = await answerOf(await moveProject(caller, id, target)) as { project: ConsoleApp, revokedKeys: number }
+    return { app: project, from: { id: caller.team.id, name: caller.team.name }, revokedKeys, to: { id: target.id, name: target.name }, next: `The app is now in ${target.name}. Members of ${caller.team.name} no longer see it.` }
+  },
   "apps.list": async (_input, { member }) => {
     const { projects, team } = await member()
     return { apps: await projects.list(), team }
