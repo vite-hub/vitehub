@@ -217,8 +217,10 @@ function checkDefinition(definition: unknown, pending = false): void {
 
 /** The default limit of a call, in bytes. */
 export const defaultRequestBytes: number = 64 * 1_024
+const consoleCommandNames: readonly string[] = ["whoami", "apps", "teams", "members", "invitations", "keys", "mcp-connections", "account", "app-env", "access"]
+
 /** The top-level setup commands of the CLI, such as `vitehub status`. They run before the project config loads. */
-export const setupCommandNames: readonly string[] = ["init", "add", "remove", "status", "catalog", "link", "unlink", "deploy", "deployments", "drain", "login", "logout", "update", "whoami", "apps", "teams"]
+export const setupCommandNames: readonly string[] = ["init", "add", "remove", "status", "catalog", "link", "unlink", "deploy", "deployments", "drain", "login", "logout", "update", ...consoleCommandNames]
 
 /** CLI namespaces owned by built-in commands. */
 export const reservedOperationNamespaces: readonly string[] = ["inspect", "provision", "seed", ...setupCommandNames]
@@ -226,21 +228,25 @@ export const reservedOperationNamespaces: readonly string[] = ["inspect", "provi
 /** Input keys that the generated CLI commands read themselves. */
 export const reservedOperationFlags: readonly string[] = ["input", "json", "timeout", "url", "yes"]
 
+type OperationOptions = { flags?: readonly string[] }
+
 /**
  * Define one operation. The Console, the CLI, MCP, and agent tools call the same definition. Contribute it with
- * `vitehub: { operations: [{ module, export }] }` on a Vite plugin.
+ * `vitehub: { operations: [{ module, export }] }` on a Vite plugin. `flags` are the CLI flags that an input key cannot
+ * use; they default to `reservedOperationFlags`.
  */
-export function defineOperation<Input, Output>(definition: OperationFields<Input, Output> & { name: string, section?: OperationSection<Input> }): OperationDefinition<Input, Output>
+export function defineOperation<Input, Output>(definition: OperationFields<Input, Output> & { name: string, section?: OperationSection<Input> }, options?: OperationOptions): OperationDefinition<Input, Output>
 /** An operation in `server/operations/<section>/<verb>.ts` takes its name and section from the path. */
-export function defineOperation<Input, Output>(definition: AppOperationDefinition<Input, Output>): AppOperationDefinition<Input, Output>
-export function defineOperation<Input, Output>(definition: OperationFields<Input, Output> & { name?: string, section?: OperationSection<Input> }): OperationFields<Input, Output> & { name?: string, section?: OperationSection<Input> } {
+export function defineOperation<Input, Output>(definition: AppOperationDefinition<Input, Output>, options?: OperationOptions): AppOperationDefinition<Input, Output>
+export function defineOperation<Input, Output>(definition: OperationFields<Input, Output> & { name?: string, section?: OperationSection<Input> }, options: OperationOptions = {}) {
+  const { flags = reservedOperationFlags } = options
   const named = typeof definition.name === "string" && definition.section === undefined ? { ...definition, section: definition.name.split(".")[0] } : definition
   checkDefinition(named, true)
   const defined = { ...named, input: withValibotJsonSchema(definition.input) }
   const properties = operationInputJsonSchema(defined as unknown as AnyOperation).properties
-  const clashes = isObject(properties) ? Object.keys(properties).filter(key => reservedOperationFlags.includes(key)) : []
+  const clashes = isObject(properties) ? Object.keys(properties).filter(key => flags.includes(key)) : []
   if (clashes.length) {
-    throw invalidDefinition(definition.name, `the input key ${clashes.map(key => JSON.stringify(key)).join(", ")} is a CLI flag of every command (${reservedOperationFlags.join(", ")}). Rename it.`)
+    throw invalidDefinition(definition.name, `the input key ${clashes.map(key => JSON.stringify(key)).join(", ")} is a CLI flag of every command (${flags.join(", ")}). Rename it.`)
   }
   return defined
 }
@@ -264,8 +270,12 @@ export function nameOperationFromPath(item: unknown, path: string | undefined, l
 }
 
 export function isOperation(value: unknown): value is AnyOperation {
+  return hasOperationDefinition(value, false)
+}
+
+export function hasOperationDefinition(value: unknown, pending: boolean): boolean {
   try {
-    checkDefinition(value)
+    checkDefinition(value, pending)
     return true
   }
   catch {

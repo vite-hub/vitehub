@@ -45,7 +45,7 @@ export async function listReports(team: string, options: { limit: number, viewer
 }
 ```
 
-- ViteHub reads each file in `server/operations/` and in one level of subfolders. Put helpers outside this folder, such as in `server/lib/`. A file in a section folder without a default export is also skipped.
+- ViteHub reads each file in `server/operations/` and in one level of subfolders. It does not scan `server/operations/lib/`. In other subfolders, a file with no operation in its default export is skipped.
 - `server/operations/<section>/<verb>.ts` gives `name: '<section>.<verb>'` and `section: '<section>'`. Use lower case words, with `-` when you need one, such as `list-all.ts`.
 - An explicit `name` or `section` always wins, and ViteHub does not compare it with the path. Without `section`, the part of `name` before the dot is the section.
 - A file in `server/operations/` itself, such as `server/operations/reports.ts`, has no section folder, so it needs a `name`. It is a good place for a few operations that share a section: `export default [defineOperation({ name: 'reports.list', ... }), defineOperation({ name: 'reports.get', ... })]`. Each operation of a list needs a `name`.

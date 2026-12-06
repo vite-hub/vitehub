@@ -7,7 +7,7 @@ import { callOperationRpc, operationRpcPath, readOperationRpcError } from "./ope
 import { readConsoleSigningKey, signConsoleRequest } from "./console-signature.ts"
 
 import type { StandardSchemaV1 } from "@standard-schema/spec"
-import { invalidDefinition, isOperation, isSectionId, nameOperationFromPath, operationInputJsonSchema, reservedOperationNamespaces } from "./operation-definition.ts"
+import { hasOperationDefinition, invalidDefinition, isOperation, isSectionId, nameOperationFromPath, operationInputJsonSchema, reservedOperationNamespaces } from "./operation-definition.ts"
 import type { AnyOperation, OperationAccess, OperationActor, OperationContext, OperationFailure, OperationKind, OperationResult, OperationUser } from "./operation-definition.ts"
 
 export * from "./operation-definition.ts"
@@ -36,6 +36,9 @@ export function projectRootHash(root: string): string {
 export const operationSurfaceHeader = "x-vitehub-surface"
 /** Generated CLI commands ask the server to check confirmation after it parses the input. */
 export const operationConfirmationHeader = "x-vitehub-confirmation"
+
+/** The team that a Console call acts on, by id or slug. Only an account-wide API key may name a team other than its own. */
+export const consoleTeamHeader = "x-vitehub-team"
 
 /** A validated contribution with the plugin that added it. */
 export interface CollectedOperationContribution {
@@ -84,14 +87,15 @@ export async function collectOperationContributions(plugins: readonly unknown[])
 
 /**
  * Operations of one module export, flat. A single operation or an array both work. `path` names an operation without a
- * name, as {@link nameOperationFromPath} does. A file in a section folder without a default export is a helper.
+ * name, as {@link nameOperationFromPath} does. A file in a section folder without operations is a helper.
  */
 export function operationsOf(value: unknown, path?: string): AnyOperation[] {
-  if (value === undefined && path?.includes("/")) return []
-  const list = Array.isArray(value) ? value : [value]
+  const listed = Array.isArray(value)
+  const list: unknown[] = listed ? value : [value]
+  if (path?.includes("/") && !list.some(item => hasOperationDefinition(item, true))) return []
   const operations: AnyOperation[] = []
-  for (const listed of list as unknown[]) {
-    const item = nameOperationFromPath(listed, path, Array.isArray(value))
+  for (const entry of list) {
+    const item = nameOperationFromPath(entry, path, listed)
     if (!isOperation(item)) {
       throw invalidDefinition(isObject(item) ? item.name : undefined, "a contributed export must hold defineOperation() results.")
     }
@@ -401,6 +405,8 @@ export interface OperationTarget {
    * Console signs the call for the person of the key, so the call sends no signature of its own.
    */
   authorization?: string
+  /** The team of a call through the Console, sent with `authorization`. Without it the call acts on the default team of the key. */
+  team?: string
 }
 
 export const operationCredentialHint = "Set VITEHUB_CONSOLE_PRIVATE_KEY_<NAME> to a private key that `vitehub secret console-key` printed, and its public key in VITEHUB_CONSOLE_KEY_<NAME> on the app."
@@ -483,6 +489,7 @@ export async function callOperation(target: OperationTarget, name: string, input
       const signal = target.signal ?? AbortSignal.timeout(target.timeout ?? 30_000)
       const headers = target.authorization ? operationHeaders() : await signedOperationHeaders(env, url, body)
       if (target.authorization) headers.set("authorization", target.authorization)
+      if (target.authorization && target.team) headers.set(consoleTeamHeader, target.team)
       if (target.confirmed !== undefined) headers.set(operationConfirmationHeader, target.confirmed ? "confirmed" : "required")
       if (target.roots?.length) headers.set(operationExpectedRootsHeader, target.roots.map(projectRootHash).join(","))
       signal.throwIfAborted()
@@ -562,7 +569,7 @@ export async function callOperationFromCli(call: CliOperationCall, name: string,
   if (call.url && call.consoleRoute && !hasCredentials(call.env)) {
     const signal = AbortSignal.timeout(call.timeout ?? 30_000)
     const route = await call.consoleRoute(call.url, signal)
-    return await callOperation({ ...target, ...(route ? { authorization: route.authorization } : {}), signal, url: route?.target ?? call.url }, name, input)
+    return await callOperation({ ...target, ...(route ? { authorization: route.authorization, ...(route.team ? { team: route.team } : {}) } : {}), signal, url: route?.target ?? call.url }, name, input)
   }
   const url = call.url ?? findViteHubDevServerUrl(roots, call.env)
   if (!url) return unreachable(`No dev server is running for ${roots.at(-1)}.`)

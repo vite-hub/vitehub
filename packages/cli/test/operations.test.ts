@@ -187,6 +187,12 @@ describe("generated operation commands", () => {
     expect(operationRpcRequest(result.fetch.mock.calls[0]![1]!.body)).toEqual({ input: { limit: 5, tags: ["a", "b", "c"], team: "acme" }, operation: "reports.list" })
   })
 
+  it("preserves a named team input on a generated command", async () => {
+    const result = await run(["reports", "list", "--team", "acme"])
+    expect(result.code, result.stderr).toBe(0)
+    expect(JSON.parse(result.stdout)).toEqual({ limit: null, team: "acme" })
+  })
+
   it("leaves out a leading optional positional when the arguments fill only the required ones", async () => {
     const deliveries = defineOperation({ cli: { positional: ["agent", "channel"] }, description: "List the deliveries.", input: v.strictObject({ agent: v.optional(v.string()), channel: v.string() }), kind: "read", name: "channels.deliveries", run: input => input, section: "channels" })
     const operations = [deliveries]
@@ -381,6 +387,17 @@ describe("generated operation commands", () => {
       const removed = await run(["reports", "delete", "r1", "--yes", "--url", "https://app.example.com"], { env, fetch: consoleServer() })
       expect(removed.code, removed.stderr).toBe(0)
       expect(removed.stdout + removed.stderr).not.toContain("vhk_secret")
+    })
+
+    it("uses the selected Console team for both discovery and dispatch", async () => {
+      const fetch = consoleServer([{ ...app, teamId: "t2" }])
+      const read = await run(["--team=beta", "reports", "list", "--team", "acme", "--url", app.url], { env, fetch })
+      expect(read.code, read.stderr).toBe(0)
+      expect(fetch.mock.calls.map(([url, init]) => [String(url), new Headers(init?.headers).get("x-vitehub-team")])).toEqual([
+        [`${console}/api/projects`, "beta"],
+        [`${console}/p/a1b2c3d4-0/_vitehub/rpc`, "beta"],
+      ])
+      expect(JSON.parse(read.stdout)).toEqual({ limit: null, team: "acme" })
     })
 
     it("reads the app Console from the config directory when Vite uses a separate root", async () => {

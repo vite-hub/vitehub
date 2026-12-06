@@ -47,10 +47,12 @@ describe("operations named by their file path", () => {
     expect(() => operationsOf(defineOperation(fromPath), "reports/listAll")).toThrow("the folder and the file must be lower case words")
   })
 
-  it("treats a file in a section folder without a default export as a helper", () => {
+  it("skips section helpers but rejects invalid flat exports and mixed lists", () => {
     expect(operationsOf(undefined, "reports/lib")).toEqual([])
+    expect(operationsOf({ name: "helper" }, "reports/lib")).toEqual([])
+    expect(operationsOf(["helper"], "reports/lib")).toEqual([])
     expect(() => operationsOf(undefined, "reports")).toThrow("a contributed export must hold defineOperation() results")
-    expect(() => operationsOf({}, "reports/lib")).toThrow("a contributed export must hold defineOperation() results")
+    expect(() => operationsOf([defineOperation({ ...fromPath, name: "reports.list" }), false], "reports/lib")).toThrow("a contributed export must hold defineOperation() results")
   })
 
   it("keeps the path of an app operation file when it collects contributions", async () => {

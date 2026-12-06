@@ -37,7 +37,7 @@ function operationModule(name: string, options: { cli?: string, description: str
 const pathOperationModule = [
   "import * as v from 'valibot'",
   "import { defineOperation } from 'vite-hub/operations'",
-  "import { listReports } from '../../lib/reports'",
+  "import listReports from '../lib/reports'",
   "",
   "export default defineOperation({",
   "  description: 'List the archived reports.',",
@@ -94,6 +94,7 @@ describe("operations in server/operations/", () => {
   it("serves an added operation and stops serving a removed one on a running dev server", async () => {
     const root = await app("dev", {
       "server/operations/archive/list.ts": pathOperationModule,
+      "server/operations/lib/reports.ts": "export default (team: string) => [{ team, title: 'Weekly sales' }]\n",
       "server/operations/reports.ts": operationModule("reports.list", { description: "List the reports of a team." }),
     })
     const server = await createServer({

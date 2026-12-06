@@ -92,7 +92,7 @@ export function discoverOperationModules(serverDirs: readonly string[]): Operati
     if (!existsSync(folder)) return []
     const files = (path: string): string[] => readdirSync(resolve(folder, path), { withFileTypes: true })
       .filter(entry => !entry.name.startsWith("."))
-      .flatMap(entry => entry.isFile() && isDefinitionSourceFile(entry.name) ? [join(path, entry.name)] : entry.isDirectory() && !path ? files(entry.name) : [])
+      .flatMap(entry => entry.isFile() && isDefinitionSourceFile(entry.name) ? [join(path, entry.name)] : entry.isDirectory() && !path && entry.name !== "lib" ? files(entry.name) : [])
     return files("").sort().map(file => ({ export: "default", module: resolve(folder, file), path: file.replace(/\.[^./\\]+$/, "").replaceAll("\\", "/") }))
   })
 }
