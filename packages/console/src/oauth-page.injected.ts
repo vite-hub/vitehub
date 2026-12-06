@@ -1,3 +1,5 @@
+import { consoleOAuthScopes } from "@vite-hub/internal/console-operations"
+
 const authBase = "/api/auth"
 
 /**
@@ -120,6 +122,9 @@ async function main() {
   }
   heading.textContent = "Allow " + name + " to use your ViteHub Console account?";
   text.textContent = "It acts as you: it reads the docs, lists the apps of the team you opened last, and runs their operations with your role.";
+  const scopes = ${JSON.stringify(consoleOAuthScopes)};
+  const asked = (params.get("scope") || "").split(" ").filter(scope => Object.hasOwn(scopes, scope));
+  if (asked.length) text.textContent += " It may also: " + asked.map(scope => scopes[scope]).join(" ");
   $("#name").textContent = session.user.name || "You";
   if (session.user.email && !session.user.email.endsWith("@passkey.invalid")) $("#email").textContent = session.user.email;
   $("#switch").addEventListener("click", () => run(async () => {

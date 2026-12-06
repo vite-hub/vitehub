@@ -142,6 +142,14 @@ describe("public package export contracts", () => {
     }
   })
 
+  it("keeps Auth database declarations independent from the Database runtime peer", () => {
+    for (const specifier of ["@vite-hub/auth/database", "vite-hub/auth/database"]) {
+      const contract = publicPackageExportContracts.find(contract => contract.specifier === specifier)!
+      expect(contract.optionalRuntimePeers).toContain("@vite-hub/database")
+      expect(contract.optionalDeclarationPeers).not.toContain("@vite-hub/database")
+    }
+  })
+
   it("keeps Comments database peers required and classifies its optional Vite peer", () => {
     const manifest = readPackageManifest("comments")
     expect(manifest.dependencies?.["drizzle-orm"]).toBeUndefined()

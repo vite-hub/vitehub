@@ -37,6 +37,10 @@ export const browserErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: "Chromium found no usable sandbox on this host, so it cannot start with its process isolation on.",
       fix: "Allow unprivileged user namespaces for Chromium. On a trusted host, you can instead set `BROWSER_SANDBOX=false` or `localBrowser({ sandbox: false })`.",
     },
+    BROWSER_DEFINITION_INVALID: {
+      why: ({ reason }: { reason: string }) => reason,
+      fix: "Pass one object to `defineBrowser()`, such as `defineBrowser({ viewport: { width: 1280, height: 800 }, handler: async (input, { browser }) => { ... } })`. Put `viewport` and `userAgent` in the same object.",
+    },
     BROWSER_MINIFLARE_REQUIRES_REMOTE: {
       why: "Nitro runs Browser in Miniflare, which cannot start a local Chromium process.",
       fix: "Set `browser: { remote: true }` in vitehub() or `hubBrowser({ remote: true })` to use Browser Run, or set Nitro `devServer.runner` to `node-worker` for local Chromium.",
@@ -54,11 +58,14 @@ export const browserErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     BROWSER_R0007: { ...dynamicError, fix: "Pass the path of an installed Chromium to `localBrowser({ executablePath })`, for example `\"/usr/bin/chromium\"`, or remove `executablePath` to find one." },
     BROWSER_R0008: { ...dynamicError, fix: "Set `startupTimeout` of `localBrowser()` to a number of milliseconds from 1 to 2147483647, or remove it to use 15000." },
     BROWSER_R0009: { ...dynamicError, fix: "Default-export `defineBrowser()` from the Browser Definition file that the message names, in `server/browsers/` or a `*.browser.ts` file." },
-    BROWSER_R0010: { ...dynamicError, fix: "Pass a handler function to `defineBrowser()`, for example `defineBrowser(async (input, { browser }) => ...)`." },
     BROWSER_R0011: { ...dynamicError, fix: "In Workers, connect through a Cloudflare Browser binding. Run CDP providers, such as `localBrowser()`, on a Node.js host." },
     BROWSER_RENAMED_PROVIDER_KEY: {
       why: "`createBrowser()` got a `provider` option. ViteHub renamed this option to `driver`, and it does not read `provider`.",
       fix: "Pass the driver as `createBrowser({ driver: localBrowser() })`.",
+    },
+    BROWSER_SCREENSHOT_OPTIONS_INVALID: {
+      why: ({ reason }: { reason: string }) => reason,
+      fix: "Set `type` to `\"png\"`, `\"jpeg\"`, or `\"webp\"`. Set `quality` to an integer from 0 to 100 for JPEG and WebP only, and `scale` to a number greater than 0. On Kitesurf, use quality from 1 to 100 and omit `scale` or set it to `1`.",
     },
   },
 })
