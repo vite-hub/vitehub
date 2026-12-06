@@ -176,6 +176,9 @@ The CLI covers these tasks, but a Console login and a direct app signing key giv
 | `link_app` | `vitehub apps link <url>` |
 | `check_app` | `vitehub apps check <id>` |
 | `unlink_app` | `vitehub apps unlink <id> --delete-hosted-comments` |
+| `list_api_keys`, `create_api_key`, `revoke_api_key` | [`vitehub keys`](/docs/console/account/keys) |
+| `list_mcp_connections`, `revoke_mcp_connection` | [`vitehub mcp-connections`](/docs/console/account/keys) |
+| `update_account` | [`vitehub account update <name>`](/docs/console/account/account) |
 | `list_operations` | `vitehub project get --url <app>` reports the operation names allowed for the CLI caller, not the MCP caller's list or schemas. Namespace `--help` shows commands from local config, not remote operations. |
 | `read_operation`, `run_operation`, `run_destructive_operation` | `vitehub <namespace> <operation> --url <app>` runs an operation that has a CLI command. For a destructive change, the CLI prompts interactively or accepts `--yes` for non-interactive use. |
 
