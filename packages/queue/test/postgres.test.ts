@@ -174,7 +174,7 @@ describe.skipIf(!url)("postgres Queue provider", () => {
     const handled: unknown[] = []
     const consumer = engine({
       connection: client ? { client } : { url: connectionUrl.href },
-      handler: job => void handled.push(job.payload),
+      run: job => void handled.push(job.payload),
       table: name,
     })
     try {

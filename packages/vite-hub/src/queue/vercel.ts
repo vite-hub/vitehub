@@ -1,1 +1,1 @@
-export type * from "@vite-hub/queue/vercel"
+export * from "@vite-hub/queue/vercel"

@@ -1,1 +1,1 @@
-export type * from "@vite-hub/queue/cloudflare"
+export * from "@vite-hub/queue/cloudflare"
