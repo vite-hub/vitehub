@@ -88,13 +88,13 @@ export function configureSandbox(options: { driver: SandboxDriver | undefined })
   configuredDriver = options.driver
 }
 
-const builtInCapabilities: Readonly<Record<string, SandboxCapabilities>> = {
-  "cloudflare": cloudflareCapabilities,
-  "container": containerCapabilities,
-  "crabbox": crabboxCapabilities,
-  "trusted-host": trustedHostCapabilities,
-  "vercel": vercelCapabilities,
-}
+const builtInCapabilities: ReadonlyMap<string, SandboxCapabilities> = new Map([
+  ["cloudflare", cloudflareCapabilities],
+  ["container", containerCapabilities],
+  ["crabbox", crabboxCapabilities],
+  ["trusted-host", trustedHostCapabilities],
+  ["vercel", vercelCapabilities],
+])
 
 function detectDriver(): SandboxDriver | undefined {
   const namespace: unknown = Reflect.get(Object(getActiveCloudflareEnv()), "SANDBOX")
@@ -115,7 +115,7 @@ function driverName(driver: SandboxDriver): string {
 function driverCapabilities(driver: SandboxDriver): SandboxCapabilities {
   const name = driverName(driver)
   if (typeof driver === "object" && !("kind" in driver)) return customCapabilities(name)
-  return builtInCapabilities[name] ?? customCapabilities(name)
+  return builtInCapabilities.get(name) ?? customCapabilities(name)
 }
 
 function missingDriver(): never {

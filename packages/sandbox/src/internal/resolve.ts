@@ -94,6 +94,7 @@ async function resolveSandboxRuntime(value: unknown): Promise<SandboxRuntime> {
 
 function isSandboxRuntime(value: unknown): value is SandboxRuntime {
   if (!value || typeof value !== "object") return false;
+  // SAFETY: The value is a non-null object, and each member is checked before use.
   const runtime = value as Partial<SandboxRuntime>;
   return hasDeclaredSandboxRuntimeMember(runtime, "name")
     && hasDeclaredSandboxRuntimeMember(runtime, "open")
@@ -280,10 +281,11 @@ function resolvePlan<Context>(
       ) {
         throw sandboxErrorDiagnostics.SANDBOX_R0042({ message: `[vitehub] Sandbox state ${path} requires a non-empty key.` });
       }
+      const projections: string[] = [];
       return {
         key: value.key.trim(),
         path: target,
-        projections: [] as string[],
+        projections,
         seed: normalizeFiles(value.seed, context, `home.state ${path} seed`, sourceRoot),
       };
     },
@@ -509,6 +511,7 @@ async function resolveValue<T, Context>(
   value: SandboxValue<T, Context> | undefined,
   context: Context,
 ): Promise<T | undefined> {
+  // SAFETY: A function SandboxValue always takes the context and returns the value.
   return typeof value === "function"
     ? await (value as (context: Context) => T | undefined | Promise<T | undefined>)(context)
     : value;
