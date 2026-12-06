@@ -47,7 +47,7 @@ At 12:00:00 the job starts. Step 1 charges $42.00 and returns `{ chargeId: 'ch_1
 
 ## What ViteHub stores on each host
 
-Every host runs `step.do(name, options, fn)` with the default retry policy `limit: 3`, `delay: '10 seconds'`, `backoff: 'exponential'`. A step can set its own `retries` and `timeout`. See [Retries and sleeps](/docs/workflows/limits-and-errors#retries-and-sleeps).
+Every host runs `step.do(name, options, fn)` with the default retry policy `limit: 3`, `delay: '10 seconds'`, `backoff: 'exponential'`. A step can set its own `retries` and `timeout`. See [Retries](/docs/workflows/steps#set-retries).
 
 | Where the run executes | Provider | Step results saved | Retries of a failed step | Survives a process stop |
 | --- | --- | --- | --- | --- |
@@ -61,7 +61,7 @@ Cloudflare reads `limit` as the number of retries (see its [retry docs](https://
 An inline run executes `run` in the current process, kept alive after the response by the host's `waitUntil()` if it has one. Steps run in order and nothing saves their results. A finished inline run's result stays in memory for five minutes, up to 1,024 runs, and a restart loses it. If the request has no Cloudflare Workflow binding, the Workflow also runs inline.
 
 ::warning
-On Node or Docker, ViteHub selects OpenWorkflow, and each server runs its worker. It keeps runs in Postgres when `OPENWORKFLOW_POSTGRES_URL` is set or the app has a Postgres Default Database, else in `.vitehub/data/openworkflow.sqlite.db`. `vite dev` always uses that SQLite file unless you set `workflow.remote`. Only discovered Workflow files are durable. That SQLite file is lost when a container file system is replaced. Read [Workflow hosts](/docs/workflows/hosts#run-workflows-on-node) before production.
+On Node or Docker, ViteHub selects OpenWorkflow, and each server runs its worker. It keeps runs in Postgres when `OPENWORKFLOW_POSTGRES_URL` is set or the app has a Postgres Default Database, else in `.vitehub/data/openworkflow.sqlite.db`. `vite dev` always uses that SQLite file unless you set `workflow.remote`. Only discovered Workflow files are durable. That SQLite file is lost when a container file system is replaced. Read [Workflow hosts](/docs/workflows/hosts#set-up-each-host) before production.
 ::
 
 ## Build the checkout Workflow in ViteHub
@@ -152,7 +152,7 @@ The id is the run id on every host, so a double click does not start a second ch
 
 ## Inspect the run
 
-`start()` returns `[error, run]`. The run has an `id` and a `status`. Read the run later with [`get()`](/docs/workflows/server-api#inspect-a-run), or from the CLI while the dev server runs:
+`start()` returns `[error, run]`. The run has an `id` and a `status`. Read the run later with [`get()`](/docs/workflows/server-api#read-a-run), or from the CLI while the dev server runs:
 
 ```bash [Terminal]
 pnpm vitehub workflow start checkout '{"orderId":"order_1042","amountCents":4200,"email":"ada@example.com"}'
