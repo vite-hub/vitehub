@@ -51,6 +51,7 @@ interface NodePostgresPool extends NodePostgresQueryable {
   Client: new (options: object) => NodePostgresClient
   connect(): Promise<NodePostgresQueryable & { release: (error?: Error) => void }>
   end(): Promise<void>
+  on(event: "error", listener: (error: Error) => void): void
   options: object
 }
 
@@ -59,7 +60,7 @@ export function isPostgresJsSql(value: unknown): value is PostgresJsSql {
 }
 
 function isNodePostgresPool(value: unknown): value is NodePostgresPool {
-  return isRecordOrFunction(value) && ["Client", "connect", "end", "query"].every(name => typeof value[name] === "function")
+  return isRecordOrFunction(value) && ["Client", "connect", "end", "on", "query"].every(name => typeof value[name] === "function")
 }
 
 function postgresJsQuery(sql: Pick<PostgresJsSql, "unsafe">, prepare: boolean): PostgresQueueQuery {
@@ -133,6 +134,9 @@ function nodePostgresDriver(pool: NodePostgresPool): PostgresQueueDriver {
     single: async () => {
       const single: unknown = Reflect.construct(pool.constructor, [{ ...pool.options, idleTimeoutMillis: 20_000, max: 1 }])
       invariant(isNodePostgresPool(single), "a node-postgres Pool builds a Pool from its options")
+      single.on("error", (error) => {
+        console.warn(`[vitehub:queue] An idle postgres control connection to ${host}:${port}/${database} was lost.`, error.message)
+      })
       return nodePostgresDriver(single)
     },
   }
