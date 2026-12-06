@@ -1,9 +1,11 @@
-import { and, desc, eq, lt, ne, or, sql } from "drizzle-orm"
+import { and, desc, eq, is, lt, ne, or, sql } from "drizzle-orm"
+import { bigint, index as pgIndex, pgTable, PgDatabase, text as pgText } from "drizzle-orm/pg-core"
 import { index, integer, sqliteTable, text } from "drizzle-orm/sqlite-core"
 
 import { formsDiagnostics, isFormsDiagnostic } from "./errors.ts"
 
 import type { AnyRelations } from "drizzle-orm"
+import type { PgQueryResultHKT } from "drizzle-orm/pg-core"
 import type { SQLiteAsyncDatabase } from "drizzle-orm/sqlite-core"
 import type { FormAnchor, FormsStore, FormStatus, FormSubmission, FormUser, ListFormSubmissionsOptions } from "./types.ts"
 
@@ -26,8 +28,27 @@ export const formSubmissions = sqliteTable("vitehub_form_submissions", {
   index("vitehub_form_submissions_status").on(table.status, table.createdAt),
 ])
 
+/** The same table for a Postgres Database. Times are `bigint` columns that read as numbers. */
+export const formSubmissionsPostgres = pgTable("vitehub_form_submissions", {
+  id: pgText("id").primaryKey(),
+  form: pgText("form").notNull(),
+  data: pgText("data").notNull(),
+  page: pgText("page"),
+  anchor: pgText("anchor"),
+  user: pgText("user"),
+  status: pgText("status", { enum: ["open", "done", "spam", "pending"] }).notNull(),
+  createdAt: bigint("created_at", { mode: "number" }).notNull(),
+  updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
+}, table => [
+  pgIndex("vitehub_form_submissions_form").on(table.form, table.createdAt),
+  pgIndex("vitehub_form_submissions_status").on(table.status, table.createdAt),
+])
+
 /** The tables of Forms, for `defineDatabase({ schema })` or a Database contribution. */
 export const formsSchema = { formSubmissions }
+
+/** The tables of Forms for a Postgres Database. */
+export const formsPostgresSchema = { formSubmissions: formSubmissionsPostgres }
 
 export { formsTableNames } from "./table-names.ts"
 
@@ -38,8 +59,20 @@ export const formsTables: readonly string[] = [
   "CREATE INDEX IF NOT EXISTS `vitehub_form_submissions_status` ON `vitehub_form_submissions` (`status`,`created_at`)",
 ]
 
-/** A Drizzle SQLite Database: libSQL, D1, or the Database of a ViteHub app. */
-export type FormsDatabase = SQLiteAsyncDatabase<"async", unknown, AnyRelations>
+/** The tables of `formsPostgresSchema` as Postgres statements that are safe to run on every start. */
+export const formsPostgresTables: readonly string[] = [
+  "CREATE TABLE IF NOT EXISTS \"vitehub_form_submissions\" (\"id\" text PRIMARY KEY NOT NULL, \"form\" text NOT NULL, \"data\" text NOT NULL, \"page\" text, \"anchor\" text, \"user\" text, \"status\" text NOT NULL, \"created_at\" bigint NOT NULL, \"updated_at\" bigint NOT NULL)",
+  "CREATE INDEX IF NOT EXISTS \"vitehub_form_submissions_form\" ON \"vitehub_form_submissions\" (\"form\",\"created_at\")",
+  "CREATE INDEX IF NOT EXISTS \"vitehub_form_submissions_status\" ON \"vitehub_form_submissions\" (\"status\",\"created_at\")",
+]
+
+type FormsSqliteDatabase = SQLiteAsyncDatabase<"async", unknown, AnyRelations>
+
+/** A Drizzle Postgres Database, such as `node-postgres`, `postgres-js`, or PGlite. */
+export type FormsPostgresDatabase = PgDatabase<PgQueryResultHKT, Record<string, unknown>, AnyRelations>
+
+/** A Drizzle Database of a ViteHub app: SQLite (libSQL, D1) or Postgres. */
+export type FormsDatabase = FormsSqliteDatabase | FormsPostgresDatabase
 
 type Row = typeof formSubmissions.$inferSelect
 
@@ -73,7 +106,7 @@ function toRow(submission: FormSubmission): Row {
 
 function isMissingTable(error: unknown): boolean {
   for (let current = error, depth = 0; current instanceof Error && depth < 5; current = current.cause, depth++) {
-    if (/no such table:?\s*[`"']?vitehub_form_submissions/i.test(current.message)) return true
+    if (/no such table:?\s*[`"']?vitehub_form_submissions|relation "vitehub_form_submissions" does not exist/i.test(current.message)) return true
   }
   return false
 }
@@ -90,13 +123,18 @@ async function guarded<T>(action: string, run: () => Promise<T>): Promise<T> {
 }
 
 /**
- * Submissions in a Drizzle SQLite Database. Pass a function when the Database connects per request, as D1 does on
- * Cloudflare.
+ * Submissions in a Drizzle Database, SQLite or Postgres. Pass a function when the Database connects per request, as D1
+ * does on Cloudflare.
  */
 export function createDrizzleFormsStore(database: FormsDatabase | (() => FormsDatabase)): FormsStore {
-  const db = typeof database === "function" ? database : () => database
+  const connect = typeof database === "function" ? database : () => database
+  const postgres = () => is(connect(), PgDatabase)
+  // SAFETY: Both tables have the same columns and the same query builder methods, so one store serves both dialects.
+  const table = () => (postgres() ? formSubmissionsPostgres : formSubmissions) as typeof formSubmissions
+  // SAFETY: The Database of a dialect runs the builder calls of the table of the same dialect.
+  const db = () => connect() as FormsSqliteDatabase
   const insertRow = (row: () => Row) => guarded("store a submission", async () => {
-    const rows = await db().insert(formSubmissions).values(row()).onConflictDoNothing().returning({ id: formSubmissions.id })
+    const rows = await db().insert(table()).values(row()).onConflictDoNothing().returning({ id: table().id })
     return rows.length > 0
   })
   return {
@@ -105,9 +143,9 @@ export function createDrizzleFormsStore(database: FormsDatabase | (() => FormsDa
       const { id, form, createdAt, updatedAt } = submission
       if (!await insertRow(() => ({ id, form, createdAt, updatedAt, status: "pending", data: "null", page: null, anchor: null, user: null }))) return false
 
-      const pending = and(eq(formSubmissions.id, id), eq(formSubmissions.status, "pending"))
+      const pending = and(eq(table().id, id), eq(table().status, "pending"))
       const release = () => guarded("release a submission reservation", async () => {
-        await db().delete(formSubmissions).where(pending)
+        await db().delete(table()).where(pending)
       })
       let accepted = false
       try {
@@ -119,7 +157,7 @@ export function createDrizzleFormsStore(database: FormsDatabase | (() => FormsDa
       if (!accepted) return false
       try {
         return await guarded("finish storing a submission", async () => {
-          const rows = await db().update(formSubmissions).set({ ...toRow(submission), id }).where(pending).returning({ id: formSubmissions.id })
+          const rows = await db().update(table()).set({ ...toRow(submission), id }).where(pending).returning({ id: table().id })
           return rows.length > 0
         })
       }
@@ -132,24 +170,24 @@ export function createDrizzleFormsStore(database: FormsDatabase | (() => FormsDa
       const limit = Math.min(Math.max(options.limit ?? 100, 1), 500)
       const { before } = options
       const where = and(
-        ne(formSubmissions.status, "pending"),
-        options.form ? eq(formSubmissions.form, options.form) : undefined,
-        options.status ? eq(formSubmissions.status, options.status) : undefined,
-        before ? or(lt(formSubmissions.createdAt, before.createdAt), and(eq(formSubmissions.createdAt, before.createdAt), lt(formSubmissions.id, before.id))) : undefined,
+        ne(table().status, "pending"),
+        options.form ? eq(table().form, options.form) : undefined,
+        options.status ? eq(table().status, options.status) : undefined,
+        before ? or(lt(table().createdAt, before.createdAt), and(eq(table().createdAt, before.createdAt), lt(table().id, before.id))) : undefined,
       )
-      const rows = await db().select().from(formSubmissions).where(where).orderBy(desc(formSubmissions.createdAt), desc(formSubmissions.id)).limit(limit)
+      const rows = await db().select().from(table()).where(where).orderBy(desc(table().createdAt), desc(table().id)).limit(limit)
       return rows.map(toSubmission).filter(row => row !== undefined)
     }),
     get: id => guarded("read a submission", async () => {
-      const [row] = await db().select().from(formSubmissions).where(eq(formSubmissions.id, id)).limit(1)
+      const [row] = await db().select().from(table()).where(eq(table().id, id)).limit(1)
       return row ? toSubmission(row) : undefined
     }),
     setStatus: (id, status: FormStatus, now) => guarded("change a submission", async () => {
-      const [row] = await db().update(formSubmissions).set({ status, updatedAt: now }).where(and(eq(formSubmissions.id, id), ne(formSubmissions.status, "pending"))).returning()
+      const [row] = await db().update(table()).set({ status, updatedAt: now }).where(and(eq(table().id, id), ne(table().status, "pending"))).returning()
       return row ? toSubmission(row) : undefined
     }),
     deleteUser: userId => guarded("delete the submissions of a user", async () => {
-      await db().delete(formSubmissions).where(sql`json_extract(${formSubmissions.user}, '$.id') = ${userId}`)
+      await db().delete(table()).where(postgres() ? sql`(${table().user})::jsonb ->> 'id' = ${userId}` : sql`json_extract(${table().user}, '$.id') = ${userId}`)
     }),
   }
 }
