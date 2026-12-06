@@ -1,3 +1,5 @@
+import { rateLimitErrorDiagnostics } from "../error-diagnostics.ts"
+
 import type { RateLimitDriverPeekResult, RateLimitDriverResult } from "../types.ts"
 
 /** The Durable Object binding that counts Rate Limits on the Cloudflare host. */
@@ -38,7 +40,7 @@ export function rateLimitDurableObjectName(namespace: string | undefined, name: 
 function windowEnd(timestamp: number, windowMs: number): number {
   const resetAt = Math.floor(timestamp / windowMs) * windowMs + windowMs
   if (!Number.isFinite(resetAt) || resetAt <= 0 || resetAt > 8.64e15) {
-    throw new RangeError("[vitehub] Rate Limit fixed-window end must be a positive timestamp at most 8640000000000000 milliseconds.")
+    throw rateLimitErrorDiagnostics.RATE_LIMIT_R0045({ message: "[vitehub] Durable Object Rate Limit fixed-window end must be a positive timestamp at most 8640000000000000 milliseconds." })
   }
   return resetAt
 }
