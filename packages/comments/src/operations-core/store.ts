@@ -434,6 +434,8 @@ export function createCommentsStore(database: CommentsDatabase, tables: Comments
       if (earlier) return earlier
       const grouped = groups()
       if (grouped) await startCounter(input.scope)
+      const next = sql`coalesce((select max(${threads.n}) + 2 from ${threads}
+        where ${threads.scope} = ${input.scope} and ${threads.n} >= ${counters.next}), ${counters.next} + 1)`
       for (let attempt = 0; attempt < allocationAttempts; attempt++) {
         const n = grouped ? sql<number>`(select ${counters.next} - 1 from ${counters} where ${counters.scope} = ${input.scope})` : await claimNumber(input.scope)
         const thread = {
@@ -459,7 +461,7 @@ export function createCommentsStore(database: CommentsDatabase, tables: Comments
         }
         try {
           await together(target => [
-            ...(grouped ? [target.update(counters).set({ next: sql`${counters.next} + 1` }).where(eq(counters.scope, input.scope))] : []),
+            ...(grouped ? [target.update(counters).set({ next }).where(eq(counters.scope, input.scope))] : []),
             target.insert(messages).values(messageRow(input.threadId, input)),
             target.insert(threads).values(thread),
           ])

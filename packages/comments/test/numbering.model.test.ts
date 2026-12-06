@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto"
 
 import { PGlite } from "@electric-sql/pglite"
-import { sql } from "drizzle-orm"
+import { eq, sql } from "drizzle-orm"
 import { drizzle as drizzlePglite } from "drizzle-orm/pglite"
 import { drizzle as drizzlePostgres } from "drizzle-orm/postgres-js"
 import fc from "fast-check"
@@ -12,6 +12,7 @@ import { connectDatabase } from "../../database/src/connect/node.ts"
 import { propertyRuns } from "../../internal/test-utils/property.ts"
 import { defineComments, defineCommentSubject } from "../src/index.ts"
 import { installComments } from "../src/install.ts"
+import { commentCounters } from "../src/operations-core/database.ts"
 import { commentsPostgresSchema } from "../src/operations-core/database/postgres.ts"
 import { commentsTables } from "../src/tables.ts"
 import { ada, commentsMigration, createDatabase, grace } from "./harness.ts"
@@ -87,18 +88,19 @@ afterAll(async () => {
   await postgresClient?.end()
 })
 
+const postgresNumberingTables = {
+  commentCounters: commentsPostgresSchema.vitehubCommentCounters,
+  commentMessages: commentsPostgresSchema.vitehubCommentMessages,
+  commentThreads: commentsPostgresSchema.vitehubCommentThreads,
+} as unknown as CommentsTables
+
 function install(target: Installed): Comments {
   const comments = defineComments({ subjects })
   if (!target.postgres) {
     installComments(comments, { database: target.database })
     return comments
   }
-  const tables = {
-    commentCounters: commentsPostgresSchema.vitehubCommentCounters,
-    commentMessages: commentsPostgresSchema.vitehubCommentMessages,
-    commentThreads: commentsPostgresSchema.vitehubCommentThreads,
-  } as unknown as CommentsTables
-  installComments(comments, { database: target.database, dialect: "postgresql", tables })
+  installComments(comments, { database: target.database, dialect: "postgresql", tables: postgresNumberingTables })
   return comments
 }
 
@@ -260,6 +262,25 @@ async function compare(comments: Comments, scope: string, model: ScopeModel) {
 }
 
 describe.each(drivers)("thread numbers on $name", (driver) => {
+  it("recovers a stale counter without filling a gap left by deletion", async () => {
+    const target = await driver.open()
+    const comments = install(target)
+    const id = `${process_}-${driver.name}-stale`
+    const input = { subject: { kind: "doc", id }, body: "A comment", author: ada }
+    expect((await comments.create(input))[1]?.n).toBe(1)
+    const [, second] = await comments.create(input)
+    expect(second?.n).toBe(2)
+    expect((await comments.create(input))[1]?.n).toBe(3)
+    expect((await comments.remove(second!.id))[0]).toBeUndefined()
+
+    const counters = target.postgres ? postgresNumberingTables.commentCounters : commentCounters
+    await target.database.update(counters).set({ next: 1 }).where(eq(counters.scope, `doc:${id}`))
+
+    const [error, next] = await comments.create(input)
+    expect(error).toBeUndefined()
+    expect(next?.n).toBe(4)
+  })
+
   it("gives each scope unique numbers with no gaps and returns the first thread for a repeated requestId", async () => {
     await fc.assert(fc.asyncProperty(fc.array(round, { minLength: 1, maxLength: 8 }), rounds => check(driver, rounds)), runs(40))
   })
