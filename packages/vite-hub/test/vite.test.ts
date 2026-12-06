@@ -767,6 +767,7 @@ describe("vitehub", () => {
       "vite-hub/nitro-order/run",
       "vite-hub/database-owner",
       "vite-hub/definition-features-root",
+      "vite-hub/config-file",
     ])
 
     expect(pluginNames(vitehub({
@@ -849,6 +850,8 @@ describe("vitehub", () => {
       "vite-hub/nitro-order/run",
       "vite-hub/database-owner",
       "vite-hub/definition-features-root",
+      "vite-hub/config-file",
+      "vite-hub/config-file-loader",
     ])
     expect((vitehub({ host: "node" }).flat() as Plugin[]).filter(isIncludedNitroPlugin).map(plugin => plugin.name)).toContain("nitro:main")
     expect(pluginNames(vitehub({ host: "node", sandboxTask: false }))).not.toContain("@vite-hub/sandbox/task/vite")
@@ -909,7 +912,7 @@ describe("vitehub", () => {
       runtimeEnvImport: expect.stringMatching(/[\\/]env[\\/]dist[\\/]internal[\\/]server\.js$/),
       workflowDriver: undefined,
     })
-    expect(integrationMocks.hubChannels).toHaveBeenLastCalledWith(undefined)
+    expect(integrationMocks.hubChannels).toHaveBeenLastCalledWith(undefined, { databaseImport: "vite-hub/database" })
     expect(integrationMocks.hubKV).toHaveBeenCalledWith(undefined, { databaseImport: "@vite-hub/database/runtime/registry", hosting: "cloudflare-module" })
     expect(integrationMocks.hubKV).toHaveBeenLastCalledWith(undefined, { databaseImport: "@vite-hub/database/runtime/registry", hosting: "node-server" })
     expect(integrationMocks.hubSandboxTask).toHaveBeenLastCalledWith({

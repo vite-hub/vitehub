@@ -119,7 +119,9 @@ export const preferViteHubImports: DoctorRule = createRule({
       if (h3Imports.has(specifier)) {
         ctx.report(diagnostics.VHUB0036({
           why: `This app uses \`vite-hub\`, but imports the H3 server API from \`${specifier}\`. \`vite-hub/server\` re-exports the H3 API of Nitro 3, so the app does not install \`h3\` and keeps its imports when Nitro changes.`,
-          fix: `Import \`vite-hub/server\` instead of \`${specifier}\`.`,
+          fix: specifier === "h3"
+            ? "Check your imports against Nitro 3's H3 API and migrate any incompatible APIs before switching to `vite-hub/server`."
+            : "Import `vite-hub/server` instead of `nitro/h3`.",
         }), { range: ctx.range(node) })
         return
       }

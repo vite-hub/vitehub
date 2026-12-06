@@ -138,7 +138,7 @@ function helpOf(operation: AnyOperation, flags: readonly Flag[], transport: Oper
     "  --json         Print JSON.",
     ...(operation.kind === "destructive" ? ["  --yes          Run without asking. This operation changes or removes data."] : []),
     ...transport.flags.flatMap(flag => flag.help),
-    "  --timeout <ms> Wait this long for the answer. Default 30000.",
+    `  --timeout <ms> Wait this long for the answer. ${transport === appTransport && operationCliOptions(operation)?.longRunning ? "No default CLI deadline; transport and host limits still apply." : "Default 30000."}`,
     "  -h, --help     Show this help.",
     "",
   )
@@ -442,9 +442,10 @@ const appTransport: OperationTransport = {
     const { command, namespace } = operationCliPath(operation)
     return {
       async run(confirmed) {
-        const signal = AbortSignal.timeout(call.timeout ?? 30_000)
+        const skipDeadline = call.timeout === undefined && operationCliOptions(operation)?.longRunning === true
+        const signal = skipDeadline ? new AbortController().signal : AbortSignal.timeout(call.timeout ?? 30_000)
         const url = call.flags.url
-        const proxy = url ? await throughConsole(url, context, signal) : undefined
+        const proxy = url ? await throughConsole(url, context, skipDeadline ? AbortSignal.timeout(30_000) : signal) : undefined
         const rpcTarget = {
           ...(proxy ? { authorization: proxy.authorization } : {}),
           confirmed,
