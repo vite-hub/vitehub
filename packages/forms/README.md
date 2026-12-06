@@ -92,7 +92,7 @@ Nested objects, lists, unions, and non-object roots throw `FORMS_FIELD_NOT_DRAWA
 
 ## Database and store
 
-`@vite-hub/forms/database` exports the `vitehub_form_submissions` table as `formsSchema`, idempotent SQLite DDL as `formsTables`, and `createDrizzleFormsStore(db)`. The Vite plugin adds the table to the default Database only when a form stores submissions. Schema changes need no migration because `data`, `anchor`, and `user` store JSON.
+`@vite-hub/forms/database` exports the `vitehub_form_submissions` table as `formsSchema` (SQLite) and `formsPostgresSchema` (Postgres), idempotent DDL as `formsTables` and `formsPostgresTables`, and `createDrizzleFormsStore(db)`. The Vite plugin adds the table to the default Database only when a form stores submissions, and picks the SQLite or Postgres table from the dialect of the default Database. Schema changes need no migration because `data`, `anchor`, and `user` store JSON.
 
 Custom `FormsStore` implementations must:
 
