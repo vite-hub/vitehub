@@ -8,6 +8,7 @@
  * before `waitForEvent()` wait in an inbox. DevKit replays hook events in order, so each replay gives the same events to the
  * same waits. A wait starts its timeout sleep only when no matching event is in the inbox.
  */
+import { invariantError } from "@vite-hub/internal/invariant"
 import { createHook, getWorkflowMetadata, sleep } from "workflow"
 
 import { vercelEventToken } from "../integrations/vercel.ts"
@@ -44,7 +45,7 @@ const compiledSteps = new WeakMap<object, { captured: Record<string, unknown>, r
 /** Marks a `step.do()` callback that the build compiled into the `"use step"` function `run`. */
 export function compiledStep(run: VercelStepFunction, captured: Record<string, unknown>): (context: WorkflowStepContext) => Promise<unknown> {
   const callback = async () => {
-    throw new Error("[vitehub] A compiled step callback runs only through step.do().")
+    throw invariantError("a compiled step callback runs only through step.do()")
   }
   compiledSteps.set(callback, { captured, run })
   return callback
@@ -85,7 +86,7 @@ function createVercelStep(runId: string): WorkflowStep {
   const shared = createWorkflowStep({
     do: async (name, options) => {
       const step = compiled
-      if (!step) throw new Error(`[vitehub] step.do(${JSON.stringify(name)}) got a callback that the build did not compile. On Vercel, call step.do() in the body of run() and write the callback there.`)
+      if (!step) throw invariantError(`the Vercel build compiles the callback of step.do(${JSON.stringify(name)}) before run() calls it`)
       // SAFETY: The generated step function returns the result of the callback that the build compiled for this call.
       return await step.run({ captured: step.captured, name, options }) as never
     },

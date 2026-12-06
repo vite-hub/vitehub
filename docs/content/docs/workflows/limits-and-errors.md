@@ -10,18 +10,16 @@ icon: i-lucide-circle-alert
 
 The methods of `useWorkflow()` return these codes as `error.code` in `[error, data]`. They do not throw.
 
-| Code | When |
-| --- | --- |
-| `WORKFLOW_PAYLOAD_INVALID` | The `schema` rejected the payload. `error.data.issues` lists each `path` and `message`. |
-| `WORKFLOW_RUN_ID_INVALID` | The run id breaks the [id rule](/docs/workflows/server-api#set-the-run-id). |
-| `WORKFLOW_RUN_ID_UNSUPPORTED` | The host cannot set the run id. |
-| `WORKFLOW_START_DELAY_INVALID` | The `delay` of `start()` is not a duration or a valid `Date`. |
-| `RUNTIME_DURATION_INVALID` | A duration option is not a [duration](/docs/workflows/sleep-and-events#durations). |
-| `WORKFLOW_LIST_OPTIONS_INVALID` | `list()` got a `limit` outside 1 to 100, an unknown `status`, or a bad `cursor`. |
-| `WORKFLOW_OPERATION_UNSUPPORTED` | The host cannot run the method. Check [`capabilities`](/docs/workflows/server-api#check-capabilities) first. |
-| `WORKFLOW_EVENT_NOT_WAITING` | `sendEvent()` went to a run that already ended. |
-| `WORKFLOW_RUN_NOT_FOUND` | The host has no run with that id. |
-| `WORKFLOW_PROVIDER_OPERATION_FAILED` | The host failed the call. See [Host failures](#host-failures). |
+- `WORKFLOW_PAYLOAD_INVALID`: The `schema` rejected the payload. `error.data.issues` lists each `path` and `message`.
+- `WORKFLOW_RUN_ID_INVALID`: The run id breaks the [id rule](/docs/workflows/server-api#set-the-run-id).
+- `WORKFLOW_RUN_ID_UNSUPPORTED`: The host cannot set the run id.
+- `WORKFLOW_START_DELAY_INVALID`: The `delay` of `start()` is not a duration or a valid `Date`.
+- `RUNTIME_DURATION_INVALID`: A duration option is not a [duration](/docs/workflows/sleep-and-events#durations).
+- `WORKFLOW_LIST_OPTIONS_INVALID`: `list()` got a `limit` outside 1 to 100, an unknown `status`, or a bad `cursor`.
+- `WORKFLOW_OPERATION_UNSUPPORTED`: The host cannot run the method. Check [`capabilities`](/docs/workflows/server-api#check-capabilities) first.
+- `WORKFLOW_EVENT_NOT_WAITING`: `sendEvent()` went to a run that already ended.
+- `WORKFLOW_RUN_NOT_FOUND`: The host has no run with that id.
+- `WORKFLOW_PROVIDER_OPERATION_FAILED`: The host failed the call. See [Host failures](#host-failures).
 
 ```ts [server/api/imports.post.ts]
 import { defineEventHandler, readBody } from 'vite-hub/server'
@@ -54,12 +52,10 @@ When a start is `unknown` and you set the run `id`, read it with `get(id)`. Retr
 
 A run that fails has `error: { message, name?, code? }` in `get()`. It is safe to send as JSON.
 
-| Code | When |
-| --- | --- |
-| `WORKFLOW_STEP_TIMEOUT` | An attempt ran longer than the step `timeout`. The step retries. |
-| `WORKFLOW_SLEEP_DURATION_INVALID` | `step.sleep()`, `step.sleepUntil()`, or a `waitForEvent()` timeout got an invalid value. |
-| `WORKFLOW_STEP_INVALID` | `step.do()` has no name or no function. |
-| `WORKFLOW_STEP_OPTIONS_INVALID` | The options of `step.do()` have a wrong value or an unknown key. |
+- `WORKFLOW_STEP_TIMEOUT`: An attempt ran longer than the step `timeout`. The step retries.
+- `WORKFLOW_SLEEP_DURATION_INVALID`: `step.sleep()`, `step.sleepUntil()`, or a `waitForEvent()` timeout got an invalid value.
+- `WORKFLOW_STEP_INVALID`: `step.do()` has no name or no function.
+- `WORKFLOW_STEP_OPTIONS_INVALID`: The options of `step.do()` have a wrong value or an unknown key.
 
 A `NonRetryableError` fails the run at once. Any other error retries the step until `retries.limit`.
 
@@ -67,25 +63,23 @@ A `NonRetryableError` fails the run at once. Any other error retries the step un
 
 These throw at build time or when the server starts. They do not return in a tuple.
 
-| Code | When |
-| --- | --- |
-| `WORKFLOW_VERCEL_RUN_UNSUPPORTED` | The file breaks a [rule for code in `run`](/docs/workflows/steps#rules-for-code-in-run). The build checks it for every host. |
-| `WORKFLOW_C0015` | `defineWorkflow()` got a removed option, such as `handler`, or the `(name, handler)` form. |
-| `WORKFLOW_STEP_FILES_REMOVED` | A Workflow folder still has numbered step files. |
-| `WORKFLOW_CONCURRENCY_INVALID` | `concurrency` is not a whole number of 1 or more. |
-| `WORKFLOW_CONCURRENCY_VERCEL_UNSUPPORTED` | A Workflow sets `concurrency` on Vercel. |
-| `WORKFLOW_RENAMED_PROVIDER_KEY` | The config sets the old key instead of `driver`. |
-| `WORKFLOW_C0020` | The host has no default driver. Set `driver`. |
-| `WORKFLOW_R0006` | A Vercel build is missing `workflow` or `@workflow/builders`. |
-| `WORKFLOW_R0036` | A deployed Cloudflare Worker has no binding for the Workflow. |
-| `WORKFLOW_CONCURRENCY_BINDING_MISSING` | A Cloudflare Worker has no `VITEHUB_WORKFLOW_CONCURRENCY` binding. |
-| `WORKFLOW_DEFINITION_NOT_FOUND` | `useWorkflow()` got a name without a Workflow file. |
-| `WORKFLOW_DISABLED` | The config sets `workflow: false`. |
-| `WORKFLOW_OPENWORKFLOW_DATABASE_URL_IGNORED` | `DATABASE_URL` holds a Postgres URL that OpenWorkflow does not read. |
-| `WORKFLOW_OPENWORKFLOW_DATABASE_URL_MISSING` | The Postgres Default Database has no connection URL outside a request. |
-| `WORKFLOW_OPENWORKFLOW_SETUP_CONNECTION_UNAVAILABLE` | The database gave no second connection to set up the tables. The server tries again. |
-| `WORKFLOW_OPENWORKFLOW_SETUP_LOCK_TIMEOUT` | Another server held the setup lock too long. The server tries again. |
-| `WORKFLOW_AGENT_NOT_DISCOVERED` | An Agent turn needs an Agent in `server/agents/`. |
+- `WORKFLOW_VERCEL_RUN_UNSUPPORTED`: The file breaks a [rule for code in `run`](/docs/workflows/steps#rules-for-code-in-run). The build checks it for every host.
+- `WORKFLOW_C0015`: `defineWorkflow()` got a removed option, such as `handler`, or the `(name, handler)` form.
+- `WORKFLOW_STEP_FILES_REMOVED`: A Workflow folder still has numbered step files.
+- `WORKFLOW_CONCURRENCY_INVALID`: `concurrency` is not a whole number of 1 or more.
+- `WORKFLOW_CONCURRENCY_VERCEL_UNSUPPORTED`: A Workflow sets `concurrency` on Vercel.
+- `WORKFLOW_RENAMED_PROVIDER_KEY`: The config sets the old key instead of `driver`.
+- `WORKFLOW_C0020`: The host has no default driver. Set `driver`.
+- `WORKFLOW_R0006`: A Vercel build is missing `workflow` or `@workflow/builders`.
+- `WORKFLOW_R0036`: A deployed Cloudflare Worker has no binding for the Workflow.
+- `WORKFLOW_CONCURRENCY_BINDING_MISSING`: A Cloudflare Worker has no `VITEHUB_WORKFLOW_CONCURRENCY` binding.
+- `WORKFLOW_DEFINITION_NOT_FOUND`: `useWorkflow()` got a name without a Workflow file.
+- `WORKFLOW_DISABLED`: The config sets `workflow: false`.
+- `WORKFLOW_OPENWORKFLOW_DATABASE_URL_IGNORED`: `DATABASE_URL` holds a Postgres URL that OpenWorkflow does not read.
+- `WORKFLOW_OPENWORKFLOW_DATABASE_URL_MISSING`: The Postgres Default Database has no connection URL outside a request.
+- `WORKFLOW_OPENWORKFLOW_SETUP_CONNECTION_UNAVAILABLE`: The database gave no second connection to set up the tables. The server tries again.
+- `WORKFLOW_OPENWORKFLOW_SETUP_LOCK_TIMEOUT`: Another server held the setup lock too long. The server tries again.
+- `WORKFLOW_AGENT_NOT_DISCOVERED`: An Agent turn needs an Agent in `server/agents/`.
 
 The [diagnostics](/docs/workflows/diagnostics) have the cause and the fix of each code.
 

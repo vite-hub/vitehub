@@ -14,6 +14,10 @@ export const workflowErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Move the Agent to server/agents/, so that the build adds its Workflow to the registry that every OpenWorkflow worker loads. To run it without a Workflow, call runAgent().",
     },
     // Runtime errors.
+    WORKFLOW_LIST_OPTIONS_INVALID: {
+      why: ({ option, value }: { option: string, value: string }) => `[vitehub] \`list()\` does not accept \`${option}\` ${value}.`,
+      fix: "Pass `limit` as a whole number from 1 to 100, `status` as one of `queued`, `running`, `waiting`, `paused`, `completed`, `failed`, or `cancelled`, and `cursor` as the `cursor` that the previous `list()` returned.",
+    },
     WORKFLOW_PROVIDER_OPERATION_FAILED: {
       why: ({ operation, provider, reason }: WorkflowProviderFailure): string => `The ${provider} Workflow provider failed during ${operation}.${reason ? ` ${reason}` : ""}`,
       fix: ({ acknowledgement }: WorkflowProviderFailure): string => acknowledgement === "unknown"
@@ -24,10 +28,6 @@ export const workflowErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     WORKFLOW_RUN_ID_INVALID: {
       why: ({ id }: { id: string }) => `[vitehub] \`start()\` does not accept the run id ${JSON.stringify(id)}. A run id starts with a letter, a digit, or \`_\`, then uses only letters, digits, \`-\`, and \`_\`, up to 100 characters. Every host reads the same rule.`,
       fix: "Build the id from allowed characters only, for example `checkout-${orderId}` instead of `checkout:${orderId}`. Hash a long or free-form value first.",
-    },
-    WORKFLOW_LIST_OPTIONS_INVALID: {
-      why: ({ option, value }: { option: string, value: string }) => `[vitehub] \`list()\` does not accept \`${option}\` ${value}.`,
-      fix: "Pass `limit` as a whole number from 1 to 100, `status` as one of `queued`, `running`, `waiting`, `paused`, `completed`, `failed`, or `cancelled`, and `cursor` as the `cursor` that the previous `list()` returned.",
     },
     WORKFLOW_RUN_ID_UNSUPPORTED: {
       why: ({ provider }: { provider?: string }) => `The ${provider ?? "Workflow"} provider assigns its own run ID, so \`start()\` cannot use the \`id\` option.`,
@@ -74,6 +74,14 @@ export const workflowErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
 
     // Published numbered errors.
+    WORKFLOW_B0002: {
+      why: ({ root }: { root: string }) => `[vitehub] Cannot identify the owning Workflow build for ${JSON.stringify(root)} because its environment does not uniquely match a resolved configuration.`,
+      fix: "Use a separate Workflow plugin instance per build or preserve the resolved build options in each environment config.",
+    },
+    WORKFLOW_B0003: {
+      why: "[vitehub] Agent Workflows need the Agent package, and the project does not resolve `@vite-hub/agent`.",
+      fix: "Install `@vite-hub/agent`, or turn the Agent on with `vitehub({ agent: true })`.",
+    },
     WORKFLOW_C0001: {
       ...dynamicError,
       fix: "Set the `workflow` option that the message names to a non-empty string, or remove it.",
@@ -146,6 +154,15 @@ export const workflowErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ name }: { name: string }) => `[vitehub] The Workflow ${JSON.stringify(name)} sets \`concurrency\`. Vercel Workflow has no store that counts the runs of a Workflow on all instances, so ViteHub cannot keep the limit on Vercel.`,
       fix: "Run the Workflow on Cloudflare or OpenWorkflow to keep the limit. On Vercel, remove `concurrency` and limit the work inside the steps, for example with a Queue consumer that starts fewer runs.",
     },
+    WORKFLOW_EVENT_INVALID: {
+      why: ({ type }: { type: string }) => `[vitehub] \`sendEvent()\` needs an event with a \`type\` that is a non-empty string, but it got ${type}.`,
+      fix: "Pass `{ type, payload }` with the `type` that `step.waitForEvent()` waits for. Without a `type` option, a wait uses its step name as the type.",
+    },
+    WORKFLOW_EVENT_NOT_WAITING: {
+      why: ({ run }: { run: string }) => `[vitehub] The run ${JSON.stringify(run)} ended, so it cannot receive the event.`,
+      fix: "Send events only to a run that has not ended. Read the run with `get(id)` first when you do not know its status.",
+      data: ({ run }: { run: string }): { run: string } => ({ run }),
+    },
     WORKFLOW_OPENWORKFLOW_DATABASE_URL_IGNORED: {
       why: "DATABASE_URL contains a Postgres URL, but OpenWorkflow no longer selects storage from DATABASE_URL alone. Falling back to a local SQLite file would leave existing Postgres runs behind and stop sharing runs between servers.",
       fix: "Set OPENWORKFLOW_POSTGRES_URL or `workflow.postgres.url` to the same Postgres URL, or add a Postgres Default Database. To choose local storage intentionally, set `workflow.sqlite.path` or OPENWORKFLOW_SQLITE_PATH.",
@@ -161,6 +178,11 @@ export const workflowErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     WORKFLOW_OPENWORKFLOW_SETUP_LOCK_TIMEOUT: {
       why: ({ seconds }: { seconds: number }) => `Another server held the OpenWorkflow schema setup lock for ${seconds} seconds. This server did not start the schema setup.`,
       fix: "Check the server that holds the setup lock and let its migration finish. The worker retries automatically. If you start a worker yourself, retry after the lock is released.",
+    },
+    WORKFLOW_PAYLOAD_INVALID: {
+      why: ({ issues, name }: { issues: string, name: string }) => `[vitehub] The payload does not match the \`schema\` of the Workflow ${JSON.stringify(name)}: ${issues}`,
+      fix: "Pass a payload that the `schema` of the Workflow accepts. `error.data.issues` lists each problem with its path.",
+      data: ({ issues, name, paths }: { issues: string, name: string, paths: Array<{ message: string, path: string }> }) => ({ issues: paths, message: issues, name }),
     },
     WORKFLOW_PAYLOAD_JSON_INVALID: {
       why: "[vitehub] The request has the `application/json` content type, but its body is not valid JSON.",
@@ -258,44 +280,14 @@ export const workflowErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ binding, name }: { binding: string, name: string }) => `[vitehub] The Cloudflare Workflow ${JSON.stringify(name)} needs the binding ${JSON.stringify(binding)}, and the Worker has no binding of that name. ViteHub does not run the Workflow inline outside a development server, because an inline run is not durable.`,
       fix: "Deploy with the Wrangler config that the build writes, or add the Workflow binding to your own Wrangler config. Set `workflow.binding` when the binding has another name.",
     },
-    WORKFLOW_B0002: {
-      why: ({ root }: { root: string }) => `[vitehub] Cannot identify the owning Workflow build for ${JSON.stringify(root)} because its environment does not uniquely match a resolved configuration.`,
-      fix: "Use a separate Workflow plugin instance per build or preserve the resolved build options in each environment config.",
-    },
-    WORKFLOW_B0003: {
-      why: "[vitehub] Agent Workflows need the Agent package, and the project does not resolve `@vite-hub/agent`.",
-      fix: "Install `@vite-hub/agent`, or turn the Agent on with `vitehub({ agent: true })`.",
-    },
     WORKFLOW_RENAMED_PROVIDER_KEY: {
       why: ({ value }: { value: string }) => `\`workflow.provider\` is ${value}. ViteHub renamed this key to \`driver\`, and it does not read \`provider\`, so Workflow would not use the driver you chose.`,
       fix: ({ value }: { value: string }) => `Set \`workflow: { driver: ${value} }\`.`,
-    },
-    WORKFLOW_EVENT_INVALID: {
-      why: ({ type }: { type: string }) => `[vitehub] \`sendEvent()\` needs an event with a \`type\` that is a non-empty string, but it got ${type}.`,
-      fix: "Pass `{ type, payload }` with the `type` that `step.waitForEvent()` waits for. Without a `type` option, a wait uses its step name as the type.",
-    },
-    WORKFLOW_EVENT_NOT_WAITING: {
-      why: ({ run }: { run: string }) => `[vitehub] The run ${JSON.stringify(run)} ended, so it cannot receive the event.`,
-      fix: "Send events only to a run that has not ended. Read the run with `get(id)` first when you do not know its status.",
-      data: ({ run }: { run: string }): { run: string } => ({ run }),
-    },
-    WORKFLOW_PAYLOAD_INVALID: {
-      why: ({ issues, name }: { issues: string, name: string }) => `[vitehub] The payload does not match the \`schema\` of the Workflow ${JSON.stringify(name)}: ${issues}`,
-      fix: "Pass a payload that the `schema` of the Workflow accepts. `error.data.issues` lists each problem with its path.",
-      data: ({ issues, name, paths }: { issues: string, name: string, paths: Array<{ message: string, path: string }> }) => ({ issues: paths, message: issues, name }),
     },
     WORKFLOW_RUN_NOT_FOUND: {
       why: ({ run }: { run: string }) => `[vitehub] No run of this Workflow has the ID ${JSON.stringify(run)}.`,
       fix: "Pass the `id` that `start()` returned. An inline run lives in the memory of the process, so a restart of the server loses it.",
       data: ({ run }: { run: string }): { run: string } => ({ run }),
-    },
-    WORKFLOW_STEP_FILES_REMOVED: {
-      why: ({ files, name }: { files: string, name: string }) => `[vitehub] The Workflow folder ${JSON.stringify(name)} has numbered step files (${files}). ViteHub no longer runs step files.`,
-      fix: "Move the code of each numbered file into `step.do(name, fn)` in the `run` function of `server/workflows/<name>/index.ts` or `server/workflows/<name>.ts`, then delete the numbered files. For example `01.create-user.ts` becomes `await step.do(\"create user\", async () => createUser(event.payload))`.",
-    },
-    WORKFLOW_STEP_INVALID: {
-      why: ({ method, reason }: { method: string, reason: string }) => `[vitehub] \`step.${method}()\` ${reason}`,
-      fix: "Pass a non-empty step name first, such as `step.do(\"create user\", async () => { ... })`. `step.do()` takes the name, optional options, and a function.",
     },
     WORKFLOW_SLEEP_DURATION_INVALID: {
       why: ({ name, value }: { name: string, value: string }) => `[vitehub] The Workflow step ${JSON.stringify(name)} got the duration ${value}. \`step.sleep()\` and the \`timeout\` of \`step.waitForEvent()\` take a duration such as \`'30 seconds'\` or \`'1 day'\`, or a number of milliseconds that is 0 or more. \`step.sleepUntil()\` takes a valid \`Date\`.`,
@@ -304,6 +296,14 @@ export const workflowErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     WORKFLOW_START_DELAY_INVALID: {
       why: ({ delay }: { delay: string }) => `[vitehub] \`start()\` does not accept the delay ${JSON.stringify(delay)}. A delay is a duration such as \`"30m"\` or \`"3 days"\`, or a valid \`Date\`, that ends before the year 275760.`,
       fix: "Pass `{ delay: \"1h\" }`, `{ delay: \"3 days\" }`, or `{ delay: new Date(\"2026-12-01T09:00:00Z\") }`. For a month or a calendar time, pass a `Date`.",
+    },
+    WORKFLOW_STEP_FILES_REMOVED: {
+      why: ({ files, name }: { files: string, name: string }) => `[vitehub] The Workflow folder ${JSON.stringify(name)} has numbered step files (${files}). ViteHub no longer runs step files.`,
+      fix: "Move the code of each numbered file into `step.do(name, fn)` in the `run` function of `server/workflows/<name>/index.ts` or `server/workflows/<name>.ts`, then delete the numbered files. For example `01.create-user.ts` becomes `await step.do(\"create user\", async () => createUser(event.payload))`.",
+    },
+    WORKFLOW_STEP_INVALID: {
+      why: ({ method, reason }: { method: string, reason: string }) => `[vitehub] \`step.${method}()\` ${reason}`,
+      fix: "Pass a non-empty step name first, such as `step.do(\"create user\", async () => { ... })`. `step.do()` takes the name, optional options, and a function.",
     },
     WORKFLOW_STEP_OPTIONS_INVALID: {
       why: ({ option, step, value }: { option: string, step: string, value: string }) => `[vitehub] The Workflow step ${JSON.stringify(step)} sets \`${option}\` to ${value}. A step takes \`retries: { limit, delay, backoff }\` and \`timeout\`.`,
