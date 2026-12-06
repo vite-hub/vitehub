@@ -51,9 +51,6 @@ export const jobs: PrimitiveRow[] = [
     async probe({ fetch }) {
       await eventually(async () => await expectJson(await fetch("/api/primitives/daemon"), { state: "started" }))
     },
-    exempt: {
-      "cloudflare-build": "Daemon does not support Cloudflare builds. The Daemon package tests check the build diagnostic.",
-    },
   },
   {
     id: "queue",
