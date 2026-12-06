@@ -20,6 +20,7 @@ import type {
 } from "./types.ts"
 import { withChannelWebhookEvent } from "./internal/channel-webhook-events.ts"
 import { agentChannelDeliveryMode, channelHandlerTriggerName } from "./internal/channel-delivery-handlers.ts"
+import { runChannelHandler, withChatChannelHandlers } from "./internal/chat-channel-handlers.ts"
 import type { AgentChannelChatRouteBody } from "./server.ts"
 import { agentDiagnostics } from "./agent-diagnostics.ts"
 import type { ChannelAdapter, ChannelDefinition, ChannelEvent, ChannelHandler, WebhookChannelAdapter } from "@vite-hub/channels"
@@ -33,6 +34,7 @@ import { customTitleEffectChannels } from "./channels/message-delivery.ts"
 export { channelHasCustomTitleEffect, messageChannelSupportsTitleEffect } from "./channels/message-delivery.ts"
 export { channelAdapter, defineChannelTrigger } from "./channels/channel-adapter.ts"
 export type { AgentChannelOptions } from "./channels/channel-adapter.ts"
+export type { ChatMention } from "./internal/chat-channel-handlers.ts"
 export { githubPullRequestTrigger, pullRequest } from "./channels/github-options.ts"
 export type {
   ForgeChannelOptions,
@@ -248,12 +250,6 @@ interface ChannelWebhookTriggerInput {
   request?: { headers?: Record<string, string>, method?: string, url?: string }
 }
 
-function failedResultError(value: unknown): unknown {
-  if (!Array.isArray(value) || value.length !== 2 || value[1] !== undefined) return undefined
-  const error: unknown = value[0]
-  return error !== null && typeof error === "object" ? error : undefined
-}
-
 function channelHandlerTrigger<TRuntimeConfig extends AgentRuntimeConfig>(
   webhook: WebhookChannelAdapter["webhook"],
   handlers: Record<string, ChannelHandler>,
@@ -262,9 +258,7 @@ function channelHandlerTrigger<TRuntimeConfig extends AgentRuntimeConfig>(
   for (const [name, handler] of Object.entries(handlers)) {
     tasks[name] = {
       async run(context, { input }) {
-        const result = await handler(input.data as ChannelEvent, { channel: context.trigger.channelId })
-        const error = failedResultError(result)
-        if (error !== undefined) throw error
+        await runChannelHandler(handler, context.trigger.channelId, input.data as ChannelEvent)
       },
     }
   }
@@ -292,7 +286,8 @@ function channelHandlerTrigger<TRuntimeConfig extends AgentRuntimeConfig>(
 
 /**
  * Turns a Channel from `defineChannel()` in `vite-hub/channels` into the Agent Channel that the webhook route and the
- * Agent runtime use. Handlers in `on` become one trigger that receives the webhook; triggers keep their names.
+ * Agent runtime use. On a webhook adapter, handlers in `on` become one trigger that receives the webhook. On a chat
+ * adapter, the `mention` handler answers the messages to the bot instead of the Agent. Triggers keep their names.
  */
 export function agentChannelFromDefinition<TRuntimeConfig extends AgentRuntimeConfig>(definition: ChannelDefinition): AgentChannelDefinition<TRuntimeConfig> {
   const { adapter, on = {}, ...extensions } = definition
@@ -315,10 +310,8 @@ export function agentChannelFromDefinition<TRuntimeConfig extends AgentRuntimeCo
       ? adapter as AgentChannelDefinition<TRuntimeConfig>
       : channelAdapter(adapter.kind, { messages: false, webhooks: false })
   if (base !== adapter && adapter.send) Object.assign(base, { send: adapter.send.bind(adapter) })
-  if (Object.keys(handlers).length) {
-    if (!isWebhookAdapter(adapter)) {
-      throw agentDiagnostics.AGENT_CHANNEL_ON_ADAPTER_UNSUPPORTED({ kind: adapter.kind })
-    }
+  const chatHandlers = !isWebhookAdapter(adapter) && isAgentChannelAdapter(adapter) && Object.keys(handlers).length > 0
+  if (Object.keys(handlers).length && isWebhookAdapter(adapter)) {
     if (Object.hasOwn(triggers, handlerTriggerName)) {
       throw agentDiagnostics.AGENT_CHANNEL_ON_TRIGGER_NAME_TAKEN({ name: handlerTriggerName })
     }
@@ -329,12 +322,13 @@ export function agentChannelFromDefinition<TRuntimeConfig extends AgentRuntimeCo
     triggers[handlerTriggerName] = channelHandlerTrigger<TRuntimeConfig>(adapter.webhook, handlers)
   }
   const agentOptions = Object.fromEntries(Object.entries(extensions).filter(([, value]) => value !== undefined))
-  if (!Object.keys(triggers).length && !Object.keys(agentOptions).length) return base
+  if (!Object.keys(triggers).length && !Object.keys(agentOptions).length && !chatHandlers) return base
   const channel: AgentChannelDefinition<TRuntimeConfig> = {
     ...base,
     ...agentOptions,
     ...(Object.keys(triggers).length ? { triggers: { ...base.triggers, ...triggers } } : {}),
   }
+  if (chatHandlers) withChatChannelHandlers(channel, handlers)
   if (customTitleEffectChannels.has(base)) customTitleEffectChannels.add(channel)
   return channel
 }
