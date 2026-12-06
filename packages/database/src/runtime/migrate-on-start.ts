@@ -396,19 +396,35 @@ function isLocalClient(client: unknown) {
   return (isLibsqlClient(client) && client.protocol === "file") || (!isPostgresClient(client) && !isNodePostgresPool(client) && isPgliteClient(client))
 }
 
+function isPostgresServerClient(client: unknown) {
+  return isPostgresClient(client) || isNodePostgresPool(client)
+}
+
+export interface LocalMigrationOptions {
+  log?: (message: string) => void
+  /** Also migrate Postgres servers. Without it, only a SQLite file or PGlite migrates. */
+  postgresServers?: boolean
+}
+
 /**
  * Applies the pending migrations of `names` when the development server starts. It migrates only the databases on this
- * machine, a SQLite file or PGlite, and skips D1 over HTTP, remote libSQL, and Postgres servers. It copies no backup.
- * A failure, such as a migration that loses data, is logged, and the development server keeps running.
+ * machine, a SQLite file or PGlite, and skips D1 over HTTP and remote libSQL. It skips Postgres servers too, unless
+ * `postgresServers` is set, which an explicit `migrateOnStart` does. It copies no backup and refuses to migrate a
+ * Postgres server when a backup is requested. A failure is logged, and the development server keeps running.
  */
-export async function ensureLocalDatabaseMigrations(context: EnsureMigrationsContext, names: readonly string[], log: (message: string) => void = message => console.warn(message)): Promise<void> {
+export async function ensureLocalDatabaseMigrations(context: EnsureMigrationsContext, names: readonly string[], { log = message => console.warn(message), postgresServers = false }: LocalMigrationOptions = {}): Promise<void> {
   const warn = (problem: string, fix?: string) => log(`[vitehub] The development server did not apply the pending migrations: ${problem}\n${fix ?? "Run `vitehub database migrate` to apply them."}`)
   const warnError = (error: unknown) => {
+    if (databaseErrorDiagnostics.DATABASE_MIGRATION_BACKUP_UNSUPPORTED.is(error)) {
+      warn(`${error.code}: ${error.message}`, error.fix)
+      return
+    }
     const fix: unknown = Reflect.get(Object(error), "fix")
     warn(error instanceof Error ? error.message : String(error), typeof fix === "string" ? fix : undefined)
   }
   try {
-    const { allowDataLoss, databases, unsupported } = await context.load()
+    const { allowDataLoss, backup, databases, unsupported } = await context.load()
+    let includesPostgresServer = false
     const local = names.filter((name) => {
       if (!Object.hasOwn(context.databases, name) || !Object.hasOwn(databases, name)) return false
       const database = databases[name]!
@@ -417,14 +433,20 @@ export async function ensureLocalDatabaseMigrations(context: EnsureMigrationsCon
         return false
       }
       try {
-        return isLocalClient(Reflect.get(Object(context.databases[name]!.db), "$client"))
+        const entry: { db: unknown } = Reflect.get(context.databases, name)
+        const client = Reflect.get(Object(entry.db), "$client")
+        if (postgresServers && isPostgresServerClient(client)) {
+          includesPostgresServer = true
+          return true
+        }
+        return isLocalClient(client)
       }
       catch (error) {
         warnError(error)
         return false
       }
     })
-    if (local.length) await ensureDatabaseMigrations({ databases: context.databases, load: async () => ({ allowDataLoss, databases, unsupported }) }, local)
+    if (local.length) await ensureDatabaseMigrations({ databases: context.databases, load: async () => ({ allowDataLoss, backup: includesPostgresServer ? backup : undefined, databases, unsupported }) }, local)
   }
   catch (error) {
     warnError(error)

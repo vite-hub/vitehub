@@ -57,7 +57,7 @@ const memberColumns = { createdAt: member.createdAt, email: user.email, id: memb
 
 function memberRows() {
   return db().select(memberColumns).from(member).innerJoin(user, eq(user.id, member.userId))
-    .leftJoin(consoleMemberApps, and(eq(consoleMemberApps.teamId, member.organizationId), eq(consoleMemberApps.userId, member.userId)))
+    .leftJoin(consoleMemberApps, eq(consoleMemberApps.memberId, member.id))
 }
 
 async function findMember(teamId: string, id: string): Promise<ConsoleMemberEntry> {
@@ -159,9 +159,9 @@ export const membersHandlers: ConsoleOperationGroup<"invitations" | "members"> =
       const unknown = projectIds.filter(projectId => !known.has(projectId))
       if (unknown.length) throw problem(400, "CONSOLE_API_KEY_PROJECT_UNKNOWN", `The team has no project ${unknown.join(", ")}.`, "Use ids from list_apps.")
     }
-    if (projectIds !== undefined) await setMemberApps(db(), caller.teamId, target.userId, projectIds)
+    if (projectIds !== undefined) await setMemberApps(db(), id, projectIds)
     if (role !== undefined) await db().update(member).set({ role }).where(and(eq(member.organizationId, caller.teamId), eq(member.id, id)))
-    if (!isPlainMember(rolesOf(newRole))) await setMemberApps(db(), caller.teamId, target.userId, null)
+    if (!isPlainMember(rolesOf(newRole))) await setMemberApps(db(), id, null)
     return { member: await findMember(caller.teamId, id) }
   },
   "members.remove": async ({ id }, { identity, member: callerOf }) => {
@@ -173,7 +173,6 @@ export const membersHandlers: ConsoleOperationGroup<"invitations" | "members"> =
       throw problem(400, "CONSOLE_TEAM_OWNER_REQUIRED", "A team keeps one owner, so its last owner cannot be removed.", "Make another member an owner first.")
     }
     await db().delete(member).where(and(eq(member.organizationId, caller.teamId), eq(member.id, id)))
-    await setMemberApps(db(), caller.teamId, target.userId, null)
     await db().update(session).set({ activeOrganizationId: null }).where(and(eq(session.userId, target.userId), eq(session.activeOrganizationId, caller.teamId)))
     return { member: target, removed: id }
   },
@@ -249,7 +248,6 @@ export const membersHandlers: ConsoleOperationGroup<"invitations" | "members"> =
     if (total >= membershipLimit) throw problem(403, "CONSOLE_TEAM_FULL", `${found.team.name} has ${membershipLimit} members.`)
     await db().update(invitation).set({ status: "accepted" }).where(and(eq(invitation.id, id), eq(invitation.status, "pending")))
     const joined = { createdAt: new Date(), id: crypto.randomUUID(), organizationId: teamId, role: found.invitation.role ?? "member", userId }
-    await setMemberApps(db(), teamId, userId, null)
     await db().insert(member).values(joined)
     const [self] = await db().select({ email: user.email, name: user.name }).from(user).where(eq(user.id, userId)).limit(1)
     return {

@@ -13,7 +13,6 @@ import { authSqliteSchema } from "vite-hub/auth/schema"
 
 import { personalTeam } from "./accounts.ts"
 import { consoleApiKeys } from "./api-keys.ts"
-import { consoleMemberApps } from "./member-apps.ts"
 import { consoleProjects } from "./projects.ts"
 
 import type { ConsoleDatabase } from "./projects.ts"
@@ -128,7 +127,6 @@ export async function leaveConsoleTeam(db: TeamDatabase, teamId: string, userId:
       .where(and(eq(session.userId, userId), eq(session.activeOrganizationId, teamId), notExists(own))),
     db.select(teamFields).from(organization).where(eq(organization.id, teamId)).limit(1),
     own.limit(1),
-    db.delete(consoleMemberApps).where(and(eq(consoleMemberApps.teamId, teamId), eq(consoleMemberApps.userId, userId), notExists(own))),
   ])
   if (stillMember) {
     return { status: 409, code: "CONSOLE_TEAM_LAST_OWNER", message: "You are the last owner of this team, so you cannot leave it.", fix: "Make another member an owner first, or delete the team." }

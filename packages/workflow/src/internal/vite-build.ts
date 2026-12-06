@@ -1120,11 +1120,11 @@ export async function createCloudflareWorkflowNitroConfig(options: CloudflareWor
   await writeFile(middlewareFile, [
     'import { defineMiddleware } from "nitro"',
     'import { env, waitUntil } from "cloudflare:workers"',
-    `import { enterWorkflowRuntimeEvent } from ${JSON.stringify(workflowRuntimeModule("state"))}`,
+    `import { runWithWorkflowRuntimeEvent } from ${JSON.stringify(workflowRuntimeModule("state"))}`,
     '',
-    'export default defineMiddleware((event) => {',
+    'export default defineMiddleware((event, next) => {',
     '  Object.assign(event, { env, waitUntil })',
-    '  enterWorkflowRuntimeEvent(event)',
+    '  return runWithWorkflowRuntimeEvent(event, next)',
     '})',
     '',
   ].join("\n"), "utf8")

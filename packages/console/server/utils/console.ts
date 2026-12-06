@@ -68,7 +68,7 @@ export async function consoleTeamCaller(user: ConsoleCallerUser, teamId: string)
   const [membership] = teamId
     ? await db.select({ role: member.role, email: authUser.email, emailVerified: authUser.emailVerified, projectIds: consoleMemberApps.projectIds }).from(member)
       .innerJoin(authUser, eq(authUser.id, member.userId))
-      .leftJoin(consoleMemberApps, and(eq(consoleMemberApps.teamId, member.organizationId), eq(consoleMemberApps.userId, member.userId))).where(and(eq(member.organizationId, teamId), eq(member.userId, userId))).limit(1)
+      .leftJoin(consoleMemberApps, eq(consoleMemberApps.memberId, member.id)).where(and(eq(member.organizationId, teamId), eq(member.userId, userId))).limit(1)
     : []
   if (!membership) return consoleProblem(403, "CONSOLE_TEAM_REQUIRED", "Choose a team that you are a member of.")
   const projects = useConsoleProjects(teamId)

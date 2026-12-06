@@ -880,17 +880,7 @@
     },
     {
       "table": "console_member_apps",
-      "name": "team_id",
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "console_member_apps",
-      "name": "user_id",
+      "name": "member_id",
       "type": "text",
       "notNull": true,
       "autoincrement": false,
@@ -4388,26 +4378,11 @@
     },
     {
       "table": "console_member_apps",
-      "name": "fk_console_member_apps_team_id_organization_id_fk",
+      "name": "fk_console_member_apps_member_id_member_id_fk",
       "columns": [
-        "team_id"
+        "member_id"
       ],
-      "tableTo": "organization",
-      "columnsTo": [
-        "id"
-      ],
-      "onUpdate": "NO ACTION",
-      "onDelete": "CASCADE",
-      "nameExplicit": false,
-      "entityType": "fks"
-    },
-    {
-      "table": "console_member_apps",
-      "name": "fk_console_member_apps_user_id_user_id_fk",
-      "columns": [
-        "user_id"
-      ],
-      "tableTo": "user",
+      "tableTo": "member",
       "columnsTo": [
         "id"
       ],
@@ -4795,8 +4770,7 @@
       "table": "console_member_apps",
       "name": "console_member_apps_pk",
       "columns": [
-        "team_id",
-        "user_id"
+        "member_id"
       ],
       "nameExplicit": false,
       "entityType": "pks"

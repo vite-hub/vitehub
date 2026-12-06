@@ -5,7 +5,7 @@
  * A new app is not in any list, so a limited member does not see it until an owner or admin adds it.
  * This module does not check who may change a list; the `members.update` operation does.
  */
-import { and, eq, sql } from "drizzle-orm"
+import { and, eq, inArray, sql } from "drizzle-orm"
 import { primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core"
 import { authSqliteSchema } from "vite-hub/auth/schema"
 
@@ -16,10 +16,9 @@ const { member } = authSqliteSchema
 
 /** One row for each member of a team who reaches only some apps of the team. */
 export const consoleMemberApps = sqliteTable("console_member_apps", {
-  teamId: text("team_id").notNull().references(() => authSqliteSchema.organization.id, { onDelete: "cascade" }),
-  userId: text("user_id").notNull().references(() => authSqliteSchema.user.id, { onDelete: "cascade" }),
+  memberId: text("member_id").notNull().references(() => member.id, { onDelete: "cascade" }),
   projectIds: text("project_ids", { mode: "json" }).$type<string[]>().notNull(),
-}, table => [primaryKey({ columns: [table.teamId, table.userId] })])
+}, table => [primaryKey({ columns: [table.memberId] })])
 
 /** `true` when the roles are exactly `member`, the only roles that an app list limits. */
 export function isPlainMember(roles: readonly string[]): boolean {
@@ -40,33 +39,33 @@ export function bothProjectLists(first: readonly string[] | null, second: readon
 /** The app list of a person in a team: `null` for every app, also when they are no member. */
 export async function memberAppIds(db: ConsoleDatabase, teamId: string, userId: string): Promise<string[] | null> {
   const [row] = await db.select({ role: member.role, projectIds: consoleMemberApps.projectIds }).from(member)
-    .leftJoin(consoleMemberApps, and(eq(consoleMemberApps.teamId, member.organizationId), eq(consoleMemberApps.userId, member.userId)))
+    .leftJoin(consoleMemberApps, eq(consoleMemberApps.memberId, member.id))
     .where(and(eq(member.organizationId, teamId), eq(member.userId, userId))).limit(1)
   return row ? memberAppsFor(row.role.split(",").map(role => role.trim()), row.projectIds) : null
 }
 
 /** Store the app list of a person in a team. `null` removes the list, so the person reaches every app again. */
-export async function setMemberApps(db: ConsoleDatabase, teamId: string, userId: string, projectIds: readonly string[] | null): Promise<void> {
-  const owner = and(eq(consoleMemberApps.teamId, teamId), eq(consoleMemberApps.userId, userId))
+export async function setMemberApps(db: ConsoleDatabase, memberId: string, projectIds: readonly string[] | null): Promise<void> {
   if (!projectIds) {
-    await db.delete(consoleMemberApps).where(owner)
+    await db.delete(consoleMemberApps).where(eq(consoleMemberApps.memberId, memberId))
     return
   }
-  const values = { teamId, userId, projectIds: [...new Set(projectIds)] }
-  await db.insert(consoleMemberApps).values(values).onConflictDoUpdate({ target: [consoleMemberApps.teamId, consoleMemberApps.userId], set: { projectIds: values.projectIds } })
+  const values = { memberId, projectIds: [...new Set(projectIds)] }
+  await db.insert(consoleMemberApps).values(values).onConflictDoUpdate({ target: consoleMemberApps.memberId, set: { projectIds: values.projectIds } })
 }
 
 /** Take a project out of every app list of a team. A list that becomes empty stays, so its member reaches no app. */
 export async function removeMemberApp(db: ConsoleDatabase, teamId: string, projectId: string): Promise<void> {
   const listed = sql`exists (select 1 from json_each(${consoleMemberApps.projectIds}) where value = ${projectId})`
+  const members = db.select({ id: member.id }).from(member).where(eq(member.organizationId, teamId))
   await db.update(consoleMemberApps)
     .set({ projectIds: sql`(select json_group_array(value) from json_each(${consoleMemberApps.projectIds}) where value <> ${projectId})` })
-    .where(and(eq(consoleMemberApps.teamId, teamId), listed))
+    .where(and(inArray(consoleMemberApps.memberId, members), listed))
 }
 
 /** SQL that is true when the `member` row of the query may reach the project. */
 export function memberReaches(projectId: SQLWrapper | string): SQL {
-  const owner = sql`${consoleMemberApps.teamId} = ${member.organizationId} and ${consoleMemberApps.userId} = ${member.userId}`
+  const owner = eq(consoleMemberApps.memberId, member.id)
   return sql`(trim(${member.role}) <> 'member'
     or not exists (select 1 from ${consoleMemberApps} where ${owner})
     or exists (select 1 from ${consoleMemberApps}, json_each(${consoleMemberApps.projectIds}) where ${owner} and json_each.value = ${projectId}))`

@@ -41,6 +41,8 @@ vitehub members update <id> --project-ids <docs-app-id> --project-ids <shop-app-
 
 The app list sets which apps a member reaches. What the member can do in an app stays with the app's [`console.authorize`](/docs/console/access).
 
+Removing an app from the list stops the Console from issuing new [Site access tokens](/docs/console/site-access) for that app. The app can still accept an existing Site access cookie until it expires, up to 12 hours after the Console signed the token.
+
 ## Permission rules
 
 These are the rules of the Console team page.
