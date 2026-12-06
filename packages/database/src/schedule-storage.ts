@@ -1,3 +1,7 @@
+/*
+ * Resolves the Schedule storage for the active Database on each call.
+ * A Worker can use this adapter before the D1 binding becomes available.
+ */
 import { lookupDrizzleDatabase as lookup } from "./idempotency.ts"
 import { createDatabaseScheduleStorage } from "./runtime/schedule-storage.ts"
 
@@ -27,9 +31,10 @@ export function useScheduleStorage(options: UseScheduleStorageOptions = {}): Sch
   }
   return {
     delete: key => storage().delete(key),
-    get: <T>(key: string) => storage().get<T>(key),
+    get: key => storage().get(key),
     has: key => storage().has(key),
     keys: base => storage().keys(base),
     set: (key, value, setOptions) => storage().set(key, value, setOptions),
+    setMany: entries => storage().setMany(entries),
   }
 }

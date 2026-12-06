@@ -62,4 +62,32 @@ describe("Cloudflare cron runs in a Default Database", () => {
     expect(runs).toHaveLength(1)
     expect(runs[0]).toMatchObject({ status: "failed" })
   })
+
+  it("leaves D1 queries for handlers when two recurring schedules share a cold wake", async () => {
+    const cron = "0 6 * * *"
+    const scheduledTime = Date.UTC(2026, 6, 1, 6)
+    const handler = async () => "done"
+    const registry: ScheduleDefinitionRegistry = {
+      first: async () => ({ cron, handler }),
+      second: async () => ({ cron, handler }),
+    }
+    const options = { registry, run: executeStaticSchedule }
+    await executeCloudflareStaticSchedules({ cron, scheduledTime }, options)
+
+    let queries = 0
+    const db = drizzle(await worker.getD1Database("DB"))
+    resetScheduleRuntime()
+    const coldStorage = createDatabaseScheduleStorage({ all: async statement => { queries++; return await db.all(statement) } })
+    const restarted = createKVScheduleRunStore({ kvStore: coldStorage })
+    setScheduleRunStore(restarted)
+    await executeCloudflareStaticSchedules({ cron, scheduledTime: scheduledTime + 86_400_000 }, options)
+
+    expect(queries).toBeGreaterThan(0)
+    expect(queries).toBeLessThanOrEqual(42)
+    for (const scheduleId of ["first", "second"]) {
+      const runs = await restarted.listRuns({ scheduleId })
+      expect(runs.map(run => run.status)).toEqual(["succeeded", "succeeded"])
+      expect(await restarted.listAttempts(runs[0]!.id)).toMatchObject([{ status: "succeeded" }])
+    }
+  })
 })
