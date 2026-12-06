@@ -298,6 +298,11 @@
       "import": "./dist/runtime/page-account.js",
       "default": "./dist/runtime/page-account.js"
     },
+    "./runtime/page-actions": {
+      "types": "./dist/runtime/page-actions.d.ts",
+      "import": "./dist/runtime/page-actions.js",
+      "default": "./dist/runtime/page-actions.js"
+    },
     "./runtime/page-pill": {
       "types": "./dist/runtime/page-pill.d.ts",
       "import": "./dist/runtime/page-pill.js",

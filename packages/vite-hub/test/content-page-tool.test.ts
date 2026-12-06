@@ -26,13 +26,14 @@ function run(linked: boolean) {
     createWindow: vi.fn(),
     notice: vi.fn(),
     openTool: vi.fn(),
+    actions: vi.fn(),
     menu: vi.fn(),
     onOpen: vi.fn(),
     beforeExit: vi.fn(),
     exit: vi.fn(),
   }
   start(context, script)
-  return { bar: context.bar, tab, createTab }
+  return { actions: context.actions, bar: context.bar, tab, createTab }
 }
 
 afterEach(() => {
@@ -56,9 +57,9 @@ it("shows nothing on a page without marks that nobody opened for content", () =>
   expect(run(false).createTab).not.toHaveBeenCalled()
 })
 
-it("shows the Draft and Published switch, not the hint, on a marked page", () => {
+it("gives the pill the Draft action, not the hint, on a marked page", () => {
   page().body.insertAdjacentHTML("beforeend", "<h1 data-content-field=\"posts:hello#title\">Hello</h1>")
-  const { bar, createTab } = run(false)
-  expect([...bar.shadowRoot!.querySelectorAll("button")].map(button => button.textContent)).toEqual(["Draft", "Published"])
+  const { actions, createTab } = run(false)
+  expect(vi.mocked(actions).mock.calls[0]![0].map(action => action.label)).toEqual(["Draft"])
   expect(createTab).not.toHaveBeenCalled()
 })

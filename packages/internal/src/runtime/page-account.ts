@@ -136,6 +136,15 @@ function pageWithoutTools(): URL {
  * clears the `vitehub_session` marker and the `vitehub-tools` hint, so the page reloads without the pill.
  */
 export function mountViteHubPageAccount(options: ViteHubPageAccountOptions): ViteHubPageMenu {
+  const { update } = mountViteHubPageMenu(options)
+  return { update }
+}
+
+/**
+ * Draws the menu like `mountViteHubPageAccount`, and also gives its shadow root and its button, so another part of the
+ * pill, such as the Customize panel of the actions, opens next to the menu.
+ */
+export function mountViteHubPageMenu(options: ViteHubPageAccountOptions): ViteHubPageMenu & { shadow: ShadowRoot, button: HTMLButtonElement } {
   const { account, bar, pill = bar.parentElement, signal } = options
   const shadow = bar.attachShadow({ mode: "open" })
   signal.addEventListener("abort", installMotion(shadow, viteHubPillMotion), { once: true })
@@ -217,13 +226,15 @@ export function mountViteHubPageAccount(options: ViteHubPageAccountOptions): Vit
     button.toggleAttribute("data-on", groups.some(group => group.some(entry => entry.checked)))
   }
   draw()
-  wireMenu({ menu, button, pill, beforeOpen: draw, signal })
+  wireViteHubPageMenu({ menu, button, pill, beforeOpen: draw, signal })
   if (account && signOut) wireSignOut(account, signOut, signal)
   menu.addEventListener("beforetoggle", (event) => {
     open = (event as ToggleEvent).newState === "open"
     if (!open && redrawOnClose) draw()
   }, { signal })
   return {
+    shadow,
+    button,
     update: () => {
       if (open) redrawOnClose = true
       else draw()
@@ -256,7 +267,7 @@ export function viteHubPageExitMenu(options: { account: ViteHubPageAccount, butt
   button.setAttribute("aria-controls", menu.id)
   button.setAttribute("popovertarget", menu.id)
   const host = button.getRootNode()
-  wireMenu({ menu, button, pill: host instanceof ShadowRoot && host.host instanceof HTMLElement ? host.host : null, signal })
+  wireViteHubPageMenu({ menu, button, pill: host instanceof ShadowRoot && host.host instanceof HTMLElement ? host.host : null, signal })
   off.item.addEventListener("click", (event) => {
     menu.hidePopover()
     turnOff.press(event.detail === 0)
@@ -265,8 +276,13 @@ export function viteHubPageExitMenu(options: { account: ViteHubPageAccount, butt
   return [style, menu]
 }
 
-function wireMenu(options: { menu: HTMLElement, button: HTMLButtonElement, pill: HTMLElement | null, beforeOpen?: () => void, signal: AbortSignal }): void {
-  const { menu, button, pill, signal } = options
+/**
+ * Places `menu`, an auto popover, next to `button` on the pill's inner side, and closes it when the pill moves or folds.
+ * A menu (the default) also moves the focus with the arrow keys and closes on Tab. A panel with its own controls, such as
+ * Customize, sets `keys: false`.
+ */
+export function wireViteHubPageMenu(options: { menu: HTMLElement, button: HTMLButtonElement, pill: HTMLElement | null, beforeOpen?: () => void, keys?: boolean, signal: AbortSignal }): void {
+  const { menu, button, pill, signal, keys = true } = options
   const close = () => {
     if (button.getAttribute("aria-expanded") === "true") menu.hidePopover()
   }
@@ -335,7 +351,7 @@ function wireMenu(options: { menu: HTMLElement, button: HTMLButtonElement, pill:
     place(edge)
     clamp(edge)
   }, { signal })
-  menu.addEventListener("keydown", (event) => {
+  if (keys) menu.addEventListener("keydown", (event) => {
     const list = items()
     const at = list.findIndex(item => item === active())
     const next = event.key === "ArrowDown" ? at + 1 : event.key === "ArrowUp" ? at - 1 : event.key === "Home" ? 0 : event.key === "End" ? list.length - 1 : undefined
