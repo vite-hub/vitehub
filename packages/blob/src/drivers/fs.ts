@@ -113,17 +113,18 @@ function resolveBlobPath(root: string, pathname: string) {
   return path
 }
 
-async function assertNoSymlinkPath(root: string, path: string) {
+async function assertNoSymlinkPath(root: string, path: string): Promise<BigIntStats | undefined> {
   let current = root
+  let stats: BigIntStats | undefined
   const relativePath = relative(root, path)
   for (const component of ["", ...relativePath.split(sep).filter(Boolean)]) {
     current = resolve(current, component)
     try {
-      const stats = await lstat(current)
+      stats = await lstat(current, { bigint: true })
       if (stats.isSymbolicLink()) {
         throw blobErrorDiagnostics.BLOB_R0005({ message: `Blob pathname crosses a symbolic link: ${path}` })
       }
-      if (stats.isFile() && stats.nlink > 1) {
+      if (stats.isFile() && stats.nlink > 1n) {
         throw blobErrorDiagnostics.BLOB_R0005({ message: `Blob pathname crosses a hard link: ${path}` })
       }
     }
@@ -132,10 +133,12 @@ async function assertNoSymlinkPath(root: string, path: string) {
       throw error
     }
   }
+  return stats
 }
 
-function resolveMetaPath(root: string, pathname: string, directory = "blob-meta") {
-  return resolve(root, ".vitehub", directory, `${encodeMetaKey(normalizedPathname(root, pathname))}.json`)
+async function statFile(root: string, path: string): Promise<BigIntStats> {
+  const checked = await assertNoSymlinkPath(root, path)
+  return checked?.isFile() ? checked : await stat(path, { bigint: true })
 }
 
 function normalizedPathname(root: string, pathname: string) {
@@ -150,8 +153,7 @@ async function resolvePayload(root: string, pathname: string): Promise<{ path: s
   const path = resolveBlobPath(root, pathname)
   let stats: BigIntStats | undefined
   try {
-    await assertNoSymlinkPath(root, path)
-    stats = await stat(path, { bigint: true })
+    stats = await statFile(root, path)
   }
   catch (error) {
     if (isDirectoryError(error)) return null
@@ -159,9 +161,8 @@ async function resolvePayload(root: string, pathname: string): Promise<{ path: s
   }
   if (stats?.isFile()) return { path, stats }
   const folderObject = folderObjectPath(root, pathname)
-  await assertNoSymlinkPath(root, folderObject)
   try {
-    const folderStats = await stat(folderObject, { bigint: true })
+    const folderStats = await statFile(root, folderObject)
     return folderStats.isFile() ? { path: folderObject, stats: folderStats } : null
   }
   catch (error) {
@@ -200,12 +201,38 @@ function fileVersion(stats: BigIntStats) {
   return `${stats.dev}:${stats.ino}:${stats.size}:${stats.mtimeNs}:${stats.ctimeNs}`
 }
 
-function generationMetaPrefix(root: string, pathname: string) {
-  return `generation-${createHash("sha256").update(normalizedPathname(root, pathname)).digest("hex")}-`
+const sidecarLayoutMarker = "layout-v2"
+
+function sidecarFolderOf(root: string, hash: string) {
+  return resolve(root, ".vitehub", "blob-meta", hash.slice(0, 2), hash)
 }
 
-function generationMetaPath(root: string, pathname: string, stats: BigIntStats) {
-  return resolve(root, ".vitehub", "blob-meta", `${generationMetaPrefix(root, pathname)}${stats.dev}-${stats.ino}-${stats.birthtimeNs}.json`)
+function sidecarFolder(root: string, pathname: string) {
+  return sidecarFolderOf(root, createHash("sha256").update(normalizedPathname(root, pathname)).digest("hex"))
+}
+
+function generationName(stats: BigIntStats) {
+  return `generation-${stats.dev}-${stats.ino}-${stats.birthtimeNs}.json`
+}
+
+interface Sidecars {
+  folder: string
+  names: Set<string>
+}
+
+async function readSidecars(root: string, pathname: string): Promise<Sidecars> {
+  const folder = sidecarFolder(root, pathname)
+  await assertNoSymlinkPath(root, folder)
+  const entries = await readdir(folder, { withFileTypes: true }).catch((error: unknown) => {
+    if (isNotFound(error)) return []
+    throw error
+  })
+  return { folder, names: new Set(entries.flatMap(entry => entry.isFile() ? [entry.name] : [])) }
+}
+
+async function readSidecar(sidecars: Sidecars, name: string): Promise<string | undefined> {
+  if (!sidecars.names.has(name)) return
+  return await readFile(resolve(sidecars.folder, name), "utf8").catch(ignoreNotFound)
 }
 
 function sha256(bytes: Uint8Array) {
@@ -229,43 +256,17 @@ function singleMetadata(candidates: FsBlobMetadata[]): FsBlobMetadata | undefine
   return { contentType: first.contentType, customMetadata: first.customMetadata }
 }
 
-type SidecarIndex = () => Promise<Map<string, string[]>>
-
-function sidecarIndex(root: string): SidecarIndex {
-  let index: Promise<Map<string, string[]>> | undefined
-  return () => index ??= (async () => {
-    const directory = resolve(root, ".vitehub", "blob-meta")
-    const groups = new Map<string, string[]>()
-    let names: string[]
-    try {
-      await assertNoSymlinkPath(root, directory)
-      names = await readdir(directory)
-    }
-    catch (error) {
-      if (isNotFound(error) || isDirectoryError(error)) return groups
-      throw error
-    }
-    for (const name of names) {
-      const prefix = /^generation-[\da-f]{64}-/.exec(name)?.[0]
-      if (!prefix || !name.endsWith(".json")) continue
-      groups.set(prefix, [...groups.get(prefix) ?? [], name])
-    }
-    return groups
-  })()
-}
-
-async function readCopiedMetadata(root: string, pathname: string, path: string, stats: BigIntStats, contentHash: () => Promise<string>, sidecars: SidecarIndex): Promise<FsBlobMetadata | undefined> {
-  const directory = resolve(root, ".vitehub", "blob-meta")
-  const names = (await sidecars()).get(generationMetaPrefix(root, pathname)) ?? []
+async function readCopiedMetadata(root: string, path: string, stats: BigIntStats, contentHash: () => Promise<string>, sidecars: Sidecars): Promise<FsBlobMetadata | undefined> {
+  const names = [...sidecars.names].filter(name => name.startsWith("generation-") && name.endsWith(".json"))
   const candidates = (await Promise.all(names.map(async (name) => {
-    const path = resolve(directory, name)
-    await assertNoSymlinkPath(root, path)
+    const text = await readSidecar(sidecars, name)
+    if (text === undefined) return
     try {
-      const result = safeParse(fsBlobGenerationSchema, JSON.parse(await readFile(path, "utf8")))
+      const result = safeParse(fsBlobGenerationSchema, JSON.parse(text))
       return result.success ? result.output : undefined
     }
     catch (error) {
-      if (isNotFound(error) || error instanceof SyntaxError) return
+      if (error instanceof SyntaxError) return
       throw error
     }
   }))).filter(candidate => candidate?.contentHash !== undefined && candidate.size === Number(stats.size))
@@ -276,38 +277,26 @@ async function readCopiedMetadata(root: string, pathname: string, path: string, 
   const metadata = singleMetadata(matches) ?? singleMetadata(matches.filter(candidate => candidate.mtimeNs === mtimeNs))
   if (!metadata) return
   if (fileVersion(stats) === fileVersion(await stat(path, { bigint: true }))) {
-    await writeAtomic(root, generationMetaPath(root, pathname, stats), JSON.stringify({ ...metadata, contentHash: hash, mtimeNs, size: Number(stats.size) })).catch((error) => {
+    await writeAtomic(root, resolve(sidecars.folder, generationName(stats)), JSON.stringify({ ...metadata, contentHash: hash, mtimeNs, size: Number(stats.size) })).catch((error) => {
       logFsFailure("fs-metadata-rekey", "Blob filesystem metadata re-key failed", error, () => console.error("[vitehub/blob] Filesystem metadata re-key failed", error))
     })
   }
   return metadata
 }
 
-async function readMetadata(root: string, pathname: string, path: string, stats: BigIntStats, contentHash: () => Promise<string>, sidecars = sidecarIndex(root)): Promise<FsBlobMetadata> {
-  const generation = generationMetaPath(root, pathname, stats)
-  await assertNoSymlinkPath(root, generation)
-  try {
-    const sidecar: unknown = JSON.parse(await readFile(generation, "utf8"))
+async function readMetadata(root: string, path: string, stats: BigIntStats, contentHash: () => Promise<string>, sidecars: Sidecars): Promise<FsBlobMetadata> {
+  const generation = await readSidecar(sidecars, generationName(stats))
+  if (generation !== undefined) {
+    const sidecar: unknown = JSON.parse(generation)
     const recorded = parse(fsBlobGenerationSchema, sidecar)
     if (recorded.contentHash === undefined || (recorded.size === Number(stats.size) && recorded.contentHash === await contentHash())) {
       return parse(fsBlobMetadataSchema, sidecar)
     }
   }
-  catch (error) {
-    if (!isNotFound(error)) throw error
-  }
-  const copied = await readCopiedMetadata(root, pathname, path, stats, contentHash, sidecars)
+  const copied = await readCopiedMetadata(root, path, stats, contentHash, sidecars)
   if (copied) return copied
-  try {
-    const metaPath = resolveMetaPath(root, pathname)
-    await assertNoSymlinkPath(root, metaPath)
-    const metadata: unknown = JSON.parse(await readFile(metaPath, "utf8"))
-    return parse(fsBlobMetadataSchema, metadata)
-  }
-  catch (error) {
-    if (isNotFound(error)) return {}
-    throw error
-  }
+  const legacy = await readSidecar(sidecars, "meta.json")
+  return legacy === undefined ? {} : parse(fsBlobMetadataSchema, JSON.parse(legacy))
 }
 
 type AtomicContent = Uint8Array | string | ((temporary: string) => Promise<void>)
@@ -369,37 +358,84 @@ async function ensureFolders(root: string, dir: string) {
 }
 
 async function removeMetadata(root: string, pathname: string, generation?: BigIntStats) {
-  if (generation) {
-    const path = generationMetaPath(root, pathname, generation)
-    await assertNoSymlinkPath(root, path)
-    await rm(path, { force: true })
-  }
-  for (const directory of ["blob-meta", "blob-hashes"]) {
-    const path = resolveMetaPath(root, pathname, directory)
-    await assertNoSymlinkPath(root, path)
-    await rm(path, { force: true })
+  const folder = sidecarFolder(root, pathname)
+  await assertNoSymlinkPath(root, folder)
+  for (const name of [...generation ? [generationName(generation)] : [], "meta.json", "hash.json"]) {
+    await rm(resolve(folder, name), { force: true })
   }
 }
 
-async function readHash(root: string, pathname: string) {
-  const path = resolveMetaPath(root, pathname, "blob-hashes")
-  await assertNoSymlinkPath(root, path)
+async function readHash(sidecars: Sidecars) {
+  const text = await readSidecar(sidecars, "hash.json")
+  if (text === undefined) return
   try {
-    const value: unknown = JSON.parse(await readFile(path, "utf8"))
-    const result = safeParse(fsBlobHashSchema, value)
+    const result = safeParse(fsBlobHashSchema, JSON.parse(text))
     return result.success ? result.output : undefined
   }
   catch (error) {
-    if (isNotFound(error) || error instanceof SyntaxError) return
+    if (error instanceof SyntaxError) return
     throw error
   }
 }
 
 async function writeHash(root: string, pathname: string, hash: { contentHash: string, fileVersion: string }) {
-  const path = resolveMetaPath(root, pathname, "blob-hashes")
+  const path = resolve(sidecarFolder(root, pathname), "hash.json")
   await assertNoSymlinkPath(root, path)
   await mkdir(dirname(path), { recursive: true })
   await writeAtomic(root, path, JSON.stringify(hash))
+}
+
+const legacyGeneration = /^generation-([\da-f]{64})-(.+\.json)$/
+const legacyLongKey = /^sha256\.([\da-f]{64})\.json$/
+const legacyKey = /^([\w-]+)\.json$/
+
+function legacySidecarTarget(root: string, name: string): string | undefined {
+  const generation = legacyGeneration.exec(name)
+  if (generation) return resolve(sidecarFolderOf(root, generation[1]!), `generation-${generation[2]}`)
+  const long = legacyLongKey.exec(name)?.[1]
+  if (long) return resolve(sidecarFolderOf(root, long), "meta.json")
+  const key = legacyKey.exec(name)?.[1]
+  if (!key) return
+  const pathname = Buffer.from(key, "base64url").toString("utf8")
+  if (Buffer.from(pathname).toString("base64url") !== key) return
+  return resolve(sidecarFolderOf(root, createHash("sha256").update(pathname).digest("hex")), "meta.json")
+}
+
+async function moveFlatSidecarsByAtomicRename(root: string) {
+  const directory = resolve(root, ".vitehub", "blob-meta")
+  const marker = resolve(directory, sidecarLayoutMarker)
+  await assertNoSymlinkPath(root, marker)
+  if (await stat(marker).catch(ignoreNotFound)) return
+  const names = await readdir(directory).catch(ignoreNotFound)
+  const oldHashCache = resolve(root, ".vitehub", "blob-hashes")
+  if (!names && !await assertNoSymlinkPath(root, oldHashCache)) return
+  const moves = (names ?? []).flatMap((name) => {
+    const target = legacySidecarTarget(root, name)
+    return target ? [[resolve(directory, name), target] as const] : []
+  })
+  for (let offset = 0; offset < moves.length; offset += 64) {
+    await Promise.all(moves.slice(offset, offset + 64).map(async ([from, to]) => {
+      await mkdir(dirname(to), { recursive: true })
+      await rename(from, to).catch(ignoreNotFound)
+    }))
+  }
+  await rm(oldHashCache, { force: true, recursive: true })
+  await mkdir(directory, { recursive: true })
+  await writeFile(marker, "")
+}
+
+const migrations = new Map<string, Promise<void>>()
+
+function migrateSidecarsOnce(root: string): Promise<void> {
+  let migration = migrations.get(root)
+  if (!migration) {
+    migration = moveFlatSidecarsByAtomicRename(root).catch((error: unknown) => {
+      migrations.delete(root)
+      throw error
+    })
+    migrations.set(root, migration)
+  }
+  return migration
 }
 
 function toBlobObject(entry: FsBlobEntry): BlobObject {
@@ -414,14 +450,15 @@ function toBlobObject(entry: FsBlobEntry): BlobObject {
   }
 }
 
-async function readEntry(root: string, pathname: string, sidecars = sidecarIndex(root)): Promise<FsBlobEntry | null> {
+async function readEntry(root: string, pathname: string): Promise<FsBlobEntry | null> {
   try {
     for (let attempt = 0; attempt < 3; attempt++) {
       const payload = await resolvePayload(root, pathname)
       if (!payload) return null
       const { path, stats } = payload
       const version = fileVersion(stats)
-      const cached = await readHash(root, pathname)
+      const sidecars = await readSidecars(root, pathname)
+      const cached = await readHash(sidecars)
       let contentHash = cached?.fileVersion === version ? cached.contentHash : undefined
       if (!contentHash) {
         const bytes = await readFile(path).catch(ignoreNotFound)
@@ -432,7 +469,7 @@ async function readEntry(root: string, pathname: string, sidecars = sidecarIndex
         })
       }
       const hash = contentHash
-      const meta = await readMetadata(root, pathname, path, stats, async () => hash, sidecars)
+      const meta = await readMetadata(root, path, stats, async () => hash, sidecars)
       if (version !== await currentVersion(path)) continue
       return {
         contentHash,
@@ -515,27 +552,37 @@ async function* walkKeys(root: string, scope: ListScope, dir = root, dirKey = ""
     if (child.key < scope.after && !scope.after.startsWith(child.key)) continue
     const path = resolve(dir, child.name)
     if (scope.folded && belowPrefix) {
-      if (await containsFile(root, path, child.key, scope.hasFolderObject)) yield { folder: true, key: child.key }
+      if (await containsFileStoppingAtFirst(root, path, child.key, scope.hasFolderObject)) yield { folder: true, key: child.key }
       continue
     }
     yield* walkKeys(root, scope, path, child.key)
   }
 }
 
-async function containsFile(root: string, dir: string, dirKey: string, hasFolderObject: ListScope["hasFolderObject"]): Promise<boolean> {
-  const entries = await readDirectory(root, dir)
-  if (entries.some(entry => entry.isFile())) return true
-  for (const entry of entries) {
-    if (!entry.isDirectory()) continue
-    const key = `${dirKey}${entry.name}`
-    if (await hasFolderObject(key) || await containsFile(root, resolve(dir, entry.name), `${key}/`, hasFolderObject)) return true
+async function containsFileStoppingAtFirst(root: string, dir: string, dirKey: string, hasFolderObject: ListScope["hasFolderObject"]): Promise<boolean> {
+  await assertNoSymlinkPath(root, dir)
+  const folder = await opendir(dir).catch((error: unknown) => {
+    if (isNotFound(error) || isDirectoryError(error)) return
+    throw error
+  })
+  if (!folder) {
+    await readDirectory(root, dir)
+    return false
+  }
+  const directories: string[] = []
+  for await (const entry of folder) {
+    if (entry.isFile()) return true
+    if (entry.isDirectory()) directories.push(entry.name)
+  }
+  for (const name of directories) {
+    const key = `${dirKey}${name}`
+    if (await hasFolderObject(key) || await containsFileStoppingAtFirst(root, resolve(dir, name), `${key}/`, hasFolderObject)) return true
   }
   return false
 }
 
 async function listEntries(root: string, paths: string[]) {
-  const sidecars = sidecarIndex(root)
-  const entries = await Promise.all(paths.map(path => readEntry(root, path, sidecars)))
+  const entries = await Promise.all(paths.map(path => readEntry(root, path)))
   return entries.filter((entry): entry is FsBlobEntry => Boolean(entry))
 }
 
@@ -571,11 +618,12 @@ const writes = new Map<string, Promise<unknown>>()
 
 export function createDriver(options: ResolvedFsBlobStoreConfig): BlobDriverAdapter<ResolvedFsBlobStoreConfig> {
   const root = resolveRoot(options)
+  const ready = () => migrateSidecarsOnce(root)
 
   async function publish(pathname: string, write: (temporary: string) => Promise<string>, metadata: FsBlobMetadata) {
     const path = resolveBlobPath(root, pathname)
     await assertNoSymlinkPath(root, path)
-    await assertNoSymlinkPath(root, resolveMetaPath(root, pathname))
+    await assertNoSymlinkPath(root, sidecarFolder(root, pathname))
     await ensureFolders(root, dirname(path))
     let contentHash = ""
     let written: BigIntStats | undefined
@@ -584,7 +632,7 @@ export function createDriver(options: ResolvedFsBlobStoreConfig): BlobDriverAdap
       contentHash = await write(temporary)
     }, async (temporary) => {
       const stats = written = await stat(temporary, { bigint: true })
-      const metadataPath = generationMetaPath(root, pathname, stats)
+      const metadataPath = resolve(sidecarFolder(root, pathname), generationName(stats))
       await assertNoSymlinkPath(root, metadataPath)
       await mkdir(dirname(metadataPath), { recursive: true })
       await mkdir(dirname(folderObjectPath(root, pathname)), { recursive: true })
@@ -616,6 +664,7 @@ export function createDriver(options: ResolvedFsBlobStoreConfig): BlobDriverAdap
         await rm(dir, { force: true, recursive: true })
       },
       complete: parts => oneWriteAtATime(state.pathname, async () => {
+        await ready()
         await assertNoSymlinkPath(root, dir)
         const ordered = [...parts].sort((left, right) => left.partNumber - right.partNumber)
         const object = await publish(state.pathname, async (temporary) => {
@@ -670,8 +719,9 @@ export function createDriver(options: ResolvedFsBlobStoreConfig): BlobDriverAdap
   }
 
   async function put(pathname: string, body: BlobPutBody, putOptions: BlobPutOptions) {
+    await ready()
     await assertNoSymlinkPath(root, resolveBlobPath(root, pathname))
-    await assertNoSymlinkPath(root, resolveMetaPath(root, pathname))
+    await assertNoSymlinkPath(root, sidecarFolder(root, pathname))
     const bytes = await bodyToBytes(body)
     return await publish(pathname, async (temporary) => {
       await writeFile(temporary, bytes, { flag: "wx" })
@@ -734,6 +784,7 @@ export function createDriver(options: ResolvedFsBlobStoreConfig): BlobDriverAdap
       return multipartUpload(uploadId, state)
     },
     async delete(pathnames) {
+      await ready()
       async function unpublish(pathname: string, path: string): Promise<boolean> {
         await assertNoSymlinkPath(root, path)
         const generation = await stat(path, { bigint: true }).catch((error) => {
@@ -766,6 +817,7 @@ export function createDriver(options: ResolvedFsBlobStoreConfig): BlobDriverAdap
       })))
     },
     async get(pathname) {
+      await ready()
       try {
         for (let attempt = 0; attempt < 3; attempt++) {
           const payload = await resolvePayload(root, pathname)
@@ -774,7 +826,7 @@ export function createDriver(options: ResolvedFsBlobStoreConfig): BlobDriverAdap
           const bytes = await readFile(path).catch(ignoreNotFound)
           if (!bytes) continue
           let hash: string | undefined
-          const meta = await readMetadata(root, pathname, path, before, async () => hash ??= sha256(bytes))
+          const meta = await readMetadata(root, path, before, async () => hash ??= sha256(bytes), await readSidecars(root, pathname))
           if (fileVersion(before) !== await currentVersion(path)) continue
           return new Blob([bytes], { type: meta.contentType || "" })
         }
@@ -798,11 +850,13 @@ export function createDriver(options: ResolvedFsBlobStoreConfig): BlobDriverAdap
       }
     },
     async head(pathname) {
+      await ready()
       const entry = await readEntry(root, pathname)
       return entry ? toBlobObject(entry) : null
     },
     async list(options: BlobListOptions = {}): Promise<BlobListResult> {
       const after = decodeCursor(options.cursor)
+      await ready()
       try {
         return await listKeys(root, options, after)
       }
@@ -818,11 +872,13 @@ export function createDriver(options: ResolvedFsBlobStoreConfig): BlobDriverAdap
     },
     put: (pathname, body, putOptions = {}) => oneWriteAtATime(pathname, () => put(pathname, body, putOptions)),
     putIf: (pathname, body, putOptions, condition) => oneWriteAtATime(pathname, async () => {
+      await ready()
       const current = await readEntry(root, pathname)
       const holds = condition.type === "create" ? !current : current?.contentHash === bareETag(condition.etag)
       return holds ? await put(pathname, body, putOptions) : null
     }),
     copy: (from, to) => oneWriteAtATime(to, async () => {
+      await ready()
       const source = await readEntry(root, from)
       const sourcePath = source && (await resolvePayload(root, from))?.path
       if (!source || !sourcePath) return null
