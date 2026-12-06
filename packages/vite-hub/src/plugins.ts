@@ -12,7 +12,7 @@ import { defaultServerConditions, loadEnv } from "vite"
 
 import type { HubCommentsOptions } from "@vite-hub/comments/vite"
 import { describeServerEnv } from "@vite-hub/env/server"
-import { deploymentServerEnvRegistry, hubEnv } from "@vite-hub/env/vite"
+import { buildEnvVariableNames, deploymentServerEnvRegistry, hubEnv } from "@vite-hub/env/vite"
 import { hubBundle } from "@vite-hub/bundle/vite"
 import { hubSource } from "@vite-hub/source/vite"
 import { parsePublicOrigin } from "@vite-hub/runtime/internal/public-url"
@@ -501,7 +501,9 @@ export interface ViteHubNodeOptions {
   eventLoopWarning?: false | EventLoopWarningOptions
   /**
    * The production build starts the server through `index.mjs`, which turns on the Node compile cache in
-   * `.output/server/.compile-cache` before it imports the server, so the first response after a start is faster.
+   * `.output/server/.compile-cache` before it imports the server and writes the cache to disk once the import ends. A
+   * restart that keeps the folder, such as a restart of the same container or a start on a host, compiles less code.
+   * A new container from a Docker image starts with an empty cache, because the image does not hold the folder's files.
    * `false` writes no entry, and Nitro's own `index.mjs` starts the server. The server starts when the folder
    * cannot be written. `NODE_DISABLE_COMPILE_CACHE=1` turns the cache off at run time. Default: on.
    */
@@ -1956,6 +1958,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
   if (options.daemon) {
     plugins.push(requireOptionalOwner(ownerModules.daemonVite, "daemon").hubDaemon({
       database: Boolean(options.database),
+      vercelBuildArgs: () => buildEnvVariableNames(options.env || undefined),
       imports: {
         runtime: "vite-hub/daemon/runtime",
         operations: "vite-hub/daemon/operations",

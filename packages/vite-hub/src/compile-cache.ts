@@ -6,10 +6,11 @@ import { normalizeNitroPreset } from "@vite-hub/internal/deployment"
 const serverFile = "server.mjs"
 
 const entry = [
-  "import { enableCompileCache } from \"node:module\"",
+  "import { enableCompileCache, flushCompileCache } from \"node:module\"",
   "import { fileURLToPath } from \"node:url\"",
   "enableCompileCache(fileURLToPath(new URL(\"./.compile-cache\", import.meta.url)))",
   `const server = await import("./${serverFile}")`,
+  "flushCompileCache()",
   "export default server.default",
   "",
 ].join("\n")

@@ -313,7 +313,7 @@ export default defineDaemon({
       dev: native("process", "process", "The dev server runs each Daemon and restarts it when a file changes.", "single-host"),
       netlify: unsupported("The build fails with `DAEMON_HOST_UNSUPPORTED`."),
       node: native("process", "process", "A Nitro plugin runs each Daemon on one server. With a Default Database, servers share the Lease `daemon:<name>` in `vitehub_leases`, so one server runs it and another takes over within about 30 s. Without one, run one server. `DAEMONS=false` keeps a server from running Daemons."),
-      vercel: unsupported("ViteHub does not write Daemon output for Vercel yet. The build fails with `DAEMON_HOST_NOT_YET`."),
+      vercel: native("vercel-daemon", "Vercel Daemon", "A Vercel Daemon runs each Daemon in its own container on production deployments. `vitehub prepare` writes the `daemons` of `vercel.json` and `Dockerfile.vitehub`. A Database is required. Preview deployments run no Daemon."),
     },
     id: "daemon",
     packages: ["@vite-hub/daemon"],
