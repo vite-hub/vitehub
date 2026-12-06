@@ -17,7 +17,7 @@ const policy = { limit: 2, window: "1m" } as const
 
 describe.each([
   ["libSQL", () => drizzleLibsql({ client: createClient({ url: ":memory:" }) }) as unknown as IdempotencyDatabase],
-  ["PGlite", () => drizzlePglite(new PGlite()) as unknown as IdempotencyDatabase],
+  ["PGlite", () => drizzlePglite({ client: new PGlite() }) as unknown as IdempotencyDatabase],
 ])("Database rate limit on %s", (_name, create) => {
   it("shares one budget between counters that have their own memory", async () => {
     const db = create()
