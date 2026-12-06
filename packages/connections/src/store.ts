@@ -82,7 +82,11 @@ const identifier = v.pipe(v.string(), v.minLength(1), v.maxLength(512))
 const chatgptStateSchema = v.object({ clientId: v.string(), expiresAt: v.optional(v.number()) })
 const chatgptAuthorizationSchema = v.object({ clientId: v.string(), nonce: v.string(), subject: v.optional(v.string()) })
 const authorizationClientSchema = v.object({ id: v.string(), key: v.string() })
-const integerOrDigits = v.pipe(v.union([v.number(), v.pipe(v.string(), v.regex(/^\d+$/))]), v.transform(Number))
+const databaseInteger = v.pipe(
+  v.union([v.number(), v.bigint(), v.pipe(v.string(), v.regex(/^\d+$/))]),
+  v.transform(Number),
+  v.safeInteger(),
+)
 const stateRow = v.object({
   chatgpt: v.nullable(v.string()),
   account_email: v.nullable(v.string()),
@@ -98,7 +102,7 @@ const authorizationRow = v.object({
   chatgpt: v.nullable(v.string()),
   client: v.nullable(v.string()),
   actor: identifier,
-  expires_at: integerOrDigits,
+  expires_at: databaseInteger,
   name: identifier,
   redirect_uri: v.string(),
   state: identifier,
@@ -294,7 +298,7 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
         const rows = await db.all(sql`INSERT INTO vitehub_connection_refresh_leases (name, owner, revision, expires_at) VALUES (${input.name}, ${input.owner}, ${input.revision}, ${input.expiresAt}) ON CONFLICT (name) DO NOTHING RETURNING name`)
         if (rows.length === 1) return "acquired"
         const current = (await db.all(sql`SELECT revision, expires_at FROM vitehub_connection_refresh_leases WHERE name = ${input.name}`))[0]
-        const lease = v.safeParse(v.object({ expires_at: integerOrDigits, revision: v.string() }), current)
+        const lease = v.safeParse(v.object({ expires_at: databaseInteger, revision: v.string() }), current)
         return lease.success && lease.output.expires_at <= input.now ? "expired" : "busy"
       },
       async release(name, owner) {
@@ -385,7 +389,7 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
         if (!names.length) return {}
         const rows = await db.all(sql`SELECT name, COUNT(*) AS count FROM vitehub_connection_approvals WHERE status = 'pending' AND name IN (${sql.join(names.map(name => sql`${name}`), sql`, `)}) GROUP BY name`)
         return Object.fromEntries(rows.map(row => {
-          const stored = v.parse(v.object({ name: identifier, count: v.pipe(integerOrDigits, v.integer(), v.minValue(0)) }), row)
+          const stored = v.parse(v.object({ name: identifier, count: v.pipe(databaseInteger, v.minValue(0)) }), row)
           return [stored.name, stored.count]
         }))
       },

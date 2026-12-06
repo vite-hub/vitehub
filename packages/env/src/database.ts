@@ -19,7 +19,7 @@ export interface EnvPostgresDatabase {
 /** The databases that the Env store and the Connection store accept. */
 export type EnvStoreDatabase = EnvDatabase | EnvPostgresDatabase;
 function isPostgresDatabase(db: EnvStoreDatabase): db is EnvPostgresDatabase {
-  return "execute" in db && typeof db.execute === "function";
+  return typeof Reflect.get(db, "execute") === "function";
 }
 /** One way to run SQL on either dialect. */
 export interface EnvSqlRunner {
@@ -33,10 +33,19 @@ export interface EnvSqlRunner {
 }
 /** Wraps a Drizzle SQLite or Postgres database in one `run` and `all` pair. */
 export function envSqlRunner(db: EnvStoreDatabase): EnvSqlRunner {
+  let runner: EnvSqlRunner | undefined;
+  const resolve = () => runner ??= resolveSqlRunner(db);
+  return {
+    get postgres() { return resolve().postgres; },
+    all: async (query) => resolve().all(query),
+    run: async (query) => resolve().run(query),
+    define: async (query) => resolve().define(query),
+  };
+}
+function resolveSqlRunner(db: EnvStoreDatabase): EnvSqlRunner {
   if (isPostgresDatabase(db)) {
-    const execute = db.execute.bind(db);
     const all = async (query: SQL): Promise<unknown[]> => {
-      const result = await execute(query);
+      const result = await db.execute(query);
       if (Array.isArray(result)) return result;
       const rows = typeof result === "object" && result !== null && "rows" in result ? result.rows : undefined;
       return Array.isArray(rows) ? rows : [];

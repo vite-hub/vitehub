@@ -1,10 +1,15 @@
 import { createDatabaseEnvStore } from "@vite-hub/env/database"
+import { runWithActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
 import { sql } from "drizzle-orm"
+import { drizzle as drizzleNative } from "drizzle-orm/postgres"
+import { createPool } from "drizzle-orm/postgres/client/node"
 import { drizzle } from "drizzle-orm/postgres-js"
 import postgres from "postgres"
 import { afterAll, beforeEach, describe, expect, it } from "vitest"
 
 import { createDatabaseConnectionStore } from "../src/store.ts"
+import { defineDatabase } from "../../database/src/definition.ts"
+import { createDriverPostgresDatabase } from "../../database/src/runtime/postgres-database.ts"
 
 import type { EnvActivity } from "@vite-hub/env/bridge"
 import type { ConnectionApproval } from "../src/types.ts"
@@ -37,6 +42,37 @@ describe.skipIf(!url)("Connection store on Postgres", { timeout: 60_000 }, () =>
   })
 
   const create = (activityRetention?: Parameters<typeof createDatabaseConnectionStore>[0]["activityRetention"]) => createDatabaseConnectionStore({ activityRetention, db: db!, encryptionKeys })
+
+  it("reads native Postgres integers through a cached store across requests", async () => {
+    const pools: ReturnType<typeof createPool>[] = []
+    const binding = "HYPERDRIVE"
+    const database = createDriverPostgresDatabase(({ relations, url }) => {
+      const pool = createPool({ url })
+      pools.push(pool)
+      return { db: drizzleNative({ client: pool, relations }), end: () => pool.end() }
+    }, defineDatabase({ dialect: "postgresql", driver: "drizzle-postgres", schema: {} }), { binding })
+    const inRequest = <T>(callback: () => T) => runWithActiveCloudflareEnv({ [binding]: { connectionString: url } }, callback)
+    try {
+      const store = await inRequest(async () => {
+        const store = createDatabaseConnectionStore({ db: database, encryptionKeys })
+        await store.approvals.create(approval("native"))
+        return store
+      })
+      await pools.pop()?.end()
+      await inRequest(async () => {
+        expect(await store.approvals.pendingCounts(["mail"])).toEqual({ mail: 1 })
+        const authorization = { actor: "user:local", expiresAt: Date.now() + 60_000, name: "mail", redirectUri: "https://app.example/callback", state: "native", verifier: "verifier" }
+        await store.authorizations.put(authorization)
+        expect(await store.authorizations.take(authorization.state)).toEqual(authorization)
+        await store.authorizations.put(authorization)
+        await database.execute(sql`UPDATE vitehub_connection_authorizations SET expires_at = 9007199254740993 WHERE state = 'native'`)
+        await expect(store.authorizations.take(authorization.state)).rejects.toMatchObject({ name: "ValiError" })
+      })
+    }
+    finally {
+      await Promise.all(pools.map(pool => pool.end()))
+    }
+  })
 
   it("stores tokens with revisions and rotates them to a new key", async () => {
     const store = create()
