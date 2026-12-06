@@ -79,6 +79,16 @@ export default defineEventHandler(async () => {
 
 Cloudflare takes at most 100 items or 1 MiB in one batch.
 
+### See started runs on each request
+
+With the evlog Nitro module, added through `vitehub({ observability })` or by hand, each request that starts runs gets a `workflow` field on its wide event:
+
+```json
+{ "path": "/api/reports", "status": 200, "workflow": { "started": 1, "runIds": ["report-team_1-2026-12"] } }
+```
+
+`started` counts each run id once. `runIds` lists the first 20. This includes runs that ViteHub starts during the request, such as an Agent's recovery Workflow. `defer()` starts the run after the response, so it adds nothing.
+
 ## Read a run
 
 `get(id)` returns the run. A run id that the host does not know returns a run with the status `unknown`, not an error.
