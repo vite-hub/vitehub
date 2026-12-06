@@ -42,7 +42,8 @@ async function takeInlinePlace(name: string, limit: number): Promise<() => void>
 /**
  * Runs `run` when the Workflow has a free place for this run. A durable run asks its store in a step and sleeps between
  * tries, so a waiting run holds no server. It frees its place in a step after `run` ends. When the run fails, the store
- * frees the place the next time it counts, because it drops runs that ended.
+ * frees the place the next time it counts, because it drops runs that ended. When the run was canceled, it frees the
+ * place directly, because the store keeps the place of a canceled run while its body can still run.
  */
 export async function runInWorkflowPlace<TResult>(
   context: WorkflowProviderContext,
@@ -69,10 +70,16 @@ export async function runInWorkflowPlace<TResult>(
     if (admitted) break
     await step.sleep(`vitehub-concurrency-wait-${attempt}`, Math.min(retryDelay.first * 2 ** (attempt - 1), retryDelay.max))
   }
-  const result = await run()
-  await step.do("vitehub-concurrency-release", slotStepOptions, async () => {
-    await slots.release()
-    return null
-  })
-  return result
+  try {
+    const result = await run()
+    await step.do("vitehub-concurrency-release", slotStepOptions, async () => {
+      await slots.release()
+      return null
+    })
+    return result
+  }
+  catch (error) {
+    await slots.releaseCanceled?.()
+    throw error
+  }
 }

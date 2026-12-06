@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest"
 
 import { propertyRuns } from "../../internal/test-utils/property.ts"
 import { createCloudflareConcurrencyCounter } from "../src/runtime/cloudflare-concurrency-counter.ts"
-import { createOpenWorkflowSlots } from "../src/runtime/openworkflow-slots.ts"
+import { canceledRunHoldMs, createOpenWorkflowSlots } from "../src/runtime/openworkflow-slots.ts"
 
 import type { CounterState } from "../src/runtime/cloudflare-concurrency-counter.ts"
 
@@ -14,7 +14,7 @@ const workflow = "review"
 const namespaceId = "ns"
 const instances = "REVIEW_WORKFLOW"
 
-type Row = "ended" | "live" | "none"
+type Row = "canceled" | "ended" | "live" | "none"
 type Pc = "ask" | "body" | "done" | "failed" | "idle"
 
 type Command =
@@ -25,11 +25,14 @@ type Command =
   | { kind: "fail", run: number }
   | { kind: "finish", run: number }
   | { kind: "cancel", run: number }
+  | { kind: "expire", run: number }
 
 interface Store {
   acquire: (run: string, limit: number) => Promise<boolean>
+  expireHold: (run: string) => Promise<void>
   holders: () => Promise<string[]>
   release: (run: string) => Promise<void>
+  releaseCanceled: (run: string) => Promise<void>
   setRow: (run: string, row: Row) => Promise<void>
 }
 
@@ -42,19 +45,25 @@ const command: fc.Arbitrary<Command> = fc.oneof(
   fc.record({ kind: fc.constant("fail"), run }),
   fc.record({ kind: fc.constant("finish"), run }),
   fc.record({ kind: fc.constant("cancel"), run }),
+  fc.record({ kind: fc.constant("expire"), run }),
 )
 
 function createSqliteStore(): Store {
   const db = new DatabaseSync(":memory:")
-  db.exec(`CREATE TABLE "workflow_runs" ("namespace_id" TEXT NOT NULL, "id" TEXT NOT NULL, "status" TEXT NOT NULL, PRIMARY KEY ("namespace_id", "id"))`)
+  db.exec(`CREATE TABLE "workflow_runs" ("namespace_id" TEXT NOT NULL, "id" TEXT NOT NULL, "status" TEXT NOT NULL, "finished_at" TEXT, PRIMARY KEY ("namespace_id", "id"))`)
   const slots = createOpenWorkflowSlots({ db }, { backend: "sqlite", namespaceId })
   return {
     acquire: async (id, limit) => await slots(workflow, id).acquire(limit),
+    expireHold: async (id) => {
+      db.prepare(`UPDATE "workflow_runs" SET "finished_at" = ? WHERE "namespace_id" = ? AND "id" = ?`).run(new Date(Date.now() - canceledRunHoldMs - 1_000).toISOString(), namespaceId, id)
+    },
     holders: async () => db.prepare(`SELECT name FROM sqlite_master WHERE name = 'vitehub_workflow_slots'`).get() === undefined ? [] : db.prepare(`SELECT "workflow_run_id" AS "id" FROM "vitehub_workflow_slots" ORDER BY 1`).all().map(row => String(row.id)),
     release: async id => await slots(workflow, id).release(),
+    releaseCanceled: async id => await slots(workflow, id).releaseCanceled?.(),
     setRow: async (id, row) => {
       db.prepare(`DELETE FROM "workflow_runs" WHERE "namespace_id" = ? AND "id" = ?`).run(namespaceId, id)
-      if (row !== "none") db.prepare(`INSERT INTO "workflow_runs" ("namespace_id", "id", "status") VALUES (?, ?, ?)`).run(namespaceId, id, row === "live" ? "running" : "completed")
+      const status = { canceled: "canceled", ended: "completed", live: "running" } as const
+      if (row !== "none") db.prepare(`INSERT INTO "workflow_runs" ("namespace_id", "id", "status", "finished_at") VALUES (?, ?, ?, ?)`).run(namespaceId, id, status[row], row === "live" ? null : new Date().toISOString())
     },
   }
 }
@@ -81,23 +90,27 @@ function createCloudflareStore(): Store {
   })
   return {
     acquire: async (id, limit) => await counter.acquire(id, limit, instances),
+    expireHold: async () => {},
     holders: async () => [...(storage.get("holders") as string[] | undefined ?? [])].sort(),
     release: async id => await counter.release(id),
+    releaseCanceled: async () => {},
     setRow: async (id, row) => {
+      const status = { canceled: "terminated", ended: "complete", live: "running" } as const
       if (row === "none") statuses.delete(id)
-      else statuses.set(id, row === "live" ? "running" : "complete")
+      else statuses.set(id, status[row])
     },
   }
 }
 
 interface Model {
+  expired: Set<string>
   pc: Map<string, Pc>
   row: Map<string, Row>
   slots: Set<string>
 }
 
 function newModel(): Model {
-  return { pc: new Map(runs.map(id => [id, "idle"])), row: new Map(runs.map(id => [id, "none"])), slots: new Set() }
+  return { expired: new Set(), pc: new Map(runs.map(id => [id, "idle"])), row: new Map(runs.map(id => [id, "none"])), slots: new Set() }
 }
 
 function expectedAcquire(model: Model, id: string, limit: number, lazy: boolean): { admitted: boolean, slots: Set<string> } {
@@ -107,7 +120,7 @@ function expectedAcquire(model: Model, id: string, limit: number, lazy: boolean)
     const kept = model.slots.size < limit ? model.slots : live(model.slots)
     return kept.size < limit ? { admitted: true, slots: new Set([...kept, id]) } : { admitted: false, slots: kept }
   }
-  const after = live(model.slots)
+  const after = new Set([...model.slots].filter(holder => model.row.get(holder) === "live" || (model.row.get(holder) === "canceled" && !model.expired.has(holder))))
   if (after.has(id)) return { admitted: true, slots: after }
   return after.size < limit ? { admitted: true, slots: new Set([...after, id]) } : { admitted: false, slots: after }
 }
@@ -142,18 +155,28 @@ async function play(store: Store, lazy: boolean, limit: number, commands: Comman
         model.pc.set(id, "done")
         break
       case "fail":
-        if (pc === "body") model.pc.set(id, "failed")
+        if (pc !== "body") break
+        model.pc.set(id, "failed")
+        await store.releaseCanceled(id)
+        if (row === "canceled") model.slots.delete(id)
         break
       case "finish":
         if (!["done", "failed"].includes(pc) || row !== "live") break
         model.row.set(id, "ended")
         await store.setRow(id, "ended")
         break
-      case "cancel":
+      case "cancel": {
         if (row !== "live") break
-        model.row.set(id, "ended")
-        await store.setRow(id, "ended")
-        if (["idle", "ask", "body"].includes(pc)) model.pc.set(id, "failed")
+        const next = lazy ? "ended" : "canceled"
+        model.row.set(id, next)
+        await store.setRow(id, next)
+        if (["idle", "ask"].includes(pc) || (pc === "body" && lazy)) model.pc.set(id, "failed")
+        break
+      }
+      case "expire":
+        if (row !== "canceled" || pc === "body" || model.expired.has(id)) break
+        model.expired.add(id)
+        await store.expireHold(id)
         break
     }
     const holders = await store.holders()
@@ -201,6 +224,20 @@ describe("workflow concurrency slots against WorkflowSlots.tla", () => {
       await store.setRow("r1", "ended")
       expect(await store.acquire("r2", 1)).toBe(true)
       expect(await store.holders()).toEqual(["r2"])
+    })
+
+    it(`${name} keeps holders at or under the limit when a cancel lands during a body`, async () => {
+      await play(create(), lazy, 1, [
+        { kind: "createRow", run: 0 },
+        { kind: "begin", run: 0 },
+        { kind: "acquire", run: 0 },
+        { kind: "cancel", run: 0 },
+        { kind: "createRow", run: 1 },
+        { kind: "begin", run: 1 },
+        { kind: "acquire", run: 1 },
+        { kind: "fail", run: 0 },
+        { kind: "acquire", run: 1 },
+      ])
     })
 
     it(`${name} drops the slot of a run whose row is not visible`, async () => {

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
 import { defineWorkflow } from "../src/definition.ts"
 import { NonRetryableError } from "../src/errors.ts"
-import { getWorkflowRun, startWorkflow } from "../src/runtime/client.ts"
+import { cancelWorkflow, getWorkflowRun, startWorkflow } from "../src/runtime/client.ts"
 import { resetInlineWorkflowConcurrency, setWorkflowConcurrencyRetryDelay } from "../src/runtime/concurrency.ts"
 import { runWorkflowHandler, runWorkflowRootStep } from "../src/runtime/execute.ts"
 import { resetOpenWorkflowRuntime } from "../src/runtime/openworkflow.ts"
@@ -136,6 +136,43 @@ describe("OpenWorkflow runs", () => {
       controller.abort()
     }
     expect((await unwrap(getWorkflowRun("review", failed.id))).status).toBe("failed")
+  }, 20_000)
+
+  it("keeps the place of a canceled run until its body ends", async () => {
+    setWorkflowConcurrencyRetryDelay(20)
+    const started: string[] = []
+    let open = () => {}
+    const gate = new Promise<void>(resolve => open = resolve)
+    setWorkflowRuntimeConfig({ driver: "openworkflow", sqlite: { path: ":memory:" } })
+    setWorkflowRuntimeRegistry({
+      review: async () => ({
+        default: defineWorkflow<{ name: string }>({
+          concurrency: 1,
+          handler: async ({ payload }) => {
+            started.push(payload.name)
+            if (payload.name === "canceled") await gate
+          },
+        }),
+      }),
+    })
+
+    const canceled = await unwrap(startWorkflow("review", { name: "canceled" }, { id: "review-canceled" }))
+    const controller = new AbortController()
+    await startOpenWorkflowWorker({ concurrency: 2, signal: controller.signal })
+    try {
+      await expect.poll(() => started, { interval: 20, timeout: 10_000 }).toEqual(["canceled"])
+      await unwrap(cancelWorkflow("review", canceled.id))
+      const next = await unwrap(startWorkflow("review", { name: "next" }, { id: "review-next" }))
+      await new Promise(resolve => setTimeout(resolve, 300))
+      expect(started).toEqual(["canceled"])
+      open()
+      await expect.poll(async () => (await unwrap(getWorkflowRun("review", next.id))).status, { interval: 50, timeout: 15_000 }).toBe("completed")
+    }
+    finally {
+      controller.abort()
+    }
+    expect(started).toEqual(["canceled", "next"])
+    expect((await unwrap(getWorkflowRun("review", canceled.id))).status).toBe("cancelled")
   }, 20_000)
 })
 

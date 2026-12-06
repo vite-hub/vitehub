@@ -293,6 +293,11 @@ export interface WorkflowConcurrencySlots {
   /** Gives the run a place when fewer than `limit` runs hold one. Returns `true` when the run holds a place. */
   acquire: (limit: number) => Promise<boolean>
   release: () => Promise<void>
+  /**
+   * Frees the place only when the run was canceled. A store sets it when a canceled run keeps its place while its body
+   * can still run. The Cloudflare store does not, because `terminate()` stops the body.
+   */
+  releaseCanceled?: () => Promise<void>
 }
 
 /** The one object that a Workflow handler receives: the `payload` of the run, the run data, `sleep`, and `steps`. */

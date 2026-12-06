@@ -4,6 +4,11 @@ import type { WorkflowConcurrencySlots } from "../types.ts"
 
 const table = "vitehub_workflow_slots"
 const endedStatuses = ["completed", "succeeded", "failed", "canceled"]
+/**
+ * How long a canceled run keeps its place. OpenWorkflow lets the body of a canceled run go on until its next step, and
+ * `runInWorkflowPlace` frees the place when that body ends. The hold frees it when the body hangs or its server stops.
+ */
+export const canceledRunHoldMs = 5 * 60_000
 
 interface SqliteConnection {
   exec: (sql: string) => void
@@ -59,8 +64,8 @@ function createSqliteSlots(db: SqliteConnection, namespaceId: string): (workflow
   const ended = endedStatuses.map(status => `'${status}'`).join(", ")
   return (workflow, run) => ({
     acquire: async limit => transaction(() => {
-      db.prepare(`DELETE FROM "${table}" WHERE "namespace_id" = ? AND "workflow_name" = ? AND NOT EXISTS (SELECT 1 FROM "workflow_runs" WHERE "workflow_runs"."namespace_id" = "${table}"."namespace_id" AND "workflow_runs"."id" = "${table}"."workflow_run_id" AND "workflow_runs"."status" NOT IN (${ended}))`)
-        .run(namespaceId, workflow)
+      db.prepare(`DELETE FROM "${table}" WHERE "namespace_id" = ? AND "workflow_name" = ? AND NOT EXISTS (SELECT 1 FROM "workflow_runs" WHERE "workflow_runs"."namespace_id" = "${table}"."namespace_id" AND "workflow_runs"."id" = "${table}"."workflow_run_id" AND ("workflow_runs"."status" NOT IN (${ended}) OR ("workflow_runs"."status" = 'canceled' AND "workflow_runs"."finished_at" > ?)))`)
+        .run(namespaceId, workflow, new Date(Date.now() - canceledRunHoldMs).toISOString())
       if (db.prepare(`SELECT 1 AS "held" FROM "${table}" WHERE "namespace_id" = ? AND "workflow_name" = ? AND "workflow_run_id" = ?`).get(namespaceId, workflow, run)) return true
       if (readCount(db.prepare(`SELECT COUNT(*) AS "count" FROM "${table}" WHERE "namespace_id" = ? AND "workflow_name" = ?`).get(namespaceId, workflow)) >= limit) return false
       db.prepare(`INSERT INTO "${table}" ("namespace_id", "workflow_name", "workflow_run_id", "acquired_at") VALUES (?, ?, ?, ?)`).run(namespaceId, workflow, run, new Date().toISOString())
@@ -69,6 +74,11 @@ function createSqliteSlots(db: SqliteConnection, namespaceId: string): (workflow
     release: async () => {
       prepare()
       db.prepare(`DELETE FROM "${table}" WHERE "namespace_id" = ? AND "workflow_name" = ? AND "workflow_run_id" = ?`).run(namespaceId, workflow, run)
+    },
+    releaseCanceled: async () => {
+      prepare()
+      db.prepare(`DELETE FROM "${table}" WHERE "namespace_id" = ? AND "workflow_name" = ? AND "workflow_run_id" = ? AND EXISTS (SELECT 1 FROM "workflow_runs" WHERE "namespace_id" = ? AND "id" = ? AND "status" = 'canceled')`)
+        .run(namespaceId, workflow, run, namespaceId, run)
     },
   })
 }
@@ -90,7 +100,7 @@ function createPostgresSlots(sql: PostgresConnection, namespaceId: string, schem
       await prepare()
       return await sql.begin(async (tx) => {
         await tx`SELECT pg_advisory_xact_lock(hashtext(${`${schema}.${table}:${namespaceId}:${workflow}`}))`
-        await tx`DELETE FROM ${slots()}.${slotTable()} AS "slot" WHERE "namespace_id" = ${namespaceId} AND "workflow_name" = ${workflow} AND NOT EXISTS (SELECT 1 FROM ${slots()}.${runs()} AS "run" WHERE "run"."namespace_id" = "slot"."namespace_id" AND "run"."id"::text = "slot"."workflow_run_id" AND "run"."status"::text <> ALL(${endedStatuses}::text[]))`
+        await tx`DELETE FROM ${slots()}.${slotTable()} AS "slot" WHERE "namespace_id" = ${namespaceId} AND "workflow_name" = ${workflow} AND NOT EXISTS (SELECT 1 FROM ${slots()}.${runs()} AS "run" WHERE "run"."namespace_id" = "slot"."namespace_id" AND "run"."id"::text = "slot"."workflow_run_id" AND ("run"."status"::text <> ALL(${endedStatuses}::text[]) OR ("run"."status"::text = 'canceled' AND "run"."finished_at" > now() - ${`${canceledRunHoldMs} milliseconds`}::interval)))`
         const [held] = await tx`SELECT 1 AS "held" FROM ${slots()}.${slotTable()} WHERE "namespace_id" = ${namespaceId} AND "workflow_name" = ${workflow} AND "workflow_run_id" = ${run}`
         if (held) return true
         const [row] = await tx`SELECT COUNT(*) AS "count" FROM ${slots()}.${slotTable()} WHERE "namespace_id" = ${namespaceId} AND "workflow_name" = ${workflow}`
@@ -103,13 +113,18 @@ function createPostgresSlots(sql: PostgresConnection, namespaceId: string, schem
       await prepare()
       await sql`DELETE FROM ${slots()}.${slotTable()} WHERE "namespace_id" = ${namespaceId} AND "workflow_name" = ${workflow} AND "workflow_run_id" = ${run}`
     },
+    releaseCanceled: async () => {
+      await prepare()
+      await sql`DELETE FROM ${slots()}.${slotTable()} AS "slot" WHERE "namespace_id" = ${namespaceId} AND "workflow_name" = ${workflow} AND "workflow_run_id" = ${run} AND EXISTS (SELECT 1 FROM ${slots()}.${runs()} AS "run" WHERE "run"."namespace_id" = "slot"."namespace_id" AND "run"."id"::text = "slot"."workflow_run_id" AND "run"."status"::text = 'canceled')`
+    },
   })
 }
 
 /**
  * Keeps the places of the Workflows that set `concurrency` in the OpenWorkflow database, next to `workflow_runs`, through
  * the connection that the backend keeps in `db` (SQLite) or `pg` (Postgres). A place belongs to a run id. Each count first
- * drops the places of runs that ended or no longer exist, so a run that failed without `release()` frees its place.
+ * drops the places of runs that ended or no longer exist, so a run that failed without `release()` frees its place. A
+ * canceled run keeps its place for `canceledRunHoldMs`, because its body can still run.
  *
  * SQLite is synchronous, so no other code of this process runs inside a transaction, and `BEGIN IMMEDIATE` keeps out the
  * other processes that share the file. Postgres takes an advisory lock per Workflow, and one more around `CREATE TABLE`,
