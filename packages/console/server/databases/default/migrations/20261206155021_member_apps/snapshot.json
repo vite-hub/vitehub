@@ -1,9 +1,9 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "b7d77a92-0434-498f-a2c6-fa9dbd3b6d61",
+  "id": "81a788cf-23fc-45f0-ad58-03dcdfbb953a",
   "prevIds": [
-    "80870402-10e5-4699-a990-23e6cedd5105"
+    "b7d77a92-0434-498f-a2c6-fa9dbd3b6d61"
   ],
   "ddl": [
     {
@@ -36,6 +36,10 @@
     },
     {
       "name": "console_mcp_connections",
+      "entityType": "tables"
+    },
+    {
+      "name": "console_member_apps",
       "entityType": "tables"
     },
     {
@@ -868,6 +872,36 @@
       "table": "console_mcp_connections",
       "name": "updated_at",
       "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "console_member_apps",
+      "name": "team_id",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "console_member_apps",
+      "name": "user_id",
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "console_member_apps",
+      "name": "project_ids",
+      "type": "text",
       "notNull": true,
       "autoincrement": false,
       "default": null,
@@ -4353,6 +4387,36 @@
       "entityType": "fks"
     },
     {
+      "table": "console_member_apps",
+      "name": "fk_console_member_apps_team_id_organization_id_fk",
+      "columns": [
+        "team_id"
+      ],
+      "tableTo": "organization",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "nameExplicit": false,
+      "entityType": "fks"
+    },
+    {
+      "table": "console_member_apps",
+      "name": "fk_console_member_apps_user_id_user_id_fk",
+      "columns": [
+        "user_id"
+      ],
+      "tableTo": "user",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "nameExplicit": false,
+      "entityType": "fks"
+    },
+    {
       "table": "console_projects",
       "name": "console_projects_team_id_organization_id_fk",
       "columns": [
@@ -4726,6 +4790,16 @@
       "onDelete": "CASCADE",
       "nameExplicit": false,
       "entityType": "fks"
+    },
+    {
+      "table": "console_member_apps",
+      "name": "console_member_apps_pk",
+      "columns": [
+        "team_id",
+        "user_id"
+      ],
+      "nameExplicit": false,
+      "entityType": "pks"
     },
     {
       "table": "account",

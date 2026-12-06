@@ -13,7 +13,7 @@ Every operation takes `team`, the id or slug of a team, except `invitations.mine
 | Operation | MCP tool | CLI command | Who may call | OAuth scope |
 | --- | --- | --- | --- | --- |
 | `members.list` | `list_members` | `vitehub members list` | Any member | None |
-| `members.update` | `update_member` | `vitehub members update <id> --role <role>` | Owner or admin | `teams:write` |
+| `members.update` | `update_member` | `vitehub members update <id> --role <role>` or `--project-ids <id>` | Owner or admin | `teams:write` |
 | `members.remove` | `remove_member` | `vitehub members remove <id>` | Owner or admin | `teams:write` |
 | `invitations.list` | `list_invitations` | `vitehub invitations list` | Owner or admin | None |
 | `invitations.create` | `invite_member` | `vitehub invitations create --email <address>` or `--github <login>` | Owner or admin | `teams:write` |
@@ -23,6 +23,23 @@ Every operation takes `team`, the id or slug of a team, except `invitations.mine
 | `invitations.accept` | `accept_invitation` | `vitehub invitations accept <id>` | The invited person | `teams:write` |
 
 `members.remove` and `invitations.cancel` are destructive. The MCP tool needs `confirm: true`, and the CLI asks first, or runs with `--yes`.
+
+## App access
+
+A member with the role `member` can have a list of apps. Then that member reaches only those apps of the team: `list_apps`, `check_app`, the operations of an app, Site access, and Hosted Comments. Set the list with `update_member` and `projectIds`, the app ids from `list_apps`:
+
+```bash
+vitehub members update <id> --project-ids <docs-app-id> --project-ids <shop-app-id>
+```
+
+- An empty list gives no app. `projectIds: null`, or `--project-ids null`, gives every app again.
+- An app that the team links later is not in the list. Add it to give the member access.
+- Owners and admins always reach every app. A list for an owner or admin is refused, and a new role of owner or admin removes the list.
+- An API key of the member reaches only the apps that both the key and the list allow. `whoami` shows that list in `projectIds`.
+- When an app moves to another team or is unlinked, it leaves every list of the old team.
+- `list_members` shows the list of each member in `projectIds`, `null` for every app.
+
+The app list sets which apps a member reaches. What the member can do in an app stays with the app's [`console.authorize`](/docs/console/access).
 
 ## Permission rules
 
