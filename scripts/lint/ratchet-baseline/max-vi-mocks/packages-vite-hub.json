@@ -3,6 +3,7 @@
   "packages/vite-hub/test/agent-journal-open.test.ts": 1,
   "packages/vite-hub/test/auth-database-postgres-uuid.test.ts": 1,
   "packages/vite-hub/test/auth-database.test.ts": 1,
+  "packages/vite-hub/test/cache-lazy-kv.test.ts": 2,
   "packages/vite-hub/test/cache-operations.test.ts": 1,
   "packages/vite-hub/test/cache-stale-if-error.test.ts": 2,
   "packages/vite-hub/test/cache-tags.test.ts": 2,

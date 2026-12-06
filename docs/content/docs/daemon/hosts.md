@@ -118,7 +118,7 @@ The Daemon starts and stays on like this:
 - `vitehub daemon restart` aborts `signal`, runs the `onStop()` callbacks, and starts `run()` again in the same object.
 
 ::warning
-A deploy or an eviction stops the object with no warning. `signal` does not abort and `onStop()` does not run. `vitehub daemon get` shows `gracefulStop: false` on Cloudflare. Write the cursor to `state` as the work goes, not only in `onStop()`. After a deploy, the Daemon can be off for up to 30 seconds, until the next request or alarm.
+A deploy or an eviction stops the object with no warning. `signal` does not abort and `onStop()` does not run. `vitehub daemon get` shows `gracefulStop: false` on Cloudflare. Write the cursor to `state` as the work goes, not only in `onStop()`. The alarm is scheduled for 30 seconds later, but can arrive late. The Daemon restarts when the next alarm or startup call reaches it.
 ::
 
 An outbound WebSocket keeps the object in memory and the object does not hibernate. Cloudflare bills the object for the time that it stays on.

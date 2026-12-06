@@ -68,7 +68,7 @@ describe("hubDaemon", () => {
     try {
       await prepare(nitro)
       await prerender(nitro)
-      expect(await readFile(join(root, ".output/public/index.html"), "utf8")).toBe("prerendered")
+      expect(await readFile(join(nitro.options.output.publicDir, "index.html"), "utf8")).toBe("prerendered")
       expect(existsSync(marker)).toBe(false)
     }
     finally {
@@ -131,15 +131,28 @@ describe("hubDaemon", () => {
     await configure(config)
     expect(config.nitro?.cloudflare).toEqual({
       wrangler: {
-        durable_objects: { bindings: [{ name: "ROOM", class_name: "Room" }, { name: "VITEHUB_DAEMON", class_name: "ViteHubDaemon" }] },
-        migrations: [{ tag: "v1", new_sqlite_classes: ["Room"] }, { tag: "vitehub-daemon-v1", new_sqlite_classes: ["ViteHubDaemon"] }],
+        durable_objects: { bindings: [{ name: "ROOM", class_name: "Room" }] },
+        migrations: [{ tag: "v1", new_sqlite_classes: ["Room"] }],
       },
     })
+    expect(config.nitro?.modules).toHaveLength(1)
     expect(readFileSync(join(root, ".vitehub/nitro/daemon/plugin.mjs"), "utf8")).toContain("startCloudflareDaemons({ daemons: { \"reader\": daemon0 } })")
     expect(readFileSync(join(root, ".vitehub/nitro/daemon/object.mjs"), "utf8")).toContain("export const ViteHubDaemon = createDaemonObjectClass(DurableObject, { daemons: { \"reader\": daemon0 } })")
   })
 
   it("builds a Worker that runs the Daemon in the ViteHubDaemon Durable Object", async () => {
+    const appMigration = { tag: "v1", new_sqlite_classes: ["Room"] }
+    const stagingMigration = { tag: "staging-v1", new_sqlite_classes: ["StagingRoom"] }
+    const daemonMigration = { tag: "vitehub-daemon-v1", new_sqlite_classes: ["ViteHubDaemon"] }
+    const daemonBinding = { name: "VITEHUB_DAEMON", class_name: "ViteHubDaemon" }
+    const stagingRoom = { name: "ROOM", class_name: "StagingRoom", script_name: "rooms" }
+    await file("wrangler.json", JSON.stringify({
+      migrations: [appMigration],
+      env: {
+        staging: { migrations: [stagingMigration], durable_objects: { bindings: [stagingRoom] } },
+        preview: { vars: { STAGE: "preview" } },
+      },
+    }))
     await file("server/daemons/reader.ts", "export default { async run({ signal, state }) { await state.set({ cursor: 1 }); await new Promise(resolve => signal.addEventListener(\"abort\", resolve)) } }\n")
     await file("route.mjs", `import { getDaemon } from ${JSON.stringify(resolve(import.meta.dirname, "../src/runtime.ts"))}\nexport default async () => Response.json(await getDaemon("reader"))`)
     const config: UserConfig & { nitro?: NitroConfig } = { root, nitro: { preset: "cloudflare-module" } }
@@ -161,14 +174,22 @@ describe("hubDaemon", () => {
     }
     const server = join(root, ".output/server")
     const wrangler = JSON.parse(await readFile(join(server, "wrangler.json"), "utf8"))
-    expect(wrangler.durable_objects.bindings).toContainEqual({ name: "VITEHUB_DAEMON", class_name: "ViteHubDaemon" })
-    expect(wrangler.migrations).toContainEqual({ tag: "vitehub-daemon-v1", new_sqlite_classes: ["ViteHubDaemon"] })
+    expect(wrangler.durable_objects.bindings).toContainEqual(daemonBinding)
+    expect(wrangler.migrations).toEqual([appMigration, daemonMigration])
+    const staging = wrangler.env.staging
+    expect(staging.durable_objects.bindings).toEqual([stagingRoom, daemonBinding])
+    expect(staging.migrations).toEqual([stagingMigration, daemonMigration])
+    expect(wrangler.env.preview.durable_objects.bindings).toEqual([daemonBinding])
+    expect(wrangler.env.preview.migrations ?? wrangler.migrations).toEqual([appMigration, daemonMigration])
     expect(await readFile(join(server, "index.mjs"), "utf8")).toContain("export { ViteHubDaemon } from \"./daemon-cloudflare-object.mjs\"")
 
     const worker = new Miniflare({
       compatibilityDate: "2026-07-30",
       compatibilityFlags: ["nodejs_compat"],
-      durableObjects: { VITEHUB_DAEMON: { className: "ViteHubDaemon", useSQLite: true } },
+      durableObjects: Object.fromEntries(staging.durable_objects.bindings.filter(({ script_name }: { script_name?: string }) => !script_name).map(({ name, class_name }: { name: string, class_name: string }) => [name, {
+        className: class_name,
+        useSQLite: staging.migrations.some(({ new_sqlite_classes }: { new_sqlite_classes?: string[] }) => new_sqlite_classes?.includes(class_name)),
+      }])),
       modules: true,
       modulesRoot: server,
       scriptPath: join(server, "index.mjs"),

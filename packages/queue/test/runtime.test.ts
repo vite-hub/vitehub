@@ -20,7 +20,7 @@ import { createVercelQueueRuntimeClient } from "../src/internal/runtime/vercel-c
 import { resolveVercelQueueRegion } from "../src/internal/vercel-region.ts"
 import { enterQueueRuntimeEvent, getQueueRuntimeClientFactory, getQueueRuntimeEvent, loadQueueDefinition, missingQueueDefinitionError, runWithQueueRuntimeEvent, setQueueRuntimeConfig, setQueueRuntimeRegistry } from "../src/internal/runtime/state.ts"
 
-import type { QueueDefinition, VercelQueueCallbackOptions, VercelQueueSDK } from "../src/types.ts"
+import type { QueueDefinition, QueueJob, VercelQueueCallbackOptions, VercelQueueSDK } from "../src/types.ts"
 
 const { send: sendQueue, defer: deferQueue } = dynamicQueue
 
@@ -381,6 +381,12 @@ describe("cloudflare queue runtime", () => {
     [{ delay: "1 minute" }, 2, 120],
     [{ backoff: "constant", delay: "5s" }, 4, 5],
     [{ delay: "1 day" }, 1, 12 * 60 * 60],
+    [{ delay: "10s", maxDelay: "30s" }, 2, 20],
+    [{ delay: "10s", maxDelay: "30s" }, 3, 30],
+    [{ delay: "10s", maxDelay: "30s" }, 9, 30],
+    [{ delay: "1500ms" }, 1, 2],
+    [{ delay: "10s", maxDelay: "1500ms" }, 1, 1],
+    [{ delay: "10s", maxDelay: "500ms" }, 1, 0],
   ] as const)("retries a Cloudflare message with retries %j after attempt %s in %s seconds", async (retries, attempts, delaySeconds) => {
     vi.spyOn(console, "error").mockImplementation(() => {})
     const message = { ack: vi.fn(), attempts, body: "fail", id: "1", retry: vi.fn() }
@@ -917,6 +923,75 @@ describe("cloudflare queue runtime", () => {
     })
     expect(send).toHaveBeenCalledTimes(1)
   })
+
+  describe("job.retry on Cloudflare", () => {
+    const deliver = async (definition: QueueDefinition, attempts = 1) => {
+      const message = { ack: vi.fn(), attempts, body: "x", id: "1", retry: vi.fn() }
+      const worker = createQueueCloudflareWorker({ registry: { welcome: async () => ({ default: definition }) } })
+      await worker.queue({ ackAll: vi.fn(), messages: [message], queue: "welcome", retryAll: vi.fn() }, {}, { waitUntil: vi.fn() })
+      return message
+    }
+
+    it.each([[90, 90], ["5m", 300], [1.2, 2]] as const)("retries the message after delay %j in %s seconds, with no error", async (delay, delaySeconds) => {
+      const report = vi.spyOn(console, "error").mockImplementation(() => {})
+      const onError = vi.fn()
+      const message = await deliver({ onError, handler: ({ retry }) => { retry({ delay }); return new Response(null, { status: 500 }) } })
+      expect(message.retry).toHaveBeenCalledExactlyOnceWith({ delaySeconds })
+      expect(message.ack).not.toHaveBeenCalled()
+      expect(onError).not.toHaveBeenCalled()
+      expect(report).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      ["QUEUE_RETRY_DELAY_TOO_LONG", { delay: "2h" }, 1],
+      ["QUEUE_RETRY_DELAY_TOO_LONG", { delay: 3601 }, 1],
+    ] as const)("fails the job with %s for %j in attempt %s", async (code, options, attempts) => {
+      vi.spyOn(console, "error").mockImplementation(() => {})
+      const onError = vi.fn()
+      const message = await deliver({ onError, handler: ({ retry }) => retry(options) }, attempts)
+      expect(onError).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ code }), expect.anything(), expect.anything())
+      expect(message.ack).toHaveBeenCalledOnce()
+      expect(message.retry).not.toHaveBeenCalled()
+    })
+
+    it("reports exhausted retries and leaves the message to Cloudflare", async () => {
+      const report = vi.spyOn(console, "error").mockImplementation(() => {})
+      const onError = vi.fn()
+      const definition: QueueDefinition = { onError, retries: { limit: 1 }, handler: ({ retry }) => retry({ delay: "1m" }) }
+      const first = await deliver(definition)
+      const last = await deliver(definition, 2)
+
+      expect(first.retry).toHaveBeenCalledExactlyOnceWith({ delaySeconds: 60 })
+      expect(last.ack).not.toHaveBeenCalled()
+      expect(last.retry).toHaveBeenCalledExactlyOnceWith()
+      expect(onError).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ code: "QUEUE_RETRY_EXHAUSTED" }), last, expect.anything())
+      expect(report).toHaveBeenCalledExactlyOnceWith(expect.any(String), expect.objectContaining({
+        error: expect.objectContaining({ code: "QUEUE_RETRY_EXHAUSTED" }), retryable: false,
+      }))
+    })
+
+    it("honors explicit acknowledgement of exhausted retries", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => {})
+      const message = await deliver({ onError: () => "ack", retries: { limit: 0 }, handler: ({ retry }) => retry({ delay: 0 }) })
+      expect(message.ack).toHaveBeenCalledOnce()
+      expect(message.retry).not.toHaveBeenCalled()
+    })
+
+    it("acknowledges a successful handler without serializing its result", async () => {
+      const report = vi.spyOn(console, "error").mockImplementation(() => {})
+      const message = await deliver({ handler: () => 1n })
+      expect(message.ack).toHaveBeenCalledOnce()
+      expect(message.retry).not.toHaveBeenCalled()
+      expect(report).not.toHaveBeenCalled()
+    })
+
+    it("fails a message whose handler returns a failed HTTP status", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => {})
+      const message = await deliver({ handler: () => new Response(null, { status: 503 }) }, 1)
+      expect(message.ack).not.toHaveBeenCalled()
+      expect(message.retry).toHaveBeenCalledExactlyOnceWith({ delaySeconds: 10 })
+    })
+  })
 })
 
 describe("vercel provider", () => {
@@ -1382,6 +1457,12 @@ describe("vercel provider", () => {
     [{ limit: 3 }, 3, { afterSeconds: 40 }],
     [{ backoff: "constant", delay: "1m", limit: 10 }, 5, { afterSeconds: 60 }],
     [{ delay: "2h", limit: 1 }, 1, { afterSeconds: 3600 }],
+    [{ delay: "10s", limit: 10, maxDelay: "30s" }, 2, { afterSeconds: 20 }],
+    [{ delay: "10s", limit: 10, maxDelay: "30s" }, 6, { afterSeconds: 30 }],
+    [{ delay: "10m", limit: 10, maxDelay: "2h" }, 9, { afterSeconds: 3600 }],
+    [{ delay: "1500ms" }, 1, { afterSeconds: 2 }],
+    [{ delay: "10s", maxDelay: "1500ms" }, 1, { afterSeconds: 1 }],
+    [{ delay: "10s", maxDelay: "500ms" }, 1, { afterSeconds: 0 }],
   ] as const)("follows retries %j on Vercel after delivery %s", async (retries, deliveryCount, directive) => {
     vi.spyOn(console, "error").mockImplementation(() => {})
     const definition = { handler: async () => { throw new Error("SMTP down") }, retries }
@@ -1441,6 +1522,58 @@ describe("vercel provider", () => {
     expect(fetch.mock.calls[0]?.[1]).toMatchObject(retrySeconds === undefined
       ? { method: "DELETE" }
       : { body: JSON.stringify({ visibilityTimeoutSeconds: retrySeconds }), method: "PATCH" })
+  })
+
+  it.each([
+    { deliveryCount: 1, expiresIn: 7200, limit: 3, retrySeconds: 300 },
+    { deliveryCount: 2, expiresIn: 120, limit: 3, retrySeconds: 119 },
+    { deliveryCount: 4, expiresIn: 7200, limit: 3, retrySeconds: undefined },
+  ])("redelivers a Vercel job after job.retry with no error (%j)", async ({ deliveryCount, expiresIn, limit, retrySeconds }) => {
+    const now = new Date("2026-01-01T00:00:00Z")
+    vi.spyOn(Date, "now").mockReturnValue(now.getTime())
+    const report = vi.spyOn(console, "error").mockImplementation(() => {})
+    const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 204 }))
+    const sdk = await vi.importActual<typeof import("@vercel/queue")>("@vercel/queue")
+    Object.defineProperty(globalThis, "__vitehubVercelQueue", { configurable: true, value: sdk })
+    process.env.VERCEL_QUEUE_BASE_URL = "https://broker.example.com"
+    process.env.VERCEL_QUEUE_TOKEN = "test-token"
+    const callbackRetry = vi.fn(() => undefined)
+    const definition = {
+      callbackOptions: { retry: callbackRetry },
+      handler: vi.fn((job: QueueJob) => job.retry({ delay: "5m" })),
+      retries: { limit },
+    } satisfies QueueDefinition
+    setQueueRuntimeConfig({ driver: "vercel", region: "iad1" }, createVercelQueueRuntimeClient)
+    setQueueRuntimeRegistry({ welcome: async () => ({ default: definition }) })
+
+    const request = new Request("https://example.com", {
+      body: "{}",
+      headers: {
+        "ce-type": "com.vercel.queue.v2beta",
+        "ce-vqsconsumergroup": "welcome",
+        "ce-vqsdeliverycount": String(deliveryCount),
+        "ce-vqsexpiresat": new Date(now.getTime() + expiresIn * 1000).toISOString(),
+        "ce-vqsmessageid": "message-1",
+        "ce-vqsqueuename": "welcome",
+        "ce-vqsreceipthandle": "receipt-1",
+        "content-type": "application/json",
+      },
+      method: "POST",
+    })
+    const result = await handleHostedVercelQueueCallback(request, "welcome", definition)
+
+    expect(result.status).toBe(200)
+    expect(definition.handler).toHaveBeenCalledOnce()
+    expect(fetch).toHaveBeenCalledOnce()
+    expect(callbackRetry).not.toHaveBeenCalled()
+    if (retrySeconds === undefined) {
+      expect(fetch.mock.calls[0]?.[1]).toMatchObject({ method: "DELETE" })
+      expect(report.mock.calls[0]?.[1]).toMatchObject({ error: { code: "QUEUE_RETRY_EXHAUSTED" }, retryable: false })
+    }
+    else {
+      expect(fetch.mock.calls[0]?.[1]).toMatchObject({ body: JSON.stringify({ visibilityTimeoutSeconds: retrySeconds }), method: "PATCH" })
+      expect(report).not.toHaveBeenCalled()
+    }
   })
 
   it("preserves an explicit Vercel retry directive", async () => {

@@ -61,6 +61,7 @@ The commands run the `daemon.list`, `daemon.get`, and `daemon.restart` operation
 | Import | Use |
 | --- | --- |
 | `@vite-hub/daemon` | `defineDaemon()` and its types. |
+| `@vite-hub/daemon/cloudflare` | The runtime for generated Cloudflare Workers and Daemon Durable Objects. |
 | `@vite-hub/daemon/runtime` | `startDaemons()`, `startDaemonHost()`, `listDaemons()`, `getDaemon()`, `restartDaemon()`, and the file store. |
 | `@vite-hub/daemon/database` | `createDatabaseDaemonStore()`, the store in the `vitehub_daemons` table. |
 | `@vite-hub/daemon/operations` | `daemonOperations`. |

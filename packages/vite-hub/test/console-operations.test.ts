@@ -91,6 +91,13 @@ describe("operations that run app code", () => {
     await expect(operationRpcResponseResult(await call("fixture.start"))).resolves.toEqual({ ok: true, value: { started: true } })
   })
 
+  it("names an operation without a name from the path of its file", async () => {
+    const hello = defineOperation({ description: "Say hello.", input: v.strictObject({}), kind: "read", run: () => "hello" })
+    installConsoleOperations([{ operations: hello, path: "fixture/hello", plugin: "app" }])
+    expect(consoleOperationRegistry().get("fixture.hello")).toMatchObject({ section: "fixture" })
+    await expect(operationRpcResponseResult(await call("fixture.hello"))).resolves.toEqual({ ok: true, value: "hello" })
+  })
+
   it("hands them the request event, the Request with its Standard Context, for app hooks that read its session", async () => {
     let seen: unknown
     const probe = defineOperation({

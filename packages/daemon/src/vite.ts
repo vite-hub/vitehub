@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { readFile, writeFile } from "node:fs/promises"
 import { dirname, join, relative, resolve } from "node:path"
 
 import { findDefaultExportCall, objectProperties, scanModule, staticString } from "@vite-hub/internal/build/scan-module"
@@ -7,6 +8,7 @@ import { discoverDaemons } from "@vite-hub/internal/definition-catalog"
 import { resolveHost } from "@vite-hub/internal/hosting"
 import { relativeDefinitionFile } from "@vite-hub/internal/inspect"
 import { createNitroServerKit } from "@vite-hub/internal/nitro-kit"
+import { cloneRecord } from "@vite-hub/internal/object"
 
 import { daemonBinding, daemonClassName, daemonMigrationTag } from "./cloudflare.ts"
 import { daemonErrors } from "./errors.ts"
@@ -149,6 +151,7 @@ export function renderDaemonObjectModule(daemons: readonly DiscoveredDefinition[
 
 const objectChunk = "daemon-cloudflare-object.mjs"
 const objectPluginName = "vitehub-daemon-cloudflare-object"
+const daemonCloudflareModules = new WeakSet<object>()
 
 function daemonObjectExportPlugin(file: string): Rollup.Plugin {
   return {
@@ -164,28 +167,55 @@ function daemonObjectExportPlugin(file: string): Rollup.Plugin {
 }
 
 interface NitroModuleTarget {
-  options: { preset?: unknown, rollupConfig?: { plugins?: unknown } & Record<string, unknown> }
+  hooks: { hook: (name: "compiled", callback: () => Promise<void>) => void }
+  options: { cloudflare?: { deployConfig?: boolean }, output: { serverDir: string }, preset?: unknown, rollupConfig?: { plugins?: unknown } & Record<string, unknown> }
 }
 
-function addDaemonWrangler(nitro: Record<string, unknown>, objectFile: string): void {
-  const record = (value: unknown): Record<string, unknown> => value && typeof value === "object" && !Array.isArray(value) ? { ...value } : {}
-  const cloudflare = record(nitro.cloudflare)
-  const wrangler = record(cloudflare.wrangler)
-  const durableObjects = record(wrangler.durable_objects)
+function addDaemonBinding(config: Record<string, unknown>): void {
+  const durableObjects = cloneRecord(config.durable_objects)
   const bindings = Array.isArray(durableObjects.bindings) ? [...durableObjects.bindings] : []
-  if (!bindings.some(binding => record(binding).name === daemonBinding)) bindings.push({ class_name: daemonClassName, name: daemonBinding })
-  const migrations = Array.isArray(wrangler.migrations) ? [...wrangler.migrations] : []
-  const declared = migrations.some(migration => ["new_sqlite_classes", "new_classes"].some(key => [record(migration)[key]].flat().includes(daemonClassName)))
+  if (!bindings.some(binding => cloneRecord(binding).name === daemonBinding)) bindings.push({ class_name: daemonClassName, name: daemonBinding })
+  config.durable_objects = { ...durableObjects, bindings }
+}
+
+function appendDaemonMigration(config: Record<string, unknown>): void {
+  const migrations = Array.isArray(config.migrations) ? [...config.migrations] : []
+  const declared = migrations.some(migration => ["new_sqlite_classes", "new_classes"].some(key => [cloneRecord(migration)[key]].flat().includes(daemonClassName)))
   if (!declared) migrations.push({ new_sqlite_classes: [daemonClassName], tag: daemonMigrationTag })
-  nitro.cloudflare = { ...cloudflare, wrangler: { ...wrangler, durable_objects: { ...durableObjects, bindings }, migrations } }
+  config.migrations = migrations
+}
+
+async function finalizeDaemonWrangler(serverDir: string): Promise<void> {
+  const file = join(serverDir, "wrangler.json")
+  const config = cloneRecord(JSON.parse(await readFile(file, "utf8")))
+  addDaemonBinding(config)
+  appendDaemonMigration(config)
+  if (config.env) {
+    config.env = Object.fromEntries(Object.entries(cloneRecord(config.env)).map(([name, value]) => {
+      const environment = cloneRecord(value)
+      addDaemonBinding(environment)
+      if (Array.isArray(environment.migrations)) appendDaemonMigration(environment)
+      return [name, environment]
+    }))
+  }
+  await writeFile(file, `${JSON.stringify(config, null, 2)}\n`)
+}
+
+function addDaemonCloudflareModule(nitro: Record<string, unknown>, objectFile: string): void {
   const modules = Array.isArray(nitro.modules) ? nitro.modules : []
-  nitro.modules = [...modules, (target: NitroModuleTarget) => {
+  const module = (target: NitroModuleTarget) => {
     if (target.options.preset === "nitro-prerender") return
     const rollupConfig = target.options.rollupConfig ??= {}
     const plugins = [rollupConfig.plugins ?? []].flat()
-    if (plugins.some(plugin => record(plugin).name === objectPluginName)) return
+    if (plugins.some(plugin => cloneRecord(plugin).name === objectPluginName)) return
     rollupConfig.plugins = [...plugins, daemonObjectExportPlugin(objectFile)]
-  }]
+    target.hooks.hook("compiled", async () => {
+      if (!target.options.cloudflare?.deployConfig) return
+      await finalizeDaemonWrangler(target.options.output.serverDir)
+    })
+  }
+  daemonCloudflareModules.add(module)
+  nitro.modules = [...modules.filter(entry => !daemonCloudflareModules.has(entry)), module]
 }
 
 function writeIfChanged(file: string, contents: string): void {
@@ -260,7 +290,7 @@ export function hubDaemon(options: HubDaemonOptions = {}): Plugin & {
         if (cloudflare) {
           const objectFile = join(directory, "object.mjs")
           writeIfChanged(objectFile, renderDaemonObjectModule(daemons, imports))
-          addDaemonWrangler(kit.config, objectFile)
+          addDaemonCloudflareModule(kit.config, objectFile)
         }
         Reflect.set(config, "nitro", kit.config)
       },

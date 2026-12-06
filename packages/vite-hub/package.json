@@ -1075,7 +1075,7 @@
     "dev": "vp pack --watch",
     "typecheck": "vp run --cache -t vite-hub#build && node ../../test/package-typecheck.mjs --noEmit -p ./tsconfig.dev.json -p ./tsconfig.console.json",
     "test": "vp run --cache -t vite-hub#build && vp test",
-    "test:browser": "vp run --cache -t vite-hub#build && node --test test/agent-page.browser.mjs"
+    "test:browser": "vp run --cache -t vite-hub#build && node --test test/agent-page.browser.mjs test/page-content-switch.browser.mjs"
   },
   "dependencies": {
     "@standard-schema/spec": "catalog:runtime",
@@ -1090,6 +1090,7 @@
     "birpc": "catalog:runtime",
     "confbox": "^0.3.2",
     "h3": "catalog:unjs",
+    "my-bad": "catalog:runtime",
     "nostics": "catalog:runtime",
     "ocache": "catalog:runtime",
     "pkg-types": "^2.4.0",
