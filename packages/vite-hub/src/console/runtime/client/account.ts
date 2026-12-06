@@ -30,6 +30,8 @@ export interface ConsoleAccountTeam {
   id: string
   name: string
   slug: string
+  /** The https address of the team logo, when the team has one. */
+  logo?: string
   /** The name of the person whose personal team this is, for a personal team of another person. */
   owner?: string
 }
