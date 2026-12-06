@@ -2,7 +2,7 @@
 import { computed, nextTick, onMounted, ref, shallowRef, watchPostEffect } from "vue";
 
 import type { ConsoleSignInMethods, ConsoleTeamDetails, ConsoleTeamMember } from "../client/account";
-import { cancelConsoleInvitation, earlyConsoleTeam, inviteConsoleMember, loadConsoleSignInMethods, loadConsoleTeam, removeConsoleMember } from "../client/account";
+import { cancelConsoleInvitation, earlyConsoleTeam, inviteConsoleMember, loadConsoleSignInMethods, loadConsoleTeam, removeConsoleMember, resendConsoleInvitation, updateConsoleMemberRole } from "../client/account";
 import { canManageConsoleProjects, consoleInviteRequested, useConsoleProjects } from "../client/project-session";
 import { useConsoleToast } from "../client/toast";
 import ConsoleSettings from "./console-settings.vue";
@@ -18,6 +18,7 @@ const toast = useConsoleToast();
 const account = computed(() => projects.account.value);
 const team = computed(() => account.value?.teams.find(item => item.id === account.value?.teamId));
 const manage = computed(() => account.value ? canManageConsoleProjects(account.value) : false);
+const isOwner = computed(() => account.value?.roles.includes("owner") ?? false);
 const details = shallowRef<ConsoleTeamDetails>();
 const loadProblem = ref<string>();
 const methods = shallowRef<ConsoleSignInMethods>();
@@ -33,6 +34,41 @@ const inviteProblem = ref<string>();
 const removing = ref<ConsoleTeamMember>();
 const removeBusy = ref(false);
 const removeProblem = ref<string>();
+
+const roleItems = computed(() => [
+  { label: "Member", value: "member" },
+  { label: "Admin", value: "admin" },
+  ...(isOwner.value ? [{ label: "Owner", value: "owner" }] : []),
+]);
+
+function canChangeRole(member: ConsoleTeamMember): boolean {
+  return manage.value && (isOwner.value || member.role !== "owner");
+}
+
+async function changeRole(member: ConsoleTeamMember, value: string | number | (string | number)[] | null | undefined): Promise<void> {
+  if (value !== "owner" && value !== "admin" && value !== "member") return;
+  if (value === member.role) return;
+  try {
+    await updateConsoleMemberRole(member.id, value);
+    toast.show({ title: `${member.user.name} now has the ${value} role` });
+  }
+  catch (error) {
+    toast.show({ title: error instanceof Error ? error.message : "Try again." });
+  }
+  await load();
+}
+
+async function resend(id: string, invitee: string): Promise<void> {
+  try {
+    const link = await resendConsoleInvitation(id);
+    const copied = await navigator.clipboard.writeText(link).then(() => true, () => false);
+    toast.show({ title: copied ? `Invite link copied. Send it to ${invitee}.` : "Invite renewed. Copy its link from the list.", duration: 8_000 });
+    await load();
+  }
+  catch (error) {
+    toast.show({ title: error instanceof Error ? error.message : "Try again." });
+  }
+}
 
 function focusHeading(id: string): void {
   void nextTick(() => setTimeout(() => document.getElementById(id)?.focus(), 300));
@@ -176,6 +212,7 @@ async function copy(link: string): Promise<void> {
             </span>
             <span class="truncate text-xs text-muted"><span class="capitalize">{{ member.role }}</span><template v-if="visibleEmail(member.user.email)"> · {{ visibleEmail(member.user.email) }}</template></span>
           </span>
+          <ConsoleSelect v-if="canChangeRole(member)" :model-value="member.role" :items="roleItems" :aria-label="`Role of ${member.user.name}`" size="sm" class="w-28" content-align="end" @update:model-value="changeRole(member, $event)" />
           <ConsoleTooltip v-if="manage && member.role !== 'owner' && member.user.id !== account?.user.id" text="Remove from team">
             <Button class="vitehub-account-row-action" :aria-label="`Remove ${member.user.name}`" data-variant="ghost" data-size="xs" data-square @click="removing = member"><Icon name="i-lucide-user-minus" data-slot="leadingIcon" /></Button>
           </ConsoleTooltip>
@@ -196,6 +233,9 @@ async function copy(link: string): Promise<void> {
           </span>
           <ConsoleTooltip text="Copy link">
             <Button class="vitehub-account-row-action" :aria-label="`Copy the invite link for ${invitation.email}`" data-variant="ghost" data-size="xs" data-square @click="copy(invitation.link)"><Icon name="i-lucide-copy" data-slot="leadingIcon" /></Button>
+          </ConsoleTooltip>
+          <ConsoleTooltip v-if="manage && (isOwner || invitation.role !== 'owner')" text="Resend invite">
+            <Button class="vitehub-account-row-action" :aria-label="`Resend the invite for ${invitation.email}`" data-variant="ghost" data-size="xs" data-square @click="resend(invitation.id, invitation.email)"><Icon name="i-lucide-send" data-slot="leadingIcon" /></Button>
           </ConsoleTooltip>
           <ConsoleTooltip v-if="manage" text="Cancel invite">
             <Button class="vitehub-account-row-action" :aria-label="`Cancel the invite for ${invitation.email}`" data-variant="ghost" data-size="xs" data-square @click="cancel(invitation.id)"><Icon name="i-lucide-x" data-slot="leadingIcon" /></Button>

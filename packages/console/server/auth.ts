@@ -10,6 +10,7 @@ import { consoleOAuthScopes } from "@vite-hub/internal/console-operations"
 import { adoptGitHubEmail, passkeySignUp, sessionTeam } from "../src/accounts.ts"
 import { consoleCliDeviceFlow, consoleDeviceDisabledPaths } from "../src/device.ts"
 import { keepConsoleSignInMethod } from "../src/sign-in-methods.ts"
+import { refuseConsoleTeamWrites } from "../src/team-writes.ts"
 
 export default defineAuth(({ env, requestOrigin }) => ({
   appName: "ViteHub Console",
@@ -45,6 +46,7 @@ export default defineAuth(({ env, requestOrigin }) => ({
     organization({ creatorRole: "owner" }),
     passkey({ rpName: "ViteHub Console", registration: passkeySignUp }),
     keepConsoleSignInMethod(),
+    refuseConsoleTeamWrites(),
     ...consoleCliDeviceFlow({ database: () => useDatabase("default").db }),
     ...mcpOAuth({ loginPage: "/oauth", provider: { allowPublicClientPrelogin: true }, resource: `${requestOrigin}/mcp/account`, scopes: Object.keys(consoleOAuthScopes) }),
   ],
