@@ -731,7 +731,7 @@ export default defineWorkflow({
   expect(steps).toContain("Hello {{ data.name }}.")
   expect(steps).toContain('Cannot find package "@vite-hub/kv". Install it to use it in a Workflow.')
   expect(steps).not.toMatch(/import\(["']@vite-hub\/kv["']\)/)
-  expect(steps).toContain(`"step//./.vitehub/workflow/vercel-native/${nativeHash("summarize")}//prompt"`)
+  expect(steps).toContain(`"step//./.vitehub/workflow/vercel-native/${nativeHash("summarize")}//step_prompt"`)
 })
 
 it.each(["regular", "symlinked"])("uses the %s project tsconfig for Vercel steps", { timeout: buildOutputTestTimeout }, async (config) => {
