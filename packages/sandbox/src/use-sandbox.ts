@@ -1,23 +1,14 @@
 import { posix } from "node:path"
 
-import { getActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
-import { defineDriverCapabilities, unsupportedOperation } from "@vite-hub/runtime/capabilities"
+import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
 import { parseDuration } from "@vite-hub/runtime/duration"
 
-import {
-  cloudflareCapabilities,
-  containerCapabilities,
-  crabboxCapabilities,
-  trustedHostCapabilities,
-  vercelCapabilities,
-} from "./capabilities.ts"
 import { sandboxErrors } from "./errors.ts"
 import { resolveSandbox } from "./internal/resolve.ts"
-import { getSandboxDriver } from "./internal/state.ts"
+import { resolveSandboxDriver } from "./internal/driver.ts"
 
 import type { SandboxCapabilities } from "./capabilities.ts"
 import type { SandboxErrorCode } from "./errors.ts"
-import type { CloudflareDurableObjectNamespace } from "./cloudflare.ts"
 import type { Sandbox, SandboxDefinition, SandboxPlan, SandboxProcess, SandboxRuntimeDefinition, SandboxSession } from "./index.ts"
 import type { ContainerSandboxOptions } from "./internal/container.ts"
 import type { CrabboxOptions } from "./internal/crabbox.ts"
@@ -96,61 +87,6 @@ export interface SandboxHandle {
   close: () => Promise<void>
 }
 
-function customCapabilities(name: string): SandboxCapabilities {
-  const missing = `The custom driver "${name}" does not declare it.`
-  return defineDriverCapabilities(name, {
-    execStdin: true,
-    spawn: true,
-    ports: true,
-    rename: true,
-    hostCwd: true,
-    homeState: true,
-    networkPolicy: false,
-    credentials: false,
-  }, { networkPolicy: missing, credentials: missing })
-}
-
-const builtInCapabilities: ReadonlyMap<string, SandboxCapabilities> = new Map([
-  ["cloudflare", cloudflareCapabilities],
-  ["container", containerCapabilities],
-  ["crabbox", crabboxCapabilities],
-  ["trusted-host", trustedHostCapabilities],
-  ["vercel", vercelCapabilities],
-])
-
-function detectDriver(): SandboxDriver | undefined {
-  if (isNamespace(Reflect.get(Object(getActiveCloudflareEnv()), "SANDBOX"))) return "cloudflare"
-  if (typeof process !== "undefined" && process.env.VERCEL) return "vercel"
-  return undefined
-}
-
-function runtimeOf(driver: SandboxDriver): SandboxRuntimeDefinition {
-  if (driver === "container") return { kind: "container" }
-  if (driver !== "cloudflare") return driver
-  const namespace: unknown = Reflect.get(Object(getActiveCloudflareEnv()), "SANDBOX")
-  if (!isNamespace(namespace)) throw sandboxErrors.SANDBOX_DRIVER_MISSING()
-  return { kind: "cloudflare", namespace }
-}
-
-function isNamespace(value: unknown): value is CloudflareDurableObjectNamespace {
-  return typeof value === "object" && value !== null && typeof Reflect.get(value, "get") === "function" && typeof Reflect.get(value, "idFromName") === "function"
-}
-
-function driverName(driver: SandboxDriver): string {
-  if (typeof driver === "string") return driver
-  return "kind" in driver ? driver.kind : driver.name
-}
-
-function driverCapabilities(driver: SandboxDriver): SandboxCapabilities {
-  const name = driverName(driver)
-  if (typeof driver === "object" && !("kind" in driver)) return customCapabilities(name)
-  return builtInCapabilities.get(name) ?? customCapabilities(name)
-}
-
-function missingDriver(): never {
-  throw sandboxErrors.SANDBOX_DRIVER_MISSING()
-}
-
 /**
  * A Sandbox session where code runs: commands, processes, files and ports. `id` names a Sandbox that a host keeps,
  * such as a Cloudflare Sandbox. The driver is `options.driver`, else the one of `vitehub({ sandbox: { driver } })`, else
@@ -162,10 +98,9 @@ function missingDriver(): never {
  * ```
  */
 export function useSandbox<Context = undefined>(id?: string, options: UseSandboxOptions<Context> = {}): SandboxHandle {
-  const { driver: optionDriver, context, ...definition } = options
-  const driver = optionDriver ?? getSandboxDriver() ?? detectDriver() ?? missingDriver()
-  const name = driverName(driver)
-  const capabilities = driverCapabilities(driver)
+  const { driver: option, context, ...definition } = options
+  const driver = resolveSandboxDriver(option)
+  const { capabilities, name } = driver
   let resolving: Promise<Sandbox> | undefined
   let opening: Promise<SandboxSession> | undefined
   let closed = false
@@ -176,7 +111,7 @@ export function useSandbox<Context = undefined>(id?: string, options: UseSandbox
   async function resolved(): SandboxResult<Sandbox> {
     if (closed) return [sandboxErrors.SANDBOX_CLOSED(), undefined]
     try {
-      resolving ??= Promise.resolve().then(async () => await resolveSandbox({ ...definition, runtime: runtimeOf(driver) }, context))
+      resolving ??= Promise.resolve().then(async () => await resolveSandbox({ ...definition, runtime: driver.runtime() }, context))
       return [undefined, await resolving]
     }
     catch (cause) {
@@ -209,14 +144,16 @@ export function useSandbox<Context = undefined>(id?: string, options: UseSandbox
     }
   }
 
+  const at = (open: SandboxSession, path: string) => posix.isAbsolute(path) ? path : posix.join(open.cwd, path)
+
   async function readBytes(open: SandboxSession, path: string): SandboxResult<Uint8Array> {
-    const bytes = await open.files.read(path)
+    const bytes = await open.files.read(at(open, path))
     return bytes === null ? [sandboxErrors.SANDBOX_FILE_NOT_FOUND({ path }), undefined] : [undefined, bytes]
   }
 
   async function writeBytes(open: SandboxSession, path: string, data: Uint8Array, options: WriteFileOptions = {}): SandboxResult<void> {
-    if (options.recursive && posix.dirname(path) !== ".") await open.files.mkdir(posix.dirname(path), { recursive: true })
-    await open.files.write(path, data)
+    if (options.recursive && posix.dirname(path) !== ".") await open.files.mkdir(at(open, posix.dirname(path)), { recursive: true })
+    await open.files.write(at(open, path), data)
     return [undefined, undefined]
   }
 
@@ -234,9 +171,9 @@ export function useSandbox<Context = undefined>(id?: string, options: UseSandbox
 
   async function stat(path: string): SandboxResult<FileStat> {
     return await file<FileStat>("stat", path, async (open) => {
-      const parent = posix.dirname(path)
+      const parent = at(open, posix.dirname(path))
       const entries = await open.files.list(parent)
-      const target = posix.normalize(path)
+      const target = at(open, posix.normalize(path))
       const entry = entries.find(item => posix.normalize(item.path) === target || posix.join(parent, posix.basename(item.path)) === target)
       if (!entry) return [sandboxErrors.SANDBOX_FILE_NOT_FOUND({ path }), undefined]
       return [undefined, { path, size: entry.size ?? 0, type: entry.type }]
@@ -247,7 +184,7 @@ export function useSandbox<Context = undefined>(id?: string, options: UseSandbox
     readFile,
     writeFile: async (path, data, options) => await file("writeFile", path, async open => await writeBytes(open, path, encode(data), options)),
     appendFile: async (path, data, options) => await file("appendFile", path, async (open) => {
-      const before = await open.files.read(path)
+      const before = await open.files.read(at(open, path))
       const added = encode(data)
       if (!before) return await writeBytes(open, path, added, options)
       const joined = new Uint8Array(before.length + added.length)
@@ -256,23 +193,23 @@ export function useSandbox<Context = undefined>(id?: string, options: UseSandbox
       return await writeBytes(open, path, joined, options)
     }),
     stat,
-    exists: async path => await file("exists", path, async open => [undefined, await open.files.exists(path)]),
+    exists: async path => await file("exists", path, async open => [undefined, await open.files.exists(at(open, path))]),
     list: async (path, options: ListOptions = {}) => await file("list", path, async (open) => {
-      const entries = await open.files.list(path, options)
+      const entries = await open.files.list(at(open, path), options)
       return [undefined, entries.map((entry): FileEntry => ({ name: posix.basename(entry.path), path: entry.path, type: entry.type }))]
     }),
     mkdir: async (path, options: MkdirOptions = {}) => await file("mkdir", path, async (open) => {
-      await open.files.mkdir(path, options)
+      await open.files.mkdir(at(open, path), options)
       return [undefined, undefined]
     }),
     rm: async (path, options: RmOptions = {}) => await file("rm", path, async (open) => {
-      if (!(await open.files.exists(path))) return options.force ? [undefined, undefined] : [sandboxErrors.SANDBOX_FILE_NOT_FOUND({ path }), undefined]
-      await open.files.remove(path, options.recursive === undefined ? {} : { recursive: options.recursive })
+      if (!(await open.files.exists(at(open, path)))) return options.force ? [undefined, undefined] : [sandboxErrors.SANDBOX_FILE_NOT_FOUND({ path }), undefined]
+      await open.files.remove(at(open, path), options.recursive === undefined ? {} : { recursive: options.recursive })
       return [undefined, undefined]
     }),
     rename: async (from, to) => await file("rename", from, async (open) => {
       if (!open.files.move) return unsupported("rename")
-      await open.files.move(from, to)
+      await open.files.move(at(open, from), at(open, to))
       return [undefined, undefined]
     }),
     copyFile: async (from, to) => await file("copyFile", from, async (open) => {

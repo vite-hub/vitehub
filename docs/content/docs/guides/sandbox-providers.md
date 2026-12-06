@@ -50,6 +50,21 @@ Startup and limit values are vendor claims, not our measurements. Sources: [Verc
 
 An Agent Sandbox starts the Codex or Claude Code process and sends it input while it runs. `container`, `trusted-host`, and Crabbox forward process input, so a provider Driver can use them through the Agent `sandbox` option. Vercel Sandbox and Cloudflare Sandbox do not forward process input.
 
+## What useSandbox() can do on each runtime
+
+`useSandbox().capabilities` tells what the driver can do. A call to an operation whose flag is `false` returns `SANDBOX_OPERATION_UNSUPPORTED`, and `error.data.reason` tells why. Each driver subpath, such as `@vite-hub/sandbox/drivers/vercel`, exports the same flags as `capabilities`. A test checks this table against them.
+
+| Capability | Vercel Sandbox | Cloudflare Sandbox | `container` | `trusted-host` | Crabbox |
+| --- | --- | --- | --- | --- | --- |
+| `execStdin` | Yes | Yes | Yes | Yes | No. Each command runs over SSH with a closed input. |
+| `spawn` | Yes | Yes | Yes | Yes | Yes |
+| `ports` | Yes, with `ports` in the driver options. | No. The generated Durable Object exposes no port. | No. The container driver publishes no port. | Yes | Yes |
+| `rename` | Yes | Yes | Yes | Yes | Yes |
+| `hostCwd` | No. The Sandbox starts with no files of the host. | No. The Sandbox starts with no files of the host. | No. Import a Workspace into the container. | Yes | Yes |
+| `homeState` | No. Each Sandbox starts with no files. | No. Each Container starts with no files. | No. The container is removed when the session closes. | Yes | Yes |
+| `networkPolicy` | Yes | Yes | Yes | No. Commands share the network of the host. | No. Commands use the network of your host. |
+| `credentials` | No | No | Yes | No | No |
+
 ## Vercel Sandbox for AI agents
 
 [Vercel Sandbox](https://vercel.com/docs/sandbox) runs each sandbox in a Firecracker microVM, through the `@vercel/sandbox` SDK. On Vercel, it uses the project environment. Elsewhere, such as Netlify or the Vite dev server, set `VERCEL_TOKEN`, `VERCEL_TEAM_ID`, and `VERCEL_PROJECT_ID`. A session ends after 5 minutes unless you set `timeout`; a Sandbox Task uses its Definition timeout.
@@ -145,7 +160,7 @@ Each Sandbox Task run gets a new Sandbox, closed at the end, unless you set `san
 Limits:
 
 - The Vite dev server cannot host the Container. With Nitro's `node-worker` dev runner, `vite dev` runs Sandbox Tasks in local Docker containers with the `container` runtime ([Development](/docs/sandbox/hosts#development)). To test the Cloudflare Container, build, then run `npx wrangler dev --config .output/server/wrangler.json`, which needs Docker.
-- There is no network policy option, and ViteHub reports `network: 'unknown'`.
+- `networkPolicy` limits outbound traffic, as [Network policy](/docs/sandbox/hosts#network-policy) shows.
 - The generated Durable Object has no preview URLs, so `session.ports` is unavailable. Spawned process output lives in the Durable Object's memory and ends with the Container.
 
 ## Caged containers with the container runtime

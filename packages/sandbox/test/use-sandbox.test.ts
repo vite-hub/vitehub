@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp, realpath, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -83,7 +83,7 @@ describe("useSandbox", () => {
     expect(error).toBeUndefined()
     if (!session) throw new Error("The Sandbox did not open.")
     expect((await sandbox.open())[1]).toBe(session)
-    expect((await session.exec("pwd")).stdout.trim()).toBe(session.cwd)
+    expect((await session.exec("pwd")).stdout.trim()).toBe(await realpath(cwd))
     await sandbox.close()
     expect((await sandbox.open())[0]?.code).toBe("SANDBOX_CLOSED")
   })

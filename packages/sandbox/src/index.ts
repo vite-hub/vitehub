@@ -1,4 +1,5 @@
 import type { ExecutionAuthority } from "@vite-hub/runtime";
+import type { SandboxCapabilities } from "./capabilities.ts";
 import type { CloudflareSandboxOptions } from "./cloudflare.ts";
 import type { ContainerSandboxOptions } from "./internal/container.ts";
 import type { CrabboxOptions } from "./internal/crabbox.ts";
@@ -8,6 +9,7 @@ import type { VercelSandboxOptions } from "./vercel.ts";
 export { useSandbox } from "./use-sandbox.ts";
 export type { SandboxCommandOptions, SandboxConfigDriver, SandboxDriver, SandboxDriverName, SandboxHandle, SandboxProcessOptions, UseSandboxOptions } from "./use-sandbox.ts";
 export type { SandboxCapabilities } from "./capabilities.ts";
+export type { SandboxRuntimeDriver } from "./internal/driver.ts";
 export { sandboxErrors } from "./errors.ts";
 export type { SandboxErrorCode } from "./errors.ts";
 export type { CommandResult, FileEntry, FileStat, FileSystem } from "@vite-hub/runtime/execution";
@@ -134,6 +136,8 @@ export type SandboxRuntimeDefinition = BuiltInSandboxRuntime | SandboxRuntime;
 
 export interface SandboxRuntime {
   readonly name: string;
+  /** What the driver can do. Without it, `useSandbox()` assumes every operation and no network policy or credentials. */
+  readonly capabilities?: SandboxCapabilities;
   /** Set when sessions reach loopback services of the ViteHub process, for example through SSH tunnels. */
   readonly network?: "direct";
   open(input: SandboxRuntimeInput, options: SandboxRuntimeOpenOptions): Promise<SandboxSession>;

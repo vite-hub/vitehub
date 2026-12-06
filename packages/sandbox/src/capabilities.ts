@@ -57,13 +57,14 @@ export const containerCapabilities: SandboxCapabilities = defineDriverCapabiliti
 export const cloudflareCapabilities: SandboxCapabilities = defineDriverCapabilities("cloudflare", {
   execStdin: true,
   spawn: true,
-  ports: true,
+  ports: false,
   rename: true,
   hostCwd: false,
   homeState: false,
   networkPolicy: true,
   credentials: false,
 }, {
+  ports: "The Cloudflare Durable Object of ViteHub exposes no port of the Container.",
   hostCwd: remoteHome,
   homeState: "A new Cloudflare Container starts with no files, so Home folders are not kept.",
   credentials: "Cloudflare Sandbox has no hook that adds a header to outbound requests.",
