@@ -159,7 +159,7 @@ async function readDefaultDialect(context: FormsDatabaseContext, root: string, s
   const { collectDatabaseContributions } = await import("@vite-hub/database/vite")
   const plugins = (await flattenPluginOptions(context.plugins)).filter(plugin => Reflect.get(plugin, "name") !== FORMS_VITE_PLUGIN_NAME)
   const rootDir = context.rootDir ?? root
-  const contributions = await collectDatabaseContributions(plugins, { ...context, plugins, root: context.root ?? root, rootDir })
+  const contributions = await collectDatabaseContributions(plugins, { ...context, plugins, projectRoot: context.projectRoot ?? root, root: context.root ?? root, rootDir })
   const dirs = (context.serverDirs ?? serverDirs)?.slice()
   const definitions = discoverDatabaseDefinitions(rootDir, { contributions, serverDirs: dirs })
   const resolution = resolveDefaultDatabase(definitions.map(definition => definition.name))

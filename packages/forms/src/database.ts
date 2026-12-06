@@ -69,7 +69,7 @@ export const formsPostgresTables: readonly string[] = [
 type FormsSqliteDatabase = SQLiteAsyncDatabase<"async", unknown, AnyRelations>
 
 /** A Drizzle Postgres Database, such as `node-postgres`, `postgres-js`, or PGlite. */
-export type FormsPostgresDatabase = PgDatabase<PgQueryResultHKT, Record<string, unknown>, AnyRelations>
+export type FormsPostgresDatabase = PgDatabase<PgQueryResultHKT, AnyRelations>
 
 /** A Drizzle Database of a ViteHub app: SQLite (libSQL, D1) or Postgres. */
 export type FormsDatabase = FormsSqliteDatabase | FormsPostgresDatabase
