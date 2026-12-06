@@ -1011,7 +1011,8 @@ function deploymentNitroModule(
         removeCheck?.()
         removeCheck = nitro.hooks.hookOnce("compiled", async () => {
           if (nitro.options.cloudflare?.deployConfig === false) return
-          await assertCloudflareResources(nitro.options.output.serverDir, resolvedPlugins() ?? [], { realtime })
+          const projectMigrations = readProjectWranglerConfig(nitro.options.rootDir)?.migrations
+          await assertCloudflareResources(nitro.options.output.serverDir, resolvedPlugins() ?? [], { projectMigrations: Array.isArray(projectMigrations) ? projectMigrations : [], realtime })
         })
       })
     }

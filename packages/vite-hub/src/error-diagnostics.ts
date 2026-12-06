@@ -96,6 +96,10 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       ...dynamicError,
       fix: "Pass non-empty strings to `tags` and `invalidateTag()`, for example `[\"posts\", \"post:1\"]`.",
     },
+    VITE_HUB_CLOUDFLARE_DURABLE_OBJECT_NOT_SQLITE: {
+      why: ({ file, name, tag }: { file: string, name: string, tag: string }) => `The migration "${tag}" in ${file} lists \`${name}\` under \`new_classes\`. ViteHub keeps the data of this Durable Object in SQLite, so the object fails on its first request with key-value storage.`,
+      fix: "Move the class from `new_classes` to `new_sqlite_classes` in that migration, or remove the migration to let ViteHub add its own. Cloudflare cannot change the storage of a class that it already created, so for a deployed Worker, delete the class in a new migration and create it again with `new_sqlite_classes`.",
+    },
     VITE_HUB_CLOUDFLARE_EXPORT_CONFLICT: {
       why: ({ file, names }: { file: string, names: string }) => `${file} exports ${names}, but the Worker entry already has an export of that name. The default export of the entry is the app.`,
       fix: "Export each Durable Object, Workflow, or `WorkerEntrypoint` class from `server/cloudflare.ts` with a named export that no other export of the Worker uses, such as `export class Counter extends DurableObject {}`. Remove a default export.",
