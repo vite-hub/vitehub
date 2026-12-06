@@ -106,7 +106,8 @@ describe("the Discord Gateway Daemon", () => {
       }
     }
     const handled: string[] = []
-    const { promise: failed, resolve: rejectHandoff } = Promise.withResolvers<void>()
+    let rejectHandoff = () => {}
+    const failed = new Promise<void>((resolve) => { rejectHandoff = resolve })
     const mention = vi.fn<ChannelHandler>(async (event) => {
       if (event.id === "failed" && mention.mock.calls.length === 1) {
         await failed
