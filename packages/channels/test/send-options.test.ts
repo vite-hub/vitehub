@@ -104,11 +104,14 @@ describe("send({ idempotencyKey })", () => {
     const send = vi.fn(async (_text: string, _options: { idempotencyKey?: string }) => ({ id: "message-1" }))
     const chat = createChannel("chat-own-keys", { adapter: { kind: "chat", handlesIdempotencyKey: true, send } })
 
-    await chat.send("Hi", { idempotencyKey: "build:1" })
-    await chat.send("Hi", { idempotencyKey: "build:1" })
+    const [, first] = await chat.send("Hi", { idempotencyKey: "build:1" })
+    const [, second] = await chat.send("Hi", { idempotencyKey: "build:1" })
 
     expect(send).toHaveBeenCalledTimes(2)
     expect(send).toHaveBeenLastCalledWith("Hi", { idempotencyKey: "build:1" })
+    expect(first?.id).toBe("message-1")
+    expect(second?.id).toBe(first?.id)
+    expect(second?.deliveryId).not.toBe(first?.deliveryId)
   })
 
   it("returns CHANNEL_STORE_FAILED when the store fails", async () => {

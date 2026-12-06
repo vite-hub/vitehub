@@ -25,7 +25,8 @@ export type ChannelErrorCode = "CHANNEL_DEFINITION_FAILED" | "CHANNEL_INVALID_SE
 export interface ChannelDeliveryOptions {
   /**
    * Channels-managed keys replay the first receipt for one year without calling the adapter. A failed send frees
-   * the key. Adapters with `handlesIdempotencyKey: true` manage their own keys and do not use Channels replay.
+   * the key. Adapters with `handlesIdempotencyKey: true` manage their own keys and receive a separate call for
+   * each send, with a new `deliveryId` in the Channel receipt even if the adapter reuses a provider receipt.
    */
   idempotencyKey?: string
 }

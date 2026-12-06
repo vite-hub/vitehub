@@ -53,7 +53,7 @@ The adapter receives `Build finished.` and the original options object. Channels
 }
 ```
 
-`deliveryId` is a new UUID for every send. It identifies the attempt in logs and results; it does not deduplicate sends.
+`deliveryId` identifies an adapter call in logs and results. Channels assigns a new UUID on each call to the adapter; replays from the Channels store retain the original UUID.
 
 Pass `idempotencyKey` to send a message once. For a Channels-managed key, a later send through the same Channel skips the adapter and returns the stored receipt with the original `deliveryId`:
 
@@ -61,7 +61,7 @@ Pass `idempotencyKey` to send a message once. For a Channels-managed key, a late
 const [error, receipt] = await alerts.send("Invoice 42 is paid.", { label: "billing", idempotencyKey: "invoice-paid:42" })
 ```
 
-A completed key answers repeats for one year, and a failed send frees it. A repeat during a claim returns `CHANNEL_SEND_IN_PROGRESS`; Database claims expire after five minutes. With a Database in `vitehub()`, the keys live in `vitehub_idempotency_keys` and every server shares them. Channels requests the implicit default Database if there is no Database Definition. Without a Database, keys live in process memory. `createChannel(name, definition, { store })` takes another store, such as `{ withIdempotency }` from `vite-hub/database`.
+For Channels-managed keys, a completed key answers repeats for one year, and a failed send frees it. A repeat during a claim returns `CHANNEL_SEND_IN_PROGRESS`; Database claims expire after five minutes. With a Database in `vitehub()`, the keys live in `vitehub_idempotency_keys` and every server shares them. Channels requests the implicit default Database if there is no Database Definition. Without a Database, keys live in process memory. `createChannel(name, definition, { store })` takes another store, such as `{ withIdempotency }` from `vite-hub/database`.
 
 The first send returns the original receipt. A replay includes the Channel name, delivery ID, provider ID if present, and a JSON copy of `raw` if serializable. If the adapter reports success but the store cannot save the receipt, `send()` returns `CHANNEL_RECEIPT_STORE_FAILED`. Do not retry it automatically.
 

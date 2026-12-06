@@ -67,7 +67,7 @@ The handler returns a result like this:
 }
 ```
 
-For each send, Channels tries to write `outbound.started` and either `outbound.completed` or `outbound.failed` JSON events under the `vitehub.channel.send` scope. Input checks and definition loading return before logging starts. Logging is best effort, and a logging failure does not change the result. In development (`NODE_ENV=development`, as in `vite dev` and `nuxt dev`), Channels prints one readable line for each finished send instead, such as `[channels] release: sent with slack, message 123 (delivery …)`.
+When Channels calls the adapter, it tries to write `outbound.started` and either `outbound.completed` or `outbound.failed` JSON events under the `vitehub.channel.send` scope. Input checks and definition loading return before logging starts. Logging is best effort, and a logging failure does not change the result. In development (`NODE_ENV=development`, as in `vite dev` and `nuxt dev`), Channels prints one readable line for each finished attempt instead, such as `[channels] release: sent with slack, message 123 (delivery …)`.
 
 The events include `deliveryId`, the Channel, the adapter `kind`, and, when available, the provider message ID or the error message. ViteHub leaves out the message text and the options. Failed events include up to 2,000 characters of the thrown error message, so adapters must remove credentials and message content from provider errors before they throw.
 
@@ -97,7 +97,7 @@ For Channels-managed keys:
 - With a Database in `vitehub()`, the keys live in its table `vitehub_idempotency_keys` under the `channel:` prefix, and every server of the app shares them. Channels requests the implicit default Database when the app has no Database Definition. Without a Database, the keys live in the memory of the process. When the app has more than one Database, name one `default`.
 - The first send returns the original receipt. A replay includes the Channel name, delivery ID, provider ID if present, and a JSON copy of `raw` if serializable.
 
-Adapters with `handlesIdempotencyKey: true` do not use Channels replay or retention. The chat adapters (`slack()`, `teams()`, `discord()`, `telegram()`) keep their own keys per recipient or thread, use KV when available, and keep their `update` and `replace` behavior. See [Send through a chat adapter](#send-through-a-chat-adapter).
+Adapters with `handlesIdempotencyKey: true` do not use Channels replay or retention. Channels calls the adapter and assigns a new `deliveryId` even when the adapter returns a stored provider receipt. The chat adapters (`slack()`, `teams()`, `discord()`, `telegram()`) keep their own keys per recipient or thread, use KV when available, and keep their `update` and `replace` behavior. See [Send through a chat adapter](#send-through-a-chat-adapter).
 
 ## Receive webhooks
 
@@ -231,8 +231,8 @@ if (error) throw error
 | --- | --- |
 | `recipient` | A Chat SDK thread ID, such as a channel or thread where the bot got a message, or `{ user: '<id>' }` for a direct message to that platform user. `user:<id>` is the same as `{ user: '<id>' }`. |
 | `thread` | Optional. Sends with the same `key` reply under one root. ViteHub posts the root once, from `root` or the first message, and stores it in KV. The recipient must be a channel without a message ID. |
-| `idempotencyKey` | Optional. A repeated key for the same recipient returns the stored receipt and posts nothing, even if the platform posted the message without returning its ID. |
-| `update` | Optional. With `idempotencyKey`, a repeated key edits the stored message and returns the same receipt. Without a stored receipt, it posts as usual. |
+| `idempotencyKey` | Optional. Without `update`, a repeated key for the same recipient and thread reuses the stored provider receipt and posts nothing, even if the platform posted the message without returning its ID. The Channel response has a new `deliveryId`. |
+| `update` | Optional. With `idempotencyKey`, a repeated key edits the stored message and reuses the provider receipt. Without a stored receipt, it posts as usual. |
 | `replace` | Optional. Needs `idempotencyKey`. Set it to the `idempotencyKey` of an earlier send to the same `recipient` and `thread`, not this send's key. After this send posts or edits, ViteHub deletes that message and its receipt. Without a stored receipt, it deletes nothing. |
 
 Post from a Schedule to a Slack thread, and send a direct message by user ID, through the `slack()` Channel of an Agent:
