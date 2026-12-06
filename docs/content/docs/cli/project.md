@@ -238,6 +238,12 @@ pnpm vitehub update --preview <commit> --dry-run
 
 For a pnpm workspace, a release adds the ViteHub packages to `minimumReleaseAgeExclude`, and a preview sets `blockExoticSubdeps: false` so pnpm can install the preview URLs.
 
+For a preview, copy a 7 to 40 character commit SHA from the Continuous Releases comment of a `vite-hub/vitehub` pull request, or from a published `main` commit at `0.4.1` or newer. Each package then points at `https://pkg.pr.new/vite-hub/vitehub/<package>@<commit>`. Run `pnpm vitehub update` again to go back to the npm release. An older preview does not include `vitehub update`, so from it run `pnpm dlx vite-hub@latest update`.
+
+`--no-install` updates the files and prints the install command. If pnpm reports `ERR_PNPM_IGNORED_BUILDS` for `esbuild`, run `pnpm approve-builds`, then run the install command again.
+
+With pnpm, the command runs `pnpm update vite-hub "@vite-hub/*"` and not `pnpm install`. `pnpm install` can keep the npm packages of `pnpm-lock.yaml` next to a preview. To check, run `pnpm why @vite-hub/env`. After the update, it lists only one version.
+
 ## Use Setup during development
 
 `vite dev` adds the Setup endpoints below `/__vitehub/setup`. They plan and apply the same feature changes as `vitehub add` and `vitehub remove`, with the same JSON documents. They exist only on the development server, never in a build.
