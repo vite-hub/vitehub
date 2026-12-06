@@ -80,11 +80,4 @@ if (error?.code === 'WORKFLOW_OPERATION_UNSUPPORTED') {
 
 A runtime operation returns `[error, data]`. Only a request guard named `require*` throws. Each `require*` has a `check*` twin that returns the tuple. No `require*` returns a tuple.
 
-```ts [server/api/login.post.ts] fragment
-const [error, decision] = await checkRateLimit(event, 'login')
-if (error) return error
-
-await requireRateLimit(event, 'login')
-```
-
 Use `check*` when you want to handle the failure. Use `require*` to stop the request at once.

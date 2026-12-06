@@ -36,10 +36,10 @@ it.each(["openworkflow", "vercel"] as const)("loads the cold host before reconci
   const runId = channelMessageRunId("mailbox", "m1")
   const providerId = provider === "vercel" ? "wrun_existing" : await portableAgentWorkflowRunId(runId)
   const reservation = await bindAgentInvocations(invocations, { ...runtime, run: { runId, annotations: pendingAgentInvocationAnnotations({}) } }, { agentName: name })
-  expect(await reservation?.prepareWorkflowDispatch({ id: providerId, name, provider })).toBe(true)
+  expect(await reservation?.prepareWorkflowDispatch({ id: providerId, name, driver: provider })).toBe(true)
   await reservation?.releaseClaim()
 
-  const getRun = vi.fn(async (id: string) => [undefined, { id, provider, status: "queued" }])
+  const getRun = vi.fn(async (id: string) => [undefined, { id, driver: provider, status: "queued" }])
   const workflowLoader = async () => ({
     ...await import("@vite-hub/workflow"),
     useWorkflow: () => ({ get: getRun }) as never,
