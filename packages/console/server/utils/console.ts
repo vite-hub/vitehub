@@ -12,7 +12,7 @@ import { runHostedCommentsOperation } from "../../src/hosted-comments.ts"
 import { consumeForwardBudget, forwardBudget } from "../../src/forward-budget.ts"
 import { consoleCallerOf, consoleCallerUser, type ConsoleCallOptions } from "../../src/caller.ts"
 import { consoleApiKeyOf, createConsoleApiKey, defaultApiKeyDays, maxApiKeyDays, verifyConsoleApiKey } from "../../src/api-keys.ts"
-import { createConsoleProjectStore, listConsoleProjects, scopeConsoleProjectStore } from "../../src/projects.ts"
+import { createConsoleProjectStore, listConsoleProjects, moveConsoleProject, scopeConsoleProjectStore } from "../../src/projects.ts"
 import { allowPrivateVariable, parseProjectUrl } from "../../src/project-url.ts"
 import { consoleSecretProblem, consoleSecretVariable } from "../../src/token-box.ts"
 
@@ -256,6 +256,18 @@ export async function renameProject(caller: ConsoleTeamCaller, id: string, body:
   if (label !== null && String(label) !== label) return consoleProblem(400, "CONSOLE_PROJECT_INVALID", "Send { \"label\": \"Docs\" }, or { \"label\": null } to remove the label.")
   const project = await caller.projects.rename(id, label)
   return project ? consoleJson({ project }) : consoleProblem(404, "CONSOLE_PROJECT_NOT_FOUND", "There is no such project.")
+}
+
+export async function moveProject(caller: ConsoleTeamCaller, id: string, target: Pick<ConsoleTeam, "id" | "name" | "roles">): Promise<Response> {
+  if (!canManageProjects(caller)) return consoleProblem(403, "CONSOLE_PROJECT_FORBIDDEN", caller.projectIds ? "An API key for some projects cannot move projects." : "Only owners and admins of the team move projects.")
+  if (!target.roles.some(role => role === "owner" || role === "admin")) return consoleProblem(403, "CONSOLE_PROJECT_FORBIDDEN", `Only owners and admins of ${target.name} receive projects. Ask one of them to move it, or to make you an admin.`)
+  if (target.id === caller.teamId) return consoleProblem(400, "CONSOLE_PROJECT_INVALID", "The project is already in this team. Choose another team.")
+  const moved = await moveConsoleProject(useDatabase("default").db, id, caller.teamId, target.id)
+  if (moved === "exists") {
+    const url = (await caller.projects.get(id))?.url ?? ""
+    return consoleProblem(409, "CONSOLE_PROJECT_EXISTS", `${target.name} already linked ${url}. Unlink it there, or unlink project ${id} here, then try again.`)
+  }
+  return moved ? consoleJson({ project: moved.project, revokedKeys: moved.revokedKeys }) : consoleProblem(404, "CONSOLE_PROJECT_NOT_FOUND", "There is no such project.")
 }
 
 export async function unlinkProject(caller: ConsoleTeamCaller, id: string, deleteHostedComments: boolean): Promise<Response> {
