@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
@@ -58,8 +58,8 @@ async function createProject(): Promise<string> {
 type ConfigHook = (config: Record<string, unknown>, env?: { command: string }) => Promise<unknown>
 type ConfigResolvedHook = (config: unknown) => Promise<void>
 
-async function configure(preset: string, driver?: "cloudflare" | "vercel") {
-  const root = await createProject()
+async function configure(preset: string, driver?: "cloudflare" | "vercel", projectRoot?: string) {
+  const root = projectRoot ?? await createProject()
   const channels = hubChannels({}, imports)
   const queue = hubQueue(driver ? { driver } : undefined)
   const config: Record<string, unknown> = { nitro: { preset }, plugins: [channels, queue], root, [VITEHUB_NITRO_CONFIG_CONTEXT]: true }
@@ -71,7 +71,11 @@ async function configure(preset: string, driver?: "cloudflare" | "vercel") {
 
 describe("receive() on each host", () => {
   it("runs the on handler through the generated Queue on a Node server, and retries a throw", async () => {
-    const { root } = await configure("node-server")
+    const root = await createProject()
+    const entry = join(root, "server", "channels", "bluesky.ts")
+    await rename(entry, join(root, "mentions.ts"))
+    await writeFile(entry, 'export { default } from "../../mentions.ts"\n')
+    await configure("node-server", undefined, root)
     const queueRegistryFile = join(root, ".vitehub", "queue", "registry.mjs")
     expect(await readFile(queueRegistryFile, "utf8")).toContain(`[${JSON.stringify(queueName)}]`)
     expect(await readFile(join(root, ".vitehub", "nitro", "queue", "plugin.ts"), "utf8")).toContain("startLocalQueue(queueConfig)")
@@ -115,14 +119,14 @@ describe("receive() on each host", () => {
     expect(config.nitro).toHaveProperty(["vercel", "functionRules", `/api/vitehub/queues/vercel/${queueName}`, "experimentalTriggers", 0, "type"], "queue/v2beta")
   })
 
-  it("adds no Queue when no Channel has on handlers", async () => {
+  it("adds no Channel Queue when there are no discovered Channels", async () => {
     const root = await createProject()
-    await writeFile(join(root, "server", "channels", "bluesky.ts"), "export default { adapter: { kind: 'log', send: () => ({}) } }\n")
+    await rm(join(root, "server", "channels", "bluesky.ts"))
     const channels = hubChannels({}, imports)
     const queue = hubQueue()
     const config: Record<string, unknown> = { nitro: { preset: "node-server" }, plugins: [channels, queue], root, [VITEHUB_NITRO_CONFIG_CONTEXT]: true }
     await (channels.config as unknown as ConfigHook)(config, { command: "build" })
     await (queue.config as unknown as ConfigHook)(config, { command: "build" })
-    expect(await readFile(join(root, ".vitehub", "nitro", "channels", "registry.ts"), "utf8")).toContain("export const enqueue = undefined")
+    expect(await channels.vitehub.queues({ projectRoot: root, plugins: [channels, queue] })).toEqual([])
   })
 })
