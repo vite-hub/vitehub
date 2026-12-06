@@ -453,19 +453,26 @@ describe("KV keys and values with hostile text", () => {
     }
   })
 
-  const readNulValue = async (target: Target) => {
+  it.each(targets.map(target => [target.name, target] as const))("%s rejects a string value with a NUL character before any store", async (_name, target) => {
     const storage = target.open(randomUUID())
     try {
-      await storage.setItem("value", `a${nul}b`)
-      expect(await storage.getItem("value")).toBe(`a${nul}b`)
+      const rejection = { code: "KV_INVALID_VALUE" }
+      await expect(storage.setItem("value", `a${nul}b`)).rejects.toMatchObject(rejection)
+      await expect(storage.setMany([{ key: "value", value: `a${nul}b` }])).rejects.toMatchObject(rejection)
+      await expect(storage.setIfAbsentItem?.("value", `a${nul}b`) ?? Promise.reject(rejection)).rejects.toMatchObject(rejection)
+      const instance = new class { toJSON() { return `a${nul}b` } }()
+      await expect(storage.setItem("value", instance)).rejects.toMatchObject(rejection)
+      await expect(storage.setMany([{ key: "value", value: instance }])).rejects.toMatchObject(rejection)
+      await expect(storage.setIfAbsentItem?.("value", instance) ?? Promise.reject(rejection)).rejects.toMatchObject(rejection)
+      for (const text of [nul, `a${nul}`]) await expect(storage.setItem("value", text)).rejects.toMatchObject(rejection)
+      expect(await storage.hasItem("value")).toBe(false)
+      await storage.setItem("value", { text: `a${nul}b` })
+      expect(await storage.getItem("value")).toEqual({ text: `a${nul}b` })
     }
     finally {
       await storage.dispose()
     }
-  }
-  const sql = (target: Target) => target.name.startsWith("database")
-  it.each(targets.filter(target => !sql(target)).map(target => [target.name, target] as const))("%s keeps a NUL character in a string value", (_name, target) => readNulValue(target))
-  it.fails.each(targets.filter(sql).map(target => [target.name, target] as const))("%s keeps a NUL character in a string value, open gap #6259: SQLite cuts the value and Postgres rejects it", (_name, target) => readNulValue(target))
+  })
 
   it.each(targets.map(target => [target.name, target] as const))("%s stores, finds, lists, and deletes each valid key", async (_name, target) => {
     const storage = target.open(randomUUID())
