@@ -59,6 +59,18 @@ describe("the generated Discord Gateway Daemon", () => {
     expect(await daemons?.list()).toMatchObject([{ name: "discord-gateway/support", source: "vite-plugin-contribution", fields: expect.arrayContaining([{ label: "Reason", value: expect.stringContaining("on.mention") }]) }])
   })
 
+  it("opens one Gateway connection on node when an Agent lists the Discord Channel by name", async () => {
+    await file("server/channels/support.ts", channel("on: { mention: () => {} }"))
+    await file("server/agents/helper.ts", `import { defineAgent } from "@vite-hub/agent"
+export default defineAgent({ channels: ["support"], runtime: false, driver: { run: () => "ok" } })
+`)
+    const nodeHostOptions = { processDiscordGateway: true, routes: { discordGateway: true } }
+    await configure({ root, plugins: [hubAgent(nodeHostOptions)], nitro: { preset: "node-server" } } as UserConfig)
+    expect(readFileSync(generated(), "utf8")).toContain("export default discordGatewayDaemon(\"support\")")
+    const route = (await readdir(join(root, ".vitehub"), { recursive: true })).find(path => path.endsWith("chat-webhook-route.ts"))
+    expect(readFileSync(join(root, ".vitehub", route!), "utf8")).toContain("hasDiscordGatewayChannel(agent, [\"support\"])")
+  })
+
   it("runs in the ViteHubDaemon Durable Object on Cloudflare", async () => {
     await file("server/channels/support.ts", channel("on: { mention: () => {} }"))
     await configure({ root, plugins: [hubAgent()], nitro: { preset: "cloudflare-module" } } as UserConfig)
