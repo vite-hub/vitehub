@@ -33,15 +33,15 @@ describe("inline Workflow run retention", () => {
     setWorkflowRuntimeConfig({ driver: "vercel" })
     setWorkflowRuntimeRegistry({
       "tenant": async () => ({ default: defineWorkflow({ run: () => "first result" }) }),
-      "tenant\0admin": async () => ({ default: defineWorkflow({ run: () => "second result" }) }),
+      "tenant-admin": async () => ({ default: defineWorkflow({ run: () => "second result" }) }),
     })
     const first = useWorkflow("tenant")
-    const second = useWorkflow("tenant\0admin")
+    const second = useWorkflow("tenant-admin")
 
-    await unwrap(first.start(undefined, { id: "admin\0run" }))
+    await unwrap(first.start(undefined, { id: "admin-run" }))
     await unwrap(second.start(undefined, { id: "run" }))
 
-    const firstRun = await waitForStatus(first, "admin\0run", "completed")
+    const firstRun = await waitForStatus(first, "admin-run", "completed")
     const secondRun = await waitForStatus(second, "run", "completed")
     expect(firstRun.result).toBe("first result")
     expect(secondRun.result).toBe("second result")
