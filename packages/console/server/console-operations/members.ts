@@ -156,11 +156,11 @@ export const membersHandlers: ConsoleOperationGroup<"invitations" | "members"> =
     await db().update(session).set({ activeOrganizationId: null }).where(and(eq(session.userId, target.userId), eq(session.activeOrganizationId, caller.teamId)))
     return { member: target, removed: id }
   },
-  "invitations.list": async (_input, { member: callerOf, origin }) => {
+  "invitations.list": async ({ includeExpired }, { member: callerOf, origin }) => {
     const caller = await callerOf()
     manager(caller, "see invitations")
     const rows = await db().select().from(invitation)
-      .where(and(eq(invitation.organizationId, caller.teamId), eq(invitation.status, "pending"), gt(invitation.expiresAt, new Date())))
+      .where(and(eq(invitation.organizationId, caller.teamId), eq(invitation.status, "pending"), includeExpired ? undefined : gt(invitation.expiresAt, new Date())))
       .orderBy(invitation.createdAt)
     return { invitations: rows.map(row => invitationEntry(row, origin)), team: caller.team }
   },

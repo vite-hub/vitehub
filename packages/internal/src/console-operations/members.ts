@@ -73,7 +73,7 @@ export const invitationsList = defineConsoleOperation<{ invitations: ConsoleInvi
   name: "invitations.list",
   kind: "read",
   description: "List the pending invitations of a team, each with its id, invitee (an email, or @login when it was made from a GitHub login), role, expiry, and the link that the invited person opens to accept. Only owners and admins may list.",
-  input: v.object({ team: teamInput }),
+  input: v.object({ team: teamInput, includeExpired: v.optional(v.pipe(v.boolean(), v.description("Include expired invitations that can still be renewed"))) }),
   mcp: { name: "list_invitations", title: "List invitations", idempotent: true },
   cli: { namespace: "invitations", command: "list" },
 })

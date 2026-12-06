@@ -189,7 +189,7 @@ export async function loadConsoleTeam(): Promise<ConsoleTeamDetails> {
   const team = shownTeam()
   const [{ members }, invitations] = await Promise.all([
     consoleOperation("members.list", { team }),
-    consoleOperation("invitations.list", { team }).then(
+    consoleOperation("invitations.list", { team, includeExpired: true }).then(
       ({ invitations }) => invitations,
       (error: unknown) => {
         if (error instanceof ConsoleRequestError && error.status === 403) return []
@@ -205,7 +205,7 @@ export async function loadConsoleTeam(): Promise<ConsoleTeamDetails> {
       user: { id: member.userId, name: member.name, email: member.email ?? "", image: member.image },
     })),
     invitations: invitations
-      .filter(invitation => invitation.status === "pending" && new Date(invitation.expiresAt).getTime() > Date.now())
+      .filter(invitation => invitation.status === "pending")
       .map(invitation => ({ id: invitation.id, email: invitation.invitee, role: invitation.role, expiresAt: invitation.expiresAt, link: invitation.link })),
   }
 }
@@ -228,6 +228,7 @@ export async function renameConsoleTeam(name: string): Promise<void> {
 export interface ConsoleTeamEntry {
   id: string
   name: string
+  slug: string
   logo: string | null
   roles: string[]
 }

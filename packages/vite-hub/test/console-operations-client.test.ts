@@ -55,7 +55,17 @@ describe("team calls", () => {
     const team = await loadConsoleTeam()
     expect(team.invitations).toEqual([])
     expect(team.members).toEqual([{ createdAt: "2026-01-01T00:00:00.000Z", id: "m1", role: "member", user: { email: "", id: "u1", image: null, name: "Ada" } }])
-    expect(calls.map(call => call.body)).toEqual([{ team: "team_a" }, { team: "team_a" }])
+    expect(calls.map(call => call.body)).toEqual([{ team: "team_a" }, { includeExpired: true, team: "team_a" }])
+  })
+
+  it("keeps expired pending invitations available for renewal", async () => {
+    showTeam("team_a")
+    const pending = { id: "invite1", invitee: "@invitee", expiresAt: "2020-01-01T00:00:00.000Z", link: "https://console.example.com/invite/invite1", role: "member", status: "pending" }
+    stubFetch({
+      "invitations.list": answer(200, { ok: true, value: { invitations: [pending, { ...pending, id: "invite2", status: "canceled" }] } }),
+      "members.list": answer(200, { ok: true, value: { members: [] } }),
+    })
+    expect((await loadConsoleTeam()).invitations).toEqual([{ id: pending.id, email: pending.invitee, expiresAt: pending.expiresAt, link: pending.link, role: pending.role }])
   })
 
   it("does not hide other errors of invitations.list", async () => {

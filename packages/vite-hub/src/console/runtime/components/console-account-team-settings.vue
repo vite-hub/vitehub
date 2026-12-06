@@ -49,21 +49,27 @@ async function rename(): Promise<void> {
 }
 
 const logo = ref("");
-const savedLogo = ref("");
+const savedLogo = ref<string>();
+const logoLoadProblem = ref<string>();
 const savingLogo = ref(false);
 
 onMounted(() => {
   void listConsoleTeams().then((teams) => {
-    logo.value = savedLogo.value = teams.find(item => item.id === team.value?.id)?.logo ?? "";
-  }, () => undefined);
+    const current = teams.find(item => item.id === team.value?.id);
+    if (!current) throw new Error("The team logo did not load. Reload the page to try again.");
+    logo.value = savedLogo.value = current.logo ?? "";
+  }).catch((error: unknown) => {
+    logoLoadProblem.value = error instanceof Error ? error.message : "The team logo did not load.";
+  });
 });
 
 async function saveLogo(): Promise<void> {
-  if (savingLogo.value || logo.value.trim() === savedLogo.value) return;
+  const submitted = logo.value.trim();
+  if (savingLogo.value || savedLogo.value === undefined || submitted === savedLogo.value) return;
   savingLogo.value = true;
   try {
-    await setConsoleTeamLogo(logo.value);
-    savedLogo.value = logo.value.trim();
+    await setConsoleTeamLogo(submitted);
+    savedLogo.value = submitted;
     toast.show({ title: savedLogo.value ? "Team logo saved" : "Team logo removed" });
   }
   catch (error) {
@@ -139,10 +145,11 @@ function closeLeave(): void {
 
       <ConsoleSettingsCard v-if="manage" title="Team logo" description="The https:// address of an image. The Console stores the address and uploads no file. Leave it empty to remove the logo.">
         <form id="vitehub-team-settings-logo" @submit.prevent="saveLogo">
-          <ConsoleInput v-model="logo" type="url" pattern="https://.*" aria-label="Team logo address" placeholder="https://example.com/logo.png" size="md" class="w-full max-w-105" />
+          <ConsoleInput v-model="logo" type="url" pattern="https://.*" aria-label="Team logo address" placeholder="https://example.com/logo.png" size="md" class="w-full max-w-105" :disabled="savedLogo === undefined || savingLogo" />
+          <p v-if="logoLoadProblem" role="alert" class="mt-2 text-sm text-error">{{ logoLoadProblem }}</p>
         </form>
         <template #action>
-          <Button form="vitehub-team-settings-logo" data-variant="solid" data-size="sm" type="submit" :disabled="logo.trim() === savedLogo || savingLogo" :aria-busy="savingLogo || undefined"><Icon v-if="savingLogo" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Save</span></Button>
+          <Button form="vitehub-team-settings-logo" data-variant="solid" data-size="sm" type="submit" :disabled="savedLogo === undefined || logo.trim() === savedLogo || savingLogo" :aria-busy="savingLogo || undefined"><Icon v-if="savingLogo" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Save</span></Button>
         </template>
       </ConsoleSettingsCard>
 
