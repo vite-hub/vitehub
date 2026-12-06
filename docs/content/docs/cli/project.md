@@ -676,6 +676,7 @@ The app is deployed, but the Workspace push failed. `checkouts.error` has the co
 ```bash [Terminal]
 vitehub login                                         # console.vitehub.dev
 vitehub login --console https://console.example.com   # a self-hosted Console
+vitehub login --no-open                               # print the address, do not open the browser
 ```
 
 ```txt [Output]
@@ -685,11 +686,15 @@ Waiting for approval...
 Signed in to https://console.vitehub.dev as Ada (ada@example.com) in team Acme.
 The key works on every team that you are in, and team Acme is its default. Put --team <id|slug> before the command to act on another. Revoke the key in the Console if it leaks.
 The API key expires on 13 Feb 2027. Saved in /home/ada/.config/vitehub/credentials.json.
+
+Next, paste this into your coding agent:
+  Set up ViteHub for me on https://console.vitehub.dev. Fetch https://vitehub.dev/docs/console/agent-setup.md and follow it.
 ```
 
-1. The CLI asks the Console for a code and prints it with the `/device` address.
+1. The CLI asks the Console for a code, prints it with the `/device` address, and opens the page with the code filled in. It opens no browser with `--no-open`, with `--json`, or without a terminal.
 2. In the browser, you sign in, check the machine name and the code, choose a team, and click **Approve** or **Deny**.
 3. The CLI gets an account-wide API key, valid for 90 days. It acts on every team that you are a member of, and the team that you chose is its default. The Console keeps only a SHA-256 hash of the key, and the CLI never prints it.
+4. After **Approve**, the page shows **Device Authorized** and an **Onboard Your Agent** button. It copies the same prompt that the CLI prints. See [Set up ViteHub with your agent](/docs/console/agent-setup).
 
 The CLI saves the key in `$XDG_CONFIG_HOME/vitehub/credentials.json`, else `~/.config/vitehub/credentials.json`, with mode `600`, one entry for each Console origin. Console commands use `--console` where supported, else `VITEHUB_CONSOLE_URL`, else a literal `console.url` in the ViteHub options of the app in the current folder. If none is set, `vitehub login` uses `https://console.vitehub.dev`. Other commands use the only saved Console if there is one, else `https://console.vitehub.dev`. `vitehub deploy` does not accept `--console`; use `--no-console` to skip linking. Plain `http://` works only for `localhost`.
 

@@ -5,6 +5,7 @@ import { drizzle } from "drizzle-orm/libsql"
 import { migrate } from "drizzle-orm/libsql/migrator"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
+import type { ConsoleOperationName, ConsoleOperationOutput } from "@vite-hub/internal/console-operations"
 import type { ConsoleDatabase } from "../src/projects.ts"
 
 const state = vi.hoisted(() => ({ db: undefined as unknown, checkAuthMember: vi.fn() }))
@@ -29,6 +30,7 @@ const { default: whoami } = await import("../server/api/whoami.get.ts")
 const { default: teams } = await import("../server/api/teams.get.ts")
 const { default: revoke } = await import("../server/api/api-keys/[id].delete.ts")
 const { default: runOperation } = await import("../server/api/operations/[name].post.ts")
+const { runConsoleOperation } = await import("../server/console-operations/index.ts")
 
 const consoleSecret = "c".repeat(64)
 const clients: ReturnType<typeof createClient>[] = []
@@ -395,5 +397,120 @@ describe("POST /api/operations/:name", () => {
     const invalid = await send("apps.check", {}, asKey(key))
     expect(invalid.status).toBe(400)
     expect(await invalid.json()).toMatchObject({ code: "CONSOLE_OPERATION_INVALID_INPUT" })
+  })
+})
+
+async function operation<Name extends ConsoleOperationName>(name: Name, body: unknown, headers: Record<string, string>) {
+  const response = await send(name, body, headers)
+  return { body: await response.json() as { code?: string, ok: boolean, value: ConsoleOperationOutput<Name> }, status: response.status }
+}
+
+function grantOf(client: ReturnType<typeof createClient>) {
+  const now = Date.now()
+  return async (clientId: string, userId: string) => {
+    await client.execute({ sql: "insert into oauth_client (id, client_id, redirect_uris, name, disabled, created_at, updated_at) values (?, ?, '[\"http://127.0.0.1/callback\"]', 'Example client', 0, ?, ?)", args: [`row-${clientId}`, clientId, now, now] })
+    await client.execute({ sql: "insert into oauth_consent (id, client_id, user_id, scopes, created_at, updated_at) values (?, ?, ?, '[]', ?, ?)", args: [`consent-${clientId}`, clientId, userId, now, now] })
+    await client.execute({ sql: "insert into oauth_access_token (id, client_id, user_id, scopes, created_at, expires_at) values (?, ?, ?, '[]', ?, ?)", args: [`access-${clientId}`, clientId, userId, now, now + 86_400_000] })
+  }
+}
+
+describe("Console key, MCP connection, and account operations", () => {
+  it("refuses an empty project allowlist instead of creating a team-wide key", async () => {
+    await setup()
+    const ada = asSession("u-ada", "t-ada")
+    expect(await operation("keys.create", { confirm: true, name: "CI", projectIds: [] }, ada)).toMatchObject({ body: { code: "CONSOLE_OPERATION_INVALID_INPUT" }, status: 400 })
+    expect((await operation("keys.list", {}, ada)).body.value.apiKeys).toEqual([])
+  })
+
+  it("lets a member of a team make, list, and revoke their own keys, and refuses a team that they are not in", async () => {
+    await setup()
+    const ada = asSession("u-ada", "t-ada")
+    const created = await operation("keys.create", { confirm: true, days: 30, name: "CI", team: "t-bob" }, ada)
+    expect(created.status).toBe(200)
+    expect(created.body.value.apiKey).toMatchObject({ accountWide: false, name: "CI", projectIds: null, team: { id: "t-bob" } })
+    expect(created.body.value.key).toMatch(/^vhk_/)
+
+    const listed = await operation("keys.list", {}, ada)
+    expect(JSON.stringify(listed.body)).not.toContain(created.body.value.key)
+    expect(listed.body.value.apiKeys.map(key => key.id)).toEqual([created.body.value.apiKey.id])
+    expect((await operation("keys.list", { team: "t-ada" }, ada)).body.value.apiKeys).toEqual([])
+    expect((await operation("keys.list", {}, asSession("u-bob", "t-bob"))).body.value.apiKeys).toEqual([])
+
+    const stranger = await operation("keys.create", { confirm: true, name: "Nope", team: "t-ada" }, asSession("u-bob", "t-bob"))
+    expect(stranger.status).toBe(403)
+    expect(await operation("keys.revoke", { confirm: true, id: created.body.value.apiKey.id }, asSession("u-bob", "t-bob"))).toMatchObject({ body: { code: "CONSOLE_API_KEY_NOT_FOUND" }, status: 404 })
+    expect((await operation("keys.revoke", { confirm: true, id: created.body.value.apiKey.id }, ada)).body.value).toEqual({ revoked: created.body.value.apiKey.id })
+    expect((await operation("keys.list", {}, ada)).body.value.apiKeys).toEqual([])
+  })
+
+  it("stops a key that the person revoked", async () => {
+    const { db } = await setup()
+    const ada = asSession("u-ada", "t-bob")
+    const { body } = await operation("keys.create", { confirm: true, name: "CI" }, ada)
+    const { key, apiKey } = body.value
+    expect(await verifyConsoleApiKey(db, key)).toBeDefined()
+    expect((await listProjects.fetch(new Request("https://console.test/api/projects", { headers: asKey(key) }))).status).toBe(200)
+    await operation("keys.revoke", { confirm: true, id: apiKey.id }, ada)
+    expect((await listProjects.fetch(new Request("https://console.test/api/projects", { headers: asKey(key) }))).status).toBe(401)
+  })
+
+  it("lets an account-wide key manage keys, and refuses a team key and a project-limited key", async () => {
+    const { db } = await setup()
+    const wide = (await createConsoleApiKey(db, { accountWide: true, name: "login", teamId: "t-ada", userId: "u-ada" }))!
+    const team = (await createConsoleApiKey(db, { name: "team", teamId: "t-ada", userId: "u-ada" }))!
+    const limited = (await createConsoleApiKey(db, { accountWide: true, name: "limited", projectIds: ["p1"], teamId: "t-ada", userId: "u-ada" }))!
+    const made = await operation("keys.create", { confirm: true, name: "From CLI" }, asKey(wide.key))
+    expect(made.body.value.apiKey).toMatchObject({ accountWide: false, team: { id: "t-ada" } })
+    expect((await operation("keys.list", {}, asKey(wide.key))).body.value.apiKeys).toHaveLength(4)
+    for (const refused of [team.key, limited.key]) {
+      expect(await operation("keys.list", {}, asKey(refused))).toMatchObject({ body: { code: "CONSOLE_API_KEY_FORBIDDEN" }, status: 403 })
+      expect((await operation("keys.create", { confirm: true, name: "Copy" }, asKey(refused))).status).toBe(403)
+      expect((await operation("keys.revoke", { confirm: true, id: wide.apiKey.id }, asKey(refused))).status).toBe(403)
+      expect((await operation("mcp-connections.list", {}, asKey(refused))).status).toBe(403)
+      expect((await operation("account.update", { name: "Mallory" }, asKey(refused))).status).toBe(403)
+    }
+  })
+
+  it("refuses a destructive call without confirm, also from the MCP", async () => {
+    const { client, db } = await setup()
+    const grant = grantOf(client)
+    await grant("client-1", "u-ada")
+    const { apiKey } = (await createConsoleApiKey(db, { name: "CI", teamId: "t-ada", userId: "u-ada" }))!
+    const mcp = { identity: { user: { id: "u-ada" } }, origin: "https://console.test", surface: "mcp" } as const
+    for (const [name, input] of [["keys.create", { name: "CI" }], ["keys.revoke", { id: apiKey.id }], ["mcp-connections.revoke", { clientId: "client-1" }]] as const) {
+      await expect(runConsoleOperation(name, input, mcp), name).rejects.toMatchObject({ code: "CONSOLE_OPERATION_UNCONFIRMED", status: 409 })
+      await expect(runConsoleOperation(name, { ...input, confirm: false }, mcp), name).rejects.toMatchObject({ status: 400 })
+    }
+    expect((await operation("mcp-connections.list", {}, asSession("u-ada", "t-ada"))).body.value.connections).toHaveLength(1)
+    expect((await operation("keys.list", {}, asSession("u-ada", "t-ada"))).body.value.apiKeys).toHaveLength(1)
+  })
+
+  it("ends the MCP access of a connection that the person revokes", async () => {
+    const { client } = await setup()
+    const grant = grantOf(client)
+    await grant("client-1", "u-ada")
+    await grant("client-2", "u-bob")
+    const ada = asSession("u-ada", "t-ada")
+    expect((await operation("mcp-connections.list", {}, ada)).body.value.connections).toMatchObject([{ clientId: "client-1", name: "Example client" }])
+    expect((await operation("mcp-connections.revoke", { clientId: "client-2", confirm: true }, ada)).status).toBe(404)
+    expect((await operation("mcp-connections.revoke", { clientId: "client-1", confirm: true }, ada)).body.value).toEqual({ revoked: "client-1" })
+    expect((await operation("mcp-connections.list", {}, ada)).body.value.connections).toEqual([])
+    for (const table of ["oauth_consent", "oauth_access_token"]) expect((await client.execute({ sql: `select id from ${table} where client_id = ?`, args: ["client-1"] })).rows).toEqual([])
+    expect((await client.execute({ sql: "select id from oauth_consent where client_id = ?", args: ["client-2"] })).rows).toHaveLength(1)
+  })
+
+  it("renames the account of the person only", async () => {
+    const { client } = await setup()
+    const renamed = await operation("account.update", { name: "  Ada   Lovelace " }, asSession("u-ada", "t-ada"))
+    expect(renamed.body.value).toEqual({ user: { email: "ada@example.com", id: "u-ada", name: "Ada Lovelace" } })
+    expect((await client.execute("select name from user where id = 'u-bob'")).rows[0]!.name).toBe("Bob")
+    expect((await operation("account.update", { name: "   " }, asSession("u-ada", "t-ada"))).status).toBe(400)
+  })
+
+  it("refuses an account update from another origin before changing the name", async () => {
+    const { client } = await setup()
+    const refused = await operation("account.update", { name: "Other name" }, { cookie: "session=ada", origin: "https://sibling.console.test" })
+    expect(refused).toMatchObject({ body: { code: "CONSOLE_OPERATION_ORIGIN_FORBIDDEN" }, status: 403 })
+    expect((await client.execute("select name from user where id = 'u-ada'")).rows[0]!.name).toBe("Ada")
   })
 })

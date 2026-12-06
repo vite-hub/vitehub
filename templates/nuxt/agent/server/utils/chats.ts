@@ -1,4 +1,4 @@
-import { HTTPError } from "h3"
+import { HTTPError } from "vite-hub/server"
 import { kv } from "vite-hub/kv"
 import { z } from "zod"
 
