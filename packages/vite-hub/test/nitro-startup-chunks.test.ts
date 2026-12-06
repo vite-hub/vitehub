@@ -4,6 +4,7 @@ import { createServer } from "node:net"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 
+import type { NitroPluginConfig } from "nitro/vite"
 import { createBuilder } from "vite"
 import { expect, it } from "vitest"
 
@@ -27,7 +28,7 @@ async function startupSource(file: string, seen = new Set<string>()): Promise<st
   return source + nested.join("")
 }
 
-it("keeps a package that loads on demand out of the startup chunks when it shares a dependency with startup code", async () => {
+it.each(["server.mjs", "index.mjs"])("keeps a lazy package out of startup chunks with Nitro entry %s", async (nitroEntry) => {
   const root = await mkdtemp(join(tmpdir(), "vitehub-startup-chunks-"))
   try {
     await symlink(resolve(import.meta.dirname, "../../../node_modules"), join(root, "node_modules"), "dir")
@@ -43,14 +44,20 @@ it("keeps a package that loads on demand out of the startup chunks when it share
     await writeFile(join(root, "server/plugins/shared.ts"), "import { shared } from \"../../vendor/node_modules/shared/index.js\"\nexport default () => { globalThis.sharedAtStartup = shared }\n")
     await writeFile(join(root, "server/routes/lazy.ts"), "export default async () => (await import(\"../../vendor/node_modules/@adapter/lazy/index.js\")).lazy\n")
 
-    const builder = await createBuilder({ logLevel: "silent", plugins: [vitehub({ host: "node" })], root })
+    const nitro: NitroPluginConfig = nitroEntry === "index.mjs" ? {
+      hooks: {
+        "build:config": (_nitro, config) => {
+          const bundler = config.rolldown ?? config.rollup
+          if (!bundler) throw new Error("Expected a Vite server bundler.")
+          const outputs = Array.isArray(bundler.output) ? bundler.output : [bundler.output ??= {}]
+          for (const output of outputs) output.entryFileNames = nitroEntry
+        },
+      },
+    } : {}
+    const builder = await createBuilder({ logLevel: "silent", nitro, plugins: [vitehub({ host: "node" })], root })
     await builder.buildApp()
 
     const entry = join(root, ".output/server/index.mjs")
-    const startup = await startupSource(entry)
-    expect(startup).toContain("\"shared\"")
-    expect(startup).not.toContain("LAZY_ONLY")
-
     const port = await freePort()
     const server = spawn(process.execPath, [entry], {
       env: { ...process.env, HOST: "127.0.0.1", NODE_ENV: "production", PORT: String(port) },
@@ -61,7 +68,7 @@ it("keeps a package that loads on demand out of the startup chunks when it share
       let response: Response | undefined
       while (!response) {
         response = await fetch(`http://127.0.0.1:${port}/lazy`).catch(async (error: unknown) => {
-          if (Date.now() > deadline) throw error
+          if (server.exitCode !== null || Date.now() > deadline) throw error
           await new Promise(done => setTimeout(done, 100))
           return undefined
         })
@@ -72,6 +79,12 @@ it("keeps a package that loads on demand out of the startup chunks when it share
     finally {
       server.kill()
     }
+
+    const startup = await startupSource(join(root, ".output/server", nitroEntry))
+    expect(startup).toContain("\"shared\"")
+    expect(startup).not.toContain("LAZY_ONLY")
+    const dockerfile = await readFile(join(root, ".output/Dockerfile"), "utf8")
+    expect(dockerfile.includes("/app/.output/server/.compile-cache")).toBe(nitroEntry === "server.mjs")
   }
   finally {
     await rm(root, { force: true, recursive: true, maxRetries: 3 })

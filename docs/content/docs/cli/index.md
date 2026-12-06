@@ -98,6 +98,8 @@ Available namespaces:
 | `vitehub keys` | Available | ViteHub CLI | [List, create, and revoke API keys](/docs/console/account/keys) in the Console. Does not load the project config. |
 | `vitehub mcp-connections` | Available | ViteHub CLI | [List and revoke the MCP connections](/docs/console/account/keys) of your account in the Console. Does not load the project config. |
 | `vitehub teams` | Available | ViteHub CLI | [List your teams](/docs/cli/project#list-your-teams) in the Console and mark the default team of the API key. Does not load the project config. |
+| `vitehub members` | Available | ViteHub CLI | [List the members of a team, change their roles, and remove them](/docs/console/account/members) in the Console. Does not load the project config. |
+| `vitehub invitations` | Available | ViteHub CLI | [Invite people to a team by email or GitHub login, and resend, cancel, list, and accept invitations](/docs/console/account/members) in the Console. Does not load the project config. |
 | `vitehub apps` | Available | ViteHub CLI | [List, link, check, and unlink apps](/docs/cli/project#link-an-app-to-a-console) in the Console. Does not load the project config. |
 | `vitehub agent eval` | Opt-in tooling | Agent Package | Run discovered Agent Evals through ViteHub defaults. |
 | `vitehub agent get` | Available | Agent Package | Inspect one Agent by name through the running dev server, or a deployed app with `--url`. |

@@ -28,8 +28,12 @@ export const channelErrors = /*#__PURE__*/ defineErrors({
       why: ({ key }: { key: string }) => `Another send with the idempotency key ${JSON.stringify(key)} is still running.`,
       fix: "Send again after the first send ends. The repeat then gets the receipt of the first send, or sends the message when the first send failed.",
     },
+    CHANNEL_SEND_PACED: {
+      why: ({ channel, retryAfter }: { channel: string, retryAfter: number }) => `Channel "${channel}" is in a send interval. The next send can go in ${retryAfter} seconds.`,
+      fix: "Send again after `error.retryAfter` seconds. In a Queue handler, cap each retry delay at 3600 seconds and allow enough attempts for the full wait.",
+    },
     CHANNEL_STORE_FAILED: {
-      why: ({ channel }: { channel: string }) => `Channel "${channel}" could not read or write its send keys.`,
+      why: ({ channel }: { channel: string }) => `Channel "${channel}" could not read or write its send keys or interval lease.`,
       fix: "Read `error.cause` for the store error. Name one Database `default` when the app has more than one. Retry when the Database is available again.",
     },
   },
