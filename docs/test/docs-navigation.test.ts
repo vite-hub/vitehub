@@ -229,6 +229,12 @@ describe("docs product navigation", () => {
     }
   });
 
+  it("redirects old installation bookmarks to sections in the framework guides", () => {
+    const redirects = docsLegacyFragmentRedirects["/docs/getting-started/installation"];
+    expect(redirects["add-vitehub-to-an-existing-nitro-app"]).toBe("/docs/frameworks/nitro#quick-start");
+    expect(redirects["build-for-production"]).toBe("/docs/frameworks#pick-your-framework");
+  });
+
   it("redirects each removed page and its raw Markdown copy to a published page, with one rule for both slash forms", () => {
     const routeRules = createDocsRedirectRouteRules();
 

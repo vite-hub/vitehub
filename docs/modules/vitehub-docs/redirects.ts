@@ -183,11 +183,11 @@ export const docsPageRedirects = {
 
 export const docsLegacyFragmentRedirects = {
   "/docs/getting-started/installation": {
-    "add-vitehub-to-an-existing-nitro-app": "/docs/frameworks/nitro",
+    "add-vitehub-to-an-existing-nitro-app": "/docs/frameworks/nitro#quick-start",
     "add-your-first-feature": "/docs/getting-started/installation#next-steps",
     "add-feature-packages": "/docs/reference/packages#add-feature-packages",
     "update-vitehub": "/docs/cli/project#update-vitehub-packages",
-    "build-for-production": "/docs/frameworks",
+    "build-for-production": "/docs/frameworks#pick-your-framework",
     "install-one-package-without-vite-hub": "/docs/reference/packages#install-one-package-without-vite-hub",
     "model-and-coding-providers": "/docs/reference/packages#model-and-coding-providers",
   },
