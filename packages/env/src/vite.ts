@@ -34,7 +34,7 @@ import { formatDiagnostics } from "./core/diagnostics.ts"
 import { env, runtimeValueSchema } from "./core/declarations.ts"
 import { createRuntimeRegistry, createSourceContext, markBuiltInServerEnv, markPackageServerEnv, resolveBuildConfig, resolveEnvEntries, validateEnvConfigShape } from "./core/resolve.ts"
 
-export { deploymentServerEnvRegistry } from "./core/resolve.ts"
+export { buildEnvVariableNames, deploymentServerEnvRegistry } from "./core/resolve.ts"
 import { parseSchema } from "./schema.ts"
 import {
   isRuntimeEnvEntry as isEnvEntry,

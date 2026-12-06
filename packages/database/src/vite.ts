@@ -19,7 +19,8 @@ import { databaseDeploymentEnv } from "./deployment-env.ts"
 import { databaseServerEnv } from "./server-env.ts"
 import { databaseErrorDiagnostics } from "./error-diagnostics.ts"
 import { collectDatabaseContributions } from "./contributions.ts"
-import { cloudflareOptions, mergeCloudflareD1Bindings, mergeCloudflareHyperdriveBindings, resolveCloudflareD1Bindings, resolveCloudflareHyperdriveBindings } from "./internal/cloudflare.ts"
+import { resolveDefaultDatabase } from "./default-database-name.ts"
+import { cloudflareOptions, mergeCloudflareD1Bindings, mergeCloudflareHyperdriveBindings, resolveCloudflareD1Bindings, resolveCloudflareHyperdriveBindings, resolveWranglerMigrationTables } from "./internal/cloudflare.ts"
 import { assertD1MigrationTargets, collapseGeneratedWranglerD1Bindings, writeManagedD1Bindings } from "./internal/wrangler-output.ts"
 import { copyD1MigrationFiles } from "./internal/d1-migrations.ts"
 import { libsqlStartupRule } from "./internal/bundle-startup.ts"
@@ -93,6 +94,7 @@ export interface DBVitePluginAPI {
   /** The variables that the Database Definitions read on the deployed host. See `databaseDeploymentEnv()`. */
   deploymentEnv: DeploymentEnvContribution
   getConfig: () => ResolvedDBViteConfig | undefined
+  getDefaultDatabaseName: () => string | undefined
   /** Root that Database Definitions are discovered from, after `database.projectRoot`. */
   getProjectRoot: () => string
   isEnabled: () => boolean
@@ -489,8 +491,8 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
 
   function renderViteShippedMigrationsModule() {
     const provider = resolved?.command === "build" ? resolveHostedProvider(resolved, nitroOptions) : undefined
-    if (provider) return `export default ${JSON.stringify({ allowDataLoss: false, databases: {}, unsupported: `The build targets ${provider}.` })}\n`
-    return renderShippedMigrationsModule(runtimeConfig, resolveMigrateOnStart(resolvedOptions()))
+    const tables = provider === "cloudflare" ? resolveWranglerMigrationTables(resolved!.root, nitroOptions?.cloudflare?.wrangler?.d1_databases) : undefined
+    return renderShippedMigrationsModule(runtimeConfig, resolveMigrateOnStart(resolvedOptions()), provider ? `The build targets ${provider}.` : undefined, tables)
   }
 
   function installNitroDevRegistry() {
@@ -549,6 +551,10 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
     api: {
       deploymentEnv: context => databaseDeploymentEnv(runtimeConfig, context),
       getConfig: () => runtimeConfig,
+      getDefaultDatabaseName: () => {
+        const resolution = resolveDefaultDatabase(runtimeConfig?.databaseNames ?? [])
+        return resolution.status === "resolved" ? resolution.name : undefined
+      },
       getProjectRoot: databaseRoot,
       isEnabled: () => resolvedOptions() !== false,
       refresh: () => refreshRuntimeConfig(),
@@ -742,7 +748,8 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
         return
       }
       assertHostedDatabaseRuntimeResources(runtimeConfig, [provider])
-      const definitionDefaults = await writeHostedDatabaseRuntimeModules(runtimeDir, runtimeConfig, [provider])
+      const tables = provider === "cloudflare" ? resolveWranglerMigrationTables(resolved.root, nitroOptions?.cloudflare?.wrangler?.d1_databases) : undefined
+      const definitionDefaults = await writeHostedDatabaseRuntimeModules(runtimeDir, runtimeConfig, [provider], undefined, tables)
       const runtimeModule = resolve(runtimeDir, `${provider}-runtime.mjs`)
       contributeProviderRuntime(providerOutput, {
         owner: "database",

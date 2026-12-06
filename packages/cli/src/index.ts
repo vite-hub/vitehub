@@ -295,6 +295,7 @@ function writeRootHelp(namespaces: readonly HelpEntry[], commands: readonly Help
   stdout.write([
     "Usage: vitehub <namespace> <feature> [args...]",
     "       vitehub <command> [args...]",
+    "Put --team <id|slug> before the command to select a Console team.",
     "",
     ...(commands.length ? ["Project:", ...commands.map(command => `  ${command.name.padEnd(width)} ${command.description}`.trimEnd()), ""] : []),
     "Available namespaces:",
@@ -365,22 +366,16 @@ function readStageArg(args: readonly string[]): string | undefined {
 }
 
 function takeTeamOption(args: string[], env: NodeJS.ProcessEnv): { args: string[], env: NodeJS.ProcessEnv } {
-  const rest: string[] = []
+  let index = 0
   let team: string | undefined
-  for (let index = 0; index < args.length; index++) {
+  while (index < args.length) {
     const arg = args[index]!
-    if (arg === "--") {
-      rest.push(...args.slice(index))
-      break
-    }
-    if (arg !== "--team" && !arg.startsWith("--team=")) {
-      rest.push(arg)
-      continue
-    }
-    team = arg === "--team" ? args[++index] : arg.slice("--team=".length)
+    if (arg !== "--team" && !arg.startsWith("--team=")) break
+    index++
+    team = arg === "--team" ? args[index++] : arg.slice("--team=".length)
     if (!team || team.startsWith("-")) throw cliErrorDiagnostics.CLI_R0003({ message: "[vitehub] --team needs the id or slug of a team. Run `vitehub teams list` to see yours." })
   }
-  return team === undefined ? { args, env } : { args: rest, env: { ...env, VITEHUB_CONSOLE_TEAM: team } }
+  return team === undefined ? { args, env } : { args: args.slice(index), env: { ...env, VITEHUB_CONSOLE_TEAM: team } }
 }
 
 export async function runViteHubCli(options: RunViteHubCliOptions = {}): Promise<number> {

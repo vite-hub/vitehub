@@ -161,7 +161,7 @@ export type TeamsChatMessage = ChatMessage | TeamsAdaptiveCardMessage
 /** An outbound connector that sends through a Chat SDK adapter. */
 export interface ChatConnector<TMessage = ChatMessage> {
   /** Resolves without `id` when the platform posted the message but returned no ID. Such a message cannot be edited or deleted. */
-  send: (message: TMessage, options: ChatSendOptions) => Promise<{ id?: string }>
+  send: (message: TMessage, options: ChatSendOptions, beforePost?: () => Promise<void>) => Promise<{ id?: string }>
 }
 
 type TelegramChannelValue<T, TRuntimeConfig extends AgentRuntimeConfig> =
@@ -418,7 +418,7 @@ function chatConnector(platform: ChatConnectorPlatform, createAdapter: () => May
     return adapter
   }
   return {
-    async send(message, { recipient: to, thread, idempotencyKey, update, replace }) {
+    async send(message, { recipient: to, thread, idempotencyKey, update, replace }, beforePost) {
       const recipient = isRuntimeRecord(to) && typeof to.user === "string" && to.user ? `user:${to.user}` : to
       if (typeof recipient !== "string" || !recipient) throw agentDiagnostics.AGENT_CONNECTOR_RECIPIENT_MISSING({ label })
       if (thread !== undefined && (!isRuntimeRecord(thread) || typeof thread.key !== "string" || !thread.key)) throw agentDiagnostics.AGENT_CONNECTOR_THREAD_KEY_MISSING({ label })
@@ -433,7 +433,10 @@ function chatConnector(platform: ChatConnectorPlatform, createAdapter: () => May
           if (!chat.openDM) throw agentDiagnostics.AGENT_CONNECTOR_ADAPTER_UNSUPPORTED({ label, action: "open direct messages" })
           return await chat.openDM(recipient.slice(5))
         }
-        const post = async () => postReceipt(await chat.postMessage(await target(), chatPostable(message)))
+        const post = async () => {
+          await beforePost?.()
+          return postReceipt(await chat.postMessage(await target(), chatPostable(message)))
+        }
         if (!idempotencyKey) return sendResult(await post())
         const kv = await connectorKV(name)
         const receiptKeyFor = (key: string) => `${name}:messages:${connectorHash(`${recipient}\0${key}`)}`
@@ -479,6 +482,7 @@ function chatConnector(platform: ChatConnectorPlatform, createAdapter: () => May
           if (update && threadId) await chat.editMessage(threadId, requireReceiptId(stored, label), chatPostable(message))
           return stored
         }
+        await beforePost?.()
         if (!threadId) {
           const root = await postChannelMessage(recipient, chatPostable(thread.root ?? message))
           if (!root.id) throw agentDiagnostics.AGENT_CHANNEL_MESSAGE_ID_MISSING({ label, root: true })
@@ -507,12 +511,17 @@ function chatConnector(platform: ChatConnectorPlatform, createAdapter: () => May
 /** A chat adapter that also sends: `useChannel(name).send(message, options)` posts through it. */
 export type ChatChannelAdapter<TChannel, TMessage = ChatMessage> = TChannel & {
   send: (message: TMessage, options: ChatSendOptions) => Promise<{ id?: string }>
+  sendPaced: (message: TMessage, options: ChatSendOptions, beforePost: () => Promise<void>) => Promise<{ id?: string }>
+  /** The connector keeps `idempotencyKey` per recipient for `update` and `replace`, so Channels passes it through. */
+  readonly handlesIdempotencyKey: true
 }
 
 function withChatSend<TChannel extends object, TMessage = ChatMessage>(channel: TChannel, createConnector: () => ChatConnector<TMessage>): ChatChannelAdapter<TChannel, TMessage> {
   let connector: ChatConnector<TMessage> | undefined
   return Object.assign(channel, {
     send: async (message: TMessage, options: ChatSendOptions) => await (connector ??= createConnector()).send(message, options),
+    sendPaced: async (message: TMessage, options: ChatSendOptions, beforePost: () => Promise<void>) => await (connector ??= createConnector()).send(message, options, beforePost),
+    handlesIdempotencyKey: true as const,
   })
 }
 

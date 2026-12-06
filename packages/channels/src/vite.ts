@@ -1,6 +1,6 @@
 import { resolve } from "node:path"
 
-import { createNoExternalAddition, hasNitroConfigContext, isServerEnvironment, resolveViteHubProjectRoot, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
+import { createNoExternalAddition, hasNitroConfigContext, hasViteConfigPlugin, isServerEnvironment, resolveViteHubProjectRoot, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
 import { writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
 import { summarizeDefinitions } from "@vite-hub/internal/inspect"
 
@@ -9,6 +9,7 @@ import { channelsErrorDiagnostics } from "./error-diagnostics.ts"
 export { discoverChannelDefinitions, isOutboundChannelSource } from "./discovery.ts"
 
 const agentVitePluginName = "@vite-hub/agent/vite"
+const databaseVitePluginName = "@vite-hub/database/vite"
 
 import type { ViteHubDefinitionSummary, ViteHubInspectionPluginMetadata } from "@vite-hub/internal/inspect"
 import type { DiscoveredChannelDefinition } from "./types.ts"
@@ -24,12 +25,20 @@ export interface ChannelsOptions {
   projectRoot?: string
 }
 
+export interface ChannelsViteInput {
+  /** The module that exports `withIdempotency()` when the app has a Database. `vitehub()` passes `"vite-hub/database"`. */
+  databaseImport?: string
+}
+
 export interface ChannelsVitePluginAPI {
   getDefinitions: () => DiscoveredChannelDefinition[]
   refresh: () => DiscoveredChannelDefinition[]
 }
 
-export type ChannelsVitePlugin = Plugin<ChannelsVitePluginAPI> & { api: ChannelsVitePluginAPI, vitehub: ViteHubInspectionPluginMetadata }
+export type ChannelsVitePlugin = Plugin<ChannelsVitePluginAPI> & {
+  api: ChannelsVitePluginAPI
+  vitehub: ViteHubInspectionPluginMetadata & { databases: { name: string, reason: string }[] }
+}
 
 export interface ChannelInspectionOptions {
   projectRoot: string
@@ -49,22 +58,24 @@ export function inspectChannelDefinitions(options: ChannelInspectionOptions): Vi
   return summarizeDefinitions(options.projectRoot, discoverChannelDefinitions({ rootDir: options.projectRoot, serverDirs: options.serverDirs }), "channel")
 }
 
-function renderRegistry(definitions: DiscoveredChannelDefinition[], agentChannels: boolean): string {
+function renderRegistry(definitions: DiscoveredChannelDefinition[], agentChannels: boolean, databaseImport: string | undefined): string {
   return [
+    ...(databaseImport ? [`import { useLeases, withIdempotency } from ${JSON.stringify(databaseImport)}`] : []),
     "const registry = Object.create(null)",
     ...definitions.map(definition => `registry[${JSON.stringify(definition.name)}] = () => import(${JSON.stringify(definition.handler)})`),
     "",
     agentChannels
       ? "export async function loadAgentChannel(name) { return await (await import(\"#vitehub/agent/registry\")).loadAgentChannel?.(name) }"
       : "export const loadAgentChannel = undefined",
+    databaseImport ? "export const store = { useLeases, withIdempotency }" : "export const store = undefined",
     "export default registry",
     "",
   ].join("\n")
 }
 
-function hasAgentPlugin(plugins: unknown): boolean {
-  if (Array.isArray(plugins)) return plugins.some(hasAgentPlugin)
-  return typeof plugins === "object" && plugins !== null && "name" in plugins && plugins.name === agentVitePluginName
+function hasPlugin(plugins: unknown, name: string): boolean {
+  if (Array.isArray(plugins)) return plugins.some(plugin => hasPlugin(plugin, name))
+  return typeof plugins === "object" && plugins !== null && "name" in plugins && plugins.name === name
 }
 
 async function configureNitroChannels(
@@ -72,10 +83,11 @@ async function configureNitroChannels(
   projectRoot: string,
   definitions: DiscoveredChannelDefinition[],
   agentChannels: boolean,
+  databaseImport: string | undefined,
 ): Promise<Record<string, unknown>> {
   const generatedDir = resolve(projectRoot, ".vitehub", "nitro", "channels")
   const registryFile = resolve(generatedDir, "registry.ts")
-  await writeFileIfChanged(registryFile, renderRegistry(definitions, agentChannels))
+  await writeFileIfChanged(registryFile, renderRegistry(definitions, agentChannels, databaseImport))
   const nitro = config.nitro && typeof config.nitro === "object" ? config.nitro as Record<string, unknown> : {}
   const alias = nitro.alias && typeof nitro.alias === "object" ? nitro.alias as Record<string, unknown> : {}
   return {
@@ -112,13 +124,14 @@ function isChannelDefinitionFile(file: string, projectRoot: string, serverDirs: 
   })
 }
 
-export function hubChannels(options: ChannelsOptions = {}): ChannelsVitePlugin {
+export function hubChannels(options: ChannelsOptions = {}, input: ChannelsViteInput = {}): ChannelsVitePlugin {
   let resolved: ResolvedConfig | undefined
   let definitions: DiscoveredChannelDefinition[] = []
   let serverDirs: string[] | undefined
   let projectRoot = process.cwd()
   let nitroRegistryFile: string | undefined
   let agentChannels = false
+  let databaseImport: string | undefined
 
   function refresh(): DiscoveredChannelDefinition[] {
     const viteRoot = resolve(resolved?.root ?? process.cwd())
@@ -133,7 +146,7 @@ export function hubChannels(options: ChannelsOptions = {}): ChannelsVitePlugin {
         resolve(projectRoot, ".vitehub", "types", "channels.d.ts"),
         renderRegistryTypes(definitions),
       ),
-      ...(nitroRegistryFile ? [writeFileIfChanged(nitroRegistryFile, renderRegistry(definitions, agentChannels))] : []),
+      ...(nitroRegistryFile ? [writeFileIfChanged(nitroRegistryFile, renderRegistry(definitions, agentChannels, databaseImport))] : []),
     ])
   }
 
@@ -145,6 +158,7 @@ export function hubChannels(options: ChannelsOptions = {}): ChannelsVitePlugin {
       refresh,
     },
     vitehub: {
+      databases: [{ name: "channel-send-keys", reason: "Share Channel send keys across server instances." }],
       inspect: () => ({
         definitions: [{
           kind: "channel",
@@ -153,25 +167,27 @@ export function hubChannels(options: ChannelsOptions = {}): ChannelsVitePlugin {
         }],
       }),
     },
-    async config(config) {
+    async config(config, env) {
       // SAFETY: ViteHub writes this string-array metadata through its shared Vite config contract.
       const configuredServerDirs = Object.hasOwn(config, VITEHUB_SERVER_DIRS)
         ? (config as typeof config & { [VITEHUB_SERVER_DIRS]?: string[] })[VITEHUB_SERVER_DIRS]
         : undefined
       serverDirs = options.projectRoot ? undefined : configuredServerDirs ?? serverDirs
-      agentChannels = hasAgentPlugin(config.plugins)
+      agentChannels = hasPlugin(config.plugins, agentVitePluginName)
+      databaseImport = hasPlugin(config.plugins, databaseVitePluginName) || hasViteConfigPlugin(env, databaseVitePluginName) ? input.databaseImport ?? "@vite-hub/database" : undefined
       if (hasNitroConfigContext(config)) {
         const root = resolveViteHubProjectRoot(resolve(config.root || process.cwd()), { projectRoot: options.projectRoot })
         const nitroDefinitions = discoverChannelDefinitions({ rootDir: root, serverDirs })
         // SAFETY: Nitro extends Vite's config with this optional record; configureNitroChannels produces the replacement.
-        ;(config as { nitro?: Record<string, unknown> }).nitro = await configureNitroChannels(config as Record<string, unknown>, root, nitroDefinitions, agentChannels)
+        ;(config as { nitro?: Record<string, unknown> }).nitro = await configureNitroChannels(config as Record<string, unknown>, root, nitroDefinitions, agentChannels, databaseImport)
         nitroRegistryFile = resolve(root, ".vitehub", "nitro", "channels", "registry.ts")
       }
       return { ssr: { noExternal: noExternalAddition(config.ssr?.noExternal) } }
     },
     async configResolved(config) {
       resolved = config
-      agentChannels = hasAgentPlugin(config.plugins)
+      agentChannels = hasPlugin(config.plugins, agentVitePluginName)
+      databaseImport = hasPlugin(config.plugins, databaseVitePluginName) ? input.databaseImport ?? "@vite-hub/database" : undefined
       refresh()
       await refreshGeneratedFiles()
       const inbound = definitions.find(definition => receivesChannelWebhooks(definition.handler))
@@ -204,7 +220,7 @@ export function hubChannels(options: ChannelsOptions = {}): ChannelsVitePlugin {
     load: {
       filter: { id: /^\0#vitehub\/channels\/registry$/ },
       handler(id) {
-        if (id === resolvedChannelsRegistryId) return renderRegistry(definitions, agentChannels)
+        if (id === resolvedChannelsRegistryId) return renderRegistry(definitions, agentChannels, databaseImport)
       },
     },
   }
