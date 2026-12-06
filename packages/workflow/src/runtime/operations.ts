@@ -256,7 +256,7 @@ async function run({ input, operation }: WorkflowOperationRequest): Promise<Work
     requireStartable(workflow)
     const [error, page] = await useWorkflow(workflow).list(options)
     if (error) throw error
-    return { ...(page.cursor ? { cursor: page.cursor } : {}), items: await Promise.all(page.items.map(run => toWorkflowRunView(run, workflow))) }
+    return { ...(page.cursor === null ? {} : { cursor: page.cursor }), runs: await Promise.all(page.items.map(run => toWorkflowRunView(run, workflow))) }
   }
   const { runId, workflow: named } = input
   const config = getWorkflowRuntimeConfig()

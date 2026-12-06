@@ -357,7 +357,7 @@ export async function runAgentWorkflowDefinition<TRuntimeConfig extends AgentRun
   }
 
   if (payload.invocationClaimToken) {
-    Object.defineProperty(runtimeContext, agentInvocationWorkflowBinding, { enumerable: true, value: { name: context.name, driver: context.driver, id: context.id } })
+    Object.defineProperty(runtimeContext, agentInvocationWorkflowBinding, { enumerable: true, value: { name: context.name, provider: context.driver, id: context.id } })
     Object.defineProperty(runtimeContext, inheritedAgentInvocationClaim, { enumerable: true, value: payload.invocationClaimToken })
   }
 

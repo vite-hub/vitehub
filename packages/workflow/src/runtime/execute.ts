@@ -119,7 +119,8 @@ export function withWorkflowStepTimeout<TResult>(
   return attempt
 }
 
-function toDuration(step: string, value: unknown): number {
+function toDuration(step: string, value: unknown, option: string): number {
+  if (typeof value === "number") return parseWorkflowDuration(value, option)
   const milliseconds = parseWorkflowDuration(value)
   if (milliseconds !== undefined) return milliseconds
   throw workflowErrorDiagnostics.WORKFLOW_SLEEP_DURATION_INVALID({ name: step, value: typeof value === "string" ? JSON.stringify(value) : String(value) })
@@ -213,7 +214,7 @@ export function createWorkflowStep(provider: WorkflowProviderStep, context: Pick
     do: runStep,
     async sleep(name, duration) {
       const stepName = key("sleep", name)
-      await provider.sleep(stepName, toDuration(stepName, duration))
+      await provider.sleep(stepName, toDuration(stepName, duration, "duration"))
     },
     async sleepUntil(name, date) {
       const stepName = key("sleepUntil", name)
@@ -225,7 +226,7 @@ export function createWorkflowStep(provider: WorkflowProviderStep, context: Pick
       const stepName = key("waitForEvent", name)
       if (!isRecord(options)) throw invalidStep("waitForEvent", "takes options as an object: `{ type, timeout }`.")
       if (options.type !== undefined && (typeof options.type !== "string" || !options.type)) throw invalidStep("waitForEvent", "needs `type` to be a non-empty string.")
-      const timeout = options.timeout === undefined ? undefined : toDuration(stepName, options.timeout)
+      const timeout = options.timeout === undefined ? undefined : toDuration(stepName, options.timeout, "timeout")
       if (!provider.waitForEvent) throw unsupportedOperation("WORKFLOW", memoryStepCapabilities(context.driver), "waitForEvent")
       const event = await provider.waitForEvent(stepName, { type: options.type ?? name, ...(timeout === undefined ? {} : { timeout }) })
       // SAFETY: `TPayload` is the payload type that the caller of `sendEvent()` sends for this event type.
