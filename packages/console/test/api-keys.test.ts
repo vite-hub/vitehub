@@ -286,7 +286,7 @@ function send(name: string, body: unknown, headers: Record<string, string>) {
 }
 
 const asKey = (key: string) => ({ authorization: `Bearer ${key}` })
-const asSession = (user: string, team: string) => ({ "x-test-team": team, "x-test-user": user })
+const asSession = (user: string, team: string) => ({ origin: "https://console.test", "x-test-team": team, "x-test-user": user })
 
 describe("POST /api/operations/:name", () => {
   it("runs an operation for a CLI key on the team of the key", async () => {
@@ -337,6 +337,40 @@ describe("POST /api/operations/:name", () => {
     const outsider = await send("apps.list", { team: "t-ada" }, asKey((await createConsoleApiKey(db, { accountWide: true, name: "vitehub CLI", teamId: "t-bob", userId: "u-bob" }))!.key))
     expect(missing.status).toBe(403)
     expect(await missing.json()).toEqual(await outsider.json())
+  })
+
+  it("keeps the project and its hosted comments when a session request is not same-origin", async () => {
+    const { client, db, link } = await setup()
+    const docs = await link("t-ada", "https://docs.example.com")
+    await client.execute({
+      sql: "insert into console_comment_threads (id, scope, n, subject_kind, subject_id, anchor, status, author_id, created_at, updated_at) values ('thread', ?, 1, 'page', '/guide', '{}', 'open', 'u-ada', 0, 0)",
+      args: [docs.id],
+    })
+    const input = { deleteHostedComments: true, id: docs.id, team: "t-ada" }
+    const requests: Record<string, string>[] = [{}, { origin: "https://sibling.console.test" }, { origin: "https://console.test", "sec-fetch-site": "same-site" }]
+    for (const headers of requests) {
+      const refused = await send("apps.unlink", input, { cookie: "session=ada", ...headers })
+      expect(refused.status).toBe(403)
+      expect(await refused.json()).toMatchObject({ code: "CONSOLE_OPERATION_ORIGIN_FORBIDDEN" })
+    }
+    expect(await createConsoleProjectStore(db, consoleSecret, "t-ada").get(docs.id)).toBeDefined()
+    expect((await client.execute("select id from console_comment_threads")).rows).toEqual([{ id: "thread" }])
+  })
+
+  it("uses the configured public origin behind a proxy", async () => {
+    await setup()
+    vi.stubEnv("VITEHUB_PUBLIC_URL", "https://public.console.test")
+    const response = await send("apps.list", {}, { cookie: "session=ada", origin: "https://public.console.test", "sec-fetch-site": "same-origin" })
+    expect(response.status).toBe(200)
+  })
+
+  it("requires the JSON media type and accepts a charset parameter for bearer keys", async () => {
+    const { db } = await setup()
+    const { key } = (await createConsoleApiKey(db, { userId: "u-ada", teamId: "t-ada", name: "CLI" }))!
+    const refused = await send("apps.list", {}, { ...asKey(key), "content-type": "text/plain" })
+    expect(refused.status).toBe(415)
+    expect(await refused.json()).toMatchObject({ code: "CONSOLE_OPERATION_UNSUPPORTED_MEDIA_TYPE" })
+    expect((await send("apps.list", {}, { ...asKey(key), "content-type": "application/json; charset=utf-8" })).status).toBe(200)
   })
 
   it("refuses a destructive operation until its confirm key is true", async () => {

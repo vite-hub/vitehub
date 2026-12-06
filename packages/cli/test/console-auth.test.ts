@@ -1,7 +1,8 @@
+import childProcess from "node:child_process"
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import { createProject, pnpmManifest, runSetup, viteConfig } from "./setup-helpers.ts"
 
@@ -12,7 +13,7 @@ const token = `vhk_${"S".repeat(43)}`
 
 const ada: ConsoleCredential["user"] = { email: "ada@example.com", id: "u1", name: "Ada" }
 
-function fakeConsole(options: { accountWide?: boolean, deny?: boolean, pending?: number, user?: ConsoleCredential["user"] } = {}) {
+function fakeConsole(options: { accountWide?: boolean, deny?: boolean, pending?: number, user?: ConsoleCredential["user"], approvalUrl?: string, completeUrl?: string } = {}) {
   const user = options.user ?? ada
   const requests: { method: string, path: string, authorization: string | null, body: unknown }[] = []
   let pending = options.pending ?? 1
@@ -24,7 +25,7 @@ function fakeConsole(options: { accountWide?: boolean, deny?: boolean, pending?:
     requests.push({ authorization: headers.get("authorization"), body, method: init?.method ?? "GET", path: url.pathname })
     if (url.origin !== consoleUrl) throw new Error(`unexpected request to ${url.origin}`)
     if (url.pathname === "/api/auth/device/code") {
-      return Response.json({ device_code: "device-1", expires_in: 900, interval: 0, user_code: "WDJBMJHT", verification_uri: `${consoleUrl}/device`, verification_uri_complete: `${consoleUrl}/device?user_code=WDJBMJHT` })
+      return Response.json({ device_code: "device-1", expires_in: 900, interval: 0, user_code: "WDJBMJHT", verification_uri: options.approvalUrl ?? `${consoleUrl}/device`, verification_uri_complete: options.completeUrl ?? `${consoleUrl}/device?user_code=WDJBMJHT` })
     }
     if (url.pathname === "/api/auth/cli/token") {
       if (options.deny) return Response.json({ error: "access_denied" }, { status: 400 })
@@ -55,6 +56,7 @@ describe("vitehub login, whoami, and logout", () => {
     expect(login.stdout).toContain(`Open ${consoleUrl}/device and enter the code WDJB-MJHT`)
     expect(login.stdout).toContain(`Signed in to ${consoleUrl} as Ada (ada@example.com) in team Ada's team.`)
     expect(login.stdout + login.stderr).not.toContain(token)
+    expect(login.stdout).toContain(`Next, paste this into your coding agent:\n  Set up ViteHub for me on ${consoleUrl}. Fetch https://vitehub.dev/docs/console/agent-setup.md and follow it.\n`)
     expect(console.requests.filter(request => request.path === "/api/auth/cli/token")).toHaveLength(2)
     expect(console.requests[0]!.body).toMatchObject({ client_id: "vitehub-cli", client_name: expect.stringMatching(/^vitehub CLI on /) })
 
@@ -90,7 +92,8 @@ describe("vitehub login, whoami, and logout", () => {
     const home = await createProject()
     const env = { XDG_CONFIG_HOME: home }
     const wide = await runSetup(["login", "--console", consoleUrl], home, env, { fetch: fakeConsole({ accountWide: true }).fetch })
-    expect(wide.stdout).toContain("The key works on every team that you are in, and team Ada's team is its default. Pass --team <id|slug> to act on another.")
+    expect(wide.stdout).toContain("The key works on every team that you are in, and team Ada's team is its default. Put --team <id|slug> before the command to act on another.")
+    expect(wide.stdout).toContain(`Next, paste this into your coding agent:\n  Set up ViteHub for me on ${consoleUrl}.`)
     const json = await runSetup<{ accountWide: boolean }>(["login", "--console", consoleUrl, "--json"], home, env, { fetch: fakeConsole({ accountWide: true }).fetch })
     expect(json.json.accountWide).toBe(true)
     const bound = await runSetup(["login", "--console", consoleUrl], home, env, { fetch: fakeConsole().fetch })
@@ -113,6 +116,38 @@ describe("vitehub login, whoami, and logout", () => {
     expect(whoami.stdout).toBe(`Ada in team Ada's team (owner) on ${consoleUrl}\nKey from ${file}, for every project of the team, expires on 13 Feb 2027.\n`)
     const json = await runSetup<{ user: ConsoleCredential["user"] }>(["whoami", "--json"], home, env, { fetch: console.fetch })
     expect(json.json.user).toEqual(passkeyUser)
+  })
+
+  it("polls without waiting for the browser to exit, and honors --no-open and --json", async () => {
+    const tty = [process.stdin, process.stderr].map(stream => ({ descriptor: Object.getOwnPropertyDescriptor(stream, "isTTY"), stream }))
+    for (const { stream } of tty) Object.defineProperty(stream, "isTTY", { configurable: true, value: true })
+    const child = new childProcess.ChildProcess()
+    const unref = vi.spyOn(child, "unref")
+    const spawn = vi.spyOn(childProcess, "spawn").mockReturnValue(child)
+    try {
+      const home = await createProject()
+      const env = { XDG_CONFIG_HOME: home }
+      const login = (options = {}, flags: string[] = []) => runSetup(["login", "--console", consoleUrl, ...flags], home, env, { fetch: fakeConsole(options).fetch })
+      expect((await login()).exitCode).toBe(0)
+      expect(spawn).toHaveBeenCalledWith(expect.any(String), [`${consoleUrl}/device?user_code=WDJBMJHT`], expect.objectContaining({ detached: true, shell: false, stdio: "ignore" }))
+      expect(unref).toHaveBeenCalledOnce()
+      spawn.mockClear()
+      expect((await login({}, ["--no-open"])).exitCode).toBe(0)
+      expect((await login({}, ["--json"])).exitCode).toBe(0)
+      expect((await login({ approvalUrl: "file:///device" })).exitCode).not.toBe(0)
+      expect(spawn).not.toHaveBeenCalled()
+      const fallback = await login({ completeUrl: "https://other.example.com/device" })
+      expect(fallback.exitCode).toBe(0)
+      expect(fallback.stdout).not.toContain("other.example.com")
+      expect(spawn).toHaveBeenCalledExactlyOnceWith(expect.any(String), [`${consoleUrl}/device`], expect.objectContaining({ shell: false }))
+    }
+    finally {
+      spawn.mockRestore()
+      for (const { descriptor, stream } of tty) {
+        if (descriptor) Object.defineProperty(stream, "isTTY", descriptor)
+        else Reflect.deleteProperty(stream, "isTTY")
+      }
+    }
   })
 
   it("keeps the code prompt off stdout with --json", async () => {

@@ -2,7 +2,7 @@ import "#vitehub/console/app"
 import { readConsolePublicKeys } from "@vite-hub/internal/console-signature"
 import { isSecureOrigin, matchesPublicOrigin } from "@vite-hub/internal/runtime/request-origin"
 import { viteHubPageToolsQuery, viteHubPageToolsResetCookie, viteHubSessionMarkerCookie } from "@vite-hub/internal/runtime/page-tools-shared"
-import { createSiteState, isSiteIntent, isSitePath, siteRoute, siteStateHash, siteVisitUrl, verifySiteHandoff, verifySiteToken } from "@vite-hub/internal/site-token"
+import { createSiteIntent, createSiteState, isSiteIntent, isSitePath, readSiteVisitPreview, siteRoute, siteStateHash, siteVisitUrl, verifySiteHandoff, verifySiteToken } from "@vite-hub/internal/site-token"
 import { configuredConsoleOrigin } from "@vite-hub/runtime/internal/console"
 import { getStandardContext } from "@vite-hub/runtime/internal/h3"
 import { configuredPublicOrigins } from "@vite-hub/runtime/internal/public-url"
@@ -69,8 +69,11 @@ async function signIn(event: ConsoleRequestEvent, request: Request, app: string,
   return seeOther(withPageTools(result.destination), headers)
 }
 
-async function visit(request: Request, app: string, url: URL, intent: string | null, siteAccess: boolean, names: Awaited<ReturnType<typeof siteCookieNames>>): Promise<Response> {
+async function visit(request: Request, app: string, url: URL, requestedIntent: string | null, siteAccess: boolean, names: Awaited<ReturnType<typeof siteCookieNames>>): Promise<Response> {
   const page = url.searchParams.get("return") ?? "/"
+  const preview = requestedIntent === null ? readSiteVisitPreview(url.searchParams) : undefined
+  if (requestedIntent === null && !preview && url.searchParams.has("kind")) throw consoleRequestError(400, "Open the draft link again from the Console. It needs `kind=preview&section=…&collection=…&id=…`.")
+  const intent = requestedIntent ?? (preview ? createSiteIntent() : null)
   if (intent === null && !siteAccess) throw consoleRequestError(404, "Site access needs the Comments pill. Add server/comments.ts, or set comments in vitehub() without overlay: false.")
   if (!isSitePath(page)) throw consoleRequestError(400, "Use a path of the app as `return`, such as /docs.")
   const project = url.searchParams.get("project") ?? undefined
@@ -85,7 +88,7 @@ async function visit(request: Request, app: string, url: URL, intent: string | n
   const stateCookie = stateCookieName(names.state, intent)
   const current = cookieValue(request, stateCookie)
   const state = current && statePattern.test(current) ? current : createSiteState()
-  const location = siteVisitUrl({ console: issuer ?? configuredConsoleOrigin(), app, state: await siteStateHash(state), path: page, ...(project ? { project } : {}), ...(intent ? { intent } : {}) })
+  const location = siteVisitUrl({ console: issuer ?? configuredConsoleOrigin(), app, state: await siteStateHash(state), path: page, ...(project ? { project } : {}), ...(intent ? { intent } : {}), ...(preview ? { preview } : {}) })
   return seeOther(location, new Headers({ "set-cookie": cookie(stateCookie, state, intent === null ? siteStateLifetime : actionStateLifetime) }))
 }
 
