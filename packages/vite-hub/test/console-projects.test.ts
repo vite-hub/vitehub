@@ -457,6 +457,21 @@ describe("account Console", () => {
     ])
   })
 
+  it("keeps Site access on the project routes when the Console runs inside an app", async () => {
+    const urls: string[] = []
+    vi.stubGlobal("fetch", async (url: string) => {
+      urls.push(url)
+      return Response.json({ sessions: [], invites: [], grants: [] })
+    })
+    const session = await import("../src/console/runtime/client/project-session.ts")
+    const state = session.startConsoleProjects({ base: "/_vitehub/", home: "/_vitehub/", mode: "embedded", navigate: vi.fn(), pageOrigin: "http://localhost", storage: memoryProjectStorage() })
+    state.current.value = linked
+    state.info.value = { protocol: 1, name: "Shop", sections: [], operations: ["site.access"] }
+    const site = await import("../src/console/runtime/client/site-access.ts")
+    await site.readSiteAccess()
+    expect(urls).toEqual(["/api/projects/p-1/site"])
+  })
+
   it("keeps the site.* operations of an app that does not answer site.access", async () => {
     const sent: [string, string, unknown][] = []
     const { state } = await account(async (url, init) => {
