@@ -167,8 +167,8 @@ return blob.serve(request, pathname, {
 | Host | `auto` uses | Notes |
 | --- | --- | --- |
 | Node, Docker, Vercel functions | sharp, when it is installed | The Nitro plugin imports sharp, so Nitro bundles or traces it. Run `pnpm add sharp`. |
-| Cloudflare Workers | The `IMAGES` binding, when the Worker has it | With `transformer: 'cloudflare-images'`, ViteHub adds the binding to the Worker config. Cloudflare bills transformations. |
-| Any host without sharp or the binding | Passthrough | Variant URLs serve the original file. Dimensions and hashes still work. |
+| Cloudflare Workers | The `IMAGES` binding, when the Worker has it, then Photon, when `@cf-wasm/photon` is installed | With `transformer: 'cloudflare-images'`, ViteHub adds the binding to the Worker config. Cloudflare bills transformations. |
+| Any host without sharp, the binding, or Photon | Passthrough | Variant URLs serve the original file. Dimensions and hashes still work. |
 
 Set `transformer: 'photon'` to make variants with WebAssembly on Workers and Node. See [Photon](#photon-on-workers-and-node).
 
@@ -294,7 +294,7 @@ The Nitro plugin imports Photon with a dynamic `import()`, so the WebAssembly mo
 - On Node, the `node` entry embeds the WebAssembly in JavaScript and compiles it on the first variant.
 - In `vite dev` with Cloudflare emulation, workerd blocks WebAssembly compiled at runtime, so variants fail with `BLOB_R0034`. Use a Node host in development, or run the built Worker with `wrangler dev`.
 
-`auto` never selects Photon, even when it is installed. Photon adds 1.5 MB to the Worker, rejects large photos that passthrough serves, and changes the engine in every variant cache key. An explicit `photon` fails the build with `BLOB_B0007` when `@cf-wasm/photon` is not installed.
+On Cloudflare Workers, `auto` selects Photon when `@cf-wasm/photon` is installed and the Worker has no `IMAGES` binding, so `pnpm add @cf-wasm/photon` is all a Worker needs to make variants. On Node, `auto` never selects Photon. Photon adds 1.5 MB to the Worker and rejects large photos that passthrough serves. Set `transformer: 'passthrough'` to serve originals. An explicit `photon` fails the build with `BLOB_B0007` when `@cf-wasm/photon` is not installed.
 
 ## Art direction
 

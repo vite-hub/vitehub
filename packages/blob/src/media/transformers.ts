@@ -2,6 +2,7 @@ import { getActiveCloudflareBinding } from "../runtime/state.ts"
 import { blobErrorDiagnostics } from "../error-diagnostics.ts"
 import { defaultImageQuality, defaultImageSizes } from "./variant.ts"
 import { createPhotonImageTransformer } from "./photon.ts"
+import { getBlobPhotonLoader } from "./photon-module.ts"
 import { getBlobSharpModule, sharpFromModule } from "./sharp-module.ts"
 
 import type { SharpLike } from "./sharp-module.ts"
@@ -95,9 +96,15 @@ async function loadSharp(): Promise<SharpLike | undefined> {
 const sharpTransformer = createSharpImageTransformer()
 const photonTransformers = new Map<number | undefined, BlobImageTransformer>()
 
+function photonTransformer(maxPixels: number | undefined): BlobImageTransformer {
+  let photon = photonTransformers.get(maxPixels)
+  if (!photon) photonTransformers.set(maxPixels, photon = createPhotonImageTransformer({ maxPixels }))
+  return photon
+}
+
 /**
  * Picks the transformer for one request. `auto` uses the Cloudflare Images binding when the Worker has it, then sharp
- * when it can load, then passthrough. It never picks Photon, which must be chosen. Passthrough returns `undefined`:
+ * when it can load, then Photon when the build registered it for a Worker, then passthrough. Passthrough returns `undefined`:
  * the serve route sends the original.
  */
 export async function selectImageTransformer(images: ResolvedBlobImages): Promise<BlobImageTransformer | undefined> {
@@ -105,12 +112,9 @@ export async function selectImageTransformer(images: ResolvedBlobImages): Promis
   if (transformer === "passthrough") return undefined
   if (transformer === "cloudflare-images") return createCloudflareImagesTransformer(images.binding)
   if (transformer === "sharp") return sharpTransformer
-  if (transformer === "photon") {
-    let photon = photonTransformers.get(images.maxPixels)
-    if (!photon) photonTransformers.set(images.maxPixels, photon = createPhotonImageTransformer({ maxPixels: images.maxPixels }))
-    return photon
-  }
+  if (transformer === "photon") return photonTransformer(images.maxPixels)
   if (transformer !== "auto") return transformer
   if (getActiveCloudflareBinding(images.binding)) return createCloudflareImagesTransformer(images.binding)
-  return await loadSharp() ? sharpTransformer : undefined
+  if (await loadSharp()) return sharpTransformer
+  return getBlobPhotonLoader() ? photonTransformer(images.maxPixels) : undefined
 }
