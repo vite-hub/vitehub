@@ -104,8 +104,12 @@ function flagsOf(operation: AnyOperation): Flag[] {
   })
 }
 
-function usageOf(operation: AnyOperation, flags: readonly Flag[]): string {
+function commandWords(operation: AnyOperation): string[] {
   const { command, namespace } = operationCliPath(operation)
+  return command === namespace && operationCliOptions(operation)?.default ? [namespace] : [namespace, command]
+}
+
+function usageOf(operation: AnyOperation, flags: readonly Flag[], transport: OperationTransport): string {
   const positional = operationCliOptions(operation)?.positional ?? []
   const names = positional.map((key) => {
     const flag = flags.find(entry => entry.key === key)
@@ -115,7 +119,7 @@ function usageOf(operation: AnyOperation, flags: readonly Flag[]): string {
     const name = `--${kebab(flag.key)}${flag.type === "boolean" ? "" : " <value>"}`
     return flag.required ? name : `[${name}]`
   })
-  return ["vitehub", namespace, command, ...names, ...options, "[--input <json|@file>]", "[--json]", ...(operation.kind === "destructive" ? ["[--yes]"] : []), "[--url <origin>]"].join(" ")
+  return ["vitehub", ...commandWords(operation), ...names, ...options, "[--input <json|@file>]", "[--json]", ...(operation.kind === "destructive" ? ["[--yes]"] : []), ...transport.flags.map(flag => `[--${flag.name} ${flag.value}]`)].join(" ")
 }
 
 function describeFlag(flag: Flag): string {
@@ -123,9 +127,9 @@ function describeFlag(flag: Flag): string {
   return `${base}${flag.nullable ? " or null" : ""}${flag.required ? ", required" : ""}`
 }
 
-function helpOf(operation: AnyOperation, flags: readonly Flag[]): string {
+function helpOf(operation: AnyOperation, flags: readonly Flag[], transport: OperationTransport): string {
   const positional = operationCliOptions(operation)?.positional ?? []
-  const lines = [`Usage: ${usageOf(operation, flags)}`, "", operation.description, ""]
+  const lines = [`Usage: ${usageOf(operation, flags, transport)}`, "", operation.description, ""]
   const described = flags.map(flag => `  ${positional.includes(flag.key) ? `<${kebab(flag.key)}>` : `--${kebab(flag.key)}`}  ${describeFlag(flag)}${flag.description ? `. ${flag.description}` : ""}`)
   if (described.length) lines.push("Input:", ...described, "")
   lines.push(
@@ -133,21 +137,21 @@ function helpOf(operation: AnyOperation, flags: readonly Flag[]): string {
     "  --input <json|@file>  Pass the whole input as JSON or from a file. Flags override it.",
     "  --json         Print JSON.",
     ...(operation.kind === "destructive" ? ["  --yes          Run without asking. This operation changes or removes data."] : []),
-    "  --url <origin> The app URL, such as https://app.example.com. Without it the command calls the running dev server.",
-    "                 After `vitehub login`, the call to an app of the Console goes through the Console.",
-    "  --timeout <ms> Wait this long for the answer. Default 30000.",
+    ...transport.flags.flatMap(flag => flag.help),
+    `  --timeout <ms> Wait this long for the answer. ${transport === appTransport && operationCliOptions(operation)?.longRunning ? "No default CLI deadline; transport and host limits still apply." : "Default 30000."}`,
     "  -h, --help     Show this help.",
     "",
   )
   return lines.join("\n")
 }
 
-interface ParsedCall {
+/** The arguments of one command call, after parsing. `flags` holds the value flags of the transport. */
+export interface OperationCall {
+  flags: Record<string, string>
   help: boolean
   input: Record<string, unknown>
   json: boolean
   timeout?: number
-  url?: string
   yes: boolean
 }
 
@@ -237,12 +241,11 @@ function positionalKeysSkippingLeadingOptionals(positional: readonly string[], f
   return keys
 }
 
-function parseCall(operation: AnyOperation, flags: readonly Flag[], args: readonly string[], cwd: string): ParsedCall {
-  const parsed: ParsedCall = { help: false, input: {}, json: false, yes: false }
+function parseCall(operation: AnyOperation, flags: readonly Flag[], transport: OperationTransport, args: readonly string[], cwd: string): OperationCall {
+  const parsed: OperationCall = { flags: {}, help: false, input: {}, json: false, yes: false }
   const positional = operationCliOptions(operation)?.positional ?? []
   const assignments: Array<string | (() => void)> = []
   const named = new Set<string>()
-  const { command, namespace } = operationCliPath(operation)
   let whole: Record<string, unknown> = {}
   for (let index = 0; index < args.length; index++) {
     const arg = args[index]!
@@ -264,7 +267,7 @@ function parseCall(operation: AnyOperation, flags: readonly Flag[], args: readon
         index++
         return next
       }
-      if (name === "url") parsed.url = take()
+      if (transport.flags.some(flag => flag.name === name)) parsed.flags[name] = take()
       else if (name === "input") whole = readWholeInput(take(), cwd)
       else if (name === "timeout") {
         const timeout = Number(take())
@@ -275,7 +278,7 @@ function parseCall(operation: AnyOperation, flags: readonly Flag[], args: readon
         const negated = name.startsWith("no-") && flags.some(flag => flag.key === camel(name.slice(3)) && flag.type === "boolean")
         const key = camel(negated ? name.slice(3) : name)
         const flag = flags.find(entry => entry.key === key)
-        if (!flag) throw usageError(`Unknown option --${name}. Run \`vitehub ${namespace} ${command} --help\` for the input.`)
+        if (!flag) throw usageError(`Unknown option --${name}. Run \`vitehub ${commandWords(operation).join(" ")} --help\` for the input.`)
         named.add(key)
         if (flag.type === "boolean") {
           const next = args[index + 1]
@@ -305,7 +308,7 @@ function parseCall(operation: AnyOperation, flags: readonly Flag[], args: readon
   return parsed
 }
 
-function writeFailure(failure: OperationFailure, parsed: Pick<ParsedCall, "json">, context: ViteHubCliContext): number {
+function writeFailure(failure: OperationFailure, parsed: Pick<OperationCall, "json">, context: ViteHubCliContext): number {
   if (parsed.json) {
     context.stdout.write(`${JSON.stringify({ error: { code: failure.code, ...(failure.details ? { details: failure.details } : {}), ...(failure.docs ? { docs: failure.docs } : {}), ...(failure.fix ? { fix: failure.fix } : {}), message: failure.message } }, null, 2)}\n`)
     return 1
@@ -347,7 +350,7 @@ export async function throughConsole(url: string, context: Pick<ViteHubCliContex
     context.stderr.write("Warning: Console discovery failed. The CLI will call the app directly if time remains.\n")
   }
   try {
-    const [{ selectConsole }, { consoleClient }] = await Promise.all([import("./setup/console-auth.ts"), import("./setup/console-apps.ts")])
+    const [{ consoleTeamVariable, selectConsole }, { consoleClient }] = await Promise.all([import("./setup/console-auth.ts"), import("./setup/console-apps.ts")])
     const { credential } = await selectConsole(context, undefined, signal)
     if (!credential) return
     const { body } = await consoleClient(context, credential, signal).request("/api/projects")
@@ -362,7 +365,8 @@ export async function throughConsole(url: string, context: Pick<ViteHubCliContex
       if (project === null || typeof project !== "object") continue
       const { id, publicKey, url: linked } = project as Record<string, unknown>
       if (typeof id === "string" && id && typeof publicKey === "string" && publicKey && typeof linked === "string" && sameApp(linked, url)) {
-        return { authorization: `Bearer ${credential.token}`, target: `${credential.origin}/p/${encodeURIComponent(id)}` }
+        const team = context.env[consoleTeamVariable]?.trim()
+        return { authorization: `Bearer ${credential.token}`, target: `${credential.origin}/p/${encodeURIComponent(id)}`, ...(team ? { team } : {}) }
       }
     }
   }
@@ -384,11 +388,12 @@ function sameApp(linked: string, url: string): boolean {
   }
 }
 
-function resolveTarget(parsed: ParsedCall, context: ViteHubCliContext): { target: string, roots?: string[] } | { failure: OperationFailure } {
-  if (parsed.url) {
-    const message = appUrlError(parsed.url)
+function resolveTarget(parsed: OperationCall, context: ViteHubCliContext): { target: string, roots?: string[] } | { failure: OperationFailure } {
+  const url = parsed.flags.url
+  if (url) {
+    const message = appUrlError(url)
     if (message) return { failure: failureOf(cliErrorDiagnostics.CLI_R0003({ message })) }
-    return { target: parsed.url }
+    return { target: url }
   }
   try {
     const roots = acceptedRoots(context.rootDir)
@@ -402,25 +407,101 @@ function resolveTarget(parsed: ParsedCall, context: ViteHubCliContext): { target
   }
 }
 
-function featureOf(operation: AnyOperation): ViteHubCliFeature {
+/** A connected call. `target` names where the call changes data. `run` makes the call and reports the result. */
+export interface OperationConnection {
+  run: (confirmed: boolean) => Promise<number>
+  target: string
+}
+
+/** A value flag that a transport adds to every command, such as `--url <origin>`, with its help lines. */
+export interface OperationTransportFlag {
+  help: readonly string[]
+  name: string
+  value: string
+}
+
+/**
+ * Where the commands send a call and how they report its failure. The default transport calls the app. A transport
+ * that returns a number from `connect` has reported a failure and gives the exit code.
+ */
+export interface OperationTransport {
+  /** Opens the target of the call, before the CLI asks the person to confirm a destructive call. */
+  connect: (operation: AnyOperation, call: OperationCall, context: ViteHubCliContext) => Promise<OperationConnection | number>
+  /** The input key that confirms a destructive operation when it is `true`. Passing it counts as `--yes`. */
+  confirmKey?: (operation: AnyOperation) => string | undefined
+  /** Reports an error and returns the exit code. `usage` is set for an error in the arguments of the command. */
+  fail: (error: unknown, call: { json: boolean, usage?: string }, context: ViteHubCliContext) => number
+  flags: readonly OperationTransportFlag[]
+}
+
+const appTransport: OperationTransport = {
+  async connect(operation, call, context) {
+    const resolved = resolveTarget(call, context)
+    if ("failure" in resolved) return writeFailure(resolved.failure, call, context)
+    const { target } = resolved
+    const { command, namespace } = operationCliPath(operation)
+    return {
+      async run(confirmed) {
+        const skipDeadline = call.timeout === undefined && operationCliOptions(operation)?.longRunning === true
+        const signal = skipDeadline ? new AbortController().signal : AbortSignal.timeout(call.timeout ?? 30_000)
+        const url = call.flags.url
+        const proxy = url ? await throughConsole(url, context, skipDeadline ? AbortSignal.timeout(30_000) : signal) : undefined
+        const rpcTarget = {
+          ...(proxy ? { authorization: proxy.authorization } : {}),
+          confirmed,
+          env: context.env,
+          ...(context.fetch ? { fetch: context.fetch } : {}),
+          ...(resolved.roots ? { roots: resolved.roots } : {}),
+          signal,
+          ...(proxy?.team ? { team: proxy.team } : {}),
+          url: proxy?.target ?? target,
+        }
+        let result = await callOperation(rpcTarget, operation.name, call.input)
+        if (!result.ok && result.status === 404 && result.code === "CONSOLE_NOT_FOUND"
+          && operation.name === "invocations.usage" && operation.kind === "read" && namespace === "agent" && command === "usage") {
+          result = await callOperation(rpcTarget, "usage.get", call.input)
+        }
+        if (!result.ok) return writeFailure(result, call, context)
+        const format = operationCliOptions(operation)?.format as ((output: unknown) => string) | undefined
+        const output = !call.json && format ? format(result.value) : `${JSON.stringify(result.value ?? null, null, 2)}\n`
+        context.stdout.write(output)
+        return 0
+      },
+      target,
+    }
+  },
+  fail(error, call, context) {
+    const failure = failureOf(error)
+    if (call.json || call.usage === undefined) return writeFailure(failure, call, context)
+    context.stderr.write(`${failure.message}\nUsage: ${call.usage}\n`)
+    return 1
+  },
+  flags: [{
+    help: [
+      "  --url <origin> The app URL, such as https://app.example.com. Without it the command calls the running dev server.",
+      "                 After `vitehub login`, the call to an app of the Console goes through the Console.",
+    ],
+    name: "url",
+    value: "<origin>",
+  }],
+}
+
+function featureOf(operation: AnyOperation, transport: OperationTransport): ViteHubCliFeature {
   const flags = flagsOf(operation)
-  const { command, namespace } = operationCliPath(operation)
+  const usage = usageOf(operation, flags, transport)
   return {
     description: operation.description,
-    name: command,
+    name: operationCliPath(operation).command,
     async run(args, context) {
-      let parsed: ParsedCall
+      let parsed: OperationCall
       try {
-        parsed = parseCall(operation, flags, args, context.cwd)
+        parsed = parseCall(operation, flags, transport, args, context.cwd)
       }
       catch (error) {
-        const failure = failureOf(error)
-        if (args.includes("--json")) return writeFailure(failure, { json: true }, context)
-        context.stderr.write(`${failure.message}\nUsage: ${usageOf(operation, flags)}\n`)
-        return 1
+        return transport.fail(error, { json: args.includes("--json"), usage }, context)
       }
       if (parsed.help) {
-        context.stdout.write(helpOf(operation, flags))
+        context.stdout.write(helpOf(operation, flags, transport))
         return 0
       }
       let reads: boolean
@@ -428,41 +509,21 @@ function featureOf(operation: AnyOperation): ViteHubCliFeature {
         reads = operationCall(operation, await parseOperationInput(operation, parsed.input)).readOnly === true
       }
       catch (error) {
-        return writeFailure(failureOf(error), parsed, context)
+        return transport.fail(error, parsed, context)
       }
-      const resolved = resolveTarget(parsed, context)
-      if ("failure" in resolved) return writeFailure(resolved.failure, parsed, context)
-      const target = resolved.target
-      let confirmed = parsed.yes
-      if (operation.kind === "destructive" && !parsed.yes && !reads) {
-        if (!(process.stdin.isTTY && process.stderr.isTTY) || !await confirm(operation, target)) {
-          return writeFailure(failureOf(cliErrorDiagnostics.CLI_R0004({ message: `${operation.name} changes or removes data and was not confirmed.` })), parsed, context)
+      const connection = await transport.connect(operation, parsed, context)
+      if (typeof connection === "number") return connection
+      const confirmKey = transport.confirmKey?.(operation)
+      let confirmed = parsed.yes || (confirmKey !== undefined && parsed.input[confirmKey] === true)
+      if (operation.kind === "destructive" && !confirmed && !reads) {
+        if (!(process.stdin.isTTY && process.stderr.isTTY) || !await confirm(operation, connection.target)) {
+          return transport.fail(cliErrorDiagnostics.CLI_R0004({ message: `${operation.name} changes or removes data and was not confirmed.` }), parsed, context)
         }
         confirmed = true
       }
-      const signal = AbortSignal.timeout(parsed.timeout ?? 30_000)
-      const proxy = parsed.url ? await throughConsole(parsed.url, context, signal) : undefined
-      const rpcTarget = {
-        ...(proxy ? { authorization: proxy.authorization } : {}),
-        confirmed,
-        env: context.env,
-        ...(context.fetch ? { fetch: context.fetch } : {}),
-        ...(resolved.roots ? { roots: resolved.roots } : {}),
-        signal,
-        url: proxy?.target ?? target,
-      }
-      let result = await callOperation(rpcTarget, operation.name, parsed.input)
-      if (!result.ok && result.status === 404 && result.code === "CONSOLE_NOT_FOUND"
-        && operation.name === "invocations.usage" && operation.kind === "read" && namespace === "agent" && command === "usage") {
-        result = await callOperation(rpcTarget, "usage.get", parsed.input)
-      }
-      if (!result.ok) return writeFailure(result, parsed, context)
-      const format = operationCliOptions(operation)?.format as ((output: unknown) => string) | undefined
-      const output = !parsed.json && format ? format(result.value) : `${JSON.stringify(result.value ?? null, null, 2)}\n`
-      context.stdout.write(output)
-      return 0
+      return await connection.run(confirmed)
     },
-    usage: usageOf(operation, flags),
+    usage,
   }
 }
 
@@ -502,9 +563,10 @@ function groupOf(namespace: string, name: string, commands: readonly ViteHubCliF
 
 /**
  * One namespace per operation namespace, with a command for each operation. A command name with a space, such as
- * `jobs list`, becomes `list` in the `jobs` group: `vitehub queue jobs list`.
+ * `jobs list`, becomes `list` in the `jobs` group: `vitehub queue jobs list`. The commands call the app, or the
+ * `transport` that you pass.
  */
-export function createOperationNamespaces(operations: readonly AnyOperation[]): ViteHubCliCommandNamespace[] {
+export function createOperationNamespaces(operations: readonly AnyOperation[], transport: OperationTransport = appTransport): ViteHubCliCommandNamespace[] {
   const namespaces = new Map<string, ViteHubCliCommandNamespace>()
   const groups = new Map<string, { commands: ViteHubCliFeature[], name: string, namespace: string }>()
   for (const operation of operations) {
@@ -512,12 +574,12 @@ export function createOperationNamespaces(operations: readonly AnyOperation[]): 
     const { command, namespace: name } = operationCliPath(operation)
     const namespace = namespaces.get(name) ?? { description: `Run the ${name} operations of the app.`, features: [], name }
     const space = command.indexOf(" ")
-    if (space < 0) namespace.features.push(featureOf(operation))
+    if (space < 0) namespace.features.push(featureOf(operation, transport))
     else {
       const groupName = command.slice(0, space)
       const key = `${name} ${groupName}`
       const group = groups.get(key) ?? { commands: [], name: groupName, namespace: name }
-      group.commands.push({ ...featureOf(operation), name: command.slice(space + 1) })
+      group.commands.push({ ...featureOf(operation, transport), name: command.slice(space + 1) })
       groups.set(key, group)
     }
     if (operationCliOptions(operation)?.default) namespace.defaultFeature = command

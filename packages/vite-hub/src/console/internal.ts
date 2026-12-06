@@ -36,6 +36,7 @@ export interface ConsoleDatabaseInspection {
 }
 
 export interface ConsoleMediaLibrary {
+  replaceConsoleMediaCrop: typeof import("../blob/console/media.ts").replaceConsoleMediaCrop
   runConsoleMediaAction: typeof import("../blob/console/media.ts").runConsoleMediaAction
   uploadConsoleMedia: typeof import("../blob/console/media.ts").uploadConsoleMedia
 }

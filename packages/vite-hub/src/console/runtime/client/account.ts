@@ -266,6 +266,8 @@ export interface ConsoleApiKey {
   team: { id: string, name: string }
   /** The projects that the key may open, or `null` for every project of the team. */
   projectIds: string[] | null
+  /** `true` for a key from `vitehub login`, which acts in every team of the person. Then `team` is its default team. */
+  accountWide: boolean
   createdAt: number
   expiresAt: number
   lastUsedAt: number | null

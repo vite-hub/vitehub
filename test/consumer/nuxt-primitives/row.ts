@@ -43,6 +43,23 @@ export async function retryUnavailableNitroWorker(mode: Mode, request: () => Pro
   }
 }
 
+export async function probeOneNitroWorker(readWorker: () => Promise<string | undefined>, probe: () => Promise<void>) {
+  const worker = await readWorker()
+  try {
+    await probe()
+  }
+  catch (error) {
+    const deadline = Date.now() + 30_000
+    let next = await readWorker()
+    while (!next && Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 500))
+      next = await readWorker()
+    }
+    if (!next || next === worker) throw error
+    await probe()
+  }
+}
+
 export interface PrepareContext {
   mode: Mode
   appDir: string
@@ -67,6 +84,7 @@ export interface PrimitiveRow {
   files: Readonly<Record<string, string>>
   prepare?: (context: PrepareContext) => Promise<void>
   probe: (context: ProbeContext) => Promise<void>
+  workerLocal?: true
   exempt?: Partial<Record<Mode, string>>
 }
 
