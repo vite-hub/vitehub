@@ -419,7 +419,8 @@ export async function ensureLocalDatabaseMigrations(context: EnsureMigrationsCon
         return false
       }
       try {
-        const client = Reflect.get(Object(context.databases[name]!.db), "$client")
+        const entry: { db: unknown } = Reflect.get(context.databases, name)
+        const client = Reflect.get(Object(entry.db), "$client")
         return isLocalClient(client) || (postgresServers && isPostgresServerClient(client))
       }
       catch (error) {
