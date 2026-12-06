@@ -125,7 +125,7 @@ Without `--url`, a command calls the dev server of this project. With `--url`, i
 | `restarts` | How many times the Daemon started again. |
 | `lastError` | `{ message, at }` of the last failure of `run()`. |
 | `state` | The stored state. |
-| `gracefulStop` | `true` when a stop runs `onStop()` and waits for `shutdownTimeout`. Always `true` on Node. |
+| `gracefulStop` | `true` when a stop runs `onStop()` and waits for `shutdownTimeout`. `true` on Node. `false` on Cloudflare, where a deploy or an eviction stops the Daemon without `onStop()`. |
 | `shutdownTimeout` | The `shutdownTimeout` of the Daemon. |
 | `memory` | The `memory` of the Daemon, when you set it. |
 | `server` | `{ id, role }` of the server that answered. `role` is `holder`, `standby`, or `off`. |

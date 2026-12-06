@@ -34,6 +34,10 @@ const daemonRecordSchema = object({
   restartRequestedAt: optional(number()),
 })
 
+export function parseDaemonRecord(value: unknown): DaemonRecord | undefined {
+  return value === undefined ? undefined : parse(daemonRecordSchema, value)
+}
+
 /** A change to a record. `null` clears a field. */
 export type DaemonRecordPatch = { [Key in keyof DaemonRecord]?: DaemonRecord[Key] | (Key extends "status" | "restarts" ? never : null) }
 

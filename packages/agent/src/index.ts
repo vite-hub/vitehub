@@ -3891,6 +3891,8 @@ function createWorkflowAgentInvocationController<CALL_OPTIONS, TOutput>(
   parentAbortSignal?: AbortSignal,
 ): AgentInvocationController<TOutput | Response, CALL_OPTIONS> {
   const { activity, handle, invocationJournal, run, settled } = started
+  // SAFETY: The Agent workflow returns its output as `TOutput`. The run view types it as the JSON value of it.
+  const snapshotOf = (found: AgentWorkflowRun<unknown>) => agentInvocationSnapshotFromWorkflow(found) as AgentInvocationSnapshot<TOutput> | undefined
   const reconcileJournal = async (snapshot: AgentInvocationSnapshot<TOutput> | undefined) => {
     if (snapshot?.status === "cancelled" || snapshot?.status === "completed" || snapshot?.status === "failed") {
       await activity?.update(
@@ -3906,7 +3908,7 @@ function createWorkflowAgentInvocationController<CALL_OPTIONS, TOutput>(
     cancel: async () => {
       const [error, cancelled] = await handle.cancel(run.id)
       if (error) throw error
-      const snapshot = agentInvocationSnapshotFromWorkflow<TOutput>(cancelled)
+      const snapshot = snapshotOf(cancelled)
       return await reconcileJournal(snapshot)
     },
     errorOutcome: workflowOperationOutcome,
@@ -3914,7 +3916,7 @@ function createWorkflowAgentInvocationController<CALL_OPTIONS, TOutput>(
     inspect: async () => {
       const [error, found] = await handle.get(run.id)
       if (error) throw error
-      return await reconcileJournal(agentInvocationSnapshotFromWorkflow<TOutput>(found))
+      return await reconcileJournal(snapshotOf(found))
     },
     result: Promise.resolve(run),
   }
