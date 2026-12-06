@@ -100,6 +100,7 @@ const latestSends = new Map<string, { retry: { body: string, key: string } | und
  * send the controls of a `<form>`: the server decodes them to the types of the schema, as it does for a post without
  * JavaScript.
  */
+// doctor-disable-next-line typescript/evidence/no-caller-chosen-result-type -- The caller names the Definition type with `typeof`, because a client has no runtime Definition to infer from. The default is `unknown`.
 export async function submitForm<TForm = unknown>(name: string, values: Record<string, unknown> | FormData, options: SubmitFormOptions = {}): Promise<[FormSubmitError, undefined] | [undefined, FormSent<TForm>]> {
   const here = (globalThis as { location?: { pathname: string, search: string } }).location
   const page = options.page ?? (here ? `${here.pathname}${here.search}` : undefined)

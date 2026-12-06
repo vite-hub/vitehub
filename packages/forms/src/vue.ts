@@ -77,6 +77,7 @@ function nativeFieldErrors(form: HTMLFormElement, failure: FormSubmitError): For
  * </form>
  * ```
  */
+// doctor-disable-next-line typescript/evidence/no-caller-chosen-result-type -- The caller names the Definition type with `typeof`, because a client has no runtime Definition to infer from. The default is `unknown`.
 export function useFormAction<TForm = unknown>(name: string, options: SubmitFormOptions = {}): FormActionState<TForm> {
   const { send, ...state } = formSender<TForm>(name, options)
   async function submit(event: SubmitEvent) {
