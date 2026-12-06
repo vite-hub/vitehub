@@ -4,7 +4,7 @@ import { createNoExternalAddition, hasNitroConfigContext, hasViteConfigPlugin, i
 import { writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
 import { summarizeDefinitions } from "@vite-hub/internal/inspect"
 
-import { discoverChannelDefinitions, hasChannelHandlers, receivesChannelWebhooks } from "./discovery.ts"
+import { discoverChannelDefinitions, receivesChannelWebhooks } from "./discovery.ts"
 import { channelsErrorDiagnostics } from "./error-diagnostics.ts"
 export { discoverChannelDefinitions, isOutboundChannelSource } from "./discovery.ts"
 
@@ -82,7 +82,7 @@ export function renderChannelsQueue(queueImport: string, serverImport: string): 
 }
 
 function renderRegistry(definitions: DiscoveredChannelDefinition[], agentChannels: boolean, databaseImport: string | undefined, queueImport: string | undefined): string {
-  const receiveQueue = queueImport && definitions.some(definition => hasChannelHandlers(definition.handler))
+  const receiveQueue = queueImport && definitions.length > 0
   return [
     ...(databaseImport ? [`import { useLeases, withIdempotency } from ${JSON.stringify(databaseImport)}`] : []),
     ...(receiveQueue ? [`import { sendQueue } from ${JSON.stringify(queueImport)}`] : []),
@@ -190,7 +190,7 @@ export function hubChannels(options: ChannelsOptions = {}, input: ChannelsViteIn
       async queues(context) {
         if (!hasPlugin(context.plugins, queueVitePluginName)) return []
         const channels = discoverChannelDefinitions({ rootDir: context.projectRoot, serverDirs: serverDirs ?? context.serverDirs?.slice() })
-        if (!channels.some(definition => hasChannelHandlers(definition.handler))) return []
+        if (channels.length === 0) return []
         const module = resolve(context.projectRoot, ".vitehub", "nitro", "channels", "queue.mjs")
         await writeFileIfChanged(module, renderChannelsQueue(input.queueImport ?? "@vite-hub/queue", input.serverImport ?? "@vite-hub/channels/server"))
         return [{ name: CHANNELS_QUEUE_NAME, definition: { module }, reason: "Runs the `on` handlers of the events that `useChannel(name).receive()` takes, and retries them." }]

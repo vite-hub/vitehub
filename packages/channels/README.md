@@ -219,7 +219,7 @@ In an iframe, the page hides the app chrome and posts `{ type: "vitehub:channel-
 
 ## Understand delivery and security limits
 
-`receive()` and `pull()` return `CHANNEL_INVALID_RECEIVE` for an event that the adapter cannot read, `CHANNEL_RECEIVE_FAILED` when the handler or the Queue fails, and `CHANNEL_RECEIVE_IN_PROGRESS` while another `receive()` holds the event ID.
+Use plain JSON values for `data` in both inline and queued events. Use an ISO string instead of a `Date`, for example. `receive()` and `pull()` return `CHANNEL_INVALID_RECEIVE` for an event that the adapter cannot read or data that JSON would lose or change, `CHANNEL_RECEIVE_FAILED` when the handler or the Queue fails, and `CHANNEL_RECEIVE_IN_PROGRESS` while another `receive()` holds the event ID.
 
 `send()` returns a `ChannelSendOutcome`: `[undefined, receipt]` or `[error, undefined]`. `error.code` is `CHANNEL_INVALID_SEND` for invalid input or an adapter without `send`, `CHANNEL_DEFINITION_FAILED` when the Channel is missing or fails to load, and `CHANNEL_SEND_FAILED` when the adapter fails. `CHANNEL_STORE_FAILED` means the key or lease store failed before delivery. For Channels-managed keys, `CHANNEL_SEND_IN_PROGRESS` means another send holds the claim, and `CHANNEL_RECEIPT_STORE_FAILED` means the adapter reported success but the store failed afterward. Check the error before using the receipt. Channels does not retry or time out outbound sends.
 
