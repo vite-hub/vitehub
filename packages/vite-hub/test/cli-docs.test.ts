@@ -1,4 +1,6 @@
 import { ownModule } from "@vite-hub/internal/build/paths"
+import { consoleOperations } from "@vite-hub/internal/console-operations"
+import { setupCommandNames } from "@vite-hub/internal/operation-definition"
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -11,6 +13,7 @@ import { createCmsCliContributor } from "@vite-hub/cms/vite";
 import { createContentCliContributor } from "@vite-hub/content/cli";
 import { createChoicesCliNamespace } from "@vite-hub/choices/cli";
 import { createDbCliContributor } from "@vite-hub/database/cli";
+import { daemonOperations } from "@vite-hub/daemon/operations";
 import { hubEmail } from "@vite-hub/email/vite";
 import { hubEnv } from "@vite-hub/env/vite";
 import { hubI18n } from "@vite-hub/i18n/vite";
@@ -98,6 +101,7 @@ describe("CLI documentation contract", () => {
       viteHubTaskPlugin(),
       viteHubDurabilityPlugin(),
       viteHubCachePlugin(),
+      { vitehub: { operations: [{ export: "daemonOperations", load: async () => daemonOperations, module: "vite-hub/daemon/operations" }] } },
       { vitehub: { operations: [{ export: "taskOperations", load: async () => taskOperations, module: ownModule(import.meta.url, "task/operations") }] } },
       { vitehub: { operations: [{ export: "consoleOperations", load: async () => (await loadConsoleOperations()).filter((operation) => operation.name.startsWith("databases.") || operation.name === "invocations.usage"), module: "vite-hub/console/server" }] } },
       typesPlugin,
@@ -134,7 +138,9 @@ describe("CLI documentation contract", () => {
     }
 
     const projectCommands = helpNames(rootHelp.output().split("Available namespaces:\n", 1)[0]!, "Project:");
-    expect(projectCommands).toEqual(["init", "add", "remove", "update", "catalog", "status", "link", "unlink", "deploy", "deployments", "login", "logout", "whoami", "apps", "teams", "drain"]);
+    const consoleCommands = [...new Set(consoleOperations.flatMap(({ cli }) => (cli ? [cli.namespace] : [])))];
+    expect(projectCommands).toEqual(["init", "add", "remove", "update", "catalog", "status", "link", "unlink", "deploy", "deployments", "login", "logout", ...consoleCommands, "drain"]);
+    expect(setupCommandNames).toEqual(expect.arrayContaining(["whoami", "apps", "teams", "members", "invitations", "keys", "mcp-connections", "account", "app-env", "access"]));
     expect(documentedProjectCommands()).toEqual([...projectCommands].sort());
     expect(documentedNamespaces()).toEqual([...namespaces].sort());
     expect(documentedCommands()).toEqual(commands.sort());

@@ -626,7 +626,7 @@ function matchesTag(ifNoneMatch: string, tag: string): boolean {
 const frames = new WeakMap<ContentPreview, ContentPreviewFrames>()
 
 type RenderRef = "draft" | "published"
-const renderRequests = new WeakMap<Request, RenderRef>()
+const renderRequests = new WeakMap<object, RenderRef>()
 
 /** Bind the selected ref to this in-process request object. No credential goes on the wire. */
 export async function dispatchContentRender<T>(request: Request, ref: RenderRef, dispatch: (request: Request) => Promise<T>): Promise<T | undefined> {
@@ -940,7 +940,7 @@ export function defineContentPreviewPlugin(content: ContentPreviewHost | Content
     if (nitroApp.fetch instanceof Function) {
       const fetch = nitroApp.fetch
       nitroApp.fetch = (request: unknown, ...rest: unknown[]) => {
-        if (request instanceof Request) {
+        if (isObjectOrFunction(request)) {
           const ref = renderRequests.get(request)
           if (ref) {
             const next = () => Reflect.apply(fetch, nitroApp, [request, ...rest])

@@ -126,6 +126,7 @@ const pinnedOwnerEntries: Record<string, readonly string[]> = {
     "isExecutionAuthority",
     "isRuntimeDiagnostic",
     "isViteHubError",
+    "leaseTable",
     "noExecutionAuthority",
     "normalizeExecutionAuthority",
     "normalizeRuntimeDiagnosticError",

@@ -1,15 +1,14 @@
 import { isPlainRecord } from "@vite-hub/internal/object"
 import { operationRpcPath } from "@vite-hub/internal/operation-rpc"
 import { defineOperation } from "@vite-hub/internal/operations"
-import { hostedConsoleUrl, ViteHubError } from "@vite-hub/runtime"
-import { normalizeConsoleProjectUrl } from "@vite-hub/runtime/internal/console"
+import { siteDraftLink } from "@vite-hub/internal/site-token"
+import { ViteHubError } from "@vite-hub/runtime"
 import * as v from "valibot"
 
 import { compileDocumentsPath, parseDocumentFile, renderDocumentFile } from "./documents.ts"
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
 import { contentInputErrorCodes } from "./input-errors.ts"
 import { dispatchContentRender } from "./preview.ts"
-import { contentDraftShareUrl } from "./share-link.ts"
 import { siteOrigin } from "./sitemap.ts"
 import { contentSourceHeadsRuntime } from "./source-heads.ts"
 
@@ -524,17 +523,9 @@ function requestSite(request: Request | undefined): string | undefined {
   return `${origin}${mount}`
 }
 
-function sharePageUrl(path: string, site: string | undefined): string | undefined {
-  if (!site || !path.startsWith("/") || path.startsWith("//")) return contentDraftShareUrl(path, site && `${site}/`)
-  const { origin, pathname } = new URL(site)
-  const mount = pathname === "/" ? "" : pathname
-  const pagePath = path.split(/[?#]/, 1)[0]
-  return contentDraftShareUrl(pagePath === mount || pagePath.startsWith(`${mount}/`) ? `${origin}${path}` : `${site}${path}`)
-}
-
 const share = defineOperation({
   cli: { command: "share", positional: ["collection", "id"] },
-  description: "Return a token-free link to the draft of one document. It opens the Content tool on the published page, or opens the Console preview directly for an unpublished or moved page. The person who opens it must have draft read access. Omit the id for a singleton.",
+  description: "Return a token-free link to the draft of one document. It opens the draft on the page of the document for a person who is signed in to the Console, with no Console page in between. The person who opens it must have draft read access. Omit the id for a singleton.",
   input: v.strictObject({ collection: text, id: optionalText }),
   kind: "read",
   name: "content.share",
@@ -553,16 +544,9 @@ const share = defineOperation({
     if (typeof draft.url !== "string" || !draft.url) throw withStatus(contentErrorDiagnostics.CONTENT_PAGE_URL_MISSING({ document }), 409)
     const requestBase = requestSite(context.request)
     const configuredSite = content.seo?.site
-    const site = configuredSite === undefined ? requestBase : siteOrigin(configuredSite)
-    const url = sharePageUrl(draft.url, site)
-    if (url === undefined) throw withStatus(contentErrorDiagnostics.CONTENT_PAGE_URL_MISSING({ document, path: draft.url }), 409)
-    if (state.state === "published") return { url }
-    const published = state.state === "changed" ? await collection.get(id, { ref: "published" }) : undefined
-    if (typeof published?.url === "string" && sharePageUrl(published.url, site) === url) return { url }
-    const project = (requestBase && normalizeConsoleProjectUrl(requestBase)) || (site && normalizeConsoleProjectUrl(site))
-    if (!project) throw withStatus(contentErrorDiagnostics.CONTENT_PAGE_URL_MISSING({ document, path: draft.url, preview: true }), 409)
-    const segments = collection.kind === "singleton" ? [collection.name] : [collection.name, ...id.split("/")]
-    return { url: hostedConsoleUrl(project, `/content/${segments.map(encodeURIComponent).join("/")}?draft`) }
+    const site = requestBase ?? (configuredSite === undefined ? undefined : siteOrigin(configuredSite))
+    if (site === undefined) throw withStatus(contentErrorDiagnostics.CONTENT_PAGE_URL_MISSING({ document, path: draft.url }), 409)
+    return { url: siteDraftLink(site, { section: "content", collection: collection.name, id }) }
   }),
   section: "content",
 })
