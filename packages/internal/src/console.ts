@@ -551,6 +551,8 @@ export interface ViteHubConsoleDocument {
   state?: ViteHubConsoleDocumentState
   /** Public URL path of the document, such as `/blog/hello`, when the owner maps documents to pages. */
   url?: string | null
+  /** App-relative route for a token-free draft share link, when the app supports direct previews. */
+  draftSharePath?: string
   /** The scheduled publish of the document, when it has one. */
   schedule?: ViteHubConsoleDocumentSchedule
   /**

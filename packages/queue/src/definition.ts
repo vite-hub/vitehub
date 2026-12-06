@@ -10,6 +10,11 @@ export function isQueueMaxBatchSize(value: unknown): value is number {
   return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 100
 }
 
+/** `concurrency` is a whole number of 1 or more. */
+export function isQueueConcurrency(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 1
+}
+
 const queueDefinitionKeys: ReadonlySet<string> = new Set(["cache", "callbackOptions", "concurrency", "handler", "maxBatchSize", "onDispatchError", "onError", "retries", "timeout"])
 
 /**
@@ -30,6 +35,9 @@ export function defineQueue<TPayload = unknown, TResult = unknown>(definition: Q
   }
   if (!Object.hasOwn(definition, "handler") || typeof definition.handler !== "function") {
     throw queueErrorDiagnostics.QUEUE_INVALID_DEFINITION({ reason: "`defineQueue()` needs a `handler` function." })
+  }
+  if (definition.concurrency !== undefined && !isQueueConcurrency(definition.concurrency)) {
+    throw queueErrorDiagnostics.QUEUE_CONCURRENCY_INVALID({ where: "defineQueue()" })
   }
   if (definition.maxBatchSize !== undefined && !isQueueMaxBatchSize(definition.maxBatchSize)) {
     throw queueErrorDiagnostics.QUEUE_MAX_BATCH_SIZE_INVALID({ where: "defineQueue()" })

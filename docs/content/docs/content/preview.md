@@ -136,10 +136,12 @@ A browser with a preview cookie reads drafts on every page. A request with `?vit
 
 ## Draft and Published on the page
 
-In an app with Comments and a [ViteHub Console](/docs/console), the page tools pill has a **Content** tool. On a page that shows one document with `contentField()`, the tool shows a tab with **Draft** and **Published**:
+In an app with Comments and a [ViteHub Console](/docs/console), the page tools pill has a **Content** tool. On a page that shows one document with `contentField()`, the pill has a switch with **Draft** and **Published**:
 
 - **Published** loads the page with `?vitehub-content-published`, as a guest sees it.
 - **Draft** opens the document in the Console. The Console signs the person in, checks that they may read the draft, and sends the browser back to the page with the stored draft. The page shows the saved draft, not edits that are not saved yet.
+
+A page that renders content with its own components, such as a Markdown AST that a route fetches on the server, has no `data-content-field` elements, so the tool has no document to open. It shows no **Draft** and **Published** switch. On a page opened with `?vitehub=content` or in a draft preview, the pill says that the page has no content marks. Bind [`contentField()`](/docs/content/server-api#field-addresses) on the elements that show the document, such as the title and the body.
 
 The Draft view is live. When the stored draft changes, from a save in the Console, from an Agent through the CLI or the MCP, or from a Realtime room, the page loads the new draft and keeps its scroll position. Your app does not change:
 
@@ -151,7 +153,11 @@ The Draft view is live. When the stored draft changes, from a save in the Consol
 
 The tool shows to a Site access person with the `console` role, and to every visitor on a development server.
 
-To share the draft of a published page, open the document in the Console and select **Copy share link** in the menu. The link is the page URL with `?vitehub=content`, such as `https://example.com/blog/hello?vitehub=content`. You can also get a link with `vitehub content share <collection> [id]`, or with the `content.share` operation on the [ViteHub MCP](/docs/console/mcp). For a draft that is unpublished or has moved to a different URL, the operation links directly to the Console preview instead of the public page. Neither link holds a token. The recipient signs in to the Console and can see the latest saved draft if they have access to the project and `authorize` allows them `read-draft`.
+To share the draft of a published page, open the document in the Console and select **Copy share link** in the menu. The link is a route of your app, such as `https://example.com/_vitehub/site?kind=preview&section=content&collection=posts&id=blog%2Fhello`. You can also get a link with `vitehub content share <collection> [id]`, or with the `content.share` operation on the [ViteHub MCP](/docs/console/mcp). The link holds no token, and it works for a draft that is unpublished or has moved to a different URL. A recipient who is signed in to the Console goes through the app, the Console, and the app again, and the fourth page load is the draft on its page. A recipient who is not signed in signs in first, and then the draft opens from the Console. They need access to the project, and `authorize` must allow them `read-draft`.
+
+If the linked app does not supply a direct preview link, the Console copies the page link with `?vitehub=content` instead.
+
+A link of an earlier ViteHub version is the page URL with `?vitehub=content`. It still works, and it takes 2 more page loads.
 
 Limits:
 

@@ -4,11 +4,12 @@ import { dirname, join } from "node:path"
 
 import { VITEHUB_NITRO_CONFIG_CONTEXT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { resolveConfig } from "vite"
+import { resolveConfig, type ConfigEnv } from "vite"
 
 import { CHANNELS_REGISTRY_ID, hubChannels } from "../src/vite.ts"
 
 const tempDirs: string[] = []
+const serveEnv: ConfigEnv = { command: "serve", mode: "development" }
 
 async function createTempProject(): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), "vitehub-channels-vite-"))
@@ -136,6 +137,21 @@ describe("hubChannels", () => {
     await expect(registry([{ name: "@vite-hub/agent/vite" }])).resolves.toContain('(await import("#vitehub/agent/registry")).loadAgentChannel?.(name)')
   })
 
+  it("keeps idempotency keys in the app Database when the Database plugin is on", async () => {
+    const root = await createTempProject()
+    await writeChannel(root, "server/channels/alerts.ts")
+    const registry = async (plugins: Array<{ name: string }>) => {
+      const plugin = hubChannels({}, { databaseImport: "vite-hub/database" })
+      await (plugin.configResolved as unknown as (config: { plugins: Array<{ name: string }>, root: string }) => Promise<void>)({ plugins, root })
+      return (plugin.load as { handler: (id: string) => string }).handler(`\0${CHANNELS_REGISTRY_ID}`)
+    }
+
+    await expect(registry([])).resolves.toContain("export const store = undefined")
+    const withDatabase = await registry([{ name: "@vite-hub/database/vite" }])
+    expect(withDatabase).toContain('import { withIdempotency } from "vite-hub/database"')
+    expect(withDatabase).toContain("export const store = { withIdempotency }")
+  })
+
   it("preserves prototype-like Channel names in the generated registry", async () => {
     const root = await createTempProject()
     await writeChannel(root, "server/channels/__proto__.ts")
@@ -180,7 +196,7 @@ describe("hubChannels", () => {
     const plugin = hubChannels()
     const config = Object.create({ [VITEHUB_SERVER_DIRS]: [externalRoot] }) as Record<PropertyKey, unknown>
 
-    await (plugin.config as unknown as (config: Record<PropertyKey, unknown>) => Promise<unknown>)(config)
+    await (plugin.config as (config: Record<PropertyKey, unknown>, env: ConfigEnv) => Promise<unknown>)(config, serveEnv)
     await resolvePlugin(plugin, root)
 
     expect(plugin.api.getDefinitions()).toEqual([expect.objectContaining({ name: "own" })])
@@ -190,7 +206,7 @@ describe("hubChannels", () => {
     const root = await createTempProject()
     const serverDir = join(root, "custom-server")
     const plugin = hubChannels()
-    ;(plugin.config as unknown as (config: Record<PropertyKey, unknown>) => void)({ [VITEHUB_SERVER_DIRS]: [serverDir] })
+    await (plugin.config as (config: Record<PropertyKey, unknown>, env: ConfigEnv) => Promise<unknown>)({ [VITEHUB_SERVER_DIRS]: [serverDir] }, serveEnv)
     await resolvePlugin(plugin, root)
     const definition = await writeChannel(root, "custom-server/channels/alerts.tsx")
 
