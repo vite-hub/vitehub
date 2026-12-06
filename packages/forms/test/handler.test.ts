@@ -315,7 +315,7 @@ describe("handleFormRequest", () => {
     const form = defineForm({ schema: v.object({ message: v.string() }), notify: { email: { to: "owner@example.com" } }, onSubmit })
     const { store, email, all } = services()
     const headers = withKey ? { "idempotency-key": crypto.randomUUID() } : undefined
-    await expect(handleFormRequest("contact", form, post({ message: "Hello" }, headers ? { headers } : {}), all)).rejects.toThrow(TypeError)
+    await expect(handleFormRequest("contact", form, post({ message: "Hello" }, headers ? { headers } : {}), all)).rejects.toMatchObject({ code: "FORMS_SUBMIT_ANSWER_INVALID" })
     expect(await store.list()).toEqual([])
     expect(email).not.toHaveBeenCalled()
   })

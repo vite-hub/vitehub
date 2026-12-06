@@ -34,6 +34,10 @@ export const formsDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: "[vitehub] The app has no forms. Add server/forms/<name>.ts with defineForm().",
       fix: "Add `server/forms/<name>.ts` that default-exports `defineForm({ ... })`, then build or start the app again.",
     },
+    FORMS_SUBMIT_ANSWER_INVALID: {
+      why: "[vitehub] onSubmit must return a JSON object.",
+      fix: "Return a plain object of strings, finite numbers, booleans, null, arrays, and plain objects from `onSubmit`, or return a `Response`.",
+    },
     FORMS_SUBMISSION_STATUS_INVALID: {
       why: ({ status }: { status: string }) => `[vitehub] A form submission status is open, done, or spam, not ${status}.`,
       fix: "Pass `setStatus()` one of `open`, `done`, or `spam`.",
