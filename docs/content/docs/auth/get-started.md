@@ -26,7 +26,7 @@ Add ViteHub Auth to this app with email and password sign-in, and keep its other
 Install Auth, Better Auth, and Drizzle. Auth uses your app's `drizzle-orm`, so the app has one copy:
 
 ```bash pm [commands/install]
-pnpm add @vite-hub/auth better-auth drizzle-orm@1.0.0-rc.6
+pnpm add @vite-hub/auth better-auth @better-auth/drizzle-adapter drizzle-orm@1.0.0-rc.6
 ```
 
 ::

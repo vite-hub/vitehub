@@ -14,7 +14,7 @@ Apps install `vite-hub`, `@vite-hub/auth`, and `better-auth`, and turn Auth on w
 ## Install
 
 ```sh
-pnpm add vite-hub @vite-hub/auth better-auth drizzle-orm@1.0.0-rc.6 nitro
+pnpm add vite-hub @vite-hub/auth better-auth @better-auth/drizzle-adapter drizzle-orm@1.0.0-rc.6 nitro
 pnpm add -D vite
 ```
 
