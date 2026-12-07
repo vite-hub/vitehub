@@ -5,7 +5,7 @@ import { resolveConfig } from "vite"
 import { describe, expect, it } from "vitest"
 
 import { vitehub } from "../src/index.ts"
-import { resolveCmsPresetFeatures, withCmsPresetPlugins } from "../src/internal/cms-preset-features.ts"
+import { resolveCmsStoreFeatures, withCmsStorePlugins } from "../src/internal/cms-store-features.ts"
 import { createProject, serverBuild } from "./support/content-cms.ts"
 
 import type { Plugin } from "vite"
@@ -73,7 +73,7 @@ describe("github() Sources turn KV on", () => {
     const config = await resolveConfig({
       root,
       configFile: false,
-      plugins: withCmsPresetPlugins(options, resolved => [
+      plugins: withCmsStorePlugins(options, resolved => [
         { name: "selected-services", config: () => { selected = resolved } },
         ...(resolved.database ? [{ name: "database-service" }] : []),
         ...(resolved.kv ? [{ name: "kv-service" }] : []),
@@ -85,8 +85,8 @@ describe("github() Sources turn KV on", () => {
 
   it("turns KV on for Nuxt, which knows the project root", async () => {
     const root = await project(githubContent)
-    expect(resolveCmsPresetFeatures({}, { projectRoot: root })).toEqual({ kv: true })
-    expect(resolveCmsPresetFeatures({ kv: false }, { projectRoot: root })).toEqual({ kv: false })
-    expect(resolveCmsPresetFeatures({}, { projectRoot: await project(globContent) })).toEqual({})
+    expect(resolveCmsStoreFeatures({}, { projectRoot: root })).toEqual({ kv: true })
+    expect(resolveCmsStoreFeatures({ kv: false }, { projectRoot: root })).toEqual({ kv: false })
+    expect(resolveCmsStoreFeatures({}, { projectRoot: await project(globContent) })).toEqual({})
   })
 })

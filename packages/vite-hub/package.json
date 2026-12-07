@@ -287,11 +287,6 @@
       "import": "./dist/choices/testing.js",
       "default": "./dist/choices/testing.js"
     },
-    "./cms": {
-      "types": "./dist/cms.d.ts",
-      "import": "./dist/cms.js",
-      "default": "./dist/cms.js"
-    },
     "./cms/access": {
       "types": "./dist/cms/access.d.ts",
       "import": "./dist/cms/access.js",

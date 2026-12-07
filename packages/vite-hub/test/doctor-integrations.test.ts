@@ -589,12 +589,12 @@ describe("vitehub/no-removed-apis", () => {
     expect(await codes(noRemovedApis, {
       "server/utils/a.ts": lines(
         "import { runSandboxTask } from \"vite-hub/sandbox/task\"",
-        "import { cms } from \"vite-hub/cms\"",
+        "import { cmsContentAuthorize } from \"vite-hub/cms/access\"",
         "import { usage, gmail } from \"vite-hub/agent/capabilities\"",
         "import { documents } from \"@vite-hub/content/collections\"",
         "export const tools = [usage(), gmail({ operations: [\"search\", \"read\", \"draft\"] })]",
         "export const pages = documents({ url: page => `/blog/${page.id}` })",
-        "export { runSandboxTask, cms }",
+        "export { runSandboxTask, cmsContentAuthorize }",
       ),
       "server/api/reminders.post.ts": "import { startSchedule } from \"vite-hub/schedule\"\nexport const create = () => startSchedule(\"reminder\", { cron: \"0 9 * * *\" })\n",
       "src/Chat.vue": "<script setup lang=\"ts\">\nimport { Chat, FileTree } from \"@vite-hub/ui\"\n</script>\n",

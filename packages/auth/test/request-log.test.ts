@@ -6,7 +6,7 @@ import { createRequestLogger, initLogger } from "evlog"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { defineAuth } from "../src/definition.ts"
-import { createAuth, createAuthForRequest, handleAuthRequest, resetAuth, useAuth, withAuth } from "../src/internal/server.ts"
+import { createAuth, createAuthAccessHandler, createAuthForRequest, handleAuthRequest, resetAuth, useAuth, withAuth } from "../src/internal/server.ts"
 import { mcpOAuth } from "../src/mcp.ts"
 import { setAuthResponseOutcome } from "../src/request-log.ts"
 import { defineFixedAuth } from "./fixed-auth.ts"
@@ -229,7 +229,7 @@ describe("Auth outcomes on the request's wide event", () => {
 
     const plain = evlogLogger()
     reads.mockClear()
-    event("/api/health", { headers: { cookie } }, plain)
+    await expect(createAuthAccessHandler([{ route: "/api/orders" }], definition)(event("/api/health", { headers: { cookie } }, plain))).resolves.toBeUndefined()
     expect(reads).not.toHaveBeenCalled()
     expect(plain.set).not.toHaveBeenCalled()
   })
