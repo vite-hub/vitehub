@@ -41,15 +41,17 @@ describe("multi-file tutorial examples", () => {
     expect(source).toContain("step.do('send welcome'")
   })
 
-  it("distinguishes the Sandbox package from the app route and response", async () => {
+  it("checks the Sandbox tutorial routes and responses", async () => {
     const source = await readFile(resolve(docsRoot, "content/docs/sandbox/get-started.md"), "utf8")
     const files = labels(source)
 
     expect(files).toEqual(expect.arrayContaining([
-      "server/sandbox-tasks/image-optimizer/package.json",
-      "server/sandbox-tasks/image-optimizer/index.ts",
-      "server/api/image-optimizer.post.ts",
-      "output/image-optimizer.json",
+      "commands/install",
+      "server/api/node-version.get.ts",
+      "output/node-version.json",
+      "server/api/notes.post.ts",
+      "server/api/status.get.ts",
+      "output/status.json",
     ]))
   })
 

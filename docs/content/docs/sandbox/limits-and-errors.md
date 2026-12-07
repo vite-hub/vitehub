@@ -44,7 +44,7 @@ Each driver declares a `capabilities` object. A flag is `false` only with a reas
 
 | Limit | Value | Reason |
 | --- | --- | --- |
-| Unread log of `spawn()` | 1 MiB per stream | The driver buffers output until you read it, and a full buffer fails the process with `SANDBOX_R0159`. |
+| Unread log of `spawn()` | 1 MiB per stream on Vercel and Cloudflare | The driver buffers output until you read it, and a full buffer errors the stream with `SANDBOX_R0159`. The process keeps running. |
 | Stream read chunk | 384 KiB | A read runs `dd` and `base64` in the Sandbox, one chunk per call. |
 | Vercel session | 5 minutes by default, 45 minutes on Hobby, 24 hours on Pro | Vercel plan limits. `extend()` adds time within the plan limit. |
 | Cloudflare idle time | `sleepAfter`, 5 minutes by default, 6 hours at most | Cloudflare stops an idle Container, and it starts again with no files. |

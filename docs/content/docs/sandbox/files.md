@@ -78,9 +78,33 @@ export async function copyOut(id: string): Promise<Response> {
     await sandbox.close()
     throw error
   }
-  return new Response(stream)
+  const reader = stream.getReader()
+  return new Response(new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      try {
+        const chunk = await reader.read()
+        if (chunk.done) {
+          controller.close()
+          await sandbox.close()
+        }
+        else {
+          controller.enqueue(chunk.value)
+        }
+      }
+      catch (cause) {
+        controller.error(cause)
+        await sandbox.close()
+      }
+    },
+    async cancel(reason) {
+      await reader.cancel(reason)
+      await sandbox.close()
+    },
+  }))
 }
 ```
+
+The Sandbox stays open until the response ends, fails, or is cancelled. Then the stream closes it.
 
 A stream read pulls 384 KiB at a time with `dd` and `base64`, so the image of the Sandbox needs `sh`, `dd`, and `base64`. A stream write runs `base64 -d` in a process that reads its input, so it needs `capabilities.spawn`. A driver without it returns `SANDBOX_OPERATION_UNSUPPORTED` for the stream form only. Text and bytes work on every driver.
 
@@ -136,12 +160,23 @@ import { useSandbox } from 'vite-hub/sandbox'
 
 export async function warmUp() {
   const base = useSandbox('base', { driver: 'vercel' })
-  await base.exec('pnpm', ['install'])
-  const [error, snapshot] = await base.snapshot({ expiration: '7d' })
-  if (error) throw error
+  try {
+    const [installError] = await base.exec('pnpm', ['install'])
+    if (installError) throw installError
+    const [error, snapshot] = await base.snapshot({ expiration: '7d' })
+    if (error) throw error
 
-  const copy = useSandbox(undefined, { driver: 'vercel', snapshot: snapshot.id })
-  return await copy.exec('pnpm', ['test'])
+    const copy = useSandbox(undefined, { driver: 'vercel', snapshot: snapshot.id })
+    try {
+      return await copy.exec('pnpm', ['test'])
+    }
+    finally {
+      await copy.close()
+    }
+  }
+  finally {
+    await base.close()
+  }
 }
 ```
 

@@ -7,7 +7,7 @@ navigation.order: 2
 icon: i-lucide-rocket
 ---
 
-A Sandbox runs code on a separate machine, so that code cannot touch your server. In this tutorial, you open a Sandbox from a route, run Node in it, write a file, and read it back. Then you check the Sandbox with the CLI.
+A Sandbox runs commands away from your server. The `container` driver in this tutorial isolates them in a Docker container. In this tutorial, you open a Sandbox from a route, run Node in it, write a file, and read it back. Then you check the Sandbox with the CLI.
 
 > [!NOTE] Before you start
 > Start with the app from [Installation](/docs/getting-started/installation) and run commands from the app root. The tutorial uses the `container` driver, so you need the Docker CLI and a running Docker Engine 28 or newer. You need no account. The last step shows how to run the same code on Vercel or Cloudflare.
@@ -127,15 +127,39 @@ A relative path starts at the working folder of the Sandbox. [Files](/docs/sandb
 ::tutorial-step{title="Check the Sandbox"}
 ## Check the Sandbox
 
-A Sandbox with an id can be reached again. Run `useSandbox('review-1')` on a driver with `capabilities.resume`, and read its state with the CLI:
+`status()` reads the state of the handle. It changes when the handle opens and closes:
 
-```bash [commands/status]
-pnpm vitehub sandbox status review-1 --driver vercel
+```ts [server/api/status.get.ts]
+import { defineEventHandler } from 'vite-hub/server'
+import { useSandbox } from 'vite-hub/sandbox'
+
+export default defineEventHandler(async () => {
+  const sandbox = useSandbox()
+  try {
+    const [beforeError, before] = await sandbox.status()
+    if (beforeError) throw beforeError
+    const [error] = await sandbox.exec('node', ['--version'], { timeout: '30s' })
+    if (error) throw error
+    const [afterError, after] = await sandbox.status()
+    if (afterError) throw afterError
+    return { before: before.state, after: after.state }
+  }
+  finally {
+    await sandbox.close()
+  }
+})
 ```
 
-The CLI prints the id, the driver, and the state, as `useSandbox(id).status()` returns them. `state` is `pending` until the Sandbox opens.
+```json [output/status.json]
+{ "before": "pending", "after": "running" }
+```
 
-To run the same routes on another host, change the `driver` line. On the `vercel` and `cloudflare` hosts, you can drop it, because `useSandbox()` then uses the Sandbox of the host. [Hosts](/docs/sandbox/hosts) lists what each driver can do.
+The status describes this handle only. It cannot tell whether a Sandbox that another handle opened is still running. A driver with `capabilities.resume` opens that Sandbox again with `useSandbox(id)`.
+
+To run the same routes on another host, change the `driver` line. Each remote driver needs more than the line:
+
+- Vercel: install `@vercel/sandbox` and set the Vercel credentials. On Vercel, `useSandbox()` then needs no `driver`.
+- Cloudflare: the `SANDBOX` Durable Object binding must exist. Set `sandboxTask: { driver: 'cloudflare' }` on the `cloudflare` host, so that ViteHub generates the Container and the binding. [Hosts](/docs/sandbox/hosts) lists the setup and what each driver can do.
 
 ::
 

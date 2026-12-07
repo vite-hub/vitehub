@@ -74,7 +74,6 @@ const agentCapabilities = {
 
 const movedLearningPages = new Map(Object.entries({
   "/docs/ui/built-for-vue": "/docs/getting-started/built-for-vue",
-  "/docs/frameworks-hosts/migrate-from-nuxthub": "/docs/compare/nuxthub",
   "/docs/getting-started/migrate-from-nuxthub": "/docs/compare/nuxthub",
   "/docs/getting-started/concepts/workspace-and-sources": "/docs/workspace/concepts",
   "/docs/getting-started/concepts/auth-users-and-agent-invokers": "/docs/agents/invokers",
@@ -164,7 +163,6 @@ export const docsPageRedirects = {
   "/docs/agents/boxes": "/docs/agents/sandboxes",
   "/docs/reference/github-inbox-waits": "/docs/presets/babysitter",
   "/docs/schedule/agent-capability": "/docs/schedule",
-  "/docs/sandbox/server-api": "/docs/sandbox/tasks",
 
   "/docs/server-primitives/env-bridge": "/docs/env/bridge",
   "/docs/ui/chat-prompt": "/docs/ui/prompt-input",
@@ -633,6 +631,7 @@ export function createDocsRedirectRouteRules(redirects: Record<string, string> =
     "/guides": "/learn",
     "/learn/decisions": "/learn/choices",
     "/docs/workflows/concepts": "/docs/workflows",
+    "/docs/sandbox/server-api": "/docs/sandbox/tasks",
   })) {
     routeRules[from] = { redirect: { status: 301, to } };
   }

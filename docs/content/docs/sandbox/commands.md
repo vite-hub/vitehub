@@ -74,6 +74,7 @@ export async function watchBuild(onLine: (text: string) => void) {
   try {
     const [error, build] = await sandbox.spawn('pnpm', ['build'], { stdin: false })
     if (error) throw error
+    await build.stderr.cancel()
     const reader = build.stdout.getReader()
     const decoder = new TextDecoder()
     for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read())
@@ -89,7 +90,7 @@ export async function watchBuild(onLine: (text: string) => void) {
 
 Set `stdin: true` to keep the input open as `process.stdin`, a writable stream. Close it when the process has all its input. On `trusted-host` and Crabbox, the process always gets input.
 
-Each of `stdout` and `stderr` keeps at most 1 MiB of output that you have not read. Read both streams while the process runs, or cancel the one that you do not need. A stream that fills up fails the process with [`SANDBOX_R0159`](/docs/sandbox/diagnostics/sandbox_r0159).
+On Vercel and Cloudflare, each of `stdout` and `stderr` keeps at most 1 MiB of output that you have not read. Read both streams while the process runs, or cancel the one that you do not need. A stream that fills up errors with [`SANDBOX_R0159`](/docs/sandbox/diagnostics/sandbox_r0159), and the process keeps running. The other drivers have no such cap.
 
 ### Stop a process
 
@@ -103,17 +104,27 @@ Each of `stdout` and `stderr` keeps at most 1 MiB of output that you have not re
 
 `status()` reports the state of the handle without a call to the driver:
 
-```ts [server/utils/is-running.ts]
+```ts [server/utils/watch-state.ts]
 import { useSandbox } from 'vite-hub/sandbox'
 
-export async function isRunning(id: string) {
-  const [error, status] = await useSandbox(id).status()
-  if (error) throw error
-  return status.state === 'running'
+export async function watchState() {
+  const sandbox = useSandbox()
+  try {
+    const [beforeError, before] = await sandbox.status()
+    if (beforeError) throw beforeError
+    const [error] = await sandbox.exec('node', ['--version'], { timeout: '30s' })
+    if (error) throw error
+    const [afterError, after] = await sandbox.status()
+    if (afterError) throw afterError
+    return [before.state, after.state]
+  }
+  finally {
+    await sandbox.close()
+  }
 }
 ```
 
-`state` is `pending` before the first call, `running` while the session is open, and `stopped` after `close()`. The same data is available as `vitehub sandbox status <id>`.
+`state` is `pending` before the first call, `running` while the session is open, and `stopped` after `close()`. The state belongs to the handle. A new handle for the same id starts as `pending`, so `status()` cannot tell whether a Sandbox that another handle opened still runs. `vitehub sandbox status <id>` builds a new handle too, so it reports `pending`.
 
 ## Add time
 

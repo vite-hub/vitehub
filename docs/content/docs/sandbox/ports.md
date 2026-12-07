@@ -19,11 +19,17 @@ import { useSandbox } from 'vite-hub/sandbox'
 export default defineEventHandler(async () => {
   const sandbox = useSandbox('preview', { driver: { kind: 'vercel', ports: [3000] } })
   try {
+    const server = "require('node:http').createServer((_, res) => res.end('ok')).listen(3000)"
+    const [writeError] = await sandbox.files.writeFile('server.js', server)
+    if (writeError) throw writeError
     const [spawnError] = await sandbox.spawn('node', ['server.js'])
     if (spawnError) throw spawnError
-    const [error, response] = await sandbox.fetch(3000, new Request('https://sandbox.local/health'))
-    if (error) throw error
-    return { status: response.status, body: await response.text() }
+    for (let attempt = 0; attempt < 20; attempt++) {
+      const [error, response] = await sandbox.fetch(3000, new Request('https://sandbox.local/health'))
+      if (!error) return { status: response.status, body: await response.text() }
+      await new Promise(resolve => setTimeout(resolve, 250))
+    }
+    throw new Error('The server did not start in 5 seconds')
   }
   finally {
     await sandbox.close()
@@ -31,7 +37,7 @@ export default defineEventHandler(async () => {
 })
 ```
 
-On Vercel, declare the port in the driver options when the Sandbox opens. A port that is not declared fails with `SANDBOX_PORT_FAILED`.
+`spawn()` returns before Node listens, so the example tries the request again for a short time. On Vercel, declare the port in the driver options when the Sandbox opens. A port that is not declared fails with `SANDBOX_PORT_FAILED`.
 
 ## Get a URL
 

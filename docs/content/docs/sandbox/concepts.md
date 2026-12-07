@@ -7,7 +7,7 @@ navigation.group: Concepts
 icon: i-lucide-lightbulb
 ---
 
-A Sandbox is a machine away from your app process. `useSandbox()` opens one for commands, files, and ports. A Sandbox Task runs a named package in one. The app chooses the driver in Vite config, and the code stays portable. The driver supplies the isolation, filesystem, network, and process limits, and `capabilities` reports what it can do.
+A Sandbox is a machine away from your app process. Vercel, Cloudflare, and `container` isolate it. `trusted-host` and Crabbox do not, so use them for trusted code only. `useSandbox()` opens one for commands, files, and ports. A Sandbox Task runs a named package in one. The app chooses the driver in Vite config, and the code stays portable. The driver supplies the isolation, filesystem, network, and process limits, and `capabilities` reports what it can do.
 
 ## A run has two sides
 
