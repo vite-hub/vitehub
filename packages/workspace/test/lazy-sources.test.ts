@@ -31,10 +31,7 @@ afterEach(async () => {
   resetWorkspaceRegistry()
   vi.restoreAllMocks()
   vi.useRealTimers()
-  await Promise.all(tempDirs.splice(0).flatMap(path => [
-    rm(path, { recursive: true, force: true }),
-    rm(`${path}.meta.json`, { force: true }),
-  ]))
+  await Promise.all(tempDirs.splice(0).map(path => rm(path, { recursive: true, force: true })))
 })
 
 describe("lazy sources", () => {
