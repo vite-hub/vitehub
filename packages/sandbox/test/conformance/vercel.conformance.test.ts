@@ -38,7 +38,7 @@ function command(cmd: string, args: readonly string[], options: { cwd?: string, 
       await writer?.close()
     },
     async kill() {
-      process.child.kill()
+      process.kill()
     },
     async *logs() {
       const pending: MachineEvent[] = []

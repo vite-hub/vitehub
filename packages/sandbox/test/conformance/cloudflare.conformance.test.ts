@@ -32,7 +32,7 @@ function durableObject(): CloudflareSandboxDurableObject {
       return { success: true }
     },
     async destroy() {
-      for (const process of processes.values()) process.child.kill("SIGKILL")
+      for (const process of processes.values()) process.kill("SIGKILL")
       processes.clear()
       await local().reset()
     },
@@ -68,7 +68,7 @@ function durableObject(): CloudflareSandboxDurableObject {
           return { stderr: output("stderr"), stdout: output("stdout") }
         },
         async kill() {
-          process.child.kill()
+          process.kill()
         },
         async waitForExit() {
           return { exitCode: await process.exit }

@@ -14,6 +14,7 @@ export interface MachineProcess {
   exit: Promise<number>
   stdin?: WritableStream<Uint8Array>
   follow: (listener: (event: MachineEvent) => void) => void
+  kill: (signal?: NodeJS.Signals) => void
 }
 
 export interface MachineCommand {
@@ -61,6 +62,7 @@ export class LocalMachine {
     const child = spawn(command, args.map(arg => this.rewrite(arg)), {
       cwd: this.path(options.cwd ?? this.roots[0] ?? "/"),
       env,
+      detached: true,
       stdio: [options.stdin ? "pipe" : "ignore", "pipe", "pipe"],
     })
     const events: MachineEvent[] = []
@@ -87,6 +89,9 @@ export class LocalMachine {
       follow(listener) {
         for (const event of events) listener(event)
         listeners.add(listener)
+      },
+      kill(signal = "SIGTERM") {
+        if (child.pid !== undefined && child.exitCode === null && child.signalCode === null) process.kill(-child.pid, signal)
       },
     }
   }

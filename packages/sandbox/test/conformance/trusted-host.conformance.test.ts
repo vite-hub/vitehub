@@ -11,7 +11,7 @@ defineSandboxConformance({
   name: "trusted-host",
   column: "`trusted-host`",
   capabilities,
-  port: 38417,
+  port: 38418,
   async setup() {
     root = await mkdtemp(join(tmpdir(), "vitehub-sandbox-conformance-"))
   },
