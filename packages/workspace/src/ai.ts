@@ -7,11 +7,110 @@ import type { Workspace, WorkspaceAssets, WorkspaceMaterializeSourcesResult, Wri
 import type { JSONSchema7, Schema, Tool, ToolSet } from "ai"
 import type { ExecutionBudget } from "@vite-hub/runtime"
 import type { CommandRunner } from "@vite-hub/runtime/execution"
-import type { ShellDriver, ShellDriverExecOptions, ShellObservation } from "@vite-hub/shell"
 import { executionBudgetCharged, executionBudgetOverride, markExecutionBudgetHandled } from "@vite-hub/runtime/internal/execution-budget"
 import { workspaceErrorDiagnostics } from "./error-diagnostics.ts"
 
 export type { WorkspaceMaterializeSourcesResult } from "./core/types.ts"
+
+type ShellObservationEvent =
+  | "command_finished"
+  | "command_timed_out"
+  | "policy_denied"
+
+interface ShellRuntimeExecOptions {
+  budget?: ExecutionBudget
+  cwd?: string
+  env?: Record<string, string>
+  maxOutputLength?: number
+  onStderr?: (chunk: string) => void
+  onStdout?: (chunk: string) => void
+  signal?: AbortSignal
+  stdin?: string
+  timeout?: number
+  workspacePaths?: string[]
+}
+
+interface ShellObservation {
+  command?: string
+  cwd?: string
+  durationMs?: number
+  event: ShellObservationEvent
+  exitCode: number | null
+  maxOutputLength?: number
+  outputTruncated?: boolean
+  stderr: string
+  stdout: string
+  timedOut?: boolean
+  workspaceGuardrail?: {
+    kind: "broad_search" | "missing_path" | "no_match" | "timeout"
+    path?: string
+  }
+}
+
+interface ShellAnalyzeOptions {
+  maxInputBytes?: number
+  timeoutMs?: number
+}
+
+interface ShellAnalyzeResult {
+  commands?: string[]
+  error?: string
+  hasCommandSubstitution?: boolean
+  hasHeredocs?: boolean
+  hasPipelines?: boolean
+  hasRedirects?: boolean
+  ok: boolean
+  parser: "sh-syntax"
+}
+
+interface ShellProcess {
+  id: string
+  command: string
+  cwd?: string
+  stop(): Promise<ShellObservation>
+}
+
+interface ShellBoundary {
+  cwd: boolean
+  env: boolean
+  filesystem: {
+    mountPoint?: string
+    writable: boolean
+  }
+  network: boolean | "unknown"
+  processes: {
+    background: boolean
+    interactive: boolean
+  }
+  streaming: boolean
+  timeout: {
+    enforcedBy: "provider" | "runtime" | "unsupported"
+    supported: boolean
+  }
+  execution?: {
+    isolation: "in_process" | "process" | "provider_managed" | "unknown"
+    model: "virtual" | "host" | "unknown"
+  }
+  resources?: {
+    output: {
+      enforcedBy: "provider" | "runtime" | "unsupported"
+      unit: "characters"
+    }
+  }
+}
+
+interface ShellDriver {
+  analyze?: (command: string, options?: ShellAnalyzeOptions) => Promise<ShellAnalyzeResult>
+  boundary: ShellBoundary
+  exec(command: string, options?: ShellRuntimeExecOptions): Promise<ShellObservation>
+  startProcess?: (command: string, options?: ShellRuntimeExecOptions) => Promise<ShellProcess>
+}
+
+interface ShellSessionPolicy {
+  maxOutputLength?: number
+  maxShellCalls?: number
+  timeout?: number
+}
 
 export type WorkspaceShellResult = ShellObservation
 
@@ -44,10 +143,7 @@ export type WorkspaceToolOperations = WorkspaceReadOperations & {
   write?: true | WorkspaceWriteOperations
 }
 
-export interface WorkspaceToolOptions<Operations extends WorkspaceToolOperations | undefined = undefined, SourceRequests extends boolean = boolean> {
-  maxOutputLength?: number
-  maxShellCalls?: number
-  timeout?: number
+export interface WorkspaceToolOptions<Operations extends WorkspaceToolOperations | undefined = undefined, SourceRequests extends boolean = boolean> extends Pick<ShellSessionPolicy, "maxOutputLength" | "maxShellCalls" | "timeout"> {
   broadSearchPaths?: string[]
   cwd?: string
   executionBudget?: ExecutionBudget
@@ -189,7 +285,7 @@ function createWorkspaceSessionShellDriver(starter: WorkspaceSessionStarter, san
         supported: true,
       },
     },
-    async exec(command: string, execOptions: ShellDriverExecOptions = {}) {
+    async exec(command: string, execOptions: ShellRuntimeExecOptions = {}) {
       const session = await starter.startSession({
         ...(execOptions.signal ? { abortSignal: execOptions.signal } : {}),
         paths: execOptions.workspacePaths,
@@ -320,6 +416,7 @@ async function runShellCommand(
   options: { broadSearchPaths: string[], budget?: ExecutionBudget, budgetCharged?: boolean, commands: string[], cwd: string, shellDriver?: WorkspaceToolOptions["shellDriver"], maxOutputLength: number, signal?: AbortSignal, timeout?: number },
 ): Promise<WorkspaceShellResult> {
   const networkGrants = getWorkspaceSourceRequestExecution(input)
+  // SAFETY: The loader imports @vite-hub/shell/workspace, which WorkspaceShellModule describes.
   const { createReadonlyWorkspaceFs, runWorkspaceInspectionCommand, sandboxShell } = await loadWorkspaceShellModule() as WorkspaceShellModule
   const inspectionOptions = {
     budget: options.budget,
