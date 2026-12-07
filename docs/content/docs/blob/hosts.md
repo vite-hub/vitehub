@@ -27,7 +27,7 @@ Read `blob.capabilities` before a call that a host may not support. A call that 
 | `signMaxSize` | Yes | No. Bind the exact size with `contentLength`. | Yes | No. No signed URL. | No. A plain `PUT` URL cannot bind it. | No. A plain `PUT` URL cannot bind it. | No. A plain `PUT` URL cannot bind it. | No. A plain `PUT` URL cannot bind it. |
 | `signPut` | Yes | Yes | Yes | No. Use `handleUpload()`. | Yes | Yes | Yes | Yes |
 
-The matrix shows what a driver can do. A store reads its own flags: `blob.capabilities` turns `signGet` and `signPut` off for an R2 binding without S3 credentials and for a Vercel store without `BLOB_READ_WRITE_TOKEN`, and reports the `fs` flags for the Cloudflare dev fallback. Azure and GCS know their signer only after the first call, so a store that has no account key or signing identity returns `BLOB_OPERATION_FAILED` from `sign()`.
+The matrix shows what a driver can do. A store reads its own flags: `blob.capabilities` turns signing off for an R2 binding without S3 credentials, a Vercel store without `BLOB_READ_WRITE_TOKEN`, and an Azure store configured with only a SAS token. It reports `fs` flags for the Cloudflare dev fallback. For credentials that the SDK discovers at runtime, the initial flags show what the driver supports. If Azure or GCS discovers that it has no signer, the store turns off `signGet` and `signPut`, and `sign()` returns `BLOB_OPERATION_UNSUPPORTED`.
 
 On S3, MinIO, GCS, Azure, and R2 over HTTP, `put()` returns the `cacheControl` that you set and the provider stores it. `head()`, `list()`, and `copy()` do not report it, because the provider SDK does not read it back.
 

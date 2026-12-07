@@ -12,6 +12,12 @@ afterEach(() => {
 })
 
 describe("blobStoreCapabilities", () => {
+  it("reports no signing for an Azure SAS-only store", () => {
+    const store = { container: "assets", driver: "azure", secretEnv: { sasToken: "TEST_AZURE_SAS" } } as const
+    expect(blobStoreCapabilities(store)).toMatchObject({ multipart: true, signGet: false, signPut: false })
+    expect(blobStoreCapabilities({ ...store, secretEnv: { ...store.secretEnv, accountKey: "TEST_AZURE_KEY" } })).toMatchObject({ signGet: true, signPut: true })
+  })
+
   it("turns signing off for a Vercel store without a token", () => {
     vi.stubEnv("BLOB_READ_WRITE_TOKEN", "")
     const flags = blobStoreCapabilities({ access: "public", driver: "vercel" } as ResolvedBlobStoreConfig)

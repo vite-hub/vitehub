@@ -1,8 +1,8 @@
-import { azureCapabilities, cloudflareCapabilities, fsCapabilities, gcsCapabilities, minioCapabilities, netlifyBlobsCapabilities, vercelCapabilities } from "../capabilities.ts"
+import { cloudflareCapabilities, fsCapabilities, gcsCapabilities, minioCapabilities, netlifyBlobsCapabilities, vercelCapabilities } from "../capabilities.ts"
 import { getOptionalBucket } from "../drivers/cloudflare-native.ts"
 import { r2Credential, runtimeValue } from "../drivers/cloudflare-runtime.ts"
 import { s3StoreCapabilities } from "./driver-capabilities.ts"
-import { cloudflareHttpCapabilities, cloudflareUnsignedCapabilities, vercelUnsignedCapabilities } from "./capability-variants.ts"
+import { azureStoreCapabilities, cloudflareHttpCapabilities, cloudflareUnsignedCapabilities, vercelUnsignedCapabilities } from "./capability-variants.ts"
 
 import type { BlobCapabilities } from "../capabilities.ts"
 import type { ResolvedBlobStoreConfig, ResolvedCloudflareR2BlobStoreConfig } from "../types.ts"
@@ -10,7 +10,7 @@ import type { ResolvedBlobStoreConfig, ResolvedCloudflareR2BlobStoreConfig } fro
 /** The capabilities of a configured store, read before its driver loads. */
 export function blobStoreCapabilities(store: ResolvedBlobStoreConfig): BlobCapabilities {
   switch (store.driver) {
-    case "azure": return azureCapabilities
+    case "azure": return azureStoreCapabilities(store)
     case "cloudflare": return cloudflareStoreCapabilities(store)
     case "fs": return fsCapabilities
     case "gcs": return gcsCapabilities

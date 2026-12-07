@@ -2,8 +2,8 @@ import { toArray } from "@vite-hub/internal/arrays"
 import { isPlainObject } from "@vite-hub/internal/object"
 import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
 
-import { azureCapabilities, gcsCapabilities, minioCapabilities } from "../capabilities.ts"
-import { cloudflareHttpCapabilities } from "../internal/capability-variants.ts"
+import { gcsCapabilities, minioCapabilities } from "../capabilities.ts"
+import { azureStoreCapabilities, azureUnsignedCapabilities, cloudflareHttpCapabilities, gcsUnsignedCapabilities } from "../internal/capability-variants.ts"
 import { s3StoreCapabilities } from "../internal/driver-capabilities.ts"
 import { byteRangeBounds } from "../internal/byte-range.ts"
 import { createFilesSdkMultipart } from "./files-sdk-multipart.ts"
@@ -114,7 +114,7 @@ function mapUploadResult(result: FileInfo, fallback: BlobPutOptions): BlobObject
 
 function filesSdkCapabilities(options: ResolvedBlobStoreConfig): BlobCapabilities {
   switch (options.driver) {
-    case "azure": return azureCapabilities
+    case "azure": return azureStoreCapabilities(options)
     case "gcs": return gcsCapabilities
     case "minio": return minioCapabilities
     case "s3": return s3StoreCapabilities(options.endpoint)
@@ -166,11 +166,17 @@ export function createFilesSdkDriver<TOptions extends ResolvedBlobStoreConfig>(
 ): BlobDriverAdapter<TOptions> {
   let filesPromise: Promise<FilesInstance> | undefined
   let adapterPromise: Promise<Adapter> | undefined
+  let capabilities = filesSdkCapabilities(options)
 
   async function createFiles() {
     const Files = FilesConstructor ?? await loadFiles()
     adapterPromise = Promise.resolve(createAdapter(options))
-    return new Files({ adapter: await adapterPromise }) as FilesInstance
+    const client = new Files({ adapter: await adapterPromise }) as FilesInstance
+    if (options.driver === "azure") {
+      const { signedUpload, signedUrl } = client.capabilities
+      if (!signedUpload.supported && (!signedUrl.supported || signedUrl.expiry !== "exact")) capabilities = azureUnsignedCapabilities
+    }
+    return client
   }
 
   async function adapter() {
@@ -205,11 +211,10 @@ export function createFilesSdkDriver<TOptions extends ResolvedBlobStoreConfig>(
     }
   }
 
-  const capabilities = filesSdkCapabilities(options)
   const driver: BlobDriverAdapter<TOptions> = {
     name: options.driver,
     options,
-    capabilities,
+    get capabilities() { return capabilities },
     ...(capabilities.multipart ? createFilesSdkMultipart(options, adapter, pathname => driver.head(pathname)) : {}),
     async delete(pathnames) {
       const client = await files()
@@ -416,7 +421,15 @@ export function createFilesSdkDriver<TOptions extends ResolvedBlobStoreConfig>(
     },
     url: async pathname => await getUploadUrl(await files(), pathname),
     async sign(pathname, signOptions) {
-      return await signRequest(await files(), capabilities, pathname, signOptions)
+      const client = await files()
+      try {
+        return await signRequest(client, capabilities, pathname, signOptions)
+      }
+      catch (error) {
+        if (options.driver !== "gcs" || !(error instanceof Error) || error.message !== "Cannot sign data without `client_email`.") throw error
+        capabilities = gcsUnsignedCapabilities
+        throw unsupportedOperation("BLOB", capabilities, signOptions.method === "GET" ? "signGet" : "signPut")
+      }
     },
   }
   return driver

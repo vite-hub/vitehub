@@ -1,4 +1,7 @@
 import { readFileSync } from "node:fs"
+import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 
 import { memory } from "files-sdk/memory"
 import { beforeAll, describe, expect, it, vi } from "vitest"
@@ -106,6 +109,22 @@ describe("signed requests on files-sdk drivers", () => {
     }
     finally {
       vi.useRealTimers()
+    }
+  })
+
+  it("returns unsupported for GCS user credentials without a signing identity", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "blob-gcs-credentials-"))
+    try {
+      const keyFilename = join(dir, "credentials.json")
+      await writeFile(keyFilename, JSON.stringify({ type: "authorized_user", client_id: "client", client_secret: "secret", refresh_token: "token" }))
+      const storage = createBlobStorage(createGcsDriver({ bucket: "private-audio", driver: "gcs", keyFilename, projectId: "project" }))
+      expect(storage.capabilities.signPut).toBe(true)
+      const [error] = await storage.sign("a.txt", { expiresIn: 60, method: "PUT" })
+      expect(error).toMatchObject({ code: "BLOB_OPERATION_UNSUPPORTED", data: { driver: "gcs", operation: "signPut" } })
+      expect(storage.capabilities).toMatchObject({ signGet: false, signPut: false })
+    }
+    finally {
+      await rm(dir, { recursive: true, force: true })
     }
   })
 

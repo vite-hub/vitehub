@@ -1,8 +1,10 @@
 import { defineDriverCapabilities } from "@vite-hub/runtime/capabilities"
 
+import { azureCapabilities } from "../capabilities.ts"
 import { filesSdkCapabilities, r2NeedsBinding, r2SignMaxSize, r2SignNeedsCredentials } from "./capability-parts.ts"
 
 import type { BlobCapabilities } from "../capabilities.ts"
+import type { ResolvedBlobStoreConfig } from "../types.ts"
 
 const vercelNeedsToken = "Vercel Blob signs uploads with `BLOB_READ_WRITE_TOKEN`. This store has no token and only uses Vercel OIDC."
 
@@ -26,6 +28,15 @@ export const cloudflareHttpCapabilities: BlobCapabilities = defineDriverCapabili
 })
 
 export const s3CompatibleCapabilities: BlobCapabilities = filesSdkCapabilities("s3", false)
+export const azureUnsignedCapabilities: BlobCapabilities = filesSdkCapabilities("azure", false, "This Azure store has no credential that can sign new URLs.")
+export const gcsUnsignedCapabilities: BlobCapabilities = filesSdkCapabilities("gcs", false, "This GCS store has no Google Cloud signing identity.")
+
+export function azureStoreCapabilities(store: Extract<ResolvedBlobStoreConfig, { driver: "azure" }>): BlobCapabilities {
+  return (store.sasToken || store.secretEnv?.sasToken)
+    && !(store.accountKey || store.secretEnv?.accountKey || store.connectionString || store.secretEnv?.connectionString)
+    ? azureUnsignedCapabilities
+    : azureCapabilities
+}
 
 export const cloudflareUnsignedCapabilities: BlobCapabilities = defineDriverCapabilities("cloudflare", {
   cacheControl: true,

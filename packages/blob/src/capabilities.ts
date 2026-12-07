@@ -109,4 +109,4 @@ export const minioCapabilities: BlobCapabilities = filesSdkCapabilities("minio",
 
 export const gcsCapabilities: BlobCapabilities = filesSdkCapabilities("gcs", false)
 
-export const azureCapabilities: BlobCapabilities = filesSdkCapabilities("azure", false, "Azure signs links only with an account key or a SAS signer.")
+export const azureCapabilities: BlobCapabilities = filesSdkCapabilities("azure", false)
