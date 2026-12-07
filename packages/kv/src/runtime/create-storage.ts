@@ -2,7 +2,8 @@ import { createStorage, normalizeKey } from "unstorage"
 import type { Driver, StorageValue, TransactionOptions } from "unstorage"
 
 import { kvErrorDiagnostics } from "../error-diagnostics.ts"
-import { mapWithLimit } from "./batch.ts"
+import { assertKVTextValue } from "../errors.ts"
+import { mapWithLimit, setItemsOneByOne } from "./batch.ts"
 import { normalizeKVListPrefix } from "./list-prefix.ts"
 
 /** The batch methods behind `kv.getMany()` and `kv.setMany()`. */
@@ -20,7 +21,15 @@ const removeBatchSize = 100
 
 /** Gives `clear(prefix)` the text-prefix meaning of `list({ prefix })`, and adds the batch methods. */
 export function createKVStorage(driver: Driver & { validateBatch?: (items: Parameters<NonNullable<Driver["setItems"]>>[0], removals: string[], options?: TransactionOptions) => void | Promise<void> }) {
-  const storage = createStorage({ driver })
+  const { setItem } = driver
+  const storage = createStorage({ driver: {
+    ...driver,
+    setItem: setItem && ((key, text, options) => {
+      assertKVTextValue(text, "set")
+      return setItem(key, text, options)
+    }),
+  } })
+  const writeBatch = driver.setItems ?? setItemsOneByOne(driver)
   const clear = storage.clear
   storage.clear = async (base, options = {}) => {
     const prefix = normalizeKVListPrefix(base)
@@ -54,20 +63,21 @@ export function createKVStorage(driver: Driver & { validateBatch?: (items: Param
         if (value === undefined) removals.push(key)
         else writes.push({ key, value })
       }
-      if (driver.validateBatch) {
-        await driver.validateBatch([], removals, options)
-        const validateBatch = driver.validateBatch
-        const validation = createStorage({ driver: { ...driver, setItems: items => validateBatch(items, removals, options) } })
-        await validation.setItems(writes, options)
+      const remove = () => mapWithLimit(removals, key => storage.removeItem(key, options))
+      if (writes.length === 0) {
+        await driver.validateBatch?.([], removals, options)
+        await remove()
+        return
       }
-      await Promise.all([
-        writes.length === 0
-          ? undefined
-          : driver.setItems
-            ? storage.setItems(writes, options)
-            : mapWithLimit(writes, entry => storage.setItem(entry.key, entry.value, options)),
-        mapWithLimit(removals, key => storage.removeItem(key, options)),
-      ])
+      const serialized = createStorage({ driver: {
+        ...driver,
+        async setItems(items) {
+          for (const { value } of items) assertKVTextValue(value, "setMany")
+          await driver.validateBatch?.(items, removals, options)
+          await Promise.all([writeBatch(items, options), remove()])
+        },
+      } })
+      await serialized.setItems(writes, options)
     },
   }
   return Object.assign(storage, batch)

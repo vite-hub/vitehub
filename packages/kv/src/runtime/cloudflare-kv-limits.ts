@@ -1,7 +1,6 @@
 import type { Driver, TransactionOptions } from "unstorage"
 
 import { kvErrorDiagnostics } from "../error-diagnostics.ts"
-import { assertKVTextValue } from "../errors.ts"
 
 const cloudflareKVLimits = {
   keyBytes: 512,
@@ -25,7 +24,6 @@ export function assertCloudflareKVKey(key: string): void {
 /** Checks a `put()` before the binding gets it. `value` is the string that unstorage serialized. */
 export function assertCloudflareKVWrite(key: string, value: unknown): void {
   assertCloudflareKVKey(key)
-  assertKVTextValue(value, "set")
   const valueBytes = typeof value === "string" ? bytesAbove(value, cloudflareKVLimits.valueBytes) : undefined
   if (valueBytes !== undefined) throw kvErrorDiagnostics.KV_VALUE_TOO_LARGE({ bytes: valueBytes, limit: cloudflareKVLimits.valueBytes })
 }

@@ -30,16 +30,9 @@ export function kvInvalidKeyError(keys: unknown): ResultError<"KV_INVALID_KEY"> 
   }
 }
 
-/**
- * Throws `KV_INVALID_VALUE` when the text that a store gets has a NUL character: a string, or a class instance whose
- * `toJSON()` returns one. A plain object or an array passes, because JSON writes the NUL as `\u0000`.
- */
+/** Throws `KV_INVALID_VALUE` for a literal NUL in serialized write text, not an escaped NUL in JSON. */
 export function assertKVTextValue(value: unknown, operation: "set" | "setIfAbsent" | "setMany"): void {
   if (typeof value === "string" && value.includes("\u0000")) throw kvErrorDiagnostics.KV_INVALID_VALUE({ operation, problem: "nul" })
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return
-  const prototype: unknown = Object.getPrototypeOf(value)
-  if (prototype === null || prototype === Object.prototype) return
-  if ("toJSON" in value && typeof value.toJSON === "function") assertKVTextValue(value.toJSON(), operation)
 }
 
 function hasCode<TCode extends KVErrorCode>(error: { code: string }, codes: readonly TCode[]): error is { code: TCode } {

@@ -474,6 +474,38 @@ describe("KV keys and values with hostile text", () => {
     }
   })
 
+  it.each(targets.map(target => [target.name, target] as const))("%s writes the value from the first serialization", async (_name, target) => {
+    const storage = target.open(randomUUID())
+    class ChangingValue {
+      calls = 0
+      toJSON() { return this.calls++ === 0 ? "first" : `a${nul}b` }
+    }
+    try {
+      const single = new ChangingValue()
+      await storage.setItem("single", single)
+      expect(single.calls).toBe(1)
+      expect(await storage.getItem("single")).toBe("first")
+
+      const batch = new ChangingValue()
+      await storage.setMany([{ key: "batch/key", value: `a${nul}b` }, { key: "batch:key", value: batch }])
+      expect(batch.calls).toBe(1)
+      expect(await storage.getItem("batch:key")).toBe("first")
+      await expect(storage.setMany([{ key: "single", value: undefined }, { key: "batch:key", value: Symbol(`a${nul}b`) }])).rejects.toMatchObject({ code: "KV_INVALID_VALUE" })
+      expect(await storage.getItem("single")).toBe("first")
+      expect(await storage.getItem("batch:key")).toBe("first")
+
+      if (storage.setIfAbsentItem) {
+        const atomic = new ChangingValue()
+        expect(await storage.setIfAbsentItem("atomic", atomic)).toBe(true)
+        expect(atomic.calls).toBe(1)
+        expect(await storage.getItem("atomic")).toBe("first")
+      }
+    }
+    finally {
+      await storage.dispose()
+    }
+  })
+
   it.each(targets.map(target => [target.name, target] as const))("%s stores, finds, lists, and deletes each valid key", async (_name, target) => {
     const storage = target.open(randomUUID())
     try {
