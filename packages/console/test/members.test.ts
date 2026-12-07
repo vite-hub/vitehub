@@ -10,10 +10,12 @@ import { drizzle } from "drizzle-orm/libsql"
 import { migrate } from "drizzle-orm/libsql/migrator"
 import { authSqliteSchema } from "vite-hub/auth/schema"
 import * as authServer from "vite-hub/auth/server"
+import { SecretEnv } from "vite-hub/env"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { consoleOperations } from "@vite-hub/internal/console-operations"
 
+import consoleAuth from "../server/auth.ts"
 import { ConsoleOperationProblem, runConsoleOperation } from "../server/console-operations/index.ts"
 import { keepInvitationEmailPrivate } from "../src/invitation-privacy.ts"
 
@@ -44,11 +46,17 @@ function stubGitHub(users: Record<string, number | "down">) {
 }
 
 function stubGitHubSignIn(enabled: boolean) {
-  vi.spyOn(authServer, "useAuth").mockReturnValue(betterAuth({
+  const options = consoleAuth.options({
+    env: { auth: { github: enabled ? { clientId: "client", clientSecret: new SecretEnv("secret") } : {} }, realtime: {}, vitehub: {} },
+    requestOrigin: origin,
+  })
+  const testOptions = {
+    ...options,
     baseURL: origin,
+    database: drizzleAdapter(db(), { provider: "sqlite", schema: authSqliteSchema }),
     secret: "console-member-test-secret-1234567890",
-    socialProviders: enabled ? { github: { clientId: "client", clientSecret: "secret" } } : {},
-  }) as ReturnType<typeof authServer.useAuth>)
+  }
+  vi.spyOn(authServer, "useAuth").mockReturnValue(betterAuth<ReturnType<typeof authServer.useAuth>["options"]>(testOptions))
 }
 
 beforeEach(async () => {
