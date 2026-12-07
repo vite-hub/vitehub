@@ -2,7 +2,7 @@
 title: Sandbox concepts
 description: How a Sandbox Task, its provider, and the app that starts it fit together.
 navigation.title: Concepts
-navigation.order: 10
+navigation.order: 11
 navigation.group: Concepts
 icon: i-lucide-lightbulb
 ---

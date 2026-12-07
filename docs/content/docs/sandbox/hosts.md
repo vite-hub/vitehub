@@ -2,7 +2,7 @@
 title: Sandbox hosts
 description: What Sandbox can do on Vercel, Cloudflare, a Docker container, trusted-host, and Crabbox, with the setup and limits of each driver.
 navigation.title: Hosts
-navigation.order: 7
+navigation.order: 9
 icon: i-lucide-cloud-cog
 ---
 
@@ -10,7 +10,7 @@ The same `useSandbox()` calls run on every driver. The conformance suite runs on
 
 ## Capabilities
 
-`useSandbox().capabilities` returns this table for the driver. A method with `false` returns `SANDBOX_OPERATION_UNSUPPORTED`. Its `error.data` has the `driver`, the `operation`, and the `reason` from the table. A test runs the table against the capabilities of each driver, so the two cannot differ.
+`useSandbox().capabilities` returns this table for the driver. A method with `false` returns `SANDBOX_OPERATION_UNSUPPORTED`. Its `error.data` has the `driver`, the `operation`, and the `reason` from the table. Each driver subpath, such as `@vite-hub/sandbox/drivers/vercel`, exports the same flags as `capabilities`. A test runs the table against the capabilities of each driver, so the two cannot differ.
 
 | Capability | Vercel Sandbox | Cloudflare Sandbox | `container` | `trusted-host` | Crabbox |
 | --- | --- | --- | --- | --- | --- |

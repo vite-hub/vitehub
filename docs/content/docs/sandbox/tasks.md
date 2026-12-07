@@ -2,7 +2,7 @@
 title: Sandbox Tasks
 description: Run a package in a Sandbox from server code with runSandboxTask() and read each run's result and errors.
 navigation.title: Tasks
-navigation.order: 6
+navigation.order: 7
 icon: i-lucide-package
 ---
 

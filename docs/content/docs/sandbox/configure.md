@@ -2,7 +2,7 @@
 title: Sandbox configuration
 description: Set the Sandbox driver, size, network policy, and credentials, and lay out Sandbox Task packages.
 navigation.title: Configure
-navigation.order: 8
+navigation.order: 6
 icon: i-lucide-sliders-horizontal
 ---
 

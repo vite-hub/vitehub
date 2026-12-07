@@ -2,7 +2,7 @@
 title: Sandbox capability
 description: Let an Agent run allowed programs in an isolated Sandbox with one sandbox_exec tool.
 navigation.title: Agent capability
-navigation.order: 11
+navigation.order: 8
 icon: i-lucide-box
 ---
 

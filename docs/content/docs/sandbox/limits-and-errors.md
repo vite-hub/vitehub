@@ -2,7 +2,7 @@
 title: Sandbox limits and errors
 description: The error codes of useSandbox(), why a driver returns SANDBOX_OPERATION_UNSUPPORTED, the limits of each driver, and checks before production.
 navigation.title: Limits and errors
-navigation.order: 9
+navigation.order: 10
 icon: i-lucide-circle-alert
 ---
 
