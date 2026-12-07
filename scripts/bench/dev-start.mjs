@@ -56,7 +56,7 @@ const kinds = [
   },
   {
     dir: "workflows",
-    source: index => `import { defineWorkflow } from "vite-hub/workflow"\n\nexport default defineWorkflow<{ value: number }>({\n  handler: async ({ payload }) => ({ value: payload.value + ${index} }),\n})\n`,
+    source: index => `import { defineWorkflow } from "vite-hub/workflow"\n\nexport default defineWorkflow<{ value: number }>({\n  run: async ({ payload }) => ({ value: payload.value + ${index} }),\n})\n`,
   },
   {
     dir: "schedules",

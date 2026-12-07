@@ -59,6 +59,10 @@ export const channelErrors = /*#__PURE__*/ defineErrors({
 export const blueskyErrors = /*#__PURE__*/ defineErrors({
   docs: "https://vitehub.dev/docs/channels/diagnostics",
   codes: {
+    BLUESKY_CONNECTIONS_LOAD_FAILED: {
+      why: "The Bluesky adapter could not load Connections.",
+      fix: "Install `@vite-hub/connections`. If it is already installed, read `error.cause` for the load error.",
+    },
     BLUESKY_NOT_CONNECTED: {
       why: ({ connection }: { connection: string }) => `The Connection "${connection}" has no Bluesky account yet.`,
       fix: "Set the app password with `vitehub connections set-key <name>`, then send again.",
