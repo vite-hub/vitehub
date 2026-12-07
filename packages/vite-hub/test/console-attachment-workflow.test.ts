@@ -3,7 +3,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, expect, it, vi } from "vitest"
 import { agentWorkflow, defineAgent, startAgentInvocation } from "@vite-hub/agent"
-import { startWorkflow } from "@vite-hub/workflow"
+import { defineWorkflow, useWorkflow } from "@vite-hub/workflow"
 import { blob } from "../../blob/src/runtime/storage.ts"
 import { setBlobRuntimeConfig, setBlobRuntimeStorage } from "../../blob/src/runtime/state.ts"
 import { resetOpenWorkflowRuntime, setOpenWorkflowImporter } from "@vite-hub/workflow/runtime/openworkflow"
@@ -46,11 +46,11 @@ it.each(["import", "connect", "registration", "dispatch"] as const)("rolls back 
   })
   setWorkflowRuntimeConfig({ driver: "openworkflow", sqlite: { path: ":memory:" } })
   const name = `console-upload-${stage}`
-  setWorkflowRuntimeRegistry({ [name]: async () => ({ default: { handler: async () => "unreachable" } }) })
+  setWorkflowRuntimeRegistry({ [name]: async () => ({ default: defineWorkflow({ run: async () => "unreachable" }) }) })
   await expect(withConsoleInputMessage("", { files }, (message, onInputHandoff) => runWithWorkflowRuntimeEvent(
     { onDispatch: onInputHandoff },
     async () => {
-      const [error] = await startWorkflow(name, { messages: [message] })
+      const [error] = await useWorkflow(name).start({ messages: [message] })
       if (error) throw error
     },
   ))).rejects.toThrow()

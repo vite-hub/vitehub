@@ -113,7 +113,7 @@ describe("package manifest contracts", () => {
         expect(manifest.types).toBeUndefined()
         continue
       }
-      const subpathOnly = packageName === "presets" || packageName === "kit"
+      const subpathOnly = packageName === "presets" || packageName === "kit" || packageName === "cms"
       expect(manifest.types).toBe(subpathOnly ? undefined : "./dist/index.d.ts")
       expect(manifest.scripts?.test).toEqual(expect.any(String))
       if (packageName === "markdown-template") {
@@ -229,8 +229,8 @@ describe("package manifest contracts", () => {
   })
 
   it("keeps the Better Auth Drizzle adapter on the range of better-auth", () => {
-    const { dependencies } = readPackageManifest("auth")
-    expect(catalogRange("@better-auth/drizzle-adapter", dependencies!["@better-auth/drizzle-adapter"]!)).toBe(catalogRange("better-auth", dependencies!["better-auth"]!))
+    const { peerDependencies } = readPackageManifest("auth")
+    expect(catalogRange("@better-auth/drizzle-adapter", peerDependencies!["@better-auth/drizzle-adapter"]!)).toBe(catalogRange("better-auth", peerDependencies!["better-auth"]!))
   })
 
   it("declares Drizzle peer ranges whose highest published match is the version that ViteHub tests", () => {

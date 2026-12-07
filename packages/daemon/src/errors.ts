@@ -10,15 +10,11 @@ export const daemonErrors = /*#__PURE__*/ defineErrors({
     },
     DAEMON_DEFINITION_INVALID: {
       why: ({ message }: { message: string }) => message,
-      fix: "Default-export `defineDaemon({ run })` from each file of `server/daemons/` or each `*.daemon.ts` file. `run` is a function. `shutdownTimeout` is a duration such as `\"25s\"`. `memory` is a string literal such as `\"1GB\"` or `\"512MB\"`.",
-    },
-    DAEMON_HOST_NOT_YET: {
-      why: ({ host, files }: { host: string, files: string }) => `ViteHub does not write Daemon output for the ${host} host yet. These files define Daemons: ${files}.`,
-      fix: "Deploy the app to the node host, such as with Docker, until ViteHub supports Daemons on this host. `vite dev` runs Daemons on every host.",
+      fix: "Default-export `defineDaemon({ run })` from each file of `server/daemons/` or each `*.daemon.ts` file. `run` is a function. `shutdownTimeout` is a duration such as `\"25s\"`. `memory` is a string literal such as `\"1GB\"` or `\"512MB\"`. `instances` is the literal `0` or `1`.",
     },
     DAEMON_HOST_UNSUPPORTED: {
       why: ({ host, files }: { host: string, files: string }) => `The ${host} host cannot run a Daemon. It has no process that stays on, and no ViteHub output that keeps one on. These files define Daemons: ${files}.`,
-      fix: "Deploy the app to the node host, such as with Docker, or to the vercel host, or remove the Daemon files. Cloudflare support is planned.",
+      fix: "Deploy the app to the node host, such as with Docker, or to the cloudflare or vercel host, or remove the Daemon files.",
     },
     DAEMON_NOT_FOUND: {
       status: 404,

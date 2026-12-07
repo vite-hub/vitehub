@@ -1,39 +1,50 @@
 import { afterEach, assert, describe, expect, it, vi } from "vitest"
 
-import type { WorkflowProviderStep } from "../src/types.ts"
+import type { WorkflowRun } from "../src/types.ts"
+import { defineWorkflow } from "../src/definition.ts"
 import { getCloudflareWorkflowBindingName } from "../src/integrations/cloudflare.ts"
-import { createWorkflow, getWorkflowRun } from "../src/runtime/client.ts"
+import { useWorkflow } from "../src/runtime/client.ts"
 import { runCloudflareWorkflow } from "../src/runtime/cloudflare-runner.ts"
-import { enterWorkflowRuntimeEvent, getWorkflowRunState, resetWorkflowRuntime, setWorkflowRuntimeConfig, setWorkflowRuntimeRegistry } from "../src/runtime/state.ts"
+import { enterWorkflowRuntimeEvent, resetWorkflowRuntime, setWorkflowRuntimeConfig, setWorkflowRuntimeRegistry } from "../src/runtime/state.ts"
 import { unwrap } from "./unwrap.ts"
 
 afterEach(() => resetWorkflowRuntime())
 
-async function runOnCloudflare(name: string, handler: () => unknown) {
-  const step: WorkflowProviderStep = { do: async (_name, _options, run) => await run() }
-  const registry = { [name]: async () => ({ default: { handler } }) }
-  const output = await runCloudflareWorkflow({ config: { driver: "cloudflare" }, env: {}, event: { instanceId: "cf-1" }, name, registry, step })
+async function runOnCloudflare(name: string, work: () => unknown): Promise<WorkflowRun> {
+  const registry = { [name]: async () => ({ default: defineWorkflow({ run: work }) }) }
+  const output = await runCloudflareWorkflow({
+    config: { driver: "cloudflare" },
+    env: {},
+    event: { instanceId: "cf-1" },
+    name,
+    registry,
+    step: { do: async (_name, _options, run) => await run(), sleep: async () => {} },
+  })
   resetWorkflowRuntime()
   setWorkflowRuntimeConfig({ driver: "cloudflare" })
   setWorkflowRuntimeRegistry(registry)
   const binding = { createBatch: vi.fn(), get: async (id: string) => ({ id, status: async () => ({ status: "complete", output }) }) }
   enterWorkflowRuntimeEvent({ req: { runtime: { cloudflare: { env: { [getCloudflareWorkflowBindingName(name)]: binding } } } } })
-  return await unwrap(getWorkflowRun(name, "cf-1"))
+  return await unwrap(useWorkflow(name).get("cf-1"))
 }
 
-async function runInline(name: string, handler: () => unknown) {
+async function runInline(name: string, work: () => unknown): Promise<WorkflowRun> {
   setWorkflowRuntimeConfig({ driver: "vercel" })
-  const workflow = createWorkflow(name, handler)
+  setWorkflowRuntimeRegistry({ [name]: async () => ({ default: defineWorkflow({ run: work }) }) })
+  const workflow = useWorkflow(name)
   await unwrap(workflow.start(undefined, { id: "inline-1" }))
-  await getWorkflowRunState(name, "inline-1")!.promise
-  return await unwrap(workflow.getRun("inline-1"))
+  return await vi.waitFor(async () => {
+    const run = await unwrap(workflow.get("inline-1"))
+    if (run.status !== "completed" && run.status !== "failed") throw new Error(`The run is ${run.status}.`)
+    return run
+  })
 }
 
 describe.each([
   ["inline", runInline],
   ["cloudflare", runOnCloudflare],
 ] as const)("Workflow run result on %s", (_provider, run) => {
-  it("returns the value that the handler returned", async () => {
+  it("returns the value that run() returned", async () => {
     const result = await run("plain", async () => ({ ok: true, userId: "u1" }))
     expect(result).toMatchObject({ result: { ok: true, userId: "u1" }, status: "completed" })
   })
@@ -51,7 +62,7 @@ describe.each([
     expect((await run("empty", () => undefined)).result).toBeUndefined()
   })
 
-  it("keeps a Response when the handler returned one", async () => {
+  it("keeps a Response when run() returned one", async () => {
     const result = await run("response", () => Response.json({ ok: true }, { status: 201 }))
     assert(result.result instanceof Response)
     expect(result.result.status).toBe(201)

@@ -43,7 +43,7 @@ describe("health route in a built Nitro 3 app", () => {
       expect(await failing.json()).toMatchObject({ ok: false, checks: { blob: { default: false } } })
     }
     finally {
-      server.close()
+      await server.close()
     }
   }, 120_000)
 })

@@ -282,11 +282,6 @@
       "import": "./dist/choices/testing.js",
       "default": "./dist/choices/testing.js"
     },
-    "./cms": {
-      "types": "./dist/cms.d.ts",
-      "import": "./dist/cms.js",
-      "default": "./dist/cms.js"
-    },
     "./cms/access": {
       "types": "./dist/cms/access.d.ts",
       "import": "./dist/cms/access.js",
@@ -336,6 +331,11 @@
       "types": "./dist/connections.d.ts",
       "import": "./dist/connections.js",
       "default": "./dist/connections.js"
+    },
+    "./connections/bluesky": {
+      "types": "./dist/connections/bluesky.d.ts",
+      "import": "./dist/connections/bluesky.js",
+      "default": "./dist/connections/bluesky.js"
     },
     "./connections/chatgpt": {
       "types": "./dist/connections/chatgpt.d.ts",
@@ -431,6 +431,11 @@
       "types": "./dist/daemon.d.ts",
       "import": "./dist/daemon.js",
       "default": "./dist/daemon.js"
+    },
+    "./daemon/cloudflare": {
+      "types": "./dist/daemon/cloudflare.d.ts",
+      "import": "./dist/daemon/cloudflare.js",
+      "default": "./dist/daemon/cloudflare.js"
     },
     "./daemon/database": {
       "types": "./dist/daemon/database.d.ts",
@@ -1103,6 +1108,7 @@
     "@aws-sdk/s3-request-presigner": "catalog:storage",
     "@azure/identity": "catalog:storage",
     "@azure/storage-blob": "catalog:storage",
+    "@better-auth/drizzle-adapter": "catalog:auth",
     "@better-auth/oauth-provider": "catalog:auth",
     "@better-auth/passkey": "catalog:auth",
     "@cloudflare/sandbox": "catalog:sandbox",
@@ -1216,6 +1222,7 @@
     "@aws-sdk/s3-request-presigner": "^3.700.0",
     "@azure/identity": "catalog:storage",
     "@azure/storage-blob": "catalog:storage",
+    "@better-auth/drizzle-adapter": "catalog:auth",
     "@better-auth/oauth-provider": "catalog:auth",
     "@cloudflare/workers-types": ">=4",
     "@formisch/vue": "^1.2.0",
@@ -1296,6 +1303,9 @@
       "optional": true
     },
     "@azure/storage-blob": {
+      "optional": true
+    },
+    "@better-auth/drizzle-adapter": {
       "optional": true
     },
     "@better-auth/oauth-provider": {

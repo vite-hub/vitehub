@@ -34,14 +34,15 @@ export default defineDaemon<number>({
 - A stop aborts `signal`, then runs the `onStop()` callbacks one at a time in reverse order. ViteHub waits at most `shutdownTimeout` (default `"25s"`) for them and for `run()`. A deploy, SIGTERM, a lost Lease, and `vitehub daemon restart` stop a Daemon.
 - `state.get()` and `state.set(value)` hold one JSON value of at most 64 KB. It survives restarts and deploys. `state.set()` fails with `DAEMON_STATE_CLOSED` after the stop ends, so an old server cannot overwrite the state of the next one.
 - `memory` is a string literal such as `"1GB"`. The build reads it for hosts that size a Daemon process.
+- `instances` is the literal `1` (default) or `0`. Other values fail with `DAEMON_DEFINITION_INVALID`. With `0`, no server runs the Daemon. Where you can query it, `vitehub daemon list` shows `stopped` and `vitehub daemon get <name>` shows the server role `off`. On Vercel, `vitehub prepare` writes the declared count to `vercel.json`, but CLI and dashboard scaling overrides take precedence across deployments. Run `vercel daemons scale <name> --reset` to clear them. On Cloudflare, a disabled Daemon skips startup and does not reschedule alarms. Netlify and Deno still fail the build for any Daemon.
 
 ## Hosts
 
 | Host | Runs Daemons |
 | --- | --- |
 | Node, Docker | A generated Nitro plugin in the server. With a Default Database, servers share the Lease `daemon:<name>` in `vitehub_leases` and the records in `vitehub_daemons`, so one server runs each Daemon and another takes over within about 30 s. Without a Database, records go to `.vitehub/data/daemons/`; run one server. `DAEMONS=false` keeps a server from running Daemons. |
+| Cloudflare | One SQLite Durable Object `ViteHubDaemon` (binding `VITEHUB_DAEMON`, migration `vitehub-daemon-v1`) per Daemon. The first event of each Worker isolate calls `ensure()`, and a 30 s alarm starts `run()` again after a deploy or an eviction. The record and state are in Durable Object storage. A deploy or an eviction stops the Daemon without `onStop()`, so `gracefulStop` is `false`. |
 | Vercel | Production deployments only. Each Daemon runs in its own Vercel Daemon container, started from the Vercel build with `VITEHUB_DAEMON=<name>`. Needs a Database. `vitehub prepare` writes the `daemons` of `vercel.json`, `Dockerfile.vitehub`, and its `.dockerignore`. A production build fails with `DAEMON_VERCEL_CONFIG_STALE` when they differ from the Daemons. Queue and Blob calls read `VERCEL_OIDC_TOKEN_FILE`. Hobby gives 5 Active CPU hours and 420 GB-hours a month. |
-| Cloudflare | Not yet. The build fails with `DAEMON_HOST_NOT_YET`. |
 | Netlify, Deno | No. The build fails with `DAEMON_HOST_UNSUPPORTED`. |
 
 `vite dev` runs Daemons on every host and restarts one when its file changes.
@@ -61,6 +62,7 @@ The commands run the `daemon.list`, `daemon.get`, and `daemon.restart` operation
 | Import | Use |
 | --- | --- |
 | `@vite-hub/daemon` | `defineDaemon()` and its types. |
+| `@vite-hub/daemon/cloudflare` | The runtime for generated Cloudflare Workers and Daemon Durable Objects. |
 | `@vite-hub/daemon/runtime` | `startDaemons()`, `startDaemonHost()`, `listDaemons()`, `getDaemon()`, `restartDaemon()`, and the file store. |
 | `@vite-hub/daemon/database` | `createDatabaseDaemonStore()`, the store in the `vitehub_daemons` table. |
 | `@vite-hub/daemon/operations` | `daemonOperations`. |

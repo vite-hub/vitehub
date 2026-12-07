@@ -34,7 +34,7 @@ describe("Workflow preparation for Schedule", () => {
         await mkdir(join(server, "workflows"), { recursive: true })
         await symlink(join(import.meta.dirname, "../../../node_modules"), join(root, "node_modules"), "dir")
         await writeFile(join(root, "alias.ts"), `export const name = ${JSON.stringify(name)}\n`)
-        await writeFile(join(server, "workflows", `${name}.ts`), "export default async function run() { return 'ok' }\n")
+        await writeFile(join(server, "workflows", `${name}.ts`), 'import { defineWorkflow } from "@vite-hub/workflow"\nexport default defineWorkflow({ run: async () => "ok" })\n')
         const input: UserConfig & { [VITEHUB_SERVER_DIRS]?: string[] } = {
           root,
           build: { outDir: "dist" },
@@ -76,7 +76,7 @@ describe("Workflow preparation for Schedule", () => {
         const server = join(root, "backend")
         await mkdir(join(server, "workflows"), { recursive: true })
         await symlink(join(import.meta.dirname, "../../../node_modules"), join(root, "node_modules"), "dir")
-        await writeFile(join(server, "workflows", `${name}.ts`), "export default async function run() { return 'ok' }\n")
+        await writeFile(join(server, "workflows", `${name}.ts`), 'import { defineWorkflow } from "@vite-hub/workflow"\nexport default defineWorkflow({ run: async () => "ok" })\n')
         const input: UserConfig & { [VITEHUB_SERVER_DIRS]?: string[] } = {
           root,
           plugins: [],

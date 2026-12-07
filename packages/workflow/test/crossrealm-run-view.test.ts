@@ -22,7 +22,7 @@ describe("workflow run view cross realm response probe", () => {
     expect(foreignResponse).not.toBeInstanceOf(Response)
     const run = {
       id: "cross-realm",
-      provider: "vercel",
+      driver: "vercel",
       status: "completed",
       result: foreignResponse,
       metadata: { response: foreignResponse },
@@ -43,7 +43,7 @@ describe("workflow run view cross realm response probe", () => {
     }
     const run = {
       id: "axios",
-      provider: "vercel",
+      driver: "vercel",
       status: "completed",
       result: axiosResponse,
       metadata: { response: axiosResponse },

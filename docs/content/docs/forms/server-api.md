@@ -47,7 +47,7 @@ export default defineForm({
 | `origins` | `readonly string[]` | app origin | Extra origins allowed to post an HTML `<form>`. [Accept posts from another site](/docs/forms/protect#accept-posts-from-another-site) |
 | `store` | `boolean` | `true` | Stores submissions in the Database; `false` requires `notify` or `onSubmit`. [Store messages](/docs/forms/configure#store-messages) |
 | `notify.email` | `{ to: string \| readonly string[], from?: string, subject?: string \| ((data) => string), replyTo?: keyof TData }` | none | Sends an email alert for each submission. [Send an email for each message](/docs/forms/configure#send-an-email-for-each-message) |
-| `onSubmit` | `(submission: FormSubmission<TData>, context: { request: Request }) => void \| Response \| Promise<void \| Response>` | none | Runs after validation and before storage. A returned `Response` skips storage. [Run code on each submit](/docs/forms/configure#run-code-on-each-submit) |
+| `onSubmit` | `(submission: FormSubmission<TData>, context: { request: Request }) => void \| Response \| JSON object`, or a promise of that result | none | Runs after validation and before storage. A returned `Response` skips storage. A returned JSON object goes to the client next to the `id`. [Run code on each submit](/docs/forms/configure#run-code-on-each-submit) |
 
 ### `authorize` context
 
@@ -96,7 +96,7 @@ The method, content type, and origin checks run before HTML redirects are enable
 
 | Status | Body or headers | When |
 | --- | --- | --- |
-| `201` | `{ id }` | JSON response: stored, or finished with `store: false`. |
+| `201` | `{ id }`, plus the fields of the object that `onSubmit` returned | JSON response: stored, or finished with `store: false`. A retry of a stored `Idempotency-Key` answers `{ id }` only. |
 | `202` | `{ ok: true }` | JSON response: honeypot field held a non-empty string. Nothing stored. |
 | `303` | `Location` header | Redirect for a URL-encoded or multipart form whose `Accept` includes `text/html`. Goes to `page` or `/` with `?form=<name>.sent` on success or filled honeypot, or `?form=<name>.error` on failures after method, content-type, and origin checks. |
 | `400` | `{ message }` or `{ message, issues }` | Invalid JSON or form body, multipart file upload, non-UUID `Idempotency-Key`, or schema or JSON failure with `issues` (`{ message, path }`). |

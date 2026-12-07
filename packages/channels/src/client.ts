@@ -1,28 +1,32 @@
-import { createMemoryLeaseStore, parseDuration, type Duration, type Lease } from "@vite-hub/runtime"
+import { createMemoryLeaseStore, parseDuration, type Duration, type Lease, type Result } from "@vite-hub/runtime"
+
+import { isRecord } from "@vite-hub/internal/object"
 
 import { defineChannel, isChannelDefinition } from "./definition.ts"
 
-import type { ChannelAdapter, ChannelClient, ChannelDefinitionOptions, ChannelMessage, ChannelSendError, ChannelSendOptions, ChannelSendOutcome, ChannelSendReceipt, ChannelSendResult, ChannelStore } from "./types.ts"
+import type { ChannelAdapter, ChannelClient, ChannelDefinitionOptions, ChannelEvent, ChannelEventJob, ChannelHandler, ChannelInboundEvent, ChannelMessage, ChannelPullOptions, ChannelPullOutcome, ChannelPullPage, ChannelReceiveOutcome, ChannelReceiveResult, ChannelSendError, ChannelSendOptions, ChannelSendOutcome, ChannelSendReceipt, ChannelSendResult, ChannelStore } from "./types.ts"
 import { channelErrors } from "./error-diagnostics.ts"
+import { isReceiveData } from "./receive-data.ts"
 
 const idempotencyTtlSeconds = 365 * 24 * 60 * 60
 
-const memoryKeys = new Map<string, { expiresAt: number, receipt?: ChannelSendResult }>()
+const memoryKeys = new Map<string, { done: boolean, expiresAt: number, result?: unknown }>()
 const memoryLeases = createMemoryLeaseStore()
 
 const memoryStore: ChannelStore = {
-  async withIdempotency(key, fn, { ttl }) {
+  async withIdempotency<T>(key: string, fn: () => Promise<T>, { ttl }: { ttl: number }): Promise<Result<T>> {
     const now = Date.now()
     const held = memoryKeys.get(key)
     if (held && held.expiresAt > now) {
-      if (!held.receipt) return [channelErrors.CHANNEL_SEND_IN_PROGRESS({ key }), undefined]
-      return [undefined, structuredClone(held.receipt)]
+      if (!held.done) return [channelErrors.CHANNEL_SEND_IN_PROGRESS({ key }), undefined]
+      // SAFETY: The entry stores the result of `fn` for this key.
+      return [undefined, structuredClone(held.result) as T]
     }
-    const claim = { expiresAt: Number.POSITIVE_INFINITY }
+    const claim = { done: false, expiresAt: Number.POSITIVE_INFINITY }
     memoryKeys.set(key, claim)
     try {
       const result = await fn()
-      memoryKeys.set(key, { expiresAt: Date.now() + ttl * 1000, receipt: result })
+      memoryKeys.set(key, { done: true, expiresAt: Date.now() + ttl * 1000, result })
       return [undefined, result]
     }
     catch (error) {
@@ -135,17 +139,125 @@ function sendPacing(channel: string, ttl: number, store: ChannelStore) {
   }
 }
 
-/** A client that sends through the Channel's adapter. `useChannel()` returns the same client for discovered Channels. */
+function failedResultError(value: unknown): unknown {
+  if (!Array.isArray(value) || value.length !== 2 || value[1] !== undefined) return undefined
+  const error: unknown = value[0]
+  return error !== null && typeof error === "object" ? error : undefined
+}
+
+/** Runs the `on` handler of one event. A throw, or a returned failed `Result`, throws, so the Queue retries the job. */
+export async function runChannelHandler(name: string, on: Readonly<Record<string, unknown>> | undefined, event: ChannelEvent): Promise<void> {
+  const handler = on && Object.hasOwn(on, event.name) ? on[event.name] : undefined
+  if (typeof handler !== "function") return
+  // SAFETY: An `on` function is a ChannelHandler of the Channel's event data.
+  const error = failedResultError(await (handler as ChannelHandler)(event, { channel: name }))
+  if (error !== undefined) throw error
+}
+
+function readEvent(value: unknown): ChannelEvent | string {
+  if (!isRecord(value)) return "an object"
+  const { data, id, name } = value
+  if (typeof name !== "string" || !name.trim()) return "an object with a non-empty `name`"
+  if (typeof id !== "string" || !id.trim()) return "an object with a non-empty `id`"
+  if (!unlessItThrows(() => isReceiveData(data))) return "an object with JSON-safe `data`"
+  return { name, id, data }
+}
+
+/** Options of `createChannel()`. */
+export interface CreateChannelOptions {
+  /** Where the send keys, the received event IDs, and the interval leases live. Defaults to process memory. */
+  store?: ChannelStore
+  /**
+   * Sends one `receive()` event to the Queue that runs its `on` handler with `runChannelEvent()`. `vitehub()` sets it
+   * to the `vitehub-channels` Queue when the app has a Queue. Without it, `receive()` runs the handler in the call.
+   */
+  enqueue?: (job: ChannelEventJob) => Promise<unknown>
+}
+
+/** A client that sends and receives through the Channel's adapter. `useChannel()` returns the same client for discovered Channels. */
 export function createChannel<TAdapter extends ChannelAdapter<never, never>>(
   name: string,
   definition: ChannelDefinitionOptions<TAdapter>,
-  options: { store?: ChannelStore } = {},
-): ChannelClient<ChannelSendOptions<TAdapter>, ChannelMessage<TAdapter>> {
-  const { adapter } = isChannelDefinition(definition) ? definition : defineChannel(definition)
+  options: CreateChannelOptions = {},
+): ChannelClient<ChannelSendOptions<TAdapter>, ChannelMessage<TAdapter>, ChannelInboundEvent<TAdapter>> {
+  const channel = isChannelDefinition(definition) ? definition : defineChannel(definition)
+  const { adapter } = channel
   const store = options.store ?? memoryStore
+  const enqueue = options.enqueue
 
-  return {
+  const client = {
     name,
+    async receive(raw: unknown): Promise<ChannelReceiveOutcome> {
+      const invalid = (detail: string, cause?: unknown): ChannelReceiveOutcome => [channelErrors.CHANNEL_INVALID_RECEIVE({ cause, detail }), undefined]
+      let value: unknown
+      try {
+        // SAFETY: ChannelClient types `raw` as the argument of the adapter's `receive()`.
+        value = adapter.receive ? await adapter.receive.call(adapter, raw as never) : raw
+      }
+      catch (cause) {
+        return invalid(`The "${adapter.kind}" adapter of Channel "${name}" could not read the event: ${channelSendErrorMessage(toError(cause))}`, cause)
+      }
+      if (value === undefined && adapter.receive) return [undefined, { channel: name, status: "ignored" }]
+      const event = readEvent(value)
+      if (typeof event === "string") {
+        return invalid(adapter.receive
+          ? `The "${adapter.kind}" adapter of Channel "${name}" must read the event into ${event}, or \`undefined\` to skip it.`
+          : `Channel "${name}" receives ${event}, because its "${adapter.kind}" adapter has no \`receive()\`.`)
+      }
+      const received = { channel: name, id: event.id, name: event.name }
+      const handler: unknown = channel.on && Object.hasOwn(channel.on, event.name) ? channel.on[event.name] : undefined
+      if (handler === undefined) return [undefined, { ...received, status: "ignored" }]
+      if (typeof handler !== "function") {
+        return invalid(`The \`on\` target "${event.name}" of Channel "${name}" is a trigger. Use \`sendChannelTrigger()\` for a trigger, or make the target a function.`)
+      }
+
+      let ran = false
+      let failed = false
+      try {
+        const [held, result] = await store.withIdempotency(`channel-event:${JSON.stringify([name, event.id])}`, async (): Promise<ChannelReceiveResult> => {
+          ran = true
+          try {
+            if (enqueue) {
+              const error = failedResultError(await enqueue({ channel: name, event }))
+              if (error !== undefined) throw error
+            }
+            else await runChannelHandler(name, channel.on, event)
+          }
+          catch (cause) {
+            failed = true
+            throw cause
+          }
+          return { ...received, status: enqueue ? "queued" : "handled" }
+        }, { ttl: idempotencyTtlSeconds })
+        if (held && ran) return [channelErrors.CHANNEL_STORE_FAILED({ cause: held, channel: name }), undefined]
+        if (held) return [channelErrors.CHANNEL_RECEIVE_IN_PROGRESS({ cause: held, channel: name, id: event.id }), undefined]
+        return [undefined, ran ? result : { ...received, status: "duplicate" }]
+      }
+      catch (cause) {
+        if (failed) return [channelErrors.CHANNEL_RECEIVE_FAILED({ cause, channel: name, name: event.name }), undefined]
+        return [channelErrors.CHANNEL_STORE_FAILED({ cause, channel: name }), undefined]
+      }
+    },
+    async pull(options: ChannelPullOptions = {}): Promise<ChannelPullOutcome> {
+      const { pull } = adapter
+      if (typeof pull !== "function") {
+        return [channelErrors.CHANNEL_INVALID_RECEIVE({ detail: `Channel "${name}" cannot pull: its "${adapter.kind}" adapter has no \`pull()\`.` }), undefined]
+      }
+      let page: ChannelPullPage
+      try {
+        page = await pull.call(adapter, options)
+      }
+      catch (cause) {
+        return [channelErrors.CHANNEL_PULL_FAILED({ cause, channel: name, kind: adapter.kind }), undefined]
+      }
+      const results: ChannelReceiveResult[] = []
+      for (const raw of page.events) {
+        const [error, result] = await client.receive(raw)
+        if (error) return [error, undefined]
+        results.push(result)
+      }
+      return [undefined, { channel: name, ...(page.cursor === undefined ? {} : { cursor: page.cursor }), results }]
+    },
     async send(message: unknown, options?: unknown): Promise<ChannelSendOutcome> {
       const invalid = (detail: string): ChannelSendOutcome => [channelErrors.CHANNEL_INVALID_SEND({ detail }), undefined]
       if (typeof message === "string" ? message.trim().length === 0 : (!message || typeof message !== "object" || Array.isArray(message))) {
@@ -225,4 +337,5 @@ export function createChannel<TAdapter extends ChannelAdapter<never, never>>(
       }
     },
   }
+  return client
 }
