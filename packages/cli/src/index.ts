@@ -13,6 +13,7 @@ import { drainCommand } from "./drain.ts"
 import { createInspectNamespace } from "./inspect.ts"
 import { createOperationNamespaces, loadCliOperations, mergeOperationNamespaces, throughConsole } from "./operations.ts"
 import { createProvisionNamespace } from "./provision.ts"
+import { resolveViteHubCliArgs, skipRoutingUrls } from "./routing-args.ts"
 import { createSeedNamespace } from "./seed.ts"
 
 import type { CachedHelpNamespace } from "./help-cache.ts"
@@ -22,6 +23,8 @@ import type { ViteHubCliCommand, ViteHubCliCommandNamespace, ViteHubCliContext, 
 import type { HostCliRun } from "@vite-hub/internal/host-credentials"
 import type { ProvisionProvider } from "@vite-hub/internal/provision"
 import { cliErrorDiagnostics } from "./error-diagnostics.ts"
+
+export { resolveViteHubCliArgs } from "./routing-args.ts"
 
 interface ViteHubCliStreams {
   stderr: ViteHubCliStream
@@ -329,10 +332,10 @@ function isHelpFlag(arg: string | undefined): boolean {
 }
 
 function isDiscoveryHelp(args: string[]): boolean {
-  const [namespace, feature, option] = args
+  const [namespace, feature] = args
   if (!namespace || isRootHelp(args)) return true
   if (namespace.startsWith("-")) return false
-  return isHelpFlag(feature) || (feature !== undefined && !feature.startsWith("-") && isHelpFlag(option))
+  return isHelpFlag(feature) || (feature !== undefined && !feature.startsWith("-") && isHelpFlag(args[skipRoutingUrls(args, 2)]))
 }
 
 async function loadHelpNamespace(args: string[], helpNamespaces: RunViteHubCliOptions["helpNamespaces"]): Promise<ViteHubCliCommandNamespace | undefined> {
@@ -365,36 +368,12 @@ function readStageArg(args: readonly string[]): string | undefined {
   return stage
 }
 
-function takeTeamOption(args: string[], env: NodeJS.ProcessEnv): { args: string[], env: NodeJS.ProcessEnv } {
-  let index = 0
-  let team: string | undefined
-  while (index < args.length) {
-    const arg = args[index]!
-    if (arg !== "--team" && !arg.startsWith("--team=")) break
-    index++
-    team = arg === "--team" ? args[index++] : arg.slice("--team=".length)
-    if (!team || team.startsWith("-")) throw cliErrorDiagnostics.CLI_R0003({ message: "[vitehub] --team needs the id or slug of a team. Run `vitehub teams list` to see yours." })
-  }
-  return team === undefined ? { args, env } : { args: args.slice(index), env: { ...env, VITEHUB_CONSOLE_TEAM: team } }
-}
-
-function hoistUrlOption(args: string[]): string[] {
-  const end = args.includes("--") ? args.indexOf("--") : args.length
-  const rest: string[] = []
-  const url: string[] = []
-  for (let index = 0; index < end; index++) {
-    const arg = args[index]!
-    if (arg.startsWith("--url=")) url.push(arg)
-    else if (arg === "--url" && index + 1 < end) url.push(arg, args[++index]!)
-    else rest.push(arg)
-  }
-  return [...rest, ...url, ...args.slice(end)]
-}
-
 export async function runViteHubCli(options: RunViteHubCliOptions = {}): Promise<number> {
-  const taken = takeTeamOption(options.args || process.argv.slice(2), options.env || process.env)
-  const { env } = taken
-  const args = hoistUrlOption(taken.args)
+  const routing = resolveViteHubCliArgs(options.args || process.argv.slice(2))
+  const { args, commandArgs, team } = routing
+  if (team !== undefined && (!team || team.startsWith("-"))) throw cliErrorDiagnostics.CLI_R0003({ message: "[vitehub] --team needs the id or slug of a team. Run `vitehub teams list` to see yours." })
+  const baseEnv = options.env || process.env
+  const env = team === undefined ? baseEnv : { ...baseEnv, VITEHUB_CONSOLE_TEAM: team }
   // SAFETY: The default Node stream is adapted to the narrower ViteHub stream contract, as in withStdoutOnStderr().
   const stdout: ViteHubCliStream = { write: options.stdout ? options.stdout.write.bind(options.stdout) : getStableStdoutWrite() as ViteHubCliStream["write"] }
   if (args[0] === "-v" || args[0] === "--version") {
@@ -448,22 +427,22 @@ export async function runViteHubCli(options: RunViteHubCliOptions = {}): Promise
     ? (await loadCommands()).find(item => item.name === args[0])
     : undefined
   if (setupCommand) {
-    return await setupCommand.run(args.slice(1), { cwd, env, ...(options.fetch ? { fetch: options.fetch } : {}), loadProvision, rootDir: cwd, ...(options.runHostCli ? { runHostCli: options.runHostCli } : {}), spawn, stderr, stdout })
+    return await setupCommand.run(commandArgs, { cwd, env, ...(options.fetch ? { fetch: options.fetch } : {}), loadProvision, rootDir: cwd, ...(options.runHostCli ? { runHostCli: options.runHostCli } : {}), spawn, stderr, stdout })
   }
   const provisionNamespace = createProvisionNamespace(loadProvision)
   if (args[0] === provisionNamespace.name && (!args[1] || isHelpFlag(args[1]) || provisionNamespace.features.some(feature => feature.name === args[1]))) {
-    return await runNamespace(provisionNamespace, args, { cwd, env, ...(options.fetch ? { fetch: options.fetch } : {}), rootDir: cwd, ...(options.runHostCli ? { runHostCli: options.runHostCli } : {}), spawn, stderr, stdout })
+    return await runNamespace(provisionNamespace, routing, { cwd, env, ...(options.fetch ? { fetch: options.fetch } : {}), rootDir: cwd, ...(options.runHostCli ? { runHostCli: options.runHostCli } : {}), spawn, stderr, stdout })
   }
   const runtimeNamespace = options.runtimeNamespaces?.find(namespace => namespace.name === args[0] && !BUILTIN_NAMESPACE_NAMES.has(namespace.name))
   const consoleRoute: ViteHubCliContext["consoleRoute"] = async (url, signal) => await throughConsole(url, { cwd, env, ...(options.fetch ? { fetch: options.fetch } : {}), stderr }, signal)
-  if (runtimeNamespace) return await runNamespace(runtimeNamespace, args, { consoleRoute, cwd, env, rootDir: cwd, spawn, stderr, stdout })
+  if (runtimeNamespace) return await runNamespace(runtimeNamespace, routing, { consoleRoute, cwd, env, rootDir: cwd, spawn, stderr, stdout })
   const runtimeFeatures = [...options.runtimeFeatures ?? [], hostEnvFeatures].find(namespace => !BUILTIN_NAMESPACE_NAMES.has(namespace.name) && namespace.name === args[0] && namespace.features.some(feature => feature.name === args[1]))
   if (runtimeFeatures && (await options.runtimeFeatureGuard?.(args[0]!, args[1]!, cwd) ?? true)) {
-    return await runNamespace(runtimeFeatures, args, { consoleRoute, cwd, env, ...(options.fetch ? { fetch: options.fetch } : {}), rootDir: cwd, ...(options.runHostCli ? { runHostCli: options.runHostCli } : {}), spawn, stderr, stdout })
+    return await runNamespace(runtimeFeatures, routing, { consoleRoute, cwd, env, ...(options.fetch ? { fetch: options.fetch } : {}), rootDir: cwd, ...(options.runHostCli ? { runHostCli: options.runHostCli } : {}), spawn, stderr, stdout })
   }
 
   const helpNamespace = await loadHelpNamespace(args, options.helpNamespaces)
-  if (helpNamespace) return await runNamespace(helpNamespace, args, { cwd, env, rootDir: cwd, spawn, stderr, stdout })
+  if (helpNamespace) return await runNamespace(helpNamespace, routing, { cwd, env, rootDir: cwd, spawn, stderr, stdout })
 
   const helpCache = options.helpCache && !stage && (!args.length || isRootHelp(args) || (args.length === 2 && isHelpFlag(args[1])))
     ? await import("./help-cache.ts")
@@ -543,19 +522,19 @@ export async function runViteHubCli(options: RunViteHubCliOptions = {}): Promise
     return 1
   }
 
-  return await runNamespace(namespace, args, context)
+  return await runNamespace(namespace, routing, context)
 }
 
-async function runNamespace(namespace: ViteHubCliCommandNamespace, args: string[], context: ViteHubCliContext): Promise<number> {
+async function runNamespace(namespace: ViteHubCliCommandNamespace, { args, commandArgs }: ReturnType<typeof resolveViteHubCliArgs>, context: ViteHubCliContext): Promise<number> {
   const { stderr, stdout } = context
   const featureName = args[1]
   const defaultFeature = namespace.defaultFeature ? namespace.features.find(item => item.name === namespace.defaultFeature) : undefined
-  if (defaultFeature?.name === namespace.name && namespace.features.length === 1) return await defaultFeature.run(args.slice(1), context) ?? 0
+  if (defaultFeature?.name === namespace.name && namespace.features.length === 1) return await defaultFeature.run(commandArgs, context) ?? 0
   if (featureName === "-h" || featureName === "--help") {
     writeNamespaceHelp(namespace, stdout)
     return 0
   }
-  if (defaultFeature && (!featureName || featureName.startsWith("-") || !namespace.features.some(item => item.name === featureName))) return await defaultFeature.run(args.slice(1), context) ?? 0
+  if (defaultFeature && (!featureName || featureName.startsWith("-") || !namespace.features.some(item => item.name === featureName))) return await defaultFeature.run(commandArgs, context) ?? 0
   if (!featureName) {
     writeNamespaceHelp(namespace, stdout)
     return 0
