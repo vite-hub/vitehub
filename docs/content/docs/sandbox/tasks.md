@@ -42,7 +42,7 @@ Set `sandboxTask: true` in the ViteHub options. The host picks the driver. In `v
 
 | Import | Use |
 | --- | --- |
-| `useSandboxTask` from `vite-hub/sandbox/task` | Get the handle of a task by name. `run()` and `check()` return `[error, data]`. |
+| `useSandboxTask` from `vite-hub/sandbox/task` | Get the handle of a task by name. `run()`, `check()`, and `snapshot()` return `[error, data]`. |
 | `defineSandboxTask` from `vite-hub/sandbox/task` | Declare a free-form `<path>.sandbox-task.ts` task. |
 | `hubSandboxTask` from `@vite-hub/sandbox/task/vite` | The plugin that `vitehub({ sandboxTask })` adds, for `vitehub()` and library authors. It adds discovery, types, package setup, and Provider Output (generated host files). |
 
@@ -71,7 +71,8 @@ export default defineEventHandler(async () => {
 | --- | --- | --- |
 | `context` | `Record<string, unknown>` | Second argument of the entry point. Defaults to `{}` when omitted. |
 | `signal` | `AbortSignal` | Cancel the run. Keeps your abort reason and stops provider work that can stop. |
-| `sandboxId` | `string` | Cloudflare only. Reuse a named Sandbox instead of a new one per run. |
+| `sandboxId` | `string` | Run in the Sandbox with this id and keep it after the run, so the next run with the id finds its files and installed packages. Needs `capabilities.reuse`. |
+| `snapshot` | `string` | Start from the id that `snapshot()` returned, so the package install does not run again. Needs `capabilities.warmStart`. |
 | `onOutput` | `(line: { stream: 'stdout' \| 'stderr', text: string }) => unknown` | Called with each output line of the handler while it runs. See [Stream output](#stream-output). |
 
 ## Stream output
@@ -90,9 +91,40 @@ ViteHub waits for each callback to finish before it delivers the next line from 
 
 Payloads, context, and results are JSON. Nested `Blob` and `Uint8Array` values travel as files in the Sandbox, so you do not convert them to base64. Node.js `Buffer` values stay `Buffer`. Each run has limits on the size and depth of these values, see [Transfer limits](/docs/sandbox/configure#transfer-limits).
 
+## Reuse a Sandbox and start warm
+
+A task with a `package.json` installs its packages in each new Sandbox. Two run options skip that install:
+
+- `sandboxId` reaches the same Sandbox on each run with that id. On Vercel it is a named persistent Sandbox, and on Cloudflare it is the Durable Object with that name. The Sandbox keeps the files that runs write in `HOME`, and the installed packages of the task.
+- `snapshot` starts a new Sandbox from a snapshot that `snapshot()` made. `snapshot()` opens a Sandbox, installs the packages of the task, and saves it. `expiration`, such as `'7d'`, deletes the snapshot after that time.
+
+```ts [server/api/review-warm.post.ts]
+import { defineEventHandler } from 'vite-hub/server'
+import { toResponse } from 'vite-hub/runtime'
+import { useSandboxTask } from 'vite-hub/sandbox/task'
+
+export default defineEventHandler(async () => {
+  const review = useSandboxTask('review')
+  const [saveError, snapshot] = await review.snapshot({ expiration: '7d' })
+  if (saveError)
+    return toResponse(saveError)
+  const [error, result] = await review.run({ pr: 42 }, { snapshot: snapshot.id })
+  return error ? toResponse(error) : result
+})
+```
+
+| Driver | `reuse` | `warmStart` |
+| --- | --- | --- |
+| `vercel` | Yes | Yes |
+| `cloudflare` | Yes | No. Cloudflare Sandbox 1.0 has no call that saves the files of a Container. |
+| `container` | No. Each run starts a new container and removes it. | No. The container driver does not save the container as an image. |
+| `unsafeHostProcess` | No. Each run uses a new temporary folder. | No. ViteHub has no copy of the files of a host process. |
+
+When a driver cannot do it, `run()` and `snapshot()` return `SANDBOX_OPERATION_UNSUPPORTED` with status 501, and `error.data.operation` is `reuse` or `warmStart`.
+
 ## Check the provider before a run
 
-`useSandboxTask(name).check({ signal }?)` checks provider prerequisites without opening a Sandbox or running the task. It returns `[error, undefined]` or `[undefined, { provider, capabilities, executionAuthority }]`. `capabilities` is the same object as `useSandbox().capabilities` for that driver. Read `executionAuthority` before you rely on isolation. A successful check does not guarantee that a subsequent run can start.
+`useSandboxTask(name).check({ signal }?)` checks provider prerequisites without opening a Sandbox or running the task. It returns `[error, undefined]` or `[undefined, { provider, capabilities, executionAuthority }]`. `capabilities` has the flags of `useSandbox().capabilities` for that driver, and `reuse` and `warmStart`. `vitehub inspect capabilities` lists them too. Read `executionAuthority` before you rely on isolation. A successful check does not guarantee that a subsequent run can start.
 
 | Provider | Check |
 | --- | --- |

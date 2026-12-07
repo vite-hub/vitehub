@@ -87,7 +87,13 @@ export interface SandboxTaskExecutionOptions {
   context?: Record<string, unknown>
   /** Abort this invocation and propagate the caller's abort reason. */
   signal?: AbortSignal
+  /**
+   * Run in the Sandbox with this id, and keep it after the run, so the next run with the same id finds its files and
+   * its installed packages. Needs `capabilities.reuse`.
+   */
   sandboxId?: string
+  /** Start the Sandbox from the id that `snapshot()` returned, so the package install does not run again. Needs `capabilities.warmStart`. */
+  snapshot?: string
   onOutput?: (line: SandboxTaskOutputLine) => unknown
 }
 
@@ -158,8 +164,8 @@ export type SandboxTaskDefinitionFromHandler<THandler extends (...args: any[]) =
     run: THandler
   }
 
-/** A Sandbox Task code, such as `SANDBOX_TASK_TIMEOUT`, `SANDBOX_TASK_HANDLER_ERROR`, or `SANDBOX_TASK_TRANSFER_LIMIT`. A `timeout` that is not a Duration returns `RUNTIME_DURATION_INVALID`. */
-export type SandboxTaskErrorCode = `SANDBOX_TASK_${string}` | 'RUNTIME_DURATION_INVALID'
+/** A Sandbox Task code, such as `SANDBOX_TASK_TIMEOUT`, `SANDBOX_TASK_HANDLER_ERROR`, or `SANDBOX_TASK_TRANSFER_LIMIT`. A `timeout` that is not a Duration returns `RUNTIME_DURATION_INVALID`. A run option that the driver cannot do returns `SANDBOX_OPERATION_UNSUPPORTED`. */
+export type SandboxTaskErrorCode = `SANDBOX_TASK_${string}` | 'RUNTIME_DURATION_INVALID' | 'SANDBOX_OPERATION_UNSUPPORTED'
 
 /** A failed Sandbox Task call. `code` is the real code of the failure, and `status` is the HTTP status of `toResponse(error)`. */
 export type SandboxTaskError = ResultError<SandboxTaskErrorCode> & { readonly status: number, readonly details?: ViteHubErrorDetails }

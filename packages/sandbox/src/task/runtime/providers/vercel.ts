@@ -1,5 +1,5 @@
 import type { ResolvedSandboxTaskOptions, VercelSandboxTaskDriverOptions } from '../../module-types'
-import { vercelCapabilities } from '../../../capabilities.ts'
+import { vercelTaskCapabilities } from '../../capabilities.ts'
 import { resolveVercelSandbox } from '../../../internal/vercel.ts'
 import { loadVercelSandbox, type VercelSandboxCreateOptions, type VercelSandboxInstance } from '../../../vercel.ts'
 import { resolveVercelSandboxTaskVcpus } from '../../size.ts'
@@ -63,7 +63,7 @@ export async function resolveVercelTaskSandbox(options: SandboxTaskOptions) {
     ...credentials,
   }
   return {
-    capabilities: vercelCapabilities,
+    capabilities: vercelTaskCapabilities,
     check: async () => {
       await loadVercelSandbox()
       if (!credentials) {
@@ -76,9 +76,10 @@ export async function resolveVercelTaskSandbox(options: SandboxTaskOptions) {
       }
     },
     provider: 'vercel' as const,
-    resolveSandbox: async (requirements: readonly string[]) => await resolveVercelSandbox(
+    resolveSandbox: async (requirements: readonly string[], snapshot?: string) => await resolveVercelSandbox(
       {
         ...sandboxOptions,
+        ...(snapshot === undefined ? {} : { source: { type: 'snapshot' as const, snapshotId: snapshot } }),
         create: withVercelTaskErrors(await loadVercelSandbox(), requirements.some(requirement => requirement !== 'node')),
       },
       requirements,

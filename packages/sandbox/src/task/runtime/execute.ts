@@ -205,7 +205,7 @@ async function executeSandboxTaskDefinitionOnce<TPayload>(
     throw error
   }
   finally {
-    if (sandbox.provider === 'cloudflare' && !sandbox.closesAfterRun) {
+    if (sandbox.reused) {
       const cleanupTimeout = deadline === undefined ? undefined : SANDBOX_CLEANUP_GRACE_MS
       const cleanupOptions = cleanupTimeout === undefined ? undefined : { timeout: cleanupTimeout }
       try {

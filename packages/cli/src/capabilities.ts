@@ -62,5 +62,13 @@ const sandboxReader: CapabilityReader = {
   },
 }
 
+const sandboxTaskReader: CapabilityReader = {
+  primitive: "sandbox-task",
+  async read({ rootDir }) {
+    const drivers = await importFromProject(rootDir, "@vite-hub/sandbox/task/capabilities")
+    return Object.values(drivers).map(capabilities => toReport(capabilities))
+  },
+}
+
 /** Each primitive that reports its capabilities adds one reader here. */
-export const capabilityReaders: readonly CapabilityReader[] = [kvReader, packageReader("database"), packageReader("queue"), packageReader("workflow"), sandboxReader]
+export const capabilityReaders: readonly CapabilityReader[] = [kvReader, packageReader("database"), packageReader("queue"), packageReader("workflow"), sandboxReader, sandboxTaskReader]
