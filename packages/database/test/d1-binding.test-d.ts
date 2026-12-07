@@ -1,7 +1,7 @@
 import { describe, expectTypeOf, it } from "vitest"
 
-import type { DatabaseD1Binding, useDatabaseBinding as usePublishedDatabaseBinding } from "@vite-hub/database"
-import type { useDatabaseBinding } from "../src/index.ts"
+import type { DatabaseD1Binding, useDatabaseBinding as usePublishedDatabaseBinding } from "@vite-hub/database/cloudflare"
+import type { useDatabaseBinding } from "../src/cloudflare.ts"
 
 describe("D1 binding and session types", () => {
   it("exposes only operations available on request sessions", () => {

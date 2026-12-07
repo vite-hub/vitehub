@@ -936,7 +936,7 @@ describe("vitehub", () => {
       runtime: { driver: "process" },
     })
     expect(integrationMocks.hubWorkflow).toHaveBeenLastCalledWith({}, {
-      databaseImport: "vite-hub/database",
+      databaseImport: "vite-hub/database/postgres",
       hosting: "node-server",
       importBase: "vite-hub/workflow",
       providerImportAliases: {

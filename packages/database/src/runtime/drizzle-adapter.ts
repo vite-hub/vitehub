@@ -2,6 +2,7 @@ import { getActiveCloudflareBinding } from "@vite-hub/internal/runtime/cloudflar
 import { drizzle as drizzleD1 } from "drizzle-orm/d1"
 
 import { resolveConfigValue } from "../config-value.ts"
+import { d1DatabaseCapabilities, d1HttpDatabaseCapabilities, databaseCapabilitiesKey, libsqlDatabaseCapabilities, sqliteDatabaseCapabilities, unsupportedDatabaseOperation } from "./capabilities.ts"
 import { createCloudflareD1HttpResolver } from "./d1-http.ts"
 import { checkD1Limits, checkLibsqlD1Limits } from "./d1-limits.ts"
 import { useD1Session } from "./d1-sessions.ts"
@@ -10,6 +11,7 @@ import { postgresConnectionUrl } from "./postgres-connection.ts"
 
 import type { Client } from "@libsql/client"
 import type { AnyRelations } from "drizzle-orm"
+import type { DatabaseCapabilities } from "./capabilities.ts"
 import type { RuntimeDrizzleDatabase, RuntimeDrizzleDatabaseConfig, SchemaRelations } from "../types.ts"
 import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
 
@@ -134,9 +136,25 @@ export function createDrizzleSqliteAdapter<TSchema extends Record<string, unknow
     return libsqlInstance
   }
 
+  function capabilities(): DatabaseCapabilities {
+    if (config.remote) return d1HttpDatabaseCapabilities
+    const bindingName = config.cloudflare?.binding
+    if (bindingName && getActiveCloudflareBinding<D1DatabaseLike>(bindingName)) return d1DatabaseCapabilities
+    if (config.cloudflare?.http) return d1HttpDatabaseCapabilities
+    if (config.cloudflare && config.localLimits === "d1") return d1DatabaseCapabilities
+    const url = resolveConfigValue(config.connection?.url)
+    return url && isRemoteSqliteUrl(url) ? libsqlDatabaseCapabilities : sqliteDatabaseCapabilities
+  }
+
+  // SAFETY: the get trap reads each property from the active Drizzle database, so the proxy has its full shape.
   return new Proxy({} as RuntimeDrizzleDatabase<TSchema, TRelations>, {
     get(_, prop) {
       if (prop === postgresConnectionUrl) return undefined
+      if (prop === databaseCapabilitiesKey) return capabilities()
+      if (prop === "transaction") {
+        const active = capabilities()
+        if (!active.transaction) return async () => { throw unsupportedDatabaseOperation(active, "transaction") }
+      }
       const instance = getDb()
       const value = instance[prop as keyof RuntimeDrizzleDatabase<TSchema, TRelations>]
       return typeof value === "function" ? value.bind(instance) : value

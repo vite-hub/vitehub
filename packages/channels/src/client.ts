@@ -8,13 +8,13 @@ import type { ChannelAdapter, ChannelClient, ChannelDefinitionOptions, ChannelEv
 import { channelErrors } from "./error-diagnostics.ts"
 import { isReceiveData } from "./receive-data.ts"
 
-const idempotencyTtlSeconds = 365 * 24 * 60 * 60
+const idempotencyTtl = "365d"
 
 const memoryKeys = new Map<string, { done: boolean, expiresAt: number, result?: unknown }>()
 const memoryLeases = createMemoryLeaseStore()
 
 const memoryStore: ChannelStore = {
-  async withIdempotency<T>(key: string, fn: () => Promise<T>, { ttl }: { ttl: number }): Promise<Result<T>> {
+  async withIdempotency<T>(key: string, fn: () => Promise<T>, { ttl }: { ttl: Duration }): Promise<Result<T>> {
     const now = Date.now()
     const held = memoryKeys.get(key)
     if (held && held.expiresAt > now) {
@@ -26,7 +26,7 @@ const memoryStore: ChannelStore = {
     memoryKeys.set(key, claim)
     try {
       const result = await fn()
-      memoryKeys.set(key, { done: true, expiresAt: Date.now() + ttl * 1000, result })
+      memoryKeys.set(key, { done: true, expiresAt: Date.now() + parseDuration(ttl, "ttl"), result })
       return [undefined, result]
     }
     catch (error) {
@@ -103,7 +103,7 @@ function replayReceipt({ channel, deliveryId, id, raw }: ChannelSendResult): Cha
   }
 }
 
-function sendPacing(channel: string, ttl: number, store: ChannelStore) {
+function sendPacing(channel: string, ttl: Duration, store: ChannelStore) {
   const key = `channel:${channel}:interval`
   let lease: Lease | undefined
   let blocked: ChannelSendError | undefined
@@ -228,7 +228,7 @@ export function createChannel<TAdapter extends ChannelAdapter<never, never>>(
             throw cause
           }
           return { ...received, status: enqueue ? "queued" : "handled" }
-        }, { ttl: idempotencyTtlSeconds })
+        }, { ttl: idempotencyTtl })
         if (held && ran) return [channelErrors.CHANNEL_STORE_FAILED({ cause: held, channel: name }), undefined]
         if (held) return [channelErrors.CHANNEL_RECEIVE_IN_PROGRESS({ cause: held, channel: name, id: event.id }), undefined]
         return [undefined, ran ? result : { ...received, status: "duplicate" }]
@@ -281,7 +281,7 @@ export function createChannel<TAdapter extends ChannelAdapter<never, never>>(
           // SAFETY: parseDuration checks the value before it returns milliseconds.
           const milliseconds = parseDuration(interval as Duration, "interval", "ceil")
           if (milliseconds === 0) return invalid(`Channel "${name}" send option \`interval\` must be longer than 0.`)
-          pacing = sendPacing(name, milliseconds / 1000, store)
+          pacing = sendPacing(name, `${milliseconds}ms`, store)
         }
         catch (error) {
           return invalid(`Channel "${name}" send option \`interval\` is invalid. ${toError(error).message}`)
@@ -326,7 +326,7 @@ export function createChannel<TAdapter extends ChannelAdapter<never, never>>(
           if (result[0]) throw (failed = result)[0]
           delivered = result[1]
           return replayReceipt(delivered)
-        }, { ttl: idempotencyTtlSeconds })
+        }, { ttl: idempotencyTtl })
         if (held && delivered) return [channelErrors.CHANNEL_RECEIPT_STORE_FAILED({ cause: held, channel: name, deliveryId: delivered.deliveryId }), undefined]
         if (held) return [channelErrors.CHANNEL_SEND_IN_PROGRESS({ cause: held, key: idempotencyKey }), undefined]
         return [undefined, delivered ?? receipt]
