@@ -69,6 +69,10 @@ The file does not exist. The error has `statusCode: 404`, but H3 answers the sta
 
 The provider failed. Read `error.cause` for the provider error.
 
+### BLOB_OPERATION_UNSUPPORTED
+
+The driver cannot do this operation, such as multipart uploads on `gcs` or `netlify-blobs`. Read `blob.capabilities` first. Each `false` flag has a reason in the capability object. Blob methods return this code as the error value, so check `error` before you use the result.
+
 ### BLOB_PATHNAME_TOO_LONG
 
 The pathname is too long for the store. Cloudflare R2 accepts keys of at most 1,024 bytes in UTF-8, after `prefix` and `addRandomSuffix`. A non-ASCII character takes two to four bytes. `error.why` has the size. Use a shorter pathname.

@@ -116,7 +116,7 @@ Every async method except `serve()` returns a `Result` from `vite-hub/runtime`: 
 | `blob.sign(pathname, options)` | Signs a short-lived `GET` or `PUT` request for one file. |
 | `blob.serve(request, pathname, options?)` | Answers a `GET` or `HEAD` `Request` for one object with a `Response`: `200`, `206` or `416` for a range, `304`, `400` for an unsafe pathname, `404`, or `405` for another method. |
 | `blob.handleUpload(event, options?)` | Stores the files of a `multipart/form-data` request. Read [Upload files](#upload-files). |
-| `blob.createMultipartUpload(pathname, options?)` | Starts a multipart upload. Read [Multipart uploads](#multipart-uploads). |
+| `blob.createMultipartUpload(pathname, options?)` | Starts a multipart upload. Read [Multipart uploads](/docs/blob/multipart-uploads). |
 | `blob.resumeMultipartUpload(pathname, uploadId)` | Continues a multipart upload in a later request. |
 | `blob.handleMultipartUpload(event, options?)` | Serves the requests that the multipart client sends. |
 | `blob.store(name, options?)` | Selects a named store. `{ mode: 'read' }` returns a [read-only handle](#read-only-handles). |
@@ -153,7 +153,7 @@ With a partial prefix such as `docs/re`, a page can be empty while `cursor` is n
 
 `limit` must be a safe integer of 0 or more, or omitted. Another value, such as `-1`, `2.5`, `9007199254740992`, or `NaN` from `Number(query.limit)`, returns `BLOB_LIST_LIMIT_INVALID` with status `400` before `list()` reads the store. With `limit: 0`, `fs`, files-sdk, Vercel Blob, and Netlify Blobs return no blobs, while a folded zero-limit page can still return folders.
 
-The `fs` driver sorts keys by UTF-16 code unit, so `B.txt` comes before `a.txt`. The `fs`, `cloudflare` (R2 binding), and files-sdk drivers also sort folded `folders` by UTF-16 code unit, so `B/` comes before `a/`. On `fs`, the cursor holds the last listed key, so a key added between pages does not repeat or skip another key. It reads only the directories on the `prefix` path and the directories that the page reaches.
+The `fs` driver sorts keys by UTF-16 code unit, so `B.txt` comes before `a.txt`. X (R2 binding), and files-sdk drivers also sort folded `folders` by UTF-16 code unit, so `B/` comes before `a/`. On `fs`, the cursor holds the last listed key, so a key added between pages does not repeat or skip another key. It reads only the directories on the `prefix` path and the directories that the page reaches.
 
 ### Delete a folder
 
@@ -276,6 +276,20 @@ export default defineEventHandler((event) => {
 
 > [!WARNING]
 > Nothing removes a cached copy before `maxAge` ends. A later `put()` or `delete()` on the pathname does not reach it, so give a long `maxAge` only to pathnames that are never written again, such as content-hashed names. The copy is reachable only through `serve()`, so check authorization in the route before you call it, as without `edgeCache`.
+
+## Stream a range and read a public URL
+
+`blob.stream(pathname, { range })` returns `[error, { object, body }]`, with `body` as a `ReadableStream`. It returns `null` when the file is missing. The range is `{ offset, length }` or `{ suffix }`. `object.size` is the number of bytes in `body`.
+
+```ts
+const [error, result] = await blob.stream('videos/intro.mp4', { range: { offset: 0, length: 1024 } })
+if (error) throw error
+return new Response(result?.body)
+```
+
+Every driver reads a range. The `fs`, `cloudflare`, `s3`, `minio`, `gcs`, and `azure` drivers read only the bytes in the range. `vercel` and `netlify-blobs` read the file and cut it. A range past the end gives an empty body.
+
+`blob.url(pathname)` returns `[error, url]`. The URL is the public address of the file at the provider, and it is `null` when the store has no public address, such as `fs` or a private Vercel store. Use [`sign()`](/docs/blob/signed-requests) for a private file.
 
 ## Capabilities
 
@@ -520,173 +534,6 @@ the signed links of `fs` stores need no CORS rule.
 The client for any framework is `uploadFiles(apiBase, files, { direct: true })`
 from `vite-hub/blob/client`. Pass `onProgress` to get the progress of the
 `PUT` requests from 0 to 100.
-
-## Multipart uploads
-
-Use multipart uploads for files too large for one request. The client splits
-the file into parts. The server stores each part until `complete()` joins them.
-The `fs`, `cloudflare` (with the R2 binding), and `vercel` drivers
-support it. Other drivers return `BLOB_OPERATION_UNSUPPORTED`.
-
-Create one route with `action` and `pathname` params:
-
-```ts [server/api/files/multipart/[action]/[...pathname].ts]
-import { defineEventHandler } from 'vite-hub/server'
-import { blob } from 'vite-hub/blob'
-
-export default defineEventHandler(async (event) => {
-  // Authorize the request here. The client chooses the pathname.
-  const [error, result] = await blob.handleMultipartUpload(event)
-  if (error) throw error
-  return result
-})
-```
-
-The route answers four requests:
-
-| Action | Method | Request | Result |
-| --- | --- | --- | --- |
-| `create` | `POST` | JSON `{ contentType?, size? }` | `{ action, pathname, uploadId }` |
-| `upload` | `PUT` | `?uploadId=…&partNumber=…`, part bytes | `{ action, part }` |
-| `complete` | `POST` | `?uploadId=…`, JSON `{ parts }` | `{ action, object }` |
-| `abort` | `DELETE` | `?uploadId=…` | `{ action }` |
-
-Pass `{ create: { contentType, prefix, addRandomSuffix } }` to set create
-options on the server. This `contentType` replaces the one the client sends.
-
-Pass `ensure` to limit the upload, with the same options as
-[`ensureBlob()`](#ensureblobblob-options). The client chooses the pathname and
-the content type, so set it when users who are not fully trusted can upload:
-
-```ts [server/api/files/multipart/[action]/[...pathname].ts]
-import { defineEventHandler } from 'vite-hub/server'
-import { blob } from 'vite-hub/blob'
-
-export default defineEventHandler(async (event) => {
-  // Authorize the request here. The client chooses the pathname.
-  const [error, result] = await blob.handleMultipartUpload(event, {
-    ensure: { maxSize: '1GB', types: ['video'] },
-  })
-  if (error) throw error
-  return result
-})
-```
-
-- `create` checks `types` against the content type. It also checks `maxSize`
-  against the `size` that the client declares.
-- `upload` rejects a part that is larger than `maxSize`. A `Content-Length`
-  above `maxSize` gets a 413 error before the part is read.
-- `complete` deletes the joined object and throws a 400 error when it is larger
-  than `maxSize` or its stored content type fails `types`.
-
-In Vue, `useMultipartUpload()` sends the parts and tracks progress:
-
-```vue [app/components/VideoUpload.vue]
-<script setup lang="ts">
-const uploadVideo = useMultipartUpload('/api/files/multipart', { concurrency: 2 })
-const task = shallowRef<ReturnType<typeof uploadVideo>>()
-
-async function onChange(event: Event) {
-  const file = (event.target as HTMLInputElement).files?.[0]
-  if (!file) return
-  task.value = uploadVideo(file)
-  const object = await task.value.completed
-  console.log(object?.pathname)
-}
-</script>
-
-<template>
-  <input type="file" accept="video/*" @change="onChange">
-  <progress v-if="task" :value="task.progress.value" max="100" />
-</template>
-```
-
-`partSize` defaults to 10 MiB. Vercel Blob and R2 need at least 5 MiB for every
-part except the last. `task.abort()` stops the upload and sends `abort`. Then
-`completed` resolves with `undefined`.
-
-Server code can also run an upload directly:
-
-```ts [server/utils/copy-large-file.ts] fragment
-import { blob } from 'vite-hub/blob'
-
-const [createError, upload] = await blob.createMultipartUpload('exports/report.csv')
-if (createError) throw createError
-const [partError, part] = await upload.uploadPart(1, firstChunk)
-if (partError) throw partError
-const [completeError, object] = await upload.complete([part])
-if (completeError) throw completeError
-```
-
-| Driver | Upload state | Notes |
-| --- | --- | --- |
-| `fs` | Parts under `<base>/.vitehub/multipart/<uploadId>/` | `complete()` checks each part's etag while it copies the parts into the final file one after another, so it does not hold the whole file in memory. `abort()` deletes the parts. |
-| `cloudflare` | R2 multipart upload | Requires the R2 binding. The HTTP fallback has no multipart support. |
-| `vercel` | Vercel multipart upload | The upload ID encodes the Vercel key. Access always comes from the store config. `abort()` does nothing. Vercel discards unfinished uploads. |
-
-The client for any framework is `vite-hub/blob/client`, with `uploadFiles()`
-and `createMultipartUploader()`. The Vue composables use it. Pass `onProgress`
-to `uploadFiles()` to get progress from 0 to 100. The files then go through
-XMLHttpRequest, because `fetch` cannot report progress. With progress, the
-browser sends a CORS preflight (`OPTIONS`) even for a simple multipart POST, so a
-cross-origin upload route must answer it.
-
-## Signed requests
-
-Use `blob.sign()` to give a client or provider short-lived direct access to one private file. The result has the URL, the HTTP method, and every header to send.
-
-```ts [server/api/uploads/presign.post.ts]
-import { blob } from 'vite-hub/blob'
-
-const [sourceError, source] = await blob.sign('users/user/jobs/job/source.mp3', {
-  method: 'GET',
-  expiresIn: '6h',
-  download: 'Interview with Ana.mp3',
-})
-if (sourceError) throw sourceError
-
-const [uploadError, upload] = await blob.sign('users/user/jobs/job/source.mp3', {
-  method: 'PUT',
-  expiresIn: '15m',
-  contentType: 'audio/mpeg',
-  contentLength: 18_874_368,
-  createOnly: true,
-})
-if (uploadError) throw uploadError
-```
-
-`expiresIn` is a duration such as `'15m'`, or a whole number of seconds. `download` makes the browser save the file with `Content-Disposition: attachment`, as it does for `blob.serve()`: `true` names the file after the last segment of the pathname, and a string sets the name.
-
-Send `upload.headers` unchanged with the `PUT` body. `contentType` locks the MIME type into the signed request. `createOnly` makes the provider reject the upload when the file already exists. `contentLength` is the exact size of the file in bytes: the provider rejects a body of another size. The client sends a body of that size, so `upload.headers` does not list `Content-Length`. `maxSize`, such as `'8MB'`, limits the size of the body. A driver that cannot bind an option fails the request, so it never allows an overwrite or a larger file silently:
-
-| Driver | `createOnly` | `contentLength` | `maxSize` | `download` |
-| --- | --- | --- | --- | --- |
-| `fs` | No | Yes | Yes | Yes |
-| `cloudflare` | Yes | Yes | No | Yes |
-| `vercel` | Yes | No | Yes | No `GET` |
-| files-sdk drivers | No | No | No | When the provider can |
-
-The `fs` driver, the `cloudflare` driver, the files-sdk drivers (`s3`, `minio`, `gcs`, `azure`, and the others that use files-sdk), and the `vercel` driver sign requests. The `vercel` driver signs a `PUT` only. It returns a request to the Vercel Blob API with a client token, as `@vercel/blob/client` uploads a file. The token binds the pathname, `contentType`, `maxSize`, `createOnly`, and the expiry, and it needs `BLOB_READ_WRITE_TOKEN`. A files-sdk driver signs a `GET` only when its provider gives a URL that expires after exactly `expiresIn` seconds. It signs a `PUT` only when its provider gives a direct upload URL. These drivers cannot bind `createOnly`. When the driver cannot sign the request, `blob.sign()` returns `BLOB_OPERATION_UNSUPPORTED`, and `error.data.reason` says why. It never returns a permanent public link instead.
-
-Cloudflare R2 signs with its S3-compatible HTTP credentials, even when reads and writes use a Workers binding. A binding alone cannot make a presigned URL, so set `accountId`, `accessKeyId`, `secretAccessKey`, and `bucketName` in runtime env. [R2 presigned URLs](https://developers.cloudflare.com/r2/api/s3/presigned-urls/) expire after 1 second to 7 days. The [S3 compatibility contract](https://developers.cloudflare.com/r2/api/s3/api/) supports `If-None-Match` on `PutObject`.
-
-### Signed links of `fs` stores
-
-A file on disk has no URL of its own, so an `fs` store signs a link to the app: `/_vitehub/blob-signed/<store>/<pathname>`. ViteHub adds this route only when a store uses the `fs` driver, also for the local store of `vite dev`. The route checks the link. Then a `GET` reads the file through `blob.serve()`, with the same headers as the serve route, and a `PUT` writes it with `blob.put()`. Set `urlBaseUrl` on the store, such as `https://app.example`, to get an absolute URL. Without it, the URL starts with `/_vitehub/blob-signed/` on the current origin. When the app has a base URL, such as Nitro `baseURL: '/app'`, the route is under it, so add it to `urlBaseUrl`: `https://app.example/app`.
-
-The link is signed with HMAC-SHA256. The key comes from `VITEHUB_SECRET` through `deriveSecret('vitehub:blob:sign')`. ViteHub does not read `NUXT_APP_SECRET`, so a Nuxt application sets `VITEHUB_SECRET` too. See [App secret](/docs/env/app-secret). The signature covers the method, the store, the pathname, the expiry, the `download` name of a `GET`, and the `contentType`, `maxSize`, and `contentLength` of a `PUT`. The route rejects a request that does not match its link:
-
-| Request | Status | Code |
-| --- | --- | --- |
-| The link expired. | `403` | `BLOB_SIGNED_LINK_EXPIRED` |
-| The URL, the method, or the `Content-Type` changed, the body is not `contentLength` bytes, or another secret signed the link. | `403` | `BLOB_SIGNED_LINK_INVALID` |
-| The method is not `GET` or `PUT`. | `405` | `BLOB_SIGNED_LINK_INVALID` |
-| The body is larger than `maxSize`. | `413` | `BLOB_SIGNED_BODY_TOO_LARGE` |
-
-Without a root secret of at least 32 characters, `blob.sign()` returns `BLOB_OPERATION_FAILED` with `BLOB_SECRET_MISSING` in `cause`. Set `VITEHUB_SECRET` for `vite dev` too: the secret that ViteHub generates in development does not sign these links. The `fs` driver cannot bind `createOnly`.
-
-> [!NOTE]
-> A link works on another instance only when that instance has the same `VITEHUB_SECRET` and reads the same folder, such as a shared volume. Each instance derives the key from the secret, so a restart keeps the links valid.
 
 ## Blob reference schemas
 

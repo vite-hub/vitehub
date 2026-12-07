@@ -10,6 +10,30 @@ icon: i-lucide-cloud-cog
 
 Nitro writes the host output. `vitehub({ blob })` adds a Nitro plugin that picks the store and loads its driver. On a Cloudflare host, it also adds the R2 bucket bindings to the generated `wrangler.json`. Put bucket names, tokens, and bindings in integration config or deployment setup. Your code keeps importing `blob` from `vite-hub/blob` when you switch providers.
 
+## What each host can do
+
+Read `blob.capabilities` before a call that a host may not support. A call that needs a `No` returns `BLOB_OPERATION_UNSUPPORTED` with the reason in `error.data.reason`. It does not throw.
+
+| Capability | fs | Cloudflare | Vercel | Netlify | S3 | MinIO | GCS | Azure |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `cacheControl` | Yes | Yes | No. No cache header on the object. | No. No cache header on the object. | Yes | Yes | Yes | Yes |
+| `createOnly` | Yes | Yes | Yes | Yes | Yes | No. No conditional write. | No. No conditional write. | No. No conditional write. |
+| `ifMatch` | Yes | Yes | Yes | Yes | Yes | No. No conditional write. | No. No conditional write. | No. No conditional write. |
+| `metadata` | Yes | Yes | No. No custom metadata. | Yes | Yes | Yes | Yes | Yes |
+| `multipart` | Yes | Yes | Yes | No. Upload with one `put()`. | Yes | Yes | No. A resumable upload takes chunks in order. | Yes |
+| `signContentLength` | Yes | Yes | No. Bind the largest size with `maxSize`. | No. No signed URL. | No. A plain `PUT` URL cannot bind it. | No. A plain `PUT` URL cannot bind it. | No. A plain `PUT` URL cannot bind it. | No. A plain `PUT` URL cannot bind it. |
+| `signCreateOnly` | No. The app does not check that the object is new. | Yes | Yes | No. No signed URL. | No. A plain `PUT` URL cannot bind it. | No. A plain `PUT` URL cannot bind it. | No. A plain `PUT` URL cannot bind it. | No. A plain `PUT` URL cannot bind it. |
+| `signGet` | Yes | Yes | No. Use `blob.serve()`. | No. Use `blob.serve()`. | Yes | Yes | Yes | Yes |
+| `signMaxSize` | Yes | No. Bind the exact size with `contentLength`. | Yes | No. No signed URL. | No. A plain `PUT` URL cannot bind it. | No. A plain `PUT` URL cannot bind it. | No. A plain `PUT` URL cannot bind it. | No. A plain `PUT` URL cannot bind it. |
+| `signPut` | Yes | Yes | Yes | No. Use `handleUpload()`. | Yes | Yes | Yes | Yes |
+
+The Cloudflare column is an R2 binding. A Cloudflare store without a binding uses the R2 HTTP API with `accountId`, `accessKeyId`, `secretAccessKey`, and `bucketName`. Then `createOnly` and `ifMatch` are `No`, and `multipart` is `Yes`. `S3` is AWS. An S3-compatible `endpoint` has no conditional write, so its `createOnly` and `ifMatch` are `No`. `vitehub inspect capabilities blob` prints the reason of each `No` for your store.
+
+Two reads work on every host and have no flag:
+
+- `blob.stream(pathname, { range })` reads only the bytes of the range on `fs`, R2, S3, MinIO, GCS, and Azure. Vercel and Netlify read the object and cut the range from it.
+- `blob.url(pathname)` returns the public URL, or `null`. `fs`, Netlify, an R2 binding, and a private Vercel store have none. Use `blob.sign()` or `blob.serve()` there.
+
 ## Read and write blobs during development
 
 `vite dev` uses a local store unless the store sets `remote: true`, or an explicit `driver` other than `cloudflare`. Read [Use the real store in development](/docs/blob/configure#use-the-real-store-in-development).
