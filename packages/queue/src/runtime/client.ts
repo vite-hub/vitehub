@@ -260,16 +260,18 @@ function activeQueueCapabilities(): QueueCapabilities {
   const needsDatabase = rules === "cloudflare" && !defaultDatabase
   if (!needsDatabase && !test) return flags
   const testReason = "Test mode records sends but does not keep a job store."
+  // SAFETY: The host provides a reason for each false flag, and the overrides cover each flag disabled here.
+  const reasons = {
+    ...inspectCapabilities(flags)?.reasons,
+    ...(needsDatabase ? { idempotency: "Cloudflare idempotency requires a Default Database." } : {}),
+    ...(test ? { jobs: testReason, stats: testReason } : {}),
+  } as Record<Exclude<keyof QueueCapabilities, "delay">, string>
   return defineDriverCapabilities(driver, {
     ...flags,
     idempotency: flags.idempotency && !needsDatabase,
     jobs: flags.jobs && !test,
     stats: flags.stats && !test,
-  }, {
-    ...inspectCapabilities(flags)?.reasons,
-    ...(needsDatabase ? { idempotency: "Cloudflare idempotency requires a Default Database." } : {}),
-    ...(test ? { jobs: testReason, stats: testReason } : {}),
-  } as Record<Exclude<keyof QueueCapabilities, "delay">, string>)
+  }, reasons)
 }
 
 function deferToNamedQueue(name: string, payload: unknown, options?: QueueDeferOptions): void {

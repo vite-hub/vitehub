@@ -52,7 +52,7 @@ Each Invocation opens a new Sandbox session. It creates a private Home, installs
 
 ## Cage the provider in a container
 
-A `container` Sandbox runs the provider in a Docker container on an internal network. The provider has no network access, except to the hosts in `egress`, through a broker. Real credential values stay in the broker. The provider sees only placeholders in its environment, and the broker swaps each one in only for the hosts of that credential.
+A `container` Sandbox runs the provider in a Docker container on an internal network. The provider has no network access, except to the hosts in `networkPolicy` and the hosts of each credential, through a broker. Real credential values stay in the broker. The provider sees only placeholders in its environment, and the broker swaps each one in only for the hosts of that credential.
 
 ```ts [server/agents/review/agent.ts]
 import { codexDriver, defineAgent } from 'vite-hub/agent'
@@ -62,7 +62,7 @@ export default defineAgent({
     runtime: {
       kind: 'container',
       image: 'node:24-bookworm',
-      egress: { allow: ['registry.npmjs.org', 'api.openai.com', 'chatgpt.com'] },
+      networkPolicy: { allow: ['registry.npmjs.org', 'api.openai.com', 'chatgpt.com'] },
       credentials: {
         GH_TOKEN: {
           hosts: ['api.github.com', 'github.com', 'codeload.github.com'],

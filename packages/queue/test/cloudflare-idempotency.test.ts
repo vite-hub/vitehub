@@ -43,8 +43,10 @@ describe.each(databases)("Cloudflare idempotencyKey on %s", (_name, connect) => 
   it("sends one message for two sends with the same key", async () => {
     const { client, send } = createClient()
 
-    expect(await client.send({ id: 1 }, { idempotencyKey: "a" })).toEqual([undefined, { messageId: expect.any(String), status: "queued" }])
-    expect(await client.send({ id: 1 }, { idempotencyKey: "a" })).toEqual([undefined, { messageId: expect.any(String), status: "queued" }])
+    const first = await client.send({ id: 1 }, { idempotencyKey: "a" })
+    expect(first).toEqual([undefined, { messageId: expect.any(String), status: "queued" }])
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ id: first[1]?.messageId, payload: { id: 1 } }), expect.anything())
+    expect(await client.send({ id: 1 }, { idempotencyKey: "a" })).toEqual([undefined, { status: "queued" }])
     expect(send).toHaveBeenCalledTimes(1)
 
     await client.send({ id: 2 }, { idempotencyKey: "b" })

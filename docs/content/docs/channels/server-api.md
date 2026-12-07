@@ -474,6 +474,8 @@ export default defineChannel({
 | `direct` | `true` for a direct message to the bot. |
 | `author` | `{ id, name, isBot }` of the sender. |
 
+To type a handler in another file, import `ChatMention` from `vite-hub/channels/adapters` and `ChannelEvent` from `vite-hub/channels`. Use `ChannelEvent<ChatMention>` for the handler parameter.
+
 ViteHub deduplicates handler calls by message ID. If the handler throws or returns a failed `Result`, ViteHub records the failure and releases its claim. It does not retry the handler. A repeat can run the handler again only if the chat provider and adapter deliver it to ViteHub; they can drop repeats before the handler runs. Keep the handler short and use a Queue for work that needs retries. When an Agent lists the Channel, the `mention` handler answers mentions and direct messages instead of the Agent.
 
 ## Draw a chat page for a demo

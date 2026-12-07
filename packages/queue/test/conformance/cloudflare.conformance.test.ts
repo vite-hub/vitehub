@@ -3,7 +3,7 @@ import { getCloudflareQueueBindingName } from "../../src/integrations/cloudflare
 import { getCloudflareQueueName } from "../../src/internal/cloudflare-resource-name.ts"
 import { createCloudflareQueueRuntimeClient } from "../../src/internal/runtime/cloudflare-client.ts"
 import { createQueueCloudflareWorker } from "../../src/internal/runtime/cloudflare-vite.ts"
-import { setQueueRuntimeConfig, setQueueRuntimeEventDefaults, setQueueRuntimeRegistry } from "../../src/internal/runtime/state.ts"
+import { setQueueRuntimeConfig, setQueueRuntimeEventDefaults, setQueueRuntimeIdempotency, setQueueRuntimeRegistry } from "../../src/internal/runtime/state.ts"
 import { namedQueueHandle } from "../../src/runtime/client.ts"
 import { defineQueueConformanceSuite } from "./spec.ts"
 
@@ -59,11 +59,16 @@ defineQueueConformanceSuite({
     worker = createQueueCloudflareWorker({ queue: { driver: "cloudflare" }, registry })
     setQueueRuntimeEventDefaults({ env })
     setQueueRuntimeConfig({ driver: "cloudflare", namePrefix: "" }, createCloudflareQueueRuntimeClient)
+    setQueueRuntimeIdempotency(async (_key, dispatch) => {
+      await dispatch()
+      return [undefined, undefined]
+    })
     setQueueRuntimeRegistry(registry)
   },
   async teardown() {
     setQueueRuntimeEventDefaults(undefined)
     setQueueRuntimeConfig(undefined)
+    setQueueRuntimeIdempotency(undefined)
     setQueueRuntimeRegistry(undefined)
     sent.clear()
   },

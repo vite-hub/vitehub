@@ -154,7 +154,7 @@ export function defaultDatabaseD1Binding(
  * `database: false` with Comments on fails. The Console does not turn Comments on.
  *
  * When nothing changes, it returns the same object. `vitehub()` calls it again on the options that the Nuxt module
- * passed to `markCmsPresetFeaturesResolved()`, and a copy would lose that mark.
+ * passed to `markCmsStoreFeaturesResolved()`, and a copy would lose that mark.
  */
 export function withComments(options: ViteHubOptions): ViteHubOptions {
   if (!options.comments) return options

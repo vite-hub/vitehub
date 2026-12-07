@@ -762,6 +762,9 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
           : { vercel: runtimeModule, "vercel-definition-defaults": definitionDefaults },
       }, siblingRuntimeGenerations.get(this))
     },
+    async closeBundle() {
+      if (resolved?.command === "serve") await waitForGeneratedArtifacts().catch(() => {})
+    },
     resolveId: {
       filter: { id: [
         /^(?:(?:#|virtual:)vitehub\/database\/(?:schema|databases|migrations)|#vitehub\/database\/(?:definition-defaults|libsql))$/,

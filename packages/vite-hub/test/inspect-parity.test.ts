@@ -150,7 +150,7 @@ describe("Definition inspection parity", () => {
     await writeProjectFile(root, ".vitehub/content/publish-schedule.ts", "export default defineSchedule({ cron: '*/5 * * * *', manual: true, handler() {} })\n")
     const contentOwner = {
       name: "content-owner/vite",
-      vitehub: { schedules: () => [{ definition: { module: join(root, ".vitehub/content/publish-schedule.ts") }, name: "content/publish", reason: "The cms preset publishes due documents." }] },
+      vitehub: { schedules: () => [{ definition: { module: join(root, ".vitehub/content/publish-schedule.ts") }, name: "content/publish", reason: "The default store publishes due documents." }] },
     }
 
     const config = await resolveConfig({
@@ -168,7 +168,7 @@ describe("Definition inspection parity", () => {
     ])
     expect(listed[0]!.fields).toEqual(expect.arrayContaining([
       { label: "Contributed by", value: "content-owner/vite" },
-      { label: "Reason", value: "The cms preset publishes due documents." },
+      { label: "Reason", value: "The default store publishes due documents." },
     ]))
     const content = catalog.content.schedules
     expect(content?.kind).toBe("record-table")
