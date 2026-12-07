@@ -112,6 +112,16 @@ export function planRenames(file: string, code: string, rows: readonly RenameRow
       if (row) followUps.push({ line: line(property), message: `The result of \`${row.use}()\` no longer has \`${row.from}\`. Read \`${row.to}\` instead.` })
       return
     }
+    if (node.type === "ObjectProperty" || node.type === "ObjectMethod") {
+      const owner = path.parentPath?.parentPath?.node
+      const receiver = path.parentPath?.isObjectExpression() && owner ? propertyKey(owner) : undefined
+      const row = present.find(entry => entry.kind === "renamed-method" && entry.receiver === receiver && entry.from === propertyKey(node))
+      if (row?.kind === "renamed-method" && node.key.type === "Identifier" && !node.computed) {
+        output.overwrite(start(node.key), end(node.key), node.type === "ObjectProperty" && node.shorthand ? `${row.to}: ${row.from}` : row.to)
+        changed = true
+      }
+      return
+    }
     if (node.type === "ImportDeclaration") {
       for (const row of present) {
         if (row.kind !== "removed-export") continue
@@ -123,6 +133,16 @@ export function planRenames(file: string, code: string, rows: readonly RenameRow
       return
     }
     if (node.type !== "CallExpression") return
+    const callee = node.callee
+    if (callee.type === "MemberExpression" && !callee.computed && callee.property.type === "Identifier" && callee.object.type === "MemberExpression" && !callee.object.computed && callee.object.property.type === "Identifier") {
+      const receiver = callee.object.property.name
+      const method = callee.property
+      const row = present.find(entry => entry.kind === "renamed-method" && entry.receiver === receiver && entry.from === method.name)
+      if (row?.kind === "renamed-method") {
+        output.overwrite(start(method), end(method), row.to)
+        changed = true
+      }
+    }
     for (const row of present) {
       if (row.kind === "number-duration") {
         const member = memberCall(node)
@@ -141,7 +161,7 @@ export function planRenames(file: string, code: string, rows: readonly RenameRow
         changed = true
         continue
       }
-      if (row.kind === "removed-export" || row.kind === "renamed-result-field" || row.kind === "renamed-error-code") continue
+      if (row.kind === "removed-export" || row.kind === "renamed-result-field" || row.kind === "renamed-error-code" || row.kind === "renamed-method") continue
       if (!importedFunction(path, node.callee, row.module, row.call)) continue
       const options = node.arguments[row.kind === "renamed-option" ? row.argument ?? 0 : 0]
       if (options?.type !== "ObjectExpression") continue
@@ -198,7 +218,7 @@ async function migrate({ cwd }: CodemodContext): Promise<CodemodResult> {
 
 export const primitives: Codemod = {
   name: "primitives",
-  description: "Apply the rename tables of the ViteHub primitives: renamed options and number durations",
+  description: "Apply the rename tables of the ViteHub primitives: renamed options, renamed methods and number durations",
   usage: "[dir]",
   async detect({ cwd }) {
     if (!(await hasViteHub(cwd))) return undefined

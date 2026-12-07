@@ -1,5 +1,5 @@
 import { durationText, renames } from "@vite-hub/internal/renames"
-import type { NumberDuration, RemovedExport, RemovedOption, RenamedOption, RenamedResultField, RenameRow } from "@vite-hub/internal/renames"
+import type { NumberDuration, RemovedExport, RemovedOption, RenamedMethod, RenamedOption, RenamedResultField, RenameRow } from "@vite-hub/internal/renames"
 import type { RuleContext, ScriptVisitor } from "vite-doctor/extension"
 
 import { callArguments, isIdentifier, isNode, isNodeType, numberValue, objectProperty, parentOf, propertyName, unwrap } from "../ast.ts"
@@ -15,6 +15,7 @@ const optionRows = [...rowsOf("removed-option"), ...rowsOf("renamed-option")]
 const durationRows = rowsOf("number-duration")
 const resultFieldRows = rowsOf("renamed-result-field")
 const errorCodeRows = new Map(rowsOf("renamed-error-code").map(row => [row.from, row]))
+const methodRows = rowsOf("renamed-method")
 
 function importedName(specifier: unknown): string | undefined {
   return isNode(specifier) && isIdentifier(specifier.imported) ? specifier.imported.name : undefined
@@ -143,6 +144,37 @@ export function resultFieldVisitors(ctx: RuleContext, r: Resolver): ScriptVisito
         why: `The result of \`${row.use}()\` (${row.calls.map(call => `\`${call}()\``).join(", ")}) no longer has \`${row.from}\`.`,
         fix: `Read \`${row.to}\` instead of \`${row.from}\`.`,
       }), { range: ctx.range(node.property) })
+    },
+  }
+}
+
+function reportMethod(ctx: RuleContext, row: RenamedMethod, node: unknown): void {
+  ctx.report(diagnostics.VHUB0033({
+    why: `\`${row.receiver}.${row.from}()\` of \`vite-hub/${row.module}\` is now \`${row.receiver}.${row.to}()\`. ViteHub no longer calls \`${row.from}\`.`,
+    fix: `Rename \`${row.receiver}.${row.from}\` to \`${row.receiver}.${row.to}\`.`,
+  }), { range: ctx.range(node) })
+}
+
+function memberName(node: unknown): string | undefined {
+  return isNodeType(node, "MemberExpression") && node.computed !== true && isIdentifier(node.property) ? node.property.name : undefined
+}
+
+export function renamedMethodVisitors(ctx: RuleContext, imports: (module: string) => boolean): ScriptVisitor {
+  const rows = methodRows.filter(row => imports(row.module))
+  return {
+    CallExpression(node) {
+      const callee = unwrap(isNodeType(node, "CallExpression") ? node.callee : undefined)
+      const method = memberName(callee)
+      const receiver = isNodeType(callee, "MemberExpression") ? memberName(unwrap(callee.object)) : undefined
+      const row = rows.find(entry => entry.receiver === receiver && entry.from === method)
+      if (row && isNodeType(callee, "MemberExpression")) reportMethod(ctx, row, callee.property)
+    },
+    Property(node) {
+      const object = parentOf(node)
+      const owner = parentOf(object)
+      if (!isNodeType(object, "ObjectExpression") || owner?.type !== "Property" || propertyName(owner) === undefined) return
+      const row = rows.find(entry => entry.receiver === propertyName(owner) && entry.from === propertyName(node))
+      if (row && isNode(node)) reportMethod(ctx, row, node.key)
     },
   }
 }

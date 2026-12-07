@@ -49,4 +49,12 @@ export interface RenamedErrorCode {
   to: readonly string[]
 }
 
-export type RenameRow = RemovedExport | RemovedOption | RenamedOption | NumberDuration | RenamedResultField | RenamedErrorCode
+export interface RenamedMethod {
+  kind: "renamed-method"
+  module: string
+  receiver: string
+  from: string
+  to: string
+}
+
+export type RenameRow = RemovedExport | RemovedOption | RenamedOption | NumberDuration | RenamedResultField | RenamedErrorCode | RenamedMethod

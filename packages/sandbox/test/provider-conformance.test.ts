@@ -3,7 +3,8 @@ import { posix } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { createCloudflareRuntime, type CloudflareSandboxStub } from "../src/cloudflare.ts";
-import { resolveSandbox, type SandboxFileEntry } from "../src/index.ts";
+import { resolveSandbox } from "../src/internal/resolve.ts";
+import { type SandboxFileEntry } from "../src/index.ts";
 import {
   createVercelRuntime,
   type VercelFileStat,
@@ -35,15 +36,15 @@ for (const provider of [cloudflareFixture, vercelFixture]) {
       expect(Object.isFrozen(sandbox.plan.executionAuthority.filesystem)).toBe(true);
       expect(session.id).toBe("provider-session");
       expect(session.ports?.values).toEqual(fixture.ports);
-      expect(await session.files.read("/home/vitehub/.config/vitehub/config.bin")).toEqual(
+      expect(await session.files.readFile("/home/vitehub/.config/vitehub/config.bin")).toEqual(
         new Uint8Array([0, 255]),
       );
 
       await session.files.mkdir("/workspace/nested", { recursive: true });
-      await session.files.write("/workspace/nested/data.bin", new Uint8Array([1, 2, 3]));
-      await session.files.write("/workspace/z.bin", new Uint8Array([5]));
+      await session.files.writeFile("/workspace/nested/data.bin", new Uint8Array([1, 2, 3]));
+      await session.files.writeFile("/workspace/z.bin", new Uint8Array([5]));
       await session.files.mkdir("/workspace/excluded/deep", { recursive: true });
-      await session.files.write("/workspace/excluded/deep/private.bin", new Uint8Array([4]));
+      await session.files.writeFile("/workspace/excluded/deep/private.bin", new Uint8Array([4]));
       expect(await session.files.exists("/workspace/nested/data.bin")).toBe(true);
       expect(await session.files.list("/workspace", { recursive: true })).toContainEqual({
         path: "/workspace/nested/data.bin",
@@ -71,11 +72,11 @@ for (const provider of [cloudflareFixture, vercelFixture]) {
         session.files.list("/workspace", { exclude: ["/"], recursive: true }),
       ).resolves.toEqual([]);
       expect(fixture.machine.lists).toHaveLength(listsBeforeRootExclusion);
-      await session.files.move?.(
+      await session.files.rename?.(
         "/workspace/nested/data.bin",
         "/workspace/nested/moved.bin",
       );
-      await session.files.remove("/workspace/nested/moved.bin");
+      await session.files.rm("/workspace/nested/moved.bin");
       expect(await session.files.exists("/workspace/nested/moved.bin")).toBe(false);
 
       await expect(
@@ -96,8 +97,8 @@ for (const provider of [cloudflareFixture, vercelFixture]) {
           .resolves.toEqual(new URL("wss://sandbox-4321.sandbox.vercel.test/"));
       }
 
-      await session.files.write("/home/vitehub/stale", new Uint8Array([1]));
-      await session.files.write("/workspace/stale", new Uint8Array([1]));
+      await session.files.writeFile("/home/vitehub/stale", new Uint8Array([1]));
+      await session.files.writeFile("/workspace/stale", new Uint8Array([1]));
       await session.close();
       await session.close();
       const reopened = await sandbox.open({ id: "provider-session" });

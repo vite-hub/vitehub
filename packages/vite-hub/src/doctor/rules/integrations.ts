@@ -6,7 +6,7 @@ import type { DoctorRule, RuleContext } from "vite-doctor/extension"
 import { callArguments, defaultExport, isFunctionNode, isIdentifier, isNode, isNodeType, moduleSourceVisitors, numberValue, objectProperties, objectProperty, objectValue, propertyName, resolver, semanticParent, stringValue, unwrap, vitehubModule, walkScript } from "../ast.ts"
 import type { AstNode, Resolver } from "../ast.ts"
 import { diagnostics } from "../diagnostics.ts"
-import { checkErrorCode, checkNumberDurations, checkOptions, checkRemovedCall, checkRemovedImports, resultFieldVisitors } from "./renames.ts"
+import { checkErrorCode, checkNumberDurations, checkOptions, checkRemovedCall, checkRemovedImports, renamedMethodVisitors, resultFieldVisitors } from "./renames.ts"
 import { viteHubInventory } from "../inventory.ts"
 import { closestViteHubOptionKey, isViteHubOptionKey, viteHubNestedOptionKeys } from "../../option-checks.ts"
 
@@ -193,28 +193,31 @@ export const forgeErrorImports: DoctorRule = createRule({
 
 
 const runtimeNames = new Set(["crabbox", "trusted-host", "vercel"])
+const driverNames = new Set(["cloudflare", "container", ...runtimeNames])
 const runtimeKinds = new Set(["cloudflare", "container", "crabbox", "trusted-host", "vercel"])
 
-function checkSandboxDefinition(ctx: RuleContext, definition: unknown) {
+function checkSandboxDefinition(ctx: RuleContext, definition: unknown, key: "driver" | "runtime") {
   const target = unwrap(definition)
   if (!isNodeType(target, "ObjectExpression") || objectProperties(target).some(property => property.type === "SpreadElement")) return
-  const runtimeProperty = objectProperty(target, "runtime")
+  const runtimeProperty = objectProperty(target, key)
   const runtime = unwrap(runtimeProperty?.value)
   const runtimeName = stringValue(runtime)
   const kind = isNodeType(runtime, "ObjectExpression") ? stringValue(objectValue(runtime, "kind")) : undefined
-  if (runtimeProperty && runtimeName !== undefined && !runtimeNames.has(runtimeName)) {
+  if (runtimeProperty && runtimeName !== undefined && !(key === "driver" ? driverNames : runtimeNames).has(runtimeName)) {
     ctx.report(diagnostics.VHUB0027({
       why: runtimeName === "cloudflare"
-        ? "`runtime: \"cloudflare\"` is not a valid Sandbox runtime. Cloudflare needs its Durable Objects namespace, so it has only a tagged form. `resolveSandbox()` throws `SANDBOX_R0031` on each call."
-        : `\`runtime: "${runtimeName}"\` is not a Sandbox runtime. \`resolveSandbox()\` throws \`SANDBOX_R0031\` on each call.`,
+        ? `\`${key}: "cloudflare"\` is not a valid Sandbox driver. Cloudflare needs its Durable Objects namespace, so it has only a tagged form. The Sandbox fails with \`SANDBOX_R0031\` when it opens.`
+        : `\`${key}: "${runtimeName}"\` is not a Sandbox driver. The Sandbox fails with \`SANDBOX_R0031\` when it opens.`,
       fix: runtimeName === "cloudflare"
-        ? "Use `runtime: { kind: \"cloudflare\", namespace: env.SANDBOX }`."
-        : "Use `\"crabbox\"`, `\"trusted-host\"`, `\"vercel\"`, a tagged configuration such as `{ kind: \"cloudflare\", namespace }` or `{ kind: \"container\", image }`, or a custom runtime object.",
+        ? `Use \`${key}: { kind: "cloudflare", namespace: env.SANDBOX }\`, or no \`driver\` in \`useSandbox()\` on a Worker with a \`SANDBOX\` binding.`
+        : key === "driver"
+          ? "Use `\"cloudflare\"`, `\"container\"`, `\"crabbox\"`, `\"trusted-host\"`, `\"vercel\"`, a tagged configuration such as `{ kind: \"vercel\", ports: [3000] }`, or a custom runtime object."
+          : "Use `\"crabbox\"`, `\"trusted-host\"`, `\"vercel\"`, a tagged configuration such as `{ kind: \"cloudflare\", namespace }` or `{ kind: \"container\", image }`, or a custom runtime object.",
     }), { range: ctx.range(runtimeProperty) })
   }
   if (kind !== undefined && !runtimeKinds.has(kind)) {
     ctx.report(diagnostics.VHUB0027({
-      why: `\`kind: "${kind}"\` is not a Sandbox runtime kind. \`resolveSandbox()\` throws \`SANDBOX_R0033\` on each call.`,
+      why: `\`kind: "${kind}"\` is not a Sandbox driver kind. The Sandbox fails with \`SANDBOX_R0033\` when it opens.`,
       fix: "Use `kind: \"crabbox\"`, `\"trusted-host\"`, `\"cloudflare\"`, `\"container\"`, or `\"vercel\"`.",
     }), { range: ctx.range(runtime) })
   }
@@ -222,7 +225,7 @@ function checkSandboxDefinition(ctx: RuleContext, definition: unknown) {
   const checkout = hasValue(target, "checkout")
   if (cwd && checkout) {
     ctx.report(diagnostics.VHUB0027({
-      why: "A Sandbox cannot have both `cwd` and `checkout`. `resolveSandbox()` throws `SANDBOX_R0035` on each call.",
+      why: "A Sandbox cannot have both `cwd` and `checkout`. The Sandbox fails with `SANDBOX_R0035` when it opens.",
       fix: "Use `cwd` for a directory that the caller owns, or `checkout` for a disposable Git checkout. Remove the other.",
     }), { range: ctx.range(target) })
   }
@@ -246,8 +249,8 @@ export const sandboxRuntimeOptions: DoctorRule = createRule({
     const r = resolver(ctx)
     return {
       CallExpression(node) {
-        if (calls(r, node, ["sandbox"], "resolveSandbox")) checkSandboxDefinition(ctx, callArguments(node)[0])
-        else if (calls(r, node, ["agent"], "defineAgent")) checkSandboxDefinition(ctx, objectValue(callArguments(node)[0], "sandbox"))
+        if (calls(r, node, ["sandbox"], "useSandbox")) checkSandboxDefinition(ctx, callArguments(node)[1], "driver")
+        else if (calls(r, node, ["agent"], "defineAgent")) checkSandboxDefinition(ctx, objectValue(callArguments(node)[0], "sandbox"), "runtime")
       },
     }
   },
@@ -594,11 +597,13 @@ export const noRemovedApis: DoctorRule = createRule({
     const r = resolver(ctx)
     const imported = new Set(importsOf(ctx).flatMap(entry => vitehubModule(entry.source) ?? []))
     const importsModule = (module: string): boolean => imported.has(module)
+    const methods = renamedMethodVisitors(ctx, importsModule)
     return {
       ...resultFieldVisitors(ctx, r),
       Literal(node) {
         checkErrorCode(ctx, node)
       },
+      Property: methods.Property,
       ...moduleSourceVisitors((node, source) => {
         const removed = removedPaths.get(source.specifier)
         if (removed) {
@@ -626,6 +631,7 @@ export const noRemovedApis: DoctorRule = createRule({
       CallExpression(node) {
         const options = callArguments(node)[0]
         if (checkRemovedCall(ctx, r, node)) return
+        methods.CallExpression?.(node)
         checkNumberDurations(ctx, r, importsModule, node)
         const reference = r.callee(node)
         if (reference) checkOptions(ctx, reference.module, [reference.name, ...reference.path].join("."), callArguments(node))

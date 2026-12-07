@@ -122,28 +122,31 @@ describe("vitehub/sandbox-runtime-options", () => {
   it("reports invalid runtimes and conflicting directories", async () => {
     expect(await codes(sandboxRuntimeOptions, {
       "server/utils/sandbox.ts": lines(
-        "import { resolveSandbox } from \"vite-hub/sandbox\"",
-        "export const a = await resolveSandbox({ runtime: \"cloudflare\" }, {})",
-        "export const b = await resolveSandbox({ runtime: { kind: \"docker\" } }, {})",
-        "export const c = await resolveSandbox({ runtime: \"trusted-host\", cwd: \"/srv\", checkout: { remote: \"r\", ref: \"main\", sha: \"x\" } }, {})",
-        "export const d = await resolveSandbox({ runtime: \"crabbox\" }, {})",
+        "import { useSandbox } from \"vite-hub/sandbox\"",
+        "export const a = useSandbox(\"id\", { driver: \"docker\" })",
+        "export const b = useSandbox(\"id\", { driver: { kind: \"docker\" } })",
+        "export const c = useSandbox(\"id\", { driver: \"trusted-host\", cwd: \"/srv\", checkout: { remote: \"r\", ref: \"main\", sha: \"x\" } })",
+        "export const d = useSandbox(\"id\", { driver: \"crabbox\" })",
       ),
       "server/agents/builder.ts": lines(
         "import { defineAgent } from \"vite-hub/agent\"",
         "export default defineAgent({ sandbox: { runtime: \"local\" } })",
+        "export const other = defineAgent({ sandbox: { runtime: \"cloudflare\" } })",
       ),
-    })).toEqual(["VHUB0027", "VHUB0027", "VHUB0027", "VHUB0027", "VHUB0027"])
+    })).toEqual(["VHUB0027", "VHUB0027", "VHUB0027", "VHUB0027", "VHUB0027", "VHUB0027"])
   })
 
   it("accepts valid runtimes and definitions it cannot read", async () => {
     expect(await codes(sandboxRuntimeOptions, {
       "server/utils/sandbox.ts": lines(
-        "import { resolveSandbox } from \"vite-hub/sandbox\"",
-        "export const a = await resolveSandbox({ runtime: { kind: \"cloudflare\", namespace: env.SANDBOX } }, {})",
-        "export const b = await resolveSandbox({ runtime: \"vercel\" }, {})",
-        "export const c = await resolveSandbox({ runtime: \"crabbox\", cwd: \"/srv/app\" }, {})",
-        "export const d = await resolveSandbox({ ...base, runtime: \"crabbox\" }, {})",
-        "export const e = await resolveSandbox({ runtime: customRuntime }, {})",
+        "import { useSandbox } from \"vite-hub/sandbox\"",
+        "export const a = useSandbox(\"id\", { driver: { kind: \"cloudflare\", namespace: env.SANDBOX } })",
+        "export const b = useSandbox(\"id\", { driver: \"vercel\" })",
+        "export const c = useSandbox(\"id\", { driver: \"crabbox\", cwd: \"/srv/app\" })",
+        "export const d = useSandbox(\"id\", { ...base, driver: \"crabbox\" })",
+        "export const e = useSandbox(\"id\", { driver: customRuntime })",
+        "export const f = useSandbox(\"id\", { driver: \"cloudflare\" })",
+        "export const g = useSandbox(\"id\", { driver: \"container\" })",
       ),
     })).toEqual([])
   })
@@ -270,9 +273,9 @@ describe("vitehub/valid-vitehub-options", () => {
       "vite.config.ts": lines(
         "import { defineConfig } from \"vite\"",
         "import { vitehub } from \"vite-hub\"",
-        "export default defineConfig({ kv: {}, env: { server: {} }, plugins: [vitehub({ preset: \"vercel\", sandbox: true, devtools: false, sandboxTask: { provider: \"vercel\" }, observability: { logs: true }, contentImportBase: \"vite-hub/content\" })] })",
+        "export default defineConfig({ kv: {}, env: { server: {} }, plugins: [vitehub({ preset: \"vercel\", devtools: false, sandboxTask: { provider: \"vercel\" }, observability: { logs: true }, contentImportBase: \"vite-hub/content\" })] })",
       ),
-    })).toEqual(Array(7).fill("VHUB0031"))
+    })).toEqual(Array(6).fill("VHUB0031"))
   })
 
   it("reports keys that are not ViteHub options, in Vite and in Nuxt", async () => {
@@ -510,6 +513,47 @@ describe("vitehub/no-removed-apis", () => {
     expect(text).toContain("Write `\\\"90s\\\"` instead of `90000`")
     expect(text).toContain("Write `\\\"30s\\\"` instead of `30000`")
     expect(text).toContain("Write `\\\"5s\\\"` instead of `5000`")
+  })
+
+  it("reports the Sandbox rename table", async () => {
+    const files = {
+      "server/api/build.ts": lines(
+        "import { resolveSandbox, type VercelSandboxOptions } from \"vite-hub/sandbox\"",
+        "import { useSandbox } from \"vite-hub/sandbox\"",
+        "export const old = () => resolveSandbox({ runtime: \"vercel\" }, {})",
+        "export const run = async () => {",
+        "  const sandbox = useSandbox()",
+        "  return await sandbox.exec(\"ls\", [], { timeout: 5000 })",
+        "}",
+      ),
+    }
+    const result = await runRuleFixture({ rule: noRemovedApis, framework: "vite", files })
+    const text = JSON.stringify(result.diagnostics)
+    expect(text).toContain("useSandbox(id?")
+    expect(text).toContain("@vite-hub/sandbox/drivers/vercel")
+    expect(text).toContain("Write `\\\"5s\\\"` instead of `5000`")
+  })
+
+  it("reports renamed session file methods of the Sandbox rename table", async () => {
+    const files = {
+      "server/utils/runtime.ts": lines(
+        "import type { SandboxRuntime } from \"vite-hub/sandbox\"",
+        "export const files = { async read(path: string) { return null }, write: async () => {}, exists: async () => true }",
+        "export const session = { files: { async read(path: string) { return null }, remove: async () => {} } }",
+        "export const copy = async (open: { files: { read(path: string): Promise<null>, move(a: string, b: string): Promise<void> } }) => {",
+        "  await open.files.read(\"a\")",
+        "  await open.files.move(\"a\", \"b\")",
+        "  await open.other.read(\"a\")",
+        "}",
+      ),
+      "server/utils/unrelated.ts": "export const read = (open: { files: { read(): void } }) => open.files.read()\n",
+    }
+    const result = await runRuleFixture({ rule: noRemovedApis, framework: "vite", files })
+    const messages = result.diagnostics.map(diagnostic => JSON.stringify(diagnostic))
+    expect(messages.filter(message => message.includes("server/utils/runtime.ts"))).toHaveLength(4)
+    expect(messages.some(message => message.includes("unrelated.ts"))).toBe(false)
+    const text = JSON.stringify(result.diagnostics)
+    for (const [from, to] of [["read", "readFile"], ["remove", "rm"], ["move", "rename"]]) expect(text).toContain(`Rename \`files.${from}\` to \`files.${to}\``)
   })
 
   it("reports renamed result fields of the Workflow rename table", async () => {

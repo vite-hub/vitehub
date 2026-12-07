@@ -44,6 +44,12 @@ export interface DaemonDefinitionOptions<State> {
   shutdownTimeout?: Duration
   /** The memory of the Daemon process, on hosts that run it in its own process. The build reads the literal. */
   memory?: DaemonMemory
+  /**
+   * How many servers run the Daemon: `1` (default) or `0`. With `0`, the Daemon stays defined and inspectable, and no
+   * server runs it. On Vercel, the build writes `0` to the `instances` of the Daemon in vercel.json. A Daemon never
+   * runs on more than one server, so other counts are not valid. The build reads the literal.
+   */
+  instances?: 0 | 1
 }
 
 declare const daemonState: unique symbol
@@ -84,6 +90,9 @@ export function defineDaemon<State = unknown>(options: DaemonDefinitionOptions<S
   if (options.shutdownTimeout !== undefined) parseDuration(options.shutdownTimeout, "shutdownTimeout")
   if (options.memory !== undefined && daemonMemoryBytes(options.memory) === undefined) {
     throw daemonErrors.DAEMON_DEFINITION_INVALID({ message: `The Daemon memory ${JSON.stringify(options.memory)} is not a size such as "1GB" or "512MB".` })
+  }
+  if (options.instances !== undefined && options.instances !== 0 && options.instances !== 1) {
+    throw daemonErrors.DAEMON_DEFINITION_INVALID({ message: `The Daemon instances ${JSON.stringify(options.instances)} is not 0 or 1. One server runs a Daemon at a time.` })
   }
   return options
 }
