@@ -78,15 +78,15 @@ export const blobErrors = /*#__PURE__*/ defineErrors({
       why: ({ maxSize }: { maxSize: string }) => `\`maxSize\` of \`blob.sign()\` is ${maxSize}. It must be a size such as "8MB".`,
       fix: "Pass `maxSize` as a whole number and a unit, for example `\"8MB\"`. The units are `B`, `KB`, `MB`, and `GB`.",
     },
-    BLOB_STORE_READ_ONLY: {
-      status: 400,
-      why: "A read-only Blob handle signs `GET` requests only.",
-      fix: "Call `sign()` with `method: \"PUT\"` on a writable handle from `blob.store(name)`. A handle from `blob.store(name, { mode: \"read\" })` signs `GET` requests only.",
-    },
     BLOB_STORE_ACCESS_MISMATCH: {
       status: 502,
       why: ({ access, detail }: { access: string, detail: string }) => `The Vercel Blob store refused a write with \`access: "${access}"\`: ${detail}.`,
       fix: "Set `access` on the Vercel Blob store to the access of the store that its token belongs to, for example `blob: { driver: \"vercel\", access: \"private\", serve: { access: \"public\" } }`. `blob.serve.access: \"public\"` alone writes public objects, which a private store refuses. The serve route still sends the files of a private store to anyone.",
+    },
+    BLOB_STORE_READ_ONLY: {
+      status: 400,
+      why: "A read-only Blob handle signs `GET` requests only.",
+      fix: "Call `sign()` with `method: \"PUT\"` on a writable handle from `blob.store(name)`. A handle from `blob.store(name, { mode: \"read\" })` signs `GET` requests only.",
     },
   },
 })
