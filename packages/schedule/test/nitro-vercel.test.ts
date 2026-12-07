@@ -128,7 +128,7 @@ describe("Vercel cron jobs in a Nitro build", () => {
     expect(scheduleGlobal.vitehubVercelScheduleRun).toBeUndefined()
 
     expect((await wake("Bearer cron-secret")).status).toBe(204)
-    expect(scheduleGlobal.vitehubVercelScheduleRun).toMatchObject({ id: expect.stringMatching(/^run_poll_/), registered: true })
+    expect(scheduleGlobal.vitehubVercelScheduleRun).toMatchObject({ id: expect.stringMatching(/^srun_static_poll_/), registered: true })
     expect(scheduleGlobal.vitehubVercelScheduleRun?.scheduledAt).toBeInstanceOf(Date)
   })
 

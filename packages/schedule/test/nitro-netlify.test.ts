@@ -152,7 +152,7 @@ describe("Netlify scheduled functions in a Nitro build", () => {
     const response = scheduled.default(new Request("https://app.netlify.app/", { body: "{\"next_run\":\"\"}", method: "POST" }))
     setImmediate(finishStartup)
     expect((await response).status).toBe(204)
-    expect(scheduleGlobal.vitehubNetlifyScheduleRun).toMatchObject({ id: expect.stringMatching(/^run_cleanup_/), nitroPlugin: "configured" })
+    expect(scheduleGlobal.vitehubNetlifyScheduleRun).toMatchObject({ id: expect.stringMatching(/^srun_static_cleanup_/), nitroPlugin: "configured" })
     expect(scheduleGlobal.vitehubNetlifyScheduleRun?.scheduledAt).toBeInstanceOf(Date)
     expect(scheduleGlobal.vitehubNetlifyDrained).toMatchObject({ name: "cleanup", outcome: "success" })
   })
