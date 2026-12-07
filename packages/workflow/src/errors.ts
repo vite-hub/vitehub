@@ -10,80 +10,46 @@ const workflowErrorMessages = {
   VERCEL_WORKFLOW_SDK_LOAD_FAILED: "Vercel Workflow DevKit load failed. Install the optional workflow peer dependency.",
   WORKFLOW_DEFINITION_NOT_FOUND: "Workflow definition was not found.",
   WORKFLOW_DISABLED: "Workflow is disabled.",
-  WORKFLOW_OPERATION_UNSUPPORTED: "Workflow provider operation is unsupported.",
   WORKFLOW_PROVIDER_OPERATION_FAILED: "Workflow provider operation failed.",
-  WORKFLOW_RUN_ID_UNSUPPORTED: "The Workflow provider assigns its own run IDs.",
 } as const
 
 const workflowProviderNames = ["cloudflare", "openworkflow", "vercel"] as const
-const workflowOperationNames = [
-  "cancel",
-  "cancellation",
-  "connect",
-  "create",
-  "delay",
-  "get",
-  "get-run",
-  "import",
-  "list",
-  "list-runs",
-  "list-steps",
-  "pause",
-  "restart",
-  "resume",
-  "resume-signal",
-  "run",
-  "send-event",
-  "signals",
-  "start",
-  "start-batch",
-  "status",
-  "wait-for-event",
-] as const
-
 export type WorkflowErrorCode = keyof typeof workflowErrorMessages
-export type WorkflowOperationName = typeof workflowOperationNames[number]
 export type WorkflowProviderName = typeof workflowProviderNames[number]
 
 type WorkflowNameDetails = { name?: string }
-type WorkflowOperationDetails = { operation: WorkflowOperationName, provider: WorkflowProviderName }
-/** `rejected`: the provider answered and refused the call. `unknown`: the call can have reached the provider. */
+/** `rejected`: the host answered and refused the call. `unknown`: the call can have reached the host. */
 export type WorkflowProviderAcknowledgement = "rejected" | "unknown"
 /** What `WORKFLOW_PROVIDER_OPERATION_FAILED` keeps in `error.data` when a Workflow call returns it. */
 export type WorkflowProviderFailure = {
   /** `rejected`: the provider answered and refused the call. `unknown`: the call can have reached the provider. */
   acknowledgement?: WorkflowProviderAcknowledgement
+  driver: string
   operation: string
-  provider: string
   /** The provider error name and the first line of its message, without URLs, file paths, or credentials. */
   reason?: string
   /** The HTTP status of the provider, when it sent one. */
   status?: number
 }
-type WorkflowProviderOperationDetails = WorkflowOperationDetails & {
+type WorkflowProviderOperationDetails = {
   acknowledgement?: WorkflowProviderAcknowledgement
+  driver: WorkflowProviderName
+  operation: string
   reason?: string
   status?: number
 }
 
 export type WorkflowErrorDetails<TCode extends WorkflowErrorCode = WorkflowErrorCode> =
-  TCode extends "OPENWORKFLOW_BACKEND_CLOSE_FAILED" | "OPENWORKFLOW_RUNTIME_RESET" | "OPENWORKFLOW_WORKER_FAILED" | "OPENWORKFLOW_WORKER_STOP_FAILED" ? { provider: "openworkflow" }
-    : TCode extends "VERCEL_WORKFLOW_SDK_LOAD_FAILED" ? { provider: "vercel" }
+  TCode extends "OPENWORKFLOW_BACKEND_CLOSE_FAILED" | "OPENWORKFLOW_RUNTIME_RESET" | "OPENWORKFLOW_WORKER_FAILED" | "OPENWORKFLOW_WORKER_STOP_FAILED" ? { driver: "openworkflow" }
+    : TCode extends "VERCEL_WORKFLOW_SDK_LOAD_FAILED" ? { driver: "vercel" }
       : TCode extends "WORKFLOW_DEFINITION_NOT_FOUND" ? WorkflowNameDetails
         : TCode extends "WORKFLOW_DISABLED" ? Record<string, never>
-          : TCode extends "WORKFLOW_RUN_ID_UNSUPPORTED" ? { name?: string, provider: WorkflowProviderName }
-            : TCode extends "WORKFLOW_OPERATION_UNSUPPORTED" ? WorkflowOperationDetails
-              : TCode extends "WORKFLOW_PROVIDER_OPERATION_FAILED" ? WorkflowProviderOperationDetails
-                : never
+          : TCode extends "WORKFLOW_PROVIDER_OPERATION_FAILED" ? WorkflowProviderOperationDetails
+            : never
 
 type WorkflowErrorOptions<TCode extends WorkflowErrorCode = WorkflowErrorCode> = ViteHubErrorOptions<WorkflowErrorDetails<TCode>> & {
   code: TCode
   details?: WorkflowErrorDetails<TCode>
-}
-
-/** The error of a host that cannot run `operation`. Each Workflow method returns it as `WORKFLOW_OPERATION_UNSUPPORTED`. */
-export function unsupportedWorkflowOperation(provider: WorkflowProviderName, operation: WorkflowOperationName): ViteHubError<"WORKFLOW_OPERATION_UNSUPPORTED", WorkflowOperationDetails> {
-  return createWorkflowError({ code: "WORKFLOW_OPERATION_UNSUPPORTED", details: { operation, provider } })
 }
 
 export function createWorkflowError<TCode extends WorkflowErrorCode>(

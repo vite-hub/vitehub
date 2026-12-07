@@ -382,7 +382,7 @@ const leaseStores = [
 ]
 
 function durableContext(slots: WorkflowConcurrencySlots): WorkflowProviderContext {
-  return { name: workflow, payload: undefined, provider: "openworkflow", slots, step: { do: async (_name, _options, run) => await run(1), sleep: async () => {} } }
+  return { name: workflow, payload: undefined, driver: "openworkflow", slots, step: { do: async (_name, _options, run) => await run(1), sleep: async () => {} } }
 }
 
 describe("OpenWorkflow slot lease", () => {
@@ -438,7 +438,7 @@ describe("OpenWorkflow slot lease", () => {
         const context: WorkflowProviderContext = {
           name: workflow,
           payload: undefined,
-          provider: "openworkflow",
+          driver: "openworkflow",
           slots: store.slots(workflow, "r1"),
           step: {
             do: async <TResult>(stepName: string, _options: unknown, run: (attempt: number) => Promise<TResult>): Promise<TResult> => {

@@ -42,6 +42,7 @@ export default defineConfig({
       "src/console-operations/index.ts",
       "src/operation-rpc.ts",
       "src/operations.ts",
+      "src/renames/index.ts",
       "src/operations-vite.ts",
       "src/operations-dev.ts",
       "src/owned-paths.ts",

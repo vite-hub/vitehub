@@ -39,7 +39,7 @@ it.each(["openworkflow", "vercel"] as const)("loads the cold host before reconci
   expect(await reservation?.prepareWorkflowDispatch({ id: providerId, name, provider })).toBe(true)
   await reservation?.releaseClaim()
 
-  const getRun = vi.fn(async (id: string) => [undefined, { id, provider, status: "queued" }])
+  const getRun = vi.fn(async (id: string) => [undefined, { id, driver: provider, status: "queued" }])
   const workflowLoader = async () => ({
     ...await import("@vite-hub/workflow"),
     useWorkflow: () => ({ get: getRun }) as never,
@@ -198,7 +198,7 @@ it("adopts a dispatch claim in the real worker before Driver execution", async (
   const reservation = await bindAgentInvocations(invocations, { ...runtime, run: { runId: "handoff-worker-run", annotations: { [pendingAgentInvocationAnnotation]: true } } }, { agentName: "handoff-worker", recoverPending: true })
   const token = await reservation?.handoffClaim()
   expect(token).toEqual(expect.any(String))
-  const context = { id: "handoff-worker-run", name: "handoff-worker", payload: { invocationClaimToken: token, input: { prompt: "hello" } }, provider: "openworkflow" as const }
+  const context = { id: "handoff-worker-run", name: "handoff-worker", payload: { invocationClaimToken: token, input: { prompt: "hello" } }, driver: "openworkflow" as const }
   const execution = runAgentWorkflowDefinition(agent, context, (definition, runtime, input) => runAgentInline(definition, runtime, input))
   try {
     await Promise.race([running, execution])
@@ -236,7 +236,7 @@ it("keeps the real Workflow worker claim after delayed heartbeat cleanup", async
   expect(await memory.getClaimToken(record.id)).toBe(token)
   const duplicate = await bindAgentInvocations(invocations, binding, { agentName: "late-heartbeat-worker", recoverPending: true })
   expect(duplicate?.claimStatus).toBe("conflict")
-  const context = { id: "late-heartbeat-worker-run", name: "late-heartbeat-worker", payload: { invocationClaimToken: token, input: { prompt: "hello" } }, provider: "openworkflow" as const }
+  const context = { id: "late-heartbeat-worker-run", name: "late-heartbeat-worker", payload: { invocationClaimToken: token, input: { prompt: "hello" } }, driver: "openworkflow" as const }
   await expect(runAgentWorkflowDefinition(agent, context, runAgentInline)).resolves.toBe("done")
   expect(driver).toHaveBeenCalledOnce()
   expect(await reservation?.handoffClaim()).toBeUndefined()

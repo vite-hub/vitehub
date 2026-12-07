@@ -1,6 +1,5 @@
-import { unsupportedWorkflowOperation } from "../errors.ts"
+import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
 
-import type { WorkflowOperationName } from "../errors.ts"
 import type { WorkflowCapabilities, WorkflowDefinition, WorkflowDriver, WorkflowEvent, WorkflowListOptions, WorkflowRun, WorkflowRunList, WorkflowRunSummary } from "../types.ts"
 
 /**
@@ -17,7 +16,7 @@ import type { WorkflowCapabilities, WorkflowDefinition, WorkflowDriver, Workflow
  */
 export interface WorkflowRuntimeDriver {
   /** The configured driver. Runs report it as `driver`, also when the host runs them inline. */
-  readonly provider: WorkflowDriver
+  readonly driver: WorkflowDriver
   readonly capabilities: WorkflowCapabilities
   /** Creates one run. When a run with `request.id` exists, returns it and starts nothing. */
   start: <TPayload>(request: WorkflowDriverStartRequest<TPayload>) => Promise<WorkflowRun<TPayload>>
@@ -55,7 +54,7 @@ export interface WorkflowDriverTarget {
 }
 
 export interface WorkflowDriverStartRequest<TPayload = unknown> extends WorkflowDriverTarget {
-  /** `true` when the caller chose `id`. A host without custom IDs rejects it with `WORKFLOW_RUN_ID_UNSUPPORTED`. */
+  /** `true` when the caller chose `id`. A host without custom IDs rejects it with `WORKFLOW_OPERATION_UNSUPPORTED`. */
   customId: boolean
   definition: WorkflowDefinition<TPayload, unknown>
   /** The payload after the schema checked and changed it. */
@@ -66,9 +65,9 @@ export interface WorkflowDriverStartRequest<TPayload = unknown> extends Workflow
   startAt?: number
 }
 
-/** The error of a driver method that the host cannot run. */
-export function unsupportedDriverOperation(provider: WorkflowDriver, operation: WorkflowOperationName): never {
-  throw unsupportedWorkflowOperation(provider, operation)
+/** The error of a driver method that the host cannot run. `operation` is the key of its flag in `capabilities`. */
+export function unsupportedDriverOperation(capabilities: WorkflowCapabilities, operation: keyof WorkflowCapabilities): never {
+  throw unsupportedOperation("WORKFLOW", capabilities, operation)
 }
 
 /** The fields of a run that `list()` returns. */

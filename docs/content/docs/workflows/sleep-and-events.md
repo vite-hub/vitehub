@@ -37,8 +37,7 @@ export default defineWorkflow<{ userId: string, endsAt: string }>({
 
 Every option that takes a duration reads it the same way on every host: `step.sleep()`, `timeout`, `retries.delay`, `waitForEvent()`, and `start({ delay })`.
 
-- A number of milliseconds that is 0 or more, such as `1500`.
-- A number and a unit, with or without a space, such as `'30s'`, `'5 minutes'`, or `'1 day'`.
+A duration is a string: a number and a unit, with or without a space, such as `'30s'`, `'5 minutes'`, or `'1 day'`. A number is not a duration. `step.sleep('nap', 1500)` fails with `RUNTIME_DURATION_INVALID`, and its fix shows `'1500ms'` or `'1.5s'`.
 
 | Unit | Forms |
 | --- | --- |
@@ -49,7 +48,7 @@ Every option that takes a duration reads it the same way on every host: `step.sl
 | Days | `d`, `day`, `days` |
 | Weeks | `w`, `week`, `weeks` |
 
-There is no month or year, because their length changes. Use `step.sleepUntil()` with a `Date`, or pass a `Date` as the `delay` of `start()`. An invalid duration in a step fails with `WORKFLOW_SLEEP_DURATION_INVALID`. In `start()`, it returns `WORKFLOW_START_DELAY_INVALID`.
+There is no month or year, because their length changes. Use `step.sleepUntil()` with a `Date`, or pass a `Date` as the `delay` of `start()`. An invalid duration in a step fails with `WORKFLOW_SLEEP_DURATION_INVALID`. In `start()`, it returns `RUNTIME_DURATION_INVALID`. A `Date` that the host cannot hold returns `RUNTIME_DELAY_INVALID`.
 
 ## Wait for an event
 

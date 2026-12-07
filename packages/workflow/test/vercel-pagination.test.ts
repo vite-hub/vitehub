@@ -93,7 +93,7 @@ it.each([
   await expect(inspect("wrun_pagination")).rejects.toMatchObject({
     cause: { code: "WORKFLOW_R0026" },
     code: "WORKFLOW_PROVIDER_OPERATION_FAILED",
-    details: { operation: "list-steps", provider: "vercel" },
+    details: { operation: "list-steps", driver: "vercel" },
   })
   expect(calls).toBe(cursors.length)
 })
@@ -104,7 +104,7 @@ it.each([undefined, null, ""])("rejects an unfinished page with cursor %j", asyn
   await expect(inspect("wrun_pagination")).rejects.toMatchObject({
     cause: { code: "WORKFLOW_R0026" },
     code: "WORKFLOW_PROVIDER_OPERATION_FAILED",
-    details: { operation: "list-steps", provider: "vercel" },
+    details: { operation: "list-steps", driver: "vercel" },
   })
 })
 

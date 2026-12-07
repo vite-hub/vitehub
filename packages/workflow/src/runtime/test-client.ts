@@ -46,7 +46,7 @@ export function listWorkflowTestRuns(test: ViteHubTestMode, provider: WorkflowDr
   const page = Number.isInteger(offset) && offset >= 0 ? runs.slice(offset, offset + options.limit) : []
   const next = offset + page.length
   return {
-    ...(next < runs.length && page.length ? { cursor: String(next) } : {}),
-    runs: page.map(run => ({ driver: provider, id: run.id, name, status: run.status })),
+    cursor: next < runs.length && page.length ? String(next) : null,
+    items: page.map(run => ({ driver: provider, id: run.id, name, status: run.status })),
   }
 }

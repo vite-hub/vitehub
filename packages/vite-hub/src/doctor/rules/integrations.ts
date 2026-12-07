@@ -6,6 +6,7 @@ import type { DoctorRule, RuleContext } from "vite-doctor/extension"
 import { callArguments, defaultExport, isFunctionNode, isIdentifier, isNode, isNodeType, moduleSourceVisitors, numberValue, objectProperties, objectProperty, objectValue, propertyName, resolver, semanticParent, stringValue, unwrap, vitehubModule, walkScript } from "../ast.ts"
 import type { AstNode, Resolver } from "../ast.ts"
 import { diagnostics } from "../diagnostics.ts"
+import { checkNumberDurations, checkOptions, checkRemovedCall, checkRemovedImports, resultFieldVisitors } from "./renames.ts"
 import { viteHubInventory } from "../inventory.ts"
 import { closestViteHubOptionKey, isViteHubOptionKey, viteHubNestedOptionKeys } from "../../option-checks.ts"
 
@@ -566,33 +567,7 @@ const renamedExports: { modules: (module: string) => boolean, renames: Map<strin
   },
 ]
 
-const removedWorkflowExports = new Map([
-  ["startWorkflow", "Use `useWorkflow(name).start(payload)`."],
-  ["getWorkflowRun", "Use `useWorkflow(name).get(runId)`."],
-  ["cancelWorkflow", "Use `useWorkflow(name).cancel(runId)`."],
-  ["resumeWorkflow", "Use `useWorkflow(name).resume(runId)` for a paused run, or `useWorkflow(name).sendEvent(runId, { type, payload })` to wake a run that waits for an event."],
-  ["deferWorkflow", "Use `useWorkflow(name).defer(payload)`."],
-  ["createWorkflow", "Use `defineWorkflow({ schema, run(event, step) { ... } })` in `server/workflows/<name>/index.ts`."],
-  ["createSignal", "Use `step.waitForEvent(name, { type })` in the Workflow and `useWorkflow(name).sendEvent(runId, { type, payload })` to send it."],
-])
-
-const removedWorkflowKeys = new Map([
-  ["handler", "Rename `handler` to `run(event, step)`. The Workflow input is `event.payload`."],
-  ["native", "Delete `native`. ViteHub runs the same `run(event, step)` on every host, and `useWorkflow(name).capabilities` tells which operations the host supports."],
-  ["rootStep", "Delete `rootStep`. Put the code in `run(event, step)` and wrap each unit of work in `step.do(name, fn)`."],
-])
-
-function reportRemovedWorkflowExport(ctx: RuleContext, name: string, node: unknown): void {
-  const fix = removedWorkflowExports.get(name)
-  if (!fix) return
-  ctx.report(diagnostics.VHUB0033({ why: `\`${name}()\` no longer exists in \`vite-hub/workflow\`. A Workflow client comes from \`useWorkflow(name)\`.`, fix }), { range: ctx.range(node) })
-}
-
 function checkWorkflowDefinition(ctx: RuleContext, options: unknown): void {
-  for (const [key, fix] of removedWorkflowKeys) {
-    const property = objectProperty(options, key)
-    if (property) ctx.report(diagnostics.VHUB0033({ why: `\`defineWorkflow()\` no longer reads \`${key}\`. ViteHub ignores it, so the Workflow has no \`run\` function.`, fix }), { range: ctx.range(property) })
-  }
   const run = unwrap(objectValue(options, "run") ?? objectValue(options, "handler"))
   if (!isFunctionNode(run) || !isNode(run) || !Array.isArray(run.params)) return
   const context = unwrap(run.params[0])
@@ -618,7 +593,10 @@ export const noRemovedApis: DoctorRule = createRule({
   },
   create(ctx) {
     const r = resolver(ctx)
+    const imported = new Set(importsOf(ctx).flatMap(entry => vitehubModule(entry.source) ?? []))
+    const importsModule = (module: string): boolean => imported.has(module)
     return {
+      ...resultFieldVisitors(ctx, r),
       ...moduleSourceVisitors((node, source) => {
         const removed = removedPaths.get(source.specifier)
         if (removed) {
@@ -629,12 +607,7 @@ export const noRemovedApis: DoctorRule = createRule({
           return
         }
         const module = vitehubModule(source.specifier)
-        if (module === "workflow" && isNodeType(node, "ImportDeclaration") && Array.isArray(node.specifiers)) {
-          for (const specifier of node.specifiers) {
-            const imported = isNode(specifier) && isIdentifier(specifier.imported) ? specifier.imported.name : undefined
-            if (imported && removedWorkflowExports.has(imported)) reportRemovedWorkflowExport(ctx, imported, specifier)
-          }
-        }
+        if (module && isNodeType(node, "ImportDeclaration") && Array.isArray(node.specifiers)) checkRemovedImports(ctx, module, node.specifiers)
         const table = module ? renamedExports.find(entry => entry.modules(module)) : undefined
         if (table && isNodeType(node, "ImportDeclaration") && Array.isArray(node.specifiers)) {
           for (const specifier of node.specifiers) {
@@ -650,11 +623,11 @@ export const noRemovedApis: DoctorRule = createRule({
       }),
       CallExpression(node) {
         const options = callArguments(node)[0]
-        const callee = unwrap(node.callee)
-        if (isIdentifier(callee) && removedWorkflowExports.has(callee.name) && !r.binding(callee)) {
-          reportRemovedWorkflowExport(ctx, callee.name, node)
-        }
-        else if (calls(r, node, ["workflow"], "defineWorkflow")) {
+        if (checkRemovedCall(ctx, r, node)) return
+        checkNumberDurations(ctx, r, importsModule, node)
+        const reference = r.callee(node)
+        if (reference && reference.path.length === 0) checkOptions(ctx, reference.module, reference.name, options)
+        if (calls(r, node, ["workflow"], "defineWorkflow")) {
           checkWorkflowDefinition(ctx, options)
         }
         else if (calls(r, node, ["agent/capabilities"], "gmail")) {

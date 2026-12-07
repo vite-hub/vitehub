@@ -62,14 +62,14 @@ Give each step a name that is unique in the run. A host stores the result of a s
 
 | Method | What it does |
 | --- | --- |
-| `step.do(name, fn)`, `step.do(name, options, fn)` | Runs `fn` once and stores its result. `fn` gets `{ attempt, signal }`. Options: `retries: { limit, delay, backoff }` and `timeout`. |
-| `step.sleep(name, duration)` | Sleeps for a duration such as `"30s"` or `"1 day"`, or a number of milliseconds. |
+| `step.do(name, fn)`, `step.do(name, options, fn)` | Runs `fn` once and stores its result. `fn` gets `{ attempt, signal }`. Options: `retries: { limit, delay, backoff, maxDelay }` and `timeout`. |
+| `step.sleep(name, duration)` | Sleeps for a duration such as `"30s"` or `"1 day"`. |
 | `step.sleepUntil(name, date)` | Sleeps until a `Date`. A date in the past returns at once. |
 | `step.waitForEvent<T>(name, { type?, timeout? })` | Waits for `sendEvent()`. Without `type`, the type is the step name, on every host. Returns `{ payload, type, timestamp }`, or `null` when `timeout` passes. An event that comes before the wait is kept for it. |
 
-The result of a step is JSON on every host: a `Date` comes back as its ISO string, and `undefined` in an object goes away. A duration is milliseconds or a string like `"30s"`, `"5m"`, `"2 hours"`, or `"1 day"`. A month or a year is not a duration: use `step.sleepUntil()` with a `Date`.
+The result of a step is JSON on every host: a `Date` comes back as its ISO string, and `undefined` in an object goes away. A duration is a string like `"30s"`, `"5m"`, `"2 hours"`, or `"1 day"`. A number is not a duration and fails with `RUNTIME_DURATION_INVALID`. A month or a year is not a duration: use `step.sleepUntil()` with a `Date`.
 
-A step gets 3 retries after the first attempt, 10 seconds apart and then twice as long each time. `retries` sets `limit`, `delay`, and `backoff` (`constant`, `linear`, or `exponential`). `timeout` limits one attempt: when it passes, the `signal` of the step aborts and the attempt fails with `WORKFLOW_STEP_TIMEOUT`. Pass `signal` to `fetch()` and other calls. Code that ignores it keeps running. Every host applies the same options, natively or through ViteHub.
+A step gets 3 retries after the first attempt, 10 seconds apart and then twice as long each time. `retries` sets `limit`, `delay`, `backoff` (`constant`, `linear`, or `exponential`), and `maxDelay`, the longest wait. Cloudflare does not support `maxDelay`. `timeout` limits one attempt: when it passes, the `signal` of the step aborts and the attempt fails with `WORKFLOW_STEP_TIMEOUT`. Pass `signal` to `fetch()` and other calls. Code that ignores it keeps running. Every host applies the same options, natively or through ViteHub.
 
 Throw `NonRetryableError` when another attempt cannot succeed. The run fails at once on every host.
 
@@ -106,11 +106,11 @@ console.log(wf.capabilities.pause);
 - `start(payload, { id?, delay? })` starts one run. `id` is the run id on every host, with the same rule: start with a letter, a digit, or `_`, then use letters, digits, `-`, and `_`, up to 100 characters. A second `start()` with the same id returns the first run. On Vercel, the id reserves the run for 30 days after it starts, and after that the same id starts a new run. `delay` takes a duration or a `Date`, and a `Date` in the past starts the run now.
 - `startBatch(items)` starts many runs. A failed item is in `errors` with its index, and the others start.
 - `get(id)` reads the status, `result`, `error`, `driver`, and steps of a run. `name`, `payload`, and `createdAt` are optional, because some hosts do not keep them. A run that the host does not know has `status: "unknown"`.
-- `list({ status?, limit?, cursor? })` returns one page of the runs of the Workflow, newest first, with `id`, `status`, and dates. Pass `cursor` for the next page, and keep paging until `cursor` is null. On Vercel and OpenWorkflow, `status` filters after the page is read, so a page can have fewer runs than `limit`, or none, while `cursor` is set. `get(id)` reads one run in full.
+- `list({ status?, limit?, cursor? })` returns `{ items, cursor }`, one page of the runs of the Workflow, newest first, with `id`, `status`, and dates. Pass `cursor` for the next page, and keep paging until `cursor` is null. On Vercel and OpenWorkflow, `status` filters after the page is read, so a page can have fewer runs than `limit`, or none, while `cursor` is set. `get(id)` reads one run in full.
 - `sendEvent(id, { type, payload })` gives an event to `step.waitForEvent()`.
 - `cancel`, `pause`, `resume`, and `restart` (the whole run again, from the start, with the same id and payload. Saved step results are dropped) change one run. A run that already ended keeps its status.
 - `defer(payload)` starts a run after the response, through `waitUntil`. It returns nothing and logs a failure.
-- `capabilities` tells what the host can do. A method that the host cannot run returns `WORKFLOW_OPERATION_UNSUPPORTED`.
+- `capabilities` tells what the host can do. A method that the host cannot run returns `WORKFLOW_OPERATION_UNSUPPORTED`, and `error.data` has the `driver`, the `operation`, and the `reason`.
 
 A run has the same statuses on every host: `queued`, `running`, `waiting` (a sleep or an event wait), `paused`, `completed`, `failed`, `cancelled`, and `unknown`. A failed run has `error: { message, name?, code? }`, safe to send as JSON. `run.driver` names the driver that runs it. The `result` of a completed run is the value that `run` returned, stored as JSON. Return a `Response` for binary data or for status and headers.
 
@@ -122,6 +122,7 @@ Inline runs live in the memory of the process. Completed inline runs stay for fi
 | --- | --- | --- | --- | --- |
 | `cancel`, `sendEvent`, `startBatch`, `customId`, `delay` | yes | yes | yes | yes |
 | `backoffs` | all three | all three | all three | all three |
+| `retryMaxDelay` | no: a Cloudflare step retry has no longest wait | yes | yes | yes |
 | `durable` | yes | yes | yes | no |
 | `list` | no: the binding has no list call | yes | yes | yes |
 | `pause`, `resume` | yes | no | no | yes |
@@ -229,6 +230,10 @@ pnpm vitehub workflow cancel <runId>
 | `createWorkflow(name, handler)` | A file in `server/workflows/` |
 | `run.provider` | `run.driver` |
 | A month or a year as a duration | `step.sleepUntil()` with a `Date` |
+| A number as a duration, such as `step.sleep(name, 1500)` | A string, such as `"1500ms"` |
+| `list()` result `runs` | `items`, with `cursor: null` on the last page |
+| `error.data.provider` of a failed call | `error.data.driver` |
+| `WORKFLOW_RUN_ID_UNSUPPORTED`, `WORKFLOW_START_DELAY_INVALID` | `WORKFLOW_OPERATION_UNSUPPORTED`, `RUNTIME_DURATION_INVALID`, `RUNTIME_DELAY_INVALID` |
 | `vitehub workflow runs list` | `vitehub workflow list <workflow>` |
 
 `vitehub doctor` flags the removed names and numbered step files.

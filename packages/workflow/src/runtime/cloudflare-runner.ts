@@ -1,10 +1,11 @@
 import { runWithActiveCloudflareEnv, type CloudflareWorkerEnv } from "@vite-hub/internal/runtime/cloudflare-env"
 import { hasRunFailedListeners } from "@vite-hub/runtime/internal/run-failed"
 
-import { createWorkflowError } from "../errors.ts"
+import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
 import { getCloudflareWorkflowBindingName } from "../integrations/cloudflare.ts"
 
 import { createCloudflareConcurrencySlots } from "./cloudflare-concurrency-counter.ts"
+import { cloudflareCapabilities } from "../capabilities.ts"
 import { fromCloudflareStartParams } from "./delay.ts"
 import { parseWorkflowDuration } from "./duration.ts"
 import { resolveWorkflowStepOptions, runSerializedWorkflowHandler } from "./execute.ts"
@@ -80,8 +81,9 @@ function isCloudflareTimeout(error: unknown): boolean {
 const nativeTimeoutMarginMilliseconds = 1000
 
 function toCloudflareStepConfig({ retries, timeout }: ResolvedWorkflowStepOptions): CloudflareStepConfig {
+  if (retries.maxDelayMs !== undefined) throw unsupportedOperation("WORKFLOW", cloudflareCapabilities, "retryMaxDelay")
   return {
-    retries: { backoff: retries.backoff, delay: parseWorkflowDuration(retries.delay, "retries.delay"), limit: retries.limit },
+    retries: { backoff: retries.backoff, delay: retries.delayMs, limit: retries.limit },
     ...(timeout === undefined ? {} : { timeout: parseWorkflowDuration(timeout, "timeout") + nativeTimeoutMarginMilliseconds }),
   }
 }
@@ -142,7 +144,7 @@ export async function runCloudflareWorkflow({ config, createNonRetryableError, e
 
     const { payload, startAt } = fromCloudflareStartParams(event?.payload)
     if (startAt !== undefined) {
-      if (!providerStep?.sleepUntil) throw createWorkflowError({ code: "WORKFLOW_OPERATION_UNSUPPORTED", details: { operation: "delay", provider: "cloudflare" } })
+      if (!providerStep?.sleepUntil) throw unsupportedOperation("WORKFLOW", cloudflareCapabilities, "delay")
       await providerStep.sleepUntil("vitehub-delay", new Date(startAt))
     }
 
@@ -156,7 +158,7 @@ export async function runCloudflareWorkflow({ config, createNonRetryableError, e
         id,
         name,
         payload,
-        provider: "cloudflare",
+        driver: "cloudflare",
         ...(slots ? { slots } : {}),
         step: providerStep,
         ...(timestamp ? { timestamp } : {}),
