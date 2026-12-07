@@ -1098,6 +1098,7 @@ Code uses a ViteHub API that a release removed or renamed:
 | `createWorkflow()`, `createSignal()` | `defineWorkflow()` in `server/workflows/`, `step.waitForEvent()` |
 | `defineWorkflow({ handler })`, `native`, `rootStep`, `context.sleep()` | `defineWorkflow({ run(event, step) })`, no `native` or `rootStep`, `step.sleep()` |
 | `defineQueue({ handler })`, a number for `delay` or `retention` in seconds | `defineQueue({ run })`, a duration such as `"30s"` |
+| `defineSandboxTask({ handler })`, a number for `timeout` in milliseconds | `defineSandboxTask({ run })`, a duration such as `"30s"` |
 | `AgentFileTree`, `useAgentFileTree`, `useAgentFileTreeSelection`, `AgentToolList`, `AgentTrace` | `FileTree`, `useFileTree`, `useFileTreeSelection`, `ToolList`, `TraceRun` |
 
 A removed import fails the build. The `mode` and `route` options fail silently: `gmail()` keeps only the `search` and `read` tools, and document URLs fall back to the document id. The `handler`, `native`, and `rootStep` keys of `defineWorkflow()` fail when ViteHub loads the Workflow, with `WORKFLOW_C0015`, and Doctor reports them before that. The `handler` key of `defineQueue()` fails the same way, with `QUEUE_INVALID_DEFINITION`.

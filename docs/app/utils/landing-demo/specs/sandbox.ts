@@ -12,7 +12,7 @@ const spec: CodeResultSpec = {
     },
     {
       "path": "server/sandbox-tasks/pixels/package.json",
-      "code": "{\n  \"name\": \"pixels\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"exports\": \"./index.ts\",\n  \"vitehub\": {\n    \"sandboxTask\": { \"timeout\": 30000 }\n  }\n}"
+      "code": "{\n  \"name\": \"pixels\",\n  \"private\": true,\n  \"type\": \"module\",\n  \"exports\": \"./index.ts\",\n  \"vitehub\": {\n    \"sandboxTask\": { \"timeout\": \"30s\" }\n  }\n}"
     },
     {
       "path": "server/api/pixels.post.ts",
@@ -33,7 +33,7 @@ const spec: CodeResultSpec = {
     {
       "path": "server/sandbox-tasks/pixels/package.json",
       "lines": [
-        "\"sandboxTask\": { \"timeout\": 30000 }"
+        "\"sandboxTask\": { \"timeout\": \"30s\" }"
       ]
     },
     {

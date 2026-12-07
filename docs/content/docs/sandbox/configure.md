@@ -130,8 +130,8 @@ Outside `server/sandbox-tasks`, name a file `<path>.sandbox-task.ts` (or `.mts`,
 import { defineSandboxTask } from 'vite-hub/sandbox/task'
 
 export default defineSandboxTask({
-  timeout: 60000,
-  handler: async (payload: { width: number } = { width: 640 }) => ({ width: payload.width }),
+  timeout: "1m",
+  run: async (payload: { width: number } = { width: 640 }) => ({ width: payload.width }),
 })
 ```
 
@@ -139,15 +139,15 @@ export default defineSandboxTask({
 
 | Option | Where | Type | Description |
 | --- | --- | --- | --- |
-| `vitehub.sandboxTask.timeout` | `package.json` | `number` | Timeout in milliseconds for one attempt. |
+| `vitehub.sandboxTask.timeout` | `package.json` | `Duration` | Timeout for one attempt, such as `"30s"`. A bare number fails with `RUNTIME_DURATION_INVALID`. |
 | `vitehub.sandboxTask.transfer` | `package.json` | `object` | Limits for a package-backed Definition. See [Transfer limits](#transfer-limits). |
-| `handler` | `defineSandboxTask()` | `function` | Required handler. Called with `(payload, context)`. |
-| `timeout` | `defineSandboxTask()` | `number` | Timeout in milliseconds for one attempt. |
+| `run` | `defineSandboxTask()` | `function` | Required function. Called with `(payload, context)`. |
+| `timeout` | `defineSandboxTask()` | `Duration` | Timeout for one attempt, such as `"30s"`. A bare number fails with `RUNTIME_DURATION_INVALID`. |
 | `env` | `defineSandboxTask()` | `Record<string, string>` | Environment variables for the run. |
 | `transfer` | `defineSandboxTask()` | `object` | Limits on the payload, context, and result of a run. See [Transfer limits](#transfer-limits). |
 | `project` | `defineSandboxTask()` | `boolean` | Turn package-project packaging on or off. Omit it to let ViteHub detect it. |
 
-Each timeout must be a positive integer up to `2_147_483_647`. Without a timeout, a run stops after 5 minutes (`300_000`) on every provider. Vercel also has a plan maximum, see [Limits and errors](/docs/sandbox/limits-and-errors#timeouts). `defineSandboxTask()` options must be static JSON values, because ViteHub reads them at build time.
+Each timeout must be a Duration longer than 0 and no longer than 2147483647 milliseconds. Without a timeout, a run stops after 5 minutes ("5m") on every provider. Vercel also has a plan maximum, see [Limits and errors](/docs/sandbox/limits-and-errors#timeouts). `defineSandboxTask()` options must be static JSON values, because ViteHub reads them at build time.
 
 ## Transfer limits
 
@@ -166,7 +166,7 @@ import { defineSandboxTask } from 'vite-hub/sandbox/task'
 
 export default defineSandboxTask({
   transfer: { maxInputBytes: 2_097_152, maxSidecars: 8 },
-  handler: async (payload: { image: Blob }) => payload.image.size,
+  run: async (payload: { image: Blob }) => payload.image.size,
 })
 ```
 

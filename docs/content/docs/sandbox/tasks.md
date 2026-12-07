@@ -31,7 +31,7 @@ export default async function count({ width, height }: ImageSize) {
   "type": "module",
   "exports": "./index.ts",
   "vitehub": {
-    "sandboxTask": { "timeout": 30000 }
+    "sandboxTask": { "timeout": "30s" }
   }
 }
 ```

@@ -443,7 +443,7 @@ Create a package-backed Definition at `server/sandbox-tasks/release-notes/packag
   "type": "module",
   "vitehub": {
     "sandboxTask": {
-      "timeout": 30000
+      "timeout": "30s"
     }
   }
 }
@@ -503,7 +503,7 @@ Pass `onOutput` to get each stdout and stderr line of the handler while it runs:
 - Set `cpu` (vCPUs) and `memory` (MiB) next to `driver`, such as `vitehub({ sandboxTask: { driver: "cloudflare", cpu: 1, memory: 4096 } })`. They are minimums, and ViteHub picks the smallest driver size that fits both. Vercel gets `resources.vcpus`: 1 or an even number up to 32, with 2048 MiB for each vCPU. Cloudflare gets the smallest instance type from `lite` to `standard-4`, and the default is `standard-1` (1/2 vCPU, 4096 MiB). On Cloudflare the size belongs to the Container class, so it applies to every task of the app. ViteHub keeps the `instance_type` of your own `containers` entry and fails the build when it is smaller than `cpu` or `memory`. `maxInstances` sets the Cloudflare Container limit (default 12).
 - Driver selection belongs to application or host configuration, not to a Definition. `vitehub({ sandboxTask: { driver: "vercel" } })`, `"cloudflare"`, and `"container"` select a driver. The Node host infers `container`. `vitehub()` infers the driver from its Vercel, Cloudflare, and Node hosts.
 - The container driver starts and removes one container for each run. It runs on the daemon of one host, so its concurrency is the capacity of that daemon.
-- `vitehub.sandboxTask.timeout` must be a positive integer no greater than `2_147_483_647`. Without it, a run stops after 5 minutes on every driver. It bounds one execution attempt after driver startup, including staging and execution. The package install of a project task has its own 5 minute limit, outside the task timeout, and returns `SANDBOX_TASK_PREPARATION_TIMEOUT` with status 504 when it reaches it. Queueing, Sandbox startup, and retry delays can make the complete `run()` call take longer. An elapsed attempt timeout sends an internal abort signal to cancellable driver operations and returns `SANDBOX_TASK_TIMEOUT` in `error.code` with status 504. On Vercel, the Sandbox session gets the task timeout plus 30 seconds because its clock starts before Sandbox setup. ViteHub asks for 5 more minutes when the task installs packages. If the plan does not allow that extra time, ViteHub retries with less time for the install.
+- `vitehub.sandboxTask.timeout` is a Duration such as `"30s"`, longer than 0 and no longer than 2147483647 milliseconds. A bare number fails with `RUNTIME_DURATION_INVALID`. Without it, a run stops after 5 minutes on every driver. It bounds one execution attempt after driver startup, including staging and execution. The package install of a project task has its own 5 minute limit, outside the task timeout, and returns `SANDBOX_TASK_PREPARATION_TIMEOUT` with status 504 when it reaches it. Queueing, Sandbox startup, and retry delays can make the complete `run()` call take longer. An elapsed attempt timeout sends an internal abort signal to cancellable driver operations and returns `SANDBOX_TASK_TIMEOUT` in `error.code` with status 504. On Vercel, the Sandbox session gets the task timeout plus 30 seconds because its clock starts before Sandbox setup. ViteHub asks for 5 more minutes when the task installs packages. If the plan does not allow that extra time, ViteHub retries with less time for the install.
 - `vitehub.sandboxTask.transfer` accepts the same transfer limits as `defineSandboxTask()`.
 - Pass `signal` to `run()` when it belongs to a request or Agent Invocation. ViteHub forwards it to Sandbox startup and execution, cancels queued Cloudflare runs and retry backoff, and preserves the caller's abort reason. A Definition timeout remains the independent bound for each execution attempt.
 - A failed run returns the code of the failure in `error.code`, such as `SANDBOX_TASK_HANDLER_ERROR`. `error.details` and `error.cause` keep every detail for server logs. `toResponse(error)` from `@vite-hub/runtime` sends only `code`, `why`, and `fix`, so no stack or process output reaches the client. `why` is the failure message, so a handler must not throw secrets.
@@ -543,7 +543,7 @@ export default defineSandboxTask({
     maxSidecars: 16,
     maxSidecarBytes: 16_777_216,
   },
-  handler: async (payload: { image: Blob }) => payload,
+  run: async (payload: { image: Blob }) => payload,
 });
 ```
 
