@@ -46,6 +46,36 @@
       "import": "./dist/index.js",
       "default": "./dist/index.js"
     },
+    "./capabilities": {
+      "types": "./dist/capabilities.d.ts",
+      "import": "./dist/capabilities.js",
+      "default": "./dist/capabilities.js"
+    },
+    "./drivers/cloudflare": {
+      "types": "./dist/drivers/cloudflare.d.ts",
+      "import": "./dist/drivers/cloudflare.js",
+      "default": "./dist/drivers/cloudflare.js"
+    },
+    "./drivers/container": {
+      "types": "./dist/drivers/container.d.ts",
+      "import": "./dist/drivers/container.js",
+      "default": "./dist/drivers/container.js"
+    },
+    "./drivers/crabbox": {
+      "types": "./dist/drivers/crabbox.d.ts",
+      "import": "./dist/drivers/crabbox.js",
+      "default": "./dist/drivers/crabbox.js"
+    },
+    "./drivers/trusted-host": {
+      "types": "./dist/drivers/trusted-host.d.ts",
+      "import": "./dist/drivers/trusted-host.js",
+      "default": "./dist/drivers/trusted-host.js"
+    },
+    "./drivers/vercel": {
+      "types": "./dist/drivers/vercel.d.ts",
+      "import": "./dist/drivers/vercel.js",
+      "default": "./dist/drivers/vercel.js"
+    },
     "./internal/cloudflare": {
       "types": "./dist/internal/cloudflare.d.ts",
       "import": "./dist/internal/cloudflare.js",
@@ -90,6 +120,11 @@
       "types": "./dist/task/vite.d.ts",
       "import": "./dist/task/vite.js",
       "default": "./dist/task/vite.js"
+    },
+    "./vite": {
+      "types": "./dist/vite.d.ts",
+      "import": "./dist/vite.js",
+      "default": "./dist/vite.js"
     },
     "./package.json": "./package.json",
     "./internal/task/runtime": {
