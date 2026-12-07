@@ -183,7 +183,8 @@ export function createBundledVercelBlobDriver(options: ResolvedVercelBlobStoreCo
   }
 
   function nameAccessMismatch(error: unknown): unknown {
-    const message = error instanceof Error ? error.message : ""
+    if (!(error instanceof BlobError)) return error
+    const { message } = error
     // provider-message-match: Vercel Blob reports an access mismatch as a plain BlobError with only a message.
     if (!/Cannot use (public|private) access on a (public|private) store/i.test(message)) return error
     return blobErrors.BLOB_STORE_ACCESS_MISMATCH({ access: options.access, cause: error, detail: message.replace(/^Vercel Blob:\s*/, "") })
