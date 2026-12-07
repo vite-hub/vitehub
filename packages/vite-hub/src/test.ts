@@ -38,7 +38,7 @@ export interface ViteHubTest {
   readonly emails: readonly TestEmailMessage[]
   /** Jobs that `sendQueue()`, `deferQueue()`, and Queue clients sent during the current test. No handler runs. */
   readonly jobs: readonly ViteHubTestJob[]
-  /** Runs that `startWorkflow()`, `deferWorkflow()`, and Workflow handles started during the current test. No handler runs. */
+  /** Runs that `useWorkflow(name).start()`, `startBatch()` and `defer()` started during the current test. No `run` function runs. */
   readonly workflows: readonly ViteHubTestWorkflowRun[]
   /**
    * Sends one webhook delivery to a Channel of an Agent, as the provider would, and waits for the work that it starts.

@@ -1,6 +1,6 @@
 import type { AnyRelations, EmptyRelations, ExtractTablesFromSchema, ExtractTablesWithRelations } from "drizzle-orm"
 import type { BatchItem, BatchResponse } from "drizzle-orm/batch"
-import type { PgAsyncDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core"
+import type { PgAsyncDatabase, PgAsyncTransaction, PgQueryResultHKT, PgTransactionConfig } from "drizzle-orm/pg-core"
 import type { SQLiteAsyncDatabase } from "drizzle-orm/sqlite-core"
 import type { ResolvedDatabaseContribution, ResolvedDatabaseMigrations } from "./contributions.ts"
 
@@ -86,8 +86,9 @@ export interface DatabaseIntegrationOptions {
    * `file:` URL, such as the default local file. Postgres migrations hold an advisory lock, so several instances can
    * start together; run one server process per SQLite file. `true` migrates every database. `false` turns it off.
    *
-   * The development server also migrates its local databases, a SQLite file or PGlite, when it starts. It logs a
-   * migration that fails or loses data and keeps running. `false` turns this off too.
+   * The development server also migrates its local databases, a SQLite file or PGlite, when it starts. When the app
+   * sets `migrateOnStart`, `true` or an object, it migrates Postgres servers too. It logs a migration that fails or
+   * loses data and keeps running. `false` turns this off too.
    */
   migrateOnStart?: boolean | {
     /** Apply migrations that drop tables or columns or delete rows. */
@@ -257,11 +258,28 @@ export type MergeDatabaseRelations<TSchema extends Record<string, unknown>, TPar
   }
 }
 
+/**
+ * A Drizzle transaction of a ViteHub Postgres Database, with `$query()` for SQL that has positional parameters.
+ * `$query()` is not `query`: Drizzle keeps `tx.query` for the relational API.
+ */
+export type PostgresTransaction<TRelations extends AnyRelations = EmptyRelations> = {
+  transaction: <T>(callback: (tx: PostgresTransaction<TRelations>) => Promise<T>) => Promise<T>
+} & PgAsyncTransaction<PgQueryResultHKT, TRelations> & {
+  /**
+   * Runs one SQL statement with positional `$1`, `$2` parameters on this transaction and returns its rows as objects.
+   * It works on postgres.js, node-postgres, drizzle-postgres, and PGlite. After the callback ends, it rejects with
+   * `DATABASE_TRANSACTION_ENDED`.
+   */
+  $query: (text: string, params?: readonly unknown[]) => Promise<Record<string, unknown>[]>
+}
+
 export type RuntimePostgresDatabase<
   TSchema extends Record<string, unknown>,
   TRelations extends AnyRelations = SchemaRelations<TSchema>,
   TClient = unknown,
-> = PgAsyncDatabase<PgQueryResultHKT, TRelations> & {
+> = {
+  transaction: <T>(callback: (tx: PostgresTransaction<TRelations>) => Promise<T>, config?: PgTransactionConfig) => Promise<T>
+} & PgAsyncDatabase<PgQueryResultHKT, TRelations> & {
   /**
    * The client of the driver: the `sql` function of postgres.js, a `pg` Pool for `driver: "node-postgres"`, a Drizzle
    * Postgres Pool for `driver: "drizzle-postgres"`, or a PGlite instance for `driver: "pglite"`. In development, the

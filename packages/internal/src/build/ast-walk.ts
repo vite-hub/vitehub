@@ -4,6 +4,7 @@
  */
 import type { ESTree } from "vite"
 
+type Expression = ESTree.Expression
 type Node = ESTree.Node
 
 /** The oxc parser grammar for a file, from its extension. Defaults to TypeScript. */
@@ -31,4 +32,16 @@ export function walk(node: Node, visit: (node: Node, parent: Node | undefined) =
     }
     else if (isNode(child)) walk(child, visit, node)
   }
+}
+
+/** Removes parentheses, `as`, `satisfies`, `!`, and `<T>` assertions around an expression. */
+export function unwrapExpression(node: Expression): Expression {
+  while (
+    node.type === "ParenthesizedExpression"
+    || node.type === "TSAsExpression"
+    || node.type === "TSSatisfiesExpression"
+    || node.type === "TSNonNullExpression"
+    || node.type === "TSTypeAssertion"
+  ) node = node.expression
+  return node
 }

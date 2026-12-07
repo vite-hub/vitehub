@@ -23,6 +23,7 @@ import type { OperationDefinition } from "../operation-definition.ts"
  */
 export const consoleOAuthScopes = {
   "teams:write": "Create, change, and leave your teams, move apps between them, and manage their members and invitations.",
+  "teams:delete": "Permanently delete teams you own, including their memberships, invitations, and team-bound API keys.",
   "keys:write": "Create and revoke your API keys, and revoke the MCP connections of your account.",
 } as const
 

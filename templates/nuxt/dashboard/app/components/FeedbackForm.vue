@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { CheckCircle2Icon } from "@lucide/vue"
-import { FormHoneypot, formRoute, useFormAction } from "vite-hub/forms/vue"
+import { FormHoneypot, useFormAction } from "vite-hub/forms/vue"
 import { t } from "vite-hub/i18n"
 import { topics } from "~~/shared/feedback"
 import { Button } from "@/components/ui/button"
@@ -9,14 +9,14 @@ import { Label } from "@/components/ui/label"
 import { NativeSelect } from "@/components/ui/native-select"
 import { Textarea } from "@/components/ui/textarea"
 
-const { submit, errors, sent, error, pending, clear } = useFormAction("feedback")
+const { attrs, errors, sent, error, pending, clear } = useFormAction("feedback")
 const topic = ref("question")
 watch(sent, id => { if (id) topic.value = "question" })
 const topicLabels = computed(() => ({ bug: t`Bug`, idea: t`Idea`, question: t`Question`, praise: t`Praise` }))
 </script>
 
 <template>
-  <form method="post" :action="formRoute('feedback')" class="grid gap-4" novalidate @submit="submit">
+  <form v-bind="attrs" class="grid gap-4" novalidate>
     <FormHoneypot />
     <div class="grid gap-4 sm:grid-cols-2">
       <div class="grid gap-1.5">

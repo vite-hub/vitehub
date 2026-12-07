@@ -30,5 +30,5 @@ export function normalizeSafeWorkspacePath(path = "", options: SafeWorkspacePath
       && name === classification.normalized
     return reserved && (!options.allowReserved || !canonical)
   })) throw workspacePathError(path, "reserved")
-  return normalized
+  return parts.join("/")
 }

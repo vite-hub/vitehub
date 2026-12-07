@@ -12,7 +12,8 @@ import { runHostedCommentsOperation } from "../../src/hosted-comments.ts"
 import { consumeForwardBudget, forwardBudget } from "../../src/forward-budget.ts"
 import { consoleCallerOf, consoleCallerUser, type ConsoleCallOptions } from "../../src/caller.ts"
 import { consoleApiKeyOf, createConsoleApiKey, defaultApiKeyDays, maxApiKeyDays, verifyConsoleApiKey } from "../../src/api-keys.ts"
-import { createConsoleProjectStore, listConsoleProjects, scopeConsoleProjectStore } from "../../src/projects.ts"
+import { bothProjectLists, consoleMemberApps, memberAppIds, memberAppsFor } from "../../src/member-apps.ts"
+import { createConsoleProjectStore, listConsoleProjects, moveConsoleProject, scopeConsoleProjectStore } from "../../src/projects.ts"
 import { allowPrivateVariable, parseProjectUrl } from "../../src/project-url.ts"
 import { consoleSecretProblem, consoleSecretVariable } from "../../src/token-box.ts"
 
@@ -50,6 +51,11 @@ export interface ConsoleTeamCaller {
   roles: string[]
   projects: ConsoleProjectStore
   projectIds?: string[] | null
+  memberProjectIds?: string[] | null
+}
+
+export function effectiveProjectIds(caller: Pick<ConsoleTeamCaller, "memberProjectIds" | "projectIds">): string[] | null {
+  return bothProjectLists(caller.projectIds ?? null, caller.memberProjectIds ?? null)
 }
 
 export function canManageProjects(caller: ConsoleTeamCaller): boolean {
@@ -60,13 +66,16 @@ export async function consoleTeamCaller(user: ConsoleCallerUser, teamId: string)
   const userId = user.id
   const { db } = useDatabase("default")
   const [membership] = teamId
-    ? await db.select({ role: member.role, email: authUser.email, emailVerified: authUser.emailVerified }).from(member)
-      .innerJoin(authUser, eq(authUser.id, member.userId)).where(and(eq(member.organizationId, teamId), eq(member.userId, userId))).limit(1)
+    ? await db.select({ role: member.role, email: authUser.email, emailVerified: authUser.emailVerified, projectIds: consoleMemberApps.projectIds }).from(member)
+      .innerJoin(authUser, eq(authUser.id, member.userId))
+      .leftJoin(consoleMemberApps, eq(consoleMemberApps.memberId, member.id)).where(and(eq(member.organizationId, teamId), eq(member.userId, userId))).limit(1)
     : []
   if (!membership) return consoleProblem(403, "CONSOLE_TEAM_REQUIRED", "Choose a team that you are a member of.")
   const projects = useConsoleProjects(teamId)
   if (projects instanceof Response) return projects
-  return { projects, roles: String(membership.role).split(",").map(role => role.trim()), teamId, user: consoleCallerUser({ ...user, email: membership.email, emailVerified: membership.emailVerified }) }
+  const roles = String(membership.role).split(",").map(role => role.trim())
+  const memberProjectIds = memberAppsFor(roles, membership.projectIds)
+  return { memberProjectIds, projects: scopeConsoleProjectStore(projects, memberProjectIds), roles, teamId, user: consoleCallerUser({ ...user, email: membership.email, emailVerified: membership.emailVerified }) }
 }
 
 export interface ConsoleKeyCaller extends ConsoleTeamCaller {
@@ -103,10 +112,12 @@ export async function consoleKeyCallerOn(found: ConsoleApiKeyCaller, asked?: str
   }
   const projects = useConsoleProjects(team.id)
   if (projects instanceof Response) return projects
+  const memberProjectIds = await memberAppIds(useDatabase("default").db, team.id, found.user.id)
   return {
     key: { accountWide: found.accountWide, expiresAt: found.expiresAt, id: found.keyId },
+    memberProjectIds,
     projectIds: found.projectIds,
-    projects: scopeConsoleProjectStore(projects, found.projectIds),
+    projects: scopeConsoleProjectStore(scopeConsoleProjectStore(projects, memberProjectIds), found.projectIds),
     roles,
     team,
     teamId: team.id,
@@ -134,7 +145,8 @@ export async function createApiKeyFor(userId: string, sessionTeam: unknown, body
   const { db } = useDatabase("default")
   const ids: string[] | null = Array.isArray(projectIds) && projectIds.length ? projectIds.map(String) : null
   if (ids) {
-    const known = new Set((await listConsoleProjects(db, teamId)).map(project => project.id))
+    const reached = await memberAppIds(db, teamId, userId)
+    const known = new Set((await listConsoleProjects(db, teamId)).map(project => project.id).filter(id => !reached || reached.includes(id)))
     const unknown = ids.filter(id => !known.has(id))
     if (unknown.length) return consoleProblem(400, "CONSOLE_API_KEY_PROJECT_UNKNOWN", `The team has no project ${unknown.join(", ")}.`)
   }
@@ -256,6 +268,18 @@ export async function renameProject(caller: ConsoleTeamCaller, id: string, body:
   if (label !== null && String(label) !== label) return consoleProblem(400, "CONSOLE_PROJECT_INVALID", "Send { \"label\": \"Docs\" }, or { \"label\": null } to remove the label.")
   const project = await caller.projects.rename(id, label)
   return project ? consoleJson({ project }) : consoleProblem(404, "CONSOLE_PROJECT_NOT_FOUND", "There is no such project.")
+}
+
+export async function moveProject(caller: ConsoleTeamCaller, id: string, target: Pick<ConsoleTeam, "id" | "name" | "roles">): Promise<Response> {
+  if (!canManageProjects(caller)) return consoleProblem(403, "CONSOLE_PROJECT_FORBIDDEN", caller.projectIds ? "An API key for some projects cannot move projects." : "Only owners and admins of the team move projects.")
+  if (!target.roles.some(role => role === "owner" || role === "admin")) return consoleProblem(403, "CONSOLE_PROJECT_FORBIDDEN", `Only owners and admins of ${target.name} receive projects. Ask one of them to move it, or to make you an admin.`)
+  if (target.id === caller.teamId) return consoleProblem(400, "CONSOLE_PROJECT_INVALID", "The project is already in this team. Choose another team.")
+  const moved = await moveConsoleProject(useDatabase("default").db, id, caller.teamId, target.id)
+  if (moved === "exists") {
+    const url = (await caller.projects.get(id))?.url ?? ""
+    return consoleProblem(409, "CONSOLE_PROJECT_EXISTS", `${target.name} already linked ${url}. Unlink it there, or unlink project ${id} here, then try again.`)
+  }
+  return moved ? consoleJson({ project: moved.project, revokedKeys: moved.revokedKeys }) : consoleProblem(404, "CONSOLE_PROJECT_NOT_FOUND", "There is no such project.")
 }
 
 export async function unlinkProject(caller: ConsoleTeamCaller, id: string, deleteHostedComments: boolean): Promise<Response> {

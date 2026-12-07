@@ -1,16 +1,22 @@
 import { deserializeResponse, isSerializedResponse } from "@vite-hub/runtime/internal/response"
 import { invariantError } from "@vite-hub/internal/invariant"
-import { readNonRetryableStepResult, resolveWorkflowStepOptions, runSerializedWorkflowHandler, toDurationMilliseconds, toNonRetryableStepResult, withWorkflowStepTimeout } from "./execute.ts"
+import { readNonRetryableStepResult, resolveWorkflowStepOptions, runSerializedWorkflowHandler, toNonRetryableStepResult, workflowRetryDelay } from "./execute.ts"
+import { parseWorkflowDuration } from "./duration.ts"
 import { createWorkflowError } from "../errors.ts"
+import { toWorkflowRunSummary } from "./driver.ts"
 import { getWorkflowProviderStatus, runWorkflowProviderOperation } from "./provider-operation.ts"
 import { toWorkflowRunError } from "./run-error.ts"
 import { emitWorkflowFailed } from "./run-failed.ts"
+import { createOpenWorkflowEventInbox } from "./openworkflow-events.ts"
 import { createOpenWorkflowSlots } from "./openworkflow-slots.ts"
+import { validateWorkflowPayload } from "./payload.ts"
+import { loadWorkflowDefinition } from "./state.ts"
 import { resolveOpenWorkflowStorage } from "../internal/openworkflow-storage.ts"
 
 import type { RetryPolicy } from "openworkflow"
-import type { WorkflowRunsListStatus } from "../results.ts"
-import type { ResolvedWorkflowOptions, WorkflowConcurrencySlots, WorkflowDefinition, WorkflowProviderStep, WorkflowRun, WorkflowRunStatus, WorkflowRunStep, WorkflowRuntimeConfigValue, WorkflowRuntimeEnvDeclarationLike, WorkflowStartOptions, WorkflowStepOptions } from "../types.ts"
+import type { WorkflowDriverListOptions } from "./driver.ts"
+import type { OpenWorkflowEventInbox } from "./openworkflow-events.ts"
+import type { ResolvedWorkflowOptions, WorkflowConcurrencySlots, WorkflowDefinition, WorkflowEvent, WorkflowProviderStep, WorkflowRun, WorkflowRunList, WorkflowRunStatus, WorkflowRunStep, WorkflowRuntimeConfigValue, WorkflowRuntimeEnvDeclarationLike, WorkflowStartOptions, WorkflowStepOptions } from "../types.ts"
 import { workflowErrorDiagnostics } from "../error-diagnostics.ts"
 import { defaultOpenWorkflowSqlitePath } from "../internal/openworkflow-defaults.ts"
 
@@ -37,8 +43,10 @@ interface OpenWorkflowRuntime {
   backend: OpenWorkflowBackend
   client: OpenWorkflowClient
   definitions: Map<string, WorkflowDefinition>
+  events: () => OpenWorkflowEventInbox
   findRunId: (name: string, key: string) => Promise<string | undefined>
   findRuns: (id: string, name?: string) => Promise<StoredRunIdentity[]>
+  retireRunKey: (name: string, runId: string, key: string) => Promise<void>
   slots: (workflow: string, run: string) => WorkflowConcurrencySlots
   workflows: Map<string, OpenWorkflowRunnable>
 }
@@ -279,22 +287,26 @@ async function createOpenWorkflowRuntime(
     return { backend, client: new OpenWorkflow({ backend: reportFailedRuns(backend, definitions) }) }
   })
   let slots: ReturnType<typeof createOpenWorkflowSlots> | undefined
+  let events: OpenWorkflowEventInbox | undefined
+  const storage = options.backend === "sqlite"
+    ? { backend: "sqlite", namespaceId: options.namespaceId } as const
+    : { backend: "postgres", namespaceId: options.namespaceId, schema: options.schema } as const
 
   return {
     backend,
     client,
     definitions,
+    events: () => events ??= createOpenWorkflowEventInbox(backend, storage),
     findRunId: createRunIdLookup(backend, options),
     findRuns: createStoredRunLookup(backend, options),
-    slots: (workflow, run) => (slots ??= createOpenWorkflowSlots(backend, options.backend === "sqlite"
-      ? { backend: "sqlite", namespaceId: options.namespaceId }
-      : { backend: "postgres", namespaceId: options.namespaceId, schema: options.schema }))(workflow, run),
+    retireRunKey: createRunKeyRetirement(backend, options),
+    slots: (workflow, run) => (slots ??= createOpenWorkflowSlots(backend, storage))(workflow, run),
     workflows: new Map(),
   }
 }
 
 interface SqliteHandle {
-  prepare: (sql: string) => { all: (...values: unknown[]) => unknown[], get: (...values: unknown[]) => unknown }
+  prepare: (sql: string) => { all: (...values: unknown[]) => unknown[], get: (...values: unknown[]) => unknown, run: (...values: unknown[]) => unknown }
 }
 
 interface PostgresHandle {
@@ -331,6 +343,22 @@ function createRunIdLookup(backend: OpenWorkflowBackend, options: OpenWorkflowSt
       return readRowId(row)
     }
     return missingBackendConnection(options.backend)
+  }
+}
+
+function createRunKeyRetirement(backend: OpenWorkflowBackend, options: OpenWorkflowStorageConfig): OpenWorkflowRuntime["retireRunKey"] {
+  const connection: unknown = Reflect.get(backend, options.backend === "sqlite" ? "db" : "pg")
+  return async (name, runId, key) => {
+    if (options.backend === "sqlite" && isSqliteHandle(connection)) {
+      connection.prepare(`UPDATE "workflow_runs" SET "idempotency_key" = ? WHERE "namespace_id" = ? AND "workflow_name" = ? AND "id" = ?`)
+        .run(key, options.namespaceId, name, runId)
+    }
+    else if (options.backend === "postgres" && isPostgresHandle(connection)) {
+      await connection`UPDATE ${connection(options.schema)}.${connection("workflow_runs")} SET "idempotency_key" = ${key} WHERE "namespace_id" = ${options.namespaceId} AND "workflow_name" = ${name} AND "id"::text = ${runId}`
+    }
+    else {
+      missingBackendConnection(options.backend)
+    }
   }
 }
 
@@ -401,18 +429,17 @@ export async function getOpenWorkflowRuntime(config: ResolvedWorkflowOptions): P
 const maximumRetryIntervalMs = 365 * 86_400_000
 
 function openWorkflowRetry(name: string, options: WorkflowStepOptions) {
-  const { backoff, delay, limit } = resolveWorkflowStepOptions(name, options).retries
+  const { retries } = resolveWorkflowStepOptions(name, options)
   // SAFETY: `resolveWorkflowStepOptions` accepted `delay`, so it is a valid duration.
-  const initial = Math.min(toDurationMilliseconds(delay)!, maximumRetryIntervalMs)
-  const coefficient = backoff === "exponential" ? 2 : 1
-  const delayAfter = (attempt: number) => initial === 0 ? 0 : Math.min(initial * coefficient ** (attempt - 1), maximumRetryIntervalMs)
+  const initial = Math.min(parseWorkflowDuration(retries.delay)!, maximumRetryIntervalMs)
+  const delayAfter = (retry: number) => Math.min(workflowRetryDelay({ ...retries, delay: initial }, retry), maximumRetryIntervalMs)
   const policy: RetryPolicy = {
-    backoffCoefficient: coefficient,
+    backoffCoefficient: retries.backoff === "exponential" ? 2 : 1,
     initialInterval: `${initial}ms`,
-    maximumAttempts: limit + 1,
-    maximumInterval: `${delayAfter(Math.max(limit, 1))}ms`,
+    maximumAttempts: retries.limit + 1,
+    maximumInterval: `${Math.max(initial, delayAfter(Math.max(retries.limit, 1)))}ms`,
   }
-  return { limit, policy, delayAfter }
+  return { limit: retries.limit, policy, delayAfter }
 }
 
 const openWorkflowControlErrorNames: ReadonlySet<string> = new Set(["SleepSignal", "StaleExecutionBranchError", "StepError", "StepLimitExceededError"])
@@ -460,12 +487,28 @@ function createOpenWorkflowStepNames(): (name: string) => string {
   }
 }
 
+const openWorkflowInboxStepPrefix = "~vitehubInbox:"
+
+function openWorkflowEventSignal(runId: string, type: string): string {
+  return `vitehub:event:${runId}:${type}`
+}
+
+function toOpenWorkflowEventData(event: WorkflowEvent): OpenWorkflowJsonValue {
+  return JSON.parse(JSON.stringify({ payload: event.payload, timestamp: event.timestamp.toISOString(), type: event.type }))
+}
+
+function readOpenWorkflowEvent(data: unknown): WorkflowEvent {
+  // SAFETY: Only `sendOpenWorkflowEvent()` sends to the event signals, with the shape of `toOpenWorkflowEventData()`.
+  const { payload, timestamp, type } = data as { payload?: unknown, timestamp: string, type: string }
+  return { payload, timestamp: new Date(timestamp), type }
+}
+
 interface OpenWorkflowExecution {
   settle: (handler: Promise<unknown>) => Promise<unknown>
   step: WorkflowProviderStep
 }
 
-function createOpenWorkflowExecution(step: OpenWorkflowStepApi, workflow: string, attempts: OpenWorkflowStepAttempt[]): OpenWorkflowExecution {
+function createOpenWorkflowExecution(step: OpenWorkflowStepApi, runId: string, attempts: OpenWorkflowStepAttempt[], inbox: () => OpenWorkflowEventInbox): OpenWorkflowExecution {
   let pending: Error | undefined
   let retryWait: Promise<void> | undefined
   const names = createOpenWorkflowStepNames()
@@ -516,7 +559,7 @@ function createOpenWorkflowExecution(step: OpenWorkflowStepApi, workflow: string
           }
           return await step.run({ name, retryPolicy: policy }, async () => {
             try {
-              return await withWorkflowStepTimeout(name, options.timeout, run)()
+              return await run(failed + 1)
             }
             catch (error) {
               const result = toNonRetryableStepResult(error)
@@ -535,34 +578,21 @@ function createOpenWorkflowExecution(step: OpenWorkflowStepApi, workflow: string
         names(name)
         await step.sleep(name, `${milliseconds}ms`)
       }),
-      waitForSignal: async (name, token) => await control(async () => {
-        names(name)
-        const received = await step.waitForSignal({ name, signal: token })
-        if (received === null) throw workflowErrorDiagnostics.WORKFLOW_SIGNAL_TIMEOUT({ name: workflow })
-        return received.data
+      waitForEvent: async (name, { timeout, type = name }) => await control(async () => {
+        const stepName = names(name)
+        const kept = await step.run({ name: `${openWorkflowInboxStepPrefix}${stepName}` }, async () => await inbox().take(runId, type))
+        if (kept !== null) return readOpenWorkflowEvent(JSON.parse(kept))
+        const received = await step.waitForSignal<unknown>({ name, signal: openWorkflowEventSignal(runId, type), ...(timeout === undefined ? {} : { timeout }) })
+        return received ? readOpenWorkflowEvent(received.data) : null
       }),
     },
   }
 }
 
 /**
- * Sends `value` to a live run that waits for the signal `token`. OpenWorkflow drops early signals and can match
- * a wait left behind by cancellation, so check the run before sending.
+ * Registers `definition` as an OpenWorkflow workflow. OpenWorkflow stores the payload as JSON, so the run checks the
+ * payload with `definition.schema` again. A `Date` from the schema output then reaches `run()` as a `Date`.
  */
-export async function resumeOpenWorkflowSignal(config: ResolvedWorkflowOptions, workflow: string, id: string, token: string, value: unknown): Promise<boolean> {
-  const runtime = await getOpenWorkflowRuntime(config)
-  return await runWorkflowProviderOperation("openworkflow", "resume-signal", async () => {
-    const run = await runtime.backend.getWorkflowRun({ workflowRunId: await runtime.findRunId(workflow, id) ?? id })
-    if (!run || run.workflowName !== workflow || terminalOpenWorkflowStatuses.has(normalizeOpenWorkflowStatus(run.status))) return false
-    const { workflowRunIds } = await runtime.client.sendSignal({
-      // SAFETY: `resumeWorkflow()` documents that the value is JSON, as OpenWorkflow stores it.
-      data: value as OpenWorkflowJsonValue,
-      signal: token,
-    })
-    return workflowRunIds.includes(run.id)
-  })
-}
-
 export async function registerOpenWorkflowDefinition(
   runtime: OpenWorkflowRuntime,
   name: string,
@@ -578,14 +608,15 @@ export async function registerOpenWorkflowDefinition(
   runtime.definitions.set(name, definition)
   const workflow = runtime.client.defineWorkflow({ name }, async ({ input, run, step }) => {
     const stored = await runtime.backend.getWorkflowRun({ workflowRunId: run.id })
-    const execution = createOpenWorkflowExecution(step, name, await listOpenWorkflowStepAttempts(runtime.backend, run.id))
+    const execution = createOpenWorkflowExecution(step, run.id, await listOpenWorkflowStepAttempts(runtime.backend, run.id), runtime.events)
     return await execution.settle(runSerializedWorkflowHandler({
       id: stored?.idempotencyKey || run.id,
       name,
-      payload: input,
+      payload: await validateWorkflowPayload(name, definition.schema, input),
       provider: "openworkflow",
       ...(definition.concurrency === undefined ? {} : { slots: runtime.slots(name, run.id) }),
       step: execution.step,
+      timestamp: run.createdAt,
     }, openWorkflowDefinition))
   })
   runtime.workflows.set(name, workflow)
@@ -611,19 +642,25 @@ function normalizeOpenWorkflowStatus(status: unknown): WorkflowRunStatus {
   }
 }
 
+function normalizeOpenWorkflowRunStatus(run: NonNullable<OpenWorkflowRun>): WorkflowRunStatus {
+  if (run.status === "sleeping" || (run.status === "running" && !run.workerId)) return "waiting"
+  return normalizeOpenWorkflowStatus(run.status)
+}
+
 // doctor-disable-next-line typescript/evidence/no-caller-chosen-result-type -- The registered Workflow Definition determines the provider result type.
-function serializeOpenWorkflowRun<TResult = unknown>(run: OpenWorkflowRun, name: string): WorkflowRun<unknown, TResult> {
+function serializeOpenWorkflowRun<TResult = unknown>(run: OpenWorkflowRun, name: string): WorkflowRun<never, TResult> {
   if (!run || run.workflowName !== name) {
     return {
+      driver: "openworkflow",
       id: run?.id || "",
-      provider: "openworkflow",
+      name,
       status: "unknown",
     }
   }
 
   // SAFETY: OpenWorkflow returns the result produced by the registered WorkflowDefinition<TResult>.
   const result = (isSerializedResponse(run.output) ? deserializeResponse(run.output) : run.output) as TResult | undefined
-  const status = normalizeOpenWorkflowStatus(run.status)
+  const status = normalizeOpenWorkflowRunStatus(run)
   return {
     ...(status === "failed" ? { error: toWorkflowRunError(run.error) } : {}),
     ...(run.finishedAt ? { completedAt: run.finishedAt } : {}),
@@ -635,9 +672,9 @@ function serializeOpenWorkflowRun<TResult = unknown>(run: OpenWorkflowRun, name:
       version: run.version,
       workflowName: run.workflowName,
     },
-    payload: run.input,
-    provider: "openworkflow",
-    result,
+    name,
+    driver: "openworkflow",
+    ...(status === "completed" ? { result } : {}),
     status,
   }
 }
@@ -650,6 +687,7 @@ function toWorkflowRunStepError(error: unknown): WorkflowRunStep["error"] {
 function toWorkflowRunSteps(attempts: OpenWorkflowStepAttempt[]): WorkflowRunStep[] {
   const steps = new Map<string, WorkflowRunStep>()
   for (const attempt of attempts) {
+    if (attempt.stepName.startsWith(openWorkflowInboxStepPrefix)) continue
     const nonRetryable = readNonRetryableStepResult(attempt.output) ?? readFailedStepResult(attempt.output)
     steps.set(attempt.stepName, {
       attempt: (steps.get(attempt.stepName)?.attempt ?? 0) + 1,
@@ -679,11 +717,12 @@ async function listOpenWorkflowStepAttempts(backend: OpenWorkflowBackend, workfl
 export async function runOpenWorkflow<TPayload = unknown, TResult = unknown>(
   config: ResolvedWorkflowOptions,
   name: string,
-  payload: TPayload | undefined,
+  payload: unknown,
   definition: WorkflowDefinition<TPayload, TResult>,
   options: WorkflowStartOptions,
   onDispatch?: () => void,
   startAt?: number,
+  fresh = false,
 ): Promise<WorkflowRun<TPayload, TResult>> {
   const runtime = await getOpenWorkflowRuntime(config)
   // SAFETY: Registration preserves this Workflow Definition's payload and result contract in the provider runnable.
@@ -691,7 +730,7 @@ export async function runOpenWorkflow<TPayload = unknown, TResult = unknown>(
   onDispatch?.()
   let firstAcknowledgementUnknown = false
   const handle = await runWorkflowProviderOperation("openworkflow", "run", async () => {
-    const existingId = options.id ? await runtime.findRunId(name, options.id) ?? options.id : undefined
+    const existingId = options.id && !fresh ? await runtime.findRunId(name, options.id) ?? options.id : undefined
     const existing = existingId ? await runtime.backend.getWorkflowRun({ workflowRunId: existingId }) : null
     if (existing?.workflowName === name) return { workflowRun: existing }
     const runOptions = options.id || startAt !== undefined
@@ -713,8 +752,6 @@ export async function runOpenWorkflow<TPayload = unknown, TResult = unknown>(
     return {
       ...serialized,
       metadata: { ...(options.id ? { idempotencyKey: options.id } : {}), workflow: name },
-      // SAFETY: OpenWorkflow stores the payload of this Workflow Definition as the run input.
-      payload: handle.workflowRun.input as TPayload,
     }
   })
 }
@@ -730,9 +767,8 @@ export async function getOpenWorkflowRun<TPayload = unknown, TResult = unknown>(
   return await runWorkflowProviderOperation("openworkflow", "get", async () => {
     const workflowRunId = lookup === "provider-id" ? id : await runtime.findRunId(name, id) ?? id
     const run = await runtime.backend.getWorkflowRun({ workflowRunId })
-    if (!run || run.workflowName !== name) return { id, provider: "openworkflow" as const, status: "unknown" as const }
-    // SAFETY: The caller's Workflow Definition supplies the payload and result types retained by this provider run.
-    const serialized = serializeOpenWorkflowRun(run, name) as WorkflowRun<TPayload, TResult>
+    if (!run || run.workflowName !== name) return { driver: "openworkflow" as const, id, name, status: "unknown" as const }
+    const serialized = serializeOpenWorkflowRun<TResult>(run, name)
     return { ...serialized, steps: toWorkflowRunSteps(await listOpenWorkflowStepAttempts(runtime.backend, run.id)) }
   })
 }
@@ -742,41 +778,46 @@ export async function findOpenWorkflowRuns(config: ResolvedWorkflowOptions, id: 
   return await runWorkflowProviderOperation("openworkflow", "get-run", async () => await runtime.findRuns(id, name))
 }
 
-const openWorkflowRunStatuses: Readonly<Record<WorkflowRunsListStatus, readonly OpenWorkflowRunStatus[]>> = {
-  completed: ["completed", "succeeded"],
-  failed: ["failed"],
-  queued: ["pending"],
-  running: ["running", "sleeping"],
-}
-
-export interface OpenWorkflowRunListing {
-  run: WorkflowRun<unknown, unknown>
-  stepCount: number
-  workflow: string
-}
-
-/** Lists the stored OpenWorkflow runs, newest first, with the number of steps of each run. */
-export async function listOpenWorkflowRuns(config: ResolvedWorkflowOptions, input: { limit: number, status?: WorkflowRunsListStatus, workflow?: string }): Promise<OpenWorkflowRunListing[]> {
-  const runtime = await getOpenWorkflowRuntime(config)
-  return await runWorkflowProviderOperation("openworkflow", "list-runs", async () => {
-    const statuses = input.status ? openWorkflowRunStatuses[input.status] : [undefined]
-    const pages = await Promise.all(statuses.map(async status => await runtime.backend.listWorkflowRuns({
-      limit: input.limit,
-      ...(status ? { status } : {}),
-      ...(input.workflow ? { workflowName: input.workflow } : {}),
-    })))
-    const runs = pages.flatMap(page => page.data)
-      .sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime())
-      .slice(0, input.limit)
-    return await Promise.all(runs.map(async run => ({
-      run: serializeOpenWorkflowRun(run, run.workflowName),
-      stepCount: toWorkflowRunSteps(await listOpenWorkflowStepAttempts(runtime.backend, run.id)).length,
-      workflow: run.workflowName,
-    })))
-  })
-}
-
 const terminalOpenWorkflowStatuses: ReadonlySet<WorkflowRunStatus> = new Set(["cancelled", "completed", "failed"])
+
+const openWorkflowListStatuses: Readonly<Record<NonNullable<WorkflowDriverListOptions["status"]>, OpenWorkflowRunStatus | undefined>> = {
+  cancelled: "canceled",
+  completed: "completed",
+  failed: "failed",
+  paused: undefined,
+  queued: "pending",
+  running: "running",
+  waiting: "running",
+}
+
+function isOpenWorkflowCursor(cursor: string): boolean {
+  try {
+    const parsed: unknown = JSON.parse(Buffer.from(cursor, "base64").toString("utf8"))
+    return typeof parsed === "object" && parsed !== null && "id" in parsed && typeof parsed.id === "string"
+      && "createdAt" in parsed && !Number.isNaN(new Date(String(parsed.createdAt)).getTime())
+  }
+  catch {
+    return false
+  }
+}
+
+export async function listOpenWorkflowRunPage(config: ResolvedWorkflowOptions, name: string, { cursor, limit, status }: WorkflowDriverListOptions): Promise<WorkflowRunList> {
+  const nativeStatus = status === undefined ? undefined : openWorkflowListStatuses[status]
+  if (status !== undefined && nativeStatus === undefined) return { runs: [] }
+  if (cursor !== undefined && !isOpenWorkflowCursor(cursor)) throw workflowErrorDiagnostics.WORKFLOW_LIST_OPTIONS_INVALID({ option: "cursor", value: JSON.stringify(cursor) })
+  const runtime = await getOpenWorkflowRuntime(config)
+  const page = await runWorkflowProviderOperation("openworkflow", "list-runs", async () => await runtime.backend.listWorkflowRuns({
+    ...(cursor === undefined ? {} : { after: cursor }),
+    limit,
+    ...(nativeStatus === undefined ? {} : { status: nativeStatus }),
+    workflowName: name,
+  }))
+  const runs = page.data.map(run => toWorkflowRunSummary(serializeOpenWorkflowRun(run, name)))
+  return {
+    ...(page.pagination.next ? { cursor: page.pagination.next } : {}),
+    runs: status === undefined ? runs : runs.filter(run => run.status === status),
+  }
+}
 
 // doctor-disable-next-line typescript/evidence/no-caller-chosen-result-type -- Workflow handles intentionally retain their definition's payload and result types across provider reads.
 export async function cancelOpenWorkflowRun<TPayload = unknown, TResult = unknown>(
@@ -797,6 +838,51 @@ export async function cancelOpenWorkflowRun<TPayload = unknown, TResult = unknow
     throw error
   }
   return await getOpenWorkflowRun<TPayload, TResult>(config, name, id, lookup)
+}
+
+/**
+ * Sends `event` to the run. OpenWorkflow drops a signal that no step waits for, so an event with no wait goes into the
+ * event inbox of the run, and the next `step.waitForEvent()` takes it. A run that ended returns `WORKFLOW_EVENT_NOT_WAITING`.
+ */
+export async function sendOpenWorkflowEvent(config: ResolvedWorkflowOptions, name: string, id: string, event: WorkflowEvent): Promise<void> {
+  const runtime = await getOpenWorkflowRuntime(config)
+  const accepted = await runWorkflowProviderOperation("openworkflow", "send-event", async () => {
+    const run = await runtime.backend.getWorkflowRun({ workflowRunId: await runtime.findRunId(name, id) ?? id })
+    if (!run || run.workflowName !== name) throw workflowErrorDiagnostics.WORKFLOW_RUN_NOT_FOUND({ run: id })
+    if (terminalOpenWorkflowStatuses.has(normalizeOpenWorkflowStatus(run.status))) return false
+    const data = toOpenWorkflowEventData(event)
+    const send = async () => {
+      const { workflowRunIds } = await runtime.client.sendSignal({ data, signal: openWorkflowEventSignal(run.id, event.type) })
+      return workflowRunIds.includes(run.id)
+    }
+    if (await send()) return true
+    const inbox = runtime.events()
+    const stored = await inbox.put(run.id, event.type, JSON.stringify(data))
+    if (await send()) await inbox.discard(run.id, stored)
+    return true
+  })
+  if (!accepted) throw workflowErrorDiagnostics.WORKFLOW_EVENT_NOT_WAITING({ run: id })
+}
+
+/**
+ * Runs the Workflow again with the stored payload. OpenWorkflow cannot reset a run, so this cancels the run when it
+ * is live and starts a new one. The old run gives its key to a retired key, and the new run takes the ID that the
+ * caller used. So `get()`, `sendEvent()` and `cancel()` with that ID reach the new run, and the old run stays as it ended.
+ */
+export async function restartOpenWorkflowRun(config: ResolvedWorkflowOptions, name: string, id: string): Promise<WorkflowRun> {
+  const current = await cancelOpenWorkflowRun(config, name, id)
+  if (current.status === "unknown") throw workflowErrorDiagnostics.WORKFLOW_RUN_NOT_FOUND({ run: id })
+  const definition = await loadWorkflowDefinition(name)
+  if (!definition) throw createWorkflowError({ code: "WORKFLOW_DEFINITION_NOT_FOUND", details: { name } })
+  const runtime = await getOpenWorkflowRuntime(config)
+  const oldRunId = await runtime.findRunId(name, current.id) ?? current.id
+  const input = await runWorkflowProviderOperation("openworkflow", "restart", async () => {
+    const stored = await runtime.backend.getWorkflowRun({ workflowRunId: oldRunId })
+    if (!stored || stored.workflowName !== name) throw workflowErrorDiagnostics.WORKFLOW_RUN_NOT_FOUND({ run: id })
+    await runtime.retireRunKey(name, oldRunId, `${current.id}~restarted:${oldRunId}`)
+    return stored.input
+  })
+  return await runOpenWorkflow(config, name, input, definition, { id: current.id }, undefined, undefined, true)
 }
 
 export async function resetOpenWorkflowRuntime(): Promise<void> {

@@ -87,6 +87,7 @@
     "@vercel/functions": "catalog:vercel",
     "@vite-hub/internal": "workspace:*",
     "fast-check": "catalog:tooling",
+    "miniflare": "4.20260730.0",
     "publint": "catalog:tooling",
     "typescript": "catalog:tooling",
     "vite": "catalog:vite",

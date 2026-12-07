@@ -35,6 +35,10 @@ function unsupportedHook(): Error {
  * `config.nitro` once, so hold its hooks regardless of whether the app supplies Nitro before or after ViteHub, or uses
  * the included Nitro. The second plugin replays only the hooks selected by Vite.
  */
+export function isNitroOrderPlugin(plugin: Plugin): boolean {
+  return plugin.name === marker || plugin.name === `${marker}/run`
+}
+
 export function nitroOrderPlugins(): Plugin[] {
   let held: Held[] = []
   let early: Plugin[] = []

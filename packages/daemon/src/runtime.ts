@@ -1,7 +1,7 @@
 import { Buffer } from "node:buffer"
 
 import { createMemoryLeaseStore, getInstanceId, parseDuration } from "@vite-hub/runtime"
-import { onShutdown } from "@vite-hub/runtime/internal/shutdown"
+import { onShutdown, runShutdownDrains } from "@vite-hub/runtime/internal/shutdown"
 
 import { daemonErrors } from "./errors.ts"
 import { defaultDaemonShutdownTimeout } from "./index.ts"
@@ -69,8 +69,11 @@ export interface DaemonHostOptions {
 export interface DaemonHost {
   name: string
   definition: DaemonDefinition
-  store: DaemonStore
+  /** Reads the stored record of the Daemon. */
+  read(): Promise<DaemonRecord | undefined>
   heartbeatMs: number
+  /** Whether a stop aborts `signal`, runs `onStop`, and waits for `shutdownTimeout`. `false` on Cloudflare. */
+  gracefulStop: boolean
   role(): DaemonRole
   /** The server that holds the Daemon, when this server knows it. */
   holder(): string | undefined
@@ -291,9 +294,10 @@ export function startDaemonHost(options: DaemonHostOptions): DaemonHost {
   return {
     name,
     definition,
-    store,
+    read: () => store.read(name),
     owner,
     heartbeatMs: timing.heartbeatMs,
+    gracefulStop: true,
     role: () => !enabled ? "off" : loop?.current() ? "holder" : "standby",
     holder: () => loop?.holder(),
     restart,
@@ -323,6 +327,11 @@ export function installedDaemons(): ReadonlyMap<string, DaemonHost> {
   return registry()
 }
 
+/** Adds a host that the `daemon.*` operations of this server read and restart. */
+export function installDaemonHost(host: DaemonHost): void {
+  registry().set(host.name, host)
+}
+
 export interface StartDaemonsOptions {
   daemons: Record<string, DaemonDefinition>
   /**
@@ -330,6 +339,8 @@ export interface StartDaemonsOptions {
    * and the files of `.vitehub/data/daemons/`, so run one server.
    */
   database?: () => { store: DaemonStore, leases: LeaseStore }
+  /** Whether this server runs the Daemon. Default: `DAEMONS` is not `false`. */
+  enabled?: (name: string) => boolean
   timing?: Partial<DaemonTiming>
 }
 
@@ -347,10 +358,10 @@ export function startDaemons(app: ShutdownApp, options: StartDaemonsOptions): Da
   }
   const store = shared?.store ?? createFileDaemonStore()
   const leases = shared?.leases ?? createMemoryLeaseStore()
-  const enabled = daemonsEnabled()
+  const enabled = options.enabled ?? (() => daemonsEnabled())
   const hosts = Object.entries(options.daemons).map(([name, definition]) => {
     const previousHostStopped = registry().get(name)?.stop()
-    const host = startDaemonHost({ name, definition, store, leases, enabled, timing: options.timing, after: previousHostStopped })
+    const host = startDaemonHost({ name, definition, store, leases, enabled: enabled(name), timing: options.timing, after: previousHostStopped })
     registry().set(name, host)
     return host
   })
@@ -359,6 +370,25 @@ export function startDaemons(app: ShutdownApp, options: StartDaemonsOptions): Da
     await Promise.all(hosts.map(host => host.stop()))
     for (const host of hosts) if (registry().get(host.name) === host) registry().delete(host.name)
   }, undefined, { timeoutMs: timeoutMs + 5_000 })
+  return hosts
+}
+
+/**
+ * Starts the Daemons of a Vercel build. The server Function runs none of them and answers `daemon.*` operations from the
+ * Database. The container of a Vercel Daemon runs the same server code with `VITEHUB_DAEMON=<name>`: it runs that Daemon
+ * and stays on until SIGTERM, when it runs the shutdown drains of the app and exits.
+ */
+export function startVercelDaemons(app: ShutdownApp, options: Omit<StartDaemonsOptions, "enabled">): DaemonHost[] {
+  const only = process.env.VITEHUB_DAEMON
+  const hosts = startDaemons(app, { ...options, enabled: name => name === only })
+  if (!only) return hosts
+  const keepAlive = setInterval(() => {}, 2 ** 31 - 1)
+  const stop = () => void runShutdownDrains(app).finally(() => {
+    clearInterval(keepAlive)
+    process.exit(0)
+  })
+  process.once("SIGTERM", stop)
+  process.once("SIGINT", stop)
   return hosts
 }
 
@@ -373,7 +403,7 @@ export interface DaemonInfo {
   restarts: number
   lastError?: { message: string, at: string }
   state?: unknown
-  /** Whether a stop runs `onStop` and waits for `shutdownTimeout`. Always `true` on Node. */
+  /** Whether a stop runs `onStop` and waits for `shutdownTimeout`. `true` on Node, `false` on Cloudflare. */
   gracefulStop: boolean
   shutdownTimeout: string
   memory?: string
@@ -395,7 +425,7 @@ function toInfo(host: DaemonHost, record: DaemonRecord | undefined): DaemonInfo 
     restarts: record?.restarts ?? 0,
     lastError: record?.lastError ? { message: record.lastError.message, at: new Date(record.lastError.at).toISOString() } : undefined,
     state: record?.state === undefined ? undefined : JSON.parse(record.state),
-    gracefulStop: true,
+    gracefulStop: host.gracefulStop,
     shutdownTimeout: host.definition.shutdownTimeout ?? defaultDaemonShutdownTimeout,
     memory: host.definition.memory,
     server: { id: host.owner, role: host.role() },
@@ -411,7 +441,7 @@ function hostOf(name: string): DaemonHost {
 /** Every Daemon of this server, without its state. */
 export async function listDaemons(): Promise<Omit<DaemonInfo, "state">[]> {
   return await Promise.all([...registry().values()].map(async (host) => {
-    const { state: _state, ...info } = toInfo(host, await host.store.read(host.name))
+    const { state: _state, ...info } = toInfo(host, await host.read())
     return info
   }))
 }
@@ -419,7 +449,7 @@ export async function listDaemons(): Promise<Omit<DaemonInfo, "state">[]> {
 /** One Daemon with its state. Throws `DAEMON_NOT_FOUND`. */
 export async function getDaemon(name: string): Promise<DaemonInfo> {
   const host = hostOf(name)
-  return toInfo(host, await host.store.read(name))
+  return toInfo(host, await host.read())
 }
 
 /** Restarts a Daemon: now when this server holds it, else at the next heartbeat of the holder. */
