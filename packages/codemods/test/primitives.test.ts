@@ -26,15 +26,19 @@ async function createApp(files: Record<string, string>) {
 }
 
 const workflow = [
-  "import { defineWorkflow, startWorkflow } from \"vite-hub/workflow\"",
-  "export default defineWorkflow({",
-  "  async handler(event, step) {",
-  "    await step.sleep(\"cool down\", 1000)",
-  "    await step.sleep('later', 90000)",
-  "    await step.sleep(\"fine\", \"1s\")",
-  "    await step.sleep(\"dynamic\", event.payload.ms)",
-  "    await step.do(\"send\", { timeout: 30000 }, async () => 1)",
-  "    await step.waitForEvent(\"approval\", { timeout: 5000 })",
+  "import { defineWorkflow as define, startWorkflow } from \"vite-hub/workflow\"",
+  "export const wait = (step) => step.sleep(\"local\", 1000)",
+  "export const ignore = (define) => define({ run(event, step) { step.sleep(\"other\", 1000) } })",
+  "export default define({",
+  "  handler: oldHandler,",
+  "  async run(event, workflowStep) {",
+  "    await workflowStep.sleep(\"cool down\", 1000)",
+  "    await workflowStep.sleep('later', 90000)",
+  "    await workflowStep.sleep(\"fine\", \"1s\")",
+  "    await workflowStep.sleep(\"dynamic\", event.payload.ms)",
+  "    await workflowStep.do(\"send\", { timeout: 30000 }, async () => 1)",
+  "    await workflowStep.waitForEvent(\"approval\", { timeout: 5000 })",
+  "    const unrelated = (workflowStep) => workflowStep.sleep(\"shadow\", 1000)",
   "  },",
   "})",
   "",
@@ -45,9 +49,12 @@ describe("primitives", () => {
     const cwd = await createApp({ "server/workflows/a/index.ts": workflow, "server/other.ts": "export const wait = (step: { sleep: (a: string, b: number) => void }) => step.sleep(\"x\", 1000)\n" })
     const run = await runCodemod("primitives", { cwd, dryRun: true })
     const edit = run.result.edits.find(entry => entry.path === "server/workflows/a/index.ts")
-    expect(edit?.after).toContain("step.sleep(\"cool down\", \"1s\")")
-    expect(edit?.after).toContain("step.sleep('later', \"90s\")")
-    expect(edit?.after).toContain("step.sleep(\"dynamic\", event.payload.ms)")
+    expect(edit?.after).toContain("workflowStep.sleep(\"cool down\", \"1s\")")
+    expect(edit?.after).toContain("workflowStep.sleep('later', \"90s\")")
+    expect(edit?.after).toContain("workflowStep.sleep(\"dynamic\", event.payload.ms)")
+    expect(edit?.after).toContain("step.sleep(\"local\", 1000)")
+    expect(edit?.after).toContain("step.sleep(\"other\", 1000)")
+    expect(edit?.after).toContain("workflowStep.sleep(\"shadow\", 1000)")
     expect(edit?.after).toContain("{ timeout: \"30s\" }")
     expect(edit?.after).toContain("{ timeout: \"5s\" }")
     expect(run.result.edits).toHaveLength(1)
@@ -67,7 +74,12 @@ describe("primitives", () => {
         "import { useWorkflow } from \"vite-hub/workflow\"",
         "export const list = async () => {",
         "  const [error, page] = await useWorkflow(\"a\").list()",
+        "  const unrelated = (page) => page.runs",
         "  return page?.runs",
+        "}",
+        "export const local = async (useWorkflow) => {",
+        "  const [error, page] = await useWorkflow(\"a\").list()",
+        "  return page.runs",
         "}",
         "export const read = async (id: string) => {",
         "  const [error, run] = await useWorkflow(\"a\").get(id)",

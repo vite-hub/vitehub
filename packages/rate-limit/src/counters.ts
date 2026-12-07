@@ -38,7 +38,7 @@ export type RateLimitResetInspection =
   | (RateLimitCounterTarget & { scope: RateLimitCounterScope, status: "reset" })
   | (RateLimitCounterTarget & { reason: string, status: "unavailable" | "unsupported" })
 
-const cloudflareRateLimitCounterUnsupportedReason = "The Cloudflare Rate Limiting binding exposes only limit(), which consumes a token. It cannot read or reset a counter."
+const cloudflareRateLimitCounterUnsupportedReason = "The Cloudflare Rate Limiting binding exposes only limit(), which consumes a token. It cannot read or reset a counter. It checks a local cached count and shares updates asynchronously within each location."
 
 const unusedReason = "No request used this Rate Limit in this process since it started, so no counter exists."
 const unusedKVReason = "No request used this Rate Limit in this process since it started, so this process does not know its window. Other processes can still have a counter."

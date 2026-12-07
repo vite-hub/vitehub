@@ -627,7 +627,7 @@ export const noRemovedApis: DoctorRule = createRule({
       CallExpression(node) {
         const options = callArguments(node)[0]
         if (checkRemovedCall(ctx, r, node)) return
-        checkNumberDurations(ctx, importsModule, node)
+        checkNumberDurations(ctx, r, importsModule, node)
         const reference = r.callee(node)
         if (reference && reference.path.length === 0) checkOptions(ctx, reference.module, reference.name, options)
         if (calls(r, node, ["workflow"], "defineWorkflow")) {
