@@ -1,15 +1,16 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
 
+import { defineCapabilityConformance } from "../../../internal/test-utils/conformance.ts"
 import { definitions } from "./definitions.ts"
 import type { WorkflowStartOptions } from "../../src/index.ts"
-import type { ConformanceHandle, ConformanceHost, ConformanceRun, ConformanceStatus } from "./host.ts"
+import type { ConformanceHandle, ConformanceHost, ConformanceResult, ConformanceRun, ConformanceStatus } from "./host.ts"
 import { probe, resetProbe } from "./probe.ts"
 
 const TEST_TIMEOUT = 30_000
 const WAIT_MS = 20_000
 
 export function defineConformanceSuite(host: ConformanceHost): void {
-  const { capabilities } = host
+  const { behavior, capabilities } = host
   const done: ConformanceStatus[] = ["completed", "failed", "cancelled"]
 
   async function started(handle: ConformanceHandle, payload: unknown = {}, options?: WorkflowStartOptions): Promise<ConformanceRun> {
@@ -34,6 +35,15 @@ export function defineConformanceSuite(host: ConformanceHost): void {
     }
   }
 
+  async function onLongRun(call: (handle: ConformanceHandle, id: string) => Promise<ConformanceResult<unknown>>, options?: WorkflowStartOptions): Promise<ConformanceResult<unknown>> {
+    const handle = host.workflow("longSleeper")
+    const [startError, run] = await handle.start({}, options)
+    if (!run) return [startError, undefined]
+    const result = await call(handle, run.id)
+    await handle.cancel(run.id)
+    return result
+  }
+
   async function advance(ms: number): Promise<void> {
     await host.clock?.advance(ms)
   }
@@ -50,15 +60,30 @@ export function defineConformanceSuite(host: ConformanceHost): void {
       await host.resetProbe?.()
     })
 
+    defineCapabilityConformance({
+      capabilities,
+      facts: ["backoffs", "concurrency", "durable", "retryMaxDelay"],
+      operations: {
+        cancel: async () => await onLongRun(async (handle, id) => await handle.cancel(id)),
+        customId: async () => await onLongRun(async () => [undefined, undefined], { id: `conformance-flag-${Date.now().toString(36)}` }),
+        delay: async () => await onLongRun(async () => [undefined, undefined], { delay: "1 hour" }),
+        list: async () => await host.workflow("counted").list(),
+        pause: async () => await onLongRun(async (handle, id) => await handle.pause(id)),
+        restart: async () => await onLongRun(async (handle, id) => await handle.restart(id)),
+        resume: async () => await onLongRun(async (handle, id) => await handle.resume(id)),
+        sendEvent: async () => await onLongRun(async (handle, id) => await handle.sendEvent(id, { type: "flag" })),
+        startBatch: async () => {
+          const [error, batch] = await host.workflow("longSleeper").startBatch([{ payload: {} }])
+          for (const created of batch?.created ?? []) await host.workflow("longSleeper").cancel(created.id)
+          return [error, batch]
+        },
+      },
+      primitive: "WORKFLOW",
+    })
+
     describe("handle", () => {
       it("reports the capabilities of the host", () => {
-        const handle = host.workflow("memo")
-        expect(handle.capabilities).toMatchObject({
-          pause: capabilities.pause,
-          restart: capabilities.restart,
-          customId: capabilities.customId,
-          concurrency: capabilities.concurrency,
-        })
+        expect(host.workflow("memo").capabilities).toEqual(capabilities)
       })
 
       it("returns status unknown for an id that never ran", async () => {
@@ -77,7 +102,7 @@ export function defineConformanceSuite(host: ConformanceHost): void {
       it("reports name and message of a failed run", async () => {
         const run = await finish("failing")
         expect(run.status).toBe("failed")
-        if (capabilities.nonRetryableMessage === false) expect(run.error?.message).toBeTruthy()
+        if (behavior.nonRetryableMessage === false) expect(run.error?.message).toBeTruthy()
         else expect(run.error).toMatchObject({ name: "NonRetryableError", message: "exploded" })
         expect(run.result).toBeUndefined()
       })
@@ -88,7 +113,7 @@ export function defineConformanceSuite(host: ConformanceHost): void {
         const run = await finish("memo")
         expect(run).toMatchObject({ status: "completed", result: { a: "A", b: "B" } })
         expect(probe.stepRuns).toEqual({ a: 1, b: 1 })
-        if (capabilities.observeRunBody !== false) expect(probe.runStarts.memo).toBeGreaterThanOrEqual(1)
+        if (behavior.observeRunBody !== false) expect(probe.runStarts.memo).toBeGreaterThanOrEqual(1)
       }, TEST_TIMEOUT)
 
       it("keeps each step of a loop that reuses one name", async () => {
@@ -128,7 +153,7 @@ export function defineConformanceSuite(host: ConformanceHost): void {
         expect(probe.attempts.always).toEqual([1, 2])
       }, TEST_TIMEOUT)
 
-      it.each(["timeout", "timeoutShort", "timeoutMilliseconds"])("aborts the signal of a step at the timeout (%s)", async (name) => {
+      it.each(["timeout", "timeoutShort"])("aborts the signal of a step at the timeout (%s)", async (name) => {
         const run = await finish(name)
         expect(run.status).toBe("failed")
         expect(probe.aborted).toEqual(["slow"])
@@ -139,16 +164,28 @@ export function defineConformanceSuite(host: ConformanceHost): void {
         expect(run).toMatchObject({ status: "completed", result: { at: "2027-01-01T00:00:00.000Z", type: "string" } })
       }, TEST_TIMEOUT)
 
-      it("reads short duration strings and milliseconds in sleep, waitForEvent and retries", async () => {
+      it("reads short duration strings in sleep, waitForEvent and retries", async () => {
         const run = await finish("durations")
         expect(run).toMatchObject({ status: "completed", result: { attempts: 2, waits: [null, null] } })
         expect(probe.attempts.retried).toEqual([1, 2])
       }, TEST_TIMEOUT)
 
+      it("caps the retry wait with maxDelay, or reports it as unsupported", async () => {
+        const run = await finish("retryCapped")
+        if (capabilities.retryMaxDelay) {
+          expect(run).toMatchObject({ status: "completed", result: 3 })
+          expect(probe.attempts.capped).toEqual([1, 2, 3])
+          return
+        }
+        expect(run.status).toBe("failed")
+        expect(run.error?.message).toContain("retryMaxDelay")
+        expect(probe.attempts.capped).toBeUndefined()
+      }, TEST_TIMEOUT)
+
       it("fails the run at once on NonRetryableError", async () => {
         const run = await finish("nonRetryable")
         expect(run.status).toBe("failed")
-        if (capabilities.nonRetryableMessage === false) expect(run.error?.message).toBeTruthy()
+        if (behavior.nonRetryableMessage === false) expect(run.error?.message).toBeTruthy()
         else expect(run.error).toMatchObject({ name: "NonRetryableError", message: "do not retry me" })
         expect(probe.attempts.fatal).toEqual([1])
       }, TEST_TIMEOUT)
@@ -158,7 +195,7 @@ export function defineConformanceSuite(host: ConformanceHost): void {
       it("waits in step.sleep and then completes", async () => {
         const handle = host.workflow("sleeper")
         const run = await started(handle)
-        if (capabilities.observeWaiting) {
+        if (behavior.observeWaiting) {
           const waiting = await host.waitFor("sleeper", run.id, ["waiting", ...done], WAIT_MS)
           expect(waiting.status).toBe("waiting")
         }
@@ -170,7 +207,7 @@ export function defineConformanceSuite(host: ConformanceHost): void {
       it("waits in step.sleepUntil and then completes", async () => {
         const handle = host.workflow("sleepUntiler")
         const run = await started(handle, { at: Date.now() + 1500 })
-        if (capabilities.observeWaiting) {
+        if (behavior.observeWaiting) {
           const waiting = await host.waitFor("sleepUntiler", run.id, ["waiting", ...done], WAIT_MS)
           expect(waiting.status).toBe("waiting")
         }
@@ -307,15 +344,15 @@ export function defineConformanceSuite(host: ConformanceHost): void {
         const second = await finish("counted")
         const [error, page] = await handle.list({ limit: 1 })
         expect(error).toBeUndefined()
-        expect(page?.runs).toEqual([expect.objectContaining({ id: second.id, status: "completed" })])
+        expect(page?.items).toEqual([expect.objectContaining({ id: second.id, status: "completed" })])
         expect(typeof page?.cursor).toBe("string")
-        const [nextError, next] = await handle.list({ cursor: page?.cursor, limit: 1 })
+        const [nextError, next] = await handle.list({ cursor: page?.cursor ?? undefined, limit: 1 })
         expect(nextError).toBeUndefined()
-        expect(next?.runs[0]?.id).toBe(first.id)
+        expect(next?.items[0]?.id).toBe(first.id)
         const [, completed] = await handle.list({ limit: 100, status: "completed" })
-        expect(completed?.runs.map(run => run.id)).toEqual(expect.arrayContaining([first.id, second.id]))
+        expect(completed?.items.map(run => run.id)).toEqual(expect.arrayContaining([first.id, second.id]))
         const [, failed] = await handle.list({ status: "failed" })
-        expect(failed?.runs.map(run => run.id)).not.toContain(first.id)
+        expect(failed?.items.map(run => run.id)).not.toContain(first.id)
       }, TEST_TIMEOUT)
 
       it.runIf(capabilities.list && capabilities.customId)("lists a run by the id that start() set", async () => {
@@ -323,10 +360,10 @@ export function defineConformanceSuite(host: ConformanceHost): void {
         await finish("counted", {}, { id })
         const [error, page] = await host.workflow("counted").list({ limit: 5 })
         expect(error).toBeUndefined()
-        expect(page?.runs.map(run => run.id)).toContain(id)
+        expect(page?.items.map(run => run.id)).toContain(id)
       }, TEST_TIMEOUT)
 
-      it.runIf(capabilities.list && capabilities.validatesCursor)("rejects a cursor that the host did not issue", async () => {
+      it.runIf(capabilities.list && behavior.validatesCursor)("rejects a cursor that the host did not issue", async () => {
         const [error] = await host.workflow("memo").list({ cursor: "not-a-cursor" })
         expect(error?.code).toBe("WORKFLOW_LIST_OPTIONS_INVALID")
       })
@@ -368,7 +405,7 @@ export function defineConformanceSuite(host: ConformanceHost): void {
         const id = `conformance-${Date.now().toString(36)}`
         const [error, run] = await handle.start({}, { id })
         if (!capabilities.customId) {
-          expect(error?.code).toBe("WORKFLOW_RUN_ID_UNSUPPORTED")
+          expect(error?.code).toBe("WORKFLOW_OPERATION_UNSUPPORTED")
           return
         }
         expect(error).toBeUndefined()
@@ -381,11 +418,18 @@ export function defineConformanceSuite(host: ConformanceHost): void {
         expect(probe.stepRuns.count).toBe(1)
       }, TEST_TIMEOUT)
 
-      it.each(["1 second", "1s", 1000] as const)("delays the start by %j", async (delay) => {
+      it("rejects a number as the delay", async () => {
+        const [error, run] = await host.workflow("counted").start({}, { delay: 1000 as never })
+        expect(run).toBeUndefined()
+        expect(error?.code).toBe("RUNTIME_DURATION_INVALID")
+        expect(probe.stepRuns.count).toBeUndefined()
+      })
+
+      it.each(["1 second", "1s"] as const)("delays the start by %j", async (delay) => {
         const handle = host.workflow("counted")
         const before = Date.now()
         const run = await started(handle, {}, { delay })
-        if (capabilities.observeQueued) {
+        if (behavior.observeQueued) {
           const [, queued] = await handle.get(run.id)
           expect(queued?.status).toBe("queued")
           expect(probe.stepRuns.count).toBeUndefined()

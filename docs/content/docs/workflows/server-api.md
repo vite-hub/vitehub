@@ -29,7 +29,7 @@ Each method returns `[error, data]`. A known failure, such as an invalid payload
 | `start(payload, { id?, delay? })` | The run |
 | `startBatch([{ payload, id?, delay? }])` | `{ created, errors }` |
 | `get(id)` | The run |
-| `list({ status?, limit?, cursor? })` | `{ runs, cursor? }` |
+| `list({ status?, limit?, cursor? })` | `{ items, cursor }`. `cursor` is `null` on the last page. |
 | `cancel(id)` | The run |
 | `pause(id)` | The run |
 | `resume(id)` | The run |
@@ -53,7 +53,7 @@ On Vercel, a custom id reserves the run for 30 days after it starts, or until th
 
 ### Start later
 
-`delay` is a [duration](/docs/workflows/sleep-and-events#durations), such as `'30 minutes'`, or a `Date`. A `Date` in the past starts the run now. An invalid delay returns `WORKFLOW_START_DELAY_INVALID`.
+`delay` is a [duration](/docs/workflows/sleep-and-events#durations), such as `'30 minutes'`, or a `Date`. A `Date` in the past starts the run now. A delay that is not a duration returns `RUNTIME_DURATION_INVALID`. A `Date` that the host cannot hold returns `RUNTIME_DELAY_INVALID`.
 
 ### Start after the response
 
@@ -142,7 +142,7 @@ export default defineEventHandler(async (event) => {
 
 - `status` keeps only the runs with that status. On Vercel and OpenWorkflow, the filter runs after the host returns a page. So a page can have fewer runs than `limit`, or none, while `cursor` is set.
 - `limit` is a whole number from 1 to 100. The default is 20.
-- `cursor` is the `cursor` of the previous page. The last page has no `cursor`. Keep paging until `cursor` is null.
+- `cursor` is the `cursor` of the previous page. The last page has `cursor: null`. Keep paging until `cursor` is null.
 
 An invalid option returns `WORKFLOW_LIST_OPTIONS_INVALID`. Cloudflare cannot list runs, so `list()` returns `WORKFLOW_OPERATION_UNSUPPORTED` there.
 
@@ -181,8 +181,9 @@ export default defineEventHandler(async (event) => {
 | `delay` | `start({ delay })` starts the run later. |
 | `concurrency` | The host keeps the `concurrency` limit. |
 | `backoffs` | The `retries.backoff` kinds that the host runs. |
+| `retryMaxDelay` | The host keeps `retries.maxDelay`. |
 
-A method that the host cannot run returns `WORKFLOW_OPERATION_UNSUPPORTED`. [Hosts](/docs/workflows/hosts#capabilities) has the value of each capability per host.
+A method that the host cannot run returns `WORKFLOW_OPERATION_UNSUPPORTED`. `error.data` has the `driver`, the `operation`, and the `reason`. [Hosts](/docs/workflows/hosts#capabilities) has the value of each capability per host.
 
 ## CLI
 

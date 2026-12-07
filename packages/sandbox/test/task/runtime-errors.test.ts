@@ -35,9 +35,9 @@ function createSession() {
       exists: async (path: string) => files.has(path),
       list: async () => [],
       mkdir: async () => {},
-      read: async (path: string) => files.get(path) ?? null,
-      write: async (path: string, value: Uint8Array) => { files.set(path, value) },
-      remove: async (path: string) => {
+      readFile: async (path: string) => files.get(path) ?? null,
+      writeFile: async (path: string, value: Uint8Array) => { files.set(path, value) },
+      rm: async (path: string) => {
         for (const key of files.keys()) {
           if (key === path || key.startsWith(`${path}/`)) files.delete(key)
         }
@@ -47,7 +47,7 @@ function createSession() {
     exec: vi.fn(async (command: string, args: readonly string[] = [], options?: SandboxExecOptions) => {
       if (command === "rm") {
         const result = await cleanup()
-        if (result.ok && result.code === 0) await session.files.remove(args.at(-1)!)
+        if (result.ok && result.code === 0) await session.files.rm(args.at(-1)!)
         return result
       }
       expect(command).toBe("node")
@@ -147,7 +147,7 @@ describe("Sandbox Task error preservation", () => {
   it("retries staging when its transient cause survives a cleanup failure", async () => {
     vi.useFakeTimers()
     const { session, execute, cleanup } = createSession()
-    session.files.write = vi.fn(session.files.write).mockRejectedValueOnce(new Error("Staging failed.", { cause: new Error("container is starting") }))
+    session.files.writeFile = vi.fn(session.files.writeFile).mockRejectedValueOnce(new Error("Staging failed.", { cause: new Error("container is starting") }))
     cleanup.mockRejectedValueOnce(new Error("private cleanup failure"))
 
     const result = runSandboxTaskRuntime("example")
@@ -162,7 +162,7 @@ describe("Sandbox Task error preservation", () => {
   it("does not retry a permanent staging failure because cleanup looks transient", async () => {
     vi.useFakeTimers()
     const { session, execute, cleanup } = createSession()
-    session.files.write = vi.fn(session.files.write).mockRejectedValue(new Error("Staging failed."))
+    session.files.writeFile = vi.fn(session.files.writeFile).mockRejectedValue(new Error("Staging failed."))
     cleanup.mockRejectedValue(new Error("container is starting"))
 
     const result = runSandboxTaskRuntime("example")
@@ -397,7 +397,7 @@ describe("Sandbox Task incomplete output recovery", () => {
     vi.useFakeTimers()
     const partial = '{"ok":false,"error":{"stack":"TOKEN=private-token /app/crash.ts'
     const { session, files } = createSession()
-    const read = vi.spyOn(session.files, "read")
+    const read = vi.spyOn(session.files, "readFile")
     const exec = session.exec.getMockImplementation()!
     session.exec.mockImplementation(async (command, args, options) => {
       const result = await exec(command, args, options)

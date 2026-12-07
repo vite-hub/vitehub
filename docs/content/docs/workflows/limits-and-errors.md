@@ -12,11 +12,10 @@ The methods of `useWorkflow()` return these codes as `error.code` in `[error, da
 
 - `WORKFLOW_PAYLOAD_INVALID`: The `schema` rejected the payload. `error.data.issues` lists each `path` and `message`.
 - `WORKFLOW_RUN_ID_INVALID`: The run id breaks the [id rule](/docs/workflows/server-api#set-the-run-id).
-- `WORKFLOW_RUN_ID_UNSUPPORTED`: The host cannot set the run id.
-- `WORKFLOW_START_DELAY_INVALID`: The `delay` of `start()` is not a duration or a valid `Date`.
-- `RUNTIME_DURATION_INVALID`: A duration option is not a [duration](/docs/workflows/sleep-and-events#durations).
+- `RUNTIME_DURATION_INVALID`: A duration option is not a [duration](/docs/workflows/sleep-and-events#durations). A number is not one.
+- `RUNTIME_DELAY_INVALID`: The `delay` of `start()` is a `Date` that the host cannot hold.
 - `WORKFLOW_LIST_OPTIONS_INVALID`: `list()` got a `limit` outside 1 to 100, an unknown `status`, or a bad `cursor`.
-- `WORKFLOW_OPERATION_UNSUPPORTED`: The host cannot run the method. Check [`capabilities`](/docs/workflows/server-api#check-capabilities) first.
+- `WORKFLOW_OPERATION_UNSUPPORTED`: The host cannot run the method, set the run id, or start later. `error.data` has `driver`, `operation`, and `reason`. Check [`capabilities`](/docs/workflows/server-api#check-capabilities) first.
 - `WORKFLOW_EVENT_NOT_WAITING`: `sendEvent()` went to a run that already ended.
 - `WORKFLOW_RUN_NOT_FOUND`: The host has no run with that id.
 - `WORKFLOW_PROVIDER_OPERATION_FAILED`: The host failed the call. See [Host failures](#host-failures).
@@ -41,6 +40,7 @@ export default defineEventHandler(async (event) => {
 
 | Field | Value |
 | --- | --- |
+| `driver` | The driver that failed the call, for example `cloudflare`. |
 | `operation` | The call, for example `create`. |
 | `status` | The HTTP status of the host, when it sent one. |
 | `reason` | The error name and the first line of its message, at most 200 characters, without URLs, file paths, or credentials. |
@@ -55,7 +55,8 @@ A run that fails has `error: { message, name?, code? }` in `get()`. It is safe t
 - `WORKFLOW_STEP_TIMEOUT`: An attempt ran longer than the step `timeout`. The step retries.
 - `WORKFLOW_SLEEP_DURATION_INVALID`: `step.sleep()`, `step.sleepUntil()`, or a `waitForEvent()` timeout got an invalid value.
 - `WORKFLOW_STEP_INVALID`: `step.do()` has no name or no function.
-- `WORKFLOW_STEP_OPTIONS_INVALID`: The options of `step.do()` have a wrong value or an unknown key.
+- `WORKFLOW_STEP_OPTIONS_INVALID`: The options of `step.do()` have an unknown key or a `timeout` of 0.
+- `RUNTIME_RETRIES_INVALID`: `retries` has an unknown key, a `limit` that is not a whole number of 0 or more, or an unknown `backoff`.
 
 A `NonRetryableError` fails the run at once. Any other error retries the step until `retries.limit`.
 
@@ -262,3 +263,27 @@ Durations have no month or year unit now, because their length changes. Use a `D
 -await startWorkflow('renewal', payload, { delay: '1 year' })
 +await useWorkflow('renewal').start(payload, { delay: new Date('2027-12-06T09:00:00Z') })
 ```
+
+### Number durations
+
+A duration is a string now. A number fails with `RUNTIME_DURATION_INVALID`, and the fix shows the string form.
+
+```diff [server/workflows/report.ts]
+-await step.sleep('wait', 1500)
+-await step.do('send', { timeout: 30000, retries: { delay: 5000 } }, send)
++await step.sleep('wait', '1500ms')
++await step.do('send', { timeout: '30s', retries: { delay: '5s' } }, send)
+```
+
+The `delay` of `start()` follows the same rule. `WORKFLOW_START_DELAY_INVALID` is gone. `start()` returns `RUNTIME_DURATION_INVALID` for a value that is not a duration, and `RUNTIME_DELAY_INVALID` for a `Date` that the host cannot hold.
+
+### `list()` pages and error data
+
+`list()` returns `{ items, cursor }`. The last page has `cursor: null`.
+
+```diff [server/api/runs.get.ts]
+-const [error, { runs, cursor }] = await useWorkflow('report').list()
++const [error, { items, cursor }] = await useWorkflow('report').list()
+```
+
+`error.data.provider` of `WORKFLOW_PROVIDER_OPERATION_FAILED` is now `error.data.driver`. `WORKFLOW_RUN_ID_UNSUPPORTED` is now `WORKFLOW_OPERATION_UNSUPPORTED` with `error.data.operation` set to `customId`.

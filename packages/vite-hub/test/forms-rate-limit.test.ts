@@ -88,4 +88,14 @@ describe("the generated Forms route", () => {
     expect(await handler({ host: "node", kv: true })).not.toContain("checkRateLimit")
     expect(await handler({ host: "node", rateLimit: true })).not.toContain("checkRateLimit")
   })
+
+  it("counts in the Database on every host that has one, such as Cloudflare Workers", async () => {
+    for (const host of ["cloudflare", "node", "vercel"] as const) {
+      const generated = await handler({ host, database: true })
+      expect(generated).toContain("import { useDatabaseRateLimit } from \"vite-hub/database\"")
+      expect(generated).toContain("rateLimit: useDatabaseRateLimit(),")
+    }
+    expect(await handler({ host: "node", database: true, kv: true, rateLimit: true })).not.toContain("useDatabaseRateLimit")
+    expect(await handler({ host: "node", database: false })).not.toContain("useDatabaseRateLimit")
+  })
 })

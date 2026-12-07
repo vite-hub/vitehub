@@ -1,5 +1,5 @@
 import { docsCollection } from "@vite-hub/docs"
-import cms from "vite-hub/cms"
+import { cmsContentAuthorize } from "vite-hub/cms/access"
 import { defineContent, image, optional } from "vite-hub/content"
 import { documents } from "vite-hub/content/collections"
 import { z } from "zod"
@@ -7,7 +7,8 @@ import { z } from "zod"
 const semver = z.string().regex(/^\d+\.\d+\.\d+$/, "Use a version such as 1.4.0.")
 
 export default defineContent({
-  extends: [cms, { roles: true, database: "content" }],
+  store: { database: "content" },
+  authorize: cmsContentAuthorize,
   collections: {
     docs: docsCollection(),
     blog: documents({

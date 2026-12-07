@@ -1,26 +1,16 @@
-import { workflowErrorDiagnostics } from "../error-diagnostics.ts"
-import { parseWorkflowDuration } from "./duration.ts"
+import { parseDelay } from "@vite-hub/runtime/duration"
 
 import type { WorkflowStartDelay } from "../types.ts"
 
-const maximumTime = 8_640_000_000_000_000
-
-function isDate(value: unknown): value is Date {
-  return Object.prototype.toString.call(value) === "[object Date]"
-}
-
 /**
  * The time in milliseconds when a delayed run starts, or `undefined` when the run starts now. A `Date` in the past
- * starts now. A duration that is not valid, such as `"soon"` or `-1`, throws `RUNTIME_DURATION_INVALID`. An invalid `Date`, or
- * a time that a `Date` cannot hold, throws `WORKFLOW_START_DELAY_INVALID`.
+ * starts now. A duration that is not valid, such as `"soon"` or `60`, throws `RUNTIME_DURATION_INVALID`. An invalid
+ * `Date`, or a time that a `Date` cannot hold, throws `RUNTIME_DELAY_INVALID`.
  */
 export function resolveWorkflowStartAt(delay: WorkflowStartDelay | undefined, now = Date.now()): number | undefined {
   if (delay === undefined) return undefined
-  const startAt = isDate(delay) ? Date.prototype.getTime.call(delay) : now + parseWorkflowDuration(delay, "delay")
-  if (!Number.isFinite(startAt) || startAt > maximumTime) {
-    throw workflowErrorDiagnostics.WORKFLOW_START_DELAY_INVALID({ delay: isDate(delay) ? "Invalid Date" : String(delay) })
-  }
-  return startAt > now ? startAt : undefined
+  const milliseconds = parseDelay(delay, { now, option: "delay" })
+  return milliseconds > 0 ? now + milliseconds : undefined
 }
 
 /** Holds the start time of a delayed run in the Cloudflare params, next to the payload. The handler never sees it. */

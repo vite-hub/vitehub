@@ -71,7 +71,7 @@ Available namespaces:
   bundle      Inspect the size of the last production build.
   i18n        Show translation coverage, and move translations to and from PO files.
   choices     List the Choices of the app and run one with a text. Does not load the project config.
-  sandbox     Serve and check an SSH Sandbox runner. Does not load the project config.
+  sandbox     Serve and check an SSH Sandbox runner, and print the status of a Sandbox. Does not load the project config.
   inspect     Inspect the final ViteHub options, discovered Definitions, host resources, server routes, and generated Provider Output.
   provision   Idempotently create missing provider resources.
   seed        Write the seed files of Database, KV, and Blob.
@@ -201,6 +201,7 @@ Available namespaces:
 | `vitehub agent usage` | Available | ViteHub Framework | Read token use and cost of Agent Invocations over a time window. |
 | `vitehub sandbox check` | Available | Sandbox Package | Start the provider Driver through the SSH runner and report readiness. |
 | `vitehub sandbox serve` | Available | Sandbox Package | Serve authenticated SSH commands from this machine. With `--drain-timeout <ms>` or `VITEHUB_SANDBOX_DRAIN_TIMEOUT_MS`, SIGTERM and SIGINT stop new connections and wait up to that time for open ones to close. |
+| `vitehub sandbox status` | Available | Sandbox Package | Run `vitehub sandbox status <id>` to print what `useSandbox(id).status()` returns: the id, the driver, and the state of the ViteHub session. `--driver` picks the driver, and `--json` prints JSON. |
 | `vitehub workflow start` | Available | Workflow Package | Start a discovered Workflow, with an optional run `--id` and `--delay`. |
 | `vitehub workflow start-batch` | Available | Workflow Package | Start many runs of one Workflow from a JSON array. |
 | `vitehub workflow list` | Available | Workflow Package | List the runs of one Workflow, newest first, when the host can list runs. |
@@ -228,6 +229,7 @@ Available namespaces:
 | `vitehub prepare` | Available | Daemon Package | Write the `daemons` of `vercel.json`, `Dockerfile.vitehub`, and its `.dockerignore` for the `vercel` host. Commit them. Other hosts need no prepared files. |
 | `vitehub resolve` | Available | Workspace Package | Keep the local version of binary files that both sides changed. |
 | `vitehub types prepare` | Available | ViteHub Framework | Prepare generated TypeScript declarations for editors and type checking. |
+| `vitehub inspect capabilities` | Available | ViteHub CLI | Show what the driver of each primitive can do, with the reason for each missing capability. |
 | `vitehub inspect config` | Available | ViteHub CLI | Print the final ViteHub options and the source of each option: `vitehub.config.ts`, `nuxt.config`, inline, or default. |
 | `vitehub inspect definitions` | Available | ViteHub CLI plus package inspection contributors | List the Definitions that each active package discovered. |
 | `vitehub inspect output` | Available | ViteHub CLI plus package inspection contributors | List generated Provider Output files with secrets redacted. |

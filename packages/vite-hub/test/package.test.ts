@@ -89,7 +89,13 @@ const consolidatedOwnerExports = new Set(["@vite-hub/docs/navigation"]);
 const peerForwarders = new Map([["./server", "nitro/h3"]]);
 
 const lowLevelOwnerExports = new Set([
+  "@vite-hub/runtime/capabilities",
+  "@vite-hub/runtime/defer",
   "@vite-hub/runtime/duration",
+  "@vite-hub/runtime/execution",
+  "@vite-hub/runtime/grammar",
+  "@vite-hub/workflow/capabilities",
+  "@vite-hub/sandbox/capabilities",
   "@vite-hub/realtime/client/browser.js",
   "@vite-hub/agent/messages",
   "@vite-hub/agent/state/postgres",
@@ -208,7 +214,8 @@ function ownerOnlyReason(packageName: string, subpath: string): string | undefin
 
   if (subpath === "./package.json") return "package metadata";
   if (specifier === "@vite-hub/channels/adapters") return "subset composed into the Agent adapter facade";
-  if (specifier === "@vite-hub/cms/preset-discovery") return "static CMS discovery for tools that do not load Vite";
+  if (specifier === "@vite-hub/cms/store-discovery") return "static CMS discovery for tools that do not load Vite";
+  if (specifier === "@vite-hub/content/store") return "store option rules shared with the CMS build";
   if (packageName === "@vite-hub/cli") return "framework tooling";
   if (/^(?:cli|nitro|nuxt|test|tsconfig|virtual|vite|task\/vite)(?:\/|$)/.test(path))
     return "integration or test tooling";

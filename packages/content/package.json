@@ -77,6 +77,11 @@
       "import": "./dist/sqlite.js",
       "default": "./dist/sqlite.js"
     },
+    "./store": {
+      "types": "./dist/store.d.ts",
+      "import": "./dist/store.js",
+      "default": "./dist/store.js"
+    },
     "./vite": {
       "types": "./dist/vite.d.ts",
       "import": "./dist/vite.js",

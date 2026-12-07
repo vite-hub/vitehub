@@ -841,9 +841,9 @@ export default defineSchedule({ cron: '0 8 * * *', handler })
 
 ## VHUB0023
 
-**Give each Channel an adapter that fits its targets.** Rule `vitehub/valid-channel`.
+**Give each Channel an adapter with a kind.** Rule `vitehub/valid-channel`.
 
-`defineChannel()` throws when its module loads if it has no `adapter` or the adapter has no `kind` (`CHANNELS_C0007`), or if an `on` handler sits on an adapter that does not receive webhooks (`CHANNELS_C0010`). Handlers need `webhook()` or `stripe()`. A chat adapter such as `slack()` sends its messages to the Agent that lists the Channel. The registry loads the module on the first `send()`, so the error appears as a returned error at that moment. The rule reports these mistakes in object literals.
+`defineChannel()` throws when its module loads if it has no `adapter` or the adapter has no `kind` (`CHANNELS_C0007`). The registry loads the module on the first `send()`, so the error appears as a returned error at that moment. The rule reports these mistakes in object literals. A Channel can use `on` functions with `receive()`. An Agent host also runs `on.mention` for mentions and direct messages on built-in chat Channels.
 
 ```ts [server/channels/alerts.ts] fails=TS2741
 import { defineChannel } from 'vite-hub/channels'
@@ -851,7 +851,6 @@ import { defineChannel } from 'vite-hub/channels'
 // Invalid
 export default defineChannel({
   adapter: { send: async () => ({}) },
-  on: { webhook: event => console.log(event) },
 })
 ```
 
@@ -943,21 +942,20 @@ It skips `import type`.
 
 **Give Sandbox definitions a valid runtime.** Rule `vitehub/sandbox-runtime-options`.
 
-A literal Sandbox definition in `resolveSandbox()` or in the `sandbox` option of `defineAgent()` fails on each call:
+A literal `driver` in `useSandbox()`, or a literal `runtime` in the `sandbox` option of `defineAgent()` fails on each call:
 
-- `runtime: 'cloudflare'` as a string. Cloudflare needs its Durable Objects namespace, so only the tagged form works. Other unknown runtime names fail too (`SANDBOX_R0031`).
-- `runtime: { kind }` with a kind other than `crabbox`, `trusted-host`, `cloudflare`, or `vercel` (`SANDBOX_R0033`).
+- A `driver` name other than `cloudflare`, `container`, `crabbox`, `trusted-host`, or `vercel` (`SANDBOX_R0031`).
+- `runtime: 'cloudflare'` as a string in `defineAgent()`. Cloudflare needs its Durable Objects namespace there, so only the tagged form works. Other unknown runtime names fail too (`SANDBOX_R0031`).
+- `{ kind }` with a kind other than `crabbox`, `trusted-host`, `cloudflare`, `container`, or `vercel` (`SANDBOX_R0033`).
 - Both `cwd` and `checkout` (`SANDBOX_R0035`).
 - The `crabbox` runtime without `cwd` or `checkout` (`SANDBOX_R0091`).
 
 ```ts [server/utils/sandbox.ts] fragment
 // Invalid
-const sandbox = await resolveSandbox({ runtime: 'cloudflare' }, {})
+const sandbox = useSandbox('build', { driver: 'docker' })
 
 // Valid
-const sandbox = await resolveSandbox({
-  runtime: { kind: 'cloudflare', namespace: env.SANDBOX },
-}, {})
+const sandbox = useSandbox('build', { driver: 'cloudflare' })
 ```
 
 It skips definitions with a spread, and runtimes from variables. Read [Sandbox](/docs/sandbox).
@@ -1084,7 +1082,7 @@ Code uses a ViteHub API that a release removed or renamed:
 | --- | --- |
 | `vite-hub/box` | `vite-hub/sandbox` |
 | `vite-hub/sandbox-task`, `@vite-hub/sandbox-task` | `vite-hub/sandbox/task`, `@vite-hub/sandbox/task` |
-| `vite-hub/content/presets/cms`, `@vite-hub/content/presets/cms` | `vite-hub/cms`, `@vite-hub/cms` |
+| `vite-hub/content/presets/cms`, `@vite-hub/content/presets/cms`, `vite-hub/cms`, `@vite-hub/cms` | `defineContent({ collections })` from `vite-hub/content`, and `authorize: cmsContentAuthorize` from `vite-hub/cms/access` for the CMS roles |
 | `vite-hub/schedule/runtime/driver` | `defineSchedule()` in `server/schedules/` |
 | `vite-hub/database/drizzle`, `@vite-hub/database/drizzle` | `vite-hub/database`, `@vite-hub/database`. |
 | `vite-hub/email/server`, `@vite-hub/email/server` | `vite-hub/email`, `@vite-hub/email`. |

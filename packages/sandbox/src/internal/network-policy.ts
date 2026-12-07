@@ -3,16 +3,44 @@ import type { ExecutionAuthority } from "@vite-hub/runtime";
 import { sandboxErrorDiagnostics } from "../error-diagnostics.ts";
 
 /**
- * The outbound network of a Sandbox. The `vercel` and `cloudflare` runtimes take this form.
+ * The outbound network of a Sandbox. Every driver with `capabilities.networkPolicy` takes this form.
  * - `"allow-all"`: no limit. This is the default.
  * - `"deny-all"`: no network exit.
  * - `{ allow }`: HTTP and HTTPS only to these hostnames. `"*.example.com"` matches subdomains only.
- *   Other protocols have no exit.
+ *   Other protocols have no exit. Only the `vercel` driver also takes `subnets`.
  */
 export type SandboxNetworkPolicy =
   | "allow-all"
   | "deny-all"
-  | { allow: readonly string[] };
+  | { allow: readonly string[]; subnets?: { allow?: readonly string[]; deny?: readonly string[] } };
+
+/** A secret that stays out of the Sandbox. The Sandbox env holds a placeholder, and the driver puts the real value in requests to `hosts`. */
+export interface SandboxCredential {
+  /** Hosts that receive the real value, such as `api.github.com` or `*.example.com`. */
+  hosts: readonly string[];
+  /** The real value. ViteHub reads it each time a session opens. */
+  value: string | (() => string | Promise<string>);
+}
+
+/** The options that every driver takes with the same name. A driver without the capability returns `SANDBOX_OPERATION_UNSUPPORTED`. */
+export interface SandboxSettings {
+  /** The number of vCPUs, such as `2` or `0.5`. Needs `capabilities.resources`. */
+  cpu?: number;
+  /** The memory in MiB, such as `4096`. Needs `capabilities.resources`. */
+  memory?: number;
+  /** The outbound network. Needs `capabilities.networkPolicy`. */
+  networkPolicy?: SandboxNetworkPolicy;
+  /** Secrets keyed by the name of the env variable in the Sandbox. Needs `capabilities.credentials`. */
+  credentials?: Readonly<Record<string, SandboxCredential>>;
+}
+
+/** The names of {@link SandboxSettings}. */
+export const sandboxSettingNames = ["cpu", "memory", "networkPolicy", "credentials"] as const satisfies readonly (keyof SandboxSettings)[];
+
+/** The placeholder that the Sandbox env holds in place of a credential. */
+export function credentialPlaceholder(name: string, random: string): string {
+  return `vitehub-${name}-${random}`;
+}
 
 /** A validated policy. An empty allowlist is `"deny-all"`, and `"*"` is `"allow-all"`. Hostnames are lowercase, unique, and sorted. */
 export type NormalizedSandboxNetworkPolicy = "allow-all" | "deny-all" | { allow: string[] };
@@ -29,7 +57,7 @@ export function normalizeCloudflareNetworkPolicy(value: unknown): NormalizedSand
   const invalid = (problem: string) => sandboxErrorDiagnostics.SANDBOX_NETWORK_POLICY_INVALID({ problem });
   if (!value || typeof value !== "object" || Array.isArray(value))
     throw invalid(`networkPolicy must be "allow-all", "deny-all", or { allow: string[] }, not ${JSON.stringify(value)}.`);
-  const extra = Object.keys(value).filter(key => key !== "allow");
+  const extra = Object.keys(value).filter(key => key !== "allow" && !(key === "subnets" && Reflect.get(value, key) === undefined));
   if (extra.length)
     throw invalid(`Cloudflare does not support networkPolicy.${extra[0]}. Only Vercel supports subnets.`);
   const allow = (value as { allow?: unknown }).allow;

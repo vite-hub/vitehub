@@ -15,7 +15,6 @@ import { createFakeGitHub, textSha } from "../../workspace/test/fake-github.ts"
 import { contentSessionsSchema } from "../src/database.ts"
 import { documents } from "../src/collections.ts"
 import { defineContent, defineContentHandler } from "../src/index.ts"
-import { defineContentPreset } from "../src/presets.ts"
 import { createContentConsoleActions } from "../src/runtime/console.ts"
 
 import type { FakeGitHub } from "../../workspace/test/fake-github.ts"
@@ -25,12 +24,6 @@ const sessionsTable = await readFile(new URL("./fixtures/sessions.sql", import.m
 const cleanup: Array<() => Promise<void> | void> = []
 let fake: FakeGitHub
 let workspaces = 0
-
-const pullRequests = defineContentPreset({
-  name: "pull-requests",
-  options: { workspace: "content" },
-  configure: options => ({ workspace: options.workspace, publish: "pr" }),
-})
 
 const page = (title: string, body = "Body\n") => `---\ntitle: ${title}\n---\n${body}`
 
@@ -77,7 +70,7 @@ async function setup(options: { authorize?: () => boolean, database?: boolean, f
     rules: { "**": { write: false } },
   })
   const content = defineContent({
-    ...(options.publish === "pr" ? { extends: [pullRequests, { workspace }] as const } : { workspace }),
+    ...(options.publish === "pr" ? { store: { repo: "onmax/repo", workspace, publish: "pr" as const } } : { workspace }),
     collections: { posts: documents({ path: options.path ?? ["content/posts/**/*.md"], fields: { title: z.string() }, ...(options.url ? { url: options.url } : {}) }) },
     logger: false,
     ...(options.authorize ? { authorize: options.authorize } : {}),
@@ -660,7 +653,7 @@ describe("Content on the GitHub store", () => {
       const { posts, workspace } = await setup({ publish: "pr" })
       const saved = await posts.save("b", { data: { title: "B" }, body: "" })
       const editor = defineContent({
-        extends: [pullRequests, { workspace }] as const,
+        store: { repo: "onmax/repo", workspace, publish: "pr" },
         collections: { posts: documents({ path: "content/posts/**/*.md", fields: { title: z.string() } }) },
         authorize: () => true,
         logger: false,
@@ -991,7 +984,7 @@ describe("Content reads on the GitHub store", () => {
       store: { driver: "github", repo: "onmax/repo", token: "token", branch: "main", root: "", refs: { published: "main", draft: "vitehub/content" } },
       rules: { "**": { write: false } },
     })
-    const fresh = defineContent({ extends: [pullRequests, { workspace }] as const, collections: { posts: documents({ path: ["content/posts/**/*.md"], fields: { title: z.string() } }) }, logger: false, authorize: () => true })
+    const fresh = defineContent({ store: { repo: "onmax/repo", workspace, publish: "pr" }, collections: { posts: documents({ path: ["content/posts/**/*.md"], fields: { title: z.string() } }) }, logger: false, authorize: () => true })
     cleanup.push(() => fresh.dispose())
     fake.requests.length = 0
     const overview = await createContentConsoleActions({ default: fresh }).overview({}, { user: { id: "ada" } } as never)
@@ -1023,7 +1016,7 @@ describe("Content reads on the GitHub store", () => {
       store: { driver: "github", repo: "onmax/repo", token: "token", branch: "main", root: "", refs: { published: "main", draft: "vitehub/content" } },
       rules: { "**": { write: false } },
     })
-    const fresh = defineContent({ extends: [pullRequests, { workspace }] as const, collections: { posts: documents({ path: ["content/posts/**/*.md"], fields: { title: z.string() } }) }, logger: false, authorize: () => true })
+    const fresh = defineContent({ store: { repo: "onmax/repo", workspace, publish: "pr" }, collections: { posts: documents({ path: ["content/posts/**/*.md"], fields: { title: z.string() } }) }, logger: false, authorize: () => true })
     cleanup.push(() => fresh.dispose())
     fake.requests.length = 0
     const listed = await createContentConsoleActions({ default: fresh }).list({ collection: "posts", limit: 50, sort: { field: "title", direction: "asc" } }, { user: { id: "ada" } } as never)
