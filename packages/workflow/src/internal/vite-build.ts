@@ -1,7 +1,7 @@
 import { isRuntimeRecord } from "./runtime-type.ts"
 import { workflowRuntimeModule, type WorkflowRuntimeModuleName } from "./runtime-modules.ts"
 import { createHash, randomUUID } from "node:crypto"
-import { existsSync, readFileSync, readdirSync, statSync } from "node:fs"
+import { existsSync, readFileSync, statSync } from "node:fs"
 import { cp, lstat, mkdir, readFile, readdir, realpath, rename, rm, rmdir, symlink, writeFile } from "node:fs/promises"
 import { builtinModules, createRequire } from "node:module"
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
@@ -21,17 +21,18 @@ import { publishProviderSourcesToDeploymentOutputs, rebasePublishedProviderSourc
 import { resolveUserAppEntry } from "@vite-hub/internal/build/user-entry"
 import { getHostingProvider } from "@vite-hub/internal/hosting"
 import type { WorkflowManifest } from "@workflow/builders"
-import { build, buildSync, transform } from "esbuild"
+import { build, transform } from "esbuild"
 import type { Plugin as EsbuildPlugin } from "esbuild"
 
 import { normalizeWorkflowOptions } from "../config.ts"
 import { discoverWorkflowDefinitions } from "../discovery.ts"
-import { readWorkflowStepOptions } from "./step-options.ts"
+import { transformVercelWorkflowSource } from "./vercel-step-transform.ts"
+import { checkWorkflowSource } from "./workflow-rules.ts"
 import { createCloudflareWorkflowBindings, getCloudflareWorkflowClassName } from "../integrations/cloudflare.ts"
 import { cloudflareConcurrencyBinding, cloudflareConcurrencyClassName, cloudflareConcurrencyMigrationTag } from "../runtime/cloudflare-concurrency-counter.ts"
-import { generatedNativeEntryKey, generatedNativeRootStepKey, vercelNativeRegistryKey, workflowStartAtKey } from "../runtime/delay.ts"
+import { vercelNativeRegistryKey } from "../runtime/delay.ts"
 
-import type { DiscoveredWorkflowDefinition, ResolvedWorkflowOptions, WorkflowOptions, WorkflowDriver, WorkflowStepOptions } from "../types.ts"
+import type { DiscoveredWorkflowDefinition, ResolvedWorkflowOptions, WorkflowOptions, WorkflowDriver } from "../types.ts"
 import type { CloudflareProviderDeploymentOutput, ProviderDeploymentOutputOptions, ProviderDeploymentOutputWriter, VercelProviderDeploymentOutput } from "@vite-hub/internal/build/deployment-output"
 import type { VercelFunctionRuntimePackage, VercelFunctionRuntimePackagesRequest } from "@vite-hub/internal/build/vercel-runtime-packages"
 import type { Rolldown, Plugin as VitePlugin } from "vite"
@@ -247,7 +248,7 @@ function missingOptionalPackageModule(specifier: string): string {
 const vercelWorkflowDevKitPackages = ["workflow", "@workflow/builders"] as const
 
 function missingVercelWorkflowDevKitError() {
-  return workflowErrorDiagnostics.WORKFLOW_R0006({ message: "[vitehub] Native Vercel Workflows need workflow, @workflow/builders. A Workflow folder, a `native` entry, or a \"use workflow\" function makes a Workflow native. Install them in your app with: pnpm add workflow @workflow/builders" })
+  return workflowErrorDiagnostics.WORKFLOW_R0006({ message: "[vitehub] Workflows on Vercel run on Workflow DevKit, so they need workflow and @workflow/builders. Install them in your app with: pnpm add workflow @workflow/builders" })
 }
 
 function assertVercelWorkflowDevKit(): void {
@@ -347,30 +348,7 @@ async function withVercelWorkflowPackageLink<T>(rootDir: string, run: () => Prom
   }
 }
 
-const nativeKeyPattern = /\bnative\s*(?::|(?=[,}]))/
-const useWorkflowDirectivePattern = /^\s*["']use workflow["'];?/m
-
-function parseWorkflowModule(file: string) {
-  return buildSync({
-    bundle: false,
-    format: "esm",
-    legalComments: "none",
-    metafile: true,
-    minifySyntax: true,
-    stdin: {
-      contents: readFileSync(file, "utf8"),
-      loader: /\.[cm]?[jt]sx$/.test(file) ? "tsx" : "ts",
-      sourcefile: file,
-    },
-    write: false,
-  })
-}
-
-function declaresVercelNativeWorkflow(file: string): boolean {
-  return declaresWorkflowOption(file, "native")
-}
-
-function declaresWorkflowOption(file: string, option: "concurrency" | "native"): boolean {
+function declaresWorkflowOption(file: string, option: "concurrency"): boolean {
   const module = scanModule(readFileSync(file, "utf8"), file)
   let definition = defaultExportExpression(module)
   const bindings = module.program.body.flatMap(statement => statement.type === "VariableDeclaration" ? statement.declarations : [])
@@ -421,68 +399,13 @@ function addCloudflareConcurrencyWrangler(wrangler: Record<string, unknown>): Cl
 }
 
 /**
- * Whether a Workflow builds as a native Vercel Workflow. It throws when one does and the app did not install the
- * Workflow DevKit, so every native build path reports the same coded error.
+ * Whether the Vercel build has Workflow DevKit entries, the files that `writeVercelNativeWorkflowFiles()` wrote. It
+ * throws when it has and the app did not install the Workflow DevKit, so every build path reports the same coded error.
  */
-export function hasVercelNativeWorkflowEntry(rootDir: string, definitions: DiscoveredWorkflowDefinition[], aliases: Record<string, string> = {}, nativeFiles: string[] = []): boolean {
-  if (!definitions.length) return false
-  const definitionDirs = [...new Set([
-    ...definitions.map(definition => dirname(definition.handler)),
-    ...nativeFiles.map(file => dirname(file)),
-  ])]
-  let hasNativeEntry = false
-  const visited = new Set<string>()
-  const definitionHandlers = new Set(definitions.map(definition => definition.handler))
-  const visit = (file: string) => {
-    if (visited.has(file)) return
-    visited.add(file)
-    if (!existsSync(file)) return
-    if (statSync(file).isDirectory()) {
-      for (const entry of readdirSync(file, { withFileTypes: true })) {
-        if (entry.name === "node_modules" || entry.name.startsWith(".")) continue
-        if (entry.isDirectory() || /\.(?:c|m)?[jt]sx?$/.test(entry.name)) visit(join(file, entry.name))
-      }
-      return
-    }
-    if (!/\.(?:c|m)?[jt]sx?$/.test(file)) return
-    const parsed = parseWorkflowModule(file)
-    const parsedSource = parsed.outputFiles[0].text
-    if (useWorkflowDirectivePattern.test(parsedSource)) {
-      const colocated = definitionDirs.some((definitionDir) => {
-        const path = relative(definitionDir, file)
-        return !path.startsWith("..") && !isAbsolute(path)
-      })
-      if (!colocated) {
-        throw workflowErrorDiagnostics.WORKFLOW_R0004({ message: `Native Vercel workflow entry ${JSON.stringify(relative(rootDir, file))} must be colocated with its discovered workflow definition.` })
-      }
-      hasNativeEntry = true
-    }
-    if (definitionHandlers.has(file) && !nativeKeyPattern.test(parsedSource)) return
-    const imports = Object.values(parsed.metafile.outputs).flatMap(output => output.imports)
-    for (const { path: specifier } of imports) {
-      const alias = Object.entries(aliases)
-        .find(([find]) => specifier === find || specifier.startsWith(`${find}/`))
-      const imported = specifier.startsWith(".")
-        ? resolve(dirname(file), specifier)
-        : alias
-          ? resolve(rootDir, specifier.replace(alias[0], alias[1]))
-          : undefined
-      if (!imported) continue
-      const extensions = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"]
-      const sourceBase = imported.replace(/\.(?:m|c)?js$/, "")
-      const candidate = [
-        imported,
-        ...extensions.map(extension => `${sourceBase}${extension}`),
-        ...extensions.map(extension => join(imported, `index${extension}`)),
-      ]
-        .find(path => existsSync(path) && statSync(path).isFile())
-      if (candidate) visit(candidate)
-    }
-  }
-  for (const definition of definitions) visit(definition.handler)
-  for (const file of nativeFiles) visit(file)
-  if (hasNativeEntry) assertVercelWorkflowDevKit()
-  return hasNativeEntry
+export function hasVercelNativeWorkflowEntry(nativeFiles: string[]): boolean {
+  if (!nativeFiles.length) return false
+  assertVercelWorkflowDevKit()
+  return true
 }
 
 export async function installEmailDefinitionInVercelWorkflowOutput(rootDir: string, emailDefinitionFile: string, aliases?: Record<string, string>): Promise<void> {
@@ -697,8 +620,8 @@ export function addVercelWorkflowNitroRoutes(nitro: object): void {
   Reflect.set(nitro, "vercel", { ...vercel, config: { ...config, routes: [{ ...vercelWorkflowWebhookRoute }, ...routes] } })
 }
 
-export async function buildVercelNativeWorkflowOutput(rootDir: string, definitions: DiscoveredWorkflowDefinition[], aliases: Record<string, string> = {}, nativeFiles: string[] = [], previousState?: VercelNativeWorkflowState, bundleDefines: Record<string, string> = {}): Promise<void> {
-  if (!hasVercelNativeWorkflowEntry(rootDir, definitions, aliases, nativeFiles)) {
+export async function buildVercelNativeWorkflowOutput(rootDir: string, aliases: Record<string, string> = {}, nativeFiles: string[] = [], previousState?: VercelNativeWorkflowState, bundleDefines: Record<string, string> = {}): Promise<void> {
+  if (!hasVercelNativeWorkflowEntry(nativeFiles)) {
     await cleanVercelNativeWorkflowOutput(rootDir)
     return
   }
@@ -726,10 +649,7 @@ export async function buildVercelNativeWorkflowOutput(rootDir: string, definitio
   const externalWorkflowRoutes = new Set(preservedRoutes
     .filter(route => JSON.stringify(route).includes("/.well-known/workflow/v1/"))
     .map(route => JSON.stringify(route)))
-  const definitionDirs = [...new Set([
-    ...definitions.map(definition => dirname(definition.handler)),
-    ...nativeFiles.map(file => dirname(file)),
-  ])]
+  const definitionDirs = [...new Set(nativeFiles.map(file => dirname(file)))]
   const { createPseudoPackagePlugin, createSwcPlugin, VercelBuildOutputAPIBuilder } = builders
   class ConfiguredWorkflowBuilder extends VercelBuildOutputAPIBuilder {
     protected override async createStepsBundle(options: Parameters<InstanceType<typeof VercelBuildOutputAPIBuilder>["createStepsBundle"]>[0]) {
@@ -1179,7 +1099,7 @@ function renderAgentWorkflowRegistryEntry(
     "    if (cached) return cached",
     `    const loaded = await ${renderRegistryImport(registryFile, definition.handler)}`,
     `    const agent = workspaceAgentWithSourceRoot(agentWithColocatedSkills(agentWithColocatedInstructions("default" in loaded ? loaded.default : loaded, ${JSON.stringify(instructions)}), ${JSON.stringify(readAgentSkills(definition.handler))}), ${JSON.stringify(sourceRootDir)}, ${JSON.stringify(instructions)}, ${projectSourceRoot})`,
-    `    const entry = { rootStep: false, handler: async (context) => await runAgentWorkflowDefinition(agent, { ...context, payload: { ...context.payload, agentIdentity: context.payload?.agentIdentity || { name: ${JSON.stringify(definition.agentIdentity || definition.name)} } } }, runAgentInline)${definition.source === "agent-workflow-recovery" ? ", internalAgentInvocationRecovery: true" : ""} }`,
+    `    const entry = { run: async (event, step) => await runAgentWorkflowDefinition(agent, { ...event, payload: { ...event.payload, agentIdentity: event.payload?.agentIdentity || { name: ${JSON.stringify(definition.agentIdentity || definition.name)} } }, step }, runAgentInline)${definition.source === "agent-workflow-recovery" ? ", internalAgentInvocationRecovery: true" : ""} }`,
     `    registryEntryCache.set(${JSON.stringify(definition.name)}, entry)`,
     "    return entry",
     `  }, ${definition.source === "agent-workflow-recovery" ? "{ internalAgentInvocationRecovery: true }" : "{}"}),`,
@@ -1190,132 +1110,27 @@ function isAgentWorkflowDefinition(definition: DiscoveredWorkflowDefinition): bo
   return definition.source === "agent-workflow" || definition.source === "agent-workflow-recovery"
 }
 
-function hasWorkflowIndexHandler(definition: DiscoveredWorkflowDefinition): boolean {
-  return definition.steps !== undefined && /\.(?:c|m)?[jt]s$/i.test(definition.handler)
-}
-
-function getGeneratedVercelWorkflowExport(definition: DiscoveredWorkflowDefinition): string | undefined {
-  if (isAgentWorkflowDefinition(definition) || hasWorkflowIndexHandler(definition) || definition.steps?.length === 0) return
-  return `${getCloudflareWorkflowClassName(definition.name)}Native`
+function getGeneratedVercelWorkflowExport(name: string): string {
+  return `${getCloudflareWorkflowClassName(name)}Native`
 }
 
 function generatedVercelWorkflowFileName(name: string): string {
   return createHash("sha256").update(name).digest("hex")
 }
 
-/** `@workflow/core` keeps the `sleep()` implementation of the Workflow VM on `globalThis` under this registered symbol. */
-export const vercelWorkflowSleepSymbol = "WORKFLOW_SLEEP"
-
-function renderVercelNativeStep(name: string, implementation: string, step: string, options: WorkflowStepOptions): string {
-  const body = options.timeout === undefined
-    ? `  return await ${implementation}(input, { signal: new AbortController().signal })`
-    : [
-        `  const { runWorkflowStepAttempt } = await import(${JSON.stringify(workflowRuntimeModule("execute"))})`,
-        `  return await runWorkflowStepAttempt(${JSON.stringify(step)}, ${JSON.stringify(options.timeout)}, context => ${implementation}(input, context))`,
-      ].join("\n")
-  return [
-    `async function ${name}(input) {\n  "use step"\n${body}\n}`,
-    ...(options.retries?.limit === undefined ? [] : [`${name}.maxRetries = ${options.retries.limit}`]),
-  ].join("\n")
-}
-
-async function createVercelNativeWorkflowContents(
-  definition: DiscoveredWorkflowDefinition,
-): Promise<string> {
-  const imports: string[] = []
-  const workflows: string[] = []
-  const workflowExport = getGeneratedVercelWorkflowExport(definition)
-  if (!workflowExport) return ""
-  const startAt = `context[${JSON.stringify(workflowStartAtKey)}]`
-  const waitForStart = `  if (typeof ${startAt} === "number") await globalThis[Symbol.for(${JSON.stringify(vercelWorkflowSleepSymbol)})](new Date(${startAt}))`
-  const steps = definition.steps
-  if (!steps) {
-    const module = `${workflowExport}Module`
-    const step = `${workflowExport}Step`
-    return [
-      `import * as ${module} from ${JSON.stringify(definition.handler)}`,
-      "",
-      `async function ${step}(payload) {\n  "use step"\n  const { getWorkflowMetadata } = await import("workflow")\n  const { runWorkflowRootStep } = await import(${JSON.stringify(workflowRuntimeModule("execute"))})\n  return await runWorkflowRootStep({ id: getWorkflowMetadata().workflowRunId, name: ${JSON.stringify(definition.name)}, payload, provider: "vercel" }, ${module}.default)\n}`,
-      `export async function ${workflowExport}(context) {\n  "use workflow"\n${waitForStart}\n  return await ${step}(context.payload)\n}`,
-      "",
-    ].join("\n")
-  }
-  const stepOptions = await Promise.all(steps.map(readWorkflowStepOptions))
-  const stepNames = steps.map((step, index) => {
-    const implementation = `${workflowExport}Step${index}Implementation`
-    const name = `${workflowExport}Step${index}`
-    imports.push(`import ${implementation} from ${JSON.stringify(step)}`)
-    workflows.push(renderVercelNativeStep(name, implementation, `${definition.name}/${relative(definition.handler, step)}`, stepOptions[index]!))
-    return name
-  })
-  workflows.push(`export async function ${workflowExport}(context) {\n  "use workflow"\n${waitForStart}\n  let value = context.payload\n${stepNames.map(name => `  value = await ${name}(value)`).join("\n")}\n  return value\n}`)
-  return [...imports, "", ...workflows, ""].join("\n")
+export function getVercelWorkflowId(name: string): string {
+  return `workflow//./.vitehub/workflow/vercel-native/${generatedVercelWorkflowFileName(name)}//${getGeneratedVercelWorkflowExport(name)}`
 }
 
 function renderWorkflowRegistryEntry(
   registryFile: string,
   definition: DiscoveredWorkflowDefinition,
-  vercelNativeFiles: Record<string, string> = {},
   retainedAgentInstructions?: ReadonlyMap<string, string | undefined>,
 ) {
   if (isAgentWorkflowDefinition(definition)) {
     return renderAgentWorkflowRegistryEntry(registryFile, definition, retainedAgentInstructions)
   }
-
-  const nativeExport = getGeneratedVercelWorkflowExport(definition)
-  const vercelNativeFile = Object.hasOwn(vercelNativeFiles, definition.name) ? vercelNativeFiles[definition.name] : undefined
-  const nativeReference = nativeExport && vercelNativeFile
-    ? `const native = Object.assign(async () => (await import(${JSON.stringify(workflowRuntimeModule("execute"))})).rejectDirectGeneratedWorkflowCall(), ${JSON.stringify({
-        workflowId: `workflow//./.vitehub/workflow/vercel-native/${generatedVercelWorkflowFileName(definition.name)}//${nativeExport}`,
-        [generatedNativeEntryKey]: true,
-        ...(definition.steps ? {} : { [generatedNativeRootStepKey]: true }),
-      })})`
-    : ""
-
-  if (!definition.steps) {
-    if (!nativeReference) return `  [${JSON.stringify(definition.name)}]: async () => ${renderRegistryImport(registryFile, definition.handler)},`
-    return [
-      `  [${JSON.stringify(definition.name)}]: async () => {`,
-      `    const loaded = await ${renderRegistryImport(registryFile, definition.handler)}`,
-      "    if (typeof loaded.default?.handler !== \"function\" || loaded.default.native) return loaded",
-      `    ${nativeReference}`,
-      "    return { ...loaded, default: { ...loaded.default, native } }",
-      "  },",
-    ].join("\n")
-  }
-
-  const workflowDirectory = /\.(?:c|m)?[jt]s$/i.test(definition.handler) ? dirname(definition.handler) : definition.handler
-  const stepImports = definition.steps.map((step) => {
-    const stepName = relative(workflowDirectory, step)
-    return `{ name: ${JSON.stringify(stepName)}, ...await ${renderRegistryImport(registryFile, step)}.then(step => ({ options: { retries: step.retries, timeout: step.timeout }, run: step.default })) }`
-  })
-
-  const hasIndex = hasWorkflowIndexHandler(definition)
-  const indexImport = hasIndex ? `const index = await ${renderRegistryImport(registryFile, definition.handler)}` : ""
-  const handler = hasIndex
-    ? `index.default?.handler ? index.default : takeInlineWorkflowDefinitionForModule(${JSON.stringify(definition.name)}, index) || { handler: index.default }`
-    : "{ handler: async ({ payload, steps }) => { let value = payload; for (const step of Object.values(steps)) value = await step(value); return value } }"
-
-  return [
-    `  [${JSON.stringify(definition.name)}]: async () => {`,
-    `    const cached = registryEntryCache.get(${JSON.stringify(definition.name)})`,
-    "    if (cached) return cached",
-    indexImport ? `    ${indexImport}` : "",
-    nativeReference ? `    ${nativeReference}` : "",
-    `    const steps = [${stepImports.join(", ")}]`,
-    `    const definition = ${handler}`,
-    "    const entry = {",
-    "      ...definition,",
-    `      rootStep: false,${nativeReference ? " native," : ""}`,
-    "      handler: async (context) => {",
-    "        const workflowSteps = createWorkflowSteps(context, steps)",
-    "        return await definition.handler({ ...context, steps: workflowSteps })",
-    "      },",
-    "    }",
-    `    registryEntryCache.set(${JSON.stringify(definition.name)}, entry)`,
-    "    return entry",
-    "  },",
-  ].filter(Boolean).join("\n")
+  return `  [${JSON.stringify(definition.name)}]: async () => ${renderRegistryImport(registryFile, definition.handler)},`
 }
 
 /**
@@ -1364,12 +1179,9 @@ export function createWorkflowRegistryContents(
   registryFile: string,
   definitions: DiscoveredWorkflowDefinition[],
   importBases: WorkflowImportBases = {},
-  vercelNativeFiles: Record<string, string> = {},
   retainedAgentInstructions?: ReadonlyMap<string, string | undefined>,
 ): string {
-  const needsWorkflowRuntime = definitions.some(definition => definition.steps !== undefined)
   const needsAgentRuntime = definitions.some(definition => definition.source === "agent-workflow" || definition.source === "agent-workflow-recovery")
-  const needsRegistryEntryCache = needsWorkflowRuntime || needsAgentRuntime
   const installAgentWorkflowRuntime = needsAgentRuntime && importBases.workflow
   const workspaceDependencyRuntimeImports = importBases.workspaceRuntime && importBases.workspaceDependencies?.shellWorkspace
     ? importBases.workspaceDependencies
@@ -1385,12 +1197,6 @@ export function createWorkflowRegistryContents(
           ...(installAgentWorkflowRuntime
             ? [`import { setAgentWorkflowRuntimeLoaders } from ${JSON.stringify(agent.serverInternal)}`]
             : []),
-        ]
-      : []),
-    ...(needsWorkflowRuntime
-      ? [
-          `import { createWorkflowSteps } from ${JSON.stringify(workflowRuntimeModule("execute"))}`,
-          `import { takeInlineWorkflowDefinitionForModule } from ${JSON.stringify(workflowRuntimeModule("state"))}`,
         ]
       : []),
     ...(workspaceDependencyRuntimeImports
@@ -1421,9 +1227,9 @@ export function createWorkflowRegistryContents(
           "",
         ]
       : []),
-    ...(needsRegistryEntryCache ? ["const registryEntryCache = new Map()", ""] : []),
+    ...(needsAgentRuntime ? ["const registryEntryCache = new Map()", ""] : []),
     "const registry = {",
-    ...definitions.map(definition => renderWorkflowRegistryEntry(registryFile, definition, vercelNativeFiles, retainedAgentInstructions)),
+    ...definitions.map(definition => renderWorkflowRegistryEntry(registryFile, definition, retainedAgentInstructions)),
     "}",
     "",
     "export default registry",
@@ -1431,7 +1237,8 @@ export function createWorkflowRegistryContents(
   ].join("\n")
 }
 
-function createWorkflowRegistryIndexContents(definitions: DiscoveredWorkflowDefinition[], requireVercelNative: boolean): string {
+function createWorkflowRegistryIndexContents(definitions: DiscoveredWorkflowDefinition[], vercelNativeFiles: Record<string, string>): string {
+  const workflowIds = Object.fromEntries(Object.keys(vercelNativeFiles).map(name => [name, getVercelWorkflowId(name)]))
   return [
     `const loadRegistryRuntime = () => import(${JSON.stringify(`./${generatedRegistryRuntimeFileName}`)})`,
     "",
@@ -1443,7 +1250,7 @@ function createWorkflowRegistryIndexContents(definitions: DiscoveredWorkflowDefi
         : `  [${JSON.stringify(definition.name)}]: ${loader},`
     }),
     "}",
-    ...(requireVercelNative ? [`Object.defineProperty(registry, Symbol.for(${JSON.stringify(vercelNativeRegistryKey)}), { value: true })`] : []),
+    ...(Object.keys(workflowIds).length ? [`Object.defineProperty(registry, Symbol.for(${JSON.stringify(vercelNativeRegistryKey)}), { value: Object.freeze(${JSON.stringify(workflowIds)}) })`] : []),
     "",
     "export default registry",
     "",
@@ -1522,31 +1329,38 @@ function renderProviderEntry(
   ].filter(Boolean).join("\n")
 }
 
+function checkableWorkflowDefinitions(definitions: DiscoveredWorkflowDefinition[]): DiscoveredWorkflowDefinition[] {
+  return definitions.filter(definition => !isAgentWorkflowDefinition(definition) && /\.(?:c|m)?[jt]sx?$/i.test(definition.handler))
+}
+
+async function checkWorkflowDefinitions(definitions: DiscoveredWorkflowDefinition[]): Promise<void> {
+  await Promise.all(checkableWorkflowDefinitions(definitions).map(async definition => checkWorkflowSource(await readFile(definition.handler, "utf8"), definition.handler)))
+}
+
 /**
- * Writes the generated entries for single-file Workflows and folders with only numbered steps, into
- * `<generatedDir>/vercel-native`. It returns the entry file of each Workflow name.
+ * Compiles each discovered Workflow file for Workflow DevKit into `<generatedDir>/vercel-native`, with
+ * `transformVercelWorkflowSource()`. It returns the entry file of each Workflow name. Agent Workflows run inline, so
+ * they have no entry.
  */
 export async function writeVercelNativeWorkflowFiles(generatedDir: string, definitions: DiscoveredWorkflowDefinition[]): Promise<Record<string, string>> {
   const vercelNativeDir = resolve(generatedDir, "vercel-native")
-  const nativeDefinitions = definitions.filter((definition) => {
-    if (!getGeneratedVercelWorkflowExport(definition)) return false
-    if (definition.steps) return true
-    const parsed = parseWorkflowModule(definition.handler)
-    return Object.values(parsed.metafile.outputs).some(output => output.exports.includes("default"))
-      && !declaresVercelNativeWorkflow(definition.handler)
-  })
-  await rm(resolve(generatedDir, "vercel-native.mjs"), { force: true })
   await rm(vercelNativeDir, { force: true, recursive: true })
-  const vercelNativeFiles = Object.fromEntries(nativeDefinitions.map(definition => [
-    definition.name,
-    resolve(vercelNativeDir, `${generatedVercelWorkflowFileName(definition.name)}.mjs`),
-  ]))
+  const nativeDefinitions = checkableWorkflowDefinitions(definitions)
   if (nativeDefinitions.length) await mkdir(vercelNativeDir, { recursive: true })
-  await Promise.all(nativeDefinitions.map(async definition => {
-    const nativeFile = vercelNativeFiles[definition.name]
-    await writeFile(nativeFile, await createVercelNativeWorkflowContents(definition), "utf8")
+  const files = await Promise.all(nativeDefinitions.map(async (definition) => {
+    const extension = /\.(?:c|m)?ts$/i.test(definition.handler) ? ".ts" : /\.tsx$/i.test(definition.handler) ? ".tsx" : /\.jsx$/i.test(definition.handler) ? ".jsx" : ".mjs"
+    const file = resolve(vercelNativeDir, `${generatedVercelWorkflowFileName(definition.name)}${extension}`)
+    const { code } = transformVercelWorkflowSource(await readFile(definition.handler, "utf8"), definition.handler, {
+      exportName: getGeneratedVercelWorkflowExport(definition.name),
+      importPath: specifier => specifier.startsWith(".") ? resolve(dirname(definition.handler), specifier) : specifier,
+      name: definition.name,
+      stepRuntime: workflowRuntimeModule("vercel-step-attempt"),
+      workflowRuntime: workflowRuntimeModule("vercel-step"),
+    })
+    await writeFile(file, code, "utf8")
+    return [definition.name, file] as const
   }))
-  return vercelNativeFiles
+  return Object.fromEntries(files)
 }
 
 export async function writeProviderEntries(
@@ -1579,11 +1393,9 @@ export async function writeProviderEntries(
   const userAppEntry = includeUserAppEntry ? resolveWorkflowUserAppEntry(definitionRootDir, includeUserAppEntry) : undefined
   const cloudflareWorkflowConfig = resolveWorkflowConfig(workflow, "cloudflare")
 
-  const vercelNativeFiles = await writeVercelNativeWorkflowFiles(generatedDir, definitions)
-  await Promise.all(definitions
-    .filter(definition => !getGeneratedVercelWorkflowExport(definition))
-    .flatMap(definition => definition.steps ?? [])
-    .map(async step => await readWorkflowStepOptions(step)))
+  const compileForVercel = requireVercelNative || (workflow && workflow.driver === "vercel")
+  if (!compileForVercel) await checkWorkflowDefinitions(definitions)
+  const vercelNativeFiles = await writeVercelNativeWorkflowFiles(generatedDir, compileForVercel ? definitions : [])
   const registryRuntimeFile = resolve(generatedDir, generatedRegistryRuntimeFileName)
   const agentModules = importBases.agent ?? (providerDefinitions.some(definition => definition.source === "agent-workflow")
     ? await installedAgentWorkflowModules(rootDir)
@@ -1592,11 +1404,10 @@ export async function writeProviderEntries(
     registryRuntimeFile,
     providerDefinitions,
     { ...importBases, agent: agentModules },
-    vercelNativeFiles,
     retainedAgentInstructions,
   )
   await writeFile(registryRuntimeFile, transformRegistry ? await transformRegistry(registryContents, registryRuntimeFile) : registryContents, "utf8")
-  await writeFile(registryFile, createWorkflowRegistryIndexContents(providerDefinitions, requireVercelNative), "utf8")
+  await writeFile(registryFile, createWorkflowRegistryIndexContents(providerDefinitions, vercelNativeFiles), "utf8")
 
   const entryFiles: Record<WorkflowDriver, string> = { cloudflare: "", openworkflow: "", vercel: "" }
   await Promise.all(providerEntrySpecs.map(async (spec) => {
@@ -1636,10 +1447,7 @@ export function discoverWorkflowProviderSources(definitionRootDir: string, serve
   const agentInstructions = new Map<string, string | undefined>()
   const paths = discoverWorkflowDefinitions({ rootDir: definitionRootDir, serverDirs })
     .flatMap((definition) => {
-      const executableSources = [
-        ...(statSync(definition.handler).isFile() ? [definition.handler] : []),
-        ...(definition.steps ?? []),
-      ]
+      const executableSources = statSync(definition.handler).isFile() ? [definition.handler] : []
       if (definition.source !== "agent-workflow") return executableSources
       const instructionDependencies = new Set<string>()
       agentInstructions.set(definition.handler, readAgentInstructions(definition.handler, instructionDependencies))
@@ -1902,24 +1710,10 @@ async function updateVercelWorkflowFunctionOwnership(rootDir: string, activeServ
   await Promise.all(removedFunctionRoots.map(functionRoot => rm(functionRoot, { force: true, recursive: true })))
 }
 
-/** Workflow DevKit retries a step after about one second, so a Vercel native step cannot set `delay` or `backoff`. */
-export async function assertVercelStepRetries(definitions: DiscoveredWorkflowDefinition[]): Promise<void> {
-  for (const definition of definitions) {
-    if (!getGeneratedVercelWorkflowExport(definition)) continue
-    for (const step of definition.steps ?? []) {
-      const { retries } = await readWorkflowStepOptions(step)
-      if (retries?.delay !== undefined || retries?.backoff !== undefined) {
-        throw workflowErrorDiagnostics.WORKFLOW_STEP_RETRY_DELAY_UNSUPPORTED({ file: step })
-      }
-    }
-  }
-}
-
+/** Vercel has no store that counts the runs of a Workflow on all instances, so `concurrency` fails the build there. */
 export function assertVercelWorkflowsRunNatively(definitions: DiscoveredWorkflowDefinition[]): void {
   for (const definition of definitions) {
     if (declaresWorkflowConcurrency(definition)) throw workflowErrorDiagnostics.WORKFLOW_CONCURRENCY_VERCEL_UNSUPPORTED({ name: definition.name })
-    if (isAgentWorkflowDefinition(definition) || !hasWorkflowIndexHandler(definition) || declaresVercelNativeWorkflow(definition.handler)) continue
-    throw workflowErrorDiagnostics.WORKFLOW_VERCEL_INDEX_NOT_NATIVE({ file: definition.handler, name: definition.name })
   }
 }
 
@@ -1934,8 +1728,7 @@ export function resolveVercelNativeWorkflowAliases(providerAliases: Record<strin
 export async function writeNitroVercelNativeWorkflowOutput(rootDir: string, artifacts: GeneratedWorkflowArtifacts, aliases: Record<string, string>, bundleDefines: Record<string, string>): Promise<void> {
   await withProviderDeploymentOutputLock(rootDir, async () => {
     assertVercelWorkflowsRunNatively(artifacts.providerDefinitions)
-    await assertVercelStepRetries(artifacts.providerDefinitions)
-    await buildVercelNativeWorkflowOutput(rootDir, artifacts.providerDefinitions, aliases, artifacts.vercelNativeFiles, await readVercelNativeWorkflowState(rootDir), bundleDefines)
+    await buildVercelNativeWorkflowOutput(rootDir, aliases, artifacts.vercelNativeFiles, await readVercelNativeWorkflowState(rootDir), bundleDefines)
     await updateVercelWorkflowFunctionOwnership(rootDir, undefined, false)
   })
 }
@@ -1952,10 +1745,7 @@ async function generateProviderOutputsWithinLock(
     workspaceRuntime: options.workspaceRuntimeModule,
     workspaceDependencies: options.workspaceDependencyRuntimeImports,
   }, options.serverDirs, options.includeUserAppEntry, options.transformRegistry, options.definitionRootDir, undefined, undefined, vercelWorkflow)
-  if (vercelWorkflow) {
-    assertVercelWorkflowsRunNatively(artifacts.providerDefinitions)
-    await assertVercelStepRetries(artifacts.providerDefinitions)
-  }
+  if (vercelWorkflow) assertVercelWorkflowsRunNatively(artifacts.providerDefinitions)
   const workflowTransformPlugin = vercelWorkflow && !options.nitroServer
     ? await createVercelWorkflowTransformPlugin(options.rootDir)
     : undefined
@@ -2050,16 +1840,11 @@ async function generateProviderOutputsWithinLock(
     : undefined
   const writeOutputs = async () => {
     const previousNativeOutput = await readVercelNativeWorkflowState(options.rootDir)
-    const nativeDefinitions = artifacts.providerDefinitions.map(definition => ({
-      ...definition,
-      handler: publishedSource(definition.handler),
-      ...(definition.steps ? { steps: definition.steps.map(publishedSource) } : {}),
-    }))
     const nativeAliases = Object.fromEntries(Object.entries(resolveVercelNativeWorkflowAliases({
       ...options.providerImportAliases,
       ...options.providerRuntimeImportAliases?.vercel,
     }, options.nitroAliases)).map(([alias, target]) => [alias, publishedSource(target)]))
-    if (!options.nativeOutputInNitro && vercelWorkflow && hasVercelNativeWorkflowEntry(options.rootDir, nativeDefinitions, nativeAliases, artifacts.vercelNativeFiles)) {
+    if (!options.nativeOutputInNitro && vercelWorkflow && hasVercelNativeWorkflowEntry(artifacts.vercelNativeFiles)) {
       assertNoExternalCanonicalWorkflowOutput(previousNativeOutput)
     }
     const deploymentOutput: ProviderDeploymentOutputOptions = {
@@ -2096,7 +1881,7 @@ async function generateProviderOutputsWithinLock(
         }
         if (!options.nativeOutputInNitro) {
           if (vercelWorkflow) {
-            await buildVercelNativeWorkflowOutput(options.rootDir, nativeDefinitions, nativeAliases, artifacts.vercelNativeFiles, previousNativeOutput, options.bundleDefines)
+            await buildVercelNativeWorkflowOutput(options.rootDir, nativeAliases, artifacts.vercelNativeFiles, previousNativeOutput, options.bundleDefines)
           }
           else {
             await cleanVercelNativeWorkflowOutput(options.rootDir)

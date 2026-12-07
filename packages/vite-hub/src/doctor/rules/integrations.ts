@@ -3,7 +3,7 @@ import type { OwnerPlugin } from "@vite-hub/internal/owner-plugins"
 import { createRule } from "vite-doctor/extension"
 import type { DoctorRule, RuleContext } from "vite-doctor/extension"
 
-import { callArguments, defaultExport, isIdentifier, isNode, isNodeType, moduleSourceVisitors, numberValue, objectProperties, objectProperty, objectValue, propertyName, resolver, semanticParent, stringValue, unwrap, vitehubModule } from "../ast.ts"
+import { callArguments, defaultExport, isFunctionNode, isIdentifier, isNode, isNodeType, moduleSourceVisitors, numberValue, objectProperties, objectProperty, objectValue, propertyName, resolver, semanticParent, stringValue, unwrap, vitehubModule, walkScript } from "../ast.ts"
 import type { AstNode, Resolver } from "../ast.ts"
 import { diagnostics } from "../diagnostics.ts"
 import { viteHubInventory } from "../inventory.ts"
@@ -492,6 +492,83 @@ export const noNuxtHubLeftovers: DoctorRule = createRule({
   },
 })
 
+
+const removedWorkflowExports = new Map([
+  ["startWorkflow", "Use `useWorkflow(name).start(payload)`."],
+  ["getWorkflowRun", "Use `useWorkflow(name).get(runId)`."],
+  ["cancelWorkflow", "Use `useWorkflow(name).cancel(runId)`."],
+  ["resumeWorkflow", "Use `useWorkflow(name).resume(runId)` for a paused run, or `useWorkflow(name).sendEvent(runId, { type, payload })` to wake a run that waits for an event."],
+  ["deferWorkflow", "Use `useWorkflow(name).defer(payload)`."],
+  ["createWorkflow", "Use `defineWorkflow({ schema, run(event, step) { ... } })` in `server/workflows/<name>/index.ts`."],
+  ["createSignal", "Use `step.waitForEvent(name, { type })` in the Workflow and `useWorkflow(name).sendEvent(runId, { type, payload })` to send it."],
+])
+
+const removedWorkflowKeys = new Map([
+  ["handler", "Rename `handler` to `run(event, step)`. The Workflow input is `event.payload`."],
+  ["native", "Delete `native`. ViteHub runs the same `run(event, step)` on every host, and `useWorkflow(name).capabilities` tells which operations the host supports."],
+  ["rootStep", "Delete `rootStep`. Put the code in `run(event, step)` and wrap each unit of work in `step.do(name, fn)`."],
+])
+
+function reportRemovedWorkflowExport(ctx: RuleContext, name: string, node: unknown): void {
+  const fix = removedWorkflowExports.get(name)
+  if (!fix) return
+  ctx.report(diagnostics.VHUB0041({ why: `\`${name}()\` no longer exists in \`vite-hub/workflow\`. A Workflow client comes from \`useWorkflow(name)\`.`, fix }), { range: ctx.range(node) })
+}
+
+function checkWorkflowDefinition(ctx: RuleContext, options: unknown): void {
+  for (const [key, fix] of removedWorkflowKeys) {
+    const property = objectProperty(options, key)
+    if (property) ctx.report(diagnostics.VHUB0041({ why: `\`defineWorkflow()\` does not accept \`${key}\`.`, fix }), { range: ctx.range(property) })
+  }
+  const run = unwrap(objectValue(options, "run") ?? objectValue(options, "handler"))
+  if (!isFunctionNode(run) || !isNode(run) || !Array.isArray(run.params)) return
+  const context = unwrap(run.params[0])
+  if (!isIdentifier(context)) return
+  walkScript(run, (node) => {
+    if (!isNodeType(node, "CallExpression")) return
+    const callee = unwrap(node.callee)
+    if (!isNodeType(callee, "MemberExpression") || callee.computed === true || !isIdentifier(callee.property, "sleep") || !isIdentifier(unwrap(callee.object), context.name)) return
+    ctx.report(diagnostics.VHUB0041({
+      why: `\`${context.name}.sleep()\` no longer exists. The first argument of \`run\` is the event, and it has no sleep.`,
+      fix: "Use `await step.sleep(name, duration)` or `await step.sleepUntil(name, date)` with the `step` argument of `run(event, step)`.",
+    }), { range: ctx.range(node) })
+  })
+}
+
+export const workflowApiRemoved: DoctorRule = createRule({
+  meta: {
+    id: "vitehub/workflow-api-removed",
+    title: "Use the current Workflow API",
+    category: "correctness",
+    severity: "error",
+    requires: { script: true },
+  },
+  create(ctx) {
+    const r = resolver(ctx)
+    return {
+      ...moduleSourceVisitors((node, source) => {
+        const module = vitehubModule(source.specifier)
+        if (module === "workflow" && isNodeType(node, "ImportDeclaration") && Array.isArray(node.specifiers)) {
+          for (const specifier of node.specifiers) {
+            const imported = isNode(specifier) && isIdentifier(specifier.imported) ? specifier.imported.name : undefined
+            if (imported && removedWorkflowExports.has(imported)) reportRemovedWorkflowExport(ctx, imported, specifier)
+          }
+        }
+      }),
+      CallExpression(node) {
+        const options = callArguments(node)[0]
+        const callee = unwrap(node.callee)
+        if (isIdentifier(callee) && removedWorkflowExports.has(callee.name) && !r.binding(callee)) {
+          reportRemovedWorkflowExport(ctx, callee.name, node)
+        }
+        else if (calls(r, node, ["workflow"], "defineWorkflow")) {
+          checkWorkflowDefinition(ctx, options)
+        }
+      },
+    }
+  },
+})
+
 export const markdownFilePath: DoctorRule = createRule({
   meta: {
     id: "vitehub/markdown-file-path",
@@ -594,6 +671,7 @@ export const rules: DoctorRule[] = [
   noOwnerPlugins,
   validViteHubOptions,
   noNuxtHubLeftovers,
+  workflowApiRemoved,
   markdownFilePath,
   commentsEntry,
 ]

@@ -28,7 +28,7 @@ function workflowModule(name: string, result = name): string {
   return [
     "import { defineWorkflow } from '@vite-hub/workflow'",
     "",
-    `export default defineWorkflow({ handler: async () => ({ result: ${JSON.stringify(result)} }) })`,
+    `export default defineWorkflow({ run: async () => ({ result: ${JSON.stringify(result)} }) })`,
     "",
   ].join("\n")
 }
@@ -127,7 +127,7 @@ describe("Workflow dev registry", () => {
     expect(registry).toContain("server/workflows/welcome.ts")
   })
 
-  it("gives startWorkflow() the request through a middleware on every host with Workflow enabled", async () => {
+  it("gives start() the request through a middleware on every host with Workflow enabled", async () => {
     const projectRoot = await createApp()
     const middlewareFile = join(projectRoot, workflowDevGeneratedDir, "request-middleware.mjs")
     const handler = { handler: middlewareFile, middleware: true, route: "/**" }
@@ -423,7 +423,7 @@ describe("Workflow dev registry", () => {
       write: false,
     })
     const inputs = Object.keys(metafile.inputs)
-    expect(inputs).toContain("src/runtime/adapters.ts")
+    expect(inputs).toContain("src/runtime/drivers.ts")
     expect(inputs).toContain("src/runtime/operations.ts")
     expect(inputs).toContain("src/runtime/dev-recorder.ts")
     expect(inputs).not.toContain("src/runtime/dev-runs.ts")
@@ -459,19 +459,18 @@ describe("Workflow dev registry", () => {
     expect(generated).not.toContain("setWorkflowRuntimeConfig(false)")
   })
 
-  it.each(["serve", "build"] as const)("clears stale step declarations when Workflow is disabled for %s", async (command) => {
+  it.each(["serve", "build"] as const)("clears stale Workflow declarations when Workflow is disabled for %s", async (command) => {
     const projectRoot = await createApp()
     const folder = join(projectRoot, "server/workflows/onboard-user")
     await mkdir(folder)
     await writeFile(join(folder, "index.ts"), workflowModule("onboard-user"))
-    await writeFile(join(folder, "01.collect.ts"), "export default () => 'collected'\n")
     const plugin = hubWorkflow({ driver: "vercel" })
     const hook = plugin.config
     if (!hook || typeof hook === "function") throw new TypeError("Expected config object hook")
     await (hook.handler as unknown as ConfigHook)({ root: projectRoot }, { command, mode: "development" })
     await (plugin.configResolved as (config: unknown) => Promise<void>)({ root: projectRoot })
     const typesFile = join(projectRoot, ".vitehub/workflow.d.ts")
-    expect(await readFile(typesFile, "utf8")).toContain('"collect"')
+    expect(await readFile(typesFile, "utf8")).toContain('"onboard-user"')
 
     await rm(folder, { recursive: true })
     const disabledPlugin = hubWorkflow(false)
@@ -481,12 +480,11 @@ describe("Workflow dev registry", () => {
     await (disabledPlugin.configResolved as (config: unknown) => Promise<void>)({ root: projectRoot })
 
     const types = await readFile(typesFile, "utf8")
-    expect(types).toContain("interface WorkflowStepRegistry")
+    expect(types).toContain("interface WorkflowRegistry")
     expect(types).not.toContain("onboard-user")
-    expect(types).not.toContain("01.collect.ts")
   })
 
-  it("keeps a declaration available to the types entry before the first folder step is added", async () => {
+  it("keeps a declaration available to the types entry before the first Workflow folder is added", async () => {
     const projectRoot = await createApp()
     const plugin = hubWorkflow({ driver: "vercel" })
     const hook = plugin.config
@@ -494,7 +492,7 @@ describe("Workflow dev registry", () => {
     await (hook.handler as unknown as ConfigHook)({ root: projectRoot }, { command: "serve", mode: "development" })
     await (plugin.configResolved as (config: unknown) => Promise<void>)({ root: projectRoot })
     const typesFile = join(projectRoot, ".vitehub/workflow.d.ts")
-    expect(await readFile(typesFile, "utf8")).toContain("interface WorkflowStepRegistry")
+    expect(await readFile(typesFile, "utf8")).toContain("interface WorkflowRegistry")
 
     const watcher = Object.assign(new EventEmitter(), { add: vi.fn() })
     const server = { watcher, environments: {}, config: { logger: { error: vi.fn() } } }
@@ -503,11 +501,9 @@ describe("Workflow dev registry", () => {
     const folder = join(projectRoot, "server/workflows/onboard-user")
     await mkdir(folder)
     await writeFile(join(folder, "index.ts"), workflowModule("onboard-user"))
-    const step = join(folder, "01.collect.ts")
-    await writeFile(step, "export default () => 'collected'\n")
-    watcher.emit("add", step)
+    watcher.emit("add", join(folder, "index.ts"))
 
-    await waitFor(async () => (await readFile(typesFile, "utf8")).includes('"collect"'))
+    await waitFor(async () => (await readFile(typesFile, "utf8")).includes('"onboard-user"'))
     expect(server.config.logger.error).not.toHaveBeenCalled()
   })
 

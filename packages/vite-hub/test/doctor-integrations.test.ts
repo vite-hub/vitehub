@@ -12,6 +12,7 @@ import {
   realtimePersistence,
   sandboxRuntimeOptions,
   validViteHubOptions,
+  workflowApiRemoved,
 } from "../src/doctor/rules/integrations.ts"
 import { runProjectFixture, runRuleFixture } from "vite-doctor/testkit"
 
@@ -419,6 +420,54 @@ describe("vitehub/no-nuxthub-leftovers", () => {
       "nuxt.config.ts": "export default defineNuxtConfig({ modules: [\"@nuxthub/core\"], hub: { kv: true } })\n",
       "server/api/a.ts": "import { kv } from \"hub:kv\"\nexport { kv }\n",
     }, "nuxt")).toEqual([])
+  })
+})
+
+
+describe("vitehub/workflow-api-removed", () => {
+  it("reports the removed Workflow functions, imported or auto-imported", async () => {
+    expect(await codes(workflowApiRemoved, {
+      "server/api/imported.ts": lines(
+        "import { cancelWorkflow, getWorkflowRun, startWorkflow } from \"vite-hub/workflow\"",
+        "export const run = () => startWorkflow(\"onboard\", {})",
+        "export const cancel = () => cancelWorkflow(\"onboard\", \"run-1\")",
+        "export const get = () => getWorkflowRun(\"onboard\", \"run-1\")",
+      ),
+      "server/api/auto.ts": lines(
+        "export const resume = () => resumeWorkflow(\"token\", {})",
+        "export const defer = () => deferWorkflow(\"onboard\", {})",
+        "export const signal = createSignal(\"approved\")",
+      ),
+    })).toEqual(Array(6).fill("VHUB0041"))
+  })
+
+  it("reports removed defineWorkflow keys and context.sleep", async () => {
+    expect(await codes(workflowApiRemoved, {
+      "server/workflows/onboard/index.ts": lines(
+        "import { defineWorkflow } from \"vite-hub/workflow\"",
+        "export default defineWorkflow({",
+        "  native: { vercel: true },",
+        "  async handler(context) {",
+        "    await context.sleep(\"1 day\")",
+        "  },",
+        "})",
+      ),
+    })).toEqual(Array(3).fill("VHUB0041"))
+  })
+
+  it("accepts the current Workflow API", async () => {
+    expect(await codes(workflowApiRemoved, {
+      "server/workflows/onboard/index.ts": lines(
+        "import { defineWorkflow } from \"vite-hub/workflow\"",
+        "export default defineWorkflow({",
+        "  async run(event, step) {",
+        "    await step.sleep(\"cool down\", \"1 day\")",
+        "    return await step.do(\"load\", async () => event.payload)",
+        "  },",
+        "})",
+      ),
+      "server/api/start.ts": "import { useWorkflow } from \"vite-hub/workflow\"\nexport const start = () => useWorkflow(\"onboard\").start({})\n",
+    })).toEqual([])
   })
 })
 

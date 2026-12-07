@@ -20,7 +20,7 @@ const entries = [
   { code: "VHUB0016", ruleId: "vitehub/queue-payload-options" },
   { code: "VHUB0017", ruleId: "vitehub/no-module-scope-dispatch" },
   { code: "VHUB0018", ruleId: "vitehub/no-destructure-non-tuples" },
-  { code: "VHUB0020", ruleId: "vitehub/workflow-step-names" },
+  { code: "VHUB0020", ruleId: "vitehub/workflow-step-files" },
   { code: "VHUB0021", ruleId: "vitehub/valid-schedule-cron" },
   { code: "VHUB0022", ruleId: "vitehub/manual-schedule-run" },
   { code: "VHUB0023", ruleId: "vitehub/valid-channel" },
@@ -39,6 +39,7 @@ const entries = [
   { code: "VHUB0038", ruleId: "vitehub/prefer-built-in-commands" },
   { code: "VHUB0039", ruleId: "vitehub/no-owned-table-writes" },
   { code: "VHUB0040", ruleId: "vitehub/no-owner-plugins" },
+  { code: "VHUB0041", ruleId: "vitehub/workflow-api-removed" },
 ] as const
 
 type Entry = typeof entries[number]

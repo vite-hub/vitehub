@@ -16,19 +16,7 @@ export interface WorkflowInspectionOptions {
 
 function summarizeWorkflowDefinition(projectRoot: string, definition: DiscoveredWorkflowDefinition): ViteHubDefinitionSummary {
   return {
-    fields: [
-      ...(definition.agentIdentity
-        ? [{ label: "Agent identity", value: definition.agentIdentity }]
-        : []),
-      ...(definition.steps?.length
-        ? [{
-            label: "Steps",
-            value: definition.steps
-              .map(step => relativeDefinitionFile(projectRoot, step))
-              .join(", "),
-          }]
-        : []),
-    ],
+    fields: definition.agentIdentity ? [{ label: "Agent identity", value: definition.agentIdentity }] : [],
     file: relativeDefinitionFile(projectRoot, definition.handler),
     name: definition.name,
     source: definition.source || "workflow",

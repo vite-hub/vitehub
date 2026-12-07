@@ -200,11 +200,17 @@ Available namespaces:
 | `vitehub agent usage` | Available | ViteHub Framework | Read token use and cost of Agent Invocations over a time window. |
 | `vitehub sandbox check` | Available | Sandbox Package | Start the provider Driver through the SSH runner and report readiness. |
 | `vitehub sandbox serve` | Available | Sandbox Package | Serve authenticated SSH commands from this machine. With `--drain-timeout <ms>` or `VITEHUB_SANDBOX_DRAIN_TIMEOUT_MS`, SIGTERM and SIGINT stop new connections and wait up to that time for open ones to close. |
-| `vitehub workflow start` | Available | Workflow Package | Start a discovered Workflow in the local development runtime. |
-| `vitehub workflow runs get` | Available | Workflow Package | Read a Workflow run. |
-| `vitehub workflow cancel` | Available | Workflow Package | Cancel a run when the provider supports it. |
-| `vitehub workflow resume` | Available | Workflow Package | Resume a Workflow with a signal or hook token. |
-| `vitehub workflow runs` | Available | Workflow Package | List, show, or clear the Workflow runs that `vite dev` recorded. Show includes steps, status, result, and error. Clearing history asks for confirmation, or needs `--yes` without a terminal. |
+| `vitehub workflow start` | Available | Workflow Package | Start a discovered Workflow, with an optional run `--id` and `--delay`. |
+| `vitehub workflow start-batch` | Available | Workflow Package | Start many runs of one Workflow from a JSON array. |
+| `vitehub workflow list` | Available | Workflow Package | List the runs of one Workflow, newest first, when the host can list runs. |
+| `vitehub workflow runs` | Available | Workflow Package | Inspect the Workflow runs that `vite dev` recorded with `get` or `clear`. Run `vitehub workflow runs --help` to list its subcommands. |
+| `vitehub workflow runs get` | Available | Workflow Package | Read a Workflow run, with its steps when `vite dev` recorded it. |
+| `vitehub workflow send-event` | Available | Workflow Package | Send an event to a run that waits in `step.waitForEvent()`. |
+| `vitehub workflow pause` | Available | Workflow Package | Pause a run at its next step, when the host can. |
+| `vitehub workflow resume` | Available | Workflow Package | Resume a paused run, when the host can pause. |
+| `vitehub workflow restart` | Available | Workflow Package | Run a Workflow again from the start with the same id and payload, when the host can. |
+| `vitehub workflow cancel` | Available | Workflow Package | Cancel a run when the host supports it. |
+| `vitehub workflow runs clear` | Available | Workflow Package | Remove the Workflow runs that `vite dev` recorded. It asks for confirmation, or needs `--yes` without a terminal. |
 | `vitehub workspace dev` | Available | Workspace Package | Run commands through a Workspace Session exposed by a Compatible Vite Development Server. |
 | `vitehub workspace history` | Available | Workspace Package | List the retained revisions of a Workspace with ref, author, message, and time. |
 | `vitehub workspace refs` | Available | Workspace Package | List the history refs of a Workspace and their head revisions. |

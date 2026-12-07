@@ -172,7 +172,7 @@ import type {
   ReadonlyWorkspaceFacade,
   WorkspaceName,
 } from "@vite-hub/workspace"
-import type { WorkflowHandle } from "@vite-hub/workflow"
+import type { WorkflowClient, WorkflowDefinition } from "@vite-hub/workflow"
 import type { TraceActivityContext, TraceEventLogEntry } from "@vite-hub/runtime"
 import {
   agentWorkflowNames,
@@ -685,17 +685,17 @@ export type {
 } from "./chat-trigger.ts"
 interface StartedAgentWorkflow<CALL_OPTIONS = unknown, TOutput = unknown> {
   activity?: ActiveAgentActivity
-  handle: WorkflowHandle<AgentWorkflowInvocationPayload<CALL_OPTIONS>, TOutput>
+  handle: WorkflowClient<AgentWorkflowInvocationPayload<CALL_OPTIONS>, TOutput>
   invocationJournal?: AgentInvocationJournal
   run: AgentWorkflowRun<TOutput>
   settled?: Promise<void>
 }
 
 
-const agentWorkflowHandles = new WeakMap<object, Map<string, WorkflowHandle<AgentWorkflowInvocationPayload, unknown>>>()
+const agentWorkflowHandles = new WeakMap<object, Map<string, WorkflowClient<AgentWorkflowInvocationPayload, unknown>>>()
 
 async function startAgentWorkflowRecovery<TPayload, TResult>(
-  handle: WorkflowHandle<TPayload, TResult>,
+  handle: WorkflowClient<TPayload, TResult>,
   payload: TPayload,
   options: { id?: string },
 ): Promise<void> {
@@ -713,7 +713,7 @@ async function startAgentWorkflowRecovery<TPayload, TResult>(
   throw failure
 }
 
-async function getAgentWorkflowHandle<
+async function getAgentWorkflowClient<
   TRuntimeConfig extends AgentRuntimeConfig,
   CALL_OPTIONS,
   TOutput,
@@ -722,15 +722,15 @@ async function getAgentWorkflowHandle<
   name: string,
   reuseRegistry: boolean,
   recovery = false,
-): Promise<WorkflowHandle<AgentWorkflowInvocationPayload<CALL_OPTIONS>, AgentWorkflowOutput<TOutput>>> {
+): Promise<WorkflowClient<AgentWorkflowInvocationPayload<CALL_OPTIONS>, AgentWorkflowOutput<TOutput>>> {
   // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-  const handles = agentWorkflowHandles.get(agent as object) || new Map<string, WorkflowHandle<AgentWorkflowInvocationPayload, unknown>>()
+  const handles = agentWorkflowHandles.get(agent as object) || new Map<string, WorkflowClient<AgentWorkflowInvocationPayload, unknown>>()
   const cacheKey = `${reuseRegistry ? "registry" : "inline"}:${name}`
   const existing = handles.get(cacheKey)
   // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-  if (existing) return existing as WorkflowHandle<AgentWorkflowInvocationPayload<CALL_OPTIONS>, AgentWorkflowOutput<TOutput>>
+  if (existing) return existing as WorkflowClient<AgentWorkflowInvocationPayload<CALL_OPTIONS>, AgentWorkflowOutput<TOutput>>
 
-  const { createWorkflow } = await loadAgentWorkflowModule()
+  const { useWorkflow } = await loadAgentWorkflowModule()
   const { getInlineWorkflowDefinitions, getWorkflowRuntimeRegistry, loadWorkflowDefinition, registerInlineWorkflowDefinition } = await loadAgentWorkflowRuntimeStateModule()
   const registry = getWorkflowRuntimeRegistry()
   const discoveredWorkflow = registry && Object.hasOwn(registry, name) ? registry[name] : undefined
@@ -744,28 +744,23 @@ async function getAgentWorkflowHandle<
       throw agentDiagnostics.AGENT_R0422({ message: `Workflow name ${JSON.stringify(name)} conflicts with an Agent invocation recovery Workflow.` })
     }
   }
-  if (!registered && recovery) {
-    registerInlineWorkflowDefinition(name, {
-      internalAgentInvocationRecovery: true,
-      handler: async (workflowContext) => {
+  else {
+    const definition: WorkflowDefinition<AgentWorkflowInvocationPayload<CALL_OPTIONS> | undefined, unknown> = {
+      ...(recovery ? { internalAgentInvocationRecovery: true } : { internalAgentWorkflow: true }),
+      async run(event, step) {
         const { runAgentWorkflowDefinition } = await import("./runtime/workflow.ts")
         // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-        return await runAgentWorkflowDefinition(agent as never, workflowContext as never, runAgentInlineWithContext as never) as AgentWorkflowOutput<TOutput>
+        return await runAgentWorkflowDefinition(agent as never, { ...event, step }, runAgentInlineWithContext as never)
       },
-      rootStep: false,
-    })
+    }
+    // SAFETY: The registry erases the payload type of each definition.
+    registerInlineWorkflowDefinition(name, definition as WorkflowDefinition)
   }
-  const handle = registered || recovery
-    // SAFETY: The Agent Workflow registry and recovery registration above own this exact payload and output contract.
-    ? createWorkflow<AgentWorkflowInvocationPayload<CALL_OPTIONS>>(name) as WorkflowHandle<AgentWorkflowInvocationPayload<CALL_OPTIONS>, AgentWorkflowOutput<TOutput>>
-    : createWorkflow<AgentWorkflowInvocationPayload<CALL_OPTIONS>, AgentWorkflowOutput<TOutput>>(name, async (workflowContext) => {
-        const { runAgentWorkflowDefinition } = await import("./runtime/workflow.ts")
-        // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-        return await runAgentWorkflowDefinition(agent as never, workflowContext as never, runAgentInlineWithContext as never) as AgentWorkflowOutput<TOutput>
-      }, { internalAgentWorkflow: true, rootStep: false })
+  // SAFETY: The Agent Workflow registry and the registration above own this exact payload and output contract.
+  const handle = useWorkflow(name) as WorkflowClient<AgentWorkflowInvocationPayload<CALL_OPTIONS>, AgentWorkflowOutput<TOutput>>
   agentWorkflowNames.add(name)
   // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-  handles.set(cacheKey, handle as WorkflowHandle<AgentWorkflowInvocationPayload, unknown>)
+  handles.set(cacheKey, handle as WorkflowClient<AgentWorkflowInvocationPayload, unknown>)
   // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
   agentWorkflowHandles.set(agent as object, handles)
   return handle
@@ -803,7 +798,7 @@ async function reserveAgentChannelItem<TRuntimeConfig extends AgentRuntimeConfig
         : await loadAgentWorkflowRuntimeStateModule()
       const recoveryConfig = recoveryState ? recoveryState.getWorkflowRuntimeConfig() : false
       if (recoveryConfig === false && "discoveryDefault" in binding) return journal
-      const handle = await getAgentWorkflowHandle<TRuntimeConfig, unknown, unknown>(agent, workflowName, hostDiscovered(context))
+      const handle = await getAgentWorkflowClient<TRuntimeConfig, unknown, unknown>(agent, workflowName, hostDiscovered(context))
       if (!dispatch && recoveryConfig && recoveryConfig.driver === "vercel") throw agentDiagnostics.AGENT_INVOCATION_CLAIM_CONFLICT()
       if (dispatch && (dispatch.provider !== (recoveryConfig && recoveryConfig.driver) || dispatch.name !== workflowName)) {
         throw agentDiagnostics.AGENT_WORKFLOW_REPLAY_UNSAFE({ reason: "Workflow dispatch identity changed" })
@@ -813,8 +808,8 @@ async function reserveAgentChannelItem<TRuntimeConfig extends AgentRuntimeConfig
           throw agentDiagnostics.AGENT_WORKFLOW_REPLAY_UNSAFE({ reason: "Workflow dispatch acknowledgement is unknown" })
         }
       }
-      const providerId = (recoveryConfig && recoveryConfig.driver) === "vercel" && dispatch?.id ? dispatch.id : recoveryConfig && recoveryConfig.driver === "cloudflare" ? await portableAgentWorkflowRunId(stableId) : stableId
-      const [acceptedError, accepted] = await handle.getRun(providerId)
+      const providerId = (recoveryConfig && recoveryConfig.driver) === "vercel" && dispatch?.id ? dispatch.id : await portableAgentWorkflowRunId(stableId)
+      const [acceptedError, accepted] = await handle.get(providerId)
       if (acceptedError) throw acceptedError
       if (accepted.status !== "unknown") {
         if (!await journal.confirmWorkflowDispatch()) throw agentDiagnostics.AGENT_INVOCATION_STORE_UNCONFIRMED({ step: "confirm the accepted Workflow Invocation" })
@@ -913,7 +908,7 @@ async function runAgentAsWorkflow<
     if (!exclusive) await activity?.update("queued")
     try {
       const workflowName = resolveAgentWorkflowName(agent, binding, context)
-      const workflowBindingName = workflowConfig.binding || (await loadAgentWorkflowModule()).getCloudflareWorkflowBindingName(workflowName)
+      const workflowBindingName = workflowConfig.binding || (await loadAgentWorkflowRuntimeStateModule()).getCloudflareWorkflowBindingName(workflowName)
       if (!cloudflareEnv[workflowBindingName]) return undefined
     }
     catch (error) {
@@ -939,13 +934,13 @@ async function runAgentAsWorkflow<
     await activity?.update("queued")
   }
   let workflowName: string
-  let handle: WorkflowHandle<AgentWorkflowInvocationPayload<CALL_OPTIONS>, AgentWorkflowOutput<TOutput>>
+  let handle: WorkflowClient<AgentWorkflowInvocationPayload<CALL_OPTIONS>, AgentWorkflowOutput<TOutput>>
   let parsedInput: AgentRunInput<CALL_OPTIONS>
   let workflowInput: AgentRunInput<CALL_OPTIONS>
   let parsedInputData = false
   try {
     workflowName = resolveAgentWorkflowName(agent, binding, context)
-    handle = await getAgentWorkflowHandle<TRuntimeConfig, CALL_OPTIONS, TOutput>(agent, workflowName, hostDiscovered(context))
+    handle = await getAgentWorkflowClient<TRuntimeConfig, CALL_OPTIONS, TOutput>(agent, workflowName, hostDiscovered(context))
     parsedInput = hasAgentDefinition(agent)
       ? await withParsedAgentMessageMeta<TRuntimeConfig, CALL_OPTIONS>(agent, input, context.run)
       : input
@@ -1022,15 +1017,13 @@ async function runAgentAsWorkflow<
   const workflowRunId = context.run?.runId && (!options.fresh || durableChannelDelivery)
     ? exclusive && (workflowConfig && workflowConfig.driver) === "vercel"
       ? undefined
-      : workflowConfig && workflowConfig.driver === "cloudflare"
-      ? await portableAgentWorkflowRunId(workflowProviderRunId ?? context.run.runId)
-      : workflowProviderRunId ?? context.run.runId
+      : await portableAgentWorkflowRunId(workflowProviderRunId ?? context.run.runId)
     : undefined
   const deferRecovery = async (runId: string, sourceRunId: string): Promise<boolean> => {
     if (!hasAgentDefinition(agent)) return false
     try {
       const recoveryId = await portableAgentWorkflowRunId(`${runId}-invocation-recovery`)
-      const recoveryHandle = await getAgentWorkflowHandle<TRuntimeConfig, CALL_OPTIONS, TOutput>(
+      const recoveryHandle = await getAgentWorkflowClient<TRuntimeConfig, CALL_OPTIONS, TOutput>(
         agent,
         getAgentInvocationRecoveryWorkflowName(handle.name),
         hostDiscovered(context),
@@ -1100,9 +1093,9 @@ async function runAgentAsWorkflow<
     throw error
   }
   const dispatchConfirmed = replayJournal
-    ? await replayJournal.confirmWorkflowDispatch({ name: workflowName, provider: run.provider, id: run.id })
+    ? await replayJournal.confirmWorkflowDispatch({ name: workflowName, provider: run.driver, id: run.id })
     : true
-  if (replayJournal && run.provider !== "vercel" && !dispatchConfirmed) {
+  if (replayJournal && run.driver !== "vercel" && !dispatchConfirmed) {
     const record = context.run?.runId && agent.invocations
       ? await agent.invocations.getByRunId(context.run.runId, agentInvocationName(agent, context))
       : undefined
@@ -1125,7 +1118,7 @@ async function runAgentAsWorkflow<
   const started: StartedAgentWorkflow<CALL_OPTIONS, AgentWorkflowOutput<TOutput>> = { activity, handle, run }
   if (settled) started.settled = settled
   let invocationJournal: AgentInvocationJournal<TRuntimeConfig> | undefined
-  if (hasAgentDefinition(agent) && agent.invocations && (run.provider !== "vercel" || replayJournal)) {
+  if (hasAgentDefinition(agent) && agent.invocations && (run.driver !== "vercel" || replayJournal)) {
     const snapshot = agentInvocationSnapshotFromWorkflow(run)
     if (!snapshot || (snapshot.status !== "cancelled" && snapshot.status !== "completed" && snapshot.status !== "failed")) {
       const sourceRunId = options.fresh && !durableChannelDelivery ? run.id : context.run?.runId ?? run.id
@@ -3898,6 +3891,8 @@ function createWorkflowAgentInvocationController<CALL_OPTIONS, TOutput>(
   parentAbortSignal?: AbortSignal,
 ): AgentInvocationController<TOutput | Response, CALL_OPTIONS> {
   const { activity, handle, invocationJournal, run, settled } = started
+  // SAFETY: The Agent workflow returns its output as `TOutput`. The run view types it as the JSON value of it.
+  const snapshotOf = (found: AgentWorkflowRun<unknown>) => agentInvocationSnapshotFromWorkflow(found) as AgentInvocationSnapshot<TOutput> | undefined
   const reconcileJournal = async (snapshot: AgentInvocationSnapshot<TOutput> | undefined) => {
     if (snapshot?.status === "cancelled" || snapshot?.status === "completed" || snapshot?.status === "failed") {
       await activity?.update(
@@ -3911,19 +3906,17 @@ function createWorkflowAgentInvocationController<CALL_OPTIONS, TOutput>(
   }
   const controllerOptions: BackedAgentInvocationOptions<TOutput | Response> = {
     cancel: async () => {
-      // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
       const [error, cancelled] = await handle.cancel(run.id)
       if (error) throw error
-      const snapshot = agentInvocationSnapshotFromWorkflow(cancelled as AgentWorkflowRun<TOutput>)
+      const snapshot = snapshotOf(cancelled)
       return await reconcileJournal(snapshot)
     },
     errorOutcome: workflowOperationOutcome,
     id: run.id,
     inspect: async () => {
-      const [error, found] = await handle.getRun(run.id)
+      const [error, found] = await handle.get(run.id)
       if (error) throw error
-      // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-      return await reconcileJournal(agentInvocationSnapshotFromWorkflow(found as AgentWorkflowRun<TOutput>))
+      return await reconcileJournal(snapshotOf(found))
     },
     result: Promise.resolve(run),
   }

@@ -41,10 +41,10 @@ describe("durable Agent data handoff", () => {
       }),
       workflow: async () => ({
         ...await import("@vite-hub/workflow"),
-        createWorkflow: (name: unknown) => String(name).startsWith(recoveryWorkflowPrefix) ? {} as never : ({
+        useWorkflow: (name: unknown) => String(name).startsWith(recoveryWorkflowPrefix) ? {} as never : ({
           start: async (input: AgentWorkflowInvocationPayload) => {
             payload = JSON.parse(JSON.stringify(input))
-            return [undefined, { id: `signal-${source}`, provider: "openworkflow", status: "queued" }]
+            return [undefined, { id: `signal-${source}`, driver: "openworkflow", status: "queued" }]
           },
         }) as never,
       }),
@@ -90,10 +90,10 @@ describe("durable Agent data handoff", () => {
     let payload: AgentWorkflowInvocationPayload | undefined
     setAgentWorkflowRuntimeLoaders({
       state: async () => ({ ...await import("@vite-hub/workflow/runtime/state"), getWorkflowRuntimeConfig: () => ({ driver: "openworkflow" }) }),
-      workflow: async () => ({ ...await import("@vite-hub/workflow"), createWorkflow: (name: unknown) => String(name).startsWith(recoveryWorkflowPrefix) ? {} as never : ({
+      workflow: async () => ({ ...await import("@vite-hub/workflow"), useWorkflow: (name: unknown) => String(name).startsWith(recoveryWorkflowPrefix) ? {} as never : ({
         start: async (input: AgentWorkflowInvocationPayload) => {
           payload = JSON.parse(JSON.stringify(input))
-          return [undefined, { id: "prepared-profile", provider: "openworkflow", status: "queued" }]
+          return [undefined, { id: "prepared-profile", driver: "openworkflow", status: "queued" }]
         },
       }) as never }),
     })
@@ -135,10 +135,10 @@ describe("durable Agent data handoff", () => {
       }),
       workflow: async () => ({
         ...await import("@vite-hub/workflow"),
-        createWorkflow: (name: unknown) => String(name).startsWith(recoveryWorkflowPrefix) ? {} as never : ({
+        useWorkflow: (name: unknown) => String(name).startsWith(recoveryWorkflowPrefix) ? {} as never : ({
           start: async (input: unknown) => {
             payload = JSON.parse(JSON.stringify(input))
-            return [undefined, { id: "replay-cancellation-run", provider: "openworkflow", status: "queued" }]
+            return [undefined, { id: "replay-cancellation-run", driver: "openworkflow", status: "queued" }]
           },
         }) as never,
       }),
@@ -182,10 +182,10 @@ describe("durable Agent data handoff", () => {
       }),
       workflow: async () => ({
         ...await import("@vite-hub/workflow"),
-        createWorkflow: (name: unknown) => String(name).startsWith(recoveryWorkflowPrefix) ? {} as never : ({
+        useWorkflow: (name: unknown) => String(name).startsWith(recoveryWorkflowPrefix) ? {} as never : ({
           start: async (input: unknown) => {
             payload = input
-            return [undefined, { id: "discovered-run", provider: "openworkflow", status: "queued" }]
+            return [undefined, { id: "discovered-run", driver: "openworkflow", status: "queued" }]
           },
         }) as never,
       }),
@@ -220,10 +220,10 @@ describe("durable Agent data handoff", () => {
       }),
       workflow: async () => ({
         ...await import("@vite-hub/workflow"),
-        createWorkflow: (name: unknown) => String(name).startsWith(recoveryWorkflowPrefix) ? {} as never : ({
+        useWorkflow: (name: unknown) => String(name).startsWith(recoveryWorkflowPrefix) ? {} as never : ({
           start: async (input: unknown) => {
             payload = input
-            return [undefined, { id: "parsed-data-preflight", provider: "openworkflow", status: "queued" }]
+            return [undefined, { id: "parsed-data-preflight", driver: "openworkflow", status: "queued" }]
           },
         }) as never,
       }),
@@ -278,10 +278,10 @@ describe("durable Agent data handoff", () => {
       }),
       workflow: async () => ({
         ...await import("@vite-hub/workflow"),
-        createWorkflow: (name: unknown) => String(name).startsWith(recoveryWorkflowPrefix) ? {} as never : ({
+        useWorkflow: (name: unknown) => String(name).startsWith(recoveryWorkflowPrefix) ? {} as never : ({
           start: async (input: unknown) => {
             payload = input
-            return [undefined, { id: "nonportable-data", provider: "openworkflow", status: "queued" }]
+            return [undefined, { id: "nonportable-data", driver: "openworkflow", status: "queued" }]
           },
         }) as never,
       }),

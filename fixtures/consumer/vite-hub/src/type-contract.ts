@@ -54,7 +54,7 @@ export const contract = {
     host: "node",
   }),
   rateLimit: requireRateLimit,
-  workflow: defineWorkflow<{ marker: string }>({ handler: async ({ payload }) => payload.marker }),
+  workflow: defineWorkflow<{ marker: string }>({ run: async event => event.payload.marker }),
   workspace: defineWorkspace({ store: { driver: "memory" } }),
 }
 

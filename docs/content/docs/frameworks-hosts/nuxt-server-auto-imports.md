@@ -116,7 +116,7 @@ auto-imports apply only when Nuxt server auto-imports are on.
 | Schedule | `schedule` | `server/schedules/` | `cancelSchedule`, `getSchedule`, `listSchedules`, `startSchedule` |
 | SEO | `seo: { sitemap }` | `server/sitemap.ts` | `defineSitemap` |
 | Source | Always on | `server/sources/` | `useSource` |
-| Workflow | `workflow` | `server/workflows/` | `cancelWorkflow`, `deferWorkflow`, `getWorkflowRun`, `resumeWorkflow`, `startWorkflow` |
+| Workflow | `workflow` | `server/workflows/` | `defineWorkflow`, `useWorkflow` |
 | Workspace | `workspace` | `server/workspaces/` | `useWorkspace` |
 
 - A feature that is off adds no auto-imports. A host without the service adds

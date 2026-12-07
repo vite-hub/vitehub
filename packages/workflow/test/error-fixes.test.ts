@@ -4,6 +4,7 @@ import { tmpdir } from "node:os"
 import { expect, it, onTestFinished } from "vitest"
 import { resolve } from "pathe"
 
+import { defineWorkflow } from "../src/definition.ts"
 import { workflowErrorDiagnostics } from "../src/error-diagnostics.ts"
 import { hubWorkflow } from "../src/vite.ts"
 
@@ -19,13 +20,10 @@ const fixedCodes = [
   "WORKFLOW_C0007",
   "WORKFLOW_C0008",
   "WORKFLOW_C0009",
-  "WORKFLOW_C0010",
-  "WORKFLOW_C0011",
   "WORKFLOW_C0012",
   "WORKFLOW_C0013",
   "WORKFLOW_C0014",
   "WORKFLOW_C0015",
-  "WORKFLOW_C0016",
   "WORKFLOW_C0017",
 ] as const
 
@@ -58,4 +56,11 @@ it("names both storage options in the fix of two OpenWorkflow stores", async () 
     code: "WORKFLOW_C0012",
     fix: expect.stringContaining("`workflow.postgres.url` and `workflow.sqlite.path`"),
   })
+})
+
+it("names the one-object form when defineWorkflow receives a non-object", () => {
+  expect(() => Reflect.apply(defineWorkflow, undefined, ["onboard-user"])).toThrow(expect.objectContaining({
+    code: "WORKFLOW_C0015",
+    fix: expect.stringContaining("defineWorkflow({ schema, async run(event, step) { ... } })"),
+  }))
 })

@@ -14,7 +14,7 @@ import { agentParentNames } from "../internal/agent-definition-identity.ts"
 import { isRuntimeObject } from "../internal/runtime-type.ts"
 import { cloneWorkflowJsonValue, workflowBytesToBase64 } from "../internal/workflow-portability.ts"
 import { agentChannelDeliveryWorkflowContextKey, isAgentChannelDeliveryWorkflowBinding } from "../internal/channel-delivery.ts"
-import type { AgentInvocationSnapshot } from "../agent-invocation.ts"
+import type { AgentInvocationSnapshot, AgentInvocationStatus } from "../agent-invocation.ts"
 import type { ParsedAgentMessageMetaState } from "../internal/message-meta.ts"
 import { retainedUserMessages } from "../internal/input-attachments.ts"
 import { type Message, materializeMessageAttachmentData, isAttachmentPart, isAttachmentBlob, isArrayBufferValue, isUint8ArrayValue } from "../messages.ts"
@@ -63,9 +63,9 @@ export interface AgentWorkflowRun<TOutput = unknown> {
   id: string
   metadata?: unknown
   payload?: unknown
-  provider: string
+  driver: string
   result?: TOutput
-  status: "cancelled" | "completed" | "failed" | "queued" | "running" | "unknown"
+  status: "cancelled" | "completed" | "failed" | "paused" | "queued" | "running" | "unknown" | "waiting"
 }
 export type AgentWorkflowOutput<TOutput> = TOutput extends Response ? AgentRunResult : TOutput | AgentRunResult
 export const agentWorkflowNames: Set<string> = new Set<string>()
@@ -147,7 +147,7 @@ export function resolveAgentWorkflowName<TRuntimeConfig extends AgentRuntimeConf
 }
 
 export async function portableAgentWorkflowRunId(runId: string): Promise<string> {
-  const generatedPrefix = "vitehub-invalid-"
+  const generatedPrefix = "vitehub-run-"
   if (/^[a-zA-Z0-9_][a-zA-Z0-9-_]{0,99}$/.test(runId) && !runId.startsWith(generatedPrefix)) return runId
   const digest = await globalThis.crypto.subtle.digest("SHA-256", new TextEncoder().encode(runId))
   return `${generatedPrefix}${Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("")}`
@@ -233,14 +233,20 @@ export function defaultAgentWorkflowRuntime(): DefaultAgentWorkflowRuntimeBindin
   return { discoveryDefault: true, kind: "workflow" }
 }
 
+function agentInvocationStatusFromWorkflow(status: AgentWorkflowRun["status"]): AgentInvocationStatus | undefined {
+  switch (status) {
+    case "queued": return "pending"
+    case "paused":
+    case "waiting": return "running"
+    case "unknown": return undefined
+    default: return status
+  }
+}
+
 export function agentInvocationSnapshotFromWorkflow<TOutput>(
   run: AgentWorkflowRun<TOutput>,
 ): AgentInvocationSnapshot<TOutput> | undefined {
-  const status = run.status === "queued"
-    ? "pending"
-    : run.status === "unknown"
-      ? undefined
-      : run.status
+  const status = agentInvocationStatusFromWorkflow(run.status)
   if (!status) return undefined
   return {
     ...(run.status === "failed" && run.error !== undefined ? { error: run.error } : {}),
@@ -254,8 +260,7 @@ export function workflowOperationOutcome(error: unknown): "unsupported" | "unava
   return typeof error === "object"
     && error !== null
     && "code" in error
-    // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
-    && (error as { code?: unknown }).code === "WORKFLOW_OPERATION_UNSUPPORTED"
+    && error.code === "WORKFLOW_OPERATION_UNSUPPORTED"
     ? "unsupported"
     : "unavailable"
 }

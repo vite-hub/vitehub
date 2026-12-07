@@ -25,7 +25,7 @@ it("inspects Nitro's Wrangler config when it owns the Cloudflare Workflows", asy
   const root = await mkdtemp(resolve(tmpdir(), "vitehub-workflow-inspect-nitro-"))
   try {
     await mkdir(resolve(root, "server", "workflows"), { recursive: true })
-    await writeFile(resolve(root, "server", "workflows", "welcome.ts"), "export default defineWorkflow({ handler: async () => 'ok' })\n")
+    await writeFile(resolve(root, "server", "workflows", "welcome.ts"), "export default defineWorkflow({ run: async () => 'ok' })\n")
     const plugin = hubWorkflow({}, { hosting: "cloudflare-module" })
     await resolveConfig({
       root,
@@ -52,7 +52,7 @@ it.each([
   const root = await mkdtemp(resolve(tmpdir(), "vitehub-workflow-resources-"))
   try {
     await mkdir(resolve(root, "server", "workflows"), { recursive: true })
-    await writeFile(resolve(root, "server", "workflows", "welcome.ts"), "export default defineWorkflow({ handler: async () => 'ok' })\n")
+    await writeFile(resolve(root, "server", "workflows", "welcome.ts"), "export default defineWorkflow({ run: async () => 'ok' })\n")
     const plugin = hubWorkflow(workflow)
     await resolveConfig({ root, configFile: false, logLevel: "silent", plugins: [plugin] }, "build")
 
@@ -86,7 +86,7 @@ it("lists the standalone Cloudflare Workflows of a plain Vite app", async () => 
   const root = await mkdtemp(resolve(tmpdir(), "vitehub-workflow-resources-plain-"))
   try {
     await mkdir(resolve(root, "server", "workflows"), { recursive: true })
-    await writeFile(resolve(root, "server", "workflows", "welcome.ts"), "export default defineWorkflow({ handler: async () => 'ok' })\n")
+    await writeFile(resolve(root, "server", "workflows", "welcome.ts"), "export default defineWorkflow({ run: async () => 'ok' })\n")
     const plugin = hubWorkflow()
     await resolveConfig({ root, configFile: false, logLevel: "silent", plugins: [plugin] }, "build")
 
@@ -103,8 +103,8 @@ it("reads the standalone Workflows from the Vite root, not the project root", as
     await writeFile(resolve(root, "package.json"), "{}\n")
     await mkdir(resolve(root, "client", "server", "workflows"), { recursive: true })
     await mkdir(resolve(root, "sibling"), { recursive: true })
-    await writeFile(resolve(root, "client", "server", "workflows", "welcome.ts"), "export default defineWorkflow({ handler: async () => 'ok' })\n")
-    await writeFile(resolve(root, "sibling", "spare.workflow.ts"), "export default defineWorkflow({ handler: async () => 'ok' })\n")
+    await writeFile(resolve(root, "client", "server", "workflows", "welcome.ts"), "export default defineWorkflow({ run: async () => 'ok' })\n")
+    await writeFile(resolve(root, "sibling", "spare.workflow.ts"), "export default defineWorkflow({ run: async () => 'ok' })\n")
     const plugin = hubWorkflow({ driver: "cloudflare" })
     await resolveConfig({ root: resolve(root, "client"), configFile: false, logLevel: "silent", plugins: [plugin] }, "build")
 
