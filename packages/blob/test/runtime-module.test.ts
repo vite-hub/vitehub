@@ -468,7 +468,7 @@ describe("Blob Nitro runtime module", () => {
     expect(copied).toMatchObject({ pathname: "archive/q1.txt", size: 7, url: "/reports/archive/q1.txt" })
     expect((await storage.store("reports").copy("q1.txt", "archive/q1.txt"))[0]?.code).toBe("BLOB_CONFLICT")
     const reader = storage.store("reports", { mode: "read" })
-    expect(Object.keys(reader).sort()).toEqual(["capabilities", "get", "head", "list", "media", "serve", "sign"])
+    expect(Object.keys(reader).sort()).toEqual(["capabilities", "get", "head", "list", "media", "serve", "sign", "stream", "url"])
     expect(Object.keys(reader.media).sort()).toEqual(["get", "list", "variants"])
     const [getError, object] = await reader.get("q1.txt")
     expect(getError).toBeUndefined()

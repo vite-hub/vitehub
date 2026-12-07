@@ -43,7 +43,7 @@ describe("blob.store(name, { mode: \"read\" })", () => {
     for (const method of ["put", "remove", "move", "moveFolder", "createFolder", "removeFolder", "replaceCrop", "update", "handleUpload"]) {
       expect(method in reader.media).toBe(false)
     }
-    expect(Object.keys(reader).sort()).toEqual(["capabilities", "get", "head", "list", "media", "serve", "sign"])
+    expect(Object.keys(reader).sort()).toEqual(["capabilities", "get", "head", "list", "media", "serve", "sign", "stream", "url"])
     expect(Object.keys(reader.media).sort()).toEqual(["get", "list", "variants"])
   })
 

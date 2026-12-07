@@ -281,13 +281,18 @@ export default defineEventHandler((event) => {
 
 `blob.stream(pathname, { range })` returns `[error, { object, body }]`, with `body` as a `ReadableStream`. It returns `null` when the file is missing. The range is `{ offset, length }` or `{ suffix }`. `object.size` is the number of bytes in `body`.
 
-```ts
-const [error, result] = await blob.stream('videos/intro.mp4', { range: { offset: 0, length: 1024 } })
-if (error) throw error
-return new Response(result?.body)
+```ts [server/api/intro.get.ts]
+import { defineEventHandler } from 'vite-hub/server'
+import { blob } from 'vite-hub/blob'
+
+export default defineEventHandler(async () => {
+  const [error, result] = await blob.stream('videos/intro.mp4', { range: { offset: 0, length: 1024 } })
+  if (error) throw error
+  return new Response(result?.body)
+})
 ```
 
-Every driver reads a range. The `fs`, `cloudflare`, `s3`, `minio`, `gcs`, and `azure` drivers read only the bytes in the range. `vercel` and `netlify-blobs` read the file and cut it. A range past the end gives an empty body.
+Every driver reads a range. The `cloudflare`, `s3`, `minio`, `gcs`, and `azure` drivers read only the bytes in the range. `fs`, `vercel`, and `netlify-blobs` read the file and cut it. A range past the end gives an empty body.
 
 `blob.url(pathname)` returns `[error, url]`. The URL is the public address of the file at the provider, and it is `null` when the store has no public address, such as `fs` or a private Vercel store. Use [`sign()`](/docs/blob/signed-requests) for a private file.
 
