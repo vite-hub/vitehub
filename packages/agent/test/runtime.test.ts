@@ -12637,7 +12637,7 @@ describe("agent message protocol", () => {
       let providerRunId = ""
       const failure = Object.assign(new Error("provider acknowledgement lost"), {
         code: "WORKFLOW_PROVIDER_OPERATION_FAILED",
-        data: { acknowledgement: "unknown", operation: "run", provider: "openworkflow" },
+        data: { acknowledgement: "unknown", operation: "run", driver: "openworkflow" },
       })
       setAgentWorkflowRuntimeLoaders({
         state: async () => ({
@@ -12690,7 +12690,7 @@ describe("agent message protocol", () => {
       const startRecovery = vi.fn(async (_payload: unknown, _options?: unknown) => [undefined, { id: "recovery", driver: "cloudflare" as const, status: "queued" as const }])
       const failure = Object.assign(new Error("provider acknowledgement lost"), {
         code: "WORKFLOW_PROVIDER_OPERATION_FAILED",
-        data: { acknowledgement: "unknown", operation: "create", provider: "cloudflare" },
+        data: { acknowledgement: "unknown", operation: "create", driver: "cloudflare" },
       })
       setAgentWorkflowRuntimeLoaders({
         state: async () => ({
@@ -12805,7 +12805,7 @@ describe("agent message protocol", () => {
       const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
       const failure = Object.assign(new Error("provider rejected start"), {
         code: "WORKFLOW_PROVIDER_OPERATION_FAILED",
-        data: { operation: "create", provider: "cloudflare", status: 403 },
+        data: { operation: "create", driver: "cloudflare", status: 403 },
       })
       setAgentWorkflowRuntimeLoaders({
         state: async () => ({
@@ -12898,7 +12898,7 @@ describe("agent message protocol", () => {
           id: providerRunId,
           name: "portable-id-agent",
           payload: workflowPayload as never,
-          provider: "cloudflare",
+          driver: "cloudflare",
         }, runAgentInline)).resolves.toBe("completed")
         await expect(invocations.getByRunId(sourceRunId, "portable-id-agent")).resolves.toMatchObject({ status: "completed" })
         await expect(invocations.getByRunId(providerRunId, "portable-id-agent")).resolves.toBeUndefined()
@@ -13132,7 +13132,7 @@ describe("agent message protocol", () => {
               }
             : {
                 name,
-                start: async () => [undefined, { id: `${name}-${initialStatus}-before-worker`, provider: "openworkflow", status: initialStatus }],
+                start: async () => [undefined, { id: `${name}-${initialStatus}-before-worker`, driver: "openworkflow", status: initialStatus }],
               },
         }) as never,
       })
@@ -13278,7 +13278,7 @@ describe("agent message protocol", () => {
           },
           run: { channelId: "telegram", origin: "telegram", threadId: "telegram:123" },
         },
-        provider: "cloudflare",
+        driver: "cloudflare",
       }, runAgentInline)).rejects.toBe(failure)
 
       expect(fallback).toHaveBeenCalledOnce()
@@ -13432,7 +13432,7 @@ describe("agent message protocol", () => {
             },
             run: { channelId: "telegram", origin: "telegram", threadId: "telegram:123" },
           },
-          provider: "cloudflare",
+          driver: "cloudflare",
         }, runAgentInline).catch(error => error)
 
         await vi.waitFor(() => expect(postMessage).toHaveBeenCalledOnce())
@@ -13486,7 +13486,7 @@ describe("agent message protocol", () => {
             },
             run: { channelId: "telegram", origin: "telegram", threadId: "telegram:123" },
           },
-          provider: "cloudflare",
+          driver: "cloudflare",
         }, runAgentInline).catch(error => error)
 
         await vi.waitFor(() => expect(postMessage).toHaveBeenCalledOnce())
@@ -13555,7 +13555,7 @@ describe("agent message protocol", () => {
             },
             run: { channelId: "telegram", origin: "telegram", threadId: "telegram:123" },
           },
-          provider: "cloudflare",
+          driver: "cloudflare",
         }, runAgentInline).catch(error => error)
 
         await vi.waitFor(() => expect(postMessage).toHaveBeenCalledOnce())
@@ -13610,7 +13610,7 @@ describe("agent message protocol", () => {
             },
             run: { channelId: "telegram", origin: "telegram", threadId: "telegram:123" },
           },
-          provider: "cloudflare",
+          driver: "cloudflare",
         }, runAgentInline).catch(error => error)
 
         await vi.waitFor(() => expect(adapter).toHaveBeenCalledOnce())
@@ -13662,7 +13662,7 @@ describe("agent message protocol", () => {
             input: { context: { channel: { message: { text: "Hello" } } }, prompt: "Hello" },
             run: { channelId: "telegram", origin: "telegram", threadId: "telegram:123" },
           },
-          provider: "cloudflare",
+          driver: "cloudflare",
         }, runAgentInline).catch(error => error)
 
         await vi.waitFor(() => expect(postMessage).toHaveBeenCalledOnce())
@@ -13708,7 +13708,7 @@ describe("agent message protocol", () => {
           id: "non-channel-workflow",
           name: "failure",
           payload: { input: { prompt: "scheduled work" }, run: { origin: "schedule" } },
-          provider: "cloudflare",
+          driver: "cloudflare",
         }, runAgentInline).catch(error => error).then((error) => {
           settled()
           return error
@@ -13757,7 +13757,7 @@ describe("agent message protocol", () => {
             input: { context: { channel: { message: { text: "Hello" } } }, prompt: "Hello" },
             run: { channelId: "telegram", origin: "telegram", threadId: "telegram:123" },
           },
-          provider: "cloudflare",
+          driver: "cloudflare",
         }, runAgentInline).catch(error => error).then((error) => {
           settled()
           return error
@@ -13810,7 +13810,7 @@ describe("agent message protocol", () => {
           },
           run: { channelId: "telegram", origin: "telegram", threadId: "telegram:123" },
         },
-        provider: "cloudflare",
+        driver: "cloudflare",
       }, runAgentInline)).rejects.toBe(failure)
 
       expect(postMessage).toHaveBeenCalledWith("telegram:123", { markdown: "Please try again." })
@@ -14024,7 +14024,7 @@ describe("agent message protocol", () => {
           },
           run: { channelId: "telegram", origin: "telegram", threadId: "telegram:123" },
         },
-        provider: "cloudflare",
+        driver: "cloudflare",
       }, runAgentInline)).rejects.toBe(failure)
 
       expect(postMessage).toHaveBeenCalledWith("telegram:123", { markdown: "Please try again." })
@@ -14078,7 +14078,7 @@ describe("agent message protocol", () => {
             },
             run: { channelId: "telegram", origin: "telegram", threadId: "telegram:123" },
           },
-          provider: "cloudflare",
+          driver: "cloudflare",
         }, runAgentInline).catch(error => error)
 
         await vi.advanceTimersByTimeAsync(1)
@@ -14133,7 +14133,7 @@ describe("agent message protocol", () => {
           },
           run: { channelId: "telegram", origin: "telegram", threadId: "telegram:123" },
         },
-        provider: "cloudflare",
+        driver: "cloudflare",
       }, runAgentInline)).rejects.toBeInstanceOf(AggregateError)
 
       expect(postMessage).toHaveBeenCalledWith("telegram:123", { markdown: "The request failed." })
@@ -14176,7 +14176,7 @@ describe("agent message protocol", () => {
           },
           run: { channelId: "telegram", origin: "telegram", threadId: "telegram:123" },
         },
-        provider: "cloudflare",
+        driver: "cloudflare",
       }, runAgentInline)).rejects.toBe(cleanupFailure)
 
       expect(postMessage).toHaveBeenCalledWith("telegram:123", { markdown: "Cleanup failed after completion." })
@@ -14220,7 +14220,7 @@ describe("agent message protocol", () => {
           },
           run: { channelId: "telegram", origin: "telegram", threadId: "telegram:123" },
         },
-        provider: "cloudflare",
+        driver: "cloudflare",
       }, runAgentInline).catch(error => error)
       const errors = (function flatten(error: unknown): unknown[] {
         return error instanceof AggregateError ? error.errors.flatMap(flatten) : [error]
@@ -14288,7 +14288,7 @@ describe("agent message protocol", () => {
         id: "terminal-agent-failure",
         name: "agent",
         payload: {},
-        provider: "cloudflare",
+        driver: "cloudflare",
       }, async () => { throw failure })).rejects.toMatchObject({ isRetryable: false })
     })
 
@@ -14301,7 +14301,7 @@ describe("agent message protocol", () => {
         id: "terminal-aggregate-failure",
         name: "agent",
         payload: {},
-        provider: "cloudflare",
+        driver: "cloudflare",
       }, async () => { throw failure })).rejects.toMatchObject({ isRetryable: false })
     })
 
@@ -14316,7 +14316,7 @@ describe("agent message protocol", () => {
         id: "transient-agent-failure",
         name: "agent",
         payload: {},
-        provider: "cloudflare",
+        driver: "cloudflare",
       }, async () => { throw failure })).rejects.toBe(failure)
       expect(failure).not.toHaveProperty("isRetryable")
     })
@@ -14335,7 +14335,7 @@ describe("agent message protocol", () => {
         id: "exhausted-transient-provider-failure",
         name: "agent",
         payload: {},
-        provider: "cloudflare",
+        driver: "cloudflare",
       }, async () => { throw failure })).rejects.toMatchObject({ isRetryable: false })
     })
 
@@ -14407,7 +14407,7 @@ describe("agent message protocol", () => {
         id: "ai-sdk-result",
         name: "ai-sdk-result",
         payload: {},
-        provider: "vercel",
+        driver: "vercel",
       }, async () => result)).resolves.toMatchObject({
         finishReason: "stop",
         text: "portable text",
@@ -14418,7 +14418,7 @@ describe("agent message protocol", () => {
         id: "ai-sdk-result",
         name: "ai-sdk-result",
         payload: {},
-        provider: "vercel",
+        driver: "vercel",
       }, async () => result)).resolves.not.toHaveProperty("raw.initialResponseMessages")
     })
 
@@ -14431,7 +14431,7 @@ describe("agent message protocol", () => {
         id: "source-run",
         name: "source-run",
         payload: { run: { origin: "portal", runId: "source-run" } },
-        provider: "vercel",
+        driver: "vercel",
       }, async (_agent, context) => {
         expect(context.run?.origin).toBe("portal")
         registerAgentInvocationRecovery(context, recovery.promise)
@@ -14456,7 +14456,7 @@ describe("agent message protocol", () => {
       const getRun = vi.fn(async () => [undefined, {
         id: "target-run",
         error: { message: "worker startup failed" },
-        provider: "cloudflare" as const,
+        driver: "cloudflare" as const,
         status: getRun.mock.calls.length > 61 ? "failed" as const : "running" as const,
       }])
       const sleep = vi.fn(async () => {})
@@ -14481,7 +14481,7 @@ describe("agent message protocol", () => {
               workflowName: "broken-agent",
             },
           },
-          provider: "cloudflare",
+          driver: "cloudflare",
           step: recoveryStep(sleep),
         }, runInline)
 
@@ -14544,7 +14544,7 @@ describe("agent message protocol", () => {
             sourceRunId: "source-run",
             workflowName: "recovering-agent",
           } },
-          provider: "cloudflare",
+          driver: "cloudflare",
           step: recoveryStep(async () => {}),
         }, vi.fn()).then(() => { completed = true })
 
@@ -14612,7 +14612,7 @@ describe("agent message protocol", () => {
             sourceRunId: "source-run",
             workflowName: "recovering-agent",
           } },
-          provider: "cloudflare",
+          driver: "cloudflare",
           step: recoveryStep(sleep),
         }, vi.fn())
 
@@ -14647,7 +14647,7 @@ describe("agent message protocol", () => {
         id: "failed-source-run",
         name: "failed-source-run",
         payload: { run: { origin: "portal", runId: "failed-source-run" } },
-        provider: "vercel",
+        driver: "vercel",
       }, async (_agent, context) => {
         registerAgentInvocationRecovery(context, recovery.promise)
         throw failure
@@ -14668,7 +14668,7 @@ describe("agent message protocol", () => {
         id: "background-source-run",
         name: "background-source-run",
         payload: {},
-        provider: "vercel",
+        driver: "vercel",
       }, async (_agent, context) => {
         context.waitUntil(background.promise)
         return "done"
@@ -14704,7 +14704,7 @@ describe("agent message protocol", () => {
         id: "telemetry-source-run",
         name: "telemetry-source-run",
         payload: { run: { runId: "telemetry-source-run" } },
-        provider: "vercel",
+        driver: "vercel",
       }, runAgentWithContext as never).finally(() => { completed = true })
 
       await telemetryStarted.promise
@@ -14724,7 +14724,7 @@ describe("agent message protocol", () => {
         id: "invocation-recovery-run",
         name: "invocation-recovery-run",
         payload: {},
-        provider: "vercel",
+        driver: "vercel",
       }, async (_agent, context) => {
         registerAgentInvocationRecovery(context, recovery.promise)
         return "done"
@@ -14820,7 +14820,7 @@ describe("agent message protocol", () => {
         id: "unsupported-result",
         name: "unsupported-result",
         payload: {},
-        provider: "vercel",
+        driver: "vercel",
       }, async () => ({ raw: new Map() }))).rejects.toMatchObject({
         isRetryable: false,
         message: "Agent Workflow results must contain only JSON-compatible values.",
@@ -14833,7 +14833,7 @@ describe("agent message protocol", () => {
         id: "custom-result",
         name: "custom-result",
         payload: {},
-        provider: "vercel",
+        driver: "vercel",
       }, async () => ({ samples: new Uint8Array([1, 2]), text: "portable text" }))).rejects.toMatchObject({
         isRetryable: false,
       })
@@ -14845,7 +14845,7 @@ describe("agent message protocol", () => {
         id: "custom-ai-sdk-key",
         name: "custom-ai-sdk-key",
         payload: {},
-        provider: "vercel",
+        driver: "vercel",
       }, async () => ({
         _output: new Map([["secret", 1]]),
         initialResponseMessages: [],
@@ -14863,7 +14863,7 @@ describe("agent message protocol", () => {
         id: "custom-result-keys",
         name: "custom-result-keys",
         payload: {},
-        provider: "vercel",
+        driver: "vercel",
       }, async () => ({ raw: new Uint8Array([1]), text: "portable text" }))).rejects.toMatchObject({
         isRetryable: false,
       })
@@ -14879,7 +14879,7 @@ describe("agent message protocol", () => {
         id: "custom-result-instance",
         name: "custom-result-instance",
         payload: {},
-        provider: "vercel",
+        driver: "vercel",
       }, async () => new CustomResult())).rejects.toMatchObject({ isRetryable: false })
     })
 
@@ -14890,7 +14890,7 @@ describe("agent message protocol", () => {
         id: "throwing-result",
         name: "throwing-result",
         payload: {},
-        provider: "cloudflare",
+        driver: "cloudflare",
       }, async () => result)).rejects.toMatchObject({ isRetryable: false })
     })
 
@@ -14901,7 +14901,7 @@ describe("agent message protocol", () => {
         id: "repeated-result",
         name: "repeated-result",
         payload: {},
-        provider: "vercel",
+        driver: "vercel",
       }, async () => ({ first: shared, second: shared }))).resolves.toEqual({
         first: { score: 1 },
         second: { score: 1 },
@@ -14917,7 +14917,7 @@ describe("agent message protocol", () => {
         id: "custom-json-result",
         name: "custom-json-result",
         payload: {},
-        provider: "vercel",
+        driver: "vercel",
       }, async () => result)).resolves.toEqual({ score: 1 })
     })
 
@@ -14927,7 +14927,7 @@ describe("agent message protocol", () => {
         id: "undefined-result",
         name: "undefined-result",
         payload: {},
-        provider: "vercel",
+        driver: "vercel",
       }, async () => [undefined])).rejects.toMatchObject({ isRetryable: false })
     })
 
@@ -14947,7 +14947,7 @@ describe("agent message protocol", () => {
           id: "background-rejection",
           name: "background-rejection",
           payload: {},
-          provider: "vercel",
+          driver: "vercel",
         }, async (_agent, context) => {
           context.waitUntil(task)
           markRegistered()
@@ -14974,7 +14974,7 @@ describe("agent message protocol", () => {
         id: "sparse-result",
         name: "sparse-result",
         payload: {},
-        provider: "vercel",
+        driver: "vercel",
       }, async () => result)).rejects.toMatchObject({ isRetryable: false })
     })
 
@@ -14984,7 +14984,7 @@ describe("agent message protocol", () => {
         id: "negative-zero-result",
         name: "negative-zero-result",
         payload: {},
-        provider: "vercel",
+        driver: "vercel",
       }, async () => -0)).rejects.toMatchObject({ isRetryable: false })
     })
 
@@ -14994,7 +14994,7 @@ describe("agent message protocol", () => {
         id: "prototype-result",
         name: "prototype-result",
         payload: {},
-        provider: "vercel",
+        driver: "vercel",
       }, async () => /portable/)).rejects.toMatchObject({ isRetryable: false })
     })
 
@@ -15005,7 +15005,7 @@ describe("agent message protocol", () => {
         id: "inherited-marker-result",
         name: "inherited-marker-result",
         payload: {},
-        provider: "vercel",
+        driver: "vercel",
       }, async () => result)).rejects.toMatchObject({ isRetryable: false })
     })
 

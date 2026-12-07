@@ -27,6 +27,7 @@ export default defineConfig({
       onlyBundle: false,
     },
     entry: [
+      "src/capabilities.ts",
       "src/definition.ts",
       "src/durability.ts",
       "src/index.ts",

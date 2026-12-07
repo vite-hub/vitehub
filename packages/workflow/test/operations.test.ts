@@ -137,7 +137,7 @@ describe("workflow operations", () => {
 
     expect(await call("workflow.list", { workflow: "onboard" })).toMatchObject({ ok: true, value: { runs: [{ id: okId, status: "completed" }] } })
     expect(await call("workflow.list", { status: "failed", workflow: "broken" })).toMatchObject({ ok: true, value: { runs: [{ id: failedId }] } })
-    expect(await call("workflow.list", { status: "failed", workflow: "onboard" })).toMatchObject({ ok: true, value: { runs: [] } })
+    expect(await call("workflow.list", { status: "failed", workflow: "onboard" })).toEqual({ ok: true, value: { runs: [] } })
     expect(await call("workflow.get", { runId: "wrun_missing" })).toMatchObject({ code: "WORKFLOW_RUN_UNKNOWN", fix: expect.any(String), ok: false })
     expect(await call("workflow.list", { workflow: "onboard" }, ["workflows:read"])).toMatchObject({ ok: true })
   })
@@ -201,7 +201,7 @@ describe("workflow operations", () => {
     expect(page).toMatchObject({ ok: true, value: { cursor: expect.any(String), runs: [{ id: "list-b", driver: "vercel", workflow: "welcome" }] } })
     if (!page.ok) throw new Error("list failed")
     const { cursor } = page.value as { cursor: string }
-    expect(await call("workflow.list", { cursor, limit: 1, workflow: "welcome" })).toMatchObject({ ok: true, value: { runs: [{ id: "list-a" }] } })
+    expect(await call("workflow.list", { cursor, limit: 1, workflow: "welcome" })).toEqual({ ok: true, value: { runs: [expect.objectContaining({ id: "list-a" })] } })
     expect(await call("workflow.list", { limit: 0, workflow: "welcome" })).toMatchObject({ ok: false })
   })
 

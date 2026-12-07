@@ -1,4 +1,5 @@
 import { resolveWaitUntil } from "@vite-hub/internal/runtime/cloudflare-env"
+import { inlineWorkflowCapabilities } from "../capabilities.ts"
 import { deserializeResponse, isSerializedResponse } from "@vite-hub/runtime/internal/response"
 
 import { workflowErrorDiagnostics } from "../error-diagnostics.ts"
@@ -9,24 +10,8 @@ import { runSerializedWorkflowHandler, runWithWorkflowRetries, waitInMemory } fr
 import { emitWorkflowFailed } from "./run-failed.ts"
 import { toWorkflowRunError } from "./run-error.ts"
 
-import type { WorkflowCapabilities, WorkflowDefinition, WorkflowDriver, WorkflowEvent, WorkflowProviderStep, WorkflowRun, WorkflowRunList, WorkflowRunStatus } from "../types.ts"
+import type { WorkflowDefinition, WorkflowDriver, WorkflowEvent, WorkflowProviderStep, WorkflowRun, WorkflowRunList, WorkflowRunStatus } from "../types.ts"
 import type { WorkflowDriverListOptions, WorkflowDriverStartRequest, WorkflowDriverTarget, WorkflowRuntimeDriver } from "./driver.ts"
-
-/** Inline runs live in the memory of this process. A restart of the server loses them. */
-export const inlineWorkflowCapabilities: WorkflowCapabilities = Object.freeze({
-  backoffs: Object.freeze(["constant", "linear", "exponential"] as const),
-  cancel: true,
-  concurrency: true,
-  customId: true,
-  delay: true,
-  durable: false,
-  list: true,
-  pause: true,
-  restart: true,
-  resume: true,
-  sendEvent: true,
-  startBatch: true,
-})
 
 const finishedRunLimit = 1024
 const finishedRunTtl = 5 * 60 * 1000
@@ -98,19 +83,19 @@ function findRun(name: string, id: string): InlineRun | undefined {
   return runs.get(runKey(name, id))
 }
 
-function listRuns(provider: WorkflowDriver, name: string, { cursor, limit, status }: WorkflowDriverListOptions): WorkflowRunList {
+function listRuns(driver: WorkflowDriver, name: string, { cursor, limit, status }: WorkflowDriverListOptions): WorkflowRunList {
   pruneRuns()
   const before = cursor === undefined ? Number.POSITIVE_INFINITY : Number(cursor)
   if (Number.isNaN(before)) throw workflowErrorDiagnostics.WORKFLOW_LIST_OPTIONS_INVALID({ option: "cursor", value: JSON.stringify(cursor) })
   const matches = [...runs.values()]
     .filter(run => run.name === name && run.order < before)
-    .map(run => ({ order: run.order, run: toRun(run, provider) }))
+    .map(run => ({ order: run.order, run: toRun(run, driver) }))
     .filter(({ run }) => status === undefined || run.status === status)
     .sort((left, right) => right.order - left.order)
   const page = matches.slice(0, limit)
   return {
-    ...(matches.length > limit ? { cursor: String(page.at(-1)!.order) } : {}),
-    runs: page.map(({ run }) => toWorkflowRunSummary(run)),
+    cursor: matches.length > limit ? String(page.at(-1)!.order) : null,
+    items: page.map(({ run }) => toWorkflowRunSummary(run)),
   }
 }
 
@@ -118,13 +103,13 @@ function toResult(value: unknown): unknown {
   return isSerializedResponse(value) ? deserializeResponse(value) : value
 }
 
-function toRun(run: InlineRun, provider: WorkflowDriver): WorkflowRun {
+function toRun(run: InlineRun, driver: WorkflowDriver): WorkflowRun {
   const status = run.paused && !finished.has(run.status) ? "paused" : run.status
   return {
     ...(run.completedAt ? { completedAt: run.completedAt } : {}),
     createdAt: run.createdAt,
     ...(run.status === "failed" ? { error: toWorkflowRunError(run.error) } : {}),
-    driver: provider,
+    driver,
     id: run.id,
     metadata: { mode: "inline" },
     name: run.name,
@@ -135,12 +120,12 @@ function toRun(run: InlineRun, provider: WorkflowDriver): WorkflowRun {
   }
 }
 
-function recordedRun(name: string, id: string, provider: WorkflowDriver): WorkflowRun | undefined {
+function recordedRun(name: string, id: string, driver: WorkflowDriver): WorkflowRun | undefined {
   const record = getWorkflowDevRecorder()?.get(name, id)
   if (record?.status !== "completed" && record?.status !== "failed") return undefined
   return {
     ...(record.status === "failed" ? { error: toWorkflowRunError(record.error) } : {}),
-    driver: provider,
+    driver,
     id,
     metadata: { mode: "inline" },
     name,
@@ -241,18 +226,18 @@ function createInlineStep(run: InlineRun, generation: number, signal: AbortSigna
   }
 }
 
-function execute(run: InlineRun, provider: WorkflowDriver): void {
+function execute(run: InlineRun, driver: WorkflowDriver): void {
   const generation = ++run.generation
   const controller = new AbortController()
   run.controller = controller
   const signal = controller.signal
   const live = () => run.generation === generation
-  const recordRun = getWorkflowDevRecorder()?.start(run.name, run.id, provider)
+  const recordRun = getWorkflowDevRecorder()?.start(run.name, run.id, driver)
   const work = () => runSerializedWorkflowHandler({
     id: run.id,
     name: run.name,
     payload: run.payload,
-    provider,
+    driver,
     signal,
     step: createInlineStep(run, generation, signal),
     timestamp: run.createdAt,
@@ -306,15 +291,15 @@ function wake(run: InlineRun): void {
  * The inline driver: runs execute in this process and keep their state in memory. It emulates every operation, so
  * `vite dev` and tests behave like a durable host. Nothing survives a restart of the process.
  */
-export function createInlineWorkflowDriver(provider: WorkflowDriver): WorkflowRuntimeDriver {
+export function createInlineWorkflowDriver(driverName: WorkflowDriver): WorkflowRuntimeDriver {
   const driver: WorkflowRuntimeDriver = {
     capabilities: inlineWorkflowCapabilities,
-    provider,
+    driver: driverName,
     async start<TPayload>(request: WorkflowDriverStartRequest<TPayload>) {
       const existing = findRun(request.name, request.id)
       // SAFETY: The run with this key belongs to this Workflow, so it has its payload type.
-      if (existing) return toRun(existing, provider) as WorkflowRun<TPayload>
-      const recorded = recordedRun(request.name, request.id, provider)
+      if (existing) return toRun(existing, driverName) as WorkflowRun<TPayload>
+      const recorded = recordedRun(request.name, request.id, driverName)
       // SAFETY: As above, the recorded run belongs to this Workflow.
       if (recorded) return recorded as WorkflowRun<TPayload>
       warnDelayedRun(request.name, request.startAt)
@@ -339,20 +324,20 @@ export function createInlineWorkflowDriver(provider: WorkflowDriver): WorkflowRu
       }
       runs.set(runKey(run.name, run.id), run)
       resolveDispatchObserver(request.runtimeEvent)?.()
-      execute(run, provider)
+      execute(run, driverName)
       // SAFETY: As above, the run has the payload type of this request.
-      return toRun(run, provider) as WorkflowRun<TPayload>
+      return toRun(run, driverName) as WorkflowRun<TPayload>
     },
     startBatch: async requests => await Promise.all(requests.map(request => driver.start(request))),
     async get({ id, name }) {
       const run = findRun(name, id)
-      if (run) return toRun(run, provider)
-      return recordedRun(name, id, provider) ?? { driver: provider, id, name, status: "unknown" }
+      if (run) return toRun(run, driverName)
+      return recordedRun(name, id, driverName) ?? { driver: driverName, id, name, status: "unknown" }
     },
     async sendEvent(target, event) {
       const run = findRun(target.name, target.id)
       if (!run) {
-        if (recordedRun(target.name, target.id, provider)) throw workflowErrorDiagnostics.WORKFLOW_EVENT_NOT_WAITING({ run: target.id })
+        if (recordedRun(target.name, target.id, driverName)) throw workflowErrorDiagnostics.WORKFLOW_EVENT_NOT_WAITING({ run: target.id })
         throw workflowErrorDiagnostics.WORKFLOW_RUN_NOT_FOUND({ run: target.id })
       }
       if (finished.has(run.status)) throw workflowErrorDiagnostics.WORKFLOW_EVENT_NOT_WAITING({ run: target.id })
@@ -363,7 +348,7 @@ export function createInlineWorkflowDriver(provider: WorkflowDriver): WorkflowRu
     async cancel(target) {
       const run = findRun(target.name, target.id)
       if (!run) return await driver.get(target)
-      if (finished.has(run.status)) return toRun(run, provider)
+      if (finished.has(run.status)) return toRun(run, driverName)
       run.generation++
       run.controller.abort(cancelReason())
       run.paused = false
@@ -372,18 +357,18 @@ export function createInlineWorkflowDriver(provider: WorkflowDriver): WorkflowRu
       run.completedAt = new Date()
       run.expiresAt = Date.now() + finishedRunTtl
       run.waiters = []
-      return toRun(run, provider)
+      return toRun(run, driverName)
     },
     async pause(target) {
       const run = requireRun(target)
       if (!finished.has(run.status)) run.paused = true
-      return toRun(run, provider)
+      return toRun(run, driverName)
     },
     async resume(target) {
       const run = requireRun(target)
       run.paused = false
       wake(run)
-      return toRun(run, provider)
+      return toRun(run, driverName)
     },
     async restart(target) {
       const run = requireRun(target)
@@ -398,10 +383,10 @@ export function createInlineWorkflowDriver(provider: WorkflowDriver): WorkflowRu
       run.order = nextOrder++
       for (const key of ["completedAt", "error", "expiresAt", "result", "startAt", "startedAt"] as const) delete run[key]
       run.status = "queued"
-      execute(run, provider)
-      return toRun(run, provider)
+      execute(run, driverName)
+      return toRun(run, driverName)
     },
-    list: async ({ name }, options) => listRuns(provider, name, options),
+    list: async ({ name }, options) => listRuns(driverName, name, options),
   }
   return driver
 }

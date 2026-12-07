@@ -35,7 +35,7 @@ describe("Workflow registry", () => {
 
     const { default: registry } = await import(pathToFileURL(registryFile).href)
     const { default: definition } = await registry.approval()
-    await expect(executeWorkflow({ id: "run-1", name: "approval", payload: "ada", provider: "vercel" }, definition)).resolves.toBe("approved:ada")
+    await expect(executeWorkflow({ id: "run-1", name: "approval", payload: "ada", driver: "vercel" }, definition)).resolves.toBe("approved:ada")
   })
 
   it.each(["plain", "agent"] as const)("preserves prototype-like names for %s definitions", async (kind) => {
