@@ -193,6 +193,7 @@ export const forgeErrorImports: DoctorRule = createRule({
 
 
 const runtimeNames = new Set(["crabbox", "trusted-host", "vercel"])
+const driverNames = new Set(["cloudflare", "container", ...runtimeNames])
 const runtimeKinds = new Set(["cloudflare", "container", "crabbox", "trusted-host", "vercel"])
 
 function checkSandboxDefinition(ctx: RuleContext, definition: unknown, key: "driver" | "runtime") {
@@ -202,14 +203,16 @@ function checkSandboxDefinition(ctx: RuleContext, definition: unknown, key: "dri
   const runtime = unwrap(runtimeProperty?.value)
   const runtimeName = stringValue(runtime)
   const kind = isNodeType(runtime, "ObjectExpression") ? stringValue(objectValue(runtime, "kind")) : undefined
-  if (runtimeProperty && runtimeName !== undefined && !runtimeNames.has(runtimeName)) {
+  if (runtimeProperty && runtimeName !== undefined && !(key === "driver" ? driverNames : runtimeNames).has(runtimeName)) {
     ctx.report(diagnostics.VHUB0027({
       why: runtimeName === "cloudflare"
         ? `\`${key}: "cloudflare"\` is not a valid Sandbox driver. Cloudflare needs its Durable Objects namespace, so it has only a tagged form. The Sandbox fails with \`SANDBOX_R0031\` when it opens.`
         : `\`${key}: "${runtimeName}"\` is not a Sandbox driver. The Sandbox fails with \`SANDBOX_R0031\` when it opens.`,
       fix: runtimeName === "cloudflare"
         ? `Use \`${key}: { kind: "cloudflare", namespace: env.SANDBOX }\`, or no \`driver\` in \`useSandbox()\` on a Worker with a \`SANDBOX\` binding.`
-        : "Use `\"crabbox\"`, `\"trusted-host\"`, `\"vercel\"`, a tagged configuration such as `{ kind: \"cloudflare\", namespace }` or `{ kind: \"container\", image }`, or a custom runtime object.",
+        : key === "driver"
+          ? "Use `\"cloudflare\"`, `\"container\"`, `\"crabbox\"`, `\"trusted-host\"`, `\"vercel\"`, a tagged configuration such as `{ kind: \"vercel\", ports: [3000] }`, or a custom runtime object."
+          : "Use `\"crabbox\"`, `\"trusted-host\"`, `\"vercel\"`, a tagged configuration such as `{ kind: \"cloudflare\", namespace }` or `{ kind: \"container\", image }`, or a custom runtime object.",
     }), { range: ctx.range(runtimeProperty) })
   }
   if (kind !== undefined && !runtimeKinds.has(kind)) {

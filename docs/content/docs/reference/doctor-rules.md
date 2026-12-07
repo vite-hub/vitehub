@@ -944,19 +944,18 @@ It skips `import type`.
 
 A literal `driver` in `useSandbox()`, or a literal `runtime` in the `sandbox` option of `defineAgent()` fails on each call:
 
-- `runtime: 'cloudflare'` as a string. Cloudflare needs its Durable Objects namespace, so only the tagged form works. Other unknown runtime names fail too (`SANDBOX_R0031`).
-- `runtime: { kind }` with a kind other than `crabbox`, `trusted-host`, `cloudflare`, or `vercel` (`SANDBOX_R0033`).
+- A `driver` name other than `cloudflare`, `container`, `crabbox`, `trusted-host`, or `vercel` (`SANDBOX_R0031`).
+- `runtime: 'cloudflare'` as a string in `defineAgent()`. Cloudflare needs its Durable Objects namespace there, so only the tagged form works. Other unknown runtime names fail too (`SANDBOX_R0031`).
+- `{ kind }` with a kind other than `crabbox`, `trusted-host`, `cloudflare`, `container`, or `vercel` (`SANDBOX_R0033`).
 - Both `cwd` and `checkout` (`SANDBOX_R0035`).
 - The `crabbox` runtime without `cwd` or `checkout` (`SANDBOX_R0091`).
 
 ```ts [server/utils/sandbox.ts] fragment
 // Invalid
-const sandbox = useSandbox('build', { driver: 'cloudflare' })
+const sandbox = useSandbox('build', { driver: 'docker' })
 
 // Valid
-const sandbox = useSandbox('build', {
-  driver: { kind: 'cloudflare', namespace: env.SANDBOX },
-})
+const sandbox = useSandbox('build', { driver: 'cloudflare' })
 ```
 
 It skips definitions with a spread, and runtimes from variables. Read [Sandbox](/docs/sandbox).

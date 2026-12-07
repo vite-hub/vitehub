@@ -123,7 +123,7 @@ describe("vitehub/sandbox-runtime-options", () => {
     expect(await codes(sandboxRuntimeOptions, {
       "server/utils/sandbox.ts": lines(
         "import { useSandbox } from \"vite-hub/sandbox\"",
-        "export const a = useSandbox(\"id\", { driver: \"cloudflare\" })",
+        "export const a = useSandbox(\"id\", { driver: \"docker\" })",
         "export const b = useSandbox(\"id\", { driver: { kind: \"docker\" } })",
         "export const c = useSandbox(\"id\", { driver: \"trusted-host\", cwd: \"/srv\", checkout: { remote: \"r\", ref: \"main\", sha: \"x\" } })",
         "export const d = useSandbox(\"id\", { driver: \"crabbox\" })",
@@ -131,6 +131,7 @@ describe("vitehub/sandbox-runtime-options", () => {
       "server/agents/builder.ts": lines(
         "import { defineAgent } from \"vite-hub/agent\"",
         "export default defineAgent({ sandbox: { runtime: \"local\" } })",
+        "export const other = defineAgent({ sandbox: { runtime: \"cloudflare\" } })",
       ),
     })).toEqual(["VHUB0027", "VHUB0027", "VHUB0027", "VHUB0027", "VHUB0027"])
   })
@@ -144,6 +145,8 @@ describe("vitehub/sandbox-runtime-options", () => {
         "export const c = useSandbox(\"id\", { driver: \"crabbox\", cwd: \"/srv/app\" })",
         "export const d = useSandbox(\"id\", { ...base, driver: \"crabbox\" })",
         "export const e = useSandbox(\"id\", { driver: customRuntime })",
+        "export const f = useSandbox(\"id\", { driver: \"cloudflare\" })",
+        "export const g = useSandbox(\"id\", { driver: \"container\" })",
       ),
     })).toEqual([])
   })
