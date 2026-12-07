@@ -6,7 +6,7 @@ import { resolveConfig } from "vite"
 import { afterEach, expect, it } from "vitest"
 
 import { consoleContributedSections } from "../src/console/contributions.ts"
-import { resolveCmsPresetFeatures, withCmsPresetPlugins } from "../src/internal/cms-preset-features.ts"
+import { resolveCmsStoreFeatures, withCmsStorePlugins } from "../src/internal/cms-store-features.ts"
 
 const roots: string[] = []
 afterEach(async () => {
@@ -18,17 +18,16 @@ it.each(["github", "blob-database"] as const)("resolves %s services for Nuxt and
   roots.push(root)
   await mkdir(join(root, "server"))
   await writeFile(join(root, "server/content.ts"), `import { defineContent } from '@vite-hub/content'
-import { cms } from '@vite-hub/cms'
-export default defineContent({ extends: [cms, { store: '${store}' }] })`)
+export default defineContent({ collections: {}, store: { type: '${store}' } })`)
   const expected = { blob: store === "github" ? undefined : true, database: true, workspace: true }
-  expect(resolveCmsPresetFeatures({}, { projectRoot: root })).toEqual(expected)
-  expect(resolveCmsPresetFeatures({ blob: false }, { projectRoot: root })).toEqual({ ...expected, blob: false })
+  expect(resolveCmsStoreFeatures({}, { projectRoot: root })).toEqual(expected)
+  expect(resolveCmsStoreFeatures({ blob: false }, { projectRoot: root })).toEqual({ ...expected, blob: false })
   const options = { blob: undefined, database: undefined, workspace: undefined }
   let selected: typeof options | undefined
   const config = await resolveConfig({
     root,
     configFile: false,
-    plugins: withCmsPresetPlugins(options, resolved => [
+    plugins: withCmsStorePlugins(options, resolved => [
       { name: "selected-services", config: () => { selected = resolved } },
       ...(resolved.blob ? [{ name: "blob-service" }] : []),
     ]),
@@ -43,17 +42,16 @@ it.each([undefined, "github", "blob-database"] as const)("enables comments with 
   await mkdir(join(root, "server"))
   await writeFile(join(root, "server/comments.ts"), "export default defineComments({})")
   if (store) await writeFile(join(root, "server/content.ts"), `import { defineContent } from '@vite-hub/content'
-import { cms } from '@vite-hub/cms'
-export default defineContent({ extends: [cms, { store: '${store}' }] })`)
+export default defineContent({ collections: {}, store: { type: '${store}' } })`)
   const expected = { blob: store === "blob-database" ? true : undefined, database: true, workspace: store ? true : undefined }
-  expect(resolveCmsPresetFeatures({}, { projectRoot: root })).toEqual(expected)
-  expect(resolveCmsPresetFeatures({ database: false }, { projectRoot: root })).toEqual({ ...expected, database: false })
+  expect(resolveCmsStoreFeatures({}, { projectRoot: root })).toEqual(expected)
+  expect(resolveCmsStoreFeatures({ database: false }, { projectRoot: root })).toEqual({ ...expected, database: false })
   const options = { blob: undefined, database: undefined, workspace: undefined }
   let selected: typeof options | undefined
   const config = await resolveConfig({
     root,
     configFile: false,
-    plugins: withCmsPresetPlugins(options, resolved => [
+    plugins: withCmsStorePlugins(options, resolved => [
       { name: "selected-services", config: () => { selected = resolved } },
       ...(resolved.database ? [{ name: "database-service" }] : []),
       ...(resolved.blob ? [{ name: "blob-service" }] : []),
@@ -69,9 +67,9 @@ export default defineContent({ extends: [cms, { store: '${store}' }] })`)
 it("turns the Database on for the comments option without server/comments.ts", async () => {
   const root = await mkdtemp(join(tmpdir(), "vitehub-comments-option-"))
   roots.push(root)
-  expect(resolveCmsPresetFeatures({ comments: true }, { projectRoot: root })).toEqual({ comments: true, database: true })
-  expect(resolveCmsPresetFeatures({ comments: true, database: false }, { projectRoot: root })).toEqual({ comments: true, database: false })
-  expect(resolveCmsPresetFeatures({}, { projectRoot: root })).toEqual({})
+  expect(resolveCmsStoreFeatures({ comments: true }, { projectRoot: root })).toEqual({ comments: true, database: true })
+  expect(resolveCmsStoreFeatures({ comments: true, database: false }, { projectRoot: root })).toEqual({ comments: true, database: false })
+  expect(resolveCmsStoreFeatures({}, { projectRoot: root })).toEqual({})
 })
 
 it("turns the Database on for authDatabase() in server/auth.ts unless auth is false", async () => {
@@ -81,13 +79,13 @@ it("turns the Database on for authDatabase() in server/auth.ts unless auth is fa
   await writeFile(join(root, "server/auth.ts"), `import { defineAuth } from 'vite-hub/auth'
 import { authDatabase } from 'vite-hub/auth/database'
 export default defineAuth({ database: authDatabase(), emailAndPassword: { enabled: true } })`)
-  expect(resolveCmsPresetFeatures({ auth: true }, { projectRoot: root })).toEqual({ auth: true, database: true })
-  expect(resolveCmsPresetFeatures({ auth: false }, { projectRoot: root })).toEqual({ auth: false })
+  expect(resolveCmsStoreFeatures({ auth: true }, { projectRoot: root })).toEqual({ auth: true, database: true })
+  expect(resolveCmsStoreFeatures({ auth: false }, { projectRoot: root })).toEqual({ auth: false })
   const selected = async (auth: boolean) => {
     const config = await resolveConfig({
       root,
       configFile: false,
-      plugins: withCmsPresetPlugins({ auth, database: undefined }, resolved => resolved.database ? [{ name: "database-service" }] : []),
+      plugins: withCmsStorePlugins({ auth, database: undefined }, resolved => resolved.database ? [{ name: "database-service" }] : []),
     }, "build")
     return config.plugins.some(plugin => plugin.name === "database-service")
   }
@@ -101,7 +99,7 @@ it("leaves the Database off for server/auth.ts without authDatabase()", async ()
   await mkdir(join(root, "server"))
   await writeFile(join(root, "server/auth.ts"), `import { defineAuth } from 'vite-hub/auth'
 export default defineAuth({ database: 'memory' })`)
-  expect(resolveCmsPresetFeatures({ auth: true }, { projectRoot: root })).toEqual({ auth: true })
+  expect(resolveCmsStoreFeatures({ auth: true }, { projectRoot: root })).toEqual({ auth: true })
 })
 
 it("leaves the Database off for server/comments.ts with comments: false", async () => {
@@ -109,11 +107,11 @@ it("leaves the Database off for server/comments.ts with comments: false", async 
   roots.push(root)
   await mkdir(join(root, "server"))
   await writeFile(join(root, "server/comments.ts"), "export default defineComments({})")
-  expect(resolveCmsPresetFeatures({ comments: false }, { projectRoot: root })).toEqual({ comments: false })
+  expect(resolveCmsStoreFeatures({ comments: false }, { projectRoot: root })).toEqual({ comments: false })
   const config = await resolveConfig({
     root,
     configFile: false,
-    plugins: withCmsPresetPlugins({ comments: false, database: undefined }, resolved => resolved.database ? [{ name: "database-service" }] : []),
+    plugins: withCmsStorePlugins({ comments: false, database: undefined }, resolved => resolved.database ? [{ name: "database-service" }] : []),
   }, "build")
   expect(config.plugins.some(plugin => plugin.name === "database-service")).toBe(false)
 })
@@ -127,8 +125,7 @@ it.each([
   await mkdir(join(root, "server"))
   const file = join(root, "server/content.ts")
   await writeFile(file, `import { defineContent } from 'vite-hub/content'
-import cms from 'vite-hub/cms'
-export default defineContent({ extends: [cms, { store: '${store}' }] })`)
+export default defineContent({ collections: {}, store: { type: '${store}' } })`)
   const inspect = consoleContributedSections.get("content")!.documents!.inspect!
   await expect(inspect({ discoveryRoot: root, projectRoot: root, scheduleDefinitions: [] }, file)).resolves.toEqual(setup)
 })

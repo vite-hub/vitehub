@@ -7,7 +7,7 @@ export default defineConfig({
     ...packDefaults,
     deps: {
       neverBundle: ["vite"],
-      alwaysBundle: [/^@vite-hub\/internal/, "@vite-hub/cms/preset-discovery"],
+      alwaysBundle: [/^@vite-hub\/internal/, "@vite-hub/cms/store-discovery"],
       onlyBundle: false,
     },
     entry: ["src/index.ts", "src/setup/index.ts"],

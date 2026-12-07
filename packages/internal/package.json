@@ -423,6 +423,11 @@
       "import": "./dist/build/bundle-options.js",
       "default": "./dist/build/bundle-options.js"
     },
+    "./build/content-storage": {
+      "types": "./dist/build/content-storage.d.ts",
+      "import": "./dist/build/content-storage.js",
+      "default": "./dist/build/content-storage.js"
+    },
     "./build/esbuild": {
       "types": "./dist/build/esbuild.d.ts",
       "import": "./dist/build/esbuild.js",
