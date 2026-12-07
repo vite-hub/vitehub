@@ -332,6 +332,11 @@
       "import": "./dist/connections.js",
       "default": "./dist/connections.js"
     },
+    "./connections/bluesky": {
+      "types": "./dist/connections/bluesky.d.ts",
+      "import": "./dist/connections/bluesky.js",
+      "default": "./dist/connections/bluesky.js"
+    },
     "./connections/chatgpt": {
       "types": "./dist/connections/chatgpt.d.ts",
       "import": "./dist/connections/chatgpt.js",

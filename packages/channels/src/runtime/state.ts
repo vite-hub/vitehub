@@ -5,7 +5,7 @@ import { createChannel, runChannelHandler } from "../client.ts"
 import { defineChannel, isChannelDefinition, validateChannelDefinition } from "../definition.ts"
 
 import type { CreateChannelOptions } from "../client.ts"
-import type { AgentChannelLoader, ChannelClient, ChannelDefinition, ChannelDefinitionRegistry, ChannelDeliveryOptions, ChannelEventJob } from "../types.ts"
+import type { AgentChannelLoader, ChannelClient, ChannelDefinition, ChannelDefinitionRegistry, ChannelDeliveryOptions, ChannelEventJob, ChannelPullOptions } from "../types.ts"
 import type {
   ChannelDefinitionInboundEvent,
   ChannelDefinitionMessage,
@@ -134,6 +134,16 @@ export function useChannel(name: string): ChannelClient<unknown, unknown, unknow
         return [channelErrors.CHANNEL_DEFINITION_FAILED({ cause, channel: name }), undefined]
       }
       return await channel.receive(event)
+    },
+    async pull(options?: ChannelPullOptions) {
+      let channel: ChannelClient<unknown, unknown, unknown>
+      try {
+        channel = await resolveCachedChannel(name)
+      }
+      catch (cause) {
+        return [channelErrors.CHANNEL_DEFINITION_FAILED({ cause, channel: name }), undefined]
+      }
+      return await channel.pull(options)
     },
   }
 }
