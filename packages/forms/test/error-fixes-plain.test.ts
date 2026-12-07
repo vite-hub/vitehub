@@ -10,6 +10,7 @@ const codes = [
   "FORMS_DATABASE_MISSING",
   "FORMS_NOT_INSTALLED",
   "FORMS_SUBMISSION_STATUS_INVALID",
+  "FORMS_SUBMIT_ANSWER_INVALID",
 ] as const
 
 it.each(codes)("gives %s a fix and its own docs page", (code) => {

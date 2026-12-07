@@ -1,6 +1,6 @@
 import * as v from "valibot"
 
-import { defineConsoleOperation, teamInput } from "./define.ts"
+import { confirmInput, defineConsoleOperation, teamInput } from "./define.ts"
 
 /** An app or a site that a team linked to the Console. */
 export interface ConsoleApp {
@@ -64,4 +64,32 @@ export const appsUnlink = defineConsoleOperation<{ unlinked: string, app: Consol
   cli: { namespace: "apps", command: "unlink", positional: ["id"] },
 })
 
-export const appsOperations = [appsList, appsLink, appsCheck, appsUnlink] as const
+export const appsRename = defineConsoleOperation<{ app: ConsoleApp }>()({
+  name: "apps.rename",
+  kind: "write",
+  description: "Rename an app or a site of your team in the ViteHub Console. Only owners and admins of the team may rename. An empty label removes the custom name. The Console shows the name reported by the app when available, or the URL's host otherwise.",
+  input: v.object({
+    team: teamInput,
+    id: appId,
+    label: v.pipe(v.string(), v.maxLength(200), v.description("The new name of the app in the Console. An empty string removes it.")),
+  }),
+  mcp: { name: "rename_app", title: "Rename an app", idempotent: true },
+  cli: { namespace: "apps", command: "rename", positional: ["id", "label"] },
+})
+
+export const appsMove = defineConsoleOperation<{ app: ConsoleApp, from: { id: string, name: string }, to: { id: string, name: string }, revokedKeys: number, next: string }>()({
+  name: "apps.move",
+  kind: "destructive",
+  description: "Move an app from your team to another team of yours, which changes who can reach it. You must be an owner or admin of both teams. The move fails with 409 when the target team already linked the same URL. The app keeps its id, key, signing key, and hosted comments. API keys of the old team that name the app lose it, and a key that named only this app is revoked. Members of the old team who are not in the target team lose their Console connection to the app. Pass confirm: true after the user agrees.",
+  input: v.object({
+    team: teamInput,
+    id: appId,
+    to: v.pipe(v.string(), v.minLength(1), v.description("The id or slug of the team that receives the app, from list_teams")),
+    confirm: v.optional(confirmInput),
+  }),
+  oauthScope: "teams:write",
+  mcp: { name: "move_app", title: "Move an app to another team", idempotent: true },
+  cli: { namespace: "apps", command: "move", positional: ["id"] },
+})
+
+export const appsOperations = [appsList, appsLink, appsCheck, appsUnlink, appsRename, appsMove] as const

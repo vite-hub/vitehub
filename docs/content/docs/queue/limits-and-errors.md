@@ -42,7 +42,7 @@ export default defineEventHandler(async (event) => {
 })
 ```
 
-`error.code` is typed as the codes that the method can return. `sendQueue()` can return [`QUEUE_IDEMPOTENCY_NEEDS_DATABASE`](/docs/queue/diagnostics/queue_idempotency_needs_database), `QUEUE_PROVIDER_FAILED`, `QUEUE_PROVIDER_INVALID_RESPONSE`, [`QUEUE_TRANSACTION_DATABASE_MISMATCH`](/docs/queue/diagnostics/queue_transaction_database_mismatch), `QUEUE_UNSUPPORTED_OPTION`, or [`RUNTIME_DURATION_INVALID`](/docs/runtime/diagnostics/runtime_duration_invalid). A Cloudflare `send()` never returns `QUEUE_PROVIDER_INVALID_RESPONSE`, only the postgres provider returns `QUEUE_TRANSACTION_DATABASE_MISMATCH`, and only Cloudflare returns `QUEUE_IDEMPOTENCY_NEEDS_DATABASE`.
+`error.code` is typed as the codes that the method can return. `sendQueue()` can return [`QUEUE_IDEMPOTENCY_NEEDS_DATABASE`](/docs/queue/diagnostics/queue_idempotency_needs_database), `QUEUE_NETLIFY_SEND_REFUSED`, `QUEUE_PROVIDER_FAILED`, `QUEUE_PROVIDER_INVALID_RESPONSE`, [`QUEUE_TRANSACTION_DATABASE_MISMATCH`](/docs/queue/diagnostics/queue_transaction_database_mismatch), `QUEUE_UNSUPPORTED_OPTION`, or [`RUNTIME_DURATION_INVALID`](/docs/runtime/diagnostics/runtime_duration_invalid). A Cloudflare `send()` never returns `QUEUE_PROVIDER_INVALID_RESPONSE`, only the postgres provider returns `QUEUE_TRANSACTION_DATABASE_MISMATCH`, and only Cloudflare returns `QUEUE_IDEMPOTENCY_NEEDS_DATABASE`.
 
 An invalid `delay` or an invalid value for supported `retention` returns `RUNTIME_DURATION_INVALID`. If the provider does not support `retention`, it returns `QUEUE_UNSUPPORTED_OPTION` instead. See [Queue enqueue options](/docs/queue/server-api#queue-enqueue-options) for accepted values.
 
@@ -87,7 +87,7 @@ A Vercel response with `messageId: null` means the job is accepted for later pro
 
 ### QUEUE_UNSUPPORTED_OPTION
 
-The provider does not support an option. Cloudflare rejects `region`, `retention`, and `transaction`. Vercel rejects `contentType` and `transaction`. The local provider rejects `contentType`, `region`, `retention`, and `transaction`. `sendBatch()` and `deferQueue()` reject `transaction` on every provider; deferred sends pass the error to `onDispatchError`. Every provider rejects `delaySeconds` and `retentionSeconds`, which are now `delay` and `retention`. See [Queue Enqueue options](/docs/queue/server-api#queue-enqueue-options).
+The provider does not support an option. Cloudflare rejects `region`, `retention`, and `transaction`, and rejects `idempotencyKey` in `sendBatch()`. Vercel rejects `contentType` and `transaction`. Netlify rejects `contentType`, `idempotencyKey`, `region`, `retention`, and `transaction`. The local provider rejects `contentType`, `region`, `retention`, and `transaction`. `sendBatch()` and `deferQueue()` reject `transaction` on every provider; deferred sends pass the error to `onDispatchError`. Every provider rejects `delaySeconds` and `retentionSeconds`, which are now `delay` and `retention`. See [Queue Enqueue options](/docs/queue/server-api#queue-enqueue-options).
 
 ## Configuration errors
 
@@ -183,11 +183,11 @@ The generated Cloudflare queue name has characters that Cloudflare rejects. Use 
 
 ### QUEUE_INVALID_DRIVER
 
-`queue.driver` is not `cloudflare`, `local`, `postgres`, or `vercel`.
+`queue.driver` is not `cloudflare`, `local`, `netlify`, `postgres`, or `vercel`.
 
 ### QUEUE_MISSING_DRIVER
 
-The Queue runtime got a hosting value that maps to no driver. `vitehub()` stops before this on Netlify and Deno, also with `queue.driver`, because these hosts have no Queue. Set `queue.driver`, use the Cloudflare, Vercel, or Node host, or set `queue: false`.
+The Queue runtime got a hosting value that maps to no driver. `vitehub()` stops before this on Deno, also with `queue.driver`, because Deno has no Queue. Set `queue.driver`, use the Cloudflare, Netlify, Vercel, or Node host, or set `queue: false`.
 
 ### QUEUE_NAME_COLLISION
 
@@ -219,10 +219,10 @@ The local driver is the Node host's driver when the app has no Postgres Database
 
 ## Postgres delivery
 
-The postgres provider keeps jobs in the `vitehub_queue_jobs` table of a Postgres database, and every server process of the app runs them. It uses the Default Database's connection, so it reads the same variable or URL as the Database. When the Database sets `driver: 'node-postgres'`, it opens its own postgres.js client on the connection URL of the Database. A node-postgres Database that reads only the PG* variables needs `QUEUE_POSTGRES_URL`. `QUEUE_POSTGRES_URL` on the server overrides the connection. Retries, dead jobs, `delay`, `idempotencyKey`, `sendBatch()`, and `concurrency` follow [Local delivery](#local-delivery), with these differences:
+The postgres provider keeps jobs in the `vitehub_queue_jobs` table of a Postgres database, and every server process of the app runs them. It uses the Default Database's connection, so it reads the same variable or URL as the Database. It runs on the Database's client: postgres.js, or the `pg` Pool when the Database sets `driver: 'node-postgres'`, so the app needs no other Postgres package. `QUEUE_POSTGRES_URL` on the server overrides the connection and opens a postgres.js client, so install `postgres` for it. Retries, dead jobs, `delay`, `idempotencyKey`, `sendBatch()`, and `concurrency` follow [Local delivery](#local-delivery), with these differences:
 
 - The first server to start creates the table and its indexes under a transaction lock, so servers that start at once do not race.
-- A worker claims due jobs with `FOR UPDATE SKIP LOCKED`, so instances cannot take a job while its claim is held. A send wakes all workers at once with `NOTIFY`. Without one, a worker checks for due jobs every second.
+- A worker claims due jobs with `FOR UPDATE SKIP LOCKED`, so instances cannot take a job while its claim is held. A send wakes all workers at once with `NOTIFY`. Without one, a worker checks for due jobs every second. On node-postgres, the `LISTEN` connection does not reconnect: when it drops, the workers check every second until the server restarts.
 - A claim holds a job for 30 seconds. The worker tries to renew it every 10 seconds. If the claim expires, another worker can run the next attempt while the previous handler is still running. The previous worker can no longer delete, retry, or mark the job dead. The job still has at most `retries.limit + 1` attempts. When a renewal finds that the claim is lost, the previous worker skips the handler if it has not started. If the handler is still running, the worker aborts `job.signal` with [`QUEUE_CLAIM_LOST`](/docs/queue/diagnostics/queue_claim_lost) and fails the attempt. This drops staged writes such as Workspace writes.
 - Before a renewal detects the loss, a handler can still start on a job that another worker marked dead. If the attempt succeeds before the worker detects the loss, its staged writes can still commit. Pass `job.signal` to your calls, and make side effects safe to repeat.
 - `concurrency` applies per process. With three instances and the default of 1, three jobs of one queue can run at once. On Cloudflare and Vercel, it applies to the whole deployment.
@@ -243,13 +243,13 @@ create index concurrently if not exists vitehub_queue_jobs_listing
 
 In `vite dev` and `nuxt dev`, every app runs its jobs in the dev server with the local provider, for any build provider. Jobs go to the project's `.vitehub/data/queue`, with the limits of the build's provider. Retries follow `retries` of the Queue Definition, as on every host. The build output does not change.
 
-| Rule | Cloudflare | Vercel | Local and postgres |
-| --- | --- | --- | --- |
-| Largest `delay` | `'24h'` (86400 seconds) | `'7d'` (604800 seconds) | No limit |
-| Retention | None | `retention` from `'1m'` to `'7d'`, default `'1d'` | None |
-| Largest payload | 128 KB of JSON | 100 MB of JSON | No limit |
-| Largest `sendBatch()` | 100 jobs, 256 KB | 100 jobs | No limit |
-| Rejected options | `region`, `retention`, `transaction` | `contentType`, `transaction` | `contentType`, `region`, `retention`, and `transaction` on local |
+| Rule | Cloudflare | Netlify | Vercel | Local and postgres |
+| --- | --- | --- | --- | --- |
+| Largest `delay` | `'24h'` (86400 seconds) | `'365d'` | `'7d'` (604800 seconds) | No limit |
+| Retention | None | None | `retention` from `'1m'` to `'7d'`, default `'1d'` | None |
+| Largest payload | 128 KB of JSON | No limit | 100 MB of JSON | No limit |
+| Largest `sendBatch()` | 100 jobs, 256 KB | No limit | 100 jobs | No limit |
+| Rejected options | `region`, `retention`, `transaction`; `idempotencyKey` in `sendBatch()` | `contentType`, `idempotencyKey`, `region`, `retention`, `transaction` | `contentType`, `transaction` | `contentType`, `region`, `retention`, and `transaction` on local |
 
 The rules come from the [Cloudflare Queues limits](https://developers.cloudflare.com/queues/platform/limits/), [Cloudflare batching and retries](https://developers.cloudflare.com/queues/configuration/batching-retries/), the [Vercel Queues concepts](https://vercel.com/docs/queues/concepts), and the [Vercel Queues limits](https://vercel.com/docs/queues/pricing#limits). A broken limit fails the send with [`QUEUE_PROVIDER_FAILED`](#queue_provider_failed), and `error.cause` names the limit. A rejected option fails with [`QUEUE_UNSUPPORTED_OPTION`](#queue_unsupported_option) and names the build's provider, as on the host.
 
@@ -264,7 +264,7 @@ Dev differs from the host:
 
 `vitehub queue jobs list|get|retry|clear` and the Console read stored jobs through the `queue.jobs-*` operations. In `vite dev`, a plain `Error` from a handler reports its message and stack, and `jobs get` prints both. A production server reports `Queue Delivery failed.`, because a message can hold private data. Throw a `ViteHubError` to keep a code and message there. A production local server that reopens jobs stored by `vite dev` hides their stored errors that have no code. Queue errors and `ViteHubError` keep their code and message.
 
-On Cloudflare and Vercel, the job commands fail with `QUEUE_JOBS_UNAVAILABLE`, because those providers do not let the app read the queue. An unknown message ID fails with `QUEUE_JOB_NOT_FOUND`. A `--cursor` that `jobs list` did not return fails with `QUEUE_JOBS_CURSOR_INVALID`. `retry` on a running job fails with `QUEUE_JOB_RUNNING`.
+On Cloudflare, Netlify, and Vercel, the job commands fail with `QUEUE_JOBS_UNAVAILABLE`, because those providers do not let the app read the queue. An unknown message ID fails with `QUEUE_JOB_NOT_FOUND`. A `--cursor` that `jobs list` did not return fails with `QUEUE_JOBS_CURSOR_INVALID`. `retry` on a running job fails with `QUEUE_JOB_RUNNING`.
 
 ## Production checks
 
@@ -272,4 +272,5 @@ On Cloudflare and Vercel, the job commands fail with `QUEUE_JOBS_UNAVAILABLE`, b
 - A job can arrive more than once. Make handlers safe to rerun after a partial side effect.
 - Cloudflare needs a deployed binding and an existing queue. With account credentials, `vitehub provision run --host cloudflare` can create the queues. See [Provisioning](/docs/development/provisioning).
 - The local provider keeps jobs on one host. See [Local delivery](#local-delivery).
+- Netlify needs the Async Workloads extension on the site, which a person turns on. See [Run on Netlify](/docs/queue/hosts#run-on-netlify).
 - Vercel needs the generated topic, the `@vercel/queue` runtime, and a region if your SDK version needs one.

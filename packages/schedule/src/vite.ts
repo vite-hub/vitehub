@@ -23,6 +23,7 @@ import { inspectScheduleDefinitions } from "./inspect.ts"
 import { getVercelSchedulePath } from "./integrations/vercel.ts"
 import { generateProviderOutputsWithinLock, netlifyScheduleFunctionNames, readDefinitionCrons, readRuntimeDefinitionCrons, readStaticScheduleTiming, readTimeZoneCrons, schedulePackageName } from "./internal/provider-output.ts"
 import { renderScheduleRegistryModule } from "./internal/registry-module.ts"
+import { parseScheduleCronExpression } from "./cron.ts"
 import { cronWithWeekdayNames } from "./runtime/due.ts"
 import { DEFAULT_SCHEDULE_RETENTION } from "./runtime/store.ts"
 
@@ -113,6 +114,7 @@ export interface ScheduleNitroConfigOptions extends ScheduleOptions {
 interface InternalScheduleNitroConfigOptions extends ScheduleNitroConfigOptions {
   contributions?: readonly CollectedScheduleContribution[]
   leaseDatabaseImport?: string
+  runDatabase?: { name: string, from: string }
   memoryProcessStores?: boolean
   preliminary?: boolean
   hints?: ViteHubHintsConfig
@@ -218,6 +220,13 @@ function resolveScheduleRetention(value: unknown, processRuntime: ScheduleProces
 
 const databaseVitePluginName = "@vite-hub/database/vite"
 
+function isScheduleDatabaseOwner(plugin: Plugin): plugin is Plugin & {
+  api: { getDefaultDatabaseName: () => string | undefined, whenConfigResolved: () => Promise<void> | undefined }
+} {
+  return plugin.name === databaseVitePluginName && isObject(plugin.api)
+    && typeof plugin.api.getDefaultDatabaseName === "function" && typeof plugin.api.whenConfigResolved === "function"
+}
+
 function hasVitePlugin(plugins: readonly unknown[] | undefined, name: string): boolean {
   return (plugins ?? []).some(plugin => Array.isArray(plugin) ? hasVitePlugin(plugin, name) : isObject(plugin) && plugin.name === name)
 }
@@ -225,7 +234,6 @@ function hasVitePlugin(plugins: readonly unknown[] | undefined, name: string): b
 function resolveCronOverrides(
   value: unknown,
   definitions: DiscoveredScheduleDefinition[] | undefined,
-  options: Pick<ScheduleOptions, "providerOutput" | "runtime">,
 ): ScheduleCronOverrides | undefined {
   if (value === undefined) return
   if (!isObject(value) || Array.isArray(value)) {
@@ -241,10 +249,6 @@ function resolveCronOverrides(
       throw scheduleErrorDiagnostics.SCHEDULE_B0008({ message: `Schedule \`cron\` names "${name}", but no Schedule has that name. Schedules: ${[...names].map(entry => `"${entry}"`).join(", ") || "none"}.` })
     }
     overrides[name] = cron
-  }
-  const processOwnsWakes = options.runtime !== undefined && options.providerOutput !== "nitro" && options.providerOutput !== "standalone"
-  if (processOwnsWakes && Object.keys(overrides).length) {
-    throw scheduleErrorDiagnostics.SCHEDULE_B0008({ message: "Schedule `cron` sets the cron of host cron output, but the Process Runtime runs each Schedule on the cron it declares. Change the cron in the Schedule, or let the host wake Schedules with `providerOutput: \"nitro\"` or `\"standalone\"`." })
   }
   return overrides
 }
@@ -348,6 +352,8 @@ interface RenderNitroSchedulePluginOptions {
   inventoryRegistryFile?: string
   timeZoneCrons: ScheduleTimeZoneCrons
   leaseDatabaseImport?: string
+  runDatabase?: InternalScheduleNitroConfigOptions["runDatabase"]
+  recordHostRuns: boolean
   memoryProcessStores?: boolean
   pluginFile: string
   startedRegistryFile?: string
@@ -383,7 +389,9 @@ function renderNitroSchedulePlugin(options: RenderNitroSchedulePluginOptions): s
   const leaseDatabaseImport = processRuntime ? options.leaseDatabaseImport : undefined
   const scheduleStoreOptions = processRuntime?.prefix !== undefined ? { prefix: processRuntime.prefix } : {}
   const memoryStores = processRuntime && options.memoryProcessStores
-  const runStoreFactory = memoryStores ? "createMemoryScheduleRunStore" : "createKVScheduleRunStore"
+  const runDatabase = options.runDatabase
+  const memoryRunStore = memoryStores && !runDatabase
+  const runStoreFactory = memoryRunStore ? "createMemoryScheduleRunStore" : "createKVScheduleRunStore"
   const startedStoreFactory = memoryStores ? "createMemoryStartedScheduleStore" : "createKVStartedScheduleStore"
   return [
     "import { definePlugin } from 'nitro'",
@@ -397,6 +405,11 @@ function renderNitroSchedulePlugin(options: RenderNitroSchedulePluginOptions): s
           `import { executeCloudflareStaticSchedules } from ${JSON.stringify(options.runtimeImport ?? scheduleStaticRuntimeModule)}`,
         ]
       : []),
+    ...(runDatabase && !processRuntime
+      ? [`import { createKVScheduleRunStore, setScheduleRunStore } from ${JSON.stringify(scheduleRuntimeModule)}`]
+      : []),
+    ...(options.recordHostRuns ? [`import { executeStaticSchedule as executeRecordedSchedule } from ${JSON.stringify(scheduleRuntimeModule)}`] : []),
+    ...(runDatabase ? [`import { useScheduleStorage } from ${JSON.stringify(runDatabase.from)}`] : []),
     ...(processRuntime
       ? [
           `import { logScheduleRuntimeError, normalizeScheduleRuntimeError } from ${JSON.stringify(options.runtimeImport ?? scheduleStaticRuntimeModule)}`,
@@ -406,7 +419,7 @@ function renderNitroSchedulePlugin(options: RenderNitroSchedulePluginOptions): s
           `import staticScheduleRegistry from ${JSON.stringify(moduleImportSpecifier(options.pluginFile, options.staticRegistryFile))}`,
         ]
       : []),
-    ...(!memoryStores && (processRuntime || options.startedRegistryFile)
+    ...(!memoryStores && ((processRuntime && !runDatabase) || options.startedRegistryFile)
       ? [`import { scheduleKVStorage } from ${JSON.stringify(scheduleKVRuntimeModule)}`]
       : []),
     ...(options.startedRegistryFile
@@ -419,7 +432,7 @@ function renderNitroSchedulePlugin(options: RenderNitroSchedulePluginOptions): s
     ...(processRuntime
       ? [
           `const processRuntimeOptions = ${JSON.stringify(processRuntimeOptions, null, 2)}`,
-          ...(memoryStores ? [] : [`const scheduleStoreOptions = { ...${JSON.stringify({ ...scheduleStoreOptions, ...(options.retention ? { retention: options.retention } : {}) }, null, 2)}, kvStore: scheduleKVStorage }`]),
+          ...(memoryRunStore ? [] : [`const scheduleStoreOptions = { ...${JSON.stringify({ ...scheduleStoreOptions, ...(options.retention ? { retention: options.retention } : {}) }, null, 2)}, kvStore: ${runDatabase ? `useScheduleStorage({ database: ${JSON.stringify(runDatabase.name)} })` : "scheduleKVStorage"} }`]),
           "",
         ]
       : []),
@@ -436,10 +449,14 @@ function renderNitroSchedulePlugin(options: RenderNitroSchedulePluginOptions): s
           "  })",
         ]
       : []),
+    ...(runDatabase && !processRuntime
+      ? [`  setScheduleRunStore(createKVScheduleRunStore({ kvStore: useScheduleStorage({ database: ${JSON.stringify(runDatabase.name)} })${options.retention ? `, retention: ${JSON.stringify(options.retention)}` : ""} }))`]
+      : []),
     ...(providerWake
       ? [
           "  nitroApp.hooks.hook('cloudflare:scheduled', async (event) => {",
           `    await executeCloudflareStaticSchedules(event, { ${[
+            options.recordHostRuns ? "run: executeRecordedSchedule, " : "",
             Object.keys(options.cronOverrides).length ? `cronOverrides: ${JSON.stringify(options.cronOverrides)}, ` : "",
             "registry: scheduleRegistry",
             Object.keys(options.timeZoneCrons).length ? `, timeZoneCrons: ${JSON.stringify(options.timeZoneCrons)}` : "",
@@ -483,7 +500,7 @@ function renderNitroSchedulePlugin(options: RenderNitroSchedulePluginOptions): s
           ...(leaseDatabaseImport ? ["    ...(leases ? { leases } : {}),"] : []),
           "    onError: captureRuntimeError,",
           "    registry: staticScheduleRegistry,",
-          `    scheduleRunStore: ${runStoreFactory}(${memoryStores ? "" : "scheduleStoreOptions"}),`,
+          `    scheduleRunStore: ${runStoreFactory}(${memoryRunStore ? "" : "scheduleStoreOptions"}),`,
           "  }).then(",
           "    controller => ({ controller }),",
           "    error => {",
@@ -559,13 +576,14 @@ function resolveNitroVercelScheduleRoutes(root: string, schedules: NitroHostSche
   }
 }
 
-function renderNitroScheduleRunner(options: { registryFile: string, runtimeImport: string, schedules: NitroHostSchedule[] }): string {
+function renderNitroScheduleRunner(options: { recordRuns: boolean, registryFile: string, runtimeImport: string, schedules: NitroHostSchedule[] }): string {
   const crons = Object.fromEntries(options.schedules.map(schedule => [schedule.name, schedule.cron]))
   const timeZoneNames = options.schedules.filter(schedule => schedule.inTimeZone).map(schedule => schedule.name)
   return [
     'import { useNitroApp } from "nitro/app"',
     `import scheduleRegistry from ${JSON.stringify(options.registryFile)}`,
-    `import { executeStaticSchedule, isTimeZoneWakeDue, missingScheduleDefinitionError, scheduledWakeTime, unwrapScheduleDefinition } from ${JSON.stringify(options.runtimeImport)}`,
+    `import { ${options.recordRuns ? "" : "executeStaticSchedule, "}isTimeZoneWakeDue, missingScheduleDefinitionError, scheduledWakeTime, unwrapScheduleDefinition } from ${JSON.stringify(options.runtimeImport)}`,
+    ...(options.recordRuns ? [`import { executeStaticSchedule } from ${JSON.stringify(scheduleRuntimeModule)}`] : []),
     "",
     `const crons = ${JSON.stringify(crons)}`,
     `const timeZoneNames = new Set(${JSON.stringify(timeZoneNames)})`,
@@ -723,6 +741,8 @@ interface WriteNitroSchedulePluginOptions {
   hostTimings: Record<string, { cron: string, timeZone?: string }>
   inventoryDefinitions: DiscoveredScheduleDefinition[]
   leaseDatabaseImport?: string
+  runDatabase?: InternalScheduleNitroConfigOptions["runDatabase"]
+  recordHostRuns: boolean
   memoryProcessStores?: boolean
   startableDefinitions: DiscoveredScheduleDefinition[]
   timeZoneCrons: ScheduleTimeZoneCrons
@@ -753,6 +773,8 @@ async function writeNitroSchedulePlugin(root: string, options: WriteNitroSchedul
       inventoryRegistryFile,
       timeZoneCrons: options.timeZoneCrons,
       leaseDatabaseImport: options.leaseDatabaseImport,
+      runDatabase: options.runDatabase,
+      recordHostRuns: options.recordHostRuns,
       memoryProcessStores: options.memoryProcessStores,
       pluginFile,
       startedRegistryFile,
@@ -783,7 +805,7 @@ async function writeNitroSchedulePlugin(root: string, options: WriteNitroSchedul
     const runnerFile = resolve(root, generatedNitroScheduleRunner)
     const vercelHandlerFile = resolve(root, generatedNitroVercelHandler)
     const runtimeImport = options.runtimeImport ?? scheduleStaticRuntimeModule
-    writes.push(writeFileIfChanged(runnerFile, renderNitroScheduleRunner({ registryFile: providerRegistryFile, runtimeImport, schedules: options.hostSchedules })))
+    writes.push(writeFileIfChanged(runnerFile, renderNitroScheduleRunner({ recordRuns: options.recordHostRuns, registryFile: providerRegistryFile, runtimeImport, schedules: options.hostSchedules })))
     writes.push(writeFileIfChanged(vercelHandlerFile, renderNitroVercelScheduleHandler({ runnerFile, runtimeImport })))
     const vercel = resolveNitroVercelScheduleRoutes(root, options.hostSchedules, options.standaloneScheduleNames)
     for (const { handler, name } of vercel.routes) writes.push(writeFileIfChanged(handler, renderNitroVercelScheduleRoute(vercelHandlerFile, name)))
@@ -818,7 +840,7 @@ function selectHostCronDefinitions(definitions: DiscoveredScheduleDefinition[], 
 }
 
 async function inspectScheduleResources(definitions: DiscoveredScheduleDefinition[], options: ScheduleOptions, output: { nitro: boolean, standalone: DiscoveredScheduleDefinition[] }): Promise<ViteHubResourceSummary[]> {
-  const overrides = resolveCronOverrides(options.cron, definitions, options)
+  const overrides = resolveCronOverrides(options.cron, definitions)
   const nitro = await readDefinitionCrons(output.nitro ? selectHostCronDefinitions(definitions, options) : [], overrides)
   const standalone = await readDefinitionCrons(output.standalone.filter(definition => !nitro.has(definition.name)), overrides)
   const resource = (definition: string, cron: string, inStandalone: boolean): ViteHubResourceSummary => ({
@@ -862,10 +884,6 @@ function readNitroPreset(nitro: unknown): string {
     : process.env.NITRO_PRESET || process.env.SERVER_PRESET || process.env.VITEHUB_HOST || ""
 }
 
-function keepsScheduleRunsInWorkerMemory(nitroPreset: string, processRuntime: boolean, schedules: number): boolean {
-  return !processRuntime && schedules > 0 && nitroPreset.startsWith("cloudflare")
-}
-
 export async function createScheduleNitroConfig(options: ScheduleNitroConfigOptions = {}): Promise<NitroConfig | null> {
   const processRuntime = resolveProcessRuntimeOptions(options.runtime)
   const retention = resolveScheduleRetention(options.retention, processRuntime)
@@ -888,17 +906,23 @@ export async function createScheduleNitroConfig(options: ScheduleNitroConfigOpti
     serverDirs: options.serverDirs,
     serverRootDir: roots.projectRoot,
   })
-  const cronOverrides = resolveCronOverrides(options.cron, (options as InternalScheduleNitroConfigOptions).preliminary ? undefined : definitions, options)
+  const cronOverrides = resolveCronOverrides(options.cron, (options as InternalScheduleNitroConfigOptions).preliminary ? undefined : definitions)
   const installNitroPlugin = shouldInstallNitroSchedulePlugin(definitions, options, startableDefinitions.length)
   const nitroPreset = readNitroPreset(options.nitro)
-  if (options.command === "build" && !internal.preliminary && keepsScheduleRunsInWorkerMemory(internal.resolvedNitroPreset ?? nitroPreset, Boolean(processRuntime), definitions.length + startableDefinitions.length)) {
-    reportViteHubHint(hints, scheduleErrorDiagnostics.SCHEDULE_RUNS_IN_WORKER_MEMORY())
-  }
+  const nitroDefinitions = selectHostCronDefinitions(definitions, options)
+  const cloudflare = (internal.resolvedNitroPreset ?? nitroPreset).startsWith("cloudflare")
+  const recordHostRuns = installNitroPlugin && internal.runDatabase !== undefined && nitroDefinitions.length > 0
+    && (cloudflare || (internal.resolvedNitroPreset ?? nitroPreset).startsWith("vercel"))
+  const runDatabase = installNitroPlugin && (recordHostRuns || (processRuntime && internal.memoryProcessStores)) ? internal.runDatabase : undefined
   const standaloneProviderSource = selectStandaloneProviderSource(definitions, options)
   const standaloneDefinitions = (options.runtime === undefined || options.providerOutput === "standalone")
     && shouldEmitStandaloneProviderOutput(definitions, options)
     ? definitions.filter(definition => standaloneProviderSource === undefined || definition.source === standaloneProviderSource)
     : []
+  if (options.command === "build" && !internal.preliminary && cloudflare && !processRuntime
+    && definitions.length + startableDefinitions.length > 0 && (!runDatabase || standaloneDefinitions.some(definition => !nitroDefinitions.includes(definition)))) {
+    reportViteHubHint(hints, scheduleErrorDiagnostics.SCHEDULE_RUNS_IN_WORKER_MEMORY())
+  }
   const vercelDefinitions = options.command === "build" && nitroPreset.startsWith("vercel") ? standaloneDefinitions : []
   if (!installNitroPlugin && !vercelDefinitions.length) return null
 
@@ -911,7 +935,6 @@ export async function createScheduleNitroConfig(options: ScheduleNitroConfigOpti
   if (processRuntime && options.command === "build" && !internal.preliminary && !internal.leaseDatabaseImport) {
     reportViteHubHint(hints, scheduleErrorDiagnostics.SCHEDULE_PROCESS_CLAIMS_IN_MEMORY())
   }
-  const nitroDefinitions = selectHostCronDefinitions(definitions, options)
   const nitroCrons = options.command === "build" ? await readDefinitionCrons(nitroDefinitions, cronOverrides) : new Map<string, string>()
   const timeZoneCrons = options.command === "build" ? readTimeZoneCrons(nitroDefinitions, cronOverrides) : {}
   const triggerCrons = Object.fromEntries([...nitroCrons].map(([name, cron]) => [name, cronWithWeekdayNames(cron)]))
@@ -925,9 +948,14 @@ export async function createScheduleNitroConfig(options: ScheduleNitroConfigOpti
   if (processRuntime) {
     for (const definition of staticDefinitions) assertStaticScheduleCron(definition.handler)
   }
-  const processTimings = processRuntime && options.command === "build"
+  const processTimings = processRuntime
     ? Object.fromEntries(staticDefinitions.flatMap((definition) => {
-        const timing = readStaticScheduleTiming(definition.handler)
+        const override = cronOverrides && Object.hasOwn(cronOverrides, definition.name) ? cronOverrides[definition.name] : undefined
+        if (override) {
+          parseScheduleCronExpression(override, `Schedule \`cron\` for "${definition.name}"`)
+          return [[definition.name, { cron: override, timeZone: "UTC" }]]
+        }
+        const timing = options.command === "build" ? readStaticScheduleTiming(definition.handler) : undefined
         return timing ? [[definition.name, timing]] : []
       }))
     : undefined
@@ -949,6 +977,8 @@ export async function createScheduleNitroConfig(options: ScheduleNitroConfigOpti
     crons,
     importBase: (options as InternalScheduleVitePluginOptions).importBase,
     leaseDatabaseImport: internal.leaseDatabaseImport,
+    runDatabase,
+    recordHostRuns,
     memoryProcessStores: internal.memoryProcessStores,
     hostSchedules,
     timeZoneCrons,
@@ -1069,15 +1099,21 @@ export function hubSchedule(options: ScheduleOptions = {}): ScheduleVitePlugin {
       emitStandaloneProviderOutput = (options.runtime === undefined || options.providerOutput === "standalone") && shouldEmitStandaloneProviderOutput(definitions, options)
       standaloneProviderSource = selectStandaloneProviderSource(definitions, options)
       const storage = processStorageOptions(name => hasVitePlugin(config.plugins, name))
-      if (config.command) {
+      const replay = typeof Reflect.get(config, VITEHUB_NUXT_HINTS) === "function"
+      const resolvedCommand = config.command ?? (replay ? command : undefined)
+      if (resolvedCommand) {
+        const database = config.plugins?.find(isScheduleDatabaseOwner)
+        await database?.api.whenConfigResolved()
+        const name = database?.api.getDefaultDatabaseName()
         const nitro = await createScheduleNitroConfig({
           ...options,
-          command: config.command,
+          command: resolvedCommand,
           contributions,
           nitro: (config as ResolvedConfig & { nitro?: unknown }).nitro,
           nitroOwnsPaths: hasNitroConfigContext(config),
           ...storage,
-          hints: config,
+          ...(name !== undefined && storage.leaseDatabaseImport ? { runDatabase: { name, from: storage.leaseDatabaseImport } } : {}),
+          hints: config.command ? config : { ...config, command: resolvedCommand },
           resolvedNitroPreset: nitroPreset,
           root: config.root,
           serverDirs,
@@ -1086,12 +1122,6 @@ export function hubSchedule(options: ScheduleOptions = {}): ScheduleVitePlugin {
           // SAFETY: Nitro integrations attach their generated config to the resolved Vite config at runtime.
           const configWithNitro = config as Omit<ResolvedConfig, "nitro"> & { nitro?: NitroConfig }
           configWithNitro.nitro = nitro
-        }
-      } else if (command === "build" && typeof Reflect.get(config, VITEHUB_NUXT_HINTS) === "function") {
-        if (options.runtime && !storage.leaseDatabaseImport) reportViteHubHint({ ...config, command }, scheduleErrorDiagnostics.SCHEDULE_PROCESS_CLAIMS_IN_MEMORY())
-        const startable = discoverStartableScheduleDefinitions({ contributions, rootDir: roots.viteRoot, serverDirs, serverRootDir: roots.projectRoot })
-        if (keepsScheduleRunsInWorkerMemory(readNitroPreset((config as ResolvedConfig & { nitro?: unknown }).nitro), Boolean(resolveProcessRuntimeOptions(options.runtime)), definitions.length + startable.length)) {
-          reportViteHubHint({ ...config, command }, scheduleErrorDiagnostics.SCHEDULE_RUNS_IN_WORKER_MEMORY())
         }
       }
     },
@@ -1168,7 +1198,7 @@ export function hubSchedule(options: ScheduleOptions = {}): ScheduleVitePlugin {
       try {
         const discovered = discoverRegistrySchedules()
         const definitions = emitStandaloneProviderOutput ? discovered : []
-        const cron = resolveCronOverrides(options.cron, discovered, options)
+        const cron = resolveCronOverrides(options.cron, discovered)
         const crons = await readDefinitionCrons(definitions, cron)
         const prepareWorkflow = definitions.length
           ? ((config.plugins ?? []) as WorkflowVitePlugin[])

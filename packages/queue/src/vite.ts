@@ -6,14 +6,17 @@ import type { ViteHubGeneratedOwner } from "@vite-hub/internal/build/vite"
 import { createNitroServerKit, mergeNitroExternal, ownAccessHandlerMeta } from "@vite-hub/internal/nitro-kit"
 import { getHostingProvider, resolveHost, resolveHostPreset } from "@vite-hub/internal/hosting"
 import { cloneRecord as cloneNitroConfig } from "@vite-hub/internal/object"
-import { resolve } from "pathe"
+import { parseTOML } from "confbox/toml"
+import { existsSync, readFileSync } from "node:fs"
+import { mkdir, readdir, rm, writeFile } from "node:fs/promises"
+import { dirname, relative, resolve } from "pathe"
 
 import { normalizeQueueOptions } from "./config.ts"
 import { collectQueueContributions } from "./contributions.ts"
 import { queueDeploymentEnv } from "./deployment-env.ts"
 import { discoverQueueDefinitions } from "./discovery.ts"
-import { createCloudflareQueueBindings, createVercelQueueConsumerRoutes, createVercelQueueTrigger, queueGeneratedPaths, queuePackageName, readQueueDefinitionsBuildOptions, vercelQueueFunctionEnv, writeQueueNitroIntegration } from "./internal/vite-build.ts"
-import type { CloudflareQueueBindings, NormalizedQueueOptions } from "./internal/vite-build.ts"
+import { createCloudflareQueueBindings, createNetlifyQueueWorkloads, createVercelQueueConsumerRoutes, createVercelQueueTrigger, netlifyQueueConsumerRoute, netlifyQueueFunctionsDir, queueGeneratedPaths, queuePackageName, readQueueDefinitionsBuildOptions, renderNetlifyQueueWorkload, vercelQueueFunctionEnv, writeQueueNitroIntegration } from "./internal/vite-build.ts"
+import type { CloudflareQueueBindings, NormalizedQueueOptions, QueueBuildOptions } from "./internal/vite-build.ts"
 import { inspectQueueDefinitions, inspectQueueResources } from "./inspect.ts"
 import { createQueueProvisionStep } from "./provision.ts"
 
@@ -154,6 +157,10 @@ function isGeneratedNitroRegistration(value: unknown, generatedPath: string): bo
     && (value === generatedPath || value.replaceAll("\\", "/").endsWith(`/${generatedPath}`))
 }
 
+function isGeneratedNetlifyConsumer(value: unknown, netlifyConsumer: string): boolean {
+  return typeof value === "string" && value.replaceAll("\\", "/").endsWith(netlifyConsumer)
+}
+
 function isGeneratedVercelConsumer(value: unknown, vercelConsumerDir: string): boolean {
   return typeof value === "string" && value.replaceAll("\\", "/").includes(`${vercelConsumerDir}/`)
 }
@@ -179,6 +186,93 @@ async function addVercelQueueConsumers(kit: ReturnType<typeof createNitroServerK
   kit.config.vercel = { ...vercel, functionRules }
 }
 
+function hostsNetlifyQueueWorkloads(nitro: Record<string, unknown>): boolean {
+  return getHostingProvider(resolveHost({ nitro })) === "netlify"
+}
+
+function netlifyQueueBuildPath(rootDir: string, directory: string, frameworkFunctions: unknown): string {
+  const ancestors = [rootDir]
+  while (!existsSync(resolve(ancestors.at(-1)!, ".git"))) {
+    const parent = dirname(ancestors.at(-1)!)
+    if (parent === ancestors.at(-1)) break
+    ancestors.push(parent)
+  }
+  const repo = existsSync(resolve(ancestors.at(-1)!, ".git")) ? ancestors.at(-1)! : rootDir
+  const configs = ancestors.slice(0, ancestors.indexOf(repo) + 1).filter(parent => existsSync(resolve(parent, "netlify.toml")))
+  const readConfig = (parent: string) => cloneNitroConfig(parseTOML(readFileSync(resolve(parent, "netlify.toml"), "utf8")))
+  const repoConfig = configs.includes(repo) ? readConfig(repo) : {}
+  const siteConfig = configs.length ? readConfig(configs[0]!) : {}
+  const base = cloneNitroConfig(repoConfig.build).base
+  const baseDir = typeof base === "string" ? resolve(repo, base) : repo
+  const functions = relative(baseDir, directory)
+  const refuse = (directory: string) => queueErrorDiagnostics.QUEUE_NETLIFY_FUNCTIONS_DIRECTORY_TAKEN({ directory, functions })
+
+  for (const parent of new Set([rootDir, baseDir])) {
+    for (const name of ["netlify/functions", "netlify-automatic-functions"]) {
+      if (existsSync(resolve(parent, name))) throw refuse(name)
+    }
+  }
+
+  const matches = (path: unknown) => typeof path === "string" && resolve(baseDir, path) === directory
+  const configuredFunctions = (config: Record<string, unknown>) => [cloneNitroConfig(config.build).functions, cloneNitroConfig(config.functions).directory]
+  for (const config of [repoConfig, siteConfig]) {
+    for (const settings of [config, ...Object.values(cloneNitroConfig(config.context)).map(cloneNitroConfig)]) {
+      const build = cloneNitroConfig(settings.build)
+      if (build.base !== undefined && (typeof build.base !== "string" || resolve(repo, build.base) !== baseDir)) throw refuse("Netlify base override")
+      for (const path of configuredFunctions(settings)) {
+        if (path !== undefined && !matches(path)) throw refuse(String(path))
+      }
+    }
+  }
+  if (frameworkFunctions !== undefined && !matches(frameworkFunctions)) throw refuse(String(frameworkFunctions))
+  if (process.env.NETLIFY || process.env.NETLIFY_LOCAL) {
+    if (typeof base !== "string") throw refuse('no explicit [build].base in the repository netlify.toml')
+    if (!configuredFunctions(siteConfig).some(matches)) throw refuse("no explicit functions directory in netlify.toml")
+  }
+  return functions
+}
+
+const queueNetlifyModules = new WeakSet<object>()
+
+interface NetlifyNitro {
+  hooks: { hook: (name: "compiled", callback: () => Promise<void>) => void }
+  logger?: { info: (message: string) => void }
+  options: { baseURL?: string, netlify?: { config?: Record<string, unknown> }, preset?: string, rootDir: string }
+}
+
+function queueNetlifyModule(workloads: { options: QueueBuildOptions, workload: ReturnType<typeof createNetlifyQueueWorkloads>[number] }[]) {
+  const module = (nitro: NetlifyNitro) => {
+    if (nitro.options.preset !== "netlify") return
+    const directory = resolve(nitro.options.rootDir, netlifyQueueFunctionsDir)
+    const netlify = nitro.options.netlify ??= {}
+    const config = netlify.config ??= {}
+    const build = cloneNitroConfig(config.build)
+    config.build = { ...build, functions: netlifyQueueBuildPath(nitro.options.rootDir, directory, build.functions) }
+    const route = `${(nitro.options.baseURL ?? "/").replace(/\/+$/, "")}${netlifyQueueConsumerRoute}`
+    nitro.hooks.hook("compiled", async () => {
+      await mkdir(directory, { recursive: true })
+      const files = new Set(workloads.map(({ workload }) => workload.file))
+      await Promise.all((await readdir(directory)).filter(file => !files.has(file)).map(file => rm(resolve(directory, file), { force: true, recursive: true })))
+      await Promise.all(workloads.map(({ options, workload }) => writeFile(resolve(directory, workload.file), renderNetlifyQueueWorkload(workload, route, options))))
+      const log = nitro.logger?.info.bind(nitro.logger) ?? console.info
+      log(`[vitehub:queue] Netlify runs ${workloads.length === 1 ? "the Queue Definition" : `${workloads.length} Queue Definitions`} with Async Workloads. Turn on the Async Workloads extension for the site in the Netlify UI: the build cannot check it, and a send fails with QUEUE_NETLIFY_SEND_REFUSED without it.`)
+      const unlimited = workloads.filter(({ options }) => options.concurrency !== undefined || options.maxBatchSize !== undefined).map(({ workload }) => `"${workload.name}"`)
+      if (unlimited.length) log(`[vitehub:queue] Netlify runs each event alone, so \`concurrency\` and \`maxBatchSize\` of ${unlimited.join(", ")} have no effect.`)
+      if (!process.env.NETLIFY) log("[vitehub:queue] The Async Workloads build step finds no workload when the Netlify CLI runs on Node 24 or newer. For `netlify deploy --build` on this computer, run the Netlify CLI on Node 22.")
+    })
+  }
+  queueNetlifyModules.add(module)
+  return module
+}
+
+async function addNetlifyQueueWorkloads(kit: ReturnType<typeof createNitroServerKit>, definitions: DiscoveredQueueDefinition[], handler: string) {
+  if (!definitions.length) return
+  const options = await readQueueDefinitionsBuildOptions(definitions)
+  kit.addHandler({ handler, lazy: false, meta: { ...ownAccessHandlerMeta }, route: netlifyQueueConsumerRoute })
+  const workloads = createNetlifyQueueWorkloads(definitions).map((workload, index) => ({ options: options[index]!, workload }))
+  kit.config.modules = [queueNetlifyModule(workloads), ...(Array.isArray(kit.config.modules) ? kit.config.modules : [])]
+}
+
 const queueWranglerModules = new WeakSet<object>()
 
 function queueWranglerModule(consumers: CloudflareQueueBindings["consumers"]) {
@@ -198,7 +292,7 @@ function queueWranglerModule(consumers: CloudflareQueueBindings["consumers"]) {
 async function mergeNitroConfig(config: object, value: unknown, queue: QueueOptions | undefined, root: string, definitions: DiscoveredQueueDefinition[]): Promise<Record<string, unknown>> {
   const providerOutput = useProviderOutputCatalog(config)
   const nitro = cloneNitroConfig(value)
-  if (Array.isArray(nitro.modules)) nitro.modules = nitro.modules.filter(module => !queueWranglerModules.has(module))
+  if (Array.isArray(nitro.modules)) nitro.modules = nitro.modules.filter(module => !queueWranglerModules.has(module) && !queueNetlifyModules.has(module))
   const nitroHosting = getHostingProvider(resolveHost({ nitro }))
   const normalizedQueue = normalizeQueueForHosting(queue, nitroHosting)
   const providerMismatch = queue !== false && nitroHosting && queue && normalizedQueue === undefined
@@ -212,7 +306,7 @@ async function mergeNitroConfig(config: object, value: unknown, queue: QueueOpti
     ? nitro.plugins.filter(entry => !isGeneratedNitroRegistration(entry, paths.plugin))
     : []
   nitro.handlers = Array.isArray(nitro.handlers)
-    ? nitro.handlers.filter(handler => !isGeneratedNitroRegistration(handler?.handler, paths.middleware) && !isGeneratedVercelConsumer(handler?.handler, paths.vercelConsumerDir))
+    ? nitro.handlers.filter(handler => !isGeneratedNitroRegistration(handler?.handler, paths.middleware) && !isGeneratedNetlifyConsumer(handler?.handler, paths.netlifyConsumer) && !isGeneratedVercelConsumer(handler?.handler, paths.vercelConsumerDir))
     : []
   const kit = createNitroServerKit(nitro)
   if (!runtimeEnabled) {
@@ -225,6 +319,9 @@ async function mergeNitroConfig(config: object, value: unknown, queue: QueueOpti
   const resolvedVercelQueue = queueHosting === "vercel" ? normalizeQueueOptions(queue, { hosting: queueHosting }) : undefined
   if (resolvedVercelQueue && resolvedVercelQueue.driver === "vercel" && hostsVercelQueueConsumers(nitro)) {
     await addVercelQueueConsumers(kit, definitions, nitroOwnsPaths ? root : undefined, owner)
+  }
+  if (queueHosting === "netlify" && hostsNetlifyQueueWorkloads(nitro) && normalizeQueueOptions(queue, { hosting: queueHosting })?.driver === "netlify") {
+    await addNetlifyQueueWorkloads(kit, definitions, nitroOwnsPaths ? resolve(root, paths.netlifyConsumer) : paths.netlifyConsumer)
   }
   if (queueHosting !== "cloudflare") {
     contributeCloudflareProviderOutput(providerOutput, { owner: "queue" })

@@ -3,6 +3,12 @@ import { defineDiagnostics } from "nostics"
 /** The values that a top-level `vitehub()` option accepts, for `VITE_HUB_INVALID_OPTION`. */
 export type ViteHubOptionValueForm = "boolean" | "feature" | "object" | "off-or-object" | "string" | "string-or-function"
 
+const queueDriverDelivery: Record<string, string> = {
+  cloudflare: "Cloudflare Queues deliver jobs only to the consumers of a Cloudflare Worker.",
+  netlify: "Netlify Async Workloads deliver jobs only to the functions of a Netlify deployment.",
+  vercel: "Vercel Queues deliver jobs only to the functions of a Vercel deployment.",
+}
+
 const dynamicError = {
   why: ({ message }: { message?: unknown }) => message === undefined ? "" : String(message),
 }
@@ -103,6 +109,10 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     VITE_HUB_CLOUDFLARE_RESOURCE_MISSING: {
       why: ({ file, resources }: { file: string, resources: string }) => `${file} lacks ${resources}. ViteHub generates these resources for this build, and the Worker fails when code first reads a missing one.`,
       fix: "Check the project Wrangler config and any Nitro hook or module that edits `cloudflare.wrangler` for a step that drops or renames the entry, and remove that step. Run `vitehub inspect resources` to list the resources and their names.",
+    },
+    VITE_HUB_CONFIG_FILE_INVALID: {
+      why: ({ file, why }: { file: string, why: string }) => `ViteHub cannot use ${file} because ${why}`,
+      fix: "Make the file export its options as the default export, such as `export default defineVitehubConfig({ kv: true })` with `defineVitehubConfig` from `vite-hub`. Fix the error that the file throws, or delete the file and pass the options to `vitehub()` or `vitehub:` in nuxt.config.ts.",
     },
     VITE_HUB_DATABASE_PLUGIN_CONFLICT: {
       why: "The Vite config has `vitehub()` and a separate `hubDatabase()` plugin. Database has one owner: the Database that `vitehub()` turns on is the one that the Console, the `databases.*` operations, `vitehub database`, and the integrations that use Database see.",
@@ -230,7 +240,7 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     VITE_HUB_R0144: {
       ...dynamicError,
-      fix: "Remove `rateLimit.driver` to use the driver of the host, or use the `node` or `vercel` host to count in KV. On Vercel, Rate Limit needs KV, so remove `kv: false`.",
+      fix: "Give the app a default KV store with a shared atomic increment, such as `kv: { driver: \"upstash\" }`, `kv: { driver: \"redis\" }`, or `kv: { driver: \"database\" }`. Or remove `rateLimit.driver` to use the driver of the host. On Vercel, Rate Limit needs KV, so remove `kv: false`.",
     },
     VITE_HUB_R0116: {
       ...dynamicError,
@@ -626,9 +636,7 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Return at most `query.limit` entries from `query()` of the `LogSource`, and keep one page under 4 MB of JSON.",
     },
     VITE_HUB_QUEUE_DRIVER_HOST_UNSUPPORTED: {
-      why: ({ driver, host }: { driver: string, host: string }) => driver === "cloudflare"
-        ? `\`queue.driver: "cloudflare"\` needs the "cloudflare" host, but the host is "${host}". Cloudflare Queues deliver jobs only to the consumers of a Cloudflare Worker.`
-        : `\`queue.driver: "vercel"\` needs the "vercel" host, but the host is "${host}". Vercel Queues deliver jobs only to the functions of a Vercel deployment.`,
+      why: ({ driver, host }: { driver: string, host: string }) => `\`queue.driver: "${driver}"\` needs the "${driver}" host, but the host is "${host}". ${Object.hasOwn(queueDriverDelivery, driver) ? queueDriverDelivery[driver] : ""}`.trimEnd(),
       fix: "Build for the host that the driver names, use `host: \"node\"` with the `postgres` or `local` driver, or set `queue: false`.",
     },
     VITE_HUB_REDIRECTS_FILE_RULE_SKIPPED: {

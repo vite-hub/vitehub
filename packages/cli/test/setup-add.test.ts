@@ -653,10 +653,10 @@ describe("vitehub add", () => {
     const root = await copyFixture("netlify")
     const before = await snapshot(root)
 
-    const { exitCode, json } = await add(["queue", "--yes"], root)
+    const { exitCode, json } = await add(["rateLimit", "--yes"], root)
 
     expect(exitCode).toBe(3)
-    expect(json.error).toMatchObject({ code: "SETUP_FEATURE_UNSUPPORTED", message: "queue is not supported on the netlify host." })
+    expect(json.error).toMatchObject({ code: "SETUP_FEATURE_UNSUPPORTED", message: "rateLimit is not supported on the netlify host." })
     expect(json.error?.fix).toContain("vitehub catalog")
     expect(await snapshot(root)).toEqual(before)
   })
@@ -947,11 +947,11 @@ describe("vitehub add", () => {
     ])
   })
 
-  it("installs the Drizzle release that Auth requires as a peer", async () => {
+  it("installs the Drizzle adapter and the Drizzle release that Auth requires as peers", async () => {
     const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig(`{ host: "node" }`) })
     const { exitCode, json } = await add(["auth", "--dry-run"], root)
     expect(exitCode, JSON.stringify(json)).toBe(0)
-    expect(json.install).toMatchObject({ command: 'pnpm add @vite-hub/auth better-auth "drizzle-orm@1.0.0-rc.5 || 1.0.0-rc.6 || ^1.0.0"', packages: ["@vite-hub/auth", "better-auth", "drizzle-orm@1.0.0-rc.5 || 1.0.0-rc.6 || ^1.0.0"] })
+    expect(json.install).toMatchObject({ command: 'pnpm add @vite-hub/auth better-auth @better-auth/drizzle-adapter "drizzle-orm@1.0.0-rc.5 || 1.0.0-rc.6 || ^1.0.0"', packages: ["@vite-hub/auth", "better-auth", "@better-auth/drizzle-adapter", "drizzle-orm@1.0.0-rc.5 || 1.0.0-rc.6 || ^1.0.0"] })
   })
 
   it("declares owner packages in the target manifest even when hoisted", async () => {

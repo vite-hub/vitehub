@@ -165,7 +165,7 @@ describe("Content preview URLs in a built Nuxt app", () => {
         }
       }
       finally {
-        server.close()
+        await server.close()
       }
     }
     finally {

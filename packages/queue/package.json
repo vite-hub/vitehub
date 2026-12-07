@@ -7,6 +7,7 @@
     "cloudflare",
     "h3",
     "job-queue",
+    "netlify",
     "nuxt",
     "postgres",
     "queue",
@@ -72,6 +73,7 @@
   "dependencies": {
     "@valibot/to-json-schema": "catalog:runtime",
     "@vite-hub/runtime": "workspace:*",
+    "confbox": "^0.3.2",
     "defu": "catalog:unjs",
     "nostics": "catalog:runtime",
     "pathe": "catalog:unjs"

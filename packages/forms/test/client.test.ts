@@ -1,5 +1,5 @@
 import * as v from "valibot"
-import { describe, expect, it } from "vitest"
+import { describe, expect, expectTypeOf, it, vi } from "vitest"
 
 import { fieldErrors, formRoute, submitForm } from "../src/client.ts"
 import { createMemoryFormsStore, defineForm, handleFormRequest } from "../src/index.ts"
@@ -36,6 +36,34 @@ describe("submitForm", () => {
     expect(error).toBeUndefined()
     expect(data?.id).toEqual(expect.any(String))
     expect((await store.list())[0]).toMatchObject({ data: { message: "Hello" }, page: "/docs", anchor: { selector: "main p", exact: "selected", prefix: "", suffix: "" } })
+  })
+
+  it("returns what onSubmit answers, typed from the Definition", async () => {
+    const store = createMemoryFormsStore()
+    const onSubmit = vi.fn(() => ({ status: "queued" as const }))
+    const scan = defineForm({ schema: v.object({ url: v.string() }), onSubmit })
+    const fetcher: typeof fetch = async (input, init) => handleFormRequest("scan", scan, new Request(new URL(String(input), "https://site.test"), init), { store })
+    const values = { url: "https://example.com" }
+    const options = { fetch: fetcher, idempotencyKey: crypto.randomUUID() }
+    const [error, data] = await submitForm<typeof scan>("scan", values, options)
+    expect(error).toBeUndefined()
+    expect(data).toEqual({ id: options.idempotencyKey, status: "queued" })
+    if (!error) expectTypeOf(data.status).toEqualTypeOf<"queued" | undefined>()
+
+    const [retryError, retry] = await submitForm<typeof scan>("scan", values, options)
+    expect(retryError).toBeUndefined()
+    expect(retry).toEqual({ id: options.idempotencyKey })
+    expect(onSubmit).toHaveBeenCalledOnce()
+  })
+
+  it("returns the JSON body of a Response that onSubmit answers", async () => {
+    const scan = defineForm({ schema: v.object({ url: v.string() }), store: false, onSubmit: () => Response.json({ status: "recent", at: 1000 }, { status: 200 }) })
+    const [error, data] = await submitForm<typeof scan>("scan", { url: "https://example.com" }, {
+      fetch: async (input, init) => handleFormRequest("scan", scan, new Request(new URL(String(input), "https://site.test"), init)),
+    })
+    expect(error).toBeUndefined()
+    expect(data).toEqual({ status: "recent", at: 1000 })
+    expectTypeOf(data?.status).toBeUnknown()
   })
 
   it("returns the field issues of a 400", async () => {

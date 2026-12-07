@@ -4,7 +4,7 @@ import type { Plugin } from "vite"
 import { deferQueue, dynamicQueue, sendQueue, useQueue } from "../src/runtime/client.ts"
 import { defineQueue } from "../src/definition.ts"
 import type { Result } from "@vite-hub/runtime"
-import type { CloudflareQueueClient, CloudflareQueueErrorCode, LocalQueueDriverOptions, QueueErrorCode, QueueJob, QueueJobRetryOptions, QueueSendResult, ResolvedLocalQueueOptions, VercelQueueClient, VercelQueueErrorCode } from "../src/index.ts"
+import type { CloudflareQueueClient, CloudflareQueueErrorCode, LocalQueueDriverOptions, NetlifyQueueErrorCode, QueueErrorCode, QueueJob, QueueJobRetryOptions, QueueSendResult, ResolvedLocalQueueOptions, VercelQueueClient, VercelQueueErrorCode } from "../src/index.ts"
 import { hubQueue } from "../src/vite.ts"
 import { startPostgresQueue } from "../src/internal/runtime/postgres-client.ts"
 
@@ -55,6 +55,7 @@ it("rejects an extra options argument", () => {
 it("types Queue error codes", () => {
   expectTypeOf<QueueErrorCode>().toEqualTypeOf<
     | "QUEUE_IDEMPOTENCY_NEEDS_DATABASE"
+    | "QUEUE_NETLIFY_SEND_REFUSED"
     | "QUEUE_PROVIDER_FAILED"
     | "QUEUE_PROVIDER_INVALID_RESPONSE"
     | "QUEUE_TRANSACTION_DATABASE_MISMATCH"
@@ -62,7 +63,8 @@ it("types Queue error codes", () => {
     | "RUNTIME_DURATION_INVALID"
   >()
   expectTypeOf<CloudflareQueueErrorCode>().toEqualTypeOf<"QUEUE_IDEMPOTENCY_NEEDS_DATABASE" | "QUEUE_PROVIDER_FAILED" | "QUEUE_UNSUPPORTED_OPTION" | "RUNTIME_DURATION_INVALID">()
-  expectTypeOf<VercelQueueErrorCode>().toEqualTypeOf<Exclude<QueueErrorCode, "QUEUE_IDEMPOTENCY_NEEDS_DATABASE" | "QUEUE_TRANSACTION_DATABASE_MISMATCH">>()
+  expectTypeOf<VercelQueueErrorCode>().toEqualTypeOf<Exclude<QueueErrorCode, "QUEUE_IDEMPOTENCY_NEEDS_DATABASE" | "QUEUE_NETLIFY_SEND_REFUSED" | "QUEUE_TRANSACTION_DATABASE_MISMATCH">>()
+  expectTypeOf<NetlifyQueueErrorCode>().toEqualTypeOf<"QUEUE_NETLIFY_SEND_REFUSED" | "QUEUE_PROVIDER_FAILED" | "QUEUE_UNSUPPORTED_OPTION" | "RUNTIME_DURATION_INVALID">()
 })
 
 it("types the codes of each method", () => {
@@ -116,7 +118,7 @@ it("checks dispatch against the selected Queue Definition", async () => {
   // @ts-expect-error `delaySeconds` is now `delay`.
   await sendQueue("welcome", { email: "ada@example.test" }, { delaySeconds: 60 })
   deferQueue("audit", { payload: "event", region: "business", id: "row-1" })
-  const tx = { _: { session: {} }, rollback: (): never => { throw new Error("rollback") } }
+  const tx = { $query: async () => [], rollback: (): never => { throw new Error("rollback") } }
   await sendQueue("welcome", { email: "ada@example.test" }, { transaction: tx })
   // @ts-expect-error `deferQueue()` sends after the response, when the transaction has ended.
   deferQueue("welcome", { email: "ada@example.test" }, { transaction: tx })

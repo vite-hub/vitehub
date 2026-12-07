@@ -32,7 +32,7 @@ export async function createLocalQueueRuntimeClient(options: QueueRuntimeDriverO
   return createLocalQueueClient(getLocalQueueEngine(options), options.queue, options.defaultDatabase)
 }
 
-const providerNames: Readonly<Record<LocalQueueRules, string>> = { cloudflare: "Cloudflare", local: "local", postgres: "Postgres", vercel: "Vercel" }
+const providerNames: Readonly<Record<LocalQueueRules, string>> = { cloudflare: "Cloudflare", local: "local", netlify: "Netlify", postgres: "Postgres", vercel: "Vercel" }
 
 /**
  * Starts delivery of the stored jobs when the server starts, so jobs from before a restart run without a new send.
