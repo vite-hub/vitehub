@@ -2976,6 +2976,9 @@ importers:
       '@chat-adapter/teams':
         specifier: catalog:chat
         version: 4.45.0(db64c974ba4e46970cd12a088195729d)
+      '@electric-sql/pglite':
+        specifier: catalog:database
+        version: 0.5.17
       '@formisch/vue':
         specifier: catalog:ui
         version: 1.2.0(typescript@6.0.3)(valibot@1.5.0(typescript@6.0.3))(vue@3.5.46(typescript@6.0.3))
@@ -2991,6 +2994,9 @@ importers:
       '@ui-sdk/vue':
         specifier: 0.1.0-beta.20
         version: 0.1.0-beta.20(@nuxt/kit@4.6.4(@nuxt/schema@4.6.4)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.160.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.3.8000(@types/node@24.19.2)(@volar/typescript@2.4.30(typescript@6.0.3))(@vue/language-core@3.3.14)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.3.14(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.68.8)))(@nuxt/schema@4.6.4)(@ui-sdk/core@0.1.0-beta.20(patch_hash=ef48d783d5c5bf2b3b76f61343fe8b0b2eae2597d6800e3d7bf5305466441dc8))(nuxt@4.7.0(875104e0129d5752f55509b907de2338))(vue@3.5.46(typescript@6.0.3))
+      '@vite-hub/database':
+        specifier: workspace:*
+        version: link:../database
       '@vite-hub/internal':
         specifier: workspace:*
         version: link:../internal
