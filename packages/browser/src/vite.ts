@@ -1,6 +1,6 @@
+import { existsSync } from "node:fs"
 import { readFile } from "node:fs/promises"
-import { createRequire } from "node:module"
-import { normalize, relative, resolve } from "node:path"
+import { dirname, join, normalize, relative, resolve } from "node:path"
 
 import { unwrapExpression, walk } from "@vite-hub/internal/build/ast-walk"
 import { defaultCloudflareCompatibilityDate } from "@vite-hub/internal/build/cloudflare"
@@ -170,12 +170,12 @@ function configureNitroBrowser(value: unknown, options: Required<BrowserOptions>
 }
 
 function hasPackage(root: string, name: string): boolean {
-  try {
-    createRequire(resolve(root, "package.json")).resolve(name)
-    return true
-  }
-  catch {
-    return false
+  let directory = resolve(root)
+  while (true) {
+    if (existsSync(join(directory, "node_modules", name, "package.json"))) return true
+    const parent = dirname(directory)
+    if (parent === directory) return false
+    directory = parent
   }
 }
 

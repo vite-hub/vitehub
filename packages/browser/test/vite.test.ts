@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join, resolve } from "node:path"
+import { join, parse, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import { promisify } from "node:util"
 
@@ -172,7 +172,7 @@ describe("hubBrowser", () => {
   })
 
   it.each([
-    { installed: false, root: tmpdir() },
+    { installed: false, root: parse(import.meta.dirname).root },
     { installed: true, root: import.meta.dirname },
   ])("imports @cloudflare/playwright in the Cloudflare runtime only when it is installed: $installed", async ({ installed, root }) => {
     const plugin = hubBrowser()
