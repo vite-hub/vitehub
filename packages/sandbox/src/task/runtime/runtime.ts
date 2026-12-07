@@ -34,6 +34,7 @@ import { parseDuration, type Duration } from '@vite-hub/runtime/duration'
 import { runtimeErrorDiagnostics } from '@vite-hub/runtime/internal/error-diagnostics'
 import { Diagnostic } from 'nostics'
 import type { SandboxSnapshot } from '../../use-sandbox.ts'
+import type { Sandbox } from '../../index.ts'
 import type { SandboxTaskCapabilities } from '../capabilities.ts'
 import { sandboxTaskErrorDiagnostics } from "../error-diagnostics.ts"
 import type { SandboxTaskDefinitionName, SandboxTaskPayload, SandboxTaskRegistryDefinition, SandboxTaskResult } from './registry-types'
@@ -88,6 +89,22 @@ async function serializeNamedRun<TResult>(id: string | undefined, run: () => Pro
       releaseAfterPrevious()
     else
       void previous.then(releaseAfterPrevious, releaseAfterPrevious)
+  }
+}
+
+async function openTaskSession(target: Sandbox, id: string | undefined, reused: boolean, signal?: AbortSignal) {
+  if (!reused || !signal)
+    return await target.open({ id, ...(reused ? { resume: true } : {}), ...(signal ? { signal } : {}) })
+
+  signal.throwIfAborted()
+  const opening = new AbortController()
+  const forwardAbort = () => opening.abort(signal.reason)
+  signal.addEventListener('abort', forwardAbort, { once: true })
+  try {
+    return await target.open({ id, resume: true, signal: opening.signal })
+  }
+  finally {
+    signal.removeEventListener('abort', forwardAbort)
   }
 }
 
@@ -195,8 +212,8 @@ async function createSandboxTaskRunner(
         throw unsupportedOperation('SANDBOX', provider.capabilities, 'reuse')
       if (options.snapshot !== undefined && !provider.capabilities.warmStart)
         throw unsupportedOperation('SANDBOX', provider.capabilities, 'warmStart')
-      if (options.snapshot !== undefined && sandboxId)
-        throw unsupportedOperation('SANDBOX', provider.capabilities, 'warmStart', 'A run with `sandboxId` resumes that Sandbox and its files, so it cannot also start from a snapshot.')
+      if (sandboxId && options.snapshot !== undefined)
+        throw sandboxTaskErrorDiagnostics.SANDBOX_TASK_RUN_OPTIONS_VALIDATION()
       const reused = Boolean(sandboxId)
       const openId = provider.provider === 'cloudflare'
         ? createCloudflareExecutionSandboxId(name, sandboxId)
@@ -214,7 +231,7 @@ async function createSandboxTaskRunner(
           let runError: Error | undefined
           let executionSettled: Promise<void> | undefined
           try {
-            const session = await target.open(reused ? { id: openId, resume: true } : { id: openId, ...(options.signal ? { signal: options.signal } : {}) })
+            const session = await openTaskSession(target, openId, reused, options.signal)
             taskSandbox = createTaskSandbox(session, provider.provider, reused)
             const lifecycle = {
               onExecution(execution: Promise<unknown>) {

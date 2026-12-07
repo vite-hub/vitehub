@@ -208,7 +208,7 @@ describe("Sandbox Task error preservation", () => {
 
     const [error] = await useSandboxTask("example").run(undefined, { sandboxId: "named", snapshot: "snap_1" })
 
-    expect(error).toMatchObject({ code: "SANDBOX_OPERATION_UNSUPPORTED", status: 501, data: { operation: "warmStart" } })
+    expect(error).toMatchObject({ code: "SANDBOX_TASK_RUN_OPTIONS_VALIDATION", status: 400 })
     expect(providerMocks.open).not.toHaveBeenCalled()
   })
 

@@ -10,5 +10,6 @@ export interface SandboxTaskConformanceHost {
   config: () => SandboxTaskConfig
   teardown: () => Promise<void>
   resolve: (config: false | SandboxTaskConfig | undefined) => Promise<ResolvedTaskSandbox>
+  beforeNextHandler?: (callback: () => void) => void
   within?: <T>(run: () => Promise<T>) => Promise<T>
 }

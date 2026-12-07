@@ -64,6 +64,8 @@ Config types, such as `KVOptions` and `KVStoreConfig`, come from `@vite-hub/kv/c
 | `lock(key, { ttl, wait? })` | `run(fn)` or `acquire()`. `ttl` and `wait` are duration strings. |
 | `store(name, { mode? })` | A named store. `{ mode: "read" }` has no write methods. |
 
+A string value with a NUL character returns `KV_INVALID_VALUE` from `set()`, `setMany()`, and `setIfAbsent()` on drivers that support the operation. In `setMany()`, the rule applies only to the last entry for each normalized key.
+
 ## Capabilities
 
 `kv.capabilities` and `kv.store(name).capabilities` list what the driver can do: `setIfAbsent`, `increment`, `getAndDelete`, `deleteIfEquals`, `lock`, `metadata`, and `readExpiry`. A method that the driver cannot run returns `KV_OPERATION_UNSUPPORTED` with the reason in `error.data`.

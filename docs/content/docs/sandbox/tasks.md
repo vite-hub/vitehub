@@ -72,7 +72,7 @@ export default defineEventHandler(async () => {
 | `context` | `Record<string, unknown>` | Second argument of the entry point. Defaults to `{}` when omitted. |
 | `signal` | `AbortSignal` | Cancel the run. Keeps your abort reason and stops provider work that can stop. |
 | `sandboxId` | `string` | Run in the Sandbox with this id and keep it after the run, so the next run with the id finds its files and installed packages. Needs `capabilities.reuse`. |
-| `snapshot` | `string` | Start from the id that `snapshot()` returned, so the package install does not run again. Needs `capabilities.warmStart`. A run with `sandboxId` cannot also set `snapshot`. |
+| `snapshot` | `string` | Start from the id that `snapshot()` returned, so the package install does not run again. Needs `capabilities.warmStart`. |
 | `onOutput` | `(line: { stream: 'stdout' \| 'stderr', text: string }) => unknown` | Called with each output line of the handler while it runs. See [Stream output](#stream-output). |
 
 ## Stream output
@@ -97,6 +97,8 @@ A task with a `package.json` installs its packages in each new Sandbox. Two run 
 
 - `sandboxId` reaches the same Sandbox on each run with that id. On Vercel it is a named persistent Sandbox, and on Cloudflare it is the Durable Object with that name. The Sandbox keeps the files that runs write in `HOME`, and the installed packages of the task.
 - `snapshot` starts a new Sandbox from a snapshot that `snapshot()` made. `snapshot()` opens a Sandbox, installs the packages of the task, and saves it. `expiration`, such as `'7d'`, deletes the snapshot after that time.
+
+Use either `sandboxId` or `snapshot`, not both. Drivers that support both options return `SANDBOX_TASK_RUN_OPTIONS_VALIDATION` with status 400 if you combine them.
 
 ```ts [server/api/review-warm.post.ts]
 import { defineEventHandler } from 'vite-hub/server'
