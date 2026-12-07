@@ -6,12 +6,6 @@ export interface ContentKV {
   set<T>(key: string, value: T, options?: { ttl?: Duration }): Promise<readonly [unknown, unknown]>
 }
 
-/** Reads a value that Content wrote under `key`, as the type it wrote. */
-export async function readContentKV<T>(store: ContentKV, key: string): Promise<readonly [unknown, T | null | undefined]> {
-  const [error, value] = await store.get(key)
-  return [error, value as T | null | undefined]
-}
-
 let installedKV: ContentKV | undefined
 let installedBuild: string | undefined
 
