@@ -10,18 +10,18 @@ import { ConsoleRequestError } from "../src/console/runtime/client/request"
 import { consoleBlobMediaFile, createConsoleBlobMediaClient, parseConsoleBlobPage } from "../src/console/runtime/client/blob-media"
 
 function object(pathname: string, extra: Record<string, unknown> = {}) {
-  return { customMetadata: {}, httpMetadata: {}, pathname, uploadedAt: "2026-10-15T11:00:00.000Z", ...extra }
+  return { metadata: {}, pathname, uploadedAt: "2026-10-15T11:00:00.000Z", ...extra }
 }
 
-function page(blobs: unknown[], extra: Record<string, unknown> = {}) {
-  return { blobs, hasMore: false, limit: 100, prefix: "", store: "default", stores: ["default", "media"], ...extra }
+function page(items: unknown[], extra: Record<string, unknown> = {}) {
+  return { cursor: null, folders: [], items, limit: 100, prefix: "", store: "default", stores: ["default", "media"], ...extra }
 }
 
 describe("Console Blob media client", () => {
   beforeEach(() => mocks.request.mockReset())
 
   it("lists a folder with a folded listing and keeps the raw metadata", async () => {
-    mocks.request.mockResolvedValueOnce(page([object("covers/a.png", { contentType: "image/png", httpEtag: "\"1\"", size: 2048 }), object("covers/")], { folders: ["covers/large"], cursor: "next", hasMore: true }))
+    mocks.request.mockResolvedValueOnce(page([object("covers/a.png", { contentType: "image/png", etag: "\"1\"", size: 2048 }), object("covers/")], { folders: ["covers/large"], cursor: "next" }))
     const onPage = vi.fn()
     const client = createConsoleBlobMediaClient("/_vitehub/api/blob", { onPage, store: "media" })
     const listing = await client.list({ folder: "covers" })
@@ -29,7 +29,7 @@ describe("Console Blob media client", () => {
     expect(mocks.request).toHaveBeenCalledWith("/_vitehub/api/blob", { query: { cursor: undefined, folded: true, limit: undefined, prefix: "covers/", showVitehub: undefined, store: "media" } })
     expect(listing).toMatchObject({ access: { manage: true, read: true, write: true }, cursor: "next", folder: "covers", folders: ["covers/large"], hasMore: true, served: null })
     expect(listing.items.map(item => item.pathname)).toEqual(["covers/a.png"])
-    expect(client.object("covers/a.png")).toMatchObject({ httpEtag: "\"1\"", size: 2048 })
+    expect(client.object("covers/a.png")).toMatchObject({ etag: "\"1\"", size: 2048 })
     expect(onPage).toHaveBeenCalledWith(expect.objectContaining({ stores: ["default", "media"] }))
   })
 
@@ -113,8 +113,8 @@ describe("Console Blob media client", () => {
   })
 
   it("rejects invalid pages and metadata", () => {
-    expect(() => parseConsoleBlobPage({ blobs: "nope", stores: [] })).toThrow("invalid Blob page")
+    expect(() => parseConsoleBlobPage({ items: "nope", stores: [] })).toThrow("invalid Blob page")
     expect(() => parseConsoleBlobPage(page([{ pathname: "a" }]))).toThrow("invalid Blob object")
-    expect(() => parseConsoleBlobPage(page([object("a", { httpMetadata: { a: 1 } })]))).toThrow("invalid Blob metadata")
+    expect(() => parseConsoleBlobPage(page([object("a", { metadata: { a: 1 } })]))).toThrow("invalid Blob metadata")
   })
 })

@@ -4,7 +4,7 @@ import { toArray } from "@vite-hub/internal/arrays"
 import { vitehubOwnedPrefix } from "@vite-hub/internal/owned-paths"
 import { logFailure } from "@vite-hub/internal/runtime/request-log"
 
-import { blobError, blobHttpError, blobResult } from "./errors.ts"
+import { blobError, blobResult } from "./errors.ts"
 import { createUploadHandler, handleBlobMultipartUpload, handleBlobUpload, validateMultipartParts } from "./upload.ts"
 
 export { handleBlobMultipartUpload, handleBlobUpload }
@@ -12,18 +12,22 @@ export { createLazyBlobMedia } from "./media/lazy.ts"
 export { blobStoreMode, readonlyBlobStorage } from "./readonly.ts"
 
 import { parseDuration } from "@vite-hub/runtime"
+import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
+import { byteRangeBounds } from "./internal/byte-range.ts"
 import type { Result } from "@vite-hub/runtime"
 
-import type { BlobDeletePrefixOptions, BlobDeletePrefixResult, BlobDriverAdapter, BlobDriverMultipartUpload, BlobDriverPutCondition, BlobErrorCode, BlobListOptions, BlobMultipartUpload, BlobObject, BlobServeResponseOptions, BlobStorage } from "./types.ts"
+import type { BlobCapabilities } from "./capabilities.ts"
+import type { BlobDeletePrefixOptions, BlobDeletePrefixResult, BlobDriverAdapter, BlobDriverMultipartUpload, BlobDriverPutCondition, BlobErrorCode, BlobListOptions, BlobMultipartUpload, BlobObject, BlobPutOptions, BlobServeResponseOptions, BlobSignOptions, BlobStorage } from "./types.ts"
 import type { BlobImagesOptions, BlobImageTransformer } from "./media/types.ts"
-import { blobErrorDiagnostics } from "./error-diagnostics.ts"
+import { blobErrorDiagnostics, blobErrors } from "./error-diagnostics.ts"
+import { blobDriverCapabilities } from "./internal/driver-capabilities.ts"
 import { downloadDisposition, isActiveContentType } from "./internal/active-content.ts"
 import { matchesETag, parseByteRange, selectByteRange } from "./internal/serve-request.ts"
 import { edgeCacheKey, keepInEdgeCache, matchEdgeCache } from "./internal/edge-cache.ts"
 import isBlob from "./internal/is-blob.ts"
 import { readDerivedHeader } from "./internal/derived-header.ts"
 import { withHostPathnameLimits } from "./internal/host-limits.ts"
-import { assertValidPathname, decodePathname, normalizeBlobPath, pathnameIssue } from "./internal/pathname.ts"
+import { assertValidPathname, checkBlobPath, checkPathname, decodePathname, pathnameIssue } from "./internal/pathname.ts"
 import { blobSizeToBytes } from "./internal/size.ts"
 import { createBlobMedia } from "./media/records.ts"
 import { resolveBlobImages } from "./media/transformers.ts"
@@ -61,17 +65,33 @@ export function toBlobMultipartUpload(upload: BlobDriverMultipartUpload, store: 
     },
     uploadPart(partNumber, body) {
       if (!Number.isInteger(partNumber) || partNumber < 1 || partNumber > maxPartNumber) {
-        throw blobErrorDiagnostics.BLOB_R0031({ message: `\`partNumber\` must be an integer from 1 to ${maxPartNumber}.` })
+        return Promise.resolve([blobErrors.BLOB_MULTIPART_PART_NUMBER_INVALID({ partNumber: String(partNumber) }), undefined])
       }
       return blobResult("multipart", store, () => upload.uploadPart(partNumber, body))
     },
   }
 }
 
-function unsupportedMultipart(driver: BlobDriverAdapter<unknown>): Error {
-  return blobErrorDiagnostics.BLOB_R0030({ message: `Blob driver "${driver.name}" does not support multipart uploads. Use the fs, cloudflare, or vercel driver.` })
+function unsupported(capabilities: BlobCapabilities, operation: keyof BlobCapabilities): Result<never, BlobErrorCode> {
+  return [unsupportedOperation("BLOB", capabilities, operation), undefined]
 }
 
+function unsupportedPutOption(capabilities: BlobCapabilities, options: BlobPutOptions): Result<never, BlobErrorCode> | undefined {
+  if (options.metadata && Object.keys(options.metadata).length && !capabilities.metadata) return unsupported(capabilities, "metadata")
+  if (options.cacheControl && !capabilities.cacheControl) return unsupported(capabilities, "cacheControl")
+}
+
+function missingSignCapability(capabilities: BlobCapabilities, options: BlobSignOptions): keyof BlobCapabilities | undefined {
+  if (options.method === "GET") return capabilities.signGet ? undefined : "signGet"
+  if (options.contentLength !== undefined && !capabilities.signContentLength) return "signContentLength"
+  if (options.createOnly && !capabilities.signCreateOnly) return "signCreateOnly"
+  if (options.maxSize !== undefined && !capabilities.signMaxSize) return "signMaxSize"
+  return capabilities.signPut ? undefined : "signPut"
+}
+
+function checkRequestPathname(pathname: string, options?: { prefix?: boolean }): Result<string, BlobErrorCode> {
+  return checkPathname(decodePathname(pathname), options)
+}
 
 function normalizePathname(pathname: string, options?: { prefix?: boolean }): string {
   return assertValidPathname(decodePathname(pathname), options)
@@ -98,16 +118,26 @@ function isInternalPath(pathname: string): boolean {
   return resolvedParts(pathname)[0]?.toLowerCase() === ".vitehub"
 }
 
-function assertWritablePath(pathname: string) {
-  if (isReservedPath(pathname)) {
-    throw blobHttpError(403, blobErrorDiagnostics.BLOB_R0033({ message: "Blob pathname uses a reserved ViteHub namespace: .vitehub, _vitehub/derived, or _vitehub/media." }))
-  }
+function checkWritablePath(pathname: string, operation: string): Result<string, BlobErrorCode> {
+  return isReservedPath(pathname)
+    ? [blobErrors.BLOB_RESERVED_PATH({ operation, pathname }), undefined]
+    : [undefined, pathname]
 }
 
-function assertNoPutAccess(options: object) {
-  if (Object.hasOwn(options, "access")) {
-    throw blobErrorDiagnostics.BLOB_R0045({ message: "`access` is not a Blob put() option. One object cannot be private on its own: the store and `blob.serve` decide who may read it." })
-  }
+function checkWritableRequestPath(pathname: string, operation: string): Result<string, BlobErrorCode> {
+  const [error, path] = checkRequestPathname(pathname)
+  return error ? [error, undefined] : checkWritablePath(path, operation)
+}
+
+function checkWritableBlobPath(pathname: string, options: { addRandomSuffix?: boolean, prefix?: string }, operation: string): Result<string, BlobErrorCode> {
+  const [decodeError, decoded] = checkRequestPathname(pathname)
+  if (decodeError) return [decodeError, undefined]
+  const [pathError, path] = checkBlobPath(decoded, options)
+  return pathError ? [pathError, undefined] : checkWritablePath(path, operation)
+}
+
+function putAccessError(options: object) {
+  return Object.hasOwn(options, "access") ? blobErrors.BLOB_PUT_ACCESS_INVALID() : undefined
 }
 
 function blobErrorResponse(request: Request, options: BlobServeResponseOptions, status: 400 | 404 | 405, error: string, allow?: string): Response {
@@ -218,8 +248,8 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
       let cursor: string | undefined
       do {
         const page = await driver.list({ prefix, cursor })
-        paths.push(...page.blobs.map(object => object.pathname))
-        cursor = page.hasMore ? page.cursor : undefined
+        paths.push(...page.items.map(object => object.pathname))
+        cursor = page.cursor ?? undefined
       } while (cursor)
       if (paths.length) await driver.delete(paths)
     }
@@ -228,21 +258,20 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
     }
   }
   async function deletePrefix(options: BlobDeletePrefixOptions): Promise<Result<BlobDeletePrefixResult, BlobErrorCode>> {
-    const normalizedPrefix = typeof options.prefix === "string" ? normalizePathname(options.prefix, { prefix: true }) : ""
-    if (!normalizedPrefix) {
-      throw blobHttpError(400, blobErrorDiagnostics.BLOB_R0034({ message: "Blob delete({ prefix }) needs a non-empty prefix. Use list() and delete() to empty a whole store." }))
-    }
+    const [prefixError, normalizedPrefix = ""] = typeof options.prefix === "string" ? checkRequestPathname(options.prefix, { prefix: true }) : [undefined, ""]
+    if (prefixError) return [prefixError, undefined]
+    if (!normalizedPrefix) return [blobErrors.BLOB_DELETE_PREFIX_EMPTY(), undefined]
     const reservedPrefix = resolvedParts(normalizedPrefix).length > 1 && isReservedPath(normalizedPrefix)
     return blobResult("delete", store, async () => {
       const paths: string[] = []
       let cursor: string | undefined
       do {
         const page = await driver.list({ prefix: normalizedPrefix, cursor })
-        for (const object of page.blobs) {
+        for (const object of page.items) {
           if (isInternalPath(object.pathname) || (!reservedPrefix && isReservedPath(object.pathname))) continue
           paths.push(object.pathname)
         }
-        cursor = page.hasMore ? page.cursor : undefined
+        cursor = page.cursor ?? undefined
       } while (cursor)
       for (let index = 0; index < paths.length; index += deleteBatchSize) {
         const batch = paths.slice(index, index + deleteBatchSize)
@@ -256,7 +285,12 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
   function deleteObjects(options: BlobDeletePrefixOptions): Promise<Result<BlobDeletePrefixResult, BlobErrorCode>>
   async function deleteObjects(target: string | string[] | BlobDeletePrefixOptions): Promise<Result<void | BlobDeletePrefixResult, BlobErrorCode>> {
     if (typeof target === "object" && !Array.isArray(target)) return deletePrefix(target)
-    const normalizedPathnames = toArray(target).map(value => normalizePathname(value))
+    const normalizedPathnames: string[] = []
+    for (const value of toArray(target)) {
+      const [pathError, normalized] = checkRequestPathname(value)
+      if (pathError) return [pathError, undefined]
+      normalizedPathnames.push(normalized)
+    }
     return blobResult("delete", store, async () => {
       await driver.delete(normalizedPathnames)
       await Promise.all(normalizedPathnames.map(clearDerived))
@@ -281,15 +315,23 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
     const object = await driver.head(from)
     const body = object && await driver.get(from)
     if (!object || !body) return null
-    const customMetadata = Object.keys(object.customMetadata).length ? { customMetadata: object.customMetadata } : {}
-    return driver.put(to, body, { ...(object.contentType ? { contentType: object.contentType } : {}), ...customMetadata })
+    const metadata = Object.keys(object.metadata).length ? { metadata: object.metadata } : {}
+    return driver.put(to, body, {
+      ...(object.cacheControl ? { cacheControl: object.cacheControl } : {}),
+      ...(object.contentType ? { contentType: object.contentType } : {}),
+      ...metadata,
+    })
   }
   const storage: BlobStorage = {
+    get capabilities() {
+      return blobDriverCapabilities(driver)
+    },
     media,
     async copy(from, to, options = {}) {
-      const source = normalizePathname(from)
-      const target = normalizeBlobPath(normalizePathname(to), {})
-      assertWritablePath(target)
+      const [sourceError, source] = checkRequestPathname(from)
+      if (sourceError) return [sourceError, undefined]
+      const [targetError, target] = checkWritableBlobPath(to, {}, "copy")
+      if (targetError) return [targetError, undefined]
       const [error, copied] = await blobResult("copy", store, async (): Promise<BlobObject | "conflict" | null> => {
         const canonical = (pathname: string) => driver.canonicalPathname?.(pathname) ?? pathname
         if (canonical(source) === canonical(target)) return driver.head(source)
@@ -304,10 +346,14 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
       return [undefined, copied]
     },
     async createMultipartUpload(pathname, options = {}) {
-      if (!driver.createMultipartUpload) throw unsupportedMultipart(driver)
-      assertNoPutAccess(options)
-      const normalizedPath = normalizeBlobPath(normalizePathname(pathname), options)
-      assertWritablePath(normalizedPath)
+      const capabilities = blobDriverCapabilities(driver)
+      if (!capabilities.multipart || !driver.createMultipartUpload) return unsupported(capabilities, "multipart")
+      const unsupportedOption = unsupportedPutOption(capabilities, options)
+      if (unsupportedOption) return unsupportedOption
+      const accessError = putAccessError(options)
+      if (accessError) return [accessError, undefined]
+      const [pathError, normalizedPath] = checkWritableBlobPath(pathname, options, "multipart")
+      if (pathError) return [pathError, undefined]
       const contentType = options.contentType || guessContentType(normalizedPath)
       return blobResult("multipart", store, async () => toBlobMultipartUpload(
         await driver.createMultipartUpload!(normalizedPath, { ...options, contentType }),
@@ -317,9 +363,10 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
     handleMultipartUpload: (event, options) => handleBlobMultipartUpload(storage, event, options),
     handleUpload: createUploadHandler(() => storage, store),
     async resumeMultipartUpload(pathname, uploadId) {
-      if (!driver.resumeMultipartUpload) throw unsupportedMultipart(driver)
-      const normalizedPath = normalizePathname(pathname)
-      assertWritablePath(normalizedPath)
+      const capabilities = blobDriverCapabilities(driver)
+      if (!capabilities.multipart || !driver.resumeMultipartUpload) return unsupported(capabilities, "multipart")
+      const [pathError, normalizedPath] = checkWritableRequestPath(pathname, "multipart")
+      if (pathError) return [pathError, undefined]
       return blobResult("multipart", store, async () => toBlobMultipartUpload(
         await driver.resumeMultipartUpload!(normalizedPath, uploadId),
         store,
@@ -327,38 +374,64 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
     },
     delete: deleteObjects,
     async get(pathname: string) {
-      const normalizedPathname = normalizePathname(pathname)
+      const [pathError, normalizedPathname] = checkRequestPathname(pathname)
+      if (pathError) return [pathError, undefined]
       if (isInternalPath(normalizedPathname)) return [undefined, null]
       return blobResult("get", store, () => driver.get(normalizedPathname))
     },
+    async stream(pathname, options = {}) {
+      const [pathError, normalizedPathname] = checkRequestPathname(pathname)
+      if (pathError) return [pathError, undefined]
+      if (isInternalPath(normalizedPathname)) return [undefined, null]
+      return blobResult("get", store, async () => {
+        if (driver.getStream) return await driver.getStream(normalizedPathname, { range: options.range }) || null
+        const object = await driver.head(normalizedPathname)
+        const body = object && await driver.get(normalizedPathname)
+        if (!object || !body) return null
+        const bounds = options.range ? byteRangeBounds(options.range, body.size) : { start: 0, end: body.size - 1 }
+        return { body: (bounds ? body.slice(bounds.start, bounds.end + 1) : new Blob([])).stream(), object: { ...object, size: body.size } }
+      })
+    },
+    async url(pathname) {
+      const [pathError, normalizedPathname] = checkRequestPathname(pathname)
+      if (pathError) return [pathError, undefined]
+      if (isInternalPath(normalizedPathname)) return [undefined, null]
+      return blobResult("get", store, async () => await driver.url?.(normalizedPathname) ?? null)
+    },
     async head(pathname: string) {
-      const normalizedPathname = normalizePathname(pathname)
+      const [pathError, normalizedPathname] = checkRequestPathname(pathname)
+      if (pathError) return [pathError, undefined]
       if (isInternalPath(normalizedPathname)) return [undefined, null]
       return blobResult("head", store, () => driver.head(normalizedPathname))
     },
     async list(options: BlobListOptions = {}) {
       if (options.limit !== undefined && !(Number.isSafeInteger(options.limit) && options.limit >= 0))
-        throw blobHttpError(400, blobErrorDiagnostics.BLOB_R0034({ message: `Blob list() limit must be a safe integer of 0 or more, or omitted. Got ${String(options.limit)}.` }))
-      const normalizedPrefix = options.prefix ? normalizePathname(options.prefix, { prefix: true }) : options.prefix
+        return [blobErrors.BLOB_LIST_LIMIT_INVALID({ limit: String(options.limit) }), undefined]
+      const [prefixError, normalizedPrefix] = options.prefix ? checkRequestPathname(options.prefix, { prefix: true }) : [undefined, options.prefix]
+      if (prefixError) return [prefixError, undefined]
       return blobResult("list", store, () => driver.list({
         ...options,
         prefix: normalizedPrefix,
       }))
     },
     async put(pathname, body, options = {}) {
-      assertNoPutAccess(options)
+      const accessError = putAccessError(options)
+      if (accessError) return [accessError, undefined]
       const { ifMatch, overwrite, ...putOptions } = options
       const condition: BlobDriverPutCondition | undefined = overwrite === false
         ? { type: "create" }
         : ifMatch === undefined ? undefined : { etag: ifMatch, type: "replace" }
-      if (condition && !driver.putIf) throw blobErrorDiagnostics.BLOB_PUT_CONDITION_UNSUPPORTED({ driver: driver.name })
-      const normalizedPath = normalizeBlobPath(normalizePathname(pathname), putOptions)
-      assertWritablePath(normalizedPath)
+      const capabilities = blobDriverCapabilities(driver)
+      if (condition?.type === "create" && (!capabilities.createOnly || !driver.putIf)) return unsupported(capabilities, "createOnly")
+      if (condition?.type === "replace" && (!capabilities.ifMatch || !driver.putIf)) return unsupported(capabilities, "ifMatch")
+      const unsupportedOption = unsupportedPutOption(capabilities, putOptions)
+      if (unsupportedOption) return unsupportedOption
+      const [pathError, normalizedPath] = checkWritableBlobPath(pathname, putOptions, "put")
+      if (pathError) return [pathError, undefined]
       const contentType = putOptions.contentType || (isBlob(body) ? body.type : undefined) || guessContentType(normalizedPath)
       const [error, object] = await blobResult("put", store, async () => condition
         ? driver.putIf!(normalizedPath, body, { ...putOptions, contentType }, condition)
         : driver.put(normalizedPath, body, { ...putOptions, contentType }))
-      if (blobErrorDiagnostics.BLOB_PUT_CONDITION_UNSUPPORTED.is(error?.cause)) throw error.cause
       if (error) return [error, undefined]
       if (!object) {
         return [blobError("BLOB_CONFLICT", "put", store, {
@@ -371,20 +444,19 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
     },
     async sign(pathname, options) {
       const expiresIn = typeof options.expiresIn === "string" ? parseDuration(options.expiresIn) / 1000 : options.expiresIn
-      if (!Number.isInteger(expiresIn) || expiresIn <= 0) {
-        throw blobErrorDiagnostics.BLOB_R0024({ message: "`expiresIn` must be a positive whole number of seconds or a duration such as \"15m\"." })
-      }
+      if (!Number.isInteger(expiresIn) || expiresIn <= 0) return [blobErrors.BLOB_SIGN_EXPIRES_IN_INVALID(), undefined]
       if (options.method === "PUT" && options.maxSize !== undefined && blobSizeToBytes(options.maxSize) === undefined) {
-        throw blobErrorDiagnostics.BLOB_R0039({ message: `\`maxSize\` must be a size such as "8MB". Received ${JSON.stringify(options.maxSize)}.` })
+        return [blobErrors.BLOB_SIGN_MAX_SIZE_INVALID({ maxSize: JSON.stringify(options.maxSize) }), undefined]
       }
       if (options.method === "PUT" && options.contentLength !== undefined && !(Number.isSafeInteger(options.contentLength) && options.contentLength >= 0)) {
-        throw blobErrorDiagnostics.BLOB_SIGN_CONTENT_LENGTH_INVALID()
+        return [blobErrors.BLOB_SIGN_CONTENT_LENGTH_INVALID(), undefined]
       }
-      if (!driver.sign) {
-        throw blobErrorDiagnostics.BLOB_R0025({ message: `Blob driver "${driver.name}" does not support signed requests.` })
-      }
-      const normalizedPathname = normalizePathname(pathname)
-      if (options.method === "PUT") assertWritablePath(normalizedPathname)
+      const capabilities = blobDriverCapabilities(driver)
+      const missing = missingSignCapability(capabilities, options)
+      if (missing) return unsupported(capabilities, missing)
+      if (!driver.sign) return unsupported(capabilities, options.method === "GET" ? "signGet" : "signPut")
+      const [pathError, normalizedPathname] = options.method === "PUT" ? checkWritableRequestPath(pathname, "sign") : checkRequestPathname(pathname)
+      if (pathError) return [pathError, undefined]
       return blobResult("sign", store, () => driver.sign!(normalizedPathname, { ...options, expiresIn }, { store }))
     },
     async serve(request, pathname, options = {}) {
@@ -393,7 +465,7 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
       }
       const { edgeCache } = options
       if (edgeCache && (!Number.isSafeInteger(edgeCache.maxAge) || edgeCache.maxAge <= 0)) {
-        throw blobErrorDiagnostics.BLOB_R0047({ message: "`edgeCache.maxAge` must be a positive integer." })
+        throw blobErrorDiagnostics.BLOB_EDGE_CACHE_MAX_AGE_INVALID({ message: "`edgeCache.maxAge` must be a positive integer." })
       }
       const decodedPath = decodePathname(pathname)
       const issue = pathnameIssue(decodedPath)
@@ -411,7 +483,7 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
       throw error
     },
     store() {
-      throw blobErrorDiagnostics.BLOB_R0026({ message: "Named Blob stores are only available from the @vite-hub/blob runtime export." })
+      throw blobErrorDiagnostics.BLOB_STORE_HANDLE_NESTED({ message: "Named Blob stores are only available from the @vite-hub/blob runtime export." })
     },
   }
   async function serveRequest(request: Request, normalizedPath: string, options: BlobServeResponseOptions): Promise<Result<Response, BlobErrorCode>> {
@@ -421,7 +493,7 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
       if (plan) {
         const result = await serveObject(request, plan.source, { ...options, transform: plan.transform })
         const cause = result[0]?.cause
-        if (!(plan.fallbackOnPhotonRejection && cause instanceof Error && "code" in cause && cause.code === "BLOB_R0036")) return result
+        if (!(plan.fallbackOnPhotonRejection && cause instanceof Error && "code" in cause && cause.code === "BLOB_IMAGE_INPUT_UNSUPPORTED")) return result
       }
     }
     return serveObject(request, normalizedPath, options)
@@ -467,7 +539,7 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
           }
           const { object } = read
           const contentType = object.contentType || guessContentType(normalizedPath)
-          const etag = object.httpEtag ? `"${await hashCacheKey([object.httpEtag, object.contentType])}"` : undefined
+          const etag = object.etag ? `"${await hashCacheKey([object.etag, object.contentType])}"` : undefined
           const headers = responseHeaders(options, normalizedPath)
           if (etag) headers.set("ETag", etag)
           sandboxActiveContent(headers, options, contentType)
@@ -478,10 +550,10 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
           const range = selectByteRange(request, etag, object.size)
           if (requested && !range) {
             await read.body.cancel()
-            read = await driver.getStream(normalizedPath, { etag: object.httpEtag })
+            read = await driver.getStream(normalizedPath, { etag: object.etag })
             if (read === false) return false
             if (!read) return
-            if (read.object.httpEtag !== object.httpEtag || read.object.contentType !== object.contentType) {
+            if (read.object.etag !== object.etag || read.object.contentType !== object.contentType) {
               await read.body.cancel()
               return false
             }
@@ -510,8 +582,8 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
           return
         }
 
-        let etag = meta.httpEtag ? `"${await hashCacheKey([meta.httpEtag, meta.contentType])}"` : undefined
-        let sourceVersion = meta.httpEtag
+        let etag = meta.etag ? `"${await hashCacheKey([meta.etag, meta.contentType])}"` : undefined
+        let sourceVersion = meta.etag
         let cachePath: string | undefined
         let originalBody: Blob | null | undefined
         if (options.transform) {
@@ -558,7 +630,7 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
         if (body && !transform) {
           const snapshot = await driver.head(normalizedPath)
           if (!snapshot) return
-          if (snapshot.httpEtag !== meta.httpEtag || snapshot.contentType !== meta.contentType) return false
+          if (snapshot.etag !== meta.etag || snapshot.contentType !== meta.contentType) return false
         }
         if (!body && cachePath && transform) {
           const key = cachePath
@@ -570,12 +642,12 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
               if (!original) return
               const snapshot = await driver.head(normalizedPath)
               if (!snapshot) return
-              if (snapshot.httpEtag !== meta.httpEtag || snapshot.contentType !== meta.contentType) return false as const
+              if (snapshot.etag !== meta.etag || snapshot.contentType !== meta.contentType) return false as const
               const derived = await transform.run(original)
               const current = await driver.head(normalizedPath)
-              const currentBody = current && !meta.httpEtag ? await driver.get(normalizedPath) : null
-              const sameVersion = meta.httpEtag
-                ? current?.httpEtag === meta.httpEtag
+              const currentBody = current && !meta.etag ? await driver.get(normalizedPath) : null
+              const sameVersion = meta.etag
+                ? current?.etag === meta.etag
                 : currentBody && await hashBlob(currentBody) === sourceVersion
               if (current && current.contentType === meta.contentType && sameVersion) {
                 try {

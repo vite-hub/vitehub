@@ -5,7 +5,7 @@ export async function importOptionalPeer<T>(load: () => Promise<T>, id: string, 
   }
   catch (error) {
     if (isMissingPeerError(error, id)) {
-      throw blobErrorDiagnostics.BLOB_R0012({ message: `The "${driver}" blob driver requires ${installId}. Install it with: pnpm add ${installId}` })
+      throw blobErrorDiagnostics.BLOB_DRIVER_PACKAGE_MISSING({ message: `The "${driver}" blob driver requires ${installId}. Install it with: pnpm add ${installId}` })
     }
     throw error
   }

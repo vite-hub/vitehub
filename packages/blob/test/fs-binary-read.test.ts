@@ -42,5 +42,5 @@ it("still rejects a symbolic link to a directory", async () => {
   await mkdir(join(base, "folder"))
   await symlink(join(base, "folder"), join(base, "alias"))
 
-  await expect(driver.getArrayBuffer("alias")).rejects.toMatchObject({ code: "BLOB_R0005" })
+  await expect(driver.getArrayBuffer("alias")).rejects.toMatchObject({ code: "BLOB_FS_PATH_UNSAFE" })
 })

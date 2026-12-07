@@ -82,7 +82,7 @@ async function listCloudflareR2BucketNames(request: CloudflareProvisionRequest, 
       query,
     })
     if (listed.result === undefined) {
-      throw blobErrorDiagnostics.BLOB_R0018({ message: "Cloudflare R2 provisioning returned an invalid bucket list." })
+      throw blobErrorDiagnostics.BLOB_PROVISION_RESPONSE_INVALID({ message: "Cloudflare R2 provisioning returned an invalid bucket list." })
     }
     for (const bucket of listed.result.buckets ?? []) {
       if (bucket.name) names.add(bucket.name)
@@ -91,7 +91,7 @@ async function listCloudflareR2BucketNames(request: CloudflareProvisionRequest, 
     const nextCursor = listed.result_info?.cursor?.trim()
     if (!nextCursor) return names
     if (cursors.has(nextCursor)) {
-      throw blobErrorDiagnostics.BLOB_R0017({ message: "Cloudflare R2 bucket listing returned a repeated pagination cursor." })
+      throw blobErrorDiagnostics.BLOB_LIST_CURSOR_REPEATED({ message: "Cloudflare R2 bucket listing returned a repeated pagination cursor." })
     }
     cursors.add(nextCursor)
     cursor = nextCursor
@@ -114,7 +114,7 @@ async function createCloudflareR2Bucket(request: CloudflareProvisionRequest, { j
 }
 
 function parseObject(value: unknown): Record<string, unknown> {
-  if (!value || Object(value) !== value || Array.isArray(value)) throw blobErrorDiagnostics.BLOB_R0018({ message: "Provisioning returned an invalid response." })
+  if (!value || Object(value) !== value || Array.isArray(value)) throw blobErrorDiagnostics.BLOB_PROVISION_RESPONSE_INVALID({ message: "Provisioning returned an invalid response." })
   // SAFETY: The object check establishes the string-keyed JSON object representation.
   return value as Record<string, unknown>
 }
@@ -139,7 +139,7 @@ function parseCloudflareBuckets(value: unknown): { buckets?: CloudflareR2Bucket[
       || bucket === null
       || typeof bucket !== "object"
       || Array.isArray(bucket))) {
-    throw blobErrorDiagnostics.BLOB_R0018({ message: "Cloudflare R2 provisioning returned an invalid bucket list." })
+    throw blobErrorDiagnostics.BLOB_PROVISION_RESPONSE_INVALID({ message: "Cloudflare R2 provisioning returned an invalid bucket list." })
   }
   // SAFETY: The array and element boundary above establish the provider response shape.
   return object as { buckets: CloudflareR2Bucket[] }
@@ -175,7 +175,7 @@ async function readVercelBlobStore(
 ): Promise<VercelBlobStore> {
   const response = await request(`/storage/stores/${storeId}`, { parse: parseVercelBlobStoreResponse })
   if (!response.store) {
-    throw blobErrorDiagnostics.BLOB_R0019({ message: "Vercel Blob provisioning did not return store metadata." })
+    throw blobErrorDiagnostics.BLOB_VERCEL_PROVISION_STORE_MISSING({ message: "Vercel Blob provisioning did not return store metadata." })
   }
   return response.store
 }
@@ -210,7 +210,7 @@ async function ensureVercelBlobConnection(
   const state = vercelConnectionState(await readVercelBlobStore(request, storeId), projectId)
   if (state === "equivalent") return
   if (state === "mismatched") {
-    throw blobErrorDiagnostics.BLOB_R0020({ message: "Vercel Blob is connected to the project without all required environments." })
+    throw blobErrorDiagnostics.BLOB_VERCEL_STORE_ENVIRONMENTS_MISSING({ message: "Vercel Blob is connected to the project without all required environments." })
   }
 
   try {
@@ -228,7 +228,7 @@ async function ensureVercelBlobConnection(
     const current = vercelConnectionState(await readVercelBlobStore(request, storeId), projectId)
     if (current === "equivalent") return
     if (current === "mismatched") {
-      throw blobErrorDiagnostics.BLOB_R0021({ message: "Vercel Blob is connected to the project without all required environments." })
+      throw blobErrorDiagnostics.BLOB_VERCEL_STORE_ENVIRONMENTS_MISSING({ message: "Vercel Blob is connected to the project without all required environments." })
     }
     throw error
   }
@@ -333,7 +333,7 @@ export function createBlobVercelProvisionStep(resolveOptions: () => BlobOptions 
       const existing = found?.store
       const connectionState = found?.state ?? "absent"
       if (connectionState === "mismatched") {
-        throw blobErrorDiagnostics.BLOB_R0020({ message: "Vercel Blob is connected to the project without all required environments." })
+        throw blobErrorDiagnostics.BLOB_VERCEL_STORE_ENVIRONMENTS_MISSING({ message: "Vercel Blob is connected to the project without all required environments." })
       }
       if (existing && connectionState === "equivalent" && !vercelConnectionHasStoreId(existing, projectId)) {
         context.logger.warn(`blob: Vercel Blob store ${existing.name ?? existing.id} is connected without BLOB_STORE_ID, so deployments use BLOB_READ_WRITE_TOKEN. Reconnect the store to the project in the Vercel dashboard to use OIDC.`)
@@ -355,7 +355,7 @@ export function createBlobVercelProvisionStep(resolveOptions: () => BlobOptions 
             },
           })).store
           if (!store?.id) {
-            throw blobErrorDiagnostics.BLOB_R0022({ message: "Vercel Blob provisioning did not return a store id." })
+            throw blobErrorDiagnostics.BLOB_VERCEL_PROVISION_STORE_ID_MISSING({ message: "Vercel Blob provisioning did not return a store id." })
           }
           await ensureVercelBlobConnection(request, store.id, projectId)
           return {}
