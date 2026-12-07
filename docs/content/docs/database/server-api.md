@@ -155,7 +155,7 @@ It throws `DATABASE_NO_D1_BINDING` when the database does not run on a D1 bindin
 
 ### Stay under the bound parameter limit
 
-D1 binds at most 100 parameters per statement. A longer `inArray()` list or a multi-row insert rejects with [`DATABASE_D1_TOO_MANY_PARAMETERS`](/docs/database/limits-and-errors#database_d1_too_many_parameters) on D1, and in a Cloudflare dev server on local SQLite. `chunkParameters(values, options)` splits the values into arrays that each fit one statement. This example uses the `files` table of the Default Database above:
+D1 binds at most 100 parameters per statement. A longer `inArray()` list or a multi-row insert rejects with [`DATABASE_D1_TOO_MANY_PARAMETERS`](/docs/database/limits-and-errors#database_d1_too_many_parameters) on D1, and in a Cloudflare dev server on local SQLite. `chunkParameters(values, options)` splits the values into arrays that each fit one statement. ViteHub does not split a statement for you, because the parts of one statement would no longer commit or fail together. Send the chunks of a write in one `db.batch()`, which D1 runs as one transaction, so all chunks commit or none does. Reads can run one query for each chunk. This example uses the `files` table of the Default Database above:
 
 ```ts [server/utils/files.ts]
 import { and, eq, inArray } from 'drizzle-orm'
@@ -165,7 +165,8 @@ const { db, schema } = useDatabase('default')
 
 export async function saveFiles(rows: (typeof schema.files.$inferInsert)[]) {
   // For rows of plain values, allow one parameter for each column of each row.
-  for (const chunk of chunkParameters(rows, { per: schema.files })) await db.insert(schema.files).values(chunk)
+  const [first, ...rest] = chunkParameters(rows, { per: schema.files }).map(chunk => db.insert(schema.files).values(chunk))
+  if (first) await db.batch([first, ...rest])
 }
 
 export async function deleteFiles(ownerId: string, ids: string[]) {

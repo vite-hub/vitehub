@@ -1,9 +1,10 @@
-import { asc, eq, sql } from "drizzle-orm"
+import { asc, eq, inArray, sql } from "drizzle-orm"
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
 
 import { defineCapabilityConformance } from "../../../internal/test-utils/conformance.ts"
 import { inspectCapabilities } from "../../../runtime/src/capabilities.ts"
 import { readDatabaseCapabilities } from "../../src/runtime/capabilities.ts"
+import { chunkParameters } from "../../src/runtime/chunk-parameters.ts"
 import { postgresSchema, sqliteSchema } from "./host.ts"
 
 import type { DatabaseConformanceHost, PostgresConformanceDatabase, SqliteConformanceDatabase } from "./host.ts"
@@ -22,6 +23,9 @@ interface NotesKit {
   rename: (note: Note) => Promise<void>
   remove: (id: number) => Promise<void>
   batch: (notes: Note[]) => Promise<unknown[]>
+  selectIds: (ids: number[]) => Promise<number[]>
+  selectIdsInChunks: (ids: number[]) => Promise<number[]>
+  insertInChunks: (notes: Note[]) => Promise<void>
   batchRead: (note: Note) => Promise<readonly [Note[], Note[], number]>
   transaction: (run: (insert: (note: Note) => Promise<void>) => Promise<void>) => Promise<void>
 }
@@ -42,6 +46,16 @@ function sqliteKit(db: SqliteConformanceDatabase): NotesKit {
       const [inserted, rows, found] = await db.batch([db.insert(notes).values(note).returning(), db.select().from(notes), db.query.notes.findMany()])
       return [inserted, rows, found.length] as const
     },
+    async selectIds(ids) { return (await db.select({ id: notes.id }).from(notes).where(inArray(notes.id, ids)).orderBy(asc(notes.id))).map(row => row.id) },
+    async selectIdsInChunks(ids) {
+      const found: number[] = []
+      for (const chunk of chunkParameters(ids)) found.push(...(await db.select({ id: notes.id }).from(notes).where(inArray(notes.id, chunk))).map(row => row.id))
+      return found.sort((a, b) => a - b)
+    },
+    async insertInChunks(rows) {
+      const [first, ...rest] = chunkParameters(rows, { per: notes }).map(chunk => db.insert(notes).values(chunk))
+      if (first) await db.batch([first, ...rest])
+    },
     async transaction(run) { await db.transaction(async tx => await run(async note => void await tx.insert(notes).values(note))) },
   }
 }
@@ -61,6 +75,16 @@ function postgresKit(db: PostgresConformanceDatabase): NotesKit {
     async batchRead(note) {
       const [inserted, rows, found] = await db.batch([db.insert(notes).values(note).returning(), db.select().from(notes), db.query.notes.findMany()])
       return [inserted, rows, found.length] as const
+    },
+    async selectIds(ids) { return (await db.select({ id: notes.id }).from(notes).where(inArray(notes.id, ids)).orderBy(asc(notes.id))).map(row => row.id) },
+    async selectIdsInChunks(ids) {
+      const found: number[] = []
+      for (const chunk of chunkParameters(ids)) found.push(...(await db.select({ id: notes.id }).from(notes).where(inArray(notes.id, chunk))).map(row => row.id))
+      return found.sort((a, b) => a - b)
+    },
+    async insertInChunks(rows) {
+      const [first, ...rest] = chunkParameters(rows, { per: notes }).map(chunk => db.insert(notes).values(chunk))
+      if (first) await db.batch([first, ...rest])
     },
     async transaction(run) { await db.transaction(async tx => await run(async note => void await tx.insert(notes).values(note))) },
   }
@@ -128,6 +152,22 @@ export function defineDatabaseConformanceSuite(host: DatabaseConformanceHost): v
     it("rolls back the whole db.batch() when one query fails", async () => {
       await expect(kit.batch([{ id: 1, title: "first" }, { id: 1, title: "duplicate" }])).rejects.toThrow()
       expect(await kit.titles()).toEqual([])
+    }, TEST_TIMEOUT)
+
+    it("selects with a long inArray() in chunks, and a single statement above the D1 limit gets a named error", async () => {
+      const notes = Array.from({ length: 500 }, (_, index) => ({ id: index + 1, title: `note ${index + 1}` }))
+      await kit.insertInChunks(notes)
+      expect(await kit.titles()).toHaveLength(500)
+      const ids = notes.map(note => note.id)
+      expect(await kit.selectIdsInChunks(ids)).toEqual(ids)
+      if (host.name === "d1") await expect(kit.selectIds(ids)).rejects.toMatchObject({ cause: { code: "DATABASE_D1_TOO_MANY_PARAMETERS", why: "The query binds 500 parameters. Cloudflare D1 accepts at most 100 bound parameters per query." } })
+      else expect(await kit.selectIds(ids)).toEqual(ids)
+    }, TEST_TIMEOUT)
+
+    it("rolls back every chunk of a bulk insert when one chunk fails", async () => {
+      await kit.insert({ id: 450, title: "taken" })
+      await expect(kit.insertInChunks(Array.from({ length: 500 }, (_, index) => ({ id: index + 1, title: `note ${index + 1}` })))).rejects.toThrow()
+      expect(await kit.titles()).toEqual(["taken"])
     }, TEST_TIMEOUT)
 
     it.runIf(host.capabilities.transaction)("commits db.transaction() when the callback resolves", async () => {
