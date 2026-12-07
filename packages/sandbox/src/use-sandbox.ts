@@ -16,7 +16,7 @@ import type { CrabboxOptions } from "./internal/crabbox.ts"
 import type { TrustedHostOptions } from "./internal/trusted-host.ts"
 import type { SandboxSettings } from "./internal/network-policy.ts"
 import type { CloudflareSandboxOptions } from "./cloudflare.ts"
-import type { VercelSandboxOptions } from "./vercel.ts"
+import type { VercelSandboxOptions, VercelSandboxSource } from "./vercel.ts"
 import type { Result, ResultError } from "@vite-hub/runtime"
 import type { Duration } from "@vite-hub/runtime/duration"
 import type {
@@ -37,7 +37,7 @@ export type SandboxDriverName = "cloudflare" | "container" | "crabbox" | "truste
 
 /**
  * A driver that `vitehub({ sandbox: { driver } })` can hold: a built-in name, or a built-in with options that are
- * plain data, such as `{ kind: "vercel", ports: [3000] }`. `"cloudflare"` uses the Sandbox Durable Object bound as `SANDBOX`, and
+ * plain data with no secret, such as `{ kind: "vercel", ports: [3000] }`. `"cloudflare"` uses the Sandbox Durable Object bound as `SANDBOX`, and
  * `"container"` uses the `node:24-bookworm` image.
  */
 export type SandboxConfigDriver =
@@ -45,7 +45,7 @@ export type SandboxConfigDriver =
   | ({ kind: "container" } & Omit<ContainerSandboxOptions, keyof SandboxSettings>)
   | ({ kind: "crabbox" } & CrabboxOptions)
   | ({ kind: "trusted-host" } & TrustedHostOptions)
-  | ({ kind: "vercel" } & Omit<VercelSandboxOptions, "create" | keyof SandboxSettings>)
+  | ({ kind: "vercel", source?: Exclude<VercelSandboxSource, { password: string }> } & Omit<VercelSandboxOptions, "create" | "source" | "token" | keyof SandboxSettings>)
 
 /** A driver: a config driver, a built-in with options that are not plain data, or a custom runtime. */
 export type SandboxDriver =

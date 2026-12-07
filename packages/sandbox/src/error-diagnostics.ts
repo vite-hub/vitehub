@@ -160,6 +160,10 @@ export const sandboxErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ value }: { value: string }) => `[vitehub] Invalid Cloudflare sleepAfter ${value}. Use seconds or a value such as "30s", "5m" or "1h".`,
       fix: "Set `sleepAfter` of the Cloudflare Sandbox to a number of seconds or a string such as `\"30s\"`, `\"5m\"`, or `\"1h\"`.",
     },
+    SANDBOX_CONFIG_SECRET: {
+      why: ({ option }: { option: string }) => `[vitehub] \`vitehub({ sandbox: { driver } })\` has the secret \`${option}\`. ViteHub writes this driver into a generated file under the app root, so it does not take secrets.`,
+      fix: "Remove the secret from the `vitehub()` config. Pass it at runtime in the `driver` option of `useSandbox()`, for example `{ kind: \"vercel\", token: process.env.VERCEL_TOKEN }`, or use Vercel OIDC.",
+    },
     SANDBOX_DOCKER_UNAVAILABLE: {
       why: ({ detail }: { detail: string }) => `[vitehub] The container Sandbox cannot reach a Docker daemon: ${detail}`,
       fix: "Start Docker Engine or Docker Desktop, and check that `docker version` works for the user of the ViteHub process. In a Docker deploy, mount the daemon socket with `-v /var/run/docker.sock:/var/run/docker.sock --group-add $(stat -c %g /var/run/docker.sock)`, or set `DOCKER_HOST` to a remote daemon over TLS (`tcp://host:2376` with `DOCKER_TLS_VERIFY=1` and `DOCKER_CERT_PATH`). For Sandbox Tasks, `sandboxTask: { driver: \"vercel\" }` uses Vercel Sandbox instead.",

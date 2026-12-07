@@ -5,6 +5,8 @@ import { resolveViteHubProjectRoot } from "@vite-hub/internal/build/vite"
 import { writeFileIfChangedSync } from "@vite-hub/internal/definition-catalog"
 import { createNitroServerKit } from "@vite-hub/internal/nitro-kit"
 
+import { sandboxErrorDiagnostics } from "./error-diagnostics.ts"
+
 import type { SandboxConfigDriver } from "./use-sandbox.ts"
 import type { Plugin } from "vite"
 
@@ -17,12 +19,24 @@ export interface SandboxOptions {
 const generatedPlugin = ".vitehub/nitro/sandbox/plugin.ts"
 const stateModule = ownModule(import.meta.url, "internal/state")
 
+function secretOf(driver: SandboxConfigDriver | undefined): string | undefined {
+  if (typeof driver !== "object" || driver.kind !== "vercel") return undefined
+  if (Object.hasOwn(driver, "token")) return "token"
+  const source: unknown = Reflect.get(driver, "source")
+  if (typeof source !== "object" || source === null) return undefined
+  if (Object.hasOwn(source, "password")) return "source.password"
+  const url: unknown = Reflect.get(source, "url")
+  return typeof url === "string" && URL.canParse(url) && (new URL(url).username || new URL(url).password) ? "source.url" : undefined
+}
+
 /** Sets the driver of `useSandbox()` for the server, from `vitehub({ sandbox: { driver } })`. */
 export function hubSandbox(options: SandboxOptions = {}): Plugin {
   return {
     name: "@vite-hub/sandbox/vite",
     enforce: "pre",
     config(config) {
+      const secret = secretOf(options.driver)
+      if (secret) throw sandboxErrorDiagnostics.SANDBOX_CONFIG_SECRET({ option: secret })
       const file = resolve(resolveViteHubProjectRoot(config.root ?? process.cwd()), generatedPlugin)
       writeFileIfChangedSync(file, [
         "import { definePlugin } from 'nitro'",
