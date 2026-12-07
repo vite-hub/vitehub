@@ -637,6 +637,22 @@ describe("vitehub inspect capabilities", () => {
     }
   })
 
+  it("prints the flags and reasons of every Database driver as JSON", async () => {
+    const rootDir = await createPrimitiveProject("database")
+    const result = await run(rootDir, ["inspect", "capabilities", "database", "--json"])
+
+    expect(result).toMatchObject({ exitCode: 0, stderr: "" })
+    const reports: Array<{ driver: string, flags: Record<string, unknown>, primitive: string, reasons: Record<string, string> }> = JSON.parse(result.stdout).capabilities
+    expect(reports.map(report => report.driver).sort()).toEqual(["d1", "d1-http", "libsql", "pglite", "postgres", "sqlite"])
+    const byDriver = Object.fromEntries(reports.map(report => [report.driver, report]))
+    expect(byDriver.d1.flags).toMatchObject({ batch: true, transaction: false })
+    expect(byDriver.d1.reasons.transaction).toContain("db.batch")
+    expect(byDriver.postgres.flags).toMatchObject({ batch: true, replicas: true, transaction: true })
+    for (const report of reports) {
+      for (const [key, value] of Object.entries(report.flags)) if (value === false) expect(report.reasons[key], `${report.driver}.${key}`).toBeTruthy()
+    }
+  })
+
   it("prints the flags and reasons of every Workflow driver as JSON", async () => {
     const rootDir = await createPrimitiveProject()
     const result = await run(rootDir, ["inspect", "capabilities", "workflow", "--json"])
@@ -690,6 +706,6 @@ describe("vitehub inspect capabilities", () => {
 
     expect(result.exitCode).toBe(1)
     expect(result.stderr).toContain("Unknown primitive: nope")
-    expect(result.stderr).toContain("Available primitives: queue, workflow, sandbox")
+    expect(result.stderr).toContain("Available primitives: database, queue, workflow, sandbox")
   })
 })

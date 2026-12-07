@@ -101,7 +101,7 @@ export default defineEventHandler(() => {
 
 ### Run queries in one batch
 
-On SQLite Databases (D1, D1 over HTTP, and libSQL), `db.batch()` runs a list of queries in one transaction and one call. A literal list types each result. A list that the handler builds works too:
+On every Database, `db.batch()` runs a list of queries in one transaction. On SQLite, D1, and libSQL it is one call. On Postgres and PGlite, ViteHub runs the queries in order in one `db.transaction()`. A literal list types each result. A list that the handler builds works too:
 
 ```ts [server/api/notes/import.post.ts]
 import type { BatchItem } from 'drizzle-orm/batch'
@@ -118,6 +118,32 @@ export default defineEventHandler(async (event) => {
 ```
 
 An empty list runs nothing and resolves `[]`. D1 rejects an empty batch, so ViteHub does not send it.
+
+Type a Postgres list with `BatchItem<'pg'>`.
+
+### Check what the driver can do
+
+`useDatabase(name).capabilities` tells what the active driver supports. Each `false` flag has a reason.
+
+| Flag | `false` on | Reason |
+| --- | --- | --- |
+| `batch` | none | Every driver runs `db.batch()`. |
+| `transaction` | D1, D1 over HTTP | D1 rejects `BEGIN` and `SAVEPOINT`. Use `db.batch()`. |
+| `replicas` | D1 over HTTP, libSQL, local SQLite, PGlite | These drivers query one database, so `db.$replica` is that database. |
+
+On D1, `db.transaction()` rejects with `DATABASE_OPERATION_UNSUPPORTED` and does not run the callback. `error.data` has `driver`, `operation`, and `reason`. The local SQLite stand-in for D1 does the same, so code that works in dev works on Cloudflare.
+
+```ts [server/api/database/capabilities.get.ts]
+import { defineEventHandler } from 'vite-hub/server'
+import { useDatabase } from 'vite-hub/database'
+
+export default defineEventHandler(() => {
+  const { capabilities } = useDatabase('default')
+  return capabilities
+})
+```
+
+`vitehub inspect capabilities database` prints the flags and reasons of every driver. `@vite-hub/database/capabilities` exports them.
 
 ### Pass the D1 binding to other code
 

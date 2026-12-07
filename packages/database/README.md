@@ -90,9 +90,11 @@ if (lease) {
 
 ## Vite Integration
 
-Database instances expose Drizzle's `batch()` method on D1, D1 HTTP, and libSQL.
-The batch executes atomically. Use conditional statements in a batch when a
+`db.batch()` works on every driver: local SQLite, libSQL, D1, D1 HTTP, PGlite, and Postgres.
+The batch executes atomically. Postgres and PGlite run it in one transaction. Use conditional statements in a batch when a
 change must compare and update shared state without an interactive transaction.
+
+`useDatabase(name).capabilities` tells what the active driver supports: `batch`, `replicas`, and `transaction`. Each `false` flag has a reason. D1 and D1 HTTP have no interactive transaction, so `db.transaction()` there rejects with `DATABASE_OPERATION_UNSUPPORTED`, with `driver`, `operation`, and `reason`, and does not run the callback. Use `db.batch()` on D1. The local SQLite stand-in for D1 (`localLimits: "d1"`) rejects it too. `@vite-hub/database/capabilities` exports the capabilities of each driver, which `vitehub inspect capabilities database` prints.
 
 ```ts
 // server/api/notes/seed.post.ts
@@ -108,7 +110,7 @@ export default defineEventHandler(async () => {
 })
 ```
 
-A list that the handler builds works too. Type it with Drizzle's `BatchItem<"sqlite">`. An empty list runs nothing and resolves `[]`. D1 rejects an empty batch, so ViteHub does not send it.
+A list that the handler builds works too. Type it with Drizzle's `BatchItem<"sqlite">`, or `BatchItem<"pg">` on Postgres. An empty list runs nothing and resolves `[]`. D1 rejects an empty batch, so ViteHub does not send it.
 
 ```ts
 // server/api/notes/import.post.ts

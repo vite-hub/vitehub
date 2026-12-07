@@ -52,6 +52,11 @@
       "import": "./dist/index.js",
       "default": "./dist/index.js"
     },
+    "./capabilities": {
+      "types": "./dist/capabilities.d.ts",
+      "import": "./dist/capabilities.js",
+      "default": "./dist/capabilities.js"
+    },
     "./cli": {
       "types": "./dist/cli.d.ts",
       "import": "./dist/cli.js",
@@ -151,6 +156,7 @@
     "drizzle-orm": "catalog:database",
     "esbuild": "catalog:tooling",
     "fast-check": "catalog:tooling",
+    "miniflare": "4.20260730.0",
     "pg": "catalog:database",
     "publint": "catalog:tooling",
     "typescript": "catalog:tooling",

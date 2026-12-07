@@ -46,6 +46,7 @@ export default defineConfig({
       },
     }],
     entry: [
+      "src/capabilities.ts",
       "src/durability.ts",
       "src/index.ts",
       "src/cli.ts",
