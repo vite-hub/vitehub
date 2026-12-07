@@ -127,6 +127,9 @@ the same behavior.
 | `vite-hub/daemon/operations` | The `daemon.list`, `daemon.get`, and `daemon.restart` operations of `vitehub daemon`, the Console, and MCP. Re-exports `@vite-hub/daemon/operations`. |
 | `vite-hub/daemon/runtime` | `startDaemons()`, `listDaemons()`, `getDaemon()`, `restartDaemon()`, and the file store. The generated Nitro plugin calls `startDaemons()`. Re-exports `@vite-hub/daemon/runtime`. |
 | `vite-hub/database` | Database Definitions and generated `useDatabase()` access. |
+| `vite-hub/database/cloudflare` | `useDatabaseBinding()` and the D1 binding types, for code that runs on a Cloudflare Worker. |
+| `vite-hub/database/postgres` | `getPostgresConnectionUrl()`, the URL that a Postgres Database connects with. |
+| `vite-hub/database/schedule-storage` | `useScheduleStorage()`, the Database storage that Schedule uses. |
 | `vite-hub/env` | Env Declaration helpers, presets, `defineEnvProvider()`, purpose-bound `seal()` and `unseal()`, `parseSchema()`, `SecretEnv`, and generated Env access (`useServerEnv()`, `usePublicEnv()`, `loadServerEnv()`, `deriveSecret()`). |
 | `vite-hub/env/server` | Resolve, load, describe, or inspect an explicit Server Env registry. |
 | `vite-hub/env/bridge` | Runtime credential replacement, scoped grants, durable activity, the authentication adapter `createEnvAuthenticator()`, and the management handler `createEnvBridgeHandler()`. |
