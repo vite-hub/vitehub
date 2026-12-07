@@ -1,3 +1,4 @@
+import { queueRenames } from "./queue.ts"
 import { sandboxRenames } from "./sandbox.ts"
 import { workflowRenames } from "./workflow.ts"
 
@@ -6,6 +7,7 @@ import type { NumberUnit, RenameRow } from "./types.ts"
 export type { NumberDuration, NumberUnit, RemovedExport, RemovedOption, RenamedOption, RenamedMethod, RenamedResultField, RenameRow } from "./types.ts"
 
 export const renames: readonly RenameRow[] = [
+  ...queueRenames,
   ...workflowRenames,
   ...sandboxRenames,
 ]
