@@ -5,6 +5,7 @@ import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
 import { azureCapabilities, gcsCapabilities, minioCapabilities } from "../capabilities.ts"
 import { cloudflareHttpCapabilities } from "../internal/capability-variants.ts"
 import { s3StoreCapabilities } from "../internal/driver-capabilities.ts"
+import { createFilesSdkMultipart } from "./files-sdk-multipart.ts"
 import { downloadDisposition } from "../internal/active-content.ts"
 import { importOptionalPeer } from "../internal/optional-peer.ts"
 import { blobErrorDiagnostics, blobErrors } from "../error-diagnostics.ts"
@@ -163,10 +164,17 @@ export function createFilesSdkDriver<TOptions extends ResolvedBlobStoreConfig>(
   FilesConstructor?: FilesCtor,
 ): BlobDriverAdapter<TOptions> {
   let filesPromise: Promise<FilesInstance> | undefined
+  let adapterPromise: Promise<Adapter> | undefined
 
   async function createFiles() {
     const Files = FilesConstructor ?? await loadFiles()
-    return new Files({ adapter: await createAdapter(options) }) as FilesInstance
+    adapterPromise = Promise.resolve(createAdapter(options))
+    return new Files({ adapter: await adapterPromise }) as FilesInstance
+  }
+
+  async function adapter() {
+    await files()
+    return await adapterPromise!
   }
 
   async function files() {
@@ -201,6 +209,7 @@ export function createFilesSdkDriver<TOptions extends ResolvedBlobStoreConfig>(
     name: options.driver,
     options,
     capabilities,
+    ...(capabilities.multipart ? createFilesSdkMultipart(options, adapter, pathname => driver.head(pathname)) : {}),
     async delete(pathnames) {
       const client = await files()
       await Promise.all(toArray(pathnames).map(async pathname => {

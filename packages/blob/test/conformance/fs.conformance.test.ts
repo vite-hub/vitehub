@@ -7,7 +7,7 @@ import { afterAll, beforeAll, vi } from "vitest"
 import { fsCapabilities } from "../../src/capabilities.ts"
 import { createDriver } from "../../src/drivers/fs.ts"
 import { createBlobStorage } from "../../src/storage.ts"
-import { defineBlobConformance } from "./spec.ts"
+import { defineBlobConformance, defineBlobRoundTrips } from "./spec.ts"
 
 import type { BlobStorage } from "../../src/types.ts"
 
@@ -26,3 +26,4 @@ afterAll(async () => {
 })
 
 defineBlobConformance(fsCapabilities, () => storage)
+defineBlobRoundTrips(fsCapabilities, () => storage, { signedLinksReachable: false })

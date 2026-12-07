@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs"
 import { join, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
-export const serviceVariables = Object.freeze(["VITEHUB_TEST_POSTGRES_URL", "VITEHUB_TEST_REDIS_URL"])
+export const serviceVariables = Object.freeze(["VITEHUB_TEST_POSTGRES_URL", "VITEHUB_TEST_REDIS_URL", "BLOB_CONFORMANCE_MINIO_ENDPOINT"])
 
 const leadingBuild = /^vp run (?:--cache )?-t ([@\w./-]+)#build$/
 

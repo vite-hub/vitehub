@@ -56,7 +56,6 @@ export const cloudflareCapabilities: BlobCapabilities = defineDriverCapabilities
 }, {
   createOnly: r2NeedsBinding("has no conditional write"),
   ifMatch: r2NeedsBinding("has no conditional write"),
-  multipart: r2NeedsBinding("has no multipart upload"),
   signGet: r2SignNeedsCredentials,
   signMaxSize: r2SignMaxSize,
   signPut: r2SignNeedsCredentials,

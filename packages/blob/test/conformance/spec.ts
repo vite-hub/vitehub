@@ -1,10 +1,11 @@
-import { expect, it } from "vitest"
+import { describe, expect, it } from "vitest"
 
 import { defineCapabilityConformance } from "../../../internal/test-utils/conformance.ts"
 
 import type { CapabilityCall } from "../../../internal/test-utils/conformance.ts"
+import type { Result } from "@vite-hub/runtime"
 import type { BlobCapabilities } from "../../src/capabilities.ts"
-import type { BlobStorage } from "../../src/types.ts"
+import type { BlobErrorCode, BlobStorage } from "../../src/types.ts"
 
 const path = (name: string) => `conformance/${name}`
 
@@ -32,4 +33,44 @@ export function defineBlobConformance(capabilities: BlobCapabilities, storage: (
     expect(storage().capabilities).toBe(capabilities)
   })
   defineCapabilityConformance({ capabilities, operations: operations(storage), primitive: "BLOB" })
+}
+
+const partSize = 5 * 1024 * 1024
+
+function expectOk<T>(result: Result<T, BlobErrorCode>): T {
+  const [error, data] = result
+  expect(error).toBeUndefined()
+  return data as T
+}
+
+export function defineBlobRoundTrips(capabilities: BlobCapabilities, storage: () => BlobStorage, options: { signedLinksReachable?: boolean } = {}): void {
+  describe("round trips", () => {
+    it.runIf(capabilities.multipart)("uploads two parts, resumes the upload, and completes it", async () => {
+      const first = new Uint8Array(partSize).fill(1)
+      const upload = expectOk(await storage().createMultipartUpload(path("multipart-round-trip.bin"), { contentType: "application/octet-stream" }))
+      const firstPart = expectOk(await upload.uploadPart(1, first))
+      const resumed = expectOk(await storage().resumeMultipartUpload(upload.pathname, upload.uploadId))
+      const secondPart = expectOk(await resumed.uploadPart(2, "tail"))
+      const object = expectOk(await resumed.complete([secondPart, firstPart]))
+      expect(object.size).toBe(partSize + 4)
+      const body = expectOk(await storage().get(upload.pathname))
+      expect(body?.size).toBe(partSize + 4)
+      expect(new Uint8Array(await body!.arrayBuffer()).at(-1)).toBe("l".charCodeAt(0))
+    })
+
+    it.runIf(capabilities.multipart)("aborts a multipart upload and stores no object", async () => {
+      const upload = expectOk(await storage().createMultipartUpload(path("multipart-abort.bin")))
+      expectOk(await upload.uploadPart(1, "part"))
+      expectOk(await upload.abort())
+      expect(expectOk(await storage().head(upload.pathname))).toBeNull()
+    })
+
+    it.runIf(capabilities.signPut && capabilities.signGet && options.signedLinksReachable !== false)("uploads and reads through signed links", async () => {
+      const put = expectOk(await storage().sign(path("signed.txt"), { contentType: "text/plain", expiresIn: 60, method: "PUT" }))
+      const uploaded = await fetch(put.url, { body: "signed body", headers: put.headers, method: "PUT" })
+      expect(uploaded.ok).toBe(true)
+      const get = expectOk(await storage().sign(path("signed.txt"), { expiresIn: 60, method: "GET" }))
+      expect(await (await fetch(get.url, { headers: get.headers })).text()).toBe("signed body")
+    })
+  })
 }

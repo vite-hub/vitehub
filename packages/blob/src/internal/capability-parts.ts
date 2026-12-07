@@ -9,16 +9,18 @@ export function r2NeedsBinding(limit: string): string {
   return `Needs the R2 binding. Without it, the store uses the R2 HTTP API, which ${limit}.`
 }
 
-const filesSdkMultipart = "ViteHub does not use the multipart upload of this provider yet. Upload the file with one `put()`."
+const filesSdkMultipart = "ViteHub uploads each part through the multipart API of the provider."
+const gcsMultipart = "A GCS resumable upload takes its chunks in order, so ViteHub cannot upload parts in any order or in separate requests. Upload the file with one `put()`."
 const filesSdkSignedPut = "ViteHub signs a plain `PUT` URL on this provider, and that URL cannot bind this option."
 const awsOnlyConditionalWrite = "Only on AWS. An S3-compatible endpoint has no conditional write that ViteHub relies on."
 const noConditionalWrite = "This provider has no conditional write."
 
 export function filesSdkCapabilities(driver: string, conditional: boolean, signNote?: string): BlobCapabilities {
+  const multipart = driver !== "gcs"
   const flags = {
     cacheControl: true,
     metadata: true,
-    multipart: false,
+    multipart,
     signContentLength: false,
     signCreateOnly: false,
     signGet: true,
@@ -26,7 +28,7 @@ export function filesSdkCapabilities(driver: string, conditional: boolean, signN
     signPut: true,
   } as const
   const reasons = {
-    multipart: filesSdkMultipart,
+    multipart: multipart ? filesSdkMultipart : gcsMultipart,
     signContentLength: filesSdkSignedPut,
     signCreateOnly: filesSdkSignedPut,
     signMaxSize: filesSdkSignedPut,

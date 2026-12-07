@@ -96,7 +96,7 @@ export function createDriver(options: ResolvedCloudflareR2BlobStoreConfig): Blob
     },
     options,
     copy: (from, to) => activeDriver().copy!(from, to),
-    createMultipartUpload: (pathname, multipartOptions) => nativeDriver.createMultipartUpload!(pathname, multipartOptions),
+    createMultipartUpload: (pathname, multipartOptions) => activeDriver().createMultipartUpload!(pathname, multipartOptions),
     delete: pathnames => activeDriver().delete(pathnames),
     get: pathname => activeDriver().get(pathname),
     getArrayBuffer: pathname => activeDriver().getArrayBuffer(pathname),
@@ -119,7 +119,7 @@ export function createDriver(options: ResolvedCloudflareR2BlobStoreConfig): Blob
     list: options => activeDriver().list(options),
     put: (pathname, body, options) => activeDriver().put(pathname, body, options),
     putIf: (pathname, body, options, condition) => activeDriver().putIf!(pathname, body, options, condition),
-    resumeMultipartUpload: (pathname, uploadId) => nativeDriver.resumeMultipartUpload!(pathname, uploadId),
+    resumeMultipartUpload: (pathname, uploadId) => activeDriver().resumeMultipartUpload!(pathname, uploadId),
     sign: (pathname, signOptions) => signRequest(options, pathname, signOptions),
   }
 }
