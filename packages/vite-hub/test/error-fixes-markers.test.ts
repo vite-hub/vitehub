@@ -39,7 +39,7 @@ describe("vite-hub marked error codes", () => {
   it("reports a quarantined attachment cleanup record with its code and fix", async () => {
     const storage: Pick<BlobStorage, "get" | "list"> = {
       get: async () => [undefined, null],
-      list: async ({ prefix } = {}) => [undefined, {
+      list: async ({ prefix }: { prefix?: string } = {}) => [undefined, {
         cursor: null,
         folders: [],
         items: prefix?.includes("quarantine")
