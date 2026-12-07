@@ -418,7 +418,11 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
     if (options.variant && !options.transform) {
       const [error, plan] = await blobResult("serve", store, () => media.planVariant(normalizedPath, options.variant!))
       if (error) return [error, undefined]
-      if (plan) return serveObject(request, plan.source, { ...options, transform: plan.transform })
+      if (plan) {
+        const result = await serveObject(request, plan.source, { ...options, transform: plan.transform })
+        const cause = result[0]?.cause
+        if (!(plan.fallbackOnPhotonRejection && cause instanceof Error && "code" in cause && cause.code === "BLOB_R0036")) return result
+      }
     }
     return serveObject(request, normalizedPath, options)
   }

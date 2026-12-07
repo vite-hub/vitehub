@@ -115,7 +115,7 @@ Pick Rate Limit for atomic request caps. Pick KV for settings or locks, not read
   :::
 
   :::product-feature-item{title="Know memory and Cloudflare limits" icon="i-lucide-info" to="/docs/rate-limit/limits-and-errors#limitations"}
-  Memory resets on restart. Cloudflare covers 10s and 1m, best-effort, no `Retry-After` or refunds. Longer windows need Upstash KV.
+  Memory resets on restart. On Cloudflare, one Durable Object counts every window exactly, at one Durable Object request for each check.
   :::
 ::
 

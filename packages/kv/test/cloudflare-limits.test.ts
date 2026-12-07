@@ -120,7 +120,7 @@ describe("Cloudflare KV limits", () => {
 
     const [getError] = await kv.getMany(["a", "k".repeat(513)])
     expect(getError?.code).toBe("KV_KEY_TOO_LONG")
-    const [setError] = await kv.setMany([{ key: "a", value: "1" }, { key: "b", value: "1" }], { expirationTtl: 30 } as { ttl?: number })
+    const [setError] = await kv.setMany([{ key: "a", value: "1" }, { key: "b", value: "1" }], { expirationTtl: 30 } as never)
     expect(setError?.code).toBe("KV_INVALID_OPTION")
     const [keyError] = await kv.setMany([{ key: "a", value: "1" }, { key: "k".repeat(513), value: "1" }])
     expect(keyError?.code).toBe("KV_KEY_TOO_LONG")
@@ -151,15 +151,15 @@ describe("Cloudflare KV limits", () => {
   it("raises a ttl below 60 seconds to 60 before the provider call", async () => {
     const kv = await cloudflareKV()
 
-    expect((await kv.set("short", "value", { ttl: 30 }))[0]).toBeUndefined()
-    expect((await kv.set("long", "value", { ttl: 300 }))[0]).toBeUndefined()
+    expect((await kv.set("short", "value", { ttl: "30s" }))[0]).toBeUndefined()
+    expect((await kv.set("long", "value", { ttl: "300s" }))[0]).toBeUndefined()
     expect(puts).toEqual([{ key: "short", options: { ttl: 60 } }, { key: "long", options: { ttl: 300 } }])
   })
 
   it.each([{ expirationTtl: 60 }, { expiration: 1_800_000_000 }, { metadata: "x" }])("returns KV_INVALID_OPTION for the Cloudflare option %o", async (options) => {
     const kv = await cloudflareKV()
 
-    const [error] = await kv.set("key", "value", options as { ttl?: number })
+    const [error] = await kv.set("key", "value", options as never)
     expect(error).toMatchObject({ code: "KV_INVALID_OPTION", docs: "https://vitehub.dev/docs/kv/diagnostics/kv_invalid_option" })
     expect(puts).toEqual([])
   })
@@ -176,9 +176,27 @@ describe("Cloudflare KV limits", () => {
       { key: "plain", options: {} },
     ])
 
-    expect((await kv.set("key", "value", { expirationTtl: 60 } as { ttl?: number }))[0]?.code).toBe("KV_INVALID_OPTION")
-    expect((await kv.set("key", "value", { ttl: "soon" } as unknown as { ttl?: number }))[0]?.code).toBe("KV_INVALID_TTL")
+    expect((await kv.set("key", "value", { expirationTtl: 60 } as never))[0]?.code).toBe("KV_INVALID_OPTION")
+    expect((await kv.set("key", "value", { ttl: "soon" } as unknown as never))[0]?.code).toBe("KV_INVALID_TTL")
     expect(puts).toHaveLength(3)
+  })
+
+  it("validates only the serialized winning batch values in the generated Cloudflare runtime", async () => {
+    const kv = await cloudflareBuildRuntimeKV()
+    const invalid = "a\u0000b"
+    const value = new class {
+      calls = 0
+      toJSON() { return this.calls++ === 0 ? "first" : invalid }
+    }()
+
+    expect((await kv.setMany<string | typeof value>([{ key: "batch/key", value: invalid }, { key: "batch:key", value }]))[0]).toBeUndefined()
+    expect(value.calls).toBe(1)
+    expect((await kv.setMany([{ key: "valid", value: "ok" }, { key: "bad", value: invalid }]))[0]).toMatchObject({
+      code: "KV_INVALID_VALUE",
+      why: expect.stringContaining("kv.setMany()"),
+    })
+    expect((await kv.setIfAbsent("bad", invalid))[0]?.code).toBe("KV_OPERATION_UNSUPPORTED")
+    expect(puts).toHaveLength(1)
   })
 
   it.each(["set", "setMany"] as const)("throws KV_STORE_NOT_FOUND before validating TTL in generated %s", async (operation) => {
@@ -186,8 +204,8 @@ describe("Cloudflare KV limits", () => {
     const store = kv.store("missing")
 
     const write = operation === "set"
-      ? store.set("key", "value", { ttl: 0 })
-      : store.setMany([{ key: "key", value: "value" }], { ttl: 0 })
+      ? store.set("key", "value", { ttl: "0s" })
+      : store.setMany([{ key: "key", value: "value" }], { ttl: "0s" })
     await expect(write).rejects.toMatchObject({ code: "KV_STORE_NOT_FOUND" })
     expect(puts).toEqual([])
   })
@@ -196,7 +214,7 @@ describe("Cloudflare KV limits", () => {
     process.env.VITEHUB_HOST = "local"
     const { kv } = await import("../src/runtime/storage.ts")
 
-    const [error] = await kv.set("k".repeat(513), "value", { ttl: 1 })
+    const [error] = await kv.set("k".repeat(513), "value", { ttl: "1s" })
     expect(error).toBeUndefined()
   })
 })

@@ -18,6 +18,8 @@ const pagesAllowingH3Imports: Record<string, string> = {
   "agents/sandbox-tutorial.md": "The tutorial runs @vite-hub/sandbox alone with plain Nitro.",
   "channels/server-api.md": "The demo route installs @vite-hub/channels and h3 without vite-hub.",
   "codemods/nuxt-modules.md": "The diff shows an H3 import that the codemod does not change.",
+  "frameworks/nitro.md": "The quick start uses Nitro's H3 helpers, which do not need the vite-hub/server export.",
+  "frameworks/vite.md": "The quick start uses Nitro's H3 helpers, which do not need the vite-hub/server export.",
   "getting-started/installation.md": "The existing Nitro app section keeps the Nitro import of the health route.",
   "reference/doctor-rules.md": "The import rule shows the h3 import that it reports.",
 }

@@ -5,7 +5,7 @@ import { existsSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 
 import { createCloudflareRuntime } from "../src/cloudflare.ts";
-import { resolveSandbox } from "../src/index.ts";
+import { resolveSandbox } from "../src/internal/resolve.ts";
 import {
   allowsHost,
   createCloudflareSandboxDurableObject,
@@ -245,15 +245,15 @@ describe("Cloudflare Sandbox Durable Object", () => {
     expect(executions.at(-1)!.command.at(-1)).toBe("'echo' 'hi'");
     expect(executions.at(-1)!.options).toMatchObject({ cwd: "/workspace", env: { NAME: "value" } });
 
-    await session.files.write("/workspace/a.txt", new TextEncoder().encode("hello"));
+    await session.files.writeFile("/workspace/a.txt", new TextEncoder().encode("hello"));
     expect(new TextDecoder().decode(files.get("/workspace/a.txt"))).toBe("hello");
-    await expect(session.files.read("/workspace/a.txt")).resolves.toEqual(new TextEncoder().encode("hello"));
-    await expect(session.files.read("/workspace/missing.txt")).resolves.toBeNull();
+    await expect(session.files.readFile("/workspace/a.txt")).resolves.toEqual(new TextEncoder().encode("hello"));
+    await expect(session.files.readFile("/workspace/missing.txt")).resolves.toBeNull();
     await expect(session.files.exists("/workspace/a.txt")).resolves.toBe(true);
     await expect(session.files.exists("/workspace/missing.txt")).resolves.toBe(false);
-    await session.files.move!("/workspace/a.txt", "/workspace/b.txt");
+    await session.files.rename!("/workspace/a.txt", "/workspace/b.txt");
     expect([...files.keys()]).toContain("/workspace/b.txt");
-    await session.files.remove("/workspace/b.txt");
+    await session.files.rm("/workspace/b.txt");
     expect(files.has("/workspace/b.txt")).toBe(false);
 
     await session.close();
@@ -283,7 +283,7 @@ describe("Cloudflare Sandbox Durable Object", () => {
     vi.useFakeTimers();
     const { files, objects, runtime } = setup();
     const session = await (await resolveSandbox({ runtime }, {})).open();
-    await session.files.write("/workspace/output", new TextEncoder().encode("data"));
+    await session.files.writeFile("/workspace/output", new TextEncoder().encode("data"));
     const object = objects.get("Task-1")!;
     const remove = object.deleteFile.bind(object);
     const request = vi.spyOn(object, "deleteFile").mockImplementationOnce(async (path) => {
@@ -291,7 +291,7 @@ describe("Cloudflare Sandbox Durable Object", () => {
       throw Object.assign(new Error("Network connection lost."), { retryable: true });
     });
 
-    const result = expect(session.files.remove("/workspace/output")).resolves.toBeUndefined();
+    const result = expect(session.files.rm("/workspace/output")).resolves.toBeUndefined();
     await Promise.all([result, vi.runAllTimersAsync()]);
     expect(request).toHaveBeenCalledTimes(2);
     expect(files.has("/workspace/output")).toBe(false);
@@ -304,14 +304,14 @@ describe("Cloudflare Sandbox Durable Object", () => {
     expect(timeouts).toEqual([600_000]);
     await session.files.mkdir("input", { recursive: true });
     await expect(session.files.exists("input")).resolves.toBe(true);
-    await session.files.write("input/a.txt", new TextEncoder().encode("relative"));
+    await session.files.writeFile("input/a.txt", new TextEncoder().encode("relative"));
     expect(files.has("/workspace/input/a.txt")).toBe(true);
-    await expect(session.files.read("input/a.txt")).resolves.toEqual(new TextEncoder().encode("relative"));
-    await expect(session.files.read("input/missing.txt")).resolves.toBeNull();
+    await expect(session.files.readFile("input/a.txt")).resolves.toEqual(new TextEncoder().encode("relative"));
+    await expect(session.files.readFile("input/missing.txt")).resolves.toBeNull();
     await expect(session.files.exists("input/missing.txt")).resolves.toBe(false);
-    await session.files.move!("input/a.txt", "/workspace/input/b.txt");
-    await session.files.move!("/workspace/input/b.txt", "input/c.txt");
-    await session.files.remove("input/c.txt");
+    await session.files.rename!("input/a.txt", "/workspace/input/b.txt");
+    await session.files.rename!("/workspace/input/b.txt", "input/c.txt");
+    await session.files.rm("input/c.txt");
     await expect(session.files.exists("input/c.txt")).resolves.toBe(false);
     await session.close();
   });

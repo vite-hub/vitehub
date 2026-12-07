@@ -1,9 +1,9 @@
 import { AsyncLocalStorage } from "node:async_hooks"
 
 import { isPlainObject } from "@vite-hub/internal/object"
-import { getCloudflareEnv, setActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
+import { getCloudflareEnv, runWithActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
 
-import type { QueueClient, QueueDefinition, QueueDefinitionRegistry, QueueJobStore } from "../../types.ts"
+import type { CloudflareQueueIdempotency, QueueClient, QueueDefinition, QueueDefinitionRegistry, QueueJobStore } from "../../types.ts"
 import type { QueueRuntimeOptions, QueueRuntimeDriverOptions } from "./types.ts"
 import { queueErrorDiagnostics } from "../../error-diagnostics.ts"
 
@@ -14,6 +14,7 @@ let runtimeClientFactory: QueueRuntimeClientFactory | undefined
 let registryOverride: QueueDefinitionRegistry | undefined
 let jobStore: (() => Promise<QueueJobStore> | QueueJobStore) | undefined
 let jobWorkers: boolean | undefined
+let cloudflareIdempotency: CloudflareQueueIdempotency | undefined
 
 const queueEventStorage = new AsyncLocalStorage<unknown>()
 let queueEventDefaults: unknown
@@ -48,6 +49,15 @@ export async function getQueueRuntimeJobStore(): Promise<QueueJobStore | undefin
   return await jobStore?.()
 }
 
+/** The generated server sets it on Cloudflare when the app has a Default Database. It stores `idempotencyKey` values. */
+export function setQueueRuntimeIdempotency(idempotency: CloudflareQueueIdempotency | undefined): void {
+  cloudflareIdempotency = idempotency
+}
+
+export function getQueueRuntimeIdempotency(): CloudflareQueueIdempotency | undefined {
+  return cloudflareIdempotency
+}
+
 export function getQueueRuntimeConfig(): false | QueueRuntimeOptions | undefined {
   return runtimeConfig
 }
@@ -60,13 +70,10 @@ export function runWithQueueRuntimeEvent<T>(event: unknown, callback: () => T): 
   return queueEventStorage.run(event, callback)
 }
 
-export function enterQueueRuntimeEvent(event: unknown): void {
-  try {
-    queueEventStorage.enterWith(event)
-  }
-  catch {}
-  const explicitEnv = event && typeof event === "object" && Object.hasOwn(event, "env")
-  setActiveCloudflareEnv(explicitEnv ? (event as { env?: Record<string, unknown> }).env : getCloudflareEnv(event))
+export function runWithQueueRequestEvent<T>(event: unknown, next: () => T): T {
+  const explicitEnv = isPlainObject(event) && Object.hasOwn(event, "env")
+  const env = explicitEnv ? event.env : getCloudflareEnv(event)
+  return runWithActiveCloudflareEnv(isPlainObject(env) ? env : undefined, () => runWithQueueRuntimeEvent(event, next))
 }
 
 export function getQueueRuntimeEvent(): unknown {
@@ -101,8 +108,8 @@ export function getOrCreateQueueClient(name: string, createClient: () => Promise
 
 function isQueueDefinition(value: unknown): value is QueueDefinition {
   return isPlainObject(value)
-    && Object.hasOwn(value, "handler")
-    && typeof value.handler === "function"
+    && Object.hasOwn(value, "run")
+    && typeof value.run === "function"
 }
 
 export async function loadQueueDefinition(name: string): Promise<QueueDefinition | undefined> {

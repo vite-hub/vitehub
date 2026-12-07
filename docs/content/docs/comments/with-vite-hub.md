@@ -128,16 +128,14 @@ Both browsers share a Realtime room for the page, which holds only presence. Com
 ::tutorial-step{title="Edit Content text in place"}
 ## Edit Content text in place
 
-Add a Content singleton (a single document) with one text field. The `cms` preset stores it in a Workspace on the same Database and adds Blob.
+Add a Content singleton (a single document) with one text field. The default store keeps it in a Workspace on the same Database and adds Blob.
 
 ```ts [server/content.ts]
 import { defineContent } from 'vite-hub/content'
 import { singleton } from 'vite-hub/content/collections'
-import { cms } from 'vite-hub/cms'
 import { z } from 'zod'
 
 export default defineContent({
-  extends: cms,
   collections: {
     about: singleton({ path: 'about.json', fields: { title: z.string().min(1) } }),
   },

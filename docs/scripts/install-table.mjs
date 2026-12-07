@@ -47,7 +47,7 @@ const extraPackages = {
 
 const notes = {
   channels: ", and `@vite-hub/agent` for built-in adapters from `vite-hub/channels/adapters`",
-  content: ", and `@vite-hub/cms` for the `cms` preset. Content uses the app's `comark`, `@comark/html`, and `comark-ui`, which pnpm and npm install with it",
+  content: ", and `@vite-hub/cms` for the store of `collections`. Content uses the app's `comark`, `@comark/html`, and `comark-ui`, which pnpm and npm install with it",
   mcp: ", and with `auth` also `@better-auth/oauth-provider`",
   workspace: ", and `@vite-hub/shell` for shell commands",
 };

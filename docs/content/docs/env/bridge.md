@@ -26,7 +26,7 @@ A user, Agent, or service gets only the permissions you grant for each key. Env 
 pnpm add vite-hub drizzle-orm@1.0.0-rc.6
 ```
 
-The SQLite adapter needs `drizzle-orm`. If you use the owner package, install `@vite-hub/env` and import from `@vite-hub/env/<subpath>`.
+The Database adapter needs `drizzle-orm`. If you use the owner package, install `@vite-hub/env` and import from `@vite-hub/env/<subpath>`.
 
 ### Configure
 
@@ -153,7 +153,7 @@ const token = env.githubToken.unseal()
 | Import | Use |
 | --- | --- |
 | `createEnvBridge` from `vite-hub/env/bridge` | Build a bridge from a secret store, an access store, and the runtime actor. |
-| `createDatabaseEnvStore` from `vite-hub/env/database` | Store encrypted values, grants, and activity in a SQLite Drizzle database. |
+| `createDatabaseEnvStore` from `vite-hub/env/database` | Store encrypted values, grants, and activity in a SQLite or Postgres Drizzle database. |
 | `createEnvAuthenticator` from `vite-hub/env/bridge` | Turn a request into an `EnvAccessContext` from a Better Auth session or a verified Agent session. It is the only way to get a user, Agent token, or administrator context. |
 | `createEnvBridgeHandler` from `vite-hub/env/bridge` | Handle management requests on a server route. The Console uses it through the generated Server Env module. |
 | `importSealKey`, `sealWithKey`, `unsealWithKey`, `sealKeyId` from `vite-hub/env/seal` or `@vite-hub/env/seal` | AES-GCM helpers in the database store format, for owner packages. |
@@ -174,7 +174,7 @@ Types such as `EnvAccessContext`, `EnvPermission`, `EnvGrant`, `EnvActivity`, `E
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
-| `db` | `EnvDatabase` | Required | A SQLite Drizzle instance, or a compatible ViteHub Database. |
+| `db` | `EnvDatabase` | Required | A SQLite or Postgres Drizzle instance, or a compatible ViteHub Database. |
 | `encryptionKeys` | `readonly Uint8Array[]` | Required | The keyring: the current 32-byte key first, then previous keys that still decrypt older values. An empty list or another key length fails with `ENV_BRIDGE_INVALID`. |
 | `namespace` | `string` | `'default'` | Keeps the credentials of several bridges apart in one database. |
 | `previews` | `boolean` | `false` | Stores a masked preview for token-shaped values. |
@@ -185,7 +185,7 @@ The store also returns `revisionCondition(key, revision)`, a SQL condition that 
 
 | Store | Activation | Notes |
 | --- | --- | --- |
-| `createDatabaseEnvStore()` (SQLite through Drizzle) | `next-resolution` | AES-256-GCM with a new IV per write. Authenticates the namespace, key, and revision. Creates its tables on first use. |
+| `createDatabaseEnvStore()` (SQLite or Postgres through Drizzle) | `next-resolution` | AES-256-GCM with a new IV per write. Authenticates the namespace, key, and revision. Creates its tables on first use. |
 | Custom `EnvSecretStore` and `EnvAccessStore` | `next-resolution`, `restart`, or `deploy` | The store's `replace()` returns its activation. |
 
 Env Bridge runs where the Env provider runs. The database and key must survive restarts. Keep the key in your host secret store, apart from the database, and back it up.
@@ -216,6 +216,7 @@ A grant covers one actor kind (`user`, `agent`, or `service`), one actor ID, and
 - The bridge rejects any context that Env did not create with `ENV_BRIDGE_UNTRUSTED`: `{ actor }`, `{ actor, admin: true }`, a spread copy, or a JSON copy. TypeScript rejects them too. Grants are stored per actor, so a context you build cannot claim another actor's grants.
 - A verified Agent token can add a `scope`, which limits the Agent's grants. A context with a `scope` never gets admin access.
 - A revoke applies from the next permission check. It cannot take back a secret that an operation already read.
+- A custom `EnvAccessStore` that returns a malformed grant for a key fails every check of that key with `ENV_BRIDGE_OPERATION_FAILED`, wherever the grant is in the list. Valid grants next to it give no access until you fix or remove it.
 - Never accept actor IDs, admin flags, or token scopes from a request body.
 
 Env management in the Console (**Manage credential**, Access, and Activity) needed the Console that the app served, which is removed. Preview works alone. Replace also needs `inspect`, because a replace needs the revision.

@@ -110,7 +110,7 @@ describe("loadViteHubPageTools", () => {
     await expect(loadViteHubPageTools({ load })).resolves.toEqual([consoleTool])
     expect(started).toHaveLength(1)
     const { slots, exit } = pill()
-    expect(slots).toEqual(["tab", "console", "vitehub-account"])
+    expect(slots).toEqual(["tab", "vitehub-actions", "console", "vitehub-account"])
     expect(exit.querySelector("svg")?.namespaceURI).toBe("http://www.w3.org/2000/svg")
     exit.click()
     await exited()
@@ -272,13 +272,32 @@ describe("loadViteHubPageTools", () => {
     await loadViteHubPageTools({ load })
     const { element, slots, segments, exit } = pill()
     expect(element.parentElement).toBe(document.documentElement)
-    expect(slots).toEqual(["tab", "comments", "console", "vitehub-account"])
-    expect(segments).toEqual([["vitehub-tool", "comments", false], ["vitehub-tool", "console", false]])
+    expect(slots).toEqual(["tab", "vitehub-actions", "comments", "console", "vitehub-account"])
+    expect(segments).toEqual([["vitehub-actions", "vitehub-actions", true], ["vitehub-tool", "comments", false], ["vitehub-tool", "console", false]])
     expect(started.map(context => context.bar)).toEqual([...element.querySelectorAll("vitehub-tool")])
     expect(element.shadowRoot!.querySelector("[role=toolbar]")!.getAttribute("aria-label")).toBe("ViteHub tools")
     expect(exit.title).toBe("Turn off ViteHub tools")
     await expect(loadViteHubPageTools({ load })).resolves.toEqual([])
     pill()
+  })
+
+  it("shows the notices of the tools on the pill, and removes them when the tools stop", async () => {
+    page("/?vitehub")
+    session({ tools: [comments, consoleTool] })
+    const { load, started } = modules()
+    await loadViteHubPageTools({ load })
+    const { element, exit } = pill()
+    const mark = element.shadowRoot!.querySelector<HTMLButtonElement>("button.mark")!
+    started[0]!.notice("This page shows a draft")
+    expect(element.getAttribute("notice")).toBe("This page shows a draft")
+    expect(mark.getAttribute("aria-label")).toBe("Hide ViteHub tools. This page shows a draft")
+    started[1]!.notice("2 comments wait")
+    expect(element.getAttribute("notice")).toBe("This page shows a draft. 2 comments wait")
+    started[0]!.notice(undefined)
+    expect(element.getAttribute("notice")).toBe("2 comments wait")
+    exit.click()
+    await exited()
+    expect(element.hasAttribute("notice")).toBe(false)
   })
 
   it("gives a tool a tab outside the bar's clip, and removes it when the tools stop", async () => {
@@ -289,7 +308,7 @@ describe("loadViteHubPageTools", () => {
     const tab = started[0]!.createTab()
     const { element, segments, exit } = pill()
     expect(tab.parentElement).toBe(element)
-    expect(segments).toEqual([["vitehub-tool", "console", false], ["vitehub-tab", "tab", false]])
+    expect(segments).toEqual([["vitehub-actions", "vitehub-actions", true], ["vitehub-tool", "console", false], ["vitehub-tab", "tab", false]])
     const slot = element.shadowRoot!.querySelector<HTMLSlotElement>("slot[name=tab]")!
     expect(slot.parentNode).toBe(element.shadowRoot)
     expect(slot.assignedElements()).toEqual([tab])
@@ -846,7 +865,7 @@ describe("loadViteHubPageTools", () => {
     session({ tools: [comments, consoleTool] })
     const { load } = modules({ comments: false, console: true })
     await loadViteHubPageTools({ load })
-    expect(pill().segments).toEqual([["vitehub-tool", "comments", true], ["vitehub-tool", "console", false]])
+    expect(pill().segments).toEqual([["vitehub-actions", "vitehub-actions", true], ["vitehub-tool", "comments", true], ["vitehub-tool", "console", false]])
   })
 
   it("opens the tool that ?vitehub=<id> names, tells it that a link picked it, and drops the query", async () => {
@@ -1038,7 +1057,7 @@ describe("loadViteHubPageTools", () => {
     const { load, started } = modules()
     await expect(loadViteHubPageTools({ load })).resolves.toEqual([{ ...comments, script: "/broken.js" }, consoleTool])
     expect(started.map(context => context.tool.id)).toEqual(["console"])
-    expect(pill().segments).toEqual([["vitehub-tool", "comments", false], ["vitehub-tool", "console", false]])
+    expect(pill().segments).toEqual([["vitehub-actions", "vitehub-actions", true], ["vitehub-tool", "comments", false], ["vitehub-tool", "console", false]])
     expect(lazyControl().textContent).toBe("Retry Comments")
     expect(console.error).toHaveBeenCalledOnce()
   })
@@ -1396,7 +1415,7 @@ describe("the account item", () => {
     const { button, menu } = account()
     vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(width)
     vi.spyOn(document.documentElement, "clientHeight", "get").mockReturnValue(800)
-    vi.spyOn(document.querySelector("vitehub-pill")!, "getBoundingClientRect").mockReturnValue({ top: edge === "bottom" ? 740 : 20, bottom: edge === "bottom" ? 780 : 60 } as DOMRect)
+    vi.spyOn(document.querySelector("vitehub-pill")!, "getBoundingClientRect").mockReturnValue({ top: edge === "bottom" ? 740 : 20, bottom: edge === "bottom" ? 780 : 60, left: at === 0 ? 8 : width - 168, width: 160 } as DOMRect)
     vi.spyOn(button, "getBoundingClientRect").mockReturnValue({ right: at === 0 ? 155 : width - 12 } as DOMRect)
     vi.spyOn(menu, "getBoundingClientRect").mockImplementation(() => {
       expect(shown.has(menu)).toBe(true)
@@ -1404,7 +1423,7 @@ describe("the account item", () => {
     })
     button.click()
     await new Promise(requestAnimationFrame)
-    expect(menu.style.left).toBe(`${at === 0 ? 8 : width - 232}px`)
+    expect(menu.style.left).toBe(`${at === 0 ? 8 : width < 640 ? width - 228 : width - 232}px`)
     expect(menu.style.right).toBe("auto")
     expect(edge === "bottom" ? menu.style.bottom : menu.style.top).toBe("68px")
   })
@@ -1413,7 +1432,7 @@ describe("the account item", () => {
     page("/?vitehub")
     session({ tools: [comments] })
     await loadViteHubPageTools({ load: modules().load })
-    expect(pill().slots).toEqual(["tab", "comments", "vitehub-account"])
+    expect(pill().slots).toEqual(["tab", "vitehub-actions", "comments", "vitehub-account"])
     expect(account().host.hasAttribute("hidden")).toBe(true)
   })
 
@@ -1435,7 +1454,7 @@ describe("the account item", () => {
     expect(menu.style.maxHeight).toBe(`${maxHeight}px`)
   })
 
-  it("shows the items that tools set, one group for each tool in session order, and takes them away with the tool", async () => {
+  it("shows the actions that tools set in session order, then the item that customizes the pill", async () => {
     page("/?vitehub")
     session({ tools: [comments, consoleTool] })
     const pressed: string[] = []
@@ -1454,14 +1473,14 @@ describe("the account item", () => {
     expect(host.hasAttribute("hidden")).toBe(false)
     expect([button.getAttribute("aria-label"), button.textContent]).toEqual(["More", ""])
     expect(menu.querySelector(".me")).toBeNull()
-    expect(items()).toEqual(["HighlightB", "All comments", "Open in the Console"])
-    expect([...menu.children].map(child => child.localName)).toEqual(["button", "button", "hr", "button"])
-    expect(shadow.querySelector<HTMLElement>("[data-item=console] svg path")?.getAttribute("d")).toBe("M7 7h10v10M7 17 17 7")
+    expect(items()).toEqual(["HighlightB", "All comments", "Open in the Console", "Customize pill…"])
+    expect([...menu.children].map(child => child.localName)).toEqual(["button", "button", "button", "hr", "button"])
+    expect(shadow.querySelector<HTMLElement>("[data-item=\"console.console\"] svg path")?.getAttribute("d")).toBe("M7 7h10v10M7 17 17 7")
 
     button.click()
     await settled()
     expect(shown.has(menu)).toBe(true)
-    shadow.querySelector<HTMLButtonElement>("[data-item=highlight]")!.click()
+    shadow.querySelector<HTMLButtonElement>("[data-item=\"comments.highlight\"]")!.click()
     await settled()
     expect(pressed).toEqual(["highlight"])
     expect(shown.has(menu)).toBe(false)
@@ -1546,7 +1565,7 @@ describe("the account item", () => {
       context.bar.append("drawn")
       if (script === "/console.js") context.menu([{ id: "console", label: "Open in the Console", press: () => {} }])
     } }) })
-    expect(pill().slots).toEqual(["tab", "comments", "console", "vitehub-account"])
+    expect(pill().slots).toEqual(["tab", "vitehub-actions", "comments", "console", "vitehub-account"])
     const { button, menu, items } = account()
     expect(button.textContent).toBe("")
     expect(button.querySelector("svg")).not.toBeNull()
@@ -1555,7 +1574,7 @@ describe("the account item", () => {
     expect([menu.getAttribute("popover"), button.getAttribute("popovertarget")]).toEqual(["auto", menu.id])
     expect(menu.querySelector(".me")?.textContent).toBe("ALAda Lovelaceada@example.com")
     expect(menu.querySelector(".via")).toBeNull()
-    expect(items()).toEqual(["Open in the Console", `Sign out of ${location.host}`])
+    expect(items()).toEqual(["Open in the Console", "Customize pill…", `Sign out of ${location.host}`])
   })
 
   it("opens with the focus on the first item, moves with the arrow keys, keeps Escape from the page, and gives the focus back", async () => {
@@ -1570,6 +1589,8 @@ describe("the account item", () => {
     expect(shown.has(menu)).toBe(true)
     expect(button.getAttribute("aria-expanded")).toBe("true")
     expect(shadow.activeElement?.textContent).toBe("Open in the Console")
+    menu.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }))
+    expect(shadow.activeElement?.textContent).toBe("Customize pill…")
     menu.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }))
     expect(shadow.activeElement?.textContent).toBe(`Sign out of ${location.host}`)
     const pageKeys = vi.fn()

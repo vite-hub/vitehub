@@ -4,7 +4,7 @@ import { cloudflareResourceScope } from "@vite-hub/internal/build/vite"
 import { isRecord } from "@vite-hub/internal/object"
 import type { BlobStoreConfig } from "@vite-hub/blob"
 import type { DatabaseOptions } from "@vite-hub/database"
-import type { KVStoreConfig } from "@vite-hub/kv"
+import type { KVStoreConfig } from "@vite-hub/kv/config"
 import type { ViteHubOptions } from "./plugins.ts"
 import { viteHubErrorDiagnostics } from "./error-diagnostics.ts"
 import { requireOptionalOwner } from "./internal/optional-owners.ts"
@@ -101,7 +101,7 @@ export function withCloudflareD1Default(
   nuxtHostResource = false,
 ): CloudflareDatabaseOptions {
   if (database.driver !== undefined && database.driver !== "cloudflare") return database
-  if (database.driver === undefined && (database.connection !== undefined || onlyPostgres())) return database
+  if (database.driver === undefined && (database.dialect === "postgresql" || database.connection !== undefined || onlyPostgres())) return database
   const named = database.databaseId !== undefined || database.databaseName !== undefined || database.cloudflare?.http !== undefined
   if (named || database.defaultD1) return { ...database, driver: "cloudflare" }
   const name = `${cloudflareResourceScope(deploymentName) || "app"}-db`
@@ -154,7 +154,7 @@ export function defaultDatabaseD1Binding(
  * `database: false` with Comments on fails. The Console does not turn Comments on.
  *
  * When nothing changes, it returns the same object. `vitehub()` calls it again on the options that the Nuxt module
- * passed to `markCmsPresetFeaturesResolved()`, and a copy would lose that mark.
+ * passed to `markCmsStoreFeaturesResolved()`, and a copy would lose that mark.
  */
 export function withComments(options: ViteHubOptions): ViteHubOptions {
   if (!options.comments) return options

@@ -65,7 +65,7 @@ describe("ViteHub server auto-imports", () => {
           ignore: ["**/ignored.ts"],
           modules: [["vite-hub/nuxt", { host: "node", kv: true, queue: true, env: false }], "./late-module"],
           nitro: { imports: {
-            imports: [{ from: "./server/values", name: "sendQueue", type: true, priority: 100 }],
+            imports: [{ from: "./server/values", name: "useQueue", type: true, priority: 100 }],
             presets: [{ from: "./server/values", imports: ["useSource"], disabled: true }],
           } },
           telemetry: false,
@@ -75,7 +75,7 @@ describe("ViteHub server auto-imports", () => {
             config.imports.imports.push({ from: "./server/values", name: "readKV", as: "kv", priority: -2 })
           })
         }`,
-        "server/values.ts": "export const useSource = () => 'app'\nexport const readKV = () => 'app'\nexport type sendQueue = string\n",
+        "server/values.ts": "export const useSource = () => 'app'\nexport const readKV = () => 'app'\nexport type useQueue = string\n",
         "server/utils/ignored.ts": "export const useSource = () => 'ignored'\n",
       }
       for (const [file, source] of Object.entries(files)) {
@@ -91,7 +91,7 @@ describe("ViteHub server auto-imports", () => {
         const fallback = /const useSource: typeof import\(['"]vite-hub\/source['"]\)/
         expect(await declarations()).toMatch(fallback)
         expect(await declarations()).toMatch(/const kv: typeof import\([^\n]*server\/values/)
-        expect(await declarations()).toMatch(/const sendQueue: typeof import\(['"]vite-hub\/queue['"]\)/)
+        expect(await declarations()).toMatch(/const useQueue: typeof import\(['"]vite-hub\/queue['"]\)/)
 
         const barrel = join(root, "server/utils/source.ts")
         const path = relative(nuxt.options.srcDir, barrel)

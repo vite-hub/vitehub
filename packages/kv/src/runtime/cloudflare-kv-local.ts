@@ -27,7 +27,7 @@ export default function createCloudflareKVLocalDriver(store: ResolvedCloudflareK
     if (getActiveCloudflareBinding(store.binding)) return binding
     return localPromise ??= createFsLiteKVDriver({ base: store.localBase, driver: "fs-lite" }).then((local) => {
       const { setItem } = local
-      local.setItem = (key, value, options) => setItem?.call(local, key, value, { ttl: cloudflareExpirationSeconds(options) })
+      local.setItem = (key, value, options) => setItem?.call(local, key, value, { metadata: Reflect.get(Object(options), "metadata"), ttl: cloudflareExpirationSeconds(options) })
       installCloudflareKVLimits(local)
       return local
     }).catch((error: unknown) => {
@@ -49,6 +49,7 @@ export default function createCloudflareKVLocalDriver(store: ResolvedCloudflareK
       return (driver.getItems ?? getItemsOneByOne(driver))(items, options)
     },
     getKeys: async (base, options) => (await pick()).getKeys(base, options),
+    expiryItem: async key => (await pick()).expiryItem?.(key),
     hasItem: async (key, options) => (await pick()).hasItem(key, options),
     listKeys: async options => (await pick()).listKeys(options),
     removeItem: async (key, options) => (await pick()).removeItem?.(key, options),

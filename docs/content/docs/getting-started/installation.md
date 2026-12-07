@@ -217,11 +217,15 @@ If another third-party dependency version falls outside the range supported by y
 ::details{summary="Which features need their own package?"}
 `vite-hub` includes Env, Source, Logs, and the Console endpoint. Every other feature has its own package, so your app installs and loads only the features that it uses. This is the same for Nuxt and Vite.
 
+The CLI supports the features listed by `pnpm vitehub catalog`.
+
 To turn on a feature, run [`vitehub add`](/docs/cli/project#add-a-feature). It shows the plan, then installs the packages of the feature and edits the config:
 
 ```sh
 pnpm vitehub add <feature>
 ```
+
+Some features, such as Content, use a starter file instead of a config edit. For entries not listed by the CLI, such as Forms and Presets, install by hand.
 
 To install by hand, add the packages in this table before you turn on the feature:
 
@@ -229,7 +233,7 @@ To install by hand, add the packages in this table before you turn on the featur
 | Feature | Add these packages |
 | --- | --- |
 | `agent` | `@vite-hub/agent` |
-| `auth` | `@vite-hub/auth better-auth drizzle-orm@1.0.0-rc.6` |
+| `auth` | `@vite-hub/auth better-auth @better-auth/drizzle-adapter drizzle-orm@1.0.0-rc.6` |
 | `blob` | `@vite-hub/blob` |
 | `browser` | `@vite-hub/browser` |
 | `channels` | `@vite-hub/channels`, and `@vite-hub/agent` for built-in adapters from `vite-hub/channels/adapters` |
@@ -237,7 +241,8 @@ To install by hand, add the packages in this table before you turn on the featur
 | `connections` | `@vite-hub/connections @vite-hub/database drizzle-orm@1.0.0-rc.6` |
 | Console with Agents | `@libsql/client drizzle-orm@1.0.0-rc.6` |
 | `vite-hub/console/ui` | `@vite-hub/ui @json-render/core @json-render/vue @vueuse/core` |
-| `server/content.ts` | `@vite-hub/content`, and `@vite-hub/cms` for the `cms` preset. Content uses the app's `comark`, `@comark/html`, and `comark-ui`, which pnpm and npm install with it |
+| `server/content.ts` | `@vite-hub/content`, and `@vite-hub/cms` for the store of `collections`. Content uses the app's `comark`, `@comark/html`, and `comark-ui`, which pnpm and npm install with it |
+| `daemon` | `@vite-hub/daemon` |
 | `database`, and a Database Definition, Connections, or Comments, which turn Database on | `@vite-hub/database drizzle-orm@1.0.0-rc.6` |
 | `vite-hub/choices` | `@vite-hub/choices` |
 | `vite-hub/device` | `@vite-hub/device` |
@@ -268,7 +273,7 @@ If you use Database, including for Connections, Comments, Forms, Sync, or Webhoo
 
 Env is on by default. If the host cannot run a feature you turned on, the build fails. See [Hosts](/docs/frameworks-hosts).
 
-Some hosts and providers add an SDK, and the build names it in the same error. On Vercel, [Workflow](/docs/workflows/hosts) needs `@vercel/functions`, and Queue needs `@vercel/queue` and `@vercel/functions`. A Sandbox Task needs `@vercel/sandbox` on Vercel or `@cloudflare/sandbox` on Cloudflare, and also `typescript`. `queue: { driver: "postgres" }` needs `postgres`. A [native Vercel Workflow](/docs/workflows/configure#add-a-durable-vercel-entry), such as a Workflow folder, also needs `workflow` and `@workflow/builders`. When they are missing, the build stops with `WORKFLOW_R0006` and prints the install command.
+Some hosts and providers add an SDK, and the build names it in the same error. On Vercel, [Workflow](/docs/workflows/hosts) needs `@vercel/functions`, and Queue needs `@vercel/queue` and `@vercel/functions`. A Sandbox Task needs `@vercel/sandbox` on Vercel or `@cloudflare/sandbox` on Cloudflare, and also `typescript`. `queue: { driver: "postgres" }` needs `postgres`. A [native Vercel Workflow](/docs/workflows/configure#configure-the-host), such as a Workflow folder, also needs `workflow` and `@workflow/builders`. When they are missing, the build stops with `WORKFLOW_R0006` and prints the install command.
 ::
 
 ## Update ViteHub

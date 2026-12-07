@@ -68,11 +68,10 @@ Create `server/browsers/page-html.ts`. The file name is the name of the task: `p
 ```ts [server/browsers/page-html.ts]
 import { defineBrowser } from 'vite-hub/browser'
 
-export default defineBrowser(async (
-  input: { url: string },
-  { browser },
-) => {
-  return await browser.content(input.url)
+export default defineBrowser({
+  handler: async (input: { url: string }, { browser }) => {
+    return await browser.content(input.url)
+  },
 })
 ```
 

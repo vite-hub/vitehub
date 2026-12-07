@@ -38,6 +38,10 @@ export const formsDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ status }: { status: string }) => `[vitehub] A form submission status is open, done, or spam, not ${status}.`,
       fix: "Pass `setStatus()` one of `open`, `done`, or `spam`.",
     },
+    FORMS_SUBMIT_ANSWER_INVALID: {
+      why: "[vitehub] onSubmit must return a JSON object.",
+      fix: "Return a plain object of strings, finite numbers, booleans, null, arrays, and plain objects from `onSubmit`, or return a `Response`.",
+    },
     FORMS_TABLES_MISSING: {
       why: ({ action }: { action: string }) => `[vitehub] Forms could not ${action}: the Database has no \`vitehub_form_submissions\` table.`,
       fix: "Run `vitehub database generate` to add the Forms tables to your migrations, then `vitehub database migrate` to apply them. Restart the dev server.",

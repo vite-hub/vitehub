@@ -22,7 +22,7 @@ export async function importSandboxCommit(session: SandboxSession, checkout: str
   const temporary = await mkdtemp(join(tmpdir(), "vitehub-repair-bundle-"));
   try {
     await git(["bundle", "create", remoteBundle, "HEAD", `^${base}`]);
-    const contents = await session.files.read(remoteBundle, { signal });
+    const contents = await session.files.readFile(remoteBundle, { signal });
     if (!contents) throw presetsErrorDiagnostics.PRESETS_SANDBOX_BUNDLE_MISSING();
     const bundle = join(temporary, "repair.bundle");
     await writeFile(bundle, contents);
@@ -40,6 +40,6 @@ export async function importSandboxCommit(session: SandboxSession, checkout: str
     await localGit(["update-ref", "HEAD", head, previous]);
   } finally {
     await rm(temporary, { recursive: true, force: true }).catch(() => {});
-    await session.files.remove(remoteBundle, { signal }).catch(() => {});
+    await session.files.rm(remoteBundle, { signal }).catch(() => {});
   }
 }

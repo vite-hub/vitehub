@@ -54,7 +54,7 @@ describe("Queue errors", () => {
     const providerFailure = queueErrorDiagnostics.QUEUE_PROVIDER_FAILED({ operation: "send", provider: "vercel" })
 
     expect(createQueueDeliveryErrorReport(unsupported, context)).toMatchObject({
-      error: { code: "QUEUE_UNSUPPORTED_OPTION", message: "The vercel queue provider does not support the enqueue option `contentType`.", name: "QUEUE_UNSUPPORTED_OPTION" },
+      error: { code: "QUEUE_UNSUPPORTED_OPTION", message: "The vercel queue driver no longer reads the enqueue option `contentType`.", name: "QUEUE_UNSUPPORTED_OPTION" },
       retryable: false,
     })
     expect(createQueueDeliveryErrorReport(providerFailure, context).retryable).toBe(true)

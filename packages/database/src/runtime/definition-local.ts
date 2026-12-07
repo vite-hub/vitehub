@@ -1,6 +1,7 @@
 import { getViteHubTestMode } from "@vite-hub/runtime/internal/test-mode"
 import { localSqlite } from "#vitehub/database/libsql"
 
+import { databaseCapabilitiesKey } from "./capabilities.ts"
 import { createDrizzleSqliteAdapter } from "./drizzle-adapter.ts"
 import { postgresConnectionUrl } from "./postgres-connection.ts"
 import { runtimeConfig } from "./definition-config.ts"
@@ -51,7 +52,7 @@ function withTestDatabase<TSchema extends Record<string, unknown>, TRelations ex
   }
   // SAFETY: Every read goes to the current database, so the proxy has the full database shape.
   return new Proxy({} as RuntimeDrizzleDatabase<TSchema, TRelations>, {
-    get: (_target, property) => property === postgresConnectionUrl ? undefined : Reflect.get(current(), property),
+    get: (_target, property) => property === postgresConnectionUrl ? undefined : Reflect.get(property === databaseCapabilitiesKey ? database : current(), property),
     getPrototypeOf: () => Object.getPrototypeOf(current()),
     has: (_target, property) => Reflect.has(current(), property),
   })

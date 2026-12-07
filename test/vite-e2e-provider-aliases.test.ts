@@ -50,7 +50,7 @@ it.each(["cloudflare", "vercel"] as const)("bundles Sandbox Task runtime and pro
   const entry = join(rootDir, "entry.mjs")
   await writeFile(entry, [
     'export * from "@vite-hub/sandbox/task"',
-    'export * from "@vite-hub/sandbox/task/runtime/state"',
+    'export * from "@vite-hub/sandbox/internal/task/runtime/state"',
     'export * from "#vitehub-sandbox-task-provider-loader"',
   ].join("\n"))
 

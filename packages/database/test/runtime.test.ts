@@ -181,7 +181,7 @@ afterEach(async () => {
 
 describe("drizzle runtime", () => {
   it("returns no Postgres URL for SQLite or D1 without resolving their connections", async () => {
-    const { getPostgresConnectionUrl } = await import("../src/index.ts")
+    const { getPostgresConnectionUrl } = await import("../src/postgres.ts")
     expect(getPostgresConnectionUrl()).toBeUndefined()
     expect(getPostgresConnectionUrl("analytics")).toBeUndefined()
   })
@@ -371,7 +371,7 @@ describe("drizzle runtime", () => {
     const binding = createFakeD1Binding()
     setActiveCloudflareEnv({ DB_ANALYTICS: binding })
 
-    const { useDatabaseBinding } = await import("../src/index.ts")
+    const { useDatabaseBinding } = await import("../src/cloudflare.ts")
     const lookup = useDatabaseBinding as (name: string) => unknown
 
     expect(lookup("analytics")).toBe(binding)
