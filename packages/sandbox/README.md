@@ -106,7 +106,7 @@ A custom runtime implements the same names on its session: `files.readFile`, `fi
 
 An operation that the driver cannot do returns `SANDBOX_OPERATION_UNSUPPORTED` with `error.data.reason`. Read `sandbox.capabilities`, or `vitehub inspect capabilities --json`, before you call it.
 
-Set the driver for the whole app in `vite.config.ts` with `vitehub({ sandbox: { driver: "vercel" } })`. The value is a driver name or a built-in driver with plain options, such as `{ kind: "container", networkPolicy: "allow-all" }`.
+Set the driver for the whole app in `vite.config.ts` with `vitehub({ sandbox: { driver: "vercel" } })`. The value is a driver name or a built-in driver with plain options, such as `{ kind: "container", image: "node:24-bookworm" }`. Set `cpu`, `memory`, `networkPolicy`, and `credentials` in the `useSandbox()` options.
 
 `sandbox.open()` opens the Sandbox now and returns the session of the driver, for code that drives it directly, such as `useWorkspace(name).startSession({ host })`. `sandbox.plan()` returns what the driver prepares: the runtime, the workspace path, the Home state, and the toolchain. `sandbox.close()` closes that session too.
 
@@ -161,7 +161,8 @@ import type { CloudflareDurableObjectNamespace } from "@vite-hub/sandbox/drivers
 
 export function openRestrictedSandbox(namespace: CloudflareDurableObjectNamespace) {
   return useSandbox("restricted", {
-    driver: { kind: "cloudflare", namespace, networkPolicy: { allow: ["registry.npmjs.org", "*.github.com"] } },
+    driver: { kind: "cloudflare", namespace },
+    networkPolicy: { allow: ["registry.npmjs.org", "*.github.com"] },
   });
 }
 ```

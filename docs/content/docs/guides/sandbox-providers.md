@@ -103,7 +103,8 @@ import { useSandbox } from 'vite-hub/sandbox'
 
 export async function nodeVersion() {
   const sandbox = useSandbox('node-version', {
-    driver: { kind: 'vercel', networkPolicy: 'deny-all' },
+    driver: 'vercel',
+    networkPolicy: 'deny-all',
   })
   try {
     const [error, result] = await sandbox.exec('node', ['-v'])
