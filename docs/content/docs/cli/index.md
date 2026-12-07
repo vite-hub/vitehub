@@ -201,7 +201,7 @@ Available namespaces:
 | `vitehub agent usage` | Available | ViteHub Framework | Read token use and cost of Agent Invocations over a time window. |
 | `vitehub sandbox check` | Available | Sandbox Package | Start the provider Driver through the SSH runner and report readiness. |
 | `vitehub sandbox serve` | Available | Sandbox Package | Serve authenticated SSH commands from this machine. With `--drain-timeout <ms>` or `VITEHUB_SANDBOX_DRAIN_TIMEOUT_MS`, SIGTERM and SIGINT stop new connections and wait up to that time for open ones to close. |
-| `vitehub sandbox status <id>` | Available | Sandbox Package | Print what `useSandbox(id).status()` returns: the id, the driver, and the state of the ViteHub session. `--driver` picks the driver, and `--json` prints JSON. |
+| `vitehub sandbox status` | Available | Sandbox Package | Run `vitehub sandbox status <id>` to print what `useSandbox(id).status()` returns: the id, the driver, and the state of the ViteHub session. `--driver` picks the driver, and `--json` prints JSON. |
 | `vitehub workflow start` | Available | Workflow Package | Start a discovered Workflow, with an optional run `--id` and `--delay`. |
 | `vitehub workflow start-batch` | Available | Workflow Package | Start many runs of one Workflow from a JSON array. |
 | `vitehub workflow list` | Available | Workflow Package | List the runs of one Workflow, newest first, when the host can list runs. |
