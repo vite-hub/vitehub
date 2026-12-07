@@ -92,7 +92,7 @@ export interface SandboxTaskExecutionOptions {
    * its installed packages. Needs `capabilities.reuse`.
    */
   sandboxId?: string
-  /** Start the Sandbox from the id that `snapshot()` returned, so the package install does not run again. Needs `capabilities.warmStart`. */
+  /** Start a new Sandbox from the id that `snapshot()` returned, so the package install does not run again. Needs `capabilities.warmStart` and cannot be combined with `sandboxId`. */
   snapshot?: string
   onOutput?: (line: SandboxTaskOutputLine) => unknown
 }

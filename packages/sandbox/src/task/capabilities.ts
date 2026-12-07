@@ -20,6 +20,7 @@ type TaskFlags = { reuse: true } | { reuse: false, reuseReason: string }
 type WarmFlags = { warmStart: true } | { warmStart: false, warmStartReason: string }
 
 function defineTaskCapabilities(driver: string, session: SandboxCapabilities, reuse: TaskFlags, warm: WarmFlags): SandboxTaskCapabilities {
+  // SAFETY: Each session comes from defineDriverCapabilities with reasons for its false flags, and the task flag unions require a reason whenever either new flag is false.
   const reasons = {
     ...inspectCapabilities(session)?.reasons,
     ...(reuse.reuse ? {} : { reuse: reuse.reuseReason }),

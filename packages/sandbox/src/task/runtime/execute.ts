@@ -63,7 +63,6 @@ async function executeSandboxTaskDefinitionOnce<TPayload>(
   context?: Record<string, unknown>,
   signal?: AbortSignal,
   lifecycle?: SandboxTaskDefinitionExecutionLifecycle,
-  deadline?: number,
   outsideRunTimeout: <T>(work: () => Promise<T>) => Promise<T> = work => work(),
 ) {
   const bundle = normalizeSandboxTaskDefinitionBundle(source)
@@ -206,10 +205,8 @@ async function executeSandboxTaskDefinitionOnce<TPayload>(
   }
   finally {
     if (sandbox.reused) {
-      const cleanupTimeout = deadline === undefined ? undefined : SANDBOX_CLEANUP_GRACE_MS
-      const cleanupOptions = cleanupTimeout === undefined ? undefined : { timeout: cleanupTimeout }
       try {
-        const cleanup = await sandbox.exec('rm', ['-rf', '--', files.baseDir], cleanupOptions).catch((error: unknown) => {
+        const cleanup = await sandbox.exec('rm', ['-rf', '--', files.baseDir], { timeout: SANDBOX_CLEANUP_GRACE_MS }).catch((error: unknown) => {
           throw sandboxTaskError('Sandbox invocation cleanup failed.', {
             provider: sandbox.provider,
             cause: error,
@@ -255,7 +252,6 @@ export async function executeSandboxTaskDefinition<TPayload>(
   externalSignal?.throwIfAborted()
   let timeoutId: ReturnType<typeof setTimeout> | undefined
   const abortController = new AbortController()
-  const deadline = timeout === undefined || timeout <= 0 ? undefined : Date.now() + timeout
   let timedOut = false
   let timeoutError: ReturnType<typeof createTimeoutError> | undefined
   const signal = timeout === undefined || timeout <= 0
@@ -306,7 +302,6 @@ export async function executeSandboxTaskDefinition<TPayload>(
       context,
       signal,
       lifecycle,
-      deadline,
       outsideRunTimeout,
     )
     lifecycle?.onExecution?.(currentExecution)

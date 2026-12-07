@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { delimiter, join } from "node:path"
 
@@ -29,7 +29,13 @@ function file(contents: string) {
 const warmDigest = `conformance-${randomUUID()}`
 
 const keeps = "export default { run: async ({ write } = {}) => { const fs = await import(\"node:fs/promises\"); const path = `${process.env.HOME}/kept.txt`; if (write) await fs.writeFile(path, write); return await fs.readFile(path, \"utf8\").catch(() => null) } }"
-const warm = "export default { run: async () => (await import(\"node:fs/promises\")).readFile(`${process.env.HOME}/installs`, \"utf8\").catch(() => null) }"
+const warm = "export default { run: async () => (await import(\"node:fs/promises\")).readFile('installs', \"utf8\").catch(() => null) }"
+const staging = `export default { run: async () => {
+  const { readdir } = await import('node:fs/promises')
+  const { basename, dirname } = await import('node:path')
+  const current = dirname(process.argv[1])
+  return (await readdir(dirname(current))).filter(name => name.startsWith('staging-') && name !== basename(current))
+} }`
 
 const registry = {
   echo: task("export default { run: async payload => ({ payload, mode: process.env.TASK_MODE }) }", { env: { TASK_MODE: "conformance" } }),
@@ -38,6 +44,7 @@ const registry = {
   fast: task("export default { run: async () => \"ok\" }", { timeout: "30.0005s" }),
   numberTimeout: task("export default { run: async () => \"ok\" }", bareNumberTimeout()),
   keeps: task(keeps),
+  staging: task(staging),
   warm: {
     options: {},
     bundle: {
@@ -63,7 +70,7 @@ export function defineSandboxTaskConformance(host: SandboxTaskConformanceHost): 
     const path = process.env.PATH
     beforeAll(async () => {
       bin = await mkdtemp(join(tmpdir(), "vitehub-sandbox-task-bin-"))
-      await writeFile(join(bin, "npm"), "#!/bin/sh\necho installed >> \"$HOME/installs\"\n")
+      await writeFile(join(bin, "npm"), '#!/bin/sh\necho installed >> installs\necho installed >> "$(dirname "$0")/install-log"\n')
       await chmod(join(bin, "npm"), 0o755)
       process.env.PATH = `${bin}${delimiter}${path}`
       await host.setup()
@@ -72,7 +79,6 @@ export function defineSandboxTaskConformance(host: SandboxTaskConformanceHost): 
       resetSandboxTaskRuntimeState()
       process.env.PATH = path
       if (bin) await rm(bin, { force: true, recursive: true })
-      await rm(`/tmp/vitehub-sandbox-task/projects/${warmDigest}`, { force: true, recursive: true })
       await host.teardown()
     })
     beforeEach(() => {
@@ -131,6 +137,16 @@ export function defineSandboxTaskConformance(host: SandboxTaskConformanceHost): 
       expect(await within(async () => await useSandboxTask("keeps").run({}, { sandboxId }))).toEqual([undefined, "kept"])
     })
 
+    it.runIf(!!host.beforeNextHandler)("cleans cancelled invocation files before resuming the named Sandbox", async () => {
+      const sandboxId = `cancel-${randomUUID()}`
+      const controller = new AbortController()
+      const reason = new Error("stop after staging")
+      const taskHandle = useSandboxTask("staging")
+      host.beforeNextHandler!(() => controller.abort(reason))
+      await expect(within(async () => await taskHandle.run(undefined, { sandboxId, signal: controller.signal }))).rejects.toBe(reason)
+      expect(await within(async () => await taskHandle.run(undefined, { sandboxId }))).toEqual([undefined, []])
+    })
+
     it.runIf(!host.capabilities.reuse)("returns SANDBOX_OPERATION_UNSUPPORTED for sandboxId", async () => {
       const [error, data] = await within(async () => await useSandboxTask("keeps").run({}, { sandboxId: "reuse" }))
       expect(data).toBeUndefined()
@@ -141,7 +157,16 @@ export function defineSandboxTaskConformance(host: SandboxTaskConformanceHost): 
       const [error, snapshot] = await within(async () => await useSandboxTask("warm").snapshot({ expiration: "1d" }))
       expect(error).toBeUndefined()
       expect(snapshot?.id).toEqual(expect.any(String))
+      const installLog = join(bin!, "install-log")
+      const installed = await readFile(installLog, "utf8")
       expect(await within(async () => await useSandboxTask("warm").run(undefined, { snapshot: snapshot!.id }))).toEqual([undefined, "installed\n"])
+      expect(await readFile(installLog, "utf8")).toBe(installed)
+    })
+
+    it.runIf(host.capabilities.reuse && host.capabilities.warmStart)("rejects a snapshot together with a named Sandbox", async () => {
+      const [error, data] = await within(async () => await useSandboxTask("warm").run(undefined, { sandboxId: "named", snapshot: "snap_missing" }))
+      expect(data).toBeUndefined()
+      expect(error).toMatchObject({ code: "SANDBOX_TASK_RUN_OPTIONS_VALIDATION", status: 400 })
     })
 
     it.runIf(!host.capabilities.warmStart)("returns SANDBOX_OPERATION_UNSUPPORTED for snapshot() and the snapshot option", async () => {
