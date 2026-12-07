@@ -36,18 +36,22 @@ export const kvErrorDiagnostics = /*#__PURE__*/ defineErrors({
     KV_INVALID_OPTION: {
       why: ({ operation, option }: { operation: "increment" | "set" | "setIfAbsent" | "setMany", option: string }) => operation === "increment"
         ? `kv.increment() does not accept ${option === "by" ? "this value for `by`" : `\`${option}\``}. It accepts \`{ by, ttl }\`, and \`by\` is a safe integer.`
-        : `kv.${operation}() does not accept the option \`${option}\`. It accepts only \`ttl\`.`,
-      fix: "For a set, pass `{ ttl: \"1h\" }` to expire the value, or no options to keep it. For `kv.increment()`, pass `{ by: 5, ttl: \"1m\" }`: the old second argument `kv.increment(key, 60)` is now `kv.increment(key, { ttl: \"1m\" })`.",
+        : `kv.${operation}() does not accept ${option === "metadata" ? "this value for `metadata`" : option === "expiresAt" ? "`expiresAt` together with `ttl`" : `the option \`${option}\``}. It accepts \`ttl\` or \`expiresAt\`${operation === "setIfAbsent" ? "" : ", and `metadata`, a plain object"}.`,
+      fix: "For a write, pass `{ ttl: \"1h\" }` or `{ expiresAt: new Date(...) }` to expire the value, and `{ metadata: { owner: \"ana\" } }` to keep JSON data with it. For `kv.increment()`, pass `{ by: 5, ttl: \"1m\" }`.",
     },
     KV_INVALID_TTL: {
-      why: "`ttl` must be a positive number of seconds within the safe integer range, or a duration such as `\"1h\"`.",
-      fix: "Pass the TTL in seconds or as a duration, for example `kv.set('session', value, { ttl: 60 })` or `kv.set('session', value, { ttl: \"1h\" })`.",
+      why: "`ttl` must be a duration longer than 0 such as `\"1h\"`, and `expiresAt` must be a `Date` in the future.",
+      fix: "Pass the TTL as a duration, for example `kv.set('session', value, { ttl: \"1h\" })`, or an `expiresAt` that has not passed.",
     },
     KV_INVALID_VALUE: {
-      why: ({ operation, problem }: { operation: "deleteIfEquals" | "setIfAbsent", problem: "missing" | "unserializable" }) => problem === "missing"
-        ? `kv.${operation}() needs a value. Use kv.delete() to remove a key.`
-        : "KV cannot serialize this value.",
-      fix: "Pass a string, a number, a boolean, `null`, an array, a plain object, or an object with `toJSON()` to `kv.setIfAbsent()` or `kv.deleteIfEquals()`. Use `kv.delete()` to remove a key.",
+      why: ({ operation, problem }: { operation: "deleteIfEquals" | "get" | "getMany" | "setIfAbsent", problem: "missing" | "schema" | "unserializable" }) => problem === "schema"
+        ? `The value that kv.${operation}() read does not match \`schema\`.`
+        : problem === "missing"
+          ? `kv.${operation}() needs a value. Use kv.delete() to remove a key.`
+          : "KV cannot serialize this value.",
+      fix: ({ problem }: { problem: "missing" | "schema" | "unserializable" }) => problem === "schema"
+        ? "Read `error.cause` for the schema issues. A value that an older deployment wrote can have an older shape: write the key again, or read it without `schema`."
+        : "Pass a string, a number, a boolean, `null`, an array, a plain object, or an object with `toJSON()` to `kv.setIfAbsent()` or `kv.deleteIfEquals()`. Use `kv.delete()` to remove a key.",
     },
     KV_INVALID_WAIT: {
       why: "`wait` must be a duration such as `\"5s\"`. A number is not a duration.",

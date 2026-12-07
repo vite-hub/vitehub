@@ -8,9 +8,10 @@ import type { OperationUnsupportedData } from "@vite-hub/runtime/capabilities"
 import type { KVCapabilities } from "./capabilities.ts"
 import { kvDriverCapabilities } from "./driver-capabilities.ts"
 
-import type { KVDriver, KVErrorCode, KVIncrementOptions, KVListOptions, KVListPage, KVOperation, KVPageOptions, KVSetOptions } from "./types.ts"
+import type { RuntimeStorage } from "./runtime/hosted-storage.ts"
+import type { KVDriver, KVDriverPage, KVErrorCode, KVExpiry, KVGetOptions, KVIncrementOptions, KVListItem, KVListOptions, KVListPage, KVOperation, KVPageOptions, KVSchema, KVWriteOptions } from "./types.ts"
 import { kvConfigErrorCodes, kvErrorDiagnostics } from "./error-diagnostics.ts"
-import { ttlSeconds } from "./runtime/ttl.ts"
+import { requireTtlSeconds } from "./runtime/ttl.ts"
 
 export function kvClearOptionsError(options: unknown): ResultError<"KV_INVALID_CLEAR_OPTIONS"> | undefined {
   if (options === undefined) return
@@ -85,16 +86,64 @@ export function kvListLimitInvalid(options: KVListOptions): boolean {
 const listAllPageSize = 1000
 
 /** One page with `limit`. Without it, every key from `cursor` on, in one page without a cursor. */
-export async function listKVKeys(listKeys: (options: KVPageOptions) => Promise<KVListPage>, options: KVListOptions): Promise<KVListPage> {
-  if (options.limit !== undefined) return listKeys({ ...options, limit: options.limit })
+export async function listKVKeys(listKeys: (options: KVPageOptions) => Promise<KVDriverPage>, options: KVListOptions): Promise<KVDriverPage> {
+  if (options.limit !== undefined) return listKeys({ cursor: options.cursor, limit: options.limit, prefix: options.prefix })
   const keys: string[] = []
+  const details: NonNullable<KVDriverPage["details"]> = new Map()
   let cursor = options.cursor
   do {
     const page = await listKeys({ cursor, limit: listAllPageSize, prefix: options.prefix })
     keys.push(...page.keys)
+    for (const [key, detail] of page.details ?? []) details.set(key, detail)
     cursor = page.cursor
   } while (cursor)
-  return { keys }
+  return details.size === 0 ? { keys } : { keys, details }
+}
+
+/** One page of `list()`: the keys of the driver page as items, with the values when `options.values` is set. */
+export async function kvListPage(storage: Pick<RuntimeStorage, "getMany" | "listKeys">, options: KVListOptions): Promise<KVListPage> {
+  const page = await listKVKeys(driverPage => storage.listKeys(driverPage), options)
+  const items: KVListItem[] = page.keys.map((key) => {
+    const detail = page.details?.get(key)
+    return {
+      key,
+      ...detail?.metadata === undefined ? {} : { metadata: detail.metadata },
+      ...detail?.expiresAt === undefined ? {} : { expiresAt: new Date(detail.expiresAt) },
+    }
+  })
+  if (options.values) {
+    const values = await storage.getMany(page.keys)
+    for (const [index, item] of items.entries()) {
+      const value = values[index]
+      if (value !== null && value !== undefined) item.value = value
+    }
+  }
+  return { items, cursor: page.cursor ?? null }
+}
+
+/** The value after the check of `schema`, or the value itself without a schema. Throws `KV_INVALID_VALUE` for a value that fails. */
+export async function kvCheckedValue(value: unknown, schema: KVSchema | undefined, operation: "get" | "getMany"): Promise<unknown> {
+  if (schema === undefined || value === null || value === undefined) return value
+  const result = await schema["~standard"].validate(value)
+  if (result.issues) throw kvErrorDiagnostics.KV_INVALID_VALUE({ operation, problem: "schema", cause: result.issues })
+  return result.value
+}
+
+/** `get()` of one key with the `type` or `schema` of `options`. */
+export async function kvReadValue(storage: Pick<RuntimeStorage, "getItem">, key: string, options: KVGetOptions | undefined): Promise<unknown> {
+  return kvCheckedValue(await storage.getItem(key, options?.type === undefined ? undefined : { type: options.type }), options?.schema, "get")
+}
+
+/** `getMany()` of keys with the `type` or `schema` of `options`. */
+export async function kvReadValues(storage: Pick<RuntimeStorage, "getMany">, keys: readonly string[], options: KVGetOptions | undefined): Promise<unknown[]> {
+  const values = await storage.getMany(keys, options?.type === undefined ? undefined : { type: options.type })
+  return Promise.all(values.map(value => kvCheckedValue(value, options?.schema, "getMany")))
+}
+
+/** The expiry of a key for `ttl()`: `null` when the key is missing, `{ expiresAt: null }` when it does not expire. */
+export async function kvExpiryOf(expiryItem: NonNullable<RuntimeStorage["expiryItem"]>, key: string): Promise<KVExpiry | null> {
+  const expiresAt = await expiryItem(key)
+  return expiresAt === undefined ? null : { expiresAt: expiresAt === null ? null : new Date(expiresAt) }
 }
 
 /** Codes that a Cloudflare KV store returns for a key above the host limit. */
@@ -106,33 +155,57 @@ export const kvWriteLimitCodes: readonly ["KV_KEY_TOO_LONG", "KV_VALUE_TOO_LARGE
 /** The codes that `set()` and `setMany()` return: the write limits and an invalid option or `ttl`. */
 export const kvSetCodes: readonly ["KV_KEY_TOO_LONG", "KV_VALUE_TOO_LARGE", "KV_INVALID_OPTION", "KV_INVALID_TTL"] = [...kvWriteLimitCodes, "KV_INVALID_OPTION", "KV_INVALID_TTL"]
 
-/**
- * The `ttl` of a write in seconds, or `undefined` when the caller sets none.
- * Throws `KV_INVALID_OPTION` for any option other than `ttl`, and `KV_INVALID_TTL` for a `ttl` that is not a positive time.
- */
-export function kvSetTTL(operation: "set" | "setIfAbsent" | "setMany", options: KVSetOptions | undefined): number | undefined {
-  if (options === undefined) return
-  for (const option of Object.keys(options)) {
-    if (option !== "ttl") throw kvErrorDiagnostics.KV_INVALID_OPTION({ operation, option })
-  }
-  if (options.ttl === undefined) return
-  const ttl = ttlSeconds(options.ttl)
-  if (ttl === undefined) throw kvErrorDiagnostics.KV_INVALID_TTL()
-  return ttl
+/** What a driver writes: the `ttl` in seconds and the `metadata`. */
+export interface KVDriverWrite {
+  ttl?: number
+  metadata?: NonNullable<KVWriteOptions["metadata"]>
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false
+  const prototype: unknown = Object.getPrototypeOf(value)
+  return prototype === null || prototype === Object.prototype
 }
 
 /**
- * The options of `increment()` with `by` checked. Throws `KV_INVALID_OPTION` for any option other than `by` and `ttl`,
- * and for a `by` that is not a safe integer. A number in place of the options is the old `ttl` argument.
+ * The write of `set()`, `setMany()`, and `setIfAbsent()`, with `ttl` or `expiresAt` as seconds. Throws `KV_INVALID_OPTION`
+ * for another option, for both `ttl` and `expiresAt`, and for `metadata` that is not a plain object. Throws
+ * `KV_INVALID_TTL` for a `ttl` of 0 and for an `expiresAt` that is not a future `Date`.
  */
-export function kvIncrementOptions(options: KVIncrementOptions | undefined): KVIncrementOptions {
+export function kvWriteOptions(operation: "set" | "setIfAbsent" | "setMany", options: KVWriteOptions | undefined, now: number = Date.now()): KVDriverWrite {
   if (options === undefined) return {}
+  const allowed = operation === "setIfAbsent" ? ["expiresAt", "ttl"] : ["expiresAt", "metadata", "ttl"]
+  for (const option of Object.keys(options)) {
+    if (!allowed.includes(option)) throw kvErrorDiagnostics.KV_INVALID_OPTION({ operation, option })
+  }
+  const { expiresAt, metadata, ttl } = options
+  if (ttl !== undefined && expiresAt !== undefined) throw kvErrorDiagnostics.KV_INVALID_OPTION({ operation, option: "expiresAt" })
+  if (metadata !== undefined && !isPlainRecord(metadata)) throw kvErrorDiagnostics.KV_INVALID_OPTION({ operation, option: "metadata" })
+  const write: KVDriverWrite = {}
+  if (metadata !== undefined) write.metadata = metadata
+  if (ttl !== undefined) write.ttl = requireTtlSeconds(ttl)
+  if (expiresAt !== undefined) {
+    const at = Object.prototype.toString.call(expiresAt) === "[object Date]" ? Date.prototype.getTime.call(expiresAt) : Number.NaN
+    if (!(at > now)) throw kvErrorDiagnostics.KV_INVALID_TTL()
+    write.ttl = requireTtlSeconds(`${at - now}ms`)
+  }
+  return write
+}
+
+/**
+ * The options of `increment()` with `by` checked and `ttl` in seconds. Throws `KV_INVALID_OPTION` for any option other
+ * than `by` and `ttl`, and for a `by` that is not a safe integer. A number in place of the options is the old `ttl`
+ * argument and throws `KV_INVALID_OPTION`.
+ */
+export function kvIncrementOptions(options: KVIncrementOptions | undefined): { by: number, ttl?: number } {
+  if (options === undefined) return { by: 1 }
   if (typeof options !== "object" || options === null || Array.isArray(options)) {
-    throw kvErrorDiagnostics.KV_INVALID_OPTION({ operation: "increment", option: typeof options === "number" ? "ttl as a second argument" : typeof options })
+    throw kvErrorDiagnostics.KV_INVALID_OPTION({ operation: "increment", option: typeof options })
   }
   for (const option of Object.keys(options)) {
     if (option !== "by" && option !== "ttl") throw kvErrorDiagnostics.KV_INVALID_OPTION({ operation: "increment", option })
   }
-  if (options.by !== undefined && !Number.isSafeInteger(options.by)) throw kvErrorDiagnostics.KV_INVALID_OPTION({ operation: "increment", option: "by" })
-  return options
+  const { by = 1, ttl } = options
+  if (!Number.isSafeInteger(by)) throw kvErrorDiagnostics.KV_INVALID_OPTION({ operation: "increment", option: "by" })
+  return ttl === undefined ? { by } : { by, ttl: requireTtlSeconds(ttl) }
 }

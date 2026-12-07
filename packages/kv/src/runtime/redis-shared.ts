@@ -1,4 +1,4 @@
-import type { KVPageOptions, KVListPage } from "../types.ts"
+import type { KVPageOptions, KVDriverPage } from "../types.ts"
 import { kvErrorDiagnostics } from "../error-diagnostics.ts"
 
 export const redisIncrementScript = `
@@ -35,6 +35,12 @@ export function redisTTLSeconds(ttl: number): number {
   const seconds = Math.ceil(ttl)
   if (!Number.isSafeInteger(seconds)) throw kvErrorDiagnostics.KV_INVALID_TTL()
   return seconds
+}
+
+/** The expiry of a key in milliseconds since the epoch from its `PTTL`: `undefined` when the key is missing, `null` when it does not expire. */
+export function redisExpiry(pttl: number, now = Date.now()): number | null | undefined {
+  if (pttl === -2) return undefined
+  return pttl === -1 ? null : now + pttl
 }
 
 export function redisIncrementResult(value: unknown): number {
@@ -79,7 +85,7 @@ function encodePortableCursor(cursor: PortableCursor): string {
  * pages are deleted. Like SCAN itself, a key that changes during the listing can be missed or repeated.
  */
 export function createPortableRedisKeyLister(provider: string, scan: (cursor: string, match: string, count: number) => Promise<[string, string[]]>) {
-  return async function listKeys({ cursor, limit, prefix = "" }: KVPageOptions): Promise<KVListPage> {
+  return async function listKeys({ cursor, limit, prefix = "" }: KVPageOptions): Promise<KVDriverPage> {
     const state = cursor ? decodePortableCursor(cursor) : { cursor: "0", keys: [] }
     let next = state.cursor
     let batch = state.keys

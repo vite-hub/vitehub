@@ -67,6 +67,8 @@ export interface KVDevGetResult {
    * write that sets no TTL removes the expiry.
    */
   expiry?: "unknown"
+  /** When the key expires, as an ISO time. `null` when it does not expire. Absent when the driver cannot report it. */
+  expiresAt?: string | null
   /** With `preview`: the value was cut at 256 KiB. */
   truncated?: true
   key: string
@@ -213,13 +215,13 @@ async function runOperation(operation: KVDevOperation, input: KVOperationInput, 
       const page = unwrap(await selected.storage.list(listOptions))
       const result: KVDevListResult = {
         driver: selected.driver,
-        keys: page.keys,
+        keys: page.items.map(item => item.key),
         limit,
         prefix: input.prefix ?? "",
         store: selected.name,
         stores: stores.map(store => store.name),
       }
-      if (page.cursor) result.cursor = page.cursor
+      if (page.cursor !== null) result.cursor = page.cursor
       return result
     }
     case "get": {
@@ -227,7 +229,11 @@ async function runOperation(operation: KVDevOperation, input: KVOperationInput, 
       const value = unwrap(await selected.storage.get(key))
       const found = value !== null || unwrap(await selected.storage.has(key))
       const result: KVDevGetResult = { found, key, store: selected.name }
-      if (found) result.expiry = "unknown"
+      if (found && selected.storage.capabilities.readExpiry) {
+        const [, expiry] = await selected.storage.ttl(key)
+        if (expiry) result.expiresAt = expiry.expiresAt?.toISOString() ?? null
+      }
+      else if (found) result.expiry = "unknown"
       if (!found) return result
       if (input.preview) return { ...result, ...previewKVValue(value) } satisfies KVDevGetResult
       const inspected = inspectKVValue(value)
@@ -246,7 +252,7 @@ async function runOperation(operation: KVDevOperation, input: KVOperationInput, 
       if (selected.driver === "upstash" && input.ttl !== undefined && input.ttl < 1) throw kvErrorDiagnostics.KV_INVALID_INPUT({ problem: "ttl" })
       const existed = unwrap(await selected.storage.has(key))
       const ttl = input.ttl === undefined ? undefined : selected.driver === "cloudflare" ? Math.max(60, Math.ceil(input.ttl)) : selected.driver === "upstash" ? Math.ceil(input.ttl) : input.ttl
-      unwrap(await selected.storage.set(key, input.value, ttl === undefined ? undefined : { ttl }))
+      unwrap(await selected.storage.set(key, input.value, ttl === undefined ? undefined : { ttl: `${ttl}s` }))
       const notice = input.ttl ? ttlNotice(selected.driver, input.ttl) : undefined
       const result: KVDevSetResult = {
         created: !existed,

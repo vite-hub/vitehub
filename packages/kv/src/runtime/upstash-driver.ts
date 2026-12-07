@@ -6,7 +6,7 @@ import type { ResolvedUpstashKVStoreConfig } from "../types.ts"
 import type { KVRuntimeDriver } from "./driver.ts"
 import { kvErrorDiagnostics } from "../error-diagnostics.ts"
 import { chunks } from "./batch.ts"
-import { createPortableRedisKeyLister, escapeRedisGlob, redisDeleteIfEqualsScript, redisIncrementResult, redisIncrementScript, redisTTLSeconds } from "./redis-shared.ts"
+import { createPortableRedisKeyLister, escapeRedisGlob, redisDeleteIfEqualsScript, redisExpiry, redisIncrementResult, redisIncrementScript, redisTTLSeconds } from "./redis-shared.ts"
 
 interface UpstashClient {
   del: (...keys: string[]) => Promise<number>
@@ -14,6 +14,7 @@ interface UpstashClient {
   // doctor-disable-next-line typescript/evidence/no-caller-chosen-result-type -- This models the caller-typed Upstash read command used by the unstorage adapter.
   getdel: <T = unknown>(key: string) => Promise<T | null>
   mget: (...keys: string[]) => Promise<(string | null)[]>
+  pttl: (key: string) => Promise<number>
   scan: (cursor: string, options: { count: number; match: string }) => Promise<[number | string, string[]]>
   set: (key: string, value: string, options?: { ex?: number; nx?: true }) => Promise<"OK" | null>
 }
@@ -49,6 +50,7 @@ export default function createUpstashKVDriver(options: ResolvedUpstashKVStoreCon
     } while (cursor !== "0")
     for (const batch of chunks(keys, keyBatchSize)) await (await client()).del(...batch)
   }
+  driver.expiryItem = async key => redisExpiry(await (await client()).pttl(prefixed(key)))
   driver.getAndDeleteItem = async key => (await client()).getdel(prefixed(key))
   driver.incrementItem = async (key, ttl, by = 1) => redisIncrementResult(await (await client()).eval(redisIncrementScript, [prefixed(key)], [String(by), ttl === undefined ? "" : String(redisTTLSeconds(ttl))]))
   driver.deleteIfEqualsItem = async (key, expected) => Number(await (await client()).eval(redisDeleteIfEqualsScript, [prefixed(key)], [expected])) === 1

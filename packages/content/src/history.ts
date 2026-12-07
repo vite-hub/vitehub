@@ -1,7 +1,7 @@
 import { parserHash } from "./commit-cache.ts"
 import { warnDiagnostic } from "./diagnostic-log.ts"
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
-import { contentKV } from "./kv.ts"
+import { contentKV, readContentKV } from "./kv.ts"
 
 import type { GitHubFileCommit } from "@vite-hub/source"
 import type { LeaseStore } from "@vite-hub/runtime"
@@ -132,7 +132,7 @@ export function createContentHistory(runtime: ContentHistoryRuntime): ContentHis
     pending = (async () => {
       const kv = contentKV()
       if (!kv) return await load()
-      const [error, stored] = await kv.get<CommitPage>(cacheKey).catch((cause: unknown) => [cause, undefined] as const)
+      const [error, stored] = await readContentKV<CommitPage>(kv, cacheKey).catch((cause: unknown) => [cause, undefined] as const)
       if (!error && stored) return stored
       const loaded = await load()
       await kv.set(cacheKey, loaded).catch(() => undefined)
@@ -210,7 +210,7 @@ export function createContentHistory(runtime: ContentHistoryRuntime): ContentHis
   async function readSet(key: string): Promise<SourceDates | undefined> {
     const kv = contentKV()
     if (!kv) return
-    const [error, stored] = await kv.get<SourceDates>(key).catch((cause: unknown) => [cause, undefined] as const)
+    const [error, stored] = await readContentKV<SourceDates>(kv, key).catch((cause: unknown) => [cause, undefined] as const)
     return !error && stored && stored.sha && stored.dates ? stored : undefined
   }
 

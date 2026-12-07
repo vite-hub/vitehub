@@ -225,7 +225,7 @@ function checkTraversal(traversal: Traversal): void {
 
 async function acquireLock(storage: RuntimeStorage, ttl: number, capabilities = fsLiteCapabilities) {
   const started = performance.now()
-  const [error, acquisition] = await createKVLock("default", () => capabilities, async () => storage, lockKey, { ttl }).acquire()
+  const [error, acquisition] = await createKVLock("default", () => capabilities, async () => storage, lockKey, { ttl: `${ttl}s` }).acquire()
   return { acquisition, error, slow: performance.now() - started >= ttl * 1000 }
 }
 

@@ -2,7 +2,7 @@ import type { Driver, TransactionOptions } from "unstorage"
 
 import type { KVCapabilities } from "../capabilities.ts"
 import { kvDriverCapabilities } from "../driver-capabilities.ts"
-import type { KVDriver, KVPageOptions, KVListPage, ResolvedKVModuleOptions, ResolvedKVStoreConfig } from "../types.ts"
+import type { KVDriver, KVPageOptions, KVDriverPage, ResolvedKVModuleOptions, ResolvedKVStoreConfig } from "../types.ts"
 import type { KVDatabases } from "./database.ts"
 import { resolveRuntimeKVOptions } from "./upstash.ts"
 import { kvErrorDiagnostics } from "../error-diagnostics.ts"
@@ -12,19 +12,22 @@ export type KVRuntimeDriver = Driver & Record<string, unknown> & {
   validateBatch?: (items: Parameters<NonNullable<Driver["setItems"]>>[0], removals: string[], options?: TransactionOptions) => void | Promise<void>
   /** Deletes the key when it holds the serialized `expected` value. Resolves `true` when this call deleted it. */
   deleteIfEqualsItem?: (key: string, expected: string) => Promise<boolean>
+  /** The expiry of the key in milliseconds since the epoch, `null` when it does not expire, `undefined` when it is missing. */
+  expiryItem?: (key: string) => Promise<number | null | undefined>
   getAndDeleteItem?: (key: string) => Promise<string | null>
   incrementItem?: (key: string, ttl: number | undefined, by?: number) => Promise<number>
-  listKeys: (options: KVPageOptions) => Promise<KVListPage>
+  listKeys: (options: KVPageOptions) => Promise<KVDriverPage>
   /** Writes the serialized value only when the key is missing. Resolves `true` when this call wrote it. */
   setIfAbsentItem?: (key: string, value: string, ttl?: number) => Promise<boolean>
 }
 
-const atomicOperations = ["deleteIfEquals", "getAndDelete", "increment", "setIfAbsent"] as const satisfies readonly (keyof KVCapabilities)[]
+const atomicOperations = ["deleteIfEquals", "getAndDelete", "increment", "readExpiry", "setIfAbsent"] as const satisfies readonly (keyof KVCapabilities)[]
 
 const atomicDriverMethods = {
   deleteIfEquals: "deleteIfEqualsItem",
   getAndDelete: "getAndDeleteItem",
   increment: "incrementItem",
+  readExpiry: "expiryItem",
   setIfAbsent: "setIfAbsentItem",
 } as const satisfies Record<typeof atomicOperations[number], keyof KVRuntimeDriver>
 
@@ -133,6 +136,7 @@ export function createLazyKVRuntimeDriver(config: ResolvedKVModuleOptions, loadD
     validateBatch: optionalMethods.has("validateBatch") ? async (items, removals, options) => (await resolve()).validateBatch!(items, removals, options) : undefined,
     deleteIfEqualsItem: optionalMethods.has("deleteIfEqualsItem") ? async (key, expected) => (await resolve()).deleteIfEqualsItem!(key, expected) : undefined,
     getAndDeleteItem: optionalMethods.has("getAndDeleteItem") ? async key => (await resolve()).getAndDeleteItem!(key) : undefined,
+    expiryItem: optionalMethods.has("expiryItem") ? async key => (await resolve()).expiryItem!(key) : undefined,
     incrementItem: optionalMethods.has("incrementItem") ? async (key, ttl, by) => (await resolve()).incrementItem!(key, ttl, by) : undefined,
     setIfAbsentItem: optionalMethods.has("setIfAbsentItem") ? async (key, value, ttl) => (await resolve()).setIfAbsentItem!(key, value, ttl) : undefined,
   }

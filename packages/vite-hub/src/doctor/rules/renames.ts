@@ -109,7 +109,7 @@ function resultRowOf(r: Resolver, init: unknown): RenamedResultField[] {
   const callee = unwrap(call.callee)
   if (!isNodeType(callee, "MemberExpression") || callee.computed === true || !isIdentifier(callee.property)) return []
   const method = callee.property.name
-  const entry = r.callee(callee.object)
+  const entry = isNodeType(unwrap(callee.object), "CallExpression") ? r.callee(callee.object) : r.reference(callee.object)
   if (!entry || entry.path.length > 0) return []
   return resultFieldRows.filter(row => row.module === entry.module && row.use === entry.name && row.calls.includes(method))
 }

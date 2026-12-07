@@ -18,5 +18,6 @@ export function kvStoreWithMode(storage: KVStorage, options: KVStoreOptions | un
     getMany: storage.getMany,
     has: storage.has,
     list: storage.list,
+    ttl: storage.ttl,
   }
 }

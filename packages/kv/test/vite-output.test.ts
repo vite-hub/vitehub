@@ -326,7 +326,7 @@ describe("KV Vite output", () => {
       assert.deepEqual(await kv.get('drafts:1'), [undefined, true])
       assert.deepEqual(await kv.get('drafts-old:1'), [undefined, true])
       assert.deepEqual(await kv.clear({ prefix: 'drafts:' }), [undefined, undefined])
-      assert.deepEqual(await kv.list(), [undefined, { keys: ['drafts-old:1'] }])
+      assert.deepEqual(await kv.list(), [undefined, { items: [{ key: 'drafts-old:1' }], cursor: null }])
     `], { cwd: rootDir })
   })
 
@@ -549,7 +549,7 @@ describe("KV Vite output", () => {
       reader: object
       writer: object
     }
-    expect(Object.keys(worker.reader).sort()).toEqual(["capabilities", "get", "getMany", "has", "list"])
+    expect(Object.keys(worker.reader).sort()).toEqual(["capabilities", "get", "getMany", "has", "list", "ttl"])
     expect("set" in worker.writer).toBe(true)
     for (const mode of ["readonly", null]) {
       expect(() => worker.badMode(mode)).toThrow(expect.objectContaining({ code: "KV_INVALID_STORE_MODE" }))

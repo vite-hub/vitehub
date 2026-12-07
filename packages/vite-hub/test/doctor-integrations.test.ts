@@ -514,6 +514,25 @@ describe("vitehub/no-removed-apis", () => {
     expect(text).toContain("Write `\\\"30s\\\"` instead of `30`")
   })
 
+  it("reports the KV set durations, the list keys field, and the removed get types", async () => {
+    const files = {
+      "server/api/a.ts": lines(
+        "import { kv } from \"vite-hub/kv\"",
+        "export const save = () => kv.set(\"a\", 1, { ttl: 60 })",
+        "export const many = () => kv.setMany([{ key: \"a\", value: 1 }], { ttl: 60 })",
+        "export const fine = () => kv.set(\"a\", 1, { ttl: \"1m\" })",
+        "export const keys = async () => {",
+        "  const [error, page] = await kv.list({ prefix: \"a\" })",
+        "  return page?.keys",
+        "}",
+      ),
+    }
+    expect(await codes(noRemovedApis, files)).toEqual(Array(3).fill("VHUB0033"))
+    const text = JSON.stringify((await runRuleFixture({ rule: noRemovedApis, framework: "vite", files })).diagnostics)
+    expect(text).toContain("Write `\\\"1m\\\"` instead of `60`")
+    expect(text).toContain("items")
+  })
+
   it("reports renamed result fields of the Workflow rename table", async () => {
     const files = {
       "server/api/runs.ts": lines(

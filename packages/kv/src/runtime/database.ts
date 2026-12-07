@@ -1,6 +1,6 @@
 import { logFailure } from "@vite-hub/internal/runtime/request-log"
 
-import type { KVPageOptions, KVListPage, ResolvedDatabaseKVStoreConfig } from "../types.ts"
+import type { KVDriverPage, KVItemDetails, KVMetadata, KVPageOptions, ResolvedDatabaseKVStoreConfig } from "../types.ts"
 import type { KVRuntimeDriver } from "./driver.ts"
 import { kvErrorDiagnostics } from "../error-diagnostics.ts"
 import { chunks } from "./batch.ts"
@@ -124,6 +124,16 @@ function ttlMilliseconds(ttl: number): number {
   return ms
 }
 
+function decodeMetadata(text: string): KVMetadata | undefined {
+  try {
+    const value: unknown = JSON.parse(text)
+    return typeof value === "object" && value !== null && !Array.isArray(value) ? Object.fromEntries(Object.entries(value)) : undefined
+  }
+  catch {
+    return undefined
+  }
+}
+
 function decodeCursor(cursor: string | undefined): string | undefined {
   if (!cursor) return undefined
   try {
@@ -151,18 +161,21 @@ export default function createDatabaseKVDriver(options: ResolvedDatabaseKVStoreC
   async function ready(): Promise<KVSqlClient> {
     pending ??= (async () => {
       const client = await connect()
-      const columns = `(namespace text not null, "key" text not null, value text not null, expires_at bigint, primary key (namespace, "key"))`
+      const columns = `(namespace text not null, "key" text not null, value text not null, expires_at bigint, metadata text, primary key (namespace, "key"))`
       const index = `create index if not exists ${table}_expires_at on ${table} (expires_at)`
       try {
-        await client.query(`select 1 from ${table} limit 0`, [])
+        await client.query(`select metadata from ${table} limit 0`, [])
         return client
       }
       catch {}
       if (client.dialect === "postgresql") {
-        await client.query(`do $$ begin perform pg_advisory_xact_lock(hashtext('${table}')); create table if not exists ${table} ${columns}; ${index}; end $$`, [])
+        await client.query(`do $$ begin perform pg_advisory_xact_lock(hashtext('${table}')); create table if not exists ${table} ${columns}; alter table ${table} add column if not exists metadata text; ${index}; end $$`, [])
       }
       else {
         await client.query(`create table if not exists ${table} ${columns}`, [])
+        await client.query(`select metadata from ${table} limit 0`, []).catch(async () => {
+          await client.query(`alter table ${table} add column metadata text`, []).catch(() => client.query(`select metadata from ${table} limit 0`, []))
+        })
         await client.query(index, [])
       }
       return client
@@ -222,19 +235,20 @@ export default function createDatabaseKVDriver(options: ResolvedDatabaseKVStoreC
     return rows.map(row => String(row.key))
   }
 
-  async function upsert(items: readonly { key: string, value: string }[], setOptions: { ttl?: unknown } | undefined): Promise<void> {
+  async function upsert(items: readonly { key: string, value: string }[], setOptions: { ttl?: unknown, metadata?: unknown } | undefined): Promise<void> {
     void sweep()
     const ttl = setOptions?.ttl
     if (ttl !== undefined && ttl !== null && ttl !== 0 && typeof ttl !== "number") throw kvErrorDiagnostics.KV_INVALID_TTL()
     const ms = typeof ttl === "number" && ttl !== 0 ? ttlMilliseconds(ttl) : undefined
-    const row = `(?, ?, ?, ${ms === undefined ? "null" : "{now} + cast(? as bigint)"})`
+    const metadata = setOptions?.metadata === undefined ? null : JSON.stringify(setOptions.metadata)
+    const row = `(?, ?, ?, ${ms === undefined ? "null" : "{now} + cast(? as bigint)"}, ?)`
     const { maxParams } = await ready()
-    const perRow = ms === undefined ? 3 : 4
+    const perRow = ms === undefined ? 4 : 5
     for (const batch of chunks(items, maxParams === undefined ? batchRows : Math.floor(maxParams / perRow))) {
       await query(
-        `insert into ${table} (namespace, "key", value, expires_at) values ${batch.map(() => row).join(", ")}
-         on conflict (namespace, "key") do update set value = excluded.value, expires_at = excluded.expires_at`,
-        batch.flatMap(item => ms === undefined ? [namespace, item.key, item.value] : [namespace, item.key, item.value, ms]),
+        `insert into ${table} (namespace, "key", value, expires_at, metadata) values ${batch.map(() => row).join(", ")}
+         on conflict (namespace, "key") do update set value = excluded.value, expires_at = excluded.expires_at, metadata = excluded.metadata`,
+        batch.flatMap(item => ms === undefined ? [namespace, item.key, item.value, metadata] : [namespace, item.key, item.value, ms, metadata]),
       )
     }
   }
@@ -261,8 +275,13 @@ export default function createDatabaseKVDriver(options: ResolvedDatabaseKVStoreC
       }
       return items.map(item => ({ key: item.key, value: values.get(item.key) ?? null }))
     },
-    setItem: (key, value, setOptions?: { ttl?: unknown }) => upsert([{ key, value }], setOptions),
-    setItems: (items, setOptions?: { ttl?: unknown }) => upsert(items, setOptions),
+    setItem: (key, value, setOptions?: { ttl?: unknown, metadata?: unknown }) => upsert([{ key, value }], setOptions),
+    setItems: (items, setOptions?: { ttl?: unknown, metadata?: unknown }) => upsert(items, setOptions),
+    async expiryItem(key) {
+      const [row] = await query(`select expires_at from ${table} where namespace = ? and "key" = ? and ${live}`, [namespace, key])
+      if (!row) return undefined
+      return row.expires_at === null || row.expires_at === undefined ? null : Number(row.expires_at)
+    },
     async removeItem(key) {
       await query(`delete from ${table} where namespace = ? and "key" = ?`, [namespace, key])
     },
@@ -271,23 +290,33 @@ export default function createDatabaseKVDriver(options: ResolvedDatabaseKVStoreC
       const [filter, params] = prefixFilter(base)
       await query(`delete from ${table} where namespace = ?${filter}`, [namespace, ...params])
     },
-    async listKeys({ cursor, limit, prefix }: KVPageOptions): Promise<KVListPage> {
+    async listKeys({ cursor, limit, prefix }: KVPageOptions): Promise<KVDriverPage> {
       const after = decodeCursor(cursor)
       const [filter, params] = prefixFilter(prefix)
       const rows = await query(
-        `select "key" from ${table} where namespace = ? and ${live}${filter}${after === undefined ? "" : ` and "key" > ?`} order by "key" limit ?`,
+        `select "key", expires_at, metadata from ${table} where namespace = ? and ${live}${filter}${after === undefined ? "" : ` and "key" > ?`} order by "key" limit ?`,
         [namespace, ...params, ...after === undefined ? [] : [after], limit + 1],
       )
-      const page = rows.slice(0, limit).map(row => String(row.key))
-      if (rows.length <= limit) return { keys: page }
-      return { keys: page, cursor: encodeURIComponent(JSON.stringify({ after: page.at(-1) })) }
+      const pageRows = rows.slice(0, limit)
+      const page = pageRows.map(row => String(row.key))
+      const details = new Map<string, KVItemDetails>()
+      for (const row of pageRows) {
+        const detail: KVItemDetails = {}
+        if (row.expires_at !== null && row.expires_at !== undefined) detail.expiresAt = Number(row.expires_at)
+        const metadata = typeof row.metadata === "string" ? decodeMetadata(row.metadata) : undefined
+        if (metadata) detail.metadata = metadata
+        if (detail.expiresAt !== undefined || detail.metadata !== undefined) details.set(String(row.key), detail)
+      }
+      const found = details.size === 0 ? { keys: page } : { keys: page, details }
+      if (rows.length <= limit) return found
+      return { ...found, cursor: encodeURIComponent(JSON.stringify({ after: page.at(-1) })) }
     },
     async setIfAbsentItem(key, value, ttl) {
       void sweep()
       const ms = ttl === undefined ? undefined : ttlMilliseconds(ttl)
       const rows = await query(
         `insert into ${table} (namespace, "key", value, expires_at) values (?, ?, ?, ${ms === undefined ? "null" : "{now} + cast(? as bigint)"})
-         on conflict (namespace, "key") do update set value = excluded.value, expires_at = excluded.expires_at
+         on conflict (namespace, "key") do update set value = excluded.value, expires_at = excluded.expires_at, metadata = null
          where ${table}.expires_at is not null and ${table}.expires_at <= {now}
          returning "key"`,
         ms === undefined ? [namespace, key, value] : [namespace, key, value, ms],
@@ -314,7 +343,8 @@ export default function createDatabaseKVDriver(options: ResolvedDatabaseKVStoreC
         `insert into ${table} (namespace, "key", value, expires_at) values (?, ?, ?, ${ms === undefined ? "null" : "{now} + cast(? as bigint)"})
          on conflict (namespace, "key") do update set
            value = case when ${expired} then cast(? as text) else cast(${counter} + cast(? as bigint) as text) end,
-           expires_at = case when ${expired} then excluded.expires_at else ${table}.expires_at end
+           expires_at = case when ${expired} then excluded.expires_at else ${table}.expires_at end,
+           metadata = case when ${expired} then null else ${table}.metadata end
          where (${expired}) or ${counter} + cast(? as bigint) between -9007199254740991 and 9007199254740991
          returning value`,
         [namespace, key, step, ...ms === undefined ? [] : [ms], step, step, step],

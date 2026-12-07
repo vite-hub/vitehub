@@ -467,7 +467,7 @@ describe("database sweep", () => {
         insert into ${kvTable} (namespace, "key", value, expires_at) select ?, cast(n as text), '0', 0 from counters`,
       args: [config.namespace],
     })
-    await client.execute({ sql: `insert into ${kvTable} values (?, 'foreign', '0', 0)`, args: [`${config.namespace}-other`] })
+    await client.execute({ sql: `insert into ${kvTable} (namespace, "key", value, expires_at) values (?, 'foreign', '0', 0)`, args: [`${config.namespace}-other`] })
     const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 61_000)
     try {
       for (const remaining of [1501, 501, 1]) {

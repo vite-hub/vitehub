@@ -261,7 +261,7 @@ describe("kv runtime", () => {
     upstashEval = vi.fn(async () => 2)
     const { kv } = await import("../src/runtime/storage.ts")
 
-    expect(expectKVSuccess(await kv.getAndDelete<{ singleUse: boolean }>("verification"))).toEqual({ singleUse: true })
+    expect(expectKVSuccess(await kv.getAndDelete("verification"))).toEqual({ singleUse: true })
     expect(expectKVSuccess(await kv.increment("attempts", { ttl: "1m" }))).toBe(2)
     expect(upstashGetdel).toHaveBeenCalledWith("verification")
     expect(upstashEval).toHaveBeenCalledWith("attempts", 60)
@@ -292,7 +292,7 @@ describe("kv runtime", () => {
     upstashSetIfAbsent = vi.fn(async () => true)
     const { kv } = await import("../src/runtime/storage.ts")
 
-    expect(expectKVSuccess(await kv.setIfAbsent("uploads/ticket", { user: "a" }, { ttl: 60 }))).toBe(true)
+    expect(expectKVSuccess(await kv.setIfAbsent("uploads/ticket", { user: "a" }, { ttl: "60s" }))).toBe(true)
     expect(upstashSetIfAbsent).toHaveBeenCalledWith("uploads:ticket", "{\"user\":\"a\"}", 60)
     upstashSetIfAbsent.mockResolvedValueOnce(false)
     expect(expectKVSuccess(await kv.setIfAbsent("uploads/ticket", 1))).toBe(false)
@@ -300,7 +300,7 @@ describe("kv runtime", () => {
     expectKVSuccess(await kv.setIfAbsent("uploads/ticket", 1, { ttl: "2m" }))
     expect(upstashSetIfAbsent).toHaveBeenLastCalledWith("uploads:ticket", "1", 120)
 
-    expect((await kv.setIfAbsent("uploads/ticket", 1, { ttl: 0 }))[0]).toMatchObject({ code: "KV_INVALID_TTL" })
+    expect((await kv.setIfAbsent("uploads/ticket", 1, { ttl: "0s" }))[0]).toMatchObject({ code: "KV_INVALID_TTL" })
     expect(upstashSetIfAbsent).toHaveBeenCalledTimes(3)
   })
 
@@ -341,13 +341,13 @@ describe("kv runtime", () => {
     process.env.KV_REST_API_TOKEN = "upstash-token"
     const { kv } = await import("../src/runtime/storage.ts")
 
-    expectKVSuccess(await kv.set("session", "value", { ttl: 60 }))
+    expectKVSuccess(await kv.set("session", "value", { ttl: "60s" }))
     expectKVSuccess(await kv.set("session", "value", { ttl: "1h" }))
     for (const ttl of [0, -1, Number.NaN, "0s", "60", "soon"]) expect((await kv.set("session", "value", { ttl: ttl as never }))[0]).toMatchObject({ code: "KV_INVALID_TTL" })
-    const cloudflareOptions = { expirationTtl: 60 } as { ttl?: number }
+    const cloudflareOptions = { expirationTtl: 60 } as never
     expect((await kv.set("session", "value", cloudflareOptions))[0]).toMatchObject({
       code: "KV_INVALID_OPTION",
-      why: "kv.set() does not accept the option `expirationTtl`. It accepts only `ttl`.",
+      why: expect.stringContaining("the option `expirationTtl`"),
     })
     expect((await kv.setIfAbsent("claim", "value", cloudflareOptions))[0]).toMatchObject({ code: "KV_INVALID_OPTION" })
   })
@@ -546,7 +546,7 @@ describe("kv runtime", () => {
     for (const key of ["", ":", "/", "a/../b", "./a"]) {
       const [error] = await kv.set(key, "empty key")
       expect(error).toMatchObject({ code: "KV_INVALID_KEY", message: expect.stringContaining(JSON.stringify(key)), fix: expect.stringContaining("users:alice") })
-      for (const [keyError] of [await kv.get(key), await kv.has(key), await kv.delete(key), await kv.getMany(["ok", key]), await kv.setMany([{ key, value: 1 }]), await kv.setIfAbsent(key, 1), await kv.increment(key, { ttl: "1m" }), await kv.getAndDelete(key), await kv.deleteIfEquals(key, 1), await kv.lock(key, { ttl: 60 }).acquire()]) {
+      for (const [keyError] of [await kv.get(key), await kv.has(key), await kv.delete(key), await kv.getMany(["ok", key]), await kv.setMany([{ key, value: 1 }]), await kv.setIfAbsent(key, 1), await kv.increment(key, { ttl: "1m" }), await kv.getAndDelete(key), await kv.deleteIfEquals(key, 1), await kv.lock(key, { ttl: "60s" }).acquire()]) {
         expect(keyError).toMatchObject({ code: "KV_INVALID_KEY" })
       }
     }

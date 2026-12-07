@@ -57,6 +57,8 @@ export function defineKVConformance(host: KVConformanceHost): void {
         getAndDelete: () => kv.getAndDelete("flag:get-and-delete"),
         increment: () => kv.increment("flag:increment", { ttl: "1m" }),
         lock: () => kv.lock("flag:lock", { ttl: "1m" }).run(() => "done"),
+        metadata: () => kv.set("flag:metadata", "a", { metadata: { n: 1 } }),
+        readExpiry: () => kv.ttl("flag:read-expiry"),
         setIfAbsent: () => kv.setIfAbsent("flag:set-if-absent", "a"),
       },
       primitive: "KV",
@@ -88,9 +90,9 @@ export function defineKVConformance(host: KVConformanceHost): void {
       for (let page = 0; page < 10_000; page++) {
         const [error, result] = await kv.list({ cursor, limit: 3, prefix: "page:" })
         expect(error).toBeUndefined()
-        expect(result?.keys.length).toBeLessThanOrEqual(3)
-        seen.push(...result?.keys ?? [])
-        cursor = result?.cursor
+        expect(result?.items.length).toBeLessThanOrEqual(3)
+        seen.push(...result?.items.map(item => item.key) ?? [])
+        cursor = result?.cursor ?? undefined
         if (!cursor) break
       }
       expect(cursor).toBeUndefined()
@@ -117,12 +119,84 @@ export function defineKVConformance(host: KVConformanceHost): void {
 
     it.runIf(host.expiry !== undefined)("expires a key after its ttl", async () => {
       const ttl = host.expiry ?? 1
-      await kv.set("ttl:short", "a", { ttl })
+      await kv.set("ttl:short", "a", { ttl: `${ttl}s` })
       await kv.set("ttl:long", "b", { ttl: "1h" })
       expect(await kv.get("ttl:short")).toEqual([undefined, "a"])
       await new Promise(resolve => setTimeout(resolve, ttl * 1000 + 1500))
       expect(await kv.get("ttl:short")).toEqual([undefined, null])
       expect(await kv.get("ttl:long")).toEqual([undefined, "b"])
+    })
+
+    it("lists a page of items and follows the cursor to null", async () => {
+      await kv.setMany(Array.from({ length: 5 }, (_, index) => ({ key: `items:${index}`, value: index })))
+      const [error, first] = await kv.list({ limit: 2, prefix: "items:" })
+      expect(error).toBeUndefined()
+      expect(first?.items).toHaveLength(2)
+      expect(first?.items.every(item => item.value === undefined)).toBe(true)
+      const [, all] = await kv.list({ prefix: "items:" })
+      expect(all?.items.map(item => item.key).sort()).toEqual(["items:0", "items:1", "items:2", "items:3", "items:4"])
+      expect(all?.cursor).toBeNull()
+    })
+
+    it("lists the values with list({ values })", async () => {
+      await kv.setMany([{ key: "vals:a", value: "one" }, { key: "vals:b", value: "two" }])
+      const [error, page] = await kv.list({ prefix: "vals:", values: true })
+      expect(error).toBeUndefined()
+      expect(Object.fromEntries(page?.items.map(item => [item.key, item.value]) ?? [])).toEqual({ "vals:a": "one", "vals:b": "two" })
+    })
+
+    it.runIf(capabilities.metadata)("keeps metadata next to a value and drops it on a write without metadata", async () => {
+      expect(await kv.set("meta:a", "x", { metadata: { owner: "ada", n: 1 } })).toEqual([undefined, undefined])
+      expect(await kv.get("meta:a")).toEqual([undefined, "x"])
+      const [, page] = await kv.list({ prefix: "meta:" })
+      expect(page?.items).toMatchObject([{ key: "meta:a", metadata: { owner: "ada", n: 1 } }])
+      await kv.set("meta:a", "y")
+      const [, after] = await kv.list({ prefix: "meta:" })
+      expect(after?.items[0]?.metadata).toBeUndefined()
+    })
+
+    it.runIf(!capabilities.metadata)("returns KV_OPERATION_UNSUPPORTED for metadata", async () => {
+      const [error] = await kv.set("meta:a", "x", { metadata: { owner: "ada" } })
+      expect(error?.code).toBe("KV_OPERATION_UNSUPPORTED")
+    })
+
+    it.runIf(capabilities.readExpiry)("reads when a key expires with ttl()", async () => {
+      await kv.set("exp:soon", "a", { ttl: "1h" })
+      await kv.set("exp:never", "b")
+      const [error, soon] = await kv.ttl("exp:soon")
+      expect(error).toBeUndefined()
+      const remaining = (soon?.expiresAt?.getTime() ?? 0) - Date.now()
+      expect(remaining).toBeGreaterThan(3_500_000)
+      expect(remaining).toBeLessThanOrEqual(3_600_000 + 1000)
+      expect(await kv.ttl("exp:never")).toEqual([undefined, { expiresAt: null }])
+      expect(await kv.ttl("exp:missing")).toEqual([undefined, null])
+    })
+
+    it.runIf(!capabilities.readExpiry)("returns KV_OPERATION_UNSUPPORTED for ttl()", async () => {
+      expect((await kv.ttl("exp:soon"))[0]?.code).toBe("KV_OPERATION_UNSUPPORTED")
+    })
+
+    it.runIf(capabilities.readExpiry)("sets an expiry with expiresAt", async () => {
+      const at = new Date(Date.now() + 2 * 3_600_000)
+      await kv.set("exp:at", "a", { expiresAt: at })
+      const [, expiry] = await kv.ttl("exp:at")
+      expect(Math.abs((expiry?.expiresAt?.getTime() ?? 0) - at.getTime())).toBeLessThan(2000)
+    })
+
+    it("refuses a number ttl", async () => {
+      const [error] = await kv.set("ttl:number", "a", { ttl: 60 as never })
+      expect(error?.code).toBe("KV_INVALID_TTL")
+    })
+
+    it("checks a value with a schema", async () => {
+      await kv.set("schema:a", { theme: "dark" })
+      const theme = { "~standard": { validate: (value: unknown) => typeof value === "object" && value !== null && "theme" in value && typeof value.theme === "string" ? { value: { theme: value.theme } } : { issues: [{ message: "no theme" }] } } }
+      expect(await kv.get("schema:a", { schema: theme })).toEqual([undefined, { theme: "dark" }])
+      expect(await kv.get("schema:missing", { schema: theme })).toEqual([undefined, null])
+      await kv.set("schema:b", 5)
+      const [error] = await kv.get("schema:b", { schema: theme })
+      expect(error?.code).toBe("KV_INVALID_VALUE")
+      expect((await kv.getMany(["schema:a", "schema:b"], { schema: theme }))[0]?.code).toBe("KV_INVALID_VALUE")
     })
 
     it.runIf(capabilities.setIfAbsent)("gives setIfAbsent() to one of many racing calls", async () => {

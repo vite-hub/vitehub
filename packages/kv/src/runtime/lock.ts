@@ -33,10 +33,10 @@ const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
  */
 export function createKVLock(store: string, readCapabilities: () => KVCapabilities, resolveStorage: () => Promise<RuntimeStorage>, key: string, options: KVLockOptions): KVLock {
   async function acquire(): Promise<Result<KVLockAcquisition, KVLockErrorCode>> {
-    const ttl = ttlSeconds(options.ttl)
-    const wait = waitSeconds(options.wait)
     const keyError = kvInvalidKeyError([key])
     if (keyError) return [keyError, undefined]
+    const ttl = ttlSeconds(options.ttl)
+    const wait = waitSeconds(options.wait)
     if (ttl === undefined) return [kvErrorDiagnostics.KV_INVALID_TTL(), undefined]
     if (wait === undefined) return [kvErrorDiagnostics.KV_INVALID_WAIT(), undefined]
     const storage = await resolveStorage()

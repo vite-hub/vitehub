@@ -1,7 +1,15 @@
+import type { Duration } from "@vite-hub/runtime"
+
 /** The part of a ViteHub KV store that Content uses, such as `kv` from `@vite-hub/kv`. */
 export interface ContentKV {
-  get<T>(key: string): Promise<readonly [unknown, T | null | undefined]>
-  set<T>(key: string, value: T, options?: { ttl?: number }): Promise<readonly [unknown, unknown]>
+  get(key: string): Promise<readonly [unknown, unknown]>
+  set<T>(key: string, value: T, options?: { ttl?: Duration }): Promise<readonly [unknown, unknown]>
+}
+
+/** Reads a value that Content wrote under `key`, as the type it wrote. */
+export async function readContentKV<T>(store: ContentKV, key: string): Promise<readonly [unknown, T | null | undefined]> {
+  const [error, value] = await store.get(key)
+  return [error, value as T | null | undefined]
 }
 
 let installedKV: ContentKV | undefined

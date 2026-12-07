@@ -7,4 +7,10 @@ export const kvRenames: readonly RenameRow[] = [
   { kind: "number-duration", module: "kv", call: "kv.increment", argument: 1, unit: "s", wrap: "ttl" },
   { kind: "number-duration", module: "kv", call: "kv.lock", argument: 1, option: "ttl", unit: "s" },
   { kind: "number-duration", module: "kv", call: "kv.lock", argument: 1, option: "wait", unit: "s" },
+  { kind: "number-duration", module: "kv", call: "kv.set", argument: 2, option: "ttl", unit: "s" },
+  { kind: "number-duration", module: "kv", call: "kv.setMany", argument: 1, option: "ttl", unit: "s" },
+  { kind: "number-duration", module: "kv", call: "kv.setIfAbsent", argument: 2, option: "ttl", unit: "s" },
+  { kind: "renamed-result-field", module: "kv", use: "kv", calls: ["list"], from: "keys", to: "items" },
+  { kind: "removed-export", module: "kv", name: "KVGetType", fix: "Pass `{ type: \"text\" }` or `{ type: \"bytes\" }` to `kv.get()`, or `{ schema }` to check the value." },
+  { kind: "removed-export", module: "kv", name: "KVGetTypeMap", fix: "Use `KVReadType` for the read types, or `KVSchemaOutput<typeof schema>` for a schema." },
 ]
