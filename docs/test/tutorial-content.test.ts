@@ -29,29 +29,29 @@ function labels(source: string) {
 }
 
 describe("multi-file tutorial examples", () => {
-  it("shows the entrypoint and ordered Workflow steps together", async () => {
+  it("shows the Workflow file with its steps and the route that starts it", async () => {
     const source = await readFile(resolve(docsRoot, "content/docs/workflows/get-started.md"), "utf8")
     const files = labels(source)
 
     expect(files).toEqual(expect.arrayContaining([
-      "server/workflows/onboard-user/index.ts",
-      "server/workflows/onboard-user/01.create-user.ts",
-      "server/workflows/onboard-user/02.send-welcome.ts",
+      "server/workflows/onboard-user.ts",
       "server/api/onboard.post.ts",
     ]))
-    expect(source).toContain("01.create-user")
-    expect(source).toContain("02.send-welcome")
+    expect(source).toContain("step.do('create user'")
+    expect(source).toContain("step.do('send welcome'")
   })
 
-  it("distinguishes the Sandbox package from the app route and response", async () => {
+  it("checks the Sandbox tutorial routes and responses", async () => {
     const source = await readFile(resolve(docsRoot, "content/docs/sandbox/get-started.md"), "utf8")
     const files = labels(source)
 
     expect(files).toEqual(expect.arrayContaining([
-      "server/sandbox-tasks/image-optimizer/package.json",
-      "server/sandbox-tasks/image-optimizer/index.ts",
-      "server/api/image-optimizer.post.ts",
-      "output/image-optimizer.json",
+      "commands/install",
+      "server/api/node-version.get.ts",
+      "output/node-version.json",
+      "server/api/notes.post.ts",
+      "server/api/status.get.ts",
+      "output/status.json",
     ]))
   })
 

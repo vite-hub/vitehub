@@ -10,6 +10,8 @@ import { cdp } from "./controllers/cdp.ts"
 import { runBrowserAction, runBrowserContent } from "./actions.ts"
 import { attachCDPPage } from "./internal/cdp-page.ts"
 import { resolveConfiguredClient } from "./internal/configured-client.ts"
+import { assertBrowserExtensions } from "./internal/extensions.ts"
+import { isRecord } from "@vite-hub/internal/object"
 
 import type {
   BrowserAction,
@@ -20,8 +22,9 @@ import type {
   BrowserController,
   BrowserDefinition,
   BrowserDefinitionBrowser,
-  BrowserDefinitionHandler,
+  BrowserExtensions,
   BrowserPage,
+  BrowserPageOptions,
   BrowserPageSession,
   BrowserDriverOpenOptions,
   BrowserSession,
@@ -107,7 +110,11 @@ class BrowserDefinitionBrowserImpl implements BrowserDefinitionBrowser {
   private readonly sessions: Array<ManagedBrowserPageSession<PlaywrightBrowserConnection>> = []
   private ended = false
 
-  constructor(private readonly options: BrowserDefinitionRuntimeOptions) {}
+  constructor(
+    private readonly options: BrowserDefinitionRuntimeOptions,
+    private readonly pageOptions: BrowserPageOptions,
+    private readonly extensions?: BrowserExtensions,
+  ) {}
 
   async content(input: BrowserActionInput, options?: BrowserContentOptions): Promise<string> {
     const [error, content] = await runBrowserContent(input, options)
@@ -127,7 +134,8 @@ class BrowserDefinitionBrowserImpl implements BrowserDefinitionBrowser {
 
   private async openSession(options?: BrowserDriverOpenOptions): Promise<BrowserPageSession> {
     this.throwIfEnded()
-    const providerSession = await (this.options.client ?? await resolveConfiguredClient()).open(options)
+    const openOptions = this.extensions ? { extensions: this.extensions, ...options } : options
+    const providerSession = await (this.options.client ?? await resolveConfiguredClient()).open(openOptions)
     let control: BrowserControl<CDPClient> | undefined
     try {
       this.throwIfEnded()
@@ -136,7 +144,7 @@ class BrowserDefinitionBrowserImpl implements BrowserDefinitionBrowser {
         () => browserErrorDiagnostics.BROWSER_ATTACH_TIMEOUT({ timeoutMs: ATTACH_TIMEOUT_MS }),
         { timeoutMs: ATTACH_TIMEOUT_MS },
       )
-      const { page } = await attachCDPPage(control.client)
+      const { page } = await attachCDPPage(control.client, this.pageOptions)
       this.throwIfEnded()
       const session = new ManagedBrowserPageSession(providerSession, control, page)
       this.sessions.push(session)
@@ -185,10 +193,7 @@ class BrowserDefinitionBrowserImpl implements BrowserDefinitionBrowser {
 }
 
 function isBrowserDefinition(value: unknown): value is BrowserDefinition {
-  return !!value
-    && typeof value === "object"
-    && Object.hasOwn(value, "run")
-    && typeof (value as { run?: unknown }).run === "function"
+  return isRecord(value) && Object.hasOwn(value, "handler") && typeof value.handler === "function"
 }
 
 function readBrowserDefinition(name: string, loaded: unknown): BrowserDefinition {
@@ -204,13 +209,40 @@ function readBrowserDefinition(name: string, loaded: unknown): BrowserDefinition
   return definition
 }
 
-export function defineBrowser<TInput = unknown, TResult = unknown>(
-  run: BrowserDefinitionHandler<TInput, TResult>,
-): BrowserDefinition<TInput, TResult> {
-  if (typeof run !== "function") {
-    throw browserErrorDiagnostics.BROWSER_R0010({ message: "[vitehub:browser] defineBrowser() requires a Browser Definition handler." })
+const browserDefinitionKeys: ReadonlySet<string> = new Set(["extensions", "handler", "userAgent", "viewport"])
+
+function invalidDefinition(reason: string) {
+  return browserErrorDiagnostics.BROWSER_DEFINITION_INVALID({ reason })
+}
+
+function isViewportSize(value: unknown): boolean {
+  return typeof value === "number" && Number.isInteger(value) && value > 0 && value <= 10_000
+}
+
+/**
+ * Defines a Browser task from one object: `defineBrowser({ handler, viewport, userAgent, extensions })`. The handler
+ * receives `(input, { browser })`. The other options apply to each page that `browser.open()` opens.
+ */
+export function defineBrowser<TInput = unknown, TResult = unknown>(definition: BrowserDefinition<TInput, TResult>): BrowserDefinition<TInput, TResult>
+export function defineBrowser<TInput = unknown, TResult = unknown>(definition: BrowserDefinition<TInput, TResult>, ...removed: unknown[]): BrowserDefinition<TInput, TResult> {
+  if (typeof definition === "function" || removed.length) {
+    throw invalidDefinition("`defineBrowser(handler)` was removed.")
   }
-  return { run }
+  if (!isRecord(definition)) throw invalidDefinition("`defineBrowser()` expects one object with `handler`.")
+  const unknownKey = Object.keys(definition).find(key => !browserDefinitionKeys.has(key))
+  if (unknownKey) throw invalidDefinition(`\`defineBrowser()\` does not support the "${unknownKey}" option.`)
+  if (!Object.hasOwn(definition, "handler") || typeof definition.handler !== "function") {
+    throw invalidDefinition("`defineBrowser()` needs a `handler` function.")
+  }
+  const { extensions, viewport, userAgent } = definition
+  if (viewport !== undefined && !(isRecord(viewport) && isViewportSize(viewport.width) && isViewportSize(viewport.height))) {
+    throw invalidDefinition("`viewport` must have an integer `width` and `height` from 1 to 10000.")
+  }
+  if (userAgent !== undefined && (typeof userAgent !== "string" || !userAgent.trim())) {
+    throw invalidDefinition("`userAgent` must be a non-empty string.")
+  }
+  if (extensions !== undefined) assertBrowserExtensions(extensions)
+  return definition
 }
 
 export async function executeBrowserDefinition<TInput, TResult>(
@@ -218,10 +250,14 @@ export async function executeBrowserDefinition<TInput, TResult>(
   input: TInput,
   options: BrowserDefinitionRuntimeOptions = {},
 ): Promise<TResult> {
-  const browser = new BrowserDefinitionBrowserImpl(options)
+  const browser = new BrowserDefinitionBrowserImpl(
+    options,
+    { viewport: definition.viewport, userAgent: definition.userAgent },
+    definition.extensions,
+  )
   let result: TResult
   try {
-    result = await definition.run(input, { browser })
+    result = await definition.handler(input, { browser })
   }
   catch (error) {
     try {
@@ -230,7 +266,7 @@ export async function executeBrowserDefinition<TInput, TResult>(
     catch (closeError) {
       throw new AggregateError(
         [error, closeError],
-        "[vitehub:browser] Browser Definition failed and session cleanup also failed.",
+        `[vitehub:browser] Browser Definition failed and session cleanup also failed. The Definition failed with: ${error instanceof Error ? error.message : String(error)}`,
       )
     }
     throw error

@@ -1,10 +1,11 @@
+import { mountViteHubPageActions } from "@vite-hub/internal/runtime/page-actions"
 import { H3 } from "h3"
 import { expect, vi } from "vitest"
 
 import { createCommentsHandler } from "../src/runtime/handler.ts"
 import { createComments } from "./harness.ts"
 
-import type { ViteHubPageMenuItem } from "@vite-hub/internal/runtime/page-tools-loader"
+import type { ViteHubPageAction, ViteHubPageMenuItem } from "@vite-hub/internal/runtime/page-tools-loader"
 import type { CommentsHandlerOptions } from "../src/runtime/handler.ts"
 import type { DefineCommentsOptions } from "../src/types.ts"
 
@@ -36,11 +37,15 @@ export function pageTools(options: { open?: boolean, linked?: boolean } = {}) {
   bar.slot = "comments"
   pill.append(bar)
   document.documentElement.append(pill)
+  const actionsBar = document.createElement("vitehub-actions")
   const menu = document.createElement("vitehub-account")
-  const items = menu.attachShadow({ mode: "open" })
+  pill.prepend(actionsBar)
   pill.append(menu)
   let windowBody: HTMLElement | undefined
   const controller = new AbortController()
+  let actions: readonly ViteHubPageAction[] = []
+  let menuActions: readonly ViteHubPageAction[] = []
+  const pillActions = mountViteHubPageActions({ bar: actionsBar, menu, pill, storage: "vitehub-pill-layout", actions: () => [...actions, ...menuActions].map(action => ({ ...action, id: `comments.${action.id}` })), signal: controller.signal })
   const context = {
     tool: { id: "comments", label: "Comments", icon: "i-lucide-message-square-text", script: "/overlay.js" },
     bar,
@@ -50,15 +55,16 @@ export function pageTools(options: { open?: boolean, linked?: boolean } = {}) {
     exit: vi.fn(),
     onOpen: vi.fn(),
     beforeExit: vi.fn(),
+    notice: vi.fn(),
     openTool: vi.fn(async () => false),
-    menu: vi.fn((entries: readonly ViteHubPageMenuItem[]) => items.replaceChildren(...entries.map((entry) => {
-      const item = Object.assign(document.createElement("button"), { type: "button", textContent: entry.label })
-      item.setAttribute("role", "menuitem")
-      item.dataset.item = entry.id
-      if (entry.keys) item.append(Object.assign(document.createElement("kbd"), { textContent: entry.keys }))
-      item.addEventListener("click", entry.press)
-      return item
-    }))),
+    actions: vi.fn((next: readonly ViteHubPageAction[]) => {
+      actions = next
+      pillActions.update()
+    }),
+    menu: vi.fn((entries: readonly ViteHubPageMenuItem[]) => {
+      menuActions = entries.map(({ checked, ...entry }) => ({ ...entry, ...(checked === undefined ? {} : { pressed: checked }) }))
+      pillActions.update()
+    }),
     createTab: vi.fn(() => document.createElement("vitehub-tab")),
     createWindow: vi.fn(() => {
       windowBody = document.createElement("div")
@@ -83,21 +89,37 @@ export async function startOverlay(tools: ReturnType<typeof pageTools>) {
 }
 
 export function menuItem(bar: HTMLElement, label: string): HTMLButtonElement | null {
-  const items = bar.parentElement?.querySelector("vitehub-account")?.shadowRoot?.querySelectorAll<HTMLButtonElement>("[role=menuitem]") ?? []
+  const items = bar.parentElement?.querySelector("vitehub-account")?.shadowRoot?.querySelectorAll<HTMLButtonElement>("[role^=menuitem]") ?? []
   return [...items].find(item => item.textContent.startsWith(label)) ?? null
 }
 
+export function actionButton(bar: HTMLElement, id: string): HTMLButtonElement | null {
+  return bar.parentElement?.querySelector("vitehub-actions")?.shadowRoot?.querySelector<HTMLButtonElement>(`button[data-action="comments.${id}"]`) ?? null
+}
+
 export function tool(bar: HTMLElement, title: string): HTMLButtonElement | null {
-  return bar.shadowRoot?.querySelector<HTMLButtonElement>(`button[title^="${title}"]`) ?? menuItem(bar, title)
+  return bar.parentElement?.querySelector("vitehub-actions")?.shadowRoot?.querySelector<HTMLButtonElement>(`button[title^="${title}"]`)
+    ?? bar.shadowRoot?.querySelector<HTMLButtonElement>(`button[title^="${title}"]`)
+    ?? menuItem(bar, title)
+}
+
+export function barActions(bar: HTMLElement): string[] {
+  const buttons = bar.parentElement?.querySelector("vitehub-actions")?.shadowRoot?.querySelectorAll<HTMLButtonElement>("button[data-action]") ?? []
+  return [...buttons].map(button => button.getAttribute("aria-label") ?? button.textContent)
+}
+
+export function menuItems(bar: HTMLElement): string[] {
+  const items = bar.parentElement?.querySelector("vitehub-account")?.shadowRoot?.querySelectorAll<HTMLButtonElement>("[role^=menuitem]") ?? []
+  return [...items].map(item => item.textContent)
 }
 
 export function commentsButton(bar: HTMLElement): HTMLButtonElement | null {
-  return bar.shadowRoot?.querySelector<HTMLButtonElement>('button[aria-label^="Comments"]') ?? null
+  return actionButton(bar, "comments") ?? bar.shadowRoot?.querySelector<HTMLButtonElement>('button[aria-label^="Comments"]') ?? null
 }
 
 export async function openList(bar: HTMLElement) {
-  const show = bar.shadowRoot?.querySelector<HTMLButtonElement>('button[title="Show comments"]')
-  if (show) return show.click()
+  const show = actionButton(bar, "comments")
+  if (show?.title === "Show comments") return show.click()
   await vi.waitFor(() => expect(menuItem(bar, "All comments")).not.toBeNull())
   menuItem(bar, "All comments")!.click()
 }

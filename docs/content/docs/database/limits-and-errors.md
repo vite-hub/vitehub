@@ -95,7 +95,7 @@ One statement is longer than 100,000 bytes, the D1 limit. Bind values as paramet
 
 ### DATABASE_D1_TOO_MANY_PARAMETERS
 
-The query binds more than 100 parameters, the D1 limit, often from a long `inArray()` or a multi-row `insert().values()`. Split the values with [`chunkParameters()`](/docs/database/server-api#stay-under-the-bound-parameter-limit) and run one query per chunk.
+The query binds more than 100 parameters, the D1 limit, often from a long `inArray()` or a multi-row `insert().values()`. Split the values with [`chunkParameters()`](/docs/database/server-api#stay-under-the-bound-parameter-limit). Run reads as one query per chunk, and send the chunks of a write in one `db.batch()` so they commit together. ViteHub does not split a statement for you, because the parts would not be atomic.
 
 ### DATABASE_D1_VALUE_TOO_LARGE
 

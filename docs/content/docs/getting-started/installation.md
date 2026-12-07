@@ -35,6 +35,13 @@ Use these steps to add ViteHub to an app that you already have. Pick your framew
 :::tabs-item{label="Nuxt"}
 **1. Use a Nuxt app on Nitro 3.** On Nuxt 4.7, add the `nitro` package: `pnpm add nuxt@^4.7.0 nitro vue`. Nuxt 5 is only in nightly builds for now: `pnpm add nuxt@npm:nuxt-nightly@5x vue`, with pnpm 11.5 or newer.
 
+Before you run the Nuxt 4.7 install with pnpm 11 or later, set the build policy for `esbuild` in `pnpm-workspace.yaml` at the workspace root. Create the file if it does not exist. Keep any existing build decisions. If there is no decision for `esbuild`, add it under `allowBuilds` to skip its build script and prevent `ERR_PNPM_IGNORED_BUILDS`:
+
+```yaml [pnpm-workspace.yaml]
+allowBuilds:
+  esbuild: false
+```
+
 **2. Install ViteHub**, with Valibot for the route examples:
 
 ```bash pm [commands/install-nuxt]

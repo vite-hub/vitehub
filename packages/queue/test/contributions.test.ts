@@ -10,7 +10,7 @@ import { collectViteHubDefinitionInspectors, collectViteHubResourceSummaries } f
 import { normalizeQueueOptions } from "../src/config.ts"
 import { closeLocalQueues, createLocalQueueRuntimeClient, startLocalQueue } from "../src/internal/runtime/local-client.ts"
 import { setQueueRuntimeConfig, setQueueRuntimeRegistry } from "../src/internal/runtime/state.ts"
-import { dynamicQueue } from "../src/runtime/client.ts"
+import { namedQueueHandle } from "../src/runtime/client.ts"
 import { collectQueueContributions, hubQueue } from "../src/vite.ts"
 
 import type { QueueContributingPlugin, QueueContributionContext } from "../src/vite.ts"
@@ -35,7 +35,7 @@ async function createProject() {
   const module = join(packageDir, "deliver.mjs")
   await writeFile(module, [
     `import { defineQueue } from ${JSON.stringify(definitionModule)}`,
-    "export default defineQueue({ handler: async ({ payload }) => {",
+    "export default defineQueue({ run: async ({ payload }) => {",
     "  globalThis.__contributedQueueJobs.push({ at: Date.now(), payload })",
     "} })",
     "",
@@ -88,7 +88,7 @@ describe("contributed Queue Definitions", () => {
     setQueueRuntimeRegistry(generated)
     startLocalQueue(queueConfig)
 
-    const queue = dynamicQueue.use(queueName)
+    const queue = namedQueueHandle(queueName)
     const sentAt = Date.now()
     const [error, sent] = await queue.send({ id: "hook_1", revision: 1 }, { delay: "300ms" })
     expect(error).toBeUndefined()
@@ -133,7 +133,7 @@ describe("contributed Queue Definitions", () => {
 
   it("rejects a contributed name that a Queue file already uses", async () => {
     const { module, root } = await createProject()
-    await writeFile(join(root, `${queueName}.queue.ts`), "export default { handler: async () => undefined }\n")
+    await writeFile(join(root, `${queueName}.queue.ts`), "export default { run: async () => undefined }\n")
     const plugin = hubQueue()
     await expect((plugin.config as unknown as ConfigHook)({ nitro: { preset: "node-server" }, plugins: [contributor(module)], root }))
       .rejects.toMatchObject({ code: "QUEUE_DEFINITION_DUPLICATE" })

@@ -24,7 +24,7 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-const menu = vi.fn<ViteHubPageToolContext["menu"]>()
+const actions = vi.fn<ViteHubPageToolContext["actions"]>()
 
 async function open(search: string, session = denied) {
   history.replaceState(null, "", `/page${search}`)
@@ -39,7 +39,7 @@ async function open(search: string, session = denied) {
     signal: new AbortController().signal, open: true, linked: false, exit: vi.fn(),
     createWindow: () => { throw new Error("Unexpected retained window") },
     createTab: () => { throw new Error("Unexpected tab") },
-    openTool: vi.fn(async () => false), onOpen: vi.fn(), beforeExit: vi.fn(), menu,
+    openTool: vi.fn(async () => false), onOpen: vi.fn(), beforeExit: vi.fn(), actions, menu: vi.fn(), notice: vi.fn(),
   })
   const overlay = document.querySelector("vitehub-comments")!
   await vi.waitFor(() => expect(overlay.shadowRoot?.querySelector(".toast, [data-slot='comment-layer']")).toBeTruthy())
@@ -95,7 +95,7 @@ it("renders GitHub sign-out in the pill segment with no separate exit", async ()
   })
   const bar = document.querySelector<HTMLElement>("vitehub-tool")!
   expect(bar.hidden).toBe(false)
-  await vi.waitFor(() => expect(menu.mock.lastCall?.[0].map(item => item.label)).toContain("Sign out @ada"))
+  await vi.waitFor(() => expect(actions.mock.lastCall?.[0].map(item => item.label)).toContain("Sign out @ada"))
   expect(bar.shadowRoot?.querySelector('[aria-label="Sign out @ada"]')).toBeNull()
   expect(overlay.shadowRoot?.querySelector('[aria-label="Sign out @ada"]')).toBeNull()
   expect(bar.shadowRoot?.querySelector('[aria-label="Leave comment mode"]')).toBeNull()
@@ -114,7 +114,7 @@ it("waits for a press of the tool's button before it asks a visitor to sign in",
     signal: new AbortController().signal, open: false, linked: false, exit: vi.fn(),
     createWindow: () => { throw new Error("Unexpected retained window") },
     createTab: () => { throw new Error("Unexpected tab") },
-    openTool: vi.fn(async () => false), onOpen: vi.fn(), beforeExit: vi.fn(), menu: vi.fn(),
+    openTool: vi.fn(async () => false), onOpen: vi.fn(), beforeExit: vi.fn(), actions: vi.fn(), menu: vi.fn(), notice: vi.fn(),
   })
   const overlay = document.querySelector("vitehub-comments")!
   const launch = () => bar.shadowRoot?.querySelector<HTMLButtonElement>("button:not([aria-busy])")

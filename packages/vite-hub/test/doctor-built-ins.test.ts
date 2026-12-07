@@ -1,9 +1,10 @@
 import { relative } from "node:path"
 
 import { describe, expect, it, vi } from "vitest"
-import { runRuleFixture } from "vite-doctor/testkit"
+import { runProjectFixture, runRuleFixture } from "vite-doctor/testkit"
 import type { DoctorRule } from "vite-doctor/extension"
 
+import vitehubDoctorExtension from "../src/doctor.ts"
 import { noOwnedTableWrites, preferBuiltInCommands, preferBuiltIns } from "../src/doctor/rules/built-ins.ts"
 import { doctorTestTimeout, projectCodes } from "./doctor-helpers.ts"
 
@@ -77,6 +78,15 @@ describe("vitehub/prefer-built-ins", () => {
     expect(await codes(preferBuiltIns, {
       ...files,
       "vite.config.ts": 'import { vitehub } from "vite-hub"\nexport default { plugins: [vitehub({ database: true })] }',
+    })).not.toEqual([])
+    expect(await codes(preferBuiltIns, {
+      ...files,
+      "nuxt.config.ts": 'export default { vitehub: { database: false }, modules: [["vite-hub/nuxt", { database: true }]] }',
+    })).not.toEqual([])
+    expect(await codes(preferBuiltIns, {
+      ...files,
+      "vite.config.ts": 'export default { root: "app" }',
+      "app/vitehub.config.ts": "export default { database: true }",
     })).not.toEqual([])
   })
 
@@ -168,6 +178,59 @@ describe("vitehub/prefer-built-ins", () => {
       "test/proxy.test.ts": "export const headers = { \"x-auth-request-access-token\": \"token\" }\n",
       "server/utils/access.ts": "const header = \"cf-access-jwt-assertion\"\nimport { forwardAuth } from \"vite-hub/auth/forward\"\nexport const access = forwardAuth({ header, verify: async ({ value }) => ({ id: value, email: value }) })\n",
     })).toEqual([])
+  })
+
+  describe("evlog/better-auth", () => {
+    const authDefinition = "import { defineAuth } from \"vite-hub/auth\"\nexport default defineAuth({})\n"
+    const project = async (files: Record<string, string>, framework: "vite" | "nuxt" = "vite") => {
+      const result = await runProjectFixture({ framework, files, dependencies: { "vite-hub": "*" }, extensions: [vitehubDoctorExtension], run: { rules: preferBuiltIns.meta.id } })
+      return result.diagnostics.filter(diagnostic => diagnostic.code.startsWith("VHUB"))
+    }
+    const identify = lines("import { identifyUser } from \"evlog/better-auth\"", "export const identify = identifyUser")
+
+    it("reports a value import when ViteHub Auth is enabled", async () => {
+      const [diagnostic, ...rest] = await project({ "server/auth.ts": authDefinition, "server/plugins/evlog.ts": identify })
+      expect(rest).toEqual([])
+      expect(diagnostic?.code).toBe("VHUB0037")
+      expect(diagnostic?.range?.line).toBe(1)
+      expect(diagnostic?.message).toContain("`identifyUser` uses a session the app already read")
+      expect(diagnostic?.suggestion).toContain("only if ViteHub Auth supplies all the fields and behavior the app needs")
+      expect(diagnostic?.suggestion).toContain("`userId`")
+      expect(diagnostic?.suggestion).toContain("#see-auth-outcomes-on-each-request")
+    })
+
+    it.each(["createAuthMiddleware", "createAuthIdentifier"])("reports the session lookup of %s", async (helper) => {
+      const [diagnostic] = await project({
+        "server/auth.ts": authDefinition,
+        "server/plugins/evlog.ts": lines(`import { ${helper} } from "evlog/better-auth"`, `export const identify = ${helper}`),
+      })
+      expect(diagnostic?.message).toContain(`\`${helper}\` looks up the session`)
+      expect(diagnostic?.suggestion).toContain("callbacks")
+    })
+
+    it.each(["vite", "nuxt"] as const)("accepts the import when %s explicitly disables Auth", async (framework) => {
+      const config = framework === "vite"
+        ? lines('import { vitehub as hub } from "vite-hub"', 'export default { plugins: [hub({ auth: false })] }')
+        : 'export default defineNuxtConfig({ modules: ["vite-hub/nuxt"], vitehub: { auth: false } })\n'
+      expect(await project({
+        [`${framework}.config.ts`]: config,
+        "server/auth.ts": authDefinition,
+        "server/plugins/evlog.ts": identify,
+      }, framework)).toEqual([])
+    })
+
+    it("accepts the import without ViteHub Auth", async () => {
+      expect(await project({ "server/plugins/evlog.ts": identify })).toEqual([])
+    })
+
+    it("accepts a type-only import and test files", async () => {
+      expect(await project({
+        "server/auth.ts": authDefinition,
+        "server/plugins/types.ts": "import type { identifyUser } from \"evlog/better-auth\"\nexport type Identify = typeof identifyUser\n",
+        "server/plugins/named.ts": "import { type identifyUser } from \"evlog/better-auth\"\nexport type Identify = typeof identifyUser\n",
+        "test/evlog.test.ts": identify,
+      })).toEqual([])
+    })
   })
 
   it("reports the header when the forwardAuth() import is type-only", async () => {

@@ -4,6 +4,7 @@
   },
   "codesWithoutFix": [],
   "invariants": {
+    "packages/cli/src/capabilities.ts": 1,
     "packages/cli/src/setup/init-template.ts": 1
   }
 }

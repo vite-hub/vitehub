@@ -146,11 +146,19 @@ export const databaseErrorDiagnostics = /*#__PURE__*/ defineErrors({
     },
     DATABASE_D1_TOO_MANY_PARAMETERS: {
       why: ({ count, limit }: { count: number, limit: number }) => `The query binds ${count} parameters. Cloudflare D1 accepts at most ${limit} bound parameters per query.`,
-      fix: "Split the values with `chunkParameters()` from `vite-hub/database`, and run one query for each chunk.",
+      fix: "Split the values with `chunkParameters()` from `vite-hub/database`. Run reads as one query for each chunk, and send the chunks of a write in one `db.batch()` so they commit together.",
     },
     DATABASE_D1_VALUE_TOO_LARGE: {
       why: ({ bytes, limit }: { bytes: number, limit: number }) => `A bound value is ${bytes} bytes. Cloudflare D1 accepts strings and BLOBs of at most ${limit} bytes.`,
       fix: "Store large files in Blob, and keep the Blob pathname in the row.",
+    },
+    DATABASE_TRANSACTION_ENDED: {
+      why: "The `db.transaction()` callback has already ended, so `tx.$query()` cannot run on its transaction.",
+      fix: "Await every `tx.$query()` inside the `db.transaction()` callback, and do not keep `tx` after it.",
+    },
+    DATABASE_TRANSACTION_QUERY_UNSUPPORTED: {
+      why: "The driver client of this transaction has no `query` or `unsafe` function, so `tx.$query()` cannot run on it.",
+      fix: "Use a ViteHub Postgres Database on postgres.js, node-postgres, drizzle-postgres, or PGlite.",
     },
     DATABASE_WRITE_INSIDE_TRANSACTION: {
       why: ({ file }: { file: string }) => `A write on \`db\` runs inside a transaction on the same local SQLite file (${file}). Writes to the file take turns, so it would wait for the transaction, which waits for it.`,
@@ -161,8 +169,8 @@ export const databaseErrorDiagnostics = /*#__PURE__*/ defineErrors({
     DATABASE_IDEMPOTENCY_INVALID_OPTIONS: {
       why: ({ option }: { option: "key" | "timeout" | "ttl" }) => option === "key"
         ? "`withIdempotency()` needs a key that is a non-empty string."
-        : `\`${option}\` of \`withIdempotency()\` must be a positive number of seconds.`,
-      fix: "Pass a key that names the work, such as `stripe:${event.id}`, and `ttl` and `timeout` in seconds, for example `withIdempotency(key, fn, { ttl: 86400, timeout: 60 })`.",
+        : `\`${option}\` of \`withIdempotency()\` must be a duration longer than 0.`,
+      fix: "Pass a key that names the work, such as `stripe:${event.id}`, and `ttl` and `timeout` as durations, for example `withIdempotency(key, fn, { ttl: '1d', timeout: '1m' })`.",
     },
     DATABASE_IDEMPOTENCY_IN_PROGRESS: {
       why: ({ key }: { key: string }) => `Another call with the key ${JSON.stringify(key)} is running.`,
@@ -200,7 +208,7 @@ export const databaseErrorDiagnostics = /*#__PURE__*/ defineErrors({
     },
     DATABASE_NO_D1_BINDING: {
       why: ({ database }: { database: string }) => `The database "${database}" has no Cloudflare D1 binding in this runtime.`,
-      fix: "Call `useDatabaseBinding()` where the Database runs on a D1 binding, such as a Cloudflare Worker. On other hosts and over D1 HTTP, query it with `useDatabase(name).db`.",
+      fix: "Import `useDatabaseBinding` from `vite-hub/database/cloudflare` and call it where the Database runs on a D1 binding, such as a Cloudflare Worker. On other hosts and over D1 HTTP, query it with `useDatabase(name).db`.",
     },
     DATABASE_PGLITE_NOT_INSTALLED: {
       why: ({ database, reason }: { database: string, reason: "driver" | "no-connection" }) => reason === "driver"
@@ -533,10 +541,10 @@ export const databaseErrorDiagnostics = /*#__PURE__*/ defineErrors({
     DATABASE_UNKNOWN_DRIVER: {
       why: ({ driver }: { driver: string }) => driver === "\"d1\""
         ? "`database.driver` is \"d1\". ViteHub renamed this driver to \"cloudflare\", and it does not read \"d1\"."
-        : `\`database.driver\` ${driver} is not a Database driver. The only driver of the \`database\` option is "cloudflare".`,
+        : `\`database.driver\` ${driver} is not a Database driver. The only driver of the \`database\` option is "cloudflare", unless it sets \`dialect: "postgresql"\`.`,
       fix: ({ driver }: { driver: string }) => driver === "\"d1\""
         ? "Set `database: { driver: \"cloudflare\" }`."
-        : "Set `database.driver` to \"cloudflare\" for Cloudflare D1, or remove it. On `host: \"cloudflare\"`, ViteHub uses D1 without it. Set Postgres drivers in the Database Definition.",
+        : "Set `database.driver` to \"cloudflare\" for Cloudflare D1, or remove it. On `host: \"cloudflare\"`, ViteHub uses D1 without it. Set a Postgres driver with `database: { dialect: \"postgresql\", driver }` or in the Database Definition.",
     },
     DATABASE_WRANGLER_BINDING_CONFLICT: {
       why: ({ binding, field, generated, project, scope }: { binding: string, field: string, generated: string, project: string, scope: string }) => `The D1 binding "${binding}"${scope} is declared by ViteHub and by the project's Wrangler config with a different ${field}: ${JSON.stringify(generated)} and ${JSON.stringify(project)}.`,

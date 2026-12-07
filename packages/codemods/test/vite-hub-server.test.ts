@@ -52,6 +52,32 @@ describe("vite-hub-server", () => {
     expect(await viteHubServer.detect({ cwd: await createApp({ "package.json": JSON.stringify({ dependencies: { h3: "^2.0.8" } }), "server/a.ts": "import \"h3\"\n" }) })).toBeUndefined()
   })
 
+  it("leaves H3 1 imports for manual migration in both codemod modes", async () => {
+    const { cwd, run, after } = await migrate({
+      "package.json": JSON.stringify({ dependencies: { "vite-hub": "^0.9.0", h3: "^1.15.0" } }),
+      "server/api/route.ts": "export { isStream } from 'h3'\nexport { readBody } from 'nitro/h3'\n",
+      "server/utils/stream.ts": "import { isStream } from 'h3'\nexport { isStream }\n",
+    })
+    expect(after("server/api/route.ts")).toBe("export { isStream } from 'h3'\nexport { readBody } from 'vite-hub/server'\n")
+    expect(after("server/utils/stream.ts")).toBeUndefined()
+    expect(run.result.followUps.map(followUp => followUp.file)).toEqual(["server/api/route.ts", "server/utils/stream.ts"])
+
+    const migration = await runMigration({ cwd, dryRun: true })
+    expect(migration.edits.map(edit => edit.after)).toEqual(run.result.edits.map(edit => edit.after))
+    expect(migration.steps.find(step => step.codemod === viteHubServer)?.result?.followUps).toEqual(run.result.followUps)
+  })
+
+  it("reports bare imports when the declared range allows both H3 1 and H3 2", async () => {
+    const { cwd, run } = await migrate({
+      "package.json": JSON.stringify({ dependencies: { "vite-hub": "^0.9.0", h3: "^1.15.0 || ^2.0.8" } }),
+      "server/route.ts": "import { isStream } from 'h3'\n",
+    })
+    expect(run.result.edits).toEqual([])
+    expect(run.result.followUps).toEqual([expect.objectContaining({ file: "server/route.ts" })])
+    const migration = await runMigration({ cwd, dryRun: true })
+    expect(migration.steps.find(step => step.codemod === viteHubServer)?.result?.followUps).toEqual(run.result.followUps)
+  })
+
   it("detects an app that imports h3 and stops once the imports moved", async () => {
     const stale = await createApp({ "server/a.ts": "import { defineEventHandler } from \"nitro/h3\"\n" })
     expect(await viteHubServer.detect({ cwd: stale })).toEqual({ reason: "server/a.ts imports from h3 or nitro/h3" })

@@ -20,13 +20,10 @@ const fixedCodes = [
   "WORKFLOW_C0007",
   "WORKFLOW_C0008",
   "WORKFLOW_C0009",
-  "WORKFLOW_C0010",
-  "WORKFLOW_C0011",
   "WORKFLOW_C0012",
   "WORKFLOW_C0013",
   "WORKFLOW_C0014",
   "WORKFLOW_C0015",
-  "WORKFLOW_C0016",
   "WORKFLOW_C0017",
 ] as const
 
@@ -62,8 +59,8 @@ it("names both storage options in the fix of two OpenWorkflow stores", async () 
 })
 
 it("names the one-object form in the fix of the removed defineWorkflow(name, handler)", () => {
-  expect(() => defineWorkflow("onboard-user" as never, (async () => {}) as never)).toThrow(expect.objectContaining({
+  expect(() => Reflect.apply(defineWorkflow, undefined, ["onboard-user", async () => {}])).toThrow(expect.objectContaining({
     code: "WORKFLOW_C0015",
-    fix: expect.stringContaining("defineWorkflow({ handler, native })"),
+    fix: expect.stringContaining("defineWorkflow({ schema, async run(event, step) { ... } })"),
   }))
 })

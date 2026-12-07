@@ -32,7 +32,7 @@ export interface WebhookWake {
   revision: number
 }
 
-/** Sends a wake to the `vitehub-webhooks` Queue. `dynamicQueue.send()` of `@vite-hub/queue` fits. */
+/** Sends a wake to the `vitehub-webhooks` Queue. `useQueue(name).send()` of `@vite-hub/queue` fits. */
 export type WebhookWakeSender = (wake: WebhookWake, options: { delay: Duration }) => Promise<readonly [unknown, unknown]>
 
 /** What the generated server code of a ViteHub app passes. */

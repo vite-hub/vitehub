@@ -12,6 +12,8 @@ icon: i-lucide-circle-alert
 - Off Cloudflare, the only quick action is `runBrowserContent()`. The others need Browser Run.
 - A Browser action waits 30 seconds by default. Timeout fields in the action input raise this to at most 6 minutes plus 30 seconds of grace.
 - The Kitesurf engine has no idle timeout and no live handoff.
+- On Kitesurf, each viewport side must be from 16 to 2560 pixels, and the viewport can have at most 2560 × 1440 pixels. Use Chromium for a larger viewport.
+- Kitesurf cannot run some pages, such as pages with heavy scripts. It stops the page, and each later page step fails with `BROWSER_PAGE_CRASHED`. Use Chromium for these pages.
 - Handoff refs expire after 60 seconds by default. Change it with `policy.handoffTtl` on `createBrowser()` or `ttl` on `session.handoff()`.
 
 ## Errors

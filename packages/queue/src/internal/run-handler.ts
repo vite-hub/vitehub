@@ -1,30 +1,51 @@
-import { parseDuration } from "@vite-hub/runtime"
+import { parseDelay, parseDuration } from "@vite-hub/runtime"
 import { runInRunScopes } from "@vite-hub/runtime/internal/run-scope"
 
 import { queueErrorDiagnostics } from "../error-diagnostics.ts"
 import { checkQueueHandlerResponse } from "./handler-response.ts"
+import { queueRetryPolicy } from "./retries.ts"
+import { QueueRetryLater } from "./retry-later.ts"
 
-import type { QueueDefinition, QueueJob } from "../types.ts"
+import type { QueueDefinition, QueueJob, QueueJobRetryOptions } from "../types.ts"
+
+type QueueJobInput = Omit<QueueJob, "retry" | "signal">
 
 const defaultQueueTimeout = "15 minutes"
 const maxTimerDelay = 2_147_483_647
+const maxRetryDelaySeconds = 3600
+
+function readRetryDelaySeconds({ delay }: QueueJobRetryOptions, queue: string): number {
+  const seconds = parseDelay(delay, { legacyUnit: "s", option: "delay" }) / 1000
+  if (seconds > maxRetryDelaySeconds) throw queueErrorDiagnostics.QUEUE_RETRY_DELAY_TOO_LONG({ delay: String(delay), queue })
+  return Math.ceil(seconds)
+}
 
 /**
- * Runs one attempt of a Queue handler inside the run scopes and checks its HTTP response there, so a failed status or a
+ * Runs one attempt of a Queue Definition inside the run scopes and checks its HTTP response there, so a failed status or a
  * timeout drops the writes that the attempt staged, such as Workspace writes. When the Definition's `timeout` passes,
  * `job.signal` aborts and the attempt fails with `QUEUE_JOB_TIMEOUT`, so the provider frees the slot and retries the
  * job. When `claim` aborts, because the provider lost the job's claim to another worker, `job.signal` aborts with its
- * reason and the attempt fails the same way. A handler that ignores the signal keeps running in the background.
+ * reason and the attempt fails the same way. A `run` that ignores the signal keeps running in the background.
+ *
+ * When `run` calls `job.retry()` and returns, this returns a `QueueRetryLater` and ignores the result of `run`.
+ * The provider then runs the job again after its delay, with no error. When the job has no attempts left, the attempt
+ * fails with `QUEUE_RETRY_EXHAUSTED` instead.
  */
-export async function runQueueJob(definition: QueueDefinition, job: Omit<QueueJob, "signal">, queue: string, claim?: AbortSignal): Promise<void> {
-  await runInRunScopes(async () => {
-    checkQueueHandlerResponse(await runWithTimeout(definition, job, queue, claim))
+export async function runQueueJob(definition: QueueDefinition, job: QueueJobInput, queue: string, claim?: AbortSignal): Promise<QueueRetryLater | undefined> {
+  let retryLater: QueueRetryLater | undefined
+  const retry = (options: QueueJobRetryOptions) => {
+    retryLater = new QueueRetryLater(readRetryDelaySeconds(options, queue))
+  }
+  return await runInRunScopes(async () => {
+    const result = await runWithTimeout(definition, { ...job, retry }, queue, claim)
+    if (!retryLater) {
+      checkQueueHandlerResponse(result)
+      return undefined
+    }
+    const { limit } = queueRetryPolicy(definition.retries)
+    if (job.attempts > limit) throw queueErrorDiagnostics.QUEUE_RETRY_EXHAUSTED({ attempts: job.attempts, queue })
+    return retryLater
   })
-}
-
-/** Runs one attempt of a Queue handler inside the run scopes, with its timeout. Returns what the handler returned. */
-export function runQueueHandler(definition: QueueDefinition, job: Omit<QueueJob, "signal">, queue: string): Promise<unknown> {
-  return runInRunScopes(() => runWithTimeout(definition, job, queue))
 }
 
 async function runWithTimeout(definition: QueueDefinition, job: Omit<QueueJob, "signal">, queue: string, claim?: AbortSignal): Promise<unknown> {
@@ -55,7 +76,7 @@ async function runWithTimeout(definition: QueueDefinition, job: Omit<QueueJob, "
     }, { once: true })
   })
   const run = (async () => {
-    const result = await definition.handler({ ...job, signal: controller.signal })
+    const result = await definition.run({ ...job, signal: controller.signal })
     if (controller.signal.aborted) throw controller.signal.reason
     if (performance.now() >= deadline) throw abort()
     return result

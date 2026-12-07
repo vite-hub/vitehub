@@ -183,13 +183,16 @@ export const docsPageRedirects = {
 
 export const docsLegacyFragmentRedirects = {
   "/docs/getting-started/installation": {
-    "add-vitehub-to-an-existing-nitro-app": "/docs/frameworks/nitro",
+    "add-vitehub-to-an-existing-nitro-app": "/docs/frameworks/nitro#quick-start",
     "add-your-first-feature": "/docs/getting-started/installation#next-steps",
     "add-feature-packages": "/docs/reference/packages#add-feature-packages",
     "update-vitehub": "/docs/cli/project#update-vitehub-packages",
-    "build-for-production": "/docs/frameworks",
+    "build-for-production": "/docs/frameworks#pick-your-framework",
     "install-one-package-without-vite-hub": "/docs/reference/packages#install-one-package-without-vite-hub",
     "model-and-coding-providers": "/docs/reference/packages#model-and-coding-providers",
+  },
+  "/docs/frameworks-hosts": {
+    "choose-a-framework": "/docs/frameworks#pick-your-framework",
   },
   "/docs/compare/nuxthub": {
     "where-nuxthub-is-stronger": "/docs/compare/nuxthub#compare-the-features",
@@ -494,10 +497,10 @@ export const docsLegacyFragmentRedirects = {
     "served_skills_no_settings",
   ].map(code => [code, "/docs/console/skills#errors"])),
   "/docs/cms": {
-    "set-up": "/docs/cms/get-started#install-and-turn-on-vitehub",
-    "define-the-collections": "/docs/cms/get-started",
-    "create-the-tables-and-resources": "/docs/cms/get-started#create-the-tables",
-    "what-the-preset-adds": "/docs/cms/configure",
+    "set-up": "/docs/content/get-started#add-content",
+    "define-the-collections": "/docs/content/get-started#add-content",
+    "create-the-tables-and-resources": "/docs/content/get-started#create-the-tables",
+    "what-the-preset-adds": "/docs/cms/configure#what-the-store-adds",
     options: "/docs/cms/configure",
     "github-store": "/docs/cms/configure",
     "what-is-stored-where": "/docs/cms/configure",
@@ -508,6 +511,12 @@ export const docsLegacyFragmentRedirects = {
     hosts: "/docs/cms/hosts",
     limits: "/docs/cms/limits-and-errors",
     errors: "/docs/cms/limits-and-errors",
+  },
+  "/docs/cms/configure": {
+    "what-the-preset-adds": "/docs/cms/configure#what-the-store-adds",
+  },
+  "/docs/cms/server-api": {
+    "select-the-preset": "/docs/cms/server-api#select-the-store",
   },
   "/docs/agents/channels": {
     "connect-a-web-chat": "/docs/agents/web-chat",
@@ -637,6 +646,7 @@ export function createDocsRedirectRouteRules(redirects: Record<string, string> =
     "/blog": "/learn",
     "/guides": "/learn",
     "/learn/decisions": "/learn/choices",
+    "/docs/workflows/concepts": "/docs/workflows",
   })) {
     routeRules[from] = { redirect: { status: 301, to } };
   }

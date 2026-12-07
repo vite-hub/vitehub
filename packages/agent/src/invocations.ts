@@ -8,6 +8,7 @@ import { consoleInvocationUrl } from "@vite-hub/runtime/internal/console"
 import { isTraceContentAttributeKey } from "@vite-hub/runtime/internal/trace"
 import { isNativeError } from "@vite-hub/runtime/internal/runtime-type"
 import { emitRunFailed, toRunFailedError } from "@vite-hub/runtime/internal/run-failed"
+import { logStartedWork } from "@vite-hub/internal/runtime/request-log"
 import { registerAgentInvocationRecovery } from "./internal/invocation-recovery.ts"
 import { parentInvocationTrace } from "./internal/invocation-scope.ts"
 import { abortLocalAgentInvocation, createAgentInvocationCancellationError, registerAgentInvocationCancellation } from "./internal/invocation-cancellation.ts"
@@ -1823,7 +1824,24 @@ export function createMemoryAgentInvocationStore(): AgentInvocationStore & Requi
   const claims = new Map<string, { claimId: string, expiresAt: number, token: string }>()
   const supersededClaims = new Map<string, Set<string>>()
   const records = new Map<string, AgentInvocationRecord>()
+  let order: string[] = []
   let cursor = 0
+  const indexBefore = (before: number): number => {
+    let low = 0
+    let high = order.length
+    while (low < high) {
+      const middle = (low + high) >>> 1
+      if (Number(records.get(order[middle]!)!.cursor) < before) low = middle + 1
+      else high = middle
+    }
+    return low - 1
+  }
+  const remove = (id: string): void => {
+    order.splice(indexBefore(Number(records.get(id)!.cursor)) + 1, 1)
+    records.delete(id)
+    claims.delete(id)
+    supersededClaims.delete(id)
+  }
   return {
     claim(id, claimId, leaseMs, options) {
       const claim = claims.get(id)
@@ -1853,6 +1871,7 @@ export function createMemoryAgentInvocationStore(): AgentInvocationStore & Requi
       if (existing) return { created: false, record: cloneRecord(existing) }
       const record = { ...input, cursor: String(++cursor) }
       records.set(record.id, cloneRecord(record))
+      order.push(record.id)
       return { created: true, record: cloneRecord(record) }
     },
     get(id, options) {
@@ -1880,14 +1899,15 @@ export function createMemoryAgentInvocationStore(): AgentInvocationStore & Requi
         ? undefined
         : new Set(Array.isArray(options.status) ? options.status : [options.status])
       const before = cursor === undefined ? Number.POSITIVE_INFINITY : Number(cursor)
-      const candidates = [...records.values()]
-        .filter(record => Number(record.cursor) < before
-          && (!agentName || record.agentName === agentName)
+      const candidates: AgentInvocationRecord[] = []
+      for (let index = indexBefore(before); index >= 0 && candidates.length <= limit; index--) {
+        const record = records.get(order[index]!)!
+        if ((!agentName || record.agentName === agentName)
           && (!capabilityId || invocationCapabilityIds(record).includes(capabilityId))
           && (!triggeredBy || (typeof record.annotations?.triggeredBy === "string" && record.annotations.triggeredBy.trim() === triggeredBy))
           && (!statuses || statuses.has(record.status))
-          && matchesInvocationSearch(record, search))
-        .sort((a, b) => Number(b.cursor) - Number(a.cursor))
+          && matchesInvocationSearch(record, search)) candidates.push(record)
+      }
       const page = candidates.slice(0, limit)
       return {
         ...(candidates.length > limit && page.length ? { cursor: page.at(-1)!.cursor } : {}),
@@ -1912,9 +1932,7 @@ export function createMemoryAgentInvocationStore(): AgentInvocationStore & Requi
       const record = records.get(id)
       if (!record) return "not-found"
       if (!terminalStatus(record.status)) return "not-terminal"
-      records.delete(id)
-      claims.delete(id)
-      supersededClaims.delete(id)
+      remove(id)
       return "deleted"
     },
     prune(options) {
@@ -1929,6 +1947,7 @@ export function createMemoryAgentInvocationStore(): AgentInvocationStore & Requi
           claims.delete(id)
           supersededClaims.delete(id)
         }
+        if (ids.length) order = order.filter(id => records.has(id))
       }
       return { dryRun: options.dryRun === true, ids }
     },
@@ -3180,6 +3199,10 @@ export function isAgentInvocations(value: unknown): value is AgentInvocations {
   return isRuntimeRecord(value) && (value as Partial<AgentInvocations>)[agentInvocationsBrand] === true
 }
 
+function evlogHostRequest(request: Request | undefined): unknown {
+  return request && "~standard" in request ? request["~standard"] : request
+}
+
 export async function bindAgentInvocations<TRuntimeConfig extends AgentRuntimeConfig>(
   invocations: AgentInvocations | undefined,
   context: AgentRuntimeContext<TRuntimeConfig>,
@@ -3192,7 +3215,9 @@ export async function bindAgentInvocations<TRuntimeConfig extends AgentRuntimeCo
     throw agentDiagnostics.AGENT_R0627({ message: "[vitehub] defineAgent({ invocations }) requires a definition created by defineAgentInvocations()." })
   }
   // SAFETY: Invocation event normalization establishes the asserted invocation contract.
-  return await bind.call(invocations, context, options) as AgentInvocationJournal<TRuntimeConfig>
+  const journal = await bind.call(invocations, context, options) as AgentInvocationJournal<TRuntimeConfig>
+  if (journal) logStartedWork(evlogHostRequest(context.request), "agent", { count: "invocations", ids: "invocationIds" }, [journal.id])
+  return journal
 }
 
 /**

@@ -31,6 +31,22 @@ const payments = defineChannel({
 })
 
 describe("Channel types", () => {
+  it("types receive() and the on handler from the adapter's receive()", () => {
+    const firehose = createChannel("bluesky", defineChannel({
+      adapter: { kind: "firehose", receive: (post: { uri: string, text: string }) => ({ name: "mention", id: post.uri, data: post }) },
+      on: {
+        mention: (event) => {
+          const text: string = event.data.text
+          return text
+        },
+      },
+    }))
+    firehose.receive({ uri: "at://post", text: "hi" })
+    // @ts-expect-error receive() takes the adapter's raw event.
+    firehose.receive({ name: "mention", id: "1", data: {} })
+    createChannel("billing", defineChannel({ adapter: { kind: "billing" } })).receive({ name: "paid", id: "invoice-42", data: { total: 42 } })
+  })
+
   it("types send options from the adapter", () => {
     const channel = createChannel("alerts", definition)
     channel.send("Build finished.", { chatId: "chat-1" })
@@ -59,9 +75,13 @@ describe("Channel types", () => {
     void message
 
     async function checkSendTuple() {
-      const [error, receipt] = await channel.send("Build finished.", { chatId: "chat-1" })
+      const [error, receipt] = await channel.send("Build finished.", { chatId: "chat-1", interval: "15m" })
       if (error) {
-        const code: "CHANNEL_DEFINITION_FAILED" | "CHANNEL_INVALID_SEND" | "CHANNEL_SEND_FAILED" = error.code
+        if (error.code === "CHANNEL_SEND_PACED") {
+          const retryAfter: number = error.retryAfter
+          return retryAfter
+        }
+        const code: "CHANNEL_DEFINITION_FAILED" | "CHANNEL_INVALID_SEND" | "CHANNEL_RECEIPT_STORE_FAILED" | "CHANNEL_SEND_FAILED" | "CHANNEL_SEND_IN_PROGRESS" | "CHANNEL_STORE_FAILED" = error.code
         const absent: undefined = receipt
         return { absent, code }
       }

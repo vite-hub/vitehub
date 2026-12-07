@@ -40,10 +40,10 @@ Keep `nitro.config.ts` as it is. ViteHub reads your Nitro options and adds its o
 
 ### 3. Check that it works
 
-Create `server/api/health.get.ts`. The file path sets the route: `GET /api/health`.
+Create `health.get.ts` in an `api/` directory that Nitro scans. Use `server/api/` for the default ViteHub layout, or `custom-server/api/` if your Nitro config sets `serverDir: "custom-server"`. The file path sets the route: `GET /api/health`.
 
 ```ts [server/api/health.get.ts]
-import { defineEventHandler } from "vite-hub/server"
+import { defineEventHandler } from "nitro/h3"
 
 export default defineEventHandler(() => ({ ok: true }))
 ```
@@ -99,7 +99,7 @@ ViteHub writes its generated files to `.vitehub/`. Run `pnpm vitehub inspect out
 
 ## Options
 
-Every feature stays off until you turn it on in `vitehub()`. Install the package of the feature first. For KV, run `pnpm add @vite-hub/kv`, then set `kv: true`:
+To turn on KV, run `pnpm add @vite-hub/kv`, then set `kv: true`:
 
 ```ts [vite.config.ts]
 import { defineConfig } from "vite"
@@ -115,10 +115,10 @@ Put ViteHub options in `vitehub()`, not in `nitro.config.ts`. You can also put t
 
 ## Server code and imports
 
-Your routes keep their imports. In new server code, import the H3 helpers from `vite-hub/server` and each feature from its `vite-hub/*` path. `vite-hub/server` exports the same helpers as `nitro/h3`.
+Your routes keep their imports. These examples use H3 helpers from `nitro/h3` and ViteHub features from their `vite-hub/*` paths. Add `visits.get.ts` to the same `api/` directory as `health.get.ts`.
 
 ```ts [server/api/visits.get.ts]
-import { defineEventHandler } from "vite-hub/server"
+import { defineEventHandler } from "nitro/h3"
 import { kv } from "vite-hub/kv"
 
 export default defineEventHandler(async () => {
@@ -144,7 +144,7 @@ Add `vite-hub/tsconfig` to `extends` in `tsconfig.json`, after `nitro/tsconfig`,
 }
 ```
 
-`vite-hub/tsconfig` sets `files`. Without `include`, TypeScript then checks only `.vitehub/types.d.ts` and not your app files. Add other source folders, such as `app`, to `include`.
+`vite-hub/tsconfig` sets `files`. Without `include`, TypeScript then checks only `.vitehub/types.d.ts` and not your app files. If you use a different server directory, replace `server` with that directory. Add other source folders, such as `app`, to `include`.
 
 Generate the types:
 

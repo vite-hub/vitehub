@@ -1,6 +1,7 @@
 import { runInNewContext } from "node:vm"
 import { describe, expect, it } from "vitest"
-import { resolveSandbox, type SandboxRuntime } from "../src/index.ts"
+import { resolveSandbox } from "../src/internal/resolve.ts"
+import { type SandboxRuntime } from "../src/index.ts"
 
 async function resolveFile(contents: unknown) {
   let bytes: Uint8Array | undefined

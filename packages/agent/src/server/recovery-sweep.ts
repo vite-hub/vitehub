@@ -39,7 +39,7 @@ export function startAgentRecoverySweep(options: AgentRecoverySweepOptions): Age
     const now = performance.now()
     if (lease) {
       if (now >= validUntil) active?.abort()
-      const [error, renewed] = await lease.renew({ ttl })
+      const [error, renewed] = await lease.renew({ ttl: `${ttl}s` })
       if (error) {
         report(error)
         return false
@@ -53,7 +53,7 @@ export function startAgentRecoverySweep(options: AgentRecoverySweepOptions): Age
       active?.abort()
       if (active) return false
     }
-    const [error, acquired] = await options.leases.acquire(key, { ttl })
+    const [error, acquired] = await options.leases.acquire(key, { ttl: `${ttl}s` })
     if (error) {
       report(error)
       return false

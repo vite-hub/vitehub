@@ -255,6 +255,9 @@ function journalSchema(table: string) {
         END`,
       `CREATE INDEX IF NOT EXISTS ${table}_missing_updated_at_sequence
         ON ${table} (sequence) WHERE updated_at = '' OR updated_at IS NULL`,
+      `CREATE INDEX IF NOT EXISTS ${table}_stale_search_v${searchVersion}
+        ON ${table} (sequence) WHERE search IS NULL OR search_version < ${searchVersion}`,
+      `DROP INDEX IF EXISTS ${table}_stale_search_v${searchVersion - 1}`,
       `CREATE TRIGGER IF NOT EXISTS ${table}_refresh_legacy_claim
         AFTER UPDATE OF expires_at ON ${claimsTable}
         WHEN NEW.claimed_at = OLD.claimed_at AND NEW.claim_token = OLD.claim_token
@@ -564,9 +567,9 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
       let projected = false
       while (true) {
         const missingSearch = await client.execute({
-          args: [searchVersion, backfillSequence, backfillPageSize],
+          args: [backfillSequence, backfillPageSize],
           sql: `SELECT sequence, record FROM ${table}
-            WHERE (search IS NULL OR search_version < ?) AND sequence > ? ORDER BY sequence LIMIT ?`,
+            WHERE (search IS NULL OR search_version < ${searchVersion}) AND sequence > ? ORDER BY sequence LIMIT ?`,
         })
         if (!missingSearch.rows.length) break
         const appended = await client.execute({
@@ -1036,10 +1039,6 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
         args.push(updatedSince)
       }
       const agentName = listOptions.agentName?.trim()
-      if (agentName) {
-        filters.push("(agent_name = ? OR ((agent_name IS NULL OR agent_name = '') AND json_extract(record, '$.agentName') = ?))")
-        args.push(agentName, agentName)
-      }
       const capabilityId = listOptions.capabilityId?.trim()
       if (capabilityId) {
         filters.push(`(capability_ids IS NULL OR EXISTS (
@@ -1067,17 +1066,26 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
         filters.push("search LIKE ? ESCAPE '\\'")
         args.push(`%${escapeLike(search.toLowerCase())}%`)
       }
-      args.push(limit + 1)
-      const where = filters.length ? ` WHERE ${filters.join(" AND ")}` : ""
-      const selectedTable = capabilityId && updatedSince === undefined ? `${table} INDEXED BY ${table}_sequence_capability_ids` : table
-      const result = await client.execute({
-        args,
-        sql: `SELECT sequence, COALESCE(summary, CASE WHEN json_valid(record)
+      const selectedTable = capabilityId && !agentName && updatedSince === undefined ? `${table} INDEXED BY ${table}_sequence_capability_ids` : table
+      const select = (agentFilter?: string) => {
+        const where = [...filters, ...agentFilter ? [agentFilter] : []]
+        const whereSql = where.length ? ` WHERE ${where.join(" AND ")}` : ""
+        return `SELECT sequence, COALESCE(summary, CASE WHEN json_valid(record)
           THEN json_remove(record, '$.observations') END) AS summary
           FROM ${selectedTable}${updatedSince === undefined
-            ? `${where} ORDER BY sequence DESC LIMIT ?`
-            : ` WHERE sequence IN (SELECT sequence FROM ${table}${where} ORDER BY sequence DESC LIMIT ?) ORDER BY sequence DESC`}`,
-      })
+            ? `${whereSql} ORDER BY sequence DESC LIMIT ?`
+            : ` WHERE sequence IN (SELECT sequence FROM ${table}${whereSql} ORDER BY sequence DESC LIMIT ?) ORDER BY sequence DESC`}`
+      }
+      const result = await client.execute(agentName
+        ? {
+            args: [...args, agentName, limit + 1, ...args, agentName, limit + 1, limit + 1],
+            sql: `SELECT sequence, summary FROM (
+              SELECT * FROM (${select("agent_name = ?")})
+              UNION ALL
+              SELECT * FROM (${select("(agent_name IS NULL OR agent_name = '') AND json_extract(record, '$.agentName') = ?")})
+            ) ORDER BY sequence DESC LIMIT ?`,
+          }
+        : { args: [...args, limit + 1], sql: select() })
       const records = result.rows
         .map(row => deserializeSummary(row.summary, row.sequence))
         .filter((record): record is AgentInvocationSummary => Boolean(record))
@@ -1089,10 +1097,10 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
     },
     async listAgentNames() {
       await initialize()
-      const result = await client.execute(`SELECT DISTINCT name FROM (
-        SELECT agent_name AS name FROM ${table} WHERE agent_name <> ''
-        UNION ALL
-        SELECT json_extract(record, '$.agentName') AS name FROM ${table}
+      const result = await client.execute(`SELECT name FROM (
+        SELECT DISTINCT agent_name AS name FROM ${table} INDEXED BY ${table}_agent_name_sequence WHERE agent_name <> ''
+        UNION
+        SELECT DISTINCT json_extract(record, '$.agentName') AS name FROM ${table}
           WHERE agent_name IS NULL OR agent_name = ''
       ) WHERE typeof(name) = 'text' AND name <> '' ORDER BY name`)
       return result.rows.flatMap((row) => {

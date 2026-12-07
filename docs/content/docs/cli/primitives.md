@@ -112,6 +112,8 @@ When the build output for the host is missing, both commands build first, as `vi
 
 `env push` reads each value from the shell first, then from `.env.<stage>.local`, `.env.<stage>`, `.env.local`, and `.env`, as Vite does. It reads the files in the `envDir` that the build recorded in `deployment.json`, so `envDir: "config"` reads `config/.env.production`, and `envDir: false` reads the shell only. For each entry it pushes the first name in read order that has a value. It does not push an entry without a local value, and it never deletes a host variable. It prints the names and where each value came from, never a value. Values go to the host CLI on stdin, or in an API request body, never in argv, and host CLI errors have the values replaced by `<redacted>`.
 
+On Cloudflare, `env diff` treats a linked Worker with no deployment as having no secrets when Wrangler reports it as missing. `env push` warns before confirmation: Wrangler deploys secret changes immediately and may deploy placeholder code if Cloudflare reports the Worker as missing during a write. Use `vitehub deploy` to send the values with your application instead.
+
 A secret from an env file must come from a file that git ignores and does not track. `env push` checks every file that the value reads: its own file, the files of the names that it expands with `$NAME`, and the real path of a symlink. When git cannot answer inside a repository, nothing is pushed. A file outside any git repository passes with a warning, because git cannot commit it. A secret from the shell is not checked.
 
 | Host | Names | Values | Stages |
@@ -313,6 +315,17 @@ pnpm vitehub database rows users --database analytics --offset 20 --url https://
 ```
 
 `database rows` reads at most 100 rows at a time and cuts cells at 32 KiB. `--offset` pages, `--sort <column>` and `--direction asc|desc` sort, and `--search <text>` matches any column. Without a table, it reads the tables only. A table that does not exist fails with `CONSOLE_NOT_FOUND`. `--database` picks a named database. Access needs the `databases` section, and `databases:read` is enough.
+
+## Check Database migrations
+
+`database migrations` runs `databases.migrations`. It lists the migrations that the app ships, and says for each one whether the live database has applied it or it is still pending. A pending migration lists the data loss that `vitehub database migrate` and `migrateOnStart` would refuse, such as a dropped column. It reads the migrations table of the running app's database and never writes, so it works on D1 and Postgres where the Console runs, without Wrangler or `psql`.
+
+```bash [Terminal]
+pnpm vitehub database migrations
+pnpm vitehub database migrations --database analytics --json --url https://app.example.com
+```
+
+A Database that cannot be read has a `problem` and no migrations. A build for a hosted provider ships the migration names and their data loss findings, so the status works there too, but it still cannot apply migrations. See [Migrations](/docs/database/migrations#check-what-is-applied).
 
 ## Read and invalidate the cache
 
@@ -570,7 +583,7 @@ pnpm vitehub schedule runs list sched_mh1x2y3z_ab12cd34
 pnpm vitehub schedule cancel sched_mh1x2y3z_ab12cd34 --yes
 ```
 
-Every command takes `--json`, `--url <origin>`, and `--timeout <ms>`. `runs list` takes `--limit <n>`. Errors go to stderr, or to the JSON body with `--json`. `schedule.runs` and `schedule.attempts` are `read` operations of the Schedules section.
+Every command takes `--json`, `--url <origin>`, and `--timeout <ms>`. `schedule run` skips the default 30-second CLI deadline for the app request. Transport and host limits still apply. The other commands and Console discovery keep the 30-second default. `runs list` takes `--limit <n>`. Errors go to stderr, or to the JSON body with `--json`. `schedule.runs` and `schedule.attempts` are `read` operations of the Schedules section.
 
 The output redacts URLs with credentials, bearer tokens, and secret assignments in error messages. An unknown run id fails with `SCHEDULE_RUN_NOT_FOUND` (`404`).
 
@@ -580,22 +593,30 @@ Turn on Workflow and start the dev server.
 
 ```bash [Terminal]
 pnpm vitehub workflow start welcome '{"name":"Ada"}'
+pnpm vitehub workflow start welcome '{"name":"Ada"}' --id welcome-ada --delay 10m
+pnpm vitehub workflow start-batch welcome '[{"payload":{"name":"Ada"}},{"payload":{"name":"Grace"},"id":"welcome-grace"}]'
+pnpm vitehub workflow list welcome --status running --limit 20
 pnpm vitehub workflow runs get <runId>
+pnpm vitehub workflow send-event <runId> approved '{"by":"ada"}'
+pnpm vitehub workflow pause <runId>
+pnpm vitehub workflow resume <runId>
+pnpm vitehub workflow restart <runId> --yes
 pnpm vitehub workflow cancel <runId> --yes
-pnpm vitehub workflow resume <token> '{"approved":true}'
-pnpm vitehub workflow runs list --status failed
 pnpm vitehub workflow runs clear --yes
 ```
 
-The commands are generated from the `workflow.start`, `workflow.get`, `workflow.cancel`, and `workflow.resume` [operations](/docs/console/operations). They call the Console RPC of the running app, so app and CLI runs share state, and `--url <origin>` calls a deployed app that serves the Console RPC. The argument after the Workflow name or token is the payload, a JSON value; `--input '{"workflow":"welcome","payload":{...}}'` or `--input @file.json` passes the whole input. `cancel` and `runs clear` ask for confirmation unless you pass `--yes`. All commands accept `--json`, `--url`, and `--timeout`. On OpenWorkflow, `runs get` and `cancel` find the Workflow of a stored run from its id. On other providers, a run that this runtime did not start needs `--workflow <name>`. A `console.authorize` grant of `workflows` allows them all; `workflows:read` allows only `runs get` and `runs list`.
+The commands are generated from the `workflow.start`, `start-batch`, `list`, `get`, `send-event`, `pause`, `resume`, `restart`, and `cancel` [operations](/docs/console/operations). Each one calls the matching method of `useWorkflow(name)`, so a host that cannot run it fails with `WORKFLOW_OPERATION_UNSUPPORTED` (see the [host capabilities](/docs/workflows/hosts)). They call the Console RPC of the running app, so app and CLI runs share state, and `--url <origin>` calls a deployed app that serves the Console RPC. The argument after the Workflow name or run id is the payload, a JSON value. `start-batch` takes a JSON array of `{ payload, id?, delay? }` with 1 to 100 items, and an item that fails is listed with its index while the others start. `--input '{"workflow":"welcome","payload":{...}}'` or `--input @file.json` passes the whole input. `cancel`, `restart`, and `runs clear` ask for confirmation unless you pass `--yes`. All commands accept `--json`, `--url`, and `--timeout`. On OpenWorkflow, `runs get`, `cancel`, `pause`, `resume`, `restart`, and `send-event` find the Workflow of a stored run from its id. On other providers, a run that this runtime did not start needs `--workflow <name>`. A `console.authorize` grant of `workflows` allows them all; `workflows:read` allows only `runs get` and `list`.
 
-Inline runs can be read with `runs get` for five minutes. Inline cancellation is not supported. `cancel` terminates a Cloudflare run through its Workflow binding. OpenWorkflow starts enqueue work. The worker that each Node server starts executes it. For `resume`, pass the token from `context.createSignal()` on Cloudflare, OpenWorkflow, or an inline run in the same process. On Vercel, pass a Workflow DevKit hook token. Do not pass a run ID or signal name.
+`list` is `useWorkflow(name).list()`: one page of the runs of one Workflow, newest first, with id, status, and dates. Filter with `--status queued|running|waiting|paused|completed|failed|cancelled`. Set the page size with `--limit <n>` (1 to 100). The output ends with the `--cursor` for older runs. Cloudflare has no list call, so `list` fails there with `WORKFLOW_OPERATION_UNSUPPORTED`. `send-event` sends the event that `step.waitForEvent()` waits for, with a type and an optional JSON payload. `restart` runs the Workflow again from the start with the same id and payload, and drops the stored step results.
+
+Inline runs can be read with `runs get` for five minutes. `cancel` stops an inline run, a Cloudflare run through its Workflow binding, a native Vercel run, or a pending or running OpenWorkflow run. OpenWorkflow starts enqueue work. The worker that each Node server starts executes it.
 
 ### Inspect runs in development
 
-`vite dev` records every inline run: the runs that `vitehub workflow start`, the Console, and app code start. With OpenWorkflow, the database also stores each run. `vitehub workflow runs list` lists both newest first, with their status and step count. Filter with `--workflow <name>`, `--status queued|running|completed|failed`, and `--limit <n>`. In `vite dev`, `vitehub workflow runs get <runId>` prints the run with each step, its status and times, the error of a failed step, and the result of the run. Add `--json` for the step outputs. Credentials in results, outputs, and error messages are redacted. `vitehub workflow runs clear --yes` removes all recorded runs and prints how many it removed, so a test or an agent can start from an empty history without a restart. It does not cancel active runs, and `runs get` still reads a run from its provider after it.
+`vite dev` records every inline run: the runs that `vitehub workflow start`, the Console, and app code start. In `vite dev`, `vitehub workflow runs get <runId>` prints the run with each `step.do()` step, its status and times, the error of a failed step, and the result of the run. Add `--json` for the step outputs. Credentials in results, outputs, and error messages are redacted. `vitehub workflow runs clear --yes` removes all recorded runs and prints how many it removed, so a test or an agent can start from an empty history without a restart. It does not cancel active runs, and `runs get` still reads a run from its provider after it.
 
-The history lives in the memory of the dev server. It keeps the newest 200 runs and is empty after a restart or `runs clear`. It records the steps of a folder Workflow, the numbered files that run through `steps`. Inline runs do not retry a failed step, so each step runs once. The history records inline runs only: a run that a Cloudflare Workflow binding, OpenWorkflow storage, or a native Vercel Workflow starts is not in it. With the `node` preset, `vite dev` runs Workflows on OpenWorkflow, so `runs list` reads the runs from OpenWorkflow storage, and `runs clear` does not remove them. Only the dev Nitro plugin imports the history code, so a build does not include it and never records runs. On an OpenWorkflow deployment, `runs list` lists the stored runs, and `runs clear` fails with `WORKFLOW_RUNS_UNAVAILABLE` (`409`). On other deployments, both fail with `WORKFLOW_RUNS_UNAVAILABLE`, and `runs get` reads the run from the provider, without steps. Read one deployed Cloudflare or Vercel run with `vitehub workflow runs get <runId> --workflow <name>`.
+The history lives in the memory of the dev server. It keeps the newest 200 runs and is empty after a restart or `runs clear`. Inline runs do not retry a failed step, so each step runs once. The history records inline runs only: a run that a Cloudflare Workflow binding, OpenWorkflow storage, or a native Vercel Workflow starts is not in it. With the `node` preset, `vite dev` runs Workflows on OpenWorkflow, so use `list` to read those runs from OpenWorkflow storage. `runs clear` does not remove them. Only the dev Nitro plugin imports the history code, so a build does not include it and never records runs. Outside `vite dev`, `runs clear` fails with `WORKFLOW_RUNS_UNAVAILABLE` (`409`), and `runs get` reads the run from the provider, without steps. Read one deployed Cloudflare or Vercel run with `vitehub workflow runs get <runId> --workflow <name>`.
+
 ## Run Workspace commands during development
 
 Use `vitehub workspace dev` to run a command in a Workspace without an Agent.

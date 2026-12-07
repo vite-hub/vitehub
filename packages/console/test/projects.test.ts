@@ -17,6 +17,8 @@ const table = "CREATE TABLE `console_projects` (`id` text PRIMARY KEY NOT NULL, 
 async function database() {
   const client = createClient({ url: ":memory:" })
   await client.execute(table)
+  await client.execute("CREATE TABLE `member` (`id` text PRIMARY KEY, `organization_id` text NOT NULL)")
+  await client.execute("CREATE TABLE `console_member_apps` (`member_id` text PRIMARY KEY, `project_ids` text NOT NULL, FOREIGN KEY (`member_id`) REFERENCES `member`(`id`) ON DELETE CASCADE)")
   return { client, db: drizzle({ client }) }
 }
 

@@ -11,6 +11,7 @@ export const cloudflareConcurrencyMigrationTag = "vitehub-workflow-concurrency-v
 
 const endedStatuses = new Set(["complete", "errored", "terminated"])
 const holdersKey = "holders"
+const releasedKey = "released"
 
 interface CounterStorage {
   get: (key: string) => Promise<unknown>
@@ -28,6 +29,7 @@ interface WorkflowInstanceBinding {
 
 interface CounterStub {
   acquire: (run: string, limit: number, binding: string) => Promise<boolean>
+  holds: (run: string) => Promise<boolean>
   release: (run: string) => Promise<void>
 }
 
@@ -44,8 +46,8 @@ function isWorkflowInstanceBinding(value: unknown): value is WorkflowInstanceBin
   return typeof value === "object" && value !== null && typeof Reflect.get(value, "get") === "function"
 }
 
-async function readHolders(storage: CounterStorage): Promise<string[]> {
-  const value = await storage.get(holdersKey)
+async function readRuns(storage: CounterStorage, key: string): Promise<string[]> {
+  const value = await storage.get(key)
   return Array.isArray(value) ? value.filter((holder): holder is string => typeof holder === "string") : []
 }
 
@@ -62,18 +64,29 @@ async function hasEnded(binding: WorkflowInstanceBinding, run: string): Promise<
 /**
  * The count of one Workflow, kept by one Durable Object. `blockConcurrencyWhile` keeps a second request out while a
  * request reads the instance status of the runs that hold a place, so two runs cannot take the last place. A holder whose
- * instance ended, or that Cloudflare no longer knows (it throws after retention), loses its place.
+ * instance ended, or that Cloudflare no longer knows (it throws after retention), loses its place. `release()` moves a
+ * run to the released runs, which the count skips, so an instance that replays after its release step still finds its
+ * place. A released run goes at the next count after its instance ended.
  */
 export function createCloudflareConcurrencyCounter(state: CounterState, env: Record<string, unknown>) {
+  const instancesOf = (binding: string) => {
+    const instances = env[binding]
+    if (!isWorkflowInstanceBinding(instances)) throw invariantError(`The Workflow binding ${binding} is missing in the Durable Object that counts its runs.`)
+    return instances
+  }
+  const live = async (runs: string[], binding: string) => {
+    const instances = instancesOf(binding)
+    const ended = await Promise.all(runs.map(async run => await hasEnded(instances, run)))
+    return runs.filter((_run, index) => !ended[index])
+  }
   return {
     acquire: async (run: string, limit: number, binding: string): Promise<boolean> => await state.blockConcurrencyWhile(async () => {
-      let holders = await readHolders(state.storage)
-      if (holders.includes(run)) return true
+      let holders = await readRuns(state.storage, holdersKey)
+      const released = await readRuns(state.storage, releasedKey)
+      if (holders.includes(run) || released.includes(run)) return true
+      if (released.length > 0) await state.storage.put(releasedKey, await live(released, binding))
       if (holders.length >= limit) {
-        const instances = env[binding]
-        if (!isWorkflowInstanceBinding(instances)) throw invariantError(`The Workflow binding ${binding} is missing in the Durable Object that counts its runs.`)
-        const ended = await Promise.all(holders.map(async holder => await hasEnded(instances, holder)))
-        holders = holders.filter((_holder, index) => !ended[index])
+        holders = await live(holders, binding)
         if (holders.length >= limit) {
           await state.storage.put(holdersKey, holders)
           return false
@@ -82,14 +95,20 @@ export function createCloudflareConcurrencyCounter(state: CounterState, env: Rec
       await state.storage.put(holdersKey, [...holders, run])
       return true
     }),
+    holds: async (run: string): Promise<boolean> => [...await readRuns(state.storage, holdersKey), ...await readRuns(state.storage, releasedKey)].includes(run),
     release: async (run: string): Promise<void> => await state.blockConcurrencyWhile(async () => {
-      const holders = await readHolders(state.storage)
-      if (holders.includes(run)) await state.storage.put(holdersKey, holders.filter(holder => holder !== run))
+      const holders = await readRuns(state.storage, holdersKey)
+      if (!holders.includes(run)) return
+      await state.storage.put(holdersKey, holders.filter(holder => holder !== run))
+      await state.storage.put(releasedKey, [...await readRuns(state.storage, releasedKey), run])
     }),
   }
 }
 
-/** The place of the Cloudflare instance `run` in the count of the Workflow `name`. */
+/**
+ * The place of the Cloudflare instance `run` in the count of the Workflow `name`. `terminate()` stops the code of a
+ * canceled instance, so the counter needs no mark: `enter()` only checks that the instance still holds its place.
+ */
 export function createCloudflareConcurrencySlots(env: Record<string, unknown>, name: string, run: string | undefined, binding: string): WorkflowConcurrencySlots {
   const namespace = env[cloudflareConcurrencyBinding]
   if (!isCounterNamespace(namespace)) throw workflowErrorDiagnostics.WORKFLOW_CONCURRENCY_BINDING_MISSING({ name })
@@ -97,6 +116,8 @@ export function createCloudflareConcurrencySlots(env: Record<string, unknown>, n
   const counter = () => namespace.get(namespace.idFromName(name))
   return {
     acquire: async limit => await counter().acquire(run, limit, binding),
+    enter: async () => await counter().holds(run),
+    leave: async () => {},
     release: async () => await counter().release(run),
   }
 }

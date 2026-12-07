@@ -9,7 +9,7 @@ export function getCloudflareRateLimitBindingName(name: string): string {
 
 /**
  * Cloudflare documents `period` as 10 or 60 seconds: https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/
- * A Rate Limit with another window counts in KV on Cloudflare.
+ * With `cloudflare-binding`, a Rate Limit with another window counts in the Durable Object.
  */
 export function isCloudflareRateLimitWindow(windowMs: number): boolean {
   return windowMs === 10_000 || windowMs === 60_000

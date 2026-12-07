@@ -1,9 +1,11 @@
 import { getActiveCloudflareEnv } from '@vite-hub/internal/runtime/cloudflare-env'
 import { createProviderDetector, isCloudflare, isVercel } from '../internal/shared/provider-detection'
 import { sandboxTaskError } from '../sandbox-task/errors'
+import { readSandboxTaskTimeout } from '../timeout.ts'
 import { assertSandboxTaskTransferOptions } from '../transfer-options'
 
 import type {
+  ResolvedSandboxTaskOptions,
   SandboxTaskDefinitionOptions,
   SandboxTaskDefinitionDriverOptions,
 } from '../module-types'
@@ -11,7 +13,6 @@ import type { SandboxTaskDriver } from '../module-types'
 import { sandboxTaskErrorDiagnostics } from "../error-diagnostics.ts"
 
 const allowedDefinitionKeys = new Set(['timeout', 'env', 'transfer'])
-const maxTimeout = 2_147_483_647
 
 /** The timeout of a Sandbox Task run that sets no `timeout`, on every provider. */
 export const DEFAULT_SANDBOX_TASK_TIMEOUT_MS = 300_000
@@ -102,21 +103,20 @@ export function unsupportedHostedSandboxTaskProviderError(provider: unknown): Er
   return sandboxTaskErrorDiagnostics.SANDBOX_TASK_R0076({ message: `[vitehub] Unsupported sandbox provider for this hosted build: ${String(provider)}` })
 }
 
-export function assertSandboxTaskDefinitionOptions(local: SandboxTaskDefinitionOptions) {
+export function resolveSandboxTaskDefinitionOptions(local: SandboxTaskDefinitionOptions): ResolvedSandboxTaskOptions {
   const invalidKeys = Object.keys(local).filter(key => !allowedDefinitionKeys.has(key))
   if (invalidKeys.length > 0)
     throw sandboxTaskErrorDiagnostics.SANDBOX_TASK_R0069({ message: `[vitehub] Sandbox Task Definition options only support timeout, env, and transfer. Unsupported: ${invalidKeys.join(', ')}` })
-  if (local.timeout !== undefined
-    && (!Number.isInteger(local.timeout) || local.timeout <= 0 || local.timeout > maxTimeout)) {
-    throw sandboxTaskErrorDiagnostics.SANDBOX_TASK_R0070({ message: `[vitehub] Sandbox Task Definition timeout must be a positive integer no greater than ${maxTimeout}.` })
-  }
+  const timeout = local.timeout === undefined ? undefined : readSandboxTaskTimeout(local.timeout)
   assertSandboxTaskTransferOptions(local.transfer)
+  const { timeout: _timeout, ...rest } = local
+  return { ...rest, ...(timeout === undefined ? {} : { timeout }) }
 }
 
 export async function resolveTaskSandbox(
   provider: SandboxTaskDriver,
   providerOptions: SandboxTaskDefinitionDriverOptions & { driver: SandboxTaskDriver },
-  local: SandboxTaskDefinitionOptions,
+  local: ResolvedSandboxTaskOptions,
 ) {
   const providerLoader = await import('#vitehub-sandbox-task-provider-loader')
   const runtimeProvider = await providerLoader.loadSandboxTaskRuntimeProvider(provider)

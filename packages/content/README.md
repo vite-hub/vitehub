@@ -235,7 +235,7 @@ const view = await content.sources.at(access.target) // the commit that allow() 
 
 - The published branch is the `ref` of the `github()` Source, or the default branch of the repository. Content asks GitHub `compare/<branch>...<sha>` and counts `behind` and `identical`.
 - A request passes every rule with the preview cookie of `content.preview.enable()` (reason `console`), or with a link from `content.sources.sign(ref, source?, { maxAge })` (reason `token`). A link carries `?vitehub-content-token=<token>`, signs one ref of one Source, and expires after `maxAge` seconds: one hour by default, 24 hours at most. Both use `VITEHUB_CONTENT_KEY`. `sign()` is trusted server API: check `content.can()` or Console access before you call it. A request with the link parameter bypasses Nitro's cache and gets `private, no-store`, so a cached route does not answer an expired link.
-- The `cms` preset with a GitHub store makes its `draftBranch` private. The pull requests that the CMS opens with `publish: "pr"` come from `vitehub/publish/*` branches, and these are always private: they hold drafts that nobody reviewed yet. A preset sets other private branches with `privateBranches`.
+- The GitHub store (`store: { repo }`) makes its `draftBranch` private. The pull requests that Content opens with `publish: "pr"` come from `vitehub/publish/*` branches, and these are always private: they hold drafts that nobody reviewed yet.
 - Content holds each decision from GitHub for 10 minutes on each server instance. A removed label or a closed pull request shows after 10 minutes at most, also for a `target` or view that you keep: its pull request is read from GitHub again. A fork pull request counts for a commit SHA while it is one of the 100 most recently updated open pull requests, because GitHub does not list fork pull requests for a commit. A failed GitHub call holds nothing and throws `CONTENT_R0032`.
 - Every denial is a 404 with no reason in the response. A route must not tell a private ref from a missing one. Log `access.error` instead.
 - Different from comarkdown/comark-docs, which this rule follows: a branch of the same repository is not public only because it exists, and a SHA must be the head of a pull request, not any commit in it. A ref is a full SHA, not a short one.
@@ -348,11 +348,9 @@ documents({
 // server/content.ts
 import { defineContent } from "@vite-hub/content"
 import { documents } from "@vite-hub/content/collections"
-import cms from "@vite-hub/cms"
 import { z } from "zod"
 
 const content = defineContent({
-  extends: cms,
   collections: {
     posts: documents({
       path: "posts/**/*.md",
@@ -374,7 +372,7 @@ await content.revisions("posts", "hello")
 content.collections() // [posts], each with name, kind, format, path, fields, and schema
 ```
 
-`cms` comes from [`@vite-hub/cms`](https://www.npmjs.com/package/@vite-hub/cms), the CMS built on Content. It adds the Workspace that stores the collections, its Database tables, and, with `repo`, the GitHub store. Without it, pass `workspace`: the name of a Workspace with retained history. `defineContentPreset()` creates a preset for `defineContent({ extends })`; a preset fills Definition options at runtime only.
+`defineContent({ collections })` stores the collections in the default store: a Workspace named `content` that keeps files in Blob and history in the Database. Install [`@vite-hub/cms`](https://www.npmjs.com/package/@vite-hub/cms), or run `vitehub add content`, so the build adds that Workspace and its Database tables. `store: { repo: "owner/name" }` keeps documents in a Git repository instead, and `store: { database, blob, workspace }` picks other names. Pass `workspace` to use a Workspace of your own with retained history; the build then adds no store, and `store` with `workspace` is an error. `extends` was removed, and `defineContent()` throws `CONTENT_EXTENDS_REMOVED` when it finds it.
 
 `await content.supportsScheduling()` reports whether the Workspace store supports scheduled publishing. It returns `false` for the GitHub store and does not check for a Schedule runner. The Console marks scheduling unavailable for GitHub Workspaces. With `scheduling: false` in its options, the Content Console section does not ask for a `content.publishDue()` runner; `vite-hub` sets it for the GitHub store of the CMS.
 
@@ -489,10 +487,10 @@ vitehub content check [source] --dir <folder> [--page-url <pattern>] [--schema <
 
 `previews comment` prints a Markdown comment with the `/pr/<number>` link of each page that a pull request adds or changes, from `content.sources.previewLinks()`. The links of a private pull request are signed. With `--post`, it creates the comment on GitHub, or updates the one that starts with `<!-- vitehub-content-previews -->`, with `VITEHUB_GITHUB_TOKEN` from the environment of the command. Without the token it fails with `CONTENT_R0077`, and when GitHub refuses it fails with `CONTENT_R0078`. The operation signs links, so it needs the whole `content` section of the Console access. Nothing runs it on its own: deploys and comments stay local, and a GitHub Action that runs it is opt-in.
 
-`share` prints the page URL of one document with `?vitehub=content`, or a direct Console preview link for an unpublished or moved draft. It needs `read-draft` access and a page `url` on the collection. Relative paths use `seo.site` or the request origin and app base path. If the required URL cannot be built, the command fails with `CONTENT_PAGE_URL_MISSING`.
+`share` prints the `/_vitehub/site?kind=preview&…` link of the app for one document. It needs `read-draft` access and a page `url` on the collection. The link uses the request origin and app base path, or `seo.site` when there is no request. If the app URL cannot be built, the command fails with `CONTENT_PAGE_URL_MISSING`.
 
 Omit the id for a singleton. `edit` saves drafts with field issues and prints them; it honours edit leases unless `--override-lease`. `rm` deletes a draft after confirmation, and `restore` saves an earlier version as the draft; both pin the draft that they read and honour edit leases. `publish` and `schedule` pin the draft digests they list and refuse drafts with field issues. Every command accepts `--json`. Each command runs a `content.*` operation through the app's `POST /_vitehub/rpc` route. Without `--url` it calls the dev server; with `--url` it calls a deployed app that enables the Console, and signs each call with `VITEHUB_CONSOLE_PRIVATE_KEY_<NAME>`. The operations call `content.can()` with the user of the call: the person that the Console signed, or no user for the CLI.
 
 ## ViteHub MCP
 
-With the Console enabled, an agent on the ViteHub MCP of the Console lists readable collections and documents, reads drafts, saves drafts, and gets the share link of a draft (`content.share`) through the same Content operations as the editor. Each call checks `content.can()` with the Console user. Saves require `ifDigest` and respect edit leases. The application module loads on the first call. See [ViteHub MCP](https://vitehub.dev/docs/console/mcp).
+With the Console enabled, an agent on the ViteHub MCP of the Console lists readable collections and documents, reads drafts, saves drafts, gets the share link of a draft (`content.share`), and reads a page rendered from the draft or from published (`content.render`, `{ path, ref? }`, no CLI command) through the same Content operations as the editor. Draft rendering also needs `authorizeDraftRender`: grant it only to callers allowed to see every draft, even when the document policy is more restrictive. Saves require `ifDigest` and respect edit leases. The application module loads on the first call. See [ViteHub MCP](https://vitehub.dev/docs/console/mcp).

@@ -22,6 +22,7 @@ const serverPrimitiveSections = [
   "comments",
   "connections",
   "content",
+  "daemon",
   "database",
   "device",
   "email",
@@ -91,7 +92,7 @@ describe("docs product navigation", () => {
   });
 
   it("orders every Server Primitive section by the product page template", () => {
-    const template = ["Overview", "Get started", "Configure", "Server API", "Browser API", "Agent capability", "Hosts", "Limits and errors"];
+    const template = ["Overview", "Get started", "Commands", "Files", "Ports", "Configure", "Server API", "Tasks", "Browser API", "Agent capability", "Hosts", "Limits and errors"];
 
     for (const sectionId of serverPrimitiveSections) {
       const product = section(sectionId);
@@ -102,7 +103,7 @@ describe("docs product navigation", () => {
       expect(pages[0]?.path, sectionId).toBe(`/docs/${sectionId}`);
       expect(titles[0], sectionId).toBe("Overview");
       expect(templateTitles, sectionId).toContain("Get started");
-      expect(templateTitles.filter(title => title === "Server API" || title === "Browser API"), sectionId).toHaveLength(1);
+      expect(templateTitles.filter(title => title === "Server API" || title === "Tasks" || title === "Browser API"), sectionId).toHaveLength(1);
       expect(templateTitles, sectionId).toEqual(template.filter(title => templateTitles.includes(title)));
       expect(titles.slice(templateTitles.length).some(title => template.includes(title)), sectionId).toBe(false);
 
@@ -220,6 +221,12 @@ describe("docs product navigation", () => {
       .toBe("/docs/console/site-access#how-the-app-checks-a-visit");
   });
 
+  it("redirects the old framework bookmark without redirecting the Hosts page", () => {
+    expect(docsLegacyFragmentRedirects["/docs/frameworks-hosts"]["choose-a-framework"])
+      .toBe("/docs/frameworks#pick-your-framework");
+    expect(createDocsRedirectRouteRules()["/docs/frameworks-hosts"]).toBeUndefined();
+  });
+
   it("preserves old Choices diagnostic and CLI bookmarks", () => {
     const routeRules = createDocsRedirectRouteRules();
     expect(routeRules["/docs/decisions/diagnostics"]?.redirect.to).toBe("/docs/choices/diagnostics");
@@ -229,10 +236,17 @@ describe("docs product navigation", () => {
     }
   });
 
+  it("redirects old installation bookmarks to sections in the framework guides", () => {
+    const redirects = docsLegacyFragmentRedirects["/docs/getting-started/installation"];
+    expect(redirects["add-vitehub-to-an-existing-nitro-app"]).toBe("/docs/frameworks/nitro#quick-start");
+    expect(redirects["build-for-production"]).toBe("/docs/frameworks#pick-your-framework");
+  });
+
   it("redirects each removed page and its raw Markdown copy to a published page, with one rule for both slash forms", () => {
     const routeRules = createDocsRedirectRouteRules();
 
     expect(docsPageRedirects["/docs/server-primitives/kv"]).toBe("/docs/kv");
+    expect(docsPageRedirects["/docs/ui/built-for-vue"]).toBe("/docs/getting-started/built-for-vue");
     expect(docsPageRedirects["/docs/capabilities/db"]).toBe("/docs/database/agent-capability");
     expect(docsPageRedirects["/docs/capabilities/mcp"]).toBe("/docs/agents/capabilities/mcp");
 
