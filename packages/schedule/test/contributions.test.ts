@@ -17,7 +17,7 @@ import type { CollectedScheduleContribution, ScheduleContributingPlugin } from "
 
 const tempDirs: string[] = []
 const contentPlugin = "@vite-hub/content/vite"
-const reason = "server/content.ts uses the cms preset, which publishes scheduled documents."
+const reason = "server/content.ts uses the default store, which publishes scheduled documents."
 
 afterEach(async () => {
   await Promise.all(tempDirs.splice(0).map(path => rm(path, { force: true, recursive: true })))

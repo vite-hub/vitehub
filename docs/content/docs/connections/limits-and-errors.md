@@ -92,7 +92,7 @@ Stored data is invalid. Connect again.
 
 ### CONNECTIONS_KEY_REJECTED
 
-The provider rejected the key.
+The provider rejected the key, or a Bluesky app password signed in as a handle that the Connection does not allow. Set the key of the correct account.
 
 ### CONNECTIONS_METHOD_NOT_ALLOWED
 

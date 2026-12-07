@@ -19,9 +19,9 @@ function createSandbox() {
       exists: async () => false,
       list: async () => [],
       mkdir: async () => {},
-      read: async () => null,
-      remove: async () => {},
-      write: async (path: string) => { writes.push(path) },
+      readFile: async () => null,
+      rm: async () => {},
+      writeFile: async (path: string) => { writes.push(path) },
     },
   } as unknown as TaskSandbox
   return { sandbox, writes }

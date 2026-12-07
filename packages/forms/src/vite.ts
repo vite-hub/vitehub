@@ -72,6 +72,8 @@ export interface FormsImports {
   operations: string
   database: string
   databases?: string
+  /** The module that exports `useDatabaseRateLimit`. */
+  databaseRateLimit?: string
   email?: string
   auth?: string
   standard?: string
@@ -89,7 +91,10 @@ export interface HubFormsOptions {
   email?: boolean
   /** The app has ViteHub Auth: pass the signed-in user to `authorize`. */
   auth?: boolean
-  /** ViteHub Rate Limit counts in a KV store that every server process shares: count form messages there too. */
+  /**
+   * ViteHub Rate Limit counts in a KV store that every server process shares: count form messages there too. Without it,
+   * an app with a Database counts form messages in the Database, so every instance shares one budget.
+   */
   rateLimit?: boolean
 }
 
@@ -98,6 +103,7 @@ const defaultImports: FormsImports = {
   operations: "@vite-hub/forms/operations",
   database: "@vite-hub/forms/database",
   databases: "@vite-hub/database/runtime/registry",
+  databaseRateLimit: "@vite-hub/database",
   email: "@vite-hub/email",
   auth: "#vitehub/auth/server",
   standard: "@vite-hub/runtime",
@@ -108,6 +114,7 @@ const defaultImports: FormsImports = {
 export function renderFormsHandler(forms: readonly DiscoveredForm[], options: HubFormsOptions & { imports: FormsImports, memory?: boolean }): string {
   const { imports } = options
   const auth = options.auth && imports.auth
+  const databaseRateLimit = options.database && imports.databaseRateLimit && !(options.rateLimit && imports.rateLimit) ? imports.databaseRateLimit : undefined
   const lines = [
     `import { createFormsHandler } from ${JSON.stringify(imports.runtime)}`,
     ...imports.standard ? [`import { getStandardContext } from ${JSON.stringify(imports.standard)}`] : [],
@@ -117,6 +124,7 @@ export function renderFormsHandler(forms: readonly DiscoveredForm[], options: Hu
       'import definition from "#vitehub/auth/definition"',
       `import { sendSessionCookies, withAnonymousAuthorization } from ${JSON.stringify(auth)}`,
     ] : [],
+    ...databaseRateLimit ? [`import { useDatabaseRateLimit } from ${JSON.stringify(databaseRateLimit)}`] : [],
     ...options.rateLimit && imports.rateLimit ? [`import { checkRateLimit } from ${JSON.stringify(imports.rateLimit)}`] : [],
     ...forms.map((form, index) => `import form${index} from ${JSON.stringify(form.file)}`),
     "",
@@ -131,6 +139,7 @@ export function renderFormsHandler(forms: readonly DiscoveredForm[], options: Hu
     ...auth ? ["  ...definition ? { session } : {},"] : [],
     ...imports.standard ? ["  context: (request) => getStandardContext(request),"] : [],
     ...options.rateLimit && imports.rateLimit ? ["  rateLimit: checkRateLimit,"] : [],
+    ...databaseRateLimit ? ["  rateLimit: useDatabaseRateLimit(),"] : [],
     "})",
     ...auth ? [
       "export default {",

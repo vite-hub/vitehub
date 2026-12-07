@@ -216,7 +216,7 @@ export async function encodeSandboxTaskValueStaged(
     async writeSidecars() {
       if (!state.pendingWrites.length) return
       await abortable(sandbox.files.mkdir(assetsDir, { recursive: true, signal }))
-      await Promise.all(state.pendingWrites.map(({ id, bytes }) => abortable(sandbox.files.write(`${assetsDir}/${id}`, bytes, { signal }))))
+      await Promise.all(state.pendingWrites.map(({ id, bytes }) => abortable(sandbox.files.writeFile(`${assetsDir}/${id}`, bytes, { signal }))))
     },
   }
 }
@@ -246,7 +246,7 @@ export async function decodeSandboxTaskValue(
   const state = { sidecars: 0, sidecarBytes: 0 }
   const readSidecar = async (path: string) => {
     try {
-      return await sandbox.files.read(path, { signal })
+      return await sandbox.files.readFile(path, { signal })
     }
     catch (error) {
       signal?.throwIfAborted()

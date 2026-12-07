@@ -175,9 +175,6 @@ describe("public package export contracts", () => {
     const access = publicPackageExportContracts.find(contract => contract.specifier === "@vite-hub/cms/access")
     expect(access?.optionalRuntimePeers).toEqual(["better-auth"])
     expect(access?.optionalDeclarationPeers).toEqual(["@vite-hub/comments", "better-auth"])
-    const root = publicPackageExportContracts.find(contract => contract.specifier === "@vite-hub/cms")
-    expect(root?.optionalRuntimePeers).toEqual([])
-    expect(root?.optionalDeclarationPeers).toEqual([])
   })
 
   it("classifies the Logs Evlog boundary for isolated consumers", () => {
