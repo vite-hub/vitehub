@@ -40,7 +40,7 @@ describe("Console Rate Limit counters", () => {
   })
 
   it("keeps the reason when no counter can be read", async () => {
-    answer = { key: "k", name: "login", provider: "cloudflare", reason: "The binding cannot be read.", status: "unsupported" }
+    answer = { key: "k", name: "login", provider: "cloudflare-binding", reason: "The binding cannot be read.", status: "unsupported" }
     expect(await peekConsoleRateLimit("/_vitehub/api/rate-limit", "login", "k")).toMatchObject({ counters: [], reason: "The binding cannot be read.", status: "unsupported" })
   })
 

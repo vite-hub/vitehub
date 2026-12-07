@@ -22,7 +22,7 @@ const counterScopes = new Map<string, string>([
 ])
 
 function counterGuarantee(entry: RateLimitManifestEntry): string {
-  if (entry.provider === "cloudflare") return "cloudflare, best-effort, local checks with counts shared asynchronously within each location"
+  if (entry.provider === "cloudflare-binding") return "cloudflare-binding, best-effort, local checks with counts shared asynchronously within each location"
   return `${entry.provider}, ${entry.capabilities.enforcement}, ${counterScopes.get(entry.capabilities.scope) ?? entry.capabilities.scope}`
 }
 
@@ -65,6 +65,6 @@ export const rateLimitConsoleSection: ViteHubConsoleSectionContribution<RateLimi
   read: inspectRateLimitDefinitions,
   view: {
     kind: "definition-catalog",
-    notice: "Enter a key to read or reset its counter. A Cloudflare binding checks a local cached count, shares updates asynchronously within each location, and cannot be read or reset. A memory counter is local to this process. A KV counter is shared by all instances that use the store.",
+    notice: "The page lists the policies. Enter a key to read its live counter or to reset it. Counters depend on the provider: the durable-object counter on Cloudflare is one exact counter that every Worker isolate shares, a cloudflare-binding counter checks a local cached count, shares updates asynchronously within each location, and cannot be read or reset, a memory counter exists only in this server process, and a kv counter is one atomic counter that every process and isolate that uses the KV store shares.",
   },
 }

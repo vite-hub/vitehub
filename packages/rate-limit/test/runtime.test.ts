@@ -5,7 +5,9 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { checkRateLimit, peekRateLimit, requireRateLimit, resetRateLimit } from "../src/index.ts"
 import { getCloudflareRateLimitBindingName } from "../src/drivers/cloudflare.ts"
+import { durableObjectRateLimitDriver, rateLimitDurableObjectBinding } from "../src/drivers/durable-object.ts"
 import { setRateLimitRuntimeConfig } from "../src/runtime.ts"
+import { memoryDurableObjects } from "./fixtures/memory-durable-object.ts"
 
 import type { H3Event } from "h3"
 
@@ -194,7 +196,7 @@ describe("managed Rate Limit guard", () => {
   })
 
   it("passes the request event binding and Cloudflare identity directly", async () => {
-    setRateLimitRuntimeConfig({ driver: "cloudflare" })
+    setRateLimitRuntimeConfig({ driver: "cloudflare-binding" })
     const limit = vi.fn(async () => ({ success: true }))
     const event = cloudflareEvent("cloudflare-uploads", { limit }, { "cf-connecting-ip": "198.51.100.9" })
 
@@ -204,7 +206,7 @@ describe("managed Rate Limit guard", () => {
   })
 
   it("reads only the Standard Context that the host set", async () => {
-    setRateLimitRuntimeConfig({ driver: "cloudflare" })
+    setRateLimitRuntimeConfig({ driver: "cloudflare-binding" })
     const limit = vi.fn(async () => ({ success: true }))
     const event = {
       "~standard": {
@@ -248,7 +250,7 @@ describe("managed Rate Limit guard", () => {
 
   it("reads the Cloudflare address header and the active bindings for a Web Request", async () => {
     vi.stubGlobal("navigator", { userAgent: "Cloudflare-Workers" })
-    setRateLimitRuntimeConfig({ driver: "cloudflare" })
+    setRateLimitRuntimeConfig({ driver: "cloudflare-binding" })
     const limit = vi.fn(async () => ({ success: true }))
     const request = new Request("https://example.com/upload", { headers: { "cf-connecting-ip": "203.0.113.9" } })
 
@@ -276,7 +278,7 @@ describe("managed Rate Limit guard", () => {
 
   it("uses request headers and active Cloudflare bindings despite event-named metadata", async () => {
     vi.stubGlobal("navigator", { userAgent: "Cloudflare-Workers" })
-    setRateLimitRuntimeConfig({ driver: "cloudflare" })
+    setRateLimitRuntimeConfig({ driver: "cloudflare-binding" })
     const limit = vi.fn(async () => ({ success: true }))
     const request = {
       headers: new Headers({ "cf-connecting-ip": "203.0.113.10" }),
@@ -306,7 +308,7 @@ describe("managed Rate Limit guard", () => {
   })
 
   it("ignores inherited Cloudflare environment carriers", async () => {
-    setRateLimitRuntimeConfig({ driver: "cloudflare" })
+    setRateLimitRuntimeConfig({ driver: "cloudflare-binding" })
     const limit = vi.fn(async () => ({ success: true }))
     const inherited = Object.create({ env: { [getCloudflareRateLimitBindingName("inherited-uploads")]: { limit } } })
     const { req, res } = requestEvent("192.0.2.30")
@@ -318,7 +320,7 @@ describe("managed Rate Limit guard", () => {
   })
 
   it("throws 503 with the provider cause when fail-closed enforcement is unavailable", async () => {
-    setRateLimitRuntimeConfig({ driver: "cloudflare" })
+    setRateLimitRuntimeConfig({ driver: "cloudflare-binding" })
     const cause = new Error("provider unavailable")
     const event = cloudflareEvent("unavailable-uploads", {
       limit: async () => { throw cause },
@@ -338,7 +340,7 @@ describe("managed Rate Limit guard", () => {
   })
 
   it("does not invent retry metadata for Cloudflare", async () => {
-    setRateLimitRuntimeConfig({ driver: "cloudflare" })
+    setRateLimitRuntimeConfig({ driver: "cloudflare-binding" })
     const event = cloudflareEvent("metadata-free-uploads", {
       limit: async () => ({ success: false }),
     })
@@ -354,7 +356,7 @@ describe("managed Rate Limit guard", () => {
   })
 
   it("allows provider unavailability when the policy fails open", async () => {
-    setRateLimitRuntimeConfig({ driver: "cloudflare" })
+    setRateLimitRuntimeConfig({ driver: "cloudflare-binding" })
     const event = cloudflareEvent("fail-open-uploads", {
       limit: async () => { throw new Error("provider unavailable") },
     })
@@ -368,7 +370,7 @@ describe("managed Rate Limit guard", () => {
   })
 
   it("does not translate a missing binding into an H3 response", async () => {
-    setRateLimitRuntimeConfig({ driver: "cloudflare" })
+    setRateLimitRuntimeConfig({ driver: "cloudflare-binding" })
 
     await expect(requireRateLimit(Object.assign(requestEvent("192.0.2.5"), { env: {} }), "missing-binding", {
       key: "user",
@@ -390,7 +392,7 @@ describe("Rate Limit refund", () => {
   })
 
   it("reports the Cloudflare binding as unsupported and calls it only to consume", async () => {
-    setRateLimitRuntimeConfig({ driver: "cloudflare" })
+    setRateLimitRuntimeConfig({ driver: "cloudflare-binding" })
     const limit = vi.fn(async () => ({ success: true }))
     const [, decision] = await checkRateLimit(cloudflareEvent("uploads", { limit }), "uploads", { key: "user", limit: 1, window: "1m" })
 
@@ -398,36 +400,32 @@ describe("Rate Limit refund", () => {
     expect(limit).toHaveBeenCalledTimes(1)
   })
 
-  it("counts a window that the Cloudflare binding does not support in KV, and refunds it", async () => {
-    const values = new Map<string, number>()
-    const storage = {
-      delete: async (key: string) => (values.delete(key), [undefined, undefined] as [undefined, undefined]),
-      get: async (key: string) => [undefined, values.get(key) ?? null] as [undefined, unknown],
-      increment: async (key: string) => {
-        values.set(key, (values.get(key) ?? 0) + 1)
-        return [undefined, values.get(key)!] as [undefined, number]
-      },
-    }
-    const deploy = (namespace: string) => setRateLimitRuntimeConfig({ driver: "cloudflare", namespace }, { driver: async () => "upstash", storage, store: "default" })
+  it("counts a window that the Cloudflare binding does not support in the Durable Object, and refunds it", async () => {
+    const deploy = (namespace: string) => setRateLimitRuntimeConfig({ driver: "cloudflare-binding", durableObjectPolicies: ["tutor"], namespace })
     deploy("production")
     const limit = vi.fn(async () => ({ success: true }))
-    const event = cloudflareEvent("tutor", { limit }, { "cf-connecting-ip": "198.51.100.7" })
+    const env = { [getCloudflareRateLimitBindingName("tutor")]: { limit }, [rateLimitDurableObjectBinding]: memoryDurableObjects() }
+    const event = Object.assign(requestEvent("192.0.2.1", { "cf-connecting-ip": "198.51.100.7" }), { env })
     const policy = { limit: 1, window: "1d" } as const
 
     const [, production] = await checkRateLimit(event, "tutor", policy)
     expect(production).toMatchObject({ allowed: true, remaining: 0 })
     await expect(checkRateLimit(event, "tutor", policy)).resolves.toMatchObject([undefined, { allowed: false, reason: "limited" }])
     await expect(production!.refund()).resolves.toEqual({ status: "refunded" })
-    await expect(peekRateLimit("tutor", "198.51.100.7")).resolves.toMatchObject({ counters: [{ used: 1 }], provider: "cloudflare", scope: "global", status: "known" })
+    const counter = durableObjectRateLimitDriver({ binding: env[rateLimitDurableObjectBinding], namespace: "production" })
+    await expect(counter.peek({ key: "198.51.100.7", limit: 1, name: "tutor", windowMs: 86_400_000 })).resolves.toEqual([undefined, expect.objectContaining({ remaining: 1, used: 1 })])
+    expect(limit).not.toHaveBeenCalled()
     deploy("staging")
     const [, staging] = await checkRateLimit(event, "tutor", policy)
     expect(staging).toMatchObject({ allowed: true, remaining: 0 })
     await expect(staging!.refund()).resolves.toEqual({ status: "refunded" })
-    await resetRateLimit("tutor", "198.51.100.7")
     deploy("production")
-    await expect(checkRateLimit(event, "tutor", policy)).resolves.toMatchObject([undefined, { allowed: true, remaining: 0 }])
-    await expect(checkRateLimit(event, "tutor", policy)).resolves.toMatchObject([undefined, { allowed: false, reason: "limited" }])
-    expect(limit).not.toHaveBeenCalled()
+    await runWithActiveCloudflareEnv(env, async () => {
+      await expect(peekRateLimit("tutor", "198.51.100.7")).resolves.toMatchObject({ counters: [{ remaining: 1, used: 1 }], provider: "durable-object", status: "known" })
+      await expect(peekRateLimit("uploads", "198.51.100.7")).resolves.toMatchObject({ provider: "cloudflare-binding", status: "unsupported" })
+      await expect(resetRateLimit("tutor", "198.51.100.7")).resolves.toMatchObject({ provider: "durable-object", status: "reset" })
+    })
+    await expect(checkRateLimit(event, "tutor", policy)).resolves.toMatchObject([undefined, { allowed: true, remaining: 0, used: 1 }])
   })
 })
 
@@ -447,7 +445,7 @@ describe("non-throwing Rate Limit check", () => {
   })
 
   it("returns a missing Cloudflare binding as an error", async () => {
-    setRateLimitRuntimeConfig({ driver: "cloudflare" })
+    setRateLimitRuntimeConfig({ driver: "cloudflare-binding" })
     const [error, decision] = await checkRateLimit(cloudflareEvent("other-binding", { limit: async () => ({ success: true }) }), "missing-binding", { key: "user", limit: 1, window: "1m" })
     expect(decision).toBeUndefined()
     expect(error).toMatchObject({ code: "RATE_LIMIT_R0009", name: "RATE_LIMIT_R0009" })
@@ -465,7 +463,7 @@ describe("non-throwing Rate Limit check", () => {
   })
 
   it("reports provider unavailability as a decision", async () => {
-    setRateLimitRuntimeConfig({ driver: "cloudflare" })
+    setRateLimitRuntimeConfig({ driver: "cloudflare-binding" })
     const cause = new Error("provider unavailable")
     const event = cloudflareEvent("unavailable-previews", { limit: async () => { throw cause } })
 
@@ -528,7 +526,7 @@ describe("Rate Limit refusals on the request's wide event", () => {
   })
 
   it("records an unavailable limiter that lets the request through", async () => {
-    setRateLimitRuntimeConfig({ driver: "cloudflare" })
+    setRateLimitRuntimeConfig({ driver: "cloudflare-binding" })
     const event = cloudflareEvent("open-previews", { limit: async () => { throw new Error("provider unavailable") } })
     const log = withEvlog(event)
 
@@ -538,7 +536,7 @@ describe("Rate Limit refusals on the request's wide event", () => {
       name: "open-previews",
       limit: 1,
       window: "1m",
-      driver: "cloudflare",
+      driver: "cloudflare-binding",
       keySource: "option",
       allowed: true,
       reason: "unavailable",
@@ -548,17 +546,11 @@ describe("Rate Limit refusals on the request's wide event", () => {
   it("keeps each policy decision separate in the emitted event", async () => {
     initLogger({ redact: false, silent: true, drain: vi.fn() })
     vi.spyOn(Date, "now").mockReturnValue(30_000)
-    let count = 0
-    setRateLimitRuntimeConfig({ driver: "cloudflare" }, {
-      driver: async () => "upstash",
-      store: "default",
-      storage: {
-        delete: async () => [undefined, undefined],
-        get: async () => [undefined, null],
-        increment: async () => [undefined, ++count],
-      },
-    })
-    const event = cloudflareEvent("previews", { limit: async () => { throw new Error("provider unavailable") } })
+    setRateLimitRuntimeConfig({ driver: "cloudflare-binding" })
+    const event = Object.assign(requestEvent("192.0.2.1"), { env: {
+      [getCloudflareRateLimitBindingName("previews")]: { limit: async () => { throw new Error("provider unavailable") } },
+      [rateLimitDurableObjectBinding]: memoryDurableObjects(),
+    } })
     const log = createRequestLogger()
     Object.assign(event.req, { context: { log } })
     const policy = { key: "private-key", limit: 1, window: "2m" } as const
@@ -568,8 +560,8 @@ describe("Rate Limit refusals on the request's wide event", () => {
       .resolves.toMatchObject([undefined, { allowed: true, reason: "unavailable" }])
 
     expect(log.emit()?.rateLimit).toEqual([
-      { name: "uploads", limit: 1, window: "2m", driver: "kv", keySource: "option", allowed: false, reason: "limited", retryAfter: 90 },
-      { name: "previews", limit: 1, window: "1m", driver: "cloudflare", keySource: "option", allowed: true, reason: "unavailable" },
+      { name: "uploads", limit: 1, window: "2m", driver: "durable-object", keySource: "option", allowed: false, reason: "limited", retryAfter: 90 },
+      { name: "previews", limit: 1, window: "1m", driver: "cloudflare-binding", keySource: "option", allowed: true, reason: "unavailable" },
     ])
   })
 
