@@ -34,9 +34,9 @@ describe("Browser Definitions", () => {
 
   it("reports an unconfigured runtime before opening a default binding", async () => {
     runtimeConfig.driver = undefined
-    const definition = defineBrowser(async (_input, { browser }) => {
+    const definition = defineBrowser({ handler: async (_input, { browser }) => {
       await browser.open()
-    })
+    } })
 
     await expect(executeBrowserDefinition(definition, undefined)).rejects.toMatchObject({
       code: "BROWSER_UNAVAILABLE",
@@ -53,8 +53,8 @@ describe("Browser Definitions", () => {
 
   it("returns the handler value as data, and a handler failure as BROWSER_RUN_FAILED", async () => {
     const failure = new Error("page crashed")
-    browserRegistry.title = { default: defineBrowser(async (input: { url: string }) => `title of ${input.url}`) }
-    browserRegistry.broken = { default: defineBrowser(async () => { throw failure }) }
+    browserRegistry.title = { default: defineBrowser({ handler: async (input: { url: string }) => `title of ${input.url}` }) }
+    browserRegistry.broken = { default: defineBrowser({ handler: async () => { throw failure } }) }
 
     const title: string = "title"
     const broken: string = "broken"
@@ -89,7 +89,7 @@ describe("Browser Definitions", () => {
 
   it("does not treat inherited registry properties as Browser Definitions", async () => {
     Object.setPrototypeOf(browserRegistry, {
-      inherited: { default: defineBrowser(() => "unexpected") },
+      inherited: { default: defineBrowser({ handler: () => "unexpected" }) },
     })
 
     const name: string = "inherited"
@@ -98,9 +98,9 @@ describe("Browser Definitions", () => {
     expect(error).toMatchObject({ code: "BROWSER_DEFINITION_NOT_FOUND" })
   })
 
-  it("rejects Browser Definitions whose run handler is inherited", async () => {
+  it("rejects Browser Definitions whose handler is inherited", async () => {
     browserRegistry.inheritedRun = async () => ({
-      default: Object.create({ run: async () => "unexpected" }),
+      default: Object.create({ handler: async () => "unexpected" }),
     })
 
     const name: string = "inheritedRun"
@@ -127,9 +127,9 @@ describe("Browser Definitions", () => {
       "<html><meta property=\"og:image\" content=\"https://example.com/card.png\"></html>",
     ))
     runtime.__env__ = { BROWSER: { quickAction } }
-    const definition = defineBrowser(async (input: { url: string }, { browser }) => {
+    const definition = defineBrowser({ handler: async (input: { url: string }, { browser }) => {
       return await browser.content(input.url)
-    })
+    } })
 
     await expect(executeBrowserDefinition(definition, { url: "https://example.com" })).resolves.toContain("card.png")
 
@@ -139,9 +139,9 @@ describe("Browser Definitions", () => {
   it("lets definitions read a page as Markdown", async () => {
     const quickAction = vi.fn(async () => Response.json({ success: true, result: "# Pricing" }))
     runtime.__env__ = { BROWSER: { quickAction } }
-    const definition = defineBrowser(async (input: { url: string }, { browser }) => {
+    const definition = defineBrowser({ handler: async (input: { url: string }, { browser }) => {
       return await browser.content(input.url, { format: "markdown" })
-    })
+    } })
 
     await expect(executeBrowserDefinition(definition, { url: "https://example.com" })).resolves.toBe("# Pricing")
     expect(quickAction).toHaveBeenCalledWith("markdown", { url: "https://example.com" })
@@ -153,9 +153,9 @@ describe("Browser Definitions", () => {
     })
     const quickAction = vi.fn(async () => response)
     runtime.__env__ = { BROWSER: { quickAction } }
-    const definition = defineBrowser(async (input: { url: string }, { browser }) => {
+    const definition = defineBrowser({ handler: async (input: { url: string }, { browser }) => {
       return await browser.run("screenshot", input)
-    })
+    } })
 
     await expect(executeBrowserDefinition(definition, { url: "https://example.com" })).resolves.toBe(response)
 
@@ -166,9 +166,9 @@ describe("Browser Definitions", () => {
     vi.useFakeTimers()
     try {
       runtime.__env__ = { BROWSER: { quickAction: async () => await new Promise(() => {}) } }
-      const definition = defineBrowser(async (input: { url: string }, { browser }) => {
+      const definition = defineBrowser({ handler: async (input: { url: string }, { browser }) => {
         return await browser.content(input.url)
-      })
+      } })
 
       const invocation = executeBrowserDefinition(definition, { url: "https://example.com" })
       const result = expect(invocation).rejects.toMatchObject({
@@ -203,13 +203,13 @@ describe("Browser Definitions", () => {
           release,
         })),
         close,
-        inspect: vi.fn(() => ({ features: { liveHandoff: false }, id: "browser-1", provider: "test", state: "released" })),
+        inspect: vi.fn(() => ({ features: { extensions: false, liveHandoff: false }, id: "browser-1", provider: "test", state: "released" })),
       })),
     } as unknown as BrowserClient
-    const definition = defineBrowser(async (_input, { browser }) => {
+    const definition = defineBrowser({ handler: async (_input, { browser }) => {
       await browser.open()
       return "ok"
-    })
+    } })
 
     await expect(executeBrowserDefinition(definition, undefined, { client })).resolves.toBe("ok")
     expect(release).toHaveBeenCalledOnce()
@@ -238,7 +238,7 @@ describe("Browser Definitions", () => {
         inspect: vi.fn(),
       })),
     } as unknown as BrowserClient
-    const definition = defineBrowser(async (_input, { browser }) => {
+    const definition = defineBrowser({ handler: async (_input, { browser }) => {
       const pageSession = await browser.open()
       const first = pageSession.close()
       const second = pageSession.close()
@@ -246,7 +246,7 @@ describe("Browser Definitions", () => {
       expect(close).not.toHaveBeenCalled()
       finishRelease()
       await Promise.all([first, second])
-    })
+    } })
 
     await executeBrowserDefinition(definition, undefined, { client })
     expect(release).toHaveBeenCalledOnce()
@@ -273,9 +273,9 @@ describe("Browser Definitions", () => {
           inspect: vi.fn(),
         })),
       } as unknown as BrowserClient
-      const definition = defineBrowser(async (_input, { browser }) => {
+      const definition = defineBrowser({ handler: async (_input, { browser }) => {
         await browser.open()
-      })
+      } })
 
       const invocation = executeBrowserDefinition(definition, undefined, { client })
       const result = expect(invocation).rejects.toMatchObject({ code: "BROWSER_PROVIDER_ERROR" })
@@ -283,6 +283,43 @@ describe("Browser Definitions", () => {
 
       await result
       expect(close).toHaveBeenCalledOnce()
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("names the handler failure when definition cleanup also fails", async () => {
+    vi.useFakeTimers()
+    try {
+      const client = {
+        open: vi.fn(async () => ({
+          id: "browser-1",
+          attach: vi.fn(async () => ({
+            client: {
+              on: vi.fn(() => () => {}),
+              send: vi.fn(async (method: string) => method === "Target.getTargets"
+                ? { targetInfos: [{ targetId: "page", type: "page" }] }
+                : method === "Target.attachToTarget" ? { sessionId: "page-1" } : {}),
+            },
+            release: vi.fn(async () => await new Promise(() => {})),
+          })),
+          close: vi.fn(async () => {}),
+          inspect: vi.fn(),
+        })),
+      } as unknown as BrowserClient
+      const definition = defineBrowser({ handler: async (_input, { browser }) => {
+        await browser.open()
+        throw new Error("Kitesurf stopped the page")
+      } })
+
+      const invocation = executeBrowserDefinition(definition, undefined, { client })
+      const result = expect(invocation).rejects.toMatchObject({
+        message: "[vitehub:browser] Browser Definition failed and session cleanup also failed. The Definition failed with: Kitesurf stopped the page",
+      })
+      await vi.advanceTimersByTimeAsync(30_000)
+
+      await result
     }
     finally {
       vi.useRealTimers()
@@ -309,9 +346,9 @@ describe("Browser Definitions", () => {
           inspect: vi.fn(),
         })),
       } as unknown as BrowserClient
-      const definition = defineBrowser(async (_input, { browser }) => {
+      const definition = defineBrowser({ handler: async (_input, { browser }) => {
         await browser.open()
-      })
+      } })
 
       const invocation = executeBrowserDefinition(definition, undefined, { client })
       const result = expect(invocation).rejects.toMatchObject({ code: "BROWSER_PROVIDER_ERROR" })
@@ -334,12 +371,12 @@ describe("Browser Definitions", () => {
           id: "browser-1",
           attach: vi.fn(async () => await new Promise(() => {})),
           close,
-          inspect: vi.fn(() => ({ features: { liveHandoff: false }, id: "browser-1", provider: "test", state: "released" })),
+          inspect: vi.fn(() => ({ features: { extensions: false, liveHandoff: false }, id: "browser-1", provider: "test", state: "released" })),
         })),
       } as unknown as BrowserClient
-      const definition = defineBrowser(async (_input, { browser }) => {
+      const definition = defineBrowser({ handler: async (_input, { browser }) => {
         await browser.open()
-      })
+      } })
 
       const invocation = executeBrowserDefinition(definition, undefined, { client })
       const result = expect(invocation).rejects.toMatchObject({
@@ -365,12 +402,12 @@ describe("Browser Definitions", () => {
           id: "browser-1",
           attach: vi.fn(async () => await new Promise(() => {})),
           close: vi.fn(async () => await new Promise(() => {})),
-          inspect: vi.fn(() => ({ features: { liveHandoff: false }, id: "browser-1", provider: "test", state: "released" })),
+          inspect: vi.fn(() => ({ features: { extensions: false, liveHandoff: false }, id: "browser-1", provider: "test", state: "released" })),
         })),
       } as unknown as BrowserClient
-      const definition = defineBrowser(async (_input, { browser }) => {
+      const definition = defineBrowser({ handler: async (_input, { browser }) => {
         await browser.open()
-      })
+      } })
 
       const invocation = executeBrowserDefinition(definition, undefined, { client })
       const result = expect(invocation).rejects.toBeInstanceOf(AggregateError)
@@ -395,12 +432,12 @@ describe("Browser Definitions", () => {
             release: vi.fn(async () => await new Promise(() => {})),
           })),
           close,
-          inspect: vi.fn(() => ({ features: { liveHandoff: false }, id: "browser-1", provider: "test", state: "released" })),
+          inspect: vi.fn(() => ({ features: { extensions: false, liveHandoff: false }, id: "browser-1", provider: "test", state: "released" })),
         })),
       } as unknown as BrowserClient
-      const definition = defineBrowser(async (_input, { browser }) => {
+      const definition = defineBrowser({ handler: async (_input, { browser }) => {
         await browser.open()
-      })
+      } })
 
       const invocation = executeBrowserDefinition(definition, undefined, { client })
       const result = expect(invocation).rejects.toBeInstanceOf(AggregateError)
@@ -431,9 +468,9 @@ describe("Browser Definitions", () => {
         inspect: vi.fn(),
       })),
     } as unknown as BrowserClient
-    const definition = defineBrowser(async (_input, { browser }) => {
+    const definition = defineBrowser({ handler: async (_input, { browser }) => {
       await browser.open()
-    })
+    } })
 
     await expect(executeBrowserDefinition(definition, undefined, { client })).rejects.toMatchObject({
       code: "BROWSER_PROVIDER_ERROR",
@@ -473,9 +510,9 @@ describe("Browser Definitions", () => {
           throw new Error("too many browsers")
         }),
     } as unknown as BrowserClient
-    const definition = defineBrowser(async (_input, { browser }) => {
+    const definition = defineBrowser({ handler: async (_input, { browser }) => {
       await Promise.all([browser.open(), browser.open()])
-    })
+    } })
 
     const invocation = executeBrowserDefinition(definition, undefined, { client })
     const settled = invocation.then(() => "resolved", () => "rejected")
@@ -506,10 +543,10 @@ describe("Browser Definitions", () => {
           throw new Error("too many browsers")
         }),
     } as unknown as BrowserClient
-    const definition = defineBrowser(async (_input, { browser }) => {
+    const definition = defineBrowser({ handler: async (_input, { browser }) => {
       laterOpen = browser.open().catch((error: unknown) => error)
       await browser.open()
-    })
+    } })
 
     await expect(executeBrowserDefinition(definition, undefined, { client })).rejects.toThrow("too many browsers")
     expect(close).not.toHaveBeenCalled()
@@ -536,9 +573,9 @@ describe("Browser Definitions", () => {
       },
     } as unknown as BrowserClient
 
-    await executeBrowserDefinition(defineBrowser(async (_input, { browser }) => {
+    await executeBrowserDefinition(defineBrowser({ handler: async (_input, { browser }) => {
       void browser.open()
-    }), undefined, { client })
+    } }), undefined, { client })
 
     finishAcquire()
     await closed
@@ -549,9 +586,9 @@ describe("Browser Definitions", () => {
   it("rejects an open that starts after the Browser Definition ends", async () => {
     const client = { open: vi.fn() } as unknown as BrowserClient
     let ended: BrowserDefinitionBrowser | undefined
-    await executeBrowserDefinition(defineBrowser(async (_input, { browser }) => {
+    await executeBrowserDefinition(defineBrowser({ handler: async (_input, { browser }) => {
       ended = browser
-    }), undefined, { client })
+    } }), undefined, { client })
 
     await expect(ended?.open()).rejects.toMatchObject({ code: "BROWSER_SESSION_STATE" })
     expect(client.open).not.toHaveBeenCalled()
@@ -578,10 +615,10 @@ describe("Browser Definitions", () => {
         inspect: vi.fn(),
       })),
     } as unknown as BrowserClient
-    const definition = defineBrowser(async (_input, { browser }) => {
+    const definition = defineBrowser({ handler: async (_input, { browser }) => {
       await browser.open()
       return "ok"
-    })
+    } })
 
     await expect(executeBrowserDefinition(definition, undefined, { client })).rejects.toThrow("release failed")
     expect(release).toHaveBeenCalledOnce()

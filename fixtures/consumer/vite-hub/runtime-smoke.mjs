@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import { defineAgent, runAgent, startAgentInvocation, agentWorkflow } from "vite-hub/agent"
 import { blob as blobCapability } from "vite-hub/agent/capabilities"
 import { env } from "vite-hub/env"
-import { defineWorkflow, getWorkflowRun } from "vite-hub/workflow"
+import { defineWorkflow, useWorkflow } from "vite-hub/workflow"
 import { createWorkspaceTools, defineWorkspace } from "vite-hub/workspace"
 
 const serverBundle = await import("./dist/server/server-entry.js")
@@ -109,7 +109,7 @@ const workflowAgentRun = await startAgentInvocation(workflowAgent, {
 }, { prompt: "ok" })
 await Promise.all(workflowTasks)
 assert.equal(typeof workflowAgentRun.id, "string")
-const [workflowAgentRunError, completedWorkflowAgentRun] = await getWorkflowRun("consumer-workflow-agent", workflowAgentRun.id)
+const [workflowAgentRunError, completedWorkflowAgentRun] = await useWorkflow("consumer-workflow-agent").get(workflowAgentRun.id)
 assert.equal(workflowAgentRunError, undefined)
 assert.equal(completedWorkflowAgentRun.status, "completed")
 assert.ok(completedWorkflowAgentRun.result instanceof Response)
@@ -127,7 +127,8 @@ const pwd = await workspaceTools.shell.execute({ command: "pwd" })
 assert.equal(pwd.exitCode, 0)
 assert.equal(pwd.stdout, "/workspace\n")
 
-const workflow = defineWorkflow({ handler: async ({ payload }) => ({ marker: payload.marker }) })
-assert.deepEqual(await workflow.handler({ name: "runtime", payload: { marker: "runtime" }, provider: "openworkflow", sleep: async () => {}, steps: {} }), { marker: "runtime" })
+const workflow = defineWorkflow({ async run(event, step) { return await step.do("echo", () => ({ marker: event.payload.marker })) } })
+const step = { do: async (_name, ...rest) => await rest.at(-1)({ attempt: 1, signal: new AbortController().signal }) }
+assert.deepEqual(await workflow.run({ id: "runtime", name: "runtime", payload: { marker: "runtime" }, timestamp: new Date() }, step), { marker: "runtime" })
 
 console.log("vite-hub runtime smoke ok")

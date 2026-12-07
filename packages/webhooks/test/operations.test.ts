@@ -68,7 +68,7 @@ beforeAll(async () => {
   base = await mkdtemp(join(tmpdir(), "vitehub-webhooks-ops-"))
   root = join(base, "app")
   await mkdir(root)
-  const queueDefinition = { handler: (job: { payload: unknown }) => deliverWebhookWake(job.payload), options: { concurrency: 4 } }
+  const queueDefinition = { run: (job: { payload: unknown }) => deliverWebhookWake(job.payload), options: { concurrency: 4 } }
   engine = createLocalQueueEngine({
     base: join(base, "queue"),
     load: async name => name === webhooksQueueName ? queueDefinition : undefined,

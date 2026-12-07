@@ -71,7 +71,7 @@ interface World extends Process {
 function definition(world: Process): QueueDefinition {
   return {
     concurrency: 100,
-    handler: (job: QueueJob) => new Promise<void>((resolve, reject) => {
+    run: (job: QueueJob) => new Promise<void>((resolve, reject) => {
       world.handlers.push({
         attempts: job.attempts,
         engine: world.generation,

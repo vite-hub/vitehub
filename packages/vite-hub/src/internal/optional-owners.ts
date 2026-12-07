@@ -6,8 +6,8 @@ import { fileURLToPath } from "node:url"
 import { formatDiagnostic } from "nostics"
 
 import type { ViteHubHost } from "@vite-hub/internal/deployment"
-import type { FeatureId } from "@vite-hub/internal/features"
-import { consoleFeaturePackages, featureIds, featurePackages, features, formatInstallArgument, installSpecifier, isOwnerCheckedPackage } from "@vite-hub/internal/features"
+import type { FeatureConfigKey } from "@vite-hub/internal/features"
+import { consoleFeaturePackages, featureConfigKeys, featurePackages, features, formatInstallArgument, installSpecifier, isOwnerCheckedPackage } from "@vite-hub/internal/features"
 import { isPlainObject } from "@vite-hub/internal/object"
 
 import { viteHubErrorDiagnostics } from "../error-diagnostics.ts"
@@ -26,6 +26,7 @@ export type OptionalOwnerPackage
     | "@vite-hub/comments"
     | "@vite-hub/connections"
     | "@vite-hub/content"
+    | "@vite-hub/daemon"
     | "@vite-hub/database"
     | "@vite-hub/choices"
     | "@vite-hub/device"
@@ -68,6 +69,7 @@ export const optionalFeaturePackages = {
   "console agents": consoleFeaturePackages.agents,
   "console ui": ["@vite-hub/ui", "@json-render/core", "@json-render/vue", "@vueuse/core"],
   "content": ["@vite-hub/content"],
+  "daemon": features.daemon.packages,
   "database": features.database.packages,
   "choices": ["@vite-hub/choices"],
   "device": ["@vite-hub/device"],
@@ -210,8 +212,8 @@ export function hostFeaturePackages(enabled: readonly OptionalFeature[], host: V
   }))
 }
 
-function isFeatureId(feature: OptionalFeature): feature is OptionalFeature & FeatureId {
-  return featureIds.some(id => id === feature)
+function isFeatureId(feature: OptionalFeature): feature is OptionalFeature & FeatureConfigKey {
+  return featureConfigKeys.some(id => id === feature)
 }
 
 function packagesOf(feature: OptionalFeature, hostPackages: FeatureHostPackages): string[] {

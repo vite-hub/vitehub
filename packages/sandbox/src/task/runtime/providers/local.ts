@@ -1,7 +1,8 @@
 import { resolveRemoteSandboxRuntime } from '../../../internal/remote.ts'
+import { trustedHostCapabilities } from '../../../capabilities.ts'
 import { createTrustedHostRuntime } from '../../../internal/trusted-host.ts'
 import { sandboxTaskErrorDiagnostics } from '../../error-diagnostics.ts'
-import type { AgentSandboxTaskConfig } from '../../module-types'
+import type { SandboxTaskConfig } from '../../module-types'
 
 import type { ResolvedTaskSandbox } from '../provider-loader'
 import { resolveContainerTaskSandbox } from './container.ts'
@@ -11,7 +12,7 @@ import { resolveContainerTaskSandbox } from './container.ts'
  * With `unsafeHostProcess: true`, it runs the task as a Node process on this machine instead, with no isolation:
  * the Sandbox `executionAuthority` says `isolation: "none"`.
  */
-export async function resolveLocalTaskSandbox(config?: false | AgentSandboxTaskConfig): Promise<ResolvedTaskSandbox> {
+export async function resolveLocalTaskSandbox(config?: false | SandboxTaskConfig): Promise<ResolvedTaskSandbox> {
   const options = config || {}
   if (!options.unsafeHostProcess)
     return await resolveContainerTaskSandbox({ provider: options })
@@ -21,6 +22,7 @@ export async function resolveLocalTaskSandbox(config?: false | AgentSandboxTaskC
   if (process.platform === 'win32')
     throw sandboxTaskErrorDiagnostics.SANDBOX_TASK_LOCAL_WINDOWS()
   return {
+    capabilities: trustedHostCapabilities,
     check: async () => {},
     provider: 'local',
     resolveSandbox: async requirements => await resolveRemoteSandboxRuntime(createTrustedHostRuntime(), requirements),

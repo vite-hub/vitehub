@@ -2,13 +2,19 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
+import { createClient } from "@libsql/client"
+import { drizzle } from "drizzle-orm/libsql"
+import { drizzle as postgresProxy } from "drizzle-orm/pg-proxy"
 import * as v from "valibot"
 import { describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { viteHubUserData } from "@vite-hub/internal/runtime/user-data"
 
+import { createDatabaseRateLimit } from "../../database/src/runtime/rate-limit.ts"
+import { formsTables } from "../src/database.ts"
 import { defineForm } from "../src/index.ts"
 import { createFormsHandler, installedForms } from "../src/runtime.ts"
+import type { FormsDatabase } from "../src/database.ts"
 import type { FormsSharedRateLimit } from "../src/runtime.ts"
 import { discoverForms, hubForms, renderFormsHandler, storingForms } from "../src/vite.ts"
 
@@ -54,11 +60,25 @@ describe("renderFormsHandler", () => {
     expect(shared).toContain("import { checkRateLimit } from \"vite-hub/rate-limit\"")
     expect(shared).toContain("  rateLimit: checkRateLimit,")
   })
+
+  it("counts in the Database when the app has one and Rate Limit has no shared store", () => {
+    const forms = [{ name: "contact", file: "/app/server/forms/contact.ts" }]
+    const imports = { runtime: "vite-hub/forms/runtime", operations: "vite-hub/forms/operations", database: "vite-hub/forms/database", databases: "@vite-hub/database/runtime/registry", databaseRateLimit: "vite-hub/database", rateLimit: "vite-hub/rate-limit" }
+
+    const counted = renderFormsHandler(forms, { imports, database: true })
+    expect(counted).toContain("import { useDatabaseRateLimit } from \"vite-hub/database\"")
+    expect(counted).toContain("  rateLimit: useDatabaseRateLimit(),")
+    expect(renderFormsHandler(forms, { imports })).not.toContain("useDatabaseRateLimit")
+    const shared = renderFormsHandler(forms, { imports, database: true, rateLimit: true })
+    expect(shared).toContain("  rateLimit: checkRateLimit,")
+    expect(shared).not.toContain("useDatabaseRateLimit")
+  })
 })
 
+const storing = "import { defineForm } from '@vite-hub/forms'\nexport default defineForm({ schema })\n"
+const notifying = "import { defineForm } from '@vite-hub/forms'\nexport default defineForm({ schema, store: false, notify: { email: { to: 'a@b.c' } } })\n"
+
 describe("hubForms without a Database", () => {
-  const storing = "import { defineForm } from '@vite-hub/forms'\nexport default defineForm({ schema })\n"
-  const notifying = "import { defineForm } from '@vite-hub/forms'\nexport default defineForm({ schema, store: false, notify: { email: { to: 'a@b.c' } } })\n"
   const configure = async (root: string, command: "build" | "serve") => {
     const plugin = hubForms()
     const handler = (plugin.config as { handler: (config: object, env: { command: string, mode: string }) => Promise<void> }).handler
@@ -96,8 +116,18 @@ describe("hubForms without a Database", () => {
   })
 })
 
+describe("hubForms with a Database", () => {
+  const tables = (files: Record<string, string>) => hubForms({ database: true }).vitehub.databases({ projectRoot: app(files) })
+
+  it("adds the submissions table only when a form stores submissions", () => {
+    expect(tables({ "server/forms/notify.ts": notifying })).toEqual([])
+    expect(tables({ "server/forms/contact.ts": storing, "server/forms/notify.ts": notifying })).toMatchObject([{ name: "forms", tables: { formSubmissions: "vitehub_form_submissions" } }])
+  })
+})
+
 describe("createFormsHandler", () => {
   const contact = defineForm({ schema: v.object({ message: v.string() }), rateLimit: { limit: 2, window: "1m" } })
+  const unstored = defineForm({ schema: contact.options.schema, store: false, onSubmit: () => {} })
   const post = (name: string, address = "1.1.1.1") => {
     const request = new Request(`https://site.test/_vitehub/forms/${name}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ message: "Hi" }) })
     return { request, address }
@@ -138,6 +168,18 @@ describe("createFormsHandler", () => {
     expect(calls[0]).toEqual(["forms", { key: "form:contact:1.1.1.1", limit: 2, window: "1m" }])
   })
 
+  it("counts in the Database, so two Worker isolates share one budget", async () => {
+    const db = drizzle({ client: createClient({ url: ":memory:" }) })
+    const isolate = (rateLimit?: FormsSharedRateLimit) => createFormsHandler({ forms: { contact }, memory: true, ...(rateLimit ? { rateLimit } : {}), context: () => ({ runtime: { clientAddress: "1.1.1.1" } }) })
+    const alone = [isolate(), isolate()]
+    expect(await Promise.all([0, 1, 0, 1, 0].map(async index => (await alone[index]!.fetch(post("contact").request)).status))).toEqual([201, 201, 201, 201, 429])
+
+    const shared = [isolate(createDatabaseRateLimit(db)), isolate(createDatabaseRateLimit(db))]
+    const statuses = []
+    for (const index of [0, 1, 0, 1]) statuses.push((await shared[index]!.fetch(post("contact").request)).status)
+    expect(statuses).toEqual([201, 201, 429, 429])
+  })
+
   it("counts in memory and logs when the shared Rate Limit does not answer", async () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {})
     onTestFinished(() => error.mockRestore())
@@ -160,6 +202,64 @@ describe("createFormsHandler", () => {
     await forms!.delete("user-1")
     const [, listed] = await installedForms()!.inbox.list()
     expect(listed).toEqual([])
+  })
+
+  it("leaves the inbox empty and completes user cleanup when unstored forms have no SQLite table", async () => {
+    const client = createClient({ url: ":memory:" })
+    onTestFinished(() => client.close())
+    const db = drizzle({ client })
+    const app = {}
+    const handler = createFormsHandler({ forms: { contact: unstored }, useDatabase: () => ({ db }) })
+    handler.registerUserData(app)
+
+    expect(await installedForms()!.inbox.list()).toEqual([undefined, []])
+    expect(await installedForms()!.inbox.get("missing")).toMatchObject([{ code: "FORMS_R0002" }, undefined])
+    expect(await installedForms()!.inbox.setStatus("missing", "done")).toMatchObject([{ code: "FORMS_R0002" }, undefined])
+    await expect(viteHubUserData(app)[0]!.delete("user-1")).resolves.toBeUndefined()
+    expect((await handler.fetch(post("contact").request)).status).toBe(201)
+  })
+
+  it("still reports missing migrations when a form stores submissions", async () => {
+    const client = createClient({ url: ":memory:" })
+    onTestFinished(() => client.close())
+    const db = drizzle({ client })
+    const app = {}
+    createFormsHandler({ forms: { contact, unstored }, useDatabase: () => ({ db }) }).registerUserData(app)
+
+    expect(await installedForms()!.inbox.list()).toMatchObject([{ code: "FORMS_TABLES_MISSING" }, undefined])
+    await expect(viteHubUserData(app)[0]!.delete("user-1")).rejects.toMatchObject({ code: "FORMS_TABLES_MISSING" })
+  })
+
+  it("keeps historical SQLite submissions available for review and cleanup after storage is disabled", async () => {
+    const client = createClient({ url: ":memory:" })
+    onTestFinished(() => client.close())
+    await client.executeMultiple(formsTables.join(";\n"))
+    const db = drizzle({ client })
+    const useDatabase = () => ({ db })
+    const storingHandler = createFormsHandler({ forms: { contact }, useDatabase, session: async () => ({ user: { id: "user-1" }, session: {} }) })
+    const response = await storingHandler.fetch(post("contact").request)
+    expect(response.status).toBe(201)
+    const { id } = await response.json() as { id: string }
+
+    const app = {}
+    createFormsHandler({ forms: { contact: unstored }, useDatabase }).registerUserData(app)
+    const { inbox } = installedForms()!
+    expect(await inbox.list()).toMatchObject([undefined, [{ id }]])
+    expect(await inbox.get(id)).toMatchObject([undefined, { id }])
+    expect(await inbox.setStatus(id, "done")).toMatchObject([undefined, { id, status: "done" }])
+    await viteHubUserData(app)[0]!.delete("user-1")
+    expect(await inbox.list()).toEqual([undefined, []])
+  })
+
+  it("does not run SQLite Forms queries on a Postgres Database when storage is disabled", async () => {
+    const query = vi.fn(async () => { throw new Error("Unexpected Forms query") })
+    const db = postgresProxy(query)
+    const app = {}
+    createFormsHandler({ forms: { contact: unstored }, useDatabase: () => ({ db: db as unknown as FormsDatabase }) }).registerUserData(app)
+
+    expect(await installedForms()!.inbox.list()).toEqual([undefined, []])
+    await expect(viteHubUserData(app)[0]!.delete("user-1")).resolves.toBeUndefined()
+    expect(query).not.toHaveBeenCalled()
   })
 
   it("refuses `authorize: true` in an app without Auth", () => {

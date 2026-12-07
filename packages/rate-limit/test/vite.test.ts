@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { VITEHUB_DEPLOYMENT_HOST, VITEHUB_FEATURES } from "@vite-hub/internal/build/vite"
 
 import { getCloudflareRateLimitBindingName } from "../src/integrations/cloudflare.ts"
-import { hubRateLimit } from "../src/vite.ts"
+import { hubRateLimit, inspectRateLimitDefinitions } from "../src/vite.ts"
 
 const roots: string[] = []
 
@@ -34,6 +34,17 @@ async function writeCloudflareDeclaration(root: string): Promise<void> {
 }
 
 describe("hubRateLimit", () => {
+  it.each(['{"schemaVersion":2,"rateLimits":[', '{"schemaVersion":2,"rateLimits":[null]}'])("ignores a malformed optional manifest: %s", async (manifest) => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-rate-limit-inspect-"))
+    roots.push(root)
+    await writeCloudflareDeclaration(root)
+    await mkdir(join(root, ".vitehub/rate-limit"), { recursive: true })
+    await writeFile(join(root, ".vitehub/rate-limit/manifest.json"), manifest)
+    const definitions = inspectRateLimitDefinitions({ projectRoot: root, rootDir: root })
+    expect(definitions.map(definition => definition.name)).toEqual(["upload"])
+    expect(definitions[0]?.fields).not.toContainEqual(expect.objectContaining({ label: "Counter" }))
+  })
+
   it("writes generated files at the project root when Vite runs from app/", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-rate-limit-project-root-"))
     roots.push(root)
@@ -203,7 +214,7 @@ describe("hubRateLimit", () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-rate-limit-nitro-cloudflare-"))
     roots.push(root)
     await writeCloudflareDeclaration(root)
-    const plugin = hubRateLimit({ namespace: "vite-test" })
+    const plugin = hubRateLimit({ driver: "cloudflare-binding", namespace: "vite-test" })
     const config = (typeof plugin.config === "function" ? plugin.config : plugin.config!.handler) as unknown as (config: Record<string, unknown>, env: { command: "build" }) => void
     const configResolved = plugin.configResolved as (config: unknown) => Promise<void>
     const userConfig = {
@@ -237,7 +248,7 @@ describe("hubRateLimit", () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-rate-limit-nitro-namespace-"))
     roots.push(root)
     await writeCloudflareDeclaration(root)
-    const plugin = hubRateLimit()
+    const plugin = hubRateLimit({ driver: "cloudflare-binding" })
     const config = (typeof plugin.config === "function" ? plugin.config : plugin.config!.handler) as unknown as (config: Record<string, unknown>, env: { command: "build" }) => unknown
 
     expect(() => config({ nitro: { preset: "cloudflare-module" }, root }, { command: "build" })).toThrow("requires rateLimit.namespace")
@@ -247,7 +258,7 @@ describe("hubRateLimit", () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-rate-limit-nitro-late-preset-"))
     roots.push(root)
     await writeCloudflareDeclaration(root)
-    const plugin = hubRateLimit({ namespace: "vite-test", projectRoot: "." })
+    const plugin = hubRateLimit({ driver: "cloudflare-binding", namespace: "vite-test", projectRoot: "." })
     const config = (typeof plugin.config === "function" ? plugin.config : plugin.config!.handler) as unknown as (config: Record<string, unknown>, env: { command: "build" }) => unknown
     const configResolved = plugin.configResolved as (config: unknown) => Promise<void>
 
@@ -276,7 +287,7 @@ describe("hubRateLimit", () => {
     memoryConfig(memoryUserConfig, { command: "build" })
     expect(memoryUserConfig.nitro).not.toHaveProperty("cloudflare.wrangler.ratelimits")
 
-    const vercelPlugin = hubRateLimit({ namespace: "vite-test", driver: "cloudflare" })
+    const vercelPlugin = hubRateLimit({ namespace: "vite-test", driver: "cloudflare-binding" })
     const vercelConfig = (typeof vercelPlugin.config === "function" ? vercelPlugin.config : vercelPlugin.config!.handler) as unknown as (config: Record<string, unknown>, env: { command: "build" }) => void
     const vercelUserConfig = { nitro: { preset: "vercel" }, root }
     vercelConfig(vercelUserConfig, { command: "build" })
@@ -290,7 +301,7 @@ describe("hubRateLimit", () => {
     const previousHosting = process.env[environmentVariable]
     process.env[environmentVariable] = "cloudflare"
     try {
-      const plugin = hubRateLimit({ namespace: "vite-test" })
+      const plugin = hubRateLimit({ driver: "cloudflare-binding", namespace: "vite-test" })
       const config = (typeof plugin.config === "function" ? plugin.config : plugin.config!.handler) as unknown as (config: Record<string, unknown>, env: { command: "build" }) => unknown
       const configResolved = plugin.configResolved as (config: unknown) => Promise<void>
       const userConfig = { nitro: {}, root }
@@ -313,7 +324,7 @@ describe("hubRateLimit", () => {
   it("rejects Nitro Rate Limit declarations generated after config resolution", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-rate-limit-nitro-late-declaration-"))
     roots.push(root)
-    const plugin = hubRateLimit({ namespace: "vite-test" })
+    const plugin = hubRateLimit({ driver: "cloudflare-binding", namespace: "vite-test" })
     const config = (typeof plugin.config === "function" ? plugin.config : plugin.config!.handler) as unknown as (config: Record<string, unknown>, env: { command: "build" }) => unknown
     const configResolved = plugin.configResolved as (config: unknown) => Promise<void>
     const userConfig = { nitro: { preset: "cloudflare-module" }, root }
@@ -328,7 +339,7 @@ describe("hubRateLimit", () => {
   it("registers provider runtime without global request middleware", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-rate-limit-vite-"))
     roots.push(root)
-    const plugin = hubRateLimit({ namespace: "vite-test", projectRoot: ".", driver: "cloudflare" })
+    const plugin = hubRateLimit({ namespace: "vite-test", projectRoot: ".", driver: "cloudflare-binding" })
     const config = (typeof plugin.config === "function" ? plugin.config : plugin.config!.handler) as unknown as (config: Record<string, unknown>) => unknown
     const configResolved = plugin.configResolved as (config: unknown) => Promise<void>
     const userConfig = {
@@ -496,11 +507,48 @@ describe("hubRateLimit", () => {
       root,
     } as never)
     const installer = await readFile(join(root, ".vitehub", "nitro", "rate-limit", "plugin.ts"), "utf8")
-    expect(installer).toContain('const config = {"driver":"cloudflare"}')
+    expect(installer).toContain('const config = {"driver":"durable-object"}')
   })
 
-  it("counts a Cloudflare window other than 10s or 1m in KV", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-rate-limit-cloudflare-kv-window-"))
+  it("counts every Cloudflare window in the ViteHubRateLimit Durable Object by default", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-rate-limit-cloudflare-durable-object-"))
+    roots.push(root)
+    await writeFile(join(root, "tutor.ts"), [
+      'import { requireRateLimit } from "@vite-hub/rate-limit"',
+      "export async function ask(event) {",
+      '  await requireRateLimit(event, "tutor", { enforcement: "strict", limit: 5, window: "1d" })',
+      "}",
+      "",
+    ].join("\n"))
+    const plugin = hubRateLimit()
+    const config = (typeof plugin.config === "function" ? plugin.config : plugin.config!.handler) as unknown as (config: Record<string, unknown>, env: { command: "build" }) => void
+    const userConfig: { nitro: Record<string, unknown>, root: string } = { nitro: { preset: "cloudflare-module" }, root }
+
+    config(userConfig, { command: "build" })
+    expect(userConfig.nitro).not.toHaveProperty("cloudflare.wrangler.ratelimits")
+    expect(userConfig.nitro).toHaveProperty("cloudflare.wrangler.durable_objects.bindings", [{ class_name: "ViteHubRateLimit", name: "VITEHUB_RATE_LIMIT" }])
+    expect(userConfig.nitro).toHaveProperty("cloudflare.wrangler.migrations", [{ new_sqlite_classes: ["ViteHubRateLimit"], tag: "vitehub-rate-limit-v1" }])
+    expect(userConfig.nitro).toHaveProperty("rollupConfig.plugins", [expect.objectContaining({ name: "vitehub-rate-limit-cloudflare-exports" })])
+
+    await (plugin.configResolved as (config: unknown) => Promise<void>)({ ...userConfig, build: { outDir: "dist" }, command: "build", plugins: [], resolve: { alias: [] } } as never)
+    await expect(readFile(join(root, ".vitehub", "rate-limit", "manifest.json"), "utf8").then(JSON.parse)).resolves.toEqual({
+      rateLimits: [{ capabilities: { enforcement: "strict", rejectedAttempts: "counted", scope: "global" }, name: "tutor", provider: "durable-object" }],
+      schemaVersion: 3,
+    })
+  })
+
+  it("rejects the former cloudflare driver and names the drivers that replace it", async () => {
+    const plugin = hubRateLimit({ driver: "cloudflare" } as never)
+    const config = (typeof plugin.config === "function" ? plugin.config : plugin.config!.handler) as unknown as (config: Record<string, unknown>, env: { command: "build" }) => void
+
+    expect(() => config({ nitro: { preset: "cloudflare-module" }, root: tmpdir() }, { command: "build" })).toThrow(expect.objectContaining({
+      code: "RATE_LIMIT_CLOUDFLARE_DRIVER_RENAMED",
+      fix: expect.stringContaining("cloudflare-binding"),
+    }))
+  })
+
+  it("counts a window that the cloudflare-binding driver cannot bind in the Durable Object", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-rate-limit-cloudflare-binding-window-"))
     roots.push(root)
     await writeCloudflareDeclaration(root)
     await writeFile(join(root, "tutor.ts"), [
@@ -511,30 +559,97 @@ describe("hubRateLimit", () => {
       "}",
       "",
     ].join("\n"))
-    async function build(kvDriver: string): Promise<Record<string, unknown>> {
+    const resolvedConfig = {
+      build: { outDir: "dist" },
+      command: "build",
+      nitro: { preset: "cloudflare-module" },
+      plugins: [],
+      resolve: { alias: [] },
+      root,
+    }
+    const plugin = hubRateLimit({ namespace: "formula", driver: "cloudflare-binding" })
+    await (plugin.configResolved as (config: unknown) => Promise<void>)(resolvedConfig as never)
+
+    expect(resolvedConfig).toHaveProperty("nitro.cloudflare.wrangler.ratelimits", [expect.objectContaining({ name: getCloudflareRateLimitBindingName("upload") })])
+    expect(resolvedConfig).toHaveProperty("nitro.cloudflare.wrangler.durable_objects.bindings", [{ class_name: "ViteHubRateLimit", name: "VITEHUB_RATE_LIMIT" }])
+    const installer = await readFile(join(root, ".vitehub", "nitro", "rate-limit", "plugin.ts"), "utf8")
+    expect(installer).toContain('const config = {"driver":"cloudflare-binding","durableObjectPolicies":["tutor"],"namespace":"formula"}')
+    expect(installer).not.toContain("kv")
+    const manifest = JSON.parse(await readFile(join(root, ".vitehub", "rate-limit", "manifest.json"), "utf8"))
+    expect(manifest.rateLimits.map((entry: { name: string, provider: string }) => [entry.name, entry.provider])).toEqual([["tutor", "durable-object"], ["upload", "cloudflare-binding"]])
+  })
+
+  describe("kv driver on the Cloudflare host", () => {
+    async function strictMinuteRoot(): Promise<string> {
+      const root = await mkdtemp(join(tmpdir(), "vitehub-rate-limit-cloudflare-kv-driver-"))
+      roots.push(root)
+      await writeFile(join(root, "login.ts"), [
+        'import { requireRateLimit } from "@vite-hub/rate-limit"',
+        "export async function login(event) {",
+        '  await requireRateLimit(event, "login", { enforcement: "strict", limit: 3, window: "1m" })',
+        "}",
+        "",
+      ].join("\n"))
+      return root
+    }
+
+    async function build(root: string, kvDriver: string): Promise<{ config: Record<string, unknown>, plugin: ReturnType<typeof hubRateLimit> }> {
       const config = {
         build: { outDir: "dist" },
         command: "build",
+        logger: { warn: vi.fn() },
         nitro: { preset: "cloudflare-module" },
         plugins: [{ api: { getConfig: () => ({ kv: { store: { driver: kvDriver } } }) }, name: "@vite-hub/kv/vite" }],
         resolve: { alias: [] },
         root,
+        [VITEHUB_DEPLOYMENT_HOST]: "cloudflare",
+        [VITEHUB_FEATURES]: { rateLimit: { driver: "kv", namespace: "formula" } },
       }
-      const plugin = hubRateLimit({ kvImport: "vite-hub/kv", namespace: "formula", driver: "cloudflare" } as Parameters<typeof hubRateLimit>[0])
+      const plugin = hubRateLimit({ driver: "kv", kvImport: "vite-hub/kv", namespace: "formula" } as Parameters<typeof hubRateLimit>[0])
       await (plugin.configResolved as (config: unknown) => Promise<void>)(config as never)
-      return config
+      await runBuildStart(plugin)
+      return { config, plugin }
     }
 
-    await expect(build("cloudflare")).rejects.toMatchObject({ code: "RATE_LIMIT_R0016" })
-    const resolvedConfig = await build("upstash")
+    it("counts every window in one shared KV counter, without a binding", async () => {
+      const root = await strictMinuteRoot()
+      const { config } = await build(root, "upstash")
 
-    expect(resolvedConfig).toHaveProperty("nitro.cloudflare.wrangler.ratelimits", [expect.objectContaining({ name: getCloudflareRateLimitBindingName("upload") })])
-    const installer = await readFile(join(root, ".vitehub", "nitro", "rate-limit", "plugin.ts"), "utf8")
-    expect(installer).toContain('import { getKVStoreDriver, kv } from "vite-hub/kv"')
-    expect(installer).toContain('const config = {"driver":"cloudflare","namespace":"formula"}')
-    expect(installer).toContain("setRateLimitRuntimeConfig(config, { driver: () => getKVStoreDriver(), storage: kv, store: 'default' })")
-    const manifest = JSON.parse(await readFile(join(root, ".vitehub", "rate-limit", "manifest.json"), "utf8"))
-    expect(manifest.rateLimits.map((entry: { name: string, provider: string }) => [entry.name, entry.provider])).toEqual([["tutor", "kv"], ["upload", "cloudflare"]])
+      expect(config).not.toHaveProperty("nitro.cloudflare.wrangler.ratelimits")
+      const installer = await readFile(join(root, ".vitehub", "nitro", "rate-limit", "plugin.ts"), "utf8")
+      expect(installer).toContain('const config = {"driver":"kv","namespace":"formula"}')
+      await expect(readFile(join(root, ".vitehub", "rate-limit", "manifest.json"), "utf8").then(JSON.parse)).resolves.toEqual({
+        rateLimits: [{ capabilities: { enforcement: "strict", rejectedAttempts: "counted", scope: "global" }, name: "login", provider: "kv" }],
+        schemaVersion: 3,
+      })
+      expect(inspectRateLimitDefinitions({ projectRoot: root, rootDir: root })[0]?.fields).toContainEqual({ label: "Counter", value: "kv, strict, one counter that every instance shares" })
+    })
+
+    it("fails the build when the default KV store is Workers KV", async () => {
+      const root = await strictMinuteRoot()
+
+      await expect(build(root, "cloudflare")).rejects.toMatchObject({
+        code: "RATE_LIMIT_KV_STORE_UNSUPPORTED",
+        message: expect.stringContaining("the default KV store uses cloudflare, which has no shared atomic increment"),
+      })
+    })
+
+    it("does not check binding policies in `vite dev`", async () => {
+      const root = await strictMinuteRoot()
+      const plugin = hubRateLimit({ driver: "kv" })
+
+      await (plugin.configResolved as (config: unknown) => Promise<void>)({
+        build: { outDir: "dist" },
+        command: "serve",
+        nitro: { preset: "cloudflare-module" },
+        plugins: [],
+        resolve: { alias: [] },
+        root,
+        [VITEHUB_DEPLOYMENT_HOST]: "cloudflare",
+        [VITEHUB_FEATURES]: { rateLimit: { driver: "memory" } },
+      } as never)
+      await expect(readFile(join(root, ".vitehub", "nitro", "rate-limit", "plugin.ts"), "utf8")).resolves.toContain('{"driver":"memory"}')
+    })
   })
 
   it("collects handler-local guards into the inspectable manifest", async () => {
@@ -566,7 +681,7 @@ describe("hubRateLimit", () => {
         name: "search",
         provider: "memory",
       }],
-      schemaVersion: 2,
+      schemaVersion: 3,
     })
   })
 
@@ -594,31 +709,21 @@ describe("hubRateLimit", () => {
       } as never)
     }
 
-    it("rejects a window that Cloudflare Rate Limiting does not support, as the build does", async () => {
+    it("accepts any window, because the Durable Object counts what the binding cannot", async () => {
       const root = await devRoot("1h")
 
-      await expect(serve(hubRateLimit(), { nitro: { preset: "cloudflare-module" }, root }))
-        .rejects.toMatchObject({ code: "RATE_LIMIT_R0016", message: expect.stringContaining("supports only 10s and 1m windows") })
-      await expect(serve(hubRateLimit({ driver: "cloudflare" }), { root }))
-        .rejects.toMatchObject({ code: "RATE_LIMIT_R0016" })
-      await expect(serve(hubRateLimit({ driver: "cloudflare" }), { [VITEHUB_FEATURES]: { rateLimit: { driver: "memory" } }, root, [VITEHUB_DEPLOYMENT_HOST]: "cloudflare" }))
-        .rejects.toMatchObject({ code: "RATE_LIMIT_R0016" })
-    })
-
-    it("accepts a longer window when the default KV store can count it", async () => {
-      const root = await devRoot("1d")
-      const kvPlugin = { api: { getConfig: () => ({ kv: { store: { driver: "upstash" } } }) }, name: "@vite-hub/kv/vite" }
-
-      await serve(hubRateLimit(), { nitro: { preset: "cloudflare-module" }, plugins: [kvPlugin], root })
+      await serve(hubRateLimit(), { nitro: { preset: "cloudflare-module" }, root })
+      await serve(hubRateLimit({ driver: "cloudflare-binding" }), { [VITEHUB_FEATURES]: { rateLimit: { driver: "memory" } }, root, [VITEHUB_DEPLOYMENT_HOST]: "cloudflare" })
       await expect(readFile(join(root, ".vitehub", "nitro", "rate-limit", "plugin.ts"), "utf8")).resolves.toContain('{"driver":"memory"}')
     })
 
-    it("rejects strict enforcement, as the build does", async () => {
+    it("rejects strict enforcement on the binding, as the build does", async () => {
       const root = await devRoot("1m", "strict")
 
-      await expect(serve(hubRateLimit(), { nitro: { preset: "cloudflare-module" }, root }))
+      await serve(hubRateLimit(), { nitro: { preset: "cloudflare-module" }, root })
+      await expect(serve(hubRateLimit({ driver: "cloudflare-binding" }), { nitro: { preset: "cloudflare-module" }, root }))
         .rejects.toMatchObject({ code: "RATE_LIMIT_R0015" })
-      await expect(serve(hubRateLimit({ driver: "cloudflare" }), { [VITEHUB_FEATURES]: { rateLimit: { driver: "memory" } }, root, [VITEHUB_DEPLOYMENT_HOST]: "cloudflare" }))
+      await expect(serve(hubRateLimit({ driver: "cloudflare-binding" }), { [VITEHUB_FEATURES]: { rateLimit: { driver: "memory" } }, root, [VITEHUB_DEPLOYMENT_HOST]: "cloudflare" }))
         .rejects.toMatchObject({ code: "RATE_LIMIT_R0015" })
     })
 
@@ -629,10 +734,10 @@ describe("hubRateLimit", () => {
       const root = await devRoot(window, enforcement)
       const config = { nitro: { preset: "cloudflare-module" }, [VITEHUB_FEATURES]: { rateLimit: { driver: "memory" } }, root }
 
-      await serve(hubRateLimit({ driver: "cloudflare" }), config)
+      await serve(hubRateLimit({ driver: "cloudflare-binding" }), config)
       await expect(readFile(join(root, ".vitehub", "nitro", "rate-limit", "plugin.ts"), "utf8")).resolves.toContain('{"driver":"memory"}')
       const warn = vi.fn()
-      const build = serve(hubRateLimit({ driver: "cloudflare" }), { ...config, command: "build", logger: { warn } })
+      const build = serve(hubRateLimit({ driver: "cloudflare-binding" }), { ...config, command: "build", logger: { warn } })
       if (enforcement === "strict") return await expect(build).rejects.toMatchObject({ code: "RATE_LIMIT_MEMORY_STRICT_UNSUPPORTED" })
       await build
       expect(warn).toHaveBeenCalledWith(expect.stringContaining("counts requests in the memory of each server process"))
@@ -640,22 +745,22 @@ describe("hubRateLimit", () => {
 
     it("logs an unsupported policy that a saved file adds", async () => {
       const root = await devRoot("1m")
-      const plugin = hubRateLimit()
+      const plugin = hubRateLimit({ driver: "cloudflare-binding", namespace: "vite-test" })
       const errors: string[] = []
       const config = { build: { outDir: "dist" }, command: "serve", logger: { error: (message: string) => errors.push(message) }, nitro: { preset: "cloudflare-module" }, plugins: [], resolve: { alias: [] }, root }
       await serve(plugin, config)
-      await writeFile(join(root, "upload.ts"), 'import { requireRateLimit } from "@vite-hub/rate-limit"\nrequireRateLimit(event, "upload", { limit: 10, window: "30s" })\n')
+      await writeFile(join(root, "upload.ts"), 'import { requireRateLimit } from "@vite-hub/rate-limit"\nrequireRateLimit(event, "upload", { enforcement: "strict", limit: 10, window: "1m" })\n')
 
       await (plugin.handleHotUpdate as (context: unknown) => Promise<void>)({ file: join(root, "upload.ts"), server: { config } })
 
-      expect(errors).toEqual([expect.stringMatching(/^RATE_LIMIT_R0016: .*supports only 10s and 1m windows/)])
+      expect(errors).toEqual([expect.stringMatching(/^RATE_LIMIT_R0015: /)])
     })
 
     it("keeps the memory driver for supported policies and for dev without a Cloudflare build", async () => {
       const valid = await devRoot("10s")
       await serve(hubRateLimit(), { nitro: { preset: "cloudflare-module" }, root: valid })
       await expect(readFile(join(valid, ".vitehub", "nitro", "rate-limit", "plugin.ts"), "utf8")).resolves.toContain('{"driver":"memory"}')
-      await serve(hubRateLimit({ driver: "cloudflare" }), { [VITEHUB_FEATURES]: { rateLimit: { driver: "memory" } }, root: valid, [VITEHUB_DEPLOYMENT_HOST]: "cloudflare" })
+      await serve(hubRateLimit({ driver: "cloudflare-binding" }), { [VITEHUB_FEATURES]: { rateLimit: { driver: "memory" } }, root: valid, [VITEHUB_DEPLOYMENT_HOST]: "cloudflare" })
       await expect(readFile(join(valid, ".vitehub", "nitro", "rate-limit", "plugin.ts"), "utf8")).resolves.toContain('{"driver":"memory"}')
 
       const local = await devRoot("1h")

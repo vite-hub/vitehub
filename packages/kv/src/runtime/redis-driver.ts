@@ -6,7 +6,7 @@ import type { ResolvedRedisKVStoreConfig } from "../types.ts"
 import type { KVRuntimeDriver } from "./driver.ts"
 import { kvErrorDiagnostics } from "../error-diagnostics.ts"
 import { chunks } from "./batch.ts"
-import { createPortableRedisKeyLister, escapeRedisGlob, redisDeleteIfEqualsScript, redisIncrementResult, redisIncrementScript, redisTTLSeconds } from "./redis-shared.ts"
+import { createPortableRedisKeyLister, escapeRedisGlob, redisDeleteIfEqualsScript, redisExpiry, redisIncrementResult, redisIncrementScript, redisTTLSeconds } from "./redis-shared.ts"
 
 /** The URL of a store: `env:<NAME>` reads the variable now, so a build never holds the URL of its server. */
 export function resolveRedisUrl(url: string, env: Record<string, string | undefined> = globalThis.process?.env ?? {}): string {
@@ -101,8 +101,9 @@ export default function createRedisKVDriver(options: ResolvedRedisKVStoreConfig)
         : await client.set(prefixed(key), value, "PX", ttlMilliseconds(ttl), "NX")
       return result === "OK"
     },
+    expiryItem: async key => redisExpiry(await client.pttl(prefixed(key))),
     getAndDeleteItem: async key => await client.getdel(prefixed(key)),
-    incrementItem: async (key, ttl) => redisIncrementResult(await client.eval(redisIncrementScript, 1, prefixed(key), redisTTLSeconds(ttl))),
+    incrementItem: async (key, ttl, by = 1) => redisIncrementResult(await client.eval(redisIncrementScript, 1, prefixed(key), String(by), ttl === undefined ? "" : String(redisTTLSeconds(ttl)))),
     deleteIfEqualsItem: async (key, expected) => Number(await client.eval(redisDeleteIfEqualsScript, 1, prefixed(key), expected)) === 1,
     listKeys,
     async dispose() {

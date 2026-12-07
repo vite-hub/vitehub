@@ -22,7 +22,7 @@ const checks: Partial<Record<FeatureId, { code: string, at: "vitehub" | "config"
   sandboxTask: { at: "config", code: "INTERNAL_R0002" },
 }
 
-const ownerChecked: FeatureId[] = ["realtime"]
+const ownerChecked: FeatureId[] = ["daemon", "realtime"]
 
 const warned: Partial<Record<FeatureId, string>> = {
   browser: "VITE_HUB_BROWSER_PROVIDER_FROM_ENV",
@@ -51,6 +51,26 @@ function build(host: ViteHubHost, options: Record<string, unknown>): void {
 }
 
 describe("feature catalog host checks", () => {
+  it("accepts explicit Daemon opt-in and opt-out", () => {
+    expect(findPlugin(vitehub({ daemon: true }), "@vite-hub/daemon/vite")).toBeDefined()
+    expect(() => findPlugin(vitehub({ daemon: false }), "@vite-hub/daemon/vite")).toThrow("Missing plugin")
+  })
+
+  it("activates a suffix-only Daemon and checks its deployment host", async () => {
+    const root = await mkdtemp(join(tmpdir(), "daemon-host-"))
+    const cwd = vi.spyOn(process, "cwd").mockReturnValue(root)
+    try {
+      await mkdir(join(root, "src"))
+      await writeFile(join(root, "src/reader.daemon.ts"), "export default defineDaemon({ run() {} })\n")
+      const daemon = findPlugin(vitehub({ host: "netlify" }), "@vite-hub/daemon/vite")
+      expect(() => runConfigHook(daemon, { root, nitro: { preset: "netlify" } })).toThrow(expect.objectContaining({ code: "DAEMON_HOST_UNSUPPORTED" }))
+    }
+    finally {
+      cwd.mockRestore()
+      await rm(root, { force: true, recursive: true })
+    }
+  })
+
   it.each(["node", "cloudflare", "vercel"] as const)("generates the Content prewarm integration for %s", async (host) => {
     const projectRoot = await mkdtemp(join(tmpdir(), "content-prewarm-host-"))
     try {
@@ -65,7 +85,7 @@ describe("feature catalog host checks", () => {
         expect(queues).toEqual([])
       }
       else {
-        expect(webhook).toContain('dynamicQueue.send("vitehub-content-prewarm", job)')
+        expect(webhook).toContain('useQueue("vitehub-content-prewarm").send(job)')
         expect(queues).toMatchObject([{ name: "vitehub-content-prewarm" }])
       }
     }
@@ -147,15 +167,15 @@ describe("feature catalog host checks", () => {
     const projectRoot = await mkdtemp(join(tmpdir(), "queue-host-"))
     try {
       await mkdir(join(projectRoot, "server/queues"), { recursive: true })
-      await writeFile(join(projectRoot, "server/queues/welcome.ts"), "export default defineQueue({ handler() {} })\n")
+      await writeFile(join(projectRoot, "server/queues/welcome.ts"), "export default defineQueue({ run() {} })\n")
       const cwd = vi.spyOn(process, "cwd").mockReturnValue(projectRoot)
-      vi.stubEnv("VITEHUB_HOST", "netlify")
+      vi.stubEnv("VITEHUB_HOST", "deno")
       vi.stubEnv("VITEHUB_HOST_SOURCE", "cli")
       try {
         expect(() => build("cloudflare", {})).toThrow(expect.objectContaining({
           code: "INTERNAL_R0002",
-          message: expect.stringContaining('The "netlify" host cannot provide `queue`'),
-          fix: expect.stringContaining('Build for "cloudflare", "node", or "vercel", or set `queue: false`.'),
+          message: expect.stringContaining('The "deno" host cannot provide `queue`'),
+          fix: expect.stringContaining('Build for "cloudflare", "netlify", "node", or "vercel", or set `queue: false`.'),
         }))
         expect(() => build("cloudflare", { queue: false })).not.toThrow()
       }
@@ -170,9 +190,11 @@ describe("feature catalog host checks", () => {
   })
 
   it.each([
+    { host: "node", driver: "netlify" },
     { host: "netlify", driver: "vercel" },
     { host: "netlify", driver: "cloudflare" },
     { host: "deno", driver: "vercel" },
+    { host: "vercel", driver: "netlify" },
     { host: "vercel", driver: "cloudflare" },
     { host: "cloudflare", driver: "vercel" },
   ] as const)("rejects queue.driver $driver on the $host host, where its Queue cannot deliver jobs", ({ host, driver }) => {
@@ -182,8 +204,9 @@ describe("feature catalog host checks", () => {
     }))
   })
 
-  it("keeps the inference error for queue: true on Netlify", () => {
-    expect(() => build("netlify", { queue: true })).toThrow(expect.objectContaining({ code: "INTERNAL_R0002" }))
+  it("builds queue: true on Netlify with the netlify driver", () => {
+    expect(() => build("netlify", { queue: true })).not.toThrow()
+    expect(() => build("netlify", { queue: { driver: "netlify" } })).not.toThrow()
   })
 
   it("tells sandboxTask: true on Netlify to choose Vercel Sandbox or a host with a default driver", () => {

@@ -49,7 +49,7 @@ export function consolePillScript(version: string, base = "/", file = "page-tool
  * the person and the team itself, so the segment gives no access. It also installs the reader of the Site access
  * cookie, which Comments reads, and the account of the pill: the Site access person and a sign-out of Site access.
  *
- * With `content`, it adds the **Content** tool too: a tab with Draft and Published that switches the page between the
+ * With `content`, it adds the **Content** tool too: a switch with Draft and Published that changes the page between the
  * stored draft of its document and the published version. It shows to the same people, and to every visitor of a link
  * with `?vitehub=content`. The tool gives no access: the Console signs the person in and checks their `read-draft`
  * access before it shows a draft.

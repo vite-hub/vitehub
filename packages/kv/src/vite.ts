@@ -29,12 +29,12 @@ import { configureCloudflareKV } from "./integrations/cloudflare.ts"
 import { inspectKVResources, inspectKVStores } from "./inspect.ts"
 import { createKVCloudflareProvisionStep } from "./provision.ts"
 import { resolveUpstashRuntimeValues } from "./runtime/upstash.ts"
-import { kvRedisEnvHint } from "./config.ts"
+import { kvRedisEnvHint } from "./store-options.ts"
 import { kvDeploymentEnv } from "./deployment-env.ts"
 import { kvErrorDiagnostics } from "./error-diagnostics.ts"
 import { kvServerEnv } from "./server-env.ts"
 
-import type { KVResolutionInput } from "./config.ts"
+import type { KVResolutionInput } from "./store-options.ts"
 import type { KVViteRuntimeConfig } from "./vite-config.ts"
 import type { KVOptions, ResolvedKVModuleOptions, ResolvedKVStoreConfig } from "./types.ts"
 import type { DeploymentEnvContribution } from "@vite-hub/internal/build/deployment-plan-output"
@@ -218,7 +218,7 @@ function createCloudflareKVWranglerConfig(kv: KVViteRuntimeConfig["kv"], provisi
 function serializeCloudflareRuntime(config: ResolvedKVModuleOptions): string {
   return [
     `import { createCloudflareKVStorage } from ${JSON.stringify(CLOUDFLARE_KV_RUNTIME_IMPORT_ID)};`,
-    `import { kvClearOptionsError, kvInvalidKeyError, kvInvalidLimitError, kvKeyLimitCodes, kvListLimitInvalid, kvResult, kvSetCodes, kvSetTTL, kvStoreNotFoundError, kvStoreWithMode, kvUnsupportedOperationError, listKVKeys } from ${JSON.stringify(KV_ERRORS_IMPORT_ID)};`,
+    `import { kvClearOptionsError, kvInvalidKeyError, kvInvalidLimitError, kvKeyLimitCodes, kvListLimitInvalid, kvListPage, kvReadValue, kvReadValues, kvExpiryOf, kvWriteOptions, kvResult, kvSetCodes, kvStoreNotFoundError, kvStoreWithMode, kvDriverCapabilities, kvUnsupportedOperationError } from ${JSON.stringify(KV_ERRORS_IMPORT_ID)};`,
     "",
     `const kvConfig = ${JSON.stringify(config, null, 2)}`,
     "const storages = new Map();",
@@ -251,30 +251,31 @@ function serializeCloudflareRuntime(config: ResolvedKVModuleOptions): string {
     "}",
     "",
     "function unsupported(operation, name) {",
-    "  resolveStoreConfig(name);",
-    "  return [kvUnsupportedOperationError(operation, name), undefined];",
+    "  return [kvUnsupportedOperationError(resolveStoreConfig(name).driver, operation), undefined];",
     "}",
     "",
     "// kvResult throws config errors, for example an unknown store, and returns the other errors.",
     "function createKVStorage(name = \"default\") {",
     "  return {",
+    "    get capabilities() { return kvDriverCapabilities(resolveStoreConfig(name).driver); },",
     "    async clear(options) {",
     "      const error = kvClearOptionsError(options);",
     "      if (error) return [error, undefined];",
     "      return kvResult(\"clear\", name, async () => { await resolveStorage(name).clear(options?.prefix); });",
     "    },",
-    "    async delete(key, options) { return keyedKVResult(\"delete\", name, [key], async () => { await resolveStorage(name).removeItem(key, options); }, kvKeyLimitCodes); },",
+    "    async delete(key) { return keyedKVResult(\"delete\", name, [key], async () => { await resolveStorage(name).removeItem(key); }, kvKeyLimitCodes); },",
     "    async deleteIfEquals() { return unsupported(\"deleteIfEquals\", name); },",
-    "    async get(key, options) { return keyedKVResult(\"get\", name, [key], () => resolveStorage(name).getItem(key, options), kvKeyLimitCodes); },",
+    "    async get(key, options) { return keyedKVResult(\"get\", name, [key], () => kvReadValue(resolveStorage(name), key, options), [...kvKeyLimitCodes, \"KV_INVALID_VALUE\"]); },",
     "    async getAndDelete() { return unsupported(\"getAndDelete\", name); },",
-    "    async getMany(keys, options) { return keyedKVResult(\"getMany\", name, keys, () => resolveStorage(name).getMany(keys, options), kvKeyLimitCodes); },",
-    "    async has(key, options) { return keyedKVResult(\"has\", name, [key], () => resolveStorage(name).hasItem(key, options), kvKeyLimitCodes); },",
+    "    async getMany(keys, options) { return keyedKVResult(\"getMany\", name, keys, () => kvReadValues(resolveStorage(name), keys, options), [...kvKeyLimitCodes, \"KV_INVALID_VALUE\"]); },",
+    "    async has(key) { return keyedKVResult(\"has\", name, [key], () => resolveStorage(name).hasItem(key), kvKeyLimitCodes); },",
     "    async increment() { return unsupported(\"increment\", name); },",
     "    lock() { return { async acquire() { return unsupported(\"lock\", name); }, async run() { return unsupported(\"lock\", name); } }; },",
-    "    async list(options = {}) { if (kvListLimitInvalid(options)) return [kvInvalidLimitError(), undefined]; return kvResult(\"list\", name, () => listKVKeys(page => resolveStorage(name).listKeys(page), options), [\"KV_INVALID_CURSOR\"]); },",
-    "    async set(key, value, options) { return keyedKVResult(\"set\", name, [key], async () => { const storage = resolveStorage(name); const ttl = kvSetTTL(\"set\", options); await storage.setItem(key, value, ttl === undefined ? undefined : { ttl }); }, kvSetCodes); },",
-    "    async setMany(entries, options) { return keyedKVResult(\"setMany\", name, Array.isArray(entries) ? entries.map(entry => Reflect.get(Object(entry), \"key\")) : entries, async () => { const storage = resolveStorage(name); const ttl = kvSetTTL(\"setMany\", options); await storage.setMany(entries, ttl === undefined ? undefined : { ttl }); }, kvSetCodes); },",
+    "    async list(options = {}) { if (kvListLimitInvalid(options)) return [kvInvalidLimitError(), undefined]; return kvResult(\"list\", name, () => kvListPage(resolveStorage(name), options), [\"KV_INVALID_CURSOR\"]); },",
+    "    async set(key, value, options) { return keyedKVResult(\"set\", name, [key], async () => { const storage = resolveStorage(name); const write = kvWriteOptions(\"set\", options); await storage.setItem(key, value, Object.keys(write).length === 0 ? undefined : write); }, kvSetCodes); },",
+    "    async setMany(entries, options) { return keyedKVResult(\"setMany\", name, Array.isArray(entries) ? entries.map(entry => Reflect.get(Object(entry), \"key\")) : entries, async () => { const storage = resolveStorage(name); const write = kvWriteOptions(\"setMany\", options); await storage.setMany(entries, Object.keys(write).length === 0 ? undefined : write); }, kvSetCodes); },",
     "    async setIfAbsent() { return unsupported(\"setIfAbsent\", name); },",
+    "    async ttl(key) { return keyedKVResult(\"ttl\", name, [key], () => kvExpiryOf(resolveStorage(name).expiryItem, key), kvKeyLimitCodes); },",
     "    store(storeName, options) { return kvStoreWithMode(createKVStorage(storeName), options); },",
     "  };",
     "}",

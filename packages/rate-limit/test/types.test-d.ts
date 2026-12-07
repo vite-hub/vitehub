@@ -65,7 +65,7 @@ it("types custom and provider drivers", async () => {
   expectTypeOf(value).toEqualTypeOf<RateLimitDriverResult>()
   void unavailable
   createRateLimiter({ driver: cloudflareRateLimitDriver({ binding: { limit: async () => ({ success: true }) } }), limit: 2, window: "10s" })
-  hubRateLimit({ namespace: "types-test", driver: "cloudflare", projectRoot: "../", scanDirs: ["shared"] })
+  hubRateLimit({ namespace: "types-test", driver: "cloudflare-binding", projectRoot: "../", scanDirs: ["shared"] })
   expectTypeOf(discoverRateLimitDeclarations({ rootDir: "." })).toEqualTypeOf<RateLimitDeclaration[]>()
 
   hubRateLimit({ driver: "kv" })

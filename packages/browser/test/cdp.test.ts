@@ -300,6 +300,7 @@ describe("cdp controller", () => {
     })
 
     expect(String(fetch.mock.calls[0]![0])).toBe("http://fake.host/v1/devtools/browser?browser=kitesurf")
+    expect(attached.client.engine).toBe("kitesurf")
     await attached.release()
   })
 

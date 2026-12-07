@@ -110,7 +110,7 @@ export interface ContentDatesOptions {
 
 type SourceDates = { sha: string, dates: Record<string, string | null> }
 
-const datesLease = 60
+const datesLease = "60s"
 
 /** Create `content.history()`. */
 export function createContentHistory(runtime: ContentHistoryRuntime): ContentHistoryApi {
@@ -132,8 +132,9 @@ export function createContentHistory(runtime: ContentHistoryRuntime): ContentHis
     pending = (async () => {
       const kv = contentKV()
       if (!kv) return await load()
-      const [error, stored] = await kv.get<CommitPage>(cacheKey).catch((cause: unknown) => [cause, undefined] as const)
-      if (!error && stored) return stored
+      const [error, stored] = await kv.get(cacheKey).catch((cause: unknown) => [cause, undefined] as const)
+      // SAFETY: Content wrote this value under this key as a CommitPage.
+      if (!error && stored) return stored as CommitPage
       const loaded = await load()
       await kv.set(cacheKey, loaded).catch(() => undefined)
       return loaded
@@ -210,7 +211,9 @@ export function createContentHistory(runtime: ContentHistoryRuntime): ContentHis
   async function readSet(key: string): Promise<SourceDates | undefined> {
     const kv = contentKV()
     if (!kv) return
-    const [error, stored] = await kv.get<SourceDates>(key).catch((cause: unknown) => [cause, undefined] as const)
+    const [error, value] = await kv.get(key).catch((cause: unknown) => [cause, undefined] as const)
+    // SAFETY: Content wrote this value under this key as SourceDates.
+    const stored = value as SourceDates | null | undefined
     return !error && stored && stored.sha && stored.dates ? stored : undefined
   }
 

@@ -167,8 +167,8 @@ return blob.serve(request, pathname, {
 | Host | `auto` uses | Notes |
 | --- | --- | --- |
 | Node, Docker, Vercel functions | sharp, when it is installed | The Nitro plugin imports sharp, so Nitro bundles or traces it. Run `pnpm add sharp`. |
-| Cloudflare Workers | The `IMAGES` binding, when the Worker has it | With `transformer: 'cloudflare-images'`, ViteHub adds the binding to the Worker config. Cloudflare bills transformations. |
-| Any host without sharp or the binding | Passthrough | Variant URLs serve the original file. Dimensions and hashes still work. |
+| Cloudflare Workers | The `IMAGES` binding, when the Worker has it, then Photon, when `@cf-wasm/photon` is installed | With `transformer: 'cloudflare-images'`, ViteHub adds the binding to the Worker config. Cloudflare bills transformations. |
+| Any host without sharp, the binding, or Photon | Passthrough | Variant URLs serve the original file. Dimensions and hashes still work. |
 
 Set `transformer: 'photon'` to make variants with WebAssembly on Workers and Node. See [Photon](#photon-on-workers-and-node).
 
@@ -268,7 +268,7 @@ Photon reads JPEG, PNG, WebP, and GIF. It turns JPEG images upright from their E
 | `fmt=jpeg` | JPEG at the requested quality. Use it for photos. |
 | `fmt=png` | PNG without loss. |
 | `fmt=webp` | WebP without loss. `q` does nothing, and a photo is often several times larger than its JPEG. |
-| `fmt=avif` | Fails with `BLOB_R0036`. Photon cannot write AVIF. |
+| `fmt=avif` | Photon cannot write AVIF. Explicit `photon` fails with `BLOB_R0036`; `auto` serves the original. |
 
 `responsiveImage()` requests WebP unless you pass `format`, so pass `format: 'jpeg'` for photos.
 
@@ -294,7 +294,7 @@ The Nitro plugin imports Photon with a dynamic `import()`, so the WebAssembly mo
 - On Node, the `node` entry embeds the WebAssembly in JavaScript and compiles it on the first variant.
 - In `vite dev` with Cloudflare emulation, workerd blocks WebAssembly compiled at runtime, so variants fail with `BLOB_R0034`. Use a Node host in development, or run the built Worker with `wrangler dev`.
 
-`auto` never selects Photon, even when it is installed. Photon adds 1.5 MB to the Worker, rejects large photos that passthrough serves, and changes the engine in every variant cache key. An explicit `photon` fails the build with `BLOB_B0007` when `@cf-wasm/photon` is not installed.
+On Cloudflare Workers, `auto` selects Photon for served variants when `@cf-wasm/photon` is installed and neither the Images binding nor sharp is available. If Photon rejects the image or requested format (for example, AVIF or a photo over the pixel limit), `auto` serves the original without caching a variant. `auto` does not use Photon for upload color analysis, and on Node it never selects Photon. Set `transformer: 'passthrough'` to always serve originals. An explicit `photon` reports unsupported images or formats and fails the build with `BLOB_B0007` when `@cf-wasm/photon` is not installed.
 
 ## Art direction
 
@@ -403,6 +403,8 @@ const [, record] = await blob.media.get(entry.cover) // accepts the reference ob
 References stay portable in Markdown frontmatter and JSON. An alt-text fix in the [Console media library](/docs/content/console#media-library) shows on every page that uses the image, while copied alt text goes stale. Write alt text into the document only when it differs per use.
 
 The media library edits folders, uploads, alt text, focal points, and crops, and has a picker for `image()` fields and Markdown images.
+
+An agent that has the Console MCP can add several images at once with `media.upload`, and gets the media record of each. It writes the same records as `blob.media.put()`, with alt text per file, so the agent can put each `pathname` in a document. `blob.put` through the MCP skips the media record. See [Upload media from an agent](/docs/content/console#upload-media-from-an-agent).
 
 When another store holds private files, such as the Content workspace, keep media in its own store. Serve it and point `image({ store })` at it. Then `console.authorize` can grant `'blob:media'` for that store alone, so editors and their MCP agents cannot read or change the private store. See [Grant one Blob store](/docs/console/access#grant-one-blob-store).
 

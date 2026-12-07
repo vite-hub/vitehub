@@ -32,6 +32,10 @@ export const blobErrors = /*#__PURE__*/ defineErrors({
       why: ({ bytes, limit }: { bytes: number, limit: number }) => `The pathname is ${bytes} bytes in UTF-8. Cloudflare R2 accepts object keys of at most ${limit} bytes.`,
       fix: "Use a shorter pathname. Cloudflare R2 accepts object keys of at most 1,024 bytes in UTF-8, after `prefix` and `addRandomSuffix`.",
     },
+    BLOB_STORE_ACCESS_MISMATCH: {
+      why: ({ access, detail }: { access: string, detail: string }) => `The Vercel Blob store refused a write with \`access: "${access}"\`: ${detail}.`,
+      fix: "Set `access` on the Vercel Blob store to the access of the store that its token belongs to, for example `blob: { driver: \"vercel\", access: \"private\", serve: { access: \"public\" } }`. `blob.serve.access: \"public\"` alone writes public objects, which a private store refuses. The serve route still sends the files of a private store to anyone.",
+    },
   },
 })
 
@@ -83,6 +87,12 @@ export const blobErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     BLOB_PUT_CONDITION_UNSUPPORTED: {
       why: ({ driver }: { driver: string }) => `Blob driver "${driver}" cannot check a \`put()\` condition in the provider, so it cannot write only if the object is unchanged or new.`,
       fix: "Use a store that checks `ifMatch` and `overwrite: false`: `cloudflare` with its R2 binding, `vercel`, `netlify-blobs`, `s3` on AWS, or `fs`. Or write without a condition.",
+    },
+    BLOB_PUT_STREAM_INVALID: {
+      why: ({ expected, problem }: { expected?: number, problem: "chunk" | "length" }) => problem === "length"
+        ? `The ReadableStream body does not have the declared contentLength of ${expected} bytes.`
+        : "The ReadableStream body emitted a chunk that is not a typed array or a DataView.",
+      fix: "Pass the exact byte length of the stream in `contentLength`, and emit `Uint8Array` or other typed array chunks from the `ReadableStream`.",
     },
     BLOB_RESERVED_PATH: {
       why: ({ operation, pathname }: { operation: string, pathname: string }) => `The ${operation} operation cannot change ${pathname}. ViteHub owns the paths under \`_vitehub/\`.`,

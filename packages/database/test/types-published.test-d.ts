@@ -84,7 +84,9 @@ describe("published package types", () => {
     expectTypeOf(agentDb.query).toBeFunction()
     expectTypeOf(chunkParameters(["a"], { per: analyticsSchema.events, reserved: 1 })).toEqualTypeOf<string[][]>()
     expectTypeOf(agentDb.database("analytics").exec).toBeFunction()
-    expectTypeOf(withIdempotency("stripe:evt_1", async () => ({ order: 42 }), { ttl: 3600 })).toEqualTypeOf<Promise<Result<{ order: number }, WithIdempotencyErrorCode>>>()
+    expectTypeOf(withIdempotency("stripe:evt_1", async () => ({ order: 42 }), { ttl: "1h" })).toEqualTypeOf<Promise<Result<{ order: number }, WithIdempotencyErrorCode>>>()
+    // @ts-expect-error A bare number is not a Duration.
+    withIdempotency("stripe:evt_1", async () => 1, { ttl: 3600 })
     expectTypeOf(useDatabase("analytics").schema.events).toEqualTypeOf(analyticsSchema.events)
     // @ts-expect-error The default database is not configured by this generated registry.
     useDatabase("default")

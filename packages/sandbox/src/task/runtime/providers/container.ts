@@ -1,6 +1,8 @@
-import type { Sandbox, SandboxNetworkPolicy, SandboxOpenOptions, VercelSandboxNetworkPolicy } from '../../../index.ts'
-import type { ContainerSandboxEgress } from '../../../internal/container.ts'
-import { createContainerRuntime } from '../../../internal/container.ts'
+import type { Sandbox, SandboxOpenOptions } from '../../../index.ts'
+import { containerCapabilities } from '../../../capabilities.ts'
+import type { SandboxNetworkPolicy } from '../../../internal/network-policy.ts'
+import type { VercelSandboxNetworkPolicy } from '../../../vercel.ts'
+import { createContainerRuntime, defaultContainerImage } from '../../../internal/container.ts'
 import { resolveRemoteSandboxRuntime } from '../../../internal/remote.ts'
 import { sandboxTaskErrorDiagnostics } from '../../error-diagnostics.ts'
 import { readSandboxTaskErrorMetadata } from '../error-normalization.ts'
@@ -9,7 +11,7 @@ import { readSandboxTaskSize } from '../../size.ts'
 import type { ResolvedTaskSandbox } from '../provider-loader'
 
 /** The image of a Sandbox Task container when the config sets no `image`. It has Node, npm, Corepack, and git. */
-export const defaultContainerSandboxTaskImage = 'node:24-bookworm'
+export const defaultContainerSandboxTaskImage = defaultContainerImage
 
 type ContainerTaskOptions = Partial<SandboxTaskDefinitionDriverOptions> & {
   docker?: string
@@ -27,12 +29,13 @@ export async function resolveContainerTaskSandbox(options: { provider?: Containe
   const docker = provider.driver === 'container' && provider.docker ? provider.docker : undefined
   const runtime = createContainerRuntime({
     image: provider.driver === 'container' && provider.image ? provider.image : defaultContainerSandboxTaskImage,
-    egress: containerEgress(provider.networkPolicy),
+    networkPolicy: containerNetworkPolicy(provider.networkPolicy),
     ...(docker ? { docker } : {}),
-    ...(size.cpu === undefined ? {} : { cpus: size.cpu }),
-    ...(size.memory === undefined ? {} : { memoryBytes: Math.round(size.memory * 1024 * 1024) }),
+    ...(size.cpu === undefined ? {} : { cpu: size.cpu }),
+    ...(size.memory === undefined ? {} : { memory: Math.round(size.memory) }),
   })
   return {
+    capabilities: containerCapabilities,
     check: async (signal) => {
       try {
         await runtime.check(signal)
@@ -65,12 +68,10 @@ function dockerUnavailable(error: unknown) {
   return sandboxTaskErrorDiagnostics.SANDBOX_TASK_DOCKER_UNAVAILABLE({ cause: error, detail: (error as Error).message.replace(/^.*?cannot reach a Docker daemon: /, '') })
 }
 
-function containerEgress(policy: SandboxNetworkPolicy | VercelSandboxNetworkPolicy | undefined): ContainerSandboxEgress {
-  if (policy === undefined || policy === 'allow-all')
-    return 'direct'
-  if (policy === 'deny-all')
-    return 'none'
+function containerNetworkPolicy(policy: SandboxNetworkPolicy | VercelSandboxNetworkPolicy | undefined): SandboxNetworkPolicy {
+  if (policy === undefined || policy === 'allow-all' || policy === 'deny-all')
+    return policy ?? 'allow-all'
   if (typeof policy === 'object' && policy && !('subnets' in policy) && Array.isArray(policy.allow))
-    return policy.allow.includes('*') ? 'direct' : policy.allow.length ? { allow: policy.allow } : 'none'
+    return policy.allow.includes('*') ? 'allow-all' : { allow: policy.allow }
   throw sandboxTaskErrorDiagnostics.SANDBOX_TASK_CONTAINER_NETWORK_POLICY()
 }

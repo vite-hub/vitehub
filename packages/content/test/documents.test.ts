@@ -532,6 +532,31 @@ describe("document collections", { timeout: 30_000 }, () => {
     await expect(posts.list({ sort: { field: "title" }, limit: 2, cursor: page.nextCursor! })).rejects.toMatchObject({ reason: "stale" })
   })
 
+  it("lists one revision and keeps its cursor valid after a publish (#6394)", async () => {
+    const { content, posts } = await setup()
+    expect(await posts.list()).toMatchObject({ items: [], revision: null })
+    await posts.save("a", hello)
+    const r1 = (await content.publish()).revision!.id
+    await posts.save("b", hello)
+    await posts.save("c", hello)
+    await content.publish()
+
+    const atR1 = await posts.list({ revision: r1 })
+    expect(atR1).toMatchObject({ revision: r1, total: 1 })
+    expect(atR1.items.map(item => [item.id, item.revision])).toEqual([["a", r1]])
+    expect(await posts.list({ revision: r1, filter: { id: "none" } })).toMatchObject({ items: [], revision: r1 })
+
+    const first = await posts.list({ limit: 1 })
+    await posts.save("d", hello)
+    await content.publish()
+    await expect(posts.list({ limit: 1, cursor: first.nextCursor! })).rejects.toMatchObject({ reason: "stale" })
+    const next = await posts.list({ limit: 1, cursor: first.nextCursor!, revision: first.revision! })
+    expect(next.items.map(item => item.id)).toEqual(["b"])
+    expect(next.revision).toBe(first.revision)
+
+    await expect(posts.list({ ref: "published", revision: r1 })).rejects.toMatchObject({ code: "CONTENT_READ_REF_CONFLICT" })
+  })
+
   it("reports when each document last changed on the ref it was read from", async () => {
     const { content, posts, workspace } = await setup()
     const first = await posts.save("first", hello)
@@ -816,7 +841,9 @@ describe("document collections", { timeout: 30_000 }, () => {
     cleanup.push(() => sourcesOnly.dispose())
     expect(sourcesOnly.collections()).toEqual([])
 
-    expect(() => defineContent({ collections: { posts: documents({ path: "posts/*.md", fields }) } })).toThrow(expect.objectContaining({ code: "CONTENT_COLLECTIONS_WORKSPACE_MISSING" }))
+    const defaultStore = defineContent({ collections: { posts: documents({ path: "posts/*.md", fields }) }, logger: false })
+    cleanup.push(() => defaultStore.dispose())
+    await expect(defaultStore.collection("posts").list()).rejects.toMatchObject({ code: "CONTENT_COLLECTIONS_WORKSPACE_MISSING", message: expect.stringContaining("Install it") })
     expect(() => defineContent({ workspace, sources: { posts: docs }, collections: { posts: documents({ path: "posts/*.md", fields }) } })).toThrow("same name")
     const overlapping = (left: ReturnType<typeof documents> | ReturnType<typeof singleton>, right: ReturnType<typeof documents> | ReturnType<typeof singleton>) => () => defineContent({ workspace, collections: { left, right }, logger: false })
     expect(overlapping(documents({ path: "posts/*.md", fields }), documents({ path: "posts/**/*.md", fields }))).toThrow("overlap")

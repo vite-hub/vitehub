@@ -11,6 +11,7 @@ const SERVER_FUNC = "playground/vite/.vercel/output/functions/__server.func/inde
 const CONFIG = "playground/vite/.vercel/output/config.json"
 const SCHEDULE_FUNC = "playground/vite/.vercel/output/functions/api/vitehub/schedules/vercel/daily-marker.func/index.mjs"
 const WORKFLOW_MANIFEST = "playground/vite/.vercel/output/functions/.well-known/workflow/v1/manifest.json"
+const QUEUE_FUNC_CONFIG = "playground/vite/.vercel/output/functions/api/vitehub/queues/vercel/welcome-email/welcome-email.func/.vc-config.json"
 
 const bundle = () => readOutputFile(SERVER_FUNC, buildHints.vercel)
 const config = () => JSON.parse(readOutputFile(CONFIG, buildHints.vercel))
@@ -36,6 +37,11 @@ describe.runIf(providerEnabled("vercel"))("vercel provider output", () => {
   it("emits the generated schedule function executing the static handler", () => {
     expect(outputFileExists(SCHEDULE_FUNC), `missing ${SCHEDULE_FUNC}`).toBe(true)
     expect(readOutputFile(SCHEDULE_FUNC, buildHints.vercel)).toContain("executeStaticSchedule")
+  })
+
+  it("limits the welcome-email queue trigger to its concurrency and attempts", () => {
+    const { experimentalTriggers } = JSON.parse(readOutputFile(QUEUE_FUNC_CONFIG, buildHints.vercel))
+    expect(experimentalTriggers).toEqual([expect.objectContaining({ maxConcurrency: 2, maxDeliveries: 4, type: "queue/v2beta" })])
   })
 
   it("registers the same welcome Workflow ID that the server starts", () => {

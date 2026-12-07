@@ -128,6 +128,47 @@ fi
     expect(runGate({ ...successfulJobs, [deploy]: { result: "skipped" } }).status).toBe(0)
   })
 
+  it.each([
+    { first: "success", second: "success", calls: "d1\ndeploy\n", status: 0 },
+    { first: "upload", second: "success", calls: "d1\ndeploy\ndeploy\n", status: 0 },
+    { first: "upload", second: "upload", calls: "d1\ndeploy\ndeploy\n", status: 7 },
+    { first: "other", second: "success", calls: "d1\ndeploy\n", status: 7 },
+    { first: "after-upload", second: "success", calls: "d1\ndeploy\n", status: 7 },
+  ])("deploys docs after a $first response followed by $second, with status $status", ({ first, second, calls, status }) => {
+    const command = workflow.jobs["docs-deploy"]?.steps.find(step => step.name === "Deploy vitehub.dev")?.run
+    if (!command) throw new Error("The docs deploy job must deploy the Worker")
+    const directory = mkdtempSync(join(tmpdir(), "vitehub-docs-deploy-"))
+    try {
+      const bin = join(directory, "node_modules", ".bin")
+      mkdirSync(bin, { recursive: true })
+      writeFileSync(join(bin, "wrangler"), `#!/bin/bash
+echo "$1" >> calls
+if [[ "$1" == d1 ]]; then exit 0; fi
+if [[ -f attempted ]]; then
+  outcome=$SECOND_DEPLOY
+else
+  touch attempted
+  outcome=$FIRST_DEPLOY
+fi
+if [[ "$outcome" == success ]]; then exit 0; fi
+if [[ "$outcome" == upload || "$outcome" == after-upload ]]; then echo 'Asset upload failed. Retrying... 5 of 5 attempts.'; fi
+if [[ "$outcome" == after-upload ]]; then echo 'Success! Uploaded 668 files'; fi
+echo 'Received a malformed response from the API' >&2
+exit 7
+`, { mode: 0o755 })
+      const run = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", command], {
+        cwd: directory,
+        encoding: "utf8",
+        env: { ...process.env, CLOUDFLARE_ACCOUNT_ID: "test", CLOUDFLARE_API_TOKEN: "test", FIRST_DEPLOY: first, SECOND_DEPLOY: second },
+      })
+      expect(run.status, run.stdout + run.stderr).toBe(status)
+      expect(readFileSync(join(directory, "calls"), "utf8")).toBe(calls)
+    }
+    finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+
   it("reads current pixel acceptance on every rerun and fails closed on API errors", () => {
     const directory = mkdtempSync(join(tmpdir(), "vitehub-console-pixels-"))
     const pixels = workflow.jobs["console-pixels"]

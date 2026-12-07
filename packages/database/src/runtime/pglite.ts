@@ -9,6 +9,7 @@ import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
 import { readStartMigrations } from "../internal/migrate-on-start.ts"
 import { migratePostgres, toPgliteMigrationClient } from "./migrate-on-start.ts"
 import { runsOnPglite } from "./postgres-env.ts"
+import { trackPostgresTransactionScopes } from "./postgres-transaction.ts"
 import { keepOwnClient, trackPgliteClient } from "./request-stats.ts"
 
 import type { PGlite as PgliteClient } from "@electric-sql/pglite"
@@ -57,7 +58,9 @@ function createPgliteDatabase<TSchema extends Record<string, unknown>, TRelation
   const { relations } = definition
 
   function open(drizzle: typeof import("drizzle-orm/pglite").drizzle, client: PgliteClient): PostgresDrizzle<TRelations> {
-    return keepOwnClient(drizzle({ client: trackPgliteClient(client), relations }), client)
+    const db = drizzle({ client: trackPgliteClient(client), relations })
+    trackPostgresTransactionScopes(db)
+    return keepOwnClient(db, client)
   }
 
   function openTestDatabase({ drizzle, PGlite }: Exclude<PgliteModules, { error: unknown }>) {

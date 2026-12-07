@@ -382,6 +382,16 @@ import { readAgentSession } from '@vite-hub/agent/sessions'
 const session = readAgentSession('gemini', await readFile('./events.jsonl', 'utf8'))
 ```
 
+## See Invocations on each request
+
+With the evlog Nitro module, added through `vitehub({ observability })` or by hand, each request that starts or resumes an Invocation, such as a chat or webhook request, gets an `agent` field on its wide event:
+
+```json
+{ "path": "/api/agents/support/chat", "status": 200, "agent": { "invocations": 1, "invocationIds": ["sha256_5e1b7c0a9d3f4e2b8c6a1d0f7e9b3c5a2d4f6e8b0c1a3d5f7e9b2c4a6d8f0e1b"] } }
+```
+
+`invocations` counts each Invocation once. `invocationIds` lists the first 20 Invocation IDs. Open one with `invocations.get(id)` or in the Console. An Agent without an Invocation journal adds nothing.
+
 ## Cancel an invocation
 
 `invocations.cancel(id)` asks ViteHub to stop a run. A `requested` outcome confirms only the request; read the final journal status to confirm the stop.

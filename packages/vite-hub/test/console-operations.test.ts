@@ -91,6 +91,13 @@ describe("operations that run app code", () => {
     await expect(operationRpcResponseResult(await call("fixture.start"))).resolves.toEqual({ ok: true, value: { started: true } })
   })
 
+  it("names an operation without a name from the path of its file", async () => {
+    const hello = defineOperation({ description: "Say hello.", input: v.strictObject({}), kind: "read", run: () => "hello" })
+    installConsoleOperations([{ operations: hello, path: "fixture/hello", plugin: "app" }])
+    expect(consoleOperationRegistry().get("fixture.hello")).toMatchObject({ section: "fixture" })
+    await expect(operationRpcResponseResult(await call("fixture.hello"))).resolves.toEqual({ ok: true, value: "hello" })
+  })
+
   it("hands them the request event, the Request with its Standard Context, for app hooks that read its session", async () => {
     let seen: unknown
     const probe = defineOperation({
@@ -156,7 +163,7 @@ describe("operations that run app code", () => {
     const { scheduleOperations } = await import("../../schedule/dist/operations.js")
     const { taskOperations } = await import("../src/task/operations.ts")
     const invoking = [...workflowOperations, ...queueOperations, ...scheduleOperations, ...taskOperations].filter(operation => operation.invoke).map(operation => operation.name).sort()
-    expect(invoking).toEqual(["queue.jobs-retry", "queue.send", "schedule.run", "schedule.start", "task.run", "workflow.resume", "workflow.start"])
+    expect(invoking).toEqual(["queue.jobs-retry", "queue.send", "schedule.run", "schedule.start", "task.run", "workflow.restart", "workflow.resume", "workflow.send-event", "workflow.start", "workflow.start-batch"])
   })
 })
 

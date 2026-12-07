@@ -1,12 +1,14 @@
 import { resolve } from "node:path"
 
-import { findViteHubConfigFile } from "@vite-hub/internal/build/vite"
+import { findViteHubConfigFile, getDeploymentHost } from "@vite-hub/internal/build/vite"
 import { resolveBuildHost } from "@vite-hub/internal/deployment"
 import { isRecord } from "@vite-hub/internal/object"
 import { mergeConfig } from "vite"
 
 import { configFilePlugin, layerViteHubOptions, loadVitehubConfig, withDefaultHost } from "../config-file.ts"
 import { withShortInspect } from "../hook-errors.ts"
+import { nitroConfigRoot, withNitroConfigHost } from "../nitro-config-host.ts"
+import { isNitroOrderPlugin } from "../nitro-order.ts"
 import { viteHubPlugins } from "../plugins.ts"
 
 import type { ConfigEnv, Plugin, PluginOption, UserConfig } from "vite"
@@ -36,10 +38,6 @@ function withHook(plugins: readonly Plugin[], key: "config" | "configEnvironment
   return ordered(plugins.filter(plugin => plugin[key]), plugin => hookOrder(plugin[key]))
 }
 
-function isNitroOrderPlugin(plugin: Plugin): boolean {
-  return plugin.name === "vite-hub/nitro-order" || plugin.name === "vite-hub/nitro-order/run"
-}
-
 function configureWithoutFile(option: PluginOption, hasFile: (config: UserConfig, env: ConfigEnv) => boolean): PluginOption {
   if (Array.isArray(option)) return option.map(item => configureWithoutFile(item, hasFile))
   if (!option) return option
@@ -63,6 +61,10 @@ export function viteConfigFilePlugins(options: ViteHubOptions, defaults: PluginO
   }
   const defaultInspection = layerViteHubOptions(undefined, [["inline", options]])
   const metadata = configFilePlugin(withDefaultHost(defaultInspection, resolveBuildHost(options.host)), false)
+  metadata.configResolved = (config) => {
+    const host = getDeploymentHost(config)
+    if (host) metadata.vitehub.inspect.config = withDefaultHost(defaultInspection, host)
+  }
   let selected: Plugin[] = []
   const loader: Plugin = {
     name: "vite-hub/config-file-loader",
@@ -75,9 +77,10 @@ export function viteConfigFilePlugins(options: ViteHubOptions, defaults: PluginO
           config.root = projectRoot(config)
           const file = loadVitehubConfig(config.root)
           const layered = layerViteHubOptions(file.file, [["file", file.options], ["inline", options]])
-          const plugins = await flattenPlugins(viteHubPlugins(layered.options, false))
+          const resolved = await withNitroConfigHost(layered.options, nitroConfigRoot(config), env)
+          const plugins = await flattenPlugins(viteHubPlugins(resolved, false))
           selected = ordered(plugins.filter(plugin => !isNitroOrderPlugin(plugin) && applies(plugin, config, env)), plugin => plugin.enforce)
-          selected.push(configFilePlugin(withDefaultHost(layered, resolveBuildHost(layered.options.host)), true))
+          selected.push(configFilePlugin(withDefaultHost(layered, resolveBuildHost(resolved.host)), true))
           config.plugins = [...config.plugins ?? [], ...selected]
           for (const { config: hook } of withHook(selected, "config")) {
             if (!hook) continue

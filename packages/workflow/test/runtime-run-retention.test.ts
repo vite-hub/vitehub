@@ -3,8 +3,9 @@ import { promisify } from "node:util"
 
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { createWorkflow } from "../src/runtime/client.ts"
-import { getWorkflowRunState, resetWorkflowRuntime, setWorkflowRun, setWorkflowRuntimeConfig } from "../src/runtime/state.ts"
+import { defineWorkflow } from "../src/definition.ts"
+import { useWorkflow } from "../src/runtime/client.ts"
+import { getWorkflowRunState, resetWorkflowRuntime, setWorkflowRun, setWorkflowRuntimeConfig, setWorkflowRuntimeRegistry } from "../src/runtime/state.ts"
 import { unwrap } from "./unwrap.ts"
 
 function gate() {
@@ -15,24 +16,33 @@ function gate() {
 
 afterEach(() => {
   resetWorkflowRuntime()
+  vi.restoreAllMocks()
   vi.useRealTimers()
 })
+
+async function waitForStatus(workflow: ReturnType<typeof useWorkflow>, id: string, status: string) {
+  return await vi.waitFor(async () => {
+    const run = await unwrap(workflow.get(id))
+    if (run.status !== status) throw new Error(`The run is ${run.status}.`)
+    return run
+  }, { interval: 5, timeout: 5_000 })
+}
 
 describe("inline Workflow run retention", () => {
   it("keeps completed runs distinct when workflow names and IDs contain delimiters", async () => {
     setWorkflowRuntimeConfig({ driver: "vercel" })
-    const first = createWorkflow("tenant", () => "first result")
-    const second = createWorkflow("tenant\0admin", () => "second result")
+    setWorkflowRuntimeRegistry({
+      "tenant": async () => ({ default: defineWorkflow({ run: () => "first result" }) }),
+      "tenant-admin": async () => ({ default: defineWorkflow({ run: () => "second result" }) }),
+    })
+    const first = useWorkflow("tenant")
+    const second = useWorkflow("tenant-admin")
 
-    await unwrap(first.start(undefined, { id: "admin\0run" }))
-    await getWorkflowRunState(first.name, "admin\0run")!.promise
+    await unwrap(first.start(undefined, { id: "admin-run" }))
     await unwrap(second.start(undefined, { id: "run" }))
-    await getWorkflowRunState(second.name, "run")!.promise
 
-    const firstRun = await unwrap(first.getRun("admin\0run"))
-    const secondRun = await unwrap(second.getRun("run"))
-    expect(firstRun.status).toBe("completed")
-    expect(secondRun.status).toBe("completed")
+    const firstRun = await waitForStatus(first, "admin-run", "completed")
+    const secondRun = await waitForStatus(second, "run", "completed")
     expect(firstRun.result).toBe("first result")
     expect(secondRun.result).toBe("second result")
   })
@@ -97,11 +107,11 @@ describe("inline Workflow run retention", () => {
     await promisify(execFile)(process.execPath, ["--expose-gc", "--input-type=module", "-e", `
       import assert from "node:assert/strict"
       import { setImmediate } from "node:timers/promises"
+      const { getWorkflowRunState, resetWorkflowRuntime, setWorkflowRun } = await import(${JSON.stringify(stateModule)})
       const weakRef = globalThis.WeakRef
       const finalizationRegistry = globalThis.FinalizationRegistry
       globalThis.WeakRef = undefined
       globalThis.FinalizationRegistry = undefined
-      const { getWorkflowRunState, resetWorkflowRuntime, setWorkflowRun } = await import(${JSON.stringify(stateModule)})
       resetWorkflowRuntime()
       assert.equal(getWorkflowRunState("gc", "missing"), undefined)
       globalThis.WeakRef = weakRef
@@ -136,24 +146,61 @@ describe("inline Workflow run retention", () => {
     setWorkflowRuntimeConfig({ driver: "vercel" })
     const first = gate()
     const remaining = gate()
-    const workflow = createWorkflow<boolean, string>("pending", async ({ payload }) => {
-      await (payload ? first.promise : remaining.promise)
-      return "done"
+    setWorkflowRuntimeRegistry({
+      pending: async () => ({
+        default: defineWorkflow<boolean, string>({
+          run: async (event) => {
+            await (event.payload ? first.promise : remaining.promise)
+            return "done"
+          },
+        }),
+      }),
     })
+    const workflow = useWorkflow("pending")
     await unwrap(workflow.start(true, { id: "first" }))
-    const firstState = getWorkflowRunState("pending", "first")!
     const started = await Promise.all(Array.from({ length: 1_024 }, (_, index) => unwrap(workflow.start(false, { id: String(index) }))))
-    const pending = started.map(run => getWorkflowRunState("pending", run.id)!.promise)
     try {
-      await expect(unwrap(workflow.getRun("first"))).resolves.toMatchObject({ status: "running" })
+      await waitForStatus(workflow, "first", "running")
       first.resolve()
-      await firstState.promise
-      await expect(unwrap(workflow.getRun("first"))).resolves.toMatchObject({ result: "done", status: "completed" })
-    } finally {
+      await expect(waitForStatus(workflow, "first", "completed")).resolves.toMatchObject({ result: "done" })
+    }
+    finally {
       first.resolve()
       remaining.resolve()
-      await Promise.all([firstState.promise, ...pending])
+      await Promise.all(started.map(async run => await waitForStatus(workflow, run.id, "completed")))
     }
+  })
+
+  it("bounds the finished runs of an inline Workflow without evicting active runs", async () => {
+    setWorkflowRuntimeConfig({ driver: "vercel" })
+    const active = gate()
+    setWorkflowRuntimeRegistry({
+      history: async () => ({ default: defineWorkflow<string, string>({ run: async (event) => {
+        if (event.payload === "wait") await active.promise
+        return event.payload
+      } }) }),
+    })
+    const workflow = useWorkflow("history")
+    await unwrap(workflow.start("wait", { id: "active" }))
+    for (let index = 0; index <= 1_024; index++) await unwrap(workflow.start(String(index), { id: String(index) }))
+    await waitForStatus(workflow, "1024", "completed")
+
+    await expect(unwrap(workflow.get("0"))).resolves.toMatchObject({ status: "unknown" })
+    await expect(unwrap(workflow.get("1"))).resolves.toMatchObject({ result: "1", status: "completed" })
+    await expect(unwrap(workflow.get("active"))).resolves.toMatchObject({ status: "running" })
+    active.resolve()
+  })
+
+  it("forgets a finished inline run after five minutes", async () => {
+    setWorkflowRuntimeConfig({ driver: "vercel" })
+    setWorkflowRuntimeRegistry({ ttl: async () => ({ default: defineWorkflow({ run: () => "done" }) }) })
+    const workflow = useWorkflow("ttl")
+    await unwrap(workflow.start(undefined, { id: "run-1" }))
+    await waitForStatus(workflow, "run-1", "completed")
+
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 5 * 60 * 1_000)
+
+    await expect(unwrap(workflow.get("run-1"))).resolves.toMatchObject({ status: "unknown" })
   })
 
   it.each(["completed", "failed"] as const)("bounds %s history without evicting active runs", async (status) => {

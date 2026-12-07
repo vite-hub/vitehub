@@ -7,7 +7,7 @@ import { defineBrowser } from "../src/runtime.ts"
 
 type RuntimeErrorCode = Extract<keyof typeof browserErrorDiagnostics, `BROWSER_R${string}`>
 
-const fixedCodes = Array.from({ length: 11 }, (_, index) => `BROWSER_R${String(index + 1).padStart(4, "0")}` as RuntimeErrorCode)
+const fixedCodes = Object.keys(browserErrorDiagnostics).filter((code): code is RuntimeErrorCode => /^BROWSER_R\d{4}$/.test(code))
 
 describe("Browser runtime error fixes", () => {
   it("gives each Browser runtime code a fix and its own docs page", () => {
@@ -48,8 +48,34 @@ describe("Browser runtime error fixes", () => {
 
   it("asks for a Browser Definition handler", () => {
     expect(() => defineBrowser(undefined as never)).toThrow(expect.objectContaining({
-      code: "BROWSER_R0010",
+      code: "BROWSER_DEFINITION_INVALID",
       fix: expect.stringContaining("`defineBrowser()`"),
     }))
+  })
+
+  it("names the object form when a Definition passes only a handler", () => {
+    const handler = async () => "title"
+    expect(() => defineBrowser(handler as never)).toThrow(expect.objectContaining({
+      code: "BROWSER_DEFINITION_INVALID",
+      message: "`defineBrowser(handler)` was removed.",
+      fix: expect.stringContaining("defineBrowser({ viewport: { width: 1280, height: 800 }, handler:"),
+    }))
+  })
+
+  it.each([
+    [{ handler: async () => {}, viewport: { width: 0, height: 800 } }, "`viewport` must have an integer `width` and `height` from 1 to 10000."],
+    [{ handler: async () => {}, userAgent: "" }, "`userAgent` must be a non-empty string."],
+    [{ handler: async () => {}, locale: "en" }, "`defineBrowser()` does not support the \"locale\" option."],
+  ])("rejects invalid page options %#", (definition, message) => {
+    expect(() => defineBrowser(definition as never)).toThrow(expect.objectContaining({ code: "BROWSER_DEFINITION_INVALID", message }))
+  })
+
+  it.each([
+    [[], "`extensions` must be an object with `paths`."],
+    [{ paths: "./extension" }, "`extensions.paths` must be an array of folder paths."],
+    [{ paths: ["./extension"], required: "no" }, "`extensions.required` must be a boolean."],
+    [{ paths: ["./extension"], incognito: true }, "`extensions` does not support the \"incognito\" option."],
+  ])("rejects invalid extensions %#", (extensions, message) => {
+    expect(() => defineBrowser({ handler: async () => {}, extensions } as never)).toThrow(expect.objectContaining({ code: "BROWSER_EXTENSIONS_INVALID", message }))
   })
 })

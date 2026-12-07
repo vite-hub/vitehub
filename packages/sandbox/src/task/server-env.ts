@@ -1,6 +1,6 @@
 import type { PackageServerEnvFields } from '@vite-hub/internal/build/vite'
 
-import type { AgentSandboxTaskConfig } from './module-types'
+import type { SandboxTaskConfig } from './module-types'
 import { vercelCredentialEnv } from './vercel-credentials'
 
 const vercelDescriptions = {
@@ -15,7 +15,7 @@ const vercelDescriptions = {
  * declared value from the shell, and the shell token is an account token.
  */
 export function sandboxServerEnv(
-  config: AgentSandboxTaskConfig | false | undefined,
+  config: SandboxTaskConfig | false | undefined,
   driver: 'cloudflare' | 'container' | 'vercel' | undefined,
   host: string | undefined,
 ): PackageServerEnvFields {

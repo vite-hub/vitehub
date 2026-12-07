@@ -4,10 +4,11 @@ import { defineDiagnostics } from "nostics"
  * Where the state of a primitive lives.
  *
  * - `shared`: every server instance reads and writes the same store, such as Postgres, Redis, or S3.
+ * - `location`: instances in a provider location share state, but instances in other locations do not.
  * - `host`: the state is in files on this host. It survives a restart, but another host or container does not see it.
  * - `process`: the state is in the memory of this process. A restart loses it and other processes do not see it.
  */
-export type DurabilityScope = "host" | "process" | "shared"
+export type DurabilityScope = "host" | "location" | "process" | "shared"
 
 /** What one primitive reports about the store that it uses in this server. */
 export interface Durability {

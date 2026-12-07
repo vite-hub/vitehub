@@ -1,18 +1,25 @@
 import { contentPreviewFrameParameter } from "@vite-hub/content/client"
-import { contentDraftSessionKey, viteHubPillButtonStyles } from "@vite-hub/internal/runtime/page-tools-shared"
+import { contentDraftSessionKey, viteHubPillButtonStyles, viteHubPillNoticeColor } from "@vite-hub/internal/runtime/page-tools-shared"
 
 import { consoleScriptSource } from "./console-link.ts"
 import { asksForPublished, contentDraftUrl, contentPageView, contentPublishedUrl, readContentDraftCheck, readContentDraftSession } from "./content-view.ts"
 
-import type { ViteHubPageToolModule } from "@vite-hub/internal/runtime/page-tools-loader"
+import type { ViteHubPageToolContext, ViteHubPageToolModule } from "@vite-hub/internal/runtime/page-tools-loader"
 import type { ContentDraftSession, ContentPageView } from "./content-view.ts"
 
-const tabStyles = `:host{display:flex;flex-direction:var(--vitehub-pill-flow,row);gap:2px}${viteHubPillButtonStyles}`
+type ContextOfAnyLoaderVersion = Omit<ViteHubPageToolContext, "notice" | "actions"> & Partial<Pick<ViteHubPageToolContext, "notice" | "actions">>
+
+const switchStyles = `${viteHubPillButtonStyles}
+i{flex:none;width:6px;height:6px;margin-right:2px;border-radius:50%}
+button[data-chosen] i{background:${viteHubPillNoticeColor}}`
 
 const labels: Record<ContentPageView, { text: string, title: string }> = {
   draft: { text: "Draft", title: "Show the saved draft of this page. Only people with access to the draft see it." },
   published: { text: "Published", title: "Show this page as guests see it." },
 }
+
+const draftNotice = "This page shows a draft"
+const draftPath = "M12.5 22H18a2 2 0 0 0 2-2V7l-5-5H6a2 2 0 0 0-2 2v9.5M14 2v4a2 2 0 0 0 2 2h4M13.38 15.63a1 1 0 1 0-3-3l-5.02 5a2 2 0 0 0-.5.86l-.84 2.87a.5.5 0 0 0 .62.62l2.87-.84a2 2 0 0 0 .86-.5z"
 
 const checkInterval = 3000
 const scrollKey = `${contentDraftSessionKey}-scroll`
@@ -113,12 +120,29 @@ function watchDraft(session: ContentDraftSession, reopen: string): void {
   timer = setTimeout(check, checkInterval)
 }
 
-const start: ViteHubPageToolModule["default"] = ({ createTab, linked }) => {
-  const { base, consoleOrigin } = consoleScriptSource(import.meta.url)
+const marksDocs = "https://vitehub.dev/docs/content/server-api#field-addresses"
+
+function showMissingMarks(tab: HTMLElement): void {
+  const shadow = tab.attachShadow({ mode: "open" })
+  const style = document.createElement("style")
+  style.textContent = ":host{display:block;max-width:min(32rem,90vw);padding:0 8px;white-space:normal}a{color:inherit;text-decoration:underline}"
+  const link = document.createElement("a")
+  link.href = marksDocs
+  link.target = "_blank"
+  link.rel = "noopener"
+  link.textContent = "Read how"
+  shadow.append(style, "This page has no content marks. Bind contentField() on the elements that show the document. ", link)
+}
+
+function start({ actions, bar, createTab, linked, notice }: ContextOfAnyLoaderVersion, scriptUrl = import.meta.url): void {
+  const { base, consoleOrigin } = consoleScriptSource(scriptUrl)
   const fields = [...document.querySelectorAll("[data-content-field]")].map(element => element.getAttribute("data-content-field") ?? "")
   const draft = contentDraftUrl(location.origin, base, fields, consoleOrigin)
-  if (!draft) return
   const view = contentPageView(location.search)
+  if (!draft) {
+    if (fields.length === 0 && (linked || view === "draft")) showMissingMarks(createTab())
+    return
+  }
   if (linked && view === "published" && !asksForPublished(location.search)) {
     location.assign(draft)
     return
@@ -128,20 +152,34 @@ const start: ViteHubPageToolModule["default"] = ({ createTab, linked }) => {
     restoreScroll()
     watchDraft(session, draft)
   }
-  const tab = createTab()
-  const shadow = tab.attachShadow({ mode: "open" })
+  if (view === "draft") notice?.(draftNotice)
+  if (actions) {
+    actions([{
+      id: "draft",
+      label: labels.draft.text,
+      icon: draftPath,
+      title: labels.draft.title,
+      named: true,
+      pressed: view === "draft",
+      press: () => location.assign(view === "draft" ? contentPublishedUrl(location.href) : draft),
+    }])
+    return
+  }
+  const shadow = bar.attachShadow({ mode: "open" })
   const style = document.createElement("style")
-  style.textContent = tabStyles
+  style.textContent = switchStyles
   const group = document.createElement("div")
   group.role = "group"
-  group.ariaLabel = "Content view"
+  group.setAttribute("aria-label", "Content view")
   group.style.display = "contents"
   const button = (target: ContentPageView, go: () => void) => {
     const element = document.createElement("button")
     element.type = "button"
-    element.textContent = labels[target].text
+    if (target === "draft") element.append(document.createElement("i"))
+    element.append(labels[target].text)
     element.title = labels[target].title
     element.dataset.motionPress = ""
+    element.toggleAttribute("data-chosen", view === target)
     element.setAttribute("aria-pressed", String(view === target))
     element.addEventListener("click", () => { if (view !== target) go() })
     return element
@@ -153,4 +191,4 @@ const start: ViteHubPageToolModule["default"] = ({ createTab, linked }) => {
   shadow.append(style, group)
 }
 
-export default start
+export default start satisfies ViteHubPageToolModule["default"]
