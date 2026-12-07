@@ -104,11 +104,13 @@ describe("primitives", () => {
         "export const old = () => runBrowserAction(\"pdf\", \"https://example.com\")",
         "",
       ].join("\n"),
+      "server/browsers/alias.ts": "import { defineBrowser } from \"vite-hub/browser\"\nexport default defineBrowser({ async handler(input, context) { return await context.browser.run(\"pdf\", input) } })\n",
+      "server/api/unrelated.ts": "import { useBrowser } from \"vite-hub/browser\"\nexport const go = (browser: { run(): void }) => browser.run()\nexport const shot = () => useBrowser().pdf(\"https://example.com\")\n",
     })
     const run = await runCodemod("primitives", { cwd, dryRun: true })
     const messages = run.result.followUps.map(followUp => followUp.message).join("\n")
     expect(messages).toContain("`runBrowserAction` no longer exists in `vite-hub/browser`")
-    expect(messages).toContain("`browser.run()` no longer exists in `vite-hub/browser`")
+    expect(run.result.followUps.filter(followUp => followUp.message.includes("`browser.run()` no longer exists in `vite-hub/browser`")).map(followUp => followUp.file).sort()).toEqual(["server/browsers/alias.ts", "server/browsers/page.ts"])
   })
 
   it("applies the Sandbox table", async () => {

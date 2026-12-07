@@ -51,10 +51,11 @@ export interface RenamedMethod {
   to: string
 }
 
-/** A method of a context object that no longer exists, such as `browser.run()` in a Browser Definition. */
+/** A method of a context object that no longer exists, such as `browser.run()` in a Browser Definition. `receiver` is a field of the second parameter of the `handler` that `definition` takes. */
 export interface RemovedMethod {
   kind: "removed-method"
   module: string
+  definition: string
   receiver: string
   name: string
   fix: string

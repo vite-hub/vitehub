@@ -57,16 +57,33 @@ function importedFunction(path: NodePath, callee: Node, module: string, name: st
     && declaration.node.importKind !== "type" && [`vite-hub/${module}`, `@vite-hub/${module}`].includes(declaration.node.source.value)
 }
 
-function isWorkflowStep(path: NodePath, receiver: string): boolean {
-  const binding = path.scope.getBinding(receiver)
-  const handler = binding?.scope.path
-  if (!binding?.constant || !handler?.isFunction() || handler.node.params[1] !== binding.identifier) return false
+function isDefinitionHandler(handler: NodePath, key: string, module: string, definition: string): boolean {
   const property = handler.isObjectMethod() ? handler : handler.parentPath
-  if (!property || propertyKey(property.node) !== "run" || !property.parentPath?.isObjectExpression()) return false
+  if (!property || propertyKey(property.node) !== key || !property.parentPath?.isObjectExpression()) return false
   if (property.isObjectProperty() && property.node.value !== handler.node) return false
   const options = property.parentPath
   const call = options.parentPath
-  return call.isCallExpression() && call.node.arguments[0] === options.node && importedFunction(call, call.node.callee, "workflow", "defineWorkflow")
+  return call.isCallExpression() && call.node.arguments[0] === options.node && importedFunction(call, call.node.callee, module, definition)
+}
+
+function isWorkflowStep(path: NodePath, receiver: string): boolean {
+  const binding = path.scope.getBinding(receiver)
+  const handler = binding?.scope.path
+  return Boolean(binding?.constant && handler?.isFunction() && handler.node.params[1] === binding.identifier && isDefinitionHandler(handler, "run", "workflow", "defineWorkflow"))
+}
+
+function isContextReceiver(path: NodePath, object: Node, row: Extract<RenameRow, { kind: "removed-method" }>): boolean {
+  const member = object.type === "MemberExpression" && !object.computed && object.property.type === "Identifier" && object.property.name === row.receiver ? object.object : undefined
+  const identifier = member ?? object
+  if (identifier.type !== "Identifier") return false
+  const binding = path.scope.getBinding(identifier.name)
+  const handler = binding?.scope.path
+  if (!binding?.constant || !handler?.isFunction()) return false
+  const context = handler.node.params[1]
+  const bound = member
+    ? context === binding.identifier
+    : context?.type === "ObjectPattern" && context.properties.some(property => property.type === "ObjectProperty" && propertyKey(property) === row.receiver && property.value === binding.identifier)
+  return bound && isDefinitionHandler(handler, "handler", row.module, row.definition)
 }
 
 function matchesMemberCall(path: NodePath, row: Extract<RenameRow, { kind: "number-duration" }>, member: { object: string, property: string }): boolean {
@@ -138,10 +155,8 @@ export function planRenames(file: string, code: string, rows: readonly RenameRow
     if (node.type !== "CallExpression") return
     const callee = node.callee
     if (callee.type === "MemberExpression" && !callee.computed && callee.property.type === "Identifier") {
-      const object = callee.object
-      const receiver = object.type === "Identifier" ? object.name : object.type === "MemberExpression" && !object.computed && object.property.type === "Identifier" ? object.property.name : undefined
       const name = callee.property.name
-      const gone = present.find(entry => entry.kind === "removed-method" && entry.receiver === receiver && entry.name === name)
+      const gone = present.find(entry => entry.kind === "removed-method" && entry.name === name && isContextReceiver(path, callee.object, entry))
       if (gone?.kind === "removed-method") followUps.push({ line: line(callee.property), message: `\`${gone.receiver}.${gone.name}()\` no longer exists in \`vite-hub/${gone.module}\`. ${gone.fix}` })
     }
     if (callee.type === "MemberExpression" && !callee.computed && callee.property.type === "Identifier" && callee.object.type === "MemberExpression" && !callee.object.computed && callee.object.property.type === "Identifier") {

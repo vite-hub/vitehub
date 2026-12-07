@@ -587,6 +587,25 @@ describe("vitehub/no-removed-apis", () => {
         "export const old = () => runBrowserAction(\"pdf\", \"https://example.com\")",
       ),
       "server/api/other.ts": "export const go = (browser: { run(): void }) => browser.run()\n",
+      "server/api/unrelated.ts": lines(
+        "import { useBrowser } from \"vite-hub/browser\"",
+        "export const go = (browser: { run(): void }) => browser.run()",
+        "export const shot = () => useBrowser().screenshot(\"https://example.com\")",
+      ),
+      "server/browsers/alias.ts": lines(
+        "import { defineBrowser } from \"vite-hub/browser\"",
+        "export default defineBrowser({",
+        "  handler: async (input, { browser: tab }) => tab.run(\"pdf\", input),",
+        "})",
+      ),
+      "server/browsers/context.ts": lines(
+        "import { defineBrowser } from \"vite-hub/browser\"",
+        "export default defineBrowser({",
+        "  async handler(input, context) {",
+        "    return await context.browser.run(\"pdf\", input)",
+        "  },",
+        "})",
+      ),
       "server/api/driver.ts": lines(
         "import { cloudflareBrowser } from \"vite-hub/browser/drivers/cloudflare\"",
         "export const driver = cloudflareBrowser({ engine: \"chromium\" })",
@@ -617,7 +636,9 @@ describe("vitehub/no-removed-apis", () => {
     expect(text).toContain("`createBrowser()` no longer reads `provider`")
     expect(text).toContain("Write `\\\"15s\\\"` instead of `15000`")
     expect(text).toContain("Write `\\\"1m\\\"` instead of `60000`")
-    expect(result.diagnostics.map(diagnostic => JSON.stringify(diagnostic)).some(message => message.includes("other.ts"))).toBe(false)
+    const removedRun = result.diagnostics.map(diagnostic => JSON.stringify(diagnostic)).filter(message => message.includes("`browser.run()` no longer exists"))
+    expect(removedRun.some(message => message.includes("other.ts") || message.includes("unrelated.ts"))).toBe(false)
+    expect(["page.ts", "alias.ts", "context.ts"].every(file => removedRun.some(message => message.includes(file)))).toBe(true)
   })
 
   it("reports the Sandbox rename table", async () => {

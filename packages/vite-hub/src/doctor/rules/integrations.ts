@@ -597,7 +597,7 @@ export const noRemovedApis: DoctorRule = createRule({
     const r = resolver(ctx)
     const imported = new Set(importsOf(ctx).flatMap(entry => vitehubModule(entry.source) ?? []))
     const importsModule = (module: string): boolean => imported.has(module)
-    const methods = renamedMethodVisitors(ctx, importsModule)
+    const methods = renamedMethodVisitors(ctx, r, importsModule)
     return {
       ...resultFieldVisitors(ctx, r),
       Property: methods.Property,

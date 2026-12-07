@@ -159,10 +159,6 @@ function memberName(node: unknown): string | undefined {
   return isNodeType(node, "MemberExpression") && node.computed !== true && isIdentifier(node.property) ? node.property.name : undefined
 }
 
-function receiverName(node: unknown): string | undefined {
-  return isIdentifier(node) ? node.name : memberName(node)
-}
-
 function reportRemovedMethod(ctx: RuleContext, row: RemovedMethod, node: unknown): void {
   ctx.report(diagnostics.VHUB0033({
     why: `\`${row.receiver}.${row.name}()\` no longer exists in \`vite-hub/${row.module}\`.`,
@@ -170,7 +166,30 @@ function reportRemovedMethod(ctx: RuleContext, row: RemovedMethod, node: unknown
   }), { range: ctx.range(node) })
 }
 
-export function renamedMethodVisitors(ctx: RuleContext, imports: (module: string) => boolean): ScriptVisitor {
+function isDefinitionHandler(r: Resolver, handler: unknown, row: RemovedMethod): boolean {
+  const property = parentOf(handler)
+  if (!isNodeType(property, "Property") || propertyName(property) !== "handler" || property.value !== handler) return false
+  const options = parentOf(property)
+  const call = parentOf(options)
+  if (!isNodeType(options, "ObjectExpression") || !isNodeType(call, "CallExpression") || !Array.isArray(call.arguments) || call.arguments[0] !== options) return false
+  const entry = r.callee(call)
+  return entry?.module === row.module && entry.name === row.definition && entry.path.length === 0
+}
+
+function isContextReceiver(r: Resolver, row: RemovedMethod, object: unknown): boolean {
+  const member = isNodeType(object, "MemberExpression") && memberName(object) === row.receiver ? unwrap(object.object) : undefined
+  const identifier = member ?? object
+  if (!isIdentifier(identifier)) return false
+  const handler = r.binding(identifier)?.declaration
+  const context = isNode(handler) && Array.isArray(handler.params) ? handler.params[1] : undefined
+  const bound = member
+    ? isIdentifier(context, identifier.name)
+    : isNodeType(context, "ObjectPattern") && Array.isArray(context.properties)
+      && context.properties.some(property => propertyName(property) === row.receiver && isNode(property) && isIdentifier(property.value, identifier.name))
+  return bound && isDefinitionHandler(r, handler, row)
+}
+
+export function renamedMethodVisitors(ctx: RuleContext, r: Resolver, imports: (module: string) => boolean): ScriptVisitor {
   const rows = methodRows.filter(row => imports(row.module))
   const removed = removedMethodRows.filter(row => imports(row.module))
   return {
@@ -180,7 +199,7 @@ export function renamedMethodVisitors(ctx: RuleContext, imports: (module: string
       const method = memberName(callee)
       const row = rows.find(entry => entry.receiver === memberName(unwrap(callee.object)) && entry.from === method)
       if (row) reportMethod(ctx, row, callee.property)
-      const gone = removed.find(entry => entry.receiver === receiverName(unwrap(callee.object)) && entry.name === method)
+      const gone = removed.find(entry => entry.name === method && isContextReceiver(r, entry, unwrap(callee.object)))
       if (gone) reportRemovedMethod(ctx, gone, callee.property)
     },
     Property(node) {
