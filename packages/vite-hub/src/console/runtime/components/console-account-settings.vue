@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Button } from "@ui-sdk/vue/button";
-import { computed, nextTick, onMounted, ref, shallowRef } from "vue";
+import { computed, nextTick, onMounted, ref, shallowRef, watch } from "vue";
 
 import type { ConsolePasskey } from "../client/account";
 import { addConsolePasskey, deleteConsolePasskey, earlyConsoleSignInState, linkConsoleGitHub, loadConsoleSignInState, renameConsoleAccount } from "../client/account";
@@ -23,7 +23,7 @@ const account = computed(() => projects.account.value);
 const savedName = computed(() => account.value?.user.name ?? "");
 const name = ref(savedName.value);
 const normalized = (value: string) => value.replace(/\s+/g, " ").trim();
-const dirty = computed(() => name.value !== savedName.value && normalized(name.value) !== normalized(savedName.value));
+const dirty = computed(() => normalized(name.value) !== normalized(savedName.value));
 const saving = ref(false);
 const nameProblem = ref<string>();
 const passkeys = shallowRef<ConsolePasskey[]>();
@@ -39,6 +39,10 @@ const passkeySupport = typeof window.PublicKeyCredential === "function";
 const github = computed(() => providers.value?.includes("github") ?? false);
 const methodCount = computed(() => (passkeys.value?.length ?? 0) + (github.value ? 1 : 0));
 const dateFormat = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric" });
+
+watch(savedName, (fresh, previous) => {
+  if (!saving.value && normalized(name.value) === normalized(previous)) name.value = fresh;
+}, { flush: "sync" });
 
 async function load(answer = loadConsoleSignInState()): Promise<void> {
   try {
@@ -100,12 +104,14 @@ function discard(): void {
 
 async function save(): Promise<void> {
   if (saving.value || !dirty.value) return;
+  const submittedName = name.value;
   saving.value = true;
   nameProblem.value = undefined;
   try {
-    const saved = await renameConsoleAccount(name.value);
+    const saved = await renameConsoleAccount(submittedName);
     const current = projects.account.value;
     if (current) projects.account.value = { ...current, user: { ...current.user, name: saved } };
+    if (name.value === submittedName) name.value = saved;
     toast.show({ title: "Name saved" });
   }
   catch (error) {
