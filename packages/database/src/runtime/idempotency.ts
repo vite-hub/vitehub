@@ -1,25 +1,28 @@
 import { logFailure } from "@vite-hub/internal/runtime/request-log"
+import { parseDuration, toResultError } from "@vite-hub/runtime"
+import { runtimeErrorDiagnostics } from "@vite-hub/runtime/internal/error-diagnostics"
 import { sql } from "drizzle-orm"
 
-import type { Result } from "@vite-hub/runtime"
+import type { Duration, Result } from "@vite-hub/runtime"
 import type { SQL } from "drizzle-orm"
 
 import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
 
 export interface WithIdempotencyOptions {
-  /** Seconds that the stored result answers a repeat. After that, the key is new again. Default `86400`, one day. */
-  ttl?: number
+  /** How long the stored result answers a repeat, such as `"1d"`. After that, the key is new again. Default `"1d"`. A number is refused. */
+  ttl?: Duration
   /**
-   * Seconds that a running call holds the key. A repeat in that time gets `DATABASE_IDEMPOTENCY_IN_PROGRESS`. When a
-   * call crashes before it finishes, the next call after `timeout` runs `fn` again. Default `300`, five minutes.
+   * How long a running call holds the key, such as `"5m"`. A repeat in that time gets `DATABASE_IDEMPOTENCY_IN_PROGRESS`.
+   * When a call crashes before it finishes, the next call after `timeout` runs `fn` again. Default `"5m"`. A number is
+   * refused.
    */
-  timeout?: number
+  timeout?: Duration
   /** The Database that stores the keys. Default: the default or only Database. */
   database?: string
 }
 
 /** The codes that `withIdempotency()` returns. */
-export type WithIdempotencyErrorCode = "DATABASE_IDEMPOTENCY_INVALID_OPTIONS" | "DATABASE_IDEMPOTENCY_IN_PROGRESS"
+export type WithIdempotencyErrorCode = "DATABASE_IDEMPOTENCY_INVALID_OPTIONS" | "DATABASE_IDEMPOTENCY_IN_PROGRESS" | "RUNTIME_DURATION_INVALID"
 
 /** A Drizzle database: Postgres runs every statement with `execute()`, SQLite with `all()`. */
 export type IdempotencyDatabase =
@@ -27,8 +30,8 @@ export type IdempotencyDatabase =
   | { all(query: SQL): PromiseLike<unknown>, execute?: undefined }
 
 const table = sql.raw("vitehub_idempotency_keys")
-const defaultTtl = 86_400
-const defaultTimeout = 300
+const defaultTtl = 86_400_000
+const defaultTimeout = 300_000
 const sweepInterval = 60_000
 
 const ready = new WeakMap<object, Promise<void>>()
@@ -91,8 +94,18 @@ async function sweep(db: IdempotencyDatabase, now: number): Promise<void> {
   }
 }
 
-function invalidSeconds(value: number | undefined): boolean {
-  return value !== undefined && !(Number.isFinite(value) && value > 0)
+type Milliseconds = Result<number, "DATABASE_IDEMPOTENCY_INVALID_OPTIONS" | "RUNTIME_DURATION_INVALID">
+
+function readMilliseconds(value: Duration | undefined, option: "timeout" | "ttl", fallback: number): Milliseconds {
+  if (value === undefined) return [undefined, fallback]
+  try {
+    const milliseconds = parseDuration(value, option, "ceil", "s")
+    return milliseconds > 0 ? [undefined, milliseconds] : [databaseErrorDiagnostics.DATABASE_IDEMPOTENCY_INVALID_OPTIONS({ option }), undefined]
+  }
+  catch (error) {
+    if (runtimeErrorDiagnostics.RUNTIME_DURATION_INVALID.is(error)) return [toResultError(error), undefined]
+    throw error
+  }
 }
 
 /**
@@ -108,10 +121,10 @@ export async function runIdempotent<T>(
   options: Omit<WithIdempotencyOptions, "database"> = {},
 ): Promise<Result<Awaited<T>, WithIdempotencyErrorCode>> {
   if (typeof key !== "string" || !key) return [databaseErrorDiagnostics.DATABASE_IDEMPOTENCY_INVALID_OPTIONS({ option: "key" }), undefined]
-  if (invalidSeconds(options.ttl)) return [databaseErrorDiagnostics.DATABASE_IDEMPOTENCY_INVALID_OPTIONS({ option: "ttl" }), undefined]
-  if (invalidSeconds(options.timeout)) return [databaseErrorDiagnostics.DATABASE_IDEMPOTENCY_INVALID_OPTIONS({ option: "timeout" }), undefined]
-  const ttl = Math.ceil((options.ttl ?? defaultTtl) * 1000)
-  const timeout = Math.ceil((options.timeout ?? defaultTimeout) * 1000)
+  const [ttlError, ttl] = readMilliseconds(options.ttl, "ttl", defaultTtl)
+  if (ttlError) return [ttlError, undefined]
+  const [timeoutError, timeout] = readMilliseconds(options.timeout, "timeout", defaultTimeout)
+  if (timeoutError) return [timeoutError, undefined]
 
   await createTable(db)
   const now = Date.now()

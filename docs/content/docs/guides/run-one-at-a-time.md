@@ -70,7 +70,7 @@ async function reindexSearch(signal: AbortSignal) {
 }
 
 export default defineEventHandler(async () => {
-  const [error, lease] = await useLeases().acquire('search:reindex', { ttl: 30, owner: process.env.HOSTNAME ?? 'local' })
+  const [error, lease] = await useLeases().acquire('search:reindex', { ttl: '30s', owner: process.env.HOSTNAME ?? 'local' })
   if (error) throw new HTTPError({ status: 503, message: error.why })
   if (!lease) return { skipped: true }
 
@@ -96,7 +96,7 @@ export default defineEventHandler(async () => {
 ```
 
 - `acquire()` returns `[error, lease]`. `lease` is `null` when another runner holds the key. Leases are not reentrant: the same `owner` also gets `null`.
-- `renew({ ttl? })` moves the end of the lease and returns `[error, renewed]`. `renewed` is `false` when the lease expired and another runner took it. Then stop the work, as the `AbortController` above does. Work that already ran stays done.
+- `renew({ ttl? })` takes a duration such as `'30s'`, moves the end of the lease and returns `[error, renewed]`. `renewed` is `false` when the lease expired and another runner took it. Then stop the work, as the `AbortController` above does. Work that already ran stays done.
 - `get(key)` returns `[error, lease]` with the live lease, its `owner` and `expiresAt`, or `null`. Use it to show who runs a job.
 - `owner` is a label for inspection, such as the server name. The default is `VITEHUB_INSTANCE_ID`, or `<hostname>:<pid>:<random>` when it is not set. `acquire()` does not compare it.
 - Expiry uses the clock of the Database, not the clocks of the servers.

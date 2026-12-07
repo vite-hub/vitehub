@@ -134,7 +134,7 @@ export function startAgentProcessHostLease(options: AgentProcessHostLeaseOptions
 
   async function take(): Promise<void> {
     const deadline = performance.now() + windowMs
-    const [error, acquired] = await options.leases.acquire(key, { owner, ttl: ttlMs / 1000 })
+    const [error, acquired] = await options.leases.acquire(key, { owner, ttl: `${ttlMs}ms` })
     peer = undefined
     if (error) return options.onError(error)
     if (!acquired) {
@@ -162,7 +162,7 @@ export function startAgentProcessHostLease(options: AgentProcessHostLeaseOptions
 
   async function keep(held: LeaseTerm): Promise<void> {
     const deadline = performance.now() + windowMs
-    const [error, renewed] = await held.lease.renew({ ttl: ttlMs / 1000 })
+    const [error, renewed] = await held.lease.renew({ ttl: `${ttlMs}ms` })
     if (term !== held) return
     if (!owns(held) || (!error && !renewed)) {
       void retire(held, true)

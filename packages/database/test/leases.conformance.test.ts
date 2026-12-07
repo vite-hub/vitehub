@@ -174,7 +174,7 @@ async function check(backend: Backend, commands: Command[]): Promise<void> {
           sweptAt = clock.now
           for (const [index, row] of rows) if (row.expiresAt <= clock.now) rows.delete(index)
         }
-        const lease = ok(await store.acquire(name(step.key), { ttl: step.ttl, owner: `holder-${step.holder}` }))
+        const lease = ok(await store.acquire(name(step.key), { ttl: `${step.ttl}s`, owner: `holder-${step.holder}` }))
         if (live(step.key)) {
           expect(lease).toBeNull()
           break
@@ -198,7 +198,7 @@ async function check(backend: Backend, commands: Command[]): Promise<void> {
           staleKey = step.key
         }
         const previous = lease.expiresAt
-        expect(ok(await lease.renew({ ttl: step.ttl }))).toBe(expected)
+        expect(ok(await lease.renew({ ttl: `${step.ttl}s` }))).toBe(expected)
         if (expected) {
           row!.expiresAt = Math.max(row!.expiresAt, clock.now + step.ttl * 1000)
           expect(lease.expiresAt.getTime()).toBe(row!.expiresAt)
