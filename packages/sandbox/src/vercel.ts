@@ -335,9 +335,10 @@ export async function loadVercelSandbox(): Promise<NonNullable<VercelSandboxOpti
   try {
     const { Sandbox } = await import("@vercel/sandbox");
     const create = async (options: VercelSandboxCreateOptions) => {
-      const instance: unknown = options.name
-        ? await Sandbox.getOrCreate(options as Parameters<typeof Sandbox.getOrCreate>[0])
-        : await Sandbox.create(options as Parameters<typeof Sandbox.create>[0]);
+      // SAFETY: VercelSandboxCreateOptions is a subset of the create options of @vercel/sandbox.
+      const sdkOptions = options as Parameters<typeof Sandbox.getOrCreate>[0];
+      const instance: unknown = options.name ? await Sandbox.getOrCreate(sdkOptions) : await Sandbox.create(sdkOptions);
+      // SAFETY: VercelSandboxInstance lists only the Sandbox members of @vercel/sandbox that this driver calls.
       return instance as VercelSandboxInstance;
     };
     return async (options: VercelSandboxCreateOptions) => await create(options).catch((error: unknown) => {
