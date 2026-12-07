@@ -113,7 +113,7 @@ describe("package manifest contracts", () => {
         expect(manifest.types).toBeUndefined()
         continue
       }
-      const subpathOnly = packageName === "presets" || packageName === "kit"
+      const subpathOnly = packageName === "presets" || packageName === "kit" || packageName === "cms"
       expect(manifest.types).toBe(subpathOnly ? undefined : "./dist/index.d.ts")
       expect(manifest.scripts?.test).toEqual(expect.any(String))
       if (packageName === "markdown-template") {
@@ -226,6 +226,11 @@ describe("package manifest contracts", () => {
       }
     }
     expect(exact, "Declare each peer as a range, such as ^1.2.3 or ^0.1.0-beta.19").toEqual([])
+  })
+
+  it("keeps the Better Auth Drizzle adapter on the range of better-auth", () => {
+    const { peerDependencies } = readPackageManifest("auth")
+    expect(catalogRange("@better-auth/drizzle-adapter", peerDependencies!["@better-auth/drizzle-adapter"]!)).toBe(catalogRange("better-auth", peerDependencies!["better-auth"]!))
   })
 
   it("declares Drizzle peer ranges whose highest published match is the version that ViteHub tests", () => {
@@ -420,8 +425,8 @@ describe("playground import contracts", () => {
     expect(shimExports).toEqual(["defineWorkspace", "source", "useWorkspace"])
     expect(shimProperties.sort()).toEqual(sourceExports)
     expect(viteE2e).toContain('alias["@vite-hub/workspace/internal/runtime/workspace"] = workspaceRuntimeFile')
-    expect(viteE2e).toContain('resolve(queuePackageDir, "src/runtime/create-client.ts")')
-    expect(viteE2e).not.toContain('export { createQueueClient, deferQueue, sendQueue, useQueue }')
+    expect(viteE2e).toContain('`export { useQueue } from ${JSON.stringify(createImportPath(file, resolve(queuePackageDir, "src/runtime/client.ts")))}`')
+    expect(viteE2e).not.toContain("createQueueClient")
     expect(viteE2e).toContain("setQueueRuntimeConfig(queueConfig, createCloudflareQueueRuntimeClient)")
     expect(viteE2e).toContain("setQueueRuntimeConfig(queueConfig, createVercelQueueRuntimeClient)")
     expect(vercelQueueWrapper).toContain("createVercelQueueRuntimeClient")

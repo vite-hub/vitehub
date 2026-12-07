@@ -2,8 +2,9 @@ import type { ViteHubHost, DeploymentService } from "./deployment.ts"
 import { invariant } from "./invariant.ts"
 
 /**
- * The feature keys of `vitehub({...})`. `vitehub add <feature>` and `vitehub status` read this list before the owner
- * package of a feature is installed, so the catalog is plain data with no owner imports.
+ * The features of the catalog. Most of them are keys of `vitehub({...})`, but a feature with `configKey: false` is not:
+ * use `featureConfigKeys` for the keys of `vitehub({...})`. `vitehub add <feature>` and `vitehub status` read this list
+ * before the owner package of a feature is installed, so the catalog is plain data with no owner imports.
  */
 export const featureIds = [
   "agent",
@@ -15,6 +16,8 @@ export const featureIds = [
   "comments",
   "connections",
   "console",
+  "content",
+  "daemon",
   "database",
   "email",
   "env",
@@ -31,6 +34,8 @@ export const featureIds = [
   "workspace",
 ] as const
 export type FeatureId = (typeof featureIds)[number]
+/** A feature that is a key of `vitehub({...})`. The test of `featureConfigKeys` checks that Content is the only other feature. */
+export type FeatureConfigKey = Exclude<FeatureId, "content">
 
 /** `dev` stores default Node development support. Use `featureSupport()` with the configured host for development lookups. */
 export const featureHosts = ["dev", "cloudflare", "vercel", "netlify", "deno", "node"] as const
@@ -72,6 +77,11 @@ export interface FeatureImplication {
 
 /** The starter Definition file that `vitehub add <feature> --name <name>` creates. */
 export interface FeatureStarter {
+  /**
+   * `false` for a starter that is one fixed file. `vitehub add <feature>` writes it with no `--name`, ignores the
+   * `name` that `file`, `template`, and `conflicts` receive, and leaves an existing Definition file as it is.
+   */
+  named?: false
   /** The folder of the Definitions, relative to the project root, such as `server/queues`. */
   dir: string
   /** The path of the Definition `name`, relative to the project root. */
@@ -96,8 +106,15 @@ export interface FeatureDefinition<TId extends FeatureId = FeatureId> {
   /** One sentence for pickers and docs. */
   summary: string
   docs: `/docs/${string}`
+  /**
+   * `false` when the feature has no key in `vitehub({...})`. A file in a server directory, listed in
+   * `enabledByDiscovery`, turns it on, and `vitehub({ [id]: ... })` is not valid.
+   */
+  configKey?: false
   /** Whether the feature is unconditionally on when the app does not set its key. */
   enabledByDefault: boolean
+  /** Steps that `vitehub add` prints after it adds the feature. */
+  nextSteps?: readonly string[]
   /**
    * Files and folders in the configured server directories (default `server/`) that turn on a feature whose key is
    * unset. A key of `false` keeps the feature off.
@@ -187,7 +204,7 @@ export default defineAgent({
     enabledByDiscovery: sourceFiles("auth"),
     hosts: everywhere("better-auth", "Better Auth"),
     id: "auth",
-    packages: ["@vite-hub/auth", "better-auth", "drizzle-orm"],
+    packages: ["@vite-hub/auth", "better-auth", "@better-auth/drizzle-adapter", "drizzle-orm"],
     summary: "Better Auth sign-in, sessions, and organizations, with tables that ViteHub owns.",
     title: "Auth",
   }),
@@ -277,6 +294,71 @@ export default defineAgent({
     packages: [],
     summary: "The Operations endpoint and MCP at `/_vitehub`, which the hosted Console at console.vitehub.dev and the CLI call.",
     title: "Console",
+  }),
+  daemon: feature({
+    definition: starter("server/daemons", name => `import { setInterval } from "node:timers/promises"
+import { defineDaemon } from "vite-hub/daemon"
+
+export default defineDaemon({
+  async run({ signal }) {
+    for await (const _ of setInterval(60_000, undefined, { signal })) console.log("${name} is running")
+  },
+})
+`, { suffix: "daemon" }),
+    docs: "/docs/daemon",
+    enabledByDiscovery: ["daemons"],
+    hosts: {
+      cloudflare: native("durable-object", "Durable Object", "One SQLite Durable Object `ViteHubDaemon` per Daemon runs it. Each Worker isolate calls `ensure()` once, and an alarm every 30 s starts `run()` again after a deploy or an eviction. A deploy or an eviction stops it without `onStop()`."),
+      deno: unsupported("The build fails with `DAEMON_HOST_UNSUPPORTED`."),
+      dev: native("process", "process", "The dev server runs each Daemon and restarts it when a file changes.", "single-host"),
+      netlify: unsupported("The build fails with `DAEMON_HOST_UNSUPPORTED`."),
+      node: native("process", "process", "A Nitro plugin runs each Daemon on one server. With a Default Database, servers share the Lease `daemon:<name>` in `vitehub_leases`, so one server runs it and another takes over within about 30 s. Without one, run one server. `DAEMONS=false` keeps a server from running Daemons."),
+      vercel: native("vercel-daemon", "Vercel Daemon", "A Vercel Daemon runs each Daemon in its own container on production deployments. `vitehub prepare` writes the `daemons` of `vercel.json` and `Dockerfile.vitehub`. A Database is required. Preview deployments run no Daemon."),
+    },
+    id: "daemon",
+    packages: ["@vite-hub/daemon"],
+    summary: "Long-running server processes in `server/daemons/`, such as a stream reader, that one server runs at a time.",
+    title: "Daemon",
+  }),
+  content: feature({
+    configKey: false,
+    definition: {
+      conflicts: () => sourceFiles("server/content"),
+      dir: "server",
+      file: () => "server/content.ts",
+      named: false,
+      template: () => `import { defineContent } from "vite-hub/content"
+import { documents } from "vite-hub/content/collections"
+import { z } from "zod"
+
+export default defineContent({
+  collections: {
+    posts: documents({
+      path: "posts/**/*.md",
+      fields: {
+        title: z.string(),
+        date: z.coerce.date(),
+      },
+    }),
+  },
+})
+`,
+    },
+    docs: "/docs/content/get-started",
+    enabledByDiscovery: sourceFiles("content"),
+    hosts: {
+      cloudflare: native("cloudflare", "D1 + R2", "The editable starter keeps files in R2 and refs in D1."),
+      deno: explicit("database.connection", "libSQL / D1 + S3", "Use hosted libSQL or authenticated D1 HTTP and an S3-compatible Blob store."),
+      dev: native("sqlite", "SQLite + filesystem", "The editable starter uses local SQLite and filesystem Blob storage.", "single-host"),
+      netlify: explicit("database.connection", "libSQL / D1 + Netlify Blobs", "Use hosted libSQL or authenticated D1 HTTP with Netlify Blobs."),
+      node: native("sqlite", "SQLite / libSQL + Blob", "Use SQLite or hosted libSQL with a Blob store.", "single-host"),
+      vercel: explicit("database.connection", "libSQL / D1 + Vercel Blob", "Use hosted libSQL or authenticated D1 HTTP with Vercel Blob."),
+    },
+    id: "content",
+    nextSteps: ["Run `vitehub database generate` to write the migration for the Content tables. The dev server applies it on start."],
+    packages: ["@vite-hub/content", "@vite-hub/cms", "zod"],
+    summary: "Editable Markdown documents in `server/content.ts`, with drafts and publishing.",
+    title: "Content",
   }),
   database: feature({
     definition: {
@@ -388,7 +470,7 @@ ${name === "default" ? "" : `  name: ${JSON.stringify(name)},\n`}  schema: {
     definition: starter("server/queues", name => `import { defineQueue } from "vite-hub/queue"
 
 export default defineQueue<{ id: string }>({
-  handler: async ({ payload }) => {
+  run: async ({ payload }) => {
     console.log("${name}", payload.id)
   },
 })
@@ -399,7 +481,7 @@ export default defineQueue<{ id: string }>({
       cloudflare: native("cloudflare", "Queues", "Cloudflare Queues bindings and consumers."),
       deno: unsupported("No Deno Queue driver is provided."),
       dev: native("local", "Local driver", "The local driver stores jobs in .vitehub/data/queue and runs them in the dev server process.", "single-host"),
-      netlify: unsupported("Netlify has no Queue driver, so `vitehub({ queue })` fails on Netlify."),
+      netlify: native("netlify", "Async Workloads", "Netlify Async Workloads events and one generated workload function for each Queue Definition. A person turns on the Async Workloads extension."),
       node: native("local", "Postgres / local driver", "With a Postgres Default Database, the postgres driver keeps jobs in Postgres and every instance runs them. Else the local driver keeps jobs on the disk of one host.", "single-host"),
       vercel: native("vercel", "Vercel Queues", "Vercel Queues callbacks and runtime client."),
     },
@@ -414,7 +496,7 @@ export default defineQueue<{ id: string }>({
     developmentOverrides: ["cloudflare"],
     docs: "/docs/rate-limit",
     hosts: {
-      cloudflare: native("cloudflare", "Cloudflare", "Native Cloudflare Rate Limiting binding."),
+      cloudflare: native("durable-object", "Durable Object", "Counts in the `ViteHubRateLimit` Durable Object. Every Worker isolate and location shares one exact counter for each Rate Limit ID and key."),
       deno: unsupported("ViteHub has no native Deno Rate Limit driver."),
       dev: native("memory", "memory", "Process-local memory driver for development and tests.", "process-local"),
       netlify: unsupported("ViteHub has no native Netlify Rate Limit driver."),
@@ -499,8 +581,8 @@ export default defineSchedule({
     definition: starter("server/workflows", () => `import { defineWorkflow } from "vite-hub/workflow"
 
 export default defineWorkflow<{ id: string }>({
-  handler: async ({ payload }) => {
-    return { id: payload.id }
+  async run(event, step) {
+    return await step.do("load", async () => ({ id: event.payload.id }))
   },
 })
 `, { folder: "index", suffix: "workflow" }),
@@ -550,6 +632,9 @@ export default defineWorkflow<{ id: string }>({
   }),
 }
 
+/** The features that are keys of `vitehub({...})`: every feature except the ones with `configKey: false`. */
+export const featureConfigKeys: readonly FeatureConfigKey[] = featureIds.filter((id): id is FeatureConfigKey => features[id].configKey !== false)
+
 /** Packages needed by a feature, its provider, and its enabled feature integrations. */
 export function featurePackages(id: FeatureId, value: unknown, host: ViteHubHost | "unknown", enabled: readonly FeatureId[] = []): string[] {
   const definition = features[id]
@@ -567,12 +652,13 @@ export function featurePackages(id: FeatureId, value: unknown, host: ViteHubHost
   const sandboxDriver = typeof options?.driver === "string" ? options.driver : host
   if (id === "sandboxTask" && (sandboxDriver === "vercel" || sandboxDriver === "cloudflare")) selected.push(sandboxDriverPackages[sandboxDriver])
   if ((id === "queue" || id === "workflow") && host === "vercel" && (options?.driver ?? "vercel") === "vercel") selected.push(...vercelProviderPackages[id])
+  if (id === "queue" && host === "netlify" && (options?.driver ?? "netlify") === "netlify") selected.push("@netlify/async-workloads")
   if (id === "email" && options?.driver === "smtp" && host !== "cloudflare") selected.push(...ownerCheckedPackages.email ?? [])
   if (id === "console" && enabled.includes("agent")) selected.push(...consoleFeaturePackages.agents)
   return [...new Set([...definition.packages, ...selected])]
 }
 
-const ownerCheckedPackages: Partial<Record<FeatureId, readonly string[]>> = { email: ["nodemailer"] }
+const ownerCheckedPackages: Partial<Record<FeatureId, readonly string[]>> = { email: ["nodemailer"], queue: ["@netlify/async-workloads"] }
 
 /**
  * Whether `vitehub add` installs `name` for feature `id`, but the feature's owner package checks it itself, because only

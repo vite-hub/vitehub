@@ -1,22 +1,22 @@
-import type { KVPageOptions, KVListPage } from "../types.ts"
+import type { KVPageOptions, KVDriverPage } from "../types.ts"
 import { kvErrorDiagnostics } from "../error-diagnostics.ts"
 
 export const redisIncrementScript = `
 local existed = redis.call('EXISTS', KEYS[1])
 local current = redis.call('GET', KEYS[1])
+local step = tonumber(ARGV[1])
 if current then
-  local negative = string.sub(current, 1, 1) == '-'
-  local digits = negative and string.sub(current, 2) or current
-  local boundary = negative and '9007199254740992' or '9007199254740991'
-  local beyond = #digits > #boundary or (#digits == #boundary and digits > boundary)
-  local at_positive_boundary = not negative and digits == boundary
-  if beyond or at_positive_boundary then
+  local number = tonumber(current)
+  if not number or number ~= math.floor(number) then
+    return redis.error_reply('Atomic KV increment needs a stored integer.')
+  end
+  if math.abs(number + step) > 9007199254740991 then
     return redis.error_reply('Atomic KV increment exceeds the JavaScript safe integer range.')
   end
 end
-local value = redis.call('INCR', KEYS[1])
-if existed == 0 then
-  redis.call('EXPIRE', KEYS[1], ARGV[1])
+local value = redis.call('INCRBY', KEYS[1], ARGV[1])
+if existed == 0 and ARGV[2] ~= '' then
+  redis.call('EXPIRE', KEYS[1], ARGV[2])
 end
 return value
 `
@@ -35,6 +35,12 @@ export function redisTTLSeconds(ttl: number): number {
   const seconds = Math.ceil(ttl)
   if (!Number.isSafeInteger(seconds)) throw kvErrorDiagnostics.KV_INVALID_TTL()
   return seconds
+}
+
+/** The expiry of a key in milliseconds since the epoch from its `PTTL`: `undefined` when the key is missing, `null` when it does not expire. */
+export function redisExpiry(pttl: number, now = Date.now()): number | null | undefined {
+  if (pttl === -2) return undefined
+  return pttl === -1 ? null : now + pttl
 }
 
 export function redisIncrementResult(value: unknown): number {
@@ -76,20 +82,24 @@ function encodePortableCursor(cursor: PortableCursor): string {
 /**
  * `listKeys()` over Redis `SCAN` with a cursor that holds all its state, so another server process can read the next
  * page. Overflow keys travel with the next SCAN cursor, preserving SCAN's full-iteration guarantee even when earlier
- * pages are deleted. Like SCAN itself, a key that changes during the listing can be missed or repeated.
+ * pages are deleted. A page holds `limit` keys unless the listing ends, although SCAN can return fewer keys per call. Like SCAN itself, a key that changes during the listing can be missed or repeated.
  */
 export function createPortableRedisKeyLister(provider: string, scan: (cursor: string, match: string, count: number) => Promise<[string, string[]]>) {
-  return async function listKeys({ cursor, limit, prefix = "" }: KVPageOptions): Promise<KVListPage> {
+  return async function listKeys({ cursor, limit, prefix = "" }: KVPageOptions): Promise<KVDriverPage> {
     const state = cursor ? decodePortableCursor(cursor) : { cursor: "0", keys: [] }
     let next = state.cursor
     let batch = state.keys
     if (batch.length === 0) {
-      const [position, found] = await scan(next, `${escapeRedisGlob(prefix)}*`, Math.min(limit, maximumScanCount))
-      if (position === next && position !== "0") {
-        throw kvErrorDiagnostics.KV_PROVIDER_INVALID_RESPONSE({ problem: `${provider} scan returned a repeated pagination cursor.` })
-      }
-      next = position
-      batch = [...new Set(found)].sort()
+      const found = new Set<string>()
+      do {
+        const [position, keys] = await scan(next, `${escapeRedisGlob(prefix)}*`, Math.min(limit, maximumScanCount))
+        if (position === next && position !== "0") {
+          throw kvErrorDiagnostics.KV_PROVIDER_INVALID_RESPONSE({ problem: `${provider} scan returned a repeated pagination cursor.` })
+        }
+        next = position
+        for (const key of keys) found.add(key)
+      } while (found.size < limit && next !== "0")
+      batch = [...found].sort()
     }
     const keys = batch.slice(0, limit)
     const overflow = batch.slice(limit)

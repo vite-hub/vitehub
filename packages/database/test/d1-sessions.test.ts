@@ -26,24 +26,27 @@ function createReplicatedD1() {
   const queries: string[] = []
   const constraints: string[] = []
   const client = (name: string) => ({
-    batch: async () => [],
+    batch: async (statements: { query: string }[]) => statements.map(({ query }) => {
+      queries.push(`${name}: ${query}`)
+      return { results: [], meta: { changed_db: query.startsWith("insert") } }
+    }),
     prepare(query: string) {
       return {
+        query,
         bind() {
-          return {
-            all: async () => {
-              queries.push(`${name}: ${query}`)
-              return { results: [] }
-            },
-            raw: async () => {
-              queries.push(`${name}: ${query}`)
-              return []
-            },
-            run: async () => {
-              queries.push(`${name}: ${query}`)
-              return {}
-            },
-          }
+          return this
+        },
+        all: async () => {
+          queries.push(`${name}: ${query}`)
+          return { results: [] }
+        },
+        raw: async () => {
+          queries.push(`${name}: ${query}`)
+          return []
+        },
+        run: async () => {
+          queries.push(`${name}: ${query}`)
+          return {}
         },
       }
     },
@@ -119,6 +122,64 @@ describe("D1 read replication", () => {
       await db.select().from(schema.notes)
     })
     expect(constraints).toEqual(["first-primary", "bookmark-1"])
+  })
+
+  it("carries the bookmark of a GET that writes, such as an OAuth callback, to the next read (#6396)", async () => {
+    const { binding, constraints } = createReplicatedD1()
+    const db = createDb(true)
+    const callback = createEvent("GET", undefined, "https://app.example/api/auth/callback/github")
+    await inRequest(binding, callback, async () => {
+      await db.select().from(schema.notes)
+      await db.insert(schema.notes).values({ title: "Session" }).returning()
+    })
+    const cookie = callback.res.headers.get("set-cookie")
+    expect(cookie).toBe(`${d1BookmarkCookieName("DB")}=bookmark-1; Path=/; HttpOnly; SameSite=Lax; Secure`)
+
+    await inRequest(binding, createEvent("GET", cookie!.split(";")[0]), async () => {
+      await db.select().from(schema.notes)
+    })
+    expect(constraints).toEqual(["first-unconstrained", "bookmark-1"])
+  })
+
+  it("sets a cookie for a GET that writes after a SELECT in the same SQL string", async () => {
+    const { binding } = createReplicatedD1()
+    const lookup = createDatabaseBindingLookup({ default: { db: createDb(true) } })
+    const event = createEvent("GET")
+    await inRequest(binding, event, () => lookup("default").prepare("select 1; insert into notes (title) values ('First') returning id").raw())
+    expect(event.res.headers.get("set-cookie")).toBe(`${d1BookmarkCookieName("DB")}=bookmark-1; Path=/; HttpOnly; SameSite=Lax; Secure`)
+  })
+
+  it("carries the receiving session's bookmark after a GET batches a write prepared on the raw binding", async () => {
+    const { binding, constraints, queries } = createReplicatedD1()
+    const lookup = createDatabaseBindingLookup({ default: { db: createDb(true) } })
+    const write = createEvent("GET")
+    const select = "select 1"
+    const insert = "insert into notes (title) values ('First') returning id"
+    const [readStatement, writeStatement] = runWithActiveCloudflareEnv({ DB: binding }, () => {
+      const raw = lookup("default")
+      return [raw.prepare(select), raw.prepare(insert)] as const
+    })
+    await inRequest(binding, write, () => lookup("default").batch([readStatement, writeStatement]))
+    const cookie = write.res.headers.get("set-cookie")
+    expect(cookie).toBe(`${d1BookmarkCookieName("DB")}=bookmark-1; Path=/; HttpOnly; SameSite=Lax; Secure`)
+
+    const read = createEvent("GET", cookie!.split(";")[0])
+    await inRequest(binding, read, () => lookup("default").batch([readStatement]))
+    expect(constraints).toEqual(["first-unconstrained", "bookmark-1"])
+    expect(queries).toEqual([`session 1: ${select}`, `session 1: ${insert}`, `session 2: ${select}`])
+    expect(read.res.headers.get("set-cookie")).toBeNull()
+  })
+
+  it("sets no cookie for a prepared write that never runs", async () => {
+    const { binding } = createReplicatedD1()
+    const lookup = createDatabaseBindingLookup({ default: { db: createDb(true) } })
+    const event = createEvent("GET")
+    await inRequest(binding, event, async () => {
+      const session = lookup("default")
+      session.prepare("delete from notes").bind()
+      await session.prepare("select ';' as title; -- read only").all()
+    })
+    expect(event.res.headers.get("set-cookie")).toBeNull()
   })
 
   it("routes direct $client queries through the request's session", async () => {

@@ -14,7 +14,7 @@ function defineQueueOperation<Input, Output>(definition: Omit<OperationDefinitio
 
 const list = defineQueueOperation<Record<string, never>, QueueListResult>({
   cli: { namespace: "queue" },
-  description: "List the Queue Definitions of the app and the provider that sends their jobs. The local and postgres providers also report where they store jobs and the job counts.",
+  description: "List the Queue Definitions of the app, the provider that sends their jobs, and each queue's concurrency limit with its scope: `deployment` on Cloudflare and Vercel, `process` on local and postgres. The local and postgres providers also report where they store jobs and the job counts.",
   input: v.strictObject({}),
   kind: "read",
   name: "queue.list",

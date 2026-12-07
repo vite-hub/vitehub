@@ -362,6 +362,8 @@ describe("unified vite e2e hosted outputs", () => {
     expect(vercelScheduleContents).toContain("isScheduleCronAuthorized(authorization, cronSecret)")
     expect(vercelConsumerConfig.experimentalTriggers?.[0]).toEqual({
       consumer: "api_Svitehub_Squeues_Svercel_Swelcome-email_Swelcome-email_Dfunc",
+      maxConcurrency: 2,
+      maxDeliveries: 4,
       topic: "topic--77656c636f6d652d656d61696c",
       type: "queue/v2beta",
     })

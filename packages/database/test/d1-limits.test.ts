@@ -7,6 +7,7 @@ import { defineRelations, inArray, sql } from "drizzle-orm"
 import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
+import { d1DatabaseCapabilities, readDatabaseCapabilities } from "../src/runtime/capabilities.ts"
 import { createCloudflareD1HttpResolver } from "../src/runtime/d1-http.ts"
 import { createDrizzleSqliteAdapter } from "../src/runtime/drizzle-adapter.ts"
 import { localLibsql } from "../src/runtime/local-client.ts"
@@ -67,12 +68,15 @@ describe("D1 limits on local SQLite in a dev server for Cloudflare", () => {
     await expect(db.insert(schema.notes).values({ id: 2, title: "x".repeat(2_000_000) })).resolves.toBeDefined()
   })
 
-  it("checks batches and transactions", async () => {
+  it("checks batches, and rejects a transaction as D1 does", async () => {
     const db = localDb({ cloudflare: { binding: "DB" }, localLimits: "d1" })
     await db.run(sql`create table notes (id integer primary key, title text not null)`)
 
     expect(await rejection(db.batch([db.select().from(schema.notes).where(inArray(schema.notes.id, ids(101)))]))).toMatchObject({ code: "DATABASE_D1_TOO_MANY_PARAMETERS" })
-    expect(await rejection(db.transaction(tx => tx.select().from(schema.notes).where(inArray(schema.notes.id, ids(101)))))).toMatchObject({ code: "DATABASE_D1_TOO_MANY_PARAMETERS" })
+    expect(readDatabaseCapabilities(db)).toBe(d1DatabaseCapabilities)
+    const run = vi.fn()
+    await expect(db.transaction(run)).rejects.toMatchObject({ code: "DATABASE_OPERATION_UNSUPPORTED", data: { driver: "d1", operation: "transaction" } })
+    expect(run).not.toHaveBeenCalled()
   })
 
   it("keeps SQLite limits without a Cloudflare target or without D1", async () => {

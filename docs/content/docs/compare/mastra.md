@@ -44,7 +44,7 @@ Sources: [Mastra docs](https://mastra.ai/docs),
 | --- | --- | --- |
 | Models | Model routing to more than 40 providers | Model ids through AI Gateway, or an AI SDK model |
 | What runs the agent | An LLM with tools | A Driver: a model, Codex, Claude Code, your function, or a fast decision model |
-| Workflows | A graph engine with `createStep()`, `createWorkflow()`, `.then()`, `.parallel()`, `.branch()`, suspend, and resume | Numbered step files on Cloudflare Workflows, Vercel Workflow, or OpenWorkflow. Agents run on the host Workflow by default. |
+| Workflows | A graph engine with `createStep()`, `createWorkflow()`, `.then()`, `.parallel()`, `.branch()`, suspend, and resume | `defineWorkflow({ run(event, step) })` with `step.do()`, `step.sleep()`, and `step.waitForEvent()` on Cloudflare Workflows, Vercel Workflow, or OpenWorkflow. Agents run on the host Workflow by default. |
 | Memory | Message history, working memory, semantic recall, observational memory | A Chat History window, and the `memory()` Capability with Memory Stores |
 | Retrieval | Chunking, embeddings, and vector stores such as pgvector, Pinecone, and Qdrant | No vector store or embeddings |
 | Evals | Model-graded, rule-based, or statistical scorers. Live scoring at a sampling rate. | `defineEval()` with Evalite and Vitest, run by `vitehub agent eval` |

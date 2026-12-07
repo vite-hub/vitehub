@@ -15,7 +15,7 @@ async function record(key: string, attempts: number, phase: "done" | "start") {
 
 const engine = createPostgresQueueEngine({
   load: async () => ({
-    async handler({ attempts, payload }) {
+    async run({ attempts, payload }) {
       const { hold, key } = payload as { hold?: boolean, key: string }
       await record(key, attempts, "start")
       // The test kills this process while it holds the job.

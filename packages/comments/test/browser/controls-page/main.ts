@@ -20,6 +20,11 @@ const pill = mountViteHubPagePill({
 })
 const bar = document.createElement("vitehub-tool")
 bar.slot = "comments"
+if (legacyLoader) {
+  bar.style.setProperty("--vitehub-pill-glass", "initial")
+  bar.style.setProperty("--vitehub-pill-radius", "initial")
+  bar.style.setProperty("--vitehub-pill-shadow", "initial")
+}
 pill.append(bar)
 function sharedMenu() {
   const menuBar = document.createElement("vitehub-account")

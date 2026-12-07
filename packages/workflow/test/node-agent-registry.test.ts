@@ -6,7 +6,7 @@ import { pathToFileURL } from "node:url"
 import { afterEach, expect, it } from "vitest"
 
 import { workflowDevGeneratedDir } from "../src/internal/dev-registry.ts"
-import { getWorkflowRun, startWorkflow } from "../src/runtime/client.ts"
+import { useWorkflow } from "../src/runtime/client.ts"
 import { resetOpenWorkflowRuntime } from "../src/runtime/openworkflow.ts"
 import { createOpenWorkflowWorker } from "../src/runtime/openworkflow-worker.ts"
 import { resetWorkflowRuntime, setWorkflowRuntimeConfig, setWorkflowRuntimeRegistry } from "../src/runtime/state.ts"
@@ -76,8 +76,8 @@ it.each(["build", "serve"] as const)("puts discovered Agent Workflows in the Nod
 
   setWorkflowRuntimeConfig({ driver: "openworkflow", sqlite: { path: ":memory:" } })
   setWorkflowRuntimeRegistry(registry)
-  const started = await unwrap(startWorkflow("helper", { agentIdentity: { name: "helper" }, prompt: "hello" }))
-  expect(await unwrap(getWorkflowRun("helper", started.id))).toMatchObject({ status: "queued" })
+  const started = await unwrap(useWorkflow("helper").start({ agentIdentity: { name: "helper" }, prompt: "hello" }))
+  expect(await unwrap(useWorkflow("helper").get(started.id))).toMatchObject({ status: "queued" })
 
   const turns: unknown[] = []
   Reflect.set(globalThis, "__vitehubAgentTurns", turns)
@@ -85,7 +85,7 @@ it.each(["build", "serve"] as const)("puts discovered Agent Workflows in the Nod
   await worker.tick()
   await worker.stop()
 
-  expect(await unwrap(getWorkflowRun("helper", started.id))).toMatchObject({ status: "completed" })
+  expect(await unwrap(useWorkflow("helper").get(started.id))).toMatchObject({ status: "completed" })
   expect(turns).toEqual([{ agent: "helper", identity: "helper", prompt: "hello" }])
 })
 

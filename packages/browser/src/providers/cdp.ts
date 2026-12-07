@@ -17,6 +17,8 @@ export interface CDPBrowserOptions {
    * token. An `http://` or `https://` URL is a Chromium that runs with `--remote-debugging-port`.
    */
   url: string
+  /** A bearer token for the Chromium. ViteHub sends it as `Authorization: Bearer` on the HTTP and WebSocket requests. */
+  token?: string
 }
 
 function readUrl(value: unknown): URL {
@@ -26,6 +28,17 @@ function readUrl(value: unknown): URL {
     throw browserErrorDiagnostics.BROWSER_CDP_URL_INVALID()
   }
   return url
+}
+
+function readTokenHeaders(value: string | undefined): Record<string, string> | undefined {
+  const token = value?.trim()
+  if (!token) return undefined
+  try {
+    return Object.fromEntries(new Headers({ Authorization: `Bearer ${token}` }))
+  }
+  catch {
+    throw browserErrorDiagnostics.BROWSER_CDP_TOKEN_INVALID()
+  }
 }
 
 function devtoolsUrl(base: URL, path: string): URL {
@@ -44,11 +57,11 @@ async function readJson(response: Response, operation: string): Promise<Record<s
   return value
 }
 
-async function browserSocketUrlOnEndpointHost(base: URL): Promise<string> {
+async function browserSocketUrlOnEndpointHost(base: URL, headers: Record<string, string> | undefined): Promise<string> {
   const operation = "read the CDP version endpoint"
   const abort = new AbortController()
   const version = await withBrowserTimeout(
-    fetch(devtoolsUrl(base, "/json/version"), { signal: abort.signal }).then(response => readJson(response, operation)),
+    fetch(devtoolsUrl(base, "/json/version"), { headers, signal: abort.signal }).then(response => readJson(response, operation)),
     () => browserProviderError("cdp", operation),
     { onTimeout: error => abort.abort(error) },
   )
@@ -119,6 +132,7 @@ function leasePage(client: CDPClient, preferredTargetId: string): BrowserControl
 export function cdpBrowser(options: CDPBrowserOptions): BrowserDriver<CDPBrowserConnection> {
   const base = readUrl(options?.url)
   const http = base.protocol === "http:" || base.protocol === "https:"
+  const headers = readTokenHeaders(options.token)
   let nextSession = 0
   return {
     features: {
@@ -132,8 +146,8 @@ export function cdpBrowser(options: CDPBrowserOptions): BrowserDriver<CDPBrowser
       }
       const id = `cdp:${++nextSession}`
       try {
-        const endpoint = http ? await browserSocketUrlOnEndpointHost(base) : base.href
-        const control = await cdp().attach({ endpoint, kind: "cdp" }, { driver: this, sessionId: id })
+        const endpoint = http ? await browserSocketUrlOnEndpointHost(base, headers) : base.href
+        const control = await cdp().attach({ endpoint, ...(headers ? { headers } : {}), kind: "cdp" }, { driver: this, sessionId: id })
         const { client } = control
         const release = () => withBrowserTimeout(Promise.resolve(control.release()), () => browserProviderError("cdp", "disconnect from the browser"))
         try {
@@ -167,7 +181,7 @@ export function cdpBrowser(options: CDPBrowserOptions): BrowserDriver<CDPBrowser
                 throw error
               })
             },
-            connection: { [attachManagedCDP]: () => leasePage(client, targetId), endpoint, kind: "cdp", preferredTargetId: targetId },
+            connection: { [attachManagedCDP]: () => leasePage(client, targetId), endpoint, ...(headers ? { headers } : {}), kind: "cdp", preferredTargetId: targetId },
             id,
           }
         }

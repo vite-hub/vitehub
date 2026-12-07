@@ -275,6 +275,18 @@ describe("the implicit default Database for contributions", () => {
     ]))
   })
 
+  it("inspects the Postgres default Database that the database option describes", async () => {
+    const rootDir = await createProject({})
+
+    const [summary] = await inspectDatabaseDefinitions({ implicitDefault: true, options: { dialect: "postgresql", driver: "node-postgres" }, projectRoot: rootDir, rootDir })
+
+    expect(summary?.fields).toEqual(expect.arrayContaining([
+      { label: "Dialect", value: "PostgreSQL" },
+      { label: "Definition", value: "Implicit. The app has no Database Definition, so the `database` option describes an empty default Database. Add `server/databases/default.ts` to define it yourself." },
+      { label: "Driver", value: "node-postgres. Queries use a `pg` Pool." },
+    ]))
+  })
+
   it("gives the default Database the dialect of its contributions, and fails on two dialects", async () => {
     const rootDir = await createProject({})
     const postgres = await collectDatabaseContributions([commentsPlugin("postgresql")], { projectRoot: rootDir, root: rootDir, rootDir })
@@ -468,6 +480,17 @@ describe("contributed tables in generated artifacts", () => {
 })
 
 describe("contributed tables at runtime", () => {
+  it("finishes writing generated configs before closing the dev server", async () => {
+    const rootDir = await createProject()
+    const plugin = hubDatabase()
+    const contributor = { name: "history-owner/vite", vitehub: { databases: [historyContribution] } }
+    const server = await createViteServer({ configFile: false, logLevel: "silent", plugins: [plugin, contributor], root: rootDir, server: { middlewareMode: true, watch: null } })
+    await server.close()
+
+    const config = plugin.api.getConfig()!
+    await expect(readFile(config.generatedDrizzleConfigFilesByDatabase.default!, "utf8")).resolves.toContain("export default")
+  })
+
   it.each([false, true])("refreshes a linked workspace schema only outside CLI discovery (discovery: %s)", async (discovery) => {
     const rootDir = await createProject()
     const workspace = join(rootDir, "packages/audit-tables")

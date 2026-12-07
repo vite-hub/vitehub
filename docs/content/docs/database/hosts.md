@@ -6,6 +6,18 @@ navigation.order: 6
 icon: i-lucide-cloud-cog
 ---
 
+## Capabilities
+
+This table lists what each driver supports. `useDatabase(name).capabilities` reports the driver of the running app. A call that the driver cannot run rejects with `DATABASE_OPERATION_UNSUPPORTED`. A test checks the table against the driver capabilities.
+
+| Capability | D1 | D1 HTTP | libSQL | SQLite | PGlite | Postgres |
+| --- | --- | --- | --- | --- | --- | --- |
+| `batch` | Yes. D1 runs the batch as one transaction. | Yes. D1 runs the batch as one transaction. | Yes | Yes | Yes | Yes |
+| `replicas` | Yes, with D1 Sessions. | No. D1 HTTP queries the primary database. | No. ViteHub does not open embedded replicas. | No. A local file has no replicas. | No. PGlite is one database in this process. | Yes |
+| `transaction` | No. D1 has no interactive transaction. Use `db.batch()`. | No. D1 has no interactive transaction. Use `db.batch()`. | Yes | Yes | Yes | Yes |
+
+ViteHub does not support MySQL. It tests two dialects on every driver, SQLite and Postgres, and MySQL would be a third dialect to test, document and keep in step on every host.
+
 ## Providers
 
 | Provider or runtime | Configure with | Notes |
@@ -114,8 +126,12 @@ ViteHub then opens one D1 session per request, with the [Sessions API](https://d
 
 | Request | Session starts on | After the request |
 | --- | --- | --- |
-| `GET`, `HEAD`, or `OPTIONS` | The replica that the client's bookmark cookie names, or any replica | No cookie |
+| `GET`, `HEAD`, or `OPTIONS` | The replica that the client's bookmark cookie names, or any replica | No cookie, unless the session may have written |
 | Any other method | The primary database | A `vitehub-d1-bookmark-<binding>` cookie with the session's bookmark |
+
+D1 sends every write to the primary, also from a session that started on a replica. So a `GET` that writes, such as an OAuth callback, also gets the cookie, and the page that it redirects to sees the new session. Reads before that write can still come from a replica.
+
+For `batch()`, the database uses the result metadata to detect writes. For a statement run directly, it checks the SQL, because `raw()` and `first()` do not return that metadata. Some reads, such as `WITH ... SELECT`, can also set a cookie.
 
 With the cookie, a client's next read sees its own writes. Other clients can read a replica without those writes yet. Code that must read the latest data of all clients must run in a request that can write, such as a `POST` handler.
 
@@ -284,7 +300,7 @@ export default defineConfig({
 
 Run `vitehub provision run --host cloudflare` to write the D1 ID to `.vitehub/provision.json`. A Cloudflare production build without an ID in provision state or `database.databaseId` writes the D1 binding with `database_name` and no `database_id`. `vitehub deploy` provisions the database before the build, so its output has the ID. Deploying output with an ID-less ViteHub-managed binding, such as with `vitehub deploy --no-build --no-provision`, stops with [`SETUP_DEPLOY_D1_DATABASE_ID_MISSING`](/docs/cli/diagnostics/setup_deploy_d1_database_id_missing). The build fails only when it finds no `database.databaseName` and no matching Nitro Wrangler binding with a `database_name`.
 
-`driver` takes only `'cloudflare'`. Any other value, such as the former `'d1'`, fails with [`DATABASE_UNKNOWN_DRIVER`](/docs/database/diagnostics/database_unknown_driver). Rename `'d1'` to `'cloudflare'`.
+`driver` takes only `'cloudflare'` unless `dialect` is `'postgresql'`. Any other value, such as the former `'d1'`, fails with [`DATABASE_UNKNOWN_DRIVER`](/docs/database/diagnostics/database_unknown_driver). Rename `'d1'` to `'cloudflare'`.
 
 ::note
 In Nuxt, `vitehub.database` declares one D1 Database Host Resource. It keeps Nuxt Content and Cloudflare `wrangler.d1_databases` in sync. Discovered Database Definitions still own the Drizzle Runtime Surface. For Cloudflare and Vercel builds, `vite-hub/nuxt` writes the hosted runtime, schema modules, and Definition defaults before Nitro resolves their imports. Explicit Nitro aliases take precedence.

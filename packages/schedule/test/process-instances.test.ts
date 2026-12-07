@@ -198,7 +198,7 @@ describe("Process Runtime on more than one process", () => {
     const scheduleRunStore = createMemoryScheduleRunStore()
     const scheduledAt = minute("2026-11-09T08:00:00.000Z")
     const runId = "srun_static_daily_2026-11-09T08:00:00.000Z"
-    const [, crashed] = await leases.acquire(`vitehub:schedule/schedule/${runId}`, { owner: "crashed", ttl: 0.3 })
+    const [, crashed] = await leases.acquire(`vitehub:schedule/schedule/${runId}`, { owner: "crashed", ttl: "300ms" })
     expect(crashed).not.toBeNull()
     await scheduleRunStore.createRun({ attemptCount: 1, createdAt: scheduledAt, id: runId, scheduleId: "daily", scheduledAt, startedAt: scheduledAt, status: "running", target: "daily", updatedAt: scheduledAt })
     await scheduleRunStore.createAttempt({ createdAt: scheduledAt, id: "satt_crashed", runId, startedAt: scheduledAt, status: "running", updatedAt: scheduledAt })
@@ -230,7 +230,7 @@ describe("Process Runtime on more than one process", () => {
     const scheduleRunStore = createMemoryScheduleRunStore()
     const scheduledAt = minute("2026-11-09T08:00:00.000Z")
     const runId = "srun_static_daily_2026-11-09T08:00:00.000Z"
-    await leases.acquire(`vitehub:schedule/schedule/${runId}`, { owner: "crashed", ttl: 0.3 })
+    await leases.acquire(`vitehub:schedule/schedule/${runId}`, { owner: "crashed", ttl: "300ms" })
     await scheduleRunStore.createRun({ attemptCount: 1, createdAt: scheduledAt, id: runId, scheduleId: "daily", scheduledAt, startedAt: scheduledAt, status: "running", target: "daily", updatedAt: scheduledAt })
     await scheduleRunStore.createAttempt({ createdAt: scheduledAt, id: "satt_crashed", runId, startedAt: scheduledAt, status: "running", updatedAt: scheduledAt })
     const handler = vi.fn()
@@ -265,7 +265,7 @@ describe("Process Runtime on more than one process", () => {
     const scheduleRunStore = createMemoryScheduleRunStore()
     const scheduledAt = minute("2026-11-09T08:00:00.000Z")
     const runId = "srun_static_daily_2026-11-09T08:00:00.000Z"
-    await memory.acquire(`vitehub:schedule/schedule/${runId}`, { owner: "crashed", ttl: 0.3 })
+    await memory.acquire(`vitehub:schedule/schedule/${runId}`, { owner: "crashed", ttl: "300ms" })
     await scheduleRunStore.createRun({ attemptCount: 1, createdAt: scheduledAt, id: runId, scheduleId: "daily", scheduledAt, startedAt: scheduledAt, status: "running", target: "daily", updatedAt: scheduledAt })
     await scheduleRunStore.createAttempt({ createdAt: scheduledAt, id: "satt_crashed", runId, startedAt: scheduledAt, status: "running", updatedAt: scheduledAt })
     const handler = vi.fn()
@@ -293,7 +293,7 @@ describe("Process Runtime on more than one process", () => {
     const scheduleRunStore = createMemoryScheduleRunStore()
     const scheduledAt = minute("2026-11-09T08:00:00.000Z")
     const runId = "srun_static_daily_2026-11-09T08:00:00.000Z"
-    await leases.acquire(`vitehub:schedule/schedule/${runId}`, { owner: "crashed", ttl: 0.3 })
+    await leases.acquire(`vitehub:schedule/schedule/${runId}`, { owner: "crashed", ttl: "300ms" })
     await scheduleRunStore.createRun({ attemptCount: 1, createdAt: scheduledAt, id: runId, scheduleId: "daily", scheduledAt, startedAt: scheduledAt, status: "running", target: "daily", updatedAt: scheduledAt })
     await scheduleRunStore.createAttempt({ createdAt: scheduledAt, id: "satt_crashed", runId, startedAt: scheduledAt, status: "running", updatedAt: scheduledAt })
     const calls: string[] = []
@@ -321,8 +321,8 @@ describe("Process Runtime on more than one process", () => {
   it("does not run an occurrence again when the crashed process finished it", async () => {
     const leases = createMemoryLeaseStore()
     const runId = "srun_static_daily_2026-11-09T08:00:00.000Z"
-    await leases.acquire(`vitehub:schedule/schedule/${runId}`, { ttl: 0.1 })
-    await leases.acquire(`vitehub:schedule/schedule/${runId}/done`, { ttl: 60 })
+    await leases.acquire(`vitehub:schedule/schedule/${runId}`, { ttl: "100ms" })
+    await leases.acquire(`vitehub:schedule/schedule/${runId}/done`, { ttl: "60s" })
     const handler = vi.fn()
 
     await install(await startProcess(), {

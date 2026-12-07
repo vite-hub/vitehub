@@ -7,7 +7,7 @@ import { migrate } from "drizzle-orm/libsql/migrator"
 import { describe, expect, it, vi } from "vitest"
 
 import type { GenericEndpointContext } from "better-auth"
-import { adoptGitHubEmail, readConsoleAccount } from "../src/accounts.ts"
+import { adoptGitHubEmail, bindGitHubInvitations, readConsoleAccount } from "../src/accounts.ts"
 import { createConsoleProjectStore } from "../src/projects.ts"
 
 function context(users: Record<string, { id: string, email: string }>) {
@@ -71,6 +71,17 @@ describe("adoptGitHubEmail", () => {
     expect(updateUser).not.toHaveBeenCalled()
     await adoptGitHubEmail({ ...account, accessToken: "new-token" }, ctx, githubEmails([{ email: "ada@example.com", primary: true, verified: true }]))
     expect(updateUser).toHaveBeenCalledWith("u1", { email: "ada@example.com", emailVerified: true })
+  })
+})
+
+describe("bindGitHubInvitations", () => {
+  it("never copies a placeholder email to a waiting invitation", async () => {
+    for (const email of ["u1@passkey.invalid", "201@github.invalid"]) {
+      const updateMany = vi.fn()
+      const ctx = { context: { internalAdapter: { findUserById: async () => ({ id: "u1", email }) }, adapter: { updateMany }, logger: { warn: vi.fn() } } } as unknown as GenericEndpointContext
+      await bindGitHubInvitations({ userId: "u1", providerId: "github", accountId: "201" }, ctx)
+      expect(updateMany).not.toHaveBeenCalled()
+    }
   })
 })
 

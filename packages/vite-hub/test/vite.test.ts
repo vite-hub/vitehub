@@ -454,6 +454,11 @@ describe("vitehub", () => {
     expect(pluginNames(vitehub())).toContain("vite-hub/deployment-host")
   })
 
+  it("loads the Sandbox plugin only when the sandbox option is set, as a plugin that Nuxt keeps", () => {
+    expect(pluginNames(vitehub({ host: "node" }))).not.toContain("@vite-hub/sandbox/vite")
+    expect(pluginNames(vitehub({ host: "node", sandbox: { driver: "vercel" } }))).toContain("@vite-hub/sandbox/vite")
+  })
+
   it("passes the Queue options of the app with the host's driver to the deployment config", async () => {
     const config = await applyDeploymentConfig({ name: "jobs-app", host: "cloudflare", queue: { cache: true } })
     expect(getResolvedFeatureOptions(config, "queue")).toEqual({ cache: true, namePrefix: "jobs-app-", driver: "cloudflare" })
@@ -580,8 +585,7 @@ describe("vitehub", () => {
       await writeFile(join(root, "server/content.ts"), [
         "import { defineContent } from 'vite-hub/content'",
         "import { documents } from 'vite-hub/content/collections'",
-        "import cms from 'vite-hub/cms'",
-        "export const content = defineContent({ extends: cms, collections: { posts: documents({ path: 'posts/*.md', fields: {} }) } })",
+        "export const content = defineContent({ collections: { posts: documents({ path: 'posts/*.md', fields: {} }) } })",
         "export default content",
       ].join("\n"))
       const plugin = dependencyPluginByName(vitehub({ blob: true, database: true, host: "node", workspace: true }), "vite-hub/console")
@@ -590,7 +594,7 @@ describe("vitehub", () => {
       await callHook(plugin.configResolved, [config])
       const generated = await readFile(join(root, ".vitehub/nitro/console/app-dev.mjs"), "utf8")
       expect(generated).toContain(`installConsoleBlob(${JSON.stringify(root)}, vitehubConsoleBlob, ["default"])`)
-      expect(generated).toContain(`installConsoleDatabase(${JSON.stringify(root)}, vitehubConsoleDatabases, ["default"])`)
+      expect(generated).toContain(`installConsoleDatabase(${JSON.stringify(root)}, vitehubConsoleDatabases, ["default"], vitehubConsoleMigrationStatus)`)
       expect(generated).toContain(`installConsoleDocuments(${JSON.stringify(root)}, { "content":`)
       expect(generated).toMatch(/installConsoleSections\([^\n]+"blob"[^\n]+\["setup"\]\)/)
     }
@@ -785,6 +789,7 @@ describe("vitehub", () => {
       workflow: true,
       workspace: true,
     }))).toEqual([
+      "vite-hub/nitro-host",
       "vite-hub/nuxt-layers",
       "vite-hub/doctor",
       "vite-hub/hints",
@@ -912,7 +917,7 @@ describe("vitehub", () => {
       runtimeEnvImport: expect.stringMatching(/[\\/]env[\\/]dist[\\/]internal[\\/]server\.js$/),
       workflowDriver: undefined,
     })
-    expect(integrationMocks.hubChannels).toHaveBeenLastCalledWith(undefined)
+    expect(integrationMocks.hubChannels).toHaveBeenLastCalledWith(undefined, { databaseImport: "vite-hub/database", queueImport: "vite-hub/queue", serverImport: "vite-hub/channels/server" })
     expect(integrationMocks.hubKV).toHaveBeenCalledWith(undefined, { databaseImport: "@vite-hub/database/runtime/registry", hosting: "cloudflare-module" })
     expect(integrationMocks.hubKV).toHaveBeenLastCalledWith(undefined, { databaseImport: "@vite-hub/database/runtime/registry", hosting: "node-server" })
     expect(integrationMocks.hubSandboxTask).toHaveBeenLastCalledWith({
@@ -931,7 +936,7 @@ describe("vitehub", () => {
       runtime: { driver: "process" },
     })
     expect(integrationMocks.hubWorkflow).toHaveBeenLastCalledWith({}, {
-      databaseImport: "vite-hub/database",
+      databaseImport: "vite-hub/database/postgres",
       hosting: "node-server",
       importBase: "vite-hub/workflow",
       providerImportAliases: {
@@ -1016,7 +1021,7 @@ describe("vitehub", () => {
     expect(pluginNames(vitehub({ host: "cloudflare", rateLimit: true }))).toContain("@vite-hub/rate-limit/vite")
     expect(integrationMocks.hubRateLimit).toHaveBeenLastCalledWith({
       kvImport: "vite-hub/kv",
-      driver: "cloudflare",
+      driver: "durable-object",
     })
     expect(pluginNames(vitehub({
       host: "cloudflare",
@@ -1025,7 +1030,7 @@ describe("vitehub", () => {
     expect(integrationMocks.hubRateLimit).toHaveBeenLastCalledWith({
       kvImport: "vite-hub/kv",
       projectRoot: "packages/policies",
-      driver: "cloudflare",
+      driver: "durable-object",
       scanDirs: ["rules"],
     })
     expect(pluginNames(vitehub({ host: "cloudflare", rateLimit: { driver: "memory" } }))).toContain("@vite-hub/rate-limit/vite")
@@ -2214,7 +2219,7 @@ describe("vitehub", () => {
   it("keeps Rate Limit in memory on the dev server", async () => {
     const options = { name: "acme", host: "cloudflare", rateLimit: true } as const
     await expect(applyDeploymentConfig(options, {}, "build")).resolves.toMatchObject({
-      [VITEHUB_FEATURES]: { rateLimit: { namespace: "acme", driver: "cloudflare" } },
+      [VITEHUB_FEATURES]: { rateLimit: { namespace: "acme", driver: "durable-object" } },
     })
     await expect(applyDeploymentConfig(options, {}, "serve")).resolves.toMatchObject({
       [VITEHUB_FEATURES]: { rateLimit: { namespace: "acme", driver: "memory" } },
@@ -2226,7 +2231,7 @@ describe("vitehub", () => {
       const config = await applyDeploymentConfig({ name: "acme", host, rateLimit: { driver: "memory" } }, {}, "build")
       expect(getResolvedFeatureOptions(config, "rateLimit")).toEqual({ driver: "memory", namespace: "acme" })
     }
-    const config = await applyDeploymentConfig({ name: "acme", host: "cloudflare", rateLimit: { driver: "cloudflare" } }, {}, "serve")
+    const config = await applyDeploymentConfig({ name: "acme", host: "cloudflare", rateLimit: { driver: "cloudflare-binding" } }, {}, "serve")
     expect(getResolvedFeatureOptions(config, "rateLimit")).toEqual({ driver: "memory", namespace: "acme" })
   })
 
@@ -2247,11 +2252,27 @@ describe("vitehub", () => {
       [VITEHUB_FEATURES]: { rateLimit: { driver: "memory" } },
     })
 
-    expect(() => vitehub({ kv: true, host: "cloudflare", rateLimit: { driver: "kv" } })).toThrow(expect.objectContaining({ code: "VITE_HUB_R0144" }))
+    expect(() => vitehub({ host: "node", rateLimit: { driver: "kv" } })).toThrow(expect.objectContaining({ code: "VITE_HUB_R0144", message: expect.stringContaining("the app has no KV store") }))
 
     integrationMocks.hubRateLimit.mockClear()
     vitehub({ kv: true, host: "node", rateLimit: true })
     expect(integrationMocks.hubRateLimit).toHaveBeenLastCalledWith(expect.objectContaining({ kvImport: "vite-hub/kv", driver: "kv", memoryFallback: true }))
+  })
+
+  it.each(["upstash", "database", "redis"] as const)("accepts rateLimit.driver \"kv\" on the Cloudflare host with a %s KV store", async (driver) => {
+    const kv = { driver }
+    const config = await applyDeploymentConfig({ kv, host: "cloudflare", name: "formula", rateLimit: { driver: "kv" } }, {}, "build")
+    expect(getResolvedFeatureOptions(config, "rateLimit")).toEqual({ driver: "kv", namespace: "formula" })
+
+    integrationMocks.hubRateLimit.mockClear()
+    vitehub({ kv, host: "cloudflare", rateLimit: { driver: "kv" } })
+    expect(integrationMocks.hubRateLimit).toHaveBeenLastCalledWith(expect.objectContaining({ kvImport: "vite-hub/kv", driver: "kv" }))
+  })
+
+  it("accepts rateLimit.driver \"kv\" on a host without its own Rate Limit", () => {
+    integrationMocks.hubRateLimit.mockClear()
+    vitehub({ kv: { driver: "upstash" }, host: "deno", rateLimit: { driver: "kv" } })
+    expect(integrationMocks.hubRateLimit).toHaveBeenLastCalledWith(expect.objectContaining({ driver: "kv" }))
   })
 
   it("counts Vercel Rate Limits in the KV store that `rateLimit: true` turns on", async () => {
@@ -2282,7 +2303,7 @@ describe("vitehub", () => {
         { root: appRoot },
       )
       expect(config).toMatchObject({
-        [VITEHUB_FEATURES]: { blob: { bucketName: "acme-my-app", driver: "cloudflare" }, queue: { namePrefix: "acme-my-app-", driver: "cloudflare" }, rateLimit: { namespace: "acme-my-app", driver: "cloudflare" }, sandboxTask: { name: "acme-my-app-sandbox", driver: "cloudflare" } },
+        [VITEHUB_FEATURES]: { blob: { bucketName: "acme-my-app", driver: "cloudflare" }, queue: { namePrefix: "acme-my-app-", driver: "cloudflare" }, rateLimit: { namespace: "acme-my-app", driver: "durable-object" }, sandboxTask: { name: "acme-my-app-sandbox", driver: "cloudflare" } },
         nitro: { cloudflare: { wrangler: { name: "acme-my-app" } } },
       })
 
@@ -2294,7 +2315,7 @@ describe("vitehub", () => {
         { root: appRoot },
       )
       expect(getResolvedFeatureOptions(configuredRateLimit, "rateLimit")).toEqual({
-        driver: "cloudflare",
+        driver: "durable-object",
         namespace: "acme-my-app",
         projectRoot: "packages/policies",
         scanDirs: ["rules"],
@@ -2400,7 +2421,7 @@ describe("vitehub", () => {
       })
 
       expect(config).toMatchObject({
-        [VITEHUB_FEATURES]: { blob: { bucketName: "vitehub-drop-preview", driver: "cloudflare" }, queue: { namePrefix: "vitehub-drop-preview-", driver: "cloudflare" }, rateLimit: { namespace: "vitehub-drop-preview", driver: "cloudflare" }, sandboxTask: { name: "vitehub-drop-preview-sandbox", driver: "cloudflare" } },
+        [VITEHUB_FEATURES]: { blob: { bucketName: "vitehub-drop-preview", driver: "cloudflare" }, queue: { namePrefix: "vitehub-drop-preview-", driver: "cloudflare" }, rateLimit: { namespace: "vitehub-drop-preview", driver: "durable-object" }, sandboxTask: { name: "vitehub-drop-preview-sandbox", driver: "cloudflare" } },
         nitro: { cloudflare: { wrangler: { name: "vitehub-drop-preview" } } },
       })
     })

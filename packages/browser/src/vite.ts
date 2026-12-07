@@ -1,5 +1,7 @@
-import { normalize, resolve } from "node:path"
+import { readFile } from "node:fs/promises"
+import { normalize, relative, resolve } from "node:path"
 
+import { unwrapExpression, walk } from "@vite-hub/internal/build/ast-walk"
 import { defaultCloudflareCompatibilityDate } from "@vite-hub/internal/build/cloudflare"
 import {
   contributeProviderDeploymentOutput,
@@ -114,6 +116,30 @@ export function selectBrowserDriver(host: string | undefined, build: boolean, re
 }
 
 const hostDriverModule = ownModule(import.meta.url, "internal/host-driver")
+
+async function warnUnloadableExtensions(
+  config: Pick<ResolvedConfig, "logger" | "root">,
+  definitions: ReturnType<typeof discoverBrowserDefinitions>,
+  driver: BrowserHostDriver,
+) {
+  const { parseSync } = await import("vite")
+  for (const definition of definitions) {
+    const source = await readFile(definition.handler, "utf8")
+    let hasExtensions = false
+    walk(parseSync(definition.handler, source, { preserveParens: false, sourceType: "module" }).program, (node) => {
+      if (hasExtensions) return false
+      if (node.type !== "CallExpression" || node.callee.type !== "Identifier" || node.callee.name !== "defineBrowser") return
+      const argument = node.arguments[0]
+      if (!argument || argument.type === "SpreadElement") return
+      const options = unwrapExpression(argument)
+      hasExtensions = options.type === "ObjectExpression" && options.properties.some(property => property.type === "Property"
+        && !property.computed
+        && (property.key.type === "Identifier" ? property.key.name : property.key.type === "Literal" && property.key.value) === "extensions")
+    })
+    if (!hasExtensions) continue
+    config.logger.warn(`[vitehub:browser] Browser Definition "${definition.name}" (${relative(config.root, definition.handler)}) sets \`extensions\`, but the "${driver}" driver of this build cannot load Chromium extensions. \`browser.open()\` fails with BROWSER_EXTENSIONS_UNSUPPORTED, or opens without them when \`extensions.required\` is \`false\`.`)
+  }
+}
 
 function browserBinding(options: Required<BrowserOptions>) {
   return {
@@ -343,6 +369,7 @@ export function hubBrowser(options?: BrowserOptions | false): BrowserVitePlugin 
         return
       }
       if (!resolved || shouldSkipViteProviderBuild(resolved.command)) return
+      if (enabled && driver !== "local") await warnUnloadableExtensions(resolved, discoverDefinitions(resolved.root), driver)
       const rootDir = resolved.root
       const clientOutDir = resolved.build.outDir
       const cloudflare = enabled && driver === "cloudflare"

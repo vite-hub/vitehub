@@ -3,7 +3,7 @@ description: "Fix QUEUE_TRANSACTION_DATABASE_MISMATCH in ViteHub. The postgres Q
 seo.title: "QUEUE_TRANSACTION_DATABASE_MISMATCH"
 ---
 
-`sendQueue(name, payload, { transaction: tx })` on the postgres provider returns `QUEUE_TRANSACTION_DATABASE_MISMATCH` in `[error, data]`. ViteHub saved no job. If the transaction is still open, this error does not roll it back.
+`useQueue(name).send(payload, { transaction: tx })` on the postgres provider returns `QUEUE_TRANSACTION_DATABASE_MISMATCH` in `[error, data]`. ViteHub saved no job. If the transaction is still open, this error does not roll it back.
 
 ## Why it happens
 
@@ -18,8 +18,8 @@ The job and the `NOTIFY` that wakes the workers run on the connection of `tx`. T
 ```diff [server/api/orders.post.ts]
  await db.transaction(async (tx) => {
    await tx.insert(schema.orders).values({ status: 'paid' })
--  await sendQueue('send-receipt', { orderId }, { transaction: db })
-+  await sendQueue('send-receipt', { orderId }, { transaction: tx })
+-  await useQueue('send-receipt').send({ orderId }, { transaction: db })
++  await useQueue('send-receipt').send({ orderId }, { transaction: tx })
  })
 ```
 

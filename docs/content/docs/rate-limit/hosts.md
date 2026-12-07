@@ -1,6 +1,6 @@
 ---
 title: Rate Limit hosts
-description: Inspect the generated Rate Limit manifest, share counts across Node and Vercel instances through KV, and deploy managed Rate Limits to Cloudflare.
+description: Inspect the Rate Limit manifest, share counts across instances through KV on every host, and count Rate Limits in a Durable Object on Cloudflare.
 navigation.title: Hosts
 navigation.order: 6
 icon: i-lucide-cloud-cog
@@ -10,20 +10,19 @@ icon: i-lucide-cloud-cog
 
 ViteHub writes `.vitehub/rate-limit/manifest.json` at config time for agents and tools to inspect, and refreshes it at build start after KV selects its driver. Application code keeps using the guard. With the `kv` driver, the manifest reports the effective driver in `provider`, and the guarantees: shared KV drivers report `kv`, while stores such as `fs-lite` report the process-local `memory` fallback.
 
-The manifest records `enforcement`, counter `scope`, `rejectedAttempts`, and supported `windows`. It does not repeat the optional response metadata.
+The manifest records `enforcement`, counter `scope`, `rejectedAttempts`, and supported `windows` when the driver limits them. It does not repeat the optional response metadata. `vitehub inspect definitions` and the Console show the same guarantee in the `Counter` field of each Rate Limit, such as `kv, strict, one counter that every instance shares`.
 
 ```json [.vitehub/rate-limit/manifest.json]
 {
-  "schemaVersion": 2,
+  "schemaVersion": 3,
   "rateLimits": [
     {
       "name": "image-upload",
-      "provider": "cloudflare",
+      "provider": "durable-object",
       "capabilities": {
-        "enforcement": "best-effort",
-        "rejectedAttempts": "unknown",
-        "scope": "location",
-        "windows": [10000, 60000]
+        "enforcement": "strict",
+        "rejectedAttempts": "counted",
+        "scope": "global"
       }
     }
   ]
@@ -68,7 +67,7 @@ KV selects its driver at build time: `database` with a Postgres Default Database
 [vitehub] Rate Limit counts in the memory of this process, because the KV store "default" uses fs-lite, which has no shared atomic increment. Each server process allows the full limit. Configure a Redis KV store or use a Postgres Database to share the counts.
 ```
 
-A build that counts in memory also prints a warning, and fails with `RATE_LIMIT_MEMORY_STRICT_UNSUPPORTED` when a Rate Limit sets `enforcement: 'strict'`. Set `rateLimit: { driver: 'memory' }` to keep memory counts with KV on. An explicit `rateLimit: { driver: 'kv' }` asks for shared counts, so the build fails with `RATE_LIMIT_KV_STORE_UNSUPPORTED` when the KV store cannot share them, for example on `fs-lite`. `vite dev` still counts in memory. `driver: 'kv'` works with the `node` and `vercel` hosts only, and other hosts fail with `VITE_HUB_R0144`. Without ViteHub, use [`kvRateLimitDriver()`](/docs/rate-limit/server-api#use-a-direct-driver) with any KV store. The `kv` driver counts rejected requests too, see [KV limits](/docs/rate-limit/limits-and-errors#kv-limits).
+A build that counts in memory also prints a warning, and fails with `RATE_LIMIT_MEMORY_STRICT_UNSUPPORTED` when a Rate Limit sets `enforcement: 'strict'`. Set `rateLimit: { driver: 'memory' }` to keep memory counts with KV on. An explicit `rateLimit: { driver: 'kv' }` asks for shared counts, so the build fails with `RATE_LIMIT_KV_STORE_UNSUPPORTED` when the KV store cannot share them, for example on `fs-lite`. `vite dev` still counts in memory. `driver: 'kv'` works on every host. It fails the config with `VITE_HUB_R0144` when the app has no KV store. Without ViteHub, use [`kvRateLimitDriver()`](/docs/rate-limit/server-api#use-a-direct-driver) with any KV store. The `kv` driver counts rejected requests too, see [KV limits](/docs/rate-limit/limits-and-errors#kv-limits).
 
 ## Deploy to Vercel
 
@@ -104,7 +103,7 @@ Prerendered requests do not consume quota from KV-backed Rate Limits. Deployed f
 
 ## Deploy to Cloudflare
 
-With the `cloudflare` host, ViteHub uses the Cloudflare driver and sets the namespace to the deployment name. It ignores `rateLimit.namespace`. Cloudflare shares counters between Workers with the same namespace in one account. So give staging, production, and each separate Worker a unique deployment name.
+With the `cloudflare` host, every Rate Limit counts in one Durable Object, `ViteHubRateLimit`, with the default `durable-object` driver. You do not need KV or any other store. The counter is exact and global: every Worker isolate and every location shares it, so the manifest reports `enforcement: 'strict'` and `scope: 'global'`. Every window works, `decision.refund()` gives back a request, and `peekRateLimit()` and `resetRateLimit()` read and reset the counter from any isolate.
 
 ::tabs{sync="framework"}
 :::tabs-item{label="Nuxt"}
@@ -128,20 +127,28 @@ export default defineConfig({
 :::
 ::
 
-The deployment name comes from `name`, `WRANGLER_CI_OVERRIDE_NAME`, the `package.json` name, or the project directory, in that order.
+The build adds the `VITEHUB_RATE_LIMIT` Durable Object binding, a SQLite migration with the tag `vitehub-rate-limit-v1`, and the export of the `ViteHubRateLimit` class from the Worker entry. `vitehub inspect resources` lists the Durable Object. Each Rate Limit ID and client key has its own object, so different keys do not wait for each other. Each check is one Durable Object request, which Cloudflare bills. The object deletes a counter when its window ends.
 
-Cloudflare native enforcement is best-effort and has only 10-second and 60-second windows. It returns no portable quota metadata, so its `429` has no `Retry-After` header, and it cannot give back a request. A policy with `enforcement: 'strict'` and a `10s` or `1m` window fails the build with `RATE_LIMIT_R0015`.
+The exact count has a cost. Each object lives in one Cloudflare location, so every check is a round trip from the Worker to that location, and a user far from it waits longer. One object also handles a limited number of requests each second. A hot key, such as the IP address of a shared NAT or a large office, sends all of its checks to one object and can reach that cap. For a hot key, or when each check must be fast, use `driver: 'kv'` or `driver: 'cloudflare-binding'`; the binding trades exact counts for local checks.
 
-### Windows longer than one minute
+The Durable Object counts like the [`kv` driver](/docs/rate-limit/limits-and-errors#kv-limits): fixed windows, and a rejected request counts toward the window, so a client that keeps retrying stays limited. ViteHub sets the namespace to the deployment name and ignores `rateLimit.namespace`. The deployment name comes from `name`, `WRANGLER_CI_OVERRIDE_NAME`, the `package.json` name, or the project directory, in that order.
 
-A Rate Limit with another window, such as `'1h'` or `'1d'`, counts in the default KV store instead of a Cloudflare binding. KV needs a shared atomic `increment`, which Cloudflare KV does not have, so use Upstash:
+### Use the Workers Rate Limiting binding
+
+Set `rateLimit: { driver: 'cloudflare-binding' }` to count `10s` and `1m` windows in the [Workers Rate Limiting binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/) instead. The binding costs no Durable Object request, but it is best-effort. It checks a local cached count and shares updates asynchronously within each location, so the manifest reports `scope: 'location'`, and calls can pass the limit. It returns no portable quota metadata, so its `429` has no `Retry-After` header, it cannot give back a request, and the Console cannot read or reset it. A policy with `enforcement: 'strict'` and a `10s` or `1m` window fails the build with `RATE_LIMIT_R0015`. A Rate Limit with another window still counts in the Durable Object.
+
+Cloudflare shares binding counters between Workers with the same namespace in one account. So give staging, production, and each separate Worker a unique deployment name. The former `driver: 'cloudflare'` fails the config with `RATE_LIMIT_CLOUDFLARE_DRIVER_RENAMED`.
+
+### Count every window in KV
+
+Set `rateLimit: { driver: 'kv' }` to count every window in the default KV store instead, for example to share counters with a Vercel or Node deployment of the same app. The build then writes no Durable Object and no binding. The store needs a shared atomic `increment`: `kv: { driver: 'upstash' }`, `kv: { driver: 'redis' }`, or `kv: { driver: 'database' }` with a Postgres Database.
 
 ::tabs{sync="framework"}
 :::tabs-item{label="Nuxt"}
 ```ts [nuxt.config.ts]
 export default defineNuxtConfig({
   modules: ['vite-hub/nuxt'],
-  vitehub: { host: 'cloudflare', kv: { driver: 'upstash' }, rateLimit: true },
+  vitehub: { host: 'cloudflare', kv: { driver: 'upstash' }, rateLimit: { driver: 'kv' } },
 })
 ```
 :::
@@ -152,12 +159,12 @@ import { defineConfig } from 'vite'
 import { vitehub } from 'vite-hub'
 
 export default defineConfig({
-  plugins: [vitehub({ host: 'cloudflare', kv: { driver: 'upstash' }, rateLimit: true })],
+  plugins: [vitehub({ host: 'cloudflare', kv: { driver: 'upstash' }, rateLimit: { driver: 'kv' } })],
 })
 ```
 :::
 ::
 
-The guard call does not change. The manifest reports `provider: 'kv'` for these Rate Limits, and they support `peekRateLimit()`, `resetRateLimit()`, and `decision.refund()`. The deployment name separates counters even when deployments use the same KV store. Without such a KV store, the build fails with `RATE_LIMIT_R0016`. Read [KV limits](/docs/rate-limit/limits-and-errors#kv-limits) for how the `kv` driver counts.
+The deployment name separates the counters. The manifest reports `provider: 'kv'`, `enforcement: 'strict'`, and `scope: 'global'`. Cloudflare KV has no atomic `increment`, so a Cloudflare KV store fails the build with `RATE_LIMIT_KV_STORE_UNSUPPORTED`.
 
-Inspect the generated `wrangler.json` entries and test the deployed Worker. A Node script cannot check a request-scoped Cloudflare binding.
+Inspect the generated `wrangler.json` entries and test the deployed Worker. A Node script cannot reach a request-scoped Cloudflare binding.

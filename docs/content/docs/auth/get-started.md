@@ -23,11 +23,13 @@ In this tutorial, you sign up a user with an email and password, then use the sa
 Add ViteHub Auth to this app with email and password sign-in, and keep its other plugins and options. Follow https://vitehub.dev/docs/auth/get-started#install
 :::
 
-Install Auth, Better Auth, and Drizzle. Auth uses your app's `drizzle-orm`, so the app has one copy:
+Install Auth, Better Auth, its Drizzle adapter, and Drizzle ORM:
 
 ```bash pm [commands/install]
-pnpm add @vite-hub/auth better-auth drizzle-orm@1.0.0-rc.6
+pnpm add @vite-hub/auth better-auth @better-auth/drizzle-adapter drizzle-orm@1.0.0-rc.6
 ```
+
+`authDatabase()` uses the Relations v2 adapter from your app's `@better-auth/drizzle-adapter` peer. Use the same version of `better-auth` and `@better-auth/drizzle-adapter`, and update them together. Better Auth also depends on the adapter internally. Your package manager can resolve those two dependencies to different instances, even at the same version.
 
 ::
 
