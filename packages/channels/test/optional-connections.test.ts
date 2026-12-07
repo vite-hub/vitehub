@@ -1,0 +1,39 @@
+import { execFile } from "node:child_process"
+import { cp, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { promisify } from "node:util"
+
+import { bundleEsmEntry } from "@vite-hub/internal/build/rolldown"
+import { it } from "vitest"
+
+it("bundles the adapters without Connections and reports its absence only when Bluesky runs", async () => {
+  const root = await mkdtemp(join(tmpdir(), "vitehub-channels-no-connections-"))
+  try {
+    const entry = join(root, "entry.mjs")
+    const output = join(root, "output.mjs")
+    await cp(new URL("../dist/", import.meta.url), join(root, "dist"), { recursive: true })
+    await writeFile(entry, 'export { bluesky, webhook } from "./dist/adapters.js"\n')
+    await mkdir(join(root, "node_modules/@vite-hub"), { recursive: true })
+    for (const name of ["@vite-hub/runtime", "nostics", "pathe"]) {
+      const location = await realpath(new URL(`../node_modules/${name}`, import.meta.url))
+      await symlink(location, join(root, "node_modules", name), "junction")
+    }
+    await bundleEsmEntry(entry, output, { platform: "node", workingDir: root })
+
+    await writeFile(join(root, "check.mjs"), `
+      import assert from "node:assert/strict"
+      import { bluesky, webhook } from "./output.mjs"
+      assert.equal(webhook({ secret: false }).kind, "webhook")
+      await assert.rejects(bluesky({ connection: "bluesky" }).send({ text: "Hello" }), error => {
+        assert.equal(error.code, "BLUESKY_CONNECTIONS_LOAD_FAILED")
+        assert.equal(error.cause?.code, "ERR_MODULE_NOT_FOUND")
+        return true
+      })
+    `)
+    await promisify(execFile)(process.execPath, [join(root, "check.mjs")])
+  }
+  finally {
+    await rm(root, { force: true, recursive: true })
+  }
+})
