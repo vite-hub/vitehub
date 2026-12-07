@@ -460,6 +460,21 @@ describe("vitehub/no-removed-apis", () => {
     })).toEqual(Array(6).fill("VHUB0033"))
   })
 
+  it("reports the removed Queue functions, imported or auto-imported", async () => {
+    expect(await codes(noRemovedApis, {
+      "server/api/imported.ts": lines(
+        "import { createQueueClient, dynamicQueue, sendQueue } from \"vite-hub/queue\"",
+        "export const send = () => sendQueue(\"welcome\", {})",
+        "export const dynamic = () => dynamicQueue.send(\"welcome\", {})",
+        "export const client = () => createQueueClient({ driver: \"local\" })",
+      ),
+      "server/api/auto.ts": lines(
+        "export const send = () => sendQueue(\"welcome\", {})",
+        "export const defer = () => deferQueue(\"welcome\", {})",
+      ),
+    })).toEqual(Array(5).fill("VHUB0033"))
+  })
+
   it("reports removed defineWorkflow keys and context.sleep", async () => {
     expect(await codes(noRemovedApis, {
       "server/workflows/onboard/index.ts": lines(
@@ -500,6 +515,40 @@ describe("vitehub/no-removed-apis", () => {
     expect(text).toContain("Write `\\\"90s\\\"` instead of `90000`")
     expect(text).toContain("Write `\\\"30s\\\"` instead of `30000`")
     expect(text).toContain("Write `\\\"5s\\\"` instead of `5000`")
+  })
+
+  it("reports number durations of the KV rename table", async () => {
+    const files = {
+      "server/api/a.ts": lines(
+        "import { kv } from \"vite-hub/kv\"",
+        "export const count = () => kv.increment(\"hits\", 60)",
+        "export const fine = () => kv.increment(\"hits\", { by: 2, ttl: \"1m\" })",
+        "export const hold = () => kv.lock(\"job\", { ttl: 30, wait: 5 }).run(() => 1)",
+      ),
+    }
+    expect(await codes(noRemovedApis, files)).toEqual(Array(3).fill("VHUB0033"))
+    const text = JSON.stringify((await runRuleFixture({ rule: noRemovedApis, framework: "vite", files })).diagnostics)
+    expect(text).toContain("Write `{ ttl: \\\"1m\\\" }` instead of `60`")
+    expect(text).toContain("Write `\\\"30s\\\"` instead of `30`")
+  })
+
+  it("reports the KV set durations, the list keys field, and the removed get types", async () => {
+    const files = {
+      "server/api/a.ts": lines(
+        "import { kv } from \"vite-hub/kv\"",
+        "export const save = () => kv.set(\"a\", 1, { ttl: 60 })",
+        "export const many = () => kv.setMany([{ key: \"a\", value: 1 }], { ttl: 60 })",
+        "export const fine = () => kv.set(\"a\", 1, { ttl: \"1m\" })",
+        "export const keys = async () => {",
+        "  const [error, page] = await kv.list({ prefix: \"a\" })",
+        "  return page?.keys",
+        "}",
+      ),
+    }
+    expect(await codes(noRemovedApis, files)).toEqual(Array(3).fill("VHUB0033"))
+    const text = JSON.stringify((await runRuleFixture({ rule: noRemovedApis, framework: "vite", files })).diagnostics)
+    expect(text).toContain("Write `\\\"1m\\\"` instead of `60`")
+    expect(text).toContain("items")
   })
 
   it("reports the Sandbox rename table", async () => {

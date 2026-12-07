@@ -4,6 +4,7 @@ import { join } from "node:path"
 
 import { ViteHubError } from "@vite-hub/runtime"
 import { afterEach, describe, expect, it, vi } from "vitest"
+import * as v from "valibot"
 
 import { queueErrorDiagnostics } from "../src/error-diagnostics.ts"
 import { queueOperations } from "../src/operations.ts"
@@ -16,7 +17,7 @@ import { operationCliPath, parseOperationInput } from "@vite-hub/internal/operat
 import type { OperationContext } from "@vite-hub/internal/operations"
 
 const context: OperationContext = { access: { mode: "local", sections: "all" }, surface: "cli", user: null }
-const registry = { welcome: async () => ({ handler: async () => {} }), digest: async () => ({ handler: async () => {} }) }
+const registry = { welcome: async () => ({ run: async () => {} }), digest: async () => ({ run: async () => {} }) }
 
 function operation(name: string) {
   const found = queueOperations.find(candidate => candidate.name === name)
@@ -58,7 +59,7 @@ describe("queue operations", () => {
 
   it("lists the Queue Definitions, the provider, and the concurrency of each queue in the deployment", async () => {
     setQueueRuntimeConfig({ driver: "vercel", region: "iad1" } as never, vi.fn())
-    setQueueRuntimeRegistry({ ...registry, welcome: async () => ({ concurrency: 2, handler: async () => {} }) })
+    setQueueRuntimeRegistry({ ...registry, welcome: async () => ({ concurrency: 2, run: async () => {} }) })
 
     await expect(run("queue.list", {})).resolves.toEqual({
       provider: "vercel",
@@ -104,6 +105,18 @@ describe("queue operations", () => {
     expect(send).not.toHaveBeenCalled()
   })
 
+  it("fails with status 400 for a payload that the schema rejects", async () => {
+    const send = vi.fn(async () => ({ messageId: "message-1" }))
+    setQueueRuntimeConfig(
+      { driver: "vercel", region: "iad1" } as never,
+      async () => await createVercelQueueClient({ client: { handleCallback: () => async () => new Response(), send }, driver: "vercel", topic: "welcome" }),
+    )
+    setQueueRuntimeRegistry({ welcome: async () => ({ run: async () => {}, schema: v.object({ userId: v.number() }) }) })
+
+    await expect(run("queue.send", { payload: { userId: "7" }, queue: "welcome" })).rejects.toMatchObject({ code: "QUEUE_PAYLOAD_INVALID", status: 400 })
+    expect(send).not.toHaveBeenCalled()
+  })
+
   it("fails for a Queue Definition that does not exist", async () => {
     setQueueRuntimeConfig({ driver: "vercel", region: "iad1" } as never, vi.fn())
     setQueueRuntimeRegistry(registry)
@@ -146,7 +159,7 @@ describe("queue job operations", () => {
     vi.spyOn(console, "warn").mockImplementation(() => {})
     const config = { base, ...(development ? { development } : {}), driver: "local", rules: "cloudflare" } as const
     setQueueRuntimeConfig(config, createLocalQueueRuntimeClient)
-    setQueueRuntimeRegistry({ welcome: async () => ({ handler, retries: { delay: "0s", limit: retryLimit } }) })
+    setQueueRuntimeRegistry({ welcome: async () => ({ run: handler, retries: { delay: "0s", limit: retryLimit } }) })
     startLocalQueue(config)
   }
 
@@ -176,7 +189,7 @@ describe("queue job operations", () => {
       expect(await run("queue.jobs-list", {})).toMatchObject({ jobs: [] })
     })
     expect(handler).toHaveBeenCalledTimes(5)
-    expect(handler).toHaveBeenLastCalledWith({ attempts: 1, id, payload: { email: "ada@example.com" }, retry: expect.any(Function), signal: expect.any(AbortSignal) })
+    expect(handler).toHaveBeenLastCalledWith({ attempts: 1, enqueuedAt: expect.any(String), id, payload: { email: "ada@example.com" }, retry: expect.any(Function), signal: expect.any(AbortSignal) })
 
     const { messageId: later } = await run("queue.send", { delay: "1h", payload: {}, queue: "welcome" }) as { messageId: string }
     await expect(run("queue.jobs-list", {})).resolves.toMatchObject({ jobs: [{ id: later, state: "pending" }] })

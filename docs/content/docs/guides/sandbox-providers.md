@@ -52,26 +52,7 @@ An Agent Sandbox starts the Codex or Claude Code process and sends it input whil
 
 ## What useSandbox() can do on each runtime
 
-`useSandbox().capabilities` tells what the driver can do. A call to an operation whose flag is `false` returns `SANDBOX_OPERATION_UNSUPPORTED`, and `error.data.reason` tells why. Each driver subpath, such as `@vite-hub/sandbox/drivers/vercel`, exports the same flags as `capabilities`. A test checks this table against them.
-
-| Capability | Vercel Sandbox | Cloudflare Sandbox | `container` | `trusted-host` | Crabbox |
-| --- | --- | --- | --- | --- | --- |
-| `execStdin` | Yes | Yes | Yes | Yes | No. Each command runs over SSH with a closed input. |
-| `spawn` | Yes | Yes | Yes | Yes | Yes |
-| `ports` | Yes, with `ports` in the driver options. | No. The generated Durable Object exposes no port. | No. The container driver publishes no port. | Yes | Yes |
-| `rename` | Yes | Yes | Yes | Yes | Yes |
-| `hostCwd` | No. The Sandbox starts with no files of the host. | No. The Sandbox starts with no files of the host. | No. Import a Workspace into the container. | Yes | Yes |
-| `homeState` | No. Each Sandbox starts with no files. | No. Each Container starts with no files. | No. The container is removed when the session closes. | Yes | Yes |
-| `resources` | Yes. ViteHub picks the smallest vCPU count that gives `cpu` and `memory`. | No. The `instance_type` of the Wrangler `containers` entry sets the size. | Yes | No. Commands use all the CPU and memory of the host. | No. Crabbox uses the CPU and memory of your machine. |
-| `networkPolicy` | Yes | Yes | Yes | No. Commands share the network of the host. | No. Commands use the network of your host. |
-| `credentials` | Yes, through the Vercel network policy `transform`. | No. Cloudflare Sandbox cannot add a header to outbound requests. | Yes, through the broker. | No | No |
-| `fetch` | Yes, with `ports` in the driver options. | No. The generated Durable Object exposes no port. | No. The container driver publishes no port. | Yes | Yes |
-| `status` | Yes | Yes | Yes | Yes | Yes |
-| `extend` | Yes, through `extendTimeout`. | No. `sleepAfter` is set when the Container starts. | No. A container runs until the session closes. | No. A session has no time limit. | No. ViteHub does not change the lease of a machine. |
-| `networkPolicyUpdate` | Yes, through `updateNetworkPolicy`. Credentials apply only to hosts the new policy allows. | No. A new policy destroys the Container. | No. The broker reads the policy when it opens. | No. Commands share the network of the host. | No. Commands use the network of your host. |
-| `pty` | No. ViteHub has no bridge to the Vercel terminal yet. | No. Commands run without a terminal. | No. Commands run without a terminal. | No. Node.js has no built-in pseudo terminal. | No. Commands run over SSH without a terminal. |
-| `resume` | Yes. `useSandbox(id)` opens a persistent Vercel Sandbox with that name. | Yes, while the Container runs. It loses its files when it sleeps after `sleepAfter`. | No. The container is removed when the session closes. | No. The session folder is removed when it closes. | No. The lease ends when the session closes. |
-| `snapshot` | Yes, through `snapshot()`. The Sandbox stops. | No. Cloudflare Sandbox 1.0 cannot save the files of a Container. | No. The container is not saved as an image. | No. There is no copy of the files to save. | No. ViteHub does not save the disk of your machine. |
+`useSandbox().capabilities` tells what the driver can do. [Sandbox hosts](/docs/sandbox/hosts#capabilities) has the table for all five runtimes, and a test checks it against the drivers.
 
 ## Vercel Sandbox for AI agents
 

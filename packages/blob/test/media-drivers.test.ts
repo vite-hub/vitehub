@@ -68,7 +68,7 @@ const vercel = vi.hoisted(() => {
   }
 })
 
-vi.mock("@vercel/blob", async importOriginal => ({ ...vercel.module, BlobNotFoundError: (await importOriginal<typeof import("@vercel/blob")>()).BlobNotFoundError }))
+vi.mock("@vercel/blob", async importOriginal => ({ ...await importOriginal<typeof import("@vercel/blob")>(), ...vercel.module }))
 
 function ok<TResult>(result: Result<TResult, BlobErrorCode>): TResult {
   expect(result[0]).toBeUndefined()

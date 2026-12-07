@@ -35,7 +35,7 @@ import type { AgentAdapterRunContext, AgentProviderLaunchCommand } from "../type
 import { workspaceAutoCommitDisabled, workspaceDefinitionWithAutoCommitRules } from "../workspace-agent.ts"
 import type { startChatGPTTransport } from "./chatgpt-transport.ts"
 import { isAuxiliaryAgentAdapterContext } from "./channels.ts"
-import type { ProviderSandboxRelay, ProviderSandboxSession } from "./provider-box.ts"
+import type { ProviderSandboxRelay, ProviderSandboxSession } from "./provider-sandbox.ts"
 import { hasSafeProviderPath } from "./provider-skills.ts"
 
 export interface GeneratedProviderFile {

@@ -230,13 +230,13 @@ The diff below starts with an explicit H3 import from `nitro/h3`. The codemod do
 ```diff [server/api/welcome.post.ts]
  import { createError, defineEventHandler, readBody } from 'nitro/h3'
 +import { kv } from 'vite-hub/kv'
-+import { sendQueue } from 'vite-hub/queue'
++import { useQueue } from 'vite-hub/queue'
 
  export default defineEventHandler(async (event) => {
    const body = await readBody<{ email?: unknown }>(event)
    const email = typeof body?.email === 'string' ? body.email.trim() : ''
    if (!email) throw createError({ status: 400, message: 'Email is required.' })
-   const [queueError] = await sendQueue('welcome', { email })
+   const [queueError] = await useQueue('welcome').send({ email })
    if (queueError) throw queueError
    try {
      const [kvError] = await kv.set(`welcome:${email}`, 'queued')

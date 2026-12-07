@@ -266,7 +266,7 @@ export async function executeBrowserDefinition<TInput, TResult>(
     catch (closeError) {
       throw new AggregateError(
         [error, closeError],
-        "[vitehub:browser] Browser Definition failed and session cleanup also failed.",
+        `[vitehub:browser] Browser Definition failed and session cleanup also failed. The Definition failed with: ${error instanceof Error ? error.message : String(error)}`,
       )
     }
     throw error
