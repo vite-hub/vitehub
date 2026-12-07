@@ -14,8 +14,8 @@ export interface TaskSandbox {
   readonly provider: SandboxTaskExecutionProvider
   /** The directory for the files of a run. Commands and file operations must see the same path. */
   readonly tempDir: string
-  /** The runner closes this Sandbox after the run, which removes its files with it. */
-  readonly closesAfterRun: boolean
+  /** The Sandbox stays after the run, so the run removes its own files. */
+  readonly reused: boolean
   close(): Promise<void>
   exec(
     command: string,
@@ -31,7 +31,7 @@ export interface TaskSandbox {
 export function createTaskSandbox(
   session: SandboxSession,
   provider: SandboxTaskExecutionProvider,
-  closesAfterRun: boolean,
+  reused: boolean,
 ): TaskSandbox {
   return {
     executionAuthority: session.executionAuthority,
@@ -39,7 +39,7 @@ export function createTaskSandbox(
     files: session.files,
     provider,
     tempDir: provider === 'local' ? `${session.cwd}/tmp` : '/tmp',
-    closesAfterRun,
+    reused,
     async close() {
       await session.close()
     },

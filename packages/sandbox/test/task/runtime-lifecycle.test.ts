@@ -24,6 +24,7 @@ vi.mock("#vitehub-sandbox-task-provider-loader", () => ({
   }),
 }))
 
+import { cloudflareTaskCapabilities, vercelTaskCapabilities } from "../../src/task/capabilities.ts"
 import { useSandboxTask } from "../../src/task/runtime/runtime.ts"
 import { createCloudflareExecutionSandboxId } from "../../src/task/runtime/provider-resolution.ts"
 import { sandboxTaskError } from "../../src/task/sandbox-task/errors.ts"
@@ -87,6 +88,7 @@ beforeEach(() => {
   runtimeMocks.resolveTaskSandbox.mockReset()
   runtimeMocks.sleep.mockClear()
   runtimeMocks.resolveTaskSandbox.mockImplementation(async ({ provider }) => ({
+    capabilities: provider.driver === "cloudflare" ? cloudflareTaskCapabilities : vercelTaskCapabilities,
     provider: provider.driver,
     resolveSandbox: runtimeMocks.resolveProviderSandbox,
     sandboxId: provider.sandboxId,
@@ -225,8 +227,8 @@ describe("Sandbox runtime lifecycle", () => {
     await useSandboxTask("example").run()
     await useSandboxTask("example").run(undefined, { sandboxId: "per-run" })
 
-    expect(runtimeMocks.open).toHaveBeenNthCalledWith(1, { id: "configured" })
-    expect(runtimeMocks.open).toHaveBeenNthCalledWith(2, { id: "per-run" })
+    expect(runtimeMocks.open).toHaveBeenNthCalledWith(1, { id: "configured", resume: true })
+    expect(runtimeMocks.open).toHaveBeenNthCalledWith(2, { id: "per-run", resume: true })
   })
 
   it("forwards an invocation signal and the default timeout to Sandbox startup and execution", async () => {
@@ -294,7 +296,7 @@ describe("Sandbox runtime lifecycle", () => {
     const runner = useSandboxTask("example")
     const first = runner.run()
     await vi.waitFor(() => expect(runtimeMocks.open).toHaveBeenCalledOnce())
-    expect(runtimeMocks.open).toHaveBeenCalledWith({ id: "shared" })
+    expect(runtimeMocks.open).toHaveBeenCalledWith({ id: "shared", resume: true })
 
     const controller = new AbortController()
     const second = runner.run(undefined, { signal: controller.signal })
@@ -313,7 +315,7 @@ describe("Sandbox runtime lifecycle", () => {
     await expect(third).resolves.toEqual([undefined, { ok: true }])
   })
 
-  it("holds an actively cancelled shared Sandbox until execution settles, and keeps it open", async () => {
+  it("holds an actively cancelled shared Sandbox until execution settles, and resumes it", async () => {
     setSandboxTaskRuntimeConfig({ driver: "cloudflare", sandboxId: "active-cancellation" })
     setSandboxTaskRuntimeRegistry({ example: definition })
     let finishExecution!: () => void
@@ -343,8 +345,8 @@ describe("Sandbox runtime lifecycle", () => {
     expect(runtimeMocks.close).not.toHaveBeenCalled()
     finishExecution()
     await expect(next).resolves.toEqual([undefined, { ok: true }])
-    expect(runtimeMocks.open).toHaveBeenCalledTimes(2)
-    expect(runtimeMocks.close).not.toHaveBeenCalled()
+    expect(runtimeMocks.open).toHaveBeenNthCalledWith(2, { id: expect.any(String), resume: true })
+    expect(runtimeMocks.close).toHaveBeenCalledTimes(2)
   })
 
   it("closes the Sandbox session after failed definitions", async () => {

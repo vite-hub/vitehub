@@ -1,6 +1,6 @@
 import { runWithActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
 
-import { capabilities } from "../../../src/drivers/cloudflare.ts"
+import { cloudflareTaskCapabilities as capabilities } from "../../../src/task/capabilities.ts"
 import { resolveCloudflareTaskSandbox } from "../../../src/task/runtime/providers/cloudflare.ts"
 import { fakeDurableObject } from "../../conformance/fake-cloudflare.ts"
 import { LocalMachine } from "../../conformance/machine.ts"
