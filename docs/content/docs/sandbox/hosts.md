@@ -169,7 +169,7 @@ For a custom image, give your container a complete Dockerfile that copies `/usr/
 
 ## Network policy
 
-Every driver takes the same `networkPolicy`. The container driver, also in `vite dev`, turns it into the container egress: `'allow-all'` has no limit for any protocol or port, `'deny-all'` has no network exit, and `{ allow }` lets the broker reach only those hosts. `'deny-all'` and `{ allow }` need rootful Docker Engine on native Linux. Docker Desktop, OrbStack, WSL, and rootless Docker have host routes outside the container network, so the driver rejects these policies there before it starts a container. The container driver rejects Vercel `subnets`. To develop with a restrictive policy on another Docker, use `remote: true` on Vercel or the Wrangler setup above on Cloudflare.
+Every driver takes the same `networkPolicy`. The container driver, also in `vite dev`, turns it into the container network: `'allow-all'` has no limit for any protocol or port, `'deny-all'` has no network exit, and `{ allow }` lets the broker reach only those hosts. `'deny-all'` and `{ allow }` need rootful Docker Engine on native Linux. Docker Desktop, OrbStack, WSL, and rootless Docker have host routes outside the container network, so the driver rejects these policies there before it starts a container. The container driver rejects Vercel `subnets`. To develop with a restrictive policy on another Docker, use `remote: true` on Vercel or the Wrangler setup above on Cloudflare.
 
 ::tabs{sync="framework"}
 :::tabs-item{label="Nuxt"}

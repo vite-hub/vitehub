@@ -17,9 +17,11 @@ export type SandboxCapabilities = {
   readonly hostCwd: boolean
   /** `home.state` keeps Home folders between sessions. */
   readonly homeState: boolean
-  /** The driver limits the network of the Sandbox. */
+  /** `cpu` and `memory` set the size of the Sandbox. */
+  readonly resources: boolean
+  /** `networkPolicy` limits the network of the Sandbox. */
   readonly networkPolicy: boolean
-  /** The driver adds credentials to outbound requests, so the Sandbox never holds the secret. */
+  /** `credentials` adds secrets to outbound requests, so the Sandbox never holds the secret. */
   readonly credentials: boolean
 }
 
@@ -32,9 +34,11 @@ export const trustedHostCapabilities: SandboxCapabilities = defineDriverCapabili
   rename: true,
   hostCwd: true,
   homeState: true,
+  resources: false,
   networkPolicy: false,
   credentials: false,
 }, {
+  resources: "Commands run as processes of the host and use all of its CPU and memory.",
   networkPolicy: "Commands run as processes of the host and share its network.",
   credentials: "Commands run as processes of the host, so there is no edge where a secret can be added.",
 })
@@ -46,6 +50,7 @@ export const containerCapabilities: SandboxCapabilities = defineDriverCapabiliti
   rename: true,
   hostCwd: false,
   homeState: false,
+  resources: true,
   networkPolicy: true,
   credentials: true,
 }, {
@@ -61,9 +66,11 @@ export const cloudflareCapabilities: SandboxCapabilities = defineDriverCapabilit
   rename: true,
   hostCwd: false,
   homeState: false,
+  resources: false,
   networkPolicy: true,
   credentials: false,
 }, {
+  resources: "The `instance_type` of the `containers` entry in the Wrangler config sets the size of a Cloudflare Container.",
   ports: "The Cloudflare Durable Object of ViteHub exposes no port of the Container.",
   hostCwd: remoteHome,
   homeState: "A new Cloudflare Container starts with no files, so Home folders are not kept.",
@@ -77,12 +84,12 @@ export const vercelCapabilities: SandboxCapabilities = defineDriverCapabilities(
   rename: true,
   hostCwd: false,
   homeState: false,
+  resources: true,
   networkPolicy: true,
-  credentials: false,
+  credentials: true,
 }, {
   hostCwd: remoteHome,
   homeState: "A new Vercel Sandbox starts with no files, so Home folders are not kept.",
-  credentials: "ViteHub does not use the Vercel network policy transform yet.",
 })
 
 export const crabboxCapabilities: SandboxCapabilities = defineDriverCapabilities("crabbox", {
@@ -92,9 +99,11 @@ export const crabboxCapabilities: SandboxCapabilities = defineDriverCapabilities
   rename: true,
   hostCwd: true,
   homeState: true,
+  resources: false,
   networkPolicy: false,
   credentials: false,
 }, {
+  resources: "Crabbox runs on a machine that you own, with the CPU and memory of that machine.",
   execStdin: "Crabbox runs each command over SSH with a closed input.",
   networkPolicy: "Crabbox runs on a machine that you own, with the network of that machine.",
   credentials: "Crabbox runs on a machine that you own, so there is no edge where a secret can be added.",

@@ -96,7 +96,7 @@ try {
 
 An operation that the driver cannot do returns `SANDBOX_OPERATION_UNSUPPORTED` with `error.data.reason`. Read `sandbox.capabilities`, or `vitehub inspect capabilities --json`, before you call it.
 
-Set the driver for the whole app in `vite.config.ts` with `vitehub({ sandbox: { driver: "vercel" } })`. The value is a driver name or a built-in driver with plain options, such as `{ kind: "container", egress: "open" }`.
+Set the driver for the whole app in `vite.config.ts` with `vitehub({ sandbox: { driver: "vercel" } })`. The value is a driver name or a built-in driver with plain options, such as `{ kind: "container", networkPolicy: "allow-all" }`.
 
 `sandbox.open()` opens the Sandbox now and returns the session of the driver, for code that drives it directly, such as `useWorkspace(name).startSession({ host })`. `sandbox.plan()` returns what the driver prepares: the runtime, the workspace path, the Home state, and the toolchain. `sandbox.close()` closes that session too.
 
@@ -289,25 +289,25 @@ sandbox: {
   runtime: {
     kind: "container",
     image: "node:24-bookworm",
-    egress: { allow: ["registry.npmjs.org"] },
+    networkPolicy: { allow: ["registry.npmjs.org"] },
     credentials: {
       GH_TOKEN: { hosts: ["api.github.com", "github.com"], value: () => useServerEnv().githubToken.unseal() },
     },
-    memoryBytes: 4 * 1024 ** 3,
+    memory: 4096,
   },
   checkout: { ref, remote, sha },
 }
 ```
 
-Each session starts a new container on its own Docker network, through the Docker CLI of the ViteHub process. Without `egress`, the container has no network exit. With `egress: { allow }` or `egress: "open"`, a broker container (`mitmproxy/mitmproxy`, pinned) is the only exit, for HTTP and HTTPS only. The broker refuses hosts outside the allowlist at `CONNECT` time and for each request; credential hosts are always allowed. With `egress: "direct"`, the container has no broker or proxy and can use any protocol or port, including to the Docker host. `"direct"` takes no credentials.
+Each session starts a new container on its own Docker network, through the Docker CLI of the ViteHub process. Without `networkPolicy` or with `"deny-all"`, the container has no network exit. With `networkPolicy: { allow }` or `credentials`, a broker container (`mitmproxy/mitmproxy`, pinned) is the only exit, for HTTP and HTTPS only. The broker refuses hosts outside the allowlist at `CONNECT` time and for each request; credential hosts are always allowed. An allowlist with `"*"` opens the broker to every HTTP and HTTPS host. With `"allow-all"` and no credentials, the container has no broker or proxy and can use any protocol or port, including to the Docker host. With `"allow-all"` and credentials, the broker is the exit for every host. `"deny-all"` takes no credentials.
 
-The Docker daemon must be Docker Engine 28 or newer. With `egress: "none"`, `egress: "open"`, or `egress: { allow }`, it must be rootful Docker Engine on native Linux. The isolated bridge has no host address, and the Sandbox has no `NET_RAW` capability. This blocks direct access to host services. Docker Desktop, OrbStack, WSL, and rootless Docker have additional host routes outside this boundary, so these egress values are rejected there before resources are created. Only `egress: "direct"` runs on those daemons. Without a reachable daemon or a `docker` CLI, `open()` fails with `SANDBOX_DOCKER_UNAVAILABLE`. The CLI may use a remote native Linux daemon. Host patterns without a port allow only port 443; use `host:port` for another HTTP or HTTPS port. The broker rejects raw TCP tunnels.
+The Docker daemon must be Docker Engine 28 or newer. Unless the container has `"allow-all"` and no credentials, it must be rootful Docker Engine on native Linux. The isolated bridge has no host address, and the Sandbox has no `NET_RAW` capability. This blocks direct access to host services. Docker Desktop, OrbStack, WSL, and rootless Docker have additional host routes outside this boundary, so these policies are rejected there before resources are created. Only `"allow-all"` without credentials runs on those daemons. Without a reachable daemon or a `docker` CLI, `open()` fails with `SANDBOX_DOCKER_UNAVAILABLE`. The CLI may use a remote native Linux daemon. Host patterns without a port allow only port 443; use `host:port` for another HTTP or HTTPS port. The broker rejects raw TCP tunnels.
 
 Credential values resolve on the ViteHub host for each session and reach only the broker, through the Docker CLI environment. They are never on a command line. The Sandbox gets `vitehub-<NAME>-<random>` in each credential variable. The broker replaces it only in HTTPS request headers, including Basic authentication, to a host that the credential lists. A placeholder in a URL, over HTTP, to another host, or from an earlier session gets a `403` with a `SANDBOX_BROKER_B00x` code. The broker logs each request as a JSON line, without query strings. Read them with `docker logs`.
 
 The Sandbox trusts the broker certificate through `SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS`, `GIT_SSL_CAINFO`, `CURL_CA_BUNDLE`, and `REQUESTS_CA_BUNDLE`, and uses `HTTPS_PROXY`, `HTTP_PROXY`, and `NODE_USE_ENV_PROXY=1`. The CA private key stays in the broker. Home is `/vitehub/home` and the workspace is `/vitehub/workspace`. Relative file paths are relative to the workspace. `spawn` forwards input only with `stdin: true`. `kill()` signals the process group in the container. Closing the session removes both containers and the network. Each Docker object has the `dev.vitehub.sandbox` label and a `dev.vitehub.sandbox.owner` label with the host name and process of the ViteHub server. When a process is killed before it closes its sessions, such as a stopped `vite dev`, the first session of the next process on the same host removes the containers and networks of dead processes. `docker ps -a --filter label=dev.vitehub.sandbox` finds the rest.
 
-The image needs `sh`, coreutils, GNU `find`, and `git` for a checkout. When the image has Corepack, setup runs `corepack enable`, so `pnpm` and `yarn` work. The runtime has no ports, no `cwd` mount, and no durable Home state. `cpus`, `memoryBytes`, and `pidsLimit` (default 4096) map to the `docker run` limits, and `user` runs commands as another image user. `docker` selects another Docker CLI.
+The image needs `sh`, coreutils, GNU `find`, and `git` for a checkout. When the image has Corepack, setup runs `corepack enable`, so `pnpm` and `yarn` work. The runtime has no ports, no `cwd` mount, and no durable Home state. `cpu` (vCPUs), `memory` (MiB), and `pidsLimit` (default 4096) map to the `docker run` limits, and `user` runs commands as another image user. `docker` selects another Docker CLI.
 
 ## Bring a custom runtime
 
@@ -377,7 +377,7 @@ vitehub({ host: "node", sandboxTask: true })
 vitehub({ sandboxTask: { driver: "container" } })
 ```
 
-The container driver uses the [caged container runtime](#run-in-a-caged-container) with the `node:24-bookworm` image. Set `image` for another image with `sh` and `node`, `cpu` and `memory` (MiB) for the `docker run` limits, and `docker` for another Docker CLI. `networkPolicy` maps to the runtime's `egress`: `"allow-all"` (default) is `"direct"`, so a task can open any TCP or UDP connection, such as to a database. `"deny-all"` is `"none"`, and `{ allow }` is the HTTP(S) allowlist through the broker. A policy other than `"allow-all"` needs rootful Docker Engine on native Linux. With `"allow-all"`, the driver also runs on Docker Desktop, OrbStack, WSL, and rootless Docker. On those daemons the container can reach more host routes, so the `executionAuthority` says `network: "unrestricted"`.
+The container driver uses the [caged container runtime](#run-in-a-caged-container) with the `node:24-bookworm` image. Set `image` for another image with `sh` and `node`, `cpu` and `memory` (MiB) for the `docker run` limits, and `docker` for another Docker CLI. `networkPolicy` defaults to `"allow-all"` for a task, so a task can open any TCP or UDP connection, such as to a database. `"deny-all"` has no network exit, and `{ allow }` is the HTTP(S) allowlist through the broker. A policy other than `"allow-all"` needs rootful Docker Engine on native Linux. With `"allow-all"`, the driver also runs on Docker Desktop, OrbStack, WSL, and rootless Docker. On those daemons the container can reach more host routes, so the `executionAuthority` says `network: "unrestricted"`.
 
 When the `docker` CLI is missing or cannot reach a daemon, the run fails with `SANDBOX_TASK_DOCKER_UNAVAILABLE`, and its `fix` names the next step. ViteHub never falls back to a process on the host. In `vite dev`, `remote: true` uses the host's Sandbox instead. `unsafeHostProcess: true` runs trusted tasks as local processes on the `trusted-host` runtime, with no isolation, on macOS, Linux, or WSL only. Nitro's `miniflare` runner cannot run local tasks; select `node-worker`.
 

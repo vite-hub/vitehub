@@ -10,6 +10,7 @@ export { useSandbox } from "./use-sandbox.ts";
 export type { SandboxCommandOptions, SandboxConfigDriver, SandboxDriver, SandboxDriverName, SandboxHandle, SandboxProcessOptions, UseSandboxOptions } from "./use-sandbox.ts";
 export type { SandboxCapabilities } from "./capabilities.ts";
 export type { SandboxRuntimeDriver } from "./internal/driver.ts";
+export type { SandboxCredential, SandboxNetworkPolicy, SandboxSettings } from "./internal/network-policy.ts";
 export { sandboxErrors } from "./errors.ts";
 export type { SandboxErrorCode } from "./errors.ts";
 export type { CommandResult, FileEntry, FileStat, FileSystem } from "@vite-hub/runtime/execution";

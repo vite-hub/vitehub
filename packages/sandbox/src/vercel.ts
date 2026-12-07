@@ -1,5 +1,5 @@
 import { listCommandFiles } from "./internal/file-listing.ts";
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { posix } from "node:path";
 import type { ExecutionAuthority } from "@vite-hub/runtime";
 
@@ -15,6 +15,8 @@ import { shellQuote } from "./internal/shell-quote.ts";
 import { markBuiltInSandboxRuntime } from "./internal/runtime.ts";
 import { abortable, killOnAbort } from "./internal/abortable.ts";
 import { sandboxErrorDiagnostics } from "./error-diagnostics.ts"
+import { credentialPlaceholder, type SandboxCredential, type SandboxSettings } from "./internal/network-policy.ts";
+import type { SandboxRuntimeInput } from "./index.ts";
 
 export type VercelSandboxSource =
   | { depth?: number; revision?: string; type: "git"; url: string }
@@ -30,8 +32,7 @@ export type VercelSandboxNetworkPolicy =
       subnets?: { allow?: readonly string[]; deny?: readonly string[] };
     };
 
-export interface VercelSandboxOptions {
-  cpu?: number;
+export interface VercelSandboxOptions extends Omit<SandboxSettings, "networkPolicy"> {
   create?: (options: VercelSandboxCreateOptions) => Promise<VercelSandboxInstance>;
   networkPolicy?: VercelSandboxNetworkPolicy;
   ports?: readonly number[];
@@ -114,7 +115,11 @@ export interface VercelFileStat {
 
 export function createVercelRuntime(options: VercelSandboxOptions = {}): SandboxRuntime {
   const runtime = options.source?.type === "snapshot" ? options.runtime : options.runtime ?? "node24";
-  const executionAuthority = vercelExecutionAuthority(options.networkPolicy);
+  const credentials = Object.entries(options.credentials ?? {});
+  if (credentials.length && options.networkPolicy === "deny-all")
+    throw sandboxErrorDiagnostics.SANDBOX_NETWORK_POLICY_INVALID({ problem: "Credentials need a network. Set networkPolicy to \"allow-all\" or { allow: [...] }." });
+  const vcpus = vercelVcpus(options.cpu, options.memory);
+  const executionAuthority = { ...vercelExecutionAuthority(options.networkPolicy), ...(credentials.length ? { credentials: "provisioned" as const } : {}) };
   return markBuiltInSandboxRuntime({
     name: "vercel",
     async prepare(input) {
@@ -123,16 +128,17 @@ export function createVercelRuntime(options: VercelSandboxOptions = {}): Sandbox
     async open(input, openOptions) {
       const workspace = options.source ? "/vercel/sandbox" : "/workspace";
       const env = await resolveRemoteEnvironment(input, { workspace });
+      const networkPolicy = await brokerCredentials(input, credentials, env, options.networkPolicy);
       const create = options.create ?? await loadVercelSandbox();
       const instance = await create({
         ...(runtime ? { runtime } : {}),
         persistent: false,
         signal: openOptions?.signal,
         timeout: options.timeout ?? 300_000,
-        ...(options.cpu ? { resources: { vcpus: options.cpu } } : {}),
+        ...(vcpus ? { resources: { vcpus } } : {}),
         ...(options.ports ? { ports: options.ports } : {}),
         ...(options.source ? { source: options.source } : {}),
-        ...(options.networkPolicy ? { networkPolicy: options.networkPolicy } : {}),
+        ...(networkPolicy ? { networkPolicy } : {}),
         ...(options.token ? { token: options.token } : {}),
         ...(options.teamId ? { teamId: options.teamId } : {}),
         ...(options.projectId ? { projectId: options.projectId } : {}),
@@ -154,6 +160,64 @@ export function createVercelRuntime(options: VercelSandboxOptions = {}): Sandbox
       }, env);
     },
   });
+}
+
+const vercelMemoryPerVcpu = 2048;
+
+function vercelVcpus(cpu: number | undefined, memory: number | undefined): number | undefined {
+  if (cpu === undefined && memory === undefined) return undefined;
+  const needed = Math.max(Math.ceil(cpu ?? 0), Math.ceil((memory ?? 0) / vercelMemoryPerVcpu), 1);
+  return needed === 1 ? 1 : needed + (needed % 2);
+}
+
+type VercelNetworkRule = {
+  match: { headers: { key: { exact: string }; value: { exact: string } }[] };
+  transform: { headers: Record<string, string> }[];
+};
+
+function credentialRules(placeholder: string, value: string): VercelNetworkRule[] {
+  const forms: [string, string][] = [["authorization", "Bearer "], ["authorization", "token "], ["authorization", ""], ["x-api-key", ""]];
+  return forms.map(([header, prefix]) => ({
+    match: { headers: [{ key: { exact: header }, value: { exact: `${prefix}${placeholder}` } }] },
+    transform: [{ headers: { [header]: `${prefix}${value}` } }],
+  }));
+}
+
+function credentialHost(host: string, name: string): string {
+  const normalized = host.trim().toLowerCase();
+  const [domain, port] = normalized.split(":");
+  if (!domain || (port !== undefined && port !== "443"))
+    throw sandboxErrorDiagnostics.SANDBOX_NETWORK_POLICY_INVALID({ problem: `Vercel credential ${name} host ${JSON.stringify(host)} must be a host name on port 443.` });
+  return domain;
+}
+
+async function brokerCredentials(
+  input: SandboxRuntimeInput,
+  credentials: readonly [string, SandboxCredential][],
+  env: Record<string, string>,
+  networkPolicy: VercelSandboxNetworkPolicy | undefined,
+): Promise<VercelSandboxNetworkPolicy | undefined> {
+  if (!credentials.length) return networkPolicy;
+  const allow: Record<string, readonly unknown[]> = {};
+  const subnets = typeof networkPolicy === "object" ? networkPolicy.subnets : undefined;
+  const listed = typeof networkPolicy === "object" ? networkPolicy.allow : undefined;
+  if (networkPolicy === undefined || networkPolicy === "allow-all") allow["*"] = [];
+  else if (Array.isArray(listed)) for (const host of listed) allow[host] = [];
+  else if (listed) Object.assign(allow, listed);
+  for (const [name, credential] of credentials) {
+    if (Object.hasOwn(input.plan.env, name))
+      throw sandboxErrorDiagnostics.SANDBOX_NETWORK_POLICY_INVALID({ problem: `Credential ${name} is also in the Sandbox env. Declare it in one place.` });
+    const value = typeof credential.value === "function" ? await credential.value() : credential.value;
+    if (typeof value !== "string" || !value)
+      throw sandboxErrorDiagnostics.SANDBOX_NETWORK_POLICY_INVALID({ problem: `Credential ${name} must resolve to a non-empty string.` });
+    const placeholder = credentialPlaceholder(name, randomBytes(16).toString("hex"));
+    env[name] = placeholder;
+    for (const host of credential.hosts) {
+      const domain = credentialHost(host, name);
+      allow[domain] = [...credentialRules(placeholder, value), ...(allow[domain] ?? [])];
+    }
+  }
+  return { allow, ...(subnets ? { subnets } : {}) };
 }
 
 function vercelExecutionAuthority(

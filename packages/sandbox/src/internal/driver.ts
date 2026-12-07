@@ -10,11 +10,13 @@ import {
 } from "../capabilities.ts"
 import { sandboxErrors } from "../errors.ts"
 import { defaultContainerImage } from "./container.ts"
+import { sandboxSettingNames } from "./network-policy.ts"
 import { getSandboxDriver } from "./state.ts"
 
 import type { SandboxCapabilities } from "../capabilities.ts"
 import type { CloudflareDurableObjectNamespace } from "../cloudflare.ts"
-import type { SandboxRuntimeDefinition } from "../index.ts"
+import type { SandboxSettings } from "./network-policy.ts"
+import type { SandboxRuntime, SandboxRuntimeDefinition } from "../index.ts"
 import type { SandboxDriver, SandboxDriverName } from "../use-sandbox.ts"
 
 /**
@@ -24,8 +26,8 @@ import type { SandboxDriver, SandboxDriverName } from "../use-sandbox.ts"
 export interface SandboxRuntimeDriver {
   readonly name: string
   readonly capabilities: SandboxCapabilities
-  /** The runtime that opens sessions. It reads host bindings, such as the Cloudflare namespace, when it runs. */
-  runtime: () => SandboxRuntimeDefinition
+  /** The runtime that opens sessions, with the shared `settings`. It reads host bindings, such as the Cloudflare namespace, when it runs. */
+  runtime: (settings?: SandboxSettings) => SandboxRuntimeDefinition
 }
 
 const builtInCapabilities: Readonly<Record<SandboxDriverName, SandboxCapabilities>> = {
@@ -45,9 +47,10 @@ function undeclaredCapabilities(name: string): SandboxCapabilities {
     rename: true,
     hostCwd: true,
     homeState: true,
+    resources: false,
     networkPolicy: false,
     credentials: false,
-  }, { networkPolicy: missing, credentials: missing })
+  }, { resources: missing, networkPolicy: missing, credentials: missing })
 }
 
 function isNamespace(value: unknown): value is CloudflareDurableObjectNamespace {
@@ -64,12 +67,24 @@ function detectDriver(): SandboxDriver | undefined {
   return undefined
 }
 
-function runtimeOf(driver: SandboxDriver): SandboxRuntimeDefinition {
-  if (driver === "container") return { kind: "container", image: defaultContainerImage }
-  if (driver !== "cloudflare") return driver
-  const namespace = hostNamespace()
-  if (!isNamespace(namespace)) throw sandboxErrors.SANDBOX_DRIVER_MISSING()
-  return { kind: "cloudflare", namespace }
+function runtimeOf(driver: Exclude<SandboxDriver, SandboxRuntime>, settings: SandboxSettings): SandboxRuntimeDefinition {
+  if (driver === "container") return { kind: "container", image: defaultContainerImage, ...settings }
+  if (driver === "vercel") return { kind: "vercel", ...settings }
+  if (driver === "cloudflare") {
+    const namespace = hostNamespace()
+    if (!isNamespace(namespace)) throw sandboxErrors.SANDBOX_DRIVER_MISSING()
+    return { kind: "cloudflare", namespace, ...settings.networkPolicy === undefined ? {} : { networkPolicy: settings.networkPolicy } }
+  }
+  if (typeof driver === "string") return driver
+  if (driver.kind === "container" || driver.kind === "vercel") return { ...driver, ...settings }
+  if (driver.kind === "cloudflare") return { ...driver, ...settings.networkPolicy === undefined ? {} : { networkPolicy: settings.networkPolicy } }
+  return driver
+}
+
+function customRuntime(runtime: SandboxRuntime, settings: SandboxSettings = {}): SandboxRuntime {
+  const named = sandboxSettingNames.filter(name => settings[name] !== undefined)
+  if (named.length) throw new TypeError(`The custom Sandbox runtime "${runtime.name}" takes ${named.join(", ")} in its own options, not in useSandbox().`)
+  return runtime
 }
 
 /** The driver of `useSandbox()`: `driver`, else the one of `vitehub({ sandbox: { driver } })`, else the Sandbox of the host. */
@@ -77,8 +92,8 @@ export function resolveSandboxDriver(driver: SandboxDriver | undefined): Sandbox
   const selected = driver ?? getSandboxDriver() ?? detectDriver()
   if (selected === undefined) throw sandboxErrors.SANDBOX_DRIVER_MISSING()
   if (typeof selected === "object" && !("kind" in selected)) {
-    return { name: selected.name, capabilities: selected.capabilities ?? undeclaredCapabilities(selected.name), runtime: () => selected }
+    return { name: selected.name, capabilities: selected.capabilities ?? undeclaredCapabilities(selected.name), runtime: settings => customRuntime(selected, settings) }
   }
   const name = typeof selected === "string" ? selected : selected.kind
-  return { name, capabilities: builtInCapabilities[name], runtime: () => runtimeOf(selected) }
+  return { name, capabilities: builtInCapabilities[name], runtime: (settings = {}) => runtimeOf(selected, settings) }
 }

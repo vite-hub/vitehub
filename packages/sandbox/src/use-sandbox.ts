@@ -9,10 +9,12 @@ import { resolveSandboxDriver } from "./internal/driver.ts"
 
 import type { SandboxCapabilities } from "./capabilities.ts"
 import type { SandboxErrorCode } from "./errors.ts"
-import type { Sandbox, SandboxDefinition, SandboxPlan, SandboxProcess, SandboxRuntimeDefinition, SandboxSession } from "./index.ts"
+import type { Sandbox, SandboxDefinition, SandboxPlan, SandboxProcess, SandboxRuntime, SandboxSession } from "./index.ts"
 import type { ContainerSandboxOptions } from "./internal/container.ts"
 import type { CrabboxOptions } from "./internal/crabbox.ts"
 import type { TrustedHostOptions } from "./internal/trusted-host.ts"
+import type { SandboxSettings } from "./internal/network-policy.ts"
+import type { CloudflareSandboxOptions } from "./cloudflare.ts"
 import type { VercelSandboxOptions } from "./vercel.ts"
 import type { Result, ResultError } from "@vite-hub/runtime"
 import type { Duration } from "@vite-hub/runtime/duration"
@@ -39,16 +41,24 @@ export type SandboxDriverName = "cloudflare" | "container" | "crabbox" | "truste
  */
 export type SandboxConfigDriver =
   | SandboxDriverName
-  | ({ kind: "container" } & ContainerSandboxOptions)
+  | ({ kind: "container" } & Omit<ContainerSandboxOptions, keyof SandboxSettings>)
   | ({ kind: "crabbox" } & CrabboxOptions)
   | ({ kind: "trusted-host" } & TrustedHostOptions)
-  | ({ kind: "vercel" } & Omit<VercelSandboxOptions, "create">)
+  | ({ kind: "vercel" } & Omit<VercelSandboxOptions, "create" | keyof SandboxSettings>)
 
 /** A driver: a config driver, a built-in with options that are not plain data, or a custom runtime. */
-export type SandboxDriver = SandboxConfigDriver | SandboxRuntimeDefinition
+export type SandboxDriver =
+  | SandboxConfigDriver
+  | ({ kind: "cloudflare" } & Omit<CloudflareSandboxOptions, keyof SandboxSettings>)
+  | ({ kind: "vercel" } & Omit<VercelSandboxOptions, keyof SandboxSettings>)
+  | SandboxRuntime
 
-/** The options of `useSandbox()`. Each one is optional. The driver comes from `vitehub({ sandbox: { driver } })` or the host when it is not set. */
-export interface UseSandboxOptions<Context = undefined> extends Omit<SandboxDefinition<Context>, "runtime"> {
+/**
+ * The options of `useSandbox()`. Each one is optional. The driver comes from `vitehub({ sandbox: { driver } })` or the
+ * host when it is not set. `cpu`, `memory`, `networkPolicy` and `credentials` mean the same on every driver, and a
+ * driver without the capability returns `SANDBOX_OPERATION_UNSUPPORTED`.
+ */
+export interface UseSandboxOptions<Context = undefined> extends Omit<SandboxDefinition<Context>, "runtime">, SandboxSettings {
   driver?: SandboxDriver
   /** The value that each option function gets, such as `cwd: context => context.path`. */
   context?: Context
@@ -100,7 +110,8 @@ export interface SandboxHandle {
  */
 export function useSandbox<Context = undefined>(id?: string, options?: UseSandboxOptions<Context>): SandboxHandle
 export function useSandbox(id?: string, options: UseSandboxOptions<unknown> = {}): SandboxHandle {
-  const { driver: option, context, ...definition } = options
+  const { driver: option, context, cpu, memory, networkPolicy, credentials, ...definition } = options
+  const settings: SandboxSettings = { ...cpu === undefined ? {} : { cpu }, ...memory === undefined ? {} : { memory }, ...networkPolicy === undefined ? {} : { networkPolicy }, ...credentials === undefined ? {} : { credentials } }
   const driver = resolveSandboxDriver(option)
   const { capabilities, name } = driver
   let resolving: Promise<Sandbox> | undefined
@@ -110,10 +121,17 @@ export function useSandbox(id?: string, options: UseSandboxOptions<unknown> = {}
   const unsupported = (operation: keyof SandboxCapabilities & string, reason?: string): [ResultError<SandboxErrorCode>, undefined] =>
     [unsupportedOperation("SANDBOX", capabilities, operation, reason), undefined]
 
+  const missing = (settings.cpu !== undefined || settings.memory !== undefined) && !capabilities.resources
+    ? "resources"
+    : settings.networkPolicy !== undefined && !capabilities.networkPolicy
+      ? "networkPolicy"
+      : settings.credentials !== undefined && !capabilities.credentials ? "credentials" : undefined
+
   async function resolved(): SandboxResult<Sandbox> {
     if (closed) return [sandboxErrors.SANDBOX_CLOSED(), undefined]
+    if (missing) return unsupported(missing)
     try {
-      resolving ??= Promise.resolve().then(async () => await resolveSandbox({ ...definition, runtime: driver.runtime() }, context))
+      resolving ??= Promise.resolve().then(async () => await resolveSandbox({ ...definition, runtime: driver.runtime(settings) }, context))
       return [undefined, await resolving]
     }
     catch (cause) {

@@ -9,4 +9,5 @@ export interface SandboxConformanceHost {
   driver: () => SandboxDriver
   options?: () => Omit<UseSandboxOptions, "driver">
   teardown: () => Promise<void>
+  credentialRequest?: (host: string, headers: Record<string, string>) => Promise<Record<string, string>>
 }

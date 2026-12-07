@@ -5,11 +5,12 @@ import { capabilities } from "../../src/drivers/vercel.ts"
 import { LocalMachine } from "./machine.ts"
 import { defineSandboxConformance } from "./spec.ts"
 
-import type { VercelSandboxCommand, VercelSandboxInstance } from "../../src/drivers/vercel.ts"
+import type { VercelSandboxCommand, VercelSandboxCreateOptions, VercelSandboxInstance } from "../../src/drivers/vercel.ts"
 import type { MachineEvent } from "./machine.ts"
 
 const port = 3000
 let machine: LocalMachine | undefined
+let created: VercelSandboxCreateOptions | undefined
 
 function local(): LocalMachine {
   if (!machine) throw new Error("The Vercel conformance machine is not set up.")
@@ -128,7 +129,25 @@ defineSandboxConformance({
     machine = await LocalMachine.create(["/workspace", "/home"])
   },
   driver() {
-    return { kind: "vercel", create: async () => instance(), ports: [port] }
+    return {
+      kind: "vercel",
+      create: async (options) => {
+        created = options
+        return instance()
+      },
+      ports: [port],
+    }
+  },
+  async credentialRequest(host, headers) {
+    const policy = created?.networkPolicy
+    const allow = typeof policy === "object" ? policy.allow : undefined
+    const rules = allow && !Array.isArray(allow) ? Reflect.get(allow, host) ?? [] : []
+    for (const rule of rules) {
+      const { match, transform } = rule as { match: { headers: { key: { exact: string }, value: { exact: string } }[] }, transform: { headers: Record<string, string> }[] }
+      if (match.headers.every(({ key, value }) => headers[key.exact] === value.exact))
+        return Object.assign({ ...headers }, ...transform.map(item => item.headers))
+    }
+    return headers
   },
   async teardown() {
     await machine?.dispose()

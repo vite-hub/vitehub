@@ -33,8 +33,8 @@ Approvals, tool policy, and Capabilities decide what the agent may do. The sandb
 | Isolation | A Firecracker microVM with its own filesystem and network. | A container, run as a microVM with its own kernel and network. | A Docker container. Agent Sandboxes have no outbound access by default and can use a broker; Sandbox Tasks have direct outbound access by default. | None. Only the Home and environment are private. | None on the target host. |
 | ViteHub reports | `isolation: 'microvm'` | `isolation: 'container'` | `isolation: 'container'` | `isolation: 'none'` | `isolation: 'none'` |
 | Where it runs | Vercel infrastructure. | Cloudflare Containers, behind a Durable Object of your Worker. | The Docker daemon of the ViteHub process. | The ViteHub process's machine. | Your Linux host, over SSH. |
-| Startup | Vercel says milliseconds. | Cloudflare says cold starts are often 1 to 3 seconds. | About 1 to 3 seconds with a pulled image in our tests, plus the broker when egress is on. | A local process. | Depends on your host. |
-| Limits | Sessions up to 45 minutes on Hobby, 24 hours on Pro. Up to 8 vCPUs and 16 GB memory on Pro. | From 1/16 vCPU and 256 MiB to 4 vCPUs and 12 GiB. Stops after 10 idle minutes by default. | The limits of your Docker host. Optional `cpus`, `memoryBytes`, and `pidsLimit`. | Your machine's. An optional memory cap on Linux. | Your host's. |
+| Startup | Vercel says milliseconds. | Cloudflare says cold starts are often 1 to 3 seconds. | About 1 to 3 seconds with a pulled image in our tests, plus the broker when it has an allowlist or credentials. | A local process. | Depends on your host. |
+| Limits | Sessions up to 45 minutes on Hobby, 24 hours on Pro. Up to 8 vCPUs and 16 GB memory on Pro. | From 1/16 vCPU and 256 MiB to 4 vCPUs and 12 GiB. Stops after 10 idle minutes by default. | The limits of your Docker host. Optional `cpu`, `memory`, and `pidsLimit`. | Your machine's. An optional memory cap on Linux. | Your host's. |
 | Pricing model | Usage based: active CPU, provisioned memory, creations, and data transfer. Hobby includes a monthly allowance. | Workers Paid plan. Billed per 10 ms of active vCPU, memory, and disk, plus Workers and Durable Objects usage. | The cost of your server. | Your server's cost. | Crabbox is free. You pay for the host. |
 | Select it | `runtime: 'vercel'`, or the `vercel` host for Sandbox Tasks | `runtime: { kind: 'cloudflare', namespace }`, or the `cloudflare` host for Sandbox Tasks | `runtime: { kind: 'container', image }`, or the `node` host and `vite dev` for Sandbox Tasks | `runtime: 'trusted-host'` | `runtime: { kind: 'crabbox', profile }` |
 
@@ -62,8 +62,9 @@ An Agent Sandbox starts the Codex or Claude Code process and sends it input whil
 | `rename` | Yes | Yes | Yes | Yes | Yes |
 | `hostCwd` | No. The Sandbox starts with no files of the host. | No. The Sandbox starts with no files of the host. | No. Import a Workspace into the container. | Yes | Yes |
 | `homeState` | No. Each Sandbox starts with no files. | No. Each Container starts with no files. | No. The container is removed when the session closes. | Yes | Yes |
+| `resources` | Yes. ViteHub picks the smallest vCPU count that gives `cpu` and `memory`. | No. The `instance_type` of the Wrangler `containers` entry sets the size. | Yes | No. Commands use all the CPU and memory of the host. | No. Crabbox uses the CPU and memory of your machine. |
 | `networkPolicy` | Yes | Yes | Yes | No. Commands share the network of the host. | No. Commands use the network of your host. |
-| `credentials` | No | No | Yes | No | No |
+| `credentials` | Yes, through the Vercel network policy `transform`. | No. Cloudflare Sandbox cannot add a header to outbound requests. | Yes, through the broker. | No | No |
 
 ## Vercel Sandbox for AI agents
 
@@ -167,7 +168,7 @@ Limits:
 
 The `container` runtime runs each session in a new Docker container on the Docker daemon of the ViteHub process. The container is on an internal Docker network with no route out. By default, it has no network access at all.
 
-When you set `egress`, ViteHub also starts a broker container. It is a [mitmproxy](https://mitmproxy.org) process and the only network exit of the Sandbox. The broker allows only the hosts that you list. It also holds the real values of `credentials`. The Sandbox sees a random placeholder in each credential variable. The broker replaces the placeholder with the real value only in HTTPS request headers to the hosts of that credential. Any other use of a placeholder gets a `403`.
+When you set `networkPolicy` to a value other than `"deny-all"`, or set `credentials`, ViteHub also starts a broker container. With `"allow-all"` and no credentials, the container gets direct network access and no broker. It is a [mitmproxy](https://mitmproxy.org) process and the only network exit of the Sandbox. The broker allows only the hosts that you list. It also holds the real values of `credentials`. The Sandbox sees a random placeholder in each credential variable. The broker replaces the placeholder with the real value only in HTTPS request headers to the hosts of that credential. Any other use of a placeholder gets a `403`.
 
 ```ts [server/agents/review/agent.ts]
 import { claudeCodeDriver, defineAgent } from 'vite-hub/agent'
@@ -177,7 +178,7 @@ export default defineAgent({
     runtime: {
       kind: 'container',
       image: 'ghcr.io/acme/agent-image:2026-11',
-      egress: { allow: ['registry.npmjs.org', 'api.anthropic.com'] },
+      networkPolicy: { allow: ['registry.npmjs.org', 'api.anthropic.com'] },
       credentials: {
         GH_TOKEN: {
           hosts: ['api.github.com', 'github.com', 'codeload.github.com'],
@@ -190,12 +191,12 @@ export default defineAgent({
 })
 ```
 
-The runtime reports `isolation: 'container'`. It reports `network: 'none'` without egress, `'restricted'` with an allowlist, and `'unrestricted'` for `egress: 'open'`. It reports `credentials: 'provisioned'` when it brokers credentials. The Sandbox trusts the broker certificate through `SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS`, `GIT_SSL_CAINFO`, `CURL_CA_BUNDLE`, and `REQUESTS_CA_BUNDLE`, and finds the broker through `HTTPS_PROXY` and `NODE_USE_ENV_PROXY`. Nothing is installed into the image.
+The runtime reports `isolation: 'container'`. It reports `network: 'none'` without a network, `'restricted'` with an allowlist, and `'unrestricted'` for `'allow-all'` or an allowlist with `'*'`. It reports `credentials: 'provisioned'` when it brokers credentials. The Sandbox trusts the broker certificate through `SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS`, `GIT_SSL_CAINFO`, `CURL_CA_BUNDLE`, and `REQUESTS_CA_BUNDLE`, and finds the broker through `HTTPS_PROXY` and `NODE_USE_ENV_PROXY`. Nothing is installed into the image.
 
 Plan for these limits:
 
-- The ViteHub process needs the Docker CLI and Docker Engine 28 or newer. If the CLI or the daemon is missing, the run fails with `SANDBOX_DOCKER_UNAVAILABLE`. With egress `"none"`, `"open"`, or `{ allow }`, it needs rootful Docker Engine on native Linux: the isolated bridge has no host address, and the Sandbox cannot connect directly to host services. Docker Desktop, OrbStack, WSL, and rootless Docker have additional host routes outside this boundary, so these egress values are rejected there before resources are created. Only `"direct"` works on those daemons: it skips the broker and permits direct access to host services. Serverless hosts cannot run the container runtime.
-- Egress and credential host patterns without a port allow only port 443. Use `host:port` for another HTTP or HTTPS port.
+- The ViteHub process needs the Docker CLI and Docker Engine 28 or newer. If the CLI or the daemon is missing, the run fails with `SANDBOX_DOCKER_UNAVAILABLE`. Unless the Sandbox has `"allow-all"` and no credentials, it needs rootful Docker Engine on native Linux: the isolated bridge has no host address, and the Sandbox cannot connect directly to host services. Docker Desktop, OrbStack, WSL, and rootless Docker have additional host routes outside this boundary, so these policies are rejected there before resources are created. Only `"allow-all"` without credentials works on those daemons: it skips the broker and permits direct access to host services. Serverless hosts cannot run the container runtime.
+- Allowlist and credential host patterns without a port allow only port 443. Use `host:port` for another HTTP or HTTPS port.
 - The image needs `sh`, coreutils, GNU `find`, and `git` for a `checkout`. Debian-based images such as `node:24-bookworm` work. BusyBox `find` does not.
 - Git over SSH and other non-HTTP protocols cannot leave the Sandbox. Use HTTPS remotes.
 - The runtime has no ports, no `cwd` mount, and no durable Home state. Use `checkout` and Workspace.

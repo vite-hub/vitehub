@@ -14,42 +14,19 @@ import { openRemoteSandbox, remoteSandboxPlan, resolveRemoteEnvironment } from "
 import { markBuiltInSandboxRuntime } from "./runtime.ts";
 import { collectProcessWithInput, type RuntimeProcess, type RuntimeSession } from "./session.ts";
 import { shellQuote } from "./shell-quote.ts";
-
-/** A credential that stays on the ViteHub host. The Sandbox sees only a placeholder. */
-export interface ContainerSandboxCredential {
-  /** Hosts that receive the real value, such as `api.github.com` or `*.example.com:8443`. */
-  hosts: readonly string[];
-  /** The real value. Resolved on the ViteHub host each time a session opens. */
-  value: string | (() => string | Promise<string>);
-}
+import { credentialPlaceholder, type SandboxCredential, type SandboxNetworkPolicy, type SandboxSettings } from "./network-policy.ts";
 
 /**
- * Egress for a container Sandbox.
- * - `"none"`: no network exit. This is the default.
- * - `{ allow }`: only the listed hosts and the credential hosts, through the broker.
- * - `"open"`: every host over HTTP(S), through the broker. Other TCP and UDP traffic has no exit.
- * - `"direct"`: every host and port, on a session bridge network with no broker. Credentials need the broker, so they are not supported.
+ * Requires Docker Engine 28 or newer. Without `networkPolicy`, the container reaches only the hosts of `credentials`. A `networkPolicy` other than
+ * `"allow-all"`, or `credentials`, requires rootful Docker Engine on native Linux.
  */
-export type ContainerSandboxEgress = "none" | "open" | "direct" | { allow: readonly string[] };
-
-/** Requires Docker Engine 28 or newer. Egress other than `direct` requires rootful Docker Engine on native Linux. */
-export interface ContainerSandboxOptions {
+export interface ContainerSandboxOptions extends SandboxSettings {
   /** Image for the Sandbox container. It must have `sh`, coreutils, and GNU `find`, and `git` for a checkout. */
   image: string;
   /** Image for the broker. Defaults to a pinned `mitmproxy/mitmproxy` release. */
   brokerImage?: string;
-  /** CPU limit, as for `docker run --cpus`. */
-  cpus?: number;
-  /**
-   * Credentials keyed by the environment variable name in the Sandbox.
-   * The broker replaces the placeholder with the real value in HTTPS request headers to the listed hosts only.
-   */
-  credentials?: Readonly<Record<string, ContainerSandboxCredential>>;
   /** Docker CLI command. Defaults to `docker`. The CLI uses the host Docker context. */
   docker?: string;
-  egress?: ContainerSandboxEgress;
-  /** Memory limit in bytes, as for `docker run --memory`. */
-  memoryBytes?: number;
   /** Process limit, as for `docker run --pids-limit`. Defaults to 4096. */
   pidsLimit?: number;
   /** Container user, as for `docker run --user`. Defaults to the image user. */
@@ -95,12 +72,12 @@ const cliEnvironment = (name: string) => name === "PATH" || name === "HOME" || n
 
 interface NormalizedContainerOptions {
   readonly brokerImage: string;
-  readonly cpus?: number;
-  readonly credentials: readonly { readonly hosts: readonly string[]; readonly name: string; readonly value: ContainerSandboxCredential["value"] }[];
+  readonly cpu?: number;
+  readonly credentials: readonly { readonly hosts: readonly string[]; readonly name: string; readonly value: SandboxCredential["value"] }[];
   readonly docker: string;
   readonly egress: { readonly allow: readonly string[]; readonly policy: "allowlist" | "direct" | "none" | "open" };
   readonly image: string;
-  readonly memoryBytes?: number;
+  readonly memory?: number;
   readonly pidsLimit: number;
   readonly user?: string;
 }
@@ -149,24 +126,22 @@ function normalizeContainerOptions(options: ContainerSandboxOptions): Normalized
   const brokerImage = options.brokerImage === undefined ? defaultContainerBrokerImage : requireText(options.brokerImage, "brokerImage");
   const docker = options.docker === undefined ? "docker" : requireText(options.docker, "docker");
   const user = options.user === undefined ? undefined : requireText(options.user, "user");
-  const cpus = options.cpus;
-  if (cpus !== undefined && (typeof cpus !== "number" || !Number.isFinite(cpus) || cpus <= 0))
-    throw invalid("Container Sandbox cpus must be a positive number.");
-  const memoryBytes = options.memoryBytes;
-  if (memoryBytes !== undefined && (!Number.isSafeInteger(memoryBytes) || memoryBytes < 6 * 1024 * 1024))
-    throw invalid("Container Sandbox memoryBytes must be a safe integer of at least 6 MiB.");
+  const cpu = options.cpu;
+  if (cpu !== undefined && (typeof cpu !== "number" || !Number.isFinite(cpu) || cpu <= 0))
+    throw invalid("Container Sandbox cpu must be a positive number of vCPUs.");
+  const memory = options.memory;
+  if (memory !== undefined && (!Number.isSafeInteger(memory) || memory < 6))
+    throw invalid("Container Sandbox memory must be a whole number of MiB, at least 6.");
   const pidsLimit = options.pidsLimit ?? 4096;
   if (!Number.isSafeInteger(pidsLimit) || pidsLimit <= 0)
     throw invalid("Container Sandbox pidsLimit must be a positive integer.");
 
-  const egress = normalizeEgress(options.egress);
   const credentialEntries = Object.entries(options.credentials ?? {});
   if (options.credentials !== undefined && (typeof options.credentials !== "object" || options.credentials === null || Array.isArray(options.credentials)))
     throw invalid("Container Sandbox credentials must be an object keyed by environment variable name.");
+  const egress = normalizeEgress(options.networkPolicy, credentialEntries.length > 0);
   if (credentialEntries.length && egress.policy === "none")
-    throw invalid("Container Sandbox credentials need egress. Set egress to { allow: [...] } or \"open\".");
-  if (credentialEntries.length && egress.policy === "direct")
-    throw invalid("Container Sandbox credentials need the broker, and egress \"direct\" has none. Set egress to { allow: [...] } or \"open\".");
+    throw invalid("Container Sandbox credentials need a network. Set networkPolicy to \"allow-all\" or { allow: [...] }.");
   const credentials = credentialEntries.map(([name, credential]) => {
     if (!environmentName.test(name))
       throw invalid(`Invalid container Sandbox credential name: ${name}`);
@@ -181,25 +156,30 @@ function normalizeContainerOptions(options: ContainerSandboxOptions): Normalized
 
   return Object.freeze({
     brokerImage,
-    ...(cpus === undefined ? {} : { cpus }),
+    ...(cpu === undefined ? {} : { cpu }),
     credentials: Object.freeze(credentials),
     docker,
     egress,
     image,
-    ...(memoryBytes === undefined ? {} : { memoryBytes }),
+    ...(memory === undefined ? {} : { memory }),
     pidsLimit,
     ...(user === undefined ? {} : { user }),
   });
 }
 
-function normalizeEgress(egress: ContainerSandboxEgress | undefined): NormalizedContainerOptions["egress"] {
-  if (egress === undefined || egress === "none") return Object.freeze({ allow: Object.freeze([]), policy: "none" as const });
-  if (egress === "open") return Object.freeze({ allow: Object.freeze([]), policy: "open" as const });
-  if (egress === "direct") return Object.freeze({ allow: Object.freeze([]), policy: "direct" as const });
-  if (!egress || typeof egress !== "object" || !Array.isArray(egress.allow))
-    throw invalid("Container Sandbox egress must be \"none\", \"open\", \"direct\", or { allow: [...] }.");
+function normalizeEgress(policy: SandboxNetworkPolicy | undefined, brokered: boolean): NormalizedContainerOptions["egress"] {
+  const none = Object.freeze({ allow: Object.freeze([]), policy: "none" as const });
+  const all = Object.freeze({ allow: Object.freeze([]), policy: brokered ? "open" as const : "direct" as const });
+  if (policy === "allow-all") return all;
+  if (policy === undefined && brokered) return Object.freeze({ allow: Object.freeze([]), policy: "allowlist" as const });
+  if (policy === undefined || policy === "deny-all") return none;
+  if (!policy || typeof policy !== "object" || !Array.isArray(policy.allow))
+    throw invalid("Container Sandbox networkPolicy must be \"allow-all\", \"deny-all\", or { allow: [...] }.");
+  if (policy.subnets !== undefined) throw invalid("Container Sandbox networkPolicy does not take subnets. Only Vercel supports subnets.");
+  if (policy.allow.includes("*")) return Object.freeze({ allow: Object.freeze([]), policy: "open" as const });
+  if (!policy.allow.length && !brokered) return none;
   return Object.freeze({
-    allow: Object.freeze(egress.allow.map(host => normalizeHost(host, "egress host"))),
+    allow: Object.freeze(policy.allow.map(host => normalizeHost(host, "networkPolicy host"))),
     policy: "allowlist" as const,
   });
 }
@@ -283,7 +263,7 @@ async function startContainer(
         const value = typeof credential.value === "function" ? await credential.value() : credential.value;
         if (typeof value !== "string" || !value || value.includes("\0"))
           throw sandboxErrorDiagnostics.SANDBOX_R0160({ message: `[vitehub] Container Sandbox credential ${credential.name} must resolve to a non-empty string.` });
-        const placeholder = `vitehub-${credential.name}-${randomBytes(16).toString("hex")}`;
+        const placeholder = credentialPlaceholder(credential.name, randomBytes(16).toString("hex"));
         secretEnvironment[`VITEHUB_BROKER_SECRET_${index}`] = value;
         secrets.push({ hosts: credential.hosts, name: credential.name, placeholder });
         env[credential.name] = placeholder;
@@ -393,8 +373,8 @@ async function startSandboxContainer(
   await required(docker([
     "run", "-d", "--name", name, ...labels.flatMap(label => ["--label", label]), "--network", network, "--init",
     "--security-opt", "no-new-privileges:true", "--cap-drop", "NET_RAW", "--pids-limit", String(options.pidsLimit),
-    ...(options.cpus === undefined ? [] : ["--cpus", String(options.cpus)]),
-    ...(options.memoryBytes === undefined ? [] : ["--memory", String(options.memoryBytes)]),
+    ...(options.cpu === undefined ? [] : ["--cpus", String(options.cpu)]),
+    ...(options.memory === undefined ? [] : ["--memory", `${options.memory}m`]),
     ...(options.user === undefined ? [] : ["--user", options.user]),
     "--entrypoint", "sh", options.image, "-c", "trap 'exit 0' TERM INT; while :; do sleep 3600 & wait $!; done",
   ], { signal }), "start the Sandbox container");
@@ -447,7 +427,7 @@ async function assertContainerDaemon(options: NormalizedContainerOptions, signal
   if (options.egress.policy === "direct") return;
 
   const details = await required(docker(["info", "--format", "{{json .}}"]), "check the Docker daemon platform");
-  const unsupportedPlatform = () => invalid("Container Sandbox with isolated egress requires rootful Docker Engine on native Linux. Docker Desktop, OrbStack, WSL, and rootless Docker are not supported because their host routes bypass isolated bridge gateway mode. Egress \"direct\" allows unrestricted access, including to the Docker host, and does not use isolated bridge gateway mode.");
+  const unsupportedPlatform = () => invalid("Container Sandbox with a networkPolicy other than \"allow-all\", or with credentials, requires rootful Docker Engine on native Linux. Docker Desktop, OrbStack, WSL, and rootless Docker are not supported because their host routes bypass isolated bridge gateway mode. networkPolicy \"allow-all\" allows unrestricted access, including to the Docker host, and does not use isolated bridge gateway mode.");
   let platform: { OSType?: unknown; OperatingSystem?: unknown; KernelVersion?: unknown; SecurityOptions?: unknown };
   try {
     platform = JSON.parse(details.stdout);

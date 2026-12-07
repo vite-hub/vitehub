@@ -3,19 +3,21 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { defineCapabilityConformance, expectDocsMatrix } from "../../../internal/test-utils/conformance.ts"
 import { useSandbox } from "../../src/index.ts"
 
-import type { SandboxHandle } from "../../src/index.ts"
+import type { SandboxHandle, SandboxSettings } from "../../src/index.ts"
 import type { SandboxConformanceHost } from "./host.ts"
 
 const TEST_TIMEOUT = 30_000
+const secret = "conformance-secret-value"
+const credentials = { VITEHUB_TOKEN: { hosts: ["api.example.com"], value: secret } }
 const providersPage = new URL("../../../../docs/content/docs/guides/sandbox-providers.md", import.meta.url)
 
 export function defineSandboxConformance(host: SandboxConformanceHost): void {
-  function open(): SandboxHandle {
-    return useSandbox(undefined, { ...host.options?.(), driver: host.driver() })
+  function open(settings: SandboxSettings = {}): SandboxHandle {
+    return useSandbox(undefined, { ...host.options?.(), ...settings, driver: host.driver() })
   }
 
-  async function within<T>(run: (sandbox: SandboxHandle) => Promise<T>): Promise<T> {
-    const sandbox = open()
+  async function within<T>(run: (sandbox: SandboxHandle) => Promise<T>, settings?: SandboxSettings): Promise<T> {
+    const sandbox = open(settings)
     try {
       return await run(sandbox)
     }
@@ -45,8 +47,11 @@ export function defineSandboxConformance(host: SandboxConformanceHost): void {
     defineCapabilityConformance({
       primitive: "SANDBOX",
       capabilities: host.capabilities,
-      facts: ["credentials", "homeState", "hostCwd", "networkPolicy"],
+      facts: ["homeState", "hostCwd"],
       operations: {
+        resources: async () => await within(async sandbox => await sandbox.exec("true"), { cpu: 1, memory: 2048 }),
+        networkPolicy: async () => await within(async sandbox => await sandbox.exec("true"), { networkPolicy: "allow-all" }),
+        credentials: async () => await within(async sandbox => await sandbox.exec("true"), { credentials }),
         execStdin: async () => await within(async sandbox => await sandbox.exec("cat", [], { stdin: "input" })),
         ports: async () => await within(async sandbox => await sandbox.expose(host.port)),
         rename: async () => await within(async (sandbox) => {
@@ -59,6 +64,38 @@ export function defineSandboxConformance(host: SandboxConformanceHost): void {
           return [error, process]
         }),
       },
+    })
+
+    it.runIf(host.capabilities.resources)("opens with cpu and memory", async () => {
+      await within(async (sandbox) => {
+        const [error, result] = await sandbox.exec("true")
+        expect(error).toBeUndefined()
+        expect(result?.exitCode).toBe(0)
+      }, { cpu: 1, memory: 2048 })
+    })
+
+    it.runIf(host.capabilities.networkPolicy)("opens with each form of networkPolicy", async () => {
+      for (const networkPolicy of ["allow-all", "deny-all", { allow: ["api.example.com"] }] as const) {
+        await within(async (sandbox) => {
+          const [error, plan] = await sandbox.plan()
+          expect(error).toBeUndefined()
+          expect(plan?.executionAuthority.network).toBe(networkPolicy === "allow-all" ? "unrestricted" : networkPolicy === "deny-all" ? "none" : "restricted")
+        }, { networkPolicy })
+      }
+    })
+
+    it.runIf(host.capabilities.credentials)("adds the credential to requests to its host, and the Sandbox env holds a placeholder", async () => {
+      await within(async (sandbox) => {
+        const [error, result] = await sandbox.exec("sh", ["-c", "printf %s \"$VITEHUB_TOKEN\""])
+        expect(error).toBeUndefined()
+        const placeholder = result?.stdout ?? ""
+        expect(placeholder).toMatch(/^vitehub-VITEHUB_TOKEN-[0-9a-f]{32}$/)
+        const [, env] = await sandbox.exec("env")
+        expect(env?.stdout).not.toContain(secret)
+        if (!host.credentialRequest) throw new Error(`The ${host.name} conformance host has no credentialRequest()`)
+        expect(await host.credentialRequest("api.example.com", { authorization: `Bearer ${placeholder}` })).toMatchObject({ authorization: `Bearer ${secret}` })
+        expect(await host.credentialRequest("other.example.com", { authorization: `Bearer ${placeholder}` })).toMatchObject({ authorization: `Bearer ${placeholder}` })
+      }, { credentials, networkPolicy: "allow-all" })
     })
 
     it("returns the exit code and the output of a command", async () => {
