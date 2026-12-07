@@ -141,11 +141,11 @@ function hideConfiguredSecrets(
   return { ...hidden, secretEnv } as ResolvedBlobStoreConfig
 }
 
-/** Reads a credential from the env variable that `hideConfiguredSecrets()` recorded, or fails with `BLOB_R0044`. */
+/** Reads a credential from the env variable that `hideConfiguredSecrets()` recorded, or fails with `BLOB_RUNTIME_ENV_MISSING`. */
 export function readBlobSecretEnv(env: Record<string, string | undefined>, name: string, option: string, driver: string): string {
   const value = readEnv(env, name)
   if (!value) {
-    throw blobErrorDiagnostics.BLOB_R0044({ message: `Missing runtime environment variable \`${name}\` for the \`${option}\` option of the ${driver} Blob store.` })
+    throw blobErrorDiagnostics.BLOB_RUNTIME_ENV_MISSING({ message: `Missing runtime environment variable \`${name}\` for the \`${option}\` option of the ${driver} Blob store.` })
   }
   return value
 }

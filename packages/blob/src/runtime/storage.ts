@@ -1,26 +1,22 @@
 import { checkBlobDriverHealth, checkBlobStorageHealth, createBlobStorage, registerBlobStorageHealthCheck } from "../storage.ts"
-import { Diagnostic } from "nostics"
-import { blobStoreResult, unknownBlobStoreMessage } from "../errors.ts"
+import { blobStoreResult, unknownBlobStoreError } from "../errors.ts"
 import { createUploadHandler, handleBlobMultipartUpload } from "../upload.ts"
 import { createLazyBlobMedia } from "../media/lazy.ts"
 import { blobStoreMode, readonlyBlobStorage } from "../readonly.ts"
 import { resolveRuntimeBlobSecrets, resolveRuntimeMinioBlobStore, resolveRuntimeVercelBlobStore } from "../config.ts"
 import { createDriver as createCloudflareR2NativeDriver, getCloudflareDevFallback, getOptionalBucket } from "../drivers/cloudflare-native.ts"
 
-import { blobRuntimeEnv, getBlobRuntimeConfig, resolveNamedBlobRuntimeStorage } from "./state.ts"
+import { fsCapabilities } from "../capabilities.ts"
+import { blobStoreCapabilities } from "../internal/store-capabilities.ts"
+import { blobRuntimeEnv, getBlobRuntimeConfig, getNamedBlobRuntimeStorage, peekBlobRuntimeConfig, resolveNamedBlobRuntimeStorage } from "./state.ts"
 import { getViteHubTestMode } from "@vite-hub/runtime/internal/test-mode"
 
 import type { Result } from "@vite-hub/runtime"
 
+import type { BlobCapabilities } from "../capabilities.ts"
+
 import type { BlobDeletePrefixOptions, BlobDeletePrefixResult, BlobDriverAdapter, BlobErrorCode, BlobMultipartUpload, BlobObject, BlobOperation, BlobStorage, BlobStoreName, BlobStoreOptions, ReadonlyBlobStorage, ResolvedBlobModuleOptions, ResolvedBlobStoreConfig, ResolvedCloudflareR2BlobStoreConfig } from "../types.ts"
 import { blobErrorDiagnostics } from "../error-diagnostics.ts"
-
-class UnknownBlobStoreError extends Diagnostic {
-  constructor(message: string) {
-    super({ code: "BLOB_R0027", docs: "https://vitehub.dev/docs/blob/diagnostics/blob_r0027", why: message, fix: blobErrorDiagnostics.BLOB_R0027({ message }).fix }, UnknownBlobStoreError)
-    this.name = "UnknownBlobStoreError"
-  }
-}
 
 const driverModules = {
   azure: "azure",
@@ -47,17 +43,14 @@ async function importRuntimeDriver(config: ResolvedBlobStoreConfig) {
       })
       return fallbackDriver
     }
-    const multipartBucket = () => {
-      if (!getOptionalBucket(config)) {
-        throw blobErrorDiagnostics.BLOB_R0030({ message: `Cloudflare R2 multipart uploads require the "${config.binding}" R2 binding.` })
-      }
-      return nativeDriver
-    }
     return {
       name: config.driver,
       options: config,
-      createMultipartUpload: async (pathname, options) => multipartBucket().createMultipartUpload!(pathname, options),
-      resumeMultipartUpload: async (pathname, uploadId) => multipartBucket().resumeMultipartUpload!(pathname, uploadId),
+      get capabilities() {
+        return blobStoreCapabilities(config)
+      },
+      createMultipartUpload: async (pathname, options) => (await activeDriver()).createMultipartUpload!(pathname, options),
+      resumeMultipartUpload: async (pathname, uploadId) => (await activeDriver()).resumeMultipartUpload!(pathname, uploadId),
       copy: async (from, to) => (await activeDriver()).copy!(from, to),
       delete: async pathnames => (await activeDriver()).delete(pathnames),
       get: async pathname => (await activeDriver()).get(pathname),
@@ -139,10 +132,10 @@ async function withServedBlobUrl(name: string, object: BlobObject): Promise<Blob
 }
 
 function resolveBlobStorageConfig(config: false | ResolvedBlobModuleOptions, name: string) {
-  if (!config) throw blobErrorDiagnostics.BLOB_R0023({ message: "Blob runtime is disabled." })
+  if (!config) throw blobErrorDiagnostics.BLOB_DISABLED()
   const stores = config.stores || { default: config.store }
   const store = Object.hasOwn(stores, name) ? stores[name] : undefined
-  if (!store) throw new UnknownBlobStoreError(unknownBlobStoreMessage(name, stores))
+  if (!store) throw unknownBlobStoreError(name, stores)
   return { ...(config.images === undefined ? {} : { images: config.images }), store, stores: { default: store, [name]: store } }
 }
 
@@ -178,6 +171,15 @@ function withServedMultipartUrl(name: string, upload: BlobMultipartUpload): Blob
   }
 }
 
+export function configuredBlobCapabilities(name: string): BlobCapabilities {
+  const { store } = resolveBlobStorageConfig(peekBlobRuntimeConfig(), name)
+  return getViteHubTestMode() ? fsCapabilities : blobStoreCapabilities(store)
+}
+
+function runtimeBlobCapabilities(name: string): BlobCapabilities {
+  return getNamedBlobRuntimeStorage(name)?.capabilities ?? configuredBlobCapabilities(name)
+}
+
 function createRuntimeBlobStorage(name = "default"): BlobStorage {
   function deleteObjects(pathnames: string | string[]): Promise<Result<void, BlobErrorCode>>
   function deleteObjects(options: BlobDeletePrefixOptions): Promise<Result<BlobDeletePrefixResult, BlobErrorCode>>
@@ -188,6 +190,9 @@ function createRuntimeBlobStorage(name = "default"): BlobStorage {
     return storage.delete(target)
   }
   const storage: BlobStorage = {
+    get capabilities() {
+      return runtimeBlobCapabilities(name)
+    },
     media: createLazyBlobMedia(() => resolveStorageResult("media", name)),
     async copy(from, to, options) {
       const [resolutionError, storage] = await resolveStorageResult("copy", name)
@@ -226,7 +231,7 @@ function createRuntimeBlobStorage(name = "default"): BlobStorage {
       const [error, result] = await storage.list(options)
       return error
         ? [error, undefined]
-        : [undefined, { ...result, blobs: await Promise.all(result.blobs.map(object => withServedBlobUrl(name, object))) }]
+        : [undefined, { ...result, items: await Promise.all(result.items.map(object => withServedBlobUrl(name, object))) }]
     },
     async put(pathname, body, options) {
       const [resolutionError, storage] = await resolveStorageResult("put", name)
@@ -242,6 +247,14 @@ function createRuntimeBlobStorage(name = "default"): BlobStorage {
       const [error, storage] = await resolveStorageResult("serve", name)
       if (error) throw error
       return storage.serve(request, pathname, options)
+    },
+    async stream(pathname, options) {
+      const [error, storage] = await resolveStorageResult("get", name)
+      return error ? [error, undefined] : storage.stream(pathname, options)
+    },
+    async url(pathname) {
+      const [error, storage] = await resolveStorageResult("get", name)
+      return error ? [error, undefined] : storage.url(pathname)
     },
     store: selectRuntimeBlobStore,
   }

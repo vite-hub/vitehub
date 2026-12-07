@@ -7,16 +7,11 @@ import type { Diagnostic } from "nostics"
 import type { BlobErrorCode, BlobOperation } from "./types.ts"
 import { blobErrorDiagnostics, blobErrors } from "./error-diagnostics.ts"
 
-/** Names the unknown store and the keys of `stores`, so the reader sees the correct name. */
-export function unknownBlobStoreMessage(name: string, stores: object): string {
-  return `Unknown Blob store "${name}". Configured stores: ${Object.keys(stores).map(key => JSON.stringify(key)).join(", ")}.`
-}
-
 export function unknownBlobStoreError(name: string, stores: object): Error {
-  return blobErrorDiagnostics.BLOB_R0028({ message: unknownBlobStoreMessage(name, stores) })
+  return blobErrorDiagnostics.BLOB_STORE_NOT_FOUND({ name, stores: Object.keys(stores).map(key => JSON.stringify(key)).join(", ") })
 }
 
-const blobResultCodes: ReadonlySet<unknown> = new Set(Object.keys(blobErrors))
+const blobResultCodes: ReadonlySet<unknown> = new Set([...Object.keys(blobErrors), "BLOB_OPERATION_UNSUPPORTED"])
 
 /** A Result error of the Blob catalog, such as `BLOB_INVALID_CURSOR` from a driver. The Result wrappers return it unchanged. */
 export function isBlobResultError(value: unknown): value is ResultError<BlobErrorCode> {
@@ -25,11 +20,11 @@ export function isBlobResultError(value: unknown): value is ResultError<BlobErro
 
 function isBlobSetupError(value: unknown): value is Error {
   const code = value instanceof Error ? Reflect.get(value, "code") : undefined
-  return typeof code === "string" && (/^BLOB_C\d{4}$/.test(code) || code === "BLOB_R0027")
+  return typeof code === "string" && (/^BLOB_C\d{4}$/.test(code) || code === "BLOB_STORE_NOT_FOUND")
 }
 
 export function blobError(
-  code: Exclude<BlobErrorCode, "BLOB_INVALID_CURSOR" | "BLOB_PATHNAME_TOO_LONG" | "BLOB_STORE_ACCESS_MISMATCH">,
+  code: "BLOB_CONFLICT" | "BLOB_NOT_FOUND" | "BLOB_OPERATION_FAILED",
   operation: BlobOperation,
   store: string,
   options: { cause?: unknown, detail?: string } = {},
@@ -46,7 +41,7 @@ export type BlobHttpError = HTTPError & Pick<Diagnostic, "code" | "docs" | "fix"
  * as unhandled, and Nitro then answers 500 without the message. The result keeps `code`, `why`, `fix`, and `docs`, on
  * the error and in the JSON body.
  */
-export function blobHttpError(status: number, cause: Diagnostic): BlobHttpError {
+export function blobHttpError(status: number, cause: Diagnostic<unknown>): BlobHttpError {
   const { code, docs, fix, message, why } = cause
   return Object.assign(createError({ body: { code, docs, fix }, cause, message, status }), { code, docs, fix, why })
 }

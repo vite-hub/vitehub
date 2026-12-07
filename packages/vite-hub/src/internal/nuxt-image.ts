@@ -1,4 +1,4 @@
-import type { BlobOptions } from "@vite-hub/blob"
+import type { BlobOptions } from "@vite-hub/blob/types"
 import type { BlobImageProviderOptions } from "@vite-hub/blob/nuxt-image"
 
 interface NuxtImageProviderDependency {

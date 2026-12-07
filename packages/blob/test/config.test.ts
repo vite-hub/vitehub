@@ -379,7 +379,7 @@ describe("blob config", () => {
       region: "eu-west-1",
     })
     expect(() => resolveRuntimeBlobSecrets(media, { MEDIA_S3_KEY: "runtime-key" })).toThrow(expect.objectContaining({
-      code: "BLOB_R0044",
+      code: "BLOB_RUNTIME_ENV_MISSING",
       message: expect.stringContaining("`MEDIA_S3_SECRET`"),
     }))
   })

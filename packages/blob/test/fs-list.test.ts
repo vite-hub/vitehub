@@ -30,23 +30,23 @@ it("hashes only the files in each requested page", async () => {
   await Promise.all(names.map(name => writeFile(join(base, name), bytes)))
   const paths = new Set(names.map(name => join(base, name)))
   const driver = createDriver({ base, driver: "fs" })
-  let cursor: string | undefined
+  let cursor: string | null | undefined
 
   for (let offset = 0; offset < names.length; offset += 2) {
     vi.mocked(readFile).mockClear()
     const page = await driver.list({ cursor, limit: 2 })
-    expect(page.blobs.map(blob => blob.pathname)).toEqual(names.slice(offset, offset + 2))
-    expect(page.blobs).toEqual(names.slice(offset, offset + 2).map(pathname => expect.objectContaining({
-      httpEtag: `"${createHash("sha256").update(bytes).digest("hex")}"`,
+    expect(page.items.map(blob => blob.pathname)).toEqual(names.slice(offset, offset + 2))
+    expect(page.items).toEqual(names.slice(offset, offset + 2).map(pathname => expect.objectContaining({
+      etag: `"${createHash("sha256").update(bytes).digest("hex")}"`,
       pathname,
       size: bytes.length,
     })))
     const payloadReads = vi.mocked(readFile).mock.calls.filter(([path]) => paths.has(String(path)))
     expect(payloadReads).toHaveLength(2)
-    expect(page.hasMore).toBe(offset + 2 < names.length)
+    expect(page.cursor !== null).toBe(offset + 2 < names.length)
     cursor = page.cursor
   }
-  expect(cursor).toBeUndefined()
+  expect(cursor).toBeNull()
 })
 
 it.each([false, true])("does not read file contents for a zero limit (folded: %s)", async (folded) => {
@@ -55,7 +55,7 @@ it.each([false, true])("does not read file contents for a zero limit (folded: %s
   await writeFile(join(base, "one.txt"), "one")
   const page = await createDriver({ base, driver: "fs" }).list({ folded, limit: 0 })
 
-  expect(page).toMatchObject({ blobs: [], cursor: expect.any(String), hasMore: true })
+  expect(page).toMatchObject({ items: [], cursor: expect.any(String) })
   expect(readFile).not.toHaveBeenCalled()
 })
 
@@ -73,8 +73,8 @@ it.each([false, true])("does not skip the next key when a selected file disappea
   const first = await driver.list({ folded, limit: 1 })
   const second = await driver.list({ folded, limit: 1, cursor: first.cursor })
 
-  expect([...first.blobs, ...second.blobs].map(blob => blob.pathname)).toContain("b.txt")
-  expect(second.hasMore).toBe(false)
+  expect([...first.items, ...second.items].map(blob => blob.pathname)).toContain("b.txt")
+  expect(second.cursor).toBeNull()
 })
 
 it("reads only the direct blobs selected for each folded page", async () => {
@@ -88,23 +88,23 @@ it("reads only the direct blobs selected for each folded page", async () => {
   await Promise.all(names.map(name => writeFile(join(base, name), bytes)))
   const paths = new Set(names.map(name => join(base, name)))
   const driver = createDriver({ base, driver: "fs" })
-  let cursor: string | undefined
+  let cursor: string | null | undefined
 
   for (let index = 0; index < direct.length; index++) {
     vi.mocked(readFile).mockClear()
     const page = await driver.list({ cursor, folded: true, limit: 1 })
-    expect(page.blobs).toEqual([expect.objectContaining({
-      httpEtag: `"${createHash("sha256").update(bytes).digest("hex")}"`,
+    expect(page.items).toEqual([expect.objectContaining({
+      etag: `"${createHash("sha256").update(bytes).digest("hex")}"`,
       pathname: direct[index],
       size: bytes.length,
     })])
     expect(page.folders).toEqual(index === 0 ? ["a-folder/"] : [])
-    expect(page.hasMore).toBe(index === 0)
+    expect(page.cursor !== null).toBe(index === 0)
     const payloadReads = vi.mocked(readFile).mock.calls.filter(([path]) => paths.has(String(path)))
     expect(payloadReads).toHaveLength(1)
     cursor = page.cursor
   }
-  expect(cursor).toBeUndefined()
+  expect(cursor).toBeNull()
 })
 
 async function folderFixture(folders: number, files: number) {
@@ -128,7 +128,7 @@ it("reads only the directories on the prefix path", async () => {
 
   const page = await driver.list({ prefix: "f3/" })
 
-  expect(page.blobs.map(blob => blob.pathname)).toEqual(["f3/0.txt", "f3/1.txt", "f3/2.txt"])
+  expect(page.items.map(blob => blob.pathname)).toEqual(["f3/0.txt", "f3/1.txt", "f3/2.txt"])
   expect(blobDirectoryReads(base)).toEqual([base, join(base, "f3")])
 })
 
@@ -139,7 +139,7 @@ it("reads only the directories a page reaches", async () => {
 
   const second = await driver.list({ cursor: first.cursor, limit: 4 })
 
-  expect(second.blobs.map(blob => blob.pathname)).toEqual(["f1/1.txt", "f1/2.txt", "f2/0.txt", "f2/1.txt"])
+  expect(second.items.map(blob => blob.pathname)).toEqual(["f1/1.txt", "f1/2.txt", "f2/0.txt", "f2/1.txt"])
   expect(blobDirectoryReads(base)).toEqual([base, join(base, "f1"), join(base, "f2")])
 })
 
@@ -154,9 +154,9 @@ it.each([false, true])("does not repeat or skip keys when a key is added between
   await writeFile(join(base, "e.txt"), "e")
   const second = await driver.list({ cursor: first.cursor, folded, limit: 2 })
 
-  expect(first.blobs.map(blob => blob.pathname)).toEqual(["b.txt", "d.txt"])
-  expect(second.blobs.map(blob => blob.pathname)).toEqual(["e.txt", "f.txt"])
-  expect(second.hasMore).toBe(false)
+  expect(first.items.map(blob => blob.pathname)).toEqual(["b.txt", "d.txt"])
+  expect(second.items.map(blob => blob.pathname)).toEqual(["e.txt", "f.txt"])
+  expect(second.cursor).toBeNull()
 })
 
 it("sorts keys by code unit so a folder stays next to its keys", async () => {
@@ -166,10 +166,10 @@ it("sorts keys by code unit so a folder stays next to its keys", async () => {
   for (const pathname of ["a/b.txt", "a.txt", "B.txt", "a-c.txt", "a0.txt"]) await driver.put(pathname, pathname)
 
   const keys: string[] = []
-  let cursor: string | undefined
+  let cursor: string | null | undefined
   do {
     const page = await driver.list({ cursor, limit: 1 })
-    keys.push(...page.blobs.map(blob => blob.pathname))
+    keys.push(...page.items.map(blob => blob.pathname))
     cursor = page.cursor
   } while (cursor)
 

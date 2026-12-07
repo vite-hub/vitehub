@@ -25,7 +25,7 @@ async function fixture() {
   directories.push(base)
   const driver = createDriver({ base, driver: "fs" })
   if (!driver.createMultipartUpload) throw new Error("The fs driver must support multipart uploads.")
-  const upload = await driver.createMultipartUpload("media/clip.bin", { contentType: "video/mp4", customMetadata: { owner: "ana" } })
+  const upload = await driver.createMultipartUpload("media/clip.bin", { contentType: "video/mp4", metadata: { owner: "ana" } })
   const second = await upload.uploadPart(2, new Uint8Array(70 * 1024).fill(2))
   const first = await upload.uploadPart(1, new Uint8Array(70 * 1024).fill(1))
   return { base, driver, first, second, upload }
@@ -42,8 +42,8 @@ it("streams parts into the final file without reading whole files", async () => 
   const bytes = new Uint8Array([...new Uint8Array(70 * 1024).fill(1), ...new Uint8Array(70 * 1024).fill(2)])
   expect(object).toMatchObject({
     contentType: "video/mp4",
-    customMetadata: { owner: "ana" },
-    httpEtag: `"${createHash("sha256").update(bytes).digest("hex")}"`,
+    metadata: { owner: "ana" },
+    etag: `"${createHash("sha256").update(bytes).digest("hex")}"`,
     pathname: "media/clip.bin",
     size: bytes.length,
   })
@@ -56,7 +56,7 @@ it("streams parts into the final file without reading whole files", async () => 
 it("publishes nothing when a part does not match its etag", async () => {
   const { base, driver, first, second, upload } = await fixture()
 
-  await expect(upload.complete([first, { ...second, etag: "\"changed\"" }])).rejects.toMatchObject({ code: "BLOB_R0032" })
+  await expect(upload.complete([first, { ...second, etag: "\"changed\"" }])).rejects.toMatchObject({ code: "BLOB_MULTIPART_UPLOAD_UNKNOWN" })
 
   await expect(driver.head("media/clip.bin")).resolves.toBeNull()
   await expect(readdir(join(base, ".vitehub", "blob-writes")).catch(() => [])).resolves.toEqual([])
@@ -66,7 +66,7 @@ it("publishes nothing when a part does not match its etag", async () => {
 it("publishes nothing when a part is missing", async () => {
   const { driver, first, upload } = await fixture()
 
-  await expect(upload.complete([first, { etag: first.etag, partNumber: 3 }])).rejects.toMatchObject({ code: "BLOB_R0032", message: expect.stringContaining("has no part 3") })
+  await expect(upload.complete([first, { etag: first.etag, partNumber: 3 }])).rejects.toMatchObject({ code: "BLOB_MULTIPART_UPLOAD_UNKNOWN", message: expect.stringContaining("has no part 3") })
 
   await expect(driver.head("media/clip.bin")).resolves.toBeNull()
 })
