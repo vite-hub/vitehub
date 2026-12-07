@@ -85,7 +85,7 @@ describe("feature catalog host checks", () => {
         expect(queues).toEqual([])
       }
       else {
-        expect(webhook).toContain('dynamicQueue.send("vitehub-content-prewarm", job)')
+        expect(webhook).toContain('useQueue("vitehub-content-prewarm").send(job)')
         expect(queues).toMatchObject([{ name: "vitehub-content-prewarm" }])
       }
     }
@@ -167,7 +167,7 @@ describe("feature catalog host checks", () => {
     const projectRoot = await mkdtemp(join(tmpdir(), "queue-host-"))
     try {
       await mkdir(join(projectRoot, "server/queues"), { recursive: true })
-      await writeFile(join(projectRoot, "server/queues/welcome.ts"), "export default defineQueue({ handler() {} })\n")
+      await writeFile(join(projectRoot, "server/queues/welcome.ts"), "export default defineQueue({ run() {} })\n")
       const cwd = vi.spyOn(process, "cwd").mockReturnValue(projectRoot)
       vi.stubEnv("VITEHUB_HOST", "deno")
       vi.stubEnv("VITEHUB_HOST_SOURCE", "cli")
