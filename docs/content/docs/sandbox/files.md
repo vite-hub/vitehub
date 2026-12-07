@@ -97,8 +97,12 @@ export async function copyOut(id: string): Promise<Response> {
       }
     },
     async cancel(reason) {
-      await reader.cancel(reason)
-      await sandbox.close()
+      try {
+        await reader.cancel(reason)
+      }
+      finally {
+        await sandbox.close()
+      }
     },
   }))
 }

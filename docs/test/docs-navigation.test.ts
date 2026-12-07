@@ -234,6 +234,7 @@ describe("docs product navigation", () => {
     const routeRules = createDocsRedirectRouteRules();
 
     expect(docsPageRedirects["/docs/server-primitives/kv"]).toBe("/docs/kv");
+    expect(docsPageRedirects["/docs/ui/built-for-vue"]).toBe("/docs/getting-started/built-for-vue");
     expect(docsPageRedirects["/docs/capabilities/db"]).toBe("/docs/database/agent-capability");
     expect(docsPageRedirects["/docs/capabilities/mcp"]).toBe("/docs/agents/capabilities/mcp");
 
