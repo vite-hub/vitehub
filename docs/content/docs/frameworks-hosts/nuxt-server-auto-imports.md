@@ -112,7 +112,7 @@ auto-imports apply only when Nuxt server auto-imports are on.
 | Queue | `queue` | `server/queues/` | `defineQueue`, `useQueue` |
 | Rate Limit | `rateLimit` | None. The build reads the `requireRateLimit()` and `checkRateLimit()` calls in server files. | `checkRateLimit`, `peekRateLimit`, `requireRateLimit`, `resetRateLimit` |
 | Realtime | `realtime` | `server/realtime/` | `defineRealtime`, `isRealtimeAvailable`, `refreshRealtimeDocument` |
-| Sandbox Task | `sandboxTask` | `server/sandbox-tasks/` | `runSandboxTask` |
+| Sandbox Task | `sandboxTask` | `server/sandbox-tasks/` | `useSandboxTask` |
 | Schedule | `schedule` | `server/schedules/` | `cancelSchedule`, `getSchedule`, `listSchedules`, `startSchedule` |
 | SEO | `seo: { sitemap }` | `server/sitemap.ts` | `defineSitemap` |
 | Source | Always on | `server/sources/` | `useSource` |
