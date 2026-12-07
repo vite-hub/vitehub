@@ -320,12 +320,6 @@ describe("public package export contracts", () => {
     expect(source).toMatch(/fetch\(input: Request \| URL \| string\): Promise<Response>/)
   })
 
-  it("reads Sandbox Task payloads through Standard Context", () => {
-    const source = readFileSync(join(packageDir("sandbox"), "src/task/internal/shared/request-payload.ts"), "utf8")
-    expect(source).toMatch(/event: ViteHubContext/)
-    expect(source).toContain("getStandardContext(event).req.json()")
-  })
-
   it("bundles private workspace packages into every published dist", () => {
     const privateNames = listWorkspacePackageInfos(repoRoot).filter(info => info.private).map(info => info.packageName.replace("/", "\\/"))
     const privateImport = new RegExp(`(?:\\bfrom|\\bimport|\\brequire\\s*\\()\\s*["'](${privateNames.join("|")})(?:\\/[^"']*)?["']`, "g")

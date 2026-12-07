@@ -3,7 +3,7 @@
   "type": "module",
   "vitehub": {
     "sandboxTask": {
-      "timeout": 900000
+      "timeout": "15m"
     }
   }
 }
