@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest"
 import { inspectCapabilities } from "@vite-hub/runtime/capabilities"
 
 import { analyzeShellCommand, useShell } from "../src/index.ts"
-import { MemoryWorkspace } from "./workspace-test-utils.ts"
+import { MemoryWorkspace, workspaceHandle } from "./workspace-test-utils.ts"
 
 import type { Duration } from "@vite-hub/runtime/duration"
 import type { ShellDriver } from "../src/index.ts"
@@ -25,7 +25,7 @@ const driver: ShellDriver = {
 
 describe("useShell", () => {
   it("runs a command over a Workspace in one call", async () => {
-    const shell = useShell({ workspace: new MemoryWorkspace({ "docs/auth.md": "auth flow\n" }) })
+    const shell = useShell({ workspace: workspaceHandle(new MemoryWorkspace({ "docs/auth.md": "auth flow\n" })) })
     const [error, observation] = await shell.exec("rg auth .")
     expect(error).toBeUndefined()
     expect(observation).toMatchObject({ event: "command_finished", exitCode: 0, stdout: expect.stringContaining("auth flow") })
@@ -33,27 +33,27 @@ describe("useShell", () => {
   })
 
   it("takes a Workspace handle with fs", async () => {
-    const shell = useShell({ workspace: { fs: new MemoryWorkspace({ "a.md": "a\n" }) } })
+    const shell = useShell({ workspace: { fs: workspaceHandle(new MemoryWorkspace({ "a.md": "a\n" })) } })
     await expect(shell.exec("cat a.md")).resolves.toMatchObject([undefined, { exitCode: 0, stdout: "a\n" }])
   })
 
   it("mounts the Workspace read-only unless mode is write", async () => {
     const workspace = new MemoryWorkspace({ "a.md": "a\n" })
-    const read = useShell({ workspace })
+    const read = useShell({ workspace: workspaceHandle(workspace) })
     expect(read.capabilities.write).toBe(false)
     expect(inspectCapabilities(read.capabilities)?.reasons.write).toContain("mode: \"write\"")
     const [, denied] = await read.exec("echo b > b.md")
     expect(denied?.exitCode).not.toBe(0)
     await expect(workspace.exists("b.md")).resolves.toBe(false)
 
-    const write = useShell({ workspace, mode: "write" })
+    const write = useShell({ workspace: workspaceHandle(workspace), mode: "write" })
     expect(write.capabilities.write).toBe(true)
     await expect(write.exec("echo b > b.md")).resolves.toMatchObject([undefined, { exitCode: 0 }])
     await expect(workspace.readFile("b.md")).resolves.toBe("b\n")
   })
 
   it("keeps a non-zero exit and a policy denial as an observation", async () => {
-    const shell = useShell({ workspace: new MemoryWorkspace({}), policy: { maxShellCalls: 1 } })
+    const shell = useShell({ workspace: workspaceHandle(new MemoryWorkspace({})), policy: { maxShellCalls: 1 } })
     await expect(shell.exec("cat missing.md")).resolves.toMatchObject([undefined, { event: "command_finished", exitCode: 1 }])
     await expect(shell.exec("pwd")).resolves.toMatchObject([undefined, { event: "policy_denied", exitCode: 126 }])
   })
@@ -66,7 +66,7 @@ describe("useShell", () => {
   })
 
   it("returns SHELL_OPERATION_UNSUPPORTED for a process on a driver without processes", async () => {
-    const shell = useShell({ workspace: new MemoryWorkspace({}) })
+    const shell = useShell({ workspace: workspaceHandle(new MemoryWorkspace({})) })
     expect(shell.capabilities.processes).toBe(false)
     const [error, process] = await shell.startProcess("sleep 10")
     expect(process).toBeUndefined()
@@ -74,7 +74,7 @@ describe("useShell", () => {
   })
 
   it("declares the capabilities of each driver with a reason for each false flag", () => {
-    const report = inspectCapabilities(useShell({ workspace: new MemoryWorkspace({}) }).capabilities)
+    const report = inspectCapabilities(useShell({ workspace: workspaceHandle(new MemoryWorkspace({})) }).capabilities)
     expect(report?.driver).toBe("just-bash")
     for (const [key, value] of Object.entries(report?.flags ?? {})) {
       if (value === false) expect(report?.reasons[key], key).toBeTruthy()
