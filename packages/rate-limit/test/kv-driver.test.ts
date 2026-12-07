@@ -1,4 +1,5 @@
 import { defineErrors } from "@vite-hub/runtime"
+import { runWithActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
 import { mockEvent } from "h3"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
@@ -12,6 +13,7 @@ afterEach(() => {
   setRateLimitRuntimeConfig({ driver: "memory" })
   vi.useRealTimers()
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
 })
 
 interface FakeKV extends RateLimitKVStorage {
@@ -326,6 +328,39 @@ describe("kv provider at runtime", () => {
     await expect(peekRateLimit("uploads", "user")).resolves.toMatchObject({ counters: [{ used: 2 }], provider: "kv", scope: "global", status: "known" })
     await expect(resetRateLimit("uploads", "user")).resolves.toMatchObject({ scope: "global", status: "reset" })
     expect(info).toHaveBeenCalledTimes(1)
+  })
+
+  it("counts a strict 1m limit of a Worker request by cf-connecting-ip, under the deployment namespace", async () => {
+    vi.stubGlobal("navigator", { userAgent: "Cloudflare-Workers" })
+    vi.spyOn(console, "info").mockImplementation(() => {})
+    const kv = fakeKV()
+    const request = () => new Request("https://example.com/login", { headers: { "cf-connecting-ip": "203.0.113.5" } })
+    const policy = { enforcement: "strict", limit: 1, window: "1m" } as const
+    setRateLimitRuntimeConfig({ driver: "kv", namespace: "formula" }, { driver: async () => "upstash", storage: kv, store: "default" })
+
+    await runWithActiveCloudflareEnv({ VITEHUB: {} }, async () => {
+      await expect(checkRateLimit(request(), "login", policy)).resolves.toMatchObject([undefined, { allowed: true }])
+      await expect(checkRateLimit(request(), "login", policy)).resolves.toMatchObject([undefined, { allowed: false, reason: "limited" }])
+    })
+    expect([...kv.values.keys()].every(key => key.startsWith("rate-limit-deployment:formula:login:60000:203%2E0%2E113%2E5:"))).toBe(true)
+  })
+
+  it("does not trust cf-connecting-ip on Node with a Cloudflare env shim", async () => {
+    const request = new Request("https://example.com/login", { headers: { "cf-connecting-ip": "203.0.113.5" } })
+    await runWithActiveCloudflareEnv({ VITEHUB: {} }, async () => {
+      await expect(checkRateLimit(request, "login", { limit: 1, window: "1m" })).resolves.toMatchObject([{ code: "RATE_LIMIT_R0013" }, undefined])
+    })
+  })
+
+  it("keeps the keys of a kv counter without a namespace, and ignores cf-connecting-ip off a Worker", async () => {
+    vi.spyOn(console, "info").mockImplementation(() => {})
+    const kv = fakeKV()
+    setRateLimitRuntimeConfig({ driver: "kv" }, { driver: async () => "redis", storage: kv, store: "default" })
+
+    await expect(checkRateLimit(event(), "uploads", { key: "user", limit: 1, window: "1m" })).resolves.toMatchObject([undefined, { allowed: true }])
+    expect([...kv.values.keys()]).toEqual([expect.stringMatching(/^rate-limit:uploads:60000:user:\d+$/)])
+    const spoofed = new Request("https://example.com/upload", { headers: { "cf-connecting-ip": "203.0.113.5" } })
+    await expect(checkRateLimit(spoofed, "uploads", { limit: 1, window: "1m" })).resolves.toMatchObject([{ code: "RATE_LIMIT_R0013" }, undefined])
   })
 
   it("counts in memory with a warning when the KV store cannot share counts", async () => {

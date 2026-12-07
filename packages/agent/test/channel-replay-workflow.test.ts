@@ -9,6 +9,7 @@ import { defineAgent, agentWorkflow } from "../src/index.ts"
 import { setAgentWorkflowRuntimeLoaders } from "../src/internal/workflow-runtime-loaders.ts"
 import { bindAgentInvocations, createMemoryAgentInvocationStore, defineAgentInvocations, pendingAgentInvocationAnnotation, pendingAgentInvocationAnnotations, workflowDispatchAttemptedAnnotation } from "../src/invocations.ts"
 import { runAgentWorkflowDefinition } from "../src/runtime/workflow.ts"
+import { portableAgentWorkflowRunId } from "../src/invocation/workflow-binding.ts"
 import { channelMessageRunId, replayChannel } from "../src/channel-replay.ts"
 
 const recoveryWorkflowPrefix = "vitehub-agent-invocation-recovery-"
@@ -33,15 +34,15 @@ it.each(["openworkflow", "vercel"] as const)("loads the cold host before reconci
   const run = vi.fn(() => "unused")
   const agent = defineAgent({ channels: { mailbox: channel }, driver: { run }, invocations, name, runtime: agentWorkflow(name) })
   const runId = channelMessageRunId("mailbox", "m1")
-  const providerId = provider === "vercel" ? "wrun_existing" : runId
+  const providerId = provider === "vercel" ? "wrun_existing" : await portableAgentWorkflowRunId(runId)
   const reservation = await bindAgentInvocations(invocations, { ...runtime, run: { runId, annotations: pendingAgentInvocationAnnotations({}) } }, { agentName: name })
   expect(await reservation?.prepareWorkflowDispatch({ id: providerId, name, provider })).toBe(true)
   await reservation?.releaseClaim()
 
-  const getRun = vi.fn(async (id: string) => [undefined, { id, provider, status: "queued" }])
+  const getRun = vi.fn(async (id: string) => [undefined, { id, driver: provider, status: "queued" }])
   const workflowLoader = async () => ({
     ...await import("@vite-hub/workflow"),
-    createWorkflow: () => ({ getRun }) as never,
+    useWorkflow: () => ({ get: getRun }) as never,
   })
   const staleState = vi.fn(async () => ({ ...await import("@vite-hub/workflow/runtime/state"), getWorkflowRuntimeConfig: () => false as const }))
   setAgentWorkflowRuntimeLoaders({ state: staleState, workflow: workflowLoader })
@@ -89,13 +90,13 @@ it("reserves concurrent Workflow replays before activity and hands the journal t
     const duplicateWorker = await bindAgentInvocations(invocations, { ...runtime, run: { runId: options.id } }, { agentName: "replay-workflow", replaceClaimToken: payload.invocationClaimToken })
     expect(duplicateWorker?.claimStatus).toBe("conflict")
     await workerJournal?.finish("completed")
-    return [undefined, { id: options.id, provider: "vercel", status: "completed", result: "done" }]
+    return [undefined, { id: options.id, driver: "vercel", status: "completed", result: "done" }]
   })
   setAgentWorkflowRuntimeLoaders({
     state: async () => ({ ...await import("@vite-hub/workflow/runtime/state"), getWorkflowRuntimeConfig: () => ({ driver: "openworkflow" as const }) }),
     workflow: async () => ({
       ...await import("@vite-hub/workflow"),
-      createWorkflow: (name: unknown) => String(name).startsWith(recoveryWorkflowPrefix) ? {} as never : ({ getRun: async (id: string) => [undefined, { id, provider: "openworkflow", status: "unknown" }], start: providerRun }) as never,
+      useWorkflow: (name: unknown) => String(name).startsWith(recoveryWorkflowPrefix) ? {} as never : ({ get: async (id: string) => [undefined, { id, driver: "openworkflow", status: "unknown" }], start: providerRun }) as never,
     }),
   })
   const agent = defineAgent({ channels: { mailbox: channel }, driver: { run: () => "unused" }, invocations, name: "replay-workflow", runtime: agentWorkflow("replay-workflow") })
@@ -127,15 +128,15 @@ it("records durable replay cancellation observed before provider dispatch", asyn
     triggers: { received: defineChannelTrigger({ input: v.object({ id: v.string() }), invoke: () => ({ input: { prompt: "hello" } }) }) },
   })
   const runId = channelMessageRunId("mailbox", "m1")
-  const providerRun = vi.fn(async () => [undefined, { id: "workflow-should-not-start", provider: "openworkflow", status: "queued" }])
+  const providerRun = vi.fn(async () => [undefined, { id: "workflow-should-not-start", driver: "openworkflow", status: "queued" }])
   setAgentWorkflowRuntimeLoaders({
     state: async () => ({ ...await import("@vite-hub/workflow/runtime/state"), getWorkflowRuntimeConfig: () => ({ driver: "openworkflow" as const }) }),
     workflow: async () => ({
       ...await import("@vite-hub/workflow"),
-      createWorkflow: (name: unknown) => {
+      useWorkflow: (name: unknown) => {
         if (String(name).startsWith(recoveryWorkflowPrefix)) return {}
         cancellationRequested = true
-        return { getRun: async (id: string) => [undefined, { id, provider: "openworkflow", status: "unknown" }], start: providerRun }
+        return { get: async (id: string) => [undefined, { id, driver: "openworkflow", status: "unknown" }], start: providerRun }
       },
     }) as never,
   })
@@ -154,12 +155,12 @@ it.each([true, false])("recovers an expired Workflow reservation only when no di
   })
   const providerRun = vi.fn(async (payload: { invocationClaimToken?: string }, options: { id: string }) => {
     expect(payload.invocationClaimToken).toEqual(expect.any(String))
-    return [undefined, { id: options.id, provider: "vercel", status: "queued" }]
+    return [undefined, { id: options.id, driver: "vercel", status: "queued" }]
   })
   setAgentWorkflowRuntimeLoaders({
     state: async () => ({ ...await import("@vite-hub/workflow/runtime/state"), getWorkflowRuntimeConfig: () => ({ driver: "openworkflow" as const }) }),
     workflow: async () => ({ ...await import("@vite-hub/workflow"),
-      createWorkflow: (name: unknown) => String(name).startsWith(recoveryWorkflowPrefix) ? {} as never : ({ getRun: async (id: string) => [undefined, { id, provider: "openworkflow", status: "unknown" }], start: providerRun }) as never,
+      useWorkflow: (name: unknown) => String(name).startsWith(recoveryWorkflowPrefix) ? {} as never : ({ get: async (id: string) => [undefined, { id, driver: "openworkflow", status: "unknown" }], start: providerRun }) as never,
     }),
   })
   const agent = defineAgent({ channels: { mailbox: channel }, driver: { run: () => "unused" }, invocations, name: "recover-workflow", runtime: agentWorkflow("recover-workflow") })
@@ -197,7 +198,7 @@ it("adopts a dispatch claim in the real worker before Driver execution", async (
   const reservation = await bindAgentInvocations(invocations, { ...runtime, run: { runId: "handoff-worker-run", annotations: { [pendingAgentInvocationAnnotation]: true } } }, { agentName: "handoff-worker", recoverPending: true })
   const token = await reservation?.handoffClaim()
   expect(token).toEqual(expect.any(String))
-  const context = { id: "handoff-worker-run", name: "handoff-worker", payload: { invocationClaimToken: token, input: { prompt: "hello" } }, provider: "openworkflow" as const }
+  const context = { id: "handoff-worker-run", name: "handoff-worker", payload: { invocationClaimToken: token, input: { prompt: "hello" } }, driver: "openworkflow" as const }
   const execution = runAgentWorkflowDefinition(agent, context, (definition, runtime, input) => runAgentInline(definition, runtime, input))
   try {
     await Promise.race([running, execution])
@@ -235,7 +236,7 @@ it("keeps the real Workflow worker claim after delayed heartbeat cleanup", async
   expect(await memory.getClaimToken(record.id)).toBe(token)
   const duplicate = await bindAgentInvocations(invocations, binding, { agentName: "late-heartbeat-worker", recoverPending: true })
   expect(duplicate?.claimStatus).toBe("conflict")
-  const context = { id: "late-heartbeat-worker-run", name: "late-heartbeat-worker", payload: { invocationClaimToken: token, input: { prompt: "hello" } }, provider: "openworkflow" as const }
+  const context = { id: "late-heartbeat-worker-run", name: "late-heartbeat-worker", payload: { invocationClaimToken: token, input: { prompt: "hello" } }, driver: "openworkflow" as const }
   await expect(runAgentWorkflowDefinition(agent, context, runAgentInline)).resolves.toBe("done")
   expect(driver).toHaveBeenCalledOnce()
   expect(await reservation?.handoffClaim()).toBeUndefined()
@@ -270,13 +271,13 @@ it.each(["queued", "unknown", "unavailable-marker"] as const)("reconciles an acc
     history: { collection: defineCollection(async () => [{ id: "m1" }], { route: false, cursor: item => item.id, cursorSchema: v.string() }), key: item => item.id },
     triggers: { received: defineChannelTrigger({ input: v.object({ id: v.string() }), invoke: () => ({ input: { prompt: "hello" } }) }) },
   })
-  const providerRun = vi.fn(async (_payload: unknown, options: { id: string }) => [undefined, { id: options.id, provider: "openworkflow", status: "queued" }])
+  const providerRun = vi.fn(async (_payload: unknown, options: { id: string }) => [undefined, { id: options.id, driver: "openworkflow", status: "queued" }])
   let lookups = 0
-  const getRun = vi.fn(async (id: string) => [undefined, { id, provider: "openworkflow", status: ++lookups === 1 && initialStatus !== "queued" ? "unknown" : "queued" }])
+  const getRun = vi.fn(async (id: string) => [undefined, { id, driver: "openworkflow", status: ++lookups === 1 && initialStatus !== "queued" ? "unknown" : "queued" }])
   setAgentWorkflowRuntimeLoaders({
     state: async () => ({ ...await import("@vite-hub/workflow/runtime/state"), getWorkflowRuntimeConfig: () => ({ driver: "openworkflow" as const }) }),
     workflow: async () => ({ ...await import("@vite-hub/workflow"),
-      createWorkflow: (name: unknown) => String(name).startsWith(recoveryWorkflowPrefix) ? {} as never : ({ getRun, start: providerRun }) as never,
+      useWorkflow: (name: unknown) => String(name).startsWith(recoveryWorkflowPrefix) ? {} as never : ({ get: getRun, start: providerRun }) as never,
     }),
   })
   const agent = defineAgent({ channels: { mailbox: channel }, driver: { run: () => "unused" }, invocations, name: "confirm-workflow", runtime: agentWorkflow("confirm-workflow") })
@@ -334,11 +335,11 @@ it.each(["rejected", "timeout", "committed-timeout"] as const)("prevents provide
     history: { collection: defineCollection(async () => [{ id: "m1" }], { route: false, cursor: item => item.id, cursorSchema: v.string() }), key: item => item.id },
     triggers: { received: defineChannelTrigger({ input: v.object({ id: v.string() }), invoke: () => ({ input: { prompt: "hello" } }) }) },
   })
-  const providerRun = vi.fn(async (_payload: unknown, options: { id: string }) => [undefined, { id: options.id, provider: "openworkflow", status: "queued" }])
+  const providerRun = vi.fn(async (_payload: unknown, options: { id: string }) => [undefined, { id: options.id, driver: "openworkflow", status: "queued" }])
   setAgentWorkflowRuntimeLoaders({
     state: async () => ({ ...await import("@vite-hub/workflow/runtime/state"), getWorkflowRuntimeConfig: () => ({ driver: "openworkflow" as const }) }),
     workflow: async () => ({ ...await import("@vite-hub/workflow"),
-      createWorkflow: (name: unknown) => String(name).startsWith(recoveryWorkflowPrefix) ? {} as never : ({ getRun: async (id: string) => [undefined, { id, provider: "openworkflow", status: "unknown" }], start: providerRun }) as never,
+      useWorkflow: (name: unknown) => String(name).startsWith(recoveryWorkflowPrefix) ? {} as never : ({ get: async (id: string) => [undefined, { id, driver: "openworkflow", status: "unknown" }], start: providerRun }) as never,
     }),
   })
   const agent = defineAgent({ channels: { mailbox: channel }, driver: { run: () => "unused" }, invocations, name: "attempt-write-workflow", runtime: agentWorkflow("attempt-write-workflow") })
@@ -374,7 +375,7 @@ it.each(["provider", "preparation"] as const)("retains terminal journaling for a
   setAgentWorkflowRuntimeLoaders({
     state: async () => ({ ...await import("@vite-hub/workflow/runtime/state"), getWorkflowRuntimeConfig: () => ({ driver: "openworkflow" as const }) }),
     workflow: async () => ({ ...await import("@vite-hub/workflow"),
-      createWorkflow: (name: unknown) => String(name).startsWith(recoveryWorkflowPrefix) ? {} as never : ({ getRun, start: providerRun }) as never,
+      useWorkflow: (name: unknown) => String(name).startsWith(recoveryWorkflowPrefix) ? {} as never : ({ get: getRun, start: providerRun }) as never,
     }),
   })
   const agent = defineAgent({ channels: { mailbox: channel }, driver: { run: () => "unused" }, invocations, name: "definite-failure-workflow", runtime: agentWorkflow("definite-failure-workflow") })

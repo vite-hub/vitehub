@@ -4,11 +4,12 @@ import { pathToFileURL } from "node:url"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 
 import { getCloudflareWorkflowBindingName } from "../src/integrations/cloudflare.ts"
-import { createWorkflow, getWorkflowRun } from "../src/runtime/client.ts"
+import { defineWorkflow } from "../src/definition.ts"
+import { useWorkflow } from "../src/runtime/client.ts"
 import { getOpenWorkflowRun, resetOpenWorkflowRuntime, setOpenWorkflowImporter } from "../src/runtime/openworkflow.ts"
 import { toWorkflowRunView } from "../src/runtime/operations.ts"
 import { enterWorkflowRuntimeEvent, resetWorkflowRuntime, setWorkflowRuntimeConfig, setWorkflowRuntimeRegistry } from "../src/runtime/state.ts"
-import { inspectVercelWorkflowRun, setVercelWorkflowRuntimeLoader, setVercelWorkflowRuntimeModules } from "../src/runtime/vercel.ts"
+import { createVercelDriver, setVercelWorkflowRuntimeLoader, setVercelWorkflowRuntimeModules } from "../src/runtime/vercel.ts"
 
 import type { VercelRun } from "../src/runtime/vercel.ts"
 import { unwrap } from "./unwrap.ts"
@@ -26,22 +27,25 @@ afterEach(async () => {
 
 it("reports the error of a failed inline run", async () => {
   setWorkflowRuntimeConfig({ driver: "vercel" })
-  const workflow = createWorkflow("inline-failure", async () => {
-    throw Object.assign(new TypeError("card declined"), { code: "CARD_DECLINED" })
+  setWorkflowRuntimeRegistry({
+    "inline-failure": async () => ({ default: defineWorkflow({ run: async () => {
+      throw Object.assign(new TypeError("card declined"), { code: "CARD_DECLINED" })
+    } }) }),
   })
+  const workflow = useWorkflow("inline-failure")
 
   await unwrap(workflow.start({}, { id: "inline-1" }))
-  await vi.waitFor(async () => expect((await unwrap(workflow.getRun("inline-1"))).status).toBe("failed"))
-  const run = await unwrap(workflow.getRun("inline-1"))
+  await vi.waitFor(async () => expect((await unwrap(workflow.get("inline-1"))).status).toBe("failed"))
+  const run = await unwrap(workflow.get("inline-1"))
 
   expect(run.error).toEqual({ code: "CARD_DECLINED", message: "card declined", name: "TypeError" })
-  expect(run.metadata).toBeUndefined()
+  expect(run.metadata).toEqual({ mode: "inline" })
   expect(JSON.parse(JSON.stringify(run.error))).toEqual(run.error)
 })
 
 it("reports the error of an errored Cloudflare instance", async () => {
   setWorkflowRuntimeConfig({ driver: "cloudflare" })
-  setWorkflowRuntimeRegistry({ checkout: async () => ({ default: { handler: async () => ({ ok: true }) } }) })
+  setWorkflowRuntimeRegistry({ checkout: async () => ({ default: defineWorkflow({ run: async () => ({ ok: true }) }) }) })
   enterWorkflowRuntimeEvent({ req: { runtime: { cloudflare: { env: {
     [getCloudflareWorkflowBindingName("checkout")]: {
       createBatch: vi.fn(),
@@ -49,7 +53,7 @@ it("reports the error of an errored Cloudflare instance", async () => {
     },
   } } } } })
 
-  const run = await unwrap(getWorkflowRun("checkout", "cf-1"))
+  const run = await unwrap(useWorkflow("checkout").get("cf-1"))
 
   expect(run).toMatchObject({ error: { message: "boom" }, status: "failed" })
   expect(run.error).toEqual({ message: "boom" })
@@ -84,8 +88,7 @@ it("reports the error of a failed OpenWorkflow run", async () => {
   expect(run.metadata).toEqual({ namespaceId: "default", version: null, workflowName: "checkout" })
 })
 
-it("reports the error of a failed native Vercel run", async () => {
-  const native = Object.assign(async () => "done", { workflowId: "workflow//checkout" })
+it("reports the error of a failed Vercel run", async () => {
   const cause = Object.assign(new Error("payment API returned 503"), { code: "PAYMENT_UNAVAILABLE" })
   const workflowRequire = createRequire(import.meta.resolve("workflow"))
   const coreRequire = createRequire(workflowRequire.resolve("@workflow/core"))
@@ -103,18 +106,20 @@ it("reports the error of a failed native Vercel run", async () => {
     createdAt: Promise.resolve(new Date("2026-01-01T00:00:00Z")),
     exists: Promise.resolve(true),
     returnValue,
-    runId: "run-1",
+    runId: "wrun_1",
     startedAt: Promise.resolve(new Date("2026-01-01T00:00:00Z")),
     status: Promise.resolve("failed"),
-    workflowName: Promise.resolve(native.workflowId),
+    workflowName: Promise.resolve("workflow//checkout"),
   }
+  const emptyPages = { list: async () => ({ data: [], hasMore: false }) }
   setVercelWorkflowRuntimeModules({
+    getHookByToken: async () => ({ runId: run.runId }),
     getRun: () => run,
-    resumeHook: async () => ({ runId: run.runId }),
+    resumeHook: async () => ({}),
     start: async () => run,
-  }, { getWorld: async () => ({ steps: { list: async () => ({ data: [], hasMore: false }) } }) })
+  }, { getWorld: async () => ({ events: emptyPages, runs: emptyPages, steps: emptyPages }) })
 
-  const inspected = await inspectVercelWorkflowRun("checkout", { handler: native, native }, "run-1")
+  const inspected = await createVercelDriver("workflow//checkout").get({ id: "wrun_1", name: "checkout", runtimeEvent: undefined })
 
   expect(inspected).toMatchObject({ status: "failed" })
   expect(inspected.error).toEqual({ message: "payment API returned 503" })
@@ -122,10 +127,11 @@ it("reports the error of a failed native Vercel run", async () => {
 
 it("adds no error to a run that did not fail", async () => {
   setWorkflowRuntimeConfig({ driver: "vercel" })
-  const workflow = createWorkflow("inline-success", async () => ({ ok: true }))
+  setWorkflowRuntimeRegistry({ "inline-success": async () => ({ default: defineWorkflow({ run: async () => ({ ok: true }) }) }) })
+  const workflow = useWorkflow("inline-success")
 
   await unwrap(workflow.start({}, { id: "inline-ok" }))
-  await vi.waitFor(async () => expect((await unwrap(workflow.getRun("inline-ok"))).status).toBe("completed"))
+  await vi.waitFor(async () => expect((await unwrap(workflow.get("inline-ok"))).status).toBe("completed"))
 
-  expect(await unwrap(workflow.getRun("inline-ok"))).not.toHaveProperty("error")
+  expect(await unwrap(workflow.get("inline-ok"))).not.toHaveProperty("error")
 })

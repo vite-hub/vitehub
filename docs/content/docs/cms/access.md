@@ -23,8 +23,10 @@ Two roles come from Better Auth:
 The role policy also decides `read`, the [`/api/content/**` route](/docs/content/configure#public-access), so a visitor without a role gets `401`. When visitors read that route, set `access: 'public'`. The roles still decide drafts, writes, and publishing:
 
 ```ts [server/content.ts] fragment
+import { cmsContentAuthorize } from 'vite-hub/cms/access'
+
 export default defineContent({
-  extends: [cms, { roles: true }],
+  authorize: cmsContentAuthorize,
   collections: { posts },
   access: 'public',
 })
@@ -87,27 +89,25 @@ export default defineAuth({
 
 ## Opt into the role policy
 
-Set `extends: [cms, { roles: true }]` so the CMS roles decide every `content.can()` call when you set no `authorize`. The [Console editor](/docs/content/console) and the [Content Agent Capability](/docs/content/agent-capability) use it. An Agent gets the role of the Auth user that it acts for.
+Set `authorize: cmsContentAuthorize` in `defineContent()` so the CMS roles decide every `content.can()` call. The [Console editor](/docs/content/console) and the [Content Agent Capability](/docs/content/agent-capability) use it. An Agent gets the role of the Auth user that it acts for.
 
 > [!NOTE]
-> With `extends: cms` alone, every action is denied, even if your app has an unrelated `user.role` field. Turn on the role policy with `roles: true` or `authorize: cmsContentAuthorize`. It then loads Better Auth only for a user with a string role. A missing or unknown role is denied.
+> `defineContent({ authorize })` is the only policy. Without it, every action is denied, even if your app has an unrelated `user.role` field. `cmsContentAuthorize` loads Better Auth only for a user with a string role. A missing or unknown role is denied.
 
-Set `authorize` to use your own policy. It replaces the CMS roles:
+Write your own `authorize` to use your own policy. It replaces the CMS roles:
 
 ```ts [server/content.ts] fragment
 import { defineContent } from 'vite-hub/content'
-import { cms } from 'vite-hub/cms'
 import { cmsCan } from 'vite-hub/cms/access'
 
 export default defineContent({
-  extends: cms,
   collections: { posts },
   // Agents may draft, but only people publish.
   authorize: ({ user, actor, action }) => cmsCan(user, { content: [action] }) && (actor === undefined || action !== 'publish'),
 })
 ```
 
-`cmsCan(user, permissions)` reads only `user.role`, so it needs no request. It denies a missing user, a user without a role, and an unknown role. `cmsContentAuthorize` is the role policy as a function. Use it with `defineContent({ workspace })`, which has no preset.
+`cmsCan(user, permissions)` reads only `user.role`, so it needs no request. It denies a missing user, a user without a role, and an unknown role. `cmsContentAuthorize` is the role policy as a function. Use it with the default store, a `store` object, or `workspace`.
 
 ## Comments and the Console
 

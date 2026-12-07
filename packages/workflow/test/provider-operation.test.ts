@@ -22,13 +22,13 @@ describe("Workflow provider operation errors", () => {
     expect(error).toMatchObject({
       cause,
       code: "WORKFLOW_PROVIDER_OPERATION_FAILED",
-      details: { operation: "start", provider: "vercel", reason: "Error: token=[redacted]", status: 503 },
+      details: { operation: "start", driver: "vercel", reason: "Error: token=[redacted]", status: 503 },
       message: "Workflow provider operation failed.",
       name: "ViteHubError",
     })
     expect(JSON.parse(JSON.stringify(error))).toEqual({
       code: "WORKFLOW_PROVIDER_OPERATION_FAILED",
-      details: { operation: "start", provider: "vercel", reason: "Error: token=[redacted]", status: 503 },
+      details: { operation: "start", driver: "vercel", reason: "Error: token=[redacted]", status: 503 },
       message: "Workflow provider operation failed.",
       name: "ViteHubError",
     })
@@ -42,7 +42,7 @@ describe("Workflow provider operation errors", () => {
       throw { status: "401 token=secret", statusCode: 900 }
     }).catch(error => error)
 
-    expect(error.details).toEqual({ operation: "get", provider: "cloudflare" })
+    expect(error.details).toEqual({ operation: "get", driver: "cloudflare" })
     expect(JSON.stringify(error)).not.toContain("secret")
   })
 
@@ -61,9 +61,9 @@ describe("Workflow provider operation errors", () => {
       throw new Error("instance already exists")
     }).catch(error => error)
 
-    expect(ambiguous.details).toEqual({ acknowledgement: "unknown", operation: "create", provider: "cloudflare", reason: "Error: connection closed" })
+    expect(ambiguous.details).toEqual({ acknowledgement: "unknown", operation: "create", driver: "cloudflare", reason: "Error: connection closed" })
     expect(rejected.details).toMatchObject({ acknowledgement: "rejected" })
-    expect(unclassified.details).toEqual({ operation: "create", provider: "cloudflare", reason: "Error: instance already exists" })
+    expect(unclassified.details).toEqual({ operation: "create", driver: "cloudflare", reason: "Error: instance already exists" })
   })
 
   it("passes normalized HTTP status to acknowledgement classification", async () => {
@@ -78,7 +78,7 @@ describe("Workflow provider operation errors", () => {
     }).catch(error => error)
 
     expect(classifiedStatus).toBe(403)
-    expect(error.details).toEqual({ acknowledgement: "rejected", operation: "create", provider: "cloudflare", reason: "Error: rejected", status: 403 })
+    expect(error.details).toEqual({ acknowledgement: "rejected", operation: "create", driver: "cloudflare", reason: "Error: rejected", status: 403 })
   })
 
   it("gives a short reason without URLs, file paths, tokens, or later lines", () => {

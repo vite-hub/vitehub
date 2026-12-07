@@ -17,14 +17,14 @@ icon: i-lucide-circle-alert
 
 ## Cloudflare limits
 
-The [Cloudflare Rate Limiting binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/) accepts a `period` of 10 or 60 seconds and is best-effort. A Rate Limit with another window counts in the default KV store. A Cloudflare build fails when a policy needs more:
+The [Cloudflare Rate Limiting binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/) accepts a `period` of 10 or 60 seconds and is best-effort. It checks a local cached count and shares updates asynchronously within each location, so calls can pass the limit ([cloudflare/developer-platform#123](https://github.com/cloudflare/developer-platform/issues/123)). A Rate Limit with another window counts in the default KV store. With `rateLimit: { driver: 'kv' }` and a KV store that has a shared atomic `increment`, every window counts in KV, so these errors do not apply. Otherwise a Cloudflare build fails when a policy needs more:
 
 | Policy | Code |
 | --- | --- |
 | `enforcement: 'strict'` with a `10s` or `1m` window | `RATE_LIMIT_R0015` |
 | `window` other than `10s` or `1m`, for example `30s` or `1h`, and the default KV store has no shared atomic `increment`, such as Cloudflare KV | `RATE_LIMIT_R0016` |
 
-The dev server counts in memory, but checks the same policies when the build targets Cloudflare: `vitehub({ host: 'cloudflare' })`, `vitehub({ rateLimit: { driver: 'cloudflare' } })`, or the Cloudflare Nitro preset with no driver set. Then `vite dev` fails to start with the same code, and saving a file with an unsupported policy logs the error. Without a Cloudflare target, the dev server accepts every valid policy.
+The dev server counts in memory, but checks the same policies when the production build uses the binding: `vitehub({ host: 'cloudflare' })` without `rateLimit.driver`, `vitehub({ rateLimit: { driver: 'cloudflare' } })`, or the Cloudflare Nitro preset with no driver set. Then `vite dev` fails to start with the same code, and saving a file with an unsupported policy logs the error. Without a Cloudflare target, the dev server accepts every valid policy.
 
 ## Memory limits
 

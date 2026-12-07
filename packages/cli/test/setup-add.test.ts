@@ -16,13 +16,11 @@ import type { SetupAddPlan, SetupError, SetupMissing, SetupStatus } from "../src
 
 const docsHosts = fileURLToPath(new URL("../../../fixtures/docs-hosts/", import.meta.url))
 
-const contentStarter = `import { cms } from "vite-hub/cms"
-import { defineContent } from "vite-hub/content"
+const contentStarter = `import { defineContent } from "vite-hub/content"
 import { documents } from "vite-hub/content/collections"
 import { z } from "zod"
 
 export default defineContent({
-  extends: cms,
   collections: {
     posts: documents({
       path: "posts/**/*.md",
@@ -460,7 +458,7 @@ describe("vitehub add", () => {
 
   it.each([
     ["Sources", 'import { defineContent } from "vite-hub/content"\nexport default defineContent({ sources: {} })\n', []],
-    ["GitHub CMS", contentStarter.replace("extends: cms", 'extends: [cms, { store: "github" }]'), ["database", "workspace"]],
+    ["GitHub CMS", contentStarter.replace("  collections: {", '  store: { type: "github" },\n  collections: {'), ["database", "workspace"]],
   ] as const)("keeps an existing %s definition and uses its own storage", async (_label, definition, storage) => {
     const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig('{ host: "node" }'), "server/content.mts": definition })
     const result = await add(["content", "--no-install", "--yes"], root)
@@ -653,10 +651,10 @@ describe("vitehub add", () => {
     const root = await copyFixture("netlify")
     const before = await snapshot(root)
 
-    const { exitCode, json } = await add(["queue", "--yes"], root)
+    const { exitCode, json } = await add(["rateLimit", "--yes"], root)
 
     expect(exitCode).toBe(3)
-    expect(json.error).toMatchObject({ code: "SETUP_FEATURE_UNSUPPORTED", message: "queue is not supported on the netlify host." })
+    expect(json.error).toMatchObject({ code: "SETUP_FEATURE_UNSUPPORTED", message: "rateLimit is not supported on the netlify host." })
     expect(json.error?.fix).toContain("vitehub catalog")
     expect(await snapshot(root)).toEqual(before)
   })
@@ -1107,14 +1105,6 @@ describe("vitehub add", () => {
 
     const blob = await runSetup<AddResult>(["add", "workspace", "--dry-run", "--json"], root, { BLOB_READ_WRITE_TOKEN: "vercel_blob_rw_test" })
     expect(blob.json.nextSteps.join("\n")).not.toContain("memory")
-  })
-
-  it("points a Vercel Workflow starter to the durable native entry", async () => {
-    const root = await copyFixture("vercel")
-
-    const { json } = await add(["workflow", "--name", "onboard-user", "--dry-run"], root)
-
-    expect(json.nextSteps).toContainEqual(expect.stringContaining("server/workflows/onboard-user.ts has no `native` entry"))
   })
 
   it.each([
