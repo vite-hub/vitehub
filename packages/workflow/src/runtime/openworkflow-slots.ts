@@ -11,9 +11,9 @@ const addedColumns = ["lease_until", "released_at"]
  * clears it when the body stops. The lease ends only when no server renews it, because the server that ran the body
  * stopped.
  */
-export const slotLeaseMs = 2 * 60_000
+export const slotLeaseMs: number = 2 * 60_000
 
-interface SqliteConnection {
+export interface SqliteConnection {
   exec: (sql: string) => void
   prepare: (sql: string) => { get: (...values: unknown[]) => unknown, run: (...values: unknown[]) => unknown }
 }
@@ -23,7 +23,7 @@ interface PostgresTransaction {
   (identifier: string): unknown
 }
 
-interface PostgresConnection extends PostgresTransaction {
+export interface PostgresConnection extends PostgresTransaction {
   begin: <T>(run: (sql: PostgresTransaction) => Promise<T>) => Promise<T>
 }
 
@@ -31,11 +31,11 @@ export type OpenWorkflowSlotStorage =
   | { backend: "sqlite", namespaceId: string, leaseMs?: number }
   | { backend: "postgres", namespaceId: string, schema: string, leaseMs?: number }
 
-function isSqliteConnection(value: unknown): value is SqliteConnection {
+export function isSqliteConnection(value: unknown): value is SqliteConnection {
   return typeof value === "object" && value !== null && typeof Reflect.get(value, "prepare") === "function" && typeof Reflect.get(value, "exec") === "function"
 }
 
-function isPostgresConnection(value: unknown): value is PostgresConnection {
+export function isPostgresConnection(value: unknown): value is PostgresConnection {
   return typeof value === "function" && typeof Reflect.get(value, "begin") === "function"
 }
 

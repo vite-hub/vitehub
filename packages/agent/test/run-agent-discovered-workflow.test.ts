@@ -20,21 +20,23 @@ afterEach(() => {
 
 function discoveredWorkflowHost(onStart?: (payload: AgentWorkflowInvocationPayload) => void) {
   const started: Array<{ inline: boolean, name: string }> = []
+  const inline = new Set<string>()
   setAgentWorkflowRuntimeLoaders({
     state: async () => ({
       ...await import("@vite-hub/workflow/runtime/state"),
       getWorkflowRuntimeConfig: () => ({ driver: "openworkflow" as const }),
-      getWorkflowRuntimeRegistry: () => ({ hello: async () => ({ handler: () => undefined }) }),
-      loadWorkflowDefinition: async () => ({ handler: () => undefined }),
+      getWorkflowRuntimeRegistry: () => ({ hello: async () => ({ run: () => undefined }) }),
+      loadWorkflowDefinition: async () => ({ run: () => undefined }),
+      registerInlineWorkflowDefinition: (name: string) => { inline.add(name) },
     }),
     workflow: async () => ({
       ...await import("@vite-hub/workflow"),
-      createWorkflow: ((name: string, handler?: unknown) => ({
+      useWorkflow: ((name: string) => ({
         name,
         start: async (payload: AgentWorkflowInvocationPayload) => {
-          started.push({ inline: Boolean(handler), name })
+          started.push({ inline: inline.has(name), name })
           onStart?.(payload)
-          return [undefined, { id: "hello-run", provider: "openworkflow", status: "queued" }]
+          return [undefined, { id: "hello-run", driver: "openworkflow", status: "queued" }]
         },
       })) as never,
     }),

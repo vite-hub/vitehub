@@ -284,7 +284,7 @@ export function hubWorkflow(workflow?: WorkflowOptions, internalOptions: Interna
       ?.vitehub?.agent?.transformWorkflowRegistry, definitionRootDir, artifactDir ? resolve(artifactDir, "output") : undefined, retainedAgentInstructions, true, retainedSources?.resolve(rootDir) ?? rootDir, artifactDir ? { projectRoot: rootDir, sourcesDir: resolve(artifactDir, ".vitehub", "workflow", "sources") } : undefined)
     assertVercelWorkflowsRunNatively(artifacts.providerDefinitions)
     const retainedAliases = retainedSources ? retainProviderOutputAliases(aliases, retainedSources) : aliases
-    const native = hasVercelNativeWorkflowEntry(rootDir, artifacts.providerDefinitions, retainedAliases, artifacts.vercelNativeFiles)
+    const native = hasVercelNativeWorkflowEntry(artifacts.vercelNativeFiles)
     const workflowRequire = native ? createRequire(import.meta.url) : undefined
     const workflowApi = workflowRequire?.resolve("workflow/api")
     return {
@@ -396,7 +396,7 @@ export function hubWorkflow(workflow?: WorkflowOptions, internalOptions: Interna
       .find(plugin => plugin.vitehub?.agent?.transformWorkflowRegistry)
       ?.vitehub?.agent?.transformWorkflowRegistry, config.root, undefined, undefined, true, rootDir)
     assertVercelWorkflowsRunNatively(artifacts.providerDefinitions)
-    const native = hasVercelNativeWorkflowEntry(rootDir, artifacts.providerDefinitions, await providerImportAliases(config), artifacts.vercelNativeFiles)
+    const native = hasVercelNativeWorkflowEntry(artifacts.vercelNativeFiles)
     vercelModuleTransform = native ? await createVercelWorkflowModuleTransform(rootDir) : undefined
     return { native, registryFile: artifacts.registryFile }
   }
