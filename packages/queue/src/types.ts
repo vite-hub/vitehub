@@ -1,6 +1,6 @@
 import type { Duration, Result } from "@vite-hub/runtime"
 
-export type QueueDriver = "cloudflare" | "local" | "postgres" | "vercel"
+export type QueueDriver = "cloudflare" | "local" | "netlify" | "postgres" | "vercel"
 
 /** The Queue drivers that run jobs in a Node server process. */
 export type NodeQueueDriver = "local" | "postgres"
@@ -135,6 +135,25 @@ export interface VercelQueueSDK {
   sendBatch?: (topic: string, messages: readonly VercelQueueBatchSendMessage[]) => Promise<readonly VercelQueueBatchSendResult[]>
 }
 
+/** What `send()` of the `@netlify/async-workloads` client returns. It does not throw when Netlify refuses the event. */
+export interface NetlifyAsyncWorkloadsSendResult {
+  eventId: string
+  sendStatus: "failed" | "succeeded"
+}
+
+/** The part of an `@netlify/async-workloads` `AsyncWorkloadsClient` that the Netlify driver calls. */
+export interface NetlifyAsyncWorkloadsSDK {
+  send: (eventName: string, options?: { data?: unknown, delayUntil?: number }) => Promise<NetlifyAsyncWorkloadsSendResult>
+}
+
+/** One job in `sendBatch()` of a Netlify QueueClient. */
+export interface NetlifyQueueSendBatchMessage<T = unknown> {
+  body: T
+  transaction?: never
+  /** Time before delivery, such as `"1m"`. */
+  delay?: Duration
+}
+
 export interface QueueSharedOptions {
   cache?: boolean
 }
@@ -155,6 +174,21 @@ export interface VercelQueueDriverOptions extends QueueSharedOptions {
   driver: "vercel"
   region?: string
   topic?: string
+}
+
+/**
+ * The netlify driver sends each job as a Netlify Async Workloads event. A person must turn on the Async Workloads
+ * extension for the site, and Netlify keeps and delivers the jobs.
+ */
+export interface NetlifyQueueDriverOptions extends QueueSharedOptions {
+  client?: NetlifyAsyncWorkloadsSDK
+  driver: "netlify"
+  /** The Async Workloads event name. `useQueue()` sets it from the Queue Definition name. */
+  event?: string
+}
+
+interface NetlifyQueueModuleDriverOptions extends QueueSharedOptions {
+  driver: "netlify"
 }
 
 interface VercelQueueModuleDriverOptions extends QueueSharedOptions {
@@ -178,7 +212,7 @@ export interface LocalQueueDriverOptions extends QueueSharedOptions {
 
 /**
  * The driver whose documented limits the local driver follows: the largest delay, payload, and batch, and the
- * enqueue options it accepts. Retries follow `retries` of the Queue Definition on every driver. In `vite dev`, a Cloudflare or Vercel app runs its jobs
+ * enqueue options it accepts. Retries follow `retries` of the Queue Definition on every driver. In `vite dev`, a Cloudflare, Netlify, or Vercel app runs its jobs
  * with the local driver and the rules of its hosted driver.
  */
 export type LocalQueueRules = QueueDriver
@@ -213,12 +247,14 @@ export interface ResolvedPostgresQueueOptions extends PostgresQueueModuleDriverO
 export type QueueDriverOptions =
   | CloudflareQueueDriverOptions
   | LocalQueueDriverOptions
+  | NetlifyQueueDriverOptions
   | PostgresQueueDriverOptions
   | VercelQueueDriverOptions
 
 export type QueueModuleDriverOptions =
   | CloudflareQueueModuleDriverOptions
   | LocalQueueModuleDriverOptions
+  | NetlifyQueueModuleDriverOptions
   | PostgresQueueModuleDriverOptions
   | VercelQueueModuleDriverOptions
 
@@ -227,7 +263,7 @@ export type QueueOptions =
   | (QueueSharedOptions & { base?: string; namePrefix?: string; driver?: undefined })
   | QueueModuleDriverOptions
 
-/** Local options after resolution. `vite dev` adds `rules` for a Cloudflare or Vercel app. */
+/** Local options after resolution. `vite dev` adds `rules` for a Cloudflare, Netlify, or Vercel app. */
 export interface ResolvedLocalQueueOptions extends LocalQueueModuleDriverOptions {
   rules?: LocalQueueRules
 }
@@ -235,6 +271,7 @@ export interface ResolvedLocalQueueOptions extends LocalQueueModuleDriverOptions
 export type ResolvedQueueOptions =
   | CloudflareQueueModuleDriverOptions
   | ResolvedLocalQueueOptions
+  | NetlifyQueueModuleDriverOptions
   | ResolvedPostgresQueueOptions
   | VercelQueueModuleDriverOptions
 
@@ -366,6 +403,7 @@ export interface NormalizedQueueEnqueueInput<TPayload = unknown> {
 
 /** Codes that Queue operations return in the `[error, data]` tuple. Config errors throw instead. */
 export type QueueErrorCode =
+  | "QUEUE_NETLIFY_SEND_REFUSED"
   | "QUEUE_PROVIDER_FAILED"
   | "QUEUE_PROVIDER_INVALID_RESPONSE"
   | "QUEUE_TRANSACTION_DATABASE_MISMATCH"
@@ -377,6 +415,9 @@ export type CloudflareQueueErrorCode = "QUEUE_PROVIDER_FAILED" | "QUEUE_UNSUPPOR
 
 /** Codes that `send()` and `sendBatch()` of a local QueueClient return. */
 export type LocalQueueErrorCode = "QUEUE_PROVIDER_FAILED" | "QUEUE_UNSUPPORTED_OPTION" | "RUNTIME_DURATION_INVALID"
+
+/** Codes that `send()` and `sendBatch()` of a Netlify QueueClient return. */
+export type NetlifyQueueErrorCode = "QUEUE_NETLIFY_SEND_REFUSED" | "QUEUE_PROVIDER_FAILED" | "QUEUE_UNSUPPORTED_OPTION" | "RUNTIME_DURATION_INVALID"
 
 /** Codes that `send()` and `sendBatch()` of a postgres QueueClient return. */
 export type PostgresQueueErrorCode = "QUEUE_PROVIDER_FAILED" | "QUEUE_TRANSACTION_DATABASE_MISMATCH" | "QUEUE_UNSUPPORTED_OPTION" | "RUNTIME_DURATION_INVALID"
@@ -391,7 +432,7 @@ export interface LocalQueueSendBatchMessage<T = unknown> {
 }
 
 /** Codes that `send()` and `sendBatch()` of a Vercel QueueClient return. */
-export type VercelQueueErrorCode = Exclude<QueueErrorCode, "QUEUE_TRANSACTION_DATABASE_MISMATCH">
+export type VercelQueueErrorCode = Exclude<QueueErrorCode, "QUEUE_NETLIFY_SEND_REFUSED" | "QUEUE_TRANSACTION_DATABASE_MISMATCH">
 
 interface QueueClientBase<P extends QueueDriver = QueueDriver> {
   readonly native: unknown
@@ -425,6 +466,19 @@ export interface VercelQueueClient<TPayload = unknown> extends QueueClientBase<"
 }
 
 /**
+ * `send()` returns when Netlify accepts the Async Workloads event. `send()` and `sendBatch()` return `[error, data]`.
+ */
+export interface NetlifyQueueClient<TPayload = unknown> extends QueueClientBase<"netlify"> {
+  readonly event: string
+  send: (payload: TPayload, options?: QueueEnqueueOptions) => Promise<Result<QueueSendResult, NetlifyQueueErrorCode>>
+  /**
+   * Sends the jobs one at a time, because Async Workloads has no batch send. It stops at the first job that fails, so
+   * the jobs before it stay queued.
+   */
+  sendBatch: (items: NetlifyQueueSendBatchMessage<TPayload>[], options?: { delay?: Duration, transaction?: never }) => Promise<Result<QueueSendResult[], NetlifyQueueErrorCode>>
+}
+
+/**
  * `send()` stores the job under `base` and returns when the file is written. This process then runs the
  * Queue Definition. `send()` and `sendBatch()` return `[error, data]`.
  */
@@ -448,6 +502,7 @@ export interface PostgresQueueClient<TPayload = unknown> extends QueueClientBase
 interface QueueClientMap<TPayload> {
   cloudflare: CloudflareQueueClient<TPayload>
   local: LocalQueueClient<TPayload>
+  netlify: NetlifyQueueClient<TPayload>
   postgres: PostgresQueueClient<TPayload>
   vercel: VercelQueueClient<TPayload>
 }

@@ -41,6 +41,10 @@ export function resolveInside(root: string, path = ""): string {
   return resolved
 }
 
+export function compareWorkspacePaths(left: string, right: string): number {
+  return left.localeCompare(right) || (left < right ? -1 : left > right ? 1 : 0)
+}
+
 export function matchesAny(path: string, patterns?: string | string[]): boolean {
   if (!patterns) return true
   const list = Array.isArray(patterns) ? patterns : [patterns]

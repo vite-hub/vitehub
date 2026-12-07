@@ -198,7 +198,7 @@ function createMemo(): AgentRuntimeContext["memo"] {
 }
 
 function isWorkflowRun(value: unknown): boolean {
-  return isRuntimeRecord(value) && typeof value.id === "string" && typeof value.provider === "string" && typeof value.status === "string"
+  return isRuntimeRecord(value) && typeof value.id === "string" && typeof value.driver === "string" && typeof value.status === "string"
 }
 
 interface ChannelItemRun<TRuntimeConfig extends AgentRuntimeConfig> {

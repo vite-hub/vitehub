@@ -11,7 +11,7 @@ import reviewQueue from "../../templates/nuxt/jobs/server/queues/review.ts"
 import review from "../../templates/nuxt/jobs/server/sandbox-tasks/review/index.ts"
 import nightly from "../../templates/nuxt/jobs/server/schedules/nightly-review.ts"
 import { digest } from "../../templates/nuxt/jobs/server/utils/digest.ts"
-import reviewWorkflow from "../../templates/nuxt/jobs/server/workflows/review/index.ts"
+import reviewWorkflow from "../../templates/nuxt/jobs/server/workflows/review.ts"
 
 const { sendQueue, createRun, startReview, writes } = vi.hoisted(() => ({ sendQueue: vi.fn(), createRun: vi.fn(), startReview: vi.fn(), writes: [] as unknown[] }))
 
@@ -30,25 +30,31 @@ vi.mock("vite-hub/workflow", () => ({ defineWorkflow: (definition: unknown) => d
 vi.mock("../../templates/nuxt/jobs/server/databases/default", () => ({ batches: {}, repositories: {} }))
 vi.mock("../../templates/nuxt/jobs/server/utils/runs", () => ({ createRun, startReview }))
 vi.mock("../../templates/nuxt/jobs/server/utils/digest", () => ({ digest: vi.fn() }))
-vi.mock("../../templates/nuxt/jobs/server/workflows/review/01.checkout", () => ({ default: async (input: unknown) => input }))
-vi.mock("../../templates/nuxt/jobs/server/workflows/review/02.checks", () => ({ default: async (input: unknown) => input, timeout: "15 minutes" }))
-vi.mock("../../templates/nuxt/jobs/server/workflows/review/03.report", () => ({ default: async () => ({}) }))
+vi.mock("../../templates/nuxt/jobs/server/utils/review/checkout", () => ({ default: async (input: unknown) => input }))
+vi.mock("../../templates/nuxt/jobs/server/utils/review/checks", () => ({ default: async (input: unknown) => input }))
+vi.mock("../../templates/nuxt/jobs/server/utils/review/report", () => ({ default: async () => ({}) }))
 
-it("waits for the digest claim to expire before a native retry", async () => {
-  vi.mocked(digest).mockRejectedValueOnce(new Error("Digest delivery is in progress."))
-  const now = Date.parse("2026-11-29T03:00:00Z")
-  vi.setSystemTime(now)
-  try {
-    await expect(reviewWorkflow.native!({ name: "review", provider: "vercel", payload: { runId: "run-late" } })).rejects.toMatchObject({
-      name: "RetryableError",
-      message: "Digest delivery is in progress.",
-      retryAfter: new Date(now + 40_000),
-    })
+it("runs the review steps and gives the digest its own retries", async () => {
+  vi.mocked(digest).mockResolvedValueOnce({ runId: "run-late", status: "passed" })
+  const calls: Array<{ name: string, options?: unknown }> = []
+  const step = {
+    do: async (name: string, ...rest: unknown[]) => {
+      const run = rest.at(-1) as (context: { attempt: number, signal: AbortSignal }) => unknown
+      calls.push({ name, options: rest.length > 1 ? rest[0] : undefined })
+      return await run({ attempt: 1, signal: new AbortController().signal })
+    },
   }
-  finally {
-    vi.useRealTimers()
-    vi.mocked(digest).mockClear()
-  }
+  const event = { id: "run", name: "review", payload: { runId: "run-late" }, timestamp: new Date() }
+
+  await expect(reviewWorkflow.run(event, step as never)).resolves.toEqual({ runId: "run-late", status: "passed" })
+  expect(calls).toEqual([
+    { name: "checkout" },
+    { name: "checks", options: { retries: { limit: 0 }, timeout: "15 minutes" } },
+    { name: "report" },
+    { name: "digest", options: { retries: { limit: 3, delay: "40 seconds", backoff: "constant" }, timeout: "25 seconds" } },
+  ])
+  expect(digest).toHaveBeenCalledExactlyOnceWith({ runId: "run-late", failure: undefined })
+  vi.mocked(digest).mockClear()
 })
 
 it("finalizes a nightly run when Workflow start attempts are exhausted", async () => {

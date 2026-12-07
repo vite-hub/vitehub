@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { ConsoleRequestError } from "../src/console/runtime/client/request.ts"
-import { cancelConsoleWorkflow, isConsoleWorkflowRunActive, parseConsoleWorkflowPayload, readConsoleWorkflow, resumeConsoleWorkflow, startConsoleWorkflow } from "../src/console/runtime/client/workflow.ts"
+import { cancelConsoleWorkflow, controlConsoleWorkflow, isConsoleWorkflowRunActive, parseConsoleWorkflowPayload, readConsoleWorkflow, sendConsoleWorkflowEvent, startConsoleWorkflow } from "../src/console/runtime/client/workflow.ts"
 import { operationRpcFetch, operationRpcRequest } from "../../internal/test-utils/operation-rpc.ts"
 
 const base = "/app/_vitehub/api/workflow"
@@ -21,28 +21,34 @@ afterEach(() => vi.unstubAllGlobals())
 
 describe("Console Workflow actions", () => {
   it("starts a run through workflow.start", async () => {
-    answer = { ok: true, value: { run: { id: "wrun_1", provider: "vercel", status: "queued", workflow: "welcome" } } }
-    await expect(startConsoleWorkflow(base, "welcome", { name: "ada" })).resolves.toEqual({ id: "wrun_1", provider: "vercel", status: "queued", workflow: "welcome" })
+    answer = { ok: true, value: { run: { id: "wrun_1", driver: "vercel", status: "queued", workflow: "welcome" } } }
+    await expect(startConsoleWorkflow(base, "welcome", { name: "ada" })).resolves.toEqual({ id: "wrun_1", driver: "vercel", status: "queued", workflow: "welcome" })
     expect(calls).toEqual([{ input: { payload: { name: "ada" }, workflow: "welcome" }, operation: "workflow.start" }])
   })
 
   it("starts without a payload and shows a result as JSON", async () => {
-    answer = { ok: true, value: { run: { id: "wrun_1", provider: "vercel", result: { reply: "ADA" }, status: "completed", workflow: "welcome" } } }
+    answer = { ok: true, value: { run: { id: "wrun_1", driver: "vercel", result: { reply: "ADA" }, status: "completed", workflow: "welcome" } } }
     const run = await startConsoleWorkflow(base, "welcome", undefined)
     expect(calls[0]).toEqual({ input: { workflow: "welcome" }, operation: "workflow.start" })
     expect(run.result).toBe(JSON.stringify({ reply: "ADA" }, null, 2))
   })
 
-  it("reads, cancels, and resumes through their operations", async () => {
-    answer = { ok: true, value: { run: { id: "wrun_1", provider: "vercel", status: "cancelled", workflow: "welcome" } } }
+  it("reads, cancels, pauses, resumes, restarts, and sends events through their operations", async () => {
+    answer = { ok: true, value: { run: { id: "wrun_1", driver: "vercel", status: "cancelled", workflow: "welcome" } } }
     await readConsoleWorkflow(base, { id: "wrun_1", workflow: "welcome" })
     await cancelConsoleWorkflow(base, { id: "wrun_1", workflow: "welcome" })
-    answer = { ok: true, value: { signal: { id: "sig", provider: "vercel" } } }
-    await resumeConsoleWorkflow(base, "token", { approved: true })
+    await controlConsoleWorkflow(base, "pause", { id: "wrun_1", workflow: "welcome" })
+    await controlConsoleWorkflow(base, "resume", { id: "wrun_1", workflow: "welcome" })
+    await controlConsoleWorkflow(base, "restart", { id: "wrun_1", workflow: "welcome" })
+    answer = { ok: true, value: { id: "wrun_1" } }
+    await sendConsoleWorkflowEvent(base, { id: "wrun_1", workflow: "welcome" }, "approved", { by: "ada" })
     expect(calls).toEqual([
       { input: { runId: "wrun_1", workflow: "welcome" }, operation: "workflow.get" },
       { input: { runId: "wrun_1", workflow: "welcome" }, operation: "workflow.cancel" },
-      { input: { payload: { approved: true }, token: "token" }, operation: "workflow.resume" },
+      { input: { runId: "wrun_1", workflow: "welcome" }, operation: "workflow.pause" },
+      { input: { runId: "wrun_1", workflow: "welcome" }, operation: "workflow.resume" },
+      { input: { runId: "wrun_1", workflow: "welcome" }, operation: "workflow.restart" },
+      { input: { payload: { by: "ada" }, runId: "wrun_1", type: "approved", workflow: "welcome" }, operation: "workflow.send-event" },
     ])
   })
 
@@ -59,6 +65,6 @@ describe("Console Workflow actions", () => {
   })
 
   it("offers Cancel only for runs that can still change", () => {
-    expect(["queued", "running", "completed", "failed", "cancelled"].map(isConsoleWorkflowRunActive)).toEqual([true, true, false, false, false])
+    expect(["queued", "running", "waiting", "paused", "completed", "failed", "cancelled"].map(isConsoleWorkflowRunActive)).toEqual([true, true, true, true, false, false, false])
   })
 })

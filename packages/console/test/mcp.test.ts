@@ -508,6 +508,19 @@ describe("OAuth scopes of account operations", () => {
     expect((await rpc(allowed, "/mcp/account", "tools/call", { arguments: {}, name: "list_teams" }, tokens.ada)).body!.result.structuredContent).toMatchObject({ teams: [{ id: teamId }] })
   })
 
+  it("requires separate consent to permanently delete a team", async () => {
+    const grant = (scopes: string[]) => createMcpHandler({ name: "ViteHub", publicRoute: "/mcp", route: "/mcp/account", tools, verify: callerWith(scopes) })
+    const old = grant(["teams:write"])
+    const listed = await rpc(old, "/mcp/account", "tools/list", undefined, tokens.ada)
+    expect(listed.body!.result.tools.map(tool => tool.name)).toContain("leave_team")
+    expect(listed.body!.result.tools.map(tool => tool.name)).not.toContain("delete_team")
+    const refused = await rpc(old, "/mcp/account", "tools/call", { arguments: { confirm: true, team: teamId }, name: "delete_team" }, tokens.ada)
+    expect(refused.response.status).toBe(403)
+    expect(refused.response.headers.get("www-authenticate")).toContain("insufficient_scope")
+    const approved = await rpc(grant(["teams:delete"]), "/mcp/account", "tools/list", undefined, tokens.ada)
+    expect(approved.body!.result.tools.map(tool => tool.name)).toContain("delete_team")
+  })
+
   it("exposes credential writes only to grants with keys:write", async () => {
     const names = ["create_api_key", "revoke_api_key", "revoke_mcp_connection"]
     const allowed = createMcpHandler({ name: "ViteHub", publicRoute: "/mcp", route: "/mcp/account", tools, verify: callerWith(["keys:write"]) })

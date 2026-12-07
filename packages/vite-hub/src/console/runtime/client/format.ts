@@ -107,6 +107,7 @@ const statusWords: Record<string, Omit<ConsoleStatusValue, "label">> = {
   error: { tone: "error" },
   failed: { tone: "error" },
   open: { tone: "neutral" },
+  paused: { tone: "warning" },
   pending: { pending: true, tone: "neutral" },
   queued: { pending: true, tone: "neutral" },
   resolved: { tone: "success" },
@@ -117,6 +118,7 @@ const statusWords: Record<string, Omit<ConsoleStatusValue, "label">> = {
   succeeded: { tone: "success" },
   timeout: { tone: "error" },
   unavailable: { tone: "error" },
+  waiting: { pending: true, tone: "neutral" },
 }
 
 /**
