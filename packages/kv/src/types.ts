@@ -211,6 +211,14 @@ export interface KVSetOptions {
   ttl?: number | Duration
 }
 
+/** Options of `kv.increment()`. Other fields return `KV_INVALID_OPTION`. */
+export interface KVIncrementOptions {
+  /** The step, a safe integer. Default `1`. A negative value decreases the counter. */
+  by?: number
+  /** How long until a new counter expires, such as `"1m"`. */
+  ttl?: Duration
+}
+
 /** Options of `kv.lock()`. */
 export interface KVLockOptions {
   /**
@@ -219,8 +227,8 @@ export interface KVLockOptions {
    * runner can take the lock.
    */
   ttl: number | Duration
-  /** Seconds to wait for a held lock, polling with backoff. Default `0`: return `{ acquired: false }` at once. */
-  wait?: number
+  /** How long to wait for a held lock, polling with backoff, as a duration such as `"5s"`. Default: no wait, so a held lock returns `{ acquired: false }` at once. */
+  wait?: Duration
 }
 
 /** Codes that `kv.lock().run()` and `kv.lock().acquire()` return. */
@@ -291,11 +299,12 @@ export interface KVStorage {
   getAndDelete<T = unknown, K extends "text" | undefined = undefined>(key: string, options?: { type?: K }): Promise<Result<KVValue<T, K> | null, "KV_INVALID_KEY" | "KV_OPERATION_FAILED" | "KV_OPERATION_UNSUPPORTED">>
   has(key: string, options?: unknown): Promise<Result<boolean, "KV_INVALID_KEY" | "KV_KEY_TOO_LONG" | "KV_OPERATION_FAILED">>
   /**
-   * Atomically increments a counter. The TTL, a number of seconds or a duration such as `"1m"`, is applied only when
-   * the counter is created.
+   * Atomically adds `by` to a counter and returns the new count. A missing key counts from `0`. `by` is `1` by default
+   * and can be negative. `ttl`, a duration such as `"1m"`, applies only when the counter is created; without it, the
+   * counter does not expire.
    * Read `capabilities.increment` first: a driver without it returns `KV_OPERATION_UNSUPPORTED`.
    */
-  increment(key: string, ttl: number | Duration): Promise<Result<number, "KV_INVALID_KEY" | "KV_INVALID_TTL" | "KV_OPERATION_FAILED" | "KV_OPERATION_UNSUPPORTED">>
+  increment(key: string, options?: KVIncrementOptions): Promise<Result<number, "KV_INVALID_KEY" | "KV_INVALID_OPTION" | "KV_INVALID_TTL" | "KV_OPERATION_FAILED" | "KV_OPERATION_UNSUPPORTED">>
   list(options?: KVListOptions): Promise<Result<KVListPage, "KV_INVALID_CURSOR" | "KV_INVALID_LIMIT" | "KV_OPERATION_FAILED">>
   /**
    * A lock on `key` that one runner holds at a time, across server processes that share the store. It writes a random

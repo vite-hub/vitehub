@@ -371,12 +371,12 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
       await deleteKey(key)
       return text
     }),
-    incrementItem: locked(async (key, ttl) => {
-      const expiresAt = Date.now() + ttlMilliseconds(ttl)
+    incrementItem: locked(async (key, ttl, by = 1) => {
+      const expiresAt = ttl === undefined ? undefined : Date.now() + ttlMilliseconds(ttl)
       const text = await readLiveText(key)
       const counter = text === null ? 0 : canonicalInteger.test(text) ? Number(text) : Number.NaN
-      if (!(counter >= Number.MIN_SAFE_INTEGER - 1 && counter < Number.MAX_SAFE_INTEGER)) throw kvErrorDiagnostics.KV_INVALID_COUNTER()
-      const next = counter + 1
+      const next = counter + by
+      if (!Number.isSafeInteger(next)) throw kvErrorDiagnostics.KV_INVALID_COUNTER()
       const temporary = join(root, `.unstorage-tmp-${randomUUID()}`)
       try {
         await writeFile(temporary, String(next))

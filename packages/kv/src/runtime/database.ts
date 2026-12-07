@@ -299,8 +299,8 @@ export default function createDatabaseKVDriver(options: ResolvedDatabaseKVStoreC
       if (!row || !(row.live === true || Number(row.live) === 1)) return null
       return String(row.value)
     },
-    async incrementItem(key, ttl) {
-      const ms = ttlMilliseconds(ttl)
+    async incrementItem(key, ttl, by = 1) {
+      const ms = ttl === undefined ? undefined : ttlMilliseconds(ttl)
       void sweep()
       const { dialect } = await ready()
       const value = `${table}.value`
@@ -309,14 +309,15 @@ export default function createDatabaseKVDriver(options: ResolvedDatabaseKVStoreC
         : `(length(${value}) <= 17 and (${value} = '0' or (${value} glob '[1-9]*' and ${value} not glob '*[^0-9]*') or (${value} glob '-[1-9]*' and substr(${value}, 2) not glob '*[^0-9]*')))`
       const counter = `(case when ${integer} then cast(${value} as bigint) end)`
       const expired = `${table}.expires_at is not null and ${table}.expires_at <= {now}`
+      const step = String(by)
       const rows = await query(
-        `insert into ${table} (namespace, "key", value, expires_at) values (?, ?, '1', {now} + cast(? as bigint))
+        `insert into ${table} (namespace, "key", value, expires_at) values (?, ?, ?, ${ms === undefined ? "null" : "{now} + cast(? as bigint)"})
          on conflict (namespace, "key") do update set
-           value = case when ${expired} then '1' else cast(${counter} + 1 as text) end,
+           value = case when ${expired} then cast(? as text) else cast(${counter} + cast(? as bigint) as text) end,
            expires_at = case when ${expired} then excluded.expires_at else ${table}.expires_at end
-         where (${expired}) or ${counter} between -9007199254740992 and 9007199254740990
+         where (${expired}) or ${counter} + cast(? as bigint) between -9007199254740991 and 9007199254740991
          returning value`,
-        [namespace, key, ms],
+        [namespace, key, step, ...ms === undefined ? [] : [ms], step, step, step],
       )
       if (rows.length === 0) throw kvErrorDiagnostics.KV_INVALID_COUNTER()
       const counterValue = Number(rows[0]!.value)

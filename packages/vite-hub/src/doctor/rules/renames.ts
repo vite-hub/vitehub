@@ -69,7 +69,7 @@ function reportDuration(ctx: RuleContext, row: NumberDuration, node: unknown, va
   const text = durationText(value, row.unit)
   ctx.report(diagnostics.VHUB0033({
     why: `\`${row.call}()\` no longer takes the number ${value}. A duration is a string such as \`"30s"\`.`,
-    fix: `Write \`"${text}"\` instead of \`${value}\`. The old unit was ${row.unit === "ms" ? "milliseconds" : "seconds"}.`,
+    fix: `Write \`${row.wrap ? `{ ${row.wrap}: "${text}" }` : `"${text}"`}\` instead of \`${value}\`. The old unit was ${row.unit === "ms" ? "milliseconds" : "seconds"}.`,
   }), { range: ctx.range(node) })
 }
 

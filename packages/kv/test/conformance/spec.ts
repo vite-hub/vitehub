@@ -55,7 +55,7 @@ export function defineKVConformance(host: KVConformanceHost): void {
       operations: {
         deleteIfEquals: () => kv.deleteIfEquals("flag:delete-if-equals", "a"),
         getAndDelete: () => kv.getAndDelete("flag:get-and-delete"),
-        increment: () => kv.increment("flag:increment", "1m"),
+        increment: () => kv.increment("flag:increment", { ttl: "1m" }),
         lock: () => kv.lock("flag:lock", { ttl: "1m" }).run(() => "done"),
         setIfAbsent: () => kv.setIfAbsent("flag:set-if-absent", "a"),
       },
@@ -134,9 +134,39 @@ export function defineKVConformance(host: KVConformanceHost): void {
     })
 
     it.runIf(capabilities.increment)("counts 50 concurrent increments", async () => {
-      const results = await Promise.all(Array.from({ length: 50 }, () => kv.increment("count:hits", "1m")))
+      const results = await Promise.all(Array.from({ length: 50 }, () => kv.increment("count:hits", { ttl: "1m" })))
       expect(results.map(([error]) => error)).toEqual(results.map(() => undefined))
       expect(results.map(([, count]) => count).sort((a, b) => (a ?? 0) - (b ?? 0))).toEqual(Array.from({ length: 50 }, (_, index) => index + 1))
+    })
+
+    it.runIf(capabilities.increment)("adds the step in by, also a negative one, and keeps a counter without ttl", async () => {
+      expect(await kv.increment("count:by")).toEqual([undefined, 1])
+      expect(await kv.increment("count:by", { by: 5 })).toEqual([undefined, 6])
+      expect(await kv.increment("count:by", { by: -2 })).toEqual([undefined, 4])
+      expect(await kv.increment("count:by", { by: -10 })).toEqual([undefined, -6])
+      expect(await kv.get("count:by")).toEqual([undefined, -6])
+      const [stepError] = await kv.increment("count:by", { by: 1.5 })
+      expect(stepError?.code).toBe("KV_INVALID_OPTION")
+      const [optionError] = await kv.increment("count:by", { ttl: "1m", extra: true } as never)
+      expect(optionError?.code).toBe("KV_INVALID_OPTION")
+    })
+
+    it.runIf(capabilities.increment)("refuses the number that the old increment took", async () => {
+      const [error] = await kv.increment("count:old", 60 as never)
+      expect(error?.code).toBe("KV_INVALID_OPTION")
+    })
+
+    it.runIf(capabilities.lock)("waits for a held lock and returns acquired false after the wait", async () => {
+      const [, held] = await kv.lock("lock:wait", { ttl: "1m" }).acquire()
+      expect(held?.acquired).toBe(true)
+      const started = Date.now()
+      expect(await kv.lock("lock:wait", { ttl: "1m", wait: "300ms" }).run(() => "late")).toEqual([undefined, { acquired: false }])
+      expect(Date.now() - started).toBeGreaterThanOrEqual(250)
+      const pending = kv.lock("lock:wait", { ttl: "1m", wait: "5s" }).run(() => "after release")
+      setTimeout(() => { if (held?.acquired) void held.release() }, 150)
+      expect(await pending).toEqual([undefined, { acquired: true, value: "after release" }])
+      const [error] = await kv.lock("lock:wait", { ttl: "1m", wait: 5 as never }).run(() => "x")
+      expect(error?.code).toBe("KV_INVALID_WAIT")
     })
 
     it.runIf(capabilities.getAndDelete)("reads and deletes a key once", async () => {

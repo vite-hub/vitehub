@@ -9,7 +9,7 @@ import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
 import { fsLiteCapabilities } from "../capabilities.ts"
 import { normalizeKVOptions } from "../config.ts"
 import { kvDriverCapabilities } from "../driver-capabilities.ts"
-import { kvClearOptionsError, kvInvalidKeyError, kvKeyLimitCodes, kvListLimitInvalid, kvResult, kvSetCodes, kvSetTTL, listKVKeys } from "../errors.ts"
+import { kvClearOptionsError, kvIncrementOptions, kvInvalidKeyError, kvKeyLimitCodes, kvListLimitInvalid, kvResult, kvSetCodes, kvSetTTL, listKVKeys } from "../errors.ts"
 import type { Result } from "@vite-hub/runtime"
 import { getViteHubTestMode } from "@vite-hub/runtime/internal/test-mode"
 import type { KVCapabilities } from "../capabilities.ts"
@@ -199,12 +199,13 @@ export function createKVHandle(name: string, source: KVHandleSource): KVStorage 
     },
     async getMany(keys, options) { return keyed("getMany", keys, storage => storage.getMany(keys, options), kvKeyLimitCodes) },
     async has(key, options) { return keyed("has", [key], storage => storage.hasItem(key, options), kvKeyLimitCodes) },
-    async increment(key, ttl) {
+    async increment(key, options) {
       return atomic("increment", key, async (storage) => {
-        const seconds = ttlSeconds(ttl)
-        if (seconds === undefined) throw kvErrorDiagnostics.KV_INVALID_TTL()
-        return driverMethod(storage.incrementItem, "increment")(key, seconds)
-      }, ["KV_INVALID_TTL"])
+        const { by = 1, ttl } = kvIncrementOptions(options)
+        const seconds = ttl === undefined ? undefined : ttlSeconds(ttl)
+        if (ttl !== undefined && seconds === undefined) throw kvErrorDiagnostics.KV_INVALID_TTL()
+        return driverMethod(storage.incrementItem, "increment")(key, seconds, by)
+      }, ["KV_INVALID_OPTION", "KV_INVALID_TTL"])
     },
     lock(key, options) { return createKVLock(name, () => source.capabilities(name), () => source.storage(name), key, options) },
     async list(options = {}) {

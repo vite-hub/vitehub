@@ -60,7 +60,7 @@ describe("types", () => {
     expectTypeOf(kv.get<string>).returns.toEqualTypeOf<Promise<Result<string | null, "KV_INVALID_KEY" | "KV_KEY_TOO_LONG" | "KV_OPERATION_FAILED">>>()
     expectTypeOf(kv.getAndDelete<string>).returns.toEqualTypeOf<Promise<Result<string | null, "KV_INVALID_KEY" | "KV_OPERATION_FAILED" | "KV_OPERATION_UNSUPPORTED">>>()
     expectTypeOf(kv.has).returns.toEqualTypeOf<Promise<Result<boolean, "KV_INVALID_KEY" | "KV_KEY_TOO_LONG" | "KV_OPERATION_FAILED">>>()
-    expectTypeOf(kv.increment).returns.toEqualTypeOf<Promise<Result<number, "KV_INVALID_KEY" | "KV_INVALID_TTL" | "KV_OPERATION_FAILED" | "KV_OPERATION_UNSUPPORTED">>>()
+    expectTypeOf(kv.increment).returns.toEqualTypeOf<Promise<Result<number, "KV_INVALID_KEY" | "KV_INVALID_OPTION" | "KV_INVALID_TTL" | "KV_OPERATION_FAILED" | "KV_OPERATION_UNSUPPORTED">>>()
     // @ts-expect-error `keys()` is gone: `list({ prefix })` reads every key without a `limit`.
     void kv.keys
     expectTypeOf(kv.list).parameter(0).toEqualTypeOf<KVListOptions | undefined>()
@@ -92,9 +92,9 @@ describe("types", () => {
     const [listError] = await kv.list({ limit: 10 })
     if (listError) expectTypeOf(listError.code).toEqualTypeOf<"KV_INVALID_CURSOR" | "KV_INVALID_LIMIT" | "KV_OPERATION_FAILED">()
 
-    const [incrementError] = await kv.increment("attempts", 60)
+    const [incrementError] = await kv.increment("attempts", { ttl: "1m" })
     if (incrementError) {
-      expectTypeOf(incrementError.code).toEqualTypeOf<"KV_INVALID_KEY" | "KV_INVALID_TTL" | "KV_OPERATION_FAILED" | "KV_OPERATION_UNSUPPORTED">()
+      expectTypeOf(incrementError.code).toEqualTypeOf<"KV_INVALID_KEY" | "KV_INVALID_OPTION" | "KV_INVALID_TTL" | "KV_OPERATION_FAILED" | "KV_OPERATION_UNSUPPORTED">()
       // @ts-expect-error `increment()` never returns a cursor error.
       void (incrementError.code === "KV_INVALID_CURSOR")
     }
@@ -103,7 +103,7 @@ describe("types", () => {
   })
 
   it("types kv.lock() results and lists the drivers that support it", async () => {
-    const lock = kv.lock("cron:daily", { ttl: 30, wait: 5 })
+    const lock = kv.lock("cron:daily", { ttl: 30, wait: "5s" })
     expectTypeOf(lock.run(async () => 1)).toEqualTypeOf<Promise<Result<KVLockRunResult<number>, KVLockErrorCode>>>()
     expectTypeOf(lock.run(() => "done")).toEqualTypeOf<Promise<Result<KVLockRunResult<string>, KVLockErrorCode>>>()
     expectTypeOf(lock.acquire()).toEqualTypeOf<Promise<Result<KVLockAcquisition, KVLockErrorCode>>>()

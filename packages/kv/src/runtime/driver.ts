@@ -13,7 +13,7 @@ export type KVRuntimeDriver = Driver & Record<string, unknown> & {
   /** Deletes the key when it holds the serialized `expected` value. Resolves `true` when this call deleted it. */
   deleteIfEqualsItem?: (key: string, expected: string) => Promise<boolean>
   getAndDeleteItem?: (key: string) => Promise<string | null>
-  incrementItem?: (key: string, ttl: number) => Promise<number>
+  incrementItem?: (key: string, ttl: number | undefined, by?: number) => Promise<number>
   listKeys: (options: KVPageOptions) => Promise<KVListPage>
   /** Writes the serialized value only when the key is missing. Resolves `true` when this call wrote it. */
   setIfAbsentItem?: (key: string, value: string, ttl?: number) => Promise<boolean>
@@ -133,7 +133,7 @@ export function createLazyKVRuntimeDriver(config: ResolvedKVModuleOptions, loadD
     validateBatch: optionalMethods.has("validateBatch") ? async (items, removals, options) => (await resolve()).validateBatch!(items, removals, options) : undefined,
     deleteIfEqualsItem: optionalMethods.has("deleteIfEqualsItem") ? async (key, expected) => (await resolve()).deleteIfEqualsItem!(key, expected) : undefined,
     getAndDeleteItem: optionalMethods.has("getAndDeleteItem") ? async key => (await resolve()).getAndDeleteItem!(key) : undefined,
-    incrementItem: optionalMethods.has("incrementItem") ? async (key, ttl) => (await resolve()).incrementItem!(key, ttl) : undefined,
+    incrementItem: optionalMethods.has("incrementItem") ? async (key, ttl, by) => (await resolve()).incrementItem!(key, ttl, by) : undefined,
     setIfAbsentItem: optionalMethods.has("setIfAbsentItem") ? async (key, value, ttl) => (await resolve()).setIfAbsentItem!(key, value, ttl) : undefined,
   }
   return driver

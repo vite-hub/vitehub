@@ -262,7 +262,7 @@ describe("kv runtime", () => {
     const { kv } = await import("../src/runtime/storage.ts")
 
     expect(expectKVSuccess(await kv.getAndDelete<{ singleUse: boolean }>("verification"))).toEqual({ singleUse: true })
-    expect(expectKVSuccess(await kv.increment("attempts", 60))).toBe(2)
+    expect(expectKVSuccess(await kv.increment("attempts", { ttl: "1m" }))).toBe(2)
     expect(upstashGetdel).toHaveBeenCalledWith("verification")
     expect(upstashEval).toHaveBeenCalledWith("attempts", 60)
   })
@@ -310,7 +310,7 @@ describe("kv runtime", () => {
     upstashEval = vi.fn(async () => 1)
     const { kv } = await import("../src/runtime/storage.ts")
 
-    const [ttlError, count] = await kv.increment("attempts", 0)
+    const [ttlError, count] = await kv.increment("attempts", { ttl: "0s" })
     expect(count).toBeUndefined()
     expect(ttlError).toMatchObject({
       code: "KV_INVALID_TTL",
@@ -368,12 +368,11 @@ describe("kv runtime", () => {
     await expect(driver.getAndDeleteItem?.("verification")).resolves.toBe('"single-use"')
     await expect(driver.incrementItem?.("attempts", 60)).resolves.toBe(1)
     expect(upstashGetdel).toHaveBeenCalledWith("app:verification")
-    expect(upstashEval).toHaveBeenCalledWith(expect.stringContaining("redis.call('INCR'"), ["app:attempts"], ["60"])
+    expect(upstashEval).toHaveBeenCalledWith(expect.stringContaining("redis.call('INCRBY'"), ["app:attempts"], ["1", "60"])
     const script = String(upstashEval?.mock.calls[0]?.[0])
     expect(script).toContain("redis.call('EXISTS'")
-    expect(script).toContain("negative and '9007199254740992' or '9007199254740991'")
-    expect(script).toContain("local at_positive_boundary = not negative and digits == boundary")
-    expect(script.indexOf("if beyond or at_positive_boundary")).toBeLessThan(script.indexOf("redis.call('INCR'"))
+    expect(script).toContain("math.abs(number + step) > 9007199254740991")
+    expect(script.indexOf("math.abs(number + step)")).toBeLessThan(script.indexOf("redis.call('INCRBY'"))
     expect(script).toContain("if existed == 0")
     expect(script).toContain("redis.call('EXPIRE'")
     await expect(driver.incrementItem?.("attempts", 0)).rejects.toMatchObject({ code: "KV_INVALID_TTL" })
@@ -393,7 +392,7 @@ describe("kv runtime", () => {
     const { kv } = await import("../src/runtime/storage.ts")
 
     await kv.getAndDelete("token/path")
-    await kv.increment("attempt/path", 60)
+    await kv.increment("attempt/path", { ttl: "1m" })
     expect(upstashGetdel).toHaveBeenCalledWith("token:path")
     expect(upstashEval).toHaveBeenCalledWith("attempt:path", 60)
   })
@@ -405,8 +404,8 @@ describe("kv runtime", () => {
     const { kv } = await import("../src/runtime/storage.ts")
     const id = crypto.randomUUID()
 
-    expect(await kv.increment(`attempts:${id}`, 60)).toEqual([undefined, 1])
-    expect(await kv.increment(`attempts:${id}`, 60)).toEqual([undefined, 2])
+    expect(await kv.increment(`attempts:${id}`, { ttl: "1m" })).toEqual([undefined, 1])
+    expect(await kv.increment(`attempts:${id}`, { ttl: "1m" })).toEqual([undefined, 2])
     expectKVSuccess(await kv.set(`verification:${id}`, { user: "ada" }))
     expect(await kv.getAndDelete(`verification:${id}`)).toEqual([undefined, { user: "ada" }])
     expect(await kv.getAndDelete(`verification:${id}`)).toEqual([undefined, null])
@@ -547,7 +546,7 @@ describe("kv runtime", () => {
     for (const key of ["", ":", "/", "a/../b", "./a"]) {
       const [error] = await kv.set(key, "empty key")
       expect(error).toMatchObject({ code: "KV_INVALID_KEY", message: expect.stringContaining(JSON.stringify(key)), fix: expect.stringContaining("users:alice") })
-      for (const [keyError] of [await kv.get(key), await kv.has(key), await kv.delete(key), await kv.getMany(["ok", key]), await kv.setMany([{ key, value: 1 }]), await kv.setIfAbsent(key, 1), await kv.increment(key, 60), await kv.getAndDelete(key), await kv.deleteIfEquals(key, 1), await kv.lock(key, { ttl: 60 }).acquire()]) {
+      for (const [keyError] of [await kv.get(key), await kv.has(key), await kv.delete(key), await kv.getMany(["ok", key]), await kv.setMany([{ key, value: 1 }]), await kv.setIfAbsent(key, 1), await kv.increment(key, { ttl: "1m" }), await kv.getAndDelete(key), await kv.deleteIfEquals(key, 1), await kv.lock(key, { ttl: 60 }).acquire()]) {
         expect(keyError).toMatchObject({ code: "KV_INVALID_KEY" })
       }
     }

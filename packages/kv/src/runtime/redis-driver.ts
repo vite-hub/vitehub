@@ -102,7 +102,7 @@ export default function createRedisKVDriver(options: ResolvedRedisKVStoreConfig)
       return result === "OK"
     },
     getAndDeleteItem: async key => await client.getdel(prefixed(key)),
-    incrementItem: async (key, ttl) => redisIncrementResult(await client.eval(redisIncrementScript, 1, prefixed(key), redisTTLSeconds(ttl))),
+    incrementItem: async (key, ttl, by = 1) => redisIncrementResult(await client.eval(redisIncrementScript, 1, prefixed(key), String(by), ttl === undefined ? "" : String(redisTTLSeconds(ttl)))),
     deleteIfEqualsItem: async (key, expected) => Number(await client.eval(redisDeleteIfEqualsScript, 1, prefixed(key), expected)) === 1,
     listKeys,
     async dispose() {

@@ -34,8 +34,10 @@ export const kvErrorDiagnostics = /*#__PURE__*/ defineErrors({
       fix: "Pass a positive integer, for example `kv.list({ limit: 100 })`.",
     },
     KV_INVALID_OPTION: {
-      why: ({ operation, option }: { operation: "set" | "setIfAbsent" | "setMany", option: string }) => `kv.${operation}() does not accept the option \`${option}\`. It accepts only \`ttl\`.`,
-      fix: "Pass `{ ttl: seconds }` to expire the value, or no options to keep it. KV has no Cloudflare `expirationTtl`, `expiration`, or `metadata` option.",
+      why: ({ operation, option }: { operation: "increment" | "set" | "setIfAbsent" | "setMany", option: string }) => operation === "increment"
+        ? `kv.increment() does not accept ${option === "by" ? "this value for `by`" : `\`${option}\``}. It accepts \`{ by, ttl }\`, and \`by\` is a safe integer.`
+        : `kv.${operation}() does not accept the option \`${option}\`. It accepts only \`ttl\`.`,
+      fix: "For a set, pass `{ ttl: \"1h\" }` to expire the value, or no options to keep it. For `kv.increment()`, pass `{ by: 5, ttl: \"1m\" }`: the old second argument `kv.increment(key, 60)` is now `kv.increment(key, { ttl: \"1m\" })`.",
     },
     KV_INVALID_TTL: {
       why: "`ttl` must be a positive number of seconds within the safe integer range, or a duration such as `\"1h\"`.",
@@ -48,8 +50,8 @@ export const kvErrorDiagnostics = /*#__PURE__*/ defineErrors({
       fix: "Pass a string, a number, a boolean, `null`, an array, a plain object, or an object with `toJSON()` to `kv.setIfAbsent()` or `kv.deleteIfEquals()`. Use `kv.delete()` to remove a key.",
     },
     KV_INVALID_WAIT: {
-      why: "`wait` must be zero or a positive number of seconds.",
-      fix: "Pass the wait in seconds, for example `kv.lock('jobs:report', { ttl: 60, wait: 5 })`, or omit `wait` to return at once.",
+      why: "`wait` must be a duration such as `\"5s\"`. A number is not a duration.",
+      fix: "Pass the wait as a duration, for example `kv.lock('jobs:report', { ttl: \"1m\", wait: \"5s\" })`, or omit `wait` to return at once.",
     },
     KV_KEY_TOO_LONG: {
       why: ({ bytes, limit }: { bytes: number, limit: number }) => `The key is ${bytes} bytes in UTF-8. Cloudflare KV accepts keys of at most ${limit} bytes.`,

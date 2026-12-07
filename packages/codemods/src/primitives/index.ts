@@ -133,7 +133,8 @@ export function planRenames(file: string, code: string, rows: readonly RenameRow
           : undefined
         const value = target?.type === "ObjectProperty" ? target.value : argument
         if (value?.type !== "NumericLiteral") continue
-        output.overwrite(start(value), end(value), quoteString(durationText(value.value, row.unit), style))
+        const text = quoteString(durationText(value.value, row.unit), style)
+        output.overwrite(start(value), end(value), row.wrap ? `{ ${row.wrap}: ${text} }` : text)
         changed = true
         continue
       }

@@ -18,7 +18,7 @@ export interface RuntimeStorage {
   getKeys(base?: string, options?: unknown): Promise<string[]>
   // doctor-disable-next-line typescript/evidence/no-caller-chosen-result-type -- This mirrors the KV caller-typed read contract.
   getMany<T = unknown>(keys: readonly string[], options?: unknown): Promise<(T | null)[]>
-  incrementItem?(key: string, ttl: number): Promise<number>
+  incrementItem?(key: string, ttl: number | undefined, by?: number): Promise<number>
   listKeys(options: KVPageOptions): Promise<KVListPage>
   hasItem(key: string, options?: unknown): Promise<boolean>
   removeItem(key: string, options?: unknown): Promise<void>
@@ -102,7 +102,7 @@ export function createHostedKVStorage(config: false | ResolvedKVModuleOptions | 
       // SAFETY: kv.getAndDelete() types a `type: "text"` read as string; otherwise destr mirrors the caller-typed storage.getItem read.
       return (options?.type === "text" ? value : deserializeValue(value)) as T | null
     }),
-    incrementItem: incrementItem && ((key, ttl) => incrementItem(normalizeKey(key), ttl)),
+    incrementItem: incrementItem && ((key, ttl, by) => incrementItem(normalizeKey(key), ttl, by)),
     setIfAbsentItem: setIfAbsentItem && (async (key, value, ttl) => setIfAbsentItem(normalizeKey(key), serializeValue(value), ttl)),
     deleteIfEqualsItem: deleteIfEqualsItem && (async (key, expected) => deleteIfEqualsItem(normalizeKey(key), serializeValue(expected, "deleteIfEquals"))),
   }

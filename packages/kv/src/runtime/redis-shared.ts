@@ -4,19 +4,19 @@ import { kvErrorDiagnostics } from "../error-diagnostics.ts"
 export const redisIncrementScript = `
 local existed = redis.call('EXISTS', KEYS[1])
 local current = redis.call('GET', KEYS[1])
+local step = tonumber(ARGV[1])
 if current then
-  local negative = string.sub(current, 1, 1) == '-'
-  local digits = negative and string.sub(current, 2) or current
-  local boundary = negative and '9007199254740992' or '9007199254740991'
-  local beyond = #digits > #boundary or (#digits == #boundary and digits > boundary)
-  local at_positive_boundary = not negative and digits == boundary
-  if beyond or at_positive_boundary then
+  local number = tonumber(current)
+  if not number or number ~= math.floor(number) then
+    return redis.error_reply('Atomic KV increment needs a stored integer.')
+  end
+  if math.abs(number + step) > 9007199254740991 then
     return redis.error_reply('Atomic KV increment exceeds the JavaScript safe integer range.')
   end
 end
-local value = redis.call('INCR', KEYS[1])
-if existed == 0 then
-  redis.call('EXPIRE', KEYS[1], ARGV[1])
+local value = redis.call('INCRBY', KEYS[1], ARGV[1])
+if existed == 0 and ARGV[2] ~= '' then
+  redis.call('EXPIRE', KEYS[1], ARGV[2])
 end
 return value
 `

@@ -12,6 +12,7 @@ export type {
   KVErrorCode,
   KVGetOptions,
   KVGetType,
+  KVIncrementOptions,
   KVGetTypeMap,
   KVListOptions,
   KVListPage,

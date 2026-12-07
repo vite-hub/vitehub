@@ -1,6 +1,7 @@
 import { invariant } from "@vite-hub/internal/invariant"
 import { logFailure } from "@vite-hub/internal/runtime/request-log"
-import type { Result } from "@vite-hub/runtime"
+import { parseDuration } from "@vite-hub/runtime"
+import type { Duration, Result } from "@vite-hub/runtime"
 import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
 
 import type { KVCapabilities } from "../capabilities.ts"
@@ -14,6 +15,16 @@ import { ttlSeconds } from "./ttl.ts"
 const firstRetryMs = 25
 const maxRetryMs = 500
 
+function waitSeconds(wait: Duration | undefined): number | undefined {
+  if (wait === undefined) return 0
+  try {
+    return parseDuration(wait, "wait") / 1000
+  }
+  catch {
+    return undefined
+  }
+}
+
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 
 /**
@@ -23,11 +34,11 @@ const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 export function createKVLock(store: string, readCapabilities: () => KVCapabilities, resolveStorage: () => Promise<RuntimeStorage>, key: string, options: KVLockOptions): KVLock {
   async function acquire(): Promise<Result<KVLockAcquisition, KVLockErrorCode>> {
     const ttl = ttlSeconds(options.ttl)
-    const wait = options.wait ?? 0
+    const wait = waitSeconds(options.wait)
     const keyError = kvInvalidKeyError([key])
     if (keyError) return [keyError, undefined]
     if (ttl === undefined) return [kvErrorDiagnostics.KV_INVALID_TTL(), undefined]
-    if (!Number.isFinite(wait) || wait < 0) return [kvErrorDiagnostics.KV_INVALID_WAIT(), undefined]
+    if (wait === undefined) return [kvErrorDiagnostics.KV_INVALID_WAIT(), undefined]
     const storage = await resolveStorage()
     const capabilities = readCapabilities()
     if (!capabilities.lock) return [unsupportedOperation("KV", capabilities, "lock"), undefined]

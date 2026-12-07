@@ -8,7 +8,7 @@ import type { OperationUnsupportedData } from "@vite-hub/runtime/capabilities"
 import type { KVCapabilities } from "./capabilities.ts"
 import { kvDriverCapabilities } from "./driver-capabilities.ts"
 
-import type { KVDriver, KVErrorCode, KVListOptions, KVListPage, KVOperation, KVPageOptions, KVSetOptions } from "./types.ts"
+import type { KVDriver, KVErrorCode, KVIncrementOptions, KVListOptions, KVListPage, KVOperation, KVPageOptions, KVSetOptions } from "./types.ts"
 import { kvConfigErrorCodes, kvErrorDiagnostics } from "./error-diagnostics.ts"
 import { ttlSeconds } from "./runtime/ttl.ts"
 
@@ -119,4 +119,20 @@ export function kvSetTTL(operation: "set" | "setIfAbsent" | "setMany", options: 
   const ttl = ttlSeconds(options.ttl)
   if (ttl === undefined) throw kvErrorDiagnostics.KV_INVALID_TTL()
   return ttl
+}
+
+/**
+ * The options of `increment()` with `by` checked. Throws `KV_INVALID_OPTION` for any option other than `by` and `ttl`,
+ * and for a `by` that is not a safe integer. A number in place of the options is the old `ttl` argument.
+ */
+export function kvIncrementOptions(options: KVIncrementOptions | undefined): KVIncrementOptions {
+  if (options === undefined) return {}
+  if (typeof options !== "object" || options === null || Array.isArray(options)) {
+    throw kvErrorDiagnostics.KV_INVALID_OPTION({ operation: "increment", option: typeof options === "number" ? "ttl as a second argument" : typeof options })
+  }
+  for (const option of Object.keys(options)) {
+    if (option !== "by" && option !== "ttl") throw kvErrorDiagnostics.KV_INVALID_OPTION({ operation: "increment", option })
+  }
+  if (options.by !== undefined && !Number.isSafeInteger(options.by)) throw kvErrorDiagnostics.KV_INVALID_OPTION({ operation: "increment", option: "by" })
+  return options
 }

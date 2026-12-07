@@ -46,7 +46,7 @@ describe("database driver on a D1 binding", () => {
   })
 
   it("runs increment, getAndDelete, deleteIfEquals, and lock", async () => {
-    const counts = await Promise.all([kv.increment("hits", 60), kv.increment("hits", 60)])
+    const counts = await Promise.all([kv.increment("hits", { ttl: "1m" }), kv.increment("hits", { ttl: "1m" })])
     expect(counts.map(([, count]) => count).sort()).toEqual([1, 2])
     await kv.set("ticket", "t-1")
     expect(await kv.getAndDelete("ticket")).toEqual([undefined, "t-1"])

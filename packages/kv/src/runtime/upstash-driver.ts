@@ -50,7 +50,7 @@ export default function createUpstashKVDriver(options: ResolvedUpstashKVStoreCon
     for (const batch of chunks(keys, keyBatchSize)) await (await client()).del(...batch)
   }
   driver.getAndDeleteItem = async key => (await client()).getdel(prefixed(key))
-  driver.incrementItem = async (key, ttl) => redisIncrementResult(await (await client()).eval(redisIncrementScript, [prefixed(key)], [String(redisTTLSeconds(ttl))]))
+  driver.incrementItem = async (key, ttl, by = 1) => redisIncrementResult(await (await client()).eval(redisIncrementScript, [prefixed(key)], [String(by), ttl === undefined ? "" : String(redisTTLSeconds(ttl))]))
   driver.deleteIfEqualsItem = async (key, expected) => Number(await (await client()).eval(redisDeleteIfEqualsScript, [prefixed(key)], [expected])) === 1
   driver.setIfAbsentItem = async (key, value, ttl) => {
     const setOptions = ttl === undefined ? { nx: true as const } : { ex: redisTTLSeconds(ttl), nx: true as const }
