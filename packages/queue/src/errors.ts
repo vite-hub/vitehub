@@ -6,7 +6,7 @@ import { queueErrorDiagnostics, type QueueProviderOperation } from "./error-diag
 
 export type { QueueProviderOperation }
 
-export const cloudflareUnsupportedEnqueueOptions = ["idempotencyKey", "region", "retention", "transaction"] as const
+export const cloudflareUnsupportedEnqueueOptions = ["region", "retention", "transaction"] as const
 export const netlifyUnsupportedEnqueueOptions = ["contentType", "idempotencyKey", "region", "retention", "transaction"] as const
 export const localUnsupportedEnqueueOptions = ["contentType", "region", "retention", "transaction"] as const
 export const postgresUnsupportedEnqueueOptions = ["contentType", "region", "retention"] as const
@@ -27,11 +27,22 @@ export function queueRemovedOptionsError(provider: QueueDriver, options?: object
   if (removed.length) return queueErrorDiagnostics.QUEUE_UNSUPPORTED_OPTION({ options: formatQueueOptionNames(removed), provider })
 }
 
-export function queueBatchOptionsError(provider: QueueDriver, options: { transaction?: unknown } | undefined, items: readonly { transaction?: unknown }[]): ResultError<"QUEUE_UNSUPPORTED_OPTION"> | undefined {
+type BatchOptions = { idempotencyKey?: unknown, transaction?: unknown }
+
+export function queueBatchOptionsError(provider: QueueDriver, options: BatchOptions | undefined, items: readonly BatchOptions[]): ResultError<"QUEUE_UNSUPPORTED_OPTION"> | undefined {
   const removed = queueRemovedOptionsError(provider, options, items)
   if (removed) return removed
   if (options?.transaction !== undefined || items.some(item => item.transaction !== undefined)) {
     return queueErrorDiagnostics.QUEUE_UNSUPPORTED_OPTION({ options: "`transaction`", provider })
+  }
+  if (provider === "cloudflare" && (options?.idempotencyKey !== undefined || items.some(item => item.idempotencyKey !== undefined))) {
+    return queueErrorDiagnostics.QUEUE_UNSUPPORTED_OPTION({ options: "`idempotencyKey`", provider })
+  }
+}
+
+export function queueIdempotencyPrerequisiteError(options: QueueEnqueueOptions, provider: QueueDriver, hasDefaultDatabase = false) {
+  if (provider === "cloudflare" && !hasDefaultDatabase && options.idempotencyKey !== undefined) {
+    return queueErrorDiagnostics.QUEUE_IDEMPOTENCY_NEEDS_DATABASE()
   }
 }
 
