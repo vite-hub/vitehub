@@ -1,5 +1,5 @@
 import { getActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
-import { defineDriverCapabilities } from "@vite-hub/runtime/capabilities"
+import { defineDriverCapabilities, unsupportedOperation } from "@vite-hub/runtime/capabilities"
 
 import {
   cloudflareCapabilities,
@@ -81,9 +81,9 @@ function runtimeOf(driver: Exclude<SandboxDriver, SandboxRuntime>, settings: San
   return driver
 }
 
-function customRuntime(runtime: SandboxRuntime, settings: SandboxSettings = {}): SandboxRuntime {
+function customRuntime(runtime: SandboxRuntime, capabilities: SandboxCapabilities, settings: SandboxSettings = {}): SandboxRuntime {
   const named = sandboxSettingNames.filter(name => settings[name] !== undefined)
-  if (named.length) throw new TypeError(`The custom Sandbox runtime "${runtime.name}" takes ${named.join(", ")} in its own options, not in useSandbox().`)
+  if (named.length) throw unsupportedOperation("SANDBOX", capabilities, named[0] === "cpu" || named[0] === "memory" ? "resources" : named[0], `The custom Sandbox runtime "${runtime.name}" takes ${named.join(", ")} in its own options, not in useSandbox().`)
   return runtime
 }
 
@@ -92,7 +92,8 @@ export function resolveSandboxDriver(driver: SandboxDriver | undefined): Sandbox
   const selected = driver ?? getSandboxDriver() ?? detectDriver()
   if (selected === undefined) throw sandboxErrors.SANDBOX_DRIVER_MISSING()
   if (typeof selected === "object" && !("kind" in selected)) {
-    return { name: selected.name, capabilities: selected.capabilities ?? undeclaredCapabilities(selected.name), runtime: settings => customRuntime(selected, settings) }
+    const capabilities = selected.capabilities ?? undeclaredCapabilities(selected.name)
+    return { name: selected.name, capabilities, runtime: settings => customRuntime(selected, capabilities, settings) }
   }
   const name = typeof selected === "string" ? selected : selected.kind
   return { name, capabilities: builtInCapabilities[name], runtime: (settings = {}) => runtimeOf(selected, settings) }

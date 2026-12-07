@@ -1,3 +1,5 @@
+import { sandboxErrorDiagnostics } from "../error-diagnostics.ts"
+
 import type { SandboxProcess, SandboxSession } from "../index.ts"
 
 type Spawn = NonNullable<SandboxSession["spawn"]>
@@ -35,7 +37,7 @@ export async function writeFileStream(spawn: Spawn, path: string, source: Readab
   const stdout = new Response(process.stdout).arrayBuffer()
   if (!process.stdin) {
     await process.kill()
-    throw new Error("The Sandbox process has no stdin.")
+    throw sandboxErrorDiagnostics.SANDBOX_EXEC_STDIN_UNSUPPORTED()
   }
   await source.pipeThrough(base64Encoder()).pipeThrough(new TextEncoderStream()).pipeTo(process.stdin)
   await stdout

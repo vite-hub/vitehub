@@ -214,7 +214,7 @@ async function brokerCredentials(
     env[name] = placeholder;
     for (const host of credential.hosts) {
       const domain = credentialHost(host, name);
-      allow[domain] = [...credentialRules(placeholder, value), ...(allow[domain] ?? [])];
+      allow[domain] = [...credentialRules(placeholder, value), ...(Object.hasOwn(allow, domain) ? allow[domain]! : [])];
     }
   }
   return { allow, ...(subnets ? { subnets } : {}) };
