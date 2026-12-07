@@ -28,16 +28,16 @@ afterEach(() => {
 })
 
 describe("Browser Run actions", () => {
-  it.each(["local", "cdp"])("refuses Markdown on the %s driver with its capabilities", async (driver) => {
+  it.each(["local", "cdp"])("refuses json on the %s driver with its capabilities", async (driver) => {
     runtimeConfig.driver = driver
-    const [error, markdown] = await runBrowserContent("https://example.com", { format: "markdown" })
-    expect(markdown).toBeUndefined()
+    const [error, data] = await useBrowser().json({ prompt: "Read the title", url: "https://example.com" })
+    expect(data).toBeUndefined()
     expect(error).toMatchObject({
       code: "BROWSER_OPERATION_UNSUPPORTED",
       data: { driver, operation: "actions", reason: expect.stringContaining("Browser Run") },
       status: 501,
     })
-    expect(useBrowser().capabilities).toMatchObject({ actions: ["content"] })
+    expect(useBrowser().capabilities?.actions).toEqual(["accessibilityTree", "content", "links", "markdown", "pdf", "scrape", "screenshot", "snapshot"])
   })
 
   it("reports the CDP capabilities when BROWSER_CDP_URL replaces the local driver", () => {
@@ -51,7 +51,7 @@ describe("Browser Run actions", () => {
     expect(useBrowser().capabilities).toMatchObject({ actions: expect.arrayContaining(["markdown", "pdf"]), liveHandoff: true })
   })
 
-  it.each(["waitForSelector", "authenticate", "rejectRequestPattern"])("rejects the non-portable %s option rather than ignoring it", async (key) => {
+  it.each(["authenticate", "rejectRequestPattern", "gotoOptions"])("rejects the non-portable %s option rather than ignoring it", async (key) => {
     runtimeConfig.driver = "local"
     const [error] = await runBrowserContent({ url: "https://example.com", [key]: {} })
     expect(error).toMatchObject({ code: "BROWSER_CONTENT_FAILED", cause: { code: "BROWSER_QUICK_ACTION_REQUIRES_BROWSER_RUN", details: { fix: expect.any(String) } } })
@@ -62,7 +62,7 @@ describe("Browser Run actions", () => {
     runtimeConfig.driver = "cdp"
     const [screenshotError, screenshot] = await useBrowser().screenshot("https://example.com")
     expect(screenshot).toBeUndefined()
-    expect(screenshotError).toMatchObject({ code: "BROWSER_OPERATION_UNSUPPORTED", data: { driver: "cdp", operation: "actions" } })
+    expect(screenshotError).toMatchObject({ code: "BROWSER_CONTENT_FAILED", cause: { code: "BROWSER_CDP_URL_REQUIRED" } })
     const [contentError] = await useBrowser().content("https://example.com")
     expect(contentError).toMatchObject({ code: "BROWSER_CONTENT_FAILED", cause: { code: "BROWSER_CDP_URL_REQUIRED", details: { fix: expect.stringContaining("BROWSER_CDP_URL") } } })
     const [error] = await runBrowserContent("https://example.com")

@@ -54,6 +54,7 @@ export type {
   CreateBrowserOptions,
 } from "./types.ts"
 export type {
+  BrowserAccessibilityNode,
   BrowserAction,
   BrowserActionInput,
   BrowserContentOptions,
@@ -68,6 +69,8 @@ export type {
   BrowserLocatorWaitOptions,
   BrowserPage,
   BrowserPageGotoOptions,
+  BrowserScrapeResult,
+  BrowserSnapshot,
   BrowserPageOptions,
   BrowserPageSession,
   BrowserHandle,
