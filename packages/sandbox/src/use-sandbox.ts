@@ -14,7 +14,7 @@ import type { Sandbox, SandboxDefinition, SandboxPlan, SandboxProcess, SandboxRu
 import type { ContainerSandboxOptions } from "./internal/container.ts"
 import type { CrabboxOptions } from "./internal/crabbox.ts"
 import type { TrustedHostOptions } from "./internal/trusted-host.ts"
-import type { SandboxSettings } from "./internal/network-policy.ts"
+import type { SandboxNetworkPolicy, SandboxSettings } from "./internal/network-policy.ts"
 import type { CloudflareSandboxOptions } from "./cloudflare.ts"
 import type { VercelSandboxOptions, VercelSandboxSource } from "./vercel.ts"
 import type { Result, ResultError } from "@vite-hub/runtime"
@@ -73,6 +73,15 @@ export interface SandboxCommandOptions extends Omit<CommandOptions, "stdin"> {
 /** The options of `spawn()`. `stdin: true` keeps the input of the process open as `process.stdin`. */
 export interface SandboxProcessOptions extends Omit<CommandOptions, "stdin"> {
   stdin?: boolean
+  /** Runs the process in a terminal. Needs `capabilities.pty`. */
+  pty?: boolean
+}
+
+/** What `status()` reports. `state` is `"pending"` before the first operation opens the Sandbox. */
+export interface SandboxStatus {
+  readonly id: string | undefined
+  readonly driver: string
+  readonly state: "pending" | "running" | "stopped"
 }
 
 type SandboxResult<T> = Promise<Result<T, SandboxErrorCode>>
@@ -88,6 +97,14 @@ export interface SandboxHandle {
   spawn: (command: string, args?: readonly string[], options?: SandboxProcessOptions) => SandboxResult<SandboxProcess>
   /** A URL that reaches `port` of the Sandbox. */
   expose: (port: number, options?: { protocol?: "http" | "https" | "ws" }) => SandboxResult<URL>
+  /** Sends `request` to `port` of the Sandbox. Only the path and the query of `request.url` are used. Needs `capabilities.fetch`. */
+  fetch: (port: number, request: Request) => SandboxResult<Response>
+  /** Reports the state of the session without opening it. Needs `capabilities.status`. */
+  status: () => SandboxResult<SandboxStatus>
+  /** Adds time before the Sandbox stops, such as `"10m"`. Needs `capabilities.extend`. */
+  extend: (duration: Duration) => SandboxResult<void>
+  /** Changes the network of the open Sandbox. Takes the same forms as the `networkPolicy` option. Needs `capabilities.networkPolicyUpdate`. */
+  setNetworkPolicy: (policy: SandboxNetworkPolicy) => SandboxResult<void>
   /** What the driver prepares for this Sandbox: the runtime, the workspace path, the Home state and the toolchain. */
   plan: () => SandboxResult<SandboxPlan>
   /**
@@ -259,6 +276,19 @@ export function useSandbox(id?: string, options: UseSandboxOptions<unknown> = {}
     }),
   }
 
+  async function expose(port: number, options: { protocol?: "http" | "https" | "ws" } = {}): SandboxResult<URL> {
+    if (!capabilities.ports) return unsupported("ports")
+    const [error, open] = await session()
+    if (error) return [error, undefined]
+    if (!open.ports) return unsupported("ports", `The ${name} session declares no port. On Vercel, pass \`ports\` in the driver options.`)
+    try {
+      return [undefined, await open.ports.expose(port, options)]
+    }
+    catch (cause) {
+      return [sandboxErrors.SANDBOX_PORT_FAILED({ cause, port }), undefined]
+    }
+  }
+
   const timeoutOf = (timeout: Duration | undefined) => timeout === undefined ? {} : { timeout: parseDuration(timeout, "timeout") }
 
   return Object.freeze({
@@ -281,6 +311,7 @@ export function useSandbox(id?: string, options: UseSandboxOptions<unknown> = {}
     },
     async spawn(command: string, args: readonly string[] = [], options: SandboxProcessOptions = {}): SandboxResult<SandboxProcess> {
       if (!capabilities.spawn) return unsupported("spawn")
+      if (options.pty) return unsupported("pty")
       const [error, open] = await session()
       if (error) return [error, undefined]
       if (!open.spawn) return unsupported("spawn", `The ${name} session cannot start long-running processes.`)
@@ -292,16 +323,48 @@ export function useSandbox(id?: string, options: UseSandboxOptions<unknown> = {}
         return [sandboxErrors.SANDBOX_PROCESS_FAILED({ cause, command }), undefined]
       }
     },
-    async expose(port: number, options: { protocol?: "http" | "https" | "ws" } = {}): SandboxResult<URL> {
-      if (!capabilities.ports) return unsupported("ports")
-      const [error, open] = await session()
+    expose,
+    async fetch(port: number, request: Request): SandboxResult<Response> {
+      if (!capabilities.fetch) return unsupported("fetch")
+      const [error, url] = await expose(port)
       if (error) return [error, undefined]
-      if (!open.ports) return unsupported("ports", `The ${name} session declares no port. On Vercel, pass \`ports\` in the driver options.`)
+      const source = new URL(request.url)
       try {
-        return [undefined, await open.ports.expose(port, options)]
+        return [undefined, await fetch(new Request(new URL(`${source.pathname}${source.search}`, url), request))]
       }
       catch (cause) {
         return [sandboxErrors.SANDBOX_PORT_FAILED({ cause, port }), undefined]
+      }
+    },
+    async status(): SandboxResult<SandboxStatus> {
+      if (!capabilities.status) return unsupported("status")
+      return [undefined, { driver: name, id, state: closed ? "stopped" : opening ? "running" : "pending" }]
+    },
+    async extend(duration: Duration): SandboxResult<void> {
+      if (!capabilities.extend) return unsupported("extend")
+      const milliseconds = parseDuration(duration, "duration")
+      const [error, open] = await session()
+      if (error) return [error, undefined]
+      if (!open.extend) return unsupported("extend", `The ${name} session has no time limit to extend.`)
+      try {
+        await open.extend(milliseconds)
+        return [undefined, undefined]
+      }
+      catch (cause) {
+        return [sandboxErrors.SANDBOX_OPERATION_FAILED({ cause, operation: "extend" }), undefined]
+      }
+    },
+    async setNetworkPolicy(policy: SandboxNetworkPolicy): SandboxResult<void> {
+      if (!capabilities.networkPolicyUpdate) return unsupported("networkPolicyUpdate")
+      const [error, open] = await session()
+      if (error) return [error, undefined]
+      if (!open.setNetworkPolicy) return unsupported("networkPolicyUpdate", `The ${name} session fixes its network when it opens.`)
+      try {
+        await open.setNetworkPolicy(policy)
+        return [undefined, undefined]
+      }
+      catch (cause) {
+        return [sandboxErrors.SANDBOX_OPERATION_FAILED({ cause, operation: "setNetworkPolicy" }), undefined]
       }
     },
     async plan(): SandboxResult<SandboxPlan> {

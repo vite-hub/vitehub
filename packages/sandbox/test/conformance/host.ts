@@ -9,5 +9,7 @@ export interface SandboxConformanceHost {
   driver: () => SandboxDriver
   options?: () => Omit<UseSandboxOptions, "driver">
   teardown: () => Promise<void>
+  extended?: () => readonly number[]
+  networkPolicies?: () => readonly unknown[]
   credentialRequest?: (host: string, headers: Record<string, string>) => Promise<Record<string, string>>
 }

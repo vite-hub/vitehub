@@ -23,6 +23,16 @@ export type SandboxCapabilities = {
   readonly networkPolicy: boolean
   /** `credentials` adds secrets to outbound requests, so the Sandbox never holds the secret. */
   readonly credentials: boolean
+  /** `fetch(port, request)` sends a request to a port of the Sandbox. */
+  readonly fetch: boolean
+  /** `status()` reports the state of the Sandbox. */
+  readonly status: boolean
+  /** `extend(duration)` adds time before the Sandbox stops. */
+  readonly extend: boolean
+  /** `setNetworkPolicy(policy)` changes the network of a running Sandbox. */
+  readonly networkPolicyUpdate: boolean
+  /** `spawn(command, args, { pty: true })` runs the process in a terminal. */
+  readonly pty: boolean
 }
 
 const remoteHome = "The Sandbox runs on another machine and starts with no files of the host."
@@ -37,10 +47,18 @@ export const trustedHostCapabilities: SandboxCapabilities = defineDriverCapabili
   resources: false,
   networkPolicy: false,
   credentials: false,
+  fetch: true,
+  status: true,
+  extend: false,
+  networkPolicyUpdate: false,
+  pty: false,
 }, {
   resources: "Commands run as processes of the host and use all of its CPU and memory.",
   networkPolicy: "Commands run as processes of the host and share its network.",
   credentials: "Commands run as processes of the host, so there is no edge where a secret can be added.",
+  extend: "A trusted-host session has no time limit, so there is nothing to extend.",
+  networkPolicyUpdate: "Commands run as processes of the host and share its network, so there is no policy to change.",
+  pty: "Node.js has no built-in pseudo terminal, and ViteHub adds no native module.",
 })
 
 export const containerCapabilities: SandboxCapabilities = defineDriverCapabilities("container", {
@@ -53,10 +71,19 @@ export const containerCapabilities: SandboxCapabilities = defineDriverCapabiliti
   resources: true,
   networkPolicy: true,
   credentials: true,
+  fetch: false,
+  status: true,
+  extend: false,
+  networkPolicyUpdate: false,
+  pty: false,
 }, {
   ports: "The container driver publishes no port of the container.",
   hostCwd: "The container has its own file system. Import a Workspace into it.",
   homeState: "The container is removed when the session closes, and its Home folder goes with it.",
+  fetch: "The container driver publishes no port of the container.",
+  extend: "A container has no time limit. It runs until the session closes.",
+  networkPolicyUpdate: "The broker container reads the policy when the Sandbox opens. Open a new Sandbox to change it.",
+  pty: "ViteHub runs each command in the container without a terminal.",
 })
 
 export const cloudflareCapabilities: SandboxCapabilities = defineDriverCapabilities("cloudflare", {
@@ -69,12 +96,21 @@ export const cloudflareCapabilities: SandboxCapabilities = defineDriverCapabilit
   resources: false,
   networkPolicy: true,
   credentials: false,
+  fetch: false,
+  status: true,
+  extend: false,
+  networkPolicyUpdate: false,
+  pty: false,
 }, {
   resources: "The `instance_type` of the `containers` entry in the Wrangler config sets the size of a Cloudflare Container.",
   ports: "The Cloudflare Durable Object of ViteHub exposes no port of the Container.",
   hostCwd: remoteHome,
   homeState: "A new Cloudflare Container starts with no files, so Home folders are not kept.",
   credentials: "Cloudflare Sandbox has no hook that adds a header to outbound requests.",
+  fetch: "The Cloudflare Durable Object of ViteHub exposes no port of the Container.",
+  extend: "The Durable Object sets `sleepAfter` when it configures the Container, and has no call that changes it later.",
+  networkPolicyUpdate: "A new networkPolicy destroys the Container and its files, so it cannot change on a running Sandbox.",
+  pty: "The Durable Object of ViteHub runs each command without a terminal.",
 })
 
 export const vercelCapabilities: SandboxCapabilities = defineDriverCapabilities("vercel", {
@@ -87,9 +123,15 @@ export const vercelCapabilities: SandboxCapabilities = defineDriverCapabilities(
   resources: true,
   networkPolicy: true,
   credentials: true,
+  fetch: true,
+  status: true,
+  extend: true,
+  networkPolicyUpdate: true,
+  pty: false,
 }, {
   hostCwd: remoteHome,
   homeState: "A new Vercel Sandbox starts with no files, so Home folders are not kept.",
+  pty: "Vercel opens a terminal through a WebSocket URL and a token. ViteHub has no bridge from it to a process yet.",
 })
 
 export const crabboxCapabilities: SandboxCapabilities = defineDriverCapabilities("crabbox", {
@@ -102,9 +144,17 @@ export const crabboxCapabilities: SandboxCapabilities = defineDriverCapabilities
   resources: false,
   networkPolicy: false,
   credentials: false,
+  fetch: true,
+  status: true,
+  extend: false,
+  networkPolicyUpdate: false,
+  pty: false,
 }, {
   resources: "Crabbox runs on a machine that you own, with the CPU and memory of that machine.",
   execStdin: "Crabbox runs each command over SSH with a closed input.",
   networkPolicy: "Crabbox runs on a machine that you own, with the network of that machine.",
   credentials: "Crabbox runs on a machine that you own, so there is no edge where a secret can be added.",
+  extend: "ViteHub does not change the lease time of a Crabbox machine.",
+  networkPolicyUpdate: "Crabbox runs on a machine that you own, with the network of that machine.",
+  pty: "Crabbox runs each command over SSH without a terminal.",
 })

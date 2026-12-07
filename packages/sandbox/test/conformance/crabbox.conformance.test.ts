@@ -42,7 +42,7 @@ defineSandboxConformance({
   name: "crabbox",
   column: "Crabbox",
   capabilities,
-  port: 8080,
+  port: 38417,
   async setup() {
     root = await mkdtemp(join(tmpdir(), "vitehub-sandbox-conformance-"))
     await mkdir(join(root, "bin"))

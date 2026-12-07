@@ -36,6 +36,11 @@ export const sandboxErrors = /*#__PURE__*/ defineErrors({
       fix: "Read `error.cause` for the error of the driver. Check the credentials and the bindings of the host, then call the operation again.",
       status: 502,
     },
+    SANDBOX_OPERATION_FAILED: {
+      why: ({ operation, cause }: { operation: string, cause: unknown }) => `\`${operation}\` failed: ${causeText(cause)}`,
+      fix: "Read `error.cause` for the error of the driver, then call the operation again.",
+      status: 502,
+    },
     SANDBOX_PORT_FAILED: {
       why: ({ port, cause }: { port: number, cause: unknown }) => `Port ${port} could not be exposed: ${causeText(cause)}`,
       fix: "Read `error.cause`. On Vercel, declare the port when the Sandbox is created.",

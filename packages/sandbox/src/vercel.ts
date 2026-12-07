@@ -15,7 +15,7 @@ import { shellQuote } from "./internal/shell-quote.ts";
 import { markBuiltInSandboxRuntime } from "./internal/runtime.ts";
 import { abortable, killOnAbort } from "./internal/abortable.ts";
 import { sandboxErrorDiagnostics } from "./error-diagnostics.ts"
-import { credentialPlaceholder, type SandboxCredential, type SandboxSettings } from "./internal/network-policy.ts";
+import { credentialPlaceholder, type SandboxCredential, type SandboxNetworkPolicy, type SandboxSettings } from "./internal/network-policy.ts";
 import type { SandboxRuntimeInput } from "./index.ts";
 
 export type VercelSandboxSource =
@@ -75,6 +75,8 @@ export interface VercelSandboxCommand {
 
 export interface VercelSandboxInstance {
   domain(port: number): string;
+  extendTimeout?(milliseconds: number, options?: { signal?: AbortSignal }): Promise<unknown>;
+  updateNetworkPolicy?(networkPolicy: VercelSandboxNetworkPolicy, options?: { signal?: AbortSignal }): Promise<unknown>;
   fs?: {
     access?(path: string, options?: { signal?: AbortSignal }): Promise<void>;
     exists?(path: string, options?: { signal?: AbortSignal }): Promise<boolean>;
@@ -150,6 +152,7 @@ export function createVercelRuntime(options: VercelSandboxOptions = {}): Sandbox
         env,
         options.ports,
         workspace,
+        networkPolicy,
       );
       return await openRemoteSandbox(input, runtimeSession, {
         executionAuthority: openOptions.executionAuthority,
@@ -220,12 +223,7 @@ async function brokerCredentials(
   networkPolicy: VercelSandboxNetworkPolicy | undefined,
 ): Promise<VercelSandboxNetworkPolicy | undefined> {
   if (!credentials.length) return networkPolicy;
-  const allow: Record<string, readonly unknown[]> = {};
-  const subnets = typeof networkPolicy === "object" ? networkPolicy.subnets : undefined;
-  const listed = typeof networkPolicy === "object" ? networkPolicy.allow : undefined;
-  if (networkPolicy === undefined || networkPolicy === "allow-all") allow["*"] = [];
-  else if (Array.isArray(listed)) for (const host of listed) allow[host] = [];
-  else if (listed) Object.assign(allow, listed);
+  const { allow, subnets } = policyRules(networkPolicy);
   for (const [name, credential] of credentials) {
     if (Object.hasOwn(input.plan.env, name))
       throw sandboxErrorDiagnostics.SANDBOX_NETWORK_POLICY_INVALID({ problem: `Credential ${name} is also in the Sandbox env. Declare it in one place.` });
@@ -239,6 +237,26 @@ async function brokerCredentials(
       allow[domain] = [...credentialRules(domain, placeholder, value), ...(Object.hasOwn(allow, domain) ? allow[domain]! : [])];
     }
   }
+  return { allow, ...(subnets ? { subnets } : {}) };
+}
+
+function policyRules(networkPolicy: VercelSandboxNetworkPolicy | undefined) {
+  const allow: Record<string, readonly unknown[]> = {};
+  const subnets = typeof networkPolicy === "object" ? networkPolicy.subnets : undefined;
+  const listed = typeof networkPolicy === "object" ? networkPolicy.allow : undefined;
+  if (networkPolicy === undefined || networkPolicy === "allow-all") allow["*"] = [];
+  else if (Array.isArray(listed)) for (const host of listed) allow[host] = [];
+  else if (listed) Object.assign(allow, listed);
+  return { allow, subnets };
+}
+
+function keepCredentialRules(networkPolicy: VercelSandboxNetworkPolicy, brokered: VercelSandboxNetworkPolicy | undefined): VercelSandboxNetworkPolicy {
+  const kept = Object.entries(typeof brokered === "object" && brokered.allow && !Array.isArray(brokered.allow) ? brokered.allow : {}).filter(([, rules]) => rules.length > 0);
+  if (!kept.length) return networkPolicy;
+  if (networkPolicy === "deny-all")
+    throw sandboxErrorDiagnostics.SANDBOX_NETWORK_POLICY_INVALID({ problem: "Credentials need a network. Set networkPolicy to \"allow-all\" or { allow: [...] }." });
+  const { allow, subnets } = policyRules(networkPolicy);
+  for (const [domain, rules] of kept) allow[domain] = [...rules, ...(Object.hasOwn(allow, domain) ? allow[domain]! : [])];
   return { allow, ...(subnets ? { subnets } : {}) };
 }
 
@@ -344,6 +362,7 @@ function createVercelSession(
   baseEnv: Record<string, string>,
   ports: readonly number[] | undefined,
   workspace: string,
+  brokered: VercelSandboxNetworkPolicy | undefined,
 ): RuntimeSession {
   let destroyPromise: Promise<void> | undefined;
   const startCommand = (options: Parameters<RuntimeSession["run"]>[0]) => {
@@ -391,6 +410,20 @@ function createVercelSession(
         throw error;
       }
     },
+    ...(instance.extendTimeout
+      ? {
+          async extend(milliseconds: number) {
+            await instance.extendTimeout!(milliseconds);
+          },
+        }
+      : {}),
+    ...(instance.updateNetworkPolicy
+      ? {
+          async setNetworkPolicy(policy: SandboxNetworkPolicy) {
+            await instance.updateNetworkPolicy!(keepCredentialRules(policy, brokered));
+          },
+        }
+      : {}),
     async existsFile({ abortSignal, path }) {
       abortSignal?.throwIfAborted();
       if (fs?.exists) return await fs.exists(path, { signal: abortSignal });

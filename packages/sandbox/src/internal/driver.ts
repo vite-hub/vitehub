@@ -50,7 +50,12 @@ function undeclaredCapabilities(name: string): SandboxCapabilities {
     resources: false,
     networkPolicy: false,
     credentials: false,
-  }, { resources: missing, networkPolicy: missing, credentials: missing })
+    fetch: true,
+    status: true,
+    extend: false,
+    networkPolicyUpdate: false,
+    pty: false,
+  }, { resources: missing, networkPolicy: missing, credentials: missing, extend: missing, networkPolicyUpdate: missing, pty: missing })
 }
 
 function isNamespace(value: unknown): value is CloudflareDurableObjectNamespace {

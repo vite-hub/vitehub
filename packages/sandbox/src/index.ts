@@ -3,11 +3,12 @@ import type { SandboxCapabilities } from "./capabilities.ts";
 import type { CloudflareSandboxOptions } from "./cloudflare.ts";
 import type { ContainerSandboxOptions } from "./internal/container.ts";
 import type { CrabboxOptions } from "./internal/crabbox.ts";
+import type { SandboxNetworkPolicy } from "./internal/network-policy.ts";
 import type { TrustedHostOptions } from "./internal/trusted-host.ts";
 import type { VercelSandboxOptions } from "./vercel.ts";
 
 export { useSandbox } from "./use-sandbox.ts";
-export type { SandboxCommandOptions, SandboxConfigDriver, SandboxDriver, SandboxDriverName, SandboxHandle, SandboxProcessOptions, UseSandboxOptions } from "./use-sandbox.ts";
+export type { SandboxCommandOptions, SandboxConfigDriver, SandboxDriver, SandboxDriverName, SandboxHandle, SandboxProcessOptions, SandboxStatus, UseSandboxOptions } from "./use-sandbox.ts";
 export type { SandboxCapabilities } from "./capabilities.ts";
 export type { SandboxRuntimeDriver } from "./internal/driver.ts";
 export type { SandboxCredential, SandboxNetworkPolicy, SandboxSettings } from "./internal/network-policy.ts";
@@ -258,6 +259,10 @@ export interface SandboxSession {
   refreshDependencies?(checkout: string, signal?: AbortSignal): Promise<void>;
   /** Absolute directory a Workspace Session may empty and populate. Omit for caller-owned directories. */
   readonly workspaceTarget?: string;
+  /** Adds time before the session stops. Missing when the runtime has no time limit. */
+  extend?(milliseconds: number): Promise<void>;
+  /** Changes the network of the running session. Missing when the runtime fixes it when it opens. */
+  setNetworkPolicy?(policy: SandboxNetworkPolicy): Promise<void>;
 }
 
 export interface ResolvedSandboxFile {

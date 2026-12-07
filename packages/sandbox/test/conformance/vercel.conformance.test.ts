@@ -8,9 +8,11 @@ import { defineSandboxConformance } from "./spec.ts"
 import type { VercelSandboxCommand, VercelSandboxCreateOptions, VercelSandboxInstance } from "../../src/drivers/vercel.ts"
 import type { MachineEvent } from "./machine.ts"
 
-const port = 3000
+const port = 38417
 let machine: LocalMachine | undefined
 let created: VercelSandboxCreateOptions | undefined
+let extended: number[] = []
+let policies: unknown[] = []
 
 function local(): LocalMachine {
   if (!machine) throw new Error("The Vercel conformance machine is not set up.")
@@ -72,7 +74,13 @@ function command(cmd: string, args: readonly string[], options: { cwd?: string, 
 
 function instance(): VercelSandboxInstance {
   return {
-    domain: exposed => `https://sandbox-${exposed}.vercel.test`,
+    domain: exposed => `http://127.0.0.1:${exposed}`,
+    async extendTimeout(milliseconds) {
+      extended.push(milliseconds)
+    },
+    async updateNetworkPolicy(policy) {
+      policies.push(policy)
+    },
     fs: {
       async exists(path) {
         return await stat(local().path(path)).then(() => true, () => false)
@@ -126,6 +134,8 @@ defineSandboxConformance({
   capabilities,
   port,
   async setup() {
+    extended = []
+    policies = []
     machine = await LocalMachine.create(["/workspace", "/home"])
   },
   driver() {
@@ -138,6 +148,8 @@ defineSandboxConformance({
       ports: [port],
     }
   },
+  extended: () => extended,
+  networkPolicies: () => policies,
   async credentialRequest(host, headers) {
     const policy = created?.networkPolicy
     const allow = typeof policy === "object" ? policy.allow : undefined

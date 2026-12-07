@@ -56,7 +56,7 @@ defineSandboxConformance({
   name: "container",
   column: "`container`",
   capabilities,
-  port: 8080,
+  port: 38417,
   async setup() {
     root = await mkdtemp(join(tmpdir(), "vitehub-sandbox-conformance-"))
     await writeFile(join(root, "docker"), fakeDocker(root))

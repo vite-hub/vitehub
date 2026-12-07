@@ -2,6 +2,7 @@ import { posix } from "node:path";
 
 import type {
   SandboxFileEntry,
+  SandboxNetworkPolicy,
   SandboxProcess,
   SandboxResolvedToolchain,
   SandboxRuntimeOpenOptions,
@@ -28,6 +29,8 @@ export interface RuntimeSession {
   readonly ports?: readonly number[];
   readonly workspaceTarget?: string;
   destroy?(): Promise<void>;
+  extend?(milliseconds: number): Promise<void>;
+  setNetworkPolicy?(policy: SandboxNetworkPolicy): Promise<void>;
   existsFile(options: { abortSignal?: AbortSignal; path: string }): Promise<boolean>;
   getPortUrl?(options: {
     port: number;
@@ -243,6 +246,8 @@ export function createSandboxSession(
           },
         }
       : {}),
+    ...(runtime.extend ? { extend: runtime.extend.bind(runtime) } : {}),
+    ...(runtime.setNetworkPolicy ? { setNetworkPolicy: runtime.setNetworkPolicy.bind(runtime) } : {}),
     async close() {
       if (closePromise) return await closePromise;
       closed = true;

@@ -58,6 +58,11 @@ export function defineSandboxConformance(host: SandboxConformanceHost): void {
           await sandbox.files.writeFile("from.txt", "moved")
           return await sandbox.files.rename("from.txt", "to.txt")
         }),
+        fetch: async () => await within(async sandbox => await sandbox.fetch(host.port, new Request("http://sandbox.test/"))),
+        status: async () => await within(async sandbox => await sandbox.status()),
+        extend: async () => await within(async sandbox => await sandbox.extend("1m")),
+        networkPolicyUpdate: async () => await within(async sandbox => await sandbox.setNetworkPolicy("allow-all")),
+        pty: async () => await within(async sandbox => await sandbox.spawn("sh", ["-c", "true"], { pty: true })),
         spawn: async () => await within(async (sandbox) => {
           const [error, process] = await sandbox.spawn("sh", ["-c", "printf spawned"])
           await process?.wait()
@@ -200,6 +205,51 @@ export function defineSandboxConformance(host: SandboxConformanceHost): void {
         expect(await new Response(process.stdout).text()).toBe("streamed")
         expect(await process.wait()).toMatchObject({ code: 0 })
       })
+    })
+
+    it("reports pending, running and stopped", async () => {
+      const sandbox = open()
+      expect(await sandbox.status()).toEqual([undefined, { driver: host.name, id: undefined, state: "pending" }])
+      await sandbox.exec("true")
+      expect(await sandbox.status()).toEqual([undefined, { driver: host.name, id: undefined, state: "running" }])
+      await sandbox.close()
+      expect(await sandbox.status()).toEqual([undefined, { driver: host.name, id: undefined, state: "stopped" }])
+    })
+
+    it.runIf(host.capabilities.fetch)("sends a request to a port of the Sandbox", async () => {
+      await within(async (sandbox) => {
+        const script = `require("node:http").createServer((request, response) => { let body = ""; request.on("data", chunk => { body += chunk }); request.on("end", () => response.end(request.method + " " + request.url + " " + body)) }).listen(${host.port}, "127.0.0.1")`
+        const [spawnError, server] = await sandbox.spawn("node", ["-e", script])
+        expect(spawnError).toBeUndefined()
+        try {
+          let text = ""
+          for (let attempt = 0; attempt < 50 && !text; attempt++) {
+            const [error, response] = await sandbox.fetch(host.port, new Request("http://sandbox.test/path?query=1", { body: "sent", method: "POST" }))
+            if (!error) text = await response!.text()
+            else await new Promise(resolve => setTimeout(resolve, 200))
+          }
+          expect(text).toBe("POST /path?query=1 sent")
+        }
+        finally {
+          await server?.kill()
+        }
+      })
+    })
+
+    it.runIf(host.capabilities.extend)("extends the time of the Sandbox", async () => {
+      await within(async (sandbox) => {
+        expect(await sandbox.extend("10m")).toEqual([undefined, undefined])
+        expect(host.extended?.().at(-1)).toBe(600_000)
+      })
+    })
+
+    it.runIf(host.capabilities.networkPolicyUpdate)("changes the network of the open Sandbox and keeps its credentials", async () => {
+      await within(async (sandbox) => {
+        expect(await sandbox.setNetworkPolicy({ allow: ["api.example.com"] })).toEqual([undefined, undefined])
+        const [policy] = host.networkPolicies?.().slice(-1) ?? []
+        expect(JSON.stringify(policy)).toContain("api.example.com")
+        expect(JSON.stringify(policy)).toContain("authorization")
+      }, { credentials, networkPolicy: "allow-all" })
     })
 
     it("closes once and returns SANDBOX_CLOSED after close", async () => {

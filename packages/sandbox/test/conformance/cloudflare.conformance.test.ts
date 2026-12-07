@@ -100,7 +100,7 @@ defineSandboxConformance({
   name: "cloudflare",
   column: "Cloudflare",
   capabilities,
-  port: 8080,
+  port: 38417,
   async setup() {
     machine = await LocalMachine.create(["/workspace", "/home"])
   },
