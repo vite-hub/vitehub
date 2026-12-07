@@ -268,6 +268,8 @@ export function createKVHandle(name: string, source: KVHandleSource): KVStorage 
   return handle
 }
 
+lastHostedConfig = await importHostedConfig().catch(() => undefined)
+
 const hostedSource: KVHandleSource = { capabilities: hostedCapabilities, storage: resolveStorage }
 
 export const kv: KVStorage = createKVHandle("default", hostedSource)

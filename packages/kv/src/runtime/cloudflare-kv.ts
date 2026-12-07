@@ -1,5 +1,6 @@
 import { invariant } from "@vite-hub/internal/invariant"
 import { getActiveCloudflareBinding } from "@vite-hub/internal/runtime/cloudflare-env"
+import { normalizeKey } from "unstorage"
 import createDriver from "unstorage/drivers/cloudflare-kv-binding"
 import { createKVStorage } from "./create-storage.ts"
 import { normalizeKVListPrefix } from "./list-prefix.ts"
@@ -186,6 +187,7 @@ export function createCloudflareKVStorage(options: Record<string, unknown>): unk
   const driver = createCloudflareDriver(options)
   // SAFETY: createKVStorage returns an extensible storage object; listKeys is installed before it escapes.
   const storage = createKVStorage(driver) as unknown as Record<string, unknown>
+  storage.expiryItem = (key: string) => driver.expiryItem?.(normalizeKey(key))
   storage.listKeys = (listOptions: KVPageOptions) => driver.listKeys({ ...listOptions, prefix: normalizeKVListPrefix(listOptions.prefix) })
   return storage
 }

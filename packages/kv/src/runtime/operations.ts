@@ -230,8 +230,9 @@ async function runOperation(operation: KVDevOperation, input: KVOperationInput, 
       const found = value !== null || unwrap(await selected.storage.has(key))
       const result: KVDevGetResult = { found, key, store: selected.name }
       if (found && selected.storage.capabilities.readExpiry) {
-        const [, expiry] = await selected.storage.ttl(key)
-        if (expiry) result.expiresAt = expiry.expiresAt?.toISOString() ?? null
+        const [expiryError, expiry] = await selected.storage.ttl(key)
+        if (expiryError) result.expiry = "unknown"
+        else if (expiry) result.expiresAt = expiry.expiresAt?.toISOString() ?? null
       }
       else if (found) result.expiry = "unknown"
       if (!found) return result

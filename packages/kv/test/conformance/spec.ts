@@ -199,6 +199,15 @@ export function defineKVConformance(host: KVConformanceHost): void {
       expect((await kv.getMany(["schema:a", "schema:b"], { schema: theme }))[0]?.code).toBe("KV_INVALID_VALUE")
     })
 
+    it("tells a stored null from a missing key", async () => {
+      const text = { "~standard": { validate: (value: unknown) => typeof value === "string" ? { value } : { issues: [{ message: "no text" }] } } }
+      await kv.set("null:a", null)
+      expect((await kv.get("null:a", { schema: text }))[0]?.code).toBe("KV_INVALID_VALUE")
+      expect(await kv.get("null:missing", { schema: text })).toEqual([undefined, null])
+      const [, page] = await kv.list({ prefix: "null:", values: true })
+      expect(page?.items).toEqual([{ key: "null:a", value: null }])
+    })
+
     it.runIf(capabilities.setIfAbsent)("gives setIfAbsent() to one of many racing calls", async () => {
       const results = await Promise.all(Array.from({ length: 10 }, (_, index) => kv.setIfAbsent("race:claim", `runner-${index}`)))
       expect(results.map(([error]) => error)).toEqual(results.map(() => undefined))

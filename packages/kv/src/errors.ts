@@ -116,29 +116,34 @@ export async function kvListPage(storage: Pick<RuntimeStorage, "getMany" | "list
     const values = await storage.getMany(page.keys)
     for (const [index, item] of items.entries()) {
       const value = values[index]
-      if (value !== null && value !== undefined) item.value = value
+      if (value !== undefined) item.value = value
     }
   }
   return { items, cursor: page.cursor ?? null }
 }
 
 /** The value after the check of `schema`, or the value itself without a schema. Throws `KV_INVALID_VALUE` for a value that fails. */
-export async function kvCheckedValue(value: unknown, schema: KVSchema | undefined, operation: "get" | "getMany"): Promise<unknown> {
-  if (schema === undefined || value === null || value === undefined) return value
+export async function kvCheckedValue(value: unknown, schema: KVSchema | undefined, operation: "get" | "getMany", stored = false): Promise<unknown> {
+  if (schema === undefined || value === undefined || (value === null && !stored)) return value
   const result = await schema["~standard"].validate(value)
   if (result.issues) throw kvErrorDiagnostics.KV_INVALID_VALUE({ operation, problem: "schema", cause: result.issues })
   return result.value
 }
 
 /** `get()` of one key with the `type` or `schema` of `options`. */
-export async function kvReadValue(storage: Pick<RuntimeStorage, "getItem">, key: string, options: KVGetOptions | undefined): Promise<unknown> {
-  return kvCheckedValue(await storage.getItem(key, options?.type === undefined ? undefined : { type: options.type }), options?.schema, "get")
+export async function kvReadValue(storage: Pick<RuntimeStorage, "getItem" | "hasItem">, key: string, options: KVGetOptions | undefined): Promise<unknown> {
+  const value = await storage.getItem(key, options?.type === undefined ? undefined : { type: options.type })
+  if (value === null && options?.schema && await storage.hasItem(key)) return kvCheckedValue(value, options.schema, "get", true)
+  return kvCheckedValue(value, options?.schema, "get")
 }
 
 /** `getMany()` of keys with the `type` or `schema` of `options`. */
-export async function kvReadValues(storage: Pick<RuntimeStorage, "getMany">, keys: readonly string[], options: KVGetOptions | undefined): Promise<unknown[]> {
+export async function kvReadValues(storage: Pick<RuntimeStorage, "getMany" | "hasItem">, keys: readonly string[], options: KVGetOptions | undefined): Promise<unknown[]> {
   const values = await storage.getMany(keys, options?.type === undefined ? undefined : { type: options.type })
-  return Promise.all(values.map(value => kvCheckedValue(value, options?.schema, "getMany")))
+  return Promise.all(values.map(async (value, index) => {
+    const stored = value === null && options?.schema !== undefined && await storage.hasItem(keys[index]!)
+    return kvCheckedValue(value, options?.schema, "getMany", stored)
+  }))
 }
 
 /** The expiry of a key for `ttl()`: `null` when the key is missing, `{ expiresAt: null }` when it does not expire. */
