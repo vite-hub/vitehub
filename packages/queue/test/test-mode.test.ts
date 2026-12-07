@@ -55,6 +55,9 @@ it("returns a client before the runtime config exists, and reads the config on t
   setQueueRuntimeConfig({ driver: "vercel" }, createClient)
 
   expect(queue.driver).toBe("local")
+  expect(queue.capabilities).toMatchObject({ jobs: false, stats: false })
+  await expect(queue.jobs.list()).resolves.toMatchObject([{ code: "QUEUE_OPERATION_UNSUPPORTED" }, undefined])
+  await expect(queue.stats()).resolves.toMatchObject([{ code: "QUEUE_OPERATION_UNSUPPORTED" }, undefined])
   const [error, sent] = await queue.send({ userId: 1 })
 
   expect(error).toBeUndefined()
@@ -66,7 +69,7 @@ it("does not record transactional sends with Postgres rules", async () => {
   const transaction = { $query: async () => [], rollback: () => { throw new Error("rollback") } }
   const queue = namedQueueHandle("welcome")
   await expect(queue.send({}, { transaction })).resolves.toMatchObject([{ code: "QUEUE_OPERATION_UNSUPPORTED" }, undefined])
-  await expect(Reflect.apply(queue.sendBatch, queue, [[{ body: {}, transaction }]])).resolves.toMatchObject([{ code: "QUEUE_OPERATION_UNSUPPORTED" }, undefined])
+  await expect(Reflect.apply(queue.sendBatch, queue, [[{ payload: {}, transaction }]])).resolves.toMatchObject([undefined, { errors: [{ code: "QUEUE_OPERATION_UNSUPPORTED", index: 0 }], sent: [] }])
   expect(mode.peek("queue")).toBeUndefined()
   expect(createClient).not.toHaveBeenCalled()
 })
@@ -125,7 +128,7 @@ it.each<[QueueDriver, Omit<QueueEnqueueOptions, "idempotencyKey" | "transaction"
   setQueueRuntimeConfig({ driver: provider })
   const queue = namedQueueHandle("welcome")
   expect(await queue.send({}, options)).toMatchObject([{ code: "QUEUE_OPERATION_UNSUPPORTED" }, undefined])
-  expect(await queue.sendBatch([{ payload: {} }], options)).toMatchObject([{ code: "QUEUE_OPERATION_UNSUPPORTED" }, undefined])
+  expect(await Reflect.apply(queue.sendBatch, queue, [[{ payload: {} }], options])).toMatchObject([{ code: "QUEUE_OPERATION_UNSUPPORTED" }, undefined])
   expect(mode.peek("queue")).toBeUndefined()
 })
 
@@ -133,20 +136,22 @@ it.each([{ driver: "cloudflare" }, { driver: "local", rules: "cloudflare" }] as 
   setQueueRuntimeConfig(config)
   const queue = namedQueueHandle("welcome")
   const options = { idempotencyKey: "key" }
+  expect(queue.capabilities.idempotency).toBe(false)
   expect(await queue.send({}, options)).toMatchObject([{ code: "QUEUE_IDEMPOTENCY_NEEDS_DATABASE" }, undefined])
   expect(await queue.sendBatch([{ payload: {} }], options as never)).toMatchObject([{ code: "QUEUE_OPERATION_UNSUPPORTED" }, undefined])
   expect(mode.peek("queue")).toBeUndefined()
   setQueueRuntimeConfig({ ...config, defaultDatabase: true })
-  const first = await queue.send({ first: true }, options)
+  expect(queue.capabilities.idempotency).toBe(true)
+  const first = await queue.send({ first: true }, queue.capabilities.idempotency ? options : {})
   expect(first).toMatchObject([undefined, { status: "queued" }])
   expect(await queue.send({}, options)).toEqual(first)
   expect(mode.peek("queue")).toMatchObject([{ payload: { first: true } }])
 })
 
-it("rejects a batch item with an explicitly undefined legacy timing key", async () => {
+it("rejects only the batch item with an explicitly undefined legacy timing key", async () => {
   const queue = namedQueueHandle("welcome")
-  expect(await queue.sendBatch([{ payload: {} }, { payload: {}, delaySeconds: undefined } as never])).toMatchObject([{ code: "QUEUE_UNSUPPORTED_OPTION" }, undefined])
-  expect(mode.peek("queue")).toBeUndefined()
+  expect(await queue.sendBatch([{ payload: {} }, { payload: {}, delaySeconds: undefined } as never])).toMatchObject([undefined, { errors: [{ code: "QUEUE_UNSUPPORTED_OPTION", index: 1 }], sent: [{ index: 0 }] }])
+  expect(mode.peek("queue")).toHaveLength(1)
 })
 
 it("reports a deferred validation failure through the host task and dispatch-error hook", async () => {

@@ -5,9 +5,9 @@ import type { QueueEnqueueOptions } from "../types.ts"
 const envelopeKey = "vitehubQueue"
 
 /** Wraps a payload with its message ID, so `send()` and `job.id` agree. Text and bytes bodies stay unwrapped. */
-export function wrapCloudflareQueueBody(id: string, payload: unknown, contentType: QueueEnqueueOptions["contentType"]): unknown {
-  if (contentType === "text" || contentType === "bytes") return payload
-  return { [envelopeKey]: 1, id, payload }
+export function wrapCloudflareQueueBody(id: string, payload: unknown, contentType: QueueEnqueueOptions["contentType"]): { body: unknown, messageId?: string } {
+  if (contentType === "text" || contentType === "bytes") return { body: payload }
+  return { body: { [envelopeKey]: 1, id, payload }, messageId: id }
 }
 
 /** Reads the ID and payload of a body that `wrapCloudflareQueueBody()` wrapped. Any other body is the payload. */

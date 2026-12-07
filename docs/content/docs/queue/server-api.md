@@ -40,7 +40,7 @@ export default defineQueue<{ email: string }>({
 | Field | Type | Description |
 | --- | --- | --- |
 | `payload` | `TPayload` | The payload you sent. |
-| `id` | `string` | The message id. It is the `messageId` that `useQueue(name).send()` returned, on every driver except Netlify. On Cloudflare, ViteHub wraps the body of a `json` or `v8` message with the id, and the consumer unwraps it. A message that a `text` or `bytes` send made, or one that another producer sent, gets the id that Cloudflare assigns. |
+| `id` | `string` | The message id. When `useQueue(name).send()` returns a `messageId`, it matches the job's `id`. On Cloudflare, ViteHub wraps the body of a `json` or `v8` message with the id, and the consumer unwraps it. A message that a `text` or `bytes` send made, or one that another producer sent, gets the id that Cloudflare assigns. |
 | `attempts` | `number` | Number of delivery attempts. |
 | `enqueuedAt` | `string \| undefined` | When the job was sent, as an ISO time. Cloudflare, Vercel, local and postgres set it. Netlify does not. |
 | `metadata` | `unknown` | Provider delivery metadata, if any. |
@@ -345,7 +345,7 @@ type QueueSendResult = {
 
 Config errors, such as an unknown queue name or a missing Cloudflare binding, throw. See [Queue limits and errors](/docs/queue/limits-and-errors).
 
-`status: 'queued'` means accepted on every driver. ViteHub does not take a message id from the caller: an `id` option returns `QUEUE_UNSUPPORTED_OPTION`. Use `idempotencyKey` to deduplicate sends. When `messageId` is set, the handler gets the same value as `id`. The local and postgres drivers return the id of the stored job. Vercel returns its message id, or `undefined` when it accepts the job for later processing. Cloudflare returns the id that ViteHub put in the message, and the handler gets it as `id`.
+`status: 'queued'` means accepted on every driver. ViteHub does not take a message id from the caller: an `id` option returns `QUEUE_UNSUPPORTED_OPTION`. Use `idempotencyKey` to deduplicate sends. When `messageId` is set, the handler gets the same value as `id`. The local and postgres drivers return the id of the stored job. Vercel returns its message id, or `undefined` when it accepts the job for later processing. Cloudflare returns the id that ViteHub put in the message. It omits `messageId` for `text` and `bytes` messages and for duplicate sends suppressed by the Default Database.
 
 ### `useQueue(name).sendBatch(items, options?)`
 
@@ -362,7 +362,7 @@ if (error) throw error
 for (const failed of result.errors) console.error(failed.index, failed.code, failed.message)
 ```
 
-The result is `{ sent, errors }`, as in Workflow `startBatch()`. `sent` has one entry for each queued job: its `messageId` and `status`, and its `index` in `items`. `errors` has one entry for each job that failed, with its `code`, `index` and `message`. A job fails alone when its payload does not match the `schema`, when its `delay` is above `capabilities.delay.max`, when it uses an option the driver does not support, or when Vercel rejects it. The other jobs are sent. An option of the call that the driver does not support, such as `region` on Cloudflare, returns `[error, undefined]` and sends nothing. Netlify sends the jobs one at a time and stops at the first failure with `[error, undefined]`.
+The result is `{ sent, errors }`, as in Workflow `startBatch()`. `sent` has one entry for each queued job: its `status`, its `index` in `items`, and its `messageId` when available. `errors` has one entry for each job that failed, with its `code`, `index` and `message`. An invalid payload or option fails only that job, as does a per-job rejection on Vercel. The other jobs are sent. Invalid call options return `[error, undefined]` and send nothing. A batch takes neither `region` nor `transaction`; use `send()` to set either option. Set `idempotencyKey` only on individual batch items on drivers that support it. Netlify sends the jobs one at a time and stops at the first provider failure with `[error, undefined]`.
 
 For Vercel batch retries, give each job the same `idempotencyKey` from the first attempt. Without one, each call makes a new key, so retries are not deduplicated, also after a request failure.
 

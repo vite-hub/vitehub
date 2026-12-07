@@ -8,7 +8,7 @@ icon: i-lucide-cloud-cog
 
 ## Capabilities
 
-`useQueue(name).capabilities` returns this table for the driver of the app. A call that needs a `false` capability returns `QUEUE_OPERATION_UNSUPPORTED`. Its `error.data` has the `driver`, the `operation`, and the `reason` from the table. A test runs the table against the capabilities of each driver, so the two cannot differ. A delay above `delay.max` returns `QUEUE_DELAY_TOO_LONG`. For a longer wait, start a Workflow and call `step.sleep()`.
+This table lists what each host supports. `useQueue(name).capabilities` reports what is available in the running app: `idempotency` is false on Cloudflare without a Default Database, and `jobs` and `stats` are false in test mode. Unsupported operations return `QUEUE_OPERATION_UNSUPPORTED`; attempting a Cloudflare send with an idempotency key and no Default Database returns `QUEUE_IDEMPOTENCY_NEEDS_DATABASE`. A test checks the table against the host capabilities. A delay above `delay.max` returns `QUEUE_DELAY_TOO_LONG`. For a longer wait, start a Workflow and call `step.sleep()`.
 
 | Capability | Cloudflare | Netlify | Vercel | Local (`vite dev`) | Postgres |
 | --- | --- | --- | --- | --- | --- |

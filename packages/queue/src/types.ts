@@ -544,7 +544,9 @@ interface QueueClientMap<TPayload> {
 export type QueueClient<P extends QueueDriver = QueueDriver, TPayload = unknown> = QueueClientMap<TPayload>[P]
 
 /** One job of `sendBatch()` on a Queue handle. Options of the job override the options of the batch. */
-export interface QueueSendBatchItem<TPayload = unknown> extends QueueSendBatchOptions {
+export interface QueueSendBatchItem<TPayload = unknown> extends Omit<QueueSendBatchOptions, "idempotencyKey"> {
+  /** A key for this job on drivers that support batch idempotency. Cloudflare supports keys only on `send()`. */
+  idempotencyKey?: string
   payload: TPayload
 }
 
@@ -557,8 +559,8 @@ export interface QueueSendBatchResult {
   sent: Array<QueueSendResult & { index: number }>
 }
 
-/** Options of `sendBatch()`, for every job of the batch. A batch takes no `transaction`. */
-export type QueueSendBatchOptions = Omit<QueueEnqueueOptions, "transaction"> & { transaction?: never }
+/** Defaults of `sendBatch()`. The call takes no idempotency key, region or transaction. */
+export type QueueSendBatchOptions = Omit<QueueEnqueueOptions, "idempotencyKey" | "region" | "transaction"> & { idempotencyKey?: never, region?: never, transaction?: never }
 
 /** Options of `defer()`. A deferred send runs after the response, when a Database transaction has ended. */
 export type QueueDeferOptions = Omit<QueueEnqueueOptions, "transaction"> & { transaction?: never }

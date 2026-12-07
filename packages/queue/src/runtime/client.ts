@@ -4,10 +4,12 @@ import { logStartedWork } from "@vite-hub/internal/runtime/request-log"
 import { standardIssuePath } from "@vite-hub/internal/standard-schema"
 import { defer } from "@vite-hub/runtime/defer"
 import { getViteHubTestMode } from "@vite-hub/runtime/internal/test-mode"
+import { defineDriverCapabilities, inspectCapabilities } from "@vite-hub/runtime/capabilities"
 
 import { queueCapabilities } from "../internal/capabilities.ts"
 import { normalizeQueueOptions } from "../config.ts"
-import { isQueueError, normalizePublicQueueIdentifier, queueBatchOptionsError, queueUnsupportedOptionsError, unsupportedQueueOperation } from "../errors.ts"
+import { readQueueTimes } from "../duration.ts"
+import { isQueueError, normalizePublicQueueIdentifier, queueBatchEntryOptionsError, queueUnsupportedOptionsError, unsupportedQueueOperation } from "../errors.ts"
 import { queueDelayError } from "../internal/delay-limit.ts"
 import { resolveVercelQueueRegion } from "../internal/vercel-region.ts"
 import { getCloudflareQueueBindingName } from "../integrations/cloudflare.ts"
@@ -83,6 +85,11 @@ function getActiveQueueConfig(): false | QueueRuntimeOptions {
   return config || normalizeQueueOptions(undefined, { hosting: "vercel" })!
 }
 
+function hasDefaultQueueDatabase(config: QueueRuntimeOptions, test: boolean): boolean {
+  if (test) return config.defaultDatabase ?? !!getQueueRuntimeIdempotency()
+  return config.driver === "local" ? !!config.defaultDatabase : !!getQueueRuntimeIdempotency()
+}
+
 async function createNamedQueueClient(name: string): Promise<QueueClient> {
   const config = getActiveQueueConfig()
   if (config === false) {
@@ -116,7 +123,7 @@ export async function loadQueueClient(name: string): Promise<QueueClient> {
   }
 
   const test = getViteHubTestMode()
-  if (test) return createTestQueueClient(test, name, config.driver === "local" ? config.rules ?? "local" : config.driver, config.defaultDatabase ?? !!getQueueRuntimeIdempotency())
+  if (test) return createTestQueueClient(test, name, config.driver === "local" ? config.rules ?? "local" : config.driver, hasDefaultQueueDatabase(config, true))
 
   const bypassCache = definition.cache === false || config.cache === false || config.driver === "cloudflare" || (config.driver === "vercel" && resolveVercelQueueRegion(config.region).requestScoped)
   if (bypassCache) {
@@ -192,19 +199,19 @@ async function sendBatchToNamedQueue(name: string, items: QueueSendBatchItem[], 
   if (error) return [error, undefined]
   const { rules } = activeQueueRules()
   const capabilities = activeQueueCapabilities()
-  const batchOptionsError = queueBatchOptionsError(rules, capabilities, options, items)
-  if (batchOptionsError) return [batchOptionsError, undefined]
-  const callError = queueDelayError({ delay: options?.delay }, capabilities, name, rules)
-    ?? queueUnsupportedOptionsError({ ...options, transaction: undefined }, rules, capabilities)
+  const optionError = (entry: QueueSendBatchItem | QueueSendBatchOptions | undefined, scope: "call" | "item") =>
+    queueBatchEntryOptionsError(rules, capabilities, entry, scope)
+    ?? queueDelayError({ delay: entry?.delay }, capabilities, name, rules)
+    ?? queueUnsupportedOptionsError({ ...entry }, rules, capabilities)
+    ?? readQueueTimes({ retention: entry?.retention })[0]
+  const callError = optionError(options, "call")
   if (callError) return [callError, undefined]
   const schema = (await loadNamedQueueDefinition(name))?.schema
   const errors: BatchError[] = []
   const accepted: Array<{ index: number, item: QueueSendBatchItem }> = []
   for (const [index, item] of items.entries()) {
     const [invalid, payload] = await validateQueuePayload(name, schema, item.payload)
-    const itemError = invalid
-      ?? queueDelayError({ delay: item.delay }, capabilities, name, rules)
-      ?? queueUnsupportedOptionsError({ ...item, transaction: undefined }, rules, capabilities)
+    const itemError = invalid ?? optionError(item, "item")
     if (itemError) errors.push(batchError(index, itemError))
     else accepted.push({ index, item: { ...item, payload } })
   }
@@ -230,9 +237,11 @@ async function sendBatchToNamedQueue(name: string, items: QueueSendBatchItem[], 
 }
 
 interface ActiveQueueRules {
+  defaultDatabase: boolean
   driver: QueueDriver
   local: boolean
   rules: QueueDriver
+  test: boolean
 }
 
 function activeQueueRules(): ActiveQueueRules {
@@ -242,12 +251,25 @@ function activeQueueRules(): ActiveQueueRules {
   if (!config && !test) throw queueErrorDiagnostics.QUEUE_RUNTIME_NOT_INSTALLED()
   const active = config || normalizeQueueOptions(undefined, { hosting: "vercel" })!
   const rules = active.driver === "local" ? active.rules ?? "local" : active.driver
-  return { driver: test ? "local" : active.driver, local: test || active.driver === "local", rules }
+  return { defaultDatabase: hasDefaultQueueDatabase(active, test), driver: test ? "local" : active.driver, local: test || active.driver === "local", rules, test }
 }
 
 function activeQueueCapabilities(): QueueCapabilities {
-  const { local, rules } = activeQueueRules()
-  return queueCapabilities(rules, local)
+  const { defaultDatabase, driver, local, rules, test } = activeQueueRules()
+  const flags = queueCapabilities(rules, local)
+  const needsDatabase = rules === "cloudflare" && !defaultDatabase
+  if (!needsDatabase && !test) return flags
+  const testReason = "Test mode records sends but does not keep a job store."
+  return defineDriverCapabilities(driver, {
+    ...flags,
+    idempotency: flags.idempotency && !needsDatabase,
+    jobs: flags.jobs && !test,
+    stats: flags.stats && !test,
+  }, {
+    ...inspectCapabilities(flags)?.reasons,
+    ...(needsDatabase ? { idempotency: "Cloudflare idempotency requires a Default Database." } : {}),
+    ...(test ? { jobs: testReason, stats: testReason } : {}),
+  } as Record<Exclude<keyof QueueCapabilities, "delay">, string>)
 }
 
 function deferToNamedQueue(name: string, payload: unknown, options?: QueueDeferOptions): void {

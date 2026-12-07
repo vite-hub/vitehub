@@ -11,12 +11,69 @@ import { createLocalQueueClient, localQueueDeliveryRules, type LocalQueueEngine 
 import { createPostgresQueueClient, createPostgresQueueEngine, type PostgresQueueEngine } from "../src/providers/postgres.ts"
 import { createVercelQueueClient } from "../src/providers/vercel.ts"
 import { namedQueueHandle } from "../src/runtime/client.ts"
-import { setQueueRuntimeConfig, setQueueRuntimeRegistry } from "../src/internal/runtime/state.ts"
-import type { QueueDefinition, QueueEnqueueOptions, QueueTransaction } from "../src/types.ts"
+import { setQueueRuntimeConfig, setQueueRuntimeIdempotency, setQueueRuntimeRegistry } from "../src/internal/runtime/state.ts"
+import type { CloudflareQueueBinding, QueueDefinition, QueueEnqueueOptions, QueueTransaction } from "../src/types.ts"
 
 afterEach(() => {
   setQueueRuntimeConfig(undefined)
+  setQueueRuntimeIdempotency(undefined)
   setQueueRuntimeRegistry(undefined)
+})
+
+it("advertises Cloudflare idempotency only when installed and returns only IDs present in the delivery", async () => {
+  const send = vi.fn<CloudflareQueueBinding["send"]>().mockResolvedValue(undefined)
+  const sendBatch = vi.fn<CloudflareQueueBinding["sendBatch"]>().mockResolvedValue(undefined)
+  setQueueRuntimeConfig({ driver: "cloudflare" }, (options) => {
+    if (options.driver !== "cloudflare") throw new Error("Expected Cloudflare configuration")
+    return createCloudflareQueueClient({ ...options, binding: { send, sendBatch } })
+  })
+  setQueueRuntimeRegistry({ audit: async () => defineQueue({ run: () => {} }) })
+  const queue = namedQueueHandle("audit")
+  const options = () => queue.capabilities.idempotency ? { idempotencyKey: "once" } : {}
+  expect(options()).toEqual({})
+  const [, unkeyed] = await queue.send("without Database", options())
+  expect(unkeyed?.messageId).toBe(unwrapCloudflareQueueBody(send.mock.calls[0]?.[0]).id)
+  const seen = new Set<string>()
+  setQueueRuntimeIdempotency(async (key, dispatch) => {
+    if (!seen.has(key)) {
+      await dispatch()
+      seen.add(key)
+    }
+    return [undefined, undefined]
+  })
+  expect(options()).toEqual({ idempotencyKey: "once" })
+  const [, first] = await queue.send("first", options())
+  expect(first).toEqual({ messageId: expect.any(String), status: "queued" })
+  expect(unwrapCloudflareQueueBody(send.mock.calls[1]?.[0])).toEqual({ id: first?.messageId, payload: "first" })
+  expect(await queue.send("duplicate", options())).toEqual([undefined, { status: "queued" }])
+  expect(send).toHaveBeenCalledTimes(2)
+
+  expect(await queue.send("text", { contentType: "text" })).toEqual([undefined, { status: "queued" }])
+  expect(send.mock.calls[2]?.[0]).toBe("text")
+  const bytes = new Uint8Array([1, 2])
+  const [, batch] = await queue.sendBatch([{ payload: "json" }, { contentType: "bytes", payload: bytes }, { payload: "not sent", idempotencyKey: "item" }])
+  const messages = Array.from(sendBatch.mock.calls[0]?.[0] ?? [])
+  expect(batch).toMatchObject({ errors: [{ code: "QUEUE_OPERATION_UNSUPPORTED", index: 2 }], sent: [{ index: 0, messageId: expect.any(String) }, { index: 1 }] })
+  expect(batch?.sent[0]?.messageId).toBe(unwrapCloudflareQueueBody(messages[0]?.body).id)
+  expect(batch?.sent[1]).toEqual({ index: 1, status: "queued" })
+  expect(messages[1]?.body).toBe(bytes)
+})
+
+it("sends valid Vercel batch items despite bad item timing or region, and rejects bad defaults", async () => {
+  const sendBatch = vi.fn(async () => [{ messageId: "provider-id", status: "sent" as const }])
+  setQueueRuntimeConfig({ driver: "vercel" }, async () => createVercelQueueClient({ driver: "vercel", topic: "audit", client: { send: vi.fn(), sendBatch, handleCallback: vi.fn() } }))
+  setQueueRuntimeRegistry({ audit: async () => defineQueue({ run: () => {} }) })
+  const queue = namedQueueHandle("audit")
+  const items = [{ payload: "ok", idempotencyKey: "stable" }, { payload: "retention", retention: 50 as never }, { payload: "region", region: "iad1" } as never]
+  for (const [options, code] of [[{ idempotencyKey: "batch" }, "QUEUE_OPERATION_UNSUPPORTED"], [{ region: "iad1" }, "QUEUE_OPERATION_UNSUPPORTED"], [{ retention: 50 }, "RUNTIME_DURATION_INVALID"]] as const) {
+    expect(await queue.sendBatch(items, options as never)).toMatchObject([{ code }, undefined])
+  }
+  expect(sendBatch).not.toHaveBeenCalled()
+  expect(await queue.sendBatch(items, { retention: "1h" })).toMatchObject([undefined, {
+    errors: [{ code: "RUNTIME_DURATION_INVALID", index: 1 }, { code: "QUEUE_OPERATION_UNSUPPORTED", index: 2 }],
+    sent: [{ index: 0, messageId: "provider-id" }],
+  }])
+  expect(sendBatch).toHaveBeenCalledExactlyOnceWith("audit", [{ payload: "ok", idempotencyKey: "stable", retentionSeconds: 3600 }])
 })
 
 it.each(["cloudflare", "local", "postgres", "vercel"] as const)("rejects removed timing keys before dispatching a %s batch", async (provider) => {
