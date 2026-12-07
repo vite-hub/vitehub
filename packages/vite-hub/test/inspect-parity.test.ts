@@ -80,8 +80,7 @@ describe("Definition inspection parity", () => {
         }
         continue
       }
-      expect(content?.kind, kind).toBe("definition-catalog")
-      expect(content?.definitions, kind).toEqual(listed)
+      expect(content, kind).toEqual({ definitions: listed, kind: "definition-catalog" })
     }
   }, 60_000)
 

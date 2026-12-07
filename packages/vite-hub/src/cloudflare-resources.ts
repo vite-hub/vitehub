@@ -15,7 +15,7 @@ function entries(value: unknown): WranglerEntries {
 }
 
 function section(config: Record<string, unknown>, key: string): Record<string, unknown> {
-  const value = config[key]
+  const value = Object.hasOwn(config, key) ? config[key] : undefined
   return typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : {}
 }
 
