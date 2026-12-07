@@ -458,7 +458,7 @@ export const manualScheduleRun: DoctorRule = createRule({
 export const validChannel: DoctorRule = createRule({
   meta: {
     id: "vitehub/valid-channel",
-    title: "Give each Channel an adapter that fits its targets",
+    title: "Give each Channel an adapter with a kind",
     category: "correctness",
     severity: "error",
     requires: { script: true },
