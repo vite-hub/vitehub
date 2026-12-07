@@ -206,7 +206,7 @@ import { defineSchedule } from 'vite-hub/schedule'
 
 export default defineSchedule({
   cron: '0 * * * *',
-  async handler() {
+  async run() {
     const event = { id: 'evt_missed', object: 'event', type: 'checkout.session.completed', created: 0, livemode: false, pending_webhooks: 0, data: { object: { id: 'cs_missed' } } }
     const [error, receipt] = await sendChannelTrigger('stripe', 'checkout.session.completed', event)
     if (error) throw error
@@ -258,7 +258,7 @@ import { defineSchedule } from 'vite-hub/schedule'
 
 export default defineSchedule({
   cron: '*/5 * * * *',
-  async handler() {
+  async run() {
     for (const post of await listMentions()) {
       const [error, received] = await useChannel('custom-feed').receive(post)
       if (error) throw error

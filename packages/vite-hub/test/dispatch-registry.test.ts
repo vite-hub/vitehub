@@ -58,7 +58,7 @@ it.each([
     expect(contents).not.toContain("_internal")
     const scheduleTypes = await readFile(join(scheduleRoot, ".vitehub/schedule.d.ts"), "utf8")
     expect(scheduleTypes).toContain(`declare module "vite-hub/schedule"`)
-    expect(scheduleTypes).toContain(`"report": true`)
+    expect(scheduleTypes).toMatch(/"report": typeof import\(".+"\)\.default/)
     await writeFile(join(root, "consumer.mts"), [
       'import { useQueue } from "vite-hub/queue"',
       'const [error] = await useQueue("welcome").send({ email: "ada@example.test" })',

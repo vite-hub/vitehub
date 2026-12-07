@@ -239,7 +239,7 @@ describe("runAgent()", () => {
     background.resolve()
   })
 
-  it.each(["succeeded", "failed"] as const)("keeps the Schedule running until background work has %s when a host waitUntil is also set", async (status) => {
+  it.each(["completed", "failed"] as const)("keeps the Schedule running until background work has %s when a host waitUntil is also set", async (status) => {
     const background = deferred()
     const invocationFinished = deferred()
     const failure = new Error("scheduled background work failed")
@@ -262,7 +262,7 @@ describe("runAgent()", () => {
       captureHandlerFailure: true,
       definition: {
         cron: "* * * * *",
-        async handler(schedule) {
+        async run(schedule) {
           runId = schedule.id
           const [error, result] = await runAgent(agent, {}, {
             runtimeContext: { runtime: "vite", waitUntil: hostWaitUntil },

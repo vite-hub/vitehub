@@ -126,7 +126,7 @@ export const jobs: PrimitiveRow[] = [
     },
     async probe({ fetch }) {
       const at = new Date(Date.UTC(2000 + Math.floor(Math.random() * 1000), 0, 1, 3)).toISOString()
-      await expectJson(await fetch(`/api/primitives/schedule?at=${at}`, { method: "POST" }), { status: "succeeded", value: "ran" })
+      await expectJson(await fetch(`/api/primitives/schedule?at=${at}`, { method: "POST" }), { status: "completed", value: "ran" })
     },
   },
   {
