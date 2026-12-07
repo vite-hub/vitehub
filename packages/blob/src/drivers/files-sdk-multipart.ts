@@ -59,7 +59,8 @@ function upload(pathname: string, uploadId: string, driver: PartsResumableDriver
       return object
     },
     async uploadPart(partNumber, body) {
-      const data = new Uint8Array(await new Response(body as ConstructorParameters<typeof Response>[0]).arrayBuffer())
+      // SAFETY: Blob put bodies stream bytes, which is what a Response body reads.
+      const data = new Uint8Array(await new Response(body as ReadableStream<Uint8Array>).arrayBuffer())
       const part = await driver.uploadPart({ data, partNumber })
       return { etag: part.etag ?? "", partNumber }
     },
