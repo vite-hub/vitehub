@@ -4,6 +4,8 @@ import { filesSdkCapabilities, r2NeedsBinding, r2SignMaxSize, r2SignNeedsCredent
 
 import type { BlobCapabilities } from "../capabilities.ts"
 
+const vercelNeedsToken = "Vercel Blob signs uploads with `BLOB_READ_WRITE_TOKEN`. This store has no token and only uses Vercel OIDC."
+
 export const cloudflareHttpCapabilities: BlobCapabilities = defineDriverCapabilities("cloudflare", {
   cacheControl: true,
   createOnly: false,
@@ -24,3 +26,43 @@ export const cloudflareHttpCapabilities: BlobCapabilities = defineDriverCapabili
 })
 
 export const s3CompatibleCapabilities: BlobCapabilities = filesSdkCapabilities("s3", false)
+
+export const cloudflareUnsignedCapabilities: BlobCapabilities = defineDriverCapabilities("cloudflare", {
+  cacheControl: true,
+  createOnly: true,
+  ifMatch: true,
+  metadata: true,
+  multipart: true,
+  signContentLength: false,
+  signCreateOnly: false,
+  signGet: false,
+  signMaxSize: false,
+  signPut: false,
+}, {
+  signContentLength: r2SignNeedsCredentials,
+  signCreateOnly: r2SignNeedsCredentials,
+  signGet: r2SignNeedsCredentials,
+  signMaxSize: r2SignMaxSize,
+  signPut: r2SignNeedsCredentials,
+})
+
+export const vercelUnsignedCapabilities: BlobCapabilities = defineDriverCapabilities("vercel", {
+  cacheControl: false,
+  createOnly: true,
+  ifMatch: true,
+  metadata: false,
+  multipart: true,
+  signContentLength: false,
+  signCreateOnly: false,
+  signGet: false,
+  signMaxSize: false,
+  signPut: false,
+}, {
+  cacheControl: "ViteHub does not set a cache header on Vercel Blob objects.",
+  metadata: "Vercel Blob keeps no custom metadata.",
+  signContentLength: "A Vercel Blob client token cannot bind an exact size.",
+  signCreateOnly: vercelNeedsToken,
+  signGet: "Vercel Blob has no expiring read URL. Serve the object with `blob.serve()`.",
+  signMaxSize: vercelNeedsToken,
+  signPut: vercelNeedsToken,
+})

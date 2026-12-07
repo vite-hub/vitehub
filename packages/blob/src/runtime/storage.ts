@@ -171,11 +171,13 @@ function withServedMultipartUrl(name: string, upload: BlobMultipartUpload): Blob
   }
 }
 
-function runtimeBlobCapabilities(name: string): BlobCapabilities {
-  const resolved = getNamedBlobRuntimeStorage(name)
-  if (resolved) return resolved.capabilities
+export function configuredBlobCapabilities(name: string): BlobCapabilities {
   const { store } = resolveBlobStorageConfig(peekBlobRuntimeConfig(), name)
   return getViteHubTestMode() ? fsCapabilities : blobStoreCapabilities(store)
+}
+
+function runtimeBlobCapabilities(name: string): BlobCapabilities {
+  return getNamedBlobRuntimeStorage(name)?.capabilities ?? configuredBlobCapabilities(name)
 }
 
 function createRuntimeBlobStorage(name = "default"): BlobStorage {

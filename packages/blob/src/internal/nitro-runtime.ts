@@ -94,6 +94,7 @@ export function renderBlobRuntimeModule(file: string, blobConfig: false | Resolv
     `import { ${secrets ? "blobRuntimeEnv, " : ""}setBlobRuntimeConfig, setBlobRuntimeStorage, setNamedBlobRuntimeStorage } from ${JSON.stringify(createImportPath(file, resolveRuntimeModule("runtime/state")))}`,
   ]
   if (selectedDriverModules.length > 0) {
+    imports.push(`import { configuredBlobCapabilities } from ${JSON.stringify(createImportPath(file, resolveRuntimeModule("runtime/storage")))}`)
     imports.push(`import { checkBlobDriverHealth, checkBlobStorageHealth, createBlobStorage, createLazyBlobMedia, handleBlobMultipartUpload, handleBlobUpload, blobStoreMode, readonlyBlobStorage, registerBlobStorageHealthCheck } from ${JSON.stringify(createImportPath(file, resolveRuntimeModule("storage")))}`)
     imports.push(`import { blobStoreResult, unknownBlobStoreError } from ${JSON.stringify(createImportPath(file, resolveRuntimeModule("errors")))}`)
   }
@@ -199,6 +200,7 @@ export function renderBlobRuntimeModule(file: string, blobConfig: false | Resolv
           "  const storage = createBlobStorage(driver, name, { images: blobConfig.images, url: pathname => servedBlobUrl(name, pathname) })",
           "  const runtimeStorage = {",
           "    ...storage,",
+          "    get capabilities() { return storage.capabilities },",
           "    async copy(from, to, options) {",
           "      const [error, object] = await storage.copy(from, to, options)",
           "      return error ? [error, undefined] : [undefined, withServedBlobUrl(name, object)]",
@@ -239,6 +241,7 @@ export function renderBlobRuntimeModule(file: string, blobConfig: false | Resolv
           "",
           "function createLazyGeneratedBlobStorage(name) {",
           "  const storage = {",
+          "    get capabilities() { return configuredBlobCapabilities(name) },",
           "    media: createLazyBlobMedia(() => resolveGeneratedBlobStorage(name, \"media\")),",
           "    async copy(from, to, options) { const [error, storage] = await resolveGeneratedBlobStorage(name, \"copy\"); return error ? [error, undefined] : storage.copy(from, to, options) },",
           "    async createMultipartUpload(pathname, options) { const [error, storage] = await resolveGeneratedBlobStorage(name, \"multipart\"); return error ? [error, undefined] : storage.createMultipartUpload(pathname, options) },",

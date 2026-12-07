@@ -27,6 +27,10 @@ Read `blob.capabilities` before a call that a host may not support. A call that 
 | `signMaxSize` | Yes | No. Bind the exact size with `contentLength`. | Yes | No. No signed URL. | No. A plain `PUT` URL cannot bind it. | No. A plain `PUT` URL cannot bind it. | No. A plain `PUT` URL cannot bind it. | No. A plain `PUT` URL cannot bind it. |
 | `signPut` | Yes | Yes | Yes | No. Use `handleUpload()`. | Yes | Yes | Yes | Yes |
 
+The matrix shows what a driver can do. A store reads its own flags: `blob.capabilities` turns `signGet` and `signPut` off for an R2 binding without S3 credentials and for a Vercel store without `BLOB_READ_WRITE_TOKEN`, and reports the `fs` flags for the Cloudflare dev fallback. Azure and GCS know their signer only after the first call, so a store that has no account key or signing identity returns `BLOB_OPERATION_FAILED` from `sign()`.
+
+On S3, MinIO, GCS, Azure, and R2 over HTTP, `put()` returns the `cacheControl` that you set and the provider stores it. `head()`, `list()`, and `copy()` do not report it, because the provider SDK does not read it back.
+
 The Cloudflare column is an R2 binding. A Cloudflare store without a binding uses the R2 HTTP API with `accountId`, `accessKeyId`, `secretAccessKey`, and `bucketName`. Then `createOnly` and `ifMatch` are `No`, and `multipart` is `Yes`. `S3` is AWS. An S3-compatible `endpoint` has no conditional write, so its `createOnly` and `ifMatch` are `No`. `vitehub inspect capabilities blob` prints the reason of each `No` for your store.
 
 Two reads work on every host and have no flag:
