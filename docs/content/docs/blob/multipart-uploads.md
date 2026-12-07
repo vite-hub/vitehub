@@ -1,6 +1,6 @@
 ---
 title: Blob multipart uploads
-description: Upload large files in parts with a client and one route.
+description: Upload large files in parts with one server route and a client that sends each part, then joins them.
 navigation.title: multipart uploads
 navigation.order: 9
 icon: i-lucide-upload

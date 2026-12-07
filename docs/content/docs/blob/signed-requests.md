@@ -1,6 +1,6 @@
 ---
 title: Blob signed requests
-description: Give a client a short-lived link to read or upload one file.
+description: Give a client a short-lived link to read or upload one file, with the size, type, and time limits that you set.
 navigation.title: signed requests
 navigation.order: 10
 icon: i-lucide-upload
