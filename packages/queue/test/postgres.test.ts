@@ -231,7 +231,7 @@ describe.skipIf(!url)("postgres Queue provider", () => {
     const [, nullSent] = await client.send(null)
     const [, emptySent] = await client.send(undefined)
     await until(async () => ran.length, count => count === 3)
-    expect(ran.find(job => job.id === sent?.messageId)).toEqual({ attempts: 1, id: sent?.messageId, payload: { hello: "world" }, retry: expect.any(Function), signal: expect.any(AbortSignal) })
+    expect(ran.find(job => job.id === sent?.messageId)).toEqual({ attempts: 1, enqueuedAt: expect.any(String), id: sent?.messageId, payload: { hello: "world" }, retry: expect.any(Function), signal: expect.any(AbortSignal) })
     expect(ran.find(job => job.id === nullSent!.messageId)?.payload).toBeNull()
     expect(ran.find(job => job.id === emptySent!.messageId)?.payload).toBeUndefined()
     await until(() => consumer.jobs(), jobs => jobs.length === 0)

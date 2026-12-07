@@ -5162,7 +5162,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     const netlifyConfig: Record<string, unknown> = { imports: { imports: [] } }
     await netlify.runNitroConfigHook(netlifyConfig)
     expect(netlifyConfig).toHaveProperty("imports.imports", [
-      ...["defineQueue", "deferQueue", "useQueue", "sendQueue"].map(name => ({ from: "vite-hub/queue", name, priority: -1 })),
+      ...["defineQueue", "useQueue"].map(name => ({ from: "vite-hub/queue", name, priority: -1 })),
       { from: "vite-hub/source", name: "useSource", priority: -1 },
     ])
   })
