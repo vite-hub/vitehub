@@ -79,10 +79,10 @@ describe("blob.copy() on fs", () => {
     const { storage } = await fsStorage()
     await storage.put("a.txt", "a")
     for (const target of ["_vitehub/media/a.txt", ".vitehub/a.txt", "../a.txt", "a/../../b.txt", "x%2541.txt"]) {
-      await expect(storage.copy("a.txt", target)).rejects.toThrow()
-      await expect(storage.put(target, "a")).rejects.toThrow()
+      expect((await storage.copy("a.txt", target))[0], target).toBeInstanceOf(Error)
+      expect((await storage.put(target, "a"))[0], target).toBeInstanceOf(Error)
     }
-    await expect(storage.copy("../a.txt", "b.txt")).rejects.toThrow()
+    expect((await storage.copy("../a.txt", "b.txt"))[0]).toMatchObject({ code: "BLOB_PATHNAME_INVALID" })
   })
 
   it("returns the object for a copy onto itself", async () => {

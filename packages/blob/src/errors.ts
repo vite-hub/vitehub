@@ -41,7 +41,7 @@ export type BlobHttpError = HTTPError & Pick<Diagnostic, "code" | "docs" | "fix"
  * as unhandled, and Nitro then answers 500 without the message. The result keeps `code`, `why`, `fix`, and `docs`, on
  * the error and in the JSON body.
  */
-export function blobHttpError(status: number, cause: Diagnostic): BlobHttpError {
+export function blobHttpError(status: number, cause: Diagnostic<unknown>): BlobHttpError {
   const { code, docs, fix, message, why } = cause
   return Object.assign(createError({ body: { code, docs, fix }, cause, message, status }), { code, docs, fix, why })
 }

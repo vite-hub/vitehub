@@ -380,7 +380,7 @@ When a flag is `false`, the method returns `BLOB_OPERATION_UNSUPPORTED` with sta
 ```ts
 import { blob } from "vite-hub/blob"
 
-if (!blob.capabilities.multipart) return blob.put(pathname, body)
+export const canUploadInParts = blob.capabilities.multipart
 ```
 
 ## Failures in logs

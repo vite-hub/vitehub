@@ -233,7 +233,7 @@ describe("HTTP routes", () => {
     for (const path of ["/files/..%2Fx", "/meta/..%2Fx"]) {
       const response = await nitro.fetch(new Request(`http://localhost${path}`))
       expect(response.status, path).toBe(400)
-      await expect(response.json()).resolves.toMatchObject({ code: "BLOB_PATHNAME_INVALID", message: expect.stringContaining("must not contain \".\" or \"..\" segments") })
+      await expect(response.json()).resolves.toMatchObject({ code: "BLOB_PATHNAME_INVALID", why: expect.stringContaining("must not contain \".\" or \"..\" segments") })
     }
     const write = await nitro.fetch(new Request("http://localhost/files/..%2Fx", { method: "PUT" }))
     expect(write.status).toBe(400)

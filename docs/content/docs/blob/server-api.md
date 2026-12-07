@@ -293,7 +293,9 @@ export default defineEventHandler((event) => {
 When a flag is `false`, the method returns `BLOB_OPERATION_UNSUPPORTED` with status `501` and does not throw. `error.data` has the `driver`, the `operation` (the flag name), and the `reason`. `@vite-hub/blob/capabilities` exports the flags of each driver, and `vitehub inspect capabilities blob` prints them.
 
 ```ts
-if (!blob.capabilities.multipart) return blob.put(pathname, body)
+import { blob } from 'vite-hub/blob'
+
+export const canUploadInParts = blob.capabilities.multipart
 ```
 
 ## Write options
