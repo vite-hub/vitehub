@@ -43,7 +43,7 @@ it.each([
       "export default defineSchedule({ cron: '0 9 * * *', handler: async () => {",
       "  const calls = []",
       "  setWorkflowRuntimeConfig({ driver: 'cloudflare' })",
-      "  setWorkflowRuntimeRegistry({ reporter: async () => ({ handler: () => { throw new Error('The discovered Workflow must dispatch to the provider') } }) })",
+      "  setWorkflowRuntimeRegistry({ reporter: async () => ({ run: () => { throw new Error('The discovered Workflow must dispatch to the provider') } }) })",
       "  try {",
       "    const result = await startAgentInvocation(reporter, { runtime: 'cloudflare', memo: (_key, create) => create(), waitUntil: () => {}, cloudflare: { env: {",
       "      WORKFLOW_7265706F72746572: { createBatch: async (batch) => { calls.push(...batch); return batch.map(({ id }) => ({ id })) } },",

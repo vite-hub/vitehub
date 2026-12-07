@@ -2,13 +2,13 @@ import { failure, ok } from "./context.ts"
 
 import type { FakeGroup } from "./context.ts"
 
-interface FakeMember { id: string, userId: string, name: string, email: string | null, role: string, createdAt: string }
+interface FakeMember { id: string, userId: string, name: string, email: string | null, role: string, projectIds: string[] | null, createdAt: string }
 interface FakeInvitation { id: string, teamId: string, invitee: string, role: string, status: string, expiresAt: string, link: string }
 
 export function fakeMembers(): FakeGroup<{ invitations: FakeInvitation[], members: FakeMember[] }> {
   const members: FakeMember[] = [
-    { createdAt: "2026-01-01T00:00:00.000Z", email: "ada@example.com", id: "m1", name: "Ada", role: "owner", userId: "u1" },
-    { createdAt: "2026-01-02T00:00:00.000Z", email: "bob@example.com", id: "m2", name: "Bob", role: "member", userId: "u2" },
+    { createdAt: "2026-01-01T00:00:00.000Z", email: "ada@example.com", id: "m1", name: "Ada", projectIds: null, role: "owner", userId: "u1" },
+    { createdAt: "2026-01-02T00:00:00.000Z", email: "bob@example.com", id: "m2", name: "Bob", projectIds: null, role: "member", userId: "u2" },
   ]
   const invitations: FakeInvitation[] = []
   const forbidden = (what: string) => failure(403, "CONSOLE_MEMBER_FORBIDDEN", `Only owners and admins of the team ${what}.`)
@@ -20,7 +20,10 @@ export function fakeMembers(): FakeGroup<{ invitations: FakeInvitation[], member
         if (role === "member") return forbidden("change roles")
         const found = members.find(item => item.id === body.id)
         if (!found) return failure(404, "CONSOLE_MEMBER_NOT_FOUND", "The team has no member with this id.")
-        found.role = String(body.role)
+        if (body.role !== undefined) found.role = String(body.role)
+        const projectIds: unknown = body.projectIds
+        if (projectIds !== undefined) found.projectIds = Array.isArray(projectIds) ? projectIds.map(String) : null
+        if (found.role !== "member") found.projectIds = null
         return ok({ member: found })
       },
       "members.remove": ({ body, role }) => {

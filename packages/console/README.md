@@ -95,12 +95,9 @@ Do not remove the old key before step 3 is done: a value that only the old key o
 
 ## ViteHub MCP
 
-The Console serves the ViteHub MCP on two addresses. MCP clients do not sign in on an address that answers without a token, so docs and account tools need two.
+The Console serves the ViteHub MCP on two addresses. `/mcp` needs no sign-in and has the docs tools. `/mcp/account` needs OAuth with the Console account and has the docs tools and the account tools.
 
-| Address | Sign-in | Tools |
-| --- | --- | --- |
-| `/mcp` | None. It answers `tools/list` without a token and advertises no OAuth metadata. | `list-pages` and `get-page`. Each call goes to the docs MCP at `https://vitehub.dev/mcp`. |
-| `/mcp/account` | OAuth with the Console account. Without a token it answers `401` with `WWW-Authenticate: Bearer resource_metadata="<origin>/.well-known/oauth-protected-resource/mcp/account"`. | The docs tools, and `list_apps`, `link_app`, `check_app`, `unlink_app`, `list_operations`, `read_operation`, `run_operation`, and `run_destructive_operation`. |
+[The ViteHub MCP page](https://vitehub.dev/docs/console/mcp) lists every tool and the OAuth scopes that some tools need.
 
 ```sh
 claude mcp add --transport http vitehub https://console.vitehub.dev/mcp/account

@@ -232,6 +232,9 @@ describe("authDatabase()", () => {
       expect(await sessionResponse.json()).toMatchObject({
         user: { email: "joins@example.com" },
       })
+      expect(await (await auth.$context).adapter.findMany({ model: "session", join: { user: true } })).toMatchObject([
+        { user: { email: "joins@example.com" } },
+      ])
     }
     finally {
       delete state.databases.joins
