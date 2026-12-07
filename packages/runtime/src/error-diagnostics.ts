@@ -37,6 +37,7 @@ type RuntimeErrorCode =
   | "RUNTIME_CONSOLE_PATH_INVALID"
   | "RUNTIME_CONSOLE_PROJECT_URL_INVALID"
   | "RUNTIME_CONSOLE_URL_INVALID"
+  | "RUNTIME_DELAY_INVALID"
   | "RUNTIME_DURATION_INVALID"
   | "RUNTIME_EVENT_LOOP_WARNING_INVALID"
   | "RUNTIME_EXECUTION_BUDGET_AMOUNT_INVALID"
@@ -44,6 +45,7 @@ type RuntimeErrorCode =
   | "RUNTIME_EXECUTION_BUDGET_LIMIT_INVALID"
   | "RUNTIME_HIDDEN_ERROR"
   | "RUNTIME_PUBLIC_URL_INVALID"
+  | "RUNTIME_RETRIES_INVALID"
   | "RUNTIME_SERIALIZED_RESPONSE_INVALID"
 
 const codes: Record<RuntimeErrorCode, RuntimeCodeDefinition> = {
@@ -74,6 +76,10 @@ const codes: Record<RuntimeErrorCode, RuntimeCodeDefinition> = {
     why: () => "`VITEHUB_CONSOLE_URL` must be an https origin without a path, or an http origin on localhost.",
     fix: "Set `VITEHUB_CONSOLE_URL` on the server to the origin of your ViteHub Console, such as `https://console.example.com`, with no path, query, or user name. Then restart or deploy the server.",
   },
+  RUNTIME_DELAY_INVALID: {
+    why: ({ option, value }) => `${option ? `\`${option}\`` : "The delay"} is ${value}, which is not a time that a Date can hold.`,
+    fix: "Pass a valid `Date`, or a duration string such as `\"5m\"` or `\"1 day\"`.",
+  },
   RUNTIME_DURATION_INVALID: {
     why: ({ option, value }) => `${option ? `\`${option}\`` : "The value"} is ${value}, which is not a duration. A duration is a string with a number of 0 or more and a unit, such as "30s", "5m", or "1 day".`,
     fix: ({ suggestion, value }) => suggestion
@@ -103,6 +109,10 @@ const codes: Record<RuntimeErrorCode, RuntimeCodeDefinition> = {
   RUNTIME_PUBLIC_URL_INVALID: {
     why: () => "`VITEHUB_PUBLIC_URL` must be an http or https origin without a path.",
     fix: "Set `VITEHUB_PUBLIC_URL` on the server to the origin that serves the app, such as `https://shop.example.com`, with no path, query, or user name. Then restart or deploy the server.",
+  },
+  RUNTIME_RETRIES_INVALID: {
+    why: ({ option, value }) => `\`${option}\` is ${value}, which is not valid. Retries are an object with \`limit\`, \`delay\`, \`backoff\` and \`maxDelay\`, and each one is optional.`,
+    fix: "Set `limit` to a whole number of 0 or more, `backoff` to `\"constant\"`, `\"linear\"` or `\"exponential\"`, and `delay` and `maxDelay` to durations such as `\"30s\"`. For example `{ limit: 5, delay: \"30s\", backoff: \"exponential\" }`.",
   },
   RUNTIME_SERIALIZED_RESPONSE_INVALID: {
     why: () => "Invalid serialized Response",

@@ -351,7 +351,7 @@ describe("workflow runtime", () => {
   async function expectProviderFailure(
     request: Promise<Result<unknown>>,
     cause: unknown,
-    expected: { acknowledgement?: "rejected" | "unknown", operation: string, provider: string, reason?: string, status?: number },
+    expected: { acknowledgement?: "rejected" | "unknown", operation: string, driver: string, reason?: string, status?: number },
   ) {
     const details = { reason: expect.any(String), ...expected }
     const [error, data] = await request
@@ -360,14 +360,14 @@ describe("workflow runtime", () => {
       cause,
       code: "WORKFLOW_PROVIDER_OPERATION_FAILED",
       data: details,
-      why: expect.stringContaining(`The ${expected.provider} Workflow provider failed during ${expected.operation}.`),
+      why: expect.stringContaining(`The ${expected.driver} Workflow driver failed during ${expected.operation}.`),
     })
     expect(JSON.parse(JSON.stringify(error))).toEqual({
       code: "WORKFLOW_PROVIDER_OPERATION_FAILED",
       docs: expect.any(String),
       fix: expect.any(String),
       name: "WORKFLOW_PROVIDER_OPERATION_FAILED",
-      why: expect.stringContaining(`The ${expected.provider} Workflow provider failed during ${expected.operation}.`),
+      why: expect.stringContaining(`The ${expected.driver} Workflow driver failed during ${expected.operation}.`),
     })
     expect(JSON.stringify(error)).not.toMatch(/provider-secret:(?!\[redacted\])/)
   }
@@ -384,7 +384,7 @@ describe("workflow runtime", () => {
         message: `Vercel Workflow provider returned an invalid ${field}.`,
       }),
       code: "WORKFLOW_PROVIDER_OPERATION_FAILED",
-      data: { operation, provider: "vercel" },
+      data: { operation, driver: "vercel" },
     })
   }
 
@@ -643,7 +643,7 @@ describe("workflow runtime", () => {
       throw cause
     })
 
-    await expectProviderFailure(workflow.cancel(started.id), cause, { operation: "cancel", provider: "openworkflow" })
+    await expectProviderFailure(workflow.cancel(started.id), cause, { operation: "cancel", driver: "openworkflow" })
     expect(openWorkflowMock.cancelWorkflowRun).toHaveBeenCalledExactlyOnceWith(started.id)
   })
 
@@ -1039,7 +1039,7 @@ describe("workflow runtime", () => {
     await expect(getOpenWorkflowRuntime(config)).rejects.toMatchObject({
       cause: failure,
       code: "WORKFLOW_PROVIDER_OPERATION_FAILED",
-      details: { operation: "connect", provider: "openworkflow" },
+      details: { operation: "connect", driver: "openworkflow" },
     })
     await expect(getOpenWorkflowRuntime(config)).resolves.toBeDefined()
     expect(openWorkflowMock.connect).toHaveBeenCalledTimes(2)
@@ -1092,7 +1092,7 @@ describe("workflow runtime", () => {
     expect(singleFailure).toMatchObject({
       cause: singleCause,
       code: "OPENWORKFLOW_BACKEND_CLOSE_FAILED",
-      details: { provider: "openworkflow" },
+      details: { driver: "openworkflow" },
     })
     expect(singleStop).toHaveBeenCalledOnce()
   })
@@ -1121,7 +1121,7 @@ describe("workflow runtime", () => {
 
     await expect(oldRuntime).rejects.toMatchObject({
       code: "OPENWORKFLOW_RUNTIME_RESET",
-      details: { provider: "openworkflow" },
+      details: { driver: "openworkflow" },
     })
     await expect(resetting).resolves.toBeUndefined()
     await expect(newRuntime).resolves.toBeDefined()
@@ -1501,7 +1501,7 @@ describe("workflow runtime", () => {
 
     await expectProviderFailure(useWorkflow("welcome").start({}), cause, {
       operation: "import",
-      provider: "openworkflow",
+      driver: "openworkflow",
     })
   })
 
@@ -1515,7 +1515,7 @@ describe("workflow runtime", () => {
 
     await expectProviderFailure(useWorkflow("welcome").start({}), cause, {
       operation: "connect",
-      provider: "openworkflow",
+      driver: "openworkflow",
     })
   })
 
@@ -1540,7 +1540,7 @@ describe("workflow runtime", () => {
 
     await expectProviderFailure(useWorkflow("welcome").start({}), cause, {
       operation: "connect",
-      provider: "openworkflow",
+      driver: "openworkflow",
     })
   })
 
@@ -1566,7 +1566,7 @@ describe("workflow runtime", () => {
     await expectProviderFailure(useWorkflow("welcome").start({}), cause, {
       acknowledgement: "unknown",
       operation: "run",
-      provider: "openworkflow",
+      driver: "openworkflow",
     })
   })
 
@@ -1592,7 +1592,7 @@ describe("workflow runtime", () => {
     await expectProviderFailure(useWorkflow("welcome").start({}, { id: "source-run" }), cause, {
       acknowledgement: "rejected",
       operation: "run",
-      provider: "openworkflow",
+      driver: "openworkflow",
       status: 403,
     })
   })
@@ -1621,7 +1621,7 @@ describe("workflow runtime", () => {
     await expectProviderFailure(useWorkflow("welcome").start({}, { id: "source-run" }), retry, {
       acknowledgement: "unknown",
       operation: "run",
-      provider: "openworkflow",
+      driver: "openworkflow",
       status: 409,
     })
     expect(run).toHaveBeenCalledTimes(2)
@@ -1738,7 +1738,7 @@ describe("workflow runtime", () => {
 
     await expectProviderFailure(useWorkflow("welcome").start({}), cause, {
       operation: "run",
-      provider: "openworkflow",
+      driver: "openworkflow",
     })
   })
 
@@ -1766,7 +1766,7 @@ describe("workflow runtime", () => {
 
     await expectProviderFailure(useWorkflow("welcome").get("private-run"), cause, {
       operation: "get",
-      provider: "openworkflow",
+      driver: "openworkflow",
     })
   })
 
@@ -1798,7 +1798,7 @@ describe("workflow runtime", () => {
 
     await expectProviderFailure(useWorkflow("welcome").get("private-run"), cause, {
       operation: "get",
-      provider: "openworkflow",
+      driver: "openworkflow",
     })
   })
 
@@ -1875,7 +1875,7 @@ describe("workflow runtime", () => {
     await expect(startOpenWorkflowWorker()).rejects.toMatchObject({
       cause,
       code: "WORKFLOW_PROVIDER_OPERATION_FAILED",
-      details: { operation: "start", provider: "openworkflow" },
+      details: { operation: "start", driver: "openworkflow" },
     })
     expect(stop).toHaveBeenCalledOnce()
   })
@@ -1897,7 +1897,7 @@ describe("workflow runtime", () => {
 
     expect(error).toMatchObject({
       code: "WORKFLOW_PROVIDER_OPERATION_FAILED",
-      details: { operation: "start", provider: "openworkflow" },
+      details: { operation: "start", driver: "openworkflow" },
     })
     expect(error.cause).toBeInstanceOf(AggregateError)
     expect(error.cause.errors).toEqual([startError, stopError])
@@ -2011,7 +2011,7 @@ describe("workflow runtime", () => {
     await expect(firstStop).rejects.toMatchObject({
       cause,
       code: "OPENWORKFLOW_WORKER_STOP_FAILED",
-      details: { provider: "openworkflow" },
+      details: { driver: "openworkflow" },
     })
     await expect(secondStop).rejects.toMatchObject({ cause })
     expect(stop).toHaveBeenCalledOnce()
@@ -2049,7 +2049,7 @@ describe("workflow runtime", () => {
       expect(onError).toHaveBeenCalledWith(expect.objectContaining({
         cause,
         code: "OPENWORKFLOW_WORKER_STOP_FAILED",
-        details: { provider: "openworkflow" },
+        details: { driver: "openworkflow" },
       }))
     })
     expect(onError.mock.calls[0]?.[0]).toBeInstanceOf(ViteHubError)
@@ -2461,7 +2461,7 @@ describe("workflow runtime", () => {
     }))
     await expectProviderFailure(useWorkflow("welcome").get("wrun_wdk-malformed"), stepCause, {
       operation: "list-steps",
-      provider: "vercel",
+      driver: "vercel",
     })
 
     setVercelWorkflowRuntimeLoader(async () => ({
@@ -2489,7 +2489,7 @@ describe("workflow runtime", () => {
 
     await expect(useWorkflow("welcome").get("missing-sdk")).rejects.toMatchObject({
       code: "VERCEL_WORKFLOW_SDK_LOAD_FAILED",
-      details: { provider: "vercel" },
+      details: { driver: "vercel" },
     })
   })
 
@@ -2545,7 +2545,7 @@ describe("workflow runtime", () => {
     }) as never)
     await expectProviderFailure(useWorkflow("welcome").get("wrun_private-run"), getRunCause, {
       operation: "get-run",
-      provider: "vercel",
+      driver: "vercel",
       status: 502,
     })
 
@@ -2561,7 +2561,7 @@ describe("workflow runtime", () => {
     }))
     await expectProviderFailure(useWorkflow("welcome").get("wrun_private-run"), listCause, {
       operation: "list-steps",
-      provider: "vercel",
+      driver: "vercel",
     })
 
     const startCause = new Error("provider-secret:start")
@@ -2576,7 +2576,7 @@ describe("workflow runtime", () => {
     }) as never)
     await expectProviderFailure(useWorkflow("welcome").start({}), startCause, {
       operation: "start",
-      provider: "vercel",
+      driver: "vercel",
     })
 
     const cancelCause = new Error("provider-secret:cancel")
@@ -2591,7 +2591,7 @@ describe("workflow runtime", () => {
     }))
     await expectProviderFailure(useWorkflow("welcome").cancel("wrun_private-run"), cancelCause, {
       operation: "cancel",
-      provider: "vercel",
+      driver: "vercel",
     })
   })
 
@@ -2608,7 +2608,7 @@ describe("workflow runtime", () => {
     enterBinding({ createBatch: vi.fn(), get: async () => { throw getCause } })
     await expectProviderFailure(useWorkflow("welcome").get("private-run"), getCause, {
       operation: "get",
-      provider: "cloudflare",
+      driver: "cloudflare",
     })
 
     const statusCause = new Error("provider-secret:status")
@@ -2618,7 +2618,7 @@ describe("workflow runtime", () => {
     })
     await expectProviderFailure(useWorkflow("welcome").get("private-run"), statusCause, {
       operation: "status",
-      provider: "cloudflare",
+      driver: "cloudflare",
     })
 
     const createCause = new Error("provider-secret:create")
@@ -2626,7 +2626,7 @@ describe("workflow runtime", () => {
     await expectProviderFailure(useWorkflow("welcome").start({}), createCause, {
       acknowledgement: "unknown",
       operation: "create",
-      provider: "cloudflare",
+      driver: "cloudflare",
     })
   })
 
@@ -2647,7 +2647,7 @@ describe("workflow runtime", () => {
 
     expect(error).toMatchObject({
       code: "WORKFLOW_PROVIDER_OPERATION_FAILED",
-      data: { acknowledgement: "unknown", operation: "create", provider: "cloudflare", reason: "Cloudflare Workflow provider returned an invalid workflow instance." },
+      data: { acknowledgement: "unknown", operation: "create", driver: "cloudflare", reason: "Cloudflare Workflow provider returned an invalid workflow instance." },
     })
     expect(createBatch).toHaveBeenCalledTimes(2)
   })
@@ -2669,7 +2669,7 @@ describe("workflow runtime", () => {
 
     expect(error).toMatchObject({
       code: "WORKFLOW_PROVIDER_OPERATION_FAILED",
-      data: { acknowledgement: "unknown", operation: "create", provider: "cloudflare", reason: "Cloudflare Workflow provider returned an invalid workflow instance." },
+      data: { acknowledgement: "unknown", operation: "create", driver: "cloudflare", reason: "Cloudflare Workflow provider returned an invalid workflow instance." },
     })
     expect(createBatch).toHaveBeenCalledTimes(2)
     expect(createBatch).toHaveBeenCalledWith([{ id: "welcome-1", params: {} }])
@@ -3003,7 +3003,7 @@ describe("workflow runtime", () => {
     await expectProviderFailure(useWorkflow("welcome").start({}, { id: "welcome-1" }), lostAcknowledgement, {
       acknowledgement: "unknown",
       operation: "create",
-      provider: "cloudflare",
+      driver: "cloudflare",
     })
     expect(createBatch).toHaveBeenCalledTimes(2)
   })
@@ -3027,7 +3027,7 @@ describe("workflow runtime", () => {
     await expectProviderFailure(useWorkflow("welcome").start({}, { id: "welcome-1" }), cause, {
       acknowledgement,
       operation: "create",
-      provider: "cloudflare",
+      driver: "cloudflare",
       reason: `Error: ${message}`,
     })
   })

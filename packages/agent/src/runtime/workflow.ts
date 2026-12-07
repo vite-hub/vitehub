@@ -81,7 +81,7 @@ export interface AgentWorkflowTurn<CALL_OPTIONS = unknown> {
   name: string
   payload: AgentWorkflowInvocationPayload<CALL_OPTIONS> | undefined
   /** The driver of the run. Defaults to the configured driver. */
-  provider?: WorkflowDriver
+  driver?: WorkflowDriver
   /** Invocation recovery needs it to check the run and to sleep between checks. */
   step?: Pick<WorkflowStep, "do" | "sleep">
 }
@@ -322,8 +322,8 @@ export async function runAgentWorkflowDefinition<TRuntimeConfig extends AgentRun
   const payload = turn.payload || {}
   const { getWorkflowRuntimeConfig, getWorkflowRuntimeEvent } = await loadAgentWorkflowRuntimeStateModule()
   const config = getWorkflowRuntimeConfig()
-  const context = { ...turn, provider: turn.provider ?? (config ? config.driver : "vercel") }
-  const cloudflareEnv = context.provider === "cloudflare" ? getActiveCloudflareEnv() || getCloudflareEnv(getWorkflowRuntimeEvent()) : undefined
+  const context = { ...turn, driver: turn.driver ?? (config ? config.driver : "vercel") }
+  const cloudflareEnv = context.driver === "cloudflare" ? getActiveCloudflareEnv() || getCloudflareEnv(getWorkflowRuntimeEvent()) : undefined
   const channelDeliveryBinding = payload.input?.context?.[agentChannelDeliveryWorkflowContextKey]
   const runId = isAgentChannelDeliveryWorkflowBinding(channelDeliveryBinding) ? payload.run?.runId || context.id : context.id || payload.run?.runId
   const backgroundTasks: Promise<unknown>[] = []
@@ -331,7 +331,7 @@ export async function runAgentWorkflowDefinition<TRuntimeConfig extends AgentRun
   // SAFETY: The workflow payload's runtimeConfig was serialized from the same generic Agent runtime definition.
   const runtimeConfig = (payload.runtimeConfig ?? {}) as TRuntimeConfig
   const runtimeInput: Omit<AgentRuntimeContext<TRuntimeConfig>, "memo"> & { memo?: AgentRuntimeContext<TRuntimeConfig>["memo"] } = {
-    runtime: payload.runtime || agentRuntimeFromWorkflowProvider(context.provider),
+    runtime: payload.runtime || agentRuntimeFromWorkflowProvider(context.driver),
     runtimeConfig,
     waitUntil(promise: Promise<unknown>) {
       backgroundTasks.push(Promise.resolve(promise).catch(() => undefined))
@@ -342,7 +342,7 @@ export async function runAgentWorkflowDefinition<TRuntimeConfig extends AgentRun
   if (Object.keys(capabilities).length) runtimeInput.capabilities = capabilities
   if (cloudflareEnv) runtimeInput.cloudflare = { env: cloudflareEnv }
   if (payload.requestUrl) runtimeInput.request = new Request(payload.requestUrl)
-  if (runId) runtimeInput.run = { origin: `workflow:${context.provider}`, ...payload.run, runId }
+  if (runId) runtimeInput.run = { origin: `workflow:${context.driver}`, ...payload.run, runId }
   if (payload.trace) runtimeInput.trace = payload.trace
   // SAFETY: runtimeConfig was normalized to TRuntimeConfig above before the Runtime boundary completes the context.
   let runtimeContext = createExecutionContext({
@@ -358,7 +358,7 @@ export async function runAgentWorkflowDefinition<TRuntimeConfig extends AgentRun
   }
 
   if (payload.invocationClaimToken) {
-    Object.defineProperty(runtimeContext, agentInvocationWorkflowBinding, { enumerable: true, value: { name: context.name, provider: context.provider, id: context.id } })
+    Object.defineProperty(runtimeContext, agentInvocationWorkflowBinding, { enumerable: true, value: { name: context.name, provider: context.driver, id: context.id } })
     Object.defineProperty(runtimeContext, inheritedAgentInvocationClaim, { enumerable: true, value: payload.invocationClaimToken })
   }
 

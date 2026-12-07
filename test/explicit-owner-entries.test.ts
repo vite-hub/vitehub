@@ -130,6 +130,7 @@ const pinnedOwnerEntries: Record<string, readonly string[]> = {
     "noExecutionAuthority",
     "normalizeExecutionAuthority",
     "normalizeRuntimeDiagnosticError",
+    "parseDelay",
     "parseDuration",
     "resolveCapabilityPolicy",
     "resolvePublicUrl",

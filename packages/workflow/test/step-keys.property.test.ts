@@ -10,7 +10,7 @@ it("keeps repeated steps distinct from labels containing an occurrence suffix (#
     const memo = new Map<string, unknown>()
     let attempts = 0
     async function run() {
-      const step = createWorkflowStep(createMemoryWorkflowStep(memo), { provider: "vercel" })
+      const step = createWorkflowStep(createMemoryWorkflowStep(memo), { driver: "vercel" })
       for (let count = 1; count <= repeat; count++) {
         expect(await step.do(label, () => ++attempts)).toBe(count)
       }

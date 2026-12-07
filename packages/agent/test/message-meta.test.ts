@@ -309,7 +309,7 @@ describe("Agent message metadata", () => {
         parsedMessageMeta: state,
         resolvedInvokerReplay: { hasContext: false, hasInvoker: false },
       },
-      provider: "cloudflare",
+      driver: "cloudflare",
     }, runAgentInline)
 
     expect(state).toEqual({
@@ -367,7 +367,7 @@ describe("Agent message metadata", () => {
       id: "message-meta-schema-removal",
       name: "message-meta-schema-removal",
       payload: { input: portable, parsedMessageMeta: state, resolvedInvokerReplay: { hasContext: false, hasInvoker: false } },
-      provider: "cloudflare",
+      driver: "cloudflare",
     }, runAgentInline)
 
     expect(resolverInput).toMatchObject({ id: "chat:user-1", kind: "chat" })

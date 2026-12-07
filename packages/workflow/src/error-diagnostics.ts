@@ -19,19 +19,15 @@ export const workflowErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Pass `limit` as a whole number from 1 to 100, `status` as one of `queued`, `running`, `waiting`, `paused`, `completed`, `failed`, or `cancelled`, and `cursor` as the `cursor` that the previous `list()` returned.",
     },
     WORKFLOW_PROVIDER_OPERATION_FAILED: {
-      why: ({ operation, provider, reason }: WorkflowProviderFailure): string => `The ${provider} Workflow provider failed during ${operation}.${reason ? ` ${reason}` : ""}`,
+      why: ({ driver, operation, reason }: WorkflowProviderFailure): string => `The ${driver} Workflow driver failed during ${operation}.${reason ? ` ${reason}` : ""}`,
       fix: ({ acknowledgement }: WorkflowProviderFailure): string => acknowledgement === "unknown"
         ? "The call may have reached the provider. If the original start supplied a run `id`, check that ID with `useWorkflow(name).get(id)` and reuse the same ID if you retry. If you do not know the original ID, verify whether the run started before trying again. Read `error.cause` for the provider error."
         : "Read `error.cause` for the provider error. Retry when the provider is available again.",
-      data: ({ acknowledgement, operation, provider, reason, status }: WorkflowProviderFailure): WorkflowProviderFailure => ({ acknowledgement, operation, provider, reason, status }),
+      data: ({ acknowledgement, driver, operation, reason, status }: WorkflowProviderFailure): WorkflowProviderFailure => ({ acknowledgement, driver, operation, reason, status }),
     },
     WORKFLOW_RUN_ID_INVALID: {
       why: ({ id }: { id: string }) => `[vitehub] \`start()\` does not accept the run id ${JSON.stringify(id)}. A run id starts with a letter, a digit, or \`_\`, then uses only letters, digits, \`-\`, and \`_\`, up to 100 characters. Every host reads the same rule.`,
       fix: "Build the id from allowed characters only, for example `checkout-${orderId}` instead of `checkout:${orderId}`. Hash a long or free-form value first.",
-    },
-    WORKFLOW_RUN_ID_UNSUPPORTED: {
-      why: ({ provider }: { provider?: string }) => `The ${provider ?? "Workflow"} provider assigns its own run ID, so \`start()\` cannot use the \`id\` option.`,
-      fix: "Remove `id` from the options of `start()`. Store the `id` of the run that it returns.",
     },
 
     // Operation errors.
@@ -46,13 +42,6 @@ export const workflowErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     WORKFLOW_OPERATION_FAILED: {
       why: "The Workflow operation failed.",
       fix: "Read `error.cause` for the error of the Workflow runtime. Check the `run` function of the Workflow and the provider, then retry.",
-    },
-    WORKFLOW_OPERATION_UNSUPPORTED: {
-      why: ({ note, operation, provider }: { note?: string, operation: string, provider: string }) => note === undefined
-        ? `workflow ${operation} is not supported by the ${provider} provider for this run.`
-        : `workflow ${operation} is not supported by the ${provider} provider. ${note}`,
-      fix: "Use an operation that the provider supports, or run the app with a Workflow provider that supports it. The message says what the provider cannot do.",
-      data: ({ operation, provider }: { note?: string, operation: string, provider: string }): { operation: string, provider: string } => ({ operation, provider }),
     },
     WORKFLOW_REGISTRY_MISSING: {
       why: ({ workflow }: { workflow: string }) => `Unknown Workflow: ${workflow}. The runtime has no Workflow registry.`,
@@ -286,12 +275,8 @@ export const workflowErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       data: ({ run }: { run: string }): { run: string } => ({ run }),
     },
     WORKFLOW_SLEEP_DURATION_INVALID: {
-      why: ({ name, value }: { name: string, value: string }) => `[vitehub] The Workflow step ${JSON.stringify(name)} got the duration ${value}. \`step.sleep()\` and the \`timeout\` of \`step.waitForEvent()\` take a duration such as \`'30 seconds'\` or \`'1 day'\`, or a number of milliseconds that is 0 or more. \`step.sleepUntil()\` takes a valid \`Date\`.`,
-      fix: "Write the duration as milliseconds, or as a number and a unit such as `'30s'`, `'5m'`, `'2 hours'`, or `'1 day'`. Use `step.sleepUntil()` for a month or a calendar time. For example `step.sleep('cool down', '2 hours')` or `step.sleepUntil('launch', new Date(event.payload.launchAt))`.",
-    },
-    WORKFLOW_START_DELAY_INVALID: {
-      why: ({ delay }: { delay: string }) => `[vitehub] \`start()\` does not accept the delay ${JSON.stringify(delay)}. A delay is a duration such as \`"30m"\` or \`"3 days"\`, or a valid \`Date\`, that ends before the year 275760.`,
-      fix: "Pass `{ delay: \"1h\" }`, `{ delay: \"3 days\" }`, or `{ delay: new Date(\"2026-12-01T09:00:00Z\") }`. For a month or a calendar time, pass a `Date`.",
+      why: ({ name, value }: { name: string, value: string }) => `[vitehub] The Workflow step ${JSON.stringify(name)} got the duration ${value}. \`step.sleep()\` and the \`timeout\` of \`step.waitForEvent()\` take a duration string such as \`'30 seconds'\` or \`'1 day'\`. A number is not a duration. \`step.sleepUntil()\` takes a valid \`Date\`.`,
+      fix: "Write the duration as a number and a unit such as `'30s'`, `'5m'`, `'2 hours'`, or `'1 day'`. Use `step.sleepUntil()` for a month or a calendar time. For example `step.sleep('cool down', '2 hours')` or `step.sleepUntil('launch', new Date(event.payload.launchAt))`.",
     },
     WORKFLOW_STEP_FILES_REMOVED: {
       why: ({ files, name }: { files: string, name: string }) => `[vitehub] The Workflow folder ${JSON.stringify(name)} has numbered step files (${files}). ViteHub no longer runs step files.`,
@@ -302,8 +287,8 @@ export const workflowErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Pass a non-empty step name first, such as `step.do(\"create user\", async () => { ... })`. `step.do()` takes the name, optional options, and a function.",
     },
     WORKFLOW_STEP_OPTIONS_INVALID: {
-      why: ({ option, step, value }: { option: string, step: string, value: string }) => `[vitehub] The Workflow step ${JSON.stringify(step)} sets \`${option}\` to ${value}. A step takes \`retries: { limit, delay, backoff }\` and \`timeout\`.`,
-      fix: "Set `retries.limit` to a whole number of 0 or more, `retries.delay` to a duration such as `'30 seconds'` or a number of milliseconds, `retries.backoff` to `'constant'`, `'linear'`, or `'exponential'`, and `timeout` to a duration that is more than 0. Remove other keys.",
+      why: ({ option, step, value }: { option: string, step: string, value: string }) => `[vitehub] The Workflow step ${JSON.stringify(step)} sets \`${option}\` to ${value}. A step takes \`retries\` and \`timeout\`.`,
+      fix: "Set `timeout` to a duration string that is more than 0, such as `'30 seconds'`. Remove other keys. Set `retries` as `{ limit, delay, backoff, maxDelay }`.",
     },
     WORKFLOW_STEP_OPTIONS_NOT_STATIC: {
       why: ({ file, option }: { file: string, option: string }) => `[vitehub] The Workflow step file ${JSON.stringify(file)} exports \`${option}\`, and the build cannot read its value without running the file.`,

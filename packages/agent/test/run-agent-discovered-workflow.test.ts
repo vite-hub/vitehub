@@ -75,7 +75,7 @@ it("keeps discovered Workflow ownership when the worker uses a Channel Driver", 
   expect(run).not.toHaveBeenCalled()
   expect(payload?.run?.channelId).toBe("support")
 
-  await runAgentWorkflowDefinition(agent, { id: "hello-run", name: "hello", payload, provider: "openworkflow" }, runAgentInline)
+  await runAgentWorkflowDefinition(agent, { id: "hello-run", name: "hello", payload, driver: "openworkflow" }, runAgentInline)
   expect(run).toHaveBeenCalledOnce()
 })
 

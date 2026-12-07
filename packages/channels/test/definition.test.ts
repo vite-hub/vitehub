@@ -30,7 +30,7 @@ describe("defineChannel", () => {
     [{ adapter: webhook({ secret: false }), on: [] }, "CHANNELS_C0009"],
     [{ adapter: webhook({ secret: false }), on: { "": () => undefined } }, "CHANNELS_C0009"],
     [{ adapter: webhook({ secret: false }), on: { webhook: {} } }, "CHANNELS_C0009"],
-    [{ adapter: { kind: "slack", send: () => ({}) }, on: { message: () => undefined } }, "CHANNELS_C0010"],
+    [{ adapter: { kind: "firehose", receive: "nope" } }, "CHANNELS_C0008"],
   ])("rejects an invalid definition with %#", (definition, code) => {
     expect(() => defineChannel(definition as never)).toThrowError(expect.objectContaining({ code }))
   })

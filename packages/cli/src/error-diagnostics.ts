@@ -7,6 +7,10 @@ const dynamicError = {
 export const cliErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
   docsBase: "https://vitehub.dev/docs/cli/diagnostics",
   codes: {
+    CLI_CAPABILITIES_PACKAGE_MISSING: {
+      fix: ({ specifier }: { specifier: string }) => `Install the package of \`${specifier}\` in the project, then run the command again.`,
+      why: ({ rootDir, specifier }: { rootDir: string, specifier: string }) => `The CLI cannot find \`${specifier}\` from ${rootDir}, so it cannot read its capabilities.`,
+    },
     CLI_CONSOLE_LOGIN_FAILED: {
       fix: "Run `vitehub login` again, and approve the code in the browser within 15 minutes. Pass --console <url> for a self-hosted Console.",
       why: ({ console, message }: { console?: unknown, message?: unknown }) => `Sign-in to ${String(console)} did not finish. ${String(message)}`,
