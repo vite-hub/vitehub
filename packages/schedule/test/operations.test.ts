@@ -11,7 +11,7 @@ import { createMemoryStartedScheduleStore, installStartedSchedules } from "../sr
 import { createMemoryScheduleRunStore } from "../src/runtime/store.ts"
 
 import type { OperationAccess } from "@vite-hub/internal/operations"
-import type { ScheduleHandler } from "../src/types.ts"
+import type { ScheduleRunFunction } from "../src/types.ts"
 
 const now = new Date("2026-05-23T08:15:00.000Z")
 const registry = createOperationRegistry([{ operations: scheduleOperations }])
@@ -26,7 +26,7 @@ function scheduleListFormatter(): (output: unknown) => string {
   return cli.format as (output: unknown) => string
 }
 
-async function runDigest(scheduledAt: Date, handler: ScheduleHandler = () => {}): Promise<void> {
+async function runDigest(scheduledAt: Date, handler: ScheduleRunFunction = () => {}): Promise<void> {
   await executeStaticSchedule({ cron: "0 9 * * *", definition: { cron: "0 9 * * *", handler }, name: "digest", scheduledAt }).catch(() => {})
 }
 

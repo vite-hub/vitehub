@@ -11,7 +11,7 @@ import type { ScheduleCapabilities } from "./internal/capabilities.ts"
 import type { RunScheduleErrorCode } from "./run-errors.ts"
 import type { RunScheduleOptions } from "./runtime/execute.ts"
 import type { StartedScheduleErrorCode } from "./started-errors.ts"
-import type { DynamicScheduleName, ScheduleName, ScheduleRunRecord, StartedSchedule, StartScheduleOptions } from "./types.ts"
+import type { DynamicScheduleName, ScheduleName, SchedulePayload, ScheduleRunRecord, StartedSchedule, StartScheduleOptions } from "./types.ts"
 
 /** Codes that the methods of `useSchedule()` return in the `[error, data]` tuple. */
 export type ScheduleResultErrorCode = RunScheduleErrorCode | StartedScheduleErrorCode | "SCHEDULE_OPERATION_UNSUPPORTED"
@@ -19,7 +19,7 @@ export type ScheduleResultErrorCode = RunScheduleErrorCode | StartedScheduleErro
 type ScheduleCallResult<T> = Promise<Result<T, ScheduleResultErrorCode>>
 
 /** The client of one Schedule Definition, from `useSchedule(name)`. Each method returns `[error, data]` and does not throw. */
-export interface ScheduleClient {
+export interface ScheduleClient<TPayload = unknown> {
   /** What the host of the Schedules can do. */
   readonly capabilities: ScheduleCapabilities
   /** Removes a started Schedule of this Definition, so it does not run again. A run that already started finishes. */
@@ -30,9 +30,9 @@ export interface ScheduleClient {
   list: (options?: PageOptions) => ScheduleCallResult<Page<StartedSchedule>>
   readonly name: string
   /** Runs the Definition now, as if its cron fired at `scheduledAt`. A failed handler is a run with `status: "failed"`. */
-  run: (options?: RunScheduleOptions) => ScheduleCallResult<ScheduleRunRecord>
+  run: (options?: RunScheduleOptions<TPayload>) => ScheduleCallResult<ScheduleRunRecord>
   /** Starts the Definition, which has no `cron`, once at `at` or on each occurrence of `cron` until `cancel()`. */
-  start: (options: StartScheduleOptions) => ScheduleCallResult<StartedSchedule>
+  start: (options: StartScheduleOptions<TPayload>) => ScheduleCallResult<StartedSchedule>
 }
 
 const defaultLimit = 20
@@ -113,7 +113,7 @@ function createScheduleClient(name: string): ScheduleClient {
  * const [startError, reminder] = await useSchedule("reminder").start({ at: "2026-11-08T09:00:00Z", payload })
  * ```
  */
-export function useSchedule(name: ScheduleName): ScheduleClient
+export function useSchedule<TName extends ScheduleName>(name: TName): ScheduleClient<SchedulePayload<TName>>
 /** The client of the Schedule Definition with a name that the code reads at runtime. */
 export function useSchedule<TName extends string>(name: DynamicScheduleName<TName>): ScheduleClient
 export function useSchedule(name: string): ScheduleClient {
