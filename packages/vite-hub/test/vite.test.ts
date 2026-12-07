@@ -585,8 +585,7 @@ describe("vitehub", () => {
       await writeFile(join(root, "server/content.ts"), [
         "import { defineContent } from 'vite-hub/content'",
         "import { documents } from 'vite-hub/content/collections'",
-        "import cms from 'vite-hub/cms'",
-        "export const content = defineContent({ extends: cms, collections: { posts: documents({ path: 'posts/*.md', fields: {} }) } })",
+        "export const content = defineContent({ collections: { posts: documents({ path: 'posts/*.md', fields: {} }) } })",
         "export default content",
       ].join("\n"))
       const plugin = dependencyPluginByName(vitehub({ blob: true, database: true, host: "node", workspace: true }), "vite-hub/console")

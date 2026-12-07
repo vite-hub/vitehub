@@ -485,7 +485,7 @@ export const docsLegacyFragmentRedirects = {
     "set-up": "/docs/content/get-started#add-content",
     "define-the-collections": "/docs/content/get-started#add-content",
     "create-the-tables-and-resources": "/docs/content/get-started#create-the-tables",
-    "what-the-preset-adds": "/docs/cms/configure",
+    "what-the-preset-adds": "/docs/cms/configure#what-the-store-adds",
     options: "/docs/cms/configure",
     "github-store": "/docs/cms/configure",
     "what-is-stored-where": "/docs/cms/configure",
@@ -496,6 +496,12 @@ export const docsLegacyFragmentRedirects = {
     hosts: "/docs/cms/hosts",
     limits: "/docs/cms/limits-and-errors",
     errors: "/docs/cms/limits-and-errors",
+  },
+  "/docs/cms/configure": {
+    "what-the-preset-adds": "/docs/cms/configure#what-the-store-adds",
+  },
+  "/docs/cms/server-api": {
+    "select-the-preset": "/docs/cms/server-api#select-the-store",
   },
   "/docs/agents/channels": {
     "connect-a-web-chat": "/docs/agents/web-chat",
