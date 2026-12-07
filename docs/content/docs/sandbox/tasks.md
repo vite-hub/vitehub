@@ -10,6 +10,10 @@ A Sandbox Task is a named package that runs in its own Sandbox. Use a Task when 
 
 ## Define a Task
 
+:::copy-prompt
+Add a Sandbox Task to this app as a package project in `server/sandbox-tasks/`, and call it from a route. Follow https://vitehub.dev/docs/sandbox/tasks#define-a-task
+:::
+
 Put a package in `server/sandbox-tasks`. The folder name is the Task name:
 
 ```ts [server/sandbox-tasks/pixels/index.ts]
