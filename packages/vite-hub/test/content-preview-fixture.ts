@@ -116,18 +116,18 @@ export interface BuiltServer {
 }
 
 const reportBoundOrigin = `data:text/javascript,${encodeURIComponent(`
-import { subscribe, unsubscribe } from 'node:diagnostics_channel';
+import { tracingChannel } from 'node:diagnostics_channel';
 import { Server } from 'node:http';
-const channel = 'net.server.listen:asyncEnd';
+const { asyncEnd } = tracingChannel('net.server.listen');
 const report = ({ server }) => {
   if (!(server instanceof Server)) return;
   const address = server.address();
   if (!address || address.address !== '127.0.0.1') return;
-  unsubscribe(channel, report);
+  asyncEnd.unsubscribe(report);
   process.env.VITEHUB_PUBLIC_URL = 'http://127.0.0.1:' + address.port;
   console.log('vitehub-fixture-port:' + address.port);
 };
-subscribe(channel, report);
+asyncEnd.subscribe(report);
 `)}`
 
 export async function startBuiltServer(root: string, env: Record<string, string>, options: { port?: number } = {}): Promise<BuiltServer> {

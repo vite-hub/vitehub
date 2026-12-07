@@ -8,7 +8,7 @@ icon: i-lucide-circle-alert
 
 ## Handle Blob errors
 
-Each Blob method returns `[error, value]`. On success, `error` is `undefined`. When `error` is set, `error.code` is `BLOB_CONFLICT`, `BLOB_INVALID_CURSOR`, `BLOB_NOT_FOUND`, `BLOB_OPERATION_FAILED`, `BLOB_PATHNAME_TOO_LONG`, or `BLOB_STORE_ACCESS_MISMATCH`. `error.why` explains what went wrong, `error.fix` tells what to do, `error.docs` links to the code in [Blob diagnostics](/docs/blob/diagnostics), and `error.cause` keeps the underlying error when one exists. Invalid arguments and configuration errors throw instead. See [Server API](/docs/blob/server-api) for each method.
+Each Blob method returns `[error, value]`. On success, `error` is `undefined`. When `error` is set, `error.code` is `BLOB_CONFLICT`, `BLOB_INVALID_CURSOR`, `BLOB_NOT_FOUND`, `BLOB_OPERATION_FAILED`, `BLOB_PATHNAME_TOO_LONG`, or [`BLOB_STORE_ACCESS_MISMATCH`](/docs/blob/diagnostics/blob_store_access_mismatch). `error.why` explains what went wrong, `error.fix` tells what to do, `error.docs` links to the code in [Blob diagnostics](/docs/blob/diagnostics), and `error.cause` keeps the underlying error when one exists. Invalid arguments and configuration errors throw instead. See [Server API](/docs/blob/server-api) for each method.
 
 ```ts [server/api/notes.post.ts]
 import { defineEventHandler } from 'vite-hub/server'
@@ -72,7 +72,3 @@ The provider failed. Read `error.cause` for the provider error.
 ### BLOB_PATHNAME_TOO_LONG
 
 The pathname is too long for the store. Cloudflare R2 accepts keys of at most 1,024 bytes in UTF-8, after `prefix` and `addRandomSuffix`. A non-ASCII character takes two to four bytes. `error.why` has the size. Use a shorter pathname.
-
-### BLOB_STORE_ACCESS_MISMATCH
-
-Vercel Blob refused a write because the write access did not match the store's access. Set `access` on the Blob store to match the Vercel store. To serve files from a private store through a public ViteHub route, set store `access: "private"` and `serve.access: "public"`.
