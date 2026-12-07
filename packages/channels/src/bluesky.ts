@@ -187,7 +187,7 @@ function mentionsDid(record: unknown, did: string): boolean {
  * @example
  * export default defineChannel({
  *   adapter: bluesky({ connection: 'bluesky', replyTo: { dids: ['did:plc:owner'] } }),
- *   on: { mention: event => sendQueue('reply', event.data) },
+ *   on: { mention: event => useQueue('reply').send(event.data) },
  * })
  */
 export function bluesky(options: BlueskyAdapterOptions): BlueskyChannelAdapter {
