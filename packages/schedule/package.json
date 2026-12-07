@@ -46,6 +46,11 @@
       "import": "./dist/durability.js",
       "default": "./dist/durability.js"
     },
+    "./os": {
+      "types": "./dist/os.d.ts",
+      "import": "./dist/os.js",
+      "default": "./dist/os.js"
+    },
     "./internal/runtime": {
       "types": "./dist/runtime.d.ts",
       "import": "./dist/runtime.js",
@@ -65,11 +70,6 @@
       "types": "./dist/runtime/static.d.ts",
       "import": "./dist/runtime/static.js",
       "default": "./dist/runtime/static.js"
-    },
-    "./os": {
-      "types": "./dist/os.d.ts",
-      "import": "./dist/os.js",
-      "default": "./dist/os.js"
     },
     "./vite": {
       "types": "./dist/vite.d.ts",
