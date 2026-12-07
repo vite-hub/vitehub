@@ -101,9 +101,9 @@ export default defineNuxtConfig({
 
 ```ts [server/api/visits.get.ts] fragment
 export default defineEventHandler(async () => {
-  const [error, visits] = await kv.get<number>('visits')
+  const [error, visits] = await kv.get('visits')
   if (error) throw error
-  return { visits: visits ?? 0 }
+  return { visits: typeof visits === 'number' ? visits : 0 }
 })
 ```
 

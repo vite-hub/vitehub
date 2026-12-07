@@ -80,7 +80,7 @@ describe("storage capabilities", () => {
     const store = {
       delete: vi.fn(async () => undefined),
       get: vi.fn(async () => "value"),
-      list: vi.fn(async () => ({ keys: ["app:1"] })),
+      list: vi.fn(async () => ({ items: ["app:1"].map(key => ({ key })) })),
       set: vi.fn(async () => undefined),
     }
 
@@ -108,7 +108,7 @@ describe("storage capabilities", () => {
     const store = {
       delete: vi.fn(async () => undefined),
       get: vi.fn(async () => "value"),
-      list: vi.fn(async () => ({ keys: ["support:1", "support-private:1", "secret"] })),
+      list: vi.fn(async () => ({ items: ["support:1", "support-private:1", "secret"].map(key => ({ key })) })),
       set: vi.fn(async () => undefined),
     }
     const tools = await resolveTools([kv({ mode: "write", prefix: "support:" })], { kv: store })

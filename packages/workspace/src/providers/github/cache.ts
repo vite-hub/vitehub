@@ -1,12 +1,13 @@
+import type { Duration } from "@vite-hub/runtime"
 import { BoundedMap } from "./bounded-map.ts";
 
 /** The part of a ViteHub KV store that the GitHub Store uses, such as `kv` from `@vite-hub/kv`. */
 export interface WorkspaceKV {
-  get<T>(key: string): Promise<readonly [unknown, T | null | undefined]>
-  set<T>(key: string, value: T, options?: { ttl?: number }): Promise<readonly [unknown, unknown]>
+  get(key: string): Promise<readonly [unknown, unknown]>
+  set<T>(key: string, value: T, options?: { ttl?: Duration }): Promise<readonly [unknown, unknown]>
 }
 
-const kvTTL = 7 * 24 * 60 * 60
+const kvTTL: Duration = "7d"
 
 interface StoredAnswer {
   body: string
@@ -106,8 +107,9 @@ async function store(response: Response): Promise<StoredAnswer | undefined> {
 export async function readWorkspaceKV<T>(key: string): Promise<T | undefined> {
   if (!installedKV) return undefined
   try {
-    const [error, value] = await installedKV.get<T>(key)
-    return error || value === null ? undefined : value
+    const [error, value] = await installedKV.get(key)
+    // SAFETY: This cache wrote the value under this key as a T.
+    return error || value === null || value === undefined ? undefined : value as T
   }
   catch {
     return undefined

@@ -508,7 +508,7 @@ describe("Console storage actions", () => {
   })
 
   it("shows a failed write as the operation reports it", async () => {
-    mocks.call.mockResolvedValue({ code: "KV_UNSUPPORTED_OPERATION", message: "This store is read-only.", ok: false, status: 400 })
+    mocks.call.mockResolvedValue({ code: "KV_OPERATION_UNSUPPORTED", message: "This store is read-only.", ok: false, status: 400 })
     await expect(requestConsole("/_vitehub/api/kv", { body: { action: "delete", key: "a", store: "default" }, method: "POST" }))
       .rejects.toMatchObject({ status: 400, message: expect.stringContaining("read-only") })
   })
