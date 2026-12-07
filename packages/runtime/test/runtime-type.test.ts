@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest"
 
-import { hasRuntimeType, isRuntimeResponse } from "../src/internal/runtime-type.ts"
+import { hasRuntimeType, isRuntimeArrayBuffer, isRuntimeBlob, isRuntimeResponse, isRuntimeUint8Array } from "../src/internal/runtime-type.ts"
 
 describe("Runtime representation guards", () => {
   it("distinguishes callable and object representations", () => {
@@ -49,5 +49,16 @@ describe("Runtime representation guards", () => {
       expect(isRuntimeResponse(new Proxy(new ServerResponse(), {}))).toBe(false)
       expect(isRuntimeResponse({ status: 401 })).toBe(false)
     })
+  })
+})
+
+describe("Binary value recognizers", () => {
+  it("recognize binary values from this realm and refuse look-alikes", () => {
+    expect(isRuntimeBlob(new Blob(["a"]))).toBe(true)
+    expect(isRuntimeArrayBuffer(new ArrayBuffer(1))).toBe(true)
+    expect(isRuntimeUint8Array(new Uint8Array(1))).toBe(true)
+    expect(isRuntimeUint8Array(new Uint16Array(1))).toBe(false)
+    const lookalike = { [Symbol.toStringTag]: "Blob", size: 1 }
+    expect([isRuntimeBlob(lookalike), isRuntimeArrayBuffer(lookalike), isRuntimeUint8Array({ [Symbol.toStringTag]: "Uint8Array" }), isRuntimeBlob(null)]).toEqual([false, false, false, false])
   })
 })

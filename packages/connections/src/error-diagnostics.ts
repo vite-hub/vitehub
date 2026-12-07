@@ -57,7 +57,7 @@ const codes = {
   },
   CONNECTIONS_NEEDS_RECONNECT: {
     why: ({ apiKey, connection, message, problem }: { apiKey?: boolean, connection: string, message?: string, problem?: "approval" | "mutation" | "refresh-token" | "rejected" | "unauthorized" }): string => {
-      if (apiKey) return `The API key of Connection "${connection}" must be set again.`
+      if (apiKey) return `The key of Connection "${connection}" must be set again.`
       if (problem === "unauthorized") return `The provider rejected a new access token of Connection "${connection}" with 401${message ? `: ${message}` : ""}. The grant behind the token is no longer valid. ${connect(connection)}`
       if (problem === "approval") return `Connection "${connection}" must be connected again before requesting approval.`
       if (problem === "mutation") return `Connection "${connection}" has an unconfirmed token mutation. Confirm the provider outcome and repair its mutation lease before connecting again.`
@@ -72,7 +72,7 @@ const codes = {
   },
   CONNECTIONS_NOT_CONNECTED: {
     why: ({ apiKey, connection }: { apiKey?: boolean, connection: string }): string => {
-      if (apiKey) return `Connection "${connection}" uses an API key. Set it with \`vitehub connections set-key ${arg(connection)}\`.`
+      if (apiKey) return `Connection "${connection}" has no key, such as an API key or an app password. Set it with \`vitehub connections set-key ${arg(connection)}\`.`
       return `Connection "${connection}" is not connected. ${connect(connection)}`
     },
     fix: ({ apiKey, connection }: { apiKey?: boolean, connection: string }): string => {
@@ -114,8 +114,12 @@ const codes = {
     fix: "Request the action again, so that ViteHub creates a new approval for the current grant.",
   },
   CONNECTIONS_KEY_REJECTED: {
-    why: ({ provider }: { provider: string }): string => `Provider "${provider}" rejected the key.`,
-    fix: "Check the key in the provider dashboard, then set it again.",
+    why: ({ actual, expected, provider }: { actual?: string, expected?: string, provider: string }): string => expected
+      ? `The key signed in to ${provider} as @${actual}, but the Connection allows only @${expected}. ViteHub did not store it.`
+      : `Provider "${provider}" rejected the key.`,
+    fix: ({ expected }: { actual?: string, expected?: string, provider: string }): string => expected
+      ? `Set an app password of @${expected}, or change \`handle\` in the Connection Definition.`
+      : "Check the key in the provider dashboard, then set it again.",
   },
 
   // Config errors.
@@ -169,7 +173,8 @@ const codes = {
       : "Use the file name of the Connection Definition, for example `useConnection('github')`.",
   },
   CONNECTIONS_INVALID_PROVIDER: {
-    why: ({ connection, origin, problem }: { connection?: string, origin?: string, problem?: "chatgpt" | "fallback-key" }): string => {
+    why: ({ connection, origin, problem }: { connection?: string, origin?: string, problem?: "bluesky" | "chatgpt" | "fallback-key" }): string => {
+      if (problem === "bluesky") return "bluesky() requires a `handle` and a `service` origin that uses HTTPS, or HTTP for a loopback host, without a path."
       if (problem === "chatgpt") return "chatgpt() requires a non-empty appName and appVersion without control characters."
       if (problem === "fallback-key") return `The fallback key of Connection "${connection}" must contain 1 to 8192 visible ASCII characters.`
       if (origin) return `The API key provider origin ${origin} contains a wildcard. ViteHub sends the key only to exact origins.`
