@@ -2027,6 +2027,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
       operations: "vite-hub/forms/operations",
       database: "vite-hub/forms/database",
       databases: "@vite-hub/database/runtime/registry",
+      databaseRateLimit: "vite-hub/database",
       email: "vite-hub/email",
       standard: "vite-hub/runtime",
       rateLimit: "vite-hub/rate-limit",
