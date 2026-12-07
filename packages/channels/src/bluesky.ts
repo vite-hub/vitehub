@@ -298,7 +298,7 @@ export function bluesky(options: BlueskyAdapterOptions): BlueskyChannelAdapter {
 
     async pull({ cursor, limit = 50 }: ChannelPullOptions): Promise<ChannelPullPage> {
       const checkpoint = cursor === undefined ? -Infinity : Date.parse(cursor)
-      if (Number.isNaN(checkpoint)) throw new Error("Use the cursor from the last successful Bluesky pull.")
+      if (Number.isNaN(checkpoint)) throw blueskyErrors.BLUESKY_PULL_CURSOR_INVALID()
       const since = checkpoint - pullOverlapMs
       const { bsky } = await client()
       const events: BlueskyNotificationInput[] = []
@@ -320,7 +320,7 @@ export function bluesky(options: BlueskyAdapterOptions): BlueskyChannelAdapter {
         page = listed.cursor
         if (!page || cursor === undefined) return { events: events.reverse(), cursor: nextCursor }
       }
-      throw new Error(`The Bluesky pull did not finish in ${pullPageBudget} pages. Keep the last cursor and retry with a larger page limit.`)
+      throw blueskyErrors.BLUESKY_PULL_INCOMPLETE({ pages: pullPageBudget })
     },
   }
 }

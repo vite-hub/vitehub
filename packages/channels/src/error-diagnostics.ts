@@ -55,7 +55,7 @@ export const channelErrors = /*#__PURE__*/ defineErrors({
   },
 })
 
-/** The errors of the Bluesky adapter. `send()` returns them as the `cause` of `CHANNEL_SEND_FAILED`. */
+/** The errors of the Bluesky adapter, returned as the `cause` of a Channel error. */
 export const blueskyErrors = /*#__PURE__*/ defineErrors({
   docs: "https://vitehub.dev/docs/channels/diagnostics",
   codes: {
@@ -66,6 +66,14 @@ export const blueskyErrors = /*#__PURE__*/ defineErrors({
     BLUESKY_POST_INVALID: {
       why: ({ detail }: { detail: string }) => detail,
       fix: "Send text of at most 300 graphemes and 3,000 UTF-8 bytes, with one link card or up to 4 images, each with `alt` text and at most 1 MB. Labels are `porn`, `sexual`, `nudity`, or `graphic-media`.",
+    },
+    BLUESKY_PULL_CURSOR_INVALID: {
+      why: "The cursor is not a Bluesky notification timestamp.",
+      fix: "Pass the cursor from the last successful Bluesky pull, or omit it to start from the newest page.",
+    },
+    BLUESKY_PULL_INCOMPLETE: {
+      why: ({ pages }: { pages: number }) => `The Bluesky pull did not cover the reconciliation window in ${pages} pages.`,
+      fix: "Keep the last successful cursor and retry with a larger page limit (up to 100).",
     },
     BLUESKY_REPLY_NOT_ALLOWED: {
       why: ({ did }: { did: string }) => `The adapter does not reply to ${did}, because it is not in \`replyTo.dids\`.`,

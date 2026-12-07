@@ -107,18 +107,18 @@ function runtime(): ConnectionsRuntime {
   return createConnectionsRuntime({ definitions: { bluesky: async () => ({ default: definition }) }, now: () => clock.value, store })
 }
 
-beforeEach(async () => {
-  clock = { value: Date.parse("2026-12-06T10:00:00.000Z") }
-  evil = await listen((_hit, response) => json(response, 200, {}))
-  pds = await fakePds(clock, evil)
-  store = createStore()
-})
-
-afterEach(async () => {
-  await Promise.all([pds.close(), evil.close()])
-})
-
 describe("bluesky()", () => {
+  beforeEach(async () => {
+    clock = { value: Date.parse("2026-12-06T10:00:00.000Z") }
+    evil = await listen((_hit, response) => json(response, 200, {}))
+    pds = await fakePds(clock, evil)
+    store = createStore()
+  })
+
+  afterEach(async () => {
+    await Promise.all([pds.close(), evil.close()])
+  })
+
   it("signs in with the app password and inspects the DID and handle without secrets", async () => {
     const app = runtime()
     const connected = await app.setKey({ actor: "user:admin", key: PASSWORD, name: "bluesky" })
@@ -202,5 +202,72 @@ describe("bluesky()", () => {
     expect(() => bluesky({ handle: HANDLE, service: "http://pds.example.com" })).toThrow(expect.objectContaining({ code: "CONNECTIONS_INVALID_PROVIDER" }))
     expect(() => bluesky({ handle: HANDLE, service: "https://pds.example.com/xrpc" })).toThrow(expect.objectContaining({ code: "CONNECTIONS_INVALID_PROVIDER" }))
     expect(bluesky({ handle: HANDLE }).service).toBe("https://bsky.social")
+  })
+})
+
+describe("Bluesky grant binding", () => {
+  function fixture() {
+    const original = "https://pds.example.test"
+    const store = createStore()
+    const hits: string[] = []
+    const clock = { value: Date.parse("2026-12-06T10:00:00.000Z") }
+    const pds = { handle: HANDLE }
+    const fetch: typeof globalThis.fetch = async (input) => {
+      const url = new URL(input instanceof Request ? input.url : input)
+      hits.push(url.href)
+      if (url.pathname.endsWith(".createSession")) {
+        const payload = Buffer.from(JSON.stringify({ exp: clock.value / 1000 + 7200 })).toString("base64url")
+        return Response.json({ accessJwt: `e30.${payload}.sig`, refreshJwt: "fixture-refresh", did: DID, handle: pds.handle })
+      }
+      if (url.pathname.endsWith(".refreshSession")) return Response.json({ error: "InvalidToken" }, { status: 401 })
+      return Response.json({ posts: [] })
+    }
+    const runtime = (service = original, handle: string | (() => string) = HANDLE) => createConnectionsRuntime({
+      definitions: { bluesky: () => Promise.resolve({ default: defineConnection({ provider: bluesky({ handle, service }) }) }) },
+      fetch,
+      now: () => clock.value,
+      store,
+    })
+    return { clock, hits, original, pds, runtime }
+  }
+
+  it("keeps calls, refreshes, and revocation bound to the PDS used at sign-in", async () => {
+    const { clock, hits, original, runtime } = fixture()
+    await runtime().setKey({ actor: "user:admin", key: PASSWORD, name: "bluesky" })
+    const app = runtime("https://replacement.example.test")
+    const calls = []
+    for (const elapsed of [0, 3 * 60 * 60 * 1000]) {
+      clock.value += elapsed
+      calls.push(await app.client("bluesky", {}).call("bsky.feed.getPosts", { uris: [] }).catch((error: unknown) => error))
+    }
+    await expect(app.revoke({ actor: "user:admin", name: "bluesky" })).resolves.toMatchObject({ status: "revoked" })
+    expect(hits).toEqual([`${original}/xrpc/com.atproto.server.createSession`, `${original}/xrpc/com.atproto.server.deleteSession`])
+    expect(calls).toMatchObject([{ code: "CONNECTIONS_NEEDS_RECONNECT" }, { code: "CONNECTIONS_NEEDS_RECONNECT" }])
+  })
+
+  it("requires a new key when the configured handle changes", async () => {
+    const { hits, original, pds, runtime } = fixture()
+    await runtime().setKey({ actor: "user:admin", key: PASSWORD, name: "bluesky" })
+    const app = runtime(original, () => "bob.test")
+    await expect(app.client("bluesky", {}).call("bsky.feed.getPosts", { uris: [] })).rejects.toMatchObject({ code: "CONNECTIONS_NEEDS_RECONNECT" })
+    expect(hits).toEqual([`${original}/xrpc/com.atproto.server.createSession`])
+    pds.handle = "bob.test"
+    await expect(app.setKey({ actor: "user:admin", key: PASSWORD, name: "bluesky" })).resolves.toMatchObject({ account: { handle: "bob.test" }, status: "connected" })
+    await expect(app.client("bluesky", {}).call("bsky.feed.getPosts", { uris: [] })).resolves.toEqual({ posts: [] })
+  })
+
+  it("keeps the binding when an expired session signs in again", async () => {
+    const { clock, hits, original, runtime } = fixture()
+    await runtime().setKey({ actor: "user:admin", key: PASSWORD, name: "bluesky" })
+    clock.value += 3 * 60 * 60 * 1000
+    await expect(runtime(original, `@${HANDLE.toUpperCase()}`).client("bluesky", {}).call("bsky.feed.getPosts", { uris: [] })).resolves.toEqual({ posts: [] })
+    await expect(runtime().client("bluesky", {}).call("bsky.feed.getPosts", { uris: [] })).resolves.toEqual({ posts: [] })
+    expect(hits.map(url => new URL(url).pathname)).toEqual([
+      "/xrpc/com.atproto.server.createSession",
+      "/xrpc/com.atproto.server.refreshSession",
+      "/xrpc/com.atproto.server.createSession",
+      "/xrpc/app.bsky.feed.getPosts",
+      "/xrpc/app.bsky.feed.getPosts",
+    ])
   })
 })

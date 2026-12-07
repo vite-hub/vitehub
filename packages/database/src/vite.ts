@@ -625,6 +625,7 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
             list: () => inspectDatabaseDefinitions({
               http: !!cloudflareOptions(database)?.http,
               implicitDefault: true,
+              options: database,
               plugins: resolved?.plugins,
               projectRoot: resolveViteHubProjectRoot(resolved?.root ?? process.cwd()),
               readReplication: integrationReadReplication(),

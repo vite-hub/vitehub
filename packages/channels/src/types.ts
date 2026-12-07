@@ -275,8 +275,8 @@ export interface ChannelHandlerContext {
 }
 
 /**
- * Handles one inbound event, from a webhook or from `receive()`, after ViteHub stored its ID. A throw or a returned
- * failed `Result`, such as the result of `sendQueue()`, retries the event.
+ * Handles one inbound event after ViteHub claims its ID. A throw or a returned failed `Result`, such as the
+ * result of `sendQueue()`, marks the event as failed. Whether it is retried depends on how it was received.
  */
 export type ChannelHandler<TData = unknown> = (event: ChannelEvent<TData>, context: ChannelHandlerContext) => unknown
 
@@ -291,7 +291,7 @@ export interface ChannelTrigger {
 /** The target of one inbound event. */
 export type ChannelTarget<TData = unknown> = ChannelHandler<TData> | ChannelTrigger
 
-type AdapterEventData<TAdapter> = TAdapter extends WebhookChannelAdapter<infer TData>
+type AdapterEventData<TAdapter> = ChannelAdapter<never, never> extends TAdapter ? never : TAdapter extends WebhookChannelAdapter<infer TData>
   ? TData
   : TAdapter extends { receive?: (raw: never) => MaybePromise<ChannelEvent<infer TData> | undefined> } ? TData : unknown
 

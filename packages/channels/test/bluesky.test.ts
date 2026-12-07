@@ -336,7 +336,7 @@ describe("pull()", () => {
     const cursor = "2026-12-06T10:00:30.000Z"
 
     const [error, incomplete] = await mentions.pull({ cursor, limit: 1 })
-    expect(error).toMatchObject({ code: "CHANNEL_PULL_FAILED" })
+    expect(error).toMatchObject({ code: "CHANNEL_PULL_FAILED", cause: { code: "BLUESKY_PULL_INCOMPLETE" } })
     expect(incomplete).toBeUndefined()
     expect(seen).toEqual([])
     expect(pds.hits.filter(hit => hit.path === "app.bsky.notification.listNotifications")).toHaveLength(10)
@@ -352,6 +352,13 @@ describe("pull()", () => {
     const [, result] = await channel({}, { mention: () => {} }).pull({ cursor: "2026-12-06T10:08:00.000Z", limit: 1 })
     expect(result?.results.map(event => event.id?.split("/").at(-1))).toEqual(["3k2", "3k1", "3k0"])
     expect(pds.hits.filter(hit => hit.path === "app.bsky.notification.listNotifications")).toHaveLength(4)
+  })
+
+  it("rejects an invalid cursor before calling the PDS", async () => {
+    const [error, result] = await channel().pull({ cursor: "not a timestamp" })
+    expect(error).toMatchObject({ code: "CHANNEL_PULL_FAILED", cause: { code: "BLUESKY_PULL_CURSOR_INVALID" } })
+    expect(result).toBeUndefined()
+    expect(pds.hits).toHaveLength(0)
   })
 
   it("returns CHANNEL_PULL_FAILED when the PDS fails", async () => {

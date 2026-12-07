@@ -11,6 +11,31 @@ import type { ConnectionBlueskyProvider, ConnectionDefinition, ConnectionTokenRe
 
 export type { BlueskySession } from "../bluesky.ts"
 
+export const blueskyGrantSchema = v.object({
+  handle: v.optional(v.string()),
+  password: v.string(),
+  service: v.optional(v.string()),
+})
+
+type BlueskyGrant = v.InferOutput<typeof blueskyGrantSchema>
+
+async function configuredHandle(provider: ConnectionBlueskyProvider): Promise<string> {
+  const value = typeof provider.handle === "function" ? await provider.handle() : provider.handle
+  const handle = value && normalizeHandle(value)
+  if (!handle) throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_PROVIDER({ problem: "bluesky" })
+  return handle
+}
+
+export async function requireBlueskyBinding(name: string, provider: ConnectionDefinition["provider"], grant?: BlueskyGrant): Promise<void> {
+  if (!isBlueskyProvider(provider)) {
+    if (!grant) return
+  }
+  else if (grant?.service === provider.service && grant.handle && grant.handle === await configuredHandle(provider)) {
+    return
+  }
+  throw connectionsErrorDiagnostics.CONNECTIONS_NEEDS_RECONNECT({ apiKey: true, connection: name })
+}
+
 /** The runtime request, which turns a redirect into an error when `redirect` is `"error"`, and the runtime clock. */
 export interface BlueskySessionContext {
   now: () => number
@@ -52,11 +77,15 @@ export function blueskyTokenResponse(session: BlueskySession, now: number): Conn
 }
 
 /** Sign in with the app password. It goes only to the provider `service`, and a redirect fails the request. */
-export async function createBlueskySession(context: BlueskySessionContext, provider: ConnectionBlueskyProvider, password: string, signal: AbortSignal): Promise<BlueskySession> {
-  const handle = typeof provider.handle === "function" ? await provider.handle() : provider.handle
-  if (!handle) throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_PROVIDER({ problem: "bluesky" })
-  const response = await context.request(`${provider.service}/xrpc/com.atproto.server.createSession`, {
-    body: JSON.stringify({ identifier: normalizeHandle(handle), password }),
+export async function createBlueskySession(context: BlueskySessionContext, provider: ConnectionBlueskyProvider, password: string, signal: AbortSignal): Promise<BlueskySession & { service: string }> {
+  const service = provider.service
+  const handle = await configuredHandle(provider)
+  return { ...await signIn(context, service, handle, password, signal), handle, service }
+}
+
+async function signIn(context: BlueskySessionContext, service: string, handle: string, password: string, signal: AbortSignal): Promise<BlueskySession> {
+  const response = await context.request(`${service}/xrpc/com.atproto.server.createSession`, {
+    body: JSON.stringify({ identifier: handle, password }),
     headers: { accept: "application/json", "content-type": "application/json" },
     method: "POST",
     redirect: "error",
@@ -67,8 +96,8 @@ export async function createBlueskySession(context: BlueskySessionContext, provi
   if (!response.ok) throw connectionsErrorDiagnostics.CONNECTIONS_PROVIDER_FAILED({ message: xrpcError(body), problem: "token-request", provider: "bluesky", status: response.status })
   const session = v.safeParse(blueskySessionSchema, body)
   if (!session.success) throw connectionsErrorDiagnostics.CONNECTIONS_PROVIDER_FAILED({ problem: "no-token", provider: "bluesky" })
-  if (normalizeHandle(session.output.handle) !== normalizeHandle(handle)) {
-    throw connectionsErrorDiagnostics.CONNECTIONS_KEY_REJECTED({ actual: normalizeHandle(session.output.handle), expected: normalizeHandle(handle), provider: "bluesky" })
+  if (normalizeHandle(session.output.handle) !== handle) {
+    throw connectionsErrorDiagnostics.CONNECTIONS_KEY_REJECTED({ actual: normalizeHandle(session.output.handle), expected: handle, provider: "bluesky" })
   }
   return session.output
 }
@@ -79,13 +108,14 @@ export async function createBlueskySession(context: BlueskySessionContext, provi
  */
 export async function refreshBlueskySession(
   context: BlueskySessionContext,
-  provider: ConnectionBlueskyProvider,
-  token: { accountId?: string, bluesky?: { password: string }, refreshToken?: string },
+  token: { accountId?: string, bluesky?: BlueskyGrant, refreshToken?: string },
   input: { name: string, onDispatch: () => void, onResponse: () => void, signal: AbortSignal },
 ): Promise<ConnectionTokenResponse> {
   const { name, onResponse, signal } = input
+  const grant = token.bluesky
+  if (!grant?.service || !grant.handle) throw connectionsErrorDiagnostics.CONNECTIONS_NEEDS_RECONNECT({ apiKey: true, connection: name })
   input.onDispatch()
-  const response = await context.request(`${provider.service}/xrpc/com.atproto.server.refreshSession`, {
+  const response = await context.request(`${grant.service}/xrpc/com.atproto.server.refreshSession`, {
     headers: { accept: "application/json", authorization: `Bearer ${token.refreshToken ?? ""}` },
     method: "POST",
     redirect: "error",
@@ -93,11 +123,7 @@ export async function refreshBlueskySession(
   })
   let body: unknown = await response.json().catch(() => undefined)
   if (response.status === 400 || response.status === 401) {
-    if (!token.bluesky) {
-      onResponse()
-      throw connectionsErrorDiagnostics.CONNECTIONS_NEEDS_RECONNECT({ apiKey: true, connection: name })
-    }
-    body = await createBlueskySession(context, provider, token.bluesky.password, signal).catch((error: unknown) => {
+    body = await signIn(context, grant.service, grant.handle, grant.password, signal).catch((error: unknown) => {
       onResponse()
       if (isConnectionError(error, ["CONNECTIONS_KEY_REJECTED"])) throw connectionsErrorDiagnostics.CONNECTIONS_NEEDS_RECONNECT({ apiKey: true, connection: name })
       throw error

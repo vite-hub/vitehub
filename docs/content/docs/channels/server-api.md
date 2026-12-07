@@ -235,7 +235,7 @@ export default defineQueue<{ uri: string }>({
 })
 ```
 
-```ts [server/channels/bluesky.ts]
+```ts [server/channels/custom-feed.ts]
 import { defineChannel } from 'vite-hub/channels'
 import { sendQueue } from 'vite-hub/queue'
 
@@ -243,7 +243,7 @@ interface Post { uri: string, text: string }
 
 export default defineChannel({
   adapter: {
-    kind: 'bluesky',
+    kind: 'custom-feed',
     receive: (post: Post) => post.text.includes('@bot') ? { name: 'mention', id: post.uri, data: post } : undefined,
   },
   on: {
@@ -252,7 +252,7 @@ export default defineChannel({
 })
 ```
 
-```ts [server/schedules/mentions.ts] fragment
+```ts [server/schedules/custom-feed.ts] fragment
 import { useChannel } from 'vite-hub/channels/server'
 import { defineSchedule } from 'vite-hub/schedule'
 
@@ -260,7 +260,7 @@ export default defineSchedule({
   cron: '*/5 * * * *',
   async handler() {
     for (const post of await listMentions()) {
-      const [error, received] = await useChannel('bluesky').receive(post)
+      const [error, received] = await useChannel('custom-feed').receive(post)
       if (error) throw error
       console.log(received.status, received.id)
     }
@@ -268,7 +268,7 @@ export default defineSchedule({
 })
 ```
 
-`receive()` returns `[undefined, { channel, id, name, status }]` or `[error, undefined]`. `status` is:
+`receive()` never throws. It returns a tuple, like `send()`: `[undefined, { channel, id, name, status }]` or `[error, undefined]`. Check `error` first, as in the Schedule above. After the check, `received` is set. `id` and `name` are not set when the adapter skipped the event. `error.code` is `CHANNEL_INVALID_RECEIVE`, `CHANNEL_RECEIVE_FAILED`, `CHANNEL_RECEIVE_IN_PROGRESS`, `CHANNEL_DEFINITION_FAILED`, or `CHANNEL_STORE_FAILED`. `status` is:
 
 - `queued`: the `vitehub-channels` Queue runs the handler. A handler that throws or returns a failed `Result` runs again with the Queue retries. `vitehub()` adds this Queue when the app has Queue enabled and discovers a Channel.
 - `handled`: the app has no Queue, so the handler ran in the call. A handler that throws returns `CHANNEL_RECEIVE_FAILED` and frees the event ID, so the next `receive()` of the event runs it again.
@@ -320,7 +320,7 @@ await useChannel('bluesky').receive(event)
 
 `pull()` reads `listNotifications` for the reason `mention` and gives each item to `receive()`, oldest first. Without a cursor, it reads only the newest page. With a cursor, it also reads from five minutes before that cursor to catch late mentions. Channel dedupe skips posts it already received. Mentions older than this overlap are not guaranteed to be found.
 
-Save the cursor only after a successful pull. If 10 pages do not cover the overlap, `pull()` returns `CHANNEL_PULL_FAILED` without processing that scan or advancing the cursor. Keep the old cursor and try a larger `limit` (up to 100 per page).
+Save the cursor only after a successful pull. An invalid cursor returns `CHANNEL_PULL_FAILED` with cause `BLUESKY_PULL_CURSOR_INVALID`. If 10 pages do not cover the overlap, the cause is `BLUESKY_PULL_INCOMPLETE`; no events from that scan are processed and the cursor does not advance. Keep the old cursor and try a larger `limit` (up to 100 per page).
 
 ```ts [server/schedules/mentions.ts] fragment
 const cursor = await kv.get('bluesky:cursor')
@@ -434,6 +434,47 @@ Set `thread.root` on the first send so the temporary message is a reply, not the
 ViteHub stores the new receipt, then deletes the old message. A failed delete returns the error, and a retry with the same options deletes again. A message the platform no longer has counts as deleted.
 
 ViteHub stores roots and receipts in KV under the channel name, such as `teams:` or `slack:`, and keeps them until you remove them. Sends with the same key run one after another within one process. Two processes that send with the same new key at the same time can each post a root, so keep one sender per key or one replica.
+
+## Answer chat mentions without an Agent
+
+A chat Channel with an `on: { mention }` handler answers the messages to the bot with code. No model runs and no Agent Definition is needed. The `mention` handler runs for each message that mentions the bot, and for each direct message to it. The Channel serves its webhook route at `/_vitehub/channels/<name>` without an Agent, and in `vite dev` the Channel simulator sends to it.
+
+This example sends each mention to a `scan` Queue:
+
+```ts [server/queues/scan.ts]
+import { defineQueue } from 'vite-hub/queue'
+
+export default defineQueue<{ thread: string, text: string }>({
+  handler: async ({ payload }) => {
+    console.log('scan', payload.thread, payload.text)
+  },
+})
+```
+
+```ts [server/channels/discord.ts]
+import { discord } from 'vite-hub/channels/adapters'
+import { defineChannel } from 'vite-hub/channels'
+import { sendQueue } from 'vite-hub/queue'
+
+export default defineChannel({
+  adapter: discord(),
+  on: {
+    mention: event => sendQueue('scan', { thread: event.data.thread, text: event.data.text }),
+  },
+})
+```
+
+`event.id` is the platform message ID, and `event.data` is a `ChatMention`:
+
+| Field | Value |
+| --- | --- |
+| `thread` | The Chat SDK thread ID. Pass it as `recipient` to `useChannel(name).send()` to reply in the thread. |
+| `text` | The message text. |
+| `id` | The platform message ID. |
+| `direct` | `true` for a direct message to the bot. |
+| `author` | `{ id, name, isBot }` of the sender. |
+
+ViteHub deduplicates handler calls by message ID. If the handler throws or returns a failed `Result`, ViteHub records the failure and releases its claim. It does not retry the handler. A repeat can run the handler again only if the chat provider and adapter deliver it to ViteHub; they can drop repeats before the handler runs. Keep the handler short and use a Queue for work that needs retries. When an Agent lists the Channel, the `mention` handler answers mentions and direct messages instead of the Agent.
 
 ## Draw a chat page for a demo
 

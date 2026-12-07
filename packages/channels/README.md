@@ -140,7 +140,7 @@ export default defineChannel({
 
 `webhook()` needs `signature` and `secret`, such as `webhook({ signature: "bearer", secret: "HOOK_SECRET" })`. A string `secret` is the name of the server variable that holds the secret; a function returns the secret. The signature names follow Webhooks: `"github"`, `"stripe"`, `{ type: "hmac-sha256" }`, and `{ type: "stripe", tolerance: "5m" }`. `defineChannel()` throws `CHANNELS_C0011` when one of them is missing. Use `webhook({ secret: false })` only for a route that anyone can call.
 
-`on` maps event names to targets: a handler, or a trigger from `defineChannelTrigger()` in `@vite-hub/agent/channels`. A handler that throws or returns a failed `Result` runs again. Chat adapters, such as `slack()` and `teams()`, come from `@vite-hub/agent/channels` because they need the Chat SDK.
+`on` maps event names to targets: a handler, or a trigger from `defineChannelTrigger()` in `@vite-hub/agent/channels`. A handler that throws or returns a failed `Result` runs again. Chat adapters, such as `slack()` and `teams()`, come from `@vite-hub/agent/channels` because they need the Chat SDK. On a chat adapter, the `mention` handler answers each message that mentions the bot, or each direct message to it, without an Agent. `event.data` has the `thread` to reply to and the `text`.
 
 ## Receive events from server code
 
@@ -163,7 +163,11 @@ export default defineChannel({
 
 ```ts fragment
 const [error, received] = await useChannel("bluesky").receive(post);
+if (error) throw error;
+console.log(received.status, received.id);
 ```
+
+`receive()` never throws. It returns a `ChannelReceiveOutcome` tuple: `[undefined, { channel, id, name, status }]` or `[error, undefined]`. `id` and `name` are not set when the adapter skipped the event.
 
 The Channel runs the `on` handler once per event ID. The IDs live with the send keys, so with a Database every server shares them. When the app has a Queue, `hubChannels()` contributes the `vitehub-channels` Queue: `receive()` returns `status: "queued"`, and a handler that throws or returns a failed `Result` runs again with the Queue retries. Without a Queue, the handler runs in the call and returns `status: "handled"`; a throw returns `CHANNEL_RECEIVE_FAILED` and frees the event ID. A repeat returns `status: "duplicate"`, and an event without a handler returns `status: "ignored"`. `createChannel(name, definition, { enqueue })` sends each event to another Queue; its handler calls `runChannelEvent(job)` from `@vite-hub/channels/server`.
 
@@ -219,7 +223,7 @@ In an iframe, the page hides the app chrome and posts `{ type: "vitehub:channel-
 
 ## Understand delivery and security limits
 
-Use plain JSON values for `data` in both inline and queued events. Use an ISO string instead of a `Date`, for example. `receive()` and `pull()` return `CHANNEL_INVALID_RECEIVE` for an event that the adapter cannot read or data that JSON would lose or change, `CHANNEL_RECEIVE_FAILED` when the handler or the Queue fails, and `CHANNEL_RECEIVE_IN_PROGRESS` while another `receive()` holds the event ID.
+Use plain JSON values for `data` in both inline and queued events. Use an ISO string instead of a `Date`, for example. `receive()` and `pull()` return `CHANNEL_INVALID_RECEIVE` for an unreadable event or data that JSON would lose or change, `CHANNEL_RECEIVE_FAILED` when the handler or the Queue fails, and `CHANNEL_RECEIVE_IN_PROGRESS` while another `receive()` holds the event ID.
 
 `send()` returns a `ChannelSendOutcome`: `[undefined, receipt]` or `[error, undefined]`. `error.code` is `CHANNEL_INVALID_SEND` for invalid input or an adapter without `send`, `CHANNEL_DEFINITION_FAILED` when the Channel is missing or fails to load, and `CHANNEL_SEND_FAILED` when the adapter fails. `CHANNEL_STORE_FAILED` means the key or lease store failed before delivery. For Channels-managed keys, `CHANNEL_SEND_IN_PROGRESS` means another send holds the claim, and `CHANNEL_RECEIPT_STORE_FAILED` means the adapter reported success but the store failed afterward. Check the error before using the receipt. Channels does not retry or time out outbound sends.
 
