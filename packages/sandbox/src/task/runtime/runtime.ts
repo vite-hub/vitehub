@@ -195,6 +195,8 @@ async function createSandboxTaskRunner(
         throw unsupportedOperation('SANDBOX', provider.capabilities, 'reuse')
       if (options.snapshot !== undefined && !provider.capabilities.warmStart)
         throw unsupportedOperation('SANDBOX', provider.capabilities, 'warmStart')
+      if (options.snapshot !== undefined && sandboxId)
+        throw unsupportedOperation('SANDBOX', provider.capabilities, 'warmStart', 'A run with `sandboxId` resumes that Sandbox and its files, so it cannot also start from a snapshot.')
       const reused = Boolean(sandboxId)
       const openId = provider.provider === 'cloudflare'
         ? createCloudflareExecutionSandboxId(name, sandboxId)
@@ -212,7 +214,7 @@ async function createSandboxTaskRunner(
           let runError: Error | undefined
           let executionSettled: Promise<void> | undefined
           try {
-            const session = await target.open({ id: openId, ...(reused ? { resume: true } : {}), ...(options.signal ? { signal: options.signal } : {}) })
+            const session = await target.open(reused ? { id: openId, resume: true } : { id: openId, ...(options.signal ? { signal: options.signal } : {}) })
             taskSandbox = createTaskSandbox(session, provider.provider, reused)
             const lifecycle = {
               onExecution(execution: Promise<unknown>) {

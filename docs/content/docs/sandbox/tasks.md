@@ -72,7 +72,7 @@ export default defineEventHandler(async () => {
 | `context` | `Record<string, unknown>` | Second argument of the entry point. Defaults to `{}` when omitted. |
 | `signal` | `AbortSignal` | Cancel the run. Keeps your abort reason and stops provider work that can stop. |
 | `sandboxId` | `string` | Run in the Sandbox with this id and keep it after the run, so the next run with the id finds its files and installed packages. Needs `capabilities.reuse`. |
-| `snapshot` | `string` | Start from the id that `snapshot()` returned, so the package install does not run again. Needs `capabilities.warmStart`. |
+| `snapshot` | `string` | Start from the id that `snapshot()` returned, so the package install does not run again. Needs `capabilities.warmStart`. A run with `sandboxId` cannot also set `snapshot`. |
 | `onOutput` | `(line: { stream: 'stdout' \| 'stderr', text: string }) => unknown` | Called with each output line of the handler while it runs. See [Stream output](#stream-output). |
 
 ## Stream output
