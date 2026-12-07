@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from "node:fs"
 import { readFile } from "node:fs/promises"
 import { join, relative, resolve } from "node:path"
 
-import { ambiguousContentStorage, isNode, isUndefinedExpression, propertyName, selectContentStorage, stringValue, unwrap, type ContentDefinitionParser } from "@vite-hub/internal/build/vite"
+import { ambiguousContentStorage, isNode, isUndefinedExpression, propertyName, selectContentStorage, stringValue, unwrap, type ContentDefinitionParser } from "@vite-hub/internal/build/content-storage"
 
 import { renderDatabaseLookup } from "./database-lookup.injected.ts"
 import { cmsErrorDiagnostics } from "./error-diagnostics.ts"

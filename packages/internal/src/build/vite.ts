@@ -10,7 +10,6 @@ import type { NuxtServerDirOptions } from "./paths.ts"
 import type { ConfigEnv, EnvironmentOptions, UserConfig, ViteDevServer } from "vite"
 
 export type { NuxtServerDirOptions } from "./paths.ts"
-export { ambiguousContentStorage, isNode, isUndefinedExpression, propertyName, selectContentStorage, stringValue, unwrap, type ContentDefinitionParser } from "./content-storage.ts"
 export { addNuxtVueImports, type NuxtVueImportContext } from "./nuxt-vue-imports.ts"
 
 type NoExternalValue = string | true | RegExp | (string | RegExp)[] | undefined

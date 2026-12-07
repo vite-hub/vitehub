@@ -114,6 +114,10 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ file, why }: { file: string, why: string }) => `ViteHub cannot use ${file} because ${why}`,
       fix: "Make the file export its options as the default export, such as `export default defineVitehubConfig({ kv: true })` with `defineVitehubConfig` from `vite-hub`. Fix the error that the file throws, or delete the file and pass the options to `vitehub()` or `vitehub:` in nuxt.config.ts.",
     },
+    VITE_HUB_CONTENT_STORE_AMBIGUOUS: {
+      why: ({ file }: { file: string }) => `[vitehub] ${file}: The build cannot read the Content store choice.`,
+      fix: "After the last spread or computed key, set `workspace: 'name'` for your own Workspace, or install `@vite-hub/cms` and set `store` to an object with literal options. Use `store: {}` for the default store without options.",
+    },
     VITE_HUB_DATABASE_PLUGIN_CONFLICT: {
       why: "The Vite config has `vitehub()` and a separate `hubDatabase()` plugin. Database has one owner: the Database that `vitehub()` turns on is the one that the Console, the `databases.*` operations, `vitehub database`, and the integrations that use Database see.",
       fix: "Remove `hubDatabase()` from the Vite plugins. Pass its options as `vitehub({ database: { ... } })`. If you have no options to move, set `database: true` to turn Database on explicitly, for example for a Definition in `src/database.ts`. A Definition in `server/databases/` turns Database on when `database` is unset.",

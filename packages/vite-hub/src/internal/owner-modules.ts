@@ -1,7 +1,8 @@
 import { existsSync, readFileSync } from "node:fs"
 import { resolve } from "node:path"
 
-import { ambiguousContentStorage, resolveViteHubProjectRoot, selectContentStorage, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
+import { selectContentStorage } from "@vite-hub/internal/build/content-storage"
+import { resolveViteHubProjectRoot, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
 import { findContentEntry } from "@vite-hub/source/vite"
 import { parseAst } from "vite"
 
@@ -157,7 +158,9 @@ export function optionalOwnerEntriesPlugin(options: { database?: boolean } = {})
       if (content) {
         features.push("content")
         const selection = selectContentStorage(readFileSync(content, "utf8"), content, parseAst)
-        if (selection.kind === "ambiguous" && !ownerModules.cmsVite) throw new Error(`[vitehub] ${selection.file}: ${ambiguousContentStorage}`)
+        if (selection.kind === "ambiguous" && !ownerModules.cmsVite) {
+          throw viteHubErrorDiagnostics.VITE_HUB_CONTENT_STORE_AMBIGUOUS({ file: selection.file })
+        }
         if (selection.kind === "default") features.push("cms", "database", "workspace")
       }
       assertFeaturePackages([...new Set(features)], {}, false)
