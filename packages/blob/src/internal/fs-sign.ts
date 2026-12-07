@@ -4,13 +4,11 @@ import { getViteHubTestMode } from "@vite-hub/runtime/internal/test-mode"
 import type { BlobSignedRequest, BlobDriverSignOptions } from "../types.ts"
 import { blobErrorDiagnostics } from "../error-diagnostics.ts"
 import { normalizeDownloadName } from "./active-content.ts"
+import { blobSignedRoute } from "./signed-route.ts"
 import { blobSizeToBytes } from "./size.ts"
 
 /** The `deriveSecret()` purpose of the key that signs the links of `fs` stores. */
 export const blobSignPurpose = "vitehub:blob:sign"
-
-/** The route that answers the links of `fs` stores. ViteHub mounts it only when a store uses the `fs` driver. */
-export const blobSignedRoute = "/_vitehub/blob-signed"
 
 /** What a link binds. The URL carries each part, and the signature covers all of them. */
 export interface SignedFsLink {

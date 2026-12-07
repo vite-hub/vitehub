@@ -16,6 +16,7 @@ vi.mock("@vite-hub/netlify-blobs-runtime", () => ({
   getStore: () => netlify,
 }))
 
+import { AbortMultipartUploadCommand, CreateMultipartUploadCommand, S3Client } from "@aws-sdk/client-s3"
 import { BlobError, BlobPreconditionFailedError } from "@vercel/blob"
 
 import { blobDocument } from "../../realtime/src/blob-document.ts"
@@ -201,6 +202,25 @@ describe("put() with a condition through the runtime blob export on Cloudflare",
       setBlobRuntimeConfig(undefined)
     }
   })
+})
+
+it("creates and resumes multipart uploads through the runtime R2 HTTP adapter", async () => {
+  const send = vi.spyOn(S3Client.prototype, "send").mockImplementation(async () => ({ UploadId: "http-upload" }))
+  setBlobRuntimeConfig({ store: { accessKeyId: "test-key", accountId: "test-account", binding: "BLOB", bucketName: "assets", driver: "cloudflare", remote: true, secretAccessKey: "test-secret" } })
+  try {
+    expect(blob.capabilities.multipart).toBe(true)
+    const [createError, upload] = await blob.createMultipartUpload("a.txt")
+    expect(createError).toBeUndefined()
+    expect(upload?.uploadId).toBe("http-upload")
+    const [resumeError, resumed] = await blob.resumeMultipartUpload("a.txt", "http-upload")
+    expect(resumeError).toBeUndefined()
+    expect(await resumed?.abort()).toEqual([undefined, undefined])
+    expect(send.mock.calls.map(([command]) => command.constructor)).toEqual([CreateMultipartUploadCommand, AbortMultipartUploadCommand])
+  }
+  finally {
+    send.mockRestore()
+    setBlobRuntimeConfig(undefined)
+  }
 })
 
 describe("put() with a condition through files-sdk", () => {

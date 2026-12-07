@@ -1,6 +1,8 @@
 import { readEnv, trimmed } from "@vite-hub/internal/env"
 
+import { cloudflareCapabilities } from "../capabilities.ts"
 import { isMaskedBlobRuntimeValue, readBlobSecretEnv } from "../config.ts"
+import { cloudflareUnsignedCapabilities } from "../internal/capability-variants.ts"
 import { blobRuntimeEnv, getActiveCloudflareEnv } from "../runtime/state.ts"
 
 import type { CloudflareR2Jurisdiction, ResolvedCloudflareR2BlobStoreConfig } from "../types.ts"
@@ -16,6 +18,15 @@ const R2_CREDENTIAL_ENV = {
   accessKeyId: ["R2_ACCESS_KEY_ID", "CLOUDFLARE_R2_ACCESS_KEY_ID"],
   secretAccessKey: ["R2_SECRET_ACCESS_KEY", "CLOUDFLARE_R2_SECRET_ACCESS_KEY"],
 } as const
+
+export function cloudflareBindingCapabilities(options: ResolvedCloudflareR2BlobStoreConfig) {
+  const configured = (option: keyof typeof R2_CREDENTIAL_ENV) => options.secretEnv?.[option] || runtimeValue(options[option], ...R2_CREDENTIAL_ENV[option])
+  const named = options.secretEnv?.accessKeyId && options.secretEnv.secretAccessKey
+  const signs = named || (runtimeValue(options.accountId, "R2_ACCOUNT_ID", "CLOUDFLARE_R2_ACCOUNT_ID", "CLOUDFLARE_ACCOUNT_ID")
+    && configured("accessKeyId") && configured("secretAccessKey")
+    && runtimeValue(options.bucketName, "BLOB_BUCKET_NAME", "CLOUDFLARE_R2_BUCKET_NAME", "R2_BUCKET_NAME"))
+  return signs ? cloudflareCapabilities : cloudflareUnsignedCapabilities
+}
 
 /**
  * An R2 HTTP credential. The binding does not use it, so the driver reads it only for HTTP access and signed URLs.

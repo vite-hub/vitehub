@@ -92,7 +92,7 @@ export function createDriver(options: ResolvedCloudflareR2BlobStoreConfig): Blob
   return {
     name: "cloudflare",
     get capabilities() {
-      return getOptionalBucket(options) ? cloudflareCapabilities : cloudflareHttpCapabilities
+      return getOptionalBucket(options) ? nativeDriver.capabilities : cloudflareHttpCapabilities
     },
     options,
     copy: (from, to) => activeDriver().copy!(from, to),

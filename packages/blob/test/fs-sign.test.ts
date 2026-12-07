@@ -7,7 +7,7 @@ import { H3, setResponseHeader } from "h3"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { createDriver as createCloudflareDriver } from "../src/drivers/cloudflare-native.ts"
-import { blobSignedRoute } from "../src/internal/fs-sign.ts"
+import { blobSignedRoute } from "../src/internal/signed-route.ts"
 import signedRoute, { handleSignedBlobRequest } from "../src/runtime/signed.ts"
 import { blob } from "../src/runtime/storage.ts"
 import { setBlobRuntimeConfig } from "../src/runtime/state.ts"

@@ -194,7 +194,9 @@ describe("Blob Nitro runtime module", () => {
       const runtime = await import(pathToFileURL(file).href) as { blob: BlobStorage, createGeneratedBlobStorage: () => BlobStorage }
       const storage = kind === "lazy" ? runtime.blob : runtime.createGeneratedBlobStorage()
 
+      expect(storage.capabilities.signPut).toBe(false)
       expect(await storage.list()).toMatchObject([undefined, { cursor: null, folders: [], items: [] }])
+      expect(storage.capabilities.signPut).toBe(false)
       expect(await storage.put("local.txt", "hello")).toMatchObject([undefined, { pathname: "local.txt", size: 5 }])
       expect(localList).toHaveBeenCalledOnce()
       expect(localPut).toHaveBeenCalledWith("local.txt", "hello", expect.any(Object))

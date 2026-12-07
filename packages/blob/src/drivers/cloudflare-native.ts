@@ -1,7 +1,7 @@
 import { downloadDisposition } from "../internal/active-content.ts"
 import { byteRangeBounds } from "../internal/byte-range.ts"
 import { getActiveCloudflareBinding } from "../runtime/state.ts"
-import { r2Credential, r2S3Endpoint, runtimeValue } from "./cloudflare-runtime.ts"
+import { cloudflareBindingCapabilities, r2Credential, r2S3Endpoint, runtimeValue } from "./cloudflare-runtime.ts"
 
 import { AwsClient } from "aws4fetch"
 import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
@@ -249,7 +249,7 @@ export function createDriver(options: ResolvedCloudflareR2BlobStoreConfig): Blob
   return {
     name: "cloudflare",
     options,
-    capabilities: cloudflareCapabilities,
+    get capabilities() { return cloudflareBindingCapabilities(options) },
     async createMultipartUpload(pathname, multipartOptions) {
       return toDriverMultipartUpload(await getBucket(options).createMultipartUpload(pathname, {
         customMetadata: multipartOptions.metadata,

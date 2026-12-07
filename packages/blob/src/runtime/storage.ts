@@ -49,8 +49,8 @@ async function importRuntimeDriver(config: ResolvedBlobStoreConfig) {
       get capabilities() {
         return blobStoreCapabilities(config)
       },
-      createMultipartUpload: async (pathname, options) => nativeDriver.createMultipartUpload!(pathname, options),
-      resumeMultipartUpload: async (pathname, uploadId) => nativeDriver.resumeMultipartUpload!(pathname, uploadId),
+      createMultipartUpload: async (pathname, options) => (await activeDriver()).createMultipartUpload!(pathname, options),
+      resumeMultipartUpload: async (pathname, uploadId) => (await activeDriver()).resumeMultipartUpload!(pathname, uploadId),
       copy: async (from, to) => (await activeDriver()).copy!(from, to),
       delete: async pathnames => (await activeDriver()).delete(pathnames),
       get: async pathname => (await activeDriver()).get(pathname),

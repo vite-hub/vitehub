@@ -16,7 +16,7 @@ import { dirname, relative, resolve } from "pathe"
 
 import { vercelFunctionRequestBodyBytes } from "./internal/host-limits.ts"
 import { blobPackageName, cloudflareImagesBinding, createCloudflareR2Bindings, getBlobVercelRuntimePackages, renderBlobRuntimeModule } from "./internal/nitro-runtime.ts"
-import { blobSignedRoute } from "./internal/fs-sign.ts"
+import { blobSignedRoute } from "./internal/signed-route.ts"
 import { blobDeploymentEnv } from "./deployment-env.ts"
 import { blobServerEnv } from "./server-env.ts"
 import { inspectBlobResources } from "./inspect.ts"
