@@ -32,6 +32,10 @@ export const blobErrors = /*#__PURE__*/ defineErrors({
       why: ({ bytes, limit }: { bytes: number, limit: number }) => `The pathname is ${bytes} bytes in UTF-8. Cloudflare R2 accepts object keys of at most ${limit} bytes.`,
       fix: "Use a shorter pathname. Cloudflare R2 accepts object keys of at most 1,024 bytes in UTF-8, after `prefix` and `addRandomSuffix`.",
     },
+    BLOB_STORE_ACCESS_MISMATCH: {
+      why: ({ access, detail }: { access: string, detail: string }) => `The Vercel Blob store refused a write with \`access: "${access}"\`: ${detail}.`,
+      fix: "Set `access` on the Vercel Blob store to the access of the store that its token belongs to, for example `blob: { driver: \"vercel\", access: \"private\", serve: { access: \"public\" } }`. `blob.serve.access: \"public\"` alone writes public objects, which a private store refuses. The serve route still sends the files of a private store to anyone.",
+    },
   },
 })
 

@@ -21,6 +21,7 @@ import { inspectRateLimitDefinitions, type RateLimitInspectionOptions } from "./
 import { writeRateLimitManifest } from "./internal/manifest.ts"
 import { resolveKVRateLimitDriver } from "./internal/kv-provider.ts"
 import { assertCloudflareRateLimitPolicies, createCloudflareRateLimitBindings, usesCloudflareBinding } from "./internal/cloudflare-bindings.ts"
+import { addRateLimitDurableObject, rateLimitDurableObjectResource } from "./internal/cloudflare-durable-object.ts"
 
 import type { DurabilityPluginMetadata } from "@vite-hub/internal/durability"
 import type { ViteHubCliPluginMetadata } from "@vite-hub/internal/cli"
@@ -33,6 +34,7 @@ import { normalizeRateLimitPolicy } from "./policy.ts"
 
 const operationsModule = ownModule(import.meta.url, "operations")
 const runtimeModule = ownModule(import.meta.url, "runtime")
+const durableObjectModule = ownModule(import.meta.url, "runtime/cloudflare-counter")
 
 export { discoverRateLimitDeclarations } from "./discovery.ts"
 export { inspectRateLimitDefinitions, type RateLimitInspectionOptions, rateLimitConsoleSection } from "./inspect.ts"
@@ -95,12 +97,13 @@ function mergeNitroConfig(
   const kit = createNitroServerKit(nitro)
   kit.addPlugin(resolve(projectRoot, generatedNitroPlugin), "start")
   const baseNitro = kit.config
-  if (!nitroCloudflare || driver !== "cloudflare" || declarations.length === 0) {
+  if (nitroCloudflare && countsInCloudflare(driver)) addRateLimitDurableObject(baseNitro, durableObjectModule)
+  if (!nitroCloudflare || driver !== "cloudflare-binding" || declarations.length === 0) {
     contributeCloudflareProviderOutput(providerOutput, { owner: "rate-limit" })
     return composeNitroCloudflareProviderOutput(providerOutput, baseNitro, value)
   }
   if (!namespace) {
-    throw rateLimitErrorDiagnostics.RATE_LIMIT_B0001({ message: "[vitehub] Cloudflare Rate Limit requires rateLimit.namespace to isolate counters between deployments." })
+    throw rateLimitErrorDiagnostics.RATE_LIMIT_B0001({ message: "[vitehub] The cloudflare-binding Rate Limit driver requires rateLimit.namespace to isolate the binding counters between deployments." })
   }
   contributeCloudflareProviderOutput(providerOutput, {
     owner: "rate-limit",
@@ -109,20 +112,11 @@ function mergeNitroConfig(
   return composeNitroCloudflareProviderOutput(providerOutput, baseNitro, value)
 }
 
-function renderRuntimeInstaller(runtimeConfig: RateLimitRuntimeConfig, kvImport: string, kvWindows: boolean): string {
-  if (runtimeConfig.driver === "cloudflare" && kvWindows) {
-    return [
-      "import { definePlugin } from 'nitro'",
-      `import { setRateLimitRuntimeConfig } from ${JSON.stringify(runtimeModule)}`,
-      `import { getKVStoreDriver, kv } from ${JSON.stringify(kvImport)}`,
-      "",
-      `const config = ${JSON.stringify(runtimeConfig)}`,
-      "export default definePlugin(() => {",
-      "  setRateLimitRuntimeConfig(config, { driver: () => getKVStoreDriver(), storage: kv, store: 'default' })",
-      "})",
-      "",
-    ].join("\n")
-  }
+function countsInCloudflare(driver: ResolvedRateLimitDriver | undefined): boolean {
+  return driver === "durable-object" || driver === "cloudflare-binding"
+}
+
+function renderRuntimeInstaller(runtimeConfig: RateLimitRuntimeConfig, kvImport: string): string {
   if (runtimeConfig.driver !== "kv") {
     return [
       "import { definePlugin } from 'nitro'",
@@ -160,25 +154,27 @@ function resolveDriver(options: RateLimitOptions, command: "build" | "serve", ni
     const provider = (options as { provider?: unknown }).provider
     throw rateLimitErrorDiagnostics.RATE_LIMIT_RENAMED_PROVIDER_KEY({ value: JSON.stringify(provider) ?? String(provider) })
   }
+  const driver: unknown = options.driver
+  if (driver === "cloudflare") throw rateLimitErrorDiagnostics.RATE_LIMIT_CLOUDFLARE_DRIVER_RENAMED()
   if (options.driver && options.driver !== "auto") return options.driver
   if (command === "serve") return "memory"
   const hosting = getHostingProvider(resolveHost({ nitro }))
-  if (hosting === "cloudflare") return "cloudflare"
+  if (hosting === "cloudflare") return "durable-object"
   if (hosting === "vercel") return "kv"
   if (deferUnknown) return
   if (hosting) {
     throw rateLimitErrorDiagnostics.RATE_LIMIT_B0002({ message: `[vitehub] Rate Limit has no native ${hosting} driver. Configure a custom Rate Limiter instead of falling back to per-instance memory.` })
   }
-  throw rateLimitErrorDiagnostics.RATE_LIMIT_B0003({ message: "[vitehub] Rate Limit driver cannot be inferred for a production build. Set rateLimit.driver to \"cloudflare\" or explicitly choose \"memory\" for a known single-process deployment." })
+  throw rateLimitErrorDiagnostics.RATE_LIMIT_B0003({ message: "[vitehub] Rate Limit driver cannot be inferred for a production build. Set rateLimit.driver to \"durable-object\" on Cloudflare, \"kv\", or explicitly choose \"memory\" for a known single-process deployment." })
 }
 
 function targetsCloudflare(config: ResolvedConfig, nitro: unknown): boolean {
   return getDeploymentHost(config) === "cloudflare" || getHostingProvider(resolveHost({ nitro })) === "cloudflare"
 }
 
-function bindingInProduction(config: ResolvedConfig, pluginOptions: RateLimitOptions, featureOptions: RateLimitOptions, nitro: unknown): boolean {
+function bindingInProduction(config: ResolvedConfig, pluginOptions: RateLimitOptions, featureOptions: RateLimitOptions): boolean {
   const productionDriver = (getDeploymentHost(config) ? pluginOptions.driver : featureOptions.driver) ?? "auto"
-  return productionDriver === "cloudflare" || (productionDriver === "auto" && targetsCloudflare(config, nitro))
+  return productionDriver === "cloudflare-binding"
 }
 
 export function hubRateLimit(options: RateLimitVitePluginOptions = {}): RateLimitVitePlugin {
@@ -207,15 +203,15 @@ export function hubRateLimit(options: RateLimitVitePluginOptions = {}): RateLimi
   const refreshDeclarations = async (): Promise<void> => {
     if (!projectRoot || !resolved) return
     collectDeclarations()
-    if (checkCloudflarePolicies) assertCloudflareRateLimitPolicies(declarations, kvStoreDriver(resolved, true))
+    if (checkCloudflarePolicies) assertCloudflareRateLimitPolicies(declarations)
     await writeRateLimitManifest(projectRoot, declarations, effectiveDriver(driver, resolved))
   }
 
   const assertBuildDriver = (): void => {
     if (!resolved || resolved.command !== "build") return
     const effective = effectiveDriver(driver, resolved)
-    if (effective === "cloudflare") {
-      assertCloudflareRateLimitPolicies(declarations, kvStoreDriver(resolved))
+    if (effective === "cloudflare-binding") {
+      assertCloudflareRateLimitPolicies(declarations)
       return
     }
     if (effective !== "memory") return
@@ -241,15 +237,17 @@ export function hubRateLimit(options: RateLimitVitePluginOptions = {}): RateLimi
 
   async function writeRuntimeOutput(config: ResolvedConfig, root: string): Promise<void> {
     const runtimeConfig: RateLimitRuntimeConfig = { driver }
+    if (driver === "cloudflare-binding") {
+      runtimeConfig.durableObjectPolicies = declarations.filter(declaration => !usesCloudflareBinding(declaration)).map(declaration => declaration.name).sort()
+    }
     if (driver === "kv" && ((rateLimit as InternalRateLimitOptions).memoryFallback === true || config.command === "serve")) {
       runtimeConfig.memoryFallback = true
     }
-    const kvWindows = driver === "cloudflare" && !declarations.every(usesCloudflareBinding)
     const namespace = resolveRateLimitNamespace(rateLimit.namespace)
-    const cloudflareKV = kvWindows || (driver === "kv" && targetsCloudflare(config, resolvedNitroOptions ?? ("nitro" in config ? config.nitro : undefined)))
-    if (cloudflareKV && namespace) runtimeConfig.namespace = namespace
+    const cloudflare = countsInCloudflare(driver) || (driver === "kv" && targetsCloudflare(config, resolvedNitroOptions ?? ("nitro" in config ? config.nitro : undefined)))
+    if (cloudflare && namespace) runtimeConfig.namespace = namespace
     await writeRateLimitManifest(root, declarations, effectiveDriver(driver, config))
-    await writeFileIfChanged(resolve(root, generatedNitroPlugin), renderRuntimeInstaller(runtimeConfig, kvImport, kvWindows))
+    await writeFileIfChanged(resolve(root, generatedNitroPlugin), renderRuntimeInstaller(runtimeConfig, kvImport))
   }
 
   return {
@@ -295,6 +293,7 @@ export function hubRateLimit(options: RateLimitVitePluginOptions = {}): RateLimi
           label: "Rate limits",
           list: () => inspectRateLimitDefinitions({ projectRoot: inspectionRoot(), rootDir: inspectionRoot(), scanDirs: rateLimit.scanDirs }),
         }],
+        resources: () => countsInCloudflare(driver) ? [rateLimitDurableObjectResource()] : [],
         providerOutput: [{
           description: "Rate Limit manifest with provider and capabilities",
           owner: "rate-limit",
@@ -334,12 +333,12 @@ export function hubRateLimit(options: RateLimitVitePluginOptions = {}): RateLimi
       const configuredNitro = (config as { nitro?: unknown }).nitro
       const nitroCloudflare = resolveHost({ nitro: configuredNitro }) === "cloudflare"
       driver = resolveDriver(rateLimit, config.command, resolvedNitroOptions ?? configuredNitro)!
-      cloudflareBindings = nitroCloudflare && driver === "cloudflare"
-      checkCloudflarePolicies = config.command === "serve" && bindingInProduction(config, options, rateLimit, configuredNitro)
+      cloudflareBindings = nitroCloudflare && driver === "cloudflare-binding"
+      checkCloudflarePolicies = config.command === "serve" && bindingInProduction(config, options, rateLimit)
       const nuxtCliDiscovery = Reflect.get(config, VITEHUB_NITRO_CONFIG_CONTEXT) === true && Reflect.get(config, "vitehubCliDiscovery") === true
       if (nuxtCliDiscovery) await kvConfigApi(config)?.whenConfigResolved?.()
       collectDeclarations()
-      if (checkCloudflarePolicies) assertCloudflareRateLimitPolicies(declarations, kvStoreDriver(config, true))
+      if (checkCloudflarePolicies) assertCloudflareRateLimitPolicies(declarations)
       ;(config as { nitro?: unknown }).nitro = mergeNitroConfig(
         config,
         configuredNitro,
