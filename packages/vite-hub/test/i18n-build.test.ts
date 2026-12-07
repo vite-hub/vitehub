@@ -97,7 +97,7 @@ describe("i18n in a built Nitro 3 app", () => {
       expect(results.map(result => result.message)).toEqual(requests.map(locale => locale === "es" ? "Pago recibido" : "Payment received"))
     }
     finally {
-      server.close()
+      await server.close()
     }
   }, 120_000)
 
@@ -171,7 +171,7 @@ describe("i18n in a built Nitro 3 app", () => {
       expect((await catalog({ "if-none-match": `"${published.revision}"` })).status).toBe(304)
     }
     finally {
-      server.close()
+      await server.close()
     }
   }, 180_000)
 })

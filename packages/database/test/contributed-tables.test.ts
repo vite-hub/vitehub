@@ -275,6 +275,18 @@ describe("the implicit default Database for contributions", () => {
     ]))
   })
 
+  it("inspects the Postgres default Database that the database option describes", async () => {
+    const rootDir = await createProject({})
+
+    const [summary] = await inspectDatabaseDefinitions({ implicitDefault: true, options: { dialect: "postgresql", driver: "node-postgres" }, projectRoot: rootDir, rootDir })
+
+    expect(summary?.fields).toEqual(expect.arrayContaining([
+      { label: "Dialect", value: "PostgreSQL" },
+      { label: "Definition", value: "Implicit. The app has no Database Definition, so the `database` option describes an empty default Database. Add `server/databases/default.ts` to define it yourself." },
+      { label: "Driver", value: "node-postgres. Queries use a `pg` Pool." },
+    ]))
+  })
+
   it("gives the default Database the dialect of its contributions, and fails on two dialects", async () => {
     const rootDir = await createProject({})
     const postgres = await collectDatabaseContributions([commentsPlugin("postgresql")], { projectRoot: rootDir, root: rootDir, rootDir })

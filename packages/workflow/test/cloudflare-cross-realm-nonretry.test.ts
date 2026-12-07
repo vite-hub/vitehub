@@ -2,17 +2,19 @@ import { runInNewContext } from "node:vm"
 
 import { describe, expect, it, vi } from "vitest"
 
-import type { WorkflowProviderStep } from "../src/types.ts"
+import { defineWorkflow } from "../src/definition.ts"
 import { runCloudflareWorkflow } from "../src/runtime/cloudflare-runner.ts"
+import type { CloudflareWorkflowStep } from "../src/runtime/cloudflare-runner.ts"
 
 describe("Cloudflare workflow errors", () => {
   it("translates an explicitly non-retryable error from another realm", async () => {
     const original = runInNewContext("Object.assign(new Error('invalid input'), { isRetryable: false })") as Error & { isRetryable: false }
     const converted = new Error("non-retryable: invalid input")
     const createNonRetryableError = vi.fn((_error: Error) => converted)
-    const step = {
-      do: vi.fn(async (_name: string, _options: unknown, run: () => unknown) => await run()),
-    } as WorkflowProviderStep
+    const step: CloudflareWorkflowStep = {
+      do: async (_name, _options, run) => await run(),
+      sleep: async () => undefined,
+    }
 
     await expect(runCloudflareWorkflow({
       config: { driver: "cloudflare" },
@@ -22,11 +24,11 @@ describe("Cloudflare workflow errors", () => {
       name: "foreign-error",
       registry: {
         "foreign-error": async () => ({
-          default: {
-            handler: async () => {
+          default: defineWorkflow({
+            async run() {
               throw original
             },
-          },
+          }),
         }),
       },
       step,

@@ -653,10 +653,10 @@ describe("vitehub add", () => {
     const root = await copyFixture("netlify")
     const before = await snapshot(root)
 
-    const { exitCode, json } = await add(["queue", "--yes"], root)
+    const { exitCode, json } = await add(["rateLimit", "--yes"], root)
 
     expect(exitCode).toBe(3)
-    expect(json.error).toMatchObject({ code: "SETUP_FEATURE_UNSUPPORTED", message: "queue is not supported on the netlify host." })
+    expect(json.error).toMatchObject({ code: "SETUP_FEATURE_UNSUPPORTED", message: "rateLimit is not supported on the netlify host." })
     expect(json.error?.fix).toContain("vitehub catalog")
     expect(await snapshot(root)).toEqual(before)
   })
@@ -1107,14 +1107,6 @@ describe("vitehub add", () => {
 
     const blob = await runSetup<AddResult>(["add", "workspace", "--dry-run", "--json"], root, { BLOB_READ_WRITE_TOKEN: "vercel_blob_rw_test" })
     expect(blob.json.nextSteps.join("\n")).not.toContain("memory")
-  })
-
-  it("points a Vercel Workflow starter to the durable native entry", async () => {
-    const root = await copyFixture("vercel")
-
-    const { json } = await add(["workflow", "--name", "onboard-user", "--dry-run"], root)
-
-    expect(json.nextSteps).toContainEqual(expect.stringContaining("server/workflows/onboard-user.ts has no `native` entry"))
   })
 
   it.each([

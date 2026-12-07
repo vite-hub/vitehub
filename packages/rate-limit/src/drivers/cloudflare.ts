@@ -17,6 +17,10 @@ function isBinding(value: unknown): value is CloudflareRateLimitBinding {
   return Boolean(value) && typeof value === "object" && typeof (value as CloudflareRateLimitBinding).limit === "function"
 }
 
+/**
+ * Uses a Workers Rate Limiting binding. The binding checks a local cached count and shares updates asynchronously
+ * within a location. Its enforcement is best-effort, not strict.
+ */
 export function cloudflareRateLimitDriver(options: CloudflareRateLimitDriverOptions): RateLimitDriver {
   if (!isBinding(options?.binding)) {
     throw rateLimitErrorDiagnostics.RATE_LIMIT_R0004({ message: "[vitehub] cloudflareRateLimitDriver() requires a Cloudflare Rate Limit binding." })
