@@ -23,7 +23,10 @@ const hostRunner: CommandRunner = {
     child.stdout.on("data", (chunk: Buffer) => { stdout += chunk.toString() })
     child.stderr.on("data", (chunk: Buffer) => { stderr += chunk.toString() })
     child.on("close", code => resolve([undefined, { exitCode: code ?? 137, stderr, stdout }]))
-    child.stdin.end(options.stdin ?? "")
+    child.stdin.on("error", (error: NodeJS.ErrnoException) => {
+      if (error.code !== "EPIPE") reject(error)
+    })
+    child.stdin.end(options.stdin)
   }),
 }
 
