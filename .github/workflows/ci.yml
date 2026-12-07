@@ -546,7 +546,7 @@ jobs:
         if: ${{ steps.find.outputs.found == 'true' }}
         run: |
           docker run -d --name minio --user 0:0 -p 127.0.0.1:9000:9000 -e MINIO_ROOT_USER=minioadmin -e MINIO_ROOT_PASSWORD=minioadmin chainguard/minio@sha256:3afa53f93cbc0f3301d3d0fb455a66462b0195f0010d587c2f589dcec0a6627e server /data
-          for attempt in $(seq 1 30); do
+          for _ in $(seq 1 30); do
             curl -fsS http://127.0.0.1:9000/minio/health/ready && exit 0
             sleep 2
           done
