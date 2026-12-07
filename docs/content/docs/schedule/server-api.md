@@ -61,7 +61,7 @@ export default defineEventHandler(async (event) => {
 
 `useSchedule()` takes a `ScheduleName` from `.vitehub/schedule.d.ts`, so a typo fails typecheck. A `string` that your code reads at runtime still type-checks.
 
-Pass `at` or `cron`, not both. `payload` is a JSON value that `run` gets as `context.payload`. Add a Standard Schema, such as a Valibot or Zod schema, as `schema` in the Definition to check it: `start()` and `run()` return `SCHEDULE_PAYLOAD_INVALID` when it fails, and `run` gets the schema output. The run record has `scheduleId` set to the id of the started Schedule and `target` set to `name`.
+Pass `at` or `cron`, not both. `payload` is a JSON value that `run` gets as `context.payload`. Add a Standard Schema, such as a Valibot or Zod schema, as `schema` in the Definition to check it: `start()` and `run()` return `SCHEDULE_PAYLOAD_INVALID` when it fails or throws, and `run` gets the schema output. The schema also checks a missing `payload`, so it can refuse it or give a default. The run record has `scheduleId` set to the id of the started Schedule and `target` set to `name`.
 
 | Method | Returns |
 | --- | --- |
@@ -90,6 +90,10 @@ Only the Process Runtime on Node and Nitro builds on Cloudflare are tested. Verc
 #### `SCHEDULE_NOT_STARTABLE`
 
 No Schedule Definition without `cron` has that name. A Definition with its own `cron` runs only on that cron. Add `server/schedules/<name>.ts` with `defineSchedule({ run })` and no `cron`.
+
+#### `SCHEDULE_DEFINITION_LOAD_FAILED`
+
+The module of the Definition threw when `start()` or `run()` loaded it, such as a failed import or an invalid `defineSchedule()`. `error.cause` has the error.
 
 #### `SCHEDULE_INVALID_OPTIONS`
 

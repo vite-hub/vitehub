@@ -69,9 +69,9 @@ describe("useSchedule(name).run()", () => {
     expect(run).toMatchObject({ scheduleId: "report", status: "failed" })
   })
 
-  it("throws a diagnostic from a lazy Definition before accessing the store", async () => {
+  it("returns the diagnostic of a lazy Definition as an error before accessing the store", async () => {
     const getRun = vi.spyOn(getScheduleRunStore(), "getRun")
-    await expect(useSchedule("invalid").run()).rejects.toMatchObject({ code: "SCHEDULE_C0006" })
+    expect(await useSchedule("invalid").run()).toMatchObject([{ cause: { code: "SCHEDULE_C0006" }, code: "SCHEDULE_DEFINITION_LOAD_FAILED" }, undefined])
     expect(getRun).not.toHaveBeenCalled()
   })
 

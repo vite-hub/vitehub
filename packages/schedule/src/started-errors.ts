@@ -3,6 +3,7 @@ import { defineErrors } from "@vite-hub/runtime"
 import type { ErrorCatalog } from "@vite-hub/runtime"
 
 type StartedScheduleErrorCodes = {
+  SCHEDULE_DEFINITION_LOAD_FAILED: { fix: string, why: (data: { name: string }) => string }
   SCHEDULE_INVALID_OPTIONS: { fix: string, why: (data: { problem: string }) => string }
   SCHEDULE_NOT_FOUND: { fix: string, why: (data: { id: string }) => string }
   SCHEDULE_NOT_STARTABLE: { fix: string, why: (data: { name: string }) => string }
@@ -15,6 +16,10 @@ type StartedScheduleErrorCodes = {
 export const startedScheduleErrors: ErrorCatalog<StartedScheduleErrorCodes> = /*#__PURE__*/ defineErrors({
   docs: "https://vitehub.dev/docs/schedule/diagnostics",
   codes: {
+    SCHEDULE_DEFINITION_LOAD_FAILED: {
+      why: ({ name }: { name: string }) => `The Schedule Definition "${name}" did not load. \`error.cause\` has the error of its module.`,
+      fix: "Fix the error in `server/schedules/<name>.ts`, such as a failed import or a throw at the top level, then try again.",
+    },
     SCHEDULE_INVALID_OPTIONS: {
       why: ({ problem }: { problem: string }) => `\`start()\` options are invalid: ${problem}`,
       fix: "Pass `{ at }` for one run, or `{ cron, timeZone }` for a repeating Schedule, and a JSON `payload`.",

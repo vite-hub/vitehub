@@ -134,13 +134,16 @@ describe("primitives", () => {
     const result = planRenames("a.ts", code, renames)
     expect(result?.after).toBe([
       "import { defineSchedule } from \"vite-hub/schedule\"",
-      "export const a = defineSchedule({ cron: \"0 0 * * *\", async run(context) { send(context.id, context.id, context.scheduledAt, context.target) } })",
-      "export const b = defineSchedule({ run: ({ id: idempotencyKey, attemptId: attempt }) => idempotencyKey })",
+      "export const a = defineSchedule({ cron: \"0 0 * * *\", async run(context) { send(context.idempotencyKey, context.id, context.scheduledAt, context.target) } })",
+      "export const b = defineSchedule({ run: ({ idempotencyKey, attemptId: attempt }) => idempotencyKey })",
       "export const c = (context) => context.runId",
       "",
     ].join("\n"))
+    const idempotencyKey = "The context of `defineSchedule({ run })` no longer has `idempotencyKey`. To keep the same dedupe key, build it from the Schedule name and `scheduledAt`, such as `` `schedule:report:${scheduledAt.toISOString()}` ``. `id` is the run ID, and each manual run gets a new one."
     expect(result?.followUps.map(followUp => followUp.message)).toEqual([
+      idempotencyKey,
       "The context of `defineSchedule({ run })` no longer has `target`. Use the Schedule name, the file name under `server/schedules/`.",
+      idempotencyKey,
       "The context of `defineSchedule({ run })` no longer has `attemptId`. Read `id` for the run and `attempt` for the attempt number, which starts at `1`.",
     ])
   })

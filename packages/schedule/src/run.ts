@@ -26,12 +26,17 @@ export async function loadScheduleRegistry(): Promise<ScheduleDefinitionRegistry
   }
 }
 
-async function loadRunnableDefinition(name: string): Promise<ScheduleDefinition | undefined> {
-  const registry = await loadScheduleRegistry().catch(() => ({}))
-  const definition = await loadStaticScheduleDefinition(name, registry)
-  if (definition) return definition
-  const started = getStartedScheduleRuntime()?.registry
-  return started ? await loadStaticScheduleDefinition(name, started, false) : undefined
+async function loadRunnableDefinition(name: string): Promise<Result<ScheduleDefinition | undefined, StartedScheduleErrorCode>> {
+  try {
+    const registry = await loadScheduleRegistry().catch(() => ({}))
+    const definition = await loadStaticScheduleDefinition(name, registry)
+    if (definition) return [undefined, definition]
+    const started = getStartedScheduleRuntime()?.registry
+    return [undefined, started ? await loadStaticScheduleDefinition(name, started, false) : undefined]
+  }
+  catch (cause) {
+    return [startedScheduleErrors.SCHEDULE_DEFINITION_LOAD_FAILED({ cause, name }), undefined]
+  }
 }
 
 /**
@@ -45,7 +50,8 @@ export async function runScheduleByName(name: string, options: RunScheduleOption
   catch (cause) {
     return [startedScheduleErrors.SCHEDULE_RUNTIME_INSTALL_FAILED({ cause }), undefined]
   }
-  const definition = await loadRunnableDefinition(name)
+  const [loadError, definition] = await loadRunnableDefinition(name)
+  if (loadError) return [loadError, undefined]
   if (!definition) return [runScheduleErrors.SCHEDULE_DEFINITION_NOT_FOUND({ name }), undefined]
   if (definition.options?.manual === false) return [runScheduleErrors.SCHEDULE_MANUAL_RUN_DISABLED({ name }), undefined]
   let scheduledAt: Date

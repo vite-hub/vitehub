@@ -247,8 +247,8 @@ export async function executeSchedule(options: ExecuteScheduleOptions): Promise<
       waitUntil => options.definition.run(toRunContext(run, options.payload, attemptSignal.signal, waitUntil)),
       options.waitUntil,
     ))
-    attemptSignal.abort()
     response = await serializeResponse(toResponse(value))
+    attemptSignal.abort()
   }
   catch (error) {
     attemptSignal.abort()

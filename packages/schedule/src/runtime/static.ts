@@ -189,23 +189,27 @@ export function createStaticScheduleRun(
 
 export async function executeStaticSchedule(options: ExecuteStaticScheduleOptions): Promise<unknown> {
   const scheduledAt = validateScheduledAt(options.scheduledAt)
-  const execute = () => runInRunScopes(() => runWithScheduleWaitUntil(
-    async (waitUntil) => {
-      const attempt = new AbortController()
-      const run = createStaticScheduleRun({ ...options, scheduledAt, signal: attempt.signal, waitUntil })
-      try {
-        return await options.definition.run(run)
-      }
-      catch (error) {
-        await emitRunFailed({ event: "schedule.failed", schedule: options.name, runId: run.id, error: toRunFailedError(error), failedAt: new Date().toISOString() })
-        throw error
-      }
-      finally {
-        attempt.abort()
-      }
-    },
-    options.waitUntil,
-  ))
+  const execute = async () => {
+    const attempt = new AbortController()
+    try {
+      return await runInRunScopes(() => runWithScheduleWaitUntil(
+        async (waitUntil) => {
+          const run = createStaticScheduleRun({ ...options, scheduledAt, signal: attempt.signal, waitUntil })
+          try {
+            return await options.definition.run(run)
+          }
+          catch (error) {
+            await emitRunFailed({ event: "schedule.failed", schedule: options.name, runId: run.id, error: toRunFailedError(error), failedAt: new Date().toISOString() })
+            throw error
+          }
+        },
+        options.waitUntil,
+      ))
+    }
+    finally {
+      attempt.abort()
+    }
+  }
   if (options.name === startedSchedulesTickName) return await execute()
   const run = { name: options.name, source: "static" as const, scheduledAt }
   const startedAt = performance.now()

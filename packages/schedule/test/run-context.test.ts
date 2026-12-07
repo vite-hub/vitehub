@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { defineSchedule } from "../src/definition.ts"
 import { useSchedule } from "../src/index.ts"
 import { executeSchedule } from "../src/runtime/execute.ts"
+import { executeStaticSchedule } from "../src/runtime/static.ts"
 import { resetScheduleRuntime, setScheduleRunStore } from "../src/runtime/state.ts"
 import { createMemoryStartedScheduleStore, installStartedSchedules, runStartedSchedules } from "../src/runtime/started.ts"
 import { createKVScheduleRunStore } from "../src/runtime/store.ts"
@@ -41,6 +42,26 @@ describe("the run context", () => {
     expect(context!.scheduledAt).toBeInstanceOf(Date)
     expect(context!.signal).toBeInstanceOf(AbortSignal)
     expect(abortedDuringRun).toBe(false)
+  })
+
+  it("keeps the signal open while Schedule reads a returned Response body", async () => {
+    const definition = defineSchedule({ cron: "0 9 * * *", run: ({ signal }) => new Response(new ReadableStream({
+      pull(controller) {
+        controller.enqueue(new TextEncoder().encode(signal.aborted ? "aborted" : "open"))
+        controller.close()
+      },
+    })) })
+    const run = await executeSchedule({ definition, scheduleId: "report", source: "static", target: "report" })
+    expect(run.response?.body).toMatchObject({ data: btoa("open") })
+  })
+
+  it("keeps the signal open until the local waitUntil work of a host cron run ends", async () => {
+    let aborted: boolean | undefined
+    const definition = defineSchedule({ cron: "0 9 * * *", run: ({ signal, waitUntil }) => {
+      waitUntil(new Promise<void>(resolve => setTimeout(resolve, 5)).then(() => { aborted = signal.aborted }))
+    } })
+    await executeStaticSchedule({ cron: definition.cron, definition, name: "report" })
+    expect(aborted).toBe(false)
   })
 
   it("aborts the signal when the attempt ends", async () => {
@@ -114,6 +135,35 @@ describe("defineSchedule({ run, schema })", () => {
     expect(error).toBeUndefined()
     expect(run?.status).toBe("completed")
     expect(payloads.at(-1)).toEqual({ email: "Q@R.S", lower: "q@r.s" })
+  })
+
+  it("checks an omitted payload and stores no timer when the schema refuses it", async () => {
+    const reminder = defineSchedule({ schema: reminderSchema, run: () => {} })
+    const store = createMemoryStartedScheduleStore()
+    installStartedSchedules({ registry: { reminder: async () => ({ default: reminder }) }, store })
+
+    expect((await useSchedule("reminder").start({ at: "2030-01-01T09:00:00Z" }))[0]?.code).toBe("SCHEDULE_PAYLOAD_INVALID")
+    expect(await store.list()).toEqual([])
+  })
+
+  it("returns a throwing schema and a failed Definition import as errors", async () => {
+    const cause = new Error("refinement failed")
+    const throwing: StandardSchemaV1<unknown, unknown> = { "~standard": { validate: async () => { throw cause }, vendor: "test", version: 1 } }
+    const importError = new Error("module failed")
+    installStartedSchedules({
+      registry: {
+        broken: async () => { throw importError },
+        strict: async () => ({ default: defineSchedule({ schema: throwing, run: () => {} }) }),
+      },
+      store: createMemoryStartedScheduleStore(),
+    })
+
+    for (const result of [await useSchedule("strict").start({ at: "2030-01-01T09:00:00Z", payload: 1 }), await useSchedule("strict").run({ payload: 1 })]) {
+      expect(result).toMatchObject([{ cause, code: "SCHEDULE_PAYLOAD_INVALID" }, undefined])
+    }
+    for (const result of [await useSchedule("broken").start({ at: "2030-01-01T09:00:00Z" }), await useSchedule("broken").run()]) {
+      expect(result).toMatchObject([{ cause: importError, code: "SCHEDULE_DEFINITION_LOAD_FAILED" }, undefined])
+    }
   })
 })
 

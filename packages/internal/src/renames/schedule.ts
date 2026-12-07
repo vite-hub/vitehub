@@ -11,7 +11,7 @@ export const scheduleRenames: readonly RenameRow[] = [
   { kind: "removed-export", module: "schedule", name: "ScheduleHandler", fix: "Use `ScheduleRunFunction`, the type of `run`." },
   { kind: "renamed-option", module: "schedule", call: "defineSchedule", from: "handler", to: "run" },
   { kind: "context-field", module: "schedule", call: "defineSchedule", option: "run", from: "runId", to: "id", fix: "Read `id`. It is the run ID." },
-  { kind: "context-field", module: "schedule", call: "defineSchedule", option: "run", from: "idempotencyKey", to: "id", fix: "Read `id`. It names one occurrence, so pass it to Queue, Email or a Channel to dedupe." },
+  { kind: "context-field", module: "schedule", call: "defineSchedule", option: "run", from: "idempotencyKey", fix: "To keep the same dedupe key, build it from the Schedule name and `scheduledAt`, such as `` `schedule:report:${scheduledAt.toISOString()}` ``. `id` is the run ID, and each manual run gets a new one." },
   { kind: "context-field", module: "schedule", call: "defineSchedule", option: "run", from: "attemptId", fix: "Read `id` for the run and `attempt` for the attempt number, which starts at `1`." },
   { kind: "context-field", module: "schedule", call: "defineSchedule", option: "run", from: "scheduleId", fix: "Put what `run` needs in the `payload` of `start()`, then read `payload`." },
   { kind: "context-field", module: "schedule", call: "defineSchedule", option: "run", from: "target", fix: "Use the Schedule name, the file name under `server/schedules/`." },
