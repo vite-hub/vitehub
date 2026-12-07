@@ -368,18 +368,20 @@ export const ops: PrimitiveRow[] = [
       "server/api/primitives/shell.get.ts": `
         import { InMemoryFs } from "just-bash"
         import { defineEventHandler } from "nitro/h3"
-        import { analyzeShellCommand, createShellRuntime } from "vite-hub/shell"
+        import { analyzeShellCommand, useShell } from "vite-hub/shell"
         import { createJustBashDriver } from "vite-hub/shell/providers/just-bash"
 
         export default defineEventHandler(async () => {
           const command = "cat notes.txt | grep ready"
           const analysis = await analyzeShellCommand(command)
           const fs = Object.assign(new InMemoryFs({ "/workspace/notes.txt": "draft\\nready to ship\\n" }), { writeFs: false })
-          const shell = createShellRuntime({
+          const shell = useShell({
             driver: createJustBashDriver({ commands: ["cat", "grep"], cwd: "/workspace", fs }),
-            policy: { maxShellCalls: 1, timeout: 10_000 },
+            policy: { maxShellCalls: 1, timeout: "10s" },
           })
-          const { exitCode, stderr, stdout } = await shell.exec(command, { cwd: "/workspace" })
+          const [error, observation] = await shell.exec(command, { cwd: "/workspace" })
+          if (error) throw error
+          const { exitCode, stderr, stdout } = observation
           return { analysis, exitCode, stderr, stdout }
         })
       `,

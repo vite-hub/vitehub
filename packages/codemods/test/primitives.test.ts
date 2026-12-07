@@ -111,6 +111,20 @@ describe("primitives", () => {
     expect(run.result.followUps.map(followUp => followUp.message).join("\n")).toContain("`resolveSandbox` no longer exists in `vite-hub/sandbox`")
   })
 
+  it("applies the Shell table", async () => {
+    const cwd = await createApp({
+      "server/api/search.ts": [
+        "import { createShellRuntime } from \"vite-hub/shell\"",
+        "export const shell = (driver) => createShellRuntime({ driver })",
+        "",
+      ].join("\n"),
+    })
+    const run = await runCodemod("primitives", { cwd, dryRun: true })
+    const messages = run.result.followUps.map(followUp => followUp.message).join("\n")
+    expect(messages).toContain("`createShellRuntime` no longer exists in `vite-hub/shell`")
+    expect(messages).toContain("`dispose()` is `close()`")
+  })
+
   it("does nothing for an app that is already current", async () => {
     const cwd = await createApp({ "server/a.ts": "import { useWorkflow } from \"vite-hub/workflow\"\nexport const start = () => useWorkflow(\"a\").start({})\n" })
     const run = await runCodemod("primitives", { cwd, dryRun: true })

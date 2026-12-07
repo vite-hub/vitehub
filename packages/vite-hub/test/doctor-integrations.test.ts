@@ -570,6 +570,20 @@ describe("vitehub/no-removed-apis", () => {
     expect(text).toContain("Write `\\\"5s\\\"` instead of `5000`")
   })
 
+  it("reports the Shell rename table", async () => {
+    const files = {
+      "server/api/search.ts": lines(
+        "import { createShellRuntime, type ShellSession } from \"vite-hub/shell\"",
+        "export const shell = (driver: never) => createShellRuntime({ driver })",
+      ),
+    }
+    const result = await runRuleFixture({ rule: noRemovedApis, framework: "vite", files })
+    const text = JSON.stringify(result.diagnostics)
+    expect(text).toContain("useShell({ workspace")
+    expect(text).toContain("`ShellSession`")
+    expect(text).toContain("`close()`")
+  })
+
   it("reports renamed session file methods of the Sandbox rename table", async () => {
     const files = {
       "server/utils/runtime.ts": lines(
