@@ -246,6 +246,14 @@ function createRuntimeBlobStorage(name = "default"): BlobStorage {
       if (error) throw error
       return storage.serve(request, pathname, options)
     },
+    async stream(pathname, options) {
+      const [error, storage] = await resolveStorageResult("get", name)
+      return error ? [error, undefined] : storage.stream(pathname, options)
+    },
+    async url(pathname) {
+      const [error, storage] = await resolveStorageResult("get", name)
+      return error ? [error, undefined] : storage.url(pathname)
+    },
     store: selectRuntimeBlobStore,
   }
   return storage

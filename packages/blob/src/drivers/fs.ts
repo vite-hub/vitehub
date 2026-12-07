@@ -2,12 +2,14 @@ import type { BigIntStats, Dirent } from "node:fs"
 import { createHash, randomUUID } from "node:crypto"
 import { constants, createReadStream } from "node:fs"
 import { copyFile, lstat, mkdir, open, opendir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises"
+import { Readable } from "node:stream"
 import { dirname, relative, resolve, sep } from "node:path"
 import { number, object, optional, parse, record, safeParse, string } from "valibot"
 
 import { logFailure } from "@vite-hub/internal/runtime/request-log"
 
-import type { BlobDriverAdapter, BlobDriverMultipartUpload, BlobListOptions, BlobListResult, BlobMultipartOptions, BlobObject, BlobPutBody, BlobPutOptions, ResolvedFsBlobStoreConfig } from "../types.ts"
+import type { BlobDriverAdapter, BlobDriverStreamOptions, BlobDriverMultipartUpload, BlobListOptions, BlobListResult, BlobMultipartOptions, BlobObject, BlobPutBody, BlobPutOptions, ResolvedFsBlobStoreConfig } from "../types.ts"
+import { byteRangeBounds } from "../internal/byte-range.ts"
 import { fsCapabilities } from "../capabilities.ts"
 import { blobErrorDiagnostics, blobErrors } from "../error-diagnostics.ts"
 import { bareETag } from "../internal/etag.ts"
@@ -896,6 +898,17 @@ export function createDriver(options: ResolvedFsBlobStoreConfig): BlobDriverAdap
         if (isNotFound(error) || isDirectoryError(error)) return null
         throw error
       }
+    },
+    async getStream(pathname, { etag, range }: BlobDriverStreamOptions = {}) {
+      const payload = await resolvePayload(root, pathname)
+      const entry = payload && await readEntry(root, pathname)
+      if (!payload || !entry) return null
+      const object = toBlobObject(entry)
+      if (etag && object.etag !== etag) return false
+      const size = Number(payload.stats.size)
+      const bounds = range ? byteRangeBounds(range, size) : size > 0 ? { start: 0, end: size - 1 } : undefined
+      const body = bounds ? Readable.toWeb(createReadStream(payload.path, bounds)) as ReadableStream : new Blob([]).stream()
+      return { body, object: { ...object, size } }
     },
     async head(pathname) {
       const entry = await readEntry(root, pathname)

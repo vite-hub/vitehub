@@ -121,5 +121,6 @@ export function createDriver(options: ResolvedCloudflareR2BlobStoreConfig): Blob
     putIf: (pathname, body, options, condition) => activeDriver().putIf!(pathname, body, options, condition),
     resumeMultipartUpload: (pathname, uploadId) => activeDriver().resumeMultipartUpload!(pathname, uploadId),
     sign: (pathname, signOptions) => signRequest(options, pathname, signOptions),
+    url: async pathname => getOptionalBucket(options) ? undefined : await activeDriver().url?.(pathname),
   }
 }

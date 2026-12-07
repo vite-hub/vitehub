@@ -26,6 +26,8 @@ export function readonlyBlobStorage(storage: BlobStorage): ReadonlyBlobStorage {
     head: pathname => storage.head(pathname),
     list: options => storage.list(options),
     serve: (request, pathname, options) => storage.serve(request, pathname, options),
+    stream: (pathname, options) => storage.stream(pathname, options),
+    url: pathname => storage.url(pathname),
     async sign(pathname, options) {
       if (options.method !== "GET") return [blobErrors.BLOB_STORE_READ_ONLY(), undefined]
       return storage.sign(pathname, options)

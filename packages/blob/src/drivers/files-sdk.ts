@@ -5,6 +5,7 @@ import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
 import { azureCapabilities, gcsCapabilities, minioCapabilities } from "../capabilities.ts"
 import { cloudflareHttpCapabilities } from "../internal/capability-variants.ts"
 import { s3StoreCapabilities } from "../internal/driver-capabilities.ts"
+import { byteRangeBounds } from "../internal/byte-range.ts"
 import { createFilesSdkMultipart } from "./files-sdk-multipart.ts"
 import { downloadDisposition } from "../internal/active-content.ts"
 import { importOptionalPeer } from "../internal/optional-peer.ts"
@@ -14,7 +15,7 @@ import isBlob from "../internal/is-blob.ts"
 import { fromProviderListCursor, toProviderListCursor, unconsumedListCursor } from "../internal/provider-list-cursor.ts"
 
 import type { BlobCapabilities } from "../capabilities.ts"
-import type { BlobDriverAdapter, BlobDriverSignOptions, BlobListOptions, BlobListResult, BlobObject, BlobPutBody, BlobPutOptions, BlobSignedRequest, ResolvedBlobStoreConfig } from "../types.ts"
+import type { BlobDriverAdapter, BlobDriverStreamOptions, BlobDriverSignOptions, BlobListOptions, BlobListResult, BlobObject, BlobPutBody, BlobPutOptions, BlobSignedRequest, ResolvedBlobStoreConfig } from "../types.ts"
 import type { Adapter, FileInfo, Files, ListOptions, ListResult, UploadCondition } from "files-sdk"
 
 type FilesCtor = typeof import("files-sdk").Files
@@ -239,6 +240,22 @@ export function createFilesSdkDriver<TOptions extends ResolvedBlobStoreConfig>(
         throw error
       }
     },
+    async getStream(pathname, { etag, range }: BlobDriverStreamOptions = {}) {
+      const client = await files()
+      try {
+        const object = mapFileInfo(await client.head(pathname))
+        if (etag && object.etag !== etag) return false
+        const size = object.size ?? 0
+        const bounds = range ? byteRangeBounds(range, size) : size > 0 ? { start: 0, end: size - 1 } : undefined
+        if (!bounds) return { body: new Blob([]).stream(), object: { ...object, size } }
+        const file = await client.download(pathname, range ? { range: bounds } : {})
+        return { body: file.stream(), object: { ...object, size } }
+      }
+      catch (error) {
+        if (isNotFound(error)) return null
+        throw error
+      }
+    },
     async head(pathname) {
       try {
         return mapFileInfo(await (await files()).head(pathname))
@@ -397,6 +414,7 @@ export function createFilesSdkDriver<TOptions extends ResolvedBlobStoreConfig>(
         throw error
       }
     },
+    url: async pathname => await getUploadUrl(await files(), pathname),
     async sign(pathname, signOptions) {
       return await signRequest(await files(), capabilities, pathname, signOptions)
     },

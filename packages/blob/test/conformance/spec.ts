@@ -65,6 +65,26 @@ export function defineBlobRoundTrips(capabilities: BlobCapabilities, storage: ()
       expect(expectOk(await storage().head(upload.pathname))).toBeNull()
     })
 
+    it("reads only the requested range", async () => {
+      expectOk(await storage().put(path("range.txt"), "abcdefghij", { contentType: "text/plain" }))
+      const read = async (range?: { offset: number, length?: number } | { suffix: number }) => {
+        const stream = expectOk(await storage().stream(path("range.txt"), { range }))
+        expect(stream?.object.size).toBe(10)
+        return await new Response(stream?.body).text()
+      }
+      expect(await read()).toBe("abcdefghij")
+      expect(await read({ offset: 2, length: 3 })).toBe("cde")
+      expect(await read({ offset: 7 })).toBe("hij")
+      expect(await read({ suffix: 4 })).toBe("ghij")
+      expect(await read({ offset: 20 })).toBe("")
+      expect(expectOk(await storage().stream(path("range-missing.txt"), { range: { offset: 0, length: 1 } }))).toBeNull()
+    })
+
+    it("gives a public URL or null", async () => {
+      const url = expectOk(await storage().url(path("range.txt")))
+      expect(url === null || typeof url === "string").toBe(true)
+    })
+
     it.runIf(capabilities.signPut && capabilities.signGet && options.signedLinksReachable !== false)("uploads and reads through signed links", async () => {
       const put = expectOk(await storage().sign(path("signed.txt"), { contentType: "text/plain", expiresIn: 60, method: "PUT" }))
       const uploaded = await fetch(put.url, { body: "signed body", headers: put.headers, method: "PUT" })

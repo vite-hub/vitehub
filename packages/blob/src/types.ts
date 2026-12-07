@@ -175,6 +175,18 @@ export interface BlobMultipartUpload {
 /** Bytes of an object: `length` bytes from `offset` (to the end without `length`), or the last `suffix` bytes. */
 export type BlobDriverByteRange = { offset: number, length?: number } | { suffix: number }
 
+/** Bytes of an object that `blob.stream()` reads: `length` bytes from `offset` (to the end without `length`), or the last `suffix` bytes. */
+export type BlobByteRange = BlobDriverByteRange
+
+/** Options of `blob.stream()`. */
+export interface BlobStreamOptions {
+  /** Read only these bytes. A range that starts past the end of the object gives an empty `body`. */
+  range?: BlobByteRange
+}
+
+/** An object and a stream of its bytes. `object.size` is the size of the whole object, not of the range. */
+export type BlobStream = BlobDriverStream
+
 export interface BlobDriverStreamOptions {
   etag?: string
   range?: BlobDriverByteRange
@@ -220,6 +232,8 @@ export interface BlobDriverAdapter<TOptions> {
   resumeMultipartUpload?(pathname: string, uploadId: string): Promise<BlobDriverMultipartUpload>
   /** `store` names the Blob Store, for a driver that signs links to the app itself. */
   sign?(pathname: string, options: BlobDriverSignOptions, context: { store: string }): Promise<BlobSignedRequest>
+  /** The public URL of an object, or `undefined` when the store has none. */
+  url?(pathname: string): Promise<string | undefined>
 }
 
 /**
@@ -485,12 +499,23 @@ export interface BlobStorage {
   resumeMultipartUpload(pathname: string, uploadId: string): Promise<Result<BlobMultipartUpload, BlobErrorCode>>
   sign(pathname: string, options: BlobSignOptions): Promise<Result<BlobSignedRequest, BlobErrorCode>>
   /**
+   * The public URL of an object, or `null` when the store has none: `fs`, Netlify Blobs, an R2 binding, and a private
+   * Vercel Blob store have no public URL. Use `sign()` or `serve()` for those. It does not check that the object exists.
+   */
+  url(pathname: string): Promise<Result<string | null, BlobErrorCode>>
+  /**
    * Answer a `GET` or `HEAD` request for one object. The `Response` has the final status and headers: `200`, `206` or
    * `416` for a `Range`, `304` for `If-None-Match`, `400` for an unsafe pathname, `404` for a missing object or a
    * reserved ViteHub path, and `405` with `Allow: GET, HEAD` for another method. A storage failure throws its `ViteHubError`. Return the `Response` from a route as it is. In
    * an H3 handler, pass `event.req`.
    */
   serve(request: Request, pathname: string, options?: BlobServeResponseOptions): Promise<Response>
+  /**
+   * Read an object as a stream, or only a byte `range` of it, without reading the whole object into memory. Returns
+   * `null` when the object does not exist. R2, S3 and the other files-sdk providers, and `fs` read only the range.
+   * Vercel Blob and Netlify Blobs read the object and cut the range from it.
+   */
+  stream(pathname: string, options?: BlobStreamOptions): Promise<Result<BlobStream | null, BlobErrorCode>>
   /** Selects a named Blob Store. `{ mode: "read" }` returns a handle without write methods. */
   store(name: BlobStoreName, options?: { mode?: "write" }): BlobStorage
   store(name: BlobStoreName, options: { mode: "read" }): ReadonlyBlobStorage
@@ -519,6 +544,8 @@ export interface ReadonlyBlobStorage {
   serve: BlobStorage["serve"]
   /** Signs a short-lived `GET` request. */
   sign(pathname: string, options: Extract<BlobSignOptions, { method: "GET" }>): Promise<Result<BlobSignedRequest, BlobErrorCode>>
+  stream: BlobStorage["stream"]
+  url: BlobStorage["url"]
 }
 
 /**

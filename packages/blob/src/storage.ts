@@ -13,6 +13,7 @@ export { blobStoreMode, readonlyBlobStorage } from "./readonly.ts"
 
 import { parseDuration } from "@vite-hub/runtime"
 import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
+import { byteRangeBounds } from "./internal/byte-range.ts"
 import type { Result } from "@vite-hub/runtime"
 
 import type { BlobCapabilities } from "./capabilities.ts"
@@ -377,6 +378,25 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
       if (pathError) return [pathError, undefined]
       if (isInternalPath(normalizedPathname)) return [undefined, null]
       return blobResult("get", store, () => driver.get(normalizedPathname))
+    },
+    async stream(pathname, options = {}) {
+      const [pathError, normalizedPathname] = checkRequestPathname(pathname)
+      if (pathError) return [pathError, undefined]
+      if (isInternalPath(normalizedPathname)) return [undefined, null]
+      return blobResult("get", store, async () => {
+        if (driver.getStream) return await driver.getStream(normalizedPathname, { range: options.range }) || null
+        const object = await driver.head(normalizedPathname)
+        const body = object && await driver.get(normalizedPathname)
+        if (!object || !body) return null
+        const bounds = options.range ? byteRangeBounds(options.range, body.size) : { start: 0, end: body.size - 1 }
+        return { body: (bounds ? body.slice(bounds.start, bounds.end + 1) : new Blob([])).stream(), object: { ...object, size: body.size } }
+      })
+    },
+    async url(pathname) {
+      const [pathError, normalizedPathname] = checkRequestPathname(pathname)
+      if (pathError) return [pathError, undefined]
+      if (isInternalPath(normalizedPathname)) return [undefined, null]
+      return blobResult("get", store, async () => await driver.url?.(normalizedPathname) ?? null)
     },
     async head(pathname: string) {
       const [pathError, normalizedPathname] = checkRequestPathname(pathname)

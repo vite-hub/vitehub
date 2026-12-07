@@ -267,6 +267,16 @@ export function createBundledVercelBlobDriver(options: ResolvedVercelBlobStoreCo
         throw error
       }
     },
+    async url(pathname) {
+      if (options.access !== "public") return undefined
+      try {
+        return (await head(pathname, await auth())).url
+      }
+      catch (error) {
+        if (isMissingBlobError(error)) return undefined
+        throw error
+      }
+    },
     async list(listOptions = {}) {
       const { folded, cursor, limit } = listOptions
       const empty = limit === 0
