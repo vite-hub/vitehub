@@ -62,7 +62,7 @@ export const jobs: PrimitiveRow[] = [
         import { defineQueue } from "vite-hub/queue"
 
         export default defineQueue<{ key: string }>({
-          handler: async ({ payload }) => {
+          run: async ({ payload }) => {
             const [error] = await kv.set(\`primitives:queue:\${payload.key}\`, "consumed")
             if (error) throw error
           },
@@ -71,12 +71,12 @@ export const jobs: PrimitiveRow[] = [
       "server/api/primitives/queue.ts": `
         import { defineEventHandler, getQuery } from "nitro/h3"
         import { kv } from "vite-hub/kv"
-        import { sendQueue } from "vite-hub/queue"
+        import { useQueue } from "vite-hub/queue"
 
         export default defineEventHandler(async (event) => {
           const key = String(getQuery(event).key)
           if (event.req.method === "POST") {
-            const [error, result] = await sendQueue("primitive-job", { key })
+            const [error, result] = await useQueue("primitive-job").send({ key })
             if (error) throw error
             return { status: result.status }
           }
@@ -134,30 +134,27 @@ export const jobs: PrimitiveRow[] = [
     packages: ["@vite-hub/workflow"],
     vitehub: () => ({ workflow: true }),
     files: {
-      "server/workflows/primitive-sum/index.ts": `
+      "server/workflows/primitive-sum.ts": `
         import { defineWorkflow } from "vite-hub/workflow"
 
         export default defineWorkflow<{ values: number[] }>({
-          handler: async ({ payload, steps }) => ({ sum: await steps.add(payload.values) }),
+          async run(event, step) {
+            return { sum: await step.do("add", () => event.payload.values.reduce((sum, value) => sum + value, 0)) }
+          },
         })
-      `,
-      "server/workflows/primitive-sum/01.add.ts": `
-        export default async function add(values: number[]) {
-          return values.reduce((sum, value) => sum + value, 0)
-        }
       `,
       "server/api/primitives/workflow.ts": `
         import { defineEventHandler, getQuery } from "nitro/h3"
-        import { getWorkflowRun, startWorkflow } from "vite-hub/workflow"
+        import { useWorkflow } from "vite-hub/workflow"
 
         export default defineEventHandler(async (event) => {
           const query = getQuery(event)
           if (event.req.method === "POST") {
-            const [error, run] = await startWorkflow("primitive-sum", { values: String(query.values).split(",").map(Number) })
+            const [error, run] = await useWorkflow("primitive-sum").start({ values: String(query.values).split(",").map(Number) })
             if (error) throw error
             return { id: run.id }
           }
-          const [error, run] = await getWorkflowRun("primitive-sum", String(query.id))
+          const [error, run] = await useWorkflow("primitive-sum").get(String(query.id))
           if (error) throw error
           return { status: run.status, result: run.result ?? null }
         })

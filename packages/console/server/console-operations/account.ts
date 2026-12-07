@@ -3,6 +3,7 @@ import { eq } from "drizzle-orm"
 import { authSqliteSchema } from "vite-hub/auth/schema"
 import { useDatabase } from "vite-hub/database"
 
+import { effectiveProjectIds } from "../utils/console.ts"
 import { consoleOperationOwner } from "./keys.ts"
 import { ConsoleOperationProblem } from "./context.ts"
 
@@ -23,8 +24,9 @@ function scopeReport(held: readonly string[]) {
 
 export const accountHandlers: ConsoleOperationGroup<"account"> = {
   "account.whoami": async (_input, { identity, member, scopes }) => {
-    const { projectIds, roles, team, user } = await member()
-    return { projectIds: projectIds ?? null, roles, team: { id: team.id, name: team.name }, user, ...("key" in identity ? { key: { accountWide: identity.key.accountWide, expiresAt: identity.key.expiresAt, id: identity.key.keyId } } : {}), ...(scopes ? { scopes: scopeReport(scopes) } : {}) }
+    const caller = await member()
+    const { roles, team, user } = caller
+    return { projectIds: effectiveProjectIds(caller), roles, team: { id: team.id, name: team.name }, user, ...("key" in identity ? { key: { accountWide: identity.key.accountWide, expiresAt: identity.key.expiresAt, id: identity.key.keyId } } : {}), ...(scopes ? { scopes: scopeReport(scopes) } : {}) }
   },
   "account.update": async ({ name }, { identity }) => {
     const id = consoleOperationOwner(identity)

@@ -14,8 +14,7 @@ import { discoverQueueDefinitions } from "../../../packages/queue/src/discovery.
 import { getCloudflareQueueName } from "../../../packages/queue/src/internal/cloudflare-resource-name.ts"
 import { getVercelQueueTopicName } from "../../../packages/queue/src/integrations/vercel.ts"
 import { createCloudflareQueueBindings, createVercelQueueTrigger, readQueueDefinitionsBuildOptions } from "../../../packages/queue/src/internal/vite-build.ts"
-import { discoverRateLimitDeclarations } from "../../../packages/rate-limit/src/discovery.ts"
-import { createCloudflareRateLimitBindings } from "../../../packages/rate-limit/src/internal/cloudflare-bindings.ts"
+import { rateLimitDurableObjectBinding, rateLimitDurableObjectClassName, rateLimitDurableObjectMigrationTag } from "../../../packages/rate-limit/src/internal/durable-object-counter.ts"
 import { discoverScheduleDefinitions } from "../../../packages/schedule/src/discovery.ts"
 import { getVercelSchedulePath } from "../../../packages/schedule/src/integrations/vercel.ts"
 import { readDefinitionCrons } from "../../../packages/schedule/src/internal/provider-output.ts"
@@ -28,9 +27,10 @@ import { finalizeCloudflareWranglerConfig } from "../../../packages/sandbox/src/
 import { normalizeWorkspaceOptions } from "../../../packages/workspace/src/config.ts"
 import { discoverViteWorkspaceDefinitions } from "../../../packages/workspace/src/build/discovery.ts"
 import { configureCloudflareArtifacts } from "../../../packages/workspace/src/integrations/cloudflare.ts"
+import { vercelNativeRegistryKey } from "../../../packages/workflow/src/runtime/delay.ts"
 import { normalizeWorkflowOptions } from "../../../packages/workflow/src/config.ts"
 import { discoverWorkflowDefinitions } from "../../../packages/workflow/src/discovery.ts"
-import { buildVercelNativeWorkflowOutput, createVercelWorkflowTransformPlugin, createWorkflowRegistryContents, writeVercelNativeWorkflowFiles } from "../../../packages/workflow/src/internal/vite-build.ts"
+import { buildVercelNativeWorkflowOutput, createVercelWorkflowTransformPlugin, createWorkflowRegistryContents, getVercelWorkflowId, writeVercelNativeWorkflowFiles } from "../../../packages/workflow/src/internal/vite-build.ts"
 import { createCloudflareWorkflowBindings, getCloudflareWorkflowClassName } from "../../../packages/workflow/src/integrations/cloudflare.ts"
 import { defaultCloudflareCompatibilityDate } from "@vite-hub/internal/build/cloudflare"
 import { copyClientOutput, hasStaticIndex } from "@vite-hub/internal/build/client-output"
@@ -75,7 +75,7 @@ interface ViteE2EComposerOptions {
   rootDir: string
   sandbox?: false | AgentSandboxTaskConfig
   queue?: false | ResolvedQueueOptions
-  rateLimit?: false | { namespace: string }
+  rateLimit?: boolean
   schedule?: false | true
   workspace?: false | ResolvedWorkspaceModuleOptions
   workflow?: false | ResolvedWorkflowOptions
@@ -97,7 +97,6 @@ interface CloudflareWranglerConfig {
     consumers: Array<{ max_batch_size?: number, max_concurrency?: number, max_retries?: number, queue: string }>
     producers: Array<{ binding: string, queue: string }>
   }
-  ratelimits?: Array<Record<string, unknown>>
   r2_buckets?: Array<{ binding: string, bucket_name: string }>
   artifacts?: Array<{ binding: string, namespace: string }>
   triggers?: { crons: string[] }
@@ -109,7 +108,6 @@ interface GeneratedFeatureArtifacts {
   generatedDir: string
   queueDefinitions: Array<{ name: string, handler: string }>
   queueRegistryFile?: string
-  rateLimitDeclarations: ReturnType<typeof discoverRateLimitDeclarations>
   scheduleCrons: Map<string, string>
   scheduleDefinitions: Array<{ name: string, handler: string }>
   scheduleRegistryFile?: string
@@ -296,8 +294,7 @@ function renderQueueRuntimeModule(file: string) {
   return [
     `export { defineQueue } from ${JSON.stringify(createImportPath(file, resolve(queuePackageDir, "src/definition.ts")))}`,
     `export { createQueueMessageId } from ${JSON.stringify(createImportPath(file, resolve(queuePackageDir, "src/enqueue.ts")))}`,
-    `export { deferQueue, sendQueue, useQueue } from ${JSON.stringify(createImportPath(file, resolve(queuePackageDir, "src/runtime/client.ts")))}`,
-    `export { createQueueClient } from ${JSON.stringify(createImportPath(file, resolve(queuePackageDir, "src/runtime/create-client.ts")))}`,
+    `export { useQueue } from ${JSON.stringify(createImportPath(file, resolve(queuePackageDir, "src/runtime/client.ts")))}`,
     "",
   ].join("\n")
 }
@@ -322,7 +319,7 @@ function renderSandboxTaskRuntimeModule(file: string) {
 function renderWorkflowRuntimeModule(file: string) {
   return [
     `export { defineWorkflow } from ${JSON.stringify(createImportPath(file, resolve(workflowPackageDir, "src/definition.ts")))}`,
-    `export { createWorkflow, deferWorkflow, getWorkflowRun, startWorkflow } from ${JSON.stringify(createImportPath(file, resolve(workflowPackageDir, "src/runtime/client.ts")))}`,
+    `export { useWorkflow } from ${JSON.stringify(createImportPath(file, resolve(workflowPackageDir, "src/runtime/client.ts")))}`,
     `export { readRequestPayload, readValidatedPayload, validatePayload } from ${JSON.stringify(createImportPath(file, resolve(workflowPackageDir, "src/runtime/payload.ts")))}`,
     "",
   ].join("\n")
@@ -703,9 +700,6 @@ export async function prepareFeatureArtifacts(options: ViteE2EComposerOptions) {
   const queueDefinitions = options.queue
     ? discoverQueueDefinitions({ mode: "server-queues", scanDirs: [resolve(options.rootDir, "server")] })
     : []
-  const rateLimitDeclarations = options.rateLimit
-    ? discoverRateLimitDeclarations({ rootDir: options.rootDir, scanDirs: [resolve(options.rootDir, "src")] })
-    : []
   const scheduleDefinitions = options.schedule
     ? discoverScheduleDefinitions({ rootDir: options.rootDir })
     : []
@@ -739,7 +733,10 @@ export async function prepareFeatureArtifacts(options: ViteE2EComposerOptions) {
     : {}
   if (workflowDefinitions.length) {
     workflowRegistryFile = resolve(generatedDir, "workflow-registry.mjs")
-    runtimeWrites.push(writeFile(workflowRegistryFile, createWorkflowRegistryContents(workflowRegistryFile, workflowDefinitions, {}, workflowVercelNativeFiles), "utf8"))
+    const workflowIds = Object.fromEntries(Object.keys(workflowVercelNativeFiles).map(name => [name, getVercelWorkflowId(name)]))
+    const registryContents = createWorkflowRegistryContents(workflowRegistryFile, workflowDefinitions)
+    const idsDefinition = `Object.defineProperty(registry, Symbol.for(${JSON.stringify(vercelNativeRegistryKey)}), { value: Object.freeze(${JSON.stringify(workflowIds)}) })\n\n`
+    runtimeWrites.push(writeFile(workflowRegistryFile, Object.keys(workflowIds).length ? registryContents.replace("export default registry", `${idsDefinition}export default registry`) : registryContents, "utf8"))
   }
 
   if (options.db) {
@@ -888,7 +885,6 @@ export async function prepareFeatureArtifacts(options: ViteE2EComposerOptions) {
     generatedDir,
     queueDefinitions,
     queueRegistryFile,
-    rateLimitDeclarations,
     scheduleCrons,
     scheduleDefinitions,
     scheduleRegistryFile,
@@ -984,7 +980,12 @@ export function renderCloudflareEntry(file: string, options: ViteE2EComposerOpti
     "setWorkflowRuntimeConfig(workflowConfig)",
     `setWorkflowRuntimeRegistry(${artifacts.workflowRegistryFile ? "workflowRegistry" : "undefined"})`,
     "setBlobRuntimeConfig(blobConfig)",
-    ...(options.rateLimit ? ["setRateLimitRuntimeConfig({ driver: 'cloudflare' })"] : []),
+    ...(options.rateLimit
+      ? [
+          "setRateLimitRuntimeConfig({ driver: 'durable-object' })",
+          `export { ${rateLimitDurableObjectClassName} } from ${JSON.stringify(createImportPath(file, resolve(rateLimitPackageDir, "src/runtime/cloudflare-counter.ts")))}`,
+        ]
+      : []),
     "setSandboxTaskRuntimeConfig(sandboxTaskConfig)",
     `setSandboxTaskRuntimeRegistry(${artifacts.alias["#vitehub-sandbox-task-registry"] ? "sandboxTaskRegistry" : "undefined"})`,
     "setWorkspaceRuntimeConfig(workspaceConfig)",
@@ -1329,9 +1330,6 @@ async function writeCloudflareOutput(options: ViteE2EComposerOptions, artifacts:
 
   const d1Databases = createCloudflareD1Bindings(options.rootDir, options.db)
   const queueBindings = await createCloudflareQueueBindings(artifacts.queueDefinitions, options.queue ? options.queue.namePrefix : "")
-  const rateLimitBindings = options.rateLimit
-    ? createCloudflareRateLimitBindings(artifacts.rateLimitDeclarations, options.rateLimit.namespace)
-    : undefined
   const r2Buckets = createCloudflareR2Bindings(options.blob)
 
   const wranglerConfig: CloudflareWranglerConfig = {
@@ -1343,7 +1341,6 @@ async function writeCloudflareOutput(options: ViteE2EComposerOptions, artifacts:
     observability: { enabled: true },
     ...(staticIndex ? { assets: { directory: "../client", run_worker_first: ["/api/*"] } } : {}),
     ...(queueBindings ? { queues: queueBindings } : {}),
-    ...(rateLimitBindings?.length ? { ratelimits: rateLimitBindings } : {}),
     ...(artifacts.scheduleCrons.size ? { triggers: { crons: [...new Set(artifacts.scheduleCrons.values())] } } : {}),
     ...(artifacts.workflowBindings.length ? { workflows: artifacts.workflowBindings } : {}),
     ...(r2Buckets ? { r2_buckets: r2Buckets } : {}),
@@ -1366,6 +1363,11 @@ async function writeCloudflareOutput(options: ViteE2EComposerOptions, artifacts:
       name: toSafeAppName(`${workerName}-${sandboxClassName}`),
     })
     await writeCloudflareSandboxDockerfile(outputRoot)
+  }
+
+  if (options.rateLimit) {
+    wranglerConfig.durable_objects = { bindings: [...wranglerConfig.durable_objects?.bindings ?? [], { class_name: rateLimitDurableObjectClassName, name: rateLimitDurableObjectBinding }] }
+    wranglerConfig.migrations = [...wranglerConfig.migrations ?? [], { new_sqlite_classes: [rateLimitDurableObjectClassName], tag: rateLimitDurableObjectMigrationTag }]
   }
 
   // SAFETY: The fixture owns the Cloudflare config object and supplies the shape expected by this integration.
@@ -1427,7 +1429,7 @@ async function writeVercelOutput(options: ViteE2EComposerOptions, artifacts: Gen
   ])
 
   if (nativeWorkflowFiles.length) {
-    await buildVercelNativeWorkflowOutput(options.rootDir, artifacts.workflowDefinitions, {}, nativeWorkflowFiles)
+    await buildVercelNativeWorkflowOutput(options.rootDir, {}, nativeWorkflowFiles)
   }
 
   const scheduleRegistryFile = artifacts.scheduleRegistryFile
@@ -1569,7 +1571,7 @@ export function resolveViteE2EOptions(rootDir: string, hosting: string) {
     hosting: provider,
     kv: normalizeKVOptions(moduleOptions.kv, { hosting }),
     queue: normalizeQueueOptions(moduleOptions.queue, { hosting }) || false,
-    rateLimit: provider === "cloudflare" ? { namespace: "vitehub-playground-vite-e2e" } : false,
+    rateLimit: provider === "cloudflare",
     schedule: true,
     sandbox: resolveSandboxTaskFeatureConfig({}, hosting),
     workspace: normalizeWorkspaceOptions({}, { env: process.env, hosting, rootDir }),

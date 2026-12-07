@@ -44,7 +44,7 @@ describe("Content preview in a built Nitro 3 app", () => {
         await expectBoundedFrameUploads(server, expect)
       }
       finally {
-        server.close()
+        await server.close()
       }
     }
     finally {
@@ -142,7 +142,7 @@ describe("Content preview in a built Nuxt app", () => {
         await expectBoundedFrameUploads(server, expect)
       }
       finally {
-        server.close()
+        await server.close()
       }
     }
     finally {

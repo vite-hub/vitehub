@@ -171,10 +171,10 @@ beforeEach(() => {
 })
 
 const accountServer = createMcpHandler({ name: "ViteHub", publicRoute: "/mcp", route: "/mcp/account", tools, verify: request => verifyMcpRequest(request, { auth }) })
-const publicServer = createMcpHandler({ name: "ViteHub", publicRoute: "/mcp", route: "/mcp", tools: Object.fromEntries(Object.entries(tools).filter(([, tool]) => tool.access === "public")) })
+const publicServer = createMcpHandler({ instructions: consoleMcpInstructions, name: "ViteHub", publicRoute: "/mcp", route: "/mcp", tools: Object.fromEntries(Object.entries(tools).filter(([, tool]) => tool.access === "public")) })
 
 interface Answer {
-  result: { content: Array<{ text: string }>, isError: boolean, structuredContent?: Record<string, unknown>, tools: Array<{ annotations?: Record<string, boolean>, name: string, inputSchema: Record<string, unknown> }> }
+  result: { content: Array<{ text: string }>, instructions?: string, isError: boolean, structuredContent?: Record<string, unknown>, tools: Array<{ annotations?: Record<string, boolean>, name: string, inputSchema: Record<string, unknown> }> }
 }
 
 async function rpc(server: typeof publicServer, path: string, method: string, params?: unknown, token?: string) {
@@ -190,6 +190,11 @@ async function rpc(server: typeof publicServer, path: string, method: string, pa
 const call = (name: string, args: Record<string, unknown>, token: string) => rpc(accountServer, "/mcp/account", "tools/call", { arguments: args, name }, token)
 
 describe("ViteHub MCP at /mcp", () => {
+  it("directs agents to the account endpoint for whoami", async () => {
+    const { body } = await rpc(publicServer, "/mcp", "initialize", { capabilities: {}, clientInfo: { name: "test", version: "1" }, protocolVersion: "2025-11-25" })
+    expect(body?.result.instructions).toContain("For `whoami`, connect to `/mcp/account` instead of `/mcp`.")
+  })
+
   it("lists only the docs tools to anyone, with the names and input schemas of vitehub.dev/mcp", async () => {
     const { body, response } = await rpc(publicServer, "/mcp", "tools/list")
     expect(response.headers.has("www-authenticate")).toBe(false)
@@ -512,7 +517,7 @@ describe("OAuth scopes of account operations", () => {
   it("tells the agent in the server instructions which scopes unlock tools", async () => {
     const server = createMcpHandler({ instructions: consoleMcpInstructions, name: "ViteHub", publicRoute: "/mcp", route: "/mcp/account", tools, verify: callerWith([]) })
     const { body } = await rpc(server, "/mcp/account", "initialize", { capabilities: {}, clientInfo: { name: "test", version: "1" }, protocolVersion: "2025-11-25" }, tokens.ada)
-    const instructions = Reflect.get(Object(body!.result), "instructions")
+    const instructions = body?.result.instructions
     expect(typeof instructions).toBe("string")
     for (const scope of Object.keys(consoleOAuthScopes)) expect(instructions).toContain(scope)
     expect(instructions).toContain("whoami")
@@ -523,19 +528,33 @@ describe("OAuth scopes of account operations", () => {
     const { body } = await rpc(limited, "/mcp/account", "tools/call", { arguments: {}, name: "whoami" }, tokens.ada)
     const { granted, missing } = (body!.result.structuredContent as { scopes: { granted: string[], missing: Array<{ scope: string, tools: string[] }> } }).scopes
     expect(granted).toEqual([])
-    expect(missing.map(entry => entry.scope)).toEqual(["teams:write", "keys:write"])
+    expect(missing.map(entry => entry.scope)).toEqual(Object.keys(consoleOAuthScopes))
     expect(missing.find(entry => entry.scope === "teams:write")!.tools).toEqual(expect.arrayContaining(["invite_member", "move_app"]))
     expect(missing.find(entry => entry.scope === "keys:write")!.tools).toEqual(expect.arrayContaining(["create_api_key"]))
+    expect(missing.find(entry => entry.scope === "teams:delete")?.tools).toContain("delete_team")
 
     const partial = createMcpHandler({ name: "ViteHub", publicRoute: "/mcp", route: "/mcp/account", tools, verify: callerWith(["keys:write"]) })
     const half = (await rpc(partial, "/mcp/account", "tools/call", { arguments: {}, name: "whoami" }, tokens.ada)).body!.result.structuredContent as { scopes: { granted: string[], missing: Array<{ scope: string }> } }
     expect(half.scopes.granted).toEqual(["keys:write"])
-    expect(half.scopes.missing.map(entry => entry.scope)).toEqual(["teams:write"])
+    expect(half.scopes.missing.map(entry => entry.scope)).toEqual(["teams:write", "teams:delete"])
 
     const full = createMcpHandler({ name: "ViteHub", publicRoute: "/mcp", route: "/mcp/account", tools, verify: callerWith(Object.keys(consoleOAuthScopes)) })
     const all = (await rpc(full, "/mcp/account", "tools/call", { arguments: {}, name: "whoami" }, tokens.ada)).body!.result.structuredContent as { scopes: { granted: string[], missing: unknown[] } }
     expect(all.scopes.granted).toEqual(Object.keys(consoleOAuthScopes))
     expect(all.scopes.missing).toEqual([])
+  })
+
+  it("requires separate consent to permanently delete a team", async () => {
+    const grant = (scopes: string[]) => createMcpHandler({ name: "ViteHub", publicRoute: "/mcp", route: "/mcp/account", tools, verify: callerWith(scopes) })
+    const old = grant(["teams:write"])
+    const listed = await rpc(old, "/mcp/account", "tools/list", undefined, tokens.ada)
+    expect(listed.body!.result.tools.map(tool => tool.name)).toContain("leave_team")
+    expect(listed.body!.result.tools.map(tool => tool.name)).not.toContain("delete_team")
+    const refused = await rpc(old, "/mcp/account", "tools/call", { arguments: { confirm: true, team: teamId }, name: "delete_team" }, tokens.ada)
+    expect(refused.response.status).toBe(403)
+    expect(refused.response.headers.get("www-authenticate")).toContain("insufficient_scope")
+    const approved = await rpc(grant(["teams:delete"]), "/mcp/account", "tools/list", undefined, tokens.ada)
+    expect(approved.body!.result.tools.map(tool => tool.name)).toContain("delete_team")
   })
 
   it("exposes credential writes only to grants with keys:write", async () => {

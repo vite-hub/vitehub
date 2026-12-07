@@ -3,7 +3,7 @@ description: "Fix QUEUE_DISABLED in ViteHub. Queue is off in this runtime, becau
 seo.title: "QUEUE_DISABLED: Queue is off in this runtime"
 ---
 
-`sendQueue()`, `dynamicQueue`, a `useQueue()` client, or `vitehub queue list` throws `QUEUE_DISABLED`. The runtime has Queue turned off, so it sends no job.
+`useQueue(name).send()`, `useQueue(name).sendBatch()`, or `vitehub queue list` throws `QUEUE_DISABLED`. The runtime has Queue turned off, so it sends no job.
 
 ## Why it happens
 
@@ -14,7 +14,7 @@ When the Queue config that the runtime installed is `false`, every Queue call th
 
 In these two cases, a dev or built server registers no Queue runtime. Queue calls there throw [`QUEUE_DEFINITION_NOT_FOUND`](/docs/queue/diagnostics/queue_definition_not_found), not this error.
 
-`deferQueue()` does not throw. It logs the error and passes it to `onDispatchError`.
+`useQueue(name).defer()` does not throw. It logs the error and passes it to `onDispatchError`.
 
 With `vitehub()`, `queue: false` or no `queue` option adds no Queue runtime. Queue calls then throw [`QUEUE_DEFINITION_NOT_FOUND`](/docs/queue/diagnostics/queue_definition_not_found) instead.
 

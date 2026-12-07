@@ -48,7 +48,7 @@ export const rateLimitErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     RATE_LIMIT_R0009: {
       ...dynamicError,
-      fix: "Build the app for the Cloudflare host, so that the build adds the Rate Limiting bindings to the Wrangler config, and deploy the Worker with that config.",
+      fix: "Build the app for the Cloudflare host, so that the build adds the `VITEHUB_RATE_LIMIT` Durable Object binding, or the Rate Limiting bindings of the `cloudflare-binding` driver, to the Wrangler config. Then deploy the Worker with that config.",
     },
     RATE_LIMIT_R0010: {
       ...dynamicError,
@@ -68,11 +68,7 @@ export const rateLimitErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     RATE_LIMIT_R0015: {
       ...dynamicError,
-      fix: "Remove `enforcement: \"strict\"` from this Rate Limit to use the Cloudflare binding, or use the `kv` driver for strict counts.",
-    },
-    RATE_LIMIT_R0016: {
-      ...dynamicError,
-      fix: "Give the app a KV store with a shared atomic increment, such as `kv: { driver: \"upstash\" }`, so that Rate Limit counts this window in KV. Cloudflare KV has no such increment. Or set `window` to \"10s\" or \"1m\" to use the Cloudflare binding.",
+      fix: "Remove `rateLimit.driver` to count in the default `durable-object` driver, which is strict and shared by every Worker isolate. Or remove `enforcement: \"strict\"` to keep the `cloudflare-binding` driver, which checks local counts for each location.",
     },
     RATE_LIMIT_R0019: {
       ...dynamicError,
@@ -192,8 +188,20 @@ export const rateLimitErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     RATE_LIMIT_B0001: { ...dynamicError, fix: "Set `rateLimit: { namespace }` in `vitehub()`, or `namespace` in `hubRateLimit()`, to a name that is different for each Worker and environment, such as `\"acme-api-production\"`." },
     RATE_LIMIT_B0002: { ...dynamicError, fix: "Set `driver: \"kv\"` in `hubRateLimit()` with a Redis or Upstash KV store, or call `createRateLimiter()` with your own driver." },
-    RATE_LIMIT_B0003: { ...dynamicError, fix: "Set `driver` in `hubRateLimit()` to `\"cloudflare\"` or `\"kv\"`, or to `\"memory\"` only for a deploy with one server process." },
+    RATE_LIMIT_B0003: { ...dynamicError, fix: "Set `driver` in `hubRateLimit()` to `\"durable-object\"` on Cloudflare or `\"kv\"`, or to `\"memory\"` only for a deploy with one server process." },
     RATE_LIMIT_B0004: { ...dynamicError, fix: "Write every file that declares a Rate Limit before `vite build` starts. Do not create or change these files from a plugin during the build." },
+    RATE_LIMIT_CLOUDFLARE_DRIVER_RENAMED: {
+      why: "`rateLimit.driver` is \"cloudflare\". ViteHub renamed the Workers Rate Limiting binding driver to \"cloudflare-binding\". On Cloudflare, the default driver is now \"durable-object\", which counts in one exact counter that every Worker isolate shares.",
+      fix: "Remove `rateLimit.driver` to use the default `durable-object` driver. Set `rateLimit: { driver: \"cloudflare-binding\" }` only to keep the binding, which checks local cached counts for each location and lets calls pass the limit.",
+    },
+    RATE_LIMIT_DURABLE_OBJECT_BINDING_INVALID: {
+      why: "`durableObjectRateLimitDriver()` needs the `VITEHUB_RATE_LIMIT` Durable Object namespace binding, the object that has `idFromName()` and `get()`.",
+      fix: "Pass `durableObjectRateLimitDriver({ binding: env.VITEHUB_RATE_LIMIT })` from the Worker `env`. Build the app for the Cloudflare host so that the build adds the binding and exports the `ViteHubRateLimit` class.",
+    },
+    RATE_LIMIT_DURABLE_OBJECT_FAILED: {
+      why: "The Rate Limit Durable Object request failed.",
+      fix: "Read `error.cause` for the Durable Object error. A retry can help when Cloudflare reset or overloaded the object. Until it answers, `consume()` applies the `failure` policy of the Rate Limit.",
+    },
     RATE_LIMIT_KV_RUNTIME_STORE_UNSUPPORTED: {
       ...dynamicError,
       fix: "Use a KV driver that every server process shares: Redis, a Postgres Database, or Upstash. To count in the memory of each process instead, pass `memoryFallback: true` to `setRateLimitRuntimeConfig()`.",

@@ -625,6 +625,7 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
             list: () => inspectDatabaseDefinitions({
               http: !!cloudflareOptions(database)?.http,
               implicitDefault: true,
+              options: database,
               plugins: resolved?.plugins,
               projectRoot: resolveViteHubProjectRoot(resolved?.root ?? process.cwd()),
               readReplication: integrationReadReplication(),
@@ -760,6 +761,9 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
           ? { cloudflare: runtimeModule, "cloudflare-definition-defaults": definitionDefaults }
           : { vercel: runtimeModule, "vercel-definition-defaults": definitionDefaults },
       }, siblingRuntimeGenerations.get(this))
+    },
+    async closeBundle() {
+      if (resolved?.command === "serve") await waitForGeneratedArtifacts().catch(() => {})
     },
     resolveId: {
       filter: { id: [

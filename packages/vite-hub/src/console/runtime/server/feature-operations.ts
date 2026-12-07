@@ -114,7 +114,7 @@ export const consoleFeatureOperations = {
   },
   workflowOperations: {
     fix: setFeature("workflow"),
-    operations: { workflow: ["cancel", "get", "resume", "runs-clear", "runs-list", "start"] },
+    operations: { workflow: ["cancel", "get", "list", "pause", "restart", "resume", "runs-clear", "send-event", "start", "start-batch"] },
   },
   workspaceConsoleOperations: {
     fix: setFeature("workspace"),

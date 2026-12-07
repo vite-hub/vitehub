@@ -13,6 +13,7 @@ import type { QueueDefinition, VercelQueueCallbackOptions } from "../types.ts"
 export const hostedVercelWaitUntil: (promise: Promise<unknown>) => void | undefined = vercelWaitUntil
 
 interface VercelDeliveryMetadata {
+  createdAt?: Date | string
   deliveryCount?: number
   expiresAt?: Date
   messageId?: string
@@ -32,6 +33,7 @@ function createVercelJobHandler(name: string, definition: QueueDefinition, limit
     if (attempts > limit + 1) return
     const retryLater = await runQueueJob(definition, {
       attempts,
+      ...(meta?.createdAt === undefined ? {} : { enqueuedAt: new Date(meta.createdAt).toISOString() }),
       id: meta?.messageId ?? "vercel-message",
       metadata,
       payload,

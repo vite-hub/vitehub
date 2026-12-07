@@ -16,14 +16,14 @@ This route imports H3 helpers from `vite-hub/server`, which re-exports Nitro 3. 
 
 ```ts [server/api/welcome.post.ts] fragment
 import { kv } from 'vite-hub/kv'
-import { sendQueue } from 'vite-hub/queue'
+import { useQueue } from 'vite-hub/queue'
 import { defineEventHandler, HTTPError, readBody } from 'vite-hub/server'
 
 export default defineEventHandler(async (event) => {
   const body = await readBody<{ email?: unknown }>(event)
   const email = typeof body?.email === 'string' ? body.email.trim() : ''
   if (!email) throw new HTTPError({ status: 400, message: 'Email is required.' })
-  const [queueError] = await sendQueue('welcome-email', { email })
+  const [queueError] = await useQueue('welcome-email').send({ email })
   if (queueError) throw queueError
   try {
     const [kvError] = await kv.set(`welcome:${email}`, 'queued')
@@ -75,7 +75,7 @@ export default defineEventHandler(async (event) => {
   const body = await readBody<{ email?: unknown }>(event)
   const email = typeof body?.email === 'string' ? body.email.trim() : ''
   if (!email) throw createError({ statusCode: 400, statusMessage: 'Email is required.' })
-  const [queueError] = await sendQueue('welcome-email', { email })
+  const [queueError] = await useQueue('welcome-email').send({ email })
   if (queueError) throw queueError
   try {
     const [kvError] = await kv.set(`welcome:${email}`, 'queued')
@@ -109,14 +109,14 @@ auto-imports apply only when Nuxt server auto-imports are on.
 | Env | On unless `env: false` | None | `useServerEnv` |
 | I18n | `i18n` | None. Messages are collected from source files; translations live in `locales/` or the configured Workspace. | `getRequestI18n`, `useTranslations` |
 | KV | `kv` | None | `kv` |
-| Queue | `queue` | `server/queues/` | `defineQueue`, `deferQueue`, `useQueue`, `sendQueue` |
+| Queue | `queue` | `server/queues/` | `defineQueue`, `useQueue` |
 | Rate Limit | `rateLimit` | None. The build reads the `requireRateLimit()` and `checkRateLimit()` calls in server files. | `checkRateLimit`, `peekRateLimit`, `requireRateLimit`, `resetRateLimit` |
 | Realtime | `realtime` | `server/realtime/` | `defineRealtime`, `isRealtimeAvailable`, `refreshRealtimeDocument` |
 | Sandbox Task | `sandboxTask` | `server/sandbox-tasks/` | `runSandboxTask` |
 | Schedule | `schedule` | `server/schedules/` | `cancelSchedule`, `getSchedule`, `listSchedules`, `startSchedule` |
 | SEO | `seo: { sitemap }` | `server/sitemap.ts` | `defineSitemap` |
 | Source | Always on | `server/sources/` | `useSource` |
-| Workflow | `workflow` | `server/workflows/` | `cancelWorkflow`, `deferWorkflow`, `getWorkflowRun`, `resumeWorkflow`, `startWorkflow` |
+| Workflow | `workflow` | `server/workflows/` | `defineWorkflow`, `useWorkflow` |
 | Workspace | `workspace` | `server/workspaces/` | `useWorkspace` |
 
 - A feature that is off adds no auto-imports. A host without the service adds

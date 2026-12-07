@@ -1,11 +1,15 @@
 import { afterEach, expect, it } from "vitest"
 import { runInNewContext } from "node:vm"
 
-import { inspectVercelWorkflowRun, setVercelWorkflowRuntimeLoader, setVercelWorkflowRuntimeModules } from "../src/runtime/vercel.ts"
+import { createVercelDriver, setVercelWorkflowRuntimeLoader, setVercelWorkflowRuntimeModules } from "../src/runtime/vercel.ts"
 import type { VercelRun } from "../src/runtime/vercel.ts"
 
-const native = Object.assign(async () => "done", { workflowId: "workflow-pagination" })
-const definition = { handler: native, native }
+const workflowId = "workflow-pagination"
+const emptyPages = { list: async () => ({ data: [], hasMore: false }) }
+
+async function inspect(id: string, workflow = workflowId) {
+  return await createVercelDriver(workflow).get({ id, name: "pagination", runtimeEvent: undefined })
+}
 
 function installStepsList(list: (options: unknown) => Promise<{ cursor?: string | null, data: unknown[], hasMore: boolean }>) {
   const run: VercelRun = {
@@ -14,16 +18,17 @@ function installStepsList(list: (options: unknown) => Promise<{ cursor?: string 
     createdAt: Promise.resolve(new Date("2026-01-01T00:00:00Z")),
     exists: Promise.resolve(true),
     returnValue: Promise.resolve(undefined),
-    runId: "run-pagination",
+    runId: "wrun_pagination",
     startedAt: Promise.resolve(undefined),
     status: Promise.resolve("running"),
-    workflowName: Promise.resolve(native.workflowId),
+    workflowName: Promise.resolve(workflowId),
   }
   setVercelWorkflowRuntimeModules({
+    getHookByToken: async () => ({ runId: run.runId }),
     getRun: () => run,
-    resumeHook: async () => ({ runId: run.runId }),
+    resumeHook: async () => ({}),
     start: async () => run,
-  }, { getWorld: async () => ({ steps: { list } }) })
+  }, { getWorld: async () => ({ events: emptyPages, runs: emptyPages, steps: { list } }) })
 }
 
 afterEach(() => setVercelWorkflowRuntimeLoader())
@@ -43,13 +48,13 @@ it("reads Vercel step pages through empty pages and ignores a final cursor", asy
     return page
   })
 
-  const result = await inspectVercelWorkflowRun("pagination", definition, "run-pagination")
+  const result = await inspect("wrun_pagination")
 
   expect(result.steps).toMatchObject([{ id: "step-one", name: "first", status: "completed" }])
   expect(requests).toEqual([undefined, "one", "two"].map(cursor => ({
     pagination: { cursor, limit: 100, sortOrder: "asc" },
     resolveData: "none",
-    runId: "run-pagination",
+    runId: "wrun_pagination",
   })))
 })
 
@@ -61,14 +66,14 @@ it("reads more than one page of steps without passing the Vercel page limit", as
     const { cursor, limit } = (options as { pagination: { cursor?: string, limit: number } }).pagination
     limits.push(limit)
     if (!Number.isInteger(limit) || limit < 1 || limit > maxLimit) {
-      throw Object.assign(new Error(`GET /v2/runs/run-pagination/steps -> HTTP 400: limit must be between 1 and ${maxLimit}`), { status: 400 })
+      throw Object.assign(new Error(`GET /v2/runs/wrun_pagination/steps -> HTTP 400: limit must be between 1 and ${maxLimit}`), { status: 400 })
     }
     const start = cursor ? Number(cursor) : 0
     const end = Math.min(start + limit, stored.length)
     return { cursor: end < stored.length ? String(end) : null, data: stored.slice(start, end), hasMore: end < stored.length }
   })
 
-  const result = await inspectVercelWorkflowRun("pagination", definition, "run-pagination")
+  const result = await inspect("wrun_pagination")
 
   expect(result.steps?.map(step => step.id)).toEqual(stored.map(step => step.stepId))
   expect(limits).toEqual([100, 100, 100])
@@ -85,10 +90,10 @@ it.each([
     return { cursor, data: [], hasMore: true }
   })
 
-  await expect(inspectVercelWorkflowRun("pagination", definition, "run-pagination")).rejects.toMatchObject({
+  await expect(inspect("wrun_pagination")).rejects.toMatchObject({
     cause: { code: "WORKFLOW_R0026" },
     code: "WORKFLOW_PROVIDER_OPERATION_FAILED",
-    details: { operation: "list-steps", provider: "vercel" },
+    details: { operation: "list-steps", driver: "vercel" },
   })
   expect(calls).toBe(cursors.length)
 })
@@ -96,15 +101,14 @@ it.each([
 it.each([undefined, null, ""])("rejects an unfinished page with cursor %j", async (cursor) => {
   installStepsList(async () => ({ cursor, data: [], hasMore: true }))
 
-  await expect(inspectVercelWorkflowRun("pagination", definition, "run-pagination")).rejects.toMatchObject({
+  await expect(inspect("wrun_pagination")).rejects.toMatchObject({
     cause: { code: "WORKFLOW_R0026" },
     code: "WORKFLOW_PROVIDER_OPERATION_FAILED",
-    details: { operation: "list-steps", provider: "vercel" },
+    details: { operation: "list-steps", driver: "vercel" },
   })
 })
 
 it("preserves Vercel run dates created in another realm", async () => {
-  const native = Object.assign(async () => "done", { workflowId: "workflow-cross-realm-date" })
   const foreignDate = runInNewContext('new Date("2026-01-01T00:00:00.000Z")') as Date
   const run: VercelRun = {
     cancel: async () => {},
@@ -112,17 +116,18 @@ it("preserves Vercel run dates created in another realm", async () => {
     createdAt: Promise.resolve(foreignDate),
     exists: Promise.resolve(true),
     returnValue: Promise.resolve(undefined),
-    runId: "run-cross-realm-date",
+    runId: "wrun_cross-realm-date",
     startedAt: Promise.resolve(undefined),
     status: Promise.resolve("running"),
-    workflowName: Promise.resolve(native.workflowId),
+    workflowName: Promise.resolve("workflow-cross-realm-date"),
   }
   setVercelWorkflowRuntimeModules({
+    getHookByToken: async () => ({ runId: run.runId }),
     getRun: () => run,
-    resumeHook: async () => ({ runId: run.runId }),
+    resumeHook: async () => ({}),
     start: async () => run,
-  }, { getWorld: async () => ({ steps: { list: async () => ({ data: [], hasMore: false }) } }) })
+  }, { getWorld: async () => ({ events: emptyPages, runs: emptyPages, steps: emptyPages }) })
 
-  await expect(inspectVercelWorkflowRun("cross-realm-date", { handler: native, native }, run.runId))
+  await expect(inspect(run.runId, "workflow-cross-realm-date"))
     .resolves.toMatchObject({ createdAt: new Date("2026-01-01T00:00:00.000Z") })
 })

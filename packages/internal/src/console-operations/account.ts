@@ -8,6 +8,7 @@ export interface ConsoleWhoami {
   user: ConsoleCallerUser
   team: { id: string, name: string }
   roles: string[]
+  /** The apps that the calls reach, after the list of the CLI key and the list of the member. `null` is every app of the team. */
   projectIds: string[] | null
   /** The CLI key of the call. Only a call with a key has it. An account-wide key acts on every team of the person. */
   key?: { id: string, expiresAt: number, accountWide: boolean }
@@ -18,7 +19,7 @@ export interface ConsoleWhoami {
 export const accountWhoami = defineConsoleOperation<ConsoleWhoami>()({
   name: "account.whoami",
   kind: "read",
-  description: "Show the person that the tools act as, and the team and roles that they act on: the team that you pass, else the team that the person opened last in the Console. Only owners and admins may link and unlink apps. With a CLI key, key.accountWide is true when the key acts on every team that you are in.",
+  description: "Show the person that the tools act as, and the team and roles that they act on: the team that you pass, else the team that the person opened last in the Console. Only owners and admins may link and unlink apps. projectIds is the list of apps that the calls reach, or null for every app of the team. With a CLI key, key.accountWide is true when the key acts on every team that you are in.",
   input: v.object({ team: teamInput }),
   mcp: { name: "whoami", title: "Who am I", idempotent: true },
   cli: { namespace: "whoami", command: "whoami", default: true },

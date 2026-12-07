@@ -1,6 +1,6 @@
 import { consoleOAuthScopes } from "@vite-hub/internal/console-operations"
 
-const scopes = Object.keys(consoleOAuthScopes).map(scope => `\`${scope}\``).join(" and ")
+const scopes = Object.keys(consoleOAuthScopes).map(scope => `\`${scope}\``).join(", ")
 
-/** What `initialize` tells an Agent about the account MCP. */
-export const consoleMcpInstructions = `This is the ViteHub account MCP. Tools that change teams, members, invitations, apps between teams, or API keys need the OAuth scopes ${scopes}. \`tools/list\` hides a tool when the grant of this client lacks its scope, so a missing tool may exist. Call \`whoami\` to see the scopes that the grant has and lacks, and the tools that each missing scope unlocks. To get a missing scope, ask the user to connect this client again and approve the scopes. A failed call says what went wrong.`
+/** Guidance shared by the public and account MCP endpoints. */
+export const consoleMcpInstructions = `The public endpoint \`/mcp\` serves only docs tools. For \`whoami\`, connect to \`/mcp/account\` instead of \`/mcp\`. On the account endpoint, some tools need OAuth scopes: ${scopes}. \`tools/list\` hides tools when the client grant lacks their scopes. Call \`whoami\` on \`/mcp/account\` to see the granted and missing scopes and the tools that each missing scope unlocks. To get a missing scope, ask the user to reconnect to \`/mcp/account\` and approve it.`

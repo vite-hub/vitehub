@@ -69,13 +69,32 @@ function context(env: NodeJS.ProcessEnv, cwd = "/app") {
   return { context: value, stdout: () => stdout };
 }
 
-function feature(name: "serve" | "check") {
+function feature(name: "serve" | "check" | "status") {
   const found = createSandboxCliNamespace().features.find((item) => item.name === name);
   if (!found) throw new TypeError(`Missing sandbox ${name}.`);
   return found;
 }
 
 describe("vitehub sandbox", () => {
+  it("prints the status of a Sandbox", async () => {
+    const text = context({});
+    expect(await feature("status").run(["review-1", "--driver", "trusted-host"], text.context)).toBe(0);
+    expect(text.stdout()).toBe("id      review-1\ndriver  trusted-host\nstate   pending\n");
+    const json = context({});
+    expect(await feature("status").run(["review-1", "--driver", "vercel", "--json"], json.context)).toBe(0);
+    expect(JSON.parse(json.stdout())).toEqual({ driver: "vercel", id: "review-1", state: "pending" });
+  });
+
+  it("rejects a status call without an id or with an unknown driver", async () => {
+    let stderr = "";
+    const { context: value } = context({});
+    value.stderr = { write: (chunk) => ((stderr += String(chunk)), true) };
+    expect(await feature("status").run([], value)).toBe(1);
+    expect(stderr).toContain("Pass the id of the Sandbox.");
+    expect(await feature("status").run(["review-1", "--driver", "docker"], value)).toBe(1);
+    expect(stderr).toContain("Unknown driver: docker");
+  });
+
   it.each(["codex", "claude-code"])("uses supplied CLIProxyAPI settings for %s", async (driver) => {
     vi.stubEnv("CLIPROXY_URL", "https://ambient.example");
     vi.stubEnv("CLIPROXY_API_KEY", "ambient-key");
