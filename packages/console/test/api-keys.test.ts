@@ -476,7 +476,7 @@ describe("Console key, MCP connection, and account operations", () => {
     const grant = grantOf(client)
     await grant("client-1", "u-ada")
     const { apiKey } = (await createConsoleApiKey(db, { name: "CI", teamId: "t-ada", userId: "u-ada" }))!
-    const mcp = { identity: { user: { id: "u-ada" } }, origin: "https://console.test", surface: "mcp" } as const
+    const mcp = { identity: { user: { id: "u-ada" } }, request: new Request("https://console.test"), surface: "mcp" } as const
     for (const [name, input] of [["keys.create", { name: "CI" }], ["keys.revoke", { id: apiKey.id }], ["mcp-connections.revoke", { clientId: "client-1" }]] as const) {
       await expect(runConsoleOperation(name, input, mcp), name).rejects.toMatchObject({ code: "CONSOLE_OPERATION_UNCONFIRMED", status: 409 })
       await expect(runConsoleOperation(name, { ...input, confirm: false }, mcp), name).rejects.toMatchObject({ status: 400 })
