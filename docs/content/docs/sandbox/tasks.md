@@ -1,10 +1,42 @@
 ---
-title: Sandbox server API
-description: Run Sandbox Tasks from server code with runSandboxTask() and read each run's result and errors.
-navigation.title: Server API
-navigation.order: 5
-icon: i-lucide-code-2
+title: Sandbox Tasks
+description: Run a package in a Sandbox from server code with runSandboxTask() and read each run's result and errors.
+navigation.title: Tasks
+navigation.order: 7
+icon: i-lucide-package
 ---
+
+A Sandbox Task is a named package that runs in its own Sandbox. Use a Task when the code is fixed and you want a typed result. Use [`useSandbox()`](/docs/sandbox/commands) when your server code owns the commands. Tasks use the same drivers as sessions, as [Hosts](/docs/sandbox/hosts) shows. [Configure](/docs/sandbox/configure#package-projects) shows how to lay out a package.
+
+## Define a Task
+
+:::copy-prompt
+Add a Sandbox Task to this app as a package project in `server/sandbox-tasks/`, and call it from a route. Follow https://vitehub.dev/docs/sandbox/tasks#define-a-task
+:::
+
+Put a package in `server/sandbox-tasks`. The folder name is the Task name:
+
+```ts [server/sandbox-tasks/pixels/index.ts]
+type ImageSize = { width: number, height: number }
+
+export default async function count({ width, height }: ImageSize) {
+  return { pixels: width * height }
+}
+```
+
+```json [server/sandbox-tasks/pixels/package.json]
+{
+  "name": "pixels",
+  "private": true,
+  "type": "module",
+  "exports": "./index.ts",
+  "vitehub": {
+    "sandboxTask": { "timeout": 30000 }
+  }
+}
+```
+
+Set `sandboxTask: true` in the ViteHub options. The host picks the driver. In `vite dev`, each run starts a Docker container and needs no account.
 
 ## Public imports
 
