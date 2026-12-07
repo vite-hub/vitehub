@@ -7,6 +7,7 @@ import { getRuntimeDatabases } from "./drizzle-runtime.ts"
 import { createUseDatabase } from "./use-database.ts"
 
 import type { DatabaseD1Binding } from "./agent.ts"
+import type { DatabaseCapabilities } from "./capabilities.ts"
 import type { AnyRelations } from "drizzle-orm"
 import type { DatabaseMigrationStatus } from "./migration-status.ts"
 import type { DatabaseDialect, MergeDatabaseRelations, RuntimeDrizzleDatabase, RuntimePostgresDatabase, SchemaRelations } from "../types.ts"
@@ -21,6 +22,8 @@ export interface RuntimeDatabaseEntry<
   TRelations extends AnyRelations = SchemaRelations<TSchema>,
   TClient = unknown,
 > {
+  /** What the driver of this Database can do, such as `transaction: false` on Cloudflare D1. */
+  readonly capabilities: DatabaseCapabilities
   db: DrizzleRuntimeDatabase<TSchema, TDialect, TRelations, TClient>
   /** Every table of the schema, with the relations of the Definition, its Nuxt layers, and contributed tables. */
   relations: TRelations

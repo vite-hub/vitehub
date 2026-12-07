@@ -1112,7 +1112,7 @@ export function hubSchedule(options: ScheduleOptions = {}): ScheduleVitePlugin {
           nitro: (config as ResolvedConfig & { nitro?: unknown }).nitro,
           nitroOwnsPaths: hasNitroConfigContext(config),
           ...storage,
-          ...(name !== undefined && storage.leaseDatabaseImport ? { runDatabase: { name, from: storage.leaseDatabaseImport } } : {}),
+          ...(name !== undefined && storage.leaseDatabaseImport ? { runDatabase: { name, from: `${storage.leaseDatabaseImport}/schedule-storage` } } : {}),
           hints: config.command ? config : { ...config, command: resolvedCommand },
           resolvedNitroPreset: nitroPreset,
           root: config.root,

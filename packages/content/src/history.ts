@@ -110,7 +110,7 @@ export interface ContentDatesOptions {
 
 type SourceDates = { sha: string, dates: Record<string, string | null> }
 
-const datesLease = 60
+const datesLease = "60s"
 
 /** Create `content.history()`. */
 export function createContentHistory(runtime: ContentHistoryRuntime): ContentHistoryApi {

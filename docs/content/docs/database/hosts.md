@@ -6,6 +6,18 @@ navigation.order: 6
 icon: i-lucide-cloud-cog
 ---
 
+## Capabilities
+
+This table lists what each driver supports. `useDatabase(name).capabilities` reports the driver of the running app. A call that the driver cannot run rejects with `DATABASE_OPERATION_UNSUPPORTED`. A test checks the table against the driver capabilities.
+
+| Capability | D1 | D1 HTTP | libSQL | SQLite | PGlite | Postgres |
+| --- | --- | --- | --- | --- | --- | --- |
+| `batch` | Yes. D1 runs the batch as one transaction. | Yes. D1 runs the batch as one transaction. | Yes | Yes | Yes | Yes |
+| `replicas` | Yes, with D1 Sessions. | No. D1 HTTP queries the primary database. | No. ViteHub does not open embedded replicas. | No. A local file has no replicas. | No. PGlite is one database in this process. | Yes |
+| `transaction` | No. D1 has no interactive transaction. Use `db.batch()`. | No. D1 has no interactive transaction. Use `db.batch()`. | Yes | Yes | Yes | Yes |
+
+ViteHub does not support MySQL. It tests two dialects on every driver, SQLite and Postgres, and MySQL would be a third dialect to test, document and keep in step on every host.
+
 ## Providers
 
 | Provider or runtime | Configure with | Notes |

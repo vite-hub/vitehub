@@ -97,6 +97,7 @@ const lowLevelOwnerExports = new Set([
   "@vite-hub/kv/capabilities",
   "@vite-hub/kv/config",
   "@vite-hub/workflow/capabilities",
+  "@vite-hub/database/capabilities",
   "@vite-hub/queue/capabilities",
   "@vite-hub/schedule/capabilities",
   "@vite-hub/sandbox/capabilities",
