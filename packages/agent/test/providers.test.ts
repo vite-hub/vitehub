@@ -14820,7 +14820,7 @@ describe("server helpers", () => {
   }, 10_000)
 
   it("restores the queued portable Capability mask from persistent State", async () => {
-    const blobList = vi.fn(async () => ({ blobs: [] }))
+    const blobList = vi.fn(async () => ({ items: [] }))
     const blobPrimitive = { list: blobList }
     const stateDir = await mkdtemp(join(tmpdir(), "vitehub-chat-steer-capabilities-"))
     const state = Object.assign(createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` }), { workflowCustody: true })
@@ -16584,7 +16584,7 @@ describe("server helpers", () => {
       return await replaceQueueHead(...args)
     })
     const adapter = createTestChatAdapter()
-    const blobPrimitive = { list: vi.fn(async () => ({ blobs: [] })) }
+    const blobPrimitive = { list: vi.fn(async () => ({ items: [] })) }
     const workflowPayloads: Array<{ input?: AgentRunInput }> = []
     const createBatch = vi.fn(async ([{ id, params }]: Array<{ id: string; params: { input?: AgentRunInput } }>) => {
       workflowPayloads.push(params)
@@ -16918,7 +16918,7 @@ describe("server helpers", () => {
     const stateDir = await mkdtemp(join(tmpdir(), "vitehub-chat-steer-terminal-state-failure-"))
     const state = Object.assign(createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` }), { workflowCustody: true })
     const adapter = createTestChatAdapter()
-    const blobPrimitive = { list: vi.fn(async () => ({ blobs: [] })) }
+    const blobPrimitive = { list: vi.fn(async () => ({ items: [] })) }
     const workflowPayloads: Array<{ input?: AgentRunInput }> = []
     let failDeliveryRead = false
     const originalGet = state.get.bind(state)

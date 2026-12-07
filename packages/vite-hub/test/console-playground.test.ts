@@ -111,17 +111,16 @@ it("lists simulated and real Channels, and serves the chat page of a simulated o
 
 it("paginates Blob fixtures when the Console omits a limit", async () => {
   const first = await playgroundRequest("/_vitehub/api/blob")
-  expect(first).toMatchObject({ hasMore: true, cursor: "3", limit: 3, blobs: expect.any(Array) })
-  expect(first).toHaveProperty("blobs.length", 3)
+  expect(first).toMatchObject({ cursor: "3", limit: 3, items: expect.any(Array) })
+  expect(first).toHaveProperty("items.length", 3)
   const next = await playgroundRequest("/_vitehub/api/blob?cursor=3")
-  expect(next).toMatchObject({ hasMore: false, blobs: [
+  expect(next).toMatchObject({ cursor: null, items: [
     expect.objectContaining({ pathname: "exports/usage-september.csv" }),
     expect.objectContaining({ pathname: "invoices/inv_2026_09.pdf" }),
   ] })
-  expect(next).not.toHaveProperty("cursor")
   const filtered = await playgroundRequest("/_vitehub/api/blob?prefix=screenshots/")
-  expect(filtered).toMatchObject({ hasMore: false })
-  expect(filtered).toHaveProperty("blobs.length", 2)
+  expect(filtered).toMatchObject({ cursor: null })
+  expect(filtered).toHaveProperty("items.length", 2)
 })
 
 it("runs a manual Schedule Definition and lists it as runnable", async () => {

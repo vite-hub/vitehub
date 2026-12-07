@@ -697,6 +697,24 @@ describe("vitehub inspect capabilities", () => {
     expect(result.stdout).toMatch(/ {2}pause +false +Workflow DevKit has no call that pauses a run\./)
   })
 
+  it("prints the flags and reasons of every Blob driver as JSON", async () => {
+    const rootDir = await createTempDir()
+    await mkdir(join(rootDir, "node_modules/@vite-hub"), { recursive: true })
+    await symlink(resolve(import.meta.dirname, "../../blob"), join(rootDir, "node_modules/@vite-hub/blob"), "dir")
+    await writeFile(join(rootDir, "package.json"), JSON.stringify({ name: "app" }))
+    const result = await run(rootDir, ["inspect", "capabilities", "blob", "--json"])
+
+    expect(result).toMatchObject({ exitCode: 0, stderr: "" })
+    const reports: Array<{ driver: string, flags: Record<string, unknown>, primitive: string, reasons: Record<string, string> }> = JSON.parse(result.stdout).capabilities
+    expect(reports.map(report => report.driver).sort()).toEqual([...new Set(reports.map(report => report.driver))].sort())
+    expect(new Set(reports.map(report => report.driver))).toEqual(new Set(["azure", "cloudflare", "fs", "gcs", "minio", "netlify-blobs", "s3", "vercel"]))
+    expect(reports.every(report => report.primitive === "blob")).toBe(true)
+    expect(reports.find(report => report.driver === "netlify-blobs")?.flags).toMatchObject({ multipart: false, signPut: false })
+    for (const report of reports) {
+      for (const [key, value] of Object.entries(report.flags)) if (value === false) expect(report.reasons[key], `${report.driver}.${key}`).toBeTruthy()
+    }
+  })
+
   it("prints the flags and reasons of every KV driver as JSON", async () => {
     const rootDir = await createTempDir()
     await mkdir(join(rootDir, "node_modules/@vite-hub"), { recursive: true })
@@ -740,6 +758,6 @@ describe("vitehub inspect capabilities", () => {
 
     expect(result.exitCode).toBe(1)
     expect(result.stderr).toContain("Unknown primitive: nope")
-    expect(result.stderr).toContain("Available primitives: kv, database, queue, schedule, workflow, sandbox")
+    expect(result.stderr).toContain("Available primitives: kv, database, queue, blob, schedule, workflow, sandbox")
   })
 })

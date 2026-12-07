@@ -23,12 +23,12 @@ afterAll(async () => {
 it("reports disabled configuration before creating a test backend", async () => {
   setBlobRuntimeConfig(false)
   const [error] = await blob.get("note.txt")
-  expect(error).toMatchObject({ cause: { code: "BLOB_R0023" }, code: "BLOB_OPERATION_FAILED" })
+  expect(error).toMatchObject({ cause: { code: "BLOB_DISABLED" }, code: "BLOB_OPERATION_FAILED" })
   expect(mode.peek("blob:default")).toBeUndefined()
 })
 
 it("rejects unknown stores before creating a test backend", async () => {
-  await expect(blob.store("missing").get("note.txt")).rejects.toMatchObject({ code: "BLOB_R0027" })
+  await expect(blob.store("missing").get("note.txt")).rejects.toMatchObject({ code: "BLOB_STORE_NOT_FOUND" })
   expect(mode.peek("blob:missing")).toBeUndefined()
 })
 
@@ -36,21 +36,21 @@ it("rechecks configuration when a test backend already exists", async () => {
   await blob.get("note.txt")
   setBlobRuntimeConfig(false)
   const [error] = await blob.get("note.txt")
-  expect(error).toMatchObject({ cause: { code: "BLOB_R0023" }, code: "BLOB_OPERATION_FAILED" })
+  expect(error).toMatchObject({ cause: { code: "BLOB_DISABLED" }, code: "BLOB_OPERATION_FAILED" })
 })
 
 it("stores each store in a temporary folder that a reset empties", async () => {
   const [putError] = await blob.put("notes/a.txt", "hello")
   expect(putError).toBeUndefined()
   const [, archived] = await blob.store("archive").list()
-  expect(archived?.blobs).toEqual([])
+  expect(archived?.items).toEqual([])
   const [, body] = await blob.get("notes/a.txt")
   expect(await body?.text()).toBe("hello")
 
   await mode.reset()
 
   const [, listed] = await blob.list()
-  expect(listed?.blobs).toEqual([])
+  expect(listed?.items).toEqual([])
 })
 
 it.each([false as const, { transformer: "passthrough" as const }])("preserves image configuration %j when serving variants", async (images) => {

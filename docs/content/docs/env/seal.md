@@ -164,7 +164,7 @@ A missing root secret is a configuration error, so `seal()` and `unseal()` throw
 
 | Task | Use |
 | --- | --- |
-| Give a client a short-lived link to a file in Blob | [`blob.sign()`](/docs/blob/server-api#signed-requests) |
+| Give a client a short-lived link to a file in Blob | [`blob.sign()`](/docs/blob/signed-requests) |
 | Check a webhook that Stripe or GitHub signed | [`verifyWebhook()`](/docs/env/webhooks) |
 | Let a script or a CI runner call a route | [`requireServiceToken()`](/docs/env/service-tokens) |
 | Sign users in and keep their sessions | [Auth](/docs/auth) |

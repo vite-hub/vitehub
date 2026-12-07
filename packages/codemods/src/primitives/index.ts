@@ -29,17 +29,6 @@ function importedModules(program: ReturnType<typeof parseProgram>): Set<string> 
   return modules
 }
 
-function importedNames(program: ReturnType<typeof parseProgram>, module: string): Map<string, string> {
-  const names = new Map<string, string>()
-  for (const statement of program.program.body) {
-    if (statement.type !== "ImportDeclaration" || !new RegExp(`^(?:@)?vite-hub/${module}(?:/|$)`).test(statement.source.value)) continue
-    for (const specifier of statement.specifiers) {
-      if (specifier.type === "ImportSpecifier" && specifier.imported.type === "Identifier") names.set(specifier.local.name, specifier.imported.name)
-    }
-  }
-  return names
-}
-
 function propertyKey(node: Node): string | undefined {
   if (node.type !== "ObjectProperty" && node.type !== "ObjectMethod") return undefined
   if (node.key.type === "Identifier" && !node.computed) return node.key.name
@@ -48,6 +37,11 @@ function propertyKey(node: Node): string | undefined {
 }
 
 function importedFunction(path: NodePath, callee: Node, module: string, name: string): boolean {
+  const [exported, member] = name.split(".")
+  if (member !== undefined) {
+    return callee.type === "MemberExpression" && !callee.computed && callee.property.type === "Identifier" && callee.property.name === member
+      && importedFunction(path, callee.object, module, exported!)
+  }
   if (callee.type !== "Identifier") return false
   const binding = path.scope.getBinding(callee.name)?.path
   if (!binding?.isImportSpecifier() || binding.node.importKind === "type") return false
@@ -117,18 +111,28 @@ function memberCall(node: Node): { object: string, property: string } | undefine
 }
 
 export function planRenames(file: string, code: string, rows: readonly RenameRow[]): Planned | undefined {
-  if (!/vite-hub\//.test(code)) return undefined
+  const errorCodes = new Map(rows.flatMap(row => row.kind === "renamed-error-code" && code.includes(row.from) ? [[row.from, row] as const] : []))
+  if (!/vite-hub\//.test(code) && !errorCodes.size) return undefined
   const program = parseProgram(code, { jsx: file.endsWith("x"), typescript: /\.[cm]?tsx?$/.test(file) })
   const modules = importedModules(program)
-  const present = rows.filter(row => modules.has(row.module))
-  if (!present.length) return undefined
+  const present = rows.filter(row => row.kind !== "renamed-error-code" && modules.has(row.module))
+  if (!present.length && !errorCodes.size) return undefined
   const style = detectStyle(code, program)
   const output = new MagicString(code)
   const followUps: Planned["followUps"] = []
   let changed = false
-  const namesByModule = new Map([...modules].map(module => [module, importedNames(program, module)]))
   function visit(path: NodePath) {
     const node = path.node
+    if (node.type === "StringLiteral") {
+      const row = errorCodes.get(node.value)
+      if (!row) return
+      if (row.to.length === 1) {
+        output.overwrite(start(node), end(node), quoteString(row.to[0]!, style))
+        changed = true
+      }
+      else followUps.push({ line: line(node), message: `\`vite-hub/${row.module}\` no longer returns or throws \`${row.from}\`. Compare with the code for this case: ${row.to.map(code => `\`${code}\``).join(", ")}.` })
+      return
+    }
     if (node.type === "MemberExpression" || node.type === "OptionalMemberExpression") {
       if (node.computed || node.object.type !== "Identifier" || node.property.type !== "Identifier") return
       const property = node.property
@@ -167,8 +171,8 @@ export function planRenames(file: string, code: string, rows: readonly RenameRow
     if (node.type === "ImportDeclaration") {
       for (const row of present) {
         if (row.kind !== "removed-export") continue
-        const names = namesByModule.get(row.module)
-        if (names && [...names.values()].includes(row.name) && new RegExp(`^(?:@)?vite-hub/${row.module}(?:/|$)`).test(node.source.value)) {
+        const imported = node.specifiers.some(specifier => specifier.type === "ImportSpecifier" && specifier.imported.type === "Identifier" && specifier.imported.name === row.name)
+        if (imported && new RegExp(`^(?:@)?vite-hub/${row.module}$`).test(node.source.value)) {
           followUps.push({ line: line(node), message: `\`${row.name}\` no longer exists in \`vite-hub/${row.module}\`. ${row.fix}` })
         }
       }
@@ -200,9 +204,9 @@ export function planRenames(file: string, code: string, rows: readonly RenameRow
         changed = true
         continue
       }
-      if (row.kind === "removed-export" || row.kind === "renamed-result-field" || row.kind === "renamed-method" || row.kind === "context-field") continue
+      if (row.kind === "removed-export" || row.kind === "renamed-result-field" || row.kind === "renamed-error-code" || row.kind === "renamed-method" || row.kind === "context-field") continue
       if (!importedFunction(path, node.callee, row.module, row.call)) continue
-      const options = node.arguments[0]
+      const options = node.arguments[row.kind === "renamed-option" ? row.argument ?? 0 : 0]
       if (options?.type !== "ObjectExpression") continue
       for (const property of options.properties) {
         const key = propertyKey(property)
@@ -263,7 +267,7 @@ export const primitives: Codemod = {
     if (!(await hasViteHub(cwd))) return undefined
     for (const file of await listSources(cwd)) {
       try {
-        if (planRenames(file, await readFile(join(cwd, file), "utf8"), renames)?.after !== undefined) return { reason: `${file} uses a renamed option or a number duration` }
+        if (planRenames(file, await readFile(join(cwd, file), "utf8"), renames)?.after !== undefined) return { reason: `${file} uses a renamed option, a renamed error code, or a number duration` }
       }
       catch {
         continue
