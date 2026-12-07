@@ -105,8 +105,10 @@ if (completeError) throw completeError
 | Driver | Upload state | Notes |
 | --- | --- | --- |
 | `fs` | Parts under `<base>/.vitehub/multipart/<uploadId>/` | `complete()` checks each part's etag while it copies the parts into the final file one after another, so it does not hold the whole file in memory. `abort()` deletes the parts. |
-| `cloudflare` | R2 multipart upload | Requires the R2 binding. The HTTP fallback has no multipart support. |
+| `cloudflare` | R2 multipart upload | Uses the R2 binding when available. R2 over HTTP also supports multipart uploads. |
 | `vercel` | Vercel multipart upload | The upload ID encodes the Vercel key. Access always comes from the store config. `abort()` does nothing. Vercel discards unfinished uploads. |
+| `s3`, `minio` | S3-compatible multipart upload | The provider keeps the parts until the upload completes or is aborted. |
+| `azure` | Azure block upload | The provider stages blocks and commits them when the upload completes. |
 
 The client for any framework is `vite-hub/blob/client`, with `uploadFiles()`
 and `createMultipartUploader()`. The Vue composables use it. Pass `onProgress`

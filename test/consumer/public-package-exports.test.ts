@@ -101,12 +101,17 @@ async function workspaceConfig(specs: Record<string, string>) {
   const nuxtUi = createRequire(await realpath(join(repoRoot, "packages/ui/node_modules/@nuxt/ui/package.json")))
   const linkCheckerManifest = await realpath(join(repoRoot, "packages/docs/node_modules/nuxt-link-checker/package.json"))
   const linkChecker = createRequire(linkCheckerManifest)
+  const doctor = createRequire(await realpath(join(repoRoot, "packages/vite-hub/node_modules/vite-doctor/package.json")))
   const overrides = Object.entries({
     ...specs,
     "@vite-hub/docs>nuxt-link-checker": await installedVersion(linkCheckerManifest),
     "nuxt-link-checker>@vueuse/core": await installedVersion(linkChecker.resolve("@vueuse/core/package.json")),
     "@tailwindcss/vite": await installedVersion(resolve(dirname(nuxtUi.resolve("@tailwindcss/vite")), "../package.json")),
     "@tanstack/vue-virtual": await installedVersion(nuxtUi.resolve("@tanstack/vue-virtual/package.json")),
+    ...Object.fromEntries(await Promise.all(["parser", "scope-manager", "visitor-keys"].map(async (name) => {
+      const dependency = `@typescript-eslint/${name}`
+      return [`vite-doctor>${dependency}`, await installedVersion(doctor.resolve(`${dependency}/package.json`))]
+    }))),
   })
     .sort(([left], [right]) => left.localeCompare(right))
     .map(([name, spec]) => `  ${JSON.stringify(name)}: ${JSON.stringify(spec)}`)
@@ -788,6 +793,16 @@ async function packageTypeDependenciesFrom(runnerDir: string, packageName: strin
 }
 
 describe("published declaration diagnostics", () => {
+  it("keeps Vite Doctor's TypeScript ESLint packages on the workspace versions", async () => {
+    const config = await workspaceConfig({})
+    const doctor = createRequire(await realpath(join(repoRoot, "packages/vite-hub/node_modules/vite-doctor/package.json")))
+    for (const name of ["parser", "scope-manager", "visitor-keys"]) {
+      const dependency = `@typescript-eslint/${name}`
+      const version = await installedVersion(doctor.resolve(`${dependency}/package.json`))
+      expect(config).toContain(`"vite-doctor>${dependency}": "${version}"`)
+    }
+  })
+
   it("probes optional peers that only export subpaths", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-peer-probe-"))
     const probe = optionalPeerProbes[optionalPeers.indexOf("@tiptap/pm")]!
