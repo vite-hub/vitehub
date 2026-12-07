@@ -1,4 +1,5 @@
 import { isRuntimeDiagnostic, toResultError } from "@vite-hub/runtime"
+import { isPlainRecord } from "@vite-hub/internal/object"
 import { normalizeKey } from "unstorage"
 
 import type { Result, ResultError } from "@vite-hub/runtime"
@@ -161,12 +162,6 @@ export interface KVDriverWrite {
   metadata?: NonNullable<KVWriteOptions["metadata"]>
 }
 
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return false
-  const prototype: unknown = Object.getPrototypeOf(value)
-  return prototype === null || prototype === Object.prototype
-}
-
 /**
  * The write of `set()`, `setMany()`, and `setIfAbsent()`, with `ttl` or `expiresAt` as seconds. Throws `KV_INVALID_OPTION`
  * for another option, for both `ttl` and `expiresAt`, and for `metadata` that is not a plain object. Throws
@@ -185,7 +180,7 @@ export function kvWriteOptions(operation: "set" | "setIfAbsent" | "setMany", opt
   if (metadata !== undefined) write.metadata = metadata
   if (ttl !== undefined) write.ttl = requireTtlSeconds(ttl)
   if (expiresAt !== undefined) {
-    const at = Object.prototype.toString.call(expiresAt) === "[object Date]" ? Date.prototype.getTime.call(expiresAt) : Number.NaN
+    const at = expiresAt instanceof Date ? expiresAt.getTime() : Number.NaN
     if (!(at > now)) throw kvErrorDiagnostics.KV_INVALID_TTL()
     write.ttl = requireTtlSeconds(`${at - now}ms`)
   }

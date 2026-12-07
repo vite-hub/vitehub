@@ -82,7 +82,7 @@ function encodePortableCursor(cursor: PortableCursor): string {
 /**
  * `listKeys()` over Redis `SCAN` with a cursor that holds all its state, so another server process can read the next
  * page. Overflow keys travel with the next SCAN cursor, preserving SCAN's full-iteration guarantee even when earlier
- * pages are deleted. Like SCAN itself, a key that changes during the listing can be missed or repeated.
+ * pages are deleted. A page holds `limit` keys unless the listing ends, although SCAN can return fewer keys per call. Like SCAN itself, a key that changes during the listing can be missed or repeated.
  */
 export function createPortableRedisKeyLister(provider: string, scan: (cursor: string, match: string, count: number) => Promise<[string, string[]]>) {
   return async function listKeys({ cursor, limit, prefix = "" }: KVPageOptions): Promise<KVDriverPage> {
@@ -90,12 +90,16 @@ export function createPortableRedisKeyLister(provider: string, scan: (cursor: st
     let next = state.cursor
     let batch = state.keys
     if (batch.length === 0) {
-      const [position, found] = await scan(next, `${escapeRedisGlob(prefix)}*`, Math.min(limit, maximumScanCount))
-      if (position === next && position !== "0") {
-        throw kvErrorDiagnostics.KV_PROVIDER_INVALID_RESPONSE({ problem: `${provider} scan returned a repeated pagination cursor.` })
-      }
-      next = position
-      batch = [...new Set(found)].sort()
+      const found = new Set<string>()
+      do {
+        const [position, keys] = await scan(next, `${escapeRedisGlob(prefix)}*`, Math.min(limit, maximumScanCount))
+        if (position === next && position !== "0") {
+          throw kvErrorDiagnostics.KV_PROVIDER_INVALID_RESPONSE({ problem: `${provider} scan returned a repeated pagination cursor.` })
+        }
+        next = position
+        for (const key of keys) found.add(key)
+      } while (found.size < limit && next !== "0")
+      batch = [...found].sort()
     }
     const keys = batch.slice(0, limit)
     const overflow = batch.slice(limit)

@@ -154,6 +154,7 @@ function assertKnownKVStoreKeys(store: object, driver: KVStoreConfig["driver"] |
   const known = new Set(["driver", "remote", ...driver ? kvDriverOptions[driver] : []])
   const key = Object.entries(store).find(([name, value]) => !known.has(name) && value !== undefined)?.[0]
   if (key === undefined) return
+  // SAFETY: The keys of kvDriverOptions are the driver names of KVStoreConfig.
   const drivers = (Object.keys(kvDriverOptions) as KVStoreConfig["driver"][]).filter(name => kvDriverOptions[name].includes(key))
   throw kvErrorDiagnostics.KV_UNKNOWN_STORE_OPTION({ drivers, driver, key, path })
 }
@@ -181,6 +182,7 @@ export function normalizeKVOptions(
 
   const env = input.env || process.env
   const hosting = normalizeHosting(input.hosting)
+  // SAFETY: The options are false or a store config here, and the guards below reject anything else.
   const explicit = options as KVStoreConfig | InferredKVStoreConfig | undefined
   const hasOwnStores = options !== undefined && Object.hasOwn(options, "stores")
   const stores: unknown = hasOwnStores && "stores" in options ? options.stores : undefined

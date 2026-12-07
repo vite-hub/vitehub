@@ -108,6 +108,7 @@ export async function readWorkspaceKV<T>(key: string): Promise<T | undefined> {
   if (!installedKV) return undefined
   try {
     const [error, value] = await installedKV.get(key)
+    // SAFETY: This cache wrote the value under this key as a T.
     return error || value === null || value === undefined ? undefined : value as T
   }
   catch {

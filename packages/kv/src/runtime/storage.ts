@@ -210,8 +210,11 @@ export function createKVHandle(name: string, source: KVHandleSource): KVStorage 
     async deleteIfEquals(key, expected) {
       return atomic("deleteIfEquals", key, async storage => driverMethod(storage.deleteIfEqualsItem, "deleteIfEquals")(key, expected), ["KV_INVALID_VALUE"])
     },
+    // SAFETY: get() returns the schema output or the read type that its options select, which the overloads of KVStorage["get"] state.
     get: get as KVStorage["get"],
+    // SAFETY: getAndDelete() returns the text for `type: "text"` and the stored value otherwise, as the overloads state.
     getAndDelete: getAndDelete as KVStorage["getAndDelete"],
+    // SAFETY: getMany() reads each key as get() does, so its result follows the overloads of KVStorage["getMany"].
     getMany: getMany as KVStorage["getMany"],
     async has(key) { return keyed("has", [key], storage => storage.hasItem(key), kvKeyLimitCodes) },
     async increment(key, options) {

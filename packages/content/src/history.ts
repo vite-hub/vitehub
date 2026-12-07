@@ -133,6 +133,7 @@ export function createContentHistory(runtime: ContentHistoryRuntime): ContentHis
       const kv = contentKV()
       if (!kv) return await load()
       const [error, stored] = await kv.get(cacheKey).catch((cause: unknown) => [cause, undefined] as const)
+      // SAFETY: Content wrote this value under this key as a CommitPage.
       if (!error && stored) return stored as CommitPage
       const loaded = await load()
       await kv.set(cacheKey, loaded).catch(() => undefined)
@@ -211,6 +212,7 @@ export function createContentHistory(runtime: ContentHistoryRuntime): ContentHis
     const kv = contentKV()
     if (!kv) return
     const [error, value] = await kv.get(key).catch((cause: unknown) => [cause, undefined] as const)
+    // SAFETY: Content wrote this value under this key as SourceDates.
     const stored = value as SourceDates | null | undefined
     return !error && stored && stored.sha && stored.dates ? stored : undefined
   }
