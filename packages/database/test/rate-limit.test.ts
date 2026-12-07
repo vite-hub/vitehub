@@ -31,9 +31,10 @@ it("returns a failed result when no default Database can be selected", async () 
 it("does not wait for another request's unfinished SQLite table creation", async () => {
   vi.useFakeTimers({ toFake: ["Date"] })
   const db = drizzleLibsql({ client: createClient({ url: ":memory:" }) })
-  const firstCreate = Promise.withResolvers<void>()
+  let finishFirstCreate!: () => void
+  const firstCreate = new Promise<void>((resolve) => { finishFirstCreate = resolve })
   const all = vi.fn(async (statement: SQL) => db.all(statement)).mockImplementationOnce(async statement => {
-    await firstCreate.promise
+    await firstCreate
     return db.all(statement)
   })
   const check = createDatabaseRateLimit({ all })
@@ -44,7 +45,7 @@ it("does not wait for another request's unfinished SQLite table creation", async
     await expect(second).resolves.toEqual([undefined, { allowed: true }])
   }
   finally {
-    firstCreate.resolve()
+    finishFirstCreate()
     await Promise.all([first, second])
   }
   await expect(check(request, "forms", { key: "a", ...policy })).resolves.toEqual([undefined, { allowed: false, retryAfter: 60 }])
