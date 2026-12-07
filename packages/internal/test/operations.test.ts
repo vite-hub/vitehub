@@ -307,6 +307,15 @@ describe("operations", () => {
     }
   })
 
+  it("allows a key that names a CLI flag when it is positional or the operation has no CLI command", () => {
+    for (const key of ["url", "timeout", "json", "yes", "input"]) {
+      const input = v.object({ [key]: v.string() }) as never
+      expect(defineOperation({ ...greet, cli: { positional: [key] }, input }), key).toMatchObject({ cli: { positional: [key] } })
+      expect(defineOperation({ ...greet, cli: false, input }), key).toMatchObject({ cli: false })
+    }
+    expect(() => defineOperation({ ...greet, cli: { positional: ["name"] }, input: v.object({ name: v.string(), url: v.string() }) as never })).toThrowError(/input key "url" is a CLI flag.*cli\.positional/)
+  })
+
   it("hashes a project root the same with or without a trailing slash", () => {
     expect(projectRootHash("/home/app")).toBe(projectRootHash("/home/app/"))
     expect(projectRootHash("/home/app")).not.toBe(projectRootHash("/home/other"))

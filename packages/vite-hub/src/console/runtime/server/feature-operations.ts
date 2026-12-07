@@ -46,7 +46,7 @@ export const consoleFeatureOperations = {
   },
   databaseConsoleOperations: {
     fix: setFeature("database"),
-    operations: { databases: ["browse", "tables"] },
+    operations: { databases: ["browse", "migrations", "tables"] },
   },
   documentConsoleOperations: {
     fix: "Add a document editor owner, such as Content: define document collections in `server/content.ts`.",
@@ -114,7 +114,7 @@ export const consoleFeatureOperations = {
   },
   workflowOperations: {
     fix: setFeature("workflow"),
-    operations: { workflow: ["cancel", "get", "resume", "runs-clear", "runs-list", "start"] },
+    operations: { workflow: ["cancel", "get", "list", "pause", "restart", "resume", "runs-clear", "send-event", "start", "start-batch"] },
   },
   workspaceConsoleOperations: {
     fix: setFeature("workspace"),

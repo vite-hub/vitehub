@@ -41,10 +41,10 @@ describe("durable Agent data handoff", () => {
       }),
       workflow: async () => ({
         ...await import("@vite-hub/workflow"),
-        createWorkflow: (name: unknown) => String(name).startsWith(recoveryWorkflowPrefix) ? {} as never : ({
+        useWorkflow: (name: unknown) => String(name).startsWith(recoveryWorkflowPrefix) ? {} as never : ({
           start: async (input: AgentWorkflowInvocationPayload) => {
             payload = JSON.parse(JSON.stringify(input))
-            return [undefined, { id: `signal-${source}`, provider: "openworkflow", status: "queued" }]
+            return [undefined, { id: `signal-${source}`, driver: "openworkflow", status: "queued" }]
           },
         }) as never,
       }),
@@ -59,7 +59,7 @@ describe("durable Agent data handoff", () => {
     expect(payload.resolvedInvoker === true).toBe(resolvedInvoker)
     if (source === "legacy") delete payload.callerAbortSignal
     await expect(runAgentWorkflowDefinition(createAgent(), {
-      id: `signal-${source}`, name: `signal-${source}`, payload, provider: "openworkflow",
+      id: `signal-${source}`, name: `signal-${source}`, payload, driver: "openworkflow",
     }, async (agent, context, restoredInput) => {
       expect(hasResolvedAgentInvokerInput(restoredInput)).toBe(resolvedInvoker)
       return runAgentInline(agent, context, restoredInput)
@@ -93,10 +93,10 @@ describe("durable Agent data handoff", () => {
     let payload: AgentWorkflowInvocationPayload | undefined
     setAgentWorkflowRuntimeLoaders({
       state: async () => ({ ...await import("@vite-hub/workflow/runtime/state"), getWorkflowRuntimeConfig: () => ({ driver: "openworkflow" }) }),
-      workflow: async () => ({ ...await import("@vite-hub/workflow"), createWorkflow: (name: unknown) => String(name).startsWith(recoveryWorkflowPrefix) ? {} as never : ({
+      workflow: async () => ({ ...await import("@vite-hub/workflow"), useWorkflow: (name: unknown) => String(name).startsWith(recoveryWorkflowPrefix) ? {} as never : ({
         start: async (input: AgentWorkflowInvocationPayload) => {
           payload = JSON.parse(JSON.stringify(input))
-          return [undefined, { id: "prepared-profile", provider: "openworkflow", status: "queued" }]
+          return [undefined, { id: "prepared-profile", driver: "openworkflow", status: "queued" }]
         },
       }) as never }),
     })
@@ -109,7 +109,7 @@ describe("durable Agent data handoff", () => {
     if (!payload) throw new Error("Expected a dispatched Workflow payload.")
     if (source === "legacy") delete payload.resolvedInvokerReplay
     await expect(runAgentWorkflowDefinition(createAgent(), {
-      id: "prepared-profile", name: "prepared-profile", payload, provider: "openworkflow",
+      id: "prepared-profile", name: "prepared-profile", payload, driver: "openworkflow",
     }, runAgentInline)).resolves.toBe("completed")
     const summary = (await invocations.list()).invocations.find(record => record.origin === "workflow:openworkflow")
     if (!summary) throw new Error("Expected the worker journal.")
@@ -139,10 +139,10 @@ describe("durable Agent data handoff", () => {
       }),
       workflow: async () => ({
         ...await import("@vite-hub/workflow"),
-        createWorkflow: (name: unknown) => String(name).startsWith(recoveryWorkflowPrefix) ? {} as never : ({
+        useWorkflow: (name: unknown) => String(name).startsWith(recoveryWorkflowPrefix) ? {} as never : ({
           start: async (input: unknown) => {
             payload = JSON.parse(JSON.stringify(input))
-            return [undefined, { id: "replay-cancellation-run", provider: "openworkflow", status: "queued" }]
+            return [undefined, { id: "replay-cancellation-run", driver: "openworkflow", status: "queued" }]
           },
         }) as never,
       }),
@@ -155,7 +155,7 @@ describe("durable Agent data handoff", () => {
     expect(payload).not.toHaveProperty("input.abortSignal")
     await runAgentWorkflowDefinition(createAgent(), {
       id: "replay-cancellation-run", name: "replay-cancellation",
-      payload: payload as never, provider: "openworkflow",
+      payload: payload as never, driver: "openworkflow",
     }, runAgentInline)
     const summary = (await invocations.list({ limit: 10 })).invocations.find(record => record.status === "completed")!
     const record = (await invocations.get(summary.id))!
@@ -186,10 +186,10 @@ describe("durable Agent data handoff", () => {
       }),
       workflow: async () => ({
         ...await import("@vite-hub/workflow"),
-        createWorkflow: (name: unknown) => String(name).startsWith(recoveryWorkflowPrefix) ? {} as never : ({
+        useWorkflow: (name: unknown) => String(name).startsWith(recoveryWorkflowPrefix) ? {} as never : ({
           start: async (input: unknown) => {
             payload = input
-            return [undefined, { id: "discovered-run", provider: "openworkflow", status: "queued" }]
+            return [undefined, { id: "discovered-run", driver: "openworkflow", status: "queued" }]
           },
         }) as never,
       }),
@@ -203,7 +203,7 @@ describe("durable Agent data handoff", () => {
     expect(payload).toMatchObject({ agentIdentity: { name: hostName ?? "discovered-agent" } })
     await expect(runAgentWorkflowDefinition(createAgent(), {
       id: "discovered-run", name: "discovered-workflow",
-      payload: payload as never, provider: "openworkflow",
+      payload: payload as never, driver: "openworkflow",
     }, runAgentInline)).resolves.toBe("completed")
     expect(vi.mocked(useWorkspace).mock.calls.at(-1)?.[0]).toBe(directWorkspaceName)
     const { invocations: records } = await invocations.list({ limit: 10 })
@@ -224,10 +224,10 @@ describe("durable Agent data handoff", () => {
       }),
       workflow: async () => ({
         ...await import("@vite-hub/workflow"),
-        createWorkflow: (name: unknown) => String(name).startsWith(recoveryWorkflowPrefix) ? {} as never : ({
+        useWorkflow: (name: unknown) => String(name).startsWith(recoveryWorkflowPrefix) ? {} as never : ({
           start: async (input: unknown) => {
             payload = input
-            return [undefined, { id: "parsed-data-preflight", provider: "openworkflow", status: "queued" }]
+            return [undefined, { id: "parsed-data-preflight", driver: "openworkflow", status: "queued" }]
           },
         }) as never,
       }),
@@ -243,7 +243,7 @@ describe("durable Agent data handoff", () => {
       id: "parsed-data-preflight",
       name: "parsed-data-preflight",
       payload: payload as never,
-      provider: "openworkflow",
+      driver: "openworkflow",
     }, runAgentInline)
 
     expect(result).toEqual({ count: 2 })
@@ -262,7 +262,7 @@ describe("durable Agent data handoff", () => {
       id: "parsed-data",
       name: "parsed-data",
       payload: { input: { data: parsedData, executionBudget }, parsedInputData: true },
-      provider: "cloudflare",
+      driver: "cloudflare",
     }, runAgentInline)
 
     expect(result).toEqual({ count: 2 })
@@ -282,10 +282,10 @@ describe("durable Agent data handoff", () => {
       }),
       workflow: async () => ({
         ...await import("@vite-hub/workflow"),
-        createWorkflow: (name: unknown) => String(name).startsWith(recoveryWorkflowPrefix) ? {} as never : ({
+        useWorkflow: (name: unknown) => String(name).startsWith(recoveryWorkflowPrefix) ? {} as never : ({
           start: async (input: unknown) => {
             payload = input
-            return [undefined, { id: "nonportable-data", provider: "openworkflow", status: "queued" }]
+            return [undefined, { id: "nonportable-data", driver: "openworkflow", status: "queued" }]
           },
         }) as never,
       }),
@@ -301,7 +301,7 @@ describe("durable Agent data handoff", () => {
       id: "nonportable-data",
       name: "nonportable-data",
       payload: payload as never,
-      provider: "openworkflow",
+      driver: "openworkflow",
     }, runAgentInline)
 
     expect(result).toEqual({ isDate: true })
@@ -318,7 +318,7 @@ describe("durable Agent data handoff", () => {
       id: "legacy-data",
       name: "legacy-data",
       payload: { input },
-      provider: "cloudflare",
+      driver: "cloudflare",
     }, async (definition, context, workflowInput) => {
       expect(Reflect.get(context, Symbol.for(marker))).toBeUndefined()
       return runAgentInline(definition, context, workflowInput)
@@ -350,7 +350,7 @@ describe("durable Agent data handoff", () => {
       id: "nested-agent-data",
       name: "nested-agent-data",
       payload: { input: { data: { count: "2" } }, parsedInputData: true },
-      provider: "cloudflare",
+      driver: "cloudflare",
     }, runAgentInline)).rejects.toThrow("Invalid Agent input data")
     expect(childRun).not.toHaveBeenCalled()
   })
@@ -378,7 +378,7 @@ describe("durable Agent data handoff", () => {
       id: "recursive-agent-data",
       name: "recursive-agent-data",
       payload: { input: { data: parsedData }, parsedInputData: true },
-      provider: "cloudflare",
+      driver: "cloudflare",
     }, runAgentInline)
 
     expect(result).toEqual({ count: 2 })
@@ -409,7 +409,7 @@ describe("durable Agent data handoff", () => {
       id: "one-shot-agent-data",
       name: "one-shot-agent-data",
       payload: { input: { data: parsedData }, parsedInputData: true },
-      provider: "cloudflare",
+      driver: "cloudflare",
     }, async (definition, context, input) => {
       const output = await runAgentInline(definition, context, input)
       await expect(runAgentInline(definition, context, input)).rejects.toThrow("Invalid Agent input data")
@@ -442,7 +442,7 @@ describe("durable Agent data handoff", () => {
         ...(restoration !== "invoker" ? { parsedMessageMeta: { revision: "data-v1" } } : {}),
         ...(restoration !== "metadata" ? { resolvedInvoker: true } : {}),
       },
-      provider: "cloudflare",
+      driver: "cloudflare",
     }, runAgentInline)
 
     expect(result).toEqual({ count: 2 })

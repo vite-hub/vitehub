@@ -176,7 +176,7 @@ describe("AutoForm", () => {
     await submit()
     expect((await store.list()).map(row => row.data)).toEqual([{ email: "ada@example.com", topic: "idea", message: "Add dark mode.", newsletter: false }])
     expect(root.querySelector("[data-sent]")?.textContent).toBe("Thanks. Your message was sent.")
-    expect(sent).toHaveBeenCalledWith(expect.any(String))
+    expect(sent).toHaveBeenCalledWith(expect.any(String), { id: expect.any(String) })
     expect(root.querySelector<HTMLInputElement>("[data-field=email] input")?.value).toBe("")
     expect(root.querySelector<HTMLSelectElement>("[data-field=topic] select")?.value).toBe("")
   })

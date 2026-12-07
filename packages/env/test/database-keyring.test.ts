@@ -23,7 +23,7 @@ function database() {
   return drizzle({ client });
 }
 
-async function payload(db: EnvDatabase, key: string): Promise<string> {
+async function payload(db: ReturnType<typeof database>, key: string): Promise<string> {
   const [row] = (await db.all(sql`SELECT payload FROM vitehub_env_secrets WHERE key = ${key}`)) as Array<{ payload: string }>;
   return row!.payload;
 }

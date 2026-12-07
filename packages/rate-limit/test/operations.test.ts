@@ -8,7 +8,7 @@ import { rateLimitOperations } from "../src/operations.ts"
 import { setRateLimitRuntimeConfig } from "../src/runtime.ts"
 
 const resetAt = Date.parse("2026-05-22T09:01:00.000Z")
-const cloudflareReason = "The Cloudflare Rate Limiting binding exposes only limit(), which consumes a token. It cannot read or reset a counter."
+const cloudflareReason = "The Cloudflare Rate Limiting binding exposes only limit(), which consumes a token. It cannot read or reset a counter. It checks a local cached count and shares updates asynchronously within each location."
 const registry = createOperationRegistry([{ operations: rateLimitOperations }])
 
 function call(name: string, input: unknown, sections: "all" | readonly string[] = "all") {

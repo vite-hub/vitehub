@@ -1,11 +1,13 @@
-import discoveredRegistry, { loadAgentChannel as discoveredAgentChannel, store } from "#vitehub/channels/registry"
+import discoveredRegistry, { enqueue as discoveredEnqueue, loadAgentChannel as discoveredAgentChannel, store as discoveredStore } from "#vitehub/channels/registry"
 import { isPlainObject } from "@vite-hub/internal/object"
 
-import { createChannel } from "../client.ts"
+import { createChannel, runChannelHandler } from "../client.ts"
 import { defineChannel, isChannelDefinition, validateChannelDefinition } from "../definition.ts"
 
-import type { AgentChannelLoader, ChannelClient, ChannelDefinition, ChannelDefinitionRegistry, ChannelDeliveryOptions } from "../types.ts"
+import type { CreateChannelOptions } from "../client.ts"
+import type { AgentChannelLoader, ChannelClient, ChannelDefinition, ChannelDefinitionRegistry, ChannelDeliveryOptions, ChannelEventJob } from "../types.ts"
 import type {
+  ChannelDefinitionInboundEvent,
   ChannelDefinitionMessage,
   ChannelDefinitionName,
   ChannelDefinitionSendOptions,
@@ -13,13 +15,21 @@ import type {
 } from "../registry-types.ts"
 import { channelErrors, channelsErrorDiagnostics } from "../error-diagnostics.ts"
 
-let registryOverride: { agentChannel?: AgentChannelLoader, registry: ChannelDefinitionRegistry } | undefined
-let channels = new Map<string, Promise<ChannelClient<unknown, unknown>>>()
+let registryOverride: { agentChannel?: AgentChannelLoader, options: CreateChannelOptions, registry: ChannelDefinitionRegistry } | undefined
+let channels = new Map<string, Promise<ChannelClient<unknown, unknown, unknown>>>()
 
-/** Replaces the discovered Channels, and the Channels that Agents define inline, for tests and custom hosts. */
-export function setChannelRuntimeRegistry(registry: ChannelDefinitionRegistry | undefined, loadAgentChannel?: AgentChannelLoader): void {
-  registryOverride = registry ? { registry, ...(loadAgentChannel ? { agentChannel: loadAgentChannel } : {}) } : undefined
+/**
+ * Replaces the discovered Channels, and the Channels that Agents define inline, for tests and custom hosts. `options`
+ * replaces the store and the Queue of `receive()`.
+ */
+export function setChannelRuntimeRegistry(registry: ChannelDefinitionRegistry | undefined, loadAgentChannel?: AgentChannelLoader, options: CreateChannelOptions = {}): void {
+  registryOverride = registry ? { registry, options, ...(loadAgentChannel ? { agentChannel: loadAgentChannel } : {}) } : undefined
   channels = new Map()
+}
+
+function getChannelOptions(): CreateChannelOptions {
+  if (registryOverride) return registryOverride.options
+  return { ...(discoveredStore ? { store: discoveredStore } : {}), ...(discoveredEnqueue ? { enqueue: discoveredEnqueue } : {}) }
 }
 
 function getRegistry(): ChannelDefinitionRegistry {
@@ -56,16 +66,28 @@ export async function loadChannelDefinition(name: string): Promise<ChannelDefini
   return toChannelDefinition(loaded)
 }
 
-async function resolveChannel(name: string): Promise<ChannelClient<unknown, unknown>> {
+async function resolveDefinition(name: string): Promise<ChannelDefinition> {
   const definition = await loadChannelDefinition(name) ?? await loadAgentChannelDefinition(name)
   if (!definition) {
     throw channelsErrorDiagnostics.CHANNELS_R0002({ message: `[vitehub] No Channel Definition was discovered for "${name}", and no Agent defines it inline.` })
   }
-  // SAFETY: A discovered Channel has one adapter; useChannel() types its message and send options from the registry.
-  return createChannel(name, definition, { store }) as ChannelClient<unknown, unknown>
+  return definition
 }
 
-function resolveCachedChannel(name: string): Promise<ChannelClient<unknown, unknown>> {
+async function resolveChannel(name: string): Promise<ChannelClient<unknown, unknown, unknown>> {
+  // SAFETY: A discovered Channel has one adapter; useChannel() types its message and send options from the registry.
+  return createChannel(name, await resolveDefinition(name), getChannelOptions()) as ChannelClient<unknown, unknown, unknown>
+}
+
+/**
+ * Runs the `on` handler of one event that `receive()` queued. The generated `vitehub-channels` Queue calls it. It
+ * throws when the handler throws or returns a failed `Result`, so the Queue retries the job.
+ */
+export async function runChannelEvent(job: ChannelEventJob): Promise<void> {
+  await runChannelHandler(job.channel, (await resolveDefinition(job.channel)).on, job.event)
+}
+
+function resolveCachedChannel(name: string): Promise<ChannelClient<unknown, unknown, unknown>> {
   const cache = channels
   const existing = cache.get(name)
   if (existing) return existing
@@ -79,13 +101,14 @@ function resolveCachedChannel(name: string): Promise<ChannelClient<unknown, unkn
 
 /**
  * The Channel with this name from `server/channels`, or else the Channel with this name that an Agent defines inline,
- * such as `defineAgent({ channels: { slack: slack() } })`. `send()` works from any server code, such as a Schedule.
+ * such as `defineAgent({ channels: { slack: slack() } })`. `send()` and `receive()` work from any server code, such as a
+ * Schedule or a Daemon.
  */
-export function useChannel<const TName extends ChannelDefinitionName>(name: TName): ChannelClient<ChannelDefinitionSendOptions<ChannelRegistryDefinition<TName>>, ChannelDefinitionMessage<ChannelRegistryDefinition<TName>>>
+export function useChannel<const TName extends ChannelDefinitionName>(name: TName): ChannelClient<ChannelDefinitionSendOptions<ChannelRegistryDefinition<TName>>, ChannelDefinitionMessage<ChannelRegistryDefinition<TName>>, ChannelDefinitionInboundEvent<ChannelRegistryDefinition<TName>>>
 export function useChannel<
   TName extends string,
->(name: string extends TName ? TName : never): ChannelClient<Record<string, unknown> | undefined, string | object>
-export function useChannel(name: string): ChannelClient<unknown, unknown> {
+>(name: string extends TName ? TName : never): ChannelClient<Record<string, unknown> | undefined, string | object, unknown>
+export function useChannel(name: string): ChannelClient<unknown, unknown, unknown> {
   if (typeof name !== "string" || name.trim().length === 0) {
     throw channelsErrorDiagnostics.CHANNELS_R0003({ message: "`useChannel()` requires a non-empty channel name." })
   }
@@ -93,7 +116,7 @@ export function useChannel(name: string): ChannelClient<unknown, unknown> {
   return {
     name,
     async send(message: unknown, options?: ChannelDeliveryOptions) {
-      let channel: ChannelClient<unknown, unknown>
+      let channel: ChannelClient<unknown, unknown, unknown>
       try {
         channel = await resolveCachedChannel(name)
       }
@@ -101,6 +124,16 @@ export function useChannel(name: string): ChannelClient<unknown, unknown> {
         return [channelErrors.CHANNEL_DEFINITION_FAILED({ cause, channel: name }), undefined]
       }
       return await channel.send(message, options)
+    },
+    async receive(event: unknown) {
+      let channel: ChannelClient<unknown, unknown, unknown>
+      try {
+        channel = await resolveCachedChannel(name)
+      }
+      catch (cause) {
+        return [channelErrors.CHANNEL_DEFINITION_FAILED({ cause, channel: name }), undefined]
+      }
+      return await channel.receive(event)
     },
   }
 }
