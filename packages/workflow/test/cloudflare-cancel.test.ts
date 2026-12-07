@@ -1,10 +1,18 @@
 import { afterEach, expect, it, vi } from "vitest"
 
 import { getCloudflareWorkflowBindingName } from "../src/integrations/cloudflare.ts"
-import { cancelWorkflow } from "../src/runtime/client.ts"
+import { defineWorkflow, useWorkflow } from "../src/index.ts"
 import { runWorkflowOperation } from "../src/runtime/operations.ts"
 import { enterWorkflowRuntimeEvent, resetWorkflowRuntime, setWorkflowRuntimeConfig, setWorkflowRuntimeRegistry } from "../src/runtime/state.ts"
 import { unwrap } from "./unwrap.ts"
+
+function cancelWorkflow(name: string, id: string) {
+  return useWorkflow(name).cancel(id)
+}
+
+const checkout = defineWorkflow({ async run() {
+  return { ok: true }
+} })
 
 afterEach(() => {
   resetWorkflowRuntime()
@@ -26,7 +34,7 @@ function cloudflareBinding(statuses: Record<string, string>, options: { terminat
     }),
   }
   setWorkflowRuntimeConfig({ driver: "cloudflare" })
-  setWorkflowRuntimeRegistry({ checkout: async () => ({ default: { handler: async () => ({ ok: true }) } }) })
+  setWorkflowRuntimeRegistry({ checkout: async () => ({ default: checkout }) })
   enterWorkflowRuntimeEvent({ req: { runtime: { cloudflare: { env: { [getCloudflareWorkflowBindingName("checkout")]: binding } } } } })
   return { binding, statuses, terminate }
 }
@@ -37,7 +45,7 @@ it.each(["queued", "running", "waiting", "paused"])("terminates a %s run and rep
   await expect(unwrap(cancelWorkflow("checkout", "checkout-1"))).resolves.toMatchObject({
     id: "checkout-1",
     metadata: { status: "terminated" },
-    provider: "cloudflare",
+    driver: "cloudflare",
     status: "cancelled",
   })
   expect(terminate).toHaveBeenCalledOnce()
@@ -69,7 +77,7 @@ it("returns the finished run when it finishes before terminate() reaches it", as
 it("reports a missing run as unknown, as the other providers do", async () => {
   const { terminate } = cloudflareBinding({})
 
-  await expect(unwrap(cancelWorkflow("checkout", "missing"))).resolves.toEqual({ id: "missing", provider: "cloudflare", status: "unknown" })
+  await expect(unwrap(cancelWorkflow("checkout", "missing"))).resolves.toEqual({ id: "missing", driver: "cloudflare", name: "checkout", status: "unknown" })
   expect(terminate).not.toHaveBeenCalled()
 })
 
@@ -94,13 +102,11 @@ it("cancels through the workflow.cancel operation that `vitehub workflow cancel`
   })
 })
 
-it("reports inline cancellation as unsupported when the dev server has no binding", async () => {
+it("cancels an inline run when the dev server has no binding", async () => {
   vi.stubEnv("NODE_ENV", "development")
   setWorkflowRuntimeConfig({ driver: "cloudflare" })
-  setWorkflowRuntimeRegistry({ checkout: async () => ({ default: { handler: async () => ({ ok: true }) } }) })
+  setWorkflowRuntimeRegistry({ checkout: async () => ({ default: defineWorkflow({ run: async (_event, step) => await step.sleep("wait", "1 hour") }) }) })
+  const run = await unwrap(useWorkflow("checkout").start({}, { id: "checkout-1" }))
 
-  expect(await cancelWorkflow("checkout", "checkout-1")).toMatchObject([{
-    code: "WORKFLOW_OPERATION_UNSUPPORTED",
-    data: { operation: "cancellation", provider: "cloudflare" },
-  }, undefined])
+  await expect(unwrap(cancelWorkflow("checkout", run.id))).resolves.toMatchObject({ id: "checkout-1", driver: "cloudflare", status: "cancelled" })
 })

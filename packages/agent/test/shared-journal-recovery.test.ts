@@ -302,9 +302,9 @@ describe("recovery at boot on processes that share one journal and one State", (
       }),
       workflow: async () => ({
         ...await import("@vite-hub/workflow"),
-        createWorkflow: ((name: string) => ({
+        useWorkflow: ((name: string) => ({
           name,
-          start: async () => [undefined, { id: name, provider: "openworkflow", status: "queued" }],
+          start: async () => [undefined, { id: name, driver: "openworkflow", status: "queued" }],
         })) as never,
       }),
     })

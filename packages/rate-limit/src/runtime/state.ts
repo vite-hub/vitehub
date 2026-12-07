@@ -92,7 +92,7 @@ export function getRuntimeRateLimiter(driver: "kv" | "memory", name: string, pol
   if (existing) return existing
 
   const config = getRateLimitRuntimeConfig()
-  const limiter = createRateLimiter({ ...policy, driver: driver === "kv" ? kvRateLimitDriver({ namespace: config.driver === "cloudflare" ? config.namespace : undefined, storage: requireKVRuntime().storage }) : memoryRateLimitDriver(), name })
+  const limiter = createRateLimiter({ ...policy, driver: driver === "kv" ? kvRateLimitDriver({ namespace: config.namespace, storage: requireKVRuntime().storage }) : memoryRateLimitDriver(), name })
   if (!policies) {
     policies = new Map()
     all.set(name, policies)

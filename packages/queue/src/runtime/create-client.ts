@@ -24,6 +24,11 @@ export async function createQueueClient(options: QueueDriverOptions): Promise<Qu
     })
   }
 
+  if (options.driver === "netlify") {
+    const { createNetlifyQueueRuntimeClient } = await import("../internal/runtime/netlify-client.ts")
+    return await createNetlifyQueueRuntimeClient(options)
+  }
+
   if (options.driver === "postgres") {
     const { createPostgresQueueRuntimeClient } = await import("#vitehub/queue/node-client")
     return await createPostgresQueueRuntimeClient(options)

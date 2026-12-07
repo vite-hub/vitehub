@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest"
 
-import { cancelWorkflow, getWorkflowRun, startWorkflow } from "../src/runtime/client.ts"
+import { defineWorkflow, useWorkflow } from "../src/index.ts"
+import { vercelNativeRegistryKey } from "../src/runtime/delay.ts"
 import { enableWorkflowDevRuns } from "../src/runtime/dev-runs.ts"
 import { resetWorkflowRuntime, setWorkflowRuntimeConfig, setWorkflowRuntimeRegistry } from "../src/runtime/state.ts"
 import { setVercelWorkflowRuntimeLoader } from "../src/runtime/vercel.ts"
@@ -12,58 +13,60 @@ afterEach(() => {
   resetWorkflowRuntime()
 })
 
-function registerNativeWorkflow() {
-  const handler = vi.fn(async ({ payload }: { payload: { email: string } }) => ({ inline: payload.email }))
-  const native = vi.fn(async () => ({ durable: true }))
+function registerWorkflow(built = false) {
+  const run = vi.fn(async (email: string) => ({ inline: email }))
   const runtime: VercelWorkflowRuntime = {
+    getHookByToken: vi.fn(async () => {
+      throw new Error("A dev server must not read a Workflow DevKit hook.")
+    }),
     getRun: vi.fn(() => {
       throw new Error("A dev server must not read a Workflow DevKit run.")
     }),
+    listEvents: vi.fn(async () => []),
+    listRuns: async () => ({ data: [], hasMore: false }),
     listSteps: vi.fn(async () => []),
-    resumeHook: vi.fn(async () => ({ runId: "unused" })),
+    resumeHook: vi.fn(async () => ({})),
     start: vi.fn(async () => {
       throw new Error("'start' received an invalid workflow function.")
     }),
   }
   setVercelWorkflowRuntimeLoader(async () => runtime)
   setWorkflowRuntimeConfig({ driver: "vercel" })
-  setWorkflowRuntimeRegistry({
-    onboard: async () => ({ default: { handler, native } }),
-  })
-  return { handler, native, runtime }
+  setWorkflowRuntimeRegistry(Object.assign(
+    { onboard: async () => ({ default: defineWorkflow<{ email: string }>({ run: async event => await run(event.payload.email) }) }) },
+    built ? { [Symbol.for(vercelNativeRegistryKey)]: { onboard: "workflow//./onboard//OnboardNative" } } : {},
+  ))
+  return { run, runtime }
 }
 
-it("runs the normal handler of a native Vercel entry inline on a development server", async () => {
+it("runs a discovered Workflow inline on a development server", async () => {
   enableWorkflowDevRuns()
-  const { handler, native, runtime } = registerNativeWorkflow()
+  const { run, runtime } = registerWorkflow()
 
-  const started = await unwrap(startWorkflow("onboard", { email: "ada@example.com" }))
-  expect(started).toMatchObject({ metadata: { mode: "inline" }, provider: "vercel", status: "queued" })
+  const started = await unwrap(useWorkflow("onboard").start({ email: "ada@example.com" }))
+  expect(started).toMatchObject({ driver: "vercel", metadata: { mode: "inline" } })
   await vi.waitFor(async () => {
-    await expect(unwrap(getWorkflowRun("onboard", started.id))).resolves.toMatchObject({ status: "completed" })
+    await expect(unwrap(useWorkflow("onboard").get(started.id))).resolves.toMatchObject({ status: "completed" })
   })
-  const run = await unwrap(getWorkflowRun("onboard", started.id))
-  expect(run.result).toEqual({ inline: "ada@example.com" })
-  expect(await cancelWorkflow("onboard", started.id)).toMatchObject([{ code: "WORKFLOW_OPERATION_UNSUPPORTED" }, undefined])
+  const stored = await unwrap(useWorkflow("onboard").get(started.id))
+  expect(stored.result).toEqual({ inline: "ada@example.com" })
 
-  expect(handler).toHaveBeenCalledOnce()
-  expect(native).not.toHaveBeenCalled()
+  expect(run).toHaveBeenCalledOnce()
   expect(runtime.start).not.toHaveBeenCalled()
   expect(runtime.getRun).not.toHaveBeenCalled()
 })
 
-it("keeps the native run id rule on a development server", async () => {
+it("keeps the run id that the caller passes on a development server", async () => {
   enableWorkflowDevRuns()
-  const { handler } = registerNativeWorkflow()
+  registerWorkflow()
 
-  expect(await startWorkflow("onboard", { email: "ada@example.com" }, { id: "run-1" })).toMatchObject([{ code: "WORKFLOW_RUN_ID_UNSUPPORTED" }, undefined])
-  expect(handler).not.toHaveBeenCalled()
+  await expect(unwrap(useWorkflow("onboard").start({ email: "ada@example.com" }, { id: "run-1" }))).resolves.toMatchObject({ driver: "vercel", id: "run-1" })
 })
 
-it("still starts the native entry outside a development server", async () => {
-  const { handler, runtime } = registerNativeWorkflow()
+it("starts the Workflow on Workflow DevKit when the Vercel build generated its entry", async () => {
+  const { run, runtime } = registerWorkflow(true)
 
-  expect(await startWorkflow("onboard", { email: "ada@example.com" })).toMatchObject([{ code: "WORKFLOW_PROVIDER_OPERATION_FAILED" }, undefined])
-  expect(runtime.start).toHaveBeenCalledOnce()
-  expect(handler).not.toHaveBeenCalled()
+  expect(await useWorkflow("onboard").start({ email: "ada@example.com" })).toMatchObject([{ code: "WORKFLOW_PROVIDER_OPERATION_FAILED" }, undefined])
+  expect(runtime.start).toHaveBeenCalledWith({ workflowId: "workflow//./onboard//OnboardNative" }, [{ payload: { email: "ada@example.com" } }])
+  expect(run).not.toHaveBeenCalled()
 })

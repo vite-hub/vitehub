@@ -2,6 +2,7 @@ import { eq } from "drizzle-orm"
 import { authSqliteSchema } from "vite-hub/auth/schema"
 import { useDatabase } from "vite-hub/database"
 
+import { effectiveProjectIds } from "../utils/console.ts"
 import { consoleOperationOwner } from "./keys.ts"
 import { ConsoleOperationProblem } from "./context.ts"
 
@@ -11,8 +12,9 @@ const { user: authUser } = authSqliteSchema
 
 export const accountHandlers: ConsoleOperationGroup<"account"> = {
   "account.whoami": async (_input, { identity, member }) => {
-    const { projectIds, roles, team, user } = await member()
-    return { projectIds: projectIds ?? null, roles, team: { id: team.id, name: team.name }, user, ...("key" in identity ? { key: { accountWide: identity.key.accountWide, expiresAt: identity.key.expiresAt, id: identity.key.keyId } } : {}) }
+    const caller = await member()
+    const { roles, team, user } = caller
+    return { projectIds: effectiveProjectIds(caller), roles, team: { id: team.id, name: team.name }, user, ...("key" in identity ? { key: { accountWide: identity.key.accountWide, expiresAt: identity.key.expiresAt, id: identity.key.keyId } } : {}) }
   },
   "account.update": async ({ name }, { identity }) => {
     const id = consoleOperationOwner(identity)

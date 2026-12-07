@@ -489,7 +489,7 @@ describe("vitehub/destructure-result-tuples beyond KV and Blob", () => {
         'import { useChannel } from "vite-hub/channels/server"',
         'import { callMcpTool } from "vite-hub/agent/mcp"',
         'import { runAgent } from "vite-hub/agent"',
-        'import { cancelWorkflow, getWorkflowRun, resumeWorkflow, startWorkflow } from "vite-hub/workflow"',
+        'import { useWorkflow } from "vite-hub/workflow"',
         'import { runSchedule } from "vite-hub/schedule"',
         "import support from \"../agents/support\"",
         "export async function send() {",
@@ -504,10 +504,10 @@ describe("vitehub/destructure-result-tuples beyond KV and Blob", () => {
         '  const batch = await (await dynamicQueue.use("welcome")).sendBatch([])',
         '  const tool = await callMcpTool({ connection: "crm" }, "search", {})',
         '  const answer = await runAgent(support, { prompt: "hi" })',
-        '  const run = await startWorkflow("onboard", {})',
-        '  await cancelWorkflow("onboard", "run-1")',
-        '  if ((await getWorkflowRun("onboard", "run-1")).status) return',
-        '  const signal = await resumeWorkflow("token", {})',
+        '  const run = await useWorkflow("onboard").start({})',
+        '  await useWorkflow("onboard").cancel("run-1")',
+        '  if ((await useWorkflow("onboard").get("run-1")).status) return',
+        '  const signal = await useWorkflow("onboard").resume("run-1")',
         '  const report = await runSchedule("report")',
         "  return { record, sent, delivery, receipt, late, batch, tool, answer, run, signal, report }",
         "}",
@@ -675,16 +675,33 @@ describe("ViteHub Project Inventory", () => {
     return root
   }
 
-  it("keeps the other Workflows when a folder Workflow has no index file", async () => {
+  it("lists numbered Workflow step files without failing discovery", async () => {
+    const { rm } = await import("node:fs/promises")
+    const { viteHubInventoryContributor } = await import("../src/doctor/inventory.ts")
+    const root = await project({
+      "server/workflows/import/index.ts": "export default 1\n",
+      "server/workflows/import/01.read.ts": "export default async function () {}\n",
+      "server/workflows/import/02-write.ts": "export default async function () {}\n",
+    })
+    try {
+      const inventory = await viteHubInventoryContributor.contribute({ root, framework: "vite", ssr: false, vueVersion: "", isMonorepo: false })
+      expect(inventory).toMatchObject({ workflowStepFiles: [{ name: "import", files: ["server/workflows/import/01.read.ts", "server/workflows/import/02-write.ts"] }] })
+    }
+    finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it("keeps the Workflows of a folder that has no index file", async () => {
     const { rm } = await import("node:fs/promises")
     const { viteHubInventoryContributor } = await import("../src/doctor/inventory.ts")
     const root = await project({
       "server/workflows/onboard.ts": "export default 1\n",
-      "server/workflows/import/01.read.ts": "export default async function () {}\n",
+      "server/workflows/import/helpers.ts": "export default async function () {}\n",
     })
     try {
       const inventory = await viteHubInventoryContributor.contribute({ root, framework: "vite", ssr: false, vueVersion: "", isMonorepo: false })
-      expect(inventory).toMatchObject({ definitions: { workflow: expect.arrayContaining([expect.objectContaining({ name: "onboard" }), expect.objectContaining({ name: "import" })]) } })
+      expect(inventory).toMatchObject({ definitions: { workflow: expect.arrayContaining([expect.objectContaining({ name: "onboard" }), expect.objectContaining({ name: "import/helpers" })]) } })
     }
     finally {
       await rm(root, { recursive: true, force: true })

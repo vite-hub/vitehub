@@ -166,7 +166,7 @@ const serverPrimitives: SupportMatrixGroup = {
     )),
     featureRow("daemon", "Long-running server work", cell(
       "package",
-      "ViteHub generates a Nitro startup plugin for Node servers.",
+      "ViteHub generates a Nitro startup plugin for Node servers and a Durable Object for Cloudflare.",
       "Nitro plugin",
     )),
     featureRow("database", "Named SQL databases", cell(
@@ -186,8 +186,8 @@ const serverPrimitives: SupportMatrixGroup = {
     )),
     featureRow("queue", "Message delivery", cell(
       "package",
-      "Cloudflare Queue bindings or the Vercel Queues runtime client can be composed through Nitro output.",
-      "Cloudflare / Vercel",
+      "Cloudflare Queue bindings, Netlify Async Workloads, or the Vercel Queues runtime client can be composed through Nitro output.",
+      "Cloudflare / Netlify / Vercel",
     )),
     featureRow("rateLimit", "Atomic request budgets", cell(
       "package",
@@ -307,7 +307,7 @@ export const supportMatrixGroups: SupportMatrixGroup[] = [
           ),
           netlify: cell(
             "package",
-            "Blob uses netlify-blobs. Agent HTTP routes and static Schedules have generated function output.",
+            "Blob uses netlify-blobs. Queue uses Netlify Async Workloads, so Netlify keeps the jobs. Agent HTTP routes and static Schedules have generated function output.",
           ),
           deno: cell(
             "package",

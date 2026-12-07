@@ -13,6 +13,8 @@ const privateEntries = new Set([
   "./runtime/dev-runs",
   "./runtime/execute",
   "./runtime/openworkflow-worker",
+  "./runtime/vercel-step",
+  "./runtime/vercel-step-attempt",
   "./runtime/vercel-vite",
 ])
 
@@ -40,6 +42,8 @@ export default defineConfig({
       "src/runtime/openworkflow-worker.ts",
       "src/openworkflow.ts",
       "src/runtime/state.ts",
+      "src/runtime/vercel-step.ts",
+      "src/runtime/vercel-step-attempt.ts",
       "src/runtime/vercel-vite.ts",
     ],
     exports: {
