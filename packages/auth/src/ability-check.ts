@@ -37,7 +37,7 @@ function toRefusal(verdict: unknown, name: string): AbilityCheckRefusal | null {
   if (typeof verdict === "object" && verdict !== null) {
     if (Symbol.for("vitehub.auth.denial") in verdict) {
       const { code, details, status } = verdict as { code: string, details: unknown, status: number }
-      return { status, code, details }
+      return { status: Number.isInteger(status) && status >= 400 && status < 500 ? status : 403, code, details }
     }
     if (typeof Reflect.get(verdict, "then") === "function") {
       throw authErrorDiagnostics.AUTH_R0021({ message: `[vitehub] The ability ${JSON.stringify(name)} returned a Promise. Rules also run in the browser, so they must return at once. Load the data first and pass it to the rule.` })

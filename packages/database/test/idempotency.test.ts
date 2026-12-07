@@ -128,7 +128,7 @@ describe.each(dialects)("runIdempotent() on %s", (_dialect, fresh) => {
     const now = Date.now()
     const clock = vi.spyOn(Date, "now").mockReturnValue(now)
 
-    await runIdempotent(db, "lesson:day-1", () => "first", { ttl: 10 })
+    await runIdempotent(db, "lesson:day-1", () => "first", { ttl: "10s" })
     clock.mockReturnValue(now + 9_000)
     expect(await runIdempotent(db, "lesson:day-1", () => "second")).toEqual([undefined, "first"])
     clock.mockReturnValue(now + 10_000)
@@ -138,7 +138,7 @@ describe.each(dialects)("runIdempotent() on %s", (_dialect, fresh) => {
     void runIdempotent(db, "crashed", () => {
       started.resolve()
       return new Promise<never>(() => {})
-    }, { timeout: 5 })
+    }, { timeout: "5s" })
     await started.promise
     const [error] = await runIdempotent(db, "crashed", () => "retry")
     expect(error?.code).toBe("DATABASE_IDEMPOTENCY_IN_PROGRESS")
@@ -156,7 +156,7 @@ describe.each(dialects)("runIdempotent() on %s", (_dialect, fresh) => {
       started.resolve()
       await gate.promise
       return "slow"
-    }, { timeout: 1 })
+    }, { timeout: "1s" })
     await started.promise
     clock.mockReturnValue(now + 2_000)
     expect(await runIdempotent(db, "webhook:1", () => "fast")).toEqual([undefined, "fast"])
@@ -165,16 +165,28 @@ describe.each(dialects)("runIdempotent() on %s", (_dialect, fresh) => {
     expect(await runIdempotent(db, "webhook:1", () => "again")).toEqual([undefined, "fast"])
   })
 
-  it("returns DATABASE_IDEMPOTENCY_INVALID_OPTIONS for an empty key or a bad ttl or timeout", async () => {
+  it("returns DATABASE_IDEMPOTENCY_INVALID_OPTIONS for an empty key or a ttl or timeout of 0", async () => {
     const db = await fresh()
     const fn = vi.fn()
     const [key] = await runIdempotent(db, "", fn)
-    const [ttl] = await runIdempotent(db, "k", fn, { ttl: 0 })
-    const [timeout] = await runIdempotent(db, "k", fn, { timeout: Number.NaN })
+    const [ttl] = await runIdempotent(db, "k", fn, { ttl: "0s" })
+    const [timeout] = await runIdempotent(db, "k", fn, { timeout: "0m" })
 
     expect([key?.code, ttl?.code, timeout?.code]).toEqual(Array.from({ length: 3 }, () => "DATABASE_IDEMPOTENCY_INVALID_OPTIONS"))
     expect(key?.why).toBe("`withIdempotency()` needs a key that is a non-empty string.")
-    expect(ttl?.why).toBe("`ttl` of `withIdempotency()` must be a positive number of seconds.")
+    expect(ttl?.why).toBe("`ttl` of `withIdempotency()` must be a duration longer than 0.")
+    expect(fn).not.toHaveBeenCalled()
+  })
+
+  it("refuses a bare number for ttl or timeout with RUNTIME_DURATION_INVALID", async () => {
+    const db = await fresh()
+    const fn = vi.fn()
+    const [ttl] = await runIdempotent(db, "k", fn, { ttl: 3600 as never })
+    const [timeout] = await runIdempotent(db, "k", fn, { timeout: Number.NaN as never })
+    const [word] = await runIdempotent(db, "k", fn, { ttl: "soon" as never })
+
+    expect([ttl?.code, timeout?.code, word?.code]).toEqual(Array.from({ length: 3 }, () => "RUNTIME_DURATION_INVALID"))
+    expect(ttl?.fix).toContain('"1h"')
     expect(fn).not.toHaveBeenCalled()
   })
 })

@@ -1,5 +1,10 @@
+import { invariant } from "@vite-hub/internal/invariant"
 import { logFailure } from "@vite-hub/internal/runtime/request-log"
-import type { Result } from "@vite-hub/runtime"
+import { parseDuration } from "@vite-hub/runtime"
+import type { Duration, Result } from "@vite-hub/runtime"
+import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
+
+import type { KVCapabilities } from "../capabilities.ts"
 
 import { kvErrorDiagnostics } from "../error-diagnostics.ts"
 import { kvInvalidKeyError, kvResult } from "../errors.ts"
@@ -10,25 +15,37 @@ import { ttlSeconds } from "./ttl.ts"
 const firstRetryMs = 25
 const maxRetryMs = 500
 
+function waitSeconds(wait: Duration | undefined): number | undefined {
+  if (wait === undefined) return 0
+  try {
+    return parseDuration(wait, "wait") / 1000
+  }
+  catch {
+    return undefined
+  }
+}
+
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 
 /**
  * A lock on `key` built on `setIfAbsent()` with a TTL and `deleteIfEquals()`. Each acquire writes a new random owner
  * token, and the release deletes the key only when it still holds that token.
  */
-export function createKVLock(store: string, resolveStorage: () => Promise<RuntimeStorage>, key: string, options: KVLockOptions): KVLock {
+export function createKVLock(store: string, readCapabilities: () => KVCapabilities, resolveStorage: () => Promise<RuntimeStorage>, key: string, options: KVLockOptions): KVLock {
   async function acquire(): Promise<Result<KVLockAcquisition, KVLockErrorCode>> {
-    const ttl = ttlSeconds(options.ttl)
-    const wait = options.wait ?? 0
     const keyError = kvInvalidKeyError([key])
     if (keyError) return [keyError, undefined]
+    const ttl = ttlSeconds(options.ttl)
+    const wait = waitSeconds(options.wait)
     if (ttl === undefined) return [kvErrorDiagnostics.KV_INVALID_TTL(), undefined]
-    if (!Number.isFinite(wait) || wait < 0) return [kvErrorDiagnostics.KV_INVALID_WAIT(), undefined]
+    if (wait === undefined) return [kvErrorDiagnostics.KV_INVALID_WAIT(), undefined]
     const storage = await resolveStorage()
+    const capabilities = readCapabilities()
+    if (!capabilities.lock) return [unsupportedOperation("KV", capabilities, "lock"), undefined]
     return kvResult("lock", store, async (): Promise<KVLockAcquisition> => {
       const claim = storage.setIfAbsentItem
       const free = storage.deleteIfEqualsItem
-      if (!claim || !free) throw kvErrorDiagnostics.KV_UNSUPPORTED_OPERATION({ operation: "lock", store })
+      invariant(claim && free, "the driver of every store whose capabilities have lock implements setIfAbsent and deleteIfEquals")
       const owner = globalThis.crypto.randomUUID()
       const deadline = performance.now() + wait * 1000
       let delay = firstRetryMs
@@ -46,7 +63,7 @@ export function createKVLock(store: string, resolveStorage: () => Promise<Runtim
         await sleep(Math.min(left, delay / 2 + Math.random() * delay / 2))
         delay = Math.min(delay * 2, maxRetryMs)
       }
-    }, ["KV_UNSUPPORTED_OPERATION"])
+    })
   }
 
   return {

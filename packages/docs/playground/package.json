@@ -24,6 +24,7 @@
     "@vite-hub/workspace": "workspace:*",
     "agents": "catalog:ai",
     "ai": "catalog:ai",
+    "@better-auth/drizzle-adapter": "catalog:auth",
     "better-auth": "catalog:auth",
     "drizzle-orm": "catalog:database",
     "h3": "catalog:unjs",

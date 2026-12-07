@@ -1,5 +1,5 @@
 {
-  "packages/sandbox/src/index.ts": 1,
+  "packages/sandbox/src/internal/resolve.ts": 1,
   "packages/sandbox/src/internal/crabbox.ts": 1,
   "packages/sandbox/src/internal/runtime-type.ts": 1,
   "packages/sandbox/src/task/runtime/binary-sidecars.ts": 1

@@ -8,9 +8,9 @@ import { parseSync } from "vite"
 import type { ESTree } from "vite"
 
 import { deriveFromSource, readSourceText } from "../source-files.ts"
-import { moduleLanguage, walk } from "./ast-walk.ts"
+import { moduleLanguage, unwrapExpression, walk } from "./ast-walk.ts"
 
-export { walk }
+export { unwrapExpression, walk }
 
 export type Argument = ESTree.Argument
 export type CallExpression = ESTree.CallExpression
@@ -75,18 +75,6 @@ function readExportNames(source: string, file: string): readonly string[] {
 /** The source text of a node. */
 export function nodeText(module: ScannedModule, node: Node): string {
   return module.source.slice(node.start, node.end)
-}
-
-/** Removes parentheses, `as`, `satisfies`, `!`, and `<T>` assertions around an expression. */
-export function unwrapExpression(node: Expression): Expression {
-  while (
-    node.type === "ParenthesizedExpression"
-    || node.type === "TSAsExpression"
-    || node.type === "TSSatisfiesExpression"
-    || node.type === "TSNonNullExpression"
-    || node.type === "TSTypeAssertion"
-  ) node = node.expression
-  return node
 }
 
 /** A call argument without assertions, or undefined for a spread or missing argument. */

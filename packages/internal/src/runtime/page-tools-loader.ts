@@ -1,15 +1,18 @@
 import { appearEffect, createSpring, installMotion, pressEffect, springs, writeMotionStyle } from "@vite-hub/ui/motion/core"
 
-import { mountViteHubPageAccount, viteHubPageExitMenu } from "./page-account.ts"
+import { viteHubPageExitMenu } from "./page-account.ts"
+import { mountViteHubPageActions } from "./page-actions.ts"
 import { invariant } from "../invariant.ts"
-import { closeViteHubPagePill, dragViteHubPageDock, mountViteHubPagePill, storedViteHubPageDock, viteHubPageHexagonSize, viteHubPageMarkPath, viteHubPagePillStyles, viteHubPageSvgIcon, viteHubPillMotion } from "./page-pill.ts"
+import { closeViteHubPagePill, dragViteHubPageDock, mountViteHubPagePill, noteViteHubPagePill, storedViteHubPageDock, viteHubPageHexagonSize, viteHubPageMarkPath, viteHubPagePillStyles, viteHubPageSvgIcon, viteHubPillMotion } from "./page-pill.ts"
 import { createViteHubPageWindow, dockViteHubPageWindows, hideViteHubPageWindows, viteHubPageWindowShown, watchViteHubPageWindows } from "./page-tools-window.ts"
 import { keepViteHubPageToolAboveTopLayer } from "./page-top-layer.ts"
 import type { ViteHubPageMenuItem } from "./page-account.ts"
+import type { ViteHubPageAction } from "./page-actions.ts"
 import type { ViteHubPageToolsDock, ViteHubPageWindow, ViteHubPageWindowOptions } from "./page-tools-window.ts"
 
 export { viteHubPageToolsEdgeAt } from "./page-pill.ts"
 export type { ViteHubPageMenuItem } from "./page-account.ts"
+export type { ViteHubPageAction } from "./page-actions.ts"
 import { readViteHubPageSession, viteHubPageSessionHandoffKey, viteHubPageSessionUrl, viteHubPageToolsHintCookie, viteHubPageToolsMarker, viteHubPageToolsQuery, viteHubPageToolsWanted, viteHubPillAttribute, viteHubPillButtonStyles } from "./page-tools-shared.ts"
 
 import type { ViteHubPageSession, ViteHubPageToolInfo } from "./page-tools-shared.ts"
@@ -39,15 +42,28 @@ export interface ViteHubPageToolContext {
   createWindow(options: Omit<ViteHubPageWindowOptions, "signal">): ViteHubPageWindow
   /**
    * Adds a tab to the pill: a `<vitehub-tab slot="tab">` that stands on the bar's inner side, like a tab on top of a chat
-   * box, and grows out from under the bar. Use it for a state of this page that the person must keep in view, such as a
-   * draft preview. Draw it like `bar`, in its own shadow root. It goes away with the tool, or when you remove it.
+   * box, and grows out from under the bar. Use it for a state of this page that the person must keep in view. Draw it like
+   * `bar`, in its own shadow root. It goes away with the tool, or when you remove it.
    */
   createTab(): HTMLElement
+  /**
+   * Sets the notice of this tool: a state of the page that the person must not miss, such as `This page shows a draft`.
+   * While the pill is collapsed, its mark has an orange dot, and the name of the mark ends with the text. Show the state
+   * in `bar` too, because the dot goes away when the pill opens. `undefined` removes the notice, and so does a stop of
+   * the tool.
+   */
+  notice(text: string | undefined): void
   openTool(id: string, path?: string): Promise<boolean>
   /**
-   * Sets the items of this tool in the pill's menu, the "More" button at the end of the bar. Each call replaces the
-   * tool's items. Put the actions there that a person needs seldom, so the bar keeps only the tool's main action. A tool
-   * that only adds items and draws nothing in `bar` has no segment.
+   * Sets the actions of this tool. Each call replaces them. The pill draws each action in the bar or in its "More" menu,
+   * where the person puts it with "Customize pill…", and where the action's `bar` puts it by default. Give the bar by
+   * default only to the tool's main action. An action's `id` is unique in the tool. A tool that only has actions and
+   * draws nothing in `bar` has no segment.
+   */
+  actions(actions: readonly ViteHubPageAction[]): void
+  /**
+   * Sets actions of this tool that are in the menu by default, as `actions` without `bar`. A `checked` item is a
+   * `pressed` action. Each call replaces the tool's menu items.
    */
   menu(items: readonly ViteHubPageMenuItem[]): void
   onOpen(handler: (path?: string) => void): void
@@ -92,6 +108,7 @@ const collapsedKey = "vitehub-tools-collapsed"
 const dockKey = "vitehub-tools-dock"
 
 const accountSlot = "vitehub-account"
+const actionsSlot = "vitehub-actions"
 
 function storedOff(key: string): boolean {
   try { return localStorage.getItem(key) === "1" }
@@ -437,7 +454,7 @@ async function startViteHubPageTools(options: LoadViteHubPageToolsOptions, turne
     name: controls.name,
     label: controls.label,
     mark: viteHubPageSvgIcon("0 0 20 18", viteHubPageMarkPath, { fill: "currentColor" }),
-    slots: [...session.tools.map(tool => tool.id), accountSlot],
+    slots: [actionsSlot, ...session.tools.map(tool => tool.id), accountSlot],
     storage: { collapsed: controls.collapsed, dock: controls.dock },
     ...(controls.initialDock ? { initial: { dock: controls.initialDock } } : {}),
     exit: {
@@ -451,16 +468,23 @@ async function startViteHubPageTools(options: LoadViteHubPageToolsOptions, turne
     signal: pillController.signal,
   })
   pillController.signal.addEventListener("abort", installMotion(pill, { effects: [pressEffect, appearEffect] }), { once: true })
-  const menuItems = new Map<string, readonly ViteHubPageMenuItem[]>()
+  const toolActions = new Map<string, readonly ViteHubPageAction[]>()
+  const actionsBar = document.createElement("vitehub-actions")
+  actionsBar.slot = actionsSlot
   const menuBar = document.createElement("vitehub-account")
   menuBar.slot = accountSlot
-  pill.append(menuBar)
-  const menu = mountViteHubPageAccount({
+  pill.append(actionsBar, menuBar)
+  const menu = mountViteHubPageActions({
     ...(session.account ? { account: session.account } : {}),
-    bar: menuBar,
-    items: () => session.tools.map(tool => menuItems.get(tool.id) ?? []),
+    bar: actionsBar,
+    menu: menuBar,
+    pill,
+    storage: `${controls.name}-layout`,
+    actions: () => session.tools.flatMap(tool => (toolActions.get(tool.id) ?? []).map(action => ({ ...action, id: `${tool.id}.${action.id}` }))),
     signal: pillController.signal,
   })
+  const notices = new Map<string, string>()
+  const note = () => noteViteHubPagePill(pill, [...notices.values()].join(". ") || undefined)
   const windows = new Map<string, ViteHubPageWindow>()
   const windowKey = (id: string) => `vitehub-open:${options.pill?.name ?? sessionRoute}:${id}`
   const remember = (id: string, value: boolean) => { try { sessionStorage.setItem(windowKey(id), String(value)) } catch {} }
@@ -506,7 +530,8 @@ async function startViteHubPageTools(options: LoadViteHubPageToolsOptions, turne
         const stop = () => attempt.abort()
         signal.addEventListener("abort", stop, { once: true })
         attempt.signal.addEventListener("abort", () => {
-          if (menuItems.delete(tool.id)) menu.update()
+          if (toolActions.delete(tool.id)) menu.update()
+          if (notices.delete(tool.id)) note()
         }, { once: true })
         try {
           bar.setAttribute("aria-busy", "true")
@@ -544,10 +569,21 @@ async function startViteHubPageTools(options: LoadViteHubPageToolsOptions, turne
               windows.set(tool.id, retained)
               return retained
             }, openTool,
+            actions: (actions) => {
+              if (attempt.signal.aborted) return
+              toolActions.set(tool.id, actions)
+              menu.update()
+            },
             menu: (items) => {
               if (attempt.signal.aborted) return
-              menuItems.set(tool.id, items)
+              toolActions.set(tool.id, items.map(({ checked, ...item }) => ({ ...item, ...(checked === undefined ? {} : { pressed: checked }) })))
               menu.update()
+            },
+            notice: (text) => {
+              if (attempt.signal.aborted) return
+              if (text) notices.set(tool.id, text)
+              else notices.delete(tool.id)
+              note()
             },
             createTab: () => {
               const tab = document.createElement("vitehub-tab")

@@ -301,14 +301,14 @@ To translate when the source changes, start your translator from a `write:after`
 
 ```ts [server/plugins/translate.ts] fragment
 import { registerWorkspacePlugin } from 'vite-hub/workspace'
-import { sendQueue } from 'vite-hub/queue'
+import { useQueue } from 'vite-hub/queue'
 
 registerWorkspacePlugin('site', {
   id: 'translate',
   hooks: {
     'write:after': async ({ path, ref }) => {
       if (ref === 'draft' && path.startsWith('docs/en/')) {
-        const [error] = await sendQueue('translate', { path })
+        const [error] = await useQueue('translate').send({ path })
         if (error) console.error('Could not queue translation', { path, ref, error })
       }
     },
@@ -396,15 +396,16 @@ Source Sync needs a Store with metadata support. Without `publishPartial`, one p
 ## Use sessions and Shell
 
 Use a Workspace Session when a command needs real files on disk and you want a diff of its changes.
-`session.exec()` needs an open Sandbox Session. Workspace copies files in, diffs, commits, and rolls back. Sandbox runs the command and manages its lifecycle.
+`session.exec()` needs an open Sandbox Session: `sandbox.open()` returns it. Workspace copies files in, diffs, commits, and rolls back. Sandbox runs the command and manages its lifecycle.
 
 ```ts [server/tasks/test-docs.ts]
-import { resolveSandbox } from 'vite-hub/sandbox'
+import { useSandbox } from 'vite-hub/sandbox'
 import { useWorkspace } from 'vite-hub/workspace'
 
 export async function testDocs() {
-  const sandbox = await resolveSandbox({ runtime: 'trusted-host' }, undefined)
-  const host = await sandbox.open()
+  const sandbox = useSandbox(undefined, { driver: 'trusted-host' })
+  const [error, host] = await sandbox.open()
+  if (error) throw error
   const session = await useWorkspace('docs', { mode: 'write' }).startSession({ host })
 
   try {
@@ -413,7 +414,7 @@ export async function testDocs() {
   }
   finally {
     await session.close()
-    await host.close()
+    await sandbox.close()
   }
 }
 ```

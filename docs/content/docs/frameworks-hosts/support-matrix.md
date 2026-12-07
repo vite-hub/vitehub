@@ -32,11 +32,12 @@ select different providers. The Nitro and UnJS column describes generic Nitro ou
 | Browser | Local Chromium | Browser Run | Remote CDP | — | — | Local Chromium | Local Chromium |
 | Blob | fs | R2 | Vercel Blob | Netlify Blobs | S3 | Host driver | fs / S3 |
 | Cache | fs-lite | Workers KV | Runtime Cache | KV | Deno KV | Host driver | fs-lite |
+| Daemon | process | Durable Object | Vercel Daemon | — | — | Nitro plugin | process |
 | Database | SQLite | D1 | libSQL / D1 / Postgres | libSQL / D1 / Postgres | libSQL / D1 / Postgres | Nuxt D1 | SQLite / libSQL / Postgres |
 | Email | Log | Cloudflare Email | Resend | Resend | Resend | Host driver | Resend / SMTP / custom |
 | KV | fs-lite | Workers KV | Upstash | Upstash / Redis | Deno KV | Host driver | Redis / Postgres / fs-lite |
-| Queue | Local driver | Queues | Vercel Queues | — | — | Cloudflare / Vercel | Postgres / local driver |
-| Rate Limit | memory | Cloudflare | KV (Upstash) | — | — | Cloudflare / KV | memory, or KV |
+| Queue | Local driver | Queues | Vercel Queues | Async Workloads | — | Cloudflare / Netlify / Vercel | Postgres / local driver |
+| Rate Limit | memory | Durable Object | KV (Upstash) | — | — | Cloudflare / KV | memory, or KV |
 | Realtime | memory | Durable Objects | Redis or Postgres | — | — | Host driver | Postgres or Redis |
 | Sandbox | Docker | CF Sandbox | Vercel Sandbox | Vercel Sandbox | — | Cloudflare / Vercel / Docker | Docker |
 | Schedule | Local / process | Cron triggers | Vercel Cron | Scheduled fn | Deno.cron | Provider Wake | process |
@@ -55,6 +56,7 @@ select different providers. The Nitro and UnJS column describes generic Nitro ou
 | Comments | Database | Database | Database + libSQL / D1 / Postgres | Database + libSQL / D1 / Postgres | Database + libSQL / D1 / Postgres | Host database | Database |
 | Connections | Database | Database | Database + libSQL / D1 / Postgres | Database + libSQL / D1 / Postgres | Database + libSQL / D1 / Postgres | Host database | Database |
 | Console | Nitro | Nitro | Nitro | Nitro | Nitro | Nitro routes | Nitro |
+| Content | SQLite + filesystem | D1 + R2 | libSQL / D1 + Vercel Blob | libSQL / D1 + Netlify Blobs | libSQL / D1 + S3 | SQLite-compatible Database + Blob | SQLite / libSQL + Blob |
 | Env | Nitro | Nitro | Nitro | Nitro | Nitro | Nitro runtime | Nitro |
 | I18n | Nitro 3 | Nitro 3 | Nitro 3 | Nitro 3 | Nitro 3 | Nitro 3 | Nitro 3 |
 | MCP server | Nitro | Nitro | Nitro | Nitro | Nitro | Nitro route | Nitro |
@@ -74,6 +76,7 @@ select different providers. The Nitro and UnJS column describes generic Nitro ou
 
 The table names built-in providers or adapters.
 
+- **Content:** The table shows the editable Blob and Database starter. CMS uses a SQLite-compatible Database for editor sessions. The optional GitHub store replaces Blob, not Database. Read-only Sources do not use the CMS store.
 - **Browser:** Browser Definitions use Browser Run on Cloudflare, a local Chromium on Node and in dev, and the Chromium at `BROWSER_CDP_URL` on Vercel. `BROWSER_EXECUTABLE_PATH` picks the local binary, and `BROWSER_CDP_URL` also works on Node. Cloudflare dev uses Browser Run with `remote: true`. Netlify and Deno can use `BROWSER_CDP_URL`, but remote CDP is not tested on those hosts.
 - **Email:** `email: true` selects Cloudflare Email on the Cloudflare host. On other hosts, `vite dev` keeps each message in the development outbox and sends nothing, and a production build fails with `VITE_HUB_R0089` until you set `email.driver`, such as `resend`.
 - **Realtime:** Production uses Cloudflare Durable Objects on Cloudflare. On Node, `auto` picks Redis with `REDIS_URL` or a Redis `KV_URL`, else Postgres with `REALTIME_POSTGRES_URL` or a Postgres Default Database, else memory in one process. On Vercel, Functions serve the WebSockets and `auto` picks the same way, but it has no memory fallback: without Redis or Postgres the first connection fails with `REALTIME_MISSING_SHARED_BUS`. Netlify and Deno builds with Realtime Definitions fail.
@@ -140,6 +143,7 @@ The Nuxt module has its own check. CI packs the ViteHub packages, installs them 
 | `cache` | Tested | Tested | Tested | Tested |
 | `sync` | Tested | Tested | Tested | Tested |
 | `rate-limit` | Tested | Tested | Tested | Tested |
+| `daemon` | Tested | Tested | Tested | Tested |
 | `queue` | Tested | Tested | Tested | Tested |
 | `schedule` | Tested | Tested | Tested | Tested |
 | `workflow` | Tested | Tested | Tested | Tested |

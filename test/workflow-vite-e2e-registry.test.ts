@@ -14,15 +14,14 @@ afterEach(async () => {
   await Promise.all(directories.splice(0).map(directory => rm(directory, { force: true, recursive: true })))
 })
 
-it("preserves folder steps in Vite e2e compatibility artifacts", async () => {
+it("registers a run(event, step) Workflow in Vite e2e compatibility artifacts", async () => {
   const root = await mkdtemp(join(tmpdir(), "vitehub-workflow-vite-e2e-registry-"))
   directories.push(root)
-  const workflowDirectory = join(root, "server", "workflows", "release")
+  const workflowDirectory = join(root, "server", "workflows")
   await mkdir(join(root, "node_modules", "@vite-hub"), { recursive: true })
   await mkdir(workflowDirectory, { recursive: true })
   await symlink(workflowPackageRoot, join(root, "node_modules", "@vite-hub", "workflow"), "dir")
-  await writeFile(join(workflowDirectory, "index.mjs"), "export default { handler: async ({ payload, steps }) => await steps.add(payload) }\n", "utf8")
-  await writeFile(join(workflowDirectory, "01.add.mjs"), "export default async function add(value) { return value + 1 }\n", "utf8")
+  await writeFile(join(workflowDirectory, "release.mjs"), "export default { async run(event, step) { return await step.do('add', () => event.payload + 1) } }\n", "utf8")
 
   const artifacts = await prepareFeatureArtifacts({
     clientOutDir: join(root, "dist", "client"),
@@ -33,8 +32,9 @@ it("preserves folder steps in Vite e2e compatibility artifacts", async () => {
 
   expect(artifacts.workflowRegistryFile).toBeDefined()
   const contents = await readFile(artifacts.workflowRegistryFile!, "utf8")
-  expect(contents).toContain("createWorkflowSteps")
+  expect(contents).toContain("release")
   const generated = await import(`${pathToFileURL(artifacts.workflowRegistryFile!).href}?test=vite-e2e-owner`)
-  const definition = await generated.default.release()
-  await expect(definition.handler({ name: "release", payload: 1, provider: "cloudflare" })).resolves.toBe(2)
+  const { default: definition } = await generated.default.release()
+  const step = { do: async (_name: string, run: () => unknown) => await run() }
+  await expect(definition.run({ id: "run", name: "release", payload: 1, timestamp: new Date() }, step)).resolves.toBe(2)
 })

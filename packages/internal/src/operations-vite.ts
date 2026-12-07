@@ -1,5 +1,5 @@
 import { existsSync, readdirSync } from "node:fs"
-import { isAbsolute, resolve } from "node:path"
+import { isAbsolute, join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import { isDefinitionSourceFile, writeFileIfChanged } from "./definition-catalog.ts"
 import { addViteHubDevPeerDevHandler } from "./dev-peer.ts"
@@ -82,18 +82,18 @@ export async function installStandaloneOperationRpc(config: { root?: string, plu
 }
 
 /**
- * The operation modules of an app: each file directly in `operations/` of a server directory, such as
- * `server/operations/reports.ts`. Its default export holds one operation or a list. Files in subfolders are helpers.
+ * The operation modules of an app: each file in `operations/` of a server directory and in its subfolders, such as
+ * `server/operations/reports/list.ts`. Its default export holds one operation or a list. The path names an operation
+ * that has no `name`: `reports/list` is `reports.list`. Folders deeper than one level and dot files are not read.
  */
 export function discoverOperationModules(serverDirs: readonly string[]): OperationContributionEntry[] {
   return serverDirs.flatMap((directory) => {
     const folder = resolve(directory, "operations")
     if (!existsSync(folder)) return []
-    return readdirSync(folder, { withFileTypes: true })
-      .filter(entry => entry.isFile() && !entry.name.startsWith(".") && isDefinitionSourceFile(entry.name))
-      .map(entry => entry.name)
-      .sort()
-      .map(name => ({ export: "default", module: resolve(folder, name) }))
+    const files = (path: string): string[] => readdirSync(resolve(folder, path), { withFileTypes: true })
+      .filter(entry => !entry.name.startsWith("."))
+      .flatMap(entry => entry.isFile() && isDefinitionSourceFile(entry.name) ? [join(path, entry.name)] : entry.isDirectory() && !path && entry.name !== "lib" ? files(entry.name) : [])
+    return files("").sort().map(file => ({ export: "default", module: resolve(folder, file), path: file.replace(/\.[^./\\]+$/, "").replaceAll("\\", "/") }))
   })
 }
 
@@ -113,10 +113,10 @@ export interface OperationModuleResolution {
 export async function loadOperationContributions(contributions: readonly CollectedOperationContribution[], resolution?: OperationModuleResolution): Promise<PromiseSettledResult<AnyOperation[]>[]> {
   const modules = await importOperationModules([...new Set(contributions.filter(contribution => !contribution.load).map(contribution => contribution.module))], resolution)
   return await Promise.allSettled(contributions.map(async (contribution) => {
-    if (contribution.load) return operationsOf(await contribution.load())
+    if (contribution.load) return operationsOf(await contribution.load(), contribution.path)
     const loaded = modules.get(contribution.module)
     if (loaded?.status === "rejected") throw loaded.reason
-    return operationsOf(Reflect.get(Object(loaded?.value), contribution.export))
+    return operationsOf(Reflect.get(Object(loaded?.value), contribution.export), contribution.path)
   }))
 }
 

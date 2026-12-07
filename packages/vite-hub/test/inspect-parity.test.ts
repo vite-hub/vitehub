@@ -38,11 +38,11 @@ describe("Definition inspection parity", () => {
     directories.push(root)
     await writeProjectFile(root, "package.json", "{}\n")
     await writeProjectFile(root, "server/databases/default.ts", "export default defineDatabase({ schema: { notes } })\n")
-    await writeProjectFile(root, "server/queues/email.ts", "export default defineQueue({ handler() {} })\n")
+    await writeProjectFile(root, "server/queues/email.ts", "export default defineQueue({ run() {} })\n")
     await writeProjectFile(root, "server/api/login.post.ts", 'export default defineHandler(async (event) => { await requireRateLimit(event, "login", { limit: 5, window: "1m" }) })\n')
-    await writeProjectFile(root, "src/runner.sandbox-task.ts", "export default defineSandboxTask({ handler: async () => ({}) })\n")
+    await writeProjectFile(root, "src/runner.sandbox-task.ts", "export default defineSandboxTask({ run: async () => ({}) })\n")
     await writeProjectFile(root, "server/schedules/adhoc.ts", "export default defineSchedule({ cron: '0 9 * * *', handler() {} })\n")
-    await writeProjectFile(root, "server/workflows/welcome.ts", "export default defineWorkflow({ handler: async () => {} })\n")
+    await writeProjectFile(root, "server/workflows/welcome.ts", "export default defineWorkflow({ run: async () => {} })\n")
     await writeProjectFile(root, "server/workspaces/docs/config.ts", "export default { store: { driver: 'memory' } }\n")
 
     const config = await resolveConfig({
@@ -53,7 +53,9 @@ describe("Definition inspection parity", () => {
     const inspectors = await collectViteHubDefinitionInspectors(config.plugins)
     const catalog = await discoverConsoleBuildCatalog({
       discoveryRoot: root,
+      plugins: config.plugins,
       projectRoot: root,
+      rateLimitConfig: config,
       sections: Object.values(sectionByKind),
     })
 
@@ -62,6 +64,10 @@ describe("Definition inspection parity", () => {
       expect(inspector, `Expected a ${kind} inspector`).toBeDefined()
       const listed = await inspector!.list()
       expect(listed.length, `Expected ${kind} Definitions`).toBeGreaterThan(0)
+      if (kind === "rate-limit") expect(listed[0]?.fields).toContainEqual({
+        label: "Counter",
+        value: "durable-object, strict, one counter that every instance shares",
+      })
       const content = catalog.content[section]
       if (content?.kind === "record-table") {
         expect(content.records.map(record => record.id), kind).toEqual(listed.map(definition => `definition:${definition.name}`))
@@ -74,8 +80,7 @@ describe("Definition inspection parity", () => {
         }
         continue
       }
-      expect(content?.kind, kind).toBe("definition-catalog")
-      expect({ definitions: listed, kind: "definition-catalog" }, kind).toEqual(content)
+      expect(content, kind).toEqual({ definitions: listed, kind: "definition-catalog" })
     }
   }, 60_000)
 
@@ -144,7 +149,7 @@ describe("Definition inspection parity", () => {
     await writeProjectFile(root, ".vitehub/content/publish-schedule.ts", "export default defineSchedule({ cron: '*/5 * * * *', manual: true, handler() {} })\n")
     const contentOwner = {
       name: "content-owner/vite",
-      vitehub: { schedules: () => [{ definition: { module: join(root, ".vitehub/content/publish-schedule.ts") }, name: "content/publish", reason: "The cms preset publishes due documents." }] },
+      vitehub: { schedules: () => [{ definition: { module: join(root, ".vitehub/content/publish-schedule.ts") }, name: "content/publish", reason: "The default store publishes due documents." }] },
     }
 
     const config = await resolveConfig({
@@ -162,7 +167,7 @@ describe("Definition inspection parity", () => {
     ])
     expect(listed[0]!.fields).toEqual(expect.arrayContaining([
       { label: "Contributed by", value: "content-owner/vite" },
-      { label: "Reason", value: "The cms preset publishes due documents." },
+      { label: "Reason", value: "The default store publishes due documents." },
     ]))
     const content = catalog.content.schedules
     expect(content?.kind).toBe("record-table")

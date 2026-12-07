@@ -130,7 +130,7 @@ async function migrate({ cwd }: CodemodContext): Promise<CodemodResult> {
 
 export const nuxtServerImports: Codemod = {
   name: "nuxt-server-imports",
-  description: "Import the ViteHub server helpers, such as kv and sendQueue, from vite-hub/* in Nuxt server files that used the auto-imports",
+  description: "Import the ViteHub server helpers, such as kv and useQueue, from vite-hub/* in Nuxt server files that used the auto-imports",
   usage: "[dir]",
   detectAfterEdits: true,
   async detect({ cwd }) {

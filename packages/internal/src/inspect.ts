@@ -47,6 +47,8 @@ export interface ViteHubResourceSummary {
   id?: string
   /** Same resource kind names as Provision actions, for example `cloudflare-d1`. */
   kind: string
+  /** The tag of the SQLite migration that creates the Durable Object class `name`. The build puts it after every other migration. */
+  migration?: string
   /** Resource name on the host, when the config names it. */
   name?: string
   /** Explains how the host finds the resource when no id or name is known locally. */

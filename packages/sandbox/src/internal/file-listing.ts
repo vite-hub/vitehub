@@ -13,7 +13,7 @@ export async function listCommandFiles(
   options.abortSignal?.throwIfAborted();
   const result = await run({
     abortSignal: options.abortSignal,
-    command: `find ${shellQuote(options.path)} -mindepth 1 ${options.recursive ? "" : "-maxdepth 1 "}-printf '%y\\t%s\\t%p\\0'`,
+    command: `find -H ${shellQuote(options.path)} -mindepth 1 ${options.recursive ? "" : "-maxdepth 1 "}-printf '%y\\t%s\\t%p\\0'`,
   });
   if (result.exitCode !== 0) throw failure(result);
   return result.stdout.split("\0").filter(Boolean).map((entry) => {

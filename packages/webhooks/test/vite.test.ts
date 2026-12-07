@@ -45,7 +45,7 @@ describe("member endpoints at build time", () => {
     const files = webhooksGeneratedFiles(root)
     const registry = await readFile(files.registry, "utf8")
     expect(registry).toContain("endpoints: createDrizzleWebhookEndpointStore(db),")
-    expect(registry).not.toContain("dynamicQueue")
+    expect(registry).not.toContain("useQueue")
     expect(registry).not.toContain("wake:")
     expect(registry).not.toContain("resolveVerifiedOwner")
     await expect(readFile(files.queue, "utf8")).rejects.toMatchObject({ code: "ENOENT" })
@@ -70,7 +70,7 @@ describe("member endpoints at build time", () => {
   it("retries member deliveries through the Queue when the app has one", async () => {
     const root = await project()
     const { plugin } = await configure(root, { database: true, queue: true }, [sendPlugin])
-    expect(await readFile(webhooksGeneratedFiles(root).registry, "utf8")).toContain("wake: (wake, options) => dynamicQueue.send(\"vitehub-webhooks\", wake, options),")
+    expect(await readFile(webhooksGeneratedFiles(root).registry, "utf8")).toContain("wake: (wake, options) => useQueue(\"vitehub-webhooks\").send(wake, options),")
     expect(await plugin.vitehub.queues({ root, projectRoot: root, plugins: [plugin, sendPlugin] })).toEqual([expect.objectContaining({ name: "vitehub-webhooks" })])
   })
 

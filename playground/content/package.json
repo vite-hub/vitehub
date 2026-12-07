@@ -22,6 +22,7 @@
     "@vite-hub/realtime": "workspace:*",
     "@vite-hub/schedule": "workspace:*",
     "@vite-hub/workspace": "workspace:*",
+    "@better-auth/drizzle-adapter": "catalog:auth",
     "better-auth": "catalog:auth",
     "drizzle-orm": "catalog:database",
     "h3": "catalog:unjs",

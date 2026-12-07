@@ -2,6 +2,7 @@ import * as v from "valibot"
 
 import { consoleRequestError } from "../../console/runtime/server/request.ts"
 
+import { getConsoleDatabase } from "../../console/runtime/server/database.ts"
 import { defineConsoleOperation, optionalCount, optionalText } from "../../console/runtime/server/operations.ts"
 
 import type { AnyOperation } from "@vite-hub/internal/operations"
@@ -43,8 +44,24 @@ const databasesTables = defineConsoleOperation({
   section: "databases",
 })
 
+const databasesMigrations = defineConsoleOperation({
+  cli: { namespace: "database", command: "migrations" },
+  description: "List the migrations of each database, or of one, as applied or pending in the live database. A pending migration lists the data loss that a migration run would refuse.",
+  input: v.strictObject({ database: optionalText }),
+  kind: "read",
+  name: "databases.migrations",
+  run: async ({ database }) => {
+    const inspection = getConsoleDatabase()
+    if (database && !inspection.names.includes(database)) throw consoleRequestError(404, `The app has no database "${database}".`)
+    if (!inspection.migrationStatus) throw consoleRequestError(404, "This build does not report migrations.")
+    return { databases: await inspection.migrationStatus(database) }
+  },
+  section: "databases",
+})
+
 /** The Console operations of the Databases section. The Console registers them only when the app has a Database. */
 export const databaseConsoleOperations: readonly AnyOperation[] = [
   databasesBrowse,
+  databasesMigrations,
   databasesTables,
 ]

@@ -121,6 +121,7 @@ function assertDriverSupportsPolicy(options: CreateRateLimiterOptions, capabilit
 }
 
 const driverPeekResultSchema = v.object({
+  remaining: v.optional(v.pipe(v.number(), v.integer(), v.minValue(0))),
   resetAt: v.optional(v.unknown()),
   used: v.pipe(v.number(), v.integer(), v.minValue(0)),
 })
@@ -135,7 +136,7 @@ function normalizePeekResult(result: unknown, policy: ResolvedRateLimitPolicy): 
   }
   return {
     limit: policy.limit,
-    remaining: Math.max(0, policy.limit - result.used),
+    remaining: normalizeOptionalInteger(result.remaining, "remaining") ?? Math.max(0, policy.limit - result.used),
     ...(resetAt === undefined ? {} : { resetAt }),
     status: "known",
     used: result.used,

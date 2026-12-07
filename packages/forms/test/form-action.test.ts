@@ -20,13 +20,13 @@ const Contact = v.object({
 
 const ContactForm = defineComponent({
   setup() {
-    const { submit, errors, sent, error, pending, clear } = useFormAction("contact")
+    const { attrs, errors, sent, error, pending, clear } = useFormAction("contact")
     const field = (name: string, label: string, type: string) => h(Field, { name, invalid: errors.value[name] ? true : undefined }, () => [
       h(FieldLabel, null, () => label),
       h(Input, { type, onValueChange: () => clear(name) }),
       errors.value[name] ? h(FieldError, { match: true }, () => errors.value[name]) : null,
     ])
-    return () => h("form", { method: "post", action: formRoute("contact"), onSubmit: submit }, [
+    return () => h("form", attrs, [
       field("email", "Email", "text"),
       field("seats", "Seats", "number"),
       field("message", "Message", "text"),
@@ -142,6 +142,15 @@ describe("useFormAction", () => {
     expect(input("email").value).toBe("")
   })
 
+  it("gives the form its method and action through attrs, so it posts without JavaScript", () => {
+    const { host } = mount()
+    const form = host.querySelector("form")!
+    expect(form.getAttribute("method")).toBe("post")
+    expect(form.getAttribute("action")).toBe(formRoute("contact"))
+    expect(useFormAction("contact", { base: "/docs/" }).attrs.action).toBe("/docs/_vitehub/forms/contact")
+    expect(useFormAction("contact", { url: "/api/contact" }).attrs.action).toBe("/api/contact")
+  })
+
   it("sends once while a send is pending", async () => {
     const { host, fill, submit, requests } = mount()
     await fill({ email: "ada@example.com", seats: "3", message: "Hello there" })
@@ -158,6 +167,31 @@ describe("useFormAction", () => {
     expect(new URLSearchParams(await requests[0]!.text()).get("website")).toBe("https://spam.example")
     expect(await store.list()).toEqual([])
     expect(host.querySelector("[role=status]")?.textContent).toBe("Sent.")
+  })
+})
+
+describe("useFormAction answer", () => {
+  it("keeps custom JSON data separate from the receipt", async () => {
+    const scan = defineForm({ schema: v.object({ url: v.string() }), store: false, onSubmit: () => Response.json({ id: 42, status: "queued" }) })
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => handleFormRequest("scan", scan, new Request(new URL(String(input), location.origin), init)))
+    let action!: ReturnType<typeof useFormAction<typeof scan>>
+    const ScanForm = defineComponent({
+      setup() {
+        action = useFormAction<typeof scan>("scan")
+        return () => h("form", { onSubmit: action.submit }, [h("input", { name: "url", value: "https://example.com" }), h("button", { type: "submit" }, "Scan")])
+      },
+    })
+    const host = document.body.appendChild(document.createElement("div"))
+    const app = createApp(ScanForm)
+    app.mount(host)
+    unmount = () => {
+      app.unmount()
+      host.remove()
+    }
+    expect(action.data.value).toBeUndefined()
+    host.querySelector("form")!.requestSubmit()
+    await vi.waitFor(() => expect(action.data.value).toEqual({ id: 42, status: "queued" }))
+    expect(action.sent.value).toBe(true)
   })
 })
 

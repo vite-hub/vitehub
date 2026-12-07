@@ -9,7 +9,9 @@ const { member, organization, user } = authSqliteSchema
 /**
  * One row for each API key. The key itself is never stored: `key_hash` is its SHA-256 digest, and `start` is the first
  * characters after the prefix, so a person can tell keys apart. A key acts for the person who made it, in one team, and
- * only on the projects in `project_ids` when it has them. Deleting the person or the team deletes their keys.
+ * only on the projects in `project_ids` when it has them. An account-wide key, which the CLI device login makes, acts
+ * in any team of the person, chosen for each call, and `team_id` is its default. Deleting the person or the team deletes
+ * their keys.
  */
 export const consoleApiKeys = sqliteTable("console_api_keys", {
   id: text("id").primaryKey(),
@@ -19,6 +21,7 @@ export const consoleApiKeys = sqliteTable("console_api_keys", {
   start: text("start").notNull(),
   keyHash: text("key_hash").notNull(),
   projectIds: text("project_ids", { mode: "json" }).$type<string[]>(),
+  accountWide: integer("account_wide", { mode: "boolean" }).notNull().default(false),
   createdAt: integer("created_at").notNull(),
   expiresAt: integer("expires_at").notNull(),
   lastUsedAt: integer("last_used_at"),
@@ -71,6 +74,8 @@ export interface ConsoleApiKey {
   team: { id: string, name: string }
   /** The projects that the key may open, or `null` for every project of the team. */
   projectIds: string[] | null
+  /** `true` for a key that acts in every team of the person. Then `team` is its default team. */
+  accountWide: boolean
   createdAt: number
   expiresAt: number
   lastUsedAt: number | null
@@ -92,6 +97,8 @@ export interface CreateConsoleApiKeyInput {
   teamId: string
   name: string
   projectIds?: readonly string[] | null
+  /** Let the key act in every team of the person. `teamId` stays its default team. */
+  accountWide?: boolean
   days?: number
 }
 
@@ -115,6 +122,7 @@ export async function createConsoleApiKey(db: ConsoleDatabase, input: CreateCons
     start: key.slice(0, consoleApiKeyPrefix.length + 4),
     keyHash: await hashConsoleApiKey(key),
     projectIds,
+    accountWide: input.accountWide === true,
     createdAt: now,
     expiresAt: now + Math.min(Math.max(input.days ?? defaultApiKeyDays, 1), maxApiKeyDays) * day,
     lastUsedAt: null,
@@ -136,6 +144,7 @@ export async function listConsoleApiKeys(db: ConsoleDatabase, userId: string): P
     start: key.start,
     team: { id: key.teamId, name: String(teamName) },
     projectIds: key.projectIds ?? null,
+    accountWide: key.accountWide,
     createdAt: key.createdAt,
     expiresAt: key.expiresAt,
     lastUsedAt: key.lastUsedAt,
@@ -148,7 +157,10 @@ export async function revokeConsoleApiKey(db: ConsoleDatabase, userId: string, i
   return removed.length > 0
 }
 
-/** Who a valid key acts for: the person, their roles in the key's team now, and the projects that it may open. */
+/**
+ * Who a valid key acts for: the person, their roles in the key's team now, and the projects that it may open. `roles` is
+ * empty for an account-wide key whose person left the key's team: the key still acts in their other teams.
+ */
 export interface ConsoleApiKeyCaller {
   keyId: string
   user: { id: string, name: string, email: string }
@@ -156,6 +168,7 @@ export interface ConsoleApiKeyCaller {
   teamName: string
   roles: string[]
   projectIds: string[] | null
+  accountWide: boolean
   expiresAt: number
 }
 
@@ -167,25 +180,26 @@ export function consoleApiKeyOf(request: Request): string | undefined {
 
 /**
  * The caller of a key, or `undefined` when the key is unknown, revoked, expired, or the person is no longer a member of
- * the key's team. The roles come from the membership now, so a member who loses the admin role loses it for the key too.
+ * the key's team and the key is not account-wide. The roles come from the membership now, so a member who loses the admin role loses it for the key too.
  */
 export async function verifyConsoleApiKey(db: ConsoleDatabase, key: string, now = Date.now()): Promise<ConsoleApiKeyCaller | undefined> {
   if (!key.startsWith(consoleApiKeyPrefix)) return undefined
   const [found] = await db.select({ key: consoleApiKeys, role: member.role, name: user.name, email: user.email, teamName: organization.name }).from(consoleApiKeys)
-    .innerJoin(member, and(eq(member.organizationId, consoleApiKeys.teamId), eq(member.userId, consoleApiKeys.userId)))
+    .leftJoin(member, and(eq(member.organizationId, consoleApiKeys.teamId), eq(member.userId, consoleApiKeys.userId)))
     .innerJoin(organization, eq(organization.id, consoleApiKeys.teamId))
     .innerJoin(user, eq(user.id, consoleApiKeys.userId))
     .where(eq(consoleApiKeys.keyHash, await hashConsoleApiKey(key)))
     .limit(1)
-  if (!found || found.key.expiresAt <= now) return undefined
+  if (!found || found.key.expiresAt <= now || (found.role === null && !found.key.accountWide)) return undefined
   if (!found.key.lastUsedAt || now - found.key.lastUsedAt > 60_000) await db.update(consoleApiKeys).set({ lastUsedAt: now }).where(eq(consoleApiKeys.id, found.key.id))
   return {
     keyId: found.key.id,
     user: { id: found.key.userId, name: String(found.name), email: String(found.email) },
     teamId: found.key.teamId,
     teamName: String(found.teamName),
-    roles: String(found.role).split(",").map(role => role.trim()),
+    roles: found.role === null ? [] : String(found.role).split(",").map(role => role.trim()),
     projectIds: found.key.projectIds ?? null,
+    accountWide: found.key.accountWide,
     expiresAt: found.key.expiresAt,
   }
 }

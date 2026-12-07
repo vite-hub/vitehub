@@ -445,6 +445,9 @@ describe("Content Console actions", { timeout: 30_000 }, () => {
     await content.publish()
     await save("later", "Later")
 
+    expect(await actions.get({ collection: "posts", id: "later" }, editor)).toMatchObject({
+      draftSharePath: "/_vitehub/site?kind=preview&section=content&collection=posts&id=later",
+    })
     expect(await actions.resolve({ path: "/blog/hello" }, editor)).toEqual({ collection: "posts", id: "hello", state: "published" })
     await save("hello", "Hello again")
     expect(await actions.resolve({ path: "/blog/hello" }, editor)).toEqual({ collection: "posts", id: "hello", state: "changed" })
@@ -747,7 +750,7 @@ describe("Content Console section", () => {
 
   it("names the fix for scheduled publishes when no Schedule Definition calls publishDue()", async () => {
     const root = await temporaryRoot()
-    await writeFile(join(root, "content.ts"), `import { defineContent } from "vite-hub/content"\nimport cms from "vite-hub/cms"\nexport default defineContent({ extends: cms })\n`)
+    await writeFile(join(root, "content.ts"), `import { defineContent } from "vite-hub/content"\nexport default defineContent({ collections: {} })\n`)
     const schedule = async (name: string, source: string) => {
       const file = join(root, `${name}.ts`)
       await writeFile(file, source)
