@@ -10,6 +10,7 @@ import { normalizeQueueOptions } from "../config.ts"
 import { isQueueError, normalizePublicQueueIdentifier, unsupportedQueueOperation } from "../errors.ts"
 import { resolveVercelQueueRegion } from "../internal/vercel-region.ts"
 import { getCloudflareQueueBindingName } from "../integrations/cloudflare.ts"
+import { getNetlifyQueueEventName } from "../integrations/netlify.ts"
 import { getVercelQueueTopicName } from "../integrations/vercel.ts"
 
 import { namedQueueJobs } from "./jobs.ts"
@@ -21,7 +22,7 @@ import { toResultError } from "@vite-hub/runtime"
 import type { StandardSchemaV1 } from "@standard-schema/spec"
 import type { Result } from "@vite-hub/runtime"
 import type { QueueCapabilities } from "../internal/capabilities.ts"
-import type { CloudflareQueueClient, CloudflareQueueDriverOptions, LocalQueueDriverOptions, PostgresQueueDriverOptions, QueueClient, QueueDeferOptions, QueueDriver, QueueEnqueueOptions, QueueErrorCode, QueueHandle, QueueName, QueuePayload, QueueSendBatchItem, QueueSendBatchOptions, QueueSendResult, VercelQueueDriverOptions } from "../types.ts"
+import type { CloudflareQueueClient, CloudflareQueueDriverOptions, LocalQueueDriverOptions, NetlifyQueueDriverOptions, PostgresQueueDriverOptions, QueueClient, QueueDeferOptions, QueueDriver, QueueEnqueueOptions, QueueErrorCode, QueueHandle, QueueName, QueuePayload, QueueSendBatchItem, QueueSendBatchOptions, QueueSendResult, VercelQueueDriverOptions } from "../types.ts"
 import type { QueueRuntimeOptions, QueueRuntimeDriverOptions } from "../internal/runtime/types.ts"
 import { queueErrorDiagnostics } from "../error-diagnostics.ts"
 
@@ -58,6 +59,10 @@ function toDriverOptions(name: string, config: QueueRuntimeOptions): QueueRuntim
 
   if (config.driver === "postgres") {
     return { ...config, queue: name } satisfies PostgresQueueDriverOptions
+  }
+
+  if (config.driver === "netlify") {
+    return { ...config, event: getNetlifyQueueEventName(name) } satisfies NetlifyQueueDriverOptions
   }
 
   return {

@@ -65,6 +65,7 @@ it("rejects an extra options argument", () => {
 
 it("types Queue error codes", () => {
   expectTypeOf<QueueErrorCode>().toEqualTypeOf<
+    | "QUEUE_NETLIFY_SEND_REFUSED"
     | "QUEUE_OPERATION_UNSUPPORTED"
     | "QUEUE_PAYLOAD_INVALID"
     | "QUEUE_PROVIDER_FAILED"
@@ -75,7 +76,7 @@ it("types Queue error codes", () => {
     | "RUNTIME_DURATION_INVALID"
   >()
   expectTypeOf<CloudflareQueueErrorCode>().toEqualTypeOf<"QUEUE_OPERATION_UNSUPPORTED" | "QUEUE_PROVIDER_FAILED" | "QUEUE_UNSUPPORTED_OPTION" | "RUNTIME_DELAY_INVALID" | "RUNTIME_DURATION_INVALID">()
-  expectTypeOf<VercelQueueErrorCode>().toEqualTypeOf<Exclude<QueueErrorCode, "QUEUE_PAYLOAD_INVALID" | "QUEUE_TRANSACTION_DATABASE_MISMATCH">>()
+  expectTypeOf<VercelQueueErrorCode>().toEqualTypeOf<Exclude<QueueErrorCode, "QUEUE_NETLIFY_SEND_REFUSED" | "QUEUE_PAYLOAD_INVALID" | "QUEUE_TRANSACTION_DATABASE_MISMATCH">>()
 })
 
 it("types the codes of each method", () => {
@@ -100,7 +101,7 @@ it("narrows Queue results by the error element", async () => {
 
   const client = useQueue("welcome")
   expectTypeOf(client).not.toMatchTypeOf<PromiseLike<unknown>>()
-  expectTypeOf(client.driver).toEqualTypeOf<"cloudflare" | "local" | "postgres" | "vercel">()
+  expectTypeOf(client.driver).toEqualTypeOf<"cloudflare" | "local" | "netlify" | "postgres" | "vercel">()
 })
 
 const welcome = defineQueue<{ email: string }>({ run: ({ payload }) => payload.email })

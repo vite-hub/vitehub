@@ -7,6 +7,7 @@
     "cloudflare",
     "h3",
     "job-queue",
+    "netlify",
     "nuxt",
     "postgres",
     "queue",
@@ -61,6 +62,11 @@
       "import": "./dist/durability.js",
       "default": "./dist/durability.js"
     },
+    "./netlify": {
+      "types": "./dist/netlify.d.ts",
+      "import": "./dist/netlify.js",
+      "default": "./dist/netlify.js"
+    },
     "./runtime/hosted": {
       "types": "./dist/runtime/hosted.d.ts",
       "import": "./dist/runtime/hosted.js",
@@ -88,6 +94,7 @@
     "@standard-schema/spec": "catalog:runtime",
     "@valibot/to-json-schema": "catalog:runtime",
     "@vite-hub/runtime": "workspace:*",
+    "confbox": "^0.3.2",
     "defu": "catalog:unjs",
     "nostics": "catalog:runtime",
     "pathe": "catalog:unjs"

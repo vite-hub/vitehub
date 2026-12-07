@@ -60,6 +60,21 @@ const postgresReasons = {
 /** The postgres driver: jobs in a table of the Database. */
 export const postgresQueueCapabilities: QueueCapabilities = defineDriverCapabilities("postgres", { contentType: false, delay: { max: false }, idempotency: true, jobs: true, region: false, retention: false, transaction: true }, postgresReasons)
 
+const netlifyFlags = { contentType: false, delay: { max: "365d" }, idempotency: false, region: false, retention: false, transaction: false } as const
+const netlifyReasons = {
+  contentType: "Netlify Async Workloads sends payloads as JSON. `contentType` is a Cloudflare option.",
+  idempotency: "Netlify Async Workloads has no idempotency key, so each send makes a new event.",
+  region: "Netlify Async Workloads runs in the region of the site. `region` is a Vercel option.",
+  retention: "Netlify Async Workloads keeps an event until it runs or dies. `retention` is a Vercel option.",
+  transaction: `Netlify Async Workloads ${transactionReason}`,
+}
+
+/** Netlify Async Workloads. */
+export const netlifyQueueCapabilities: QueueCapabilities = defineDriverCapabilities("netlify", { ...netlifyFlags, jobs: false }, {
+  ...netlifyReasons,
+  jobs: "Netlify Async Workloads has no call that lists or reads the events of a workload. Read them in the Netlify UI.",
+})
+
 const vercelFlags = { contentType: false, delay: { max: "7d" }, idempotency: true, region: true, retention: true, transaction: false } as const
 const vercelReasons = {
   contentType: "Vercel Queues sends payloads as JSON. `contentType` is a Cloudflare option.",
@@ -77,11 +92,12 @@ const localPostgres = defineDriverCapabilities("local", { contentType: false, de
   transaction: `The local driver of \`vite dev\` and tests ${transactionReason}`,
 })
 
+const localNetlify = defineDriverCapabilities("netlify", { ...netlifyFlags, jobs: true }, netlifyReasons)
 const localCloudflare = defineDriverCapabilities("cloudflare", { ...cloudflareFlags, jobs: true }, cloudflareReasons)
 const localVercel = defineDriverCapabilities("vercel", { ...vercelFlags, jobs: true }, vercelReasons)
 
-const capabilities: Readonly<Record<QueueDriver, QueueCapabilities>> = { cloudflare: cloudflareQueueCapabilities, local: localQueueCapabilities, postgres: postgresQueueCapabilities, vercel: vercelQueueCapabilities }
-const localCapabilities: Readonly<Record<QueueDriver, QueueCapabilities>> = { cloudflare: localCloudflare, local: localQueueCapabilities, postgres: localPostgres, vercel: localVercel }
+const capabilities: Readonly<Record<QueueDriver, QueueCapabilities>> = { cloudflare: cloudflareQueueCapabilities, local: localQueueCapabilities, netlify: netlifyQueueCapabilities, postgres: postgresQueueCapabilities, vercel: vercelQueueCapabilities }
+const localCapabilities: Readonly<Record<QueueDriver, QueueCapabilities>> = { cloudflare: localCloudflare, local: localQueueCapabilities, netlify: localNetlify, postgres: localPostgres, vercel: localVercel }
 
 /**
  * The capabilities of the jobs that follow the rules of `rules`. `local` is `true` when the local driver or test mode

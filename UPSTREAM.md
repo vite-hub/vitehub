@@ -39,6 +39,12 @@ The upstream issue or pull request is still open.
 | --- | --- | --- | --- |
 | `packages/blob/src/drivers/netlify-blobs.ts` | `createListPageFetcher` | [primitives#859](https://github.com/netlify/primitives/issues/859) | `store.list()` returns `size` and `last_modified`. Then the driver does not need to read the list endpoint and fetch metadata for each key. |
 
+### netlify/async-workloads
+
+| File | Symbol | Upstream | Remove when |
+| --- | --- | --- | --- |
+| `packages/queue/src/vite.ts` | `queueNetlifyModule` (the Node 24 message) | Not reported. `@netlify/async-workloads` 0.0.106 has no public tracker. | The Async Workloads build step finds workloads on Node 24. It reads `Dirent.path`, which Node 24 removed, so it finds no file. |
+
 ### vercel/vercel
 
 | File | Symbol | Upstream | Remove when |

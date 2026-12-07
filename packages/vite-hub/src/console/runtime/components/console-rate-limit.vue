@@ -157,6 +157,7 @@ onBeforeUnmount(() => request?.abort());
       </div>
       <p v-else class="text-[13px] text-muted">{{ peeked.status === "unused" ? "No counter" : peeked.status === "unsupported" ? "Counter not readable" : "Counter unknown" }}: {{ peeked.reason }}</p>
       <p v-if="peeked.status === 'known' && peeked.scope === 'process'" class="text-xs text-muted">The counter exists only in this server process.</p>
+      <p v-else-if="peeked.status === 'known' && peeked.scope === 'global'" class="text-xs text-muted">One atomic counter that every server process shares.</p>
       <p class="text-xs text-dimmed">Provider: {{ peeked.provider }}</p>
     </div>
 
