@@ -118,6 +118,7 @@ export function createVercelRuntime(options: VercelSandboxOptions = {}): Sandbox
   const credentials = Object.entries(options.credentials ?? {});
   if (credentials.length && options.networkPolicy === "deny-all")
     throw sandboxErrorDiagnostics.SANDBOX_NETWORK_POLICY_INVALID({ problem: "Credentials need a network. Set networkPolicy to \"allow-all\" or { allow: [...] }." });
+  checkCredentialHosts(credentials, options.networkPolicy);
   const vcpus = vercelVcpus(options.cpu, options.memory);
   const executionAuthority = { ...vercelExecutionAuthority(options.networkPolicy), ...(credentials.length ? { credentials: "provisioned" as const } : {}) };
   return markBuiltInSandboxRuntime({
@@ -175,11 +176,11 @@ type VercelNetworkRule = {
   transform: { headers: Record<string, string> }[];
 };
 
-function credentialRules(placeholder: string, value: string): VercelNetworkRule[] {
+function credentialRules(domain: string, placeholder: string, value: string): VercelNetworkRule[] {
   const forms: [string, string][] = [["authorization", "Bearer "], ["authorization", "token "], ["authorization", ""], ["x-api-key", ""]];
   return forms.map(([header, prefix]) => ({
     match: { headers: [{ key: { exact: header }, value: { exact: `${prefix}${placeholder}` } }] },
-    transform: [{ headers: { [header]: `${prefix}${value}` } }],
+    transform: [{ headers: { [header]: `${prefix}${value}`, Host: domain } }],
   }));
 }
 
@@ -188,7 +189,28 @@ function credentialHost(host: string, name: string): string {
   const [domain, port] = normalized.split(":");
   if (!domain || (port !== undefined && port !== "443"))
     throw sandboxErrorDiagnostics.SANDBOX_NETWORK_POLICY_INVALID({ problem: `Vercel credential ${name} host ${JSON.stringify(host)} must be a host name on port 443.` });
+  if (domain.includes("*"))
+    throw sandboxErrorDiagnostics.SANDBOX_NETWORK_POLICY_INVALID({ problem: `Vercel credential ${name} host ${JSON.stringify(host)} has a wildcard. Vercel binds a credential to one HTTP Host, so list each host by its exact name.` });
   return domain;
+}
+
+function hostPattern(pattern: string): RegExp {
+  if (pattern === "*") return /^.+$/;
+  const labels = pattern.toLowerCase().split(".").map((label, index) => label === "*" ? (index === 0 ? "(?:[^.]+\\.)*[^.]+" : "[^.]+") : label.replace(/[.*+?^${}()|[\]\\-]/g, "\\$&"));
+  return new RegExp(`^${labels.join("\\.")}$`);
+}
+
+function checkCredentialHosts(credentials: readonly [string, SandboxCredential][], networkPolicy: VercelSandboxNetworkPolicy | undefined): void {
+  const listed = typeof networkPolicy === "object" && networkPolicy.allow && !Array.isArray(networkPolicy.allow) ? Object.entries(networkPolicy.allow) : [];
+  const ruled = listed.filter(([, rules]) => rules.length > 0);
+  for (const [name, credential] of credentials) {
+    for (const host of credential.hosts) {
+      const domain = credentialHost(host, name);
+      const rule = ruled.find(([pattern]) => hostPattern(pattern).test(domain));
+      if (rule)
+        throw sandboxErrorDiagnostics.SANDBOX_NETWORK_POLICY_INVALID({ problem: `Vercel credential ${name} host ${JSON.stringify(host)} also has networkPolicy rules under ${JSON.stringify(rule[0])}. Vercel runs only the first rule that matches, so the credential would change what those rules do. Remove the credential or the rules for this host.` });
+    }
+  }
 }
 
 async function brokerCredentials(
@@ -214,7 +236,7 @@ async function brokerCredentials(
     env[name] = placeholder;
     for (const host of credential.hosts) {
       const domain = credentialHost(host, name);
-      allow[domain] = [...credentialRules(placeholder, value), ...(Object.hasOwn(allow, domain) ? allow[domain]! : [])];
+      allow[domain] = [...credentialRules(domain, placeholder, value), ...(Object.hasOwn(allow, domain) ? allow[domain]! : [])];
     }
   }
   return { allow, ...(subnets ? { subnets } : {}) };
