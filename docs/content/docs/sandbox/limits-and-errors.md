@@ -85,7 +85,7 @@ The runtime cannot send the requested process signal. On Crabbox, pass `SIGTERM`
 
 `run()` returns an error when Cloudflare cannot remove the run's files from a Sandbox that stays open, even when the handler succeeds. The files can then stay in a shared Sandbox. When ViteHub closes the Sandbox after the run, closing removes the files. A failed session cleanup also returns an error.
 
-If execution and cleanup both fail, `error.code` and `error.message` are those of the first failure, and `error.cause` is an `AggregateError` with both failures and their provider details. Timeouts keep `SANDBOX_TASK_TIMEOUT` in `error.code` and status 504.
+If execution and cleanup both fail, `error.code` and `error.details.message` are those of the first failure, and `error.cause` is an `AggregateError` with both failures and their provider details. Timeouts keep `SANDBOX_TASK_TIMEOUT` in `error.code` and status 504.
 
 ## Error responses
 
@@ -93,7 +93,7 @@ A failed `run()` returns the code of the failure as `error.code`, such as `SANDB
 
 When the failure has a named code, such as `SANDBOX_TASK_VERCEL_CREDENTIALS_MISSING` or `SANDBOX_TASK_VERCEL_TIMEOUT_LIMIT`, `error.fix` is the fix of that code. Other failures tell you to read `error.details` and `error.cause`.
 
-`return toResponse(error)` sends only `code`, `why`, and `fix`, with that status. `why` is the message of the failure. For a handler error it is the message that the handler threw, so do not throw secrets from a handler. `error.details` and `error.cause` have every detail, such as `stack`, `stdout`, `stderr`, and `exitCode`. These fields can hold source paths, environment values, or user data from the Sandbox process. Log them on the server. Do not send them to the client.
+`return toResponse(error)` sends only `code`, `why`, and `fix`, with that status. For a handler or provider failure, `why` and `error.message` give the same fixed public explanation. The original message is in `error.details.message`. Use `error.details` and `error.cause` only in server logs: they can contain source paths, command output, environment values, or user data.
 
 ## Cloudflare retries
 

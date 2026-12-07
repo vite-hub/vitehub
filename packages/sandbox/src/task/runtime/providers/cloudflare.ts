@@ -41,7 +41,7 @@ export async function resolveCloudflareTaskSandbox(options: SandboxTaskOptions) 
         networkPolicy: options.provider.networkPolicy,
         sandboxId: options.provider.sandboxId,
         cloudflare: {
-          sleepAfter: `${parseDuration(options.provider.sleepAfter ?? '5m', 'sleepAfter')}ms`,
+          sleepAfter: `${parseDuration(options.provider.sleepAfter ?? '5m', 'sleepAfter', undefined, 's')}ms`,
           keepAlive: options.provider.keepAlive,
           normalizeId: options.provider.normalizeId,
         },

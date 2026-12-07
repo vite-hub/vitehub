@@ -4,13 +4,14 @@ import { unknownExecutionAuthority } from "@vite-hub/runtime"
 import { toResponse } from "@vite-hub/runtime/internal/response"
 import type { SandboxExecOptions, SandboxSession } from "@vite-hub/sandbox"
 
-const providerMocks = vi.hoisted(() => ({ open: vi.fn() }))
+const providerMocks = vi.hoisted(() => ({ check: vi.fn(), open: vi.fn() }))
 
 vi.mock("#vitehub-sandbox-task-provider-loader", () => ({
   loadSandboxTaskRuntimeProvider: async () => ({
     resolveTaskSandbox: async ({ provider }: { provider: { driver: "cloudflare" | "vercel", keepAlive?: boolean, sandboxId?: string } }) => ({
       provider: provider.driver,
       sandboxId: provider.sandboxId,
+      check: providerMocks.check,
       resolveSandbox: async () => ({
         plan: { executionAuthority: unknownExecutionAuthority },
         open: providerMocks.open,
@@ -72,6 +73,7 @@ function providerError() {
 }
 
 beforeEach(() => {
+  providerMocks.check.mockReset()
   providerMocks.open.mockReset()
   setSandboxTaskRuntimeConfig({ driver: "cloudflare", sandboxId: "shared-errors" })
   setSandboxTaskRuntimeRegistry({ example: {
@@ -97,6 +99,23 @@ async function failedRun(payload?: unknown) {
 }
 
 describe("Sandbox Task error preservation", () => {
+  it("keeps provider diagnostics out of check responses and JSON", async () => {
+    const original = new Error("Cannot access /private/sandbox: private stderr")
+    providerMocks.check.mockRejectedValueOnce(original)
+
+    const [error] = await useSandboxTask("example").check()
+    const response = toResponse(error)
+    expect(response.status).toBe(500)
+    expect(await response.json()).toEqual({
+      code: "SANDBOX_TASK_RUNTIME_ERROR",
+      why: "The Sandbox Task operation failed.",
+      fix: error?.fix,
+    })
+    expect(JSON.stringify(error)).not.toContain("private")
+    expect(error?.details?.message).toBe(original.message)
+    expect(error?.cause).toBe(original)
+  })
+
   it("defaults to HTTP 500 for an unknown task in an enabled registry", async () => {
     const [error, data] = await useSandboxTask("unknown").run()
 
@@ -225,7 +244,7 @@ describe("Sandbox Task error preservation", () => {
     const error = (await runner.run())[0]!
 
     expect(error.cause).toBe(result)
-    expect(error.details).toEqual({ provider: "cloudflare", operation: "cleanup", exitCode: 1 })
+    expect(error.details).toMatchObject({ provider: "cloudflare", operation: "cleanup", exitCode: 1 })
   })
 
   it("preserves the execution failure when cleanup succeeds", async () => {
@@ -266,8 +285,7 @@ describe("Sandbox Task error preservation", () => {
     expect(status).toBe(500)
     expect(error).toMatchObject({
       code: "SANDBOX_TASK_HANDLER_ERROR",
-      message: "Handler failed.",
-      details: { provider: "cloudflare" },
+      details: { message: "Handler failed.", provider: "cloudflare" },
     })
     expect(body).not.toMatch(/private|TEST_PROVIDER_FAILURE|example\.test/)
     expect(execute).toHaveBeenCalledOnce()
@@ -282,14 +300,14 @@ describe("Sandbox Task error preservation", () => {
     const runner = useSandboxTask("example")
     const error = (await runner.run())[0]!
 
-    expect(error).toMatchObject({ code: "SANDBOX_TASK_HANDLER_ERROR", message: "Handler failed." })
+    expect(error).toMatchObject({ code: "SANDBOX_TASK_HANDLER_ERROR", details: { message: "Handler failed." } })
     expect(error.cause).toBeInstanceOf(AggregateError)
     expect((error.cause as AggregateError).errors[0]).toMatchObject({ code: "SANDBOX_TASK_HANDLER_ERROR" })
     expect((error.cause as AggregateError).errors[1]).toBe(cleanupError)
 
     const failed = await failedRun()
     expect(failed.status).toBe(500)
-    expect(failed.error).toMatchObject({ code: "SANDBOX_TASK_HANDLER_ERROR", message: "Handler failed." })
+    expect(failed.error).toMatchObject({ code: "SANDBOX_TASK_HANDLER_ERROR", details: { message: "Handler failed." } })
     expect(failed.body).not.toMatch(/private|TEST_PROVIDER_FAILURE|example\.test/)
   })
 
@@ -380,16 +398,16 @@ describe("Sandbox Task handler errors", () => {
     const { error, status, body } = await failedRun()
 
     expect(status).toBe(500)
-    expect(JSON.parse(body)).toEqual({ code: "SANDBOX_TASK_HANDLER_ERROR", why: "boom", fix: error.fix })
-    expect(body).not.toMatch(/private|crash\.ts/)
+    expect(JSON.parse(body)).toEqual({ code: "SANDBOX_TASK_HANDLER_ERROR", why: "The Sandbox Task handler failed.", fix: error.fix })
+    expect(body).not.toMatch(/boom|private|crash\.ts/)
   })
 
-  it("keeps the full details on the error cause", async () => {
+  it("keeps the original message and process output in server-only details", async () => {
     failingHandler()
 
     const { error } = await failedRun()
 
-    expect(error).toMatchObject({ message: "boom", details: { stack, stderr, stdout: "private stdout", exitCode: 1 } })
+    expect(error).toMatchObject({ details: { message: "boom", stack, stderr, stdout: "private stdout", exitCode: 1 } })
   })
 })
 

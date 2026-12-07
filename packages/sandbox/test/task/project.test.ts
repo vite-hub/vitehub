@@ -192,13 +192,13 @@ describe("resolveSandboxTaskProject", () => {
     const entry = join(root, "index.ts")
     await writeFile(join(root, "package.json"), JSON.stringify({
       private: true,
-      vitehub: { sandboxTask: { timeout: "1m" } },
+      vitehub: { sandboxTask: { timeout: "60.0005s" } },
     }))
     await writeFile(entry, "export default null")
 
     const project = await resolveSandboxTaskProject(entry, root, { readSandboxTaskOptions: true })
 
-    expect(project.options).toEqual({ timeout: "1m" })
+    expect(project.options).toEqual({ timeout: "60.0005s" })
   })
 
   it("requires canonical package entrypoints to declare ESM semantics", async () => {

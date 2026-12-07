@@ -1,7 +1,7 @@
 import { getActiveCloudflareEnv } from '@vite-hub/internal/runtime/cloudflare-env'
 import { createProviderDetector, isCloudflare, isVercel } from '../internal/shared/provider-detection'
 import { sandboxTaskError } from '../sandbox-task/errors'
-import { parseDuration } from '@vite-hub/runtime/duration'
+import { readSandboxTaskTimeout } from '../timeout.ts'
 import { assertSandboxTaskTransferOptions } from '../transfer-options'
 
 import type {
@@ -10,18 +10,9 @@ import type {
   SandboxTaskDefinitionDriverOptions,
 } from '../module-types'
 import type { SandboxTaskDriver } from '../module-types'
-import type { Duration } from '@vite-hub/runtime/duration'
 import { sandboxTaskErrorDiagnostics } from "../error-diagnostics.ts"
 
 const allowedDefinitionKeys = new Set(['timeout', 'env', 'transfer'])
-const maxTimeout = 2_147_483_647
-
-export function readSandboxTaskTimeout(timeout: Duration): number {
-  const milliseconds = parseDuration(timeout, 'timeout')
-  if (milliseconds <= 0 || milliseconds > maxTimeout)
-    throw sandboxTaskErrorDiagnostics.SANDBOX_TASK_R0070({ message: `[vitehub] Sandbox Task timeout must be longer than 0 and no longer than ${maxTimeout} milliseconds.` })
-  return milliseconds
-}
 
 /** The timeout of a Sandbox Task run that sets no `timeout`, on every provider. */
 export const DEFAULT_SANDBOX_TASK_TIMEOUT_MS = 300_000

@@ -6,6 +6,16 @@ import type { SandboxTaskError } from '../module-types'
 
 const readFix = 'Read `error.details` and `error.cause` for the provider message and the process output.'
 
+function publicWhy(code: SandboxTaskError['code']): string {
+  switch (code) {
+    case 'SANDBOX_TASK_HANDLER_ERROR': return 'The Sandbox Task handler failed.'
+    case 'SANDBOX_TASK_TIMEOUT': return 'The Sandbox Task timed out.'
+    case 'SANDBOX_TASK_PREPARATION_TIMEOUT': return 'Sandbox Task preparation timed out.'
+    case 'SANDBOX_TASK_R0053': return 'The Sandbox Task was not found.'
+    default: return 'The Sandbox Task operation failed.'
+  }
+}
+
 function statusFor(error: ViteHubError<`SANDBOX_TASK_${string}`>) {
   const status = error.details?.httpStatus
   if (Number.isInteger(status) && Number(status) >= 400 && Number(status) <= 599)
@@ -32,11 +42,11 @@ function catalogEntryOf(error: ViteHubError<`SANDBOX_TASK_${string}`>) {
 
 /**
  * The error that `useSandboxTask(name).run()` returns. `code` is the real code of the failure. `toResponse(error)`
- * sends only `code`, `why`, and `fix`, so the process output in `details` and `cause` stays on the server.
+ * sends only `code`, the public `why`, and `fix`. The original message stays in `details` on the server.
  */
 export function toSandboxTaskResultError(error: ViteHubError<`SANDBOX_TASK_${string}`>): SandboxTaskError {
   const entry = catalogEntryOf(error)
-  const result = toResultError(new Diagnostic({ code: error.code, why: error.message, fix: entry?.fix ?? readFix, docs: entry?.docs, cause: error.cause }))
+  const result = toResultError(new Diagnostic({ code: error.code, why: publicWhy(error.code), fix: entry?.fix ?? readFix, docs: entry?.docs, cause: error.cause }))
   result.stack = error.stack
-  return Object.assign(result, { status: statusFor(error), details: error.details })
+  return Object.assign(result, { status: statusFor(error), details: { ...error.details, message: error.message } })
 }

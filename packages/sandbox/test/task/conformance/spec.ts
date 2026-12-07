@@ -21,7 +21,7 @@ const registry = {
   echo: task("export default { run: async payload => ({ payload, mode: process.env.TASK_MODE }) }", { env: { TASK_MODE: "conformance" } }),
   fails: task("export default { run: async () => { throw new Error(\"boom\") } }"),
   hangs: task("export default { run: () => new Promise(resolve => setTimeout(resolve, 3_000)) }", { timeout: "1s" }),
-  fast: task("export default { run: async () => \"ok\" }", { timeout: "30s" }),
+  fast: task("export default { run: async () => \"ok\" }", { timeout: "30.0005s" }),
   numberTimeout: task("export default { run: async () => \"ok\" }", bareNumberTimeout()),
 }
 
@@ -60,11 +60,11 @@ export function defineSandboxTaskConformance(host: SandboxTaskConformanceHost): 
     it("returns the failure of run as SANDBOX_TASK_HANDLER_ERROR", async () => {
       const [error, data] = await within(async () => await useSandboxTask("fails").run())
       expect(data).toBeUndefined()
-      expect(error).toMatchObject({ code: "SANDBOX_TASK_HANDLER_ERROR", why: "boom", status: 500 })
+      expect(error).toMatchObject({ code: "SANDBOX_TASK_HANDLER_ERROR", details: { message: "boom" }, status: 500 })
       expect(error?.fix).toEqual(expect.any(String))
       const response = toResponse(error)
       expect(response.status).toBe(500)
-      expect(await response.json()).toEqual({ code: "SANDBOX_TASK_HANDLER_ERROR", why: "boom", fix: error?.fix })
+      expect(await response.json()).toEqual({ code: "SANDBOX_TASK_HANDLER_ERROR", why: "The Sandbox Task handler failed.", fix: error?.fix })
     })
 
     it("returns SANDBOX_TASK_TIMEOUT with status 504 when run outlives the timeout", async () => {
@@ -77,7 +77,7 @@ export function defineSandboxTaskConformance(host: SandboxTaskConformanceHost): 
       expect(error?.code).toBe("RUNTIME_DURATION_INVALID")
     })
 
-    it("accepts a Duration timeout that is long enough", async () => {
+    it("runs with a Duration timeout that includes fractional milliseconds", async () => {
       expect(await within(async () => await useSandboxTask("fast").run())).toEqual([undefined, "ok"])
     })
 

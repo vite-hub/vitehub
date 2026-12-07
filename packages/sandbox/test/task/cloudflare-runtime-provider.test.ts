@@ -9,6 +9,7 @@ vi.mock("../../src/internal/cloudflare.ts", () => ({ resolveCloudflareSandbox })
 import { runWithActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
 
 import { resolveCloudflareTaskSandbox } from "../../src/task/runtime/providers/cloudflare.ts"
+import type { CloudflareSandboxTaskDefinitionDriverOptions } from "../../src/task/module-types.ts"
 
 const namespace = {
   get: vi.fn(),
@@ -45,6 +46,18 @@ describe("Cloudflare Sandbox runtime provider", () => {
       }),
       ["node", "npm"],
     )
+  })
+
+  it("suggests the same idle time in seconds for a legacy number", async () => {
+    const provider = await runWithActiveCloudflareEnv({ SANDBOX: namespace }, () => resolveCloudflareTaskSandbox({
+      local: {},
+      provider: { driver: "cloudflare", sleepAfter: 30 } as unknown as CloudflareSandboxTaskDefinitionDriverOptions,
+    }))
+
+    await expect(provider.resolveSandbox(["node"])).rejects.toMatchObject({
+      code: "RUNTIME_DURATION_INVALID",
+      fix: expect.stringContaining('"30s"'),
+    })
   })
 
   it("passes networkPolicy to the Cloudflare runtime", async () => {

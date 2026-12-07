@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto'
 import { glob, readFile, realpath, stat } from 'node:fs/promises'
 import { dirname, relative, resolve } from 'node:path'
 import picomatch from 'picomatch'
-import { parseDuration, type Duration } from '@vite-hub/runtime/duration'
+import type { Duration } from '@vite-hub/runtime/duration'
+import { readSandboxTaskTimeout } from './timeout.ts'
 import type { SandboxTaskProjectOptions } from './module-types'
 import { sandboxTaskErrorDiagnostics } from "./error-diagnostics.ts"
 import { isRecord as isPlainObject } from "@vite-hub/internal/object"
@@ -44,8 +45,6 @@ type PackageManifest = {
   pnpm?: unknown
   vitehub?: unknown
 }
-
-const maxTimeout = 2_147_483_647
 
 const lockfiles: Array<{ file: string, manager: SandboxTaskPackageManager }> = [
   { file: 'pnpm-lock.yaml', manager: 'pnpm' },
@@ -139,13 +138,9 @@ function parseSandboxTaskProjectOptions(manifest: PackageManifest, path: string)
   }
 
   const { transfer } = sandbox
-  // SAFETY: A bad value is rejected by parseDuration, which accepts every Duration form.
+  // SAFETY: The timeout reader below rejects invalid values before they can be returned.
   const timeout = sandbox.timeout as Duration | undefined
-  if (timeout !== undefined) {
-    const milliseconds = parseDuration(timeout, 'vitehub.sandboxTask.timeout')
-    if (milliseconds <= 0 || milliseconds > maxTimeout)
-      throw sandboxTaskErrorDiagnostics.SANDBOX_TASK_R0060({ message: `[vitehub] Sandbox package manifest "vitehub.sandboxTask.timeout" must be longer than 0 and no longer than ${maxTimeout} milliseconds.` })
-  }
+  if (timeout !== undefined) readSandboxTaskTimeout(timeout, 'vitehub.sandboxTask.timeout')
 
   assertSandboxTaskTransferOptions(transfer)
   if (timeout === undefined && transfer === undefined)

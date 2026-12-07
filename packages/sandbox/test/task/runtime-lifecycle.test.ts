@@ -142,7 +142,7 @@ describe("Sandbox runtime lifecycle", () => {
 
     const result = await useSandboxTask("example").run()
 
-    expect(result[0]).toMatchObject({ message: "destroy failed" })
+    expect(result[0]).toMatchObject({ details: { message: "destroy failed" } })
     expect(runtimeMocks.close).toHaveBeenCalledOnce()
   })
 
@@ -199,7 +199,7 @@ describe("Sandbox runtime lifecycle", () => {
 
     expect(result[0]).toMatchObject({
       code: "SANDBOX_TASK_TRANSFER_INVALID",
-      message: expect.stringContaining(why),
+      details: { message: expect.stringContaining(why) },
     })
     expect(runtimeMocks.resolveTaskSandbox).not.toHaveBeenCalled()
     expect(runtimeMocks.executeSandboxTaskDefinition).not.toHaveBeenCalled()
@@ -447,7 +447,7 @@ describe("Sandbox runtime lifecycle", () => {
 
     const result = await useSandboxTask("example").run()
 
-    expect(result[0]).toMatchObject({ message: expect.stringContaining("exec timed out after 180000ms") })
+    expect(result[0]).toMatchObject({ details: { message: expect.stringContaining("exec timed out after 180000ms") } })
     expect(runtimeMocks.executeSandboxTaskDefinition).toHaveBeenCalledOnce()
     expect(runtimeMocks.sleep).not.toHaveBeenCalled()
   })
@@ -461,7 +461,7 @@ describe("Sandbox runtime lifecycle", () => {
 
     const result = await useSandboxTask("example").run()
 
-    expect(result[0]).toMatchObject({ message: expect.stringContaining("Network connection lost.") })
+    expect(result[0]).toMatchObject({ details: { message: expect.stringContaining("Network connection lost.") } })
     expect(runtimeMocks.open).toHaveBeenCalledOnce()
     expect(runtimeMocks.executeSandboxTaskDefinition).toHaveBeenCalledOnce()
     expect(runtimeMocks.sleep).not.toHaveBeenCalled()

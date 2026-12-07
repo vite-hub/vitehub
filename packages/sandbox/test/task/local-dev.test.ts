@@ -1,12 +1,13 @@
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join, resolve } from "node:path"
+import { delimiter, join, resolve } from "node:path"
 
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { createServer, createServerModuleRunner } from "vite"
 
 import { hubSandboxTask } from "../../src/task/vite.ts"
 import { resolveContainerTaskSandbox } from "../../src/task/runtime/providers/container.ts"
+import { fakeDocker } from "../conformance/fake-docker.ts"
 
 import type { SandboxTaskConfig } from "../../src/task/module-types.ts"
 
@@ -70,7 +71,11 @@ async function startDevApp(config: SandboxTaskConfig) {
 }
 
 describe("Sandbox Tasks in vite dev", () => {
-  it.each(["cloudflare", "vercel", "container"] as const)("runs a %s Sandbox Task in a Docker container by default", async (driver) => {
+  it.skipIf(process.platform === "win32").each(["cloudflare", "vercel", "container"] as const)("uses a Docker container for a %s Sandbox Task by default", async (driver) => {
+    const bin = await mkdtemp(join(tmpdir(), "vitehub-docker-"))
+    roots.push(bin)
+    await writeFile(join(bin, "docker"), fakeDocker(bin), { mode: 0o755 })
+    vi.stubEnv("PATH", `${bin}${delimiter}${process.env.PATH ?? ""}`)
     const app = await startDevApp({ driver, networkPolicy: "allow-all" })
     try {
       const [checkError, checked] = await app.task.useSandboxTask("release-notes").check()
@@ -109,7 +114,7 @@ describe("Sandbox Tasks in vite dev", () => {
       expect(error).toMatchObject({
         status: 500,
         code: "SANDBOX_TASK_DOCKER_UNAVAILABLE",
-        message: expect.stringContaining("the docker command is not installed or not on PATH."),
+        details: { message: expect.stringContaining("the docker command is not installed or not on PATH.") },
         cause: { code: "SANDBOX_TASK_DOCKER_UNAVAILABLE", fix: expect.stringContaining("Start Docker Engine") },
       })
     }
