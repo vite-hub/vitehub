@@ -4,7 +4,8 @@ import { describe, expectTypeOf, it } from "vitest"
 
 import type { Result } from "@vite-hub/runtime"
 
-import { kv, type KVCapabilities, type KVClearOptions, type KVErrorCode, type KVExpiry, type KVGetAndDeleteErrorCode, type KVGetErrorCode, type KVSchema, type KVWriteOptions, type KVLockAcquisition, type KVLockErrorCode, type KVLockRunResult, type KVStorage, type ReadonlyKVStorage, type KVListOptions, type KVListPage, type KVOptions, type KVSetOptions, type KVStoreConfig, type ResolvedKVModuleOptions } from "../src/index.ts"
+import { kv, type KVCapabilities, type KVClearOptions, type KVErrorCode, type KVExpiry, type KVGetAndDeleteErrorCode, type KVGetErrorCode, type KVSchema, type KVWriteOptions, type KVLockAcquisition, type KVLockErrorCode, type KVLockRunResult, type KVStorage, type ReadonlyKVStorage, type KVListOptions, type KVListPage, type KVSetOptions } from "../src/index.ts"
+import type { KVOptions, KVStoreConfig, ResolvedKVModuleOptions } from "../src/config.ts"
 import { hubKV } from "../src/vite.ts"
 
 const settingsSchema: KVSchema<{ theme: string }> = {

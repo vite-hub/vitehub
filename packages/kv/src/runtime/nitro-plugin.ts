@@ -1,7 +1,7 @@
 import { logFailure } from "@vite-hub/internal/runtime/request-log"
 import { disposeKVStores, getKVStoreDriver } from "@vite-hub/kv"
 
-import { kvInferredStoreNotice } from "../config.ts"
+import { kvInferredStoreNotice } from "../store-options.ts"
 
 interface NitroAppLike {
   hooks: { hook(name: "close", callback: () => Promise<void>): unknown }

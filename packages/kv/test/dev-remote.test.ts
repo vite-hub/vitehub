@@ -7,7 +7,7 @@ import { runWithActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflar
 import { createServer } from "vite"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { normalizeKVOptions } from "../src/config.ts"
+import { normalizeKVOptions } from "../src/store-options.ts"
 import { disposeKVStores, kv } from "../src/index.ts"
 import { hubKV } from "../src/vite.ts"
 

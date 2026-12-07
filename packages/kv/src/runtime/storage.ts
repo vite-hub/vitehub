@@ -7,7 +7,7 @@ import { getActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-en
 import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
 
 import { fsLiteCapabilities } from "../capabilities.ts"
-import { normalizeKVOptions } from "../config.ts"
+import { normalizeKVOptions } from "../store-options.ts"
 import { kvDriverCapabilities } from "../driver-capabilities.ts"
 import { kvClearOptionsError, kvExpiryOf, kvIncrementOptions, kvInvalidKeyError, kvKeyLimitCodes, kvListLimitInvalid, kvListPage, kvReadValue, kvReadValues, kvResult, kvSetCodes, kvWriteOptions, listKVKeys } from "../errors.ts"
 import type { Result } from "@vite-hub/runtime"

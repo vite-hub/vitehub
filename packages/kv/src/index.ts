@@ -1,11 +1,6 @@
 export { disposeKVStores, getKVStoreDriver, kv } from "./runtime/storage.ts"
 export type { KVCapabilities } from "./capabilities.ts"
 export type {
-  CloudflareKVStoreConfig,
-  DatabaseKVStoreConfig,
-  DenoKVStoreConfig,
-  FsLiteKVStoreConfig,
-  InferredKVStoreConfig,
   KVClearOptions,
   KVDriver,
   KVEntry,
@@ -28,21 +23,8 @@ export type {
   KVLockErrorCode,
   KVLockOptions,
   KVLockRunResult,
-  KVOptions,
   KVOperation,
   KVSetOptions,
   KVStorage,
-  KVStoreConfig,
-  KVStoreOptions,
-  RedisKVStoreConfig,
-  ResolvedCloudflareKVStoreConfig,
-  ResolvedDatabaseKVStoreConfig,
-  ResolvedDenoKVStoreConfig,
-  ResolvedFsLiteKVStoreConfig,
-  ResolvedKVModuleOptions,
-  ResolvedKVStoreConfig,
-  ResolvedRedisKVStoreConfig,
-  ResolvedUpstashKVStoreConfig,
   ReadonlyKVStorage,
-  UpstashKVStoreConfig,
 } from "./types.ts"

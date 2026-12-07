@@ -91,11 +91,11 @@ The `cursor` of `kv.list()` expired, is in use, belongs to another store, or is 
 
 ### KV_INVALID_TTL
 
-The `ttl` of `kv.increment(key, ttl)`, `kv.set()`, `kv.setMany()`, `kv.setIfAbsent()`, and `kv.lock()` must be a positive duration, such as `'1h'`, or a positive number of seconds. Upstash rounds up to whole seconds.
+The `ttl` of `kv.increment(key, { ttl })`, `kv.set()`, `kv.setMany()`, `kv.setIfAbsent()`, and `kv.lock()` must be a positive duration string, such as `'1h'` or `'90s'`. A number returns this error. Upstash rounds up to whole seconds.
 
 ### KV_INVALID_WAIT
 
-`kv.lock()`'s `wait` needs zero or positive seconds. Omit it to return `{ acquired: false }` at once when another runner holds the lock.
+`kv.lock()`'s `wait` needs a duration string, such as `'5s'`. Omit it to return `{ acquired: false }` at once when another runner holds the lock.
 
 ### KV_KEY_TOO_LONG
 
@@ -109,14 +109,17 @@ The provider failed. `error.why` names the operation and the store. `error.cause
 
 The driver of the store cannot run the method. `error.data` has the `driver`, the `operation`, and the `reason`. Read `kv.capabilities` (or `kv.store(name).capabilities`) before you call the method:
 
-| Driver | `setIfAbsent` | `increment` | `getAndDelete` | `deleteIfEquals` | `lock` |
-| --- | --- | --- | --- | --- | --- |
-| `redis`, `database`, `upstash` | Yes | Yes | Yes | Yes | Yes |
-| `fs-lite` | One host | One host | One host | One host | One host |
-| `deno-kv` | Yes | No | Yes | Yes | Yes |
-| `cloudflare` | No | No | No | No | No |
+| Capability | Cloudflare | Database | Deno KV | fs-lite | Redis | Upstash |
+| --- | --- | --- | --- | --- | --- | --- |
+| `setIfAbsent` | No. Cloudflare KV has no conditional write. | Yes | Yes | Yes. One host. | Yes | Yes |
+| `increment` | No. Cloudflare KV has no atomic counter. | Yes | No. Deno KV cannot change a value and keep its expiry. | Yes. One host. | Yes | Yes |
+| `getAndDelete` | No. Cloudflare KV has no atomic read and delete. | Yes | Yes | Yes. One host. | Yes | Yes |
+| `deleteIfEquals` | No. Cloudflare KV has no conditional delete. | Yes | Yes | Yes. One host. | Yes | Yes |
+| `lock` | No. A lock needs `setIfAbsent` and `deleteIfEquals`. | Yes | Yes | Yes. One host. | Yes | Yes |
+| `metadata` | Yes | Yes | No. Deno KV keeps one value per key. | Yes | No. Redis keeps one string per key. | No. Upstash keeps one string per key. |
+| `readExpiry` | Yes | Yes | No. Deno KV does not return the expiry of an entry. | Yes | Yes | Yes |
 
-Deno KV cannot change a value and keep its expiry, so it has no counter. Cloudflare KV is eventually consistent and has no conditional write. `vitehub inspect capabilities kv` prints the flags and reasons of every driver. For request budgets, use the [Rate Limit primitive](/docs/rate-limit).
+Cloudflare KV is eventually consistent. `vitehub inspect capabilities kv` prints the flags and reasons of every driver. For request budgets, use the [Rate Limit primitive](/docs/rate-limit).
 
 On Cloudflare Workers, follow the [D1 binding guide](/docs/guides/cloudflare-d1) to install Database, enable it with `database: true`, and configure a binding for `server/databases/default.ts`. In your [KV store configuration](/docs/kv/configure#configuration-options), keep `stores.default` on `cloudflare` and add `stores.claims` with `{ driver: 'database' }`. Use that store for single-use tokens and locks:
 

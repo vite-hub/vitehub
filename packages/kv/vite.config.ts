@@ -21,7 +21,7 @@ export default defineConfig({
         }
       },
     }],
-    entry: ["src/capabilities.ts", "src/cli.ts", "src/durability.ts", "src/errors.ts", "src/index.ts", "src/operations.ts", "src/runtime/cloudflare-kv.ts", "src/runtime/cloudflare-request-env.ts", "src/runtime/unstorage-driver.ts", "src/runtime/nitro-plugin.ts", "src/runtime/redis-driver.ts", "src/runtime/upstash-driver.ts", "src/vite.ts", "src/virtual.ts"],
+    entry: { "capabilities": "src/capabilities.ts", "cli": "src/cli.ts", "durability": "src/durability.ts", "errors": "src/errors.ts", "index": "src/index.ts", "operations": "src/operations.ts", "runtime/cloudflare-kv": "src/runtime/cloudflare-kv.ts", "runtime/cloudflare-request-env": "src/runtime/cloudflare-request-env.ts", "runtime/unstorage-driver": "src/runtime/unstorage-driver.ts", "runtime/nitro-plugin": "src/runtime/nitro-plugin.ts", "runtime/redis-driver": "src/runtime/redis-driver.ts", "runtime/upstash-driver": "src/runtime/upstash-driver.ts", "vite": "src/vite.ts", "virtual": "src/virtual.ts", config: "src/config.ts" },
     exports: {
       exclude: ["errors", "operations", "runtime/cloudflare-kv", "runtime/cloudflare-request-env", "runtime/unstorage-driver", "runtime/nitro-plugin"],
       customExports: normalizePackageExports,
