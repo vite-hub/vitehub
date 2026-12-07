@@ -99,6 +99,7 @@ const consoleRoutes = [
 ]
 
 const appRoutes = [
+  "middleware ALL /** app/.vitehub/nitro/workflow/request-middleware.mjs",
   "route ALL /_vitehub/blob-signed/** @vite-hub/blob/dist/runtime/signed.js",
   "route ALL /_vitehub/comments/** app/.vitehub/nitro/comments/handler.mjs",
   "route ALL /_vitehub/page/tools app/.vitehub/nitro/comments/page-tools-route.mjs",

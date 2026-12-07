@@ -25,6 +25,7 @@ export type {
   FormNotify,
   FormRateLimit,
   FormRateLimitDecision,
+  FormSent,
   FormServices,
   FormStatus,
   FormsStore,

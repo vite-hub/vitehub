@@ -63,7 +63,9 @@ async function resolveViteRawSpecifier(path: string, rootDir: string | undefined
   }
   catch (error) {
     if (!(error instanceof Error) || !("code" in error) || error.code !== "ENOENT") throw error
-    return resolve(rootDir, rootRelativePath)
+    const rootPath = resolve(rootDir, rootRelativePath)
+    const exists = async (file: string) => await stat(file).then(() => true, () => false)
+    return await exists(rootPath) || !await exists(path) ? rootPath : path
   }
 }
 

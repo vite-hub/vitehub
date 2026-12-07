@@ -1,21 +1,11 @@
 export function isAmbiguousAgentWorkflowStartFailure(error: unknown): boolean {
   if (!error || typeof error !== "object") return false
   try {
-    if (!("code" in error) || !("data" in error)) return false
-    // SAFETY: The owning Agent runtime boundary establishes the asserted representation before this value is used.
-    const details = (error as { data?: unknown }).data
-    return (
-      (error as { code?: unknown }).code === "WORKFLOW_PROVIDER_OPERATION_FAILED" &&
-      Boolean(
-        details &&
-        typeof details === "object" &&
-        (details as { acknowledgement?: unknown }).acknowledgement === "unknown" &&
-        (((details as { provider?: unknown }).provider === "cloudflare" &&
-          (details as { operation?: unknown }).operation === "create") ||
-          ((details as { provider?: unknown }).provider === "openworkflow" &&
-            (details as { operation?: unknown }).operation === "run")),
-      )
-    )
+    if (!("code" in error) || !("data" in error) || error.code !== "WORKFLOW_PROVIDER_OPERATION_FAILED") return false
+    const details = error.data
+    if (!details || typeof details !== "object" || !("acknowledgement" in details) || details.acknowledgement !== "unknown") return false
+    if (!("provider" in details) || !("operation" in details)) return false
+    return (details.provider === "cloudflare" && details.operation === "create") || (details.provider === "openworkflow" && details.operation === "run")
   }
   catch {
     return false

@@ -441,6 +441,51 @@ describe("vitehub/no-removed-apis", () => {
     })).toEqual(Array(9).fill("VHUB0033"))
   })
 
+  it("reports the removed Workflow functions, imported or auto-imported", async () => {
+    expect(await codes(noRemovedApis, {
+      "server/api/imported.ts": lines(
+        "import { cancelWorkflow, getWorkflowRun, startWorkflow } from \"vite-hub/workflow\"",
+        "export const run = () => startWorkflow(\"onboard\", {})",
+        "export const cancel = () => cancelWorkflow(\"onboard\", \"run-1\")",
+        "export const get = () => getWorkflowRun(\"onboard\", \"run-1\")",
+      ),
+      "server/api/auto.ts": lines(
+        "export const resume = () => resumeWorkflow(\"token\", {})",
+        "export const defer = () => deferWorkflow(\"onboard\", {})",
+        "export const signal = createSignal(\"approved\")",
+      ),
+    })).toEqual(Array(6).fill("VHUB0033"))
+  })
+
+  it("reports removed defineWorkflow keys and context.sleep", async () => {
+    expect(await codes(noRemovedApis, {
+      "server/workflows/onboard/index.ts": lines(
+        "import { defineWorkflow } from \"vite-hub/workflow\"",
+        "export default defineWorkflow({",
+        "  native: { vercel: true },",
+        "  async handler(context) {",
+        "    await context.sleep(\"1 day\")",
+        "  },",
+        "})",
+      ),
+    })).toEqual(Array(3).fill("VHUB0033"))
+  })
+
+  it("accepts the current Workflow API", async () => {
+    expect(await codes(noRemovedApis, {
+      "server/workflows/onboard/index.ts": lines(
+        "import { defineWorkflow } from \"vite-hub/workflow\"",
+        "export default defineWorkflow({",
+        "  async run(event, step) {",
+        "    await step.sleep(\"cool down\", \"1 day\")",
+        "    return await step.do(\"load\", async () => event.payload)",
+        "  },",
+        "})",
+      ),
+      "server/api/start.ts": "import { useWorkflow } from \"vite-hub/workflow\"\nexport const start = () => useWorkflow(\"onboard\").start({})\n",
+    })).toEqual([])
+  })
+
   it("accepts current APIs", async () => {
     expect(await codes(noRemovedApis, {
       "server/utils/a.ts": lines(
