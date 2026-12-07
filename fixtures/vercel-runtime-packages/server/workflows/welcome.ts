@@ -1,5 +1,7 @@
 import { defineWorkflow } from "vite-hub/workflow"
 
 export default defineWorkflow<{ email: string }>({
-  handler: async ({ payload }) => ({ sent: payload.email }),
+  async run(event, step) {
+    return await step.do("send", () => ({ sent: event.payload.email }))
+  },
 })

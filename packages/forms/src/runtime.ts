@@ -39,9 +39,10 @@ export interface FormsRuntimeOptions {
   /** The Standard Context of a request, from `getStandardContext()`: the client address in `runtime`, and `waitUntil`. */
   context?: (request: Request) => { runtime?: { clientAddress?: string, cloudflare?: object }, waitUntil?: (promise: Promise<unknown>) => void }
   /**
-   * `checkRateLimit` of ViteHub Rate Limit. The generated handler passes it when Rate Limit counts in a KV store that
-   * every server process shares. Forms then counts each form and address under the Rate Limit name `forms`. Without
-   * it, or when the store does not answer, Forms counts in the memory of this process.
+   * `checkRateLimit` of ViteHub Rate Limit, or `useDatabaseRateLimit()` of the Database. The generated handler passes
+   * the first when Rate Limit counts in a KV store that every server process shares, else the second when the app has a
+   * Database. Forms then counts each form and address under the name `forms`. Without it, or when the store does not
+   * answer, Forms counts in the memory of this process.
    */
   rateLimit?: FormsSharedRateLimit
 }

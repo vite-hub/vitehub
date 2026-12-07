@@ -3,9 +3,10 @@ import type { OwnerPlugin } from "@vite-hub/internal/owner-plugins"
 import { createRule } from "vite-doctor/extension"
 import type { DoctorRule, RuleContext } from "vite-doctor/extension"
 
-import { callArguments, defaultExport, isIdentifier, isNode, isNodeType, moduleSourceVisitors, numberValue, objectProperties, objectProperty, objectValue, propertyName, resolver, semanticParent, stringValue, unwrap, vitehubModule } from "../ast.ts"
+import { callArguments, defaultExport, isFunctionNode, isIdentifier, isNode, isNodeType, moduleSourceVisitors, numberValue, objectProperties, objectProperty, objectValue, propertyName, resolver, semanticParent, stringValue, unwrap, vitehubModule, walkScript } from "../ast.ts"
 import type { AstNode, Resolver } from "../ast.ts"
 import { diagnostics } from "../diagnostics.ts"
+import { checkErrorCode, checkNumberDurations, checkOptions, checkRemovedCall, checkRemovedImports, renamedMethodVisitors, resultFieldVisitors } from "./renames.ts"
 import { viteHubInventory } from "../inventory.ts"
 import { closestViteHubOptionKey, isViteHubOptionKey, viteHubNestedOptionKeys } from "../../option-checks.ts"
 
@@ -192,28 +193,31 @@ export const forgeErrorImports: DoctorRule = createRule({
 
 
 const runtimeNames = new Set(["crabbox", "trusted-host", "vercel"])
+const driverNames = new Set(["cloudflare", "container", ...runtimeNames])
 const runtimeKinds = new Set(["cloudflare", "container", "crabbox", "trusted-host", "vercel"])
 
-function checkSandboxDefinition(ctx: RuleContext, definition: unknown) {
+function checkSandboxDefinition(ctx: RuleContext, definition: unknown, key: "driver" | "runtime") {
   const target = unwrap(definition)
   if (!isNodeType(target, "ObjectExpression") || objectProperties(target).some(property => property.type === "SpreadElement")) return
-  const runtimeProperty = objectProperty(target, "runtime")
+  const runtimeProperty = objectProperty(target, key)
   const runtime = unwrap(runtimeProperty?.value)
   const runtimeName = stringValue(runtime)
   const kind = isNodeType(runtime, "ObjectExpression") ? stringValue(objectValue(runtime, "kind")) : undefined
-  if (runtimeProperty && runtimeName !== undefined && !runtimeNames.has(runtimeName)) {
+  if (runtimeProperty && runtimeName !== undefined && !(key === "driver" ? driverNames : runtimeNames).has(runtimeName)) {
     ctx.report(diagnostics.VHUB0027({
       why: runtimeName === "cloudflare"
-        ? "`runtime: \"cloudflare\"` is not a valid Sandbox runtime. Cloudflare needs its Durable Objects namespace, so it has only a tagged form. `resolveSandbox()` throws `SANDBOX_R0031` on each call."
-        : `\`runtime: "${runtimeName}"\` is not a Sandbox runtime. \`resolveSandbox()\` throws \`SANDBOX_R0031\` on each call.`,
+        ? `\`${key}: "cloudflare"\` is not a valid Sandbox driver. Cloudflare needs its Durable Objects namespace, so it has only a tagged form. The Sandbox fails with \`SANDBOX_R0031\` when it opens.`
+        : `\`${key}: "${runtimeName}"\` is not a Sandbox driver. The Sandbox fails with \`SANDBOX_R0031\` when it opens.`,
       fix: runtimeName === "cloudflare"
-        ? "Use `runtime: { kind: \"cloudflare\", namespace: env.SANDBOX }`."
-        : "Use `\"crabbox\"`, `\"trusted-host\"`, `\"vercel\"`, a tagged configuration such as `{ kind: \"cloudflare\", namespace }` or `{ kind: \"container\", image }`, or a custom runtime object.",
+        ? `Use \`${key}: { kind: "cloudflare", namespace: env.SANDBOX }\`, or no \`driver\` in \`useSandbox()\` on a Worker with a \`SANDBOX\` binding.`
+        : key === "driver"
+          ? "Use `\"cloudflare\"`, `\"container\"`, `\"crabbox\"`, `\"trusted-host\"`, `\"vercel\"`, a tagged configuration such as `{ kind: \"vercel\", ports: [3000] }`, or a custom runtime object."
+          : "Use `\"crabbox\"`, `\"trusted-host\"`, `\"vercel\"`, a tagged configuration such as `{ kind: \"cloudflare\", namespace }` or `{ kind: \"container\", image }`, or a custom runtime object.",
     }), { range: ctx.range(runtimeProperty) })
   }
   if (kind !== undefined && !runtimeKinds.has(kind)) {
     ctx.report(diagnostics.VHUB0027({
-      why: `\`kind: "${kind}"\` is not a Sandbox runtime kind. \`resolveSandbox()\` throws \`SANDBOX_R0033\` on each call.`,
+      why: `\`kind: "${kind}"\` is not a Sandbox driver kind. The Sandbox fails with \`SANDBOX_R0033\` when it opens.`,
       fix: "Use `kind: \"crabbox\"`, `\"trusted-host\"`, `\"cloudflare\"`, `\"container\"`, or `\"vercel\"`.",
     }), { range: ctx.range(runtime) })
   }
@@ -221,7 +225,7 @@ function checkSandboxDefinition(ctx: RuleContext, definition: unknown) {
   const checkout = hasValue(target, "checkout")
   if (cwd && checkout) {
     ctx.report(diagnostics.VHUB0027({
-      why: "A Sandbox cannot have both `cwd` and `checkout`. `resolveSandbox()` throws `SANDBOX_R0035` on each call.",
+      why: "A Sandbox cannot have both `cwd` and `checkout`. The Sandbox fails with `SANDBOX_R0035` when it opens.",
       fix: "Use `cwd` for a directory that the caller owns, or `checkout` for a disposable Git checkout. Remove the other.",
     }), { range: ctx.range(target) })
   }
@@ -245,8 +249,8 @@ export const sandboxRuntimeOptions: DoctorRule = createRule({
     const r = resolver(ctx)
     return {
       CallExpression(node) {
-        if (calls(r, node, ["sandbox"], "resolveSandbox")) checkSandboxDefinition(ctx, callArguments(node)[0])
-        else if (calls(r, node, ["agent"], "defineAgent")) checkSandboxDefinition(ctx, objectValue(callArguments(node)[0], "sandbox"))
+        if (calls(r, node, ["sandbox"], "useSandbox")) checkSandboxDefinition(ctx, callArguments(node)[1], "driver")
+        else if (calls(r, node, ["agent"], "defineAgent")) checkSandboxDefinition(ctx, objectValue(callArguments(node)[0], "sandbox"), "runtime")
       },
     }
   },
@@ -500,8 +504,7 @@ const removedPaths = new Map([
   ["vite-hub/box", { replacement: "vite-hub/sandbox", note: "Box was renamed to Sandbox." }],
   ["vite-hub/sandbox-task", { replacement: "vite-hub/sandbox/task", note: "Sandbox Task moved into the Sandbox package." }],
   ["@vite-hub/sandbox-task", { replacement: "@vite-hub/sandbox/task", note: "Sandbox Task moved into the Sandbox package." }],
-  ["vite-hub/content/presets/cms", { replacement: "vite-hub/cms", note: "The CMS has its own package." }],
-  ["@vite-hub/content/presets/cms", { replacement: "@vite-hub/cms", note: "The CMS has its own package." }],
+  ...["vite-hub/content/presets/cms", "@vite-hub/content/presets/cms", "vite-hub/cms", "@vite-hub/cms"].map((specifier): [string, { replacement: string, note: string }] => [specifier, { replacement: "`defineContent({ collections })` from `vite-hub/content`, and `authorize: cmsContentAuthorize` from `vite-hub/cms/access` for the CMS roles", note: "The `cms` Content preset was removed. Content keeps its collections in the default store without `extends`." }]),
   ["vite-hub/schedule/runtime/driver", { replacement: "`startSchedule()` from `vite-hub/schedule`, with a Definition without `cron` in `server/schedules/`", note: "Runtime Schedules are started with `startSchedule()`." }],
   ["vite-hub/database/drizzle", { replacement: "vite-hub/database", note: "`db`, `schema`, `useDatabase`, and `chunkParameters` moved to the Database root." }],
   ["@vite-hub/database/drizzle", { replacement: "@vite-hub/database", note: "`db`, `schema`, `useDatabase`, and `chunkParameters` moved to the Database root." }],
@@ -566,6 +569,22 @@ const renamedExports: { modules: (module: string) => boolean, renames: Map<strin
   },
 ]
 
+function checkWorkflowDefinition(ctx: RuleContext, options: unknown): void {
+  const run = unwrap(objectValue(options, "run") ?? objectValue(options, "handler"))
+  if (!isFunctionNode(run) || !isNode(run) || !Array.isArray(run.params)) return
+  const context = unwrap(run.params[0])
+  if (!isIdentifier(context)) return
+  walkScript(run, (node) => {
+    if (!isNodeType(node, "CallExpression")) return
+    const callee = unwrap(node.callee)
+    if (!isNodeType(callee, "MemberExpression") || callee.computed === true || !isIdentifier(callee.property, "sleep") || !isIdentifier(unwrap(callee.object), context.name)) return
+    ctx.report(diagnostics.VHUB0033({
+      why: `\`${context.name}.sleep()\` no longer exists. The first argument of \`run\` is the event, and it has no sleep.`,
+      fix: "Use `await step.sleep(name, duration)` or `await step.sleepUntil(name, date)` with the `step` argument of `run(event, step)`.",
+    }), { range: ctx.range(node) })
+  })
+}
+
 export const noRemovedApis: DoctorRule = createRule({
   meta: {
     id: "vitehub/no-removed-apis",
@@ -576,7 +595,15 @@ export const noRemovedApis: DoctorRule = createRule({
   },
   create(ctx) {
     const r = resolver(ctx)
+    const imported = new Set(importsOf(ctx).flatMap(entry => vitehubModule(entry.source) ?? []))
+    const importsModule = (module: string): boolean => imported.has(module)
+    const methods = renamedMethodVisitors(ctx, importsModule)
     return {
+      ...resultFieldVisitors(ctx, r),
+      Literal(node) {
+        checkErrorCode(ctx, node)
+      },
+      Property: methods.Property,
       ...moduleSourceVisitors((node, source) => {
         const removed = removedPaths.get(source.specifier)
         if (removed) {
@@ -587,6 +614,7 @@ export const noRemovedApis: DoctorRule = createRule({
           return
         }
         const module = vitehubModule(source.specifier)
+        if (module && isNodeType(node, "ImportDeclaration") && Array.isArray(node.specifiers)) checkRemovedImports(ctx, module, node.specifiers)
         const table = module ? renamedExports.find(entry => entry.modules(module)) : undefined
         if (table && isNodeType(node, "ImportDeclaration") && Array.isArray(node.specifiers)) {
           for (const specifier of node.specifiers) {
@@ -602,7 +630,15 @@ export const noRemovedApis: DoctorRule = createRule({
       }),
       CallExpression(node) {
         const options = callArguments(node)[0]
-        if (calls(r, node, ["agent/capabilities"], "gmail")) {
+        if (checkRemovedCall(ctx, r, node)) return
+        methods.CallExpression?.(node)
+        checkNumberDurations(ctx, r, importsModule, node)
+        const reference = r.callee(node)
+        if (reference) checkOptions(ctx, reference.module, [reference.name, ...reference.path].join("."), callArguments(node))
+        if (calls(r, node, ["workflow"], "defineWorkflow")) {
+          checkWorkflowDefinition(ctx, options)
+        }
+        else if (calls(r, node, ["agent/capabilities"], "gmail")) {
           const mode = objectProperty(options, "mode")
           if (mode) {
             ctx.report(diagnostics.VHUB0033({

@@ -8,22 +8,22 @@ const spec: QueueSpec = {
   "files": [
     {
       "path": "server/api/signup.post.ts",
-      "code": "import { defineEventHandler, readValidatedBody } from 'vite-hub/server'\nimport * as v from 'valibot'\nimport { sendQueue } from 'vite-hub/queue'\n\n// Returns when the queue accepts the job, before it runs\nexport default defineEventHandler(async (event) => {\n  const { email } = await readValidatedBody(event, body => v.parse(v.object({ email: v.string() }), body))\n  const [error, result] = await sendQueue('welcome-email', { email })\n  if (error) throw error\n  return result\n})"
+      "code": "import { defineEventHandler, readValidatedBody } from 'vite-hub/server'\nimport * as v from 'valibot'\nimport { useQueue } from 'vite-hub/queue'\n\n// Returns when the queue accepts the job, before it runs\nexport default defineEventHandler(async (event) => {\n  const { email } = await readValidatedBody(event, body => v.parse(v.object({ email: v.string() }), body))\n  const [error, result] = await useQueue('welcome-email').send({ email })\n  if (error) throw error\n  return result\n})"
     },
     {
       "path": "server/queues/welcome-email.ts",
-      "code": "import { defineQueue } from 'vite-hub/queue'\n\n// The file name is the queue name.\n// This runs later, after the route replies.\nexport default defineQueue<{ email: string }>({\n  handler: async ({ payload, attempts }) => {\n    // Send the email here\n    console.log(payload.email, attempts)\n  },\n})"
+      "code": "import { defineQueue } from 'vite-hub/queue'\n\n// The file name is the queue name.\n// This runs later, after the route replies.\nexport default defineQueue<{ email: string }>({\n  run: async ({ payload, attempts }) => {\n    // Send the email here\n    console.log(payload.email, attempts)\n  },\n})"
     },
     {
       "path": "server/api/reminder.post.ts",
-      "code": "import { defineEventHandler, readValidatedBody } from 'vite-hub/server'\nimport * as v from 'valibot'\nimport { sendQueue } from 'vite-hub/queue'\n\n// Run the same job in 10 minutes\nexport default defineEventHandler(async (event) => {\n  const { email } = await readValidatedBody(event, body => v.parse(v.object({ email: v.string() }), body))\n  const [error, result] = await sendQueue('welcome-email', { email }, { delay: '10m' })\n  if (error) throw error\n  return result\n})"
+      "code": "import { defineEventHandler, readValidatedBody } from 'vite-hub/server'\nimport * as v from 'valibot'\nimport { useQueue } from 'vite-hub/queue'\n\n// Run the same job in 10 minutes\nexport default defineEventHandler(async (event) => {\n  const { email } = await readValidatedBody(event, body => v.parse(v.object({ email: v.string() }), body))\n  const [error, result] = await useQueue('welcome-email').send({ email }, { delay: '10m' })\n  if (error) throw error\n  return result\n})"
     }
   ],
   "code": [
     {
       "path": "server/api/signup.post.ts",
       "lines": [
-        "const [error, result] = await sendQueue('welcome-email', { email })",
+        "const [error, result] = await useQueue('welcome-email').send({ email })",
         "if (error) throw error",
         "return result"
       ]
@@ -32,7 +32,7 @@ const spec: QueueSpec = {
       "path": "server/queues/welcome-email.ts",
       "lines": [
         "export default defineQueue<{ email: string }>({",
-        "  handler: async ({ payload, attempts }) => {",
+        "  run: async ({ payload, attempts }) => {",
         "    console.log(payload.email, attempts)",
         "  },",
         "})"
@@ -41,7 +41,7 @@ const spec: QueueSpec = {
     {
       "path": "server/api/reminder.post.ts",
       "lines": [
-        "const [error, result] = await sendQueue('welcome-email', { email }, { delay: '10m' })",
+        "const [error, result] = await useQueue('welcome-email').send({ email }, { delay: '10m' })",
         "return result"
       ]
     }
@@ -63,8 +63,8 @@ const spec: QueueSpec = {
   ],
   "heads": {
     "routes": [
-      "sendQueue('welcome-email', …)",
-      "sendQueue()"
+      "useQueue('welcome-email').send(…)",
+      "useQueue().send()"
     ],
     "queue": "welcome-email",
     "consumer": "queues/welcome-email.ts"

@@ -611,3 +611,157 @@ describe("vitehub inspect config", () => {
     expect(result.stderr).toContain("No ViteHub options found.")
   })
 })
+
+describe("vitehub inspect capabilities", () => {
+  async function createPrimitiveProject(primitive = "workflow") {
+    const rootDir = await createTempDir()
+    await mkdir(join(rootDir, "node_modules/@vite-hub"), { recursive: true })
+    await symlink(resolve(import.meta.dirname, `../../${primitive}`), join(rootDir, `node_modules/@vite-hub/${primitive}`), "dir")
+    await writeFile(join(rootDir, "package.json"), JSON.stringify({ name: "app" }))
+    return rootDir
+  }
+
+  it("prints the flags and reasons of every Queue driver as JSON", async () => {
+    const rootDir = await createPrimitiveProject("queue")
+    const result = await run(rootDir, ["inspect", "capabilities", "queue", "--json"])
+
+    expect(result).toMatchObject({ exitCode: 0, stderr: "" })
+    const reports: Array<{ driver: string, flags: Record<string, unknown>, primitive: string, reasons: Record<string, string> }> = JSON.parse(result.stdout).capabilities
+    expect(reports.map(report => report.driver).sort()).toEqual(["cloudflare", "local", "netlify", "postgres", "vercel"])
+    const byDriver = Object.fromEntries(reports.map(report => [report.driver, report]))
+    expect(byDriver.cloudflare.flags).toMatchObject({ delay: { max: "24h" }, jobs: false })
+    expect(byDriver.vercel.reasons.jobs).toContain("Vercel dashboard")
+    expect(byDriver.postgres.flags).toMatchObject({ jobs: true, transaction: true })
+    for (const report of reports) {
+      for (const [key, value] of Object.entries(report.flags)) if (value === false) expect(report.reasons[key], `${report.driver}.${key}`).toBeTruthy()
+    }
+  })
+
+  it("prints the flags and reasons of every Database driver as JSON", async () => {
+    const rootDir = await createPrimitiveProject("database")
+    const result = await run(rootDir, ["inspect", "capabilities", "database", "--json"])
+
+    expect(result).toMatchObject({ exitCode: 0, stderr: "" })
+    const reports: Array<{ driver: string, flags: Record<string, unknown>, primitive: string, reasons: Record<string, string> }> = JSON.parse(result.stdout).capabilities
+    expect(reports.map(report => report.driver).sort()).toEqual(["d1", "d1-http", "libsql", "pglite", "postgres", "sqlite"])
+    const byDriver = Object.fromEntries(reports.map(report => [report.driver, report]))
+    expect(byDriver.d1.flags).toMatchObject({ batch: true, transaction: false })
+    expect(byDriver.d1.reasons.transaction).toContain("db.batch")
+    expect(byDriver.postgres.flags).toMatchObject({ batch: true, replicas: true, transaction: true })
+    for (const report of reports) {
+      for (const [key, value] of Object.entries(report.flags)) if (value === false) expect(report.reasons[key], `${report.driver}.${key}`).toBeTruthy()
+    }
+  })
+
+  it("prints the flags and reasons of every Workflow driver as JSON", async () => {
+    const rootDir = await createPrimitiveProject()
+    const result = await run(rootDir, ["inspect", "capabilities", "workflow", "--json"])
+
+    expect(result).toMatchObject({ exitCode: 0, stderr: "" })
+    const reports: Array<{ driver: string, flags: Record<string, unknown>, primitive: string, reasons: Record<string, string> }> = JSON.parse(result.stdout).capabilities
+    expect(reports.map(report => report.driver).sort()).toEqual(["cloudflare", "inline", "openworkflow", "vercel"])
+    expect(reports.every(report => report.primitive === "workflow")).toBe(true)
+    const byDriver = Object.fromEntries(reports.map(report => [report.driver, report]))
+    expect(byDriver.inline.flags).toMatchObject({ cancel: true, durable: false, startBatch: true })
+    expect(byDriver.cloudflare.flags).toMatchObject({ list: false })
+    expect(byDriver.cloudflare.reasons.list).toContain("no call that lists")
+    expect(byDriver.vercel.flags).toMatchObject({ concurrency: false, pause: false, restart: false, resume: false })
+    expect(byDriver.vercel.reasons.pause).toContain("Workflow DevKit")
+    for (const report of reports) {
+      for (const [key, value] of Object.entries(report.flags)) if (value === false) expect(report.reasons[key], `${report.driver}.${key}`).toBeTruthy()
+    }
+  })
+
+  it("prints one line for each flag of each driver in human output", async () => {
+    const rootDir = await createPrimitiveProject()
+    const result = await run(rootDir, ["inspect", "capabilities", "workflow"])
+
+    expect(result.exitCode).toBe(0)
+    for (const driver of ["cloudflare", "inline", "openworkflow", "vercel"]) expect(result.stdout).toContain(`workflow  driver: ${driver}`)
+    expect(result.stdout).toMatch(/ {2}durable +false +Inline runs live in the memory/)
+    expect(result.stdout).toMatch(/ {2}pause +false +Workflow DevKit has no call that pauses a run\./)
+  })
+
+  it("prints the flags and reasons of every Blob driver as JSON", async () => {
+    const rootDir = await createTempDir()
+    await mkdir(join(rootDir, "node_modules/@vite-hub"), { recursive: true })
+    await symlink(resolve(import.meta.dirname, "../../blob"), join(rootDir, "node_modules/@vite-hub/blob"), "dir")
+    await writeFile(join(rootDir, "package.json"), JSON.stringify({ name: "app" }))
+    const result = await run(rootDir, ["inspect", "capabilities", "blob", "--json"])
+
+    expect(result).toMatchObject({ exitCode: 0, stderr: "" })
+    const reports: Array<{ driver: string, flags: Record<string, unknown>, primitive: string, reasons: Record<string, string> }> = JSON.parse(result.stdout).capabilities
+    expect(reports.map(report => report.driver).sort()).toEqual([...new Set(reports.map(report => report.driver))].sort())
+    expect(new Set(reports.map(report => report.driver))).toEqual(new Set(["azure", "cloudflare", "fs", "gcs", "minio", "netlify-blobs", "s3", "vercel"]))
+    expect(reports.every(report => report.primitive === "blob")).toBe(true)
+    expect(reports.find(report => report.driver === "netlify-blobs")?.flags).toMatchObject({ multipart: false, signPut: false })
+    for (const report of reports) {
+      for (const [key, value] of Object.entries(report.flags)) if (value === false) expect(report.reasons[key], `${report.driver}.${key}`).toBeTruthy()
+    }
+  })
+
+  it("prints the flags and reasons of every KV driver as JSON", async () => {
+    const rootDir = await createTempDir()
+    await mkdir(join(rootDir, "node_modules/@vite-hub"), { recursive: true })
+    await symlink(resolve(import.meta.dirname, "../../kv"), join(rootDir, "node_modules/@vite-hub/kv"), "dir")
+    await writeFile(join(rootDir, "package.json"), JSON.stringify({ name: "app" }))
+    const result = await run(rootDir, ["inspect", "capabilities", "kv", "--json"])
+
+    expect(result).toMatchObject({ exitCode: 0, stderr: "" })
+    const reports: Array<{ driver: string, flags: Record<string, unknown>, primitive: string, reasons: Record<string, string> }> = JSON.parse(result.stdout).capabilities
+    expect(reports.map(report => report.driver).sort()).toEqual(["cloudflare", "database", "deno-kv", "fs-lite", "redis", "upstash"])
+    expect(reports.every(report => report.primitive === "kv")).toBe(true)
+    const cloudflare = reports.find(report => report.driver === "cloudflare")
+    expect(cloudflare?.flags).toMatchObject({ lock: false, setIfAbsent: false })
+    expect(cloudflare?.reasons.setIfAbsent).toContain("eventually consistent")
+    for (const report of reports) {
+      for (const [key, value] of Object.entries(report.flags)) if (value === false) expect(report.reasons[key], `${report.driver}.${key}`).toBeTruthy()
+    }
+  })
+
+  it("prints the flags and reasons of every Sandbox driver as JSON", async () => {
+    const rootDir = await createTempDir()
+    await mkdir(join(rootDir, "node_modules/@vite-hub"), { recursive: true })
+    await symlink(resolve(import.meta.dirname, "../../sandbox"), join(rootDir, "node_modules/@vite-hub/sandbox"), "dir")
+    await writeFile(join(rootDir, "package.json"), JSON.stringify({ name: "app" }))
+    const result = await run(rootDir, ["inspect", "capabilities", "sandbox", "--json"])
+
+    expect(result).toMatchObject({ exitCode: 0, stderr: "" })
+    const reports: Array<{ driver: string, flags: Record<string, unknown>, reasons: Record<string, string> }> = JSON.parse(result.stdout).capabilities
+    expect(reports.map(report => report.driver).sort()).toEqual(["cloudflare", "container", "crabbox", "trusted-host", "vercel"])
+    const byDriver = Object.fromEntries(reports.map(report => [report.driver, report]))
+    expect(byDriver.crabbox.flags).toMatchObject({ execStdin: false })
+    expect(byDriver.crabbox.reasons.execStdin).toContain("SSH")
+    for (const report of reports) {
+      for (const [key, value] of Object.entries(report.flags)) if (value === false) expect(report.reasons[key], `${report.driver}.${key}`).toBeTruthy()
+    }
+  })
+
+  it("prints reuse and warmStart of every Sandbox Task driver as JSON", async () => {
+    const rootDir = await createTempDir()
+    await mkdir(join(rootDir, "node_modules/@vite-hub"), { recursive: true })
+    await symlink(resolve(import.meta.dirname, "../../sandbox"), join(rootDir, "node_modules/@vite-hub/sandbox"), "dir")
+    await writeFile(join(rootDir, "package.json"), JSON.stringify({ name: "app" }))
+    const result = await run(rootDir, ["inspect", "capabilities", "sandbox-task", "--json"])
+
+    expect(result).toMatchObject({ exitCode: 0, stderr: "" })
+    const reports: Array<{ driver: string, flags: Record<string, unknown>, reasons: Record<string, string> }> = JSON.parse(result.stdout).capabilities
+    const byDriver = Object.fromEntries(reports.map(report => [report.driver, report]))
+    expect(Object.keys(byDriver).sort()).toEqual(["cloudflare", "container", "local", "vercel"])
+    expect(byDriver.vercel.flags).toMatchObject({ reuse: true, warmStart: true })
+    expect(byDriver.cloudflare.flags).toMatchObject({ reuse: true, warmStart: false })
+    expect(byDriver.cloudflare.reasons.warmStart).toContain("Cloudflare Sandbox 1.0")
+    for (const report of reports) {
+      for (const [key, value] of Object.entries(report.flags)) if (value === false) expect(report.reasons[key], `${report.driver}.${key}`).toBeTruthy()
+    }
+  })
+
+  it("rejects a primitive that has no reader", async () => {
+    const rootDir = await createTempDir()
+    const result = await run(rootDir, ["inspect", "capabilities", "nope"])
+
+    expect(result.exitCode).toBe(1)
+    expect(result.stderr).toContain("Unknown primitive: nope")
+    expect(result.stderr).toContain("Available primitives: kv, database, queue, blob, workflow, sandbox, sandbox-task")
+  })
+})

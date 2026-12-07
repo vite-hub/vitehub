@@ -3,7 +3,7 @@ import { reportQueueDelivery } from "../../../_shared/queue-test"
 
 export default defineQueue<{ callbackUrl?: string, email: string, marker?: string }>({
   concurrency: 2,
-  handler: async ({ payload }) => {
+  run: async ({ payload }) => {
     await reportQueueDelivery(payload)
   },
 })

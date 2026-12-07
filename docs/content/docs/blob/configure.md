@@ -130,7 +130,7 @@ export default defineConfig({
 To decide each request yourself, export `authorize` from `server/blob.ts`. It gets `{ event, request, session, user }` and returns `true`, `false`, or a `Response`. `event` is the H3 event of the serve route, so the callback can pass it to your own server functions, such as a lookup that caches on `event.context`.
 
 ```ts [server/blob.ts]
-import type { BlobServeAuthorize } from 'vite-hub/blob'
+import type { BlobServeAuthorize } from 'vite-hub/blob/types'
 
 export const authorize: BlobServeAuthorize = ({ request, user }) =>
   new URL(request.url).pathname.startsWith(`/photos/${user.id}/`)
@@ -179,7 +179,7 @@ export default defineConfig({
 ::
 
 ```ts [server/blob.ts]
-import type { BlobServeAnonymousAuthorize } from 'vite-hub/blob'
+import type { BlobServeAnonymousAuthorize } from 'vite-hub/blob/types'
 
 export const authorize: BlobServeAnonymousAuthorize = ({ request, user }) => {
   const pathname = new URL(request.url).pathname
@@ -192,7 +192,7 @@ export const authorize: BlobServeAnonymousAuthorize = ({ request, user }) => {
 
 ## Serve blob-backed assets
 
-Set `serve` to add a Nitro route that sends stored files to the browser through `blob.serve()`. It is off by default. Each route says who may read the files: `access: 'public'` sends every file of the store to anyone who has its URL, and `authorize: true` requires a signed-in session (see [Protect served objects](#protect-served-objects)). Keep private files in a store that the route does not serve, or use `authorize: true`. `put()` has no `access` option: one file cannot be private in a public store, and `put()` with `access` throws `BLOB_R0045`.
+Set `serve` to add a Nitro route that sends stored files to the browser through `blob.serve()`. It is off by default. Each route says who may read the files: `access: 'public'` sends every file of the store to anyone who has its URL, and `authorize: true` requires a signed-in session (see [Protect served objects](#protect-served-objects)). Keep private files in a store that the route does not serve, or use `authorize: true`. `put()` has no `access` option: one file cannot be private in a public store, and `put()` with `access` returns `BLOB_PUT_ACCESS_INVALID`.
 
 A store that the route does not serve keeps files private only when it has its own storage. Two stores on one storage location share every object, so the route would also send the files of the other store. `vite dev`, `nuxt dev`, and the build fail with `BLOB_STORES_SHARE_LOCATION` when two stores of `blob.stores` resolve to the same location. The message names both stores and the location.
 
@@ -360,7 +360,7 @@ export default defineConfig({
 
 | Option | Type | Description |
 | --- | --- | --- |
-| `transformer` | `'auto' \| 'sharp' \| 'photon' \| 'cloudflare-images' \| 'passthrough'` | Defaults to `auto`. `sharp` fails the build without sharp. `photon` uses `@cf-wasm/photon` on Workers and Node and fails the build without it. `cloudflare-images` adds the Worker `images` binding. |
+| `transformer` | `'auto' \| 'sharp' \| 'photon' \| 'cloudflare-images' \| 'passthrough'` | Defaults to `auto`: the Worker `images` binding, sharp, or on Workers `@cf-wasm/photon` when installed, else passthrough. `sharp` fails the build without sharp. `photon` uses `@cf-wasm/photon` on Workers and Node and fails the build without it. `cloudflare-images` adds the Worker `images` binding. |
 | `binding` | `string` | Cloudflare Images binding name. Defaults to `IMAGES`. |
 | `sizes` | `number[]` | Widths and heights that variants snap to. Defaults to 16 through 3840. |
 | `quality` | `number` | Default quality for lossy formats, 1 to 100. Defaults to 75. |
@@ -442,7 +442,7 @@ export default defineConfig({
 :::
 ::
 
-A literal credential, or a value that no env variable holds, fails `vite dev` and the build with [`BLOB_C0019`](/docs/blob/diagnostics/blob_c0019). At build time, ViteHub looks only in `process.env`. A value that `loadEnv()` reads from a `.env` file is not there, so set the variable in the shell or CI, or copy the `loadEnv()` result into `process.env` first. A variable that the build used but the server does not have fails when the store starts, with [`BLOB_R0044`](/docs/blob/diagnostics/blob_r0044). ViteHub reads the variable as it is: a value that the config changes, such as a private key with `\n` replaced by line breaks, does not match. Put the final value in the variable, or use `keyFilename` for Google Cloud Storage.
+A literal credential, or a value that no env variable holds, fails `vite dev` and the build with [`BLOB_C0019`](/docs/blob/diagnostics/blob_c0019). At build time, ViteHub looks only in `process.env`. A value that `loadEnv()` reads from a `.env` file is not there, so set the variable in the shell or CI, or copy the `loadEnv()` result into `process.env` first. A variable that the build used but the server does not have fails when the store starts, with [`BLOB_RUNTIME_ENV_MISSING`](/docs/blob/diagnostics/blob_runtime_env_missing). ViteHub reads the variable as it is: a value that the config changes, such as a private key with `\n` replaced by line breaks, does not match. Put the final value in the variable, or use `keyFilename` for Google Cloud Storage.
 
 The value must be in exactly one env variable at build time. When two variables hold the same value, ViteHub cannot tell which one the config reads, and `vite dev` and the build fail with [`BLOB_C0020`](/docs/blob/diagnostics/blob_c0020). This also applies when two options, such as a MinIO user and password, have the same value. Give each variable a different value, or remove the other variable from the build environment.
 
@@ -458,7 +458,7 @@ ViteHub uses the same folder rule for the Node development fallback of a `cloudf
 
 When you upgrade an existing named `fs` store without `base`, set `base` to the previous `BLOB_FS_BASE` value (or `.vitehub/data/blob` if it was not set) to keep reading existing files. To use the new folder instead, move that store's files there before you switch paths.
 
-Use filesystem storage on one machine with one process. Each object is the file at its pathname in the folder. Like S3 and R2, the store can hold both `docs` and `docs/a.txt`. On a serverless host, it is not durable or shared. [Signed links](/docs/blob/server-api#signed-links-of-fs-stores) need `VITEHUB_SECRET`. For several instances, use an object store. On the Node host, with `VITEHUB_INSTANCES` above 1, a server with an `fs` store fails at boot with `RUNTIME_R0017`.
+Use filesystem storage on one machine with one process. Each object is the file at its pathname in the folder. Like S3 and R2, the store can hold both `docs` and `docs/a.txt`. On a serverless host, it is not durable or shared. [Signed links](/docs/blob/signed-requests#signed-links-of-fs-stores) need `VITEHUB_SECRET`. For several instances, use an object store. On the Node host, with `VITEHUB_INSTANCES` above 1, a server with an `fs` store fails at boot with `RUNTIME_R0017`.
 
 ### Cloudflare R2
 

@@ -21,6 +21,7 @@ import { maskLiterals, scanModuleText } from "@vite-hub/internal/build/scan-modu
 import { deriveFromSource, readSourceText } from "@vite-hub/internal/source-files"
 
 import type { DiscoveredWorkflowDefinition } from "./types.ts"
+import { workflowErrorDiagnostics } from "./error-diagnostics.ts"
 
 const workflowSuffixPattern = /\.workflow\.(?:c|m)?[jt]s$/i
 const agentSuffixPattern = /\.agent\.(?:c|m)?[jt]s$/i
@@ -386,17 +387,15 @@ function discoverWorkflowFolders(scanDirs: string[], source: NonNullable<Discove
         .map(entry => resolve(directory, entry.name))
         .sort()
       const index = files.find(file => /\/index\.(?:c|m)?[jt]s$/i.test(normalize(file)))
-      const steps = files.filter(file => stepFilePattern.test(file.split("/").pop()!))
-      if (!index && steps.length === 0) {
-        continue
-      }
-
+      const steps = files.map(file => file.split("/").pop()!).filter(file => stepFilePattern.test(file))
       const relativeName = normalize(relative(workflowsDir, directory))
+      if (steps.length) throw workflowErrorDiagnostics.WORKFLOW_STEP_FILES_REMOVED({ files: steps.join(", "), name: relativeName })
+      if (!index) continue
+
       registerDefinition(definitions, {
-        handler: index || directory,
+        handler: index,
         name: relativeName,
         source,
-        steps,
       }, "workflow")
     }
   }

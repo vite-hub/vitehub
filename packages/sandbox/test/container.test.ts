@@ -6,7 +6,9 @@ import { join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { resolveSandbox, type ContainerSandboxOptions, type SandboxSession } from "../src/index.ts";
+import { resolveSandbox } from "../src/internal/resolve.ts";
+import { type SandboxSession } from "../src/index.ts";
+import type { ContainerSandboxOptions } from "../src/drivers/container.ts";
 
 const temporary: string[] = [];
 
@@ -76,27 +78,27 @@ describe("container Sandbox runtime", () => {
     const restricted = await resolveSandbox({
       runtime: {
         credentials: { GH_TOKEN: { hosts: ["api.github.com"], value: "secret" } },
-        egress: { allow: ["registry.npmjs.org"] },
         image: "node:24",
         kind: "container",
+        networkPolicy: { allow: ["registry.npmjs.org"] },
       },
     }, {});
     expect(restricted.plan.executionAuthority).toMatchObject({ credentials: "provisioned", network: "restricted" });
 
-    const open = await resolveSandbox({ runtime: { egress: "open", image: "node:24", kind: "container" } }, {});
+    const open = await resolveSandbox({ runtime: { image: "node:24", kind: "container", networkPolicy: { allow: ["*"] } } }, {});
     expect(open.plan.executionAuthority.network).toBe("unrestricted");
   });
 
   it("rejects invalid options before a session opens", async () => {
     const cases: [ContainerSandboxOptions, RegExp][] = [
       [{ image: "" }, /image must be a non-empty string/],
-      [{ credentials: { GH_TOKEN: { hosts: ["api.github.com"], value: "x" } }, image: "node:24" }, /credentials need egress/],
-      [{ credentials: { PATH: { hosts: ["api.github.com"], value: "x" } }, egress: "open", image: "node:24" }, /PATH is managed/],
-      [{ credentials: { GH_TOKEN: { hosts: [], value: "x" } }, egress: "open", image: "node:24" }, /requires at least one host/],
-      [{ egress: { allow: ["https://example.com"] }, image: "node:24" }, /egress host must be a host name/],
-      [{ egress: { allow: ["example.com:99999"] }, image: "node:24" }, /egress host must be a host name/],
-      [{ cpus: 0, image: "node:24" }, /cpus must be a positive number/],
-      [{ image: "node:24", memoryBytes: 1024 }, /memoryBytes must be a safe integer/],
+      [{ credentials: { GH_TOKEN: { hosts: ["api.github.com"], value: "x" } }, image: "node:24", networkPolicy: "deny-all" }, /credentials need a network/],
+      [{ credentials: { PATH: { hosts: ["api.github.com"], value: "x" } }, image: "node:24" }, /PATH is managed/],
+      [{ credentials: { GH_TOKEN: { hosts: [], value: "x" } }, image: "node:24" }, /requires at least one host/],
+      [{ image: "node:24", networkPolicy: { allow: ["https://example.com"] } }, /networkPolicy host must be a host name/],
+      [{ image: "node:24", networkPolicy: { allow: ["example.com:99999"] } }, /networkPolicy host must be a host name/],
+      [{ cpu: 0, image: "node:24" }, /cpu must be a positive number/],
+      [{ image: "node:24", memory: 1 }, /memory must be a whole number of MiB/],
     ];
     for (const [options, message] of cases) {
       await expect(resolveSandbox({ runtime: { kind: "container", ...options } }, {})).rejects.toThrow(message);
@@ -106,7 +108,7 @@ describe("container Sandbox runtime", () => {
   it("rejects a credential that is also declared in sandbox.env", async () => {
     await expect(resolveSandbox({
       env: { GH_TOKEN: "visible" },
-      runtime: { credentials: { GH_TOKEN: { hosts: ["api.github.com"], value: "x" } }, egress: "open", image: "node:24", kind: "container" },
+      runtime: { credentials: { GH_TOKEN: { hosts: ["api.github.com"], value: "x" } }, image: "node:24", kind: "container" },
     }, {})).rejects.toThrow(/also declared in sandbox.env/);
   });
 
@@ -125,10 +127,10 @@ describe("container Sandbox runtime", () => {
     { KernelVersion: "6.8.0-generic", OSType: "linux", OperatingSystem: "Ubuntu 24.04", SecurityOptions: ["name=rootless"] },
     { KernelVersion: "10.0", OSType: "windows", OperatingSystem: "Windows Server", SecurityOptions: [] },
     {},
-  ])("rejects isolated egress on unsupported daemon $OperatingSystem before creating resources", async (serverInfo) => {
-    for (const egress of ["none", "open", { allow: ["registry.npmjs.org"] }] as const) {
+  ])("rejects an isolated networkPolicy on unsupported daemon $OperatingSystem before creating resources", async (serverInfo) => {
+    for (const networkPolicy of ["deny-all", { allow: ["*"] }, { allow: ["registry.npmjs.org"] }] as const) {
       const fake = await fakeDocker({ serverInfo });
-      const sandbox = await resolveSandbox({ runtime: { docker: fake.docker, egress, image: "node:24", kind: "container" } }, {});
+      const sandbox = await resolveSandbox({ runtime: { docker: fake.docker, image: "node:24", kind: "container", networkPolicy } }, {});
       await expect(sandbox.open()).rejects.toThrow(/requires rootful Docker Engine on native Linux/);
       expect((await fake.calls()).map(call => call.argv[0])).toEqual(["version", "info"]);
     }
@@ -137,9 +139,9 @@ describe("container Sandbox runtime", () => {
   it.each([
     { KernelVersion: "6.10.14-linuxkit", OSType: "linux", OperatingSystem: "Docker Desktop", SecurityOptions: [] },
     { KernelVersion: "6.8.0-generic", OSType: "linux", OperatingSystem: "Ubuntu 24.04", SecurityOptions: ["name=rootless"] },
-  ])("runs with direct egress on daemon $OperatingSystem", async (serverInfo) => {
+  ])("runs with networkPolicy allow-all on daemon $OperatingSystem", async (serverInfo) => {
     const fake = await fakeDocker({ serverInfo });
-    const sandbox = await resolveSandbox({ runtime: { docker: fake.docker, egress: "direct", image: "node:24", kind: "container" } }, {});
+    const sandbox = await resolveSandbox({ runtime: { docker: fake.docker, image: "node:24", kind: "container", networkPolicy: "allow-all" } }, {});
     expect(sandbox.plan.executionAuthority).toMatchObject({ isolation: "container", network: "unrestricted" });
     const session = await sandbox.open();
     try {
@@ -153,7 +155,7 @@ describe("container Sandbox runtime", () => {
   it("names the fix when the Docker CLI is missing", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-container-"));
     temporary.push(root);
-    const sandbox = await resolveSandbox({ runtime: { docker: join(root, "docker"), egress: "open", image: "node:24", kind: "container" } }, {});
+    const sandbox = await resolveSandbox({ runtime: { docker: join(root, "docker"), image: "node:24", kind: "container", networkPolicy: { allow: ["*"] } } }, {});
     await expect(sandbox.open()).rejects.toMatchObject({
       code: "SANDBOX_DOCKER_UNAVAILABLE",
       fix: expect.stringContaining("/var/run/docker.sock"),
@@ -167,7 +169,7 @@ describe("container Sandbox runtime", () => {
     const docker = join(root, "docker");
     await writeFile(docker, "#!/bin/sh\necho 'Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?' >&2\nexit 1\n");
     await chmod(docker, 0o755);
-    const sandbox = await resolveSandbox({ runtime: { docker, egress: "open", image: "node:24", kind: "container" } }, {});
+    const sandbox = await resolveSandbox({ runtime: { docker, image: "node:24", kind: "container", networkPolicy: { allow: ["*"] } } }, {});
     await expect(sandbox.open()).rejects.toMatchObject({
       code: "SANDBOX_DOCKER_UNAVAILABLE",
       fix: expect.stringContaining("DOCKER_HOST"),
@@ -175,7 +177,7 @@ describe("container Sandbox runtime", () => {
     });
   });
 
-  it.each(["none", "open"] as const)("accepts native Azure Linux with egress %s", async (egress) => {
+  it.each(["deny-all", { allow: ["*"] }] as const)("accepts native Azure Linux with networkPolicy %j", async (networkPolicy) => {
     const fake = await fakeDocker({
       serverInfo: {
         KernelVersion: "6.6.112.1-1.azl3",
@@ -184,7 +186,7 @@ describe("container Sandbox runtime", () => {
         SecurityOptions: ["name=seccomp,profile=builtin", "name=cgroupns"],
       },
     });
-    const sandbox = await resolveSandbox({ runtime: { docker: fake.docker, egress, image: "node:24", kind: "container" } }, {});
+    const sandbox = await resolveSandbox({ runtime: { docker: fake.docker, image: "node:24", kind: "container", networkPolicy } }, {});
     const session = await sandbox.open();
     try {
       expect((await session.exec("true")).ok).toBe(true);
@@ -193,9 +195,9 @@ describe("container Sandbox runtime", () => {
     }
   });
 
-  it("gives egress direct a bridge network with no broker and no proxy", async () => {
+  it("gives networkPolicy allow-all a bridge network with no broker and no proxy", async () => {
     const fake = await fakeDocker({ serverInfo: { KernelVersion: "6.10.14-linuxkit", OSType: "linux", OperatingSystem: "Docker Desktop", SecurityOptions: [] } });
-    const sandbox = await resolveSandbox({ runtime: { docker: fake.docker, egress: "direct", image: "node:24", kind: "container" } }, {});
+    const sandbox = await resolveSandbox({ runtime: { docker: fake.docker, image: "node:24", kind: "container", networkPolicy: "allow-all" } }, {});
     expect(sandbox.plan.executionAuthority).toMatchObject({ isolation: "container", network: "unrestricted" });
     const session = await sandbox.open();
     await session.exec("true");
@@ -207,8 +209,6 @@ describe("container Sandbox runtime", () => {
     expect(calls.some(call => call.argv.includes("mitmproxy/mitmproxy:12.2.3"))).toBe(false);
     const command = calls.find(call => call.argv[0] === "exec" && call.argv.includes("true"));
     expect(command?.argv.join(" ")).not.toMatch(/PROXY/);
-    await expect(resolveSandbox({ runtime: { credentials: { GH_TOKEN: { hosts: ["api.github.com"], value: "x" } }, egress: "direct", image: "node:24", kind: "container" } }, {}))
-      .rejects.toThrow(/egress "direct" has none/);
   });
 
   it("removes the containers and networks of dead processes before the first session", async () => {
@@ -218,7 +218,7 @@ describe("container Sandbox runtime", () => {
       networks: `vitehub-sandbox-a-net\t${host}:${dead}:1\nvitehub-sandbox-b-net\t${host}:${process.ppid}:1\nvitehub-sandbox-c-net\tother-host:${dead}:1\n`,
       ps: `vitehub-sandbox-a\t${host}:${dead}:1\nvitehub-sandbox-a-broker\t${host}:${dead}:1\nvitehub-sandbox-b\t${host}:${process.ppid}:1\n`,
     });
-    const sandbox = await resolveSandbox({ runtime: { docker: fake.docker, egress: "open", image: "node:24", kind: "container" } }, {});
+    const sandbox = await resolveSandbox({ runtime: { docker: fake.docker, image: "node:24", kind: "container" } }, {});
     for (let index = 0; index < 2; index++) {
       const session = await sandbox.open();
       await session.close();
@@ -239,9 +239,9 @@ describe("container Sandbox runtime", () => {
       runtime: {
         credentials: { GH_TOKEN: { hosts: ["api.github.com"], value: async () => secret } },
         docker: fake.docker,
-        egress: { allow: ["registry.npmjs.org"] },
         image: "node:24",
         kind: "container",
+        networkPolicy: { allow: ["registry.npmjs.org"] },
       },
     }, {});
     const session = await sandbox.open();
@@ -333,7 +333,7 @@ const dockerTests = process.env.VITEHUB_SANDBOX_DOCKER_TEST === "1";
 describe.skipIf(!dockerTests)("container Sandbox runtime with Docker", () => {
   const image = process.env.VITEHUB_SANDBOX_DOCKER_IMAGE || "node:24-bookworm";
 
-  it.each(["none", "open"] as const)("blocks direct host services with egress %s", { timeout: 120_000 }, async (egress) => {
+  it.each(["deny-all", { allow: ["*"] }] as const)("blocks direct host services with networkPolicy %j", { timeout: 120_000 }, async (networkPolicy) => {
     const server = createServer(socket => socket.end("host-service"));
     await new Promise<void>((resolve, reject) => {
       server.once("error", reject);
@@ -343,7 +343,7 @@ describe.skipIf(!dockerTests)("container Sandbox runtime with Docker", () => {
     if (!address || typeof address === "string") throw new Error("Missing host listener address");
     let session: SandboxSession | undefined;
     try {
-      session = await (await resolveSandbox({ runtime: { egress, image, kind: "container" } }, {})).open();
+      session = await (await resolveSandbox({ runtime: { image, kind: "container", networkPolicy } }, {})).open();
       const container = execFileSync("docker", ["ps", "--filter", "label=dev.vitehub.sandbox", "--format", "{{.Names}}"], { encoding: "utf8" })
         .trim().split("\n").find(name => !name.endsWith("-broker"))!;
       const network = execFileSync("docker", ["inspect", container, "--format", "{{range .NetworkSettings.Networks}}{{.NetworkID}}{{end}}"], { encoding: "utf8" }).trim();
@@ -365,8 +365,8 @@ describe.skipIf(!dockerTests)("container Sandbox runtime with Docker", () => {
     }
   });
 
-  it("lets egress direct open raw TCP connections", { timeout: 120_000 }, async () => {
-    const session = await (await resolveSandbox({ runtime: { egress: "direct", image, kind: "container" } }, {})).open();
+  it("lets networkPolicy allow-all open raw TCP connections", { timeout: 120_000 }, async () => {
+    const session = await (await resolveSandbox({ runtime: { image, kind: "container", networkPolicy: "allow-all" } }, {})).open();
     try {
       const result = await session.exec("node", ["-e", `
         const socket = require('node:net').connect(53, '1.1.1.1');
@@ -381,21 +381,21 @@ describe.skipIf(!dockerTests)("container Sandbox runtime with Docker", () => {
     }
   });
 
-  it("has no network exit without egress", { timeout: 120_000 }, async () => {
-    const session = await (await resolveSandbox({ runtime: { image, kind: "container" } }, {})).open();
+  it("has no network exit with networkPolicy deny-all", { timeout: 120_000 }, async () => {
+    const session = await (await resolveSandbox({ runtime: { image, kind: "container", networkPolicy: "deny-all" } }, {})).open();
     try {
       const result = await session.exec("sh", ["-c", "curl -sS -m 5 https://example.com -o /dev/null"]);
       expect(result.ok).toBe(false);
-      await session.files.write("input.bin", new Uint8Array([0, 1, 255]));
-      expect(await session.files.read("input.bin")).toEqual(new Uint8Array([0, 1, 255]));
-      expect(await session.files.read("missing.bin")).toBeNull();
+      await session.files.writeFile("input.bin", new Uint8Array([0, 1, 255]));
+      expect(await session.files.readFile("input.bin")).toEqual(new Uint8Array([0, 1, 255]));
+      expect(await session.files.readFile("missing.bin")).toBeNull();
     } finally {
       await session.close();
     }
   });
 
   it("allows an HTTPS IP address without a server name", { timeout: 120_000 }, async () => {
-    const session = await (await resolveSandbox({ runtime: { egress: { allow: ["1.1.1.1"] }, image, kind: "container" } }, {})).open();
+    const session = await (await resolveSandbox({ runtime: { image, kind: "container", networkPolicy: { allow: ["1.1.1.1"] } } }, {})).open();
     try {
       const result = await session.exec("sh", ["-c", "curl -sS -o /dev/null -w '%{http_code}' https://1.1.1.1/"]);
       expect(result.stdout).not.toBe("403");
@@ -405,13 +405,13 @@ describe.skipIf(!dockerTests)("container Sandbox runtime with Docker", () => {
     }
   });
 
-  it("brokers egress and credentials", { timeout: 180_000 }, async () => {
+  it("brokers the networkPolicy and credentials", { timeout: 180_000 }, async () => {
     const session = await (await resolveSandbox({
       runtime: {
         credentials: { NPM_TOKEN: { hosts: ["registry.npmjs.org"], value: "real-value" } },
-        egress: { allow: ["registry.npmjs.org"] },
         image,
         kind: "container",
+        networkPolicy: { allow: ["registry.npmjs.org"] },
       },
     }, {})).open();
     try {

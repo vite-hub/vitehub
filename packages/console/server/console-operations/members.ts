@@ -1,9 +1,12 @@
 import { and, count, eq, gt, like, notLike, sql } from "drizzle-orm"
 import { authSqliteSchema } from "vite-hub/auth/schema"
+import { useAuth } from "vite-hub/auth/server"
 import { useDatabase } from "vite-hub/database"
 
-import { isPasskeyEmail } from "../../src/accounts.ts"
+import { githubInvitationEmail, isGitHubInvitationEmail, isPasskeyEmail } from "../../src/accounts.ts"
 import { invitationLogin } from "../../src/invitation-privacy.ts"
+import { consoleMemberApps, isPlainMember, memberAppsFor, setMemberApps } from "../../src/member-apps.ts"
+import { listConsoleProjects } from "../../src/projects.ts"
 import { ConsoleOperationProblem } from "./context.ts"
 
 import type { ConsoleInvitation, ConsoleMemberEntry, ConsoleMyInvitation } from "@vite-hub/internal/console-operations"
@@ -46,14 +49,20 @@ function writer(caller: ConsoleMember, identity: ConsoleOperationIdentity, what:
   return manager(caller, what)
 }
 
-function memberEntry(row: { id: string, userId: string, role: string, createdAt: Date, name: string, email: string }): ConsoleMemberEntry {
-  return { createdAt: row.createdAt.toISOString(), email: isPasskeyEmail(row.email) ? null : row.email, id: row.id, name: row.name, role: row.role, userId: row.userId }
+function memberEntry(row: { id: string, userId: string, role: string, createdAt: Date, name: string, email: string, projectIds: string[] | null }): ConsoleMemberEntry {
+  const projectIds = memberAppsFor(rolesOf(row.role), row.projectIds)
+  return { createdAt: row.createdAt.toISOString(), email: isPasskeyEmail(row.email) ? null : row.email, id: row.id, name: row.name, projectIds, role: row.role, userId: row.userId }
 }
 
-const memberColumns = { createdAt: member.createdAt, email: user.email, id: member.id, name: user.name, role: member.role, userId: member.userId }
+const memberColumns = { createdAt: member.createdAt, email: user.email, id: member.id, name: user.name, projectIds: consoleMemberApps.projectIds, role: member.role, userId: member.userId }
+
+function memberRows() {
+  return db().select(memberColumns).from(member).innerJoin(user, eq(user.id, member.userId))
+    .leftJoin(consoleMemberApps, eq(consoleMemberApps.memberId, member.id))
+}
 
 async function findMember(teamId: string, id: string): Promise<ConsoleMemberEntry> {
-  const [row] = await db().select(memberColumns).from(member).innerJoin(user, eq(user.id, member.userId))
+  const [row] = await memberRows()
     .where(and(eq(member.organizationId, teamId), eq(member.id, id))).limit(1)
   if (!row) throw problem(404, "CONSOLE_MEMBER_NOT_FOUND", "The team has no member with this id.", "Use an id from list_members.")
   return memberEntry(row)
@@ -97,8 +106,8 @@ async function ownEmail(userId: string, verifiedOnly = false): Promise<string | 
   return row && (!verifiedOnly || row.verified) && !isPasskeyEmail(row.email) ? row.email.toLowerCase() : undefined
 }
 
-async function githubEmail(login: string): Promise<string> {
-  const unknown = (): ConsoleOperationProblem => problem(404, "CONSOLE_GITHUB_USER_UNKNOWN", `Nobody with the GitHub login ${login} has signed in to this Console with GitHub.`, "Pass the email of the person as email instead.")
+async function githubEmail(login: string, request: Request): Promise<string> {
+  const unknown = (): ConsoleOperationProblem => problem(404, "CONSOLE_GITHUB_USER_UNKNOWN", `GitHub has no user with the login ${login}.`, "Check the login, or pass the email of the person as email instead.")
   if (!githubLoginPattern.test(login)) throw problem(400, "CONSOLE_INVITATION_INVALID", `${login} is not a GitHub login.`, "Pass the GitHub login without @, such as octocat, or pass email.")
   const response = await fetch(`https://api.github.com/users/${encodeURIComponent(login)}`, { headers: { "accept": "application/vnd.github+json", "user-agent": "ViteHub Console" } })
     .catch(() => undefined)
@@ -108,41 +117,63 @@ async function githubEmail(login: string): Promise<string> {
   if (typeof id !== "number") throw problem(502, "CONSOLE_GITHUB_UNAVAILABLE", `GitHub did not answer for the login ${login}.`, "Try again, or pass the email of the person as email.")
   const [linked] = await db().select({ email: user.email }).from(account).innerJoin(user, eq(user.id, account.userId))
     .where(and(eq(account.providerId, "github"), eq(account.accountId, String(id)))).limit(1)
-  if (!linked) throw unknown()
+  if (!linked) {
+    const auth = await useAuth(request).$context
+    if (!auth.socialProviders.some(provider => provider.id === "github")) {
+      throw problem(409, "CONSOLE_GITHUB_SIGN_IN_UNAVAILABLE", "The Console cannot invite an unlinked GitHub account without GitHub sign-in.", "Configure GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET, or pass the email of the person instead.")
+    }
+    return githubInvitationEmail(id)
+  }
   if (isPasskeyEmail(linked.email)) throw problem(409, "CONSOLE_GITHUB_EMAIL_MISSING", `The Console account of ${login} has no email address.`, "Pass the email of the person as email instead.")
   return linked.email.toLowerCase()
 }
 
-async function invitationEmail(input: { email?: string | undefined, github?: string | undefined }): Promise<{ email: string, invitee: string, id: string }> {
+function signInHint(invitee: string, email: string): string {
+  return isGitHubInvitationEmail(email) ? `They sign in to the Console with the GitHub account ${invitee}, then open the link.` : "They sign in with that email and accept."
+}
+
+async function invitationEmail(input: { email?: string | undefined, github?: string | undefined }, request: Request): Promise<{ email: string, invitee: string, id: string }> {
   const email = input.email?.trim().toLowerCase()
   const github = input.github?.trim().replace(/^@/u, "")
   if ((email === undefined || email === "") === (github === undefined || github === "")) throw problem(400, "CONSOLE_INVITATION_INVALID", "Pass the email or the GitHub login of the person to invite, not both and not neither.")
   if (email) {
-    if (!emailPattern.test(email) || isPasskeyEmail(email)) throw problem(400, "CONSOLE_INVITATION_INVALID", `${email} is not an email address that can accept an invitation.`)
+    if (!emailPattern.test(email) || isPasskeyEmail(email) || isGitHubInvitationEmail(email)) throw problem(400, "CONSOLE_INVITATION_INVALID", `${email} is not an email address that can accept an invitation.`)
     return { email, id: crypto.randomUUID(), invitee: email }
   }
   const login = (github ?? "").toLowerCase()
-  return { email: await githubEmail(login), id: `gh.${login}.${crypto.randomUUID()}`, invitee: `@${login}` }
+  return { email: await githubEmail(login, request), id: `gh.${login}.${crypto.randomUUID()}`, invitee: `@${login}` }
 }
 
 export const membersHandlers: ConsoleOperationGroup<"invitations" | "members"> = {
   "members.list": async (_input, { member: callerOf }) => {
     const { team, teamId } = await callerOf()
-    const rows = await db().select(memberColumns).from(member).innerJoin(user, eq(user.id, member.userId))
+    const rows = await memberRows()
       .where(eq(member.organizationId, teamId)).orderBy(member.createdAt, member.id)
     return { members: rows.map(memberEntry), team }
   },
-  "members.update": async ({ id, role }, { identity, member: callerOf }) => {
+  "members.update": async ({ id, projectIds, role }, { identity, member: callerOf }) => {
+    if (role === undefined && projectIds === undefined) throw problem(400, "CONSOLE_REQUEST_INVALID", "Pass role, projectIds, or both.")
     const caller = await callerOf()
-    const { owner } = writer(caller, identity, "change roles")
+    const { owner } = writer(caller, identity, "change roles or apps")
     const target = await findMember(caller.teamId, id)
+    const newRole = role ?? target.role
     requireOwnerFor(target.role, owner, "change an owner")
-    requireOwnerFor(role, owner, "make an owner")
-    if (rolesOf(target.role).includes("owner") && role !== "owner" && await ownerCount(caller.teamId) <= 1) {
+    requireOwnerFor(newRole, owner, "make an owner")
+    if (projectIds && !isPlainMember(rolesOf(newRole))) {
+      throw problem(400, "CONSOLE_MEMBER_APPS_ROLE_INVALID", "Only a member with the role member can be limited to some apps. Owners and admins reach every app.", "Pass role member with projectIds, or omit projectIds.")
+    }
+    if (rolesOf(target.role).includes("owner") && !rolesOf(newRole).includes("owner") && await ownerCount(caller.teamId) <= 1) {
       throw problem(400, "CONSOLE_TEAM_OWNER_REQUIRED", "A team keeps one owner, so its last owner cannot change role.", "Make another member an owner first.")
     }
-    await db().update(member).set({ role }).where(and(eq(member.organizationId, caller.teamId), eq(member.id, id)))
-    return { member: { ...target, role } }
+    if (projectIds?.length) {
+      const known = new Set((await listConsoleProjects(db(), caller.teamId)).map(project => project.id))
+      const unknown = projectIds.filter(projectId => !known.has(projectId))
+      if (unknown.length) throw problem(400, "CONSOLE_API_KEY_PROJECT_UNKNOWN", `The team has no project ${unknown.join(", ")}.`, "Use ids from list_apps.")
+    }
+    if (projectIds !== undefined) await setMemberApps(db(), id, projectIds)
+    if (role !== undefined) await db().update(member).set({ role }).where(and(eq(member.organizationId, caller.teamId), eq(member.id, id)))
+    if (!isPlainMember(rolesOf(newRole))) await setMemberApps(db(), id, null)
+    return { member: await findMember(caller.teamId, id) }
   },
   "members.remove": async ({ id }, { identity, member: callerOf }) => {
     const caller = await callerOf()
@@ -164,11 +195,11 @@ export const membersHandlers: ConsoleOperationGroup<"invitations" | "members"> =
       .orderBy(invitation.createdAt)
     return { invitations: rows.map(row => invitationEntry(row, origin)), team: caller.team }
   },
-  "invitations.create": async (input, { identity, member: callerOf, origin }) => {
+  "invitations.create": async (input, { identity, member: callerOf, origin, request }) => {
     const caller = await callerOf()
     const { owner } = writer(caller, identity, "invite people")
     requireOwnerFor(input.role, owner, "invite an owner")
-    const { email, id: invitationId, invitee } = await invitationEmail(input)
+    const { email, id: invitationId, invitee } = await invitationEmail(input, request)
     const [existing] = await db().select({ id: member.id }).from(member).innerJoin(user, eq(user.id, member.userId))
       .where(and(eq(member.organizationId, caller.teamId), sql`lower(${user.email}) = ${email}`)).limit(1)
     if (existing) throw problem(409, "CONSOLE_INVITATION_MEMBER", `${invitee} is already a member of the team.`)
@@ -181,14 +212,14 @@ export const membersHandlers: ConsoleOperationGroup<"invitations" | "members"> =
       requireOwnerFor(pending.role ?? "member", owner, "renew an invitation for an owner")
       await db().update(invitation).set({ expiresAt }).where(eq(invitation.id, pending.id))
       const renewed = invitationEntry({ ...pending, expiresAt }, origin)
-      return { created: false, invitation: renewed, next: `${invitee} already had a pending invitation. Send them ${renewed.link}. The Console sends no email.` }
+      return { created: false, invitation: renewed, next: `${invitee} already had a pending invitation. Send them ${renewed.link}. ${signInHint(invitee, email)} The Console sends no email.` }
     }
     const [{ total = 0 } = {}] = await db().select({ total: count() }).from(invitation).where(and(eq(invitation.organizationId, caller.teamId), eq(invitation.status, "pending"), gt(invitation.expiresAt, new Date())))
     if (total >= invitationLimit) throw problem(403, "CONSOLE_INVITATION_LIMIT", `The team has ${invitationLimit} pending invitations.`, "Cancel an invitation first.")
     const row = { createdAt: new Date(), email, expiresAt, id: invitationId, inviterId: caller.user.id, organizationId: caller.teamId, role: input.role, status: "pending" }
     await db().insert(invitation).values(row)
     const created = invitationEntry(row, origin)
-    return { created: true, invitation: created, next: `Send ${invitee} the link ${created.link}. They sign in with that email and accept. The Console sends no email.` }
+    return { created: true, invitation: created, next: `Send ${invitee} the link ${created.link}. ${signInHint(invitee, email)} The Console sends no email.` }
   },
   "invitations.resend": async ({ id }, { identity, member: callerOf, origin }) => {
     const caller = await callerOf()
@@ -232,7 +263,7 @@ export const membersHandlers: ConsoleOperationGroup<"invitations" | "members"> =
     const [self] = await db().select({ email: user.email, name: user.name }).from(user).where(eq(user.id, userId)).limit(1)
     return {
       invitation: { ...invitationEntry(found.invitation, origin), status: "accepted" },
-      member: memberEntry({ ...joined, email: self?.email ?? email, name: self?.name ?? "" }),
+      member: memberEntry({ ...joined, email: self?.email ?? email, name: self?.name ?? "", projectIds: null }),
       team: found.team,
     }
   },

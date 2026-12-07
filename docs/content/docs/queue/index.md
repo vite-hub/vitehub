@@ -7,7 +7,7 @@ navigation.order: 1
 icon: i-lucide-list-ordered
 ---
 
-::product-hero{headline="Reply at once and run slow jobs later." tagline="Define a queue in `server/queues` and call `sendQueue()` with typed payloads from any route." hosts="Node, Docker, Cloudflare, Vercel"}
+::product-hero{headline="Reply at once and run slow jobs later." tagline="Define a queue in `server/queues` and call `useQueue(name).send()` with typed payloads from any route." hosts="Node, Docker, Cloudflare, Vercel"}
   :landing-demo{name="queue"}
 ::
 
@@ -17,12 +17,12 @@ Playback shortens the 10-minute reminder delay and simulates a failure on Ben's 
 ```ts [server/api/signup.post.ts]
 import { defineEventHandler, readValidatedBody } from 'vite-hub/server'
 import * as v from 'valibot'
-import { sendQueue } from 'vite-hub/queue'
+import { useQueue } from 'vite-hub/queue'
 
 // Returns when the queue accepts the job, before it runs
 export default defineEventHandler(async (event) => {
   const { email } = await readValidatedBody(event, body => v.parse(v.object({ email: v.string() }), body))
-  const [error, result] = await sendQueue('welcome-email', { email })
+  const [error, result] = await useQueue('welcome-email').send({ email })
   if (error) throw error
   return result
 })
@@ -34,7 +34,7 @@ import { defineQueue } from 'vite-hub/queue'
 // The file name is the queue name.
 // This runs later, after the route replies.
 export default defineQueue<{ email: string }>({
-  handler: async ({ payload, attempts }) => {
+  run: async ({ payload, attempts }) => {
     // Send the email here
     console.log(payload.email, attempts)
   },
@@ -44,12 +44,12 @@ export default defineQueue<{ email: string }>({
 ```ts [server/api/reminder.post.ts]
 import { defineEventHandler, readValidatedBody } from 'vite-hub/server'
 import * as v from 'valibot'
-import { sendQueue } from 'vite-hub/queue'
+import { useQueue } from 'vite-hub/queue'
 
 // Run the same job in 10 minutes
 export default defineEventHandler(async (event) => {
   const { email } = await readValidatedBody(event, body => v.parse(v.object({ email: v.string() }), body))
-  const [error, result] = await sendQueue('welcome-email', { email }, { delay: '10m' })
+  const [error, result] = await useQueue('welcome-email').send({ email }, { delay: '10m' })
   if (error) throw error
   return result
 })
@@ -95,7 +95,7 @@ Pick Queue for independent background jobs. Pick Schedule for clock triggers, or
   :::
 
   :::product-feature-item{title="Delay a job" icon="i-lucide-clock-3" to="/docs/queue/server-api#queue-enqueue-options"}
-  Pass `delay`, such as `'10m'`, to `sendQueue()`. Cloudflare caps `delay` at `'24h'` and Vercel at `'7d'`.
+  Pass `delay`, such as `'10m'`, to `useQueue(name).send()`. Cloudflare caps `delay` at `'24h'` and Vercel at `'7d'`.
   :::
 
   :::product-feature-item{title="Retry failed jobs" icon="i-lucide-refresh-cw" to="/docs/queue/server-api#handle-failures"}

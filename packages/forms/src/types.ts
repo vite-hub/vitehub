@@ -100,7 +100,11 @@ export interface FormSubmitContext {
   request: Request
 }
 
-export interface DefineFormOptions<TSchema extends StandardSchemaV1> {
+type FormJsonValue = null | boolean | number | string | readonly FormJsonValue[] | FormJsonObject
+type FormJsonObject = { readonly [key: string]: FormJsonValue }
+export type FormSubmitAnswer = void | Response | FormJsonObject
+
+export interface DefineFormOptions<TSchema extends StandardSchemaV1, TData extends FormSubmitAnswer = FormSubmitAnswer> {
   /** Any Standard Schema with JSON output: plain objects, arrays, strings, finite numbers, booleans, or null. */
   schema: TSchema
   /** Who may send. Default: anyone. `true` requires sign-in with ViteHub Auth. */
@@ -124,18 +128,32 @@ export interface DefineFormOptions<TSchema extends StandardSchemaV1> {
   notify?: FormNotify<StandardSchemaV1.InferOutput<TSchema>>
   /**
    * Runs after validation and before the submission is stored. Return a Response to answer with it and store nothing,
-   * for example a 404 when the reported page does not exist. For requests that accept JSON instead of HTML, h3
-   * `createError({ status })` and ViteHub errors answer with their status, such as 409 for `WORKSPACE_CONFLICT`.
-   * Other errors answer 500. For requests that accept HTML, the framework handles thrown errors.
+   * for example a 404 when the reported page does not exist. Return a JSON object to store the submission as usual and
+   * send the object to the client next to the `id`, such as `{ status: "queued" }`. For requests that accept JSON
+   * instead of HTML, h3 `createError({ status })` and ViteHub errors answer with their status, such as 409 for
+   * `WORKSPACE_CONFLICT`. Other errors answer 500. For requests that accept HTML, the framework handles thrown errors.
    */
-  onSubmit?: (submission: FormSubmission<StandardSchemaV1.InferOutput<TSchema>>, context: FormSubmitContext) => void | Response | Promise<void | Response>
+  onSubmit?: (submission: FormSubmission<StandardSchemaV1.InferOutput<TSchema>>, context: FormSubmitContext) => TData | Promise<TData>
 }
 
 /** A form that `defineForm()` checked. */
-export interface FormDefinition<TSchema extends StandardSchemaV1 = StandardSchemaV1> {
+export interface FormDefinition<TSchema extends StandardSchemaV1 = StandardSchemaV1, TData extends FormSubmitAnswer = FormSubmitAnswer> {
   readonly "~form": true
-  readonly options: Readonly<DefineFormOptions<TSchema>>
+  readonly options: Readonly<DefineFormOptions<TSchema, TData>>
 }
+
+type FormAnswerOf<TForm> = TForm extends { readonly options: { readonly onSubmit?: (...args: never) => infer TResult } } ? Awaited<TResult> : FormSubmitAnswer
+type FormAnswerFields<T> = T extends FormJsonObject ? Partial<Omit<T, "id">> : never
+
+/**
+ * The JSON body of a send that worked: the `id`, and the object that `onSubmit` returned. Pass the type of the
+ * Definition to read it typed: `submitForm<typeof report>("report", values)`. Without it, the fields are `unknown`.
+ * Hook fields can be absent, for example on a retry with the same `Idempotency-Key`. When the hook can return a
+ * custom `Response`, all fields are unknown. Only a string `id` is a receipt.
+ */
+export type FormSent<TForm = unknown> = [Extract<FormAnswerOf<TForm>, Response>] extends [never]
+  ? { id?: string } & ([FormAnswerFields<FormAnswerOf<TForm>>] extends [never] ? unknown : FormAnswerFields<FormAnswerOf<TForm>>)
+  : Record<string, unknown>
 
 /** One validation problem. `path` is empty for a problem of the whole form. */
 export interface FormIssue {

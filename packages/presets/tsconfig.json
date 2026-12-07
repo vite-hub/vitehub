@@ -26,7 +26,7 @@
       "vitehub-sandbox-task-provider-loader": [
         "../../packages/sandbox/src/task/runtime/provider-loader.ts"
       ],
-      "@vite-hub/sandbox/task/runtime/provider-loader": [
+      "@vite-hub/sandbox/internal/task/runtime/provider-loader": [
         "../../packages/sandbox/src/task/runtime/provider-loader.ts"
       ],
       "#vitehub-sandbox-task-registry": [
@@ -62,7 +62,7 @@
       "@vite-hub/sandbox/task": [
         "../../packages/sandbox/src/task/index.ts"
       ],
-      "@vite-hub/sandbox/task/runtime/state": [
+      "@vite-hub/sandbox/internal/task/runtime/state": [
         "../../packages/sandbox/src/task/runtime/state.ts"
       ],
       "@vite-hub/shell": [

@@ -47,12 +47,16 @@ export function checkD1Limits<TDatabase extends object>(database: TDatabase): TD
       return (query: string) => {
         assertD1Statement(query, undefined)
         const statement: D1StatementLike = Reflect.apply(value, target, [query])
-        const bind = statement.bind
-        Reflect.set(statement, "bind", (...params: unknown[]) => {
-          assertD1Statement("", params)
-          return Reflect.apply(bind, statement, params)
+        return new Proxy(statement, {
+          get(inner, name) {
+            const member: unknown = Reflect.get(inner, name, inner)
+            if (name !== "bind" || typeof member !== "function") return member
+            return (...params: unknown[]) => {
+              assertD1Statement("", params)
+              return Reflect.apply(member, inner, params)
+            }
+          },
         })
-        return statement
       }
     },
   })

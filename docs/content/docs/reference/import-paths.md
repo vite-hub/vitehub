@@ -77,9 +77,8 @@ the same behavior.
 | `vite-hub/content/markdown` | Markdown negotiation middleware and Markdown 404 helpers. Pass a Content runtime or a loader that defers Content until a Markdown request or an HTML page. |
 | `vite-hub/content/preview` | The Content preview API and `defineContentPreviewPlugin()`. Pass a runtime or a loader. A loader defers Content until the first preview request. |
 | `vite-hub/content/sqlite` | In-memory SQLite database for full-text search on Node and Cloudflare Workers. |
-| `vite-hub/cms` | The `cms` preset that stores document collections on a contributed Workspace. |
 | `vite-hub/cms/access` | The CMS roles for the Better Auth `admin` plugin, `admin(cmsAccess)`, and the policies from those roles: `cmsCan()`, `cmsContentAuthorize`, `cmsCommentsAuthorize`, and `cmsConsoleAuthorize`. |
-| `vite-hub/cms/vite` | The Vite plugin that adds the `cms` preset's Workspace, its tables, and a Database when the app has none. `vitehub()` adds it when the package is installed. |
+| `vite-hub/cms/vite` | The Vite plugin that adds the Workspace and tables of the default Content store, and a Database when the app has none. `vitehub()` adds it when the package is installed. |
 | `vite-hub/docs/nuxt` | The Nuxt module of a [docs site](/docs/docs-site): pages from a Markdown folder, the docs shell and theme, search, and agent resources. Re-exports `@vite-hub/docs/nuxt`. |
 | `vite-hub/docs` | Docs site frontmatter schema, manifest types, and navigation helpers. Re-exports `@vite-hub/docs`. |
 | `vite-hub/docs/assistant` | `docsAssistant`, the Agent preset that answers reader questions from the docs, and `docsRateLimit()`. Re-exports `@vite-hub/docs/assistant`. |
@@ -97,6 +96,7 @@ the same behavior.
 | `vite-hub/blob/client` | Framework-neutral browser upload helpers: `uploadFiles()`, `createMultipartUploader()`, and `detectContentType()`. |
 | `vite-hub/blob/media` | Browser-safe media helpers: `responsiveImage()`, `imageVariantUrl()`, `parseImageVariant()`, and `probeImage()`. |
 | `vite-hub/blob/nuxt-image` | The `@nuxt/image` provider for served Blob media. `vite-hub/nuxt` registers it as `vitehub`. |
+| `vite-hub/blob/types` | Blob types, including the Store configs, `BlobOptions`, and the serve `authorize` types. |
 | `vite-hub/blob/vue` | Vue upload composables: `useUpload()` and `useMultipartUpload()`. |
 | `vite-hub/browser` | Browser Definitions, invocation-scoped Playwright sessions, named Browser runs, and Browser Run actions (`runBrowserAction()`, `runBrowserContent()`). |
 | `vite-hub/web-container` | Boot and mount a [WebContainer](/docs/web-container) in the browser, run app commands, read preview readiness and status, and export snapshots. Re-exports `@vite-hub/web-container`. |
@@ -110,7 +110,7 @@ the same behavior.
 | `vite-hub/channels` | `defineChannel()`, `defineChannelTrigger()`, `ignored()`, `retryLater()`, `rejected()`, `useChannel()`, and `sendChannelTrigger()`. Needs no `@vite-hub/agent`. |
 | `vite-hub/channels/server` | `useChannel()` for named sends and `sendChannelTrigger()` for outgoing triggers. |
 | `vite-hub/channels/simulator` | `renderSimulatorPage()`, `simulatorPlatforms`, and `isSimulatorPlatform()`: an unofficial Slack, Discord, Teams, or Telegram chat page for demos and simulated Channels. |
-| `vite-hub/channels/adapters` | Every Channel adapter: `webhook()`, `stripe()`, `slack()`, `teams()`, `discord()`, `telegram()`, `github()`, `gitlab()`, `forgejo()`, `gmail()`, `webChat()`, and `channelAdapter()`. Needs `@vite-hub/agent`, which serves their webhook route. |
+| `vite-hub/channels/adapters` | Every Channel adapter: `webhook()`, `stripe()`, `bluesky()`, `slack()`, `teams()`, `discord()`, `telegram()`, `github()`, `gitlab()`, `forgejo()`, `gmail()`, `webChat()`, and `channelAdapter()`. Needs `@vite-hub/agent`, which serves their webhook route. |
 | `vite-hub/comments` | `defineComments()` for `server/comments.ts`, as the `comments` export or the default export. One definition runs the overlay, Comments API, presence, MCP, and [comment operations](/docs/comments/operations/get-started). |
 | `vite-hub/comments/anchor`, `vite-hub/comments/database`, and `vite-hub/comments/runtime` | Browser pin anchors, the Comments tables, and the API handler and Nitro plugin that generated output imports. |
 | `vite-hub/comments/client`, `vite-hub/comments/rpc`, `vite-hub/comments/server`, and `vite-hub/comments/database/postgres` | The operations browser client and anchors, RPC transport, server runtime, and Postgres tables. |
@@ -118,14 +118,19 @@ the same behavior.
 | `vite-hub/page/pill.js` | The page pill of ViteHub's page tools as a classic browser script that declares `ViteHubPagePill`, for a page script of your own to paste in as text, for example with a Vite `?raw` import. It has no module exports. |
 | `vite-hub/connections`, `vite-hub/connections/google`, and `vite-hub/connections/server` | Connection Definitions and `createConnectionsHandler()` (the management and OAuth routes that `connections.management` mounts), the Google preset with typed Gmail Operations, and runtime access. |
 | `vite-hub/connections/chatgpt` | The `chatgpt()` Connection provider for signing in with a ChatGPT plan. |
+| `vite-hub/connections/bluesky` | The `bluesky()` Connection provider for a Bluesky account with an app password, and the XRPC types. |
 | `vite-hub/connections/operations` | The `connections.list`, `connections.connect`, and `connections.revoke` operations of the Console and MCP. Re-exports `@vite-hub/connections/operations`. |
 | `vite-hub/sandbox` | Sandbox Definitions and built-in runtime selection for trusted-host, Crabbox, Cloudflare Sandbox, and Vercel Sandbox execution. |
 | `vite-hub/sandbox/ssh` | `sshLaunch` for provider Driver launch callbacks and `serveSsh` for a trusted SSH runner. |
 | `vite-hub/daemon` | `defineDaemon()` for `server/daemons/<name>.ts`: long-running work that one server of the deployment runs, with state that survives restarts. Re-exports `@vite-hub/daemon`. |
+| `vite-hub/daemon/cloudflare` | The runtime that generated Cloudflare Workers use to start and manage Daemons in Durable Objects. Re-exports `@vite-hub/daemon/cloudflare`. |
 | `vite-hub/daemon/database` | `createDatabaseDaemonStore()`, the store in the `vitehub_daemons` table. Re-exports `@vite-hub/daemon/database`. |
 | `vite-hub/daemon/operations` | The `daemon.list`, `daemon.get`, and `daemon.restart` operations of `vitehub daemon`, the Console, and MCP. Re-exports `@vite-hub/daemon/operations`. |
 | `vite-hub/daemon/runtime` | `startDaemons()`, `listDaemons()`, `getDaemon()`, `restartDaemon()`, and the file store. The generated Nitro plugin calls `startDaemons()`. Re-exports `@vite-hub/daemon/runtime`. |
 | `vite-hub/database` | Database Definitions and generated `useDatabase()` access. |
+| `vite-hub/database/cloudflare` | `useDatabaseBinding()` and the D1 binding types, for code that runs on a Cloudflare Worker. |
+| `vite-hub/database/postgres` | `getPostgresConnectionUrl()`, the URL that a Postgres Database connects with. |
+| `vite-hub/database/schedule-storage` | `useScheduleStorage()`, the Database storage that Schedule uses. |
 | `vite-hub/env` | Env Declaration helpers, presets, `defineEnvProvider()`, purpose-bound `seal()` and `unseal()`, `parseSchema()`, `SecretEnv`, and generated Env access (`useServerEnv()`, `usePublicEnv()`, `loadServerEnv()`, `deriveSecret()`). |
 | `vite-hub/env/server` | Resolve, load, describe, or inspect an explicit Server Env registry. |
 | `vite-hub/env/bridge` | Runtime credential replacement, scoped grants, durable activity, the authentication adapter `createEnvAuthenticator()`, and the management handler `createEnvBridgeHandler()`. |
@@ -143,7 +148,10 @@ the same behavior.
 | `vite-hub/mcp/agent` | `appMcp()` to give an Agent the tools of the app's MCP server in process, as the Invoker. Requires `@vite-hub/mcp`. See [MCP Capability](/docs/agents/capabilities/mcp#call-the-app-mcp-server). |
 | `vite-hub/mcp/eval` | `runMcpEval()` to score a model's tool use against a remote MCP server. Requires `@vite-hub/mcp`, `@ai-sdk/mcp`, and `ai`. See [MCP tool-use evals](/docs/mcp/evals). |
 | `vite-hub/operations` | `defineOperation()` and its types. See [Operations](/docs/console/operations). |
-| `vite-hub/queue` | Queue Definitions and dispatch helpers. |
+| `vite-hub/queue` | Queue Definitions and `useQueue()`. |
+| `vite-hub/queue/cloudflare` | Types for the Cloudflare Queue driver, such as `CloudflareQueueMessageBatch`. |
+| `vite-hub/queue/vercel` | Types for the Vercel Queue driver, such as `VercelQueueCallbackOptions`. |
+| `vite-hub/queue/netlify` | Types for the Netlify Queue driver, such as `NetlifyQueueSendBatchMessage`. |
 | `vite-hub/rate-limit` | Rate Limit handles declared in your source, and direct Rate Limiters. |
 | `vite-hub/rate-limit/drivers/memory` | `memoryRateLimitDriver()`: fixed windows in one process, for local runs and tests. |
 | `vite-hub/rate-limit/drivers/kv` | `kvRateLimitDriver()`: counts in a KV store with an atomic `increment`, shared by every process that uses the store. |
@@ -155,7 +163,7 @@ the same behavior.
 | `vite-hub/runtime` | `getHostBinding()` for raw host bindings, `detectHost()` for host-specific config, Runtime Host Context, `getRuntimeContext()` and `getStandardContext()` for a Fetchable `Request`, policy, approval, trace, and capability APIs. See [Runtime](/docs/runtime). |
 | `vite-hub/runtime/durability` | `getDurabilityReport()` and the `Durability` type: where each primitive of a Node server keeps its state. See [Durability and instances](/docs/frameworks-hosts/node-self-hosted#durability-and-instances). |
 | `vite-hub/runtime/event-loop` | `watchEventLoop()`: logs when the event loop of a Node process stops running, with the state of the main thread on Linux. A Node server starts it at boot. See [Blocked event loop](/docs/frameworks-hosts/node-self-hosted#blocked-event-loop). |
-| `vite-hub/sandbox/task` | Sandbox Task Definitions and `runSandboxTask()`. |
+| `vite-hub/sandbox/task` | Sandbox Task Definitions and `useSandboxTask()`. |
 | `vite-hub/schedule` | Static Schedule Definitions and `runSchedule()`. |
 | `vite-hub/schedule/os` | `installOsSchedule()`, `osScheduleStatus()`, and `uninstallOsSchedule()`: run a Schedule from a systemd, launchd, or Task Scheduler timer. See [OS timers](/docs/schedule/os-timers). |
 | `vite-hub/schedule/runtime` | Schedule Run stores and custom runtime wiring. |

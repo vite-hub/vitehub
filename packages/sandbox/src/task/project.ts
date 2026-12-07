@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto'
 import { glob, readFile, realpath, stat } from 'node:fs/promises'
 import { dirname, relative, resolve } from 'node:path'
 import picomatch from 'picomatch'
+import type { Duration } from '@vite-hub/runtime/duration'
+import { readSandboxTaskTimeout } from './timeout.ts'
 import type { SandboxTaskProjectOptions } from './module-types'
 import { sandboxTaskErrorDiagnostics } from "./error-diagnostics.ts"
 import { isRecord as isPlainObject } from "@vite-hub/internal/object"
@@ -43,8 +45,6 @@ type PackageManifest = {
   pnpm?: unknown
   vitehub?: unknown
 }
-
-const maxTimeout = 2_147_483_647
 
 const lockfiles: Array<{ file: string, manager: SandboxTaskPackageManager }> = [
   { file: 'pnpm-lock.yaml', manager: 'pnpm' },
@@ -137,10 +137,10 @@ function parseSandboxTaskProjectOptions(manifest: PackageManifest, path: string)
     throw sandboxTaskErrorDiagnostics.SANDBOX_TASK_R0059({ message: `[vitehub] Sandbox package manifest "vitehub.sandboxTask" has unsupported keys: ${unsupported.join(', ')}.` })
   }
 
-  const { timeout, transfer } = sandbox
-  if (timeout !== undefined && (typeof timeout !== 'number' || !Number.isInteger(timeout) || timeout <= 0 || timeout > maxTimeout)) {
-    throw sandboxTaskErrorDiagnostics.SANDBOX_TASK_R0060({ message: `[vitehub] Sandbox package manifest "vitehub.sandboxTask.timeout" must be a positive integer no greater than ${maxTimeout}.` })
-  }
+  const { transfer } = sandbox
+  // SAFETY: The timeout reader below rejects invalid values before they can be returned.
+  const timeout = sandbox.timeout as Duration | undefined
+  if (timeout !== undefined) readSandboxTaskTimeout(timeout, 'vitehub.sandboxTask.timeout')
 
   assertSandboxTaskTransferOptions(transfer)
   if (timeout === undefined && transfer === undefined)

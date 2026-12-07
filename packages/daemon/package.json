@@ -1,6 +1,6 @@
 {
   "name": "@vite-hub/daemon",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "description": "Long-running server processes for ViteHub: one holder, restarts with backoff, stored state, and a graceful stop.",
   "keywords": [
     "daemon",
@@ -30,6 +30,11 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js",
       "default": "./dist/index.js"
+    },
+    "./cloudflare": {
+      "types": "./dist/cloudflare.d.ts",
+      "import": "./dist/cloudflare.js",
+      "default": "./dist/cloudflare.js"
     },
     "./database": {
       "types": "./dist/database.d.ts",
@@ -68,6 +73,7 @@
     "@types/node": "catalog:tooling",
     "@vite-hub/internal": "workspace:*",
     "drizzle-orm": "catalog:database",
+    "miniflare": "4.20260730.0",
     "nitro": "catalog:unjs",
     "postgres": "catalog:database",
     "publint": "catalog:tooling",

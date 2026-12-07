@@ -92,7 +92,7 @@ describe("docs product navigation", () => {
   });
 
   it("orders every Server Primitive section by the product page template", () => {
-    const template = ["Overview", "Get started", "Configure", "Server API", "Browser API", "Agent capability", "Hosts", "Limits and errors"];
+    const template = ["Overview", "Get started", "Commands", "Files", "Ports", "Configure", "Server API", "Tasks", "Browser API", "Agent capability", "Hosts", "Limits and errors"];
 
     for (const sectionId of serverPrimitiveSections) {
       const product = section(sectionId);
@@ -103,7 +103,7 @@ describe("docs product navigation", () => {
       expect(pages[0]?.path, sectionId).toBe(`/docs/${sectionId}`);
       expect(titles[0], sectionId).toBe("Overview");
       expect(templateTitles, sectionId).toContain("Get started");
-      expect(templateTitles.filter(title => title === "Server API" || title === "Browser API"), sectionId).toHaveLength(1);
+      expect(templateTitles.filter(title => title === "Server API" || title === "Tasks" || title === "Browser API"), sectionId).toHaveLength(1);
       expect(templateTitles, sectionId).toEqual(template.filter(title => templateTitles.includes(title)));
       expect(titles.slice(templateTitles.length).some(title => template.includes(title)), sectionId).toBe(false);
 
@@ -234,6 +234,7 @@ describe("docs product navigation", () => {
     const routeRules = createDocsRedirectRouteRules();
 
     expect(docsPageRedirects["/docs/server-primitives/kv"]).toBe("/docs/kv");
+    expect(docsPageRedirects["/docs/ui/built-for-vue"]).toBe("/docs/getting-started/built-for-vue");
     expect(docsPageRedirects["/docs/capabilities/db"]).toBe("/docs/database/agent-capability");
     expect(docsPageRedirects["/docs/capabilities/mcp"]).toBe("/docs/agents/capabilities/mcp");
 

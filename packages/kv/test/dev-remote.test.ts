@@ -7,7 +7,7 @@ import { runWithActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflar
 import { createServer } from "vite"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { normalizeKVOptions } from "../src/config.ts"
+import { normalizeKVOptions } from "../src/store-options.ts"
 import { disposeKVStores, kv } from "../src/index.ts"
 import { hubKV } from "../src/vite.ts"
 
@@ -133,7 +133,7 @@ describe("KV in vite dev", () => {
     expect(await kv.get("theme")).toEqual([undefined, "dark"])
     expect(existsSync(join(directory, ".vitehub/data/kv-cloudflare/KV/key-theme"))).toBe(true)
     expect((await kv.set("k".repeat(513), "value"))[0]).toMatchObject({ code: "KV_KEY_TOO_LONG" })
-    expect((await kv.setIfAbsent("ticket", "1"))[0]).toMatchObject({ code: "KV_UNSUPPORTED_OPERATION" })
+    expect((await kv.setIfAbsent("ticket", "1"))[0]).toMatchObject({ code: "KV_OPERATION_UNSUPPORTED" })
   })
 
   it("uses the Cloudflare binding when the dev runtime has one", async () => {

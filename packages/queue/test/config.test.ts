@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest"
 
 import { normalizeQueueOptions } from "../src/config.ts"
-import { createQueueClient } from "../src/runtime/create-client.ts"
 
 describe("normalizeQueueOptions", () => {
   it("defaults the driver from hosting", () => {
@@ -36,7 +35,7 @@ describe("normalizeQueueOptions", () => {
     expect(normalizeQueueOptions(cloudflareOptions as never, { hosting: "cloudflare" })).toEqual({ driver: "cloudflare" })
   })
 
-  it.each(["deno-deploy", "netlify"])("does not infer Vercel for %s hosting", (hosting) => {
+  it.each(["deno-deploy"])("does not infer Vercel for %s hosting", (hosting) => {
     expect(() => normalizeQueueOptions(undefined, { hosting })).toThrow(expect.objectContaining({ code: "QUEUE_MISSING_DRIVER", why: `ViteHub cannot select a Queue driver for ${hosting} hosting.` }))
   })
 
@@ -64,13 +63,6 @@ describe("normalizeQueueOptions", () => {
       code: "QUEUE_RENAMED_PROVIDER_KEY",
       fix: expect.stringContaining('`queue: { driver: "vercel" }`'),
     }))
-  })
-
-  it("rejects the former provider key of createQueueClient() instead of picking the Vercel client", async () => {
-    await expect(createQueueClient({ provider: "cloudflare", binding: {} } as never)).rejects.toMatchObject({
-      code: "QUEUE_RENAMED_PROVIDER_KEY",
-      fix: expect.stringContaining('`queue: { driver: "cloudflare" }`'),
-    })
   })
 
   it.each([true, "cloudflare"])("rejects %j and shows the default for each Queue config form", options => {

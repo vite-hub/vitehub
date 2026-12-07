@@ -40,7 +40,7 @@ import { hubRealtime } from "@vite-hub/realtime/vite"
 import { hubSchedule } from "@vite-hub/schedule/vite"
 import { viteHubUIIcons } from "@vite-hub/ui/nuxt"
 import type { ConfigEnv, Plugin, PluginOption, Rolldown, UserConfig } from "vite"
-import type { BlobOptions } from "@vite-hub/blob"
+import type { BlobOptions } from "@vite-hub/blob/types"
 import { getConsoleSections } from "../src/console/runtime/server/sections.ts"
 import { forgetPackageChecks } from "../src/internal/optional-owners.ts"
 
@@ -1987,7 +1987,7 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
         serverDirs,
       })
       expect(contributions.definitions).toEqual([])
-      expect(contributions.uses).toEqual([expect.objectContaining({ database: "default", dialect: "sqlite", name: "connections", plugin: "@vite-hub/connections/vite" })])
+      expect(contributions.uses).toEqual([expect.objectContaining({ database: "default", name: "connections", plugin: "@vite-hub/connections/vite" })])
       const discover = () => discoverDatabaseDefinitions(`${tmp}/vitehub-nuxt`, { contributions, implicitDefault: true, serverDirs })
       expect(discover().map(isImplicitDefaultDatabase)).toEqual([true])
       await expect(readFile(`${tmp}/vitehub-nuxt/.vitehub/connections/database.ts`, "utf8")).rejects.toThrow()
@@ -2925,8 +2925,8 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
     const rootAgent = `${tmp}/vitehub-nuxt/unrelated.agent.ts`
     const viteAgent = `${tmp}/vitehub-nuxt/app/support.agent.ts`
     await mkdir(resolve(viteWorkflow, ".."), { recursive: true })
-    await writeFile(rootWorkflow, "export default defineWorkflow({ handler: async () => undefined })\n")
-    await writeFile(viteWorkflow, "export default defineWorkflow({ handler: async () => undefined })\n")
+    await writeFile(rootWorkflow, "export default defineWorkflow({ run: async () => undefined })\n")
+    await writeFile(viteWorkflow, "export default defineWorkflow({ run: async () => undefined })\n")
     await writeFile(rootAgent, "export default defineAgent({})\n")
     await writeFile(viteAgent, "export default defineAgent({})\n")
     const development = createNuxt(true)
@@ -3232,7 +3232,7 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
     const policy = (window: string) => `import { requireRateLimit } from "vite-hub/rate-limit"\nrequireRateLimit(event, "uploads", { limit: 25, window: "${window}" })\n`
     await mkdir(resolve(definition, ".."), { recursive: true })
     onTestFinished(() => rm(definition, { force: true }))
-    mocks.vitehub.mockReturnValue([hubRateLimit({ driver: "cloudflare", namespace: "uploads-worker" }), hubKV({ driver: "upstash" }, { hosting: "cloudflare" })])
+    mocks.vitehub.mockReturnValue([hubRateLimit({ driver: "cloudflare-binding", namespace: "uploads-worker" })])
     const { nuxt, runNitroConfigHook } = createNuxt()
     await viteHubNuxtModule({ console: false, env: false, host: "cloudflare" }, nuxt)
     const config = nitroOptions(nuxt)
@@ -3243,8 +3243,8 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
     await writeFile(definition, policy("1d"))
     await runNitroConfigHook(config)
     expect(config).not.toHaveProperty("cloudflare.wrangler.ratelimits.0")
-    await expect(readFile(installer, "utf8")).resolves.toContain("getKVStoreDriver")
-    await expect(readFile(manifest, "utf8").then(JSON.parse)).resolves.toMatchObject({ rateLimits: [{ name: "uploads", provider: "kv" }] })
+    expect(config).toHaveProperty("cloudflare.wrangler.durable_objects.bindings", [{ class_name: "ViteHubRateLimit", name: "VITEHUB_RATE_LIMIT" }])
+    await expect(readFile(manifest, "utf8").then(JSON.parse)).resolves.toMatchObject({ rateLimits: [{ name: "uploads", provider: "durable-object" }] })
   })
 
   it("validates Cloudflare dev startup and updates against inferred production KV", async () => {
@@ -3303,7 +3303,10 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
   })
 
   it("installs only discovered Rate Limit policies for a Rate-Limit-only Console", async () => {
-    const definition = `${tmp}/vitehub-nuxt/packages/policies/rules/upload.ts`
+    const policyRoot = `${tmp}/vitehub-nuxt/packages/console-policies`
+    const definition = `${policyRoot}/rules/upload.ts`
+    const projectRoot = "packages/console-policies"
+    const scanDirs = ["rules"]
     await mkdir(resolve(definition, ".."), { recursive: true })
     await writeFile(
       definition,
@@ -3315,11 +3318,13 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
       ].join("\n"),
     )
     try {
+      const { name, api } = hubRateLimit({ projectRoot, scanDirs, driver: "memory" })
+      mocks.vitehub.mockReturnValue([{ name, api }, { name: "test:example-handler", config: { handler: mocks.objectHook } }])
       const development = createNuxt(true)
       await viteHubNuxtModule({
         comments: false, console: productionConsole,
         host: "node",
-        rateLimit: { projectRoot: "packages/policies", scanDirs: ["rules"] },
+        rateLimit: { projectRoot, scanDirs },
       }, development.nuxt)
       await development.runNitroConfigHook(nitroOptions(development.nuxt))
       expect(development.nuxt.options.nitro).toMatchObject({
@@ -3336,12 +3341,12 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
       expect(generated).toContain(`import(${JSON.stringify(generatedModules.consoleDefinitions)})`)
       expect(generated).not.toContain(`from "vite-hub/console/server"`)
       expect(generated).toContain(`installConsoleSections("${tmp}/vitehub-nuxt", ["setup","env","rate-limits"])`)
-      expect(generated).toContain(`installConsoleDefinitions("${tmp}/vitehub-nuxt", {"rate-limits":{"definitions":[{"fields":[{"label":"Limit","value":"25"},{"label":"Window","value":"10s"},{"label":"Enforcement","value":"Strict"},{"label":"Provider failure","value":"Allow"},{"label":"Source location","value":"2:1"}],"file":"packages/policies/rules/upload.ts","name":"uploads","source":"require-rate-limit"}],"kind":"definition-catalog"}}, `)
+      expect(generated).toContain(`installConsoleDefinitions("${tmp}/vitehub-nuxt", {"rate-limits":{"definitions":[{"fields":[{"label":"Limit","value":"25"},{"label":"Window","value":"10s"},{"label":"Enforcement","value":"Strict"},{"label":"Counter","value":"memory, strict, one counter in each server process or Worker isolate"},{"label":"Provider failure","value":"Allow"},{"label":"Source location","value":"2:1"}],"file":"${projectRoot}/rules/upload.ts","name":"uploads","source":"require-rate-limit"}],"kind":"definition-catalog"}}, `)
       expect(generated).not.toContain("The Console must not evaluate")
       expect(generated).not.toContain("installConsoleInvocations")
     }
     finally {
-      await rm(definition, { force: true })
+      await rm(policyRoot, { force: true, recursive: true })
     }
   })
 
@@ -3419,7 +3424,7 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
 
   it("installs discovered Sandbox metadata for a Sandbox-only Console", async () => {
     const definition = `${tmp}/vitehub-nuxt/preview.sandbox-task.ts`
-    await writeFile(definition, `export default defineSandboxTask({ handler: async () => { throw new Error("must not run") } })\n`)
+    await writeFile(definition, `export default defineSandboxTask({ run: async () => { throw new Error("must not run") } })\n`)
     try {
       const development = createNuxt(true)
 
@@ -5123,7 +5128,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
       ...names("vite-hub/database", "db", "schema", "useDatabase"),
       ...names("vite-hub/env", "checkServiceToken", "requireServiceToken", "useServerEnv", "verifyWebhook"),
       ...names("vite-hub/kv", "kv"),
-      ...names("vite-hub/queue", "defineQueue", "deferQueue", "useQueue", "sendQueue"),
+      ...names("vite-hub/queue", "defineQueue", "useQueue"),
       ...names("vite-hub/rate-limit", "checkRateLimit", "peekRateLimit", "requireRateLimit", "resetRateLimit"),
       ...names("vite-hub/schedule", "cancelSchedule", "getSchedule", "listSchedules", "startSchedule"),
       ...names("vite-hub/source", "useSource"),
@@ -5156,7 +5161,10 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     await viteHubNuxtModule({ env: false, host: "netlify", queue: true }, netlify.nuxt)
     const netlifyConfig: Record<string, unknown> = { imports: { imports: [] } }
     await netlify.runNitroConfigHook(netlifyConfig)
-    expect(netlifyConfig).toHaveProperty("imports.imports", [{ from: "vite-hub/source", name: "useSource", priority: -1 }])
+    expect(netlifyConfig).toHaveProperty("imports.imports", [
+      ...["defineQueue", "useQueue"].map(name => ({ from: "vite-hub/queue", name, priority: -1 })),
+      { from: "vite-hub/source", name: "useSource", priority: -1 },
+    ])
   })
 
   it.each([
@@ -5175,7 +5183,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     const config: { imports: { imports: { from: string, name: string }[] } } = { imports: { imports: [] } }
     await runNitroConfigHook(config)
     expect(config.imports.imports.filter(entry => entry.from === "vite-hub/workflow").map(entry => entry.name)).toEqual(
-      enabled ? ["cancelWorkflow", "deferWorkflow", "getWorkflowRun", "resumeWorkflow", "startWorkflow"] : [],
+      enabled ? ["useWorkflow"] : [],
     )
   })
 
@@ -5332,7 +5340,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     const config: Record<string, unknown> = {
       imports: {
         imports: [{ from: "~/server/utils/kv", name: "kv" }],
-        presets: [{ from: "custom-queue", imports: ["defineQueue", ["enqueue", "sendQueue"]] }],
+        presets: [{ from: "custom-queue", imports: ["defineQueue", ["enqueue", "useQueue"]] }],
       },
     }
     await runNitroConfigHook(config)
@@ -5341,9 +5349,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
       { from: "~/server/utils/kv", name: "kv" },
       { from: "vite-hub/kv", name: "kv", priority: -1, disabled: true },
       { from: "vite-hub/queue", name: "defineQueue", priority: -1, disabled: true },
-      { from: "vite-hub/queue", name: "deferQueue", priority: -1 },
-      { from: "vite-hub/queue", name: "useQueue", priority: -1 },
-      { from: "vite-hub/queue", name: "sendQueue", priority: -1, disabled: true },
+      { from: "vite-hub/queue", name: "useQueue", priority: -1, disabled: true },
       { from: "vite-hub/source", name: "useSource", priority: -1 },
     ])
     expect(warn.mock.calls.map(([message]) => String(message)).filter(message => message.includes("auto-import")).map(message => message.split(" already")[0])).toEqual([

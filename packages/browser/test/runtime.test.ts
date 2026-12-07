@@ -203,7 +203,7 @@ describe("Browser Definitions", () => {
           release,
         })),
         close,
-        inspect: vi.fn(() => ({ features: { liveHandoff: false }, id: "browser-1", provider: "test", state: "released" })),
+        inspect: vi.fn(() => ({ features: { extensions: false, liveHandoff: false }, id: "browser-1", provider: "test", state: "released" })),
       })),
     } as unknown as BrowserClient
     const definition = defineBrowser({ handler: async (_input, { browser }) => {
@@ -289,6 +289,43 @@ describe("Browser Definitions", () => {
     }
   })
 
+  it("names the handler failure when definition cleanup also fails", async () => {
+    vi.useFakeTimers()
+    try {
+      const client = {
+        open: vi.fn(async () => ({
+          id: "browser-1",
+          attach: vi.fn(async () => ({
+            client: {
+              on: vi.fn(() => () => {}),
+              send: vi.fn(async (method: string) => method === "Target.getTargets"
+                ? { targetInfos: [{ targetId: "page", type: "page" }] }
+                : method === "Target.attachToTarget" ? { sessionId: "page-1" } : {}),
+            },
+            release: vi.fn(async () => await new Promise(() => {})),
+          })),
+          close: vi.fn(async () => {}),
+          inspect: vi.fn(),
+        })),
+      } as unknown as BrowserClient
+      const definition = defineBrowser({ handler: async (_input, { browser }) => {
+        await browser.open()
+        throw new Error("Kitesurf stopped the page")
+      } })
+
+      const invocation = executeBrowserDefinition(definition, undefined, { client })
+      const result = expect(invocation).rejects.toMatchObject({
+        message: "[vitehub:browser] Browser Definition failed and session cleanup also failed. The Definition failed with: Kitesurf stopped the page",
+      })
+      await vi.advanceTimersByTimeAsync(30_000)
+
+      await result
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+
   it("bounds stalled provider closure during definition cleanup", async () => {
     vi.useFakeTimers()
     try {
@@ -334,7 +371,7 @@ describe("Browser Definitions", () => {
           id: "browser-1",
           attach: vi.fn(async () => await new Promise(() => {})),
           close,
-          inspect: vi.fn(() => ({ features: { liveHandoff: false }, id: "browser-1", provider: "test", state: "released" })),
+          inspect: vi.fn(() => ({ features: { extensions: false, liveHandoff: false }, id: "browser-1", provider: "test", state: "released" })),
         })),
       } as unknown as BrowserClient
       const definition = defineBrowser({ handler: async (_input, { browser }) => {
@@ -365,7 +402,7 @@ describe("Browser Definitions", () => {
           id: "browser-1",
           attach: vi.fn(async () => await new Promise(() => {})),
           close: vi.fn(async () => await new Promise(() => {})),
-          inspect: vi.fn(() => ({ features: { liveHandoff: false }, id: "browser-1", provider: "test", state: "released" })),
+          inspect: vi.fn(() => ({ features: { extensions: false, liveHandoff: false }, id: "browser-1", provider: "test", state: "released" })),
         })),
       } as unknown as BrowserClient
       const definition = defineBrowser({ handler: async (_input, { browser }) => {
@@ -395,7 +432,7 @@ describe("Browser Definitions", () => {
             release: vi.fn(async () => await new Promise(() => {})),
           })),
           close,
-          inspect: vi.fn(() => ({ features: { liveHandoff: false }, id: "browser-1", provider: "test", state: "released" })),
+          inspect: vi.fn(() => ({ features: { extensions: false, liveHandoff: false }, id: "browser-1", provider: "test", state: "released" })),
         })),
       } as unknown as BrowserClient
       const definition = defineBrowser({ handler: async (_input, { browser }) => {

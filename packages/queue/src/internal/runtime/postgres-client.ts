@@ -1,5 +1,6 @@
 import { postgresQueueUrlVariable, queueWorkersVariable } from "../../config.ts"
-import { createPostgresQueueClient, createPostgresQueueEngine, isPostgresQueueSql } from "../../providers/postgres.ts"
+import { createPostgresQueueClient, createPostgresQueueEngine } from "../../providers/postgres.ts"
+import { isPostgresQueueClient } from "../postgres-driver.ts"
 import { listQueueDefinitionNames, loadQueueDefinition, missingQueueDefinitionError, setQueueRuntimeJobStore } from "./state.ts"
 
 import type { PostgresQueueConnection, PostgresQueueEngine } from "../../providers/postgres.ts"
@@ -68,10 +69,9 @@ interface ResolvedConnection {
 }
 
 /**
- * The connection of the jobs: `QUEUE_POSTGRES_URL` when it is set, else the postgres.js client of the Database that the
- * build found on Postgres. The jobs then use the connection that the Database resolves, whatever variable it reads.
- * Another driver, such as a node-postgres Pool, cannot run the jobs, so they get a postgres.js client on the connection
- * URL of the Database.
+ * The connection of the jobs: `QUEUE_POSTGRES_URL` when it is set, else the client of the Database that the build found
+ * on Postgres, postgres.js or a node-postgres Pool. The jobs then use the connection that the Database resolves, whatever
+ * variable it reads. Another client gets a postgres.js client on the connection URL of the Database.
  */
 export async function resolvePostgresQueueConnection(
   config: { database?: string },
@@ -86,7 +86,7 @@ export async function resolvePostgresQueueConnection(
   if (config.database && databases) {
     const database: PostgresQueueDatabase | undefined = (await databases())[config.database]?.db
     const client = database?.$client
-    if (isPostgresQueueSql(client)) return { connection: { client }, key: client }
+    if (isPostgresQueueClient(client)) return { connection: { client }, key: client }
     const readUrl = database?.[databaseConnectionUrl]
     const databaseUrl: unknown = typeof readUrl === "function" ? readUrl() : undefined
     if (typeof databaseUrl === "string") return { connection: { url: databaseUrl }, key: databaseUrl }

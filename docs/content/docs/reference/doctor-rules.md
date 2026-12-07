@@ -83,7 +83,7 @@ Some rules read the whole project:
 | [`VHUB0016`](#vhub0016) | `vitehub/queue-payload-options` | Warning |
 | [`VHUB0017`](#vhub0017) | `vitehub/no-module-scope-dispatch` | Warning |
 | [`VHUB0018`](#vhub0018) | `vitehub/no-destructure-non-tuples` | Error |
-| [`VHUB0020`](#vhub0020) | `vitehub/workflow-step-names` | Error |
+| [`VHUB0020`](#vhub0020) | `vitehub/workflow-step-files` | Error |
 | [`VHUB0021`](#vhub0021) | `vitehub/valid-schedule-cron` | Error |
 | [`VHUB0022`](#vhub0022) | `vitehub/manual-schedule-run` | Error |
 | [`VHUB0023`](#vhub0023) | `vitehub/valid-channel` | Error |
@@ -190,21 +190,21 @@ const { appName } = usePublicEnv()
 
 **Read `[error, value]` results.** Rule `vitehub/destructure-result-tuples`.
 
-Some Runtime Helpers return an `[error, value]` tuple and do not throw on failures. Code that drops the tuple, or uses it as the value, loses the error. A statement such as `await sendQueue('sync', input)` turns a failed send into silence. A tuple is always truthy, so checks such as `if (await kv.has(key))` always pass.
+Some Runtime Helpers return an `[error, value]` tuple and do not throw on failures. Code that drops the tuple, or uses it as the value, loses the error. A statement such as `await useQueue('sync').send(input)` turns a failed send into silence. A tuple is always truthy, so checks such as `if (await kv.has(key))` always pass.
 
 The rule checks these calls:
 
 - every async method of the `kv` and `blob` Runtime Helpers, of stores from `.store(name)`, and of `blob.media`
 - `email.send()` from `vite-hub/email`
-- `sendQueue()`, `dynamicQueue.send()`, and `send()` and `sendBatch()` of a client from `useQueue()` or `dynamicQueue.use()`, also when the code awaits the client
-- `startWorkflow()`, `getWorkflowRun()`, `cancelWorkflow()`, and `resumeWorkflow()` from `vite-hub/workflow`
+- `send()` and `sendBatch()` of a handle from `useQueue()`, also when the code awaits the handle
+- The methods of `useWorkflow()` from `vite-hub/workflow` except `defer()`, such as `start()`, `get()`, and `sendEvent()`
 - `runSchedule()` from `vite-hub/schedule`
 - `send()` of a Channel from `useChannel()` or `createChannel()`
 - `callMcpTool()` from `vite-hub/agent/mcp`
 - `enqueueChannelTask()` and `cancelChannelTask()` from `vite-hub/agent/server`
 - `runAgent()` and `streamAgent()` from `vite-hub/agent`
 - `runBrowser()` and `runBrowserContent()` from `vite-hub/browser`
-- `runSandboxTask()` from `vite-hub/sandbox/task`
+- `run()` and `check()` of `useSandboxTask()` from `vite-hub/sandbox/task`
 - `listAuthEvents()` and `aggregateAuthEvents()` from `vite-hub/auth/server`
 - `save()`, `list()`, and `missing()` of `useTranslations()` from `vite-hub/i18n/server`
 - `ask()` of `typesafe()`, `vercel()`, `cloudflare()`, and `askWithModel(model)` from `vite-hub/gateways`
@@ -243,20 +243,20 @@ export default defineEventHandler(async () => {
 These excerpts use the app's `sync` Queue Definition.
 
 ```ts [server/utils/dispatch.ts] fragment
-import { sendQueue } from 'vite-hub/queue'
+import { useQueue } from 'vite-hub/queue'
 
 export async function dispatchSync(connectionId: string) {
   // Invalid: a failed send is silent.
-  await sendQueue('sync', { connectionId })
+  await useQueue('sync').send({ connectionId })
 }
 ```
 
 ```ts [server/utils/dispatch.ts] fragment
-import { sendQueue } from 'vite-hub/queue'
+import { useQueue } from 'vite-hub/queue'
 
 export async function dispatchSync(connectionId: string) {
   // Valid
-  const [error] = await sendQueue('sync', { connectionId })
+  const [error] = await useQueue('sync').send({ connectionId })
   if (error) throw error
 }
 ```
@@ -616,23 +616,23 @@ Read [Blob server API](/docs/blob/server-api#use-with-other-schema-libraries).
 
 A Runtime Helper gets a literal name that matches no discovered Definition. The call fails only when it runs, for example with `QUEUE_DEFINITION_NOT_FOUND`.
 
-The rule checks the first argument of `sendQueue()`, `deferQueue()`, `useQueue()`, `startWorkflow()`, `deferWorkflow()`, `getWorkflowRun()`, `cancelWorkflow()`, `useDatabase()`, `useChannel()`, `runBrowser()`, `runSandboxTask()`, `runSchedule()`, `useConnection()`, and `useAgent()` from `vite-hub/agent/vue`. Workflow names include Agents that run as Workflows, and Workflows that the same file registers with `createWorkflow(name, handler)`, `createWorkflow({ name, handler })`, or an Agent `runtime: agentWorkflow(name)`. `useDatabase('default')` always passes. The rule cannot see Workflows that another file registers with `createWorkflow()`.
+The rule checks the first argument of `useQueue()`, `useWorkflow()`, `useDatabase()`, `useChannel()`, `runBrowser()`, `useSandboxTask()`, `runSchedule()`, `useConnection()`, and `useAgent()` from `vite-hub/agent/vue`. Workflow names include Agents that run as Workflows, such as an Agent with `runtime: agentWorkflow(name)` in the same file. `useDatabase('default')` always passes.
 
 ```ts [server/utils/signup.ts] fails=TS2345
-import { sendQueue } from 'vite-hub/queue'
+import { useQueue } from 'vite-hub/queue'
 
 export async function signUp(email: string) {
   // Invalid: the file is server/queues/welcome-email.ts
-  await sendQueue('welcom-email', { email })
+  await useQueue('welcom-email').send({ email })
 }
 ```
 
 ```ts [server/utils/signup.ts]
-import { sendQueue } from 'vite-hub/queue'
+import { useQueue } from 'vite-hub/queue'
 
 export async function signUp(email: string) {
   // Valid
-  const [error] = await sendQueue('welcome-email', { email })
+  const [error] = await useQueue('welcome-email').send({ email })
   if (error) throw error
 }
 ```
@@ -643,7 +643,7 @@ Doctor runs each package's discovery. It skips a kind with no Definition files, 
 
 **Default-export each discovered Definition.** Rule `vitehub/definition-default-export`.
 
-ViteHub discovers every source file in a Definition folder, such as `server/queues/`, `server/workflows/`, `server/schedules/`, `server/agents/`, or `server/connections/`, except test, spec, and declaration files. A file without a default export still becomes a Definition, and fails when used. The rule also checks the numbered step files of a folder Workflow, which calls their default export.
+ViteHub discovers every source file in a Definition folder, such as `server/queues/`, `server/workflows/`, `server/schedules/`, `server/agents/`, or `server/connections/`, except test, spec, and declaration files. A file without a default export still becomes a Definition, and fails when used.
 
 ```ts [server/queues/utils.ts]
 // Invalid: ViteHub discovers this helper as the `utils` Queue.
@@ -659,7 +659,7 @@ Move helpers out, for example to `server/utils/`, and default-export each Defini
 import { defineQueue } from 'vite-hub/queue'
 
 export default defineQueue<{ email: string }>({
-  handler: async ({ payload }) => {
+  run: async ({ payload }) => {
     console.log(`Welcome ${payload.email}`)
   },
 })
@@ -691,25 +691,25 @@ An Agent can extend an Agent from any file, so the rule checks `defineAgent()` o
 
 ## VHUB0016
 
-**Pass Queue options as the third argument.** Rule `vitehub/queue-payload-options`.
+**Pass Queue options as the second argument.** Rule `vitehub/queue-payload-options`.
 
-`sendQueue()`, `deferQueue()`, `dynamicQueue.send()`, and `dynamicQueue.defer()` take the payload and the options as separate arguments. If you wrap the payload with `delay`, `idempotencyKey`, `retention`, or `contentType`, the whole object is sent as the payload and the options do nothing.
+`useQueue(name).send()` and `useQueue(name).defer()` take the payload and the options as separate arguments. If you wrap the payload with `delay`, `idempotencyKey`, `retention`, or `contentType`, the whole object is sent as the payload and the options do nothing.
 
 ```ts [server/utils/signup.ts] fails=TS2353
-import { sendQueue } from 'vite-hub/queue'
+import { useQueue } from 'vite-hub/queue'
 
 export async function signUp(email: string) {
   // Invalid
-  await sendQueue('welcome-email', { payload: { email }, delay: '1m' })
+  await useQueue('welcome-email').send({ payload: { email }, delay: '1m' })
 }
 ```
 
 ```ts [server/utils/signup.ts]
-import { sendQueue } from 'vite-hub/queue'
+import { useQueue } from 'vite-hub/queue'
 
 export async function signUp(email: string) {
   // Valid
-  const [error] = await sendQueue('welcome-email', { email }, { delay: '1m' })
+  const [error] = await useQueue('welcome-email').send({ email }, { delay: '1m' })
   if (error) throw error
 }
 ```
@@ -720,32 +720,32 @@ The rule accepts a `payload` field with no option keys, because that is app data
 
 **Dispatch jobs inside a request.** Rule `vitehub/no-module-scope-dispatch`.
 
-`sendQueue()`, `deferQueue()`, `startWorkflow()`, `deferWorkflow()`, `runSandboxTask()`, or `runBrowser()` runs at module scope, once, outside a request. ViteHub reads host bindings and `waitUntil` from the active request, so on Cloudflare and Vercel the call can fail or the job can be dropped. The examples enqueue this `warmup` Queue:
+`useQueue(name).send()`, `useQueue(name).sendBatch()`, `useQueue(name).defer()`, `useWorkflow().start()`, `useWorkflow().defer()`, `useSandboxTask().run()`, or `runBrowser()` runs at module scope, once, outside a request. ViteHub reads host bindings and `waitUntil` from the active request, so on Cloudflare and Vercel the call can fail or the job can be dropped. The examples enqueue this `warmup` Queue:
 
 ```ts [server/queues/warmup.ts]
 import { defineQueue } from 'vite-hub/queue'
 
 export default defineQueue({
-  handler: async () => {
+  run: async () => {
     console.log('Warming the cache')
   },
 })
 ```
 
 ```ts [server/plugins/warmup.ts]
-import { sendQueue } from 'vite-hub/queue'
+import { useQueue } from 'vite-hub/queue'
 
 // Invalid
-await sendQueue('warmup', {})
+await useQueue('warmup').send({})
 ```
 
 ```ts [server/api/warmup.post.ts]
 import { defineEventHandler } from 'vite-hub/server'
-import { sendQueue } from 'vite-hub/queue'
+import { useQueue } from 'vite-hub/queue'
 
 // Valid
 export default defineEventHandler(async () => {
-  const [error] = await sendQueue('warmup', {})
+  const [error] = await useQueue('warmup').send({})
   if (error) throw error
 })
 ```
@@ -758,8 +758,9 @@ The rule does not check test files.
 
 Code destructures `[error, value]` from an API that returns no tuple:
 
-- `useQueue()` and `dynamicQueue.use()` return a Queue client. Its `send()` returns the tuple.
-- `deferWorkflow()` returns `void` and logs start failures.
+- `useQueue()` returns a Queue handle. Its `send()` returns the tuple.
+- `useWorkflow()` returns a Workflow client. Its `start()` returns the tuple.
+- `useSandboxTask()` returns a Sandbox Task handle. Its `run()` returns the tuple.
 
 ```ts [server/api/welcome.post.ts] fragment
 import { useQueue } from 'vite-hub/queue'
@@ -772,25 +773,23 @@ const queue = useQueue('welcome-email')
 const [sendError] = await queue.send({ email: 'ada@example.com' })
 ```
 
-The rule skips the calls that return `[error, value]`, such as `startWorkflow()`, `runSchedule()`, `runBrowser()`, `runSandboxTask()`, `runAgent()`, and `streamAgent()`.
+The rule skips the calls that return `[error, value]`, such as `useWorkflow().start()`, `runSchedule()`, `runBrowser()`, `useSandboxTask().run()`, `runAgent()`, and `streamAgent()`.
 
 ## VHUB0020
 
-**Call folder Workflow steps by their file names.** Rule `vitehub/workflow-step-names`.
+**Replace numbered Workflow step files with `step.do()`.** Rule `vitehub/workflow-step-files`.
 
-In a folder Workflow, each numbered file is a step. ViteHub drops the number and converts the rest to camelCase: `01.send-email.ts` becomes `steps.sendEmail`. The rule reports `steps.<name>` in `index.ts` that matches no step file, and step files that map to the same property or an empty one. Without `index.ts`, it reports on each step file. TypeScript also reports a step that no folder Workflow has, through `.vitehub/workflow.d.ts`. The rule checks the steps of each folder, covers JavaScript files, and runs without a type check.
+A folder Workflow once ran each numbered file, such as `01.create-user.ts`, as a step. ViteHub no longer does this, and discovery stops with `WORKFLOW_STEP_FILES_REMOVED`. The rule reports each numbered file in `server/workflows/<name>/`. Write each step inline with `step.do()` in the `run(event, step)` function of `index.ts`, then delete the file.
 
 ```ts [server/workflows/onboard-user/index.ts] fragment
 import { defineWorkflow } from 'vite-hub/workflow'
 
-// The folder has 01.create-user.ts and 02.send-welcome.ts.
 export default defineWorkflow<{ email: string }>({
-  handler: async ({ payload, steps }) => {
-    const user = await steps.createUser(payload)
-    // Invalid: there is no send-welcome-email step file.
-    return await steps.sendWelcomeEmail(user)
+  async run(event, step) {
+    // Invalid: server/workflows/onboard-user/01.create-user.ts
     // Valid
-    // return await steps.sendWelcome(user)
+    const user = await step.do('create user', async () => createUser(event.payload))
+    return await step.do('send welcome', async () => sendWelcome(user))
   },
 })
 ```
@@ -843,9 +842,9 @@ export default defineSchedule({ cron: '0 8 * * *', handler })
 
 ## VHUB0023
 
-**Give each Channel an adapter that fits its targets.** Rule `vitehub/valid-channel`.
+**Give each Channel an adapter with a kind.** Rule `vitehub/valid-channel`.
 
-`defineChannel()` throws when its module loads if it has no `adapter` or the adapter has no `kind` (`CHANNELS_C0007`), or if an `on` handler sits on an adapter that does not receive webhooks (`CHANNELS_C0010`). Handlers need `webhook()` or `stripe()`. A chat adapter such as `slack()` sends its messages to the Agent that lists the Channel. The registry loads the module on the first `send()`, so the error appears as a returned error at that moment. The rule reports these mistakes in object literals.
+`defineChannel()` throws when its module loads if it has no `adapter` or the adapter has no `kind` (`CHANNELS_C0007`). The registry loads the module on the first `send()`, so the error appears as a returned error at that moment. The rule reports these mistakes in object literals. A Channel can use `on` functions with `receive()`. An Agent host also runs `on.mention` for mentions and direct messages on built-in chat Channels.
 
 ```ts [server/channels/alerts.ts] fails=TS2741
 import { defineChannel } from 'vite-hub/channels'
@@ -853,7 +852,6 @@ import { defineChannel } from 'vite-hub/channels'
 // Invalid
 export default defineChannel({
   adapter: { send: async () => ({}) },
-  on: { webhook: event => console.log(event) },
 })
 ```
 
@@ -945,21 +943,20 @@ It skips `import type`.
 
 **Give Sandbox definitions a valid runtime.** Rule `vitehub/sandbox-runtime-options`.
 
-A literal Sandbox definition in `resolveSandbox()` or in the `sandbox` option of `defineAgent()` fails on each call:
+A literal `driver` in `useSandbox()`, or a literal `runtime` in the `sandbox` option of `defineAgent()` fails on each call:
 
-- `runtime: 'cloudflare'` as a string. Cloudflare needs its Durable Objects namespace, so only the tagged form works. Other unknown runtime names fail too (`SANDBOX_R0031`).
-- `runtime: { kind }` with a kind other than `crabbox`, `trusted-host`, `cloudflare`, or `vercel` (`SANDBOX_R0033`).
+- A `driver` name other than `cloudflare`, `container`, `crabbox`, `trusted-host`, or `vercel` (`SANDBOX_R0031`).
+- `runtime: 'cloudflare'` as a string in `defineAgent()`. Cloudflare needs its Durable Objects namespace there, so only the tagged form works. Other unknown runtime names fail too (`SANDBOX_R0031`).
+- `{ kind }` with a kind other than `crabbox`, `trusted-host`, `cloudflare`, `container`, or `vercel` (`SANDBOX_R0033`).
 - Both `cwd` and `checkout` (`SANDBOX_R0035`).
 - The `crabbox` runtime without `cwd` or `checkout` (`SANDBOX_R0091`).
 
 ```ts [server/utils/sandbox.ts] fragment
 // Invalid
-const sandbox = await resolveSandbox({ runtime: 'cloudflare' }, {})
+const sandbox = useSandbox('build', { driver: 'docker' })
 
 // Valid
-const sandbox = await resolveSandbox({
-  runtime: { kind: 'cloudflare', namespace: env.SANDBOX },
-}, {})
+const sandbox = useSandbox('build', { driver: 'cloudflare' })
 ```
 
 It skips definitions with a spread, and runtimes from variables. Read [Sandbox](/docs/sandbox).
@@ -1086,7 +1083,7 @@ Code uses a ViteHub API that a release removed or renamed:
 | --- | --- |
 | `vite-hub/box` | `vite-hub/sandbox` |
 | `vite-hub/sandbox-task`, `@vite-hub/sandbox-task` | `vite-hub/sandbox/task`, `@vite-hub/sandbox/task` |
-| `vite-hub/content/presets/cms`, `@vite-hub/content/presets/cms` | `vite-hub/cms`, `@vite-hub/cms` |
+| `vite-hub/content/presets/cms`, `@vite-hub/content/presets/cms`, `vite-hub/cms`, `@vite-hub/cms` | `defineContent({ collections })` from `vite-hub/content`, and `authorize: cmsContentAuthorize` from `vite-hub/cms/access` for the CMS roles |
 | `vite-hub/schedule/runtime/driver` | `defineSchedule()` in `server/schedules/` |
 | `vite-hub/database/drizzle`, `@vite-hub/database/drizzle` | `vite-hub/database`, `@vite-hub/database`. |
 | `vite-hub/email/server`, `@vite-hub/email/server` | `vite-hub/email`, `@vite-hub/email`. |
@@ -1096,9 +1093,15 @@ Code uses a ViteHub API that a release removed or renamed:
 | `documents({ route })` | `documents({ url })` |
 | `AgentChat`, `AgentChatMessage`, `AgentChatPrompt`, `AgentSession`, `AgentMarkdown` from `@vite-hub/ui` | `Chat`, `ChatMessage`, `PromptInput`, `ChatSession`, `Markdown` |
 | `AgentCodeView`, `AgentFile`, `AgentFileDiff`, `AgentMultiFileDiff`, `AgentPatchDiff`, `AgentUnresolvedFile` | `CodeView`, `FileView`, `FileDiff`, `MultiFileDiff`, `PatchDiff`, `UnresolvedFile` |
+| `startWorkflow()`, `getWorkflowRun()`, `cancelWorkflow()` | `useWorkflow(name).start()`, `.get()`, `.cancel()` |
+| `resumeWorkflow()`, `deferWorkflow()` | `useWorkflow(name).resume()` or `.sendEvent()`, `.defer()` |
+| `createWorkflow()`, `createSignal()` | `defineWorkflow()` in `server/workflows/`, `step.waitForEvent()` |
+| `defineWorkflow({ handler })`, `native`, `rootStep`, `context.sleep()` | `defineWorkflow({ run(event, step) })`, no `native` or `rootStep`, `step.sleep()` |
+| `defineQueue({ handler })`, a number for `delay` or `retention` in seconds | `defineQueue({ run })`, a duration such as `"30s"` |
+| `defineSandboxTask({ handler })`, a number for `timeout` in milliseconds | `defineSandboxTask({ run })`, a duration such as `"30s"` |
 | `AgentFileTree`, `useAgentFileTree`, `useAgentFileTreeSelection`, `AgentToolList`, `AgentTrace` | `FileTree`, `useFileTree`, `useFileTreeSelection`, `ToolList`, `TraceRun` |
 
-A removed import fails the build. The `mode` and `route` options fail silently: `gmail()` keeps only the `search` and `read` tools, and document URLs fall back to the document id.
+A removed import fails the build. The `mode` and `route` options fail silently: `gmail()` keeps only the `search` and `read` tools, and document URLs fall back to the document id. The `handler`, `native`, and `rootStep` keys of `defineWorkflow()` fail when ViteHub loads the Workflow, with `WORKFLOW_C0015`, and Doctor reports them before that. The `handler` key of `defineQueue()` fails the same way, with `QUEUE_INVALID_DEFINITION`.
 
 ```ts [server/agents/inbox.ts] fragment
 // Invalid

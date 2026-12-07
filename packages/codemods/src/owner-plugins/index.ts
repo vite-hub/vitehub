@@ -238,6 +238,14 @@ function removalRanges(code: string, elements: ReadonlyArray<Node | null>, items
   return ranges
 }
 
+function usesNetlifyQueueDriver(call: Call): boolean {
+  const arg = call.node.arguments[0]
+  if (!arg) return true
+  const options = staticOptionsObject(arg)
+  const driver = options && findProperty(options, "driver")?.value
+  return Boolean(options) && (!driver || (driver.type === "StringLiteral" && driver.value === "netlify"))
+}
+
 function migrateConfig(config: Config): { edit?: FileEdit, followUps: FollowUp[], moved: number } {
   const followUps: FollowUp[] = []
   const at = (node: Node, message: string) => followUps.push({ file: config.file, line: line(node), message })
@@ -266,8 +274,8 @@ function migrateConfig(config: Config): { edit?: FileEdit, followUps: FollowUp[]
   if (host === null || (host && configuredHost && (configuredHost.type !== "StringLiteral" || configuredHost.value !== host))) {
     return manual("The codemod cannot preserve the Nitro preset. Match it to the `vitehub({ host })` option.")
   }
-  if ((host === "netlify" || (configuredHost?.type === "StringLiteral" && configuredHost.value === "netlify")) && config.calls.some(call => call.plugin.key === "queue")) {
-    return manual("`vitehub()` does not support Queue on Netlify, even with an explicit driver.")
+  if ((host === "netlify" || (configuredHost?.type === "StringLiteral" && configuredHost.value === "netlify")) && config.calls.some(call => call.plugin.key === "queue" && !usesNetlifyQueueDriver(call))) {
+    return manual("`vitehub()` supports only the netlify Queue driver on Netlify.")
   }
   const existing = new Set(targetArg?.properties.flatMap(property => property.type === "ObjectProperty" ? [keyName(property.key, property.computed)] : []))
   const output = new MagicString(config.code)

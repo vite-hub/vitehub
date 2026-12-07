@@ -1,6 +1,6 @@
 {
   "name": "@vite-hub/workspace",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "description": "Agent-oriented filesystem state and Vite integration for ViteHub.",
   "keywords": [
     "ai-agents",
@@ -182,6 +182,7 @@
     "@vite-hub/shell": "workspace:*",
     "ai": "catalog:ai",
     "esbuild": "catalog:tooling",
+    "fast-check": "catalog:tooling",
     "publint": "catalog:tooling",
     "typescript": "catalog:tooling",
     "vite": "catalog:vite",

@@ -1,18 +1,20 @@
-import { defineErrors, type ViteHubError } from '@vite-hub/runtime'
+import { Diagnostic } from 'nostics'
+import { toResultError, type ViteHubError } from '@vite-hub/runtime'
 
 import { sandboxTaskErrorDiagnostics } from '../error-diagnostics'
+import type { SandboxTaskError } from '../module-types'
 
-export const sandboxTaskRunErrors = /*#__PURE__*/ defineErrors({
-  docs: 'https://vitehub.dev/docs/sandbox/diagnostics',
-  codes: {
-    // Runtime error.
-    SANDBOX_TASK_RUN_FAILED: {
-      why: ({ name, code }: { name: string, code: string }) => `Sandbox Task ${JSON.stringify(name)} failed with ${code}.`,
-      fix: ({ failureFix }: { failureFix?: string }) => failureFix ?? 'Read `error.cause` for the message, `details`, and process output of the failure. `error.data.code` is its code, such as `SANDBOX_TASK_TIMEOUT`.',
-      data: ({ name, code }: { name: string, code: string }) => ({ name, code }),
-    },
-  },
-})
+const readFix = 'Read `error.details` and `error.cause` for the provider message and the process output.'
+
+function publicWhy(code: SandboxTaskError['code']): string {
+  switch (code) {
+    case 'SANDBOX_TASK_HANDLER_ERROR': return 'The Sandbox Task handler failed.'
+    case 'SANDBOX_TASK_TIMEOUT': return 'The Sandbox Task timed out.'
+    case 'SANDBOX_TASK_PREPARATION_TIMEOUT': return 'Sandbox Task preparation timed out.'
+    case 'SANDBOX_TASK_R0053': return 'The Sandbox Task was not found.'
+    default: return 'The Sandbox Task operation failed.'
+  }
+}
 
 function statusFor(error: ViteHubError<`SANDBOX_TASK_${string}`>) {
   const status = error.details?.httpStatus
@@ -24,24 +26,27 @@ function statusFor(error: ViteHubError<`SANDBOX_TASK_${string}`>) {
   return 500
 }
 
-function catalogFixOf(error: ViteHubError<`SANDBOX_TASK_${string}`>) {
+function catalogEntryOf(error: ViteHubError<`SANDBOX_TASK_${string}`>) {
   if (!Object.hasOwn(sandboxTaskErrorDiagnostics, error.code))
     return undefined
   let current: unknown = error
   for (let depth = 0; depth < 4 && current && typeof current === 'object'; depth++) {
     const fix: unknown = Reflect.get(current, 'fix')
+    const docs: unknown = Reflect.get(current, 'docs')
     if (Reflect.get(current, 'code') === error.code && typeof fix === 'string' && fix)
-      return fix
+      return { fix, docs: typeof docs === 'string' ? docs : undefined }
     current = Reflect.get(current, 'cause')
   }
   return undefined
 }
 
 /**
- * The error that `runSandboxTask()` returns. The failure stays in `cause`, so `toResponse(error)` sends no process
- * output. When the failure has a named catalog code, its fix becomes the fix of this error.
+ * The error that `useSandboxTask(name).run()` returns. `code` is the real code of the failure. `toResponse(error)`
+ * sends only `code`, the public `why`, and `fix`. The original message stays in `details` on the server.
  */
-export function runFailed(name: string, error: ViteHubError<`SANDBOX_TASK_${string}`>) {
-  const failure = sandboxTaskRunErrors.SANDBOX_TASK_RUN_FAILED({ name, code: error.code, failureFix: catalogFixOf(error), cause: error })
-  return Object.defineProperty(failure, 'status', { configurable: true, value: statusFor(error) })
+export function toSandboxTaskResultError(error: ViteHubError<`SANDBOX_TASK_${string}`>): SandboxTaskError {
+  const entry = catalogEntryOf(error)
+  const result = toResultError(new Diagnostic({ code: error.code, why: publicWhy(error.code), fix: entry?.fix ?? readFix, docs: entry?.docs, cause: error.cause }))
+  result.stack = error.stack
+  return Object.assign(result, { status: statusFor(error), details: { ...error.details, message: error.message } })
 }

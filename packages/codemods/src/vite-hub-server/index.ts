@@ -1,35 +1,19 @@
 import { readFile } from "node:fs/promises"
-import { join, posix } from "node:path"
+import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 
 import { end, parseProgram, start, walk } from "@vite-hub/internal/ast"
 import { resolveModulePath } from "exsolve"
 import MagicString from "magic-string"
 import { subset, validRange } from "semver"
-import { glob } from "tinyglobby"
 
 import { readDependencies } from "../shared/detect.ts"
+import { listSources } from "../shared/source-files.ts"
 
 import type { Codemod, CodemodContext, CodemodResult, FileEdit, FollowUp } from "../types.ts"
 
-const ignoredPatterns = ["**/node_modules/**", "**/.nuxt/**", "**/.output/**", "**/dist/**", "**/.vitehub-migrate-*/**", "**/*.d.ts", "**/*.d.mts", "**/*.d.cts"]
 const sources = new Set(["h3", "nitro/h3"])
 const target = "vite-hub/server"
-
-async function listSources(cwd: string): Promise<string[]> {
-  const options = { cwd, ignore: ignoredPatterns, followSymbolicLinks: false }
-  const [files, manifests] = await Promise.all([
-    glob("**/*.{ts,mts,cts,js,mjs,cjs,tsx,jsx}", options),
-    glob("**/package.json", options),
-  ])
-  const boundaries = new Set(manifests.map(file => posix.dirname(file)))
-  return files.filter((file) => {
-    for (let directory = posix.dirname(file); directory !== "."; directory = posix.dirname(directory)) {
-      if (boundaries.has(directory)) return false
-    }
-    return true
-  }).sort()
-}
 
 function rewrite(file: string, code: string, migrateBareH3: boolean) {
   if (!/["']h3["']|["']nitro\/h3["']/.test(code)) return undefined

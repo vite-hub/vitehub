@@ -1,0 +1,31 @@
+import { blobRenames } from "./blob.ts"
+import { databaseRenames } from "./database.ts"
+import { kvRenames } from "./kv.ts"
+import { queueRenames } from "./queue.ts"
+import { sandboxRenames } from "./sandbox.ts"
+import { sandboxTaskRenames } from "./sandbox-task.ts"
+import { workflowRenames } from "./workflow.ts"
+
+import type { NumberUnit, RenameRow } from "./types.ts"
+
+export type { NumberDuration, NumberUnit, RemovedExport, RemovedOption, RenamedErrorCode, RenamedMethod, RenamedOption, RenamedResultField, RenameRow } from "./types.ts"
+
+export const renames: readonly RenameRow[] = [
+  ...kvRenames,
+  ...queueRenames,
+  ...workflowRenames,
+  ...blobRenames,
+  ...sandboxRenames,
+  ...sandboxTaskRenames,
+  ...databaseRenames,
+]
+
+const milliseconds: Record<NumberUnit, number> = { ms: 1, s: 1000 }
+const durationUnits: readonly (readonly [string, number])[] = [["d", 86_400_000], ["h", 3_600_000], ["m", 60_000], ["s", 1000]]
+
+export function durationText(value: number, unit: NumberUnit): string {
+  const total = value * milliseconds[unit]
+  if (total === 0) return "0s"
+  const exact = durationUnits.find(([, size]) => total % size === 0)
+  return exact ? `${total / exact[1]}${exact[0]}` : `${total}ms`
+}

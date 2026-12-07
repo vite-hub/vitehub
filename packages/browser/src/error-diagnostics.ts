@@ -41,9 +41,21 @@ export const browserErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ reason }: { reason: string }) => reason,
       fix: "Pass one object to `defineBrowser()`, such as `defineBrowser({ viewport: { width: 1280, height: 800 }, handler: async (input, { browser }) => { ... } })`. Put `viewport` and `userAgent` in the same object.",
     },
+    BROWSER_EXTENSIONS_INVALID: {
+      why: ({ reason }: { reason: string }) => reason,
+      fix: "Pass `extensions: { paths: [\"./extensions/my-extension\"] }`. Each path is a folder with the `manifest.json` of an unpacked extension, absolute or relative to the working directory. `required` is a boolean.",
+    },
+    BROWSER_EXTENSIONS_UNSUPPORTED: {
+      why: ({ reason }: { reason: string }) => reason,
+      fix: "Load extensions with `localBrowser()` and a full Chromium, such as the one that `npx playwright install chromium` installs. Browser Run and remote CDP browsers cannot load them. To open the session without them, set `extensions: { paths, required: false }`, and read `session.inspect().features.extensions`.",
+    },
     BROWSER_MINIFLARE_REQUIRES_REMOTE: {
       why: "Nitro runs Browser in Miniflare, which cannot start a local Chromium process.",
       fix: "Set `browser: { remote: true }` in vitehub() or `hubBrowser({ remote: true })` to use Browser Run, or set Nitro `devServer.runner` to `node-worker` for local Chromium.",
+    },
+    BROWSER_PAGE_CRASHED: {
+      why: ({ engine, reason }: { engine: "chromium" | "kitesurf", reason?: string }) => `${engine === "kitesurf" ? "Kitesurf" : "The browser"} stopped the page${reason ? ` (${reason})` : ""}, so the Browser Session cannot run more page steps.`,
+      fix: "Kitesurf cannot run some pages, such as pages with heavy scripts. Set `browser: { engine: \"chromium\" }` in `vitehub()` to use Chromium on Browser Run. On Chromium, open the page again in a new Browser Session.",
     },
     BROWSER_QUICK_ACTION_REQUIRES_BROWSER_RUN: {
       ...dynamicError,

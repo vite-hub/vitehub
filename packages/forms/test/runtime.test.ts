@@ -10,6 +10,7 @@ import { describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { viteHubUserData } from "@vite-hub/internal/runtime/user-data"
 
+import { createDatabaseRateLimit } from "../../database/src/runtime/rate-limit.ts"
 import { formsTables } from "../src/database.ts"
 import { defineForm } from "../src/index.ts"
 import { createFormsHandler, installedForms } from "../src/runtime.ts"
@@ -58,6 +59,19 @@ describe("renderFormsHandler", () => {
     const shared = renderFormsHandler(forms, { imports: { ...imports, rateLimit: "vite-hub/rate-limit" }, rateLimit: true })
     expect(shared).toContain("import { checkRateLimit } from \"vite-hub/rate-limit\"")
     expect(shared).toContain("  rateLimit: checkRateLimit,")
+  })
+
+  it("counts in the Database when the app has one and Rate Limit has no shared store", () => {
+    const forms = [{ name: "contact", file: "/app/server/forms/contact.ts" }]
+    const imports = { runtime: "vite-hub/forms/runtime", operations: "vite-hub/forms/operations", database: "vite-hub/forms/database", databases: "@vite-hub/database/runtime/registry", databaseRateLimit: "vite-hub/database", rateLimit: "vite-hub/rate-limit" }
+
+    const counted = renderFormsHandler(forms, { imports, database: true })
+    expect(counted).toContain("import { useDatabaseRateLimit } from \"vite-hub/database\"")
+    expect(counted).toContain("  rateLimit: useDatabaseRateLimit(),")
+    expect(renderFormsHandler(forms, { imports })).not.toContain("useDatabaseRateLimit")
+    const shared = renderFormsHandler(forms, { imports, database: true, rateLimit: true })
+    expect(shared).toContain("  rateLimit: checkRateLimit,")
+    expect(shared).not.toContain("useDatabaseRateLimit")
   })
 })
 
@@ -160,6 +174,18 @@ describe("createFormsHandler", () => {
     expect(limited.status).toBe(429)
     expect(limited.headers.get("retry-after")).toBe("30")
     expect(calls[0]).toEqual(["forms", { key: "form:contact:1.1.1.1", limit: 2, window: "1m" }])
+  })
+
+  it("counts in the Database, so two Worker isolates share one budget", async () => {
+    const db = drizzle({ client: createClient({ url: ":memory:" }) })
+    const isolate = (rateLimit?: FormsSharedRateLimit) => createFormsHandler({ forms: { contact }, memory: true, ...(rateLimit ? { rateLimit } : {}), context: () => ({ runtime: { clientAddress: "1.1.1.1" } }) })
+    const alone = [isolate(), isolate()]
+    expect(await Promise.all([0, 1, 0, 1, 0].map(async index => (await alone[index]!.fetch(post("contact").request)).status))).toEqual([201, 201, 201, 201, 429])
+
+    const shared = [isolate(createDatabaseRateLimit(db)), isolate(createDatabaseRateLimit(db))]
+    const statuses = []
+    for (const index of [0, 1, 0, 1]) statuses.push((await shared[index]!.fetch(post("contact").request)).status)
+    expect(statuses).toEqual([201, 201, 429, 429])
   })
 
   it("counts in memory and logs when the shared Rate Limit does not answer", async () => {
