@@ -127,6 +127,36 @@ async function project() {
 }
 
 describe("generated operation commands", () => {
+  it.each([
+    [["--url", "https://app.example.com", "reports", "list", "acme"]],
+    [["--url=https://app.example.com", "--team", "beta", "reports", "list", "--team", "acme"]],
+    [["reports", "--url", "https://app.example.com", "list", "acme"]],
+    [["reports", "list", "--url=https://app.example.com", "acme"]],
+    [["reports", "list", "acme", "--url", "https://app.example.com"]],
+  ])("takes --url in any position: %j", async (args) => {
+    const fetch = server("https://app.example.com")
+    const result = await run(args, { fetch })
+    expect(result.stderr).toBe("")
+    expect(result.code).toBe(0)
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(operationRpcRequest(fetch.mock.calls[0]![1]!.body)).toEqual({ input: { team: "acme" }, operation: "reports.list" })
+  })
+
+  it("leaves URL-shaped positionals after the argument terminator", async () => {
+    const fetch = server("https://app.example.com")
+    const result = await run(["reports", "--url=https://app.example.com", "list", "--", "--url=https://example.test"], { fetch })
+    expect(result.code).toBe(0)
+    expect(operationRpcRequest(fetch.mock.calls[0]![1]!.body)).toEqual({ input: { team: "--url=https://example.test" }, operation: "reports.list" })
+  })
+
+  it("preserves a URL between a bare boolean option and a positional false", async () => {
+    const fetch = server("https://app.example.com")
+    const result = await run(["reports", "list", "--dry-run", "--url", "https://app.example.com", "false"], { fetch })
+    expect(result.stderr).toBe("")
+    expect(result.code).toBe(0)
+    expect(operationRpcRequest(fetch.mock.calls[0]![1]!.body)).toEqual({ input: { dryRun: true, team: "false" }, operation: "reports.list" })
+  })
+
   it("skips the default CLI deadline for a long-running operation", async () => {
     const slow = defineOperation({ cli: { longRunning: true, positional: ["name"] }, description: "Run a job.", input: v.strictObject({ name: v.string() }), kind: "write", name: "jobs.run", run: ({ name }) => ({ name }), section: "jobs" })
     const timeout = vi.spyOn(AbortSignal, "timeout")
@@ -259,6 +289,10 @@ describe("generated operation commands", () => {
     expect(listed.code).toBe(0)
     expect(JSON.parse(listed.stdout)).toEqual({ jobs: [], state: "dead" })
     expect(operationRpcRequest(listed.fetch.mock.calls[0]![1]!.body)).toEqual({ input: { state: "dead" }, operation: "work.jobs-list" })
+
+    const remote = await run(["work", "--url=http://localhost:5173", "jobs", "--url", "https://app.example.com", "list", "--state", "dead"], { fetch: server("https://app.example.com", {}, operations), operations })
+    expect(remote.code).toBe(0)
+    expect(JSON.parse(remote.stdout)).toEqual({ jobs: [], state: "dead" })
 
     expect((await run(["work"], options)).stdout).toContain("jobs")
     const help = await run(["work", "jobs", "--help"], options)
