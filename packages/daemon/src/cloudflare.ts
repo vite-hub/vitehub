@@ -90,12 +90,15 @@ export function createDaemonObject(state: DaemonObjectState, options: DaemonObje
 
   return {
     async ensure(name) {
+      if (findDefinition(name)?.instances === 0) return
       await start(name)
       if (await state.storage.getAlarm() === null) await state.storage.setAlarm(Date.now() + alarmMs)
     },
     async alarm() {
       const name = await state.storage.get("name")
-      if (typeof name !== "string" || !findDefinition(name)) return
+      if (typeof name !== "string") return
+      const definition = findDefinition(name)
+      if (!definition || definition.instances === 0) return
       await start(name)
       await state.storage.setAlarm(Date.now() + alarmMs)
     },
@@ -163,7 +166,10 @@ export function startCloudflareDaemons(options: StartCloudflareDaemonsOptions): 
   let namespace: DaemonNamespace | undefined
   const id = (name: string) => namespace!.idFromName(name)
   const stub = (name: string) => namespace!.get(id(name))
+  const enabled: string[] = []
   for (const [name, definition] of Object.entries(options.daemons)) {
+    const disabled = definition.instances === 0
+    if (!disabled) enabled.push(name)
     installDaemonHost({
       name,
       definition,
@@ -173,8 +179,8 @@ export function startCloudflareDaemons(options: StartCloudflareDaemonsOptions): 
       get owner() {
         return id(name).toString()
       },
-      role: () => "holder",
-      holder: () => id(name).toString(),
+      role: () => disabled ? "off" : "holder",
+      holder: () => disabled ? undefined : id(name).toString(),
       restart: () => stub(name).restart(name),
       stop: async () => {},
     })
@@ -183,9 +189,9 @@ export function startCloudflareDaemons(options: StartCloudflareDaemonsOptions): 
   return (event) => {
     // SAFETY: the Cloudflare build binds `VITEHUB_DAEMON` to the `ViteHubDaemon` class.
     namespace ??= event.env[daemonBinding] as DaemonNamespace
-    if (ensured) return
+    if (ensured || !enabled.length) return
     ensured = true
-    event.context.waitUntil(Promise.all(Object.keys(options.daemons).map(name => stub(name).ensure(name))).catch((error: unknown) => {
+    event.context.waitUntil(Promise.all(enabled.map(name => stub(name).ensure(name))).catch((error: unknown) => {
       ensured = false
       console.error("[vitehub:daemon] Could not start the Daemon objects:", error)
     }))
