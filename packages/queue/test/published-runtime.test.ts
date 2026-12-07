@@ -1,10 +1,5 @@
 import { createRequire } from "node:module"
 import { fileURLToPath } from "node:url"
-import { execFile } from "node:child_process"
-import { promisify } from "node:util"
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
 
 import { build } from "vite"
 import { describe, expect, it } from "vitest"
@@ -16,6 +11,7 @@ const resolvePackageImport = createRequire(import.meta.url).resolve
 describe("published Queue error runtime", () => {
   it("keeps the Cloudflare worker helper off the public root", () => {
     expect(queue).not.toHaveProperty("createQueueCloudflareWorker")
+    expect(queue).not.toHaveProperty("createQueueClient")
   })
 })
 
@@ -39,7 +35,7 @@ describe("published Queue internal runtime", () => {
 })
 
 describe("published Queue provider isolation", () => {
-  it.each(["sendQueue", "createQueueClient"])("bundles %s for Cloudflare without resolving Postgres", async (name) => {
+  it("bundles useQueue for Cloudflare without resolving Postgres", async () => {
     const result = await build({
       configFile: false,
       logLevel: "silent",
@@ -54,7 +50,7 @@ describe("published Queue provider isolation", () => {
           if (source === "virtual:queue-consumer") return "\0queue-consumer"
         },
         load(id) {
-          if (id === "\0queue-consumer") return `export { ${name} } from ${JSON.stringify(fileURLToPath(distEntry))}`
+          if (id === "\0queue-consumer") return `export { useQueue } from ${JSON.stringify(fileURLToPath(distEntry))}`
         },
       }],
       build: {
@@ -68,56 +64,5 @@ describe("published Queue provider isolation", () => {
       ? [...Object.keys(chunk.modules), ...chunk.imports, ...chunk.dynamicImports]
       : []) : [])
     expect(modules.filter(id => id.includes("postgres"))).toEqual([])
-  })
-
-  it("creates a standalone Postgres producer from the published root", async () => {
-    await promisify(execFile)(process.execPath, ["--input-type=module", "--eval", `
-      const { createQueueClient } = await import(${JSON.stringify(distEntry.href)});
-      const client = await createQueueClient({ driver: "postgres", queue: "jobs" });
-      if (client.provider !== "postgres") throw new Error("Wrong provider");
-      await client.native.close();
-    `], { env: { ...process.env, QUEUE_POSTGRES_URL: "postgres://localhost/queue" } })
-  })
-
-  it("runs a bundled Postgres producer outside the source installation", async () => {
-    const outputDir = await mkdtemp(join(tmpdir(), "queue-node-output-"))
-    try {
-      await build({
-        configFile: false,
-        logLevel: "silent",
-        ssr: { noExternal: true },
-        plugins: [{
-          name: "queue-node-producer",
-          resolveId(source) {
-            if (source === "virtual:queue-producer") return "\0queue-producer"
-          },
-          load(id) {
-            if (id !== "\0queue-producer") return
-            return `
-              import { createQueueClient } from ${JSON.stringify(fileURLToPath(distEntry))};
-              const client = await createQueueClient({ driver: "postgres", queue: "jobs" });
-              if (client.provider !== "postgres") throw new Error("Wrong provider");
-              await client.native.close();
-            `
-          },
-        }],
-        build: {
-          outDir: outputDir,
-          ssr: true,
-          rollupOptions: {
-            input: "virtual:queue-producer",
-            external: [/^@vercel\//],
-            output: { entryFileNames: "producer.mjs" },
-          },
-        },
-      })
-      await promisify(execFile)(process.execPath, [join(outputDir, "producer.mjs")], {
-        cwd: outputDir,
-        env: { ...process.env, QUEUE_POSTGRES_URL: "postgres://localhost/queue" },
-      })
-    }
-    finally {
-      await rm(outputDir, { force: true, recursive: true })
-    }
   })
 })

@@ -155,7 +155,7 @@ const routeParts = (path: string) => {
   transition: background-color 150ms ease;
 }
 
-/* The route that calls `sendQueue()` now, lit like its code line. */
+/* The route that calls `useQueue(name).send()` now, lit like its code line. */
 .vq-route.is-hot {
   background: color-mix(in srgb, var(--ui-text-highlighted) 8%, transparent);
 }

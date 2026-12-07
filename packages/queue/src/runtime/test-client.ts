@@ -1,3 +1,4 @@
+import { queueCapabilities } from "../internal/capabilities.ts"
 import { readQueueTimes } from "../duration.ts"
 import { normalizeQueueEnqueueInput } from "../enqueue.ts"
 import { queueBatchOptionsError, queueIdempotencyPrerequisiteError, queueUnsupportedOptionsError } from "../errors.ts"
@@ -36,19 +37,19 @@ export function createTestQueueClient(test: ViteHubTestMode, queue: string, prov
     queue,
     async send(payload, options) {
       const input = normalizeQueueEnqueueInput(payload, options)
-      const error = queueUnsupportedOptionsError(input.options, provider) ?? queueUnsupportedOptionsError(input.options, provider, ["transaction"]) ?? readQueueTimes(input.options)[0] ?? queueIdempotencyPrerequisiteError(input.options, provider, defaultDatabase)
+      const error = queueUnsupportedOptionsError(input.options, provider, queueCapabilities(provider, true)) ?? readQueueTimes(input.options)[0] ?? queueIdempotencyPrerequisiteError(input.options, provider, defaultDatabase)
       if (error) return [error, undefined]
       return [undefined, recordQueueTestMessage(test, queue, input)]
     },
-    async sendBatch(items: ({ body: unknown } & QueueEnqueueOptions)[], options: QueueEnqueueOptions = {}) {
-      const removed = queueBatchOptionsError(provider, options, items)
+    async sendBatch(items: ({ payload: unknown } & QueueEnqueueOptions)[], options: QueueEnqueueOptions = {}) {
+      const removed = queueBatchOptionsError(provider, queueCapabilities(provider, true), options, items)
       if (removed) return [removed, undefined]
-      const inputs = items.map(({ body, ...itemOptions }) => normalizeQueueEnqueueInput(body, {
+      const inputs = items.map(({ payload, ...itemOptions }) => normalizeQueueEnqueueInput(payload, {
         ...options,
         ...Object.fromEntries(Object.entries(itemOptions).filter(([, value]) => value !== undefined)),
       }))
       for (const input of inputs) {
-        const error = queueUnsupportedOptionsError(input.options, provider) ?? readQueueTimes(input.options)[0]
+        const error = queueUnsupportedOptionsError(input.options, provider, queueCapabilities(provider, true)) ?? readQueueTimes(input.options)[0]
         if (error) return [error, undefined]
       }
       return [undefined, inputs.map(input => recordQueueTestMessage(test, queue, input))]

@@ -1,4 +1,5 @@
 import { kvRenames } from "./kv.ts"
+import { queueRenames } from "./queue.ts"
 import { sandboxRenames } from "./sandbox.ts"
 import { workflowRenames } from "./workflow.ts"
 
@@ -8,6 +9,7 @@ export type { NumberDuration, NumberUnit, RemovedExport, RemovedOption, RenamedO
 
 export const renames: readonly RenameRow[] = [
   ...kvRenames,
+  ...queueRenames,
   ...workflowRenames,
   ...sandboxRenames,
 ]

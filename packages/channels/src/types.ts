@@ -275,8 +275,8 @@ export interface ChannelHandlerContext {
 }
 
 /**
- * Handles one inbound event after ViteHub claims its ID. A throw or a returned failed `Result`, such as the
- * result of `sendQueue()`, marks the event as failed. Whether it is retried depends on how it was received.
+ * Handles one inbound event after ViteHub stored the delivery. A throw or a returned failed `Result`, such as the
+ * result of `useQueue(name).send()`, retries the delivery.
  */
 export type ChannelHandler<TData = unknown> = (event: ChannelEvent<TData>, context: ChannelHandlerContext) => unknown
 
