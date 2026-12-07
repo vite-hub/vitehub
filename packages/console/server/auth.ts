@@ -9,6 +9,7 @@ import { consoleOAuthScopes } from "@vite-hub/internal/console-operations"
 
 import { adoptGitHubEmail, passkeySignUp, sessionTeam } from "../src/accounts.ts"
 import { consoleCliDeviceFlow, consoleDeviceDisabledPaths } from "../src/device.ts"
+import { keepInvitationEmailPrivate } from "../src/invitation-privacy.ts"
 import { keepConsoleSignInMethod } from "../src/sign-in-methods.ts"
 
 export default defineAuth(({ env, requestOrigin }) => ({
@@ -43,6 +44,7 @@ export default defineAuth(({ env, requestOrigin }) => ({
   },
   plugins: [
     organization({ creatorRole: "owner" }),
+    keepInvitationEmailPrivate(),
     passkey({ rpName: "ViteHub Console", registration: passkeySignUp }),
     keepConsoleSignInMethod(),
     ...consoleCliDeviceFlow({ database: () => useDatabase("default").db }),

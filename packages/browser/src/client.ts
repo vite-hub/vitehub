@@ -23,6 +23,7 @@ import {
   browserSessionStateError,
 } from "./errors.ts"
 import { browserErrorDiagnostics } from "./error-diagnostics.ts"
+import { assertBrowserExtensions } from "./internal/extensions.ts"
 
 export type {
   BrowserClaimOptions,
@@ -39,6 +40,7 @@ export type {
   BrowserDriverInfo,
   BrowserDriverOpenOptions,
   BrowserDriverSession,
+  BrowserExtensions,
   BrowserSession,
   BrowserSessionInfo,
   BrowserSessionRef,
@@ -67,7 +69,8 @@ export type {
   BrowserViewport,
 } from "./types.ts"
 
-const defaultFeatures: BrowserFeatures = {
+const defaultFeatures: Required<BrowserFeatures> = {
+  extensions: false,
   liveHandoff: false,
 }
 
@@ -75,7 +78,7 @@ interface HandoffRecord<TConnection> {
   audience: string
   cleanup?: Promise<void>
   expiresAt: number
-  features: BrowserFeatures
+  features: Required<BrowserFeatures>
   providerSession: BrowserDriverSession<TConnection>
   publicId: string
   timer: ReturnType<typeof setTimeout>
@@ -102,7 +105,7 @@ function assertAudience(value: unknown): asserts value is string {
 function mergedFeatures(
   driver: BrowserFeatures,
   session: BrowserDriverSession["features"],
-): BrowserFeatures {
+): Required<BrowserFeatures> {
   return { ...defaultFeatures, ...driver, ...session }
 }
 
@@ -136,7 +139,7 @@ class BrowserSessionImpl<TConnection> implements BrowserSession<TConnection> {
   constructor(
     private readonly owner: BrowserClientImpl<TConnection>,
     private readonly providerSession: BrowserDriverSession<TConnection>,
-    private readonly features: BrowserFeatures,
+    private readonly features: Required<BrowserFeatures>,
     options: { claimed?: boolean, publicId?: string } = {},
   ) {
     this.claimed = options.claimed === true
@@ -341,8 +344,33 @@ class BrowserClientImpl<TConnection> implements BrowserClient<TConnection> {
 
   async open(options: BrowserDriverOpenOptions = {}): Promise<BrowserSession<TConnection>> {
     const idleTimeoutMs = options.idleTimeoutMs ?? this.options.policy?.idleTimeoutMs
-    const providerSession = await this.driver.open({ ...options, idleTimeoutMs })
+    const { extensions, ...rest } = options
+    if (extensions !== undefined) assertBrowserExtensions(extensions)
+    const loadExtensions = extensions !== undefined && extensions.paths.length > 0
+    if (loadExtensions && !this.driver.features.extensions && extensions.required !== false) {
+      throw browserErrorDiagnostics.BROWSER_EXTENSIONS_UNSUPPORTED({
+        reason: `The "${this.driver.name}" Browser driver cannot load Chromium extensions.`,
+      })
+    }
+    const providerSession = await this.driver.open({
+      ...rest,
+      ...(loadExtensions && this.driver.features.extensions ? { extensions } : {}),
+      idleTimeoutMs,
+    })
     const features = mergedFeatures(this.driver.features, providerSession.features)
+    features.extensions = loadExtensions && this.driver.features.extensions === true && providerSession.features?.extensions === true
+    if (loadExtensions && extensions.required !== false && !features.extensions) {
+      const error = browserErrorDiagnostics.BROWSER_EXTENSIONS_UNSUPPORTED({
+        reason: `The "${this.driver.name}" Browser driver did not confirm that all requested extensions loaded.`,
+      })
+      try {
+        await releaseResource({ providerSession })
+      }
+      catch (closeError) {
+        throw new AggregateError([error, closeError], "[vitehub:browser] Browser extension loading failed and cleanup also failed.")
+      }
+      throw error
+    }
     const session = new BrowserSessionImpl(this, providerSession, features)
     await this.emitAcquisition("browser.session.acquire", session, { providerSession })
     return session

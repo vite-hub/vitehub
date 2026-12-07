@@ -12,7 +12,7 @@ import type { ViteHubCliContributingPlugin } from "@vite-hub/internal/cli"
 import type { DeploymentEnvEntry } from "@vite-hub/internal/build/deployment-plan-output"
 import type { OperationContributingPlugin, OperationContributionEntry } from "@vite-hub/internal/operations"
 import { normalizePath } from "vite"
-import type { Environment, Plugin, ViteDevServer } from "vite"
+import type { Environment, Plugin, ResolvedConfig, ViteDevServer } from "vite"
 import { insertConsoleSection, type ConsoleSectionId } from "./runtime/sections.ts"
 
 import { discoverConsoleBuildCatalog } from "./build.ts"
@@ -271,9 +271,10 @@ export function consoleVitePlugin(options: ConsoleVitePluginOptions): Plugin {
     }
   }
 
+  let rateLimitConfig: ResolvedConfig | undefined
   const refreshConsoleCatalog = serializeConsoleRefresh(async () => {
     if (!generatedApp || !projectRoot || !root) return false
-    const catalog = await discoverConsoleBuildCatalog({ contentImportBase: options.contentImportBase, databaseDiscoveryRoot, databaseImplicitDefault: true, discoveryRoot: root, plugins: resolvedPlugins, projectRoot, rateLimitDiscoveryRoot, rateLimitScanDirs, sandboxTaskDiscoveryRoot: root, scheduleDiscoveryRoot, sections, serverDirs, workspaceDiscoveryRoot })
+    const catalog = await discoverConsoleBuildCatalog({ contentImportBase: options.contentImportBase, databaseDiscoveryRoot, databaseImplicitDefault: true, discoveryRoot: root, plugins: resolvedPlugins, projectRoot, rateLimitConfig, rateLimitDiscoveryRoot, rateLimitScanDirs, sandboxTaskDiscoveryRoot: root, scheduleDiscoveryRoot, sections, serverDirs, workspaceDiscoveryRoot })
     consoleBuildCatalogs.set(projectRoot, catalog)
     return await writeConsoleAppModule({ ...consoleAppModuleOptions(), catalog, file: generatedApp, projectRoot })
   })
@@ -404,6 +405,7 @@ export function consoleVitePlugin(options: ConsoleVitePluginOptions): Plugin {
       return { define }
     },
     async configResolved(config) {
+      rateLimitConfig = config
       root = config.root
       resolvedPlugins = config.plugins
       baseURL = viteHubPageToolsBase(config).base || "/"
@@ -443,6 +445,9 @@ export function consoleVitePlugin(options: ConsoleVitePluginOptions): Plugin {
       serverDirs = (config as typeof config & { [VITEHUB_SERVER_DIRS]?: string[] })[VITEHUB_SERVER_DIRS]
       viteConfig.nitro = { ...configureConsoleNitroRoutes(viteConfig.nitro ??= {}, viteHubPageToolsBase(config).base, pill(), generatedApp).config }
       if (!cliDiscovery) await refreshConsoleCatalog()
+    },
+    async buildStart() {
+      if (!cliDiscovery && rateLimitConfig?.command === "build" && sections.includes("rate-limits")) await refreshConsoleCatalog()
     },
     configureServer(server) {
       publishViteHubDevServer(server)

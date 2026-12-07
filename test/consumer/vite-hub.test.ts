@@ -2,6 +2,7 @@ import { spawn } from "node:child_process"
 import { once } from "node:events"
 import { existsSync } from "node:fs"
 import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises"
+import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
 import { isAbsolute, join, relative, resolve } from "node:path"
 
@@ -245,7 +246,7 @@ export default defineEval({
       ])
       await installApp(nuxtApp, "--no-strict-peer-dependencies")
       const build = await run("pnpm", ["exec", "nuxt", "build"], nuxtApp, { ...process.env, CI: "1", NO_COLOR: "1", NUXT_TELEMETRY_DISABLED: "1" })
-      expect(`${build.stdout}${build.stderr}`, "a bare h3 import turns on the Nitro 2 layer of Nuxt 5").not.toContain("B9003")
+      expect(`${build.stdout}${build.stderr}`, "Nuxt must not report module imports that require Nitro 2 compatibility").not.toContain("B9003")
       await expectNotFound(nuxtApp)
     }
     finally {
@@ -1346,6 +1347,12 @@ export default {
       await usePackedPeerManifests(appDir, specs)
       await writeFile(join(appDir, "pnpm-workspace.yaml"), workspaceConfig(specs), "utf8")
       await installApp(appDir, "--strict-peer-dependencies")
+
+      const appRequire = createRequire(join(appDir, "package.json"))
+      const authRequire = createRequire(appRequire.resolve("@vite-hub/auth/package.json"))
+      for (const peer of ["better-auth", "@better-auth/drizzle-adapter/relations-v2"]) {
+        expect(authRequire.resolve(peer), `packed Auth must resolve the app's ${peer}`).toBe(appRequire.resolve(peer))
+      }
 
       await run("node", [
         "--input-type=module",

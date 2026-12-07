@@ -152,6 +152,14 @@ export const databaseErrorDiagnostics = /*#__PURE__*/ defineErrors({
       why: ({ bytes, limit }: { bytes: number, limit: number }) => `A bound value is ${bytes} bytes. Cloudflare D1 accepts strings and BLOBs of at most ${limit} bytes.`,
       fix: "Store large files in Blob, and keep the Blob pathname in the row.",
     },
+    DATABASE_TRANSACTION_ENDED: {
+      why: "The `db.transaction()` callback has already ended, so `tx.$query()` cannot run on its transaction.",
+      fix: "Await every `tx.$query()` inside the `db.transaction()` callback, and do not keep `tx` after it.",
+    },
+    DATABASE_TRANSACTION_QUERY_UNSUPPORTED: {
+      why: "The driver client of this transaction has no `query` or `unsafe` function, so `tx.$query()` cannot run on it.",
+      fix: "Use a ViteHub Postgres Database on postgres.js, node-postgres, drizzle-postgres, or PGlite.",
+    },
     DATABASE_WRITE_INSIDE_TRANSACTION: {
       why: ({ file }: { file: string }) => `A write on \`db\` runs inside a transaction on the same local SQLite file (${file}). Writes to the file take turns, so it would wait for the transaction, which waits for it.`,
       fix: "Run the write on `tx`, the argument of the `db.transaction()` callback, or move it after the transaction ends.",

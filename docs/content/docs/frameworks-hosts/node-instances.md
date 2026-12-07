@@ -250,7 +250,7 @@ Each instance opens its own connections:
 | Client | Connections per instance | Used by |
 | --- | --- | --- |
 | The Database pool | Up to 10, the postgres.js default | Your queries, KV, leases, Queue claims and jobs, Realtime data, migrations on start |
-| One `LISTEN` connection on the Database client | 1 | Queue wake-ups and Realtime messages share it |
+| One `LISTEN` connection on the Database client | 1 | Queue wake-ups and Realtime messages share it. With `driver: 'node-postgres'`, Queue wake-ups use a connection of their own |
 | The Realtime room lock pool, when using Postgres | Up to 3 | Locks held while rooms open and save |
 | The OpenWorkflow pool | Up to 10 | Workflow runs |
 | At start | Up to 2 more, for a short time | The OpenWorkflow schema setup |

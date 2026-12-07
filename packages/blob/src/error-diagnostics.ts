@@ -84,6 +84,12 @@ export const blobErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ driver }: { driver: string }) => `Blob driver "${driver}" cannot check a \`put()\` condition in the provider, so it cannot write only if the object is unchanged or new.`,
       fix: "Use a store that checks `ifMatch` and `overwrite: false`: `cloudflare` with its R2 binding, `vercel`, `netlify-blobs`, `s3` on AWS, or `fs`. Or write without a condition.",
     },
+    BLOB_PUT_STREAM_INVALID: {
+      why: ({ expected, problem }: { expected?: number, problem: "chunk" | "length" }) => problem === "length"
+        ? `The ReadableStream body does not have the declared contentLength of ${expected} bytes.`
+        : "The ReadableStream body emitted a chunk that is not a typed array or a DataView.",
+      fix: "Pass the exact byte length of the stream in `contentLength`, and emit `Uint8Array` or other typed array chunks from the `ReadableStream`.",
+    },
     BLOB_RESERVED_PATH: {
       why: ({ operation, pathname }: { operation: string, pathname: string }) => `The ${operation} operation cannot change ${pathname}. ViteHub owns the paths under \`_vitehub/\`.`,
       fix: "Use another pathname. Read access (get, head) stays open.",

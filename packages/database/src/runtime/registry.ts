@@ -1,5 +1,5 @@
 import virtualSchema from "#vitehub/database/schema"
-import { ensureDatabaseMigrations } from "./migrate-on-start.ts"
+import { ensureDatabaseMigrations, readMigrationStatus } from "./migrate-on-start.ts"
 import { readPostgresConnectionUrl } from "./postgres-connection.ts"
 
 import { createAgentDatabase, createDatabaseBindingLookup, pingDatabaseEntries } from "./agent.ts"
@@ -8,6 +8,7 @@ import { createUseDatabase } from "./use-database.ts"
 
 import type { DatabaseD1Binding } from "./agent.ts"
 import type { AnyRelations } from "drizzle-orm"
+import type { DatabaseMigrationStatus } from "./migration-status.ts"
 import type { DatabaseDialect, MergeDatabaseRelations, RuntimeDrizzleDatabase, RuntimePostgresDatabase, SchemaRelations } from "../types.ts"
 
 type DrizzleRuntimeDatabase<TSchema extends Record<string, unknown>, TDialect extends DatabaseDialect, TRelations extends AnyRelations, TClient> = TDialect extends "postgresql"
@@ -154,6 +155,8 @@ export function getPostgresConnectionUrl(name = "default"): string | undefined {
   return readPostgresConnectionUrl(databases, name)
 }
 
+const loadMigrations = () => import("#vitehub/database/migrations").then(module => module.default)
+
 /**
  * Applies the pending migrations of the Database `name`, or of every Database, once in this process. It runs the same
  * path as the server start: a Postgres database migrates under the advisory lock, so other processes apply nothing
@@ -164,6 +167,13 @@ export function getPostgresConnectionUrl(name = "default"): string | undefined {
  * await ensureMigrations()
  */
 export function ensureMigrations(name?: keyof RuntimeDatabaseRegistry & string): Promise<void> {
-  const load = () => import("#vitehub/database/migrations").then(module => module.default)
-  return ensureDatabaseMigrations({ databases, load }, name === undefined ? undefined : [name])
+  return ensureDatabaseMigrations({ databases, load: loadMigrations }, name === undefined ? undefined : [name])
+}
+
+/**
+ * Reads which migrations of the Database `name`, or of every Database, the live database has applied, and which are
+ * pending, with the data loss that a migration run would refuse. It changes nothing. The Console uses it.
+ */
+export function getMigrationStatus(name?: keyof RuntimeDatabaseRegistry & string): Promise<DatabaseMigrationStatus[]> {
+  return readMigrationStatus({ databases, load: loadMigrations }, name === undefined ? undefined : [name])
 }

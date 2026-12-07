@@ -1,4 +1,6 @@
-import { AsyncLocalStorage } from "node:async_hooks"
+import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { runInNewContext } from "node:vm"
 
 import { clearActiveCloudflareEnv, getActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
@@ -18,7 +20,7 @@ import { createCloudflareQueueRuntimeClient } from "../src/internal/runtime/clou
 import { createQueueClient } from "../src/runtime/create-client.ts"
 import { createVercelQueueRuntimeClient } from "../src/internal/runtime/vercel-client.ts"
 import { resolveVercelQueueRegion } from "../src/internal/vercel-region.ts"
-import { enterQueueRuntimeEvent, getQueueRuntimeClientFactory, getQueueRuntimeEvent, loadQueueDefinition, missingQueueDefinitionError, runWithQueueRuntimeEvent, setQueueRuntimeConfig, setQueueRuntimeRegistry } from "../src/internal/runtime/state.ts"
+import { getQueueRuntimeClientFactory, getQueueRuntimeEvent, loadQueueDefinition, missingQueueDefinitionError, runWithQueueRequestEvent, runWithQueueRuntimeEvent, setQueueRuntimeConfig, setQueueRuntimeRegistry } from "../src/internal/runtime/state.ts"
 
 import type { QueueDefinition, QueueJob, VercelQueueCallbackOptions, VercelQueueSDK } from "../src/types.ts"
 
@@ -191,14 +193,15 @@ describe("cloudflare queue runtime", () => {
     await expect(result).resolves.toEqual([undefined, [{ status: "queued" }, { status: "queued" }]])
   })
 
-  it("sets the Cloudflare environment when enterWith is unavailable", () => {
+  it("scopes the Cloudflare environment to the downstream request", async () => {
     const env = { QUEUE_WELCOME: {} }
-    vi.spyOn(AsyncLocalStorage.prototype, "enterWith").mockImplementation(() => {
-      throw new Error("enterWith is unavailable")
-    })
     const event = { env }
-    expect(() => enterQueueRuntimeEvent(event)).not.toThrow()
-    expect(getActiveCloudflareEnv()).toBe(env)
+    await runWithQueueRequestEvent(event, async () => {
+      await Promise.resolve()
+      expect(getActiveCloudflareEnv()).toBe(env)
+      expect(getQueueRuntimeEvent()).toBe(event)
+    })
+    expect(getActiveCloudflareEnv()).not.toBe(env)
     expect(getQueueRuntimeEvent()).toBeUndefined()
   })
 
@@ -902,12 +905,13 @@ describe("cloudflare queue runtime", () => {
       welcome: async () => ({ default: { handler: async () => {} } }),
     })
 
-    enterQueueRuntimeEvent({ env: { [getCloudflareQueueBindingName("welcome")]: { send, sendBatch: vi.fn() } } })
-    expect((await sendQueue("welcome", { email: "first@example.com" }))[0]).toBeUndefined()
-    enterQueueRuntimeEvent({ env: undefined })
+    const env = { [getCloudflareQueueBindingName("welcome")]: { send, sendBatch: vi.fn() } }
+    await runWithQueueRequestEvent({ env }, async () => {
+      expect((await sendQueue("welcome", { email: "first@example.com" }))[0]).toBeUndefined()
 
-    await expect(sendQueue("welcome", { email: "second@example.com" })).rejects.toMatchObject({
-      code: "QUEUE_BINDING_NOT_FOUND",
+      await expect(runWithQueueRequestEvent({ env: undefined }, () => sendQueue("welcome", { email: "second@example.com" }))).rejects.toMatchObject({
+        code: "QUEUE_BINDING_NOT_FOUND",
+      })
     })
     expect(send).toHaveBeenCalledTimes(1)
   })
@@ -1028,6 +1032,26 @@ describe("vercel provider", () => {
     const response = await client.callback(async () => {}, {})(new Request("https://example.com"))
     expect(response).toBeInstanceOf(Response)
     expect(handleCallback).toHaveBeenCalledTimes(1)
+  })
+
+  it("sends with the OIDC token of VERCEL_OIDC_TOKEN_FILE in a Vercel Daemon", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "vitehub-queue-oidc-"))
+    const tokenFile = join(directory, "token")
+    await writeFile(tokenFile, "first-token\n")
+    vi.stubEnv("VERCEL_OIDC_TOKEN_FILE", tokenFile)
+    try {
+      const client = await createVercelQueueClient({ driver: "vercel", region: "iad1", topic: "topic--77656c636f6d65" })
+      await client.send({ email: "ava@example.com" })
+      expect(vercelQueueMock.options).toEqual({ region: "iad1", token: "first-token" })
+      await writeFile(tokenFile, "second-token\n")
+      await client.send({ email: "ava@example.com" })
+      expect(vercelQueueMock.options).toEqual({ region: "iad1", token: "second-token" })
+      expect(vercelQueueMock.send).toHaveBeenCalledTimes(2)
+    }
+    finally {
+      vi.unstubAllEnvs()
+      await rm(directory, { force: true, recursive: true })
+    }
   })
 
   it("sends Vercel batches through sendBatch with an idempotency key on every job", async () => {

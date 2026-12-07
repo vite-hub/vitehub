@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join, relative, resolve } from "node:path"
-import { pathToFileURL } from "node:url"
+import { fileURLToPath, pathToFileURL } from "node:url"
 
 import { hubDatabase as publishedHubDb } from "@vite-hub/database/nuxt"
 import { build } from "esbuild"
@@ -45,6 +45,7 @@ vi.mock("@vite-hub/database/runtime/state", () => ({
   },
 }))
 
+const packageRoot = fileURLToPath(new URL("..", import.meta.url))
 const tmp = await mkdtemp(join(tmpdir(), "vitehub-db-nuxt-test-"))
 afterAll(async () => await rm(tmp, { force: true, recursive: true }))
 
@@ -1388,6 +1389,49 @@ describe("Database Nuxt integration", () => {
       await callHook(hooks, "close", {})
       await rm(rootDir, { force: true, recursive: true })
     }
+  })
+
+  describe("contributed table without a migration in dev", () => {
+    async function setup(schemaSource: string) {
+      const rootDir = await mkdtemp(join(packageRoot, ".vitest-nuxt-unmigrated-"))
+      const buildDir = join(rootDir, ".nuxt")
+      const contributor = { name: "users-owner/vite", vitehub: { databases: [{ definition: { export: "usersSchema", module: "users-alias/schema.mjs" }, name: "users" }] } }
+      await mkdir(join(rootDir, "server/databases"), { recursive: true })
+      await mkdir(join(rootDir, "lib"), { recursive: true })
+      await writeFile(join(rootDir, "server/databases/default.ts"), "export default defineDatabase({ schema: {} })\n")
+      await writeFile(join(rootDir, "lib/schema.mjs"), schemaSource)
+      const { hooks, nuxt } = createNuxt({ alias: {}, buildDir, dev: true, rootDir, vite: { plugins: [contributor] } })
+      await hubDatabase()(undefined, nuxt)
+      const nitroConfig = { alias: { "users-alias": join(rootDir, "lib") } }
+      return { cleanup: async () => { await callHook(hooks, "close", {}); await rm(rootDir, { force: true, recursive: true }) }, hooks, nitroConfig }
+    }
+
+    it("warns with the generate command and keeps starting", async () => {
+      const { cleanup, hooks, nitroConfig } = await setup('import { integer, sqliteTable } from "drizzle-orm/sqlite-core"\nexport const usersSchema = { users: sqliteTable("users", { id: integer("id").primaryKey() }) }\n')
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+      try {
+        await expect(callHook(hooks, "nitro:config", nitroConfig)).resolves.toBeUndefined()
+        const messages = warn.mock.calls.map(call => String(call[0]))
+        expect(messages.find(message => message.includes('the table "users"'))).toContain("vitehub database generate")
+      }
+      finally {
+        warn.mockRestore()
+        await cleanup()
+      }
+    })
+
+    it("keeps starting and logs when the check cannot load a schema", async () => {
+      const { cleanup, hooks, nitroConfig } = await setup('import "package-that-does-not-exist"\nexport const usersSchema = {}\n')
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+      try {
+        await expect(callHook(hooks, "nitro:config", nitroConfig)).resolves.toBeUndefined()
+        expect(warn.mock.calls.map(call => String(call[0])).join("\n")).toContain("Could not check that contributed tables have migrations")
+      }
+      finally {
+        warn.mockRestore()
+        await cleanup()
+      }
+    })
   })
 
   it.each(["absolute path", "file URL"])("watches linked contribution files via %s, not built-ins, dependencies, or paths in strings", async (moduleForm) => {

@@ -2,7 +2,6 @@ import { agentJournalStateUrl, defaultDatabaseD1Binding, explicitWranglerD1Bindi
 import { applyCacheStorage, resolveCacheStorage, type CacheOptions } from "./cache-storage.ts"
 import { existsSync, readFileSync } from "node:fs"
 import { invariant } from "@vite-hub/internal/invariant"
-import { isPlainObject } from "@vite-hub/internal/object"
 import { basename, dirname, join, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
@@ -12,7 +11,7 @@ import { defaultServerConditions, loadEnv } from "vite"
 
 import type { HubCommentsOptions } from "@vite-hub/comments/vite"
 import { describeServerEnv } from "@vite-hub/env/server"
-import { deploymentServerEnvRegistry, hubEnv } from "@vite-hub/env/vite"
+import { buildEnvVariableNames, deploymentServerEnvRegistry, hubEnv } from "@vite-hub/env/vite"
 import { hubBundle } from "@vite-hub/bundle/vite"
 import { hubSource } from "@vite-hub/source/vite"
 import { parsePublicOrigin } from "@vite-hub/runtime/internal/public-url"
@@ -35,7 +34,7 @@ import { assertFeaturePackages, forgetPackageChecks, hostFeaturePackages, isPack
 import { commentsOffPlugin, optionalOwnerEntriesPlugin, optionalOwnerImportsPlugin, ownerFacadeFeature, ownerModules } from "./internal/owner-modules.ts"
 import { featureOptionsResolved, withAuthDefinitionPlugins, withCmsPresetPlugins } from "./internal/cms-preset-features.ts"
 import { definitionFeaturesRootPlugin, resolveDefinitionFeatures } from "./internal/definition-features.ts"
-import { assertViteHubOptions } from "./option-checks.ts"
+import { assertQueueDriverHost, assertViteHubOptions, queueConfigObject } from "./option-checks.ts"
 import { withPrintedDiagnostics } from "./hook-errors.ts"
 import { disabledRedisDriver, disabledUpstashDriver, hasRedisStore, hasUpstashStore, redisDriverSpecifier, upstashDriverSpecifier } from "./internal/kv-runtime.ts"
 import { generatedModules } from "./internal/generated-modules.ts"
@@ -499,6 +498,15 @@ export interface ViteHubNodeOptions {
    * after 10 000 ms. The dev server never logs it.
    */
   eventLoopWarning?: false | EventLoopWarningOptions
+  /**
+   * The production build starts the server through `index.mjs`, which turns on the Node compile cache in
+   * `.output/server/.compile-cache` before it imports the server and writes the cache to disk once the import ends. A
+   * restart that keeps the folder, such as a restart of the same container or a start on a host, compiles less code.
+   * A new container from a Docker image starts with an empty cache, because the image does not hold the folder's files.
+   * `false` writes no entry, and Nitro's own `index.mjs` starts the server. The server starts when the folder
+   * cannot be written. `NODE_DISABLE_COMPILE_CACHE=1` turns the cache off at run time. Default: on.
+   */
+  compileCache?: false
 }
 
 export interface ViteHubOptions {
@@ -743,20 +751,6 @@ export function resolveSandboxTaskDriver(sandboxTask: ViteHubOptions["sandboxTas
   return plan.services.sandbox.supported ? plan.services.sandbox.driver : undefined
 }
 
-function queueConfigObject(queue: ViteHubOptions["queue"]): Exclude<QueueOptions, false> | undefined {
-  if (queue === true || queue === false || queue === undefined) return undefined
-  return isPlainObject(queue) ? queue : undefined
-}
-
-function assertQueueDriverHost(driver: string | undefined, host: ViteHubHost): void {
-  if ((driver === "local" || driver === "postgres") && host !== "node") {
-    throw viteHubErrorDiagnostics.VITE_HUB_R0141({ message: `[vitehub] queue.driver "${driver}" works with the "node" host only. The "${host}" host uses its own Queue. Remove queue.driver, or use the "node" host.` })
-  }
-  if ((driver === "cloudflare" || driver === "vercel") && host !== "node" && host !== driver) {
-    throw viteHubErrorDiagnostics.VITE_HUB_QUEUE_DRIVER_HOST_UNSUPPORTED({ driver, host })
-  }
-}
-
 type DeploymentIdentitySource = "WRANGLER_CI_OVERRIDE_NAME" | "package.json" | "root" | "vitehub.name"
 
 interface DeploymentIdentity {
@@ -952,6 +946,7 @@ function deploymentNitroModule(
   resolvedBuildConfig: () => ResolvedBuildConfig,
   systemd: { drainMs: number, name: string, options: SystemdOptions } | undefined,
   docker: DockerfileBuild | undefined,
+  compileCache: boolean,
   envPlugin: () => EnvVitePlugin | undefined,
   contributedEnv: () => readonly DeploymentEnvEntry[],
   envDir: () => string | false | undefined,
@@ -960,7 +955,7 @@ function deploymentNitroModule(
   resolvedPlugins: () => readonly unknown[] | undefined,
   realtime: boolean,
 ) {
-  return (nitro: {
+  return async (nitro: {
     hooks: {
       hook: ((name: "compiled", callback: () => Promise<void>) => void)
         & ((name: "build:config", callback: (nitro: unknown, config: { rolldown?: BundlerConfig, rollup?: BundlerConfig }) => void) => void)
@@ -968,9 +963,17 @@ function deploymentNitroModule(
       hookOnce: (name: "compiled", callback: () => Promise<void>) => () => void
     }
     logger: { warn(message: string): void }
-    options: NitroCompatibilityDateOptions & { cloudflare?: { deployConfig?: boolean, nodeCompat?: boolean, wrangler?: unknown }, commands: Record<string, unknown>, output: { dir: string, serverDir: string }, preset?: string, rootDir: string }
+    options: NitroCompatibilityDateOptions & { cloudflare?: { deployConfig?: boolean, nodeCompat?: boolean, wrangler?: unknown }, commands: Record<string, unknown>, dev?: boolean, output: { dir: string, serverDir: string }, preset?: string, rolldownConfig?: { output?: object | object[] }, rollupConfig?: { output?: object | object[] }, rootDir: string }
   }) => {
     if (hostFromNitroPreset(nitro.options.preset) !== plan.host) return
+    let writeCompileCacheEntry: typeof import("./compile-cache.ts").writeCompileCacheEntry | undefined
+    if (compileCache && !nitro.options.dev) {
+      const cache = await import("./compile-cache.ts")
+      if (cache.isStandaloneNodePreset(nitro.options.preset)) {
+        cache.nameNitroServerEntry(nitro.options)
+        writeCompileCacheEntry = cache.writeCompileCacheEntry
+      }
+    }
     if (plan.host === "cloudflare") {
       applyCloudflareCompatibilityDate(nitro.options)
       applyCloudflareNodeCompatOptOut(nitro.options.cloudflare ??= {}, nitro.options.rootDir)
@@ -1010,6 +1013,7 @@ function deploymentNitroModule(
         invariant(serverPackages, "denoServerPackagesPlugin() sets the runtime packages when it writes the Deno server bundle")
         await finalizeDenoDeploymentOutput({ deploymentName: identity.name, outputDir, rootDir, serverPackages, ...resolvedBuildConfig() })
       }
+      const wroteCompileCacheEntry = await writeCompileCacheEntry?.(nitro.options.output.serverDir) ?? false
       const registry = envPlugin()?.api.getServerEnvRegistry()
       const env = mergeDeploymentEnv([...registry ? deploymentEnvEntries(registry) : [], ...contributedEnv()])
       await finalizeDeploymentPlanOutput({ ...(registry || env.length ? { env } : {}), ...(deploy ? { deploy } : {}), envDir: envDir(), identity, outputDir, plan, rootDir, services })
@@ -1023,7 +1027,7 @@ function deploymentNitroModule(
         })
         await writeSystemdUnit(outputDir, systemd.name, unit)
       }
-      if (docker) await writeDockerfile(docker, { logger: nitro.logger, outputDir, serverDir: nitro.options.output.serverDir })
+      if (docker) await writeDockerfile({ ...docker, compileCache: wroteCompileCacheEntry }, { logger: nitro.logger, outputDir, serverDir: nitro.options.output.serverDir })
     })
   }
 }
@@ -1055,16 +1059,16 @@ function assertNodeScheduleWake(schedule: ViteHubOptions["schedule"]): void {
 
 function buildRateLimitDriver(plan: DeploymentPlan, options: ViteHubOptions): { driver: "cloudflare" | "kv" | "memory", memoryFallback?: true } {
   const configured = options.rateLimit && options.rateLimit !== true ? options.rateLimit.driver : undefined
-  if (configured === "kv" && plan.host !== "node" && plan.host !== "vercel") {
-    throw viteHubErrorDiagnostics.VITE_HUB_R0144({ message: `[vitehub] rateLimit.driver "kv" works with the "node" and "vercel" hosts only. The "${plan.host}" host uses its own Rate Limit. Remove rateLimit.driver, or use the "node" or "vercel" host.` })
+  const kvEnabled = options.kv || (options.cache && options.cache !== true && options.cache.driver === "kv")
+  if (configured === "kv") {
+    if (!kvEnabled) throw viteHubErrorDiagnostics.VITE_HUB_R0144({ message: "[vitehub] rateLimit.driver is \"kv\", but the app has no KV store. Each server process or Worker isolate would count on its own." })
+    return { driver: "kv" }
   }
   const explicit = explicitRateLimitDriver(options.rateLimit)
   if (explicit) return { driver: explicit }
   const policy = plan.services.rateLimit
   if (!policy.supported) return { driver: "memory" }
   if (plan.host !== "node") return { driver: policy.driver }
-  if (configured === "kv") return { driver: configured }
-  const kvEnabled = options.kv || (options.cache && options.cache !== true && options.cache.driver === "kv")
   return kvEnabled ? { driver: "kv", memoryFallback: true } : { driver: "memory" }
 }
 
@@ -1191,8 +1195,7 @@ function deploymentPlugins(
             })
           }
           const rateLimitOptions = cloneRecord(options.rateLimit === true ? undefined : options.rateLimit)
-          const rateLimitDriver = explicitRateLimitDriver(rateLimitOptions)
-          if (options.rateLimit && (rateLimitDriver || plan.services.rateLimit.supported)) {
+          if (options.rateLimit && (!usesHostRateLimit(options.rateLimit) || plan.services.rateLimit.supported)) {
             setResolvedFeatureOptions(config, "rateLimit", {
               ...rateLimitOptions,
               namespace: name,
@@ -1293,6 +1296,7 @@ function deploymentPlugins(
             const systemd = plan.host === "node" && systemdOptions
               ? { drainMs: agentDrainMs(options.agent), name: systemdUnitName(systemdOptions, name), options: systemdOptions }
               : undefined
+            const compileCache = plan.host === "node" && options.node?.compileCache !== false
             const docker = plan.host === "node" && options.docker !== false
               ? {
                   ...(options.dataDir ? { dataDir: options.dataDir } : {}),
@@ -1315,7 +1319,7 @@ function deploymentPlugins(
               const publicAssets = Array.isArray(nitro.publicAssets) ? nitro.publicAssets : []
               nitro.publicAssets = [...publicAssets.filter(asset => cloneRecord(asset).dir !== dir), { baseURL: "/", dir, maxAge: 3600 }]
             }
-            const module = deploymentNitroModule(plan, services, identity, requestedServices.includes("sandbox"), () => deployCommandOwned, () => buildConfigRef.current, systemd, docker, () => deploymentEnvPlugin.current, contributedEnv, () => resolvedEnvDir, deploy, cloudflareVars, () => resolvedPlugins, Boolean(options.realtime))
+            const module = deploymentNitroModule(plan, services, identity, requestedServices.includes("sandbox"), () => deployCommandOwned, () => buildConfigRef.current, systemd, docker, compileCache, () => deploymentEnvPlugin.current, contributedEnv, () => resolvedEnvDir, deploy, cloudflareVars, () => resolvedPlugins, Boolean(options.realtime))
             resolvedBuildConfigs.set(module, buildConfigRef)
             nitro.modules = [
               module,
@@ -1444,6 +1448,10 @@ function deploymentPlugins(
 function explicitRateLimitDriver(options: unknown): "cloudflare" | "memory" | undefined {
   const driver = cloneRecord(options).driver
   return driver === "cloudflare" || driver === "memory" ? driver : undefined
+}
+
+function usesHostRateLimit(options: ViteHubOptions["rateLimit"]): boolean {
+  return Boolean(options) && !explicitRateLimitDriver(options) && cloneRecord(options).driver !== "kv"
 }
 
 function hasExplicitBlobStore(options: boolean | BlobOptions | undefined): boolean {
@@ -1610,7 +1618,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
   const requestedServices: HostSelectedService[] = []
   if (options.blob !== undefined && options.blob !== false && !hasExplicitBlobStore(options.blob)) requestedServices.push("blob")
   if (queueEnabled) requestedServices.push("queue")
-  if (options.rateLimit && !explicitRateLimitDriver(options.rateLimit)) requestedServices.push("rateLimit")
+  if (usesHostRateLimit(options.rateLimit)) requestedServices.push("rateLimit")
   const hostSandbox = plan.services.sandbox
   if (options.sandboxTask && (options.sandboxTask === true || !options.sandboxTask.driver || (hostSandbox.supported && options.sandboxTask.driver === hostSandbox.driver))) requestedServices.push("sandbox")
   const manifestServices = hasExplicitBlobStore(options.blob)
@@ -1928,12 +1936,14 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
   if (options.daemon) {
     plugins.push(requireOptionalOwner(ownerModules.daemonVite, "daemon").hubDaemon({
       database: Boolean(options.database),
+      vercelBuildArgs: () => buildEnvVariableNames(options.env || undefined),
       imports: {
         runtime: "vite-hub/daemon/runtime",
         operations: "vite-hub/daemon/operations",
         database: "vite-hub/daemon/database",
         databases: "@vite-hub/database/runtime/registry",
         leases: "vite-hub/database",
+        cloudflare: "vite-hub/daemon/cloudflare",
       },
     }))
   }

@@ -63,7 +63,7 @@ it("returns a client before the runtime config exists, and reads the config on t
 
 it("does not record transactional sends with Postgres rules", async () => {
   setQueueRuntimeConfig({ driver: "postgres" }, createClient)
-  const transaction = { _: { session: {} }, rollback: () => { throw new Error("rollback") } }
+  const transaction = { $query: async () => [], rollback: () => { throw new Error("rollback") } }
   const queue = dynamicQueue.use("welcome")
   await expect(queue.send({}, { transaction })).resolves.toMatchObject([{ code: "QUEUE_UNSUPPORTED_OPTION" }, undefined])
   await expect(Reflect.apply(queue.sendBatch, queue, [[{ body: {}, transaction }]])).resolves.toMatchObject([{ code: "QUEUE_UNSUPPORTED_OPTION" }, undefined])

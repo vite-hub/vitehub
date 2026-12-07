@@ -286,7 +286,7 @@ The Console Schedules section lists Schedule Definitions with their cron, time z
 
 With the evlog Nitro module registered, each Schedule handler run inside Nitro gets its own evlog event, `schedule: { name, source, scheduledAt, ms, outcome }`, with the error when it fails. Standalone provider wakes do not send these events. This includes Deno cron wakes by default, and Cloudflare, Vercel, or Netlify when you select standalone output. Without evlog, failures go to the console. See [Server API](https://vitehub.dev/docs/schedule/server-api#see-schedule-runs-in-logs).
 
-On Cloudflare, static cron runs do not appear in the CLI or Console, even in the same Worker isolate. Records for manual runs and runs of Schedules started with `startSchedule()` stay in the isolate that wrote them, even with KV. The build prints `SCHEDULE_RUNS_IN_WORKER_MEMORY` to explain this limit.
+On Cloudflare, Nitro records cron runs in the table `vitehub_schedule_kv` when the app has a default or only Database. The CLI and Console list these runs like on other hosts. Standalone Schedule Workers and Nitro cron wakes without a Default Database do not record static cron runs. The build prints `SCHEDULE_RUNS_IN_WORKER_MEMORY` for those cases. Without recording, records for manual runs and runs of Schedules started with `startSchedule()` stay in the isolate that wrote them, even with KV.
 
 ## Import runtime helpers
 

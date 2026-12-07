@@ -60,8 +60,8 @@ describe("Blob + Database Store on PGlite", () => {
     const store = createBlobDatabaseWorkspaceStore({ blob: await sharedBlob(), database: drizzle({ client }), workspace: "handbook" })
 
     await expect(store.history.head()).rejects.toMatchObject({
-      code: "WORKSPACE_POSTGRES_HISTORY_SCHEMA_MISSING",
-      fix: expect.stringContaining("vitehub database migrate"),
+      code: "WORKSPACE_HISTORY_SCHEMA_MISSING",
+      fix: expect.stringContaining("If migrations do not run on startup, apply them with `vitehub database migrate`"),
       cause: { cause: { code: "42P01" } },
     })
 
@@ -132,7 +132,7 @@ describe("Blob + Database Store on PGlite", () => {
 
   it("registers more objects than can fit in one parameter per column", async () => {
     const index = postgresHistoryIndex(await migratedDatabase())
-    const workspace = await index.claim("handbook")
+    const workspace = await index.claim("handbook", undefined)
     const objects = Array.from({ length: 22_000 }, (_, item) => {
       const digest = item.toString(16).padStart(64, "0")
       return { digest, key: `${digest}-generation`, size: 1 }

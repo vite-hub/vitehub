@@ -94,7 +94,7 @@ it("generates the message id and ignores an inherited id", () => {
 })
 
 const transaction: QueueTransaction = {
-  _: { session: { client: { unsafe: vi.fn(async () => []) } } },
+  $query: vi.fn(async () => []),
   rollback: () => { throw new Error("rollback") },
 }
 

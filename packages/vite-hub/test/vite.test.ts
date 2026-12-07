@@ -590,7 +590,7 @@ describe("vitehub", () => {
       await callHook(plugin.configResolved, [config])
       const generated = await readFile(join(root, ".vitehub/nitro/console/app-dev.mjs"), "utf8")
       expect(generated).toContain(`installConsoleBlob(${JSON.stringify(root)}, vitehubConsoleBlob, ["default"])`)
-      expect(generated).toContain(`installConsoleDatabase(${JSON.stringify(root)}, vitehubConsoleDatabases, ["default"])`)
+      expect(generated).toContain(`installConsoleDatabase(${JSON.stringify(root)}, vitehubConsoleDatabases, ["default"], vitehubConsoleMigrationStatus)`)
       expect(generated).toContain(`installConsoleDocuments(${JSON.stringify(root)}, { "content":`)
       expect(generated).toMatch(/installConsoleSections\([^\n]+"blob"[^\n]+\["setup"\]\)/)
     }
@@ -767,6 +767,7 @@ describe("vitehub", () => {
       "vite-hub/nitro-order/run",
       "vite-hub/database-owner",
       "vite-hub/definition-features-root",
+      "vite-hub/config-file",
     ])
 
     expect(pluginNames(vitehub({
@@ -849,6 +850,8 @@ describe("vitehub", () => {
       "vite-hub/nitro-order/run",
       "vite-hub/database-owner",
       "vite-hub/definition-features-root",
+      "vite-hub/config-file",
+      "vite-hub/config-file-loader",
     ])
     expect((vitehub({ host: "node" }).flat() as Plugin[]).filter(isIncludedNitroPlugin).map(plugin => plugin.name)).toContain("nitro:main")
     expect(pluginNames(vitehub({ host: "node", sandboxTask: false }))).not.toContain("@vite-hub/sandbox/task/vite")
@@ -2244,11 +2247,27 @@ describe("vitehub", () => {
       [VITEHUB_FEATURES]: { rateLimit: { driver: "memory" } },
     })
 
-    expect(() => vitehub({ kv: true, host: "cloudflare", rateLimit: { driver: "kv" } })).toThrow(expect.objectContaining({ code: "VITE_HUB_R0144" }))
+    expect(() => vitehub({ host: "node", rateLimit: { driver: "kv" } })).toThrow(expect.objectContaining({ code: "VITE_HUB_R0144", message: expect.stringContaining("the app has no KV store") }))
 
     integrationMocks.hubRateLimit.mockClear()
     vitehub({ kv: true, host: "node", rateLimit: true })
     expect(integrationMocks.hubRateLimit).toHaveBeenLastCalledWith(expect.objectContaining({ kvImport: "vite-hub/kv", driver: "kv", memoryFallback: true }))
+  })
+
+  it.each(["upstash", "database", "redis"] as const)("accepts rateLimit.driver \"kv\" on the Cloudflare host with a %s KV store", async (driver) => {
+    const kv = { driver }
+    const config = await applyDeploymentConfig({ kv, host: "cloudflare", name: "formula", rateLimit: { driver: "kv" } }, {}, "build")
+    expect(getResolvedFeatureOptions(config, "rateLimit")).toEqual({ driver: "kv", namespace: "formula" })
+
+    integrationMocks.hubRateLimit.mockClear()
+    vitehub({ kv, host: "cloudflare", rateLimit: { driver: "kv" } })
+    expect(integrationMocks.hubRateLimit).toHaveBeenLastCalledWith(expect.objectContaining({ kvImport: "vite-hub/kv", driver: "kv" }))
+  })
+
+  it("accepts rateLimit.driver \"kv\" on a host without its own Rate Limit", () => {
+    integrationMocks.hubRateLimit.mockClear()
+    vitehub({ kv: { driver: "upstash" }, host: "deno", rateLimit: { driver: "kv" } })
+    expect(integrationMocks.hubRateLimit).toHaveBeenLastCalledWith(expect.objectContaining({ driver: "kv" }))
   })
 
   it("counts Vercel Rate Limits in the KV store that `rateLimit: true` turns on", async () => {

@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { VITEHUB_DEPLOYMENT_HOST, VITEHUB_FEATURES } from "@vite-hub/internal/build/vite"
 
 import { getCloudflareRateLimitBindingName } from "../src/integrations/cloudflare.ts"
-import { hubRateLimit } from "../src/vite.ts"
+import { hubRateLimit, inspectRateLimitDefinitions } from "../src/vite.ts"
 
 const roots: string[] = []
 
@@ -34,6 +34,17 @@ async function writeCloudflareDeclaration(root: string): Promise<void> {
 }
 
 describe("hubRateLimit", () => {
+  it.each(['{"schemaVersion":2,"rateLimits":[', '{"schemaVersion":2,"rateLimits":[null]}'])("ignores a malformed optional manifest: %s", async (manifest) => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-rate-limit-inspect-"))
+    roots.push(root)
+    await writeCloudflareDeclaration(root)
+    await mkdir(join(root, ".vitehub/rate-limit"), { recursive: true })
+    await writeFile(join(root, ".vitehub/rate-limit/manifest.json"), manifest)
+    const definitions = inspectRateLimitDefinitions({ projectRoot: root, rootDir: root })
+    expect(definitions.map(definition => definition.name)).toEqual(["upload"])
+    expect(definitions[0]?.fields).not.toContainEqual(expect.objectContaining({ label: "Counter" }))
+  })
+
   it("writes generated files at the project root when Vite runs from app/", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-rate-limit-project-root-"))
     roots.push(root)
@@ -523,6 +534,79 @@ describe("hubRateLimit", () => {
     expect(installer).toContain("setRateLimitRuntimeConfig(config, { driver: () => getKVStoreDriver(), storage: kv, store: 'default' })")
     const manifest = JSON.parse(await readFile(join(root, ".vitehub", "rate-limit", "manifest.json"), "utf8"))
     expect(manifest.rateLimits.map((entry: { name: string, provider: string }) => [entry.name, entry.provider])).toEqual([["tutor", "kv"], ["upload", "cloudflare"]])
+  })
+
+  describe("kv driver on the Cloudflare host", () => {
+    async function strictMinuteRoot(): Promise<string> {
+      const root = await mkdtemp(join(tmpdir(), "vitehub-rate-limit-cloudflare-kv-driver-"))
+      roots.push(root)
+      await writeFile(join(root, "login.ts"), [
+        'import { requireRateLimit } from "@vite-hub/rate-limit"',
+        "export async function login(event) {",
+        '  await requireRateLimit(event, "login", { enforcement: "strict", limit: 3, window: "1m" })',
+        "}",
+        "",
+      ].join("\n"))
+      return root
+    }
+
+    async function build(root: string, kvDriver: string): Promise<{ config: Record<string, unknown>, plugin: ReturnType<typeof hubRateLimit> }> {
+      const config = {
+        build: { outDir: "dist" },
+        command: "build",
+        logger: { warn: vi.fn() },
+        nitro: { preset: "cloudflare-module" },
+        plugins: [{ api: { getConfig: () => ({ kv: { store: { driver: kvDriver } } }) }, name: "@vite-hub/kv/vite" }],
+        resolve: { alias: [] },
+        root,
+        [VITEHUB_DEPLOYMENT_HOST]: "cloudflare",
+        [VITEHUB_FEATURES]: { rateLimit: { driver: "kv", namespace: "formula" } },
+      }
+      const plugin = hubRateLimit({ driver: "kv", kvImport: "vite-hub/kv", namespace: "formula" } as Parameters<typeof hubRateLimit>[0])
+      await (plugin.configResolved as (config: unknown) => Promise<void>)(config as never)
+      await runBuildStart(plugin)
+      return { config, plugin }
+    }
+
+    it("counts every window in one shared KV counter, without a binding", async () => {
+      const root = await strictMinuteRoot()
+      const { config } = await build(root, "upstash")
+
+      expect(config).not.toHaveProperty("nitro.cloudflare.wrangler.ratelimits")
+      const installer = await readFile(join(root, ".vitehub", "nitro", "rate-limit", "plugin.ts"), "utf8")
+      expect(installer).toContain('const config = {"driver":"kv","namespace":"formula"}')
+      await expect(readFile(join(root, ".vitehub", "rate-limit", "manifest.json"), "utf8").then(JSON.parse)).resolves.toEqual({
+        rateLimits: [{ capabilities: { enforcement: "strict", rejectedAttempts: "counted", scope: "global" }, name: "login", provider: "kv" }],
+        schemaVersion: 2,
+      })
+      expect(inspectRateLimitDefinitions({ projectRoot: root, rootDir: root })[0]?.fields).toContainEqual({ label: "Counter", value: "kv, strict, one counter that every instance shares" })
+    })
+
+    it("fails the build when the default KV store is Workers KV", async () => {
+      const root = await strictMinuteRoot()
+
+      await expect(build(root, "cloudflare")).rejects.toMatchObject({
+        code: "RATE_LIMIT_KV_STORE_UNSUPPORTED",
+        message: expect.stringContaining("the default KV store uses cloudflare, which has no shared atomic increment"),
+      })
+    })
+
+    it("does not check binding policies in `vite dev`", async () => {
+      const root = await strictMinuteRoot()
+      const plugin = hubRateLimit({ driver: "kv" })
+
+      await (plugin.configResolved as (config: unknown) => Promise<void>)({
+        build: { outDir: "dist" },
+        command: "serve",
+        nitro: { preset: "cloudflare-module" },
+        plugins: [],
+        resolve: { alias: [] },
+        root,
+        [VITEHUB_DEPLOYMENT_HOST]: "cloudflare",
+        [VITEHUB_FEATURES]: { rateLimit: { driver: "memory" } },
+      } as never)
+      await expect(readFile(join(root, ".vitehub", "nitro", "rate-limit", "plugin.ts"), "utf8")).resolves.toContain('{"driver":"memory"}')
+    })
   })
 
   it("collects handler-local guards into the inspectable manifest", async () => {

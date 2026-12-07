@@ -3,6 +3,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, expect, it, vi } from "vitest"
 import { createDriver } from "../src/drivers/fs.ts"
+import { generationSidecars, sidecarFiles } from "./fs-sidecars.ts"
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>()
@@ -86,7 +87,7 @@ it("retries a read spanning publication and deletes only the observed generation
   const driver = createDriver({ driver: "fs", base: root })
   const writer = createDriver({ driver: "fs", base: root })
   await driver.put("file.txt", "old", { contentType: "text/plain" })
-  const oldMetadata = await readdir(join(root, ".vitehub", "blob-meta"))
+  const oldMetadata = await generationSidecars(root)
   let replaced = false
   vi.mocked(readFile).mockImplementation(async (...args) => {
     const bytes = await actual.readFile(...args)
@@ -101,8 +102,22 @@ it("retries a read spanning publication and deletes only the observed generation
   expect(blob?.type).toBe("text/html")
   expect(await driver.head("file.txt")).toMatchObject({ size: 9, customMetadata: { version: "new" } })
   await driver.delete("file.txt")
-  expect(await readdir(join(root, ".vitehub", "blob-meta"))).toEqual(oldMetadata)
+  expect(await generationSidecars(root)).toEqual(oldMetadata)
   expect(await driver.get("file.txt")).toBeNull()
+})
+
+it("ignores legacy metadata and reads metadata for a new payload generation", async () => {
+  const root = await mkdtemp(join(tmpdir(), "blob-atomic-"))
+  roots.push(root)
+  await mkdir(join(root, ".vitehub", "blob-meta"), { recursive: true })
+  await writeFile(join(root, "file.txt"), "legacy")
+  await writeFile(join(root, ".vitehub", "blob-meta", `${Buffer.from("file.txt").toString("base64url")}.json`), JSON.stringify({ contentType: "text/plain" }))
+  const driver = createDriver({ driver: "fs", base: root })
+  expect((await driver.get("file.txt"))?.type).toBe("")
+  await driver.put("file.txt", "new", { contentType: "text/html" })
+  expect((await driver.get("file.txt"))?.type).toBe("text/html")
+  await driver.delete("file.txt")
+  expect(await sidecarFiles(root)).toEqual([])
 })
 
 it("preserves a replacement prepared before concurrent deletion", async () => {
@@ -142,7 +157,7 @@ it("preserves a replacement prepared before concurrent deletion", async () => {
   expect((await driver.list()).blobs).toEqual([expect.objectContaining(expected)])
   await driver.delete("file.txt")
   expect(await driver.get("file.txt")).toBeNull()
-  expect(await readdir(join(root, ".vitehub", "blob-meta"))).toEqual([])
+  expect(await sidecarFiles(root)).toEqual([])
 })
 
 
@@ -246,6 +261,6 @@ it.each([false, true])("keeps concurrent deletion idempotent with replacement=%s
   }
   else {
     expect(await driver.get("file.txt")).toBeNull()
-    expect(await readdir(join(root, ".vitehub", "blob-meta"))).toEqual([])
+    expect(await sidecarFiles(root)).toEqual([])
   }
 })

@@ -7,6 +7,23 @@ import { describe, expect, it, vi } from "vitest"
 
 import { createDatabaseConnectionStore } from "../src/store.ts"
 
+it("reads safe bigint expiries without rounding out-of-range values", async () => {
+  const client = createClient({ intMode: "bigint", url: ":memory:" })
+  try {
+    const db = drizzle({ client })
+    const store = createDatabaseConnectionStore({ db, encryptionKeys: [new Uint8Array(32).fill(9)] })
+    const authorization = { actor: "user:local", expiresAt: Date.now() + 60_000, name: "mail", redirectUri: "https://app.example/callback", state: "bigint", verifier: "verifier" }
+    await store.authorizations.put(authorization)
+    expect(await store.authorizations.take(authorization.state)).toEqual(authorization)
+    await store.authorizations.put(authorization)
+    await db.run(sql`UPDATE vitehub_connection_authorizations SET expires_at = 9007199254740993 WHERE state = 'bigint'`)
+    await expect(store.authorizations.take(authorization.state)).rejects.toMatchObject({ name: "ValiError" })
+  }
+  finally {
+    client.close()
+  }
+})
+
 describe("stored Connection scopes", () => {
   it("rejects corrupt scopes instead of reporting a partial grant", async () => {
     const client = createClient({ url: ":memory:" })

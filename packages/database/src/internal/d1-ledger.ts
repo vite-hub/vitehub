@@ -60,8 +60,8 @@ export function createD1QueryAt(url: string, token: string | undefined, fail: (p
  *
  * `files` are the migrations with their Wrangler names, in Wrangler's order. `migrations` are the Drizzle Kit folders.
  */
-export async function readD1LedgerOf(query: D1Query, database: string, migrationsTable: string, files: readonly NamedMigration[], migrations: readonly LedgerMigration[]): Promise<D1Ledger> {
-  const nameTables = [migrationsTable, ...nameLedgerTables.filter(table => table !== migrationsTable)]
+export async function readD1LedgerOf(query: D1Query, database: string, migrationsTable: string, files: readonly NamedMigration[], migrations: readonly LedgerMigration[], { configuredTableOnly }: { configuredTableOnly?: boolean } = {}): Promise<D1Ledger> {
+  const nameTables = [...new Set([migrationsTable, ...(configuredTableOnly ? [hubMigrationsTable] : nameLedgerTables)])]
   const candidates = [...nameTables, drizzleMigrationsTable, hubMigrationIdentitiesTable]
   const tables = new Set((await query(`SELECT name FROM sqlite_master WHERE type = 'table' AND name IN (${candidates.map(() => "?").join(", ")})`, candidates))
     .map(row => readRowValue(row, "name", 0)))
@@ -82,11 +82,14 @@ export async function readD1LedgerOf(query: D1Query, database: string, migration
     for (const name of match.unmatched) unmatched.set(name, table)
   }
   if (tables.has(drizzleMigrationsTable)) {
-    const rows = await query(`SELECT id, hash, created_at FROM ${drizzleMigrationsTable}`)
+    const columns = await query(`PRAGMA table_info(${drizzleMigrationsTable})`)
+    const named = columns.some(column => readRowValue(column, "name", 1) === "name")
+    const rows = await query(`SELECT id, hash, created_at${named ? ", name" : ""} FROM ${drizzleMigrationsTable}`)
     const match = matchLedger(rows.map(row => toLedgerRow({
       created_at: readRowValue(row, "created_at", 2),
       hash: readRowValue(row, "hash", 1),
       id: readRowValue(row, "id", 0),
+      name: readRowValue(row, "name", 3),
     })), migrations)
     for (const tag of match.applied) applied.set(tag, applied.get(tag) ?? drizzleMigrationsTable)
   }
