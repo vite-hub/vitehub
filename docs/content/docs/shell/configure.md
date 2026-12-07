@@ -23,6 +23,14 @@ const [error, observation] = await shell.exec("pnpm test")
 
 `sandboxShell()` takes any object with the `exec()` of `CommandRunner` from `@vite-hub/runtime/execution`.
 
+| Capability | `just-bash` | `sandbox` |
+| --- | --- | --- |
+| `processes` | No | No |
+| `streaming` | No | No |
+| `write` | Yes, with `mode: "write"` | Yes |
+
+Each `false` value has a reason in `inspectCapabilities(shell.capabilities)`. The driver spec in `packages/shell/test/conformance` runs on both drivers.
+
 Without `cwd`, Just Bash starts in `/workspace`. A driver `cwd` sets the default directory, and an `exec` `cwd` wins over it. Observations report the directory used, also for controlled curl and timeout results. Set `cwd` when your custom filesystem uses another root.
 
 `executionLimits` and `executionLimitProfile` go to the Just Bash interpreter. They limit work that a timeout cannot stop cheaply: loop iterations, command count, call depth, jq/awk/sed iterations, file traversal, and retained bytes. `executionLimitProfile: "hardened"` picks the stricter Just Bash preset, and `executionLimits` values override it. A resource limit exits with code 126 and names the limit in stderr. A deadline exits with code 124. The driver copies both options when you create it.
