@@ -204,7 +204,7 @@ export default defineAgent({
     enabledByDiscovery: sourceFiles("auth"),
     hosts: everywhere("better-auth", "Better Auth"),
     id: "auth",
-    packages: ["@vite-hub/auth", "better-auth", "drizzle-orm"],
+    packages: ["@vite-hub/auth", "better-auth", "@better-auth/drizzle-adapter", "drizzle-orm"],
     summary: "Better Auth sign-in, sessions, and organizations, with tables that ViteHub owns.",
     title: "Auth",
   }),
@@ -308,7 +308,7 @@ export default defineDaemon({
     docs: "/docs/daemon",
     enabledByDiscovery: ["daemons"],
     hosts: {
-      cloudflare: unsupported("ViteHub does not write Daemon output for Cloudflare yet. The build fails with `DAEMON_HOST_NOT_YET`."),
+      cloudflare: native("durable-object", "Durable Object", "One SQLite Durable Object `ViteHubDaemon` per Daemon runs it. Each Worker isolate calls `ensure()` once, and an alarm every 30 s starts `run()` again after a deploy or an eviction. A deploy or an eviction stops it without `onStop()`."),
       deno: unsupported("The build fails with `DAEMON_HOST_UNSUPPORTED`."),
       dev: native("process", "process", "The dev server runs each Daemon and restarts it when a file changes.", "single-host"),
       netlify: unsupported("The build fails with `DAEMON_HOST_UNSUPPORTED`."),
@@ -483,7 +483,7 @@ export default defineQueue<{ id: string }>({
       cloudflare: native("cloudflare", "Queues", "Cloudflare Queues bindings and consumers."),
       deno: unsupported("No Deno Queue driver is provided."),
       dev: native("local", "Local driver", "The local driver stores jobs in .vitehub/data/queue and runs them in the dev server process.", "single-host"),
-      netlify: unsupported("Netlify has no Queue driver, so `vitehub({ queue })` fails on Netlify."),
+      netlify: native("netlify", "Async Workloads", "Netlify Async Workloads events and one generated workload function for each Queue Definition. A person turns on the Async Workloads extension."),
       node: native("local", "Postgres / local driver", "With a Postgres Default Database, the postgres driver keeps jobs in Postgres and every instance runs them. Else the local driver keeps jobs on the disk of one host.", "single-host"),
       vercel: native("vercel", "Vercel Queues", "Vercel Queues callbacks and runtime client."),
     },
@@ -583,8 +583,8 @@ export default defineSchedule({
     definition: starter("server/workflows", () => `import { defineWorkflow } from "vite-hub/workflow"
 
 export default defineWorkflow<{ id: string }>({
-  handler: async ({ payload }) => {
-    return { id: payload.id }
+  async run(event, step) {
+    return await step.do("load", async () => ({ id: event.payload.id }))
   },
 })
 `, { folder: "index", suffix: "workflow" }),
@@ -654,12 +654,13 @@ export function featurePackages(id: FeatureId, value: unknown, host: ViteHubHost
   const sandboxDriver = typeof options?.driver === "string" ? options.driver : host
   if (id === "sandboxTask" && (sandboxDriver === "vercel" || sandboxDriver === "cloudflare")) selected.push(sandboxDriverPackages[sandboxDriver])
   if ((id === "queue" || id === "workflow") && host === "vercel" && (options?.driver ?? "vercel") === "vercel") selected.push(...vercelProviderPackages[id])
+  if (id === "queue" && host === "netlify" && (options?.driver ?? "netlify") === "netlify") selected.push("@netlify/async-workloads")
   if (id === "email" && options?.driver === "smtp" && host !== "cloudflare") selected.push(...ownerCheckedPackages.email ?? [])
   if (id === "console" && enabled.includes("agent")) selected.push(...consoleFeaturePackages.agents)
   return [...new Set([...definition.packages, ...selected])]
 }
 
-const ownerCheckedPackages: Partial<Record<FeatureId, readonly string[]>> = { email: ["nodemailer"] }
+const ownerCheckedPackages: Partial<Record<FeatureId, readonly string[]>> = { email: ["nodemailer"], queue: ["@netlify/async-workloads"] }
 
 /**
  * Whether `vitehub add` installs `name` for feature `id`, but the feature's owner package checks it itself, because only

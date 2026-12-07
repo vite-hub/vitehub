@@ -74,7 +74,7 @@ import { ContactSchema } from '../../shared/schemas'
 
 | Event | Payload | Purpose |
 | --- | --- | --- |
-| `@sent` | `string \| true` | Emits the submission `id`, or `true` when the response has no `id`. |
+| `@sent` | `(id: string \| true, data: object)` | Emits the string submission `id`, or `true` when there is no string `id`, and the answer of the route. |
 
 ### Work without JavaScript
 
@@ -115,13 +115,13 @@ With [ui-sdk](https://ui-sdk.dev), bind `:invalid` to `errors.<field>` and call 
 <script setup lang="ts">
 import { Field, FieldError, FieldLabel } from '@ui-sdk/vue/field'
 import { Input } from '@ui-sdk/vue/input'
-import { FormHoneypot, formRoute, useFormAction } from 'vite-hub/forms/vue'
+import { FormHoneypot, useFormAction } from 'vite-hub/forms/vue'
 
-const { submit, errors, sent, error, pending, clear } = useFormAction('contact')
+const { attrs, errors, sent, error, pending, clear } = useFormAction('contact')
 </script>
 
 <template>
-  <form method="post" :action="formRoute('contact')" @submit="submit">
+  <form v-bind="attrs">
     <FormHoneypot />
     <Field name="email" :invalid="errors.email ? true : undefined">
       <FieldLabel>Email</FieldLabel>
@@ -135,13 +135,14 @@ const { submit, errors, sent, error, pending, clear } = useFormAction('contact')
 </template>
 ```
 
-Setting `method="post"` and `:action="formRoute('contact')"` lets the form post before hydration or without JavaScript.
+`attrs` holds `method="post"`, the `action` of the form route, and `onSubmit`. With `method` and `action`, the form posts before hydration or without JavaScript. To set the attributes yourself, bind `submit` to `@submit` and use `formRoute('contact')` for the `action`.
 
 | Returns | Purpose |
 | --- | --- |
 | `submit(event)` | `@submit` handler. Ignores repeat submits while `pending` is `true`. |
 | `errors` | Ref of server field errors keyed by control `name`. |
 | `sent` | Ref holding the submission `id`, or `true` when the response has no `id`. |
+| `data` | Ref holding the answer of the last success: the `id` and the object that [`onSubmit`](/docs/forms/configure#send-data-back-to-the-page) returned. Pass `typeof` the Definition to type it: `useFormAction<typeof scan>('scan')`. |
 | `error` | Ref holding the last failure. Read `error.message` for form-wide errors. |
 | `pending` | Ref set to `true` while sending. |
 | `clear(name?)` | Clears one field's error, or all field errors. |
@@ -211,4 +212,4 @@ const { send, sent } = useFormSubmit('feedback', form)
 </template>
 ```
 
-`useFormSubmit()` returns `{ send, sent, error }`. Pass fields outside the Formisch schema, such as a honeypot, to `send({ website: website.value })`. On `400`, it sets field and form errors on the Formisch store and focuses the first invalid field. On success, it resets the form.
+`useFormSubmit()` returns `{ send, sent, data, error }`. Pass fields outside the Formisch schema, such as a honeypot, to `send({ website: website.value })`. On `400`, it sets field and form errors on the Formisch store and focuses the first invalid field. On success, it resets the form.

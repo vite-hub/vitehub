@@ -189,6 +189,16 @@ export default defineEventHandler(async (event) => {
 
 The result confirms that the provider accepted the job, not that it ran. ViteHub never reads options from the payload, so payload fields such as `payload`, `region`, and `id` stay your data.
 
+## See enqueued jobs on each request
+
+With the evlog Nitro module, added through `vitehub({ observability })` or by hand, each request that enqueues jobs gets a `queue` field on its wide event:
+
+```json
+{ "path": "/api/signup", "status": 200, "queue": { "enqueued": 1, "jobIds": ["queue_4f1c9a2e-0b6d-4c1e-9a57-2d8f3b6e1c40"] } }
+```
+
+`enqueued` counts the jobs that the provider accepted. `jobIds` lists the first 20 message IDs. Cloudflare returns no message ID, so its jobs only add to `enqueued`. `deferQueue()` sends after the response, so it adds nothing.
+
 ## Queue enqueue options
 
 If the provider does not support an option, it returns `QUEUE_UNSUPPORTED_OPTION` without sending the job. `delay` must be a valid [duration string](/docs/runtime/helpers#write-a-time-as-a-duration). Where the provider supports `retention`, it accepts a valid duration string or a finite, non-negative number of seconds. An invalid value for either supported option returns [`RUNTIME_DURATION_INVALID`](/docs/runtime/diagnostics/runtime_duration_invalid) without sending the job.
@@ -233,7 +243,7 @@ export async function enqueueWelcome(email: string) {
 
 The local provider also accepts `idempotencyKey`. While a pending or running job has the same key, `sendQueue()` returns that job's message ID and stores nothing. A dead job frees its key. It rejects `region` and `retention`.
 
-Cloudflare rejects `idempotencyKey`, `region`, and `retention`. Vercel deduplication still does not make a handler run exactly once, so keep handlers safe to retry.
+Cloudflare accepts `idempotencyKey` on single sends when the app has a Default Database, on D1 or Postgres. ViteHub claims the key in the Database and sends only when the claim is new. A repeat of an accepted send returns `status: 'queued'` without sending again. If the first send is still in progress, retry with the same key after a `QUEUE_PROVIDER_FAILED` with cause `DATABASE_IDEMPOTENCY_IN_PROGRESS`. A key holds for 24 hours after acceptance. A failed send frees the key. Without a Default Database, `sendQueue()` returns `QUEUE_IDEMPOTENCY_NEEDS_DATABASE`, including in dev and test mode. Cloudflare rejects `idempotencyKey` in `sendBatch()`, and rejects `region` and `retention` on all sends. Deduplication does not make a handler run exactly once, so keep handlers safe to retry.
 
 ### Postgres options
 

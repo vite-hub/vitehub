@@ -3,7 +3,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { resolveConfig } from "vite"
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, onTestFinished } from "vitest"
 
 import { normalizeBlobOptions } from "../src/config.ts"
 import { cloudflareImagesBinding } from "../src/internal/nitro-runtime.ts"
@@ -91,6 +91,22 @@ describe("generated Nitro plugin", () => {
       .finally(() => previousHost === undefined ? Reflect.deleteProperty(process.env, "VITEHUB_HOST") : process.env.VITEHUB_HOST = previousHost)
     expect(worker).toContain("setBlobPhotonLoader(() => loadWorkerPhoton(import('@cf-wasm/photon/others'), import('@cf-wasm/photon/photon.wasm')))")
     expect(worker).not.toContain("sharp")
+  })
+
+  it("registers Photon for the auto transformer on Workers when it is installed", async () => {
+    const previousHost = process.env.VITEHUB_HOST
+    process.env.VITEHUB_HOST = "cloudflare"
+    onTestFinished(() => {
+      if (previousHost === undefined) Reflect.deleteProperty(process.env, "VITEHUB_HOST")
+      else process.env.VITEHUB_HOST = previousHost
+    })
+    const worker = () => generatePlugin({ bucketName: "assets", driver: "cloudflare" })
+    expect(await worker()).not.toContain("photon")
+    await mkdir(join(root, "node_modules/@cf-wasm/photon"), { recursive: true })
+    await writeFile(join(root, "node_modules/@cf-wasm/photon/package.json"), "{\"name\":\"@cf-wasm/photon\"}")
+    await writeFile(join(root, "node_modules/@cf-wasm/photon/index.js"), "export {}")
+    expect(await generatePlugin({ bucketName: "assets", driver: "cloudflare", images: { transformer: "passthrough" } })).not.toContain("photon")
+    expect(await worker()).toContain("setBlobPhotonLoader(() => loadWorkerPhoton(import('@cf-wasm/photon/others'), import('@cf-wasm/photon/photon.wasm')))")
   })
 
   it("finds Photon in node_modules when the Nuxt Nitro build replays the hook without a resolver", async () => {
