@@ -20,7 +20,7 @@ function order(retries: number) {
     async run(_event, step) {
       await step.do("charge", () => calls.push("charge"))
       try {
-        await step.do("ship", { retries: { delay: 0, limit: retries } }, () => {
+        await step.do("ship", { retries: { delay: "0ms", limit: retries } }, () => {
           calls.push(`ship ${++shipAttempts}`)
           if (shipAttempts <= shipFailures) throw Object.assign(new Error("The carrier is down."), { name: shipErrorName })
         })
@@ -29,7 +29,7 @@ function order(retries: number) {
         if (!(error instanceof Error)) throw error
         caught.push(`${error.name}: ${error.message}`)
         await step.do("refund", () => calls.push("refund"))
-        await step.sleep("cool down", 50)
+        await step.sleep("cool down", "50ms")
         return "refunded"
       }
       await step.do("receipt", () => calls.push("receipt"))
@@ -130,8 +130,8 @@ it.each(["retry", "sleep"])("does not let a parallel %s shorten a retry delay", 
     default: defineWorkflow({
       async run(_event, step) {
         const outcomes = await Promise.allSettled([
-          first === "sleep" ? step.sleep("nap", 100) : step.do("fast", { retries: { delay: 100, limit: 1 } }, () => attempt("fast")),
-          step.do("slow", { retries: { delay: 30_000, limit: 1 } }, () => attempt("slow")),
+          first === "sleep" ? step.sleep("nap", "100ms") : step.do("fast", { retries: { delay: "100ms", limit: 1 } }, () => attempt("fast")),
+          step.do("slow", { retries: { delay: "30s", limit: 1 } }, () => attempt("slow")),
         ])
         const slow = outcomes[1]
         if (slow.status === "rejected") throw slow.reason

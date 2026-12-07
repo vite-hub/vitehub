@@ -4,7 +4,6 @@ export {
   type WorkflowErrorCode,
   type WorkflowErrorDetails,
   type WorkflowProviderFailure,
-  type WorkflowOperationName,
   type WorkflowProviderName,
 } from "./errors.ts"
 export { useWorkflow } from "./runtime/client.ts"

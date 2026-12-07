@@ -43,7 +43,7 @@ const refundAfterDecline = defineWorkflow({
     catch (error) {
       caught.push(error)
     }
-    await step.sleep("cool down", 200)
+    await step.sleep("cool down", "200ms")
     return "refunded"
   },
 })

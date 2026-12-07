@@ -90,7 +90,7 @@ it("fails when terminate() fails on a run that still runs", async () => {
 
   expect(await cancelWorkflow("checkout", "checkout-1")).toMatchObject([{
     code: "WORKFLOW_PROVIDER_OPERATION_FAILED",
-    data: { operation: "cancel", provider: "cloudflare" },
+    data: { operation: "cancel", driver: "cloudflare" },
   }, undefined])
 })
 

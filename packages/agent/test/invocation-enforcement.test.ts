@@ -211,7 +211,7 @@ describe("Agent Invocation enforcement", () => {
     const invocations = defineAgentInvocations({ store })
     const run = vi.fn(() => "done")
     const agent = defineAgent({ driver: { run }, invocations, name: "workflow-worker", runtime: false })
-    const context = { id: "workflow-worker-run", name: "workflow-worker", payload: { input: { prompt: "hello" } }, provider: "openworkflow" as const }
+    const context = { id: "workflow-worker-run", name: "workflow-worker", payload: { input: { prompt: "hello" } }, driver: "openworkflow" as const }
 
     await expect(runAgentWorkflowDefinition(agent, context, runAgentInline)).rejects.toThrow(/Could not persist/)
     expect(run).not.toHaveBeenCalled()
@@ -226,7 +226,7 @@ describe("Agent Invocation enforcement", () => {
     const reservation = await bindAgentInvocations(invocations, { ...runtime("handoff-worker-run"), run: { runId: "handoff-worker-run", annotations: { [pendingAgentInvocationAnnotation]: true } } }, { agentName: "handoff-worker", recoverPending: true })
     const token = await reservation?.handoffClaim()
     expect(token).toEqual(expect.any(String))
-    const context = { id: "handoff-worker-run", name: "handoff-worker", payload: { input: { prompt: "hello" }, invocationClaimToken: token }, provider: "openworkflow" as const }
+    const context = { id: "handoff-worker-run", name: "handoff-worker", payload: { input: { prompt: "hello" }, invocationClaimToken: token }, driver: "openworkflow" as const }
 
     await expect(runAgentWorkflowDefinition(agent, context, runAgentInline)).rejects.toThrow(/could not be persisted|Could not persist/)
     expect(run).not.toHaveBeenCalled()
@@ -253,7 +253,7 @@ describe("Agent Invocation enforcement", () => {
       return await never
     })
     const agent = defineAgent({ driver: { run }, invocations, name: "interrupted-turn", runtime: false })
-    const attempt = { id: "interrupted-turn-run", name: "interrupted-turn", payload: { input: { prompt: "hello" } }, provider: "openworkflow" as const }
+    const attempt = { id: "interrupted-turn-run", name: "interrupted-turn", payload: { input: { prompt: "hello" } }, driver: "openworkflow" as const }
 
     void firstAttempt.run(true, () => runAgentWorkflowDefinition(agent, attempt, runAgentInline))
     await firstDriver

@@ -9,6 +9,7 @@ import { build } from "vite"
 import type { Rollup } from "vite"
 import type { WorkflowDefinition, WorkflowDefinitionRegistry } from "../../src/index.ts"
 import { useWorkflow } from "../../src/index.ts"
+import { cloudflareCapabilities } from "../../src/capabilities.ts"
 import { getCloudflareWorkflowBindingName, getCloudflareWorkflowClassName, getCloudflareWorkflowName } from "../../src/integrations/cloudflare.ts"
 import { enterWorkflowRuntimeEvent, resetWorkflowRuntime, setWorkflowRuntimeConfig, setWorkflowRuntimeRegistry } from "../../src/runtime/state.ts"
 import type { ConformanceHandle, ConformanceHost, ConformanceRun, ConformanceStatus } from "./host.ts"
@@ -79,17 +80,8 @@ async function syncProbe(): Promise<void> {
 
 const host: ConformanceHost = {
   name: "cloudflare (workerd)",
-  capabilities: {
-    backoffs: ["constant", "exponential", "linear"],
-    concurrency: true,
-    customId: true,
-    list: false,
-    nonRetryableMessage: false,
-    observeQueued: false,
-    observeWaiting: false,
-    pause: true,
-    restart: true,
-  },
+  capabilities: cloudflareCapabilities,
+  behavior: { nonRetryableMessage: false, observeQueued: false, observeWaiting: false },
   async setup(defined) {
     const names = Object.keys(defined)
     miniflare = new Miniflare({
