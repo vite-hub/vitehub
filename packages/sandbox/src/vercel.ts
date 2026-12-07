@@ -334,10 +334,12 @@ function ownNetworkPolicyMember<T extends object, K extends keyof T>(
 export async function loadVercelSandbox(): Promise<NonNullable<VercelSandboxOptions["create"]>> {
   try {
     const { Sandbox } = await import("@vercel/sandbox");
-    const create = async (options: VercelSandboxCreateOptions) =>
-      await (options.name ? Sandbox.getOrCreate(options as Parameters<typeof Sandbox.getOrCreate>[0]) : Sandbox.create(
-        options as Parameters<typeof Sandbox.create>[0],
-      )) as unknown as VercelSandboxInstance;
+    const create = async (options: VercelSandboxCreateOptions) => {
+      const instance: unknown = options.name
+        ? await Sandbox.getOrCreate(options as Parameters<typeof Sandbox.getOrCreate>[0])
+        : await Sandbox.create(options as Parameters<typeof Sandbox.create>[0]);
+      return instance as VercelSandboxInstance;
+    };
     return async (options: VercelSandboxCreateOptions) => await create(options).catch((error: unknown) => {
       if (isVercelOidcContextError(error)) throw sandboxErrorDiagnostics.SANDBOX_VERCEL_CREDENTIALS_MISSING({ cause: error });
       throw error;
