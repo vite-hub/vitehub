@@ -66,6 +66,22 @@ describe("useSandbox", () => {
     expect(error?.code).toBe("SANDBOX_CLOSED")
   })
 
+  it("does not open a session when close runs during the first operation", async () => {
+    const sandbox = useSandbox(undefined, { driver: "trusted-host", cwd: await root() })
+    const opening = sandbox.open()
+    await sandbox.close()
+    const [error, session] = await opening
+    expect(error?.code).toBe("SANDBOX_CLOSED")
+    expect(session).toBeUndefined()
+  })
+
+  it("stats the current directory", async () => {
+    const sandbox = useSandbox(undefined, { driver: "trusted-host", cwd: await root() })
+    expect(await sandbox.files.stat(".")).toEqual([undefined, { path: ".", size: 0, type: "directory" }])
+    expect((await sandbox.files.stat("/"))[1]).toMatchObject({ type: "directory" })
+    await sandbox.close()
+  })
+
   it("reads the driver of the app config, and throws without one", async () => {
     expect(() => useSandbox()).toThrow(expect.objectContaining({ code: "SANDBOX_DRIVER_MISSING" }))
     setSandboxDriver("container")

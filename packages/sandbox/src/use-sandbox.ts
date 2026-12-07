@@ -144,9 +144,11 @@ export function useSandbox(id?: string, options: UseSandboxOptions<unknown> = {}
   async function session(signal?: AbortSignal): SandboxResult<SandboxSession> {
     const [error, sandbox] = await resolved()
     if (error) return [error, undefined]
+    if (closed) return [sandboxErrors.SANDBOX_CLOSED(), undefined]
     try {
       opening ??= sandbox.open({ ...(id === undefined ? {} : { id }), ...(signal ? { signal } : {}) })
-      return [undefined, await opening]
+      const open = await opening
+      return closed ? [sandboxErrors.SANDBOX_CLOSED(), undefined] : [undefined, open]
     }
     catch (cause) {
       opening = undefined
@@ -201,9 +203,11 @@ export function useSandbox(id?: string, options: UseSandboxOptions<unknown> = {}
   }
 
   async function stat(path: string): SandboxResult<FileStat> {
-    return await file<FileStat>("stat", path, async (open) => {
-      const parent = at(open, posix.dirname(path))
+      const parent = posix.dirname(target)
+      if (target === posix.normalize(open.cwd) || parent === target)
+        return await open.files.exists(target) ? [undefined, { path, size: 0, type: "directory" }] : [sandboxErrors.SANDBOX_FILE_NOT_FOUND({ path }), undefined]
       const entries = await open.files.list(parent)
+    return await file<FileStat>("stat", path, async (open) => {
       const target = at(open, posix.normalize(path))
       const entry = entries.find(item => posix.normalize(item.path) === target || posix.join(parent, posix.basename(item.path)) === target)
       if (!entry) return [sandboxErrors.SANDBOX_FILE_NOT_FOUND({ path }), undefined]
