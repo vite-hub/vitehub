@@ -942,21 +942,20 @@ It skips `import type`.
 
 **Give Sandbox definitions a valid runtime.** Rule `vitehub/sandbox-runtime-options`.
 
-A literal Sandbox definition in `resolveSandbox()` or in the `sandbox` option of `defineAgent()` fails on each call:
+A literal `driver` in `useSandbox()`, or a literal `runtime` in the `sandbox` option of `defineAgent()` fails on each call:
 
-- `runtime: 'cloudflare'` as a string. Cloudflare needs its Durable Objects namespace, so only the tagged form works. Other unknown runtime names fail too (`SANDBOX_R0031`).
-- `runtime: { kind }` with a kind other than `crabbox`, `trusted-host`, `cloudflare`, or `vercel` (`SANDBOX_R0033`).
+- A `driver` name other than `cloudflare`, `container`, `crabbox`, `trusted-host`, or `vercel` (`SANDBOX_R0031`).
+- `runtime: 'cloudflare'` as a string in `defineAgent()`. Cloudflare needs its Durable Objects namespace there, so only the tagged form works. Other unknown runtime names fail too (`SANDBOX_R0031`).
+- `{ kind }` with a kind other than `crabbox`, `trusted-host`, `cloudflare`, `container`, or `vercel` (`SANDBOX_R0033`).
 - Both `cwd` and `checkout` (`SANDBOX_R0035`).
 - The `crabbox` runtime without `cwd` or `checkout` (`SANDBOX_R0091`).
 
 ```ts [server/utils/sandbox.ts] fragment
 // Invalid
-const sandbox = await resolveSandbox({ runtime: 'cloudflare' }, {})
+const sandbox = useSandbox('build', { driver: 'docker' })
 
 // Valid
-const sandbox = await resolveSandbox({
-  runtime: { kind: 'cloudflare', namespace: env.SANDBOX },
-}, {})
+const sandbox = useSandbox('build', { driver: 'cloudflare' })
 ```
 
 It skips definitions with a spread, and runtimes from variables. Read [Sandbox](/docs/sandbox).
@@ -1083,7 +1082,7 @@ Code uses a ViteHub API that a release removed or renamed:
 | --- | --- |
 | `vite-hub/box` | `vite-hub/sandbox` |
 | `vite-hub/sandbox-task`, `@vite-hub/sandbox-task` | `vite-hub/sandbox/task`, `@vite-hub/sandbox/task` |
-| `vite-hub/content/presets/cms`, `@vite-hub/content/presets/cms` | `vite-hub/cms`, `@vite-hub/cms` |
+| `vite-hub/content/presets/cms`, `@vite-hub/content/presets/cms`, `vite-hub/cms`, `@vite-hub/cms` | `defineContent({ collections })` from `vite-hub/content`, and `authorize: cmsContentAuthorize` from `vite-hub/cms/access` for the CMS roles |
 | `vite-hub/schedule/runtime/driver` | `defineSchedule()` in `server/schedules/` |
 | `vite-hub/database/drizzle`, `@vite-hub/database/drizzle` | `vite-hub/database`, `@vite-hub/database`. |
 | `vite-hub/email/server`, `@vite-hub/email/server` | `vite-hub/email`, `@vite-hub/email`. |

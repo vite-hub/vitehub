@@ -9,6 +9,7 @@ import { callOperation, collectOperationContributions, createOperationRegistry, 
 import { resolve } from "pathe"
 
 import { cliErrorDiagnostics } from "./error-diagnostics.ts"
+import { skipRoutingUrls } from "./routing-args.ts"
 
 import type { ViteHubCliCommandNamespace, ViteHubCliConsoleRoute, ViteHubCliContext, ViteHubCliFeature } from "@vite-hub/internal/cli"
 import type { AnyOperation, OperationFailure } from "@vite-hub/internal/operations"
@@ -545,7 +546,8 @@ function groupOf(namespace: string, name: string, commands: readonly ViteHubCliF
     description: `${commands.map(command => command.name).join(", ")}.`,
     name,
     async run(args, context) {
-      const [commandName, ...rest] = args
+      const commandIndex = skipRoutingUrls(args)
+      const commandName = args[commandIndex]
       if (commandName === "-h" || commandName === "--help") {
         context.stdout.write(help())
         return 0
@@ -555,7 +557,7 @@ function groupOf(namespace: string, name: string, commands: readonly ViteHubCliF
         context.stderr.write(`${commandName ? `Unknown ViteHub CLI command: ${namespace} ${name} ${commandName}\n` : ""}${help()}`)
         return 1
       }
-      return await command.run(rest, context) ?? 0
+      return await command.run([...args.slice(0, commandIndex), ...args.slice(commandIndex + 1)], context) ?? 0
     },
     usage,
   }

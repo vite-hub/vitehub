@@ -23,6 +23,7 @@ export default defineConfig({
       "runtime/console": "src/runtime/console.ts",
       "sqlite": "src/sqlite.ts",
       "sqlite-workerd": "src/sqlite-workerd.ts",
+      "store": "src/store-options.ts",
       "vite": "src/vite.ts",
     },
     exports: {

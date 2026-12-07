@@ -225,12 +225,12 @@ export const contentErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ problem }: { problem: string }) => `[vitehub] ${problem}`,
     },
     CONTENT_COLLECTIONS_UNDEFINED: {
-      fix: "Add `workspace` and `collections` to `defineContent()` in `server/content.ts`, or add `extends: cms` from `vite-hub/cms`.",
-      why: ({ method }: { method?: string }) => method === undefined ? "[vitehub] This Content runtime has no collections. Add defineContent({ workspace, collections })." : `[vitehub] content.preview.${method}() needs document collections. Add defineContent({ workspace, collections }).`,
+      fix: "Add `collections` to `defineContent()` in `server/content.ts`, with `@vite-hub/cms` installed, or set `workspace` to a Workspace with retained history.",
+      why: ({ method }: { method?: string }) => method === undefined ? "[vitehub] This Content runtime has no collections. Add defineContent({ collections })." : `[vitehub] content.preview.${method}() needs document collections. Add defineContent({ collections }).`,
     },
     CONTENT_COLLECTIONS_WORKSPACE_MISSING: {
-      fix: "Add `extends: cms` from `vite-hub/cms` to `defineContent()`, or set `workspace` to the name of a Workspace with retained history.",
-      why: () => "[vitehub] defineContent({ collections }) requires extends: cms from vite-hub/cms, or workspace: the name of a Workspace with retained history.",
+      fix: "Install `@vite-hub/cms` (or run `vitehub add content`) so collections use the default store, or set `workspace` to the name of a Workspace with retained history.",
+      why: ({ workspace }: { workspace: string }) => `[vitehub] defineContent({ collections }) stores in Workspace ${JSON.stringify(workspace)}, which is not registered. The default store comes from @vite-hub/cms. Install it, or set workspace to the name of a Workspace with retained history.`,
     },
     CONTENT_COLLECTION_DEFINITION_INVALID: {
       fix: "Define the collection with `documents()` or `singleton()` from `@vite-hub/content/collections`.",
@@ -296,6 +296,10 @@ export const contentErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ command, code }: { command: string, code: number | null }) => `The editor \`${command}\` exited with code ${code}.`,
       fix: "Set `$VISUAL` or `$EDITOR` to an editor command that waits until you close the file and then exits with code 0, such as `code --wait`. Or pass `--file <path>` to `vitehub content edit`.",
     },
+    CONTENT_EXTENDS_REMOVED: {
+      fix: "Remove `extends: cms` from `defineContent()`. Move the options of `extends: [cms, { ... }]` to `store: { ... }`, and rename the inner `store` option to `type`. Replace `roles: true` with `authorize: cmsContentAuthorize` from `vite-hub/cms/access`.",
+      why: () => "[vitehub] defineContent({ extends }) was removed. Collections use the default store without it.",
+    },
     CONTENT_HISTORY_CURSOR_INVALID: {
       fix: "Pass the `cursor` that the previous `content.history()` call returned, or no cursor for the first page.",
       why: ({ cursor }: { cursor: string }) => `[vitehub] content.history() received the cursor ${JSON.stringify(cursor)}, which is not a cursor of a Source page. Pass the cursor of the previous call.`,
@@ -334,22 +338,6 @@ export const contentErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Move the Comark parse plugin from `defineContent({ plugins })` to `defineContent({ markdown: { plugins } })`.",
       why: ({ name }: { name: string | undefined }) => `[vitehub] ${JSON.stringify(name)} is a Comark parse plugin, and defineContent({ plugins }) takes only Comark Content plugins. Pass it in defineContent({ markdown: { plugins } }).`,
     },
-    CONTENT_PRESET_CONFIGURE_INVALID: {
-      fix: "Return an options object from the `configure()` function of the Content preset, with `authorize` as a function when it is set.",
-      why: ({ preset, returned }: { preset: string, returned: string }) => `[vitehub] Content preset ${JSON.stringify(preset)} must return ${returned} from configure().`,
-    },
-    CONTENT_PRESET_INVALID: {
-      fix: "Set `defineContent({ extends })` to a Content preset, such as `cms` from `vite-hub/cms`, or to a tuple `[cms, { ... }]` whose second item is a plain object.",
-      why: ({ reason }: { reason: string }) => reason,
-    },
-    CONTENT_PRESET_OPTION_UNKNOWN: {
-      fix: "Remove the option that the message names from `extends: [preset, { ... }]`, or correct its spelling to an option that the preset declares.",
-      why: ({ reason }: { reason: string }) => reason,
-    },
-    CONTENT_PRESET_WORKSPACE_CONFLICT: {
-      fix: "Remove `workspace` from `defineContent()`, and name the Workspace in the preset options, such as `extends: [cms, { workspace: \"content\" }]`.",
-      why: () => "[vitehub] defineContent({ extends }) sets workspace. Remove workspace, or name the Workspace in the preset options.",
-    },
     CONTENT_PREVIEW_ASYNC_CONTEXT_MISSING: {
       fix: "Run Content on a host with `AsyncLocalStorage`. On Cloudflare Workers, add the `nodejs_als` compatibility flag to the Wrangler configuration.",
       why: () => "[vitehub] Content preview needs an async request context (AsyncLocalStorage). On Cloudflare Workers, enable the nodejs_als compatibility flag.",
@@ -383,7 +371,7 @@ export const contentErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ readers, names, route }: { readers: string, names: string, route: boolean }) => `[vitehub] ${readers} would serve the potentially token-backed Source ${names} to everyone, and a github() Source or an opaque registered name, reader, or factory can read a private repository with a token. Set authorize to decide who may read (it gets action: "read"), or access: "public" when the content is public (or pass a direct non-GitHub Source definition).${route ? " route: false removes /api/content/**." : ""}`,
     },
     CONTENT_PUBLISH_PR_UNSUPPORTED: {
-      fix: "Set `publish: \"pr\"` only for a Workspace on the GitHub store, such as `extends: [cms, { repo, publish: \"pr\" }]`, or remove it.",
+      fix: "Set `publish: \"pr\"` only for a Workspace on the GitHub store, such as `store: { repo, publish: \"pr\" }`, or remove it.",
       why: ({ workspace }: { workspace: string }) => `[vitehub] publish: 'pr' needs a Workspace Store with pull requests, but Workspace ${JSON.stringify(workspace)} has none. Use the GitHub store.`,
     },
     CONTENT_READ_REF_CONFLICT: {
@@ -481,6 +469,14 @@ export const contentErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     CONTENT_SOURCE_WITHOUT_HEAD: {
       fix: "Pass the name of a `github()` Source from `defineContent({ sources })`, or omit it for the `default` Source.",
       why: ({ source, heads }: { source: string, heads: string }) => `[vitehub] Content source ${JSON.stringify(source)} has no head. Only github() Sources have one. Sources with a head: ${heads}.`,
+    },
+    CONTENT_STORE_OPTION_INVALID: {
+      fix: "Set each option of `defineContent({ store })` to a value that the message accepts. Use `repo`, `branch`, `draftBranch`, `root`, and `publish` only with the GitHub store, and `blob` only without it.",
+      why: ({ problem }: { problem: string }) => `[vitehub] defineContent({ store }) ${problem}`,
+    },
+    CONTENT_STORE_WORKSPACE_CONFLICT: {
+      fix: "Remove `workspace` from `defineContent()` to use a store, and name its Workspace with `store: { workspace }`. Or remove `store` to use your own Workspace.",
+      why: () => "[vitehub] defineContent({ store, workspace }) sets both. `store` adds a Workspace, and `workspace` names your own.",
     },
     CONTENT_WRITE_LEASE_INVALID: {
       fix: "Pass `lease: \"override\"` to write over the edit lease of another tab, or omit `lease`.",

@@ -1,4 +1,5 @@
-import type { SandboxNetworkPolicy, VercelSandboxNetworkPolicy, VercelSandboxSource } from '../index.ts'
+import type { SandboxNetworkPolicy } from '../internal/network-policy.ts'
+import type { VercelSandboxNetworkPolicy, VercelSandboxSource } from '../vercel.ts'
 import type { SandboxTaskProject } from './project'
 import type { sandboxTaskRunErrors } from './runtime/result'
 import type { SandboxTaskSizeOptions } from './size'

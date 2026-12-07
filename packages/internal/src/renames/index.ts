@@ -1,11 +1,13 @@
+import { sandboxRenames } from "./sandbox.ts"
 import { workflowRenames } from "./workflow.ts"
 
 import type { NumberUnit, RenameRow } from "./types.ts"
 
-export type { NumberDuration, NumberUnit, RemovedExport, RemovedOption, RenamedOption, RenamedResultField, RenameRow } from "./types.ts"
+export type { NumberDuration, NumberUnit, RemovedExport, RemovedOption, RenamedOption, RenamedMethod, RenamedResultField, RenameRow } from "./types.ts"
 
 export const renames: readonly RenameRow[] = [
   ...workflowRenames,
+  ...sandboxRenames,
 ]
 
 const milliseconds: Record<NumberUnit, number> = { ms: 1, s: 1000 }

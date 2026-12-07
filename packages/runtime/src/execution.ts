@@ -1,6 +1,12 @@
 import type { Duration } from "./duration.ts"
 import type { Result } from "./result.ts"
 
+/** The form of the contents that `readFile()` returns. */
+export type FileEncoding = "utf8" | "binary" | "stream"
+
+/** What `writeFile()` takes: text, bytes, or a stream of bytes. */
+export type FileData = string | Uint8Array | ReadableStream<Uint8Array>
+
 /** The kind of a path. */
 export type FileType = "file" | "directory" | "symlink"
 
@@ -19,8 +25,8 @@ export interface FileEntry {
   type: FileType
 }
 
-/** The options of `readFile()`. `utf8` returns a string. `binary` returns the bytes. */
-export interface ReadFileOptions<TEncoding extends "utf8" | "binary" = "utf8" | "binary"> {
+/** The options of `readFile()`. `utf8` returns a string, `binary` the bytes, and `stream` a stream of the bytes. */
+export interface ReadFileOptions<TEncoding extends FileEncoding = FileEncoding> {
   encoding?: TEncoding
 }
 
@@ -58,8 +64,9 @@ export interface FileSystem<TCode extends string = string> {
   readFile: {
     (path: string, options?: ReadFileOptions<"utf8">): Promise<Result<string, TCode>>
     (path: string, options: ReadFileOptions<"binary">): Promise<Result<Uint8Array, TCode>>
+    (path: string, options: ReadFileOptions<"stream">): Promise<Result<ReadableStream<Uint8Array>, TCode>>
   }
-  writeFile: (path: string, data: string | Uint8Array, options?: WriteFileOptions) => Promise<Result<void, TCode>>
+  writeFile: (path: string, data: FileData, options?: WriteFileOptions) => Promise<Result<void, TCode>>
   appendFile: (path: string, data: string | Uint8Array, options?: WriteFileOptions) => Promise<Result<void, TCode>>
   stat: (path: string) => Promise<Result<FileStat, TCode>>
   exists: (path: string) => Promise<Result<boolean, TCode>>

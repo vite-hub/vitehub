@@ -1,4 +1,4 @@
-import type { CloudflareSandboxOptions } from '../../../index.ts'
+import type { CloudflareSandboxOptions } from '../../../cloudflare.ts'
 import { checkCloudflareSandbox } from '../../../cloudflare.ts'
 import { resolveCloudflareSandbox } from '../../../internal/cloudflare.ts'
 import { getActiveCloudflareEnv } from '@vite-hub/internal/runtime/cloudflare-env'

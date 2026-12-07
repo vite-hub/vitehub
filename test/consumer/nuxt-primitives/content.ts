@@ -6,7 +6,7 @@ import { migrateDatabase } from "./storage.ts"
 
 const placeholderD1Id = "00000000-0000-0000-0000-000000000000"
 
-const cmsPresetTables = await readFile(join(import.meta.dirname, "cms-migration.sql"), "utf8")
+const cmsTables = await readFile(join(import.meta.dirname, "cms-migration.sql"), "utf8")
 
 async function readText(response: Response) {
   const body = await response.text()
@@ -74,14 +74,12 @@ export const content: PrimitiveRow[] = [
     files: {
       "primitive-pages/intro.md": "# Hello from Content\n\nThis page came from a local Source.\n",
       "server/content.ts": `
-        import { cms } from "vite-hub/cms"
         import { defineContent } from "vite-hub/content"
         import { documents } from "vite-hub/content/collections"
         import { glob } from "vite-hub/source"
         import { z } from "zod"
 
         export default defineContent({
-          extends: cms,
           sources: {
             pages: glob({ cwd: "primitive-pages", include: "**/*.md" }),
           },
@@ -91,7 +89,7 @@ export const content: PrimitiveRow[] = [
           authorize: () => true,
         })
       `,
-      "server/databases/default/migrations/20261125000002_cms/migration.sql": cmsPresetTables,
+      "server/databases/default/migrations/20261125000002_cms/migration.sql": cmsTables,
       "server/api/primitives/cms.post.ts": `
         import { defineEventHandler, getQuery } from "nitro/h3"
         import content from "../../content"
