@@ -125,7 +125,7 @@ describe("i18n in a built Nuxt app", () => {
         expect(await api("/api/own-varies", english)).toEqual({ locale: "en", vary: [...localeVary, "x-tenant"] })
       }
       finally {
-        server.close()
+        await server.close()
       }
     }
     finally {

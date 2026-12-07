@@ -63,7 +63,7 @@ describe.each(stores)("Workflow retry of an interrupted Agent turn (%s)", (_name
       return await never
     })
     const agent = defineAgent({ driver: { run }, invocations, name: "interrupted-turn", runtime: false })
-    const attempt = { id: "interrupted-turn-run", name: "interrupted-turn", payload: { input: { prompt: "hello" } }, provider: "openworkflow" as const }
+    const attempt = { id: "interrupted-turn-run", name: "interrupted-turn", payload: { input: { prompt: "hello" } }, driver: "openworkflow" as const }
 
     void runFirstAttempt(() => runAgentWorkflowDefinition(agent, attempt, runAgentInline))
     await firstDriver
@@ -118,7 +118,7 @@ describe.each(stores)("Workflow retry of an interrupted Agent turn (%s)", (_name
       return await never
     })
     const agent = defineAgent({ driver: { run }, invocations, name: "interrupted-turn", runtime: false })
-    const attempt = { id: "running-write-failed-run", name: "interrupted-turn", payload: { input: { prompt: "hello" } }, provider: "openworkflow" as const }
+    const attempt = { id: "running-write-failed-run", name: "interrupted-turn", payload: { input: { prompt: "hello" } }, driver: "openworkflow" as const }
 
     const first = runFirstAttempt(() => runAgentWorkflowDefinition(agent, attempt, runAgentInline))
     const outcome = await Promise.race([first.then(() => "completed", () => "failed"), firstDriver])

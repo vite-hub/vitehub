@@ -68,7 +68,7 @@ export const rateLimitErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     RATE_LIMIT_R0015: {
       ...dynamicError,
-      fix: "Remove `enforcement: \"strict\"` from this Rate Limit to use the Cloudflare binding, or use the `kv` driver for strict counts.",
+      fix: "Set `rateLimit: { driver: \"kv\" }` with a default KV store that has a shared atomic increment, such as `kv: { driver: \"upstash\" }`, so every window counts in one shared counter. Or remove `enforcement: \"strict\"` to use the best-effort Cloudflare binding.",
     },
     RATE_LIMIT_R0016: {
       ...dynamicError,

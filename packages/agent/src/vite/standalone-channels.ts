@@ -16,7 +16,10 @@ export interface StandaloneChannel {
    */
   agent: string
   handler: string
-  /** Whether the adapter receives webhooks without an Agent, as `webhook()` and `stripe()` do. */
+  /**
+   * Whether the Channel receives webhooks without an Agent: its adapter is `webhook()` or `stripe()`, or it is a chat
+   * adapter with `on` handlers.
+   */
   inbound: boolean
   /** The Channel name from the shared discovery catalog. */
   name: string
@@ -31,6 +34,7 @@ export function discoverAgentChannelModules(serverDirs: string[]): Array<{ handl
 
 const channelModules = new Set(["vite-hub/channels", "@vite-hub/channels", "vite-hub/channels/adapters", "@vite-hub/channels/adapters", "@vite-hub/agent/channels"])
 const webhookAdapterFactories = new Set(["stripe", "webhook"])
+const chatAdapterFactories = new Set(["discord", "slack", "teams", "telegram"])
 
 /** The webhook route that every Channel with an HTTP sender adapter gets, next to its own `path`. */
 export function channelWebhookRoute(name: string): string {
@@ -53,6 +57,7 @@ function readStandaloneChannelPaths(file: string, name: string): { inbound: bool
   const channelFactories = new Set<string>()
   const channelNamespaces = new Set<string>()
   const adapterFactories = new Set<string>()
+  const chatFactories = new Set<string>()
   let defaultExport: Expression | undefined
   for (const statement of module.program.body) {
     if (statement.type === "ImportDeclaration") {
@@ -65,6 +70,7 @@ function readStandaloneChannelPaths(file: string, name: string): { inbound: bool
           const imported = exportName(specifier.imported)
           if (imported === "defineChannel") channelFactories.add(specifier.local.name)
           if (webhookAdapterFactories.has(imported)) adapterFactories.add(specifier.local.name)
+          if (chatAdapterFactories.has(imported)) chatFactories.add(specifier.local.name)
         }
       }
       continue
@@ -138,21 +144,23 @@ function readStandaloneChannelPaths(file: string, name: string): { inbound: bool
   if (definition?.type !== "CallExpression") return
   const callee = unwrapExpression(definition.callee)
   if (isCall(callee, channelFactories, channelNamespaces, new Set(["defineChannel"]))) {
-    const adapter = resolveValue(property(argumentExpression(definition.arguments[0]), "adapter"))
-    const inbound = adapter?.type === "CallExpression" && isCall(unwrapExpression(adapter.callee), adapterFactories, channelNamespaces, webhookAdapterFactories)
-    const options = adapter?.type === "CallExpression" ? argumentExpression(adapter.arguments.at(-1)) : adapter
-    const webhooks = property(options, "webhooks")
-    const registrations = inbound
-      ? [options]
+    const options = argumentExpression(definition.arguments[0])
+    const adapter = resolveValue(property(options, "adapter"))
+    const webhookAdapter = adapter?.type === "CallExpression" && isCall(unwrapExpression(adapter.callee), adapterFactories, channelNamespaces, webhookAdapterFactories)
+    const chatHandlers = adapter?.type === "CallExpression" && property(options, "on") !== undefined && isCall(unwrapExpression(adapter.callee), chatFactories, channelNamespaces, chatAdapterFactories)
+    const adapterOptions = adapter?.type === "CallExpression" ? argumentExpression(adapter.arguments.at(-1)) : adapter
+    const webhooks = property(adapterOptions, "webhooks")
+    const registrations = webhookAdapter
+      ? [adapterOptions]
       : webhooks?.type === "ArrayExpression"
         ? webhooks.elements.flatMap(element => element && element.type !== "SpreadElement" ? [unwrapExpression(element)] : [])
         : [webhooks]
     const paths = [channelWebhookRoute(name)]
     for (const registration of registrations) {
-      const { aliases, path } = readPaths(registration, inbound ? "the adapter " : "webhooks.")
+      const { aliases, path } = readPaths(registration, webhookAdapter ? "the adapter " : "webhooks.")
       paths.push(...(path === undefined ? [] : [path]), ...aliases)
     }
-    return { inbound, paths: [...new Set(paths)] }
+    return { inbound: webhookAdapter || chatHandlers, paths: [...new Set(paths)] }
   }
 }
 

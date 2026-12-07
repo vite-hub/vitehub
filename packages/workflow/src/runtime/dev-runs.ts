@@ -15,9 +15,9 @@ function createWorkflowDevRecorder(): WorkflowDevRecorder {
     },
     get: (workflow, id) => runs.get(JSON.stringify([workflow, id])),
     list: () => [...runs.values()].reverse(),
-    start(workflow, id, provider) {
+    start(workflow, id, driver) {
       const key = JSON.stringify([workflow, id])
-      const record: WorkflowDevRunRecord = { createdAt: new Date(), id, provider, status: "queued", steps: [], workflow }
+      const record: WorkflowDevRunRecord = { createdAt: new Date(), id, driver, status: "queued", steps: [], workflow }
       runs.delete(key)
       runs.set(key, record)
       while (runs.size > workflowDevRunLimit) runs.delete(runs.keys().next().value!)

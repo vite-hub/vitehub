@@ -235,6 +235,15 @@ describe("generated operation commands", () => {
     expect(operationRpcRequest(result.fetch.mock.calls[0]![1]!.body)).toEqual({ input: { limit: 5, tags: ["a", "b", "c"], team: "acme" }, operation: "reports.list" })
   })
 
+  it("keeps --url for the app address when an input named url is positional", async () => {
+    const fetchPage = defineOperation({ cli: { positional: ["url"] }, description: "Fetch a page.", input: v.strictObject({ url: v.string() }), kind: "read", name: "pages.fetch", run: ({ url }) => ({ url }), section: "pages" })
+    const result = await run(["pages", "fetch", "https://example.com/a", "--url", "https://app.example.com"], { fetch: server("https://app.example.com", {}, [fetchPage]), operations: [fetchPage] })
+    expect(result.code, result.stderr).toBe(0)
+    expect(JSON.parse(result.stdout)).toEqual({ url: "https://example.com/a" })
+    expect(operationRpcRequest(result.fetch.mock.calls[0]![1]!.body)).toEqual({ input: { url: "https://example.com/a" }, operation: "pages.fetch" })
+    expect((await run(["pages", "fetch", "--help"], { operations: [fetchPage] })).stdout).toContain("Usage: vitehub pages fetch <url>")
+  })
+
   it("preserves a named team input on a generated command", async () => {
     const result = await run(["reports", "list", "--team", "acme"])
     expect(result.code, result.stderr).toBe(0)
