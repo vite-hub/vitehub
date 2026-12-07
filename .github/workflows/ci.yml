@@ -502,8 +502,8 @@ jobs:
         if: ${{ steps.registry.outputs.run == 'true' }}
         run: node --test --test-timeout=2400000 test/registry-install/install.mjs
 
-  # Package tests that read VITEHUB_TEST_POSTGRES_URL or VITEHUB_TEST_REDIS_URL
-  # need a real Postgres and Redis. test/service-tests.mjs finds these files by
+  # Package tests that read VITEHUB_TEST_POSTGRES_URL, VITEHUB_TEST_REDIS_URL or
+  # VITEHUB_TEST_LIBSQL_URL need a real Postgres, Redis and libSQL server. test/service-tests.mjs finds these files by
   # the variable they read, so a new test file needs no change here.
   service-tests:
     name: postgres and redis tests
@@ -530,6 +530,10 @@ jobs:
           --health-interval 2s
           --health-timeout 5s
           --health-retries 30
+      libsql:
+        image: ghcr.io/tursodatabase/libsql-server@sha256:6dd3eb276d9d3604e4a48ac4a999a2e267814732d57d7e94c04ba71482333a67
+        ports:
+          - 8080:8080
       srh:
         image: hiett/serverless-redis-http@sha256:65128347949bca511e448fd7238780d624573d74c22b79155a7563db19e9b678 # 0.0.10
         env:
@@ -555,6 +559,7 @@ jobs:
         env:
           VITEHUB_TEST_POSTGRES_URL: postgres://postgres:vitehub@127.0.0.1:5432/postgres
           VITEHUB_TEST_REDIS_URL: redis://127.0.0.1:6379
+          VITEHUB_TEST_LIBSQL_URL: http://127.0.0.1:8080
           VITEHUB_TEST_UPSTASH_TOKEN: local-srh-token
           VITEHUB_TEST_UPSTASH_URL: http://127.0.0.1:8079
 

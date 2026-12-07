@@ -1987,7 +1987,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
     plugins.push(requireOptionalOwner(workflowVite, "workflow").hubWorkflow(
       options.workflow && options.workflow !== true ? options.workflow : {},
       {
-      databaseImport: "vite-hub/database",
+      databaseImport: "vite-hub/database/postgres",
       hosting: plan.nitroPreset,
       importBase: "vite-hub/workflow",
       providerImportAliases,

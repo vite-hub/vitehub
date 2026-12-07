@@ -460,6 +460,16 @@ describe("vitehub/no-removed-apis", () => {
     })).toEqual([])
   })
 
+  it("reports Database exports that moved and number durations", async () => {
+    expect(await codes(noRemovedApis, {
+      "server/utils/a.ts": lines(
+        "import { useDatabaseBinding, withIdempotency } from \"vite-hub/database\"",
+        "export const run = () => withIdempotency(\"k\", async () => 1, { ttl: 3600 })",
+        "export { useDatabaseBinding }",
+      ),
+    })).toEqual(["VHUB0033", "VHUB0033"])
+  })
+
   it("reports the removed Workflow functions, imported or auto-imported", async () => {
     expect(await codes(noRemovedApis, {
       "server/api/imported.ts": lines(
