@@ -9,6 +9,7 @@ import { requestLog } from "@vite-hub/internal/runtime/request-log"
 import type { BetterAuthOptions, BetterAuthPlugin, GenericEndpointContext } from "better-auth"
 import type { RequestLog } from "@vite-hub/internal/runtime/request-log"
 import type { ViteHubContext } from "@vite-hub/runtime"
+import type { AuthRequestInput } from "./types.ts"
 
 /** The `auth` field of a request's wide event, when the app registers evlog. */
 export interface AuthRequestOutcome {
@@ -28,8 +29,15 @@ const authHandlerEvent = new AsyncLocalStorage<ViteHubContext>()
 
 const recorded = new WeakSet<object>()
 
-const identityPriority = { session: 0, agent: 1, roleCheck: 2 } as const
-type IdentitySource = keyof typeof identityPriority
+type IdentitySource = "session" | "agent" | "roleCheck"
+
+function identityPriority(source: IdentitySource): number {
+  switch (source) {
+    case "session": return 0
+    case "agent": return 1
+    case "roleCheck": return 2
+  }
+}
 
 interface RequestIdentity {
   id: string
@@ -40,11 +48,11 @@ interface RequestIdentity {
 const requestIdentities = new WeakMap<RequestLog, { source: IdentitySource, identity?: RequestIdentity }>()
 
 /** Record the verified identity, preferring the session actually used by a route role check. */
-export function setAuthRequestIdentity(input: object, source: IdentitySource, user?: { id: string, role?: unknown }, actor?: unknown): void {
+export function setAuthRequestIdentity(input: AuthRequestInput, source: IdentitySource, user?: { id: string, role?: unknown }, actor?: unknown): void {
   const log = requestLog(input)
   if (!log) return
   const previous = requestIdentities.get(log)
-  if (previous && (identityPriority[previous.source] > identityPriority[source] || (previous.source === source && source !== "roleCheck"))) return
+  if (previous && (identityPriority(previous.source) > identityPriority(source) || (previous.source === source && source !== "roleCheck"))) return
   const role = typeof user?.role === "string" ? user.role : undefined
   const impersonatedBy = user && typeof actor === "string" ? actor : undefined
 
