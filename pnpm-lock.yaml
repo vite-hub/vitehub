@@ -3578,6 +3578,9 @@ importers:
       '@vite-hub/runtime':
         specifier: workspace:*
         version: link:../runtime
+      confbox:
+        specifier: ^0.3.2
+        version: 0.3.2
       defu:
         specifier: catalog:unjs
         version: 6.1.7
