@@ -571,12 +571,17 @@ describe("vitehub/no-removed-apis", () => {
         "export const old = () => runBrowserAction(\"pdf\", \"https://example.com\")",
       ),
       "server/api/other.ts": "export const go = (browser: { run(): void }) => browser.run()\n",
+      "server/api/driver.ts": lines(
+        "import { cloudflareBrowser } from \"vite-hub/browser/providers/cloudflare\"",
+        "export const driver = cloudflareBrowser({ engine: \"chromium\" })",
+      ),
     }
     const result = await runRuleFixture({ rule: noRemovedApis, framework: "vite", files })
     const text = JSON.stringify(result.diagnostics)
     expect(text).toContain("`runBrowserAction()` no longer exists in `vite-hub/browser`")
     expect(text).toContain("`browser.run()` no longer exists in `vite-hub/browser`")
     expect(text).toContain("useBrowser().screenshot(url)")
+    expect(text).toContain("require: [\\\"liveHandoff\\\"]")
     expect(result.diagnostics.map(diagnostic => JSON.stringify(diagnostic)).some(message => message.includes("other.ts"))).toBe(false)
   })
 

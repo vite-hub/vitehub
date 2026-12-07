@@ -133,13 +133,13 @@ export default defineBrowser({
 })
 ```
 
-`viewport` and `userAgent` next to `handler` apply to each page that `browser.open()` opens. The page also has `screenshot()`, `evaluate()`, `addInitScript()`, `addStyle()`, and `setCookies()`. On the default Browser Run engine, Kitesurf, each viewport side must be from 16 to 2560 pixels with at most 2560 × 1440 pixels in total, screenshot scale must be `1`, and JPEG and WebP quality must be from 1 to 100. Use Chromium for other scales or quality `0`.
+`viewport` and `userAgent` next to `handler` apply to each page that `browser.open()` opens. The page also has `screenshot()`, `evaluate()`, `addInitScript()`, `addStyle()`, and `setCookies()`. Browser Run opens a Kitesurf session by default. Pass `browser.open({ require: ["scale"] })` for screenshot scale other than `1`, and `require: ["fullChromium"]` for JPEG or WebP quality `0` or pages with heavy scripts. A viewport larger than 2560 × 1440 pixels or an `idleTimeoutMs` also opens a Chromium session.
 
 `extensions: { paths, required }` next to `handler` loads unpacked extensions in local Chromium or Chrome for Testing. Do not use commas in extension paths. If the driver cannot confirm that all requested extensions loaded, `browser.open()` fails with `BROWSER_EXTENSIONS_UNSUPPORTED`. With `required: false`, the local driver can open without them, and `session.inspect().features.extensions` is `false`. A build for an unsupported host warns when it finds `extensions` directly in the Definition object.
 
 ViteHub releases the controller and closes Definition-owned sessions after the handler succeeds or fails. Call `session.close()` when the operation can release the session sooner.
 
-The default Kitesurf engine uses the Browser binding and does not support live handoff. Set `browser: { engine: "chromium" }` for a persistent Cloudflare Chromium session. That path requires the optional `@cloudflare/playwright` and `playwright-core` peers. The `playwright()` controller uses Cloudflare's adapter in Workers. Builds with the `workerd` export condition exclude the Node Playwright loader. The built-in Playwright CDP adapter requires Node.js.
+Kitesurf sessions use the Browser binding and do not support live handoff. `browser.open({ require: ["liveHandoff"] })` opens a persistent Cloudflare Chromium session. `useBrowser().capabilities` and `npx vitehub inspect capabilities browser` show what each driver can do, with a reason for each `false`. An action or `open()` requirement that the driver cannot give returns or throws `BROWSER_OPERATION_UNSUPPORTED`. That path requires the optional `@cloudflare/playwright` and `playwright-core` peers. The `playwright()` controller uses Cloudflare's adapter in Workers. Builds with the `workerd` export condition exclude the Node Playwright loader. The built-in Playwright CDP adapter requires Node.js.
 
 Browser sessions can observe authenticated pages, cookies, network responses, screenshots, and rendered private UI. Do not log provider session ids, CDP endpoints, authorization headers, cookies, or handoff references. Apply the application's access, retention, and deletion rules to screenshots and downloads.
 
@@ -187,7 +187,7 @@ Concurrent `control.release()` calls wait for the same cleanup. If controller cl
 
 Use this adapter only when the process is allowed to start Chromium and isolate it according to the host's threat model. It uses a temporary browser profile and removes that profile when the session closes. ViteHub does not provide an untrusted-code sandbox around the browser process.
 
-Low-level Cloudflare sessions can also transfer an exact provider session through an audience-bound live handoff reference. Handoff requires the persistent Chromium engine. The receiver must claim the reference through the same `createBrowser()` client that created the session; references do not cross clients or processes. A handed-off session is not closed for the original caller. Treat the reference as a short-lived credential and close the claimed session when its work finishes.
+Low-level Cloudflare sessions can also transfer an exact provider session through an audience-bound live handoff reference. Open the session with `require: ["liveHandoff"]`. The receiver must claim the reference through the same `createBrowser()` client that created the session; references do not cross clients or processes. A handed-off session is not closed for the original caller. Treat the reference as a short-lived credential and close the claimed session when its work finishes.
 
 Handoff references expire after 60 seconds by default. Set `policy.handoffTtl` or pass `ttl` to `session.handoff()` to change this duration. The value must be greater than zero and no greater than 2,147,483,647 milliseconds, the runtime timer limit.
 

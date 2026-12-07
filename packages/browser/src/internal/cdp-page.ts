@@ -4,6 +4,7 @@ import { isNativeError } from "@vite-hub/runtime/internal/runtime-type"
 import { browserErrorDiagnostics } from "../error-diagnostics.ts"
 import { browserProviderError } from "../errors.ts"
 import { locatorExpression } from "./cdp-locator.injected.ts"
+import { fitsKitesurfViewport, KITESURF_MAX_SIDE, KITESURF_MIN_SIDE } from "./kitesurf.ts"
 import { withBrowserTimeout } from "./timeout.ts"
 
 import type { CDPClient } from "../controllers/cdp.ts"
@@ -92,7 +93,7 @@ function kitesurfCommandFailureReason(error: unknown): string | undefined {
   return kitesurfDeadSessionReason(text.replace(/^(?:PageScript\.evaluate: |(?:Page\.captureScreenshot failed: getRenderPort failed: )?PageScript )/, ""))
 }
 
-const useChromium = 'Set `browser: { engine: "chromium" }` to use Chromium on Browser Run.'
+const useChromium = (requirement: "fullChromium" | "scale") => `Open the session with \`browser.open({ require: ["${requirement}"] })\` to use Chromium on Browser Run.`
 
 function screenshotParams(options: BrowserScreenshotOptions, kitesurf: boolean) {
   const { type = "png", quality, fullPage = false, scale } = options
@@ -101,20 +102,15 @@ function screenshotParams(options: BrowserScreenshotOptions, kitesurf: boolean) 
   if (quality !== undefined && type === "png") throw invalid("`quality` applies only to JPEG and WebP images.")
   if (quality !== undefined && !(Number.isInteger(quality) && quality >= 0 && quality <= 100)) throw invalid("`quality` must be an integer from 0 to 100.")
   if (scale !== undefined && !(Number.isFinite(scale) && scale > 0)) throw invalid("`scale` must be a number greater than 0.")
-  if (kitesurf && scale !== undefined && scale !== 1) throw invalid(`Kitesurf supports only a screenshot scale of 1. ${useChromium}`)
-  if (kitesurf && quality === 0) throw invalid(`Kitesurf supports screenshot quality from 1 to 100. ${useChromium}`)
+  if (kitesurf && scale !== undefined && scale !== 1) throw invalid(`Kitesurf supports only a screenshot scale of 1. ${useChromium("scale")}`)
+  if (kitesurf && quality === 0) throw invalid(`Kitesurf supports screenshot quality from 1 to 100. ${useChromium("fullChromium")}`)
   return { format: type, fullPage, quality, scale }
 }
 
-const KITESURF_MIN_SIDE = 16
-const KITESURF_MAX_SIDE = 2560
-const KITESURF_MAX_PIXELS = 2560 * 1440
-
 function assertKitesurfViewport({ width, height }: { width: number, height: number }) {
-  const fits = (side: number) => side >= KITESURF_MIN_SIDE && side <= KITESURF_MAX_SIDE
-  if (fits(width) && fits(height) && width * height <= KITESURF_MAX_PIXELS) return
+  if (fitsKitesurfViewport({ width, height })) return
   throw browserErrorDiagnostics.BROWSER_DEFINITION_INVALID({
-    reason: `Kitesurf cannot use a ${width} × ${height} viewport. Each side must be from ${KITESURF_MIN_SIDE} to ${KITESURF_MAX_SIDE} pixels, and the viewport can have at most 2560 × 1440 pixels. Use a smaller viewport. ${useChromium}`,
+    reason: `Kitesurf cannot use a ${width} × ${height} viewport. Each side must be from ${KITESURF_MIN_SIDE} to ${KITESURF_MAX_SIDE} pixels, and the viewport can have at most 2560 × 1440 pixels. Use a smaller viewport, or pass it to \`browser.open({ viewport })\` to use Chromium on Browser Run.`,
   })
 }
 
@@ -133,7 +129,7 @@ const pageSizeExpression = `(() => {
   }
 })()`
 
-function decodeBase64(data: string): Uint8Array {
+function decodeBase64(data: string): Uint8Array<ArrayBuffer> {
   const binary = atob(data)
   const bytes = new Uint8Array(binary.length)
   for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index)

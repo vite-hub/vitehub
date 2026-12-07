@@ -857,7 +857,7 @@ describe("CDP page", () => {
     const fake = fakeClient("kitesurf")
     await expect(attachCDPPage(fake.client, { viewport })).rejects.toMatchObject({
       code: "BROWSER_DEFINITION_INVALID",
-      message: expect.stringMatching(/from 16 to 2560 pixels.*2560 × 1440 pixels.*engine: "chromium"/),
+      message: expect.stringMatching(/from 16 to 2560 pixels.*2560 × 1440 pixels.*browser.open\(\{ viewport \}\)/),
     })
     expect(fake.send).not.toHaveBeenCalled()
   })
@@ -883,7 +883,7 @@ describe("CDP page", () => {
     const crashed = {
       code: "BROWSER_PAGE_CRASHED",
       message: expect.stringContaining("Kitesurf stopped the page (page engine crashed (Maximum call stack size exceeded))"),
-      fix: expect.stringContaining("`browser: { engine: \"chromium\" }`"),
+      fix: expect.stringContaining("`browser.open({ require: [\"fullChromium\"] })`"),
     }
 
     const { page } = await attachCDPPage(fake.client)

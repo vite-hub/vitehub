@@ -49,7 +49,7 @@ The Cloudflare host writes the Browser Run binding, a default `compatibility_dat
 
 If `vite dev` runs Nitro on Node, Browser Definitions can use local Chromium. If Nitro runs in Miniflare, set `browser: { remote: true }` to use Browser Run, or set Nitro's `devServer.runner` to `node-worker` to use local Chromium. Browser Run needs a Cloudflare account and network access in development.
 
-With `engine: 'chromium'`, install `@cloudflare/playwright` and `playwright-core`. Stateless actions and the default Kitesurf engine do not need them.
+A session that needs Chromium, such as `browser.open({ require: ['liveHandoff'] })`, needs `@cloudflare/playwright` and `playwright-core`. Actions and Kitesurf sessions do not need them.
 
 ## Low-level clients
 

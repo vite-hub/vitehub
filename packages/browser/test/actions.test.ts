@@ -9,7 +9,7 @@ import {
 
 import type { BrowserAvailability } from "../src/types.ts"
 
-const runtimeConfig = vi.hoisted(() => ({ binding: "BROWSER", driver: "cloudflare" as string | undefined, engine: "chromium", host: "cloudflare" }))
+const runtimeConfig = vi.hoisted(() => ({ binding: "BROWSER", driver: "cloudflare" as string | undefined, host: "cloudflare" }))
 const availability = vi.hoisted(() => ({ current: { available: true } as BrowserAvailability }))
 vi.mock("#vitehub/browser/runtime", async () => ({ default: runtimeConfig, loadCloudflarePlaywright: undefined, loadHostDriver: async () => (await import("../src/internal/host-driver.ts")).hostBrowserDriver }))
 vi.mock("#vitehub/browser/availability", () => ({
@@ -28,15 +28,20 @@ afterEach(() => {
 })
 
 describe("Browser Run actions", () => {
-  it.each(["local", "cdp"])("rejects Markdown on the %s driver instead of returning HTML", async (driver) => {
+  it.each(["local", "cdp"])("refuses Markdown on the %s driver with its capabilities", async (driver) => {
     runtimeConfig.driver = driver
-    await expect(runBrowserContent("https://example.com", { format: "markdown" })).resolves.toEqual([
-      expect.objectContaining({
-        code: "BROWSER_CONTENT_FAILED",
-        cause: expect.objectContaining({ code: "BROWSER_QUICK_ACTION_REQUIRES_BROWSER_RUN" }),
-      }),
-      undefined,
-    ])
+    const [error, markdown] = await runBrowserContent("https://example.com", { format: "markdown" })
+    expect(markdown).toBeUndefined()
+    expect(error).toMatchObject({
+      code: "BROWSER_OPERATION_UNSUPPORTED",
+      data: { driver, operation: "actions", reason: expect.stringContaining("Browser Run") },
+      status: 501,
+    })
+    expect(useBrowser().capabilities).toMatchObject({ actions: ["content"] })
+  })
+
+  it("has the capabilities of the Cloudflare driver on Cloudflare", () => {
+    expect(useBrowser().capabilities).toMatchObject({ actions: expect.arrayContaining(["markdown", "pdf"]), liveHandoff: true })
   })
 
   it.each(["waitForSelector", "authenticate", "rejectRequestPattern"])("rejects the non-portable %s option rather than ignoring it", async (key) => {
@@ -50,7 +55,7 @@ describe("Browser Run actions", () => {
     runtimeConfig.driver = "cdp"
     const [screenshotError, screenshot] = await useBrowser().screenshot("https://example.com")
     expect(screenshot).toBeUndefined()
-    expect(screenshotError).toMatchObject({ code: "BROWSER_CONTENT_FAILED", message: "The Browser screenshot request failed.", cause: { code: "BROWSER_QUICK_ACTION_REQUIRES_BROWSER_RUN", details: { fix: expect.any(String) } } })
+    expect(screenshotError).toMatchObject({ code: "BROWSER_OPERATION_UNSUPPORTED", data: { driver: "cdp", operation: "actions" } })
     const [contentError] = await useBrowser().content("https://example.com")
     expect(contentError).toMatchObject({ code: "BROWSER_CONTENT_FAILED", cause: { code: "BROWSER_CDP_URL_REQUIRED", details: { fix: expect.stringContaining("BROWSER_CDP_URL") } } })
     const [error] = await runBrowserContent("https://example.com")

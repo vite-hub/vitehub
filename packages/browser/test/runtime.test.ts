@@ -10,7 +10,7 @@ import { loadCloudflarePlaywright as unconfiguredCloudflarePlaywright } from "..
 
 import type { BrowserClient, BrowserDefinitionBrowser } from "../src/types.ts"
 
-const runtimeConfig = vi.hoisted(() => ({ binding: "BROWSER", driver: "cloudflare" as string | undefined, engine: "chromium" }))
+const runtimeConfig = vi.hoisted(() => ({ binding: "BROWSER", driver: "cloudflare" as string | undefined }))
 const availability = vi.hoisted(() => ({ available: true, host: "node", reason: "Browser is disabled.", fix: "Enable Browser on Cloudflare." }))
 const browserRegistry = vi.hoisted(() => Object.create(null) as Record<string, unknown>)
 vi.mock("#vitehub/browser/runtime", () => ({ default: runtimeConfig, loadCloudflarePlaywright: undefined }))
@@ -218,6 +218,34 @@ describe("Browser Definitions", () => {
     await expect(executeBrowserDefinition(definition, undefined, { client })).resolves.toBe("ok")
     expect(release).toHaveBeenCalledOnce()
     expect(close).toHaveBeenCalledOnce()
+  })
+
+  it("asks the driver for a browser that fits the Definition viewport", async () => {
+    const client = {
+      open: vi.fn(async () => ({
+        id: "browser-1",
+        attach: vi.fn(async () => ({
+          client: {
+            on: vi.fn(() => () => {}),
+            send: vi.fn(async (method: string) => method === "Target.getTargets"
+              ? { targetInfos: [{ targetId: "page", type: "page" }] }
+              : method === "Target.attachToTarget" ? { sessionId: "page-1" } : {}),
+          },
+          release: vi.fn(async () => {}),
+        })),
+        close: vi.fn(async () => {}),
+        inspect: vi.fn(() => ({ features: { extensions: false, liveHandoff: false }, id: "browser-1", provider: "test", state: "released" })),
+      })),
+    } as unknown as BrowserClient
+    const definition = defineBrowser({ viewport: { width: 3000, height: 1000 }, handler: async (_input, { browser }) => {
+      await browser.open({ require: ["scale"] })
+      await browser.open({ viewport: { width: 800, height: 600 } })
+      return "ok"
+    } })
+
+    await expect(executeBrowserDefinition(definition, undefined, { client })).resolves.toBe("ok")
+    expect(client.open).toHaveBeenNthCalledWith(1, { require: ["scale"], viewport: { width: 3000, height: 1000 } })
+    expect(client.open).toHaveBeenNthCalledWith(2, { viewport: { width: 800, height: 600 } })
   })
 
   it("shares concurrent definition-owned page session cleanup", async () => {

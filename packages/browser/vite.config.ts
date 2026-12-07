@@ -11,6 +11,7 @@ export default defineConfig({
       onlyBundle: false,
     },
     entry: [
+      "src/capabilities.ts",
       "src/index.ts",
       "src/internal/chromium.ts",
       "src/internal/chromium.workerd.ts",

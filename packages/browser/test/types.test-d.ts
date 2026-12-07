@@ -37,16 +37,16 @@ describe("published Browser types", () => {
   })
 
   it("types Browser actions", () => {
-    expectTypeOf(runBrowserContent("https://example.com")).resolves.toEqualTypeOf<Result<string, "BROWSER_CONTENT_FAILED">>()
-    expectTypeOf(runBrowserContent("https://example.com", { format: "markdown" })).resolves.toEqualTypeOf<Result<string, "BROWSER_CONTENT_FAILED">>()
+    expectTypeOf(runBrowserContent("https://example.com")).resolves.toEqualTypeOf<Result<string, "BROWSER_CONTENT_FAILED" | "BROWSER_OPERATION_UNSUPPORTED">>()
+    expectTypeOf(runBrowserContent("https://example.com", { format: "markdown" })).resolves.toEqualTypeOf<Result<string, "BROWSER_CONTENT_FAILED" | "BROWSER_OPERATION_UNSUPPORTED">>()
     // @ts-expect-error The formats are "html" and "markdown".
     void runBrowserContent("https://example.com", { format: "pdf" })
     const browser = useBrowser()
-    expectTypeOf(browser.screenshot("https://example.com")).resolves.toEqualTypeOf<Result<Uint8Array, "BROWSER_CONTENT_FAILED">>()
-    expectTypeOf(browser.pdf({ url: "https://example.com" })).resolves.toEqualTypeOf<Result<Uint8Array, "BROWSER_CONTENT_FAILED">>()
-    expectTypeOf(browser.links("https://example.com")).resolves.toEqualTypeOf<Result<string[], "BROWSER_CONTENT_FAILED">>()
-    expectTypeOf(browser.markdown("https://example.com")).resolves.toEqualTypeOf<Result<string, "BROWSER_CONTENT_FAILED">>()
-    expectTypeOf(browser.json("https://example.com")).resolves.toEqualTypeOf<Result<unknown, "BROWSER_CONTENT_FAILED">>()
+    expectTypeOf(browser.screenshot("https://example.com")).resolves.toEqualTypeOf<Result<Uint8Array<ArrayBuffer>, "BROWSER_CONTENT_FAILED" | "BROWSER_OPERATION_UNSUPPORTED">>()
+    expectTypeOf(browser.pdf({ url: "https://example.com" })).resolves.toEqualTypeOf<Result<Uint8Array<ArrayBuffer>, "BROWSER_CONTENT_FAILED" | "BROWSER_OPERATION_UNSUPPORTED">>()
+    expectTypeOf(browser.links("https://example.com")).resolves.toEqualTypeOf<Result<string[], "BROWSER_CONTENT_FAILED" | "BROWSER_OPERATION_UNSUPPORTED">>()
+    expectTypeOf(browser.markdown("https://example.com")).resolves.toEqualTypeOf<Result<string, "BROWSER_CONTENT_FAILED" | "BROWSER_OPERATION_UNSUPPORTED">>()
+    expectTypeOf(browser.json("https://example.com")).resolves.toEqualTypeOf<Result<unknown, "BROWSER_CONTENT_FAILED" | "BROWSER_OPERATION_UNSUPPORTED">>()
   })
 
   it("types runBrowser errors", () => {

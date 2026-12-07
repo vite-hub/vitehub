@@ -12,7 +12,7 @@ export const browserErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "In local `wrangler dev`, set `browser: { remote: true }` to use hosted Browser Run for untrusted pages. If Wrangler prints `Chrome failed to start` and `No usable sandbox!`, retrying does not fix the sandbox failure. Only for trusted test pages in a trusted local setup, run `CI=1 wrangler dev`. This disables Chrome's sandbox. If Wrangler only prints `Downloading browser...`, retry after `downloaded browser`. On a deployed Worker, check that your account has a free Browser Run session.",
     },
     BROWSER_B0001: { ...dynamicError, fix: "Set `browser: { binding }` in `vitehub()` to letters, digits, and `_` that do not start with a digit, such as `\"BROWSER\"`, or remove `binding`." },
-    BROWSER_B0002: { ...dynamicError, fix: "Set `browser: { engine }` in `vitehub()` to `\"kitesurf\"` or `\"chromium\"`, or remove `engine` to use Kitesurf." },
+    BROWSER_B0002: { ...dynamicError, fix: "Remove `engine`. Browser Run uses Kitesurf, and Chromium for a session that needs it: open it with `open({ require: [\"liveHandoff\"] })`, `require: [\"scale\"]`, `require: [\"fullChromium\"]`, `idleTimeoutMs`, or a `viewport` larger than 2560 × 1440." },
     BROWSER_BINDING_MISSING: {
       why: ({ binding }: { binding: string }) => `This runtime has no Browser Run binding named ${JSON.stringify(binding)}.`,
       fix: "When `vite dev` or `nuxt dev` runs on Node.js, there is no native Browser Run binding. Use your app's build command, then run `wrangler dev` from the app root to preview the Worker locally, or deploy it. In a Worker, check that the Wrangler config has the `browser` binding that `vitehub()` writes.",
@@ -55,7 +55,7 @@ export const browserErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     BROWSER_PAGE_CRASHED: {
       why: ({ engine, reason }: { engine: "chromium" | "kitesurf", reason?: string }) => `${engine === "kitesurf" ? "Kitesurf" : "The browser"} stopped the page${reason ? ` (${reason})` : ""}, so the Browser Session cannot run more page steps.`,
-      fix: "Kitesurf cannot run some pages, such as pages with heavy scripts. Set `browser: { engine: \"chromium\" }` in `vitehub()` to use Chromium on Browser Run. On Chromium, open the page again in a new Browser Session.",
+      fix: "Kitesurf cannot run some pages, such as pages with heavy scripts. Open the session with `browser.open({ require: [\"fullChromium\"] })` to use Chromium on Browser Run. On Chromium, open the page again in a new Browser Session.",
     },
     BROWSER_QUICK_ACTION_REQUIRES_BROWSER_RUN: {
       ...dynamicError,

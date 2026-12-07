@@ -129,7 +129,8 @@ class BrowserDefinitionBrowserImpl implements BrowserDefinitionBrowser {
 
   private async openSession(options?: BrowserDriverOpenOptions): Promise<BrowserPageSession> {
     this.throwIfEnded()
-    const openOptions = this.extensions ? { extensions: this.extensions, ...options } : options
+    const viewport = options?.viewport ?? this.pageOptions.viewport
+    const openOptions = { ...(this.extensions ? { extensions: this.extensions } : {}), ...(viewport ? { viewport } : {}), ...options }
     const providerSession = await (this.options.client ?? await resolveConfiguredClient()).open(openOptions)
     let control: BrowserControl<CDPClient> | undefined
     try {
@@ -139,7 +140,7 @@ class BrowserDefinitionBrowserImpl implements BrowserDefinitionBrowser {
         () => browserErrorDiagnostics.BROWSER_ATTACH_TIMEOUT({ timeoutMs: ATTACH_TIMEOUT_MS }),
         { timeoutMs: ATTACH_TIMEOUT_MS },
       )
-      const { page } = await attachCDPPage(control.client, this.pageOptions)
+      const { page } = await attachCDPPage(control.client, { ...this.pageOptions, ...(viewport ? { viewport } : {}) })
       this.throwIfEnded()
       const session = new ManagedBrowserPageSession(providerSession, control, page)
       this.sessions.push(session)

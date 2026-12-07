@@ -66,6 +66,7 @@ if (error) throw error
 Take a screenshot or a PDF as bytes:
 
 ```ts [server/api/screenshot.get.ts]
+import { defineEventHandler } from 'vite-hub/server'
 import { useBrowser } from 'vite-hub/browser'
 import { toResponse } from 'vite-hub/runtime'
 
@@ -107,7 +108,7 @@ Navigation and clicks run one at a time, because each can replace the page. A ti
 
 This Definition opens a page as a returning visitor, hides cookie banners, and returns a full-size JPEG and a small copy for a vision model:
 
-The scaled preview needs Chromium. On Browser Run, [set `browser: { engine: 'chromium' }` and install the Chromium peers](/docs/browser/configure#choose-a-session-engine). Local and remote Chromium need no engine option.
+The scaled preview needs a session that can scale. `browser.open({ require: ['scale'] })` asks for one. On Browser Run, that session uses Chromium, so [install the Chromium peers](/docs/browser/configure#ask-for-what-a-session-needs).
 
 ```ts [server/browsers/capture.ts]
 import { defineBrowser } from 'vite-hub/browser'
@@ -116,7 +117,7 @@ export default defineBrowser({
   viewport: { width: 1280, height: 800 },
   userAgent: 'Mozilla/5.0 (compatible; ScreenshotJob/1.0)',
   handler: async (input: { url: string }, { browser }) => {
-    const { page } = await browser.open()
+    const { page } = await browser.open({ require: ['scale'] })
     await page.setCookies([{ name: 'cookie_consent', value: 'accepted', url: input.url }])
     await page.addInitScript(() => localStorage.setItem('cookie_consent', 'accepted'))
     await page.goto(input.url, { timeoutMs: 30_000 })
@@ -137,7 +138,7 @@ export default defineBrowser({
 - `evaluate()` and `addInitScript()` send the function source to the page. The function cannot use server variables: pass a JSON value as the second argument, as in `page.evaluate(selector => document.querySelectorAll(selector).length, 'img')`.
 - `setCookies()` takes `url`, or `domain` and an optional `path`. `expires` is Unix time in seconds. The page sends the cookies from the next request.
 
-The default Browser Run engine, Kitesurf, takes unscaled screenshots and accepts quality from 1 to 100. Each viewport side must be from 16 to 2560 pixels, and the viewport can have at most 2560 × 1440 pixels. For a larger viewport, `browser.open()` throws `BROWSER_DEFINITION_INVALID` before it opens the page, because Kitesurf would use a smaller size without an error. Use Chromium for a larger viewport. Omit `scale` or set it to `1` for captures on Kitesurf.
+A Browser Run session without `require` uses Kitesurf. Kitesurf takes unscaled screenshots and accepts quality from 1 to 100. For `scale` other than `1`, open the session with `require: ['scale']`. For quality `0`, use `require: ['fullChromium']`. A viewport larger than 2560 × 1440 pixels opens a Chromium session without `require`.
 
 On Kitesurf, the requested viewport takes effect on the first navigation. Wait for `page.goto()` before you measure the viewport. Before navigation, `innerWidth` and `innerHeight` can still give the default size.
 
@@ -215,7 +216,7 @@ For the Playwright controller on Cloudflare, install `@cloudflare/playwright` an
 
 ## Live handoff
 
-A low-level session can pass its provider session to other code through an opaque ref tied to an audience. The default Kitesurf engine cannot do this. Use `engine: 'chromium'` on Cloudflare, or `localBrowser()`.
+A low-level session can pass its provider session to other code through an opaque ref tied to an audience. Open the session with `require: ['liveHandoff']`. The `cdp` driver cannot do this, so `open()` throws `BROWSER_OPERATION_UNSUPPORTED`.
 
 ```ts [server/browser-handoff.ts]
 import { createBrowser } from 'vite-hub/browser'
@@ -223,10 +224,10 @@ import { cdp } from 'vite-hub/browser/controllers/cdp'
 import { cloudflareBrowser } from 'vite-hub/browser/providers/cloudflare'
 
 const browser = createBrowser({
-  driver: cloudflareBrowser({ binding: 'BROWSER', engine: 'chromium' }),
+  driver: cloudflareBrowser({ binding: 'BROWSER' }),
 })
 
-const session = await browser.open()
+const session = await browser.open({ require: ['liveHandoff'] })
 const control = await session.attach(cdp())
 
 try {

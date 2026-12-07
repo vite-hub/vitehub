@@ -3,6 +3,7 @@ import type {
   Result,
   TraceEvent,
 } from "@vite-hub/runtime"
+import type { BrowserCapabilities, BrowserRequirement } from "./internal/capabilities.ts"
 
 export type BrowserEngine = "chromium" | "kitesurf"
 
@@ -26,17 +27,22 @@ export interface BrowserActionData {
   json: unknown
   links: string[]
   markdown: string
-  pdf: Uint8Array
+  pdf: Uint8Array<ArrayBuffer>
   scrape: unknown
-  screenshot: Uint8Array
+  screenshot: Uint8Array<ArrayBuffer>
   snapshot: unknown
 }
 
+/** Why a Browser action returned an error. A driver whose `capabilities.actions` lacks the action returns `BROWSER_OPERATION_UNSUPPORTED`. */
+export type BrowserActionErrorCode = "BROWSER_CONTENT_FAILED" | "BROWSER_OPERATION_UNSUPPORTED"
+
 /** One Browser action: `[error, data]`, never a throw. */
-export type BrowserActionResult<TAction extends BrowserAction> = Promise<Result<BrowserActionData[TAction], "BROWSER_CONTENT_FAILED">>
+export type BrowserActionResult<TAction extends BrowserAction> = Promise<Result<BrowserActionData[TAction], BrowserActionErrorCode>>
 
 /** What `useBrowser()` returns. Each action loads the page at `input` (a URL, or `{ url, ...options }`) and returns `[error, data]`. */
 export interface BrowserHandle {
+  /** What the driver of this build can do, or `undefined` when the build has no Browser driver. */
+  readonly capabilities: BrowserCapabilities | undefined
   /** The accessibility tree of the page. */
   accessibilityTree(input: BrowserActionInput): BrowserActionResult<"accessibilityTree">
   /** The HTML of the page, with the changes that its scripts made. */
@@ -85,6 +91,8 @@ export interface BrowserExtensions {
 export type BrowserIsolation = "process" | "provider" | "trusted-host"
 
 export interface BrowserDriverInfo {
+  /** What the driver can do, from `defineDriverCapabilities()`. `open({ require })` reads it. */
+  capabilities?: BrowserCapabilities
   features: BrowserFeatures
   isolation: BrowserIsolation
   name: string
@@ -94,6 +102,13 @@ export interface BrowserDriverOpenOptions {
   /** Unpacked Chromium extensions to load. Only `localBrowser()` can load them. */
   extensions?: BrowserExtensions
   idleTimeoutMs?: number
+  /**
+   * The capabilities that the session needs, such as `["liveHandoff"]`. The driver picks a browser that has them, and
+   * `open()` throws `BROWSER_OPERATION_UNSUPPORTED` when the driver cannot.
+   */
+  require?: readonly BrowserRequirement[]
+  /** The page size that the session needs. A Browser Definition passes its `viewport`. */
+  viewport?: BrowserViewport
 }
 
 export interface BrowserDriverSession<TConnection = unknown> {
@@ -170,6 +185,8 @@ export interface BrowserSession<TConnection = unknown> {
 }
 
 export interface BrowserClient<TConnection = unknown> {
+  /** What the driver can do, or `undefined` for a driver without capabilities. */
+  readonly capabilities: BrowserCapabilities | undefined
   claim(ref: BrowserSessionRef, options: BrowserClaimOptions): Promise<BrowserSession<TConnection>>
   open(options?: BrowserDriverOpenOptions): Promise<BrowserSession<TConnection>>
 }
@@ -210,11 +227,11 @@ export interface BrowserPageGotoOptions {
 export interface BrowserScreenshotOptions {
   /** The image format. Default `"png"`. */
   type?: "jpeg" | "png" | "webp"
-  /** The quality of a `"jpeg"` or `"webp"` image, an integer from 0 to 100 (1 to 100 on Kitesurf). */
+  /** The quality of a `"jpeg"` or `"webp"` image, an integer from 0 to 100. On Cloudflare, `0` needs a session that `require: ["fullChromium"]` opens. */
   quality?: number
   /** Captures the full height of the page, not only the viewport. */
   fullPage?: boolean
-  /** Multiplies the image dimensions. `0.5` halves them. Default `1`, the only scale on Kitesurf. */
+  /** Multiplies the image dimensions. `0.5` halves them. Default `1`. On Cloudflare, open the session with `require: ["scale"]`. */
   scale?: number
 }
 
@@ -252,7 +269,7 @@ export interface BrowserPage {
   locator(selector: string, options?: BrowserLocatorOptions): BrowserLocator
   press(key: string): Promise<void>
   /** Returns the image bytes. Without `fullPage`, the image has the size of the viewport times `scale`. */
-  screenshot(options?: BrowserScreenshotOptions): Promise<Uint8Array>
+  screenshot(options?: BrowserScreenshotOptions): Promise<Uint8Array<ArrayBuffer>>
   /** Sets cookies in the browser. Requests that match a cookie send it, from the next request. */
   setCookies(cookies: BrowserCookie[]): Promise<void>
   title(): Promise<string>
@@ -322,7 +339,6 @@ export type BrowserHostDriver = "cdp" | "cloudflare" | "local"
 
 export interface BrowserRuntimeConfig {
   binding: string
-  engine: BrowserEngine
   driver?: BrowserHostDriver
   getWorkerEnv?: () => Record<string, unknown> | undefined
   host?: string

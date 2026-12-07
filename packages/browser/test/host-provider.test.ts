@@ -8,7 +8,7 @@ import type { BrowserController } from "../src/types.ts"
 import type { CDPClient } from "../src/controllers/cdp.ts"
 import type { PlaywrightBrowserConnection } from "../src/internal/connections.ts"
 
-const runtimeConfig = vi.hoisted(() => ({ binding: "BROWSER", driver: "local" as string | undefined, engine: "kitesurf", host: "node" as string | undefined, getWorkerEnv: vi.fn<() => Record<string, unknown> | undefined>() }))
+const runtimeConfig = vi.hoisted(() => ({ binding: "BROWSER", driver: "local" as string | undefined, host: "node" as string | undefined, getWorkerEnv: vi.fn<() => Record<string, unknown> | undefined>() }))
 const availability = vi.hoisted(() => ({ available: true }))
 const browserRegistry = vi.hoisted(() => Object.create(null) as Record<string, unknown>)
 const localBrowser = vi.hoisted(() => vi.fn((options: { executablePath: string }) => ({
@@ -135,7 +135,7 @@ describe("Browser providers per host", () => {
   it("explains that screenshot quick actions need Cloudflare Browser Run on a host that uses BROWSER_CDP_URL", async () => {
     process.env.BROWSER_CDP_URL = "wss://browser.example/devtools"
     const [error] = await useBrowser().screenshot({ url: "https://example.com" })
-    expect(error).toMatchObject({ code: "BROWSER_CONTENT_FAILED", cause: { code: "BROWSER_QUICK_ACTION_REQUIRES_BROWSER_RUN" } })
+    expect(error).toMatchObject({ code: "BROWSER_OPERATION_UNSUPPORTED", data: { operation: "actions" } })
   })
 
   it("explains that quick actions need Cloudflare Browser Run on Node without a host preset or provider", async () => {

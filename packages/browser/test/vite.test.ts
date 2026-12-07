@@ -91,10 +91,9 @@ describe("hubBrowser", () => {
     expect(hubBrowser().closeBundle).toMatchObject({ order: "post", sequential: true })
   })
 
-  it("rejects an explicitly empty Browser engine", () => {
-    expect(() => hubBrowser({ engine: "" as "chromium" })).toThrow(
-      'Browser engine must be "chromium" or "kitesurf"',
-    )
+  it("refuses the removed engine option", () => {
+    // @ts-expect-error
+    expect(() => hubBrowser({ engine: "chromium" })).toThrow(expect.objectContaining({ code: "BROWSER_B0002", fix: expect.stringContaining("require") }))
   })
 
   it("composes the Cloudflare binding into Nitro config", async () => {
@@ -124,7 +123,7 @@ describe("hubBrowser", () => {
     await runHook(plugin.config, config)
 
     expect(config).toHaveProperty("nitro.cloudflare.wrangler.browser", { binding: "TOP_LEVEL_BROWSER" })
-    expect(plugin.api.getConfig()).toEqual({ binding: "TOP_LEVEL_BROWSER", engine: "kitesurf", remote: false })
+    expect(plugin.api.getConfig()).toEqual({ binding: "TOP_LEVEL_BROWSER", remote: false })
   })
 
   it("selects Browser Run on Cloudflare, a remote CDP browser on serverless hosts, and local Chromium elsewhere", () => {
@@ -212,7 +211,7 @@ describe("hubBrowser", () => {
     expect(registry).toContain('["code-image"]: async () => import(')
     expect(registry).toContain("server/browsers/code-image.ts")
     expect(runtime).toContain('"binding": "CODE_BROWSER"')
-    expect(runtime).toContain('"engine": "kitesurf"')
+    expect(runtime).not.toContain('"engine"')
     expect(runtime).toContain("export const loadCloudflarePlaywright = undefined")
     expect(types).toContain("interface ViteHubBrowserDefinitionModules")
     expect(types).toContain('"code-image": typeof import(')
@@ -264,10 +263,10 @@ describe("hubBrowser", () => {
     expect(await load("cloudflare-module", "serve")).not.toContain("cloudflare:workers")
   })
 
-  it("generates a bundleable Playwright loader for configured Chromium runtimes", async () => {
+  it("generates a bundleable Playwright loader for Cloudflare runtimes", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-browser-chromium-runtime-"))
     roots.push(root)
-    const plugin = hubBrowser({ engine: "chromium" })
+    const plugin = hubBrowser()
     const config = { nitro: { preset: "cloudflare-module" }, root }
     await runHook(plugin.config, config, { command: "build", mode: "production" })
 
@@ -533,7 +532,7 @@ describe("hubBrowser", () => {
         ssr: "server.ts",
       },
       logLevel: "silent",
-      plugins: [hubBrowser({ binding: "CODE_BROWSER", engine: "chromium" })],
+      plugins: [hubBrowser({ binding: "CODE_BROWSER" })],
       resolve: {
         alias: [{ find: /^@vite-hub\/browser$/, replacement: join(import.meta.dirname, "../dist/index.js") }],
       },
@@ -670,6 +669,5 @@ describe("hubBrowser", () => {
 
   it("validates Browser options", () => {
     expect(() => hubBrowser({ binding: "bad-binding" })).toThrow("valid Cloudflare binding name")
-    expect(() => hubBrowser({ engine: "webkit" as "kitesurf" })).toThrow("Browser engine")
   })
 })

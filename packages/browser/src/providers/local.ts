@@ -7,6 +7,7 @@ import { basename, join, resolve } from "node:path"
 
 import { isPlainObject } from "@vite-hub/internal/object"
 import { getViteHubErrorShape } from "@vite-hub/runtime"
+import { localBrowserCapabilities } from "../internal/capabilities.ts"
 import { confirmLocalExtensions } from "../internal/local-extensions.ts"
 import { browserProviderError } from "../errors.ts"
 
@@ -294,6 +295,7 @@ export function localBrowser(options: LocalBrowserOptions = {}): BrowserDriver<C
     throw browserErrorDiagnostics.BROWSER_R0008({ message: "[vitehub:browser] localBrowser() startupTimeout must be greater than zero and no greater than 2147483647ms." })
   }
   const driver: BrowserDriver<CDPBrowserConnection> = {
+    capabilities: localBrowserCapabilities,
     features: {
       extensions: true,
       liveHandoff: true,

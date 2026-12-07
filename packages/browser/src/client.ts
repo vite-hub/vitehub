@@ -15,6 +15,7 @@ import type {
   CreateBrowserOptions,
 } from "./types.ts"
 import type { TraceEvent } from "@vite-hub/runtime"
+import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
 
 import {
   browserLiveHandoffUnsupportedError,
@@ -25,7 +26,9 @@ import {
 import { browserErrorDiagnostics } from "./error-diagnostics.ts"
 import { assertBrowserExtensions } from "./internal/extensions.ts"
 
+export type { BrowserCapabilities, BrowserRequirement } from "./internal/capabilities.ts"
 export type {
+  BrowserActionErrorCode,
   BrowserClaimOptions,
   BrowserClient,
   BrowserControl,
@@ -331,6 +334,18 @@ class BrowserClientImpl<TConnection> implements BrowserClient<TConnection> {
     this.driver = options.driver
   }
 
+  get capabilities() {
+    return this.driver.capabilities
+  }
+
+  private assertCapabilities(idleTimeoutMs: number | undefined, require: BrowserDriverOpenOptions["require"] = []) {
+    const capabilities = this.driver.capabilities
+    if (!capabilities) return
+    if (idleTimeoutMs !== undefined && !capabilities.idleTimeout) throw unsupportedOperation("BROWSER", capabilities, "idleTimeout")
+    const missing = require.find(requirement => !capabilities[requirement])
+    if (missing) throw unsupportedOperation("BROWSER", capabilities, missing)
+  }
+
   async emit(
     name: string,
     session: BrowserSessionImpl<TConnection>,
@@ -345,6 +360,7 @@ class BrowserClientImpl<TConnection> implements BrowserClient<TConnection> {
 
   async open(options: BrowserDriverOpenOptions = {}): Promise<BrowserSession<TConnection>> {
     const idleTimeoutMs = options.idleTimeoutMs ?? this.options.policy?.idleTimeoutMs
+    this.assertCapabilities(idleTimeoutMs, options.require)
     const { extensions, ...rest } = options
     if (extensions !== undefined) assertBrowserExtensions(extensions)
     const loadExtensions = extensions !== undefined && extensions.paths.length > 0
