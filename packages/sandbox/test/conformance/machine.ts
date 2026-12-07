@@ -36,7 +36,9 @@ export class LocalMachine {
   }
 
   rewrite(text: string): string {
-    return this.roots.reduce((value, root) => value.replace(new RegExp(`(^|[\\s'"=:])${root}(?=[/\\s'"]|$)`, "g"), `$1${this.root}${root}`), text)
+    const roots = this.roots.join("|")
+    return text.replace(new RegExp(`(^|[\\s'"=:])(${roots})(?=[/\\s'"]|$)`, "g"),
+      (match: string, prefix: string, root: string, offset: number) => text.startsWith(`${this.root}/`, offset + prefix.length) ? match : `${prefix}${this.root}${root}`)
   }
 
   async reset(): Promise<void> {
