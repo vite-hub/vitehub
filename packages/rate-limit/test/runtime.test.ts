@@ -12,6 +12,7 @@ import type { H3Event } from "h3"
 afterEach(() => {
   setRateLimitRuntimeConfig({ driver: "memory" })
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
 })
 
 function requestEvent(clientAddress?: string, headers?: Headers | Record<string, string>): H3Event {
@@ -246,6 +247,7 @@ describe("managed Rate Limit guard", () => {
   })
 
   it("reads the Cloudflare address header and the active bindings for a Web Request", async () => {
+    vi.stubGlobal("navigator", { userAgent: "Cloudflare-Workers" })
     setRateLimitRuntimeConfig({ driver: "cloudflare" })
     const limit = vi.fn(async () => ({ success: true }))
     const request = new Request("https://example.com/upload", { headers: { "cf-connecting-ip": "203.0.113.9" } })
@@ -273,6 +275,7 @@ describe("managed Rate Limit guard", () => {
   })
 
   it("uses request headers and active Cloudflare bindings despite event-named metadata", async () => {
+    vi.stubGlobal("navigator", { userAgent: "Cloudflare-Workers" })
     setRateLimitRuntimeConfig({ driver: "cloudflare" })
     const limit = vi.fn(async () => ({ success: true }))
     const request = {

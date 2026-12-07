@@ -653,10 +653,10 @@ describe("vitehub add", () => {
     const root = await copyFixture("netlify")
     const before = await snapshot(root)
 
-    const { exitCode, json } = await add(["queue", "--yes"], root)
+    const { exitCode, json } = await add(["rateLimit", "--yes"], root)
 
     expect(exitCode).toBe(3)
-    expect(json.error).toMatchObject({ code: "SETUP_FEATURE_UNSUPPORTED", message: "queue is not supported on the netlify host." })
+    expect(json.error).toMatchObject({ code: "SETUP_FEATURE_UNSUPPORTED", message: "rateLimit is not supported on the netlify host." })
     expect(json.error?.fix).toContain("vitehub catalog")
     expect(await snapshot(root)).toEqual(before)
   })

@@ -5,7 +5,7 @@ import { join, resolve } from "pathe"
 
 import { readQueueTimes } from "../duration.ts"
 import { createQueueMessageId, normalizeQueueEnqueueInput } from "../enqueue.ts"
-import { cloudflareUnsupportedEnqueueOptions, localUnsupportedEnqueueOptions, postgresUnsupportedEnqueueOptions, queueBatchOptionsError, queueProviderResult, queueUnsupportedOptionsError, vercelUnsupportedEnqueueOptions } from "../errors.ts"
+import { cloudflareUnsupportedEnqueueOptions, localUnsupportedEnqueueOptions, netlifyUnsupportedEnqueueOptions, postgresUnsupportedEnqueueOptions, queueBatchOptionsError, queueProviderResult, queueUnsupportedOptionsError, vercelUnsupportedEnqueueOptions } from "../errors.ts"
 import { createQueueDeliveryErrorReport, isNonRetryableQueueError, reportQueueDeliveryError } from "../internal/delivery-error.ts"
 import { decodeQueueJobsCursor, encodeQueueJobsCursor, queueJobsLimit } from "../internal/jobs-cursor.ts"
 import { queueRetryPolicy } from "../internal/retries.ts"
@@ -88,7 +88,7 @@ function storeRetryDelayMs(failures: number): number {
 const day = 24 * 60 * 60
 
 /**
- * Delivery rules per provider. `vite dev` runs the jobs of a Cloudflare or Vercel app with the local engine and the
+ * Delivery rules per provider. `vite dev` runs the jobs of a Cloudflare, Netlify, or Vercel app with the local engine and the
  * limits of that provider, so a send fails in dev as it does on the host. Retries follow `retries` of the Queue
  * Definition on every provider.
  */
@@ -104,6 +104,11 @@ export const localQueueDeliveryRules: Readonly<Record<LocalQueueRules, LocalQueu
   local: {
     rules: "local",
     unsupportedOptions: localUnsupportedEnqueueOptions,
+  },
+  netlify: {
+    maxDelaySeconds: 365 * day,
+    rules: "netlify",
+    unsupportedOptions: netlifyUnsupportedEnqueueOptions,
   },
   postgres: {
     rules: "postgres",
@@ -127,7 +132,7 @@ function isStoredJob(value: unknown): value is StoredJobFile {
     && (job.state === "pending" || job.state === "dead" || job.state === "done")
 }
 
-const providerNames: Readonly<Record<LocalQueueRules, string>> = { cloudflare: "Cloudflare", local: "The local provider", postgres: "The postgres provider", vercel: "Vercel" }
+const providerNames: Readonly<Record<LocalQueueRules, string>> = { cloudflare: "Cloudflare", local: "The local provider", netlify: "Netlify", postgres: "The postgres provider", vercel: "Vercel" }
 
 function toStoredPayload(payload: unknown): { bytes: number, stored: { payload?: unknown } } {
   const text = JSON.stringify(payload)

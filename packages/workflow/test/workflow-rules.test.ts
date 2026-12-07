@@ -107,6 +107,38 @@ describe("checkWorkflowSource step options", () => {
   })
 })
 
+describe("checkWorkflowSource captures", () => {
+  it("leaves a module helper that a sibling block shadows in the module", () => {
+    const source = workflowWith(`    if (event.payload) {
+      const format = (value: unknown) => String(value)
+      await step.do("local", async () => format(1))
+    }
+    return await step.do("module", async () => format(event.payload))`, "const format = (value: unknown) => JSON.stringify(value)")
+    expect(checkWorkflowSource(source, file).steps.map(step => step.captured)).toEqual([["format"], ["event"]])
+  })
+
+  it("captures a run value that a default parameter reads when the function body declares the same name", () => {
+    const source = workflowWith(`    return await step.do("read", async () => {
+      const read = (value = event.payload) => {
+        const event = { payload: 0 }
+        return [value, event.payload]
+      }
+      return read()
+    })`)
+    expect(checkWorkflowSource(source, file).steps[0]?.captured).toEqual(["event"])
+  })
+
+  it("captures a run value that a later block declares again", () => {
+    const source = workflowWith(`    const total = 1
+    {
+      const total = 2
+      await step.do("inner", async () => total)
+    }
+    return await step.do("outer", async () => total)`)
+    expect(checkWorkflowSource(source, file).steps.map(step => step.captured)).toEqual([["total"], ["total"]])
+  })
+})
+
 describe("Workflow rules in the build", () => {
   for (const driver of ["cloudflare", "openworkflow", "vercel"] as const) {
     it(`fails the ${driver} build for a file that breaks a rule`, async () => {

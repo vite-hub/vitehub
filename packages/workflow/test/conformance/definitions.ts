@@ -71,6 +71,24 @@ export function definitions() {
         return { seen }
       },
     }),
+    collide: defineWorkflow({
+      schema: anyPayload,
+      async run(_event, step) {
+        const first = await step.do("send", async () => {
+          countStep("send")
+          return 1
+        })
+        const second = await step.do("send", async () => {
+          countStep("send")
+          return 2
+        })
+        const third = await step.do("send#2", async () => {
+          countStep("send#2")
+          return 3
+        })
+        return [first, second, third]
+      },
+    }),
     retryConstant: defineWorkflow({
       schema: anyPayload,
       async run(_event, step) {

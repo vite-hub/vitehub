@@ -53,7 +53,9 @@ describe("Definition inspection parity", () => {
     const inspectors = await collectViteHubDefinitionInspectors(config.plugins)
     const catalog = await discoverConsoleBuildCatalog({
       discoveryRoot: root,
+      plugins: config.plugins,
       projectRoot: root,
+      rateLimitConfig: config,
       sections: Object.values(sectionByKind),
     })
 
@@ -62,6 +64,10 @@ describe("Definition inspection parity", () => {
       expect(inspector, `Expected a ${kind} inspector`).toBeDefined()
       const listed = await inspector!.list()
       expect(listed.length, `Expected ${kind} Definitions`).toBeGreaterThan(0)
+      if (kind === "rate-limit") expect(listed[0]?.fields).toContainEqual({
+        label: "Counter",
+        value: "cloudflare, best-effort, local checks with counts shared asynchronously within each location",
+      })
       const content = catalog.content[section]
       if (content?.kind === "record-table") {
         expect(content.records.map(record => record.id), kind).toEqual(listed.map(definition => `definition:${definition.name}`))

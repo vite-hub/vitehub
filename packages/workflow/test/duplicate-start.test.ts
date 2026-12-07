@@ -18,14 +18,14 @@ afterEach(async () => {
 })
 
 describe("a second start with the id of an existing run", () => {
-  it("returns the stored OpenWorkflow run, not the new payload", async () => {
+  it("returns the stored OpenWorkflow run without its payload", async () => {
     const config = { driver: "openworkflow", sqlite: { path: ":memory:" } } as const
     setWorkflowRuntimeConfig(config)
 
     const first = await unwrap(useWorkflow("checkout").start({ order: 1 }, { id: "checkout-1" }))
     const second = await unwrap(useWorkflow("checkout").start({ order: 2 }, { id: "checkout-1" }))
 
-    expect(second.id).toBe(first.id)
+    expect(second).toMatchObject({ id: first.id, createdAt: first.createdAt, driver: "openworkflow" })
     expect(second.payload).toBeUndefined()
     const runtime = await getOpenWorkflowRuntime(config)
     expect((await runtime.backend.listWorkflowRuns({})).data).toEqual([expect.objectContaining({ input: { order: 1 } })])
