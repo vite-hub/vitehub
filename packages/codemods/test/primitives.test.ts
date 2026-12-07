@@ -155,4 +155,22 @@ describe("primitives", () => {
       "",
     ].join("\n"))
   })
+
+  it("rewrites option durations of an imported function call", () => {
+    const rows: RenameRow[] = [
+      { kind: "number-duration", module: "database", call: "withIdempotency", argument: 2, option: "ttl", unit: "s" },
+    ]
+    const code = [
+      "import { withIdempotency } from \"vite-hub/database\"",
+      "await withIdempotency(key, run, { ttl: 3600 })",
+      "await other(key, run, { ttl: 3600 })",
+      "",
+    ].join("\n")
+    expect(planRenames("a.ts", code, rows)?.after).toBe([
+      "import { withIdempotency } from \"vite-hub/database\"",
+      "await withIdempotency(key, run, { ttl: \"1h\" })",
+      "await other(key, run, { ttl: 3600 })",
+      "",
+    ].join("\n"))
+  })
 })

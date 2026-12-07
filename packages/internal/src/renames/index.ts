@@ -1,3 +1,4 @@
+import { databaseRenames } from "./database.ts"
 import { queueRenames } from "./queue.ts"
 import { sandboxRenames } from "./sandbox.ts"
 import { workflowRenames } from "./workflow.ts"
@@ -10,6 +11,7 @@ export const renames: readonly RenameRow[] = [
   ...queueRenames,
   ...workflowRenames,
   ...sandboxRenames,
+  ...databaseRenames,
 ]
 
 const milliseconds: Record<NumberUnit, number> = { ms: 1, s: 1000 }

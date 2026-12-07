@@ -89,8 +89,20 @@ function isWorkflowStep(resolver: Resolver, receiver: unknown): boolean {
   return entry?.module === "workflow" && entry.name === "defineWorkflow" && entry.path.length === 0
 }
 
+function checkImportedFunctionDuration(ctx: RuleContext, resolver: Resolver, node: unknown): void {
+  const entry = resolver.callee(node)
+  if (!entry || entry.path.length > 0) return
+  for (const row of durationRows) {
+    if (row.module !== entry.module || row.call !== entry.name) continue
+    const argument = callArguments(node)[row.argument]
+    const value = row.option ? numberValue(objectProperty(unwrap(argument), row.option)?.value) : numberValue(argument)
+    if (value !== undefined) reportDuration(ctx, row, argument, value)
+  }
+}
+
 export function checkNumberDurations(ctx: RuleContext, resolver: Resolver, imports: (module: string) => boolean, node: unknown): void {
   const callee = unwrap(isNodeType(node, "CallExpression") ? node.callee : undefined)
+  if (isIdentifier(callee)) return checkImportedFunctionDuration(ctx, resolver, node)
   if (!isNodeType(callee, "MemberExpression") || callee.computed === true || !isIdentifier(callee.property) || !isIdentifier(callee.object)) return
   for (const row of durationRows) {
     const receiver = row.module === "workflow" && row.call.startsWith("step.")
