@@ -61,13 +61,13 @@ function localHost(options: { archiveMaxBytes?: number, rejectArchive?: boolean,
       async mkdir(path, options) {
         await mkdir(path, { recursive: options?.recursive })
       },
-      async read(path) {
+      async readFile(path) {
         return await readFile(path).then(content => new Uint8Array(content), () => null)
       },
-      async remove(path, options) {
+      async rm(path, options) {
         await rm(path, { force: true, recursive: options?.recursive })
       },
-      async write(path, content) {
+      async writeFile(path, content) {
         calls.write++
         await mkdir(posix.dirname(path), { recursive: true })
         await writeFile(path, content)
@@ -323,8 +323,8 @@ it("cleans a partial archive and preserves cancellation instead of falling back"
   const abort = new AbortController()
   const reason = new Error("cancel upload")
   const { calls, host } = localHost()
-  const write = host.files.write.bind(host.files)
-  vi.spyOn(host.files, "write").mockImplementation(async (...args) => {
+  const write = host.files.writeFile.bind(host.files)
+  vi.spyOn(host.files, "writeFile").mockImplementation(async (...args) => {
     await write(...args)
     abort.abort(reason)
     throw new Error("upload stopped")
