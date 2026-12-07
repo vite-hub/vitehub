@@ -750,7 +750,7 @@ describe("Content Console section", () => {
 
   it("names the fix for scheduled publishes when no Schedule Definition calls publishDue()", async () => {
     const root = await temporaryRoot()
-    await writeFile(join(root, "content.ts"), `import { defineContent } from "vite-hub/content"\nimport cms from "vite-hub/cms"\nexport default defineContent({ extends: cms })\n`)
+    await writeFile(join(root, "content.ts"), `import { defineContent } from "vite-hub/content"\nexport default defineContent({ collections: {} })\n`)
     const schedule = async (name: string, source: string) => {
       const file = join(root, `${name}.ts`)
       await writeFile(file, source)

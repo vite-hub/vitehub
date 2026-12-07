@@ -64,6 +64,7 @@ export default defineConfig({
       "src/build/client-output.ts",
       "src/build/cloudflare.ts",
       "src/build/colocated-agent-files.ts",
+      "src/build/content-storage.ts",
       "src/build/deployment-output.ts",
       "src/build/deployment-plan-output.ts",
       "src/build/deno-runtime-packages.ts",

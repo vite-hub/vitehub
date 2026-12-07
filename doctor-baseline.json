@@ -4550,7 +4550,7 @@
     },
     {
       "ruleId": "typescript/boundaries/no-cross-realm-builtin-instanceof",
-      "file": "packages/vite-hub/src/internal/cms-preset-features.ts",
+      "file": "packages/vite-hub/src/internal/cms-store-features.ts",
       "fingerprint": "3e52cb211bd3b2933587bc70c6c79afd9e71e4d686bf46cbb1420f4090fd8fa3"
     },
     {
