@@ -173,4 +173,14 @@ describe("primitives", () => {
       "",
     ].join("\n"))
   })
+
+  it("leaves lease calls alone when the receiver is not a ViteHub lease", () => {
+    const code = [
+      "import { useDatabase } from \"vite-hub/database\"",
+      "import { leases } from \"./pool.ts\"",
+      "leases.acquire(key, { ttl: 30 })",
+      "",
+    ].join("\n")
+    expect(planRenames("a.ts", code, renames)).toBeUndefined()
+  })
 })

@@ -11,6 +11,4 @@ export const databaseRenames: readonly RenameRow[] = [
   { kind: "removed-export", module: "database", name: "getPostgresConnectionUrl", fix: "Import `getPostgresConnectionUrl` from `vite-hub/database/postgres`." },
   { kind: "number-duration", module: "database", call: "withIdempotency", argument: 2, option: "ttl", unit: "s" },
   { kind: "number-duration", module: "database", call: "withIdempotency", argument: 2, option: "timeout", unit: "s" },
-  { kind: "number-duration", module: "database", call: "leases.acquire", argument: 1, option: "ttl", unit: "s" },
-  { kind: "number-duration", module: "database", call: "lease.renew", argument: 0, option: "ttl", unit: "s" },
 ]
