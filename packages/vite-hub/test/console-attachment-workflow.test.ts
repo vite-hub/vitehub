@@ -57,8 +57,8 @@ it.each(["import", "connect", "registration", "dispatch"] as const)("rolls back 
   expect(dispatch).toHaveBeenCalledTimes(stage === "dispatch" ? 1 : 0)
   const [listError, result] = await blob.list({ prefix: "_vitehub/console/attachments/" })
   expect(listError).toBeUndefined()
-  expect(result?.blobs).toHaveLength(stage === "dispatch" ? 2 : 1)
-  expect(result?.blobs.map(item => item.pathname)).toContain(`_vitehub/console/attachments/${retained.id}`)
+  expect(result?.items).toHaveLength(stage === "dispatch" ? 2 : 1)
+  expect(result?.items.map(item => item.pathname)).toContain(`_vitehub/console/attachments/${retained.id}`)
 })
 
 it("rolls back Console images when an undiscovered Agent Workflow is rejected on OpenWorkflow", async () => {
@@ -80,5 +80,5 @@ it("rolls back Console images when an undiscovered Agent Workflow is rejected on
   expect(importer).not.toHaveBeenCalled()
   const [listError, result] = await blob.list({ prefix: "_vitehub/console/attachments/" })
   expect(listError).toBeUndefined()
-  expect(result?.blobs).toHaveLength(0)
+  expect(result?.items).toHaveLength(0)
 })

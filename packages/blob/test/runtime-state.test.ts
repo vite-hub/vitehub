@@ -4,9 +4,11 @@ import { join } from "node:path"
 
 import { afterEach, describe, expect, it, vi } from "vitest"
 
+import { createDriver as createFsDriver } from "../src/drivers/fs.ts"
 import { blob } from "../src/runtime/storage.ts"
 import { getNamedBlobRuntimeStorage, resolveNamedBlobRuntimeStorage, setBlobRuntimeConfig, setNamedBlobRuntimeStorage } from "../src/runtime/state.ts"
 import { servedBlobUrl } from "../src/served.ts"
+import { createBlobStorage } from "../src/storage.ts"
 import type { BlobStorage } from "../src/types.ts"
 
 function deferredStorage() {
@@ -103,13 +105,13 @@ describe("Blob runtime storage lifetime", () => {
   it("invalidates storage when an installed config is mutated in place", async () => {
     const config = { store: { bucket: "before", driver: "s3" as const } }
     setBlobRuntimeConfig(config)
-    const first = blob.store("assets")
+    const first = createBlobStorage(createFsDriver({ base: ".data/before", driver: "fs" }), "assets")
     const create = vi.fn(async () => first)
     await resolveNamedBlobRuntimeStorage("assets", create)
 
     config.store.bucket = "after"
     setBlobRuntimeConfig(config)
-    const second = blob.store("assets")
+    const second = createBlobStorage(createFsDriver({ base: ".data/after", driver: "fs" }), "assets")
     await resolveNamedBlobRuntimeStorage("assets", async () => second)
 
     expect(getNamedBlobRuntimeStorage("assets")).toBe(second)

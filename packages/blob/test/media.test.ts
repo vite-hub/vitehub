@@ -80,8 +80,8 @@ describe("media records on the fs driver", () => {
 
   it("keeps ViteHub's media namespace out of public writes, serving, and reference pathnames", async () => {
     await storage.media.put("cover.jpg", await photo(10, 10))
-    await expect(storage.put("_vitehub/media/records/cover.jpg.json", "{}")).rejects.toThrow("reserved ViteHub namespace")
-    await expect(storage.media.put("_vitehub/media/x.jpg", "x")).rejects.toThrow("reserved ViteHub namespace")
+    expect((await storage.put("_vitehub/media/records/cover.jpg.json", "{}"))[0]).toMatchObject({ code: "BLOB_RESERVED_PATH" })
+    expect((await storage.media.put("_vitehub/media/x.jpg", "x"))[0]).toMatchObject({ code: "BLOB_RESERVED_PATH" })
     expect((await storage.serve(request(), "_vitehub/media/records/cover.jpg.json")).status).toBe(404)
   })
 
@@ -167,8 +167,8 @@ describe("media records on the fs driver", () => {
     expect(ok(await storage.head("old/hero.jpg"))).toBeNull()
     expect(ok(await storage.media.get("old/hero.jpg"))).toBeNull()
     const derived = ok(await storage.list({ prefix: "_vitehub/derived/" }))
-    expect(derived.blobs).toHaveLength(0)
-    expect(ok(await storage.list({ prefix: "_vitehub/media/records/" })).blobs.map(object => object.pathname)).toEqual(["_vitehub/media/records/new/hero.jpg.json"])
+    expect(derived.items).toHaveLength(0)
+    expect(ok(await storage.list({ prefix: "_vitehub/media/records/" })).items.map(object => object.pathname)).toEqual(["_vitehub/media/records/new/hero.jpg.json"])
 
     await storage.media.put("other.jpg", await photo(10, 10))
     const [conflict] = await storage.media.move("other.jpg", "new/hero.jpg")
@@ -181,7 +181,7 @@ describe("media records on the fs driver", () => {
     ok(await storage.media.replaceCrop("gone.jpg", "wide", await photo(160, 90)))
     await (await storage.serve(request(), "gone.jpg", { variant: { crop: "wide", width: 64 } })).body?.cancel()
     ok(await storage.media.remove("gone.jpg"))
-    expect(ok(await storage.list({ prefix: "_vitehub/" })).blobs).toEqual([])
+    expect(ok(await storage.list({ prefix: "_vitehub/" })).items).toEqual([])
     expect(ok(await storage.media.put("again.jpg", await photo(100, 100), { dedupe: true })).pathname).toBe("again.jpg")
     expect(record.hash).toBeDefined()
   })
@@ -212,8 +212,8 @@ describe("media records on the fs driver", () => {
 
     expect(ok(await storage.media.removeFolder("albums/empty"))).toEqual({ removed: 0 })
     expect(ok(await storage.media.removeFolder("archive", { force: true }))).toEqual({ removed: 2 })
-    expect(ok(await storage.list({ prefix: "archive/" })).blobs).toEqual([])
-    expect(ok(await storage.list({ prefix: "_vitehub/media/records/archive/" })).blobs).toEqual([])
+    expect(ok(await storage.list({ prefix: "archive/" })).items).toEqual([])
+    expect(ok(await storage.list({ prefix: "_vitehub/media/records/archive/" })).items).toEqual([])
   })
 })
 

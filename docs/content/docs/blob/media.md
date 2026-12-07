@@ -152,7 +152,8 @@ Variants are cached under `_vitehub/derived/` like every [transformed object](/d
 In your own routes, pass the variant to `blob.serve()`:
 
 ```ts fragment
-import { blob, parseImageVariant } from 'vite-hub/blob'
+import { blob } from 'vite-hub/blob'
+import { parseImageVariant } from 'vite-hub/blob/media'
 
 const url = new URL(request.url)
 return blob.serve(request, pathname, {
@@ -209,7 +210,7 @@ export default defineConfig({
 ::
 
 - `sharp` fails the build when sharp is not installed.
-- `cloudflare-images` fails variant requests with `BLOB_R0034` when the binding is missing.
+- `cloudflare-images` fails variant requests with `BLOB_IMAGE_TRANSFORMER_MISSING` when the binding is missing.
 - `images: false` always serves originals.
 
 For another image service, pass `{ name, transform(input, operation) }` as `images` to `createBlobStorage()`. The operation has the region to cut, the output size, the format, and the quality.
@@ -268,11 +269,11 @@ Photon reads JPEG, PNG, WebP, and GIF. It turns JPEG images upright from their E
 | `fmt=jpeg` | JPEG at the requested quality. Use it for photos. |
 | `fmt=png` | PNG without loss. |
 | `fmt=webp` | WebP without loss. `q` does nothing, and a photo is often several times larger than its JPEG. |
-| `fmt=avif` | Photon cannot write AVIF. Explicit `photon` fails with `BLOB_R0036`; `auto` serves the original. |
+| `fmt=avif` | Photon cannot write AVIF. Explicit `photon` fails with `BLOB_IMAGE_INPUT_UNSUPPORTED`; `auto` serves the original. |
 
 `responsiveImage()` requests WebP unless you pass `format`, so pass `format: 'jpeg'` for photos.
 
-Photon decodes the full source first, at about 17 bytes of WebAssembly memory per pixel. A Worker has 128 MB in total, so Photon rejects a source over 10 MiB or 4 megapixels (such as 2400 × 1600) with `BLOB_R0036`. A 12-megapixel phone photo is too large: resize it before upload, or use the Cloudflare Images binding. A 4-megapixel JPEG takes about 0.2 seconds of CPU per variant, above the 10 ms Workers Free limit. Variants are cached after the first request.
+Photon decodes the full source first, at about 17 bytes of WebAssembly memory per pixel. A Worker has 128 MB in total, so Photon rejects a source over 10 MiB or 4 megapixels (such as 2400 × 1600) with `BLOB_IMAGE_INPUT_UNSUPPORTED`. A 12-megapixel phone photo is too large: resize it before upload, or use the Cloudflare Images binding. A 4-megapixel JPEG takes about 0.2 seconds of CPU per variant, above the 10 ms Workers Free limit. Variants are cached after the first request.
 
 Set `maxPixels` to change the pixel limit:
 
@@ -292,7 +293,7 @@ The Nitro plugin imports Photon with a dynamic `import()`, so the WebAssembly mo
 
 - On Cloudflare, Nitro writes `photon_rs_bg.wasm` as a separate module, so Workers compile it at upload. It adds about 1.5 MB to the Worker before compression. ViteHub turns on Nitro's `wasm.lazy` for Cloudflare, and Photon loads with or without it.
 - On Node, the `node` entry embeds the WebAssembly in JavaScript and compiles it on the first variant.
-- In `vite dev` with Cloudflare emulation, workerd blocks WebAssembly compiled at runtime, so variants fail with `BLOB_R0034`. Use a Node host in development, or run the built Worker with `wrangler dev`.
+- In `vite dev` with Cloudflare emulation, workerd blocks WebAssembly compiled at runtime, so variants fail with `BLOB_IMAGE_TRANSFORMER_MISSING`. Use a Node host in development, or run the built Worker with `wrangler dev`.
 
 On Cloudflare Workers, `auto` selects Photon for served variants when `@cf-wasm/photon` is installed and neither the Images binding nor sharp is available. If Photon rejects the image or requested format (for example, AVIF or a photo over the pixel limit), `auto` serves the original without caching a variant. `auto` does not use Photon for upload color analysis, and on Node it never selects Photon. Set `transformer: 'passthrough'` to always serve originals. An explicit `photon` reports unsupported images or formats and fails the build with `BLOB_B0007` when `@cf-wasm/photon` is not installed.
 
@@ -314,7 +315,8 @@ Replacements must be JPEG, PNG, WebP, or AVIF images. They crop from their cente
 `responsiveImage()` from `vite-hub/blob/media` turns a record into `<picture>` sources and `<img>` attributes. It works with any framework and in the browser.
 
 ```ts [server/api/posts/[slug].get.ts] fragment
-import { blob, responsiveImage } from 'vite-hub/blob'
+import { blob } from 'vite-hub/blob'
+import { responsiveImage } from 'vite-hub/blob/media'
 
 export default defineEventHandler(async (event) => {
   const post = await findPost(getRouterParam(event, 'slug')!)

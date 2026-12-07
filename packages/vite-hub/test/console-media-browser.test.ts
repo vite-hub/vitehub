@@ -39,11 +39,11 @@ it.each([
   { content: false, readOnly: true },
   { content: true, readOnly: false },
 ])("shows supported actions for %j", async ({ content, readOnly }) => {
-  const object = { pathname: "one.txt", uploadedAt: "2026-10-15T11:00:00Z", customMetadata: {}, httpMetadata: {}, size: 3 }
-  const listing = { folders: ["images"], hasMore: false, store: "default" }
+  const object = { pathname: "one.txt", uploadedAt: "2026-10-15T11:00:00Z", metadata: {}, size: 3 }
+  const listing = { cursor: null, folders: ["images"], hasMore: false, store: "default" }
   mocks.request.mockResolvedValue(content
     ? { ...listing, access: { manage: true, read: true, write: true }, folder: "", items: [consoleBlobMediaFile(object)], served: null }
-    : { ...listing, blobs: [object], stores: ["default"] })
+    : { ...listing, items: [object], stores: ["default"] })
   const client = content ? createConsoleMediaClient("/media", "content") : createConsoleBlobMediaClient("/blob", { readOnly, store: "default" })
   const app = createApp(ConsoleMediaBrowser, { client, mode: "page", selected: ["one.txt"] })
   for (const name of ["UAlert", "UIcon", "UPopover", "UTooltip"]) app.component(name, slot)
@@ -67,8 +67,8 @@ it.each([
 })
 
 it("shows the grid as a list of controls and exposes the picked file", async () => {
-  const object = { pathname: "one.png", uploadedAt: "2026-10-15T11:00:00Z", customMetadata: {}, httpMetadata: { contentType: "image/png" }, size: 3 }
-  mocks.request.mockResolvedValue({ blobs: [object], folders: [], hasMore: false, store: "default", stores: ["default"] })
+  const object = { pathname: "one.png", uploadedAt: "2026-10-15T11:00:00Z", metadata: {}, size: 3 }
+  mocks.request.mockResolvedValue({ cursor: null, items: [object], folders: [], store: "default", stores: ["default"] })
   const client = createConsoleBlobMediaClient("/blob", { readOnly: true, store: "default" })
   const app = createApp(ConsoleMediaBrowser, { client, defaultView: "grid", mode: "picker", selected: ["one.png"] })
   for (const name of ["UAlert", "UIcon", "UPopover", "UTooltip"]) app.component(name, slot)

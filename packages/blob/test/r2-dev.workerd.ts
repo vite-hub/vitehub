@@ -12,7 +12,7 @@ it("reports the missing R2 binding instead of trying to write to the Worker file
   const [error] = await blob.put("review/hello.txt", "hello")
 
   expect(error).toMatchObject({
-    cause: { code: "BLOB_R0001", message: expect.stringContaining('R2 binding "TASK_ASSETS" not found') },
+    cause: { code: "BLOB_R2_BINDING_MISSING", message: expect.stringContaining('R2 binding "TASK_ASSETS" not found') },
     code: "BLOB_OPERATION_FAILED",
   })
 })

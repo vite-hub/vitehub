@@ -160,11 +160,11 @@ function scopedBlobListPrefix(prefix: unknown, scope: string | undefined): strin
 
 function scopedBlobList(result: unknown, scope: string | undefined): unknown {
   if (scope === undefined || typeof result !== "object" || result === null) return result
-  const list = result as { blobs?: unknown, folders?: unknown }
+  const list = result as { folders?: unknown, items?: unknown }
   return {
     ...list,
-    ...(Array.isArray(list.blobs)
-      ? { blobs: list.blobs.filter((object: { pathname?: unknown }) => typeof object?.pathname === "string" && inBlobScope(object.pathname, scope)) }
+    ...(Array.isArray(list.items)
+      ? { items: list.items.filter((object: { pathname?: unknown }) => typeof object?.pathname === "string" && inBlobScope(object.pathname, scope)) }
       : {}),
     ...(Array.isArray(list.folders)
       ? { folders: list.folders.filter((folder: unknown) => typeof folder === "string" && inBlobScope(folder, scope)) }
