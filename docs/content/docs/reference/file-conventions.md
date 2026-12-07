@@ -24,7 +24,7 @@ A file in the directory convention also turns its feature on, so the app needs n
 | Database | `server/databases/<name>.ts`, or `server/databases/<name>/index.ts` when the Database has other files. `default` is the default database | `src/database.ts` for the default database, or `<path>.database.ts` for a named database | The normalized relative path. `src/database.ts` cannot be mixed with named databases. Nuxt layer Definitions with the same name merge their tables. |
 | Queue | `server/queues/<path>.ts` | `<path>.queue.ts` | Normalized relative path. A leading `src/` is removed from suffix identities. |
 | Realtime | `server/realtime/<path>.ts` | None | Normalized relative path. |
-| Workflow | `server/workflows/<path>.ts`, or a folder with `index.ts` or numbered step files | `<path>.workflow.ts` | Relative file or folder path. Agent Definitions use their Agent name by default. `agentWorkflow(...)` overrides it, and `runtime: false` opts out. |
+| Workflow | `server/workflows/<path>.ts`, or a folder with `index.ts` | `<path>.workflow.ts` | Relative file or folder path. Agent Definitions use their Agent name by default. `agentWorkflow(...)` overrides it, and `runtime: false` opts out. |
 | Schedule | `server/schedules/<path>.ts` | `<path>.schedule.ts` | Relative path. |
 | Source | `server/sources/<path>.ts` | None | Relative path, so `server/sources/docs.ts` is `useSource('docs')`. The file default-exports a Source, such as `glob()` or `github()`. Source is always on, so the file needs no key. |
 | Task | `server/tasks/<path>.ts` | None | Nitro task name: the relative path with `/` changed to `:`, so `server/tasks/db/seed.ts` is `db:seed`. An `index` file uses its folder name. Only `vitehub()` on a Vite + Nitro host registers these files. |
@@ -53,7 +53,7 @@ A `<path>.sandbox-task.ts` file still default-exports `defineSandboxTask(...)`.
 import { defineQueue } from 'vite-hub/queue'
 
 export default defineQueue<{ email: string }>({
-  handler: async ({ payload }) => {
+  run: async ({ payload }) => {
     await sendWelcomeEmail(payload.email)
   },
 })
@@ -65,10 +65,10 @@ A define function takes one object with `handler` and the options. The file defa
 
 | Definition | Form |
 | --- | --- |
-| Queue | `defineQueue({ handler, concurrency })` |
+| Queue | `defineQueue({ run, concurrency })` |
 | Schedule | `defineSchedule({ cron, handler, manual, timeZone })` |
 | Sandbox Task | `defineSandboxTask({ handler, timeout, env, transfer, project })` |
-| Workflow | `defineWorkflow({ handler, native, rootStep })` |
+| Workflow | `defineWorkflow({ schema, concurrency, run(event, step) })` |
 | Content | `export default defineContent({ ... })` |
 | Database | `export default defineDatabase({ schema })` in `server/databases/<name>.ts` |
 

@@ -106,7 +106,7 @@ describe("apps.move", () => {
 
   it("takes the app out of the member app lists of the old team, and moving it back gives no access again", async () => {
     const { app, other, rows, run } = await setup()
-    const listOf = async () => (await rows("select project_ids from console_member_apps where user_id = 'u-bob'"))[0]?.project_ids
+    const listOf = async () => (await rows("select project_ids from console_member_apps where member_id = 'm4'"))[0]?.project_ids
     const bobApps = async () => ((await run("apps.list", {}, "u-bob")) as { apps: { id: string }[] }).apps.map(found => found.id)
     await run("members.update", { id: "m4", projectIds: [app.id, other.id] })
     await run("apps.move", { confirm: true, id: app.id, to: "t-new" })

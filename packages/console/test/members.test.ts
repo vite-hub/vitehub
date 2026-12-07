@@ -4,7 +4,6 @@ import { resolve } from "node:path"
 import { createClient } from "@libsql/client"
 import { betterAuth } from "better-auth"
 import { drizzleAdapter } from "better-auth/adapters/drizzle"
-import { organization as organizationPlugin } from "better-auth/plugins"
 import { and, eq } from "drizzle-orm"
 import { drizzle } from "drizzle-orm/libsql"
 import { migrate } from "drizzle-orm/libsql/migrator"
@@ -14,7 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { consoleOperations } from "@vite-hub/internal/console-operations"
 
 import { ConsoleOperationProblem, runConsoleOperation } from "../server/console-operations/index.ts"
-import { applyInvitationAppsOnAccept } from "../src/invitation-apps.ts"
+import { consoleOrganization } from "../src/invitation-apps.ts"
 import { keepInvitationEmailPrivate } from "../src/invitation-privacy.ts"
 import { consoleMemberApps } from "../src/member-apps.ts"
 import { createConsoleProjectStore } from "../src/projects.ts"
@@ -71,7 +70,7 @@ afterEach(() => {
 
 function browserAs(person: Person) {
   const secret = "console-invitation-test-secret-1234567890"
-  const auth = betterAuth({ baseURL: origin, secret, logger: { disabled: true }, database: drizzleAdapter(db(), { provider: "sqlite", schema: authSqliteSchema }), plugins: [organizationPlugin(), keepInvitationEmailPrivate(), applyInvitationAppsOnAccept({ database: db })] })
+  const auth = betterAuth({ baseURL: origin, secret, logger: { disabled: true }, database: drizzleAdapter(db(), { provider: "sqlite", schema: authSqliteSchema }), plugins: [consoleOrganization({ database: db }), keepInvitationEmailPrivate()] })
   return async (path: string, body: Record<string, unknown>) => {
     const session = await (await auth.$context).internalAdapter.createSession(person)
     const signature = createHmac("sha256", secret).update(session.token).digest("base64")
@@ -254,7 +253,7 @@ describe("the member and invitation operations", () => {
       const [stored] = await db().select().from(invitation).where(eq(invitation.email, "invitee@example.com"))
       if (!stored) throw new Error("Missing GitHub invitation")
       const secret = "console-invitation-test-secret-1234567890"
-      const auth = betterAuth({ baseURL: origin, secret, logger: { disabled: true }, database: drizzleAdapter(db(), { provider: "sqlite", schema: authSqliteSchema }), plugins: [organizationPlugin(), keepInvitationEmailPrivate()] })
+      const auth = betterAuth({ baseURL: origin, secret, logger: { disabled: true }, database: drizzleAdapter(db(), { provider: "sqlite", schema: authSqliteSchema }), plugins: [consoleOrganization({ database: db }), keepInvitationEmailPrivate()] })
       const session = await (await auth.$context).internalAdapter.createSession("owner")
       const signature = createHmac("sha256", secret).update(session.token).digest("base64")
       const headers = { cookie: `__Secure-better-auth.session_token=${encodeURIComponent(`${session.token}.${signature}`)}` }
@@ -338,7 +337,8 @@ describe("the member and invitation operations", () => {
       const shop = (await store.create({ createdBy: "owner", label: "Shop", url: "https://shop.example.com" }))!
       return { docs: docs.id, shop: shop.id }
     }
-    const appRows = (userId: string) => db().select({ projectIds: consoleMemberApps.projectIds }).from(consoleMemberApps).where(and(eq(consoleMemberApps.teamId, "t1"), eq(consoleMemberApps.userId, userId)))
+    const appRows = (userId: string) => db().select({ projectIds: consoleMemberApps.projectIds }).from(consoleMemberApps)
+      .innerJoin(member, eq(consoleMemberApps.memberId, member.id)).where(and(eq(member.organizationId, "t1"), eq(member.userId, userId)))
     const create = async (input: Record<string, unknown>, person: Person = "admin") => (await run("invitations.create", { email: "invitee@example.com", ...input }, person) as { created: boolean, invitation: { id: string, projectIds: string[] | null } })
 
     it("limits the person to the apps of the invitation when they accept through the operation", async () => {
@@ -362,13 +362,11 @@ describe("the member and invitation operations", () => {
       expect(await appRows("invitee")).toEqual([{ projectIds: [docs] }])
     })
 
-    it("clears a stale list when the person accepts an invitation without one, on both paths", async () => {
-      const { docs } = await apps()
+    it("creates no policy row for an invitation without a list, on either path", async () => {
       for (const [person, accept] of [
         ["invitee", (id: string) => run("invitations.accept", { id }, "invitee")],
         ["second", async (id: string) => expect((await browserAs("second")("accept-invitation", { invitationId: id })).status).toBe(200)],
       ] as const) {
-        await db().insert(consoleMemberApps).values({ projectIds: [docs], teamId: "t1", userId: person })
         const { invitation: created } = await create({ email: `${person}@example.com` })
         expect(created.projectIds).toBeNull()
         await accept(created.id)
@@ -376,14 +374,32 @@ describe("the member and invitation operations", () => {
       }
     })
 
-    it("does not change the list of a member who calls the endpoint with an invitation for someone else", async () => {
+    it("refuses the wrong recipient and an existing member without changing app access", async () => {
       const { docs } = await apps()
-      await db().insert(consoleMemberApps).values({ projectIds: [docs], teamId: "t1", userId: "member" })
+      await db().insert(consoleMemberApps).values({ projectIds: [docs], memberId: "m-member" })
       const { invitation: created } = await create({ email: "second@example.com" })
-      expect((await browserAs("member")("accept-invitation", { invitationId: created.id })).status).not.toBe(200)
+      const accept = browserAs("member")
+      expect((await accept("accept-invitation", { invitationId: created.id })).status).toBe(403)
       const own = await invite("member@example.com")
-      await browserAs("member")("accept-invitation", { invitationId: own })
+      expect((await accept("accept-invitation", { invitationId: own })).status).toBe(409)
+      expect(await refusal(run("invitations.accept", { id: own }, "member"))).toMatchObject({ status: 409, code: "CONSOLE_INVITATION_MEMBER" })
+      expect(await db().select({ id: member.id }).from(member).where(and(eq(member.userId, "member"), eq(member.organizationId, "t1")))).toEqual([{ id: "m-member" }])
+      expect(await db().select({ status: invitation.status }).from(invitation).where(eq(invitation.id, own))).toEqual([{ status: "pending" }])
       expect(await appRows("member")).toEqual([{ projectIds: [docs] }])
+    })
+
+    it("accepts only one of two invitations when the browser and account operation race", async () => {
+      const { docs } = await apps()
+      stubGitHub({ octocat: 583231 })
+      const { invitation: restricted } = await create({ projectIds: [docs] })
+      const { invitation: unrestricted } = await run("invitations.create", { github: "octocat" }, "admin") as { invitation: { id: string } }
+      const [browser, operation] = await Promise.all([
+        browserAs("invitee")("accept-invitation", { invitationId: restricted.id }),
+        refusal(run("invitations.accept", { id: unrestricted.id }, "invitee")),
+      ])
+      expect([browser.status, operation?.status ?? 200].sort()).toEqual([200, 409])
+      expect(await db().select({ id: member.id }).from(member).where(and(eq(member.userId, "invitee"), eq(member.organizationId, "t1")))).toHaveLength(1)
+      expect(await appRows("invitee")).toEqual(browser.ok ? [{ projectIds: [docs] }] : [])
     })
 
     it("refuses a list for a role other than member, and an app of another team", async () => {

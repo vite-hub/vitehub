@@ -38,7 +38,7 @@ You can also set the list in the invitation, with `projectIds` in `invite_member
 vitehub invitations create --email ada@example.com --project-ids <docs-app-id>
 ```
 
-The person gets the list when they accept, through `accept_invitation` or the `/invite/<id>` page. An invitation without `projectIds` gives every app, and it removes a list that the person had in the team before.
+The person gets the list when they accept, through `accept_invitation` or the `/invite/<id>` page. An invitation without `projectIds` gives every app to a new member. A person who is already a member cannot accept another invitation to the same team.
 
 - An empty list gives no app. `projectIds: null`, or `--project-ids null`, gives every app again.
 - An app that the team links later is not in the list. Add it to give the member access.
@@ -48,6 +48,8 @@ The person gets the list when they accept, through `accept_invitation` or the `/
 - `list_members` shows the list of each member in `projectIds`, `null` for every app.
 
 The app list sets which apps a member reaches. What the member can do in an app stays with the app's [`console.authorize`](/docs/console/access).
+
+Removing an app from the list stops the Console from issuing new [Site access tokens](/docs/console/site-access) for that app. The app can still accept an existing Site access cookie until it expires, up to 12 hours after the Console signed the token.
 
 ## Permission rules
 

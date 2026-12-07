@@ -1,14 +1,11 @@
-import { parseDuration } from "@vite-hub/runtime"
+import { defaultRetries, normalizeRetries, retryDelayMs } from "@vite-hub/runtime/grammar"
 
 import type { QueueRetries } from "../types.ts"
 
-export const defaultQueueRetries = {
-  backoff: "exponential",
-  delay: "10 seconds",
-  limit: 3,
-} as const satisfies Required<Omit<QueueRetries, "maxDelay">>
+export const defaultQueueRetries = defaultRetries
 
 const cloudflareMaxRetryDelayMs = 12 * 60 * 60 * 1000
+const maxQueueRetryLimit = 100
 
 export interface QueueRetryPolicy {
   /** Milliseconds before the next delivery after `attempts` failed deliveries, from 1. */
@@ -20,28 +17,23 @@ export interface QueueRetryPolicy {
 }
 
 export function queueRetryPolicy(retries: QueueRetries | undefined): QueueRetryPolicy {
-  const backoff = retries?.backoff ?? defaultQueueRetries.backoff
-  const first = parseDuration(retries?.delay ?? defaultQueueRetries.delay, "retries.delay")
-  const max = Math.min(retries?.maxDelay === undefined ? cloudflareMaxRetryDelayMs : parseDuration(retries.maxDelay, "retries.maxDelay"), cloudflareMaxRetryDelayMs)
+  const resolved = normalizeRetries(retries)
+  const max = Math.min(resolved.maxDelayMs ?? cloudflareMaxRetryDelayMs, cloudflareMaxRetryDelayMs)
   const maxSeconds = Math.floor(max / 1000)
-  const delayMs = (attempts: number) => Math.min(backoff === "exponential" ? first * 2 ** Math.max(0, attempts - 1) : first, max)
+  const delayMs = (attempts: number) => Math.min(retryDelayMs(resolved, Math.max(1, attempts)), max)
   return {
     delayMs,
     delaySeconds: attempts => Math.min(Math.ceil(delayMs(attempts) / 1000), maxSeconds),
-    limit: retries?.limit ?? defaultQueueRetries.limit,
+    limit: resolved.limit,
   }
 }
 
-/** Returns why `retries` is invalid, or `undefined`. */
-export function invalidQueueRetries(retries: unknown): string | undefined {
-  if (typeof retries !== "object" || retries === null || Array.isArray(retries)) return "`retries` must be an object such as `{ limit: 5, delay: \"30s\" }`."
-  const unknownKey = Object.keys(retries).find(key => key !== "backoff" && key !== "delay" && key !== "limit" && key !== "maxDelay")
-  if (unknownKey) return `\`retries\` does not support the "${unknownKey}" option.`
-  // SAFETY: `retries` is an object with no other keys, and each value is checked below.
-  const { backoff, delay, limit, maxDelay } = retries as QueueRetries
-  if (limit !== undefined && !(Number.isInteger(limit) && limit >= 0 && limit <= 100)) return "`retries.limit` must be a whole number from 0 to 100."
-  if (backoff !== undefined && backoff !== "constant" && backoff !== "exponential") return "`retries.backoff` must be \"constant\" or \"exponential\"."
-  if (delay !== undefined) parseDuration(delay, "retries.delay")
-  if (maxDelay !== undefined) parseDuration(maxDelay, "retries.maxDelay")
+/**
+ * Checks `retries` of a Queue Definition. A value that is not valid `Retries` throws `RUNTIME_RETRIES_INVALID` or
+ * `RUNTIME_DURATION_INVALID`. Returns why the value is invalid for a Queue, or `undefined`.
+ */
+export function invalidQueueRetries(retries: QueueRetries): string | undefined {
+  const { limit } = normalizeRetries(retries)
+  if (limit > maxQueueRetryLimit) return `\`retries.limit\` must be a whole number from 0 to ${maxQueueRetryLimit}.`
   return undefined
 }

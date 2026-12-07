@@ -13,7 +13,7 @@ const runtimeRoot = resolve(packageRoot, "../runtime")
 const fixtureRoot = join(packageRoot, "fixtures", "published-types")
 const tsc = resolve(packageRoot, "../../node_modules/typescript/bin/tsc")
 
-it("publishes Workflow error types for the shared ViteHubError contract", async () => {
+it("publishes the Workflow error types and the WorkflowRegistry types of useWorkflow()", async () => {
   const root = await mkdtemp(join(tmpdir(), "vitehub-workflow-types-"))
 
   try {
@@ -34,7 +34,7 @@ it("publishes Workflow error types for the shared ViteHubError contract", async 
   finally {
     await rm(root, { force: true, recursive: true })
   }
-})
+}, 60_000)
 
 it("keeps Effect internals out of published Workflow artifacts", async () => {
   const dist = resolve(packageRoot, "dist")

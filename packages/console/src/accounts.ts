@@ -65,7 +65,7 @@ export async function readConsoleAccount(
     db.select({ id: organization.id, name: organization.name, slug: organization.slug, role: member.role, owner: sql<string | null>`(${ownerName})`, projectIds: consoleMemberApps.projectIds })
       .from(member)
       .innerJoin(organization, eq(organization.id, member.organizationId))
-      .leftJoin(consoleMemberApps, and(eq(consoleMemberApps.teamId, member.organizationId), eq(consoleMemberApps.userId, member.userId)))
+      .leftJoin(consoleMemberApps, eq(consoleMemberApps.memberId, member.id))
       .where(eq(member.userId, user.id))
       .orderBy(asc(member.createdAt), asc(organization.id)),
     sessionTeam ? listConsoleProjects(db, sessionTeam) : [],

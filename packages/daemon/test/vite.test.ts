@@ -1,15 +1,17 @@
 import { existsSync, readFileSync } from "node:fs"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { join, resolve } from "node:path"
 
-import { createNitro, prepare, prerender } from "nitro/builder"
+import { Miniflare } from "miniflare"
+import { build, copyPublicAssets, createNitro, prepare, prerender } from "nitro/builder"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { vercelDaemonEntries } from "../src/vercel.ts"
 import { discoverDaemons, hubDaemon, readDaemonOptions } from "../src/vite.ts"
 
 import type { ViteHubCliContext } from "@vite-hub/internal/cli"
+import type { NitroConfig } from "nitro/types"
 import type { ConfigEnv, UserConfig } from "vite"
 
 let root: string
@@ -49,6 +51,34 @@ describe("discovery", () => {
     expect(() => readDaemonOptions("const size = \"1GB\"\nexport default defineDaemon({ memory: size, run() {} })", "reader.ts")).toThrow(expect.objectContaining({ code: "DAEMON_DEFINITION_INVALID" }))
     expect(() => readDaemonOptions("export default defineDaemon({ memory: \"lots\", run() {} })", "reader.ts")).toThrow(expect.objectContaining({ code: "DAEMON_DEFINITION_INVALID" }))
   })
+
+  it("reads the instances literal, 0 included", () => {
+    expect(readDaemonOptions("export default defineDaemon({ instances: 0, run() {} })", "reader.ts")).toEqual({ instances: 0 })
+    expect(readDaemonOptions("export default defineDaemon({ instances: 1, run() {} })", "reader.ts")).toEqual({ instances: 1 })
+    expect(readDaemonOptions("export default defineDaemon({ run() {} })", "reader.ts")).toEqual({})
+    expect(() => readDaemonOptions("const count = 0\nexport default defineDaemon({ instances: count, run() {} })", "reader.ts")).toThrow(expect.objectContaining({ code: "DAEMON_DEFINITION_INVALID" }))
+    expect(() => readDaemonOptions("export default defineDaemon({ instances: 2, run() {} })", "reader.ts")).toThrow(expect.objectContaining({ code: "DAEMON_DEFINITION_INVALID" }))
+  })
+
+  it.each([
+    `import { defineDaemon as daemon } from "vite-hub/daemon"; export default daemon({ instances: 0, run() {} })`,
+    `import * as daemon from "@vite-hub/daemon"; export default daemon.defineDaemon({ instances: 0, run() {} })`,
+    "export default defineDaemon({ ...shared, instances: 0, run() {} })",
+    "export default defineDaemon({ instances: 1, ...{ instances: 0 }, run() {} })",
+    "export default { instances: 0, run() {} }",
+  ])("reads the final count from %s", (source) => {
+    expect(readDaemonOptions(source, "reader.ts")).toEqual({ instances: 0 })
+  })
+
+  it.each([
+    "export default defineDaemon({ ...shared, run() {} })",
+    "export default defineDaemon({ instances: 0, ...shared, run() {} })",
+    "export default defineDaemon({ instances: 0, [key]: 1, run() {} })",
+    "export default defineDaemon(shared)",
+    "export default shared",
+  ])("rejects an unread count in %s", (source) => {
+    expect(() => readDaemonOptions(source, "reader.ts")).toThrow(expect.objectContaining({ code: "DAEMON_DEFINITION_INVALID" }))
+  })
 })
 
 describe("hubDaemon", () => {
@@ -76,7 +106,7 @@ describe("hubDaemon", () => {
     finally {
       await nitro.close()
     }
-  })
+  }, 60_000)
 
   it("adds a Nitro plugin that starts the Daemons with the Database store and Leases", async () => {
     await file("server/daemons/reader.ts", "export default defineDaemon({ memory: \"512MB\", run() {} })\n")
@@ -111,7 +141,6 @@ describe("hubDaemon", () => {
   it.each([
     ["netlify", "DAEMON_HOST_UNSUPPORTED"],
     ["deno-server", "DAEMON_HOST_UNSUPPORTED"],
-    ["cloudflare-module", "DAEMON_HOST_NOT_YET"],
   ])("fails the %s build with %s", async (preset, code) => {
     await file("server/daemons/reader.ts")
     await expect(configure({ root, nitro: { preset } } as UserConfig)).rejects.toMatchObject({ code })
@@ -122,6 +151,92 @@ describe("hubDaemon", () => {
     await expect(configure({ root, nitro: { preset: "node-server" } } as UserConfig)).resolves.toBeDefined()
     await expect(configure({ root, nitro: { preset: "vercel" } } as UserConfig, "serve")).resolves.toBeDefined()
   })
+
+  it("adds the ViteHubDaemon Durable Object to the Cloudflare build", async () => {
+    await file("server/daemons/reader.ts")
+    const config: UserConfig & { nitro?: { preset?: string, plugins?: string[], cloudflare?: unknown, modules?: unknown[] } } = {
+      root,
+      nitro: { preset: "cloudflare-module", cloudflare: { wrangler: { durable_objects: { bindings: [{ name: "ROOM", class_name: "Room" }] }, migrations: [{ tag: "v1", new_sqlite_classes: ["Room"] }] } } },
+    }
+    await configure(config)
+    await configure(config)
+    expect(config.nitro?.cloudflare).toEqual({
+      wrangler: {
+        durable_objects: { bindings: [{ name: "ROOM", class_name: "Room" }] },
+        migrations: [{ tag: "v1", new_sqlite_classes: ["Room"] }],
+      },
+    })
+    expect(config.nitro?.modules).toHaveLength(1)
+    expect(readFileSync(join(root, ".vitehub/nitro/daemon/plugin.mjs"), "utf8")).toContain("startCloudflareDaemons({ daemons: { \"reader\": daemon0 } })")
+    expect(readFileSync(join(root, ".vitehub/nitro/daemon/object.mjs"), "utf8")).toContain("export const ViteHubDaemon = createDaemonObjectClass(DurableObject, { daemons: { \"reader\": daemon0 } })")
+  })
+
+  it("builds a Worker that runs the Daemon in the ViteHubDaemon Durable Object", async () => {
+    const appMigration = { tag: "v1", new_sqlite_classes: ["Room"] }
+    const stagingMigration = { tag: "staging-v1", new_sqlite_classes: ["StagingRoom"] }
+    const daemonMigration = { tag: "vitehub-daemon-v1", new_sqlite_classes: ["ViteHubDaemon"] }
+    const daemonBinding = { name: "VITEHUB_DAEMON", class_name: "ViteHubDaemon" }
+    const stagingRoom = { name: "ROOM", class_name: "StagingRoom", script_name: "rooms" }
+    await file("wrangler.json", JSON.stringify({
+      migrations: [appMigration],
+      env: {
+        staging: { migrations: [stagingMigration], durable_objects: { bindings: [stagingRoom] } },
+        preview: { vars: { STAGE: "preview" } },
+      },
+    }))
+    await file("server/daemons/reader.ts", "export default { async run({ signal, state }) { await state.set({ cursor: 1 }); await new Promise(resolve => signal.addEventListener(\"abort\", resolve)) } }\n")
+    await file("route.mjs", `import { getDaemon } from ${JSON.stringify(resolve(import.meta.dirname, "../src/runtime.ts"))}\nexport default async () => Response.json(await getDaemon("reader"))`)
+    const config: UserConfig & { nitro?: NitroConfig } = { root, nitro: { preset: "cloudflare-module" } }
+    await configure(config, "build", { imports: { cloudflare: resolve(import.meta.dirname, "../src/cloudflare.ts") } })
+    const nitro = await createNitro({
+      ...config.nitro,
+      rootDir: root,
+      logLevel: 0,
+      compatibilityDate: "2026-07-30",
+      handlers: [{ route: "/daemon", handler: join(root, "route.mjs") }],
+    })
+    try {
+      await prepare(nitro)
+      await copyPublicAssets(nitro)
+      await build(nitro)
+    }
+    finally {
+      await nitro.close()
+    }
+    const server = join(root, ".output/server")
+    const wrangler = JSON.parse(await readFile(join(server, "wrangler.json"), "utf8"))
+    expect(wrangler.durable_objects.bindings).toContainEqual(daemonBinding)
+    expect(wrangler.migrations).toEqual([appMigration, daemonMigration])
+    const staging = wrangler.env.staging
+    expect(staging.durable_objects.bindings).toEqual([stagingRoom, daemonBinding])
+    expect(staging.migrations).toEqual([stagingMigration, daemonMigration])
+    expect(wrangler.env.preview.durable_objects.bindings).toEqual([daemonBinding])
+    expect(wrangler.env.preview.migrations ?? wrangler.migrations).toEqual([appMigration, daemonMigration])
+    expect(await readFile(join(server, "index.mjs"), "utf8")).toContain("export { ViteHubDaemon } from \"./daemon-cloudflare-object.mjs\"")
+
+    const worker = new Miniflare({
+      compatibilityDate: "2026-07-30",
+      compatibilityFlags: ["nodejs_compat"],
+      durableObjects: Object.fromEntries(staging.durable_objects.bindings.filter(({ script_name }: { script_name?: string }) => !script_name).map(({ name, class_name }: { name: string, class_name: string }) => [name, {
+        className: class_name,
+        useSQLite: staging.migrations.some(({ new_sqlite_classes }: { new_sqlite_classes?: string[] }) => new_sqlite_classes?.includes(class_name)),
+      }])),
+      modules: true,
+      modulesRoot: server,
+      scriptPath: join(server, "index.mjs"),
+    })
+    try {
+      let daemon: Record<string, unknown> = {}
+      for (let tries = 0; tries < 100 && daemon.status !== "running"; tries++) {
+        daemon = await (await worker.dispatchFetch("http://app/daemon")).json() as Record<string, unknown>
+        await new Promise(resolve => setTimeout(resolve, 100))
+      }
+      expect(daemon).toMatchObject({ name: "reader", status: "running", state: { cursor: 1 }, gracefulStop: false, server: { role: "holder" } })
+    }
+    finally {
+      await worker.dispose()
+    }
+  }, 120_000)
 })
 
 describe("Vercel", () => {
@@ -147,6 +262,33 @@ describe("Vercel", () => {
     })
     expect(() => vercelDaemonEntries([{ name: "big", memory: "16GB" }], "iad1")).toThrow(expect.objectContaining({ code: "DAEMON_DEFINITION_INVALID" }))
     expect(() => vercelDaemonEntries([{ name: "a/b" }, { name: "a-b" }], "iad1")).toThrow(expect.objectContaining({ code: "DAEMON_DEFINITION_INVALID" }))
+  })
+
+  it("writes the declared instances to vercel.json, 0 included, and keeps 1 as the default", async () => {
+    expect(vercelDaemonEntries([{ name: "idle", instances: 0 }, { name: "one", instances: 1 }, { name: "plain" }], "fra1")).toMatchObject({
+      idle: { instances: { fra1: 0 } },
+      one: { instances: { fra1: 1 } },
+      plain: { instances: { fra1: 1 } },
+    })
+
+    await file("server/daemons/idle.ts", `import { defineDaemon as daemon } from "vite-hub/daemon"; export default daemon({ instances: 0, run() {} })`)
+    await file("server/daemons/plain.ts")
+    const options = { database: true }
+    const plugin = await configure({ root, nitro: vercel } as UserConfig, "serve", options)
+    await prepareFiles(plugin)
+    const written: { daemons: Record<string, { instances: Record<string, number> }> } = JSON.parse(await readFile(join(root, "vercel.json"), "utf8"))
+    expect(written.daemons.idle?.instances).toEqual({ iad1: 0 })
+    expect(written.daemons.plain?.instances).toEqual({ iad1: 1 })
+    await expect(configure({ root, nitro: vercel } as UserConfig, "build", options)).resolves.toBeDefined()
+  })
+
+  it("rejects an unread count when preparing or checking Vercel files", async () => {
+    await file("server/daemons/reader.ts", "const shared = { instances: 1 }; export default defineDaemon({ instances: 0, ...shared, run() {} })")
+    const options = { database: true }
+    const plugin = await configure({ root, nitro: vercel } as UserConfig, "serve", options)
+    await expect(prepareFiles(plugin)).rejects.toMatchObject({ code: "DAEMON_DEFINITION_INVALID" })
+    await expect(configure({ root, nitro: vercel } as UserConfig, "build", options)).rejects.toMatchObject({ code: "DAEMON_DEFINITION_INVALID" })
+    await expect(configure({ root, nitro: { preset: "node-server" } } as UserConfig)).resolves.toBeDefined()
   })
 
   it("fails the build without a Database", async () => {
@@ -178,9 +320,13 @@ describe("Vercel", () => {
     expect(existsSync(join(root, "Dockerfile.vitehub"))).toBe(false)
   })
 
-  it("rejects the Bun runtime Nitro resolves before building the bundle", async () => {
+  it.each([
+    { name: "the Node.js 26 runtime Nitro resolves from a broad engines.node range", runtime: "nodejs26.x", engines: { node: ">=24.15" }, vercelJson: {} },
+    { name: "the Bun runtime Nitro resolves from vercel.json", runtime: "bun1.x", vercelJson: { bunVersion: "1.x" } },
+  ])("rejects $name before building the bundle and says how to pin Node.js 24", async ({ runtime, engines, vercelJson }) => {
     await file("server/daemons/reader.ts")
-    await file("vercel.json", JSON.stringify({ bunVersion: "1.x" }))
+    await file("package.json", JSON.stringify({ engines }))
+    await file("vercel.json", JSON.stringify(vercelJson))
     const options = { database: true }
     await prepareFiles(await configure({ root, nitro: vercel } as UserConfig, "serve", options))
     const config = { root, nitro: { ...vercel, rootDir: root } }
@@ -188,7 +334,11 @@ describe("Vercel", () => {
     const nitro = await createNitro(config.nitro)
     try {
       await nitro.hooks.callHook("build:before", nitro)
-      await expect(nitro.hooks.callHook("build:config", nitro, { builder: "vite", rollup: {} })).rejects.toMatchObject({ why: expect.stringContaining("bun1.x") })
+      await expect(nitro.hooks.callHook("build:config", nitro, { builder: "vite", rollup: {} })).rejects.toMatchObject({
+        code: "DAEMON_VERCEL_RUNTIME_UNSUPPORTED",
+        fix: expect.stringMatching(/Set `engines\.node` to `24\.x`.*If `engines\.node` is not set, select Node\.js 24\.x/),
+        why: expect.stringContaining(runtime),
+      })
     }
     finally {
       await nitro.close()

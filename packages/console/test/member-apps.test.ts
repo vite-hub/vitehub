@@ -1,8 +1,13 @@
+import { createHmac } from "node:crypto"
 import { fileURLToPath } from "node:url"
 
 import { createClient } from "@libsql/client"
+import { betterAuth } from "better-auth"
+import { drizzleAdapter } from "better-auth/adapters/drizzle"
+import { organization } from "better-auth/plugins"
 import { drizzle } from "drizzle-orm/libsql"
 import { migrate } from "drizzle-orm/libsql/migrator"
+import { authSqliteSchema } from "vite-hub/auth/schema"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import type { ConsoleDatabase } from "../src/projects.ts"
@@ -90,7 +95,7 @@ describe("members.update with projectIds", () => {
   it("does not limit owners and admins, refuses a list for them, and drops the list when a member becomes admin", async () => {
     const { appIds, client, docs, restrict, rows, run, shop } = await setup()
     const all = [docs.id, shop.id].sort()
-    for (const user of ["u-ada", "u-cy"]) await client.execute({ sql: "insert into console_member_apps (team_id, user_id, project_ids) values ('t-old', ?, '[]')", args: [user] })
+    for (const memberId of ["m1", "m3"]) await client.execute({ sql: "insert into console_member_apps (member_id, project_ids) values (?, '[]')", args: [memberId] })
     expect(await appIds(run("apps.list", {}, "u-ada"))).toEqual(all)
     expect(await appIds(run("apps.list", {}, "u-cy"))).toEqual(all)
     await expect(run("account.whoami", {}, "u-cy")).resolves.toMatchObject({ projectIds: null })
@@ -98,7 +103,7 @@ describe("members.update with projectIds", () => {
     await expect(run("members.update", { id: "m2", projectIds: [docs.id], role: "admin" })).rejects.toMatchObject({ code: "CONSOLE_MEMBER_APPS_ROLE_INVALID", status: 400 })
     await restrict("m2", [docs.id])
     await expect(run("members.update", { id: "m2", role: "admin" })).resolves.toMatchObject({ member: { projectIds: null, role: "admin" } })
-    expect((await rows("select user_id from console_member_apps")).map(row => row.user_id)).not.toContain("u-bob")
+    expect(await rows("select member_id from console_member_apps where member_id = 'm2'")).toEqual([])
     await run("members.update", { id: "m2", role: "member" })
     expect(await appIds(run("apps.list", {}, "u-bob"))).toEqual(all)
     await expect(run("members.update", { id: "m3", projectIds: [shop.id], role: "member" })).resolves.toMatchObject({ member: { projectIds: [shop.id], role: "member" } })
@@ -168,6 +173,32 @@ describe("cleanup of member app lists", () => {
     const { docs, restrict, rows, run } = await setup()
     await restrict("m2", [docs.id])
     await run("teams.leave", { confirm: true }, "u-bob")
+    expect(await rows("select * from console_member_apps")).toEqual([])
+  })
+
+  it.each(["leave", "remove-member"] as const)("does not carry restrictions across browser %s and invitation acceptance", async (path) => {
+    const { appIds, database, docs, restrict, rows, run, shop } = await setup()
+    await restrict("m2", [])
+    expect(await appIds(run("apps.list", {}, "u-bob"))).toEqual([])
+
+    const auth = betterAuth({ baseURL: origin, secret, logger: { disabled: true }, database: drizzleAdapter(database, { provider: "sqlite", schema: authSqliteSchema }), plugins: [organization()] })
+    const context = await auth.$context
+    const post = async (endpoint: string, userId: string, body: Record<string, unknown>) => {
+      const { token } = await context.internalAdapter.createSession(userId)
+      const signature = createHmac("sha256", secret).update(token).digest("base64")
+      const cookie = `__Secure-better-auth.session_token=${encodeURIComponent(`${token}.${signature}`)}`
+      const response = await auth.handler(new Request(`${origin}/api/auth/organization/${endpoint}`, {
+        method: "POST", headers: { cookie, origin, "content-type": "application/json" }, body: JSON.stringify(body),
+      }))
+      const result: unknown = await response.json()
+      expect(response.status, JSON.stringify(result)).toBe(200)
+    }
+    if (path === "leave") await post(path, "u-bob", { organizationId: "t-old" })
+    else await post(path, "u-ada", { organizationId: "t-old", memberIdOrEmail: "m2" })
+    const { invitation } = await run("invitations.create", { email: "bob@example.com", role: "member" }) as { invitation: { id: string } }
+    await post("accept-invitation", "u-bob", { invitationId: invitation.id })
+
+    expect(await appIds(run("apps.list", {}, "u-bob"))).toEqual([docs.id, shop.id].sort())
     expect(await rows("select * from console_member_apps")).toEqual([])
   })
 

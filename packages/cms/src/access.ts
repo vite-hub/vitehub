@@ -68,7 +68,7 @@ export function cmsCan(user: CmsUser | null | undefined, permissions: CmsPermiss
 
 /**
  * `defineContent({ authorize })` from the CMS roles: `content.can()` allows an action when a role of the user has
- * `content:<action>`. `defineContent({ extends: [cms, { roles: true }] })` uses it when the app sets no `authorize`.
+ * `content:<action>`. Pass it as `defineContent({ authorize: cmsContentAuthorize })`.
  * Only CMS roles have `content:read`, so `/api/content/**` needs `defineContent({ access: "public" })` to serve visitors.
  */
 export const cmsContentAuthorize: ContentAuthorize = ({ user, action }) => cmsCan(user, { content: [action] })

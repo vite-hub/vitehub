@@ -6,7 +6,7 @@ import { promisify } from "node:util"
 
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { resolveSandbox } from "../src/index.ts"
+import { resolveSandbox } from "../src/internal/resolve.ts"
 import { createCrabboxRuntime, pruneWorkspaceForArchive, rejectSymlinkedArchiveParents } from "../src/internal/crabbox.ts"
 import { sandboxProvider } from "./helpers.ts"
 import { fixtureNodeVersion, fixturePnpmVersion, hostPlatformSuffix, startToolchainFixture, writeProject } from "./toolchain-fixtures.ts"

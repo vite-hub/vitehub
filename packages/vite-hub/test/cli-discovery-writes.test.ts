@@ -35,9 +35,9 @@ const vitehubOptions = `{
 const sources: Record<string, string> = {
   ".env.preview": "APP_NAME=preview\n",
   "package.json": `{ "type": "module" }\n`,
-  "server/queues/welcome-email.ts": `import { defineQueue } from "vite-hub/queue"\nexport default defineQueue<{ email: string }>({ handler: async () => {} })\n`,
+  "server/queues/welcome-email.ts": `import { defineQueue } from "vite-hub/queue"\nexport default defineQueue<{ email: string }>({ run: async () => {} })\n`,
   "server/realtime/docs.ts": `import { defineRealtime } from "vite-hub/realtime"\nexport default defineRealtime({})\n`,
-  "server/workflows/onboard-user/01.create-user.ts": `export default async function createUser(input: { email: string }) {\n  return { email: input.email }\n}\n`,
+  "server/workflows/onboard-user.ts": `import { defineWorkflow } from "vite-hub/workflow"\nexport default defineWorkflow<{ email: string }>({\n  async run(event, step) {\n    return await step.do("create user", async () => ({ email: event.payload.email }))\n  },\n})\n`,
 }
 
 const forms = {
@@ -155,8 +155,7 @@ describe("CLI discovery writes no files", () => {
 
   it.each(Object.keys(forms) as (keyof typeof forms)[])("gives the Node test runner of a %s project its own current Workflow registry and leaves the dev server's generated code unchanged", async (form) => {
     const root = await prepareAsDevServer(form)
-    await mkdir(join(root, "server/workflows/send-digest"), { recursive: true })
-    await writeFile(join(root, "server/workflows/send-digest/01.send.ts"), "export default async function send() {\n  return { sent: true }\n}\n")
+    await writeFile(join(root, "server/workflows/send-digest.ts"), "import { defineWorkflow } from \"vite-hub/workflow\"\nexport default defineWorkflow({\n  async run(event, step) {\n    return await step.do(\"send\", async () => ({ sent: true }))\n  },\n})\n")
     const before = await snapshot(root, { declarations: false })
 
     await loadViteHubCliConfig(root, "serve", "test", { nodeTest: true, resolveViteConfig: startNodeTestServer })

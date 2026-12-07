@@ -211,11 +211,11 @@ The diff below starts with an explicit H3 import from `nitro/h3`. The codemod do
 ```diff [server/api/welcome.post.ts]
  import { defineEventHandler, readBody } from "vite-hub/server"
 +import { kv } from "vite-hub/kv"
-+import { sendQueue } from "vite-hub/queue"
++import { useQueue } from "vite-hub/queue"
 
  export default defineEventHandler(async (event) => {
    const { email } = await readBody<{ email: string }>(event)
-   const [error] = await sendQueue("welcome", { email })
+   const [error] = await useQueue("welcome").send({ email })
 ```
 
 - It reads the server directory (`serverDir`) of the app and of each local layer, and the helper list of `vite-hub/nuxt`.

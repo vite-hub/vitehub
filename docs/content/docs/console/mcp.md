@@ -251,7 +251,8 @@ The account address asks for OAuth scopes only for tools that change teams or ke
 
 | Scope | Tools that need it |
 | --- | --- |
-| `teams:write` | Teams, members, invitations, and moving an app to another team |
+| `teams:write` | Creating, updating, or leaving a team, managing members and invitations, and moving an app to another team |
+| `teams:delete` | Permanently deleting a team you own |
 | `keys:write` | Creating and revoking an API key, and revoking an MCP connection |
 
 The consent screen lists the scopes that the agent asks for. A grant from before a scope existed lacks it, so the person approves the agent again before it can call those tools.

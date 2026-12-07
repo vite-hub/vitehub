@@ -28,7 +28,7 @@ import { resolveDBViteConfig, serializeGeneratedRegistry } from "./config.ts"
 import { removeGeneratedDatabaseTypes, writeGeneratedDatabaseArtifacts } from "./internal/generated.ts"
 import { pgliteDatabases, renderDatabaseConfigExpression, renderPostgresDatabaseExpression, renderPostgresRuntimeImports, usesD1ReadReplication, usesPostgres, usesSqlite } from "./internal/runtime-config-expression.ts"
 import { assertDefinitionD1Resources, assertHostedDatabaseRuntimeResources, assertVercelDatabaseConnections, dbPackageName, supportsHostedDatabaseRuntime, usesLongRunningServerEntry, usesRemoteLibsql, writeHostedDatabaseRuntimeModules } from "./internal/vite-build.ts"
-import { assertContributedTablesGenerated } from "./internal/contributed-tables-check.ts"
+import { assertContributedTablesGenerated, warnContributedTablesNotGenerated } from "./internal/contributed-tables-check.ts"
 import { assertDrizzlePostgresHost, DRIZZLE_POSTGRES_NODE_ENTRY_AND_TRANSPORT, drizzlePostgresDatabases, keepDrizzlePostgresTransport } from "./internal/drizzle-postgres.ts"
 import { migrateOnStartPluginFile, renderMigrateOnStartPlugin, renderShippedMigrationsModule, resolveMigrateOnStart, selectDevMigrateOnStartDatabases, selectLocalStartDatabases, selectMigrateOnStartDatabases } from "./internal/migrate-on-start.ts"
 import { installMigrateOnDeploy } from "./internal/migrate-on-deploy.ts"
@@ -392,13 +392,15 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
     }
     const refresh = refreshRuntimeConfig()
     if (config.command === "serve") {
-      refresh.catch((error: unknown) => {
-        const message = error instanceof Error ? error.message : String(error)
-        // SAFETY: Vite always sets `logger`. Tests that call this hook pass a partial config without it.
-        const logger = config.logger as ResolvedConfig["logger"] | undefined
-        if (logger) logger.error(message)
-        else console.error(message)
-      })
+      // SAFETY: Vite always sets `logger`. Tests that call this hook pass a partial config without it.
+      const logger = config.logger as ResolvedConfig["logger"] | undefined
+      const report = (log: "warn" | "error") => (message: string) => logger ? logger[log](message) : console[log](message)
+      refresh.then(() => {
+        const database = resolvedOptions()
+        if (runtimeConfig && !(database && "nuxtHostResource" in database)) {
+          return warnContributedTablesNotGenerated(runtimeConfig, report("warn"), { alias: viteStringAliases(config.resolve?.alias) })
+        }
+      }).catch((error: unknown) => report("error")(error instanceof Error ? error.message : String(error)))
     }
     else await refresh
     mergeNitroCloudflareD1Bindings()
@@ -515,6 +517,7 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
     const source = renderMigrateOnStartPlugin(runtimeConfig, {
       databases,
       dev,
+      postgresServers: dev && settings.explicit,
       localDatabases: dev ? [] : selectLocalStartDatabases(runtimeConfig, settings, host),
       registryImport: resolveRuntimeModule(packageDir, "runtime/registry"),
       migrationsImport: DB_INTERNAL_VIRTUAL_MIGRATIONS_ID,
@@ -622,6 +625,7 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
             list: () => inspectDatabaseDefinitions({
               http: !!cloudflareOptions(database)?.http,
               implicitDefault: true,
+              options: database,
               plugins: resolved?.plugins,
               projectRoot: resolveViteHubProjectRoot(resolved?.root ?? process.cwd()),
               readReplication: integrationReadReplication(),
@@ -757,6 +761,9 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
           ? { cloudflare: runtimeModule, "cloudflare-definition-defaults": definitionDefaults }
           : { vercel: runtimeModule, "vercel-definition-defaults": definitionDefaults },
       }, siblingRuntimeGenerations.get(this))
+    },
+    async closeBundle() {
+      if (resolved?.command === "serve") await waitForGeneratedArtifacts().catch(() => {})
     },
     resolveId: {
       filter: { id: [
