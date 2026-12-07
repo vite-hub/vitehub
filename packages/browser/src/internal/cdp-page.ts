@@ -1,4 +1,5 @@
 import { getViteHubErrorShape } from "@vite-hub/runtime"
+import { isNativeError } from "@vite-hub/runtime/internal/runtime-type"
 
 import { browserErrorDiagnostics } from "../error-diagnostics.ts"
 import { browserProviderError } from "../errors.ts"
@@ -86,7 +87,7 @@ function kitesurfCommandFailureReason(error: unknown): string | undefined {
   const shape = getViteHubErrorShape(error)
   const text = shape?.code === "BROWSER_PROVIDER_ERROR" && shape.details?.provider === "cdp"
     ? shape.details.operation
-    : error instanceof Error ? error.message : error
+    : isNativeError(error) ? error.message : error
   if (typeof text !== "string") return
   return kitesurfDeadSessionReason(text.replace(/^(?:PageScript\.evaluate: |(?:Page\.captureScreenshot failed: getRenderPort failed: )?PageScript )/, ""))
 }
