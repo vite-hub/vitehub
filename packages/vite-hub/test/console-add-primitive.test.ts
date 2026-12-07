@@ -63,7 +63,7 @@ describe("Add a primitive", () => {
 
   it.each([
     ["logs", "logs/configure"],
-    ["sandbox-tasks", "sandbox/get-started#create-the-package-project"],
+    ["sandbox-tasks", "sandbox/tasks#define-a-task"],
     ["queues", "queue/configure#define-a-queue"],
     ["schedules", "schedule/get-started#write-the-schedule"],
   ])("points %s setup at steps for an existing app", (id, path) => {

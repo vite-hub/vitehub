@@ -18,13 +18,21 @@ const memory: Durability = {
  * store is a database, Redis, or Upstash store, and falls back to memory otherwise.
  */
 export function rateLimitDurability(input: RateLimitDurabilityInput, context: DurabilityContext): Durability[] {
-  if (input.driver === "cloudflare") {
+  if (input.driver === "durable-object") {
+    return [{
+      primitive: "rate-limit",
+      store: "cloudflare-durable-object",
+      scope: "shared",
+      reason: "One Durable Object for each Rate Limit name and key counts every request, so every Worker isolate and location shares one exact counter.",
+    }]
+  }
+  if (input.driver === "cloudflare-binding") {
     return [{
       primitive: "rate-limit",
       store: "cloudflare",
       scope: "location",
-      reason: "The Workers Rate Limiting binding checks cached counts for 10s and 1m windows and shares updates asynchronously within each location. Other windows count in the default KV store.",
-      fix: "Set `rateLimit: { driver: \"kv\" }` with a default KV store that has a shared atomic increment, such as Upstash, Redis, or a Postgres Database.",
+      reason: "The Workers Rate Limiting binding checks cached counts for 10s and 1m windows and shares updates asynchronously within each location, so calls can pass the limit. Other windows count in the Durable Object.",
+      fix: "Remove `rateLimit.driver` to count every window in the default `durable-object` driver, one exact counter that every Worker isolate shares.",
     }]
   }
   if (input.driver !== "kv") return [memory]

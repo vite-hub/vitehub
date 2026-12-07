@@ -127,6 +127,9 @@ the same behavior.
 | `vite-hub/daemon/operations` | The `daemon.list`, `daemon.get`, and `daemon.restart` operations of `vitehub daemon`, the Console, and MCP. Re-exports `@vite-hub/daemon/operations`. |
 | `vite-hub/daemon/runtime` | `startDaemons()`, `listDaemons()`, `getDaemon()`, `restartDaemon()`, and the file store. The generated Nitro plugin calls `startDaemons()`. Re-exports `@vite-hub/daemon/runtime`. |
 | `vite-hub/database` | Database Definitions and generated `useDatabase()` access. |
+| `vite-hub/database/cloudflare` | `useDatabaseBinding()` and the D1 binding types, for code that runs on a Cloudflare Worker. |
+| `vite-hub/database/postgres` | `getPostgresConnectionUrl()`, the URL that a Postgres Database connects with. |
+| `vite-hub/database/schedule-storage` | `useScheduleStorage()`, the Database storage that Schedule uses. |
 | `vite-hub/env` | Env Declaration helpers, presets, `defineEnvProvider()`, purpose-bound `seal()` and `unseal()`, `parseSchema()`, `SecretEnv`, and generated Env access (`useServerEnv()`, `usePublicEnv()`, `loadServerEnv()`, `deriveSecret()`). |
 | `vite-hub/env/server` | Resolve, load, describe, or inspect an explicit Server Env registry. |
 | `vite-hub/env/bridge` | Runtime credential replacement, scoped grants, durable activity, the authentication adapter `createEnvAuthenticator()`, and the management handler `createEnvBridgeHandler()`. |
@@ -144,7 +147,10 @@ the same behavior.
 | `vite-hub/mcp/agent` | `appMcp()` to give an Agent the tools of the app's MCP server in process, as the Invoker. Requires `@vite-hub/mcp`. See [MCP Capability](/docs/agents/capabilities/mcp#call-the-app-mcp-server). |
 | `vite-hub/mcp/eval` | `runMcpEval()` to score a model's tool use against a remote MCP server. Requires `@vite-hub/mcp`, `@ai-sdk/mcp`, and `ai`. See [MCP tool-use evals](/docs/mcp/evals). |
 | `vite-hub/operations` | `defineOperation()` and its types. See [Operations](/docs/console/operations). |
-| `vite-hub/queue` | Queue Definitions and dispatch helpers. |
+| `vite-hub/queue` | Queue Definitions and `useQueue()`. |
+| `vite-hub/queue/cloudflare` | Types for the Cloudflare Queue driver, such as `CloudflareQueueMessageBatch`. |
+| `vite-hub/queue/vercel` | Types for the Vercel Queue driver, such as `VercelQueueCallbackOptions`. |
+| `vite-hub/queue/netlify` | Types for the Netlify Queue driver, such as `NetlifyQueueSendBatchMessage`. |
 | `vite-hub/rate-limit` | Rate Limit handles declared in your source, and direct Rate Limiters. |
 | `vite-hub/rate-limit/drivers/memory` | `memoryRateLimitDriver()`: fixed windows in one process, for local runs and tests. |
 | `vite-hub/rate-limit/drivers/kv` | `kvRateLimitDriver()`: counts in a KV store with an atomic `increment`, shared by every process that uses the store. |

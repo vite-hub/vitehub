@@ -300,7 +300,7 @@ describe("page dates after a head move", () => {
     await first.list("docs")
     await second.list("docs")
     registerContentKV({
-      get: <T>(key: string) => key.startsWith("content:dates:") ? Promise.resolve([undefined, undefined] as const) : kv.get<T>(key),
+      get: (key: string) => key.startsWith("content:dates:") ? Promise.resolve([undefined, undefined] as const) : kv.get(key),
       set: (key, value) => kv.set(key, value),
     })
     const gate = gateGraphQL()

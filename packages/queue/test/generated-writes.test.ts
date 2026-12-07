@@ -22,7 +22,7 @@ it("keeps generated Queue files untouched when their contents do not change", as
   const root = await mkdtemp(join(tmpdir(), "vitehub-queue-generated-writes-"))
   roots.push(root)
   const handler = join(root, "welcome.queue.ts")
-  await writeFile(handler, "export default { handler: async () => undefined }\n")
+  await writeFile(handler, "export default { run: async () => undefined }\n")
   const definitions = [{ handler, name: "welcome" }]
   await writeQueueNitroIntegration(root, { driver: "vercel" }, "vercel", true, definitions)
   const consumerDir = resolve(root, paths.vercelConsumerDir)

@@ -97,7 +97,7 @@ import type { DatabaseOptions } from "@vite-hub/database"
 import type { EmailOptions } from "@vite-hub/email/vite"
 import type { EnvOptions, EnvRuntimeRegistry } from "@vite-hub/env"
 import type { EnvVitePlugin } from "@vite-hub/env/vite"
-import type { KVOptions } from "@vite-hub/kv"
+import type { KVOptions } from "@vite-hub/kv/config"
 import type { KVVitePluginAPI } from "@vite-hub/kv/vite"
 import type { McpOptions } from "@vite-hub/mcp"
 import { resolveViteHubBundleDefines, type ViteAlias } from "@vite-hub/internal/build/bundle-options"
@@ -140,7 +140,7 @@ export type { ChannelsOptions } from "@vite-hub/channels/vite"
 export type { DatabaseOptions } from "@vite-hub/database"
 export type { EmailOptions } from "@vite-hub/email/vite"
 export type { EnvOptions } from "@vite-hub/env"
-export type { KVOptions } from "@vite-hub/kv"
+export type { KVOptions } from "@vite-hub/kv/config"
 export type { I18nOptions } from "@vite-hub/i18n"
 export type { QueueOptions } from "@vite-hub/queue"
 export type { RateLimitOptions } from "@vite-hub/rate-limit"
@@ -1020,7 +1020,8 @@ function deploymentNitroModule(
         removeCheck?.()
         removeCheck = nitro.hooks.hookOnce("compiled", async () => {
           if (nitro.options.cloudflare?.deployConfig === false) return
-          await assertCloudflareResources(nitro.options.output.serverDir, resolvedPlugins() ?? [], { realtime })
+          const project = readProjectWranglerConfig(nitro.options.rootDir)
+          await assertCloudflareResources(nitro.options.output.serverDir, resolvedPlugins() ?? [], { project, realtime })
         })
       })
     }
@@ -1088,8 +1089,9 @@ function assertNoProviderKey(options: ViteHubOptions): void {
   }
 }
 
-function buildRateLimitDriver(plan: DeploymentPlan, options: ViteHubOptions): { driver: "cloudflare" | "kv" | "memory", memoryFallback?: true } {
+function buildRateLimitDriver(plan: DeploymentPlan, options: ViteHubOptions): { driver?: "cloudflare-binding" | "durable-object" | "kv" | "memory", memoryFallback?: true } {
   const configured = options.rateLimit && options.rateLimit !== true ? options.rateLimit.driver : undefined
+  if (Reflect.get(cloneRecord(options.rateLimit), "driver") === "cloudflare") return {}
   const kvEnabled = options.kv || (options.cache && options.cache !== true && options.cache.driver === "kv")
   if (configured === "kv") {
     if (!kvEnabled) throw viteHubErrorDiagnostics.VITE_HUB_R0144({ message: "[vitehub] rateLimit.driver is \"kv\", but the app has no KV store. Each server process or Worker isolate would count on its own." })
@@ -1476,9 +1478,9 @@ function deploymentPlugins(
   ]
 }
 
-function explicitRateLimitDriver(options: unknown): "cloudflare" | "memory" | undefined {
+function explicitRateLimitDriver(options: unknown): "cloudflare-binding" | "durable-object" | "memory" | undefined {
   const driver = cloneRecord(options).driver
-  return driver === "cloudflare" || driver === "memory" ? driver : undefined
+  return driver === "cloudflare-binding" || driver === "durable-object" || driver === "memory" ? driver : undefined
 }
 
 function usesHostRateLimit(options: ViteHubOptions["rateLimit"]): boolean {
@@ -1985,7 +1987,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
     plugins.push(requireOptionalOwner(workflowVite, "workflow").hubWorkflow(
       options.workflow && options.workflow !== true ? options.workflow : {},
       {
-      databaseImport: "vite-hub/database",
+      databaseImport: "vite-hub/database/postgres",
       hosting: plan.nitroPreset,
       importBase: "vite-hub/workflow",
       providerImportAliases,

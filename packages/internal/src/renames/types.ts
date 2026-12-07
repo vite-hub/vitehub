@@ -30,6 +30,8 @@ export interface NumberDuration {
   argument: number
   option?: string
   unit: NumberUnit
+  /** The number is the whole argument and the new form is an options object `{ [wrap]: "<duration>" }`. */
+  wrap?: string
 }
 
 export interface RenamedResultField {

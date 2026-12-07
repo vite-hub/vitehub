@@ -6,7 +6,7 @@ import { normalizeBlobOptions } from "../../blob/src/config.ts"
 import { createDriver } from "../../blob/src/drivers/fs.ts"
 import { createCloudflareR2Bindings } from "../../blob/src/internal/nitro-runtime.ts"
 import { createBlobStorage } from "../../blob/src/storage.ts"
-import { normalizeKVOptions } from "../../kv/src/config.ts"
+import { normalizeKVOptions } from "../../kv/src/store-options.ts"
 import createCloudflareKVLocalDriver from "../../kv/src/runtime/cloudflare-kv-local.ts"
 
 export async function serveMigratedRoute(code, directory) {

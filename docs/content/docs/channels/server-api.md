@@ -127,7 +127,7 @@ import type { StripeEvent } from 'vite-hub/channels/adapters'
 import { defineQueue } from 'vite-hub/queue'
 
 export default defineQueue<StripeEvent>({
-  handler: async ({ payload }) => {
+  run: async ({ payload }) => {
     console.log('fulfil', payload.data.object.id)
   },
 })
@@ -136,12 +136,12 @@ export default defineQueue<StripeEvent>({
 ```ts [server/channels/stripe.ts] fragment
 import { defineChannel } from 'vite-hub/channels'
 import { stripe } from 'vite-hub/channels/adapters'
-import { sendQueue } from 'vite-hub/queue'
+import { useQueue } from 'vite-hub/queue'
 
 export default defineChannel({
   adapter: stripe(),
   on: {
-    'checkout.session.completed': event => sendQueue('fulfil', event.data),
+    'checkout.session.completed': event => useQueue('fulfil').send(event.data),
   },
 })
 ```
@@ -229,7 +229,7 @@ Use plain JSON values for `data` with or without a Queue. For example, use an IS
 import { defineQueue } from 'vite-hub/queue'
 
 export default defineQueue<{ uri: string }>({
-  handler: async ({ payload }) => {
+  run: async ({ payload }) => {
     console.log('reply to', payload.uri)
   },
 })
@@ -237,7 +237,7 @@ export default defineQueue<{ uri: string }>({
 
 ```ts [server/channels/custom-feed.ts]
 import { defineChannel } from 'vite-hub/channels'
-import { sendQueue } from 'vite-hub/queue'
+import { useQueue } from 'vite-hub/queue'
 
 interface Post { uri: string, text: string }
 
@@ -247,7 +247,7 @@ export default defineChannel({
     receive: (post: Post) => post.text.includes('@bot') ? { name: 'mention', id: post.uri, data: post } : undefined,
   },
   on: {
-    mention: event => sendQueue('reply', { uri: event.data.uri }),
+    mention: event => useQueue('reply').send({ uri: event.data.uri }),
   },
 })
 ```
@@ -284,11 +284,11 @@ The event IDs live with the send keys: in `vitehub_idempotency_keys` of the app 
 ```ts [server/channels/bluesky.ts]
 import { bluesky } from 'vite-hub/channels/adapters'
 import { defineChannel } from 'vite-hub/channels'
-import { sendQueue } from 'vite-hub/queue'
+import { useQueue } from 'vite-hub/queue'
 
 export default defineChannel({
   adapter: bluesky({ connection: 'bluesky', replyTo: { dids: ['did:plc:owner'] } }),
-  on: { mention: event => sendQueue('reply', event.data) },
+  on: { mention: event => useQueue('reply').send(event.data) },
 })
 ```
 
@@ -445,7 +445,7 @@ This example sends each mention to a `scan` Queue:
 import { defineQueue } from 'vite-hub/queue'
 
 export default defineQueue<{ thread: string, text: string }>({
-  handler: async ({ payload }) => {
+  run: async ({ payload }) => {
     console.log('scan', payload.thread, payload.text)
   },
 })
@@ -454,12 +454,12 @@ export default defineQueue<{ thread: string, text: string }>({
 ```ts [server/channels/discord.ts]
 import { discord } from 'vite-hub/channels/adapters'
 import { defineChannel } from 'vite-hub/channels'
-import { sendQueue } from 'vite-hub/queue'
+import { useQueue } from 'vite-hub/queue'
 
 export default defineChannel({
   adapter: discord(),
   on: {
-    mention: event => sendQueue('scan', { thread: event.data.thread, text: event.data.text }),
+    mention: event => useQueue('scan').send({ thread: event.data.thread, text: event.data.text }),
   },
 })
 ```

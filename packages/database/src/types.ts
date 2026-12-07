@@ -33,7 +33,8 @@ export interface CloudflareD1BindingConfig {
   /**
    * Read from D1 read replicas through the Sessions API. Each request gets one D1 session. A request with a method
    * other than GET, HEAD, or OPTIONS starts on the primary and returns a bookmark cookie, so the same client reads its
-   * own writes next. Only native D1 bindings use it. D1 over HTTP and SQLite ignore it.
+   * own writes next. A GET, HEAD, or OPTIONS request returns it when its session may have written. Only native D1
+   * bindings use it. D1 over HTTP and SQLite ignore it.
    */
   readReplication?: boolean
 }
@@ -291,6 +292,10 @@ export type RuntimePostgresDatabase<
    * database when there are no replicas, or when Hyperdrive or PGlite serves the database. Writes belong on `db`.
    */
   readonly $replica: PgAsyncDatabase<PgQueryResultHKT, TRelations>
+  /** Run the queries in order as one transaction: all of them commit, or none. A literal list types each result. */
+  batch<U extends BatchItem<"pg">, T extends Readonly<[U, ...U[]]>>(queries: T): Promise<BatchResponse<T>>
+  /** Run a list of queries that the code builds. An empty list runs nothing and resolves `[]`. */
+  batch(queries: readonly BatchItem<"pg">[]): Promise<unknown[]>
 }
 
 export interface DatabaseDefinition<

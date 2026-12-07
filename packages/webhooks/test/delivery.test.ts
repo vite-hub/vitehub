@@ -78,7 +78,7 @@ beforeAll(async () => {
   const client = createClient({ url: ":memory:" })
   await client.executeMultiple(`${webhooksTables.join(";\n")};`)
   base = await mkdtemp(join(tmpdir(), "vitehub-webhooks-"))
-  const queueDefinition = { handler: ({ payload }: { payload: unknown }) => deliverWebhookWake(payload), concurrency: 4 }
+  const queueDefinition = { run: ({ payload }: { payload: unknown }) => deliverWebhookWake(payload), concurrency: 4 }
   engine = createLocalQueueEngine({
     base,
     load: async name => name === webhooksQueueName ? queueDefinition : undefined,
