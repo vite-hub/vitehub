@@ -151,13 +151,13 @@ describe("upstash", () => {
 })
 
 describe("cloudflare", () => {
-  it("does not offer the operation and points to D1 or a Durable Object", () => {
+  it("does not offer the operation and points to a store with atomic writes", () => {
     const storage = createHostedKVStorage({ store: { driver: "cloudflare", binding: "KV" } })
     expect(storage.setIfAbsentItem).toBeUndefined()
 
-    const error = kvUnsupportedOperationError("setIfAbsent", "default")
+    const error = kvUnsupportedOperationError("cloudflare", "setIfAbsent")
+    expect(error.code).toBe("KV_OPERATION_UNSUPPORTED")
     expect(error.why).toContain("eventually consistent")
-    expect(error.fix).toContain("D1")
-    expect(error.fix).toContain("Durable Object")
+    expect(error.why).toContain("D1")
   })
 })

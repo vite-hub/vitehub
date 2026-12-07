@@ -9,7 +9,7 @@ vi.mock("#vitehub/kv/config", () => ({
   get durabilityReportsStores() { return fixture.durabilityReportsStores },
   kv: { store: { base: ".vitehub/data/kv", driver: "fs-lite", inferred: true } },
 }))
-vi.mock("@vite-hub/kv", () => ({ disposeKVStores: async () => {} }))
+vi.mock("@vite-hub/kv", () => ({ disposeKVStores: async () => {}, getKVStoreDriver: async () => "fs-lite" }))
 
 afterEach(() => {
   vi.restoreAllMocks()

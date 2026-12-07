@@ -30,7 +30,7 @@ export function assertCloudflareKVWrite(key: string, value: unknown): void {
 
 function cloudflareKVSetOptions(options: TransactionOptions): TransactionOptions {
   const ttl: unknown = options?.ttl
-  return typeof ttl === "number" ? { ttl: Math.max(cloudflareKVLimits.minExpirationTtl, ttl) } : options
+  return typeof ttl === "number" ? { ...options, ttl: Math.max(cloudflareKVLimits.minExpirationTtl, ttl) } : options
 }
 
 /** Rejects what a Cloudflare KV binding rejects before the driver call, so every store returns the same named code. */
