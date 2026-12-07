@@ -20,14 +20,14 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
       why: ({ queue, timeout }: { queue: string, timeout: string }) => `A "${queue}" job ran longer than its timeout of ${timeout}. ViteHub aborted the job's signal and failed this attempt.`,
       fix: "Make `run` finish sooner, or set a longer `timeout` in `defineQueue()`. Pass `job.signal` to `fetch()` and other calls, so they stop when the attempt times out. A `run` that ignores the signal keeps running and can overlap the retry.",
     },
+    QUEUE_NETLIFY_SEND_REFUSED: {
+      why: ({ event }: { event: string }) => `Netlify did not accept the Async Workloads event "${event}". ViteHub sent nothing.`,
+      fix: "Turn on the Async Workloads extension for the team and the site in the Netlify UI, then deploy again, so the build adds the event router and the `AWL_API_KEY` variable. The function log shows the response of the router.",
+    },
     QUEUE_PAYLOAD_INVALID: {
       why: ({ issues, queue }: { issues: string, queue: string }) => `The payload of a "${queue}" job does not match the \`schema\` of its Queue Definition: ${issues}. ViteHub sent nothing.`,
       fix: "Send a payload that the `schema` of `defineQueue()` accepts. `error.data.issues` lists each problem with its path.",
       data: ({ paths, queue }: { issues: string, paths: Array<{ message: string, path: string }>, queue: string }) => ({ issues: paths, queue }),
-    },
-    QUEUE_NETLIFY_SEND_REFUSED: {
-      why: ({ event }: { event: string }) => `Netlify did not accept the Async Workloads event "${event}". ViteHub sent nothing.`,
-      fix: "Turn on the Async Workloads extension for the team and the site in the Netlify UI, then deploy again, so the build adds the event router and the `AWL_API_KEY` variable. The function log shows the response of the router.",
     },
     QUEUE_PROVIDER_FAILED: {
       why: ({ operation, provider }: { operation: QueueProviderOperation, provider: QueueDriver }) => `The ${provider} queue provider failed during ${operation}.`,
@@ -199,6 +199,10 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
     },
 
     // Definition and build errors.
+    QUEUE_BATCH_TIMEOUT_INVALID: {
+      why: ({ where }: { where: string }) => `${where}: \`maxBatchTimeout\` must be a duration from 0 to 60 seconds, such as \`"5s"\`, written as a string in \`export default defineQueue({ ... })\`. The build reads it from the file to configure the Cloudflare consumer.`,
+      fix: "Write `maxBatchTimeout` as a string such as `\"5s\"`, from `\"0s\"` to `\"60s\"`, directly in the object of `export default defineQueue({ ... })`, without a variable.",
+    },
     QUEUE_BINDING_CONFLICT: {
       why: "A custom `queue.binding` works with one Queue Definition only, and this app has more.",
       fix: "Remove `queue.binding`, so that each Queue Definition gets its own generated binding.",
@@ -218,6 +222,10 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
     QUEUE_CRYPTO_UNAVAILABLE: {
       why: "Cloudflare queue names for long Queue Definition names need the `node:crypto` module, and this runtime does not have it.",
       fix: "Enable the `nodejs_compat` compatibility flag, or use a shorter Queue Definition name.",
+    },
+    QUEUE_DEAD_LETTER_INVALID: {
+      why: ({ where }: { where: string }) => `${where}: \`deadLetter\` must be the name of a Queue Definition, written as a string in \`export default defineQueue({ ... })\`. The build reads it from the file to configure the Cloudflare consumer.`,
+      fix: "Write `deadLetter` as the name of another Queue Definition, such as `deadLetter: \"emails-failed\"`, directly in the object of `export default defineQueue({ ... })`, without a variable.",
     },
     QUEUE_DEFINITIONS_CHANGED: {
       why: ({ context }: { context: string }) => `The ${context} Queue Definitions changed after Vite resolved the config.`,
@@ -242,18 +250,6 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
     QUEUE_INVALID_NAME: {
       why: ({ name }: { name: string }) => `The Cloudflare queue name "${name}" can contain only letters, numbers, and dashes, and must start and end with a letter or number.`,
       fix: "Change `queue.namePrefix` so that it contains only letters, numbers, and dashes.",
-    },
-    QUEUE_BATCH_TIMEOUT_INVALID: {
-      why: ({ where }: { where: string }) => `${where}: \`maxBatchTimeout\` must be a duration from 0 to 60 seconds, such as \`"5s"\`, written as a string in \`export default defineQueue({ ... })\`. The build reads it from the file to configure the Cloudflare consumer.`,
-      fix: "Write `maxBatchTimeout` as a string such as `\"5s\"`, from `\"0s\"` to `\"60s\"`, directly in the object of `export default defineQueue({ ... })`, without a variable.",
-    },
-    QUEUE_DEAD_LETTER_INVALID: {
-      why: ({ where }: { where: string }) => `${where}: \`deadLetter\` must be the name of a Queue Definition, written as a string in \`export default defineQueue({ ... })\`. The build reads it from the file to configure the Cloudflare consumer.`,
-      fix: "Write `deadLetter` as the name of another Queue Definition, such as `deadLetter: \"emails-failed\"`, directly in the object of `export default defineQueue({ ... })`, without a variable.",
-    },
-    QUEUE_RETRIES_DELAY_INVALID: {
-      why: ({ where }: { where: string }) => `${where}: \`retries.delay\` must be a duration from 0 to 12 hours, such as \`"30s"\`, written as a string in \`export default defineQueue({ ... })\`. The build reads it from the file to configure the Cloudflare consumer.`,
-      fix: "Write `retries.delay` as a string such as `\"30s\"`, directly in the object of `export default defineQueue({ ... })`, without a variable.",
     },
     QUEUE_MAX_BATCH_SIZE_INVALID: {
       why: ({ where }: { where: string }) => `${where}: \`maxBatchSize\` must be a whole number from 1 to 100, written as a number in \`export default defineQueue({ ... })\`. The build reads it from the file to configure the Cloudflare consumer.`,
@@ -282,6 +278,10 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
     QUEUE_RENAMED_PROVIDER_KEY: {
       why: ({ value }: { value: string }) => `\`queue.provider\` is ${value}. ViteHub renamed this key to \`driver\`, and it does not read \`provider\`, so Queue would not use the driver you chose.`,
       fix: ({ value }: { value: string }) => `Set \`queue: { driver: ${value} }\`.`,
+    },
+    QUEUE_RETRIES_DELAY_INVALID: {
+      why: ({ where }: { where: string }) => `${where}: \`retries.delay\` must be a duration from 0 to 12 hours, such as \`"30s"\`, written as a string in \`export default defineQueue({ ... })\`. The build reads it from the file to configure the Cloudflare consumer.`,
+      fix: "Write `retries.delay` as a string such as `\"30s\"`, directly in the object of `export default defineQueue({ ... })`, without a variable.",
     },
     QUEUE_RETRIES_LIMIT_INVALID: {
       why: ({ where }: { where: string }) => `${where}: \`retries.limit\` must be a whole number from 0 to 100, written as a number in \`export default defineQueue({ retries: { ... } })\`. The build reads it from the file to set the attempt limit of the Cloudflare consumer, the Netlify workload, and the Vercel trigger. It cannot read a variable, a spread, or a computed key in \`retries\`.`,

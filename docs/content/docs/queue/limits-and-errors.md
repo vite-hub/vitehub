@@ -54,7 +54,6 @@ Config errors throw instead, such as an unknown queue name or a missing Cloudfla
 | --- | --- | --- |
 | `QUEUE_PROVIDER_FAILED` | Every send method, also when the client cannot start | |
 | `QUEUE_OPERATION_UNSUPPORTED` | Every send method | |
-| `QUEUE_DELAY_TOO_LONG` | Every send method. In `sendBatch()` it is the `code` of one entry of `errors` when only that job's `delay` is too long. | |
 | `QUEUE_PROVIDER_INVALID_RESPONSE` | `send()` and `sendBatch()` on Vercel | |
 | `QUEUE_UNSUPPORTED_OPTION` | Every send method | |
 | `QUEUE_BINDING_NOT_FOUND`, `QUEUE_DEFINITION_LOAD_FAILED`, `QUEUE_DEFINITION_NOT_FOUND`, `QUEUE_DISABLED`, `QUEUE_INVALID_BINDING`, `QUEUE_LOCAL_MODE_MISMATCH`, `QUEUE_MISSING_QUEUE`, `QUEUE_MISSING_REGION`, `QUEUE_MISSING_TOPIC`, `QUEUE_POSTGRES_CLOSING`, `QUEUE_POSTGRES_INVALID_URL`, `QUEUE_POSTGRES_MISSING_CONNECTION`, `QUEUE_DRIVER_MISMATCH`, `QUEUE_RUNTIME_NOT_INSTALLED`, `QUEUE_VERCEL_SDK_INVALID`, `QUEUE_VERCEL_SDK_UNAVAILABLE` | | When an operation starts |

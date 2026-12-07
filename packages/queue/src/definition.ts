@@ -25,7 +25,7 @@ export function isQueueRetryDelay(value: unknown): value is Duration {
 
 function isDurationBetween(value: string, min: number, max: number): boolean {
   try {
-    const milliseconds = parseDuration(value as Duration)
+    const milliseconds: number = Reflect.apply(parseDuration, undefined, [value])
     return milliseconds >= min && milliseconds <= max
   }
   catch {
