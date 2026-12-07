@@ -485,8 +485,8 @@ catalogs:
       specifier: ^9.0.0
       version: 9.0.0
     is-mcp-ok:
-      specifier: 0.1.1
-      version: 0.1.1
+      specifier: 0.2.0
+      version: 0.2.0
     my-bad:
       specifier: 1.3.1
       version: 1.3.1
@@ -3461,7 +3461,7 @@ importers:
         version: 2.0.8(crossws@0.4.17(srvx@1.0.8))(ocache@0.3.2)
       is-mcp-ok:
         specifier: catalog:runtime
-        version: 0.1.1
+        version: 0.2.0
       nostics:
         specifier: catalog:runtime
         version: 1.4.0
@@ -16173,8 +16173,8 @@ packages:
     resolution: {integrity: sha512-qP1vozQRI+BMOPcjFzrjXuQvdak2pHNUMZoeG2eRbiSqyvbEf/wQtEOTOX1guk6E3t36RkaqiSt8A/6YElNxLQ==}
     engines: {node: '>=12'}
 
-  is-mcp-ok@0.1.1:
-    resolution: {integrity: sha512-cTtlamPvAxGR5Gv5tmwtHbmYuMbJ6jZVj4V0Kob/vF7wNjs5ucRBEzN01k/+cVMKd7WW3P/pjWzA5kAqPgQLOQ==}
+  is-mcp-ok@0.2.0:
+    resolution: {integrity: sha512-PFTfp/ilda0gGr4FO8CAfoh8hYy9igALG/sB/Yhw4QEzAVV5RQYYNRCDRPcglK3yYf594dhDKEUcS6DM6dPJkQ==}
     engines: {node: '>=22.12.0'}
     hasBin: true
 
@@ -36586,7 +36586,7 @@ snapshots:
 
   is-interactive@2.0.0: {}
 
-  is-mcp-ok@0.1.1: {}
+  is-mcp-ok@0.2.0: {}
 
   is-module@1.0.0: {}
 
