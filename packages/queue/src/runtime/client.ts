@@ -14,7 +14,7 @@ import { getCloudflareQueueBindingName } from "../integrations/cloudflare.ts"
 import { getNetlifyQueueEventName } from "../integrations/netlify.ts"
 import { getVercelQueueTopicName } from "../integrations/vercel.ts"
 
-import { namedQueueJobs } from "./jobs.ts"
+import { namedQueueJobs, namedQueueStats } from "./jobs.ts"
 import { createTestQueueClient } from "./test-client.ts"
 import { getOrCreateQueueClient, getQueueRuntimeClientFactory, getQueueRuntimeConfig, getQueueRuntimeEvent, loadQueueDefinition, runWithQueueRuntimeEvent } from "../internal/runtime/state.ts"
 
@@ -276,6 +276,7 @@ export function namedQueueHandle(name: string): QueueHandle<unknown> {
     name,
     send: (payload, options) => sendToNamedQueue(name, payload, options),
     sendBatch: (items, options) => sendBatchToNamedQueue(name, items, options),
+    stats: namedQueueStats(name, activeQueueCapabilities),
   }
 }
 

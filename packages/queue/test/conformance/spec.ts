@@ -11,6 +11,7 @@ import type { QueueConformanceHost } from "./host.ts"
 const TEST_TIMEOUT = 20_000
 
 interface Delivery {
+  enqueuedAt?: string
   id: string
   payload: unknown
   queue: string
@@ -31,7 +32,7 @@ const emailSchema: StandardSchemaV1<unknown, { email: string }> = {
 
 function record(queue: string) {
   return (job: QueueJob) => {
-    deliveries.push({ id: job.id, payload: job.payload, queue })
+    deliveries.push({ enqueuedAt: job.enqueuedAt, id: job.id, payload: job.payload, queue })
   }
 }
 
@@ -86,8 +87,10 @@ export function defineQueueConformanceSuite(host: QueueConformanceHost): void {
         jobs: async () => await host.queue("flags").jobs.list({ limit: 1 }),
         region: async () => await host.queue("flags").send({}, { region: "iad1" }),
         retention: async () => await host.queue("flags").send({}, { retention: "1h" }),
+        stats: async () => await host.queue("flags").stats(),
         transaction: async () => await inTransaction(async transaction => await host.queue("flags").send({}, { transaction })),
       },
+      facts: ["batch", "deadLetter"],
       primitive: "QUEUE",
     })
 
@@ -154,6 +157,14 @@ export function defineQueueConformanceSuite(host: QueueConformanceHost): void {
         expect(batchError).toBeUndefined()
         expect(result?.errors).toMatchObject([{ code: "QUEUE_DELAY_TOO_LONG", index: 0 }])
       })
+
+      it("gives run() the time of the send as enqueuedAt, on a host that tells it", async () => {
+        const before = Date.now() - 1000
+        await host.queue("conformance").send({ order: 5 })
+        const found = (await delivered("conformance", 1)).at(-1)
+        if (!host.behavior.enqueuedAt) return expect(found?.enqueuedAt).toBeUndefined()
+        expect(Date.parse(found?.enqueuedAt ?? "")).toBeGreaterThanOrEqual(before)
+      }, TEST_TIMEOUT)
 
       it("gives run() the schema output", async () => {
         expect((await host.queue("checked").send({ email: "ada@example.com", extra: true }))[0]).toBeUndefined()

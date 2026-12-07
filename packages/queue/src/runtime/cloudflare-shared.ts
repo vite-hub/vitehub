@@ -14,6 +14,7 @@ export type { CloudflareWorkerEnv, CloudflareWorkerExecutionContext }
 
 export function createQueueJob(message: CloudflareQueueMessageBatch["messages"][number], batch: CloudflareQueueMessageBatch): {
   attempts: number
+  enqueuedAt?: string
   id: string
   metadata: { batch: CloudflareQueueMessageBatch, message: CloudflareQueueMessageBatch["messages"][number] }
   payload: unknown
@@ -21,6 +22,7 @@ export function createQueueJob(message: CloudflareQueueMessageBatch["messages"][
   const { id, payload } = unwrapCloudflareQueueBody(message.body)
   return {
     attempts: typeof message.attempts === "number" ? message.attempts : 1,
+    ...(message.timestamp instanceof Date ? { enqueuedAt: message.timestamp.toISOString() } : {}),
     id: id ?? message.id,
     metadata: { batch, message },
     payload,

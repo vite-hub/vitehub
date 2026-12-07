@@ -3,6 +3,7 @@ import { isStandardSchema } from "@vite-hub/internal/standard-schema"
 import { parseDuration } from "@vite-hub/runtime"
 
 import type { StandardSchemaV1 } from "@standard-schema/spec"
+import type { Duration } from "@vite-hub/runtime"
 import type { QueueDefinition, QueueDefinitionOptions, QueueHandler } from "./types.ts"
 import { queueErrorDiagnostics } from "./error-diagnostics.ts"
 import { invalidQueueRetries } from "./internal/retries.ts"
@@ -12,12 +13,37 @@ export function isQueueMaxBatchSize(value: unknown): value is number {
   return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 100
 }
 
+/** Cloudflare accepts a `max_batch_timeout` from 0 to 60 seconds. */
+export function isQueueBatchTimeout(value: unknown): value is Duration {
+  return typeof value === "string" && isDurationBetween(value, 0, 60_000)
+}
+
+/** Cloudflare accepts a `retry_delay` from 0 to 12 hours. */
+export function isQueueRetryDelay(value: unknown): value is Duration {
+  return typeof value === "string" && isDurationBetween(value, 0, 43_200_000)
+}
+
+function isDurationBetween(value: string, min: number, max: number): boolean {
+  try {
+    const milliseconds = parseDuration(value as Duration)
+    return milliseconds >= min && milliseconds <= max
+  }
+  catch {
+    return false
+  }
+}
+
+/** `deadLetter` names a Queue Definition. */
+export function isQueueDeadLetter(value: unknown): value is string {
+  return typeof value === "string" && /^[\w-]+(?:\/[\w-]+)*$/.test(value)
+}
+
 /** `concurrency` is a whole number of 1 or more. */
 export function isQueueConcurrency(value: unknown): value is number {
   return typeof value === "number" && Number.isInteger(value) && value >= 1
 }
 
-const queueDefinitionKeys: ReadonlySet<string> = new Set(["cache", "callbackOptions", "concurrency", "maxBatchSize", "onDispatchError", "onError", "retries", "run", "schema", "timeout"])
+const queueDefinitionKeys: ReadonlySet<string> = new Set(["cache", "callbackOptions", "concurrency", "deadLetter", "maxBatchSize", "maxBatchTimeout", "onDispatchError", "onError", "retries", "run", "schema", "timeout"])
 
 type SchemaOutput<TSchema> = TSchema extends StandardSchemaV1<unknown, infer TOutput> ? TOutput : never
 
@@ -66,6 +92,12 @@ export function defineQueue(definition: QueueDefinition, ...removed: unknown[]):
   }
   if (definition.maxBatchSize !== undefined && !isQueueMaxBatchSize(definition.maxBatchSize)) {
     throw queueErrorDiagnostics.QUEUE_MAX_BATCH_SIZE_INVALID({ where: "defineQueue()" })
+  }
+  if (definition.maxBatchTimeout !== undefined && !isQueueBatchTimeout(definition.maxBatchTimeout)) {
+    throw queueErrorDiagnostics.QUEUE_BATCH_TIMEOUT_INVALID({ where: "defineQueue()" })
+  }
+  if (definition.deadLetter !== undefined && !isQueueDeadLetter(definition.deadLetter)) {
+    throw queueErrorDiagnostics.QUEUE_DEAD_LETTER_INVALID({ where: "defineQueue()" })
   }
   const retriesReason = definition.retries === undefined ? undefined : invalidQueueRetries(definition.retries)
   if (retriesReason) {

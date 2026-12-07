@@ -1,14 +1,14 @@
 import type { Result } from "@vite-hub/runtime"
 
-import type { QueueCapabilities, QueueErrorCode, QueueHandle, QueueOptions, QueueSendBatchItem, QueueSendResult } from "@vite-hub/queue"
+import type { QueueCapabilities, QueueErrorCode, QueueHandle, QueueOptions, QueueSendBatchItem, QueueSendBatchResult } from "@vite-hub/queue"
 import type { CloudflareQueueErrorCode } from "@vite-hub/queue/cloudflare"
 import type { VercelQueueSendResult } from "@vite-hub/queue/vercel"
 
 export const queueOptions = { driver: "cloudflare" } satisfies QueueOptions
 
 export function enqueueBatch(queue: QueueHandle<{ email: string }>) {
-  const items: QueueSendBatchItem<{ email: string }>[] = [{ body: { email: "ada@example.test" }, idempotencyKey: "signup-ada" }]
-  return queue.sendBatch(items) satisfies Promise<Result<QueueSendResult[], QueueErrorCode>>
+  const items: QueueSendBatchItem<{ email: string }>[] = [{ payload: { email: "ada@example.test" }, idempotencyKey: "signup-ada" }]
+  return queue.sendBatch(items) satisfies Promise<Result<QueueSendBatchResult, QueueErrorCode>>
 }
 
 export function canDeduplicate(queue: QueueHandle<{ email: string }>): boolean {

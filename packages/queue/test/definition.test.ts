@@ -42,6 +42,16 @@ describe("defineQueue", () => {
     expect(() => defineQueue({ run: async () => {}, maxBatchSize })).toThrow(expect.objectContaining({ code: "QUEUE_MAX_BATCH_SIZE_INVALID" }))
   })
 
+  it.each(["61s", "2m", "soon"])("rejects maxBatchTimeout %s with QUEUE_BATCH_TIMEOUT_INVALID", (maxBatchTimeout) => {
+    // @ts-expect-error The test passes an invalid duration.
+    expect(() => defineQueue({ run: async () => {}, maxBatchTimeout })).toThrow(expect.objectContaining({ code: "QUEUE_BATCH_TIMEOUT_INVALID" }))
+  })
+
+  it("accepts maxBatchTimeout and deadLetter, and rejects a dead letter queue that is not a name", () => {
+    expect(defineQueue({ deadLetter: "failed", maxBatchTimeout: "60s", run: async () => {} })).toMatchObject({ deadLetter: "failed", maxBatchTimeout: "60s" })
+    expect(() => defineQueue({ deadLetter: "not a name", run: async () => {} })).toThrow(expect.objectContaining({ code: "QUEUE_DEAD_LETTER_INVALID" }))
+  })
+
   it.each([0, -1, 1.5, Number.NaN])("rejects concurrency %s with QUEUE_CONCURRENCY_INVALID", (concurrency) => {
     expect(() => defineQueue({ run: async () => {}, concurrency })).toThrow(expect.objectContaining({ code: "QUEUE_CONCURRENCY_INVALID" }))
   })

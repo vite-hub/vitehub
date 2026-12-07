@@ -2,7 +2,7 @@ import { defineErrors } from "@vite-hub/runtime"
 
 import type { QueueDriver } from "./types.ts"
 
-export type QueueProviderOperation = "create-client" | "jobs" | "send" | "send-batch"
+export type QueueProviderOperation = "create-client" | "jobs" | "send" | "send-batch" | "stats"
 
 export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
   docs: "https://vitehub.dev/docs/queue/diagnostics",
@@ -242,6 +242,18 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
     QUEUE_INVALID_NAME: {
       why: ({ name }: { name: string }) => `The Cloudflare queue name "${name}" can contain only letters, numbers, and dashes, and must start and end with a letter or number.`,
       fix: "Change `queue.namePrefix` so that it contains only letters, numbers, and dashes.",
+    },
+    QUEUE_BATCH_TIMEOUT_INVALID: {
+      why: ({ where }: { where: string }) => `${where}: \`maxBatchTimeout\` must be a duration from 0 to 60 seconds, such as \`"5s"\`, written as a string in \`export default defineQueue({ ... })\`. The build reads it from the file to configure the Cloudflare consumer.`,
+      fix: "Write `maxBatchTimeout` as a string such as `\"5s\"`, from `\"0s\"` to `\"60s\"`, directly in the object of `export default defineQueue({ ... })`, without a variable.",
+    },
+    QUEUE_DEAD_LETTER_INVALID: {
+      why: ({ where }: { where: string }) => `${where}: \`deadLetter\` must be the name of a Queue Definition, written as a string in \`export default defineQueue({ ... })\`. The build reads it from the file to configure the Cloudflare consumer.`,
+      fix: "Write `deadLetter` as the name of another Queue Definition, such as `deadLetter: \"emails-failed\"`, directly in the object of `export default defineQueue({ ... })`, without a variable.",
+    },
+    QUEUE_RETRIES_DELAY_INVALID: {
+      why: ({ where }: { where: string }) => `${where}: \`retries.delay\` must be a duration from 0 to 12 hours, such as \`"30s"\`, written as a string in \`export default defineQueue({ ... })\`. The build reads it from the file to configure the Cloudflare consumer.`,
+      fix: "Write `retries.delay` as a string such as `\"30s\"`, directly in the object of `export default defineQueue({ ... })`, without a variable.",
     },
     QUEUE_MAX_BATCH_SIZE_INVALID: {
       why: ({ where }: { where: string }) => `${where}: \`maxBatchSize\` must be a whole number from 1 to 100, written as a number in \`export default defineQueue({ ... })\`. The build reads it from the file to configure the Cloudflare consumer.`,

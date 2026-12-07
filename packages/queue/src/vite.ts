@@ -355,7 +355,7 @@ async function mergeNitroConfig(config: object, value: unknown, queue: QueueOpti
       producers: generatedProducers,
     },
   })
-  if (cloudflareQueues && generated.consumers.some(consumer => consumer.max_retries !== undefined || consumer.max_concurrency !== undefined)) {
+  if (cloudflareQueues && generated.consumers.some(consumer => consumer.max_retries !== undefined || consumer.max_concurrency !== undefined || consumer.dead_letter_queue !== undefined || consumer.max_batch_timeout !== undefined || consumer.retry_delay !== undefined)) {
     const modules = Array.isArray(nitro.modules) ? nitro.modules : []
     nitro.modules = [queueWranglerModule(generated.consumers), ...modules]
   }

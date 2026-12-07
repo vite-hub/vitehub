@@ -397,7 +397,7 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
         const limit = Number(definition.concurrency ?? 1)
         concurrency.set(job.queue, Number.isFinite(limit) ? Math.max(1, Math.floor(limit)) : 1)
         schedule()
-        retryLater = await runQueueJob(definition, { attempts: job.attempts, id: job.id, payload: payload.payload }, job.queue)
+        retryLater = await runQueueJob(definition, { attempts: job.attempts, enqueuedAt: isoTime(job.enqueuedAt), id: job.id, payload: payload.payload }, job.queue)
         handled = !retryLater
       }
       catch (error) {

@@ -36,14 +36,14 @@ const sdk: VercelQueueSDK = {
     const messages = topic(new URL(request.url).pathname.slice(1))
     const due = messages.filter(message => !message.delaySeconds)
     messages.splice(0, messages.length, ...messages.filter(message => message.delaySeconds))
-    for (const message of due) await handler(message.payload as TPayload, { deliveryCount: 1, messageId: message.messageId })
+    for (const message of due) await handler(message.payload as TPayload, { createdAt: new Date(), deliveryCount: 1, messageId: message.messageId })
   },
   send: async (name, payload, options) => ({ messageId: store(name, payload, options?.delaySeconds) }),
   sendBatch: async (name, messages) => messages.map(message => ({ messageId: store(name, message.payload, message.delaySeconds), status: "sent" as const })),
 }
 
 defineQueueConformanceSuite({
-  behavior: { stableId: true },
+  behavior: { enqueuedAt: true, stableId: true },
   capabilities: vercelQueueCapabilities,
   async deliver() {
     for (const [name, definition] of Object.entries(definitions)) {

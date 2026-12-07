@@ -33,6 +33,7 @@ export type {
   QueueSendBatchItem,
   QueueSendBatchOptions,
   QueueSendBatchResult,
+  QueueStats,
   QueueSendResult,
   QueueTransaction,
   ResolvedQueueOptions,

@@ -2,6 +2,7 @@ import type { QueueCapabilities } from "../../src/capabilities.ts"
 import type { QueueDefinition, QueueDriver, QueueHandle, QueueTransaction } from "../../src/types.ts"
 
 export interface QueueConformanceBehavior {
+  enqueuedAt: boolean
   stableId: boolean
 }
 

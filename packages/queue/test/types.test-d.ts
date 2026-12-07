@@ -33,6 +33,7 @@ it("infers queue payload types", () => {
   const queue = defineQueue<{ email: string }>({ run: async ({ payload }) => payload.email })
   expectTypeOf(queue.run).parameters.toEqualTypeOf<[{
     attempts: number
+    enqueuedAt?: string
     id: string
     metadata?: unknown
     payload: { email: string }

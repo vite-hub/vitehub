@@ -11,7 +11,7 @@ import { defineQueueConformanceSuite } from "./spec.ts"
 let base = ""
 
 defineQueueConformanceSuite({
-  behavior: { stableId: true },
+  behavior: { enqueuedAt: true, stableId: true },
   capabilities: localQueueCapabilities,
   async deliver() {},
   name: "local",

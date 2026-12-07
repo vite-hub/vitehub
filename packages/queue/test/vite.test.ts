@@ -426,6 +426,36 @@ describe("hubQueue", () => {
     ]))
   })
 
+  it("writes the batch timeout, dead letter queue and retry delay on the Cloudflare consumer", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-queue-consumer-options-"))
+    roots.push(root)
+    await mkdir(join(root, "server", "queues"), { recursive: true })
+    await writeFile(join(root, "server", "queues", "sync.ts"), "import { defineQueue } from 'vite-hub/queue'\nexport default defineQueue({ run: async () => undefined, deadLetter: 'failed', maxBatchTimeout: '10s', retries: { delay: '30s', limit: 2 } })\n")
+    await writeFile(join(root, "server", "queues", "failed.ts"), "import { defineQueue } from 'vite-hub/queue'\nexport default defineQueue({ run: async () => undefined })\n")
+
+    const userConfig = { nitro: { preset: "cloudflare_module" }, root }
+    await (hubQueue({ driver: "cloudflare" }).config as unknown as (config: Record<string, unknown>) => Promise<void>)(userConfig)
+    expect(userConfig).toHaveProperty("nitro.cloudflare.wrangler.queues.consumers", expect.arrayContaining([
+      { dead_letter_queue: "queue--6661696c6564", max_batch_timeout: 10, max_retries: 2, queue: "queue--73796e63", retry_delay: 30 },
+    ]))
+  })
+
+  it.each([
+    ["a dead letter queue that is not a Queue Definition", "export default defineQueue({ run: async () => undefined, deadLetter: 'missing' })", "QUEUE_DEAD_LETTER_INVALID"],
+    ["a dead letter queue from a variable", "const target = 'failed'\nexport default defineQueue({ run: async () => undefined, deadLetter: target })", "QUEUE_DEAD_LETTER_INVALID"],
+    ["a batch timeout above 60 seconds", "export default defineQueue({ run: async () => undefined, maxBatchTimeout: '2m' })", "QUEUE_BATCH_TIMEOUT_INVALID"],
+    ["a retry delay above 12 hours", "export default defineQueue({ run: async () => undefined, retries: { delay: '13h' } })", "QUEUE_RETRIES_DELAY_INVALID"],
+  ])("fails the Cloudflare build for %s", async (_, source, code) => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-queue-consumer-invalid-"))
+    roots.push(root)
+    await mkdir(join(root, "server", "queues"), { recursive: true })
+    await writeFile(join(root, "server", "queues", "sync.ts"), `import { defineQueue } from 'vite-hub/queue'\n${source}\n`)
+    await writeFile(join(root, "server", "queues", "failed.ts"), "import { defineQueue } from 'vite-hub/queue'\nexport default defineQueue({ run: async () => undefined })\n")
+
+    const userConfig = { nitro: { preset: "cloudflare_module" }, root }
+    await expect((hubQueue({ driver: "cloudflare" }).config as unknown as (config: Record<string, unknown>) => Promise<void>)(userConfig)).rejects.toMatchObject({ code })
+  })
+
   it("runs one batch at a time on the Cloudflare consumer when the Definition sets concurrency", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-queue-concurrency-"))
     roots.push(root)
@@ -519,7 +549,7 @@ describe("hubQueue", () => {
     await (hubQueue({ driver: "cloudflare" }).config as unknown as (config: Record<string, unknown>) => Promise<void>)(userConfig)
     expect(userConfig).toHaveProperty("nitro.cloudflare.wrangler.queues.consumers", expect.arrayContaining([
       { queue: "queue--6d61696c" },
-      { max_retries: 10, queue: "queue--73796e63" },
+      { max_retries: 10, queue: "queue--73796e63", retry_delay: 60 },
       { max_retries: 1, queue: "queue--616c696173" },
       { max_retries: 0, queue: "queue--706c61696e" },
     ]))

@@ -7,7 +7,7 @@ import { getQueueRuntimeConfig, getQueueRuntimeJobStore } from "../internal/runt
 import type { Result, ResultError } from "@vite-hub/runtime"
 import type { Page } from "@vite-hub/runtime/grammar"
 import type { QueueCapabilities } from "../internal/capabilities.ts"
-import type { LocalQueueJob, LocalQueueJobDetail, QueueJobs, QueueJobsErrorCode, QueueJobStore } from "../types.ts"
+import type { LocalQueueJob, LocalQueueJobDetail, QueueJobs, QueueJobsErrorCode, QueueJobStore, QueueStats } from "../types.ts"
 
 /** The store of the local or postgres driver, or `undefined` when the active driver keeps no jobs that ViteHub reads. */
 export async function loadQueueJobStore(): Promise<QueueJobStore | undefined> {
@@ -29,21 +29,30 @@ function jobNotFound(): ResultError<"QUEUE_JOB_NOT_FOUND"> {
   return queueErrorDiagnostics.QUEUE_JOB_NOT_FOUND()
 }
 
+async function runWithStore<T>(flags: QueueCapabilities, operation: "jobs" | "stats", run: (store: QueueJobStore) => JobsResult<T>): JobsResult<T> {
+  if (!flags[operation]) return [unsupportedQueueOperation(flags, operation), undefined]
+  const store = getViteHubTestMode() ? undefined : await loadQueueJobStore()
+  if (!store) return [queueJobsUnavailable(), undefined]
+  try {
+    return await run(store)
+  }
+  catch (error) {
+    if (isQueueError(error, ["QUEUE_JOBS_CURSOR_INVALID"])) return [error, undefined]
+    return [queueErrorDiagnostics.QUEUE_PROVIDER_FAILED({ cause: error, operation, provider: store.provider }), undefined]
+  }
+}
+
+/** `useQueue(name).stats()`: how many jobs of one Queue are pending, running and dead, on drivers whose `capabilities.stats` is `true`. */
+export function namedQueueStats(name: string, capabilities: () => QueueCapabilities): () => JobsResult<QueueStats> {
+  return () => runWithStore(capabilities(), "stats", async (store) => {
+    const { queues } = await store.status()
+    return [undefined, queues[name] ?? { dead: 0, pending: 0, running: 0 }]
+  })
+}
+
 /** The `jobs` of `useQueue(name)`: the stored jobs of one Queue, on drivers whose `capabilities.jobs` is `true`. */
 export function namedQueueJobs(name: string, capabilities: () => QueueCapabilities): QueueJobs {
-  async function withStore<T>(run: (store: QueueJobStore) => JobsResult<T>): JobsResult<T> {
-    const flags = capabilities()
-    if (!flags.jobs) return [unsupportedQueueOperation(flags, "jobs"), undefined]
-    const store = getViteHubTestMode() ? undefined : await loadQueueJobStore()
-    if (!store) return [queueJobsUnavailable(), undefined]
-    try {
-      return await run(store)
-    }
-    catch (error) {
-      if (isQueueError(error, ["QUEUE_JOBS_CURSOR_INVALID"])) return [error, undefined]
-      return [queueErrorDiagnostics.QUEUE_PROVIDER_FAILED({ cause: error, operation: "jobs", provider: store.provider }), undefined]
-    }
-  }
+  const withStore = <T>(run: (store: QueueJobStore) => JobsResult<T>): JobsResult<T> => runWithStore(capabilities(), "jobs", run)
 
   async function ownJob(store: QueueJobStore, id: string): Promise<LocalQueueJobDetail | undefined> {
     const job = await store.job(id)

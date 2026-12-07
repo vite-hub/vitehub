@@ -283,6 +283,8 @@ export type ResolvedQueueOptions =
 export interface QueueJob<TPayload = unknown> {
   /** Delivery count of this job, from 1. */
   attempts: number
+  /** When the job was sent, as an ISO time. Missing when the host does not tell: Netlify. */
+  enqueuedAt?: string
   /** Message ID of this job. */
   id: string
   /** Delivery metadata of the provider, when it gives some. */
@@ -342,6 +344,18 @@ export interface QueueDefinitionOptions {
    * because the build reads it from the file to configure the consumer.
    */
   maxBatchSize?: number
+  /**
+   * Cloudflare: the name of the Queue Definition that receives a job after its last retry, such as `"emails-failed"`.
+   * The build writes it as `dead_letter_queue` on the consumer. Write it as a string literal. See
+   * `capabilities.deadLetter`. Local and postgres keep dead jobs, so read them with `jobs`.
+   */
+  deadLetter?: string
+  /**
+   * Cloudflare: the longest wait before a batch is delivered when it is not full, from `"0s"` to `"60s"`. Cloudflare's
+   * default is 5 seconds. Write it as a string literal, because the build reads it from the file to set
+   * `max_batch_timeout` on the consumer.
+   */
+  maxBatchTimeout?: Duration
   onDispatchError?: (error: unknown, context: { name: string }) => unknown | Promise<unknown>
   onError?: CloudflareQueueBatchHandlerOptions["onError"]
   /** When a failed job runs again. Every provider uses it. See `QueueRetries` for the defaults. */
@@ -557,6 +571,15 @@ export interface QueueHandle<TPayload = unknown> {
   send: (payload: TPayload, options?: QueueEnqueueOptions) => Promise<Result<QueueSendResult, QueueErrorCode>>
   /** Sends 1 to 100 jobs in one call. */
   sendBatch: (items: QueueSendBatchItem<TPayload>[], options?: QueueSendBatchOptions) => Promise<Result<QueueSendBatchResult, QueueErrorCode>>
+  /** How many jobs of this Queue are pending, running and dead. When `capabilities.stats` is `false`, it returns `QUEUE_OPERATION_UNSUPPORTED`. */
+  stats: () => Promise<Result<QueueStats, QueueJobsErrorCode>>
+}
+
+/** The jobs of one Queue that the store holds. A job leaves the store when `run()` succeeds. */
+export interface QueueStats {
+  dead: number
+  pending: number
+  running: number
 }
 
 /** Codes that the methods of `useQueue(name).jobs` return. */
