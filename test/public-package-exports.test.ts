@@ -41,6 +41,14 @@ describe("public package export contracts", () => {
     }
   })
 
+  it("requires Agent at runtime for the Env agent bridge only", () => {
+    for (const contract of publicPackageExportContracts.filter(entry => entry.packageName === "@vite-hub/env")) {
+      expect(contract.optionalRuntimePeers.includes("@vite-hub/agent"), contract.specifier)
+        .toBe(contract.subpath === "./internal/agent")
+      expect(contract.optionalDeclarationPeers, contract.specifier).not.toContain("@vite-hub/agent")
+    }
+  })
+
   it("limits the OAuth Provider peer to the MCP Auth subpaths", () => {
     for (const specifier of ["@vite-hub/auth/mcp", "vite-hub/auth/mcp"]) {
       const contract = publicPackageExportContracts.find(entry => entry.specifier === specifier)
