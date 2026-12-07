@@ -120,6 +120,14 @@ describe("CDP page", () => {
     }
   })
 
+  it("rejects an invalid navigation timeout without sending Page.navigate", async () => {
+    const fake = fakeClient()
+    const { page } = await attachCDPPage(fake.client)
+
+    await expect(page.goto("https://example.com/", { timeout: "-1s" })).rejects.toMatchObject({ code: "RUNTIME_DURATION_INVALID" })
+    expect(fake.send).not.toHaveBeenCalledWith("Page.navigate", expect.anything(), "page-session")
+  })
+
   it("navigates and interacts with locators", async () => {
     const fake = fakeClient()
     const { page } = await attachCDPPage(fake.client)
