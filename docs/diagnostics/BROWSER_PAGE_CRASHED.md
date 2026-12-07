@@ -3,7 +3,7 @@ description: "Fix BROWSER_PAGE_CRASHED in ViteHub. The browser engine stopped th
 seo.title: "BROWSER_PAGE_CRASHED: the browser stopped the page"
 ---
 
-A page step, such as `page.goto()`, `page.evaluate()`, `page.addStyle()`, or `page.screenshot()`, fails with `BROWSER_PAGE_CRASHED` when the browser engine stops the page. Each later step on the same page fails with the same error. A Browser Definition that does not catch it returns `BROWSER_RUN_FAILED` with this error in `error.cause`.
+A page step, such as `page.goto()`, `page.evaluate()`, `page.addStyle()`, or `page.screenshot()`, fails with `BROWSER_PAGE_CRASHED` when the browser engine stops the page. Each later step on the same page fails with the same error. A Browser Definition that does not catch it returns `BROWSER_RUN_FAILED` with this error in `error.cause`. If session cleanup also fails, `error.cause` is an `AggregateError` and the page crash is its first error (`error.cause.errors[0]`).
 
 ## Why it happens
 

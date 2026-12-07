@@ -2,9 +2,11 @@ import { runInNewContext } from "node:vm"
 
 import { describe, expect, it, vi } from "vitest"
 
+import { browserProviderError } from "../src/errors.ts"
 import { attachCDPPage } from "../src/internal/cdp-page.ts"
 
 import type { CDPClient } from "../src/controllers/cdp.ts"
+import type { BrowserPage } from "../src/types.ts"
 
 function fakeClient(engine?: CDPClient["engine"]) {
   const listeners = new Map<string, Set<(params: unknown, sessionId?: string) => void>>()
@@ -890,6 +892,46 @@ describe("CDP page", () => {
 
     const second = await attachCDPPage(fake.client)
     await expect(second.page.screenshot()).rejects.toMatchObject(crashed)
+  })
+
+  it("keeps a Kitesurf page usable after a script exception mentioning a dead session", async () => {
+    const fake = fakeClient("kitesurf")
+    const answer = fake.send.getMockImplementation()
+    fake.send.mockImplementation(async (method, params) => {
+      if (method === "Runtime.evaluate") return params?.expression === "document.title"
+        ? { result: { value: "Still alive" } }
+        : { exceptionDetails: { exception: { description: "Error: session is dead (application ended)\n    at <anonymous>:1:1" }, text: "Uncaught" } }
+      return await answer?.(method, params)
+    })
+
+    const { page } = await attachCDPPage(fake.client)
+    await expect(page.evaluate(() => { throw new Error("session is dead (application ended)") })).rejects.toMatchObject({
+      code: "BROWSER_PROVIDER_ERROR",
+      message: expect.stringContaining("session is dead (application ended)"),
+    })
+    await expect(page.title()).resolves.toBe("Still alive")
+  })
+
+  const deadSessionReason = "page engine crashed (Maximum call stack size exceeded)"
+  const deadSession = `session is dead (${deadSessionReason})`
+  const evaluateCrash = { exceptionDetails: { exception: { description: `PageScript.evaluate: ${deadSession}` }, text: "Uncaught" } }
+
+  it.each<{ name: string, method: string, result: () => unknown, step: (page: BrowserPage) => Promise<unknown> }>([
+    { name: "full-page screenshot", method: "Runtime.evaluate", result: () => evaluateCrash, step: page => page.screenshot({ fullPage: true }) },
+    { name: "locator count", method: "Runtime.evaluate", result: () => evaluateCrash, step: page => page.locator("a").count() },
+    { name: "locator click", method: "Runtime.evaluate", result: () => evaluateCrash, step: page => page.locator("a").click() },
+    { name: "navigation result", method: "Page.navigate", result: () => ({ errorText: deadSession }), step: page => page.goto("https://example.com") },
+    { name: "navigation rejection", method: "Page.navigate", result: () => { throw browserProviderError("cdp", deadSession) }, step: page => page.goto("https://example.com") },
+    { name: "key dispatch", method: "Input.dispatchKeyEvent", result: () => { throw browserProviderError("cdp", deadSession) }, step: page => page.press("Enter") },
+  ])("recognizes a Kitesurf crash first reported by $name", async ({ method, result, step }) => {
+    const fake = fakeClient("kitesurf")
+    const answer = fake.send.getMockImplementation()
+    fake.send.mockImplementation(async (command, params) => command === method ? result() : await answer?.(command, params))
+
+    const { page } = await attachCDPPage(fake.client)
+    const failure = await step(page).catch((error: unknown) => error)
+    expect(failure).toMatchObject({ code: "BROWSER_PAGE_CRASHED", message: expect.stringContaining(deadSessionReason) })
+    await expect(page.title()).rejects.toBe(failure)
   })
 
   it("stops a page step when the page target crashes", async () => {
