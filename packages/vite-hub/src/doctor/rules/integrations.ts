@@ -6,7 +6,7 @@ import type { DoctorRule, RuleContext } from "vite-doctor/extension"
 import { callArguments, defaultExport, isFunctionNode, isIdentifier, isNode, isNodeType, moduleSourceVisitors, numberValue, objectProperties, objectProperty, objectValue, propertyName, resolver, semanticParent, stringValue, unwrap, vitehubModule, walkScript } from "../ast.ts"
 import type { AstNode, Resolver } from "../ast.ts"
 import { diagnostics } from "../diagnostics.ts"
-import { checkNumberDurations, checkOptions, checkRemovedCall, checkRemovedImports, renamedMethodVisitors, resultFieldVisitors } from "./renames.ts"
+import { checkNumberDurations, checkOptions, checkRemovedCall, checkRemovedImports, contextFieldVisitors, renamedMethodVisitors, resultFieldVisitors } from "./renames.ts"
 import { viteHubInventory } from "../inventory.ts"
 import { closestViteHubOptionKey, isViteHubOptionKey, viteHubNestedOptionKeys } from "../../option-checks.ts"
 
@@ -598,9 +598,17 @@ export const noRemovedApis: DoctorRule = createRule({
     const imported = new Set(importsOf(ctx).flatMap(entry => vitehubModule(entry.source) ?? []))
     const importsModule = (module: string): boolean => imported.has(module)
     const methods = renamedMethodVisitors(ctx, importsModule)
+    const fields = resultFieldVisitors(ctx, r)
+    const context = contextFieldVisitors(ctx, r)
     return {
-      ...resultFieldVisitors(ctx, r),
-      Property: methods.Property,
+      MemberExpression(node) {
+        fields.MemberExpression?.(node)
+        context.MemberExpression?.(node)
+      },
+      Property(node) {
+        methods.Property?.(node)
+        context.Property?.(node)
+      },
       ...moduleSourceVisitors((node, source) => {
         const removed = removedPaths.get(source.specifier)
         if (removed) {

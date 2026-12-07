@@ -57,16 +57,37 @@ function importedFunction(path: NodePath, callee: Node, module: string, name: st
     && declaration.node.importKind !== "type" && [`vite-hub/${module}`, `@vite-hub/${module}`].includes(declaration.node.source.value)
 }
 
+function optionCall(handler: NodePath, keys: readonly string[]): NodePath | undefined {
+  const property = handler.isObjectMethod() ? handler : handler.parentPath
+  if (!property || !keys.includes(propertyKey(property.node) ?? "") || !property.parentPath?.isObjectExpression()) return undefined
+  if (property.isObjectProperty() && property.node.value !== handler.node) return undefined
+  const options = property.parentPath
+  const call = options.parentPath
+  return call.isCallExpression() && call.node.arguments[0] === options.node ? call : undefined
+}
+
 function isWorkflowStep(path: NodePath, receiver: string): boolean {
   const binding = path.scope.getBinding(receiver)
   const handler = binding?.scope.path
   if (!binding?.constant || !handler?.isFunction() || handler.node.params[1] !== binding.identifier) return false
-  const property = handler.isObjectMethod() ? handler : handler.parentPath
-  if (!property || propertyKey(property.node) !== "run" || !property.parentPath?.isObjectExpression()) return false
-  if (property.isObjectProperty() && property.node.value !== handler.node) return false
-  const options = property.parentPath
-  const call = options.parentPath
-  return call.isCallExpression() && call.node.arguments[0] === options.node && importedFunction(call, call.node.callee, "workflow", "defineWorkflow")
+  const call = optionCall(handler, ["run"])
+  return call?.isCallExpression() === true && importedFunction(call, call.node.callee, "workflow", "defineWorkflow")
+}
+
+function contextRows(handler: NodePath | null | undefined, present: readonly RenameRow[]): Extract<RenameRow, { kind: "context-field" }>[] {
+  if (!handler?.isFunction()) return []
+  return present.filter((row): row is Extract<RenameRow, { kind: "context-field" }> => {
+    if (row.kind !== "context-field") return false
+    const keys = [row.option, ...present.flatMap(entry => entry.kind === "renamed-option" && entry.module === row.module && entry.call === row.call && entry.to === row.option ? [entry.from] : [])]
+    const call = optionCall(handler, keys)
+    return call?.isCallExpression() === true && importedFunction(call, call.node.callee, row.module, row.call)
+  })
+}
+
+function contextParameterRows(path: NodePath, name: string, present: readonly RenameRow[]): Extract<RenameRow, { kind: "context-field" }>[] {
+  const binding = path.scope.getBinding(name)
+  const handler = binding?.scope.path
+  return binding?.kind === "param" && handler?.isFunction() && handler.node.params[0] === binding.identifier ? contextRows(handler, present) : []
 }
 
 function matchesMemberCall(path: NodePath, row: Extract<RenameRow, { kind: "number-duration" }>, member: { object: string, property: string }): boolean {
@@ -111,8 +132,26 @@ export function planRenames(file: string, code: string, rows: readonly RenameRow
     if (node.type === "MemberExpression" || node.type === "OptionalMemberExpression") {
       if (node.computed || node.object.type !== "Identifier" || node.property.type !== "Identifier") return
       const property = node.property
+      const field = contextParameterRows(path, node.object.name, present).find(entry => entry.from === property.name)
+      if (field?.to) {
+        output.overwrite(start(property), end(property), field.to)
+        changed = true
+      }
+      else if (field) followUps.push({ line: line(property), message: `The context of \`${field.call}({ ${field.option} })\` no longer has \`${field.from}\`. ${field.fix}` })
       const row = resultRows(path, node.object.name, present).find(entry => entry.from === property.name)
       if (row) followUps.push({ line: line(property), message: `The result of \`${row.use}()\` no longer has \`${row.from}\`. Read \`${row.to}\` instead.` })
+      return
+    }
+    if (node.type === "ObjectProperty" && path.parentPath?.isObjectPattern()) {
+      const pattern = path.parentPath
+      const handler = pattern.parentPath
+      const key = propertyKey(node)
+      const field = handler?.isFunction() && handler.node.params[0] === pattern.node ? contextRows(handler, present).find(entry => entry.from === key) : undefined
+      if (field?.to && node.key.type === "Identifier" && !node.computed) {
+        output.overwrite(start(node.key), end(node.key), node.shorthand ? `${field.to}: ${field.from}` : field.to)
+        changed = true
+      }
+      else if (field) followUps.push({ line: line(node), message: `The context of \`${field.call}({ ${field.option} })\` no longer has \`${field.from}\`. ${field.fix}` })
       return
     }
     if (node.type === "ObjectProperty" || node.type === "ObjectMethod") {
@@ -161,14 +200,14 @@ export function planRenames(file: string, code: string, rows: readonly RenameRow
         changed = true
         continue
       }
-      if (row.kind === "removed-export" || row.kind === "renamed-result-field" || row.kind === "renamed-method") continue
+      if (row.kind === "removed-export" || row.kind === "renamed-result-field" || row.kind === "renamed-method" || row.kind === "context-field") continue
       if (!importedFunction(path, node.callee, row.module, row.call)) continue
       const options = node.arguments[0]
       if (options?.type !== "ObjectExpression") continue
       for (const property of options.properties) {
         const key = propertyKey(property)
-        if (row.kind === "renamed-option" && key === row.from && property.type === "ObjectProperty") {
-          output.overwrite(start(property.key), end(property.key), property.shorthand ? `${row.to}: ${row.from}` : row.to)
+        if (row.kind === "renamed-option" && key === row.from && property.type !== "SpreadElement") {
+          output.overwrite(start(property.key), end(property.key), property.type === "ObjectProperty" && property.shorthand ? `${row.to}: ${row.from}` : row.to)
           changed = true
         }
         else if (row.kind === "removed-option" && key === row.name) {

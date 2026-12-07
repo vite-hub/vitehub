@@ -123,6 +123,28 @@ describe("primitives", () => {
     expect(run.result.followUps.map(followUp => followUp.message).join("\n")).toContain("`runSchedule` no longer exists in `vite-hub/schedule`")
   })
 
+  it("renames handler and the removed context fields of the Schedule table", () => {
+    const code = [
+      "import { defineSchedule } from \"vite-hub/schedule\"",
+      "export const a = defineSchedule({ cron: \"0 0 * * *\", async handler(context) { send(context.idempotencyKey, context.runId, context.scheduledAt, context.target) } })",
+      "export const b = defineSchedule({ handler: ({ idempotencyKey, attemptId: attempt }) => idempotencyKey })",
+      "export const c = (context) => context.runId",
+      "",
+    ].join("\n")
+    const result = planRenames("a.ts", code, renames)
+    expect(result?.after).toBe([
+      "import { defineSchedule } from \"vite-hub/schedule\"",
+      "export const a = defineSchedule({ cron: \"0 0 * * *\", async run(context) { send(context.id, context.id, context.scheduledAt, context.target) } })",
+      "export const b = defineSchedule({ run: ({ id: idempotencyKey, attemptId: attempt }) => idempotencyKey })",
+      "export const c = (context) => context.runId",
+      "",
+    ].join("\n"))
+    expect(result?.followUps.map(followUp => followUp.message)).toEqual([
+      "The context of `defineSchedule({ run })` no longer has `target`. Use the Schedule name, the file name under `server/schedules/`.",
+      "The context of `defineSchedule({ run })` no longer has `attemptId`. Read `id` for the run and `attempt` for the attempt number, which starts at `1`.",
+    ])
+  })
+
   it("does nothing for an app that is already current", async () => {
     const cwd = await createApp({ "server/a.ts": "import { useWorkflow } from \"vite-hub/workflow\"\nexport const start = () => useWorkflow(\"a\").start({})\n" })
     const run = await runCodemod("primitives", { cwd, dryRun: true })
