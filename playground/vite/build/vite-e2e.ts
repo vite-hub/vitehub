@@ -45,7 +45,7 @@ import type { ResolvedBlobModuleOptions } from "../../../packages/blob/src/types
 import type { ResolvedDBViteConfig } from "../../../packages/database/src/types.ts"
 import type { ResolvedKVModuleOptions } from "../../../packages/kv/src/types.ts"
 import type { ResolvedQueueOptions } from "../../../packages/queue/src/types.ts"
-import type { AgentSandboxTaskConfig } from "../../../packages/sandbox/src/task/module-types.ts"
+import type { SandboxTaskConfig } from "../../../packages/sandbox/src/task/module-types.ts"
 import type { ResolvedWorkspaceModuleOptions } from "../../../packages/workspace/src/core/types.ts"
 import type { DiscoveredWorkflowDefinition, ResolvedWorkflowOptions } from "../../../packages/workflow/src/types.ts"
 import type { Plugin } from "vite"
@@ -73,7 +73,7 @@ interface ViteE2EComposerOptions {
   hosting: HostedProvider
   kv?: false | ResolvedKVModuleOptions
   rootDir: string
-  sandbox?: false | AgentSandboxTaskConfig
+  sandbox?: false | SandboxTaskConfig
   queue?: false | ResolvedQueueOptions
   rateLimit?: boolean
   schedule?: false | true
@@ -111,7 +111,7 @@ interface GeneratedFeatureArtifacts {
   scheduleCrons: Map<string, string>
   scheduleDefinitions: Array<{ name: string, handler: string }>
   scheduleRegistryFile?: string
-  sandboxTaskConfig?: false | AgentSandboxTaskConfig
+  sandboxTaskConfig?: false | SandboxTaskConfig
   workflowBindings: Array<{ binding: string, class_name: string, name: string }>
   workflowDefinitions: DiscoveredWorkflowDefinition[]
   workflowRegistryFile?: string
@@ -310,8 +310,6 @@ function renderSandboxTaskRuntimeModule(file: string) {
   return [
     `export { defineSandboxTask } from ${JSON.stringify(createImportPath(file, resolvePackageRuntime(sandboxPackageDir, "task/runtime/registry")))}`,
     `export { useSandboxTask } from ${JSON.stringify(createImportPath(file, resolvePackageRuntime(sandboxPackageDir, "task/runtime/runtime")))}`,
-    `export { readValidatedPayload } from ${JSON.stringify(createImportPath(file, resolvePackageRuntime(sandboxPackageDir, "task/internal/shared/validation")))}`,
-    `export { readRequestPayload } from ${JSON.stringify(createImportPath(file, resolvePackageRuntime(sandboxPackageDir, "task/internal/shared/request-payload")))}`,
     "",
   ].join("\n")
 }
@@ -784,7 +782,7 @@ export async function prepareFeatureArtifacts(options: ViteE2EComposerOptions) {
 
   if (typeof options.sandbox !== "undefined") {
     const sandboxTaskRuntimeFile = resolve(generatedDir, "sandbox-runtime.mjs")
-    alias["@vite-hub/sandbox/task/runtime/state"] = resolve(sandboxPackageDir, "src/task/runtime/state.ts")
+    alias["@vite-hub/sandbox/internal/task/runtime/state"] = resolve(sandboxPackageDir, "src/task/runtime/state.ts")
     alias["@vite-hub/sandbox/task"] = sandboxTaskRuntimeFile
     runtimeWrites.push(writeFile(sandboxTaskRuntimeFile, renderSandboxTaskRuntimeModule(sandboxTaskRuntimeFile), "utf8"))
   }
@@ -829,7 +827,7 @@ export async function prepareFeatureArtifacts(options: ViteE2EComposerOptions) {
   }
   const scheduleCrons = await readDefinitionCrons(scheduleDefinitions)
 
-  let sandboxTaskConfig: false | AgentSandboxTaskConfig | undefined
+  let sandboxTaskConfig: false | SandboxTaskConfig | undefined
   if (options.sandbox) {
     sandboxTaskConfig = resolveSandboxTaskFeatureConfig(options.sandbox, options.hosting)
     const sandboxTaskProvider = sandboxTaskConfig.driver === "vercel" ? "vercel" : "cloudflare"
@@ -860,7 +858,7 @@ export async function prepareFeatureArtifacts(options: ViteE2EComposerOptions) {
     alias["#vitehub-sandbox-task-registry"] = sandboxTaskRegistryFile
     for (const key of [
       "vitehub-sandbox-task-provider-loader",
-      "@vite-hub/sandbox/task/runtime/provider-loader",
+      "@vite-hub/sandbox/internal/task/runtime/provider-loader",
       "virtual:vitehub-sandbox-task-provider-loader",
       "#vitehub-sandbox-task-provider-loader",
     ]) {

@@ -71,7 +71,7 @@ export type SandboxTaskDefinitionDriverOptions
     | CloudflareSandboxTaskDefinitionDriverOptions
     | ContainerSandboxTaskDriverOptions
 
-export type AgentSandboxTaskConfig =
+export type SandboxTaskConfig =
   | SandboxTaskDefinitionDriverOptions
   | ({ driver?: undefined, name?: string } & SandboxTaskSizeOptions & SandboxTaskDevOptions)
 
@@ -169,7 +169,7 @@ export type SandboxTaskRunResult<TResult = unknown> =
   | [error: SandboxTaskError, data: undefined]
   | [error: undefined, data: TResult]
 
-export function getSandboxTaskFeatureDriver(config?: AgentSandboxTaskConfig | false): SandboxTaskDefinitionDriverOptions | undefined {
+export function getSandboxTaskFeatureDriver(config?: SandboxTaskConfig | false): SandboxTaskDefinitionDriverOptions | undefined {
   if (!config || typeof config !== 'object' || typeof config.driver !== 'string')
     return undefined
 

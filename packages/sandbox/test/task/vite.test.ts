@@ -246,8 +246,8 @@ describe("hubSandboxTask", () => {
     expect(providerImportAliases).not.toHaveProperty("vitehub-sandbox-task-provider-loader")
     expect(registryAlias).toContain(".vitehub/sandbox-task/runtime/sandbox-task-registry.mjs")
     expect(providerLoaderAlias).toContain(".vitehub/sandbox-task/sandbox-task-provider-loader.mjs")
-    expect(readAlias(alias, "@vite-hub/sandbox/task/runtime/state")).toBeUndefined()
-    expect(readAlias(alias, "@vite-hub/sandbox/task/runtime/provider-loader")).toContain(".vitehub/sandbox-task/sandbox-task-provider-loader.mjs")
+    expect(readAlias(alias, "@vite-hub/sandbox/internal/task/runtime/state")).toBeUndefined()
+    expect(readAlias(alias, "@vite-hub/sandbox/internal/task/runtime/provider-loader")).toContain(".vitehub/sandbox-task/sandbox-task-provider-loader.mjs")
 
     const [facade, registry, providerLoader] = await Promise.all([
       readFile(sandboxTaskAlias, "utf8"),
@@ -265,7 +265,7 @@ describe("hubSandboxTask", () => {
       facade.match(/export \* from "([^"]+)"/)?.[1],
     ].filter((specifier): specifier is string => Boolean(specifier))
     expect(facadePackageImports).toEqual([
-      "@vite-hub/sandbox/task/runtime/state",
+      "@vite-hub/sandbox/internal/task/runtime/state",
       "@vite-hub/sandbox/internal/task/runtime",
     ])
     expect(facade).toContain('from "./sandbox-task-registry.mjs"')
@@ -1197,7 +1197,7 @@ describe("hubSandboxTask", () => {
     expect(aliases["vitehub-sandbox-task-provider-loader"]).toContain("sandbox-task-provider-loader.mjs")
     expect(Object.keys(aliases)).toEqual(expect.arrayContaining([
       "#vitehub-sandbox-task-provider-loader",
-      "@vite-hub/sandbox/task/runtime/provider-loader",
+      "@vite-hub/sandbox/internal/task/runtime/provider-loader",
       "virtual:vitehub-sandbox-task-provider-loader",
       "vitehub-sandbox-task-provider-loader",
     ]))
@@ -1920,7 +1920,7 @@ describe("hubSandboxTask", () => {
     if (!activeGeneration)
       throw new Error("Expected the active Windows runtime facade to identify its generation.")
     const activeRegistry = await readFile(join(generationsDir, activeGeneration, "sandbox-task-registry.mjs"), "utf8")
-    expect(activeRegistry).toMatch(/^import .* from "@vite-hub\/sandbox\/task\/runtime\/state"/m)
+    expect(activeRegistry).toMatch(/^import .* from "@vite-hub\/sandbox\/internal\/task\/runtime\/state"/m)
     expect(activeRegistry).toMatch(/load: async \(\) => import\("\./)
     expect(activeRegistry).toMatch(/stablePath: "file:/)
     await rm(stableDefinition)

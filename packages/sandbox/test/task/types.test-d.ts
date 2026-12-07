@@ -3,7 +3,7 @@ import { describe, expectTypeOf, it } from "vitest"
 import {
   defineSandboxTask,
   useSandboxTask,
-  type AgentSandboxTaskConfig,
+  type SandboxTaskConfig,
   type SandboxTaskCheckResult,
   type SandboxTaskDefinition,
   type SandboxTaskErrorCode,
@@ -77,7 +77,7 @@ describe("types", () => {
       name: "custom-sandbox",
     }
 
-    expectTypeOf(options).toMatchTypeOf<AgentSandboxTaskConfig | false>()
+    expectTypeOf(options).toMatchTypeOf<SandboxTaskConfig | false>()
     expectTypeOf(hubSandboxTask).parameter(0).toMatchTypeOf<SandboxTaskOptions | undefined>()
   })
 

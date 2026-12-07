@@ -8,7 +8,7 @@ import { createServer, createServerModuleRunner } from "vite"
 import { hubSandboxTask } from "../../src/task/vite.ts"
 import { resolveContainerTaskSandbox } from "../../src/task/runtime/providers/container.ts"
 
-import type { AgentSandboxTaskConfig } from "../../src/task/module-types.ts"
+import type { SandboxTaskConfig } from "../../src/task/module-types.ts"
 
 const roots: string[] = []
 
@@ -49,7 +49,7 @@ async function createApp() {
   return root
 }
 
-async function startDevApp(config: AgentSandboxTaskConfig) {
+async function startDevApp(config: SandboxTaskConfig) {
   const root = await createApp()
   const server = await createServer({
     configFile: false,

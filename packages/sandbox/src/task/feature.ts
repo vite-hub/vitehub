@@ -20,14 +20,14 @@ import {
 import { extractSandboxTaskDefinitionMetadata } from './definition-options'
 import { resolveSandboxTaskDefinitionOptions } from './runtime/provider-resolution'
 import { getSandboxTaskFeatureDriver } from './module-types'
-import type { AgentSandboxTaskConfig, SandboxTaskDefinitionOptions } from './module-types'
+import type { SandboxTaskConfig, SandboxTaskDefinitionOptions } from './module-types'
 import { getSandboxTaskProjectSourceFiles, resolveSandboxTaskProject, type SandboxTaskProject } from './project'
 import { resolveCloudflareSandboxTaskInstanceType, resolveVercelSandboxTaskVcpus } from './size'
 import { createSandboxTaskTypeTemplateContents, sandboxTaskTypeTemplateFilename } from './type-template'
 import type { DiscoveredSandboxTaskDefinition } from './discovery'
 import { sandboxTaskErrorDiagnostics } from "./error-diagnostics.ts"
 
-export const sandboxTaskRuntimeStateSpecifier = '@vite-hub/sandbox/task/runtime/state'
+export const sandboxTaskRuntimeStateSpecifier = '@vite-hub/sandbox/internal/task/runtime/state'
 export const sandboxTaskRuntimeSpecifier = '@vite-hub/sandbox/internal/task/runtime'
 export const sandboxTaskRuntimeProviderSpecifiers = {
   cloudflare: `${sandboxTaskRuntimeSpecifier}/providers/cloudflare`,
@@ -67,7 +67,7 @@ const sandboxTaskEntryContents = [
   '',
 ].join('\n')
 
-export const sandboxTaskProviderLoaderSpecifiers = ['vitehub-sandbox-task-provider-loader', '@vite-hub/sandbox/task/runtime/provider-loader', 'virtual:vitehub-sandbox-task-provider-loader', '#vitehub-sandbox-task-provider-loader'] as const
+export const sandboxTaskProviderLoaderSpecifiers = ['vitehub-sandbox-task-provider-loader', '@vite-hub/sandbox/internal/task/runtime/provider-loader', 'virtual:vitehub-sandbox-task-provider-loader', '#vitehub-sandbox-task-provider-loader'] as const
 
 function createSandboxTaskProviderLoaderAliases(defaultProviderName: SandboxTaskDriver | undefined): Array<{ key: string, value?: string, artifactKey?: string }> {
   const keys = sandboxTaskProviderLoaderSpecifiers
@@ -90,7 +90,6 @@ function createSandboxTaskManifest(aliasPath: string, typeTemplate: string): Fea
     aliasPath,
     imports: [
       { name: 'defineSandboxTask', from: '@vite-hub/sandbox/task', meta: { description: 'Define a free-form sandbox resource.' } },
-      { name: 'readValidatedPayload', as: 'readValidatedSandboxTaskPayload', from: '@vite-hub/sandbox/task', meta: { description: 'Validate sandbox payload input before execution.' } },
       { name: 'useSandboxTask', from: '@vite-hub/sandbox/task', meta: { description: 'Get the handle of a named Sandbox Task.' } },
       { name: 'SandboxTaskDefinition', as: 'SandboxTaskDefinition', from: '@vite-hub/sandbox/task', type: true },
       { name: 'SandboxTaskRunResult', as: 'SandboxTaskRunResult', from: '@vite-hub/sandbox/task', type: true },
@@ -202,22 +201,22 @@ export function sandboxTaskProviderRuntimeExport(provider: SandboxTaskDriver) {
       : 'resolveVercelTaskSandbox'
 }
 
-export function resolveSandboxTaskFeatureConfig(sandboxTaskConfig: AgentSandboxTaskConfig, hosting?: string): AgentSandboxTaskConfig {
+export function resolveSandboxTaskFeatureConfig(sandboxTaskConfig: SandboxTaskConfig, hosting?: string): SandboxTaskConfig {
   if (getSandboxTaskFeatureDriver(sandboxTaskConfig)?.driver)
     return { ...sandboxTaskConfig }
 
-  const config = { ...sandboxTaskConfig } as Extract<AgentSandboxTaskConfig, { driver?: undefined }>
+  const config = { ...sandboxTaskConfig } as Extract<SandboxTaskConfig, { driver?: undefined }>
   const hostedProvider = getSupportedHostingProvider(hosting, ['cloudflare', 'vercel'])
   if (hostedProvider) {
     return {
       ...config,
       driver: hostedProvider,
-    } as AgentSandboxTaskConfig
+    } as SandboxTaskConfig
   }
 
   const unsupportedHostedProvider = hostFromNitroPreset(hosting)
   if (unsupportedHostedProvider === 'node')
-    return { ...config, driver: 'container' } as AgentSandboxTaskConfig
+    return { ...config, driver: 'container' } as SandboxTaskConfig
   if (unsupportedHostedProvider) {
     throw sandboxTaskErrorDiagnostics.SANDBOX_TASK_R0012({ message: '[vitehub] Sandbox hosting inference does not support ' + unsupportedHostedProvider + '. An explicit `sandboxTask.driver` is required.' })
   }
@@ -226,7 +225,7 @@ export function resolveSandboxTaskFeatureConfig(sandboxTaskConfig: AgentSandboxT
 }
 
 export async function createSandboxTaskFeaturePlan(
-  sandboxTaskConfig: AgentSandboxTaskConfig,
+  sandboxTaskConfig: SandboxTaskConfig,
   definitions: DiscoveredSandboxTaskDefinition[],
   paths: {
     aliasPath: string

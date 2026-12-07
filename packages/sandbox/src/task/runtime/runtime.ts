@@ -19,7 +19,7 @@ import { toSandboxTaskResultError } from './result'
 import { getSandboxTaskRuntimeConfig, getSandboxTaskRuntimeLocalProvider, getSandboxTaskRuntimeRegistry, type SandboxTaskRegistryEntry, type SandboxTaskRuntimeRegistry } from './state'
 
 import type {
-  AgentSandboxTaskConfig,
+  SandboxTaskConfig,
   ResolvedSandboxTaskOptions,
   SandboxTaskError,
   SandboxTaskExecutionOptions,
@@ -142,7 +142,7 @@ function hasValidSandboxTaskBundle(definition: SandboxTaskRegistryEntry) {
 type ResolvedSandboxTaskEntry = Omit<SandboxTaskRegistryEntry, 'options'> & { options: ResolvedSandboxTaskOptions }
 
 async function resolveSandboxTaskProvider(
-  sandboxTaskConfig: false | AgentSandboxTaskConfig | undefined,
+  sandboxTaskConfig: false | SandboxTaskConfig | undefined,
   definition: ResolvedSandboxTaskEntry,
 ): Promise<ResolvedTaskSandbox> {
   const local = getSandboxTaskRuntimeLocalProvider()

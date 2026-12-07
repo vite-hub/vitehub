@@ -44,7 +44,6 @@ Set `sandboxTask: true` in the ViteHub options. The host picks the driver. In `v
 | --- | --- |
 | `useSandboxTask` from `vite-hub/sandbox/task` | Get the handle of a task by name. `run()` and `check()` return `[error, data]`. |
 | `defineSandboxTask` from `vite-hub/sandbox/task` | Declare a free-form `<path>.sandbox-task.ts` task. |
-| `readRequestPayload`, `readValidatedPayload` from `vite-hub/sandbox/task` | Read the JSON body of a request event with [Standard Context](/docs/runtime/context#standard-context) properties, then validate it with a Standard Schema or a function. |
 | `hubSandboxTask` from `@vite-hub/sandbox/task/vite` | The plugin that `vitehub({ sandboxTask })` adds, for `vitehub()` and library authors. It adds discovery, types, package setup, and Provider Output (generated host files). |
 
 With the `vite-hub` package, import the same runtime APIs from `vite-hub/sandbox/task`.
