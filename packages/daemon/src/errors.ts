@@ -55,7 +55,7 @@ export const daemonErrors = /*#__PURE__*/ defineErrors({
     },
     DAEMON_VERCEL_RUNTIME_UNSUPPORTED: {
       why: ({ runtime }: { runtime: string }) => `A Daemon image runs the Vercel bundle on Node.js 24, and this build targets ${runtime}. Vercel builds new projects on Node.js 26 by default.`,
-      fix: "Set `engines.node` to `24.x` in package.json, or select Node.js 24.x in the Vercel project settings. Remove `bunVersion` from vercel.json. Then deploy again.",
+      fix: "Set `engines.node` to `24.x` in `package.json`. A range such as `>=24.15` can still select Node.js 26. If `engines.node` is not set, select Node.js 24.x in the Vercel project settings. Remove `bunVersion` from `vercel.json`. Then deploy again.",
     },
   },
 })

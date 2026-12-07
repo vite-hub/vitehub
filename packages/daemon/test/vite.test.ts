@@ -266,21 +266,22 @@ describe("Vercel", () => {
   })
 
   it.each([
-    { name: "the Node.js 26 runtime that Vercel selects by default", runtime: "nodejs26.x", vercelJson: {} },
+    { name: "the Node.js 26 runtime Nitro resolves from a broad engines.node range", runtime: "nodejs26.x", engines: { node: ">=24.15" }, vercelJson: {} },
     { name: "the Bun runtime Nitro resolves from vercel.json", runtime: "bun1.x", vercelJson: { bunVersion: "1.x" } },
-  ])("rejects $name before building the bundle and says how to pin Node.js 24", async ({ runtime, vercelJson }) => {
+  ])("rejects $name before building the bundle and says how to pin Node.js 24", async ({ runtime, engines, vercelJson }) => {
     await file("server/daemons/reader.ts")
+    await file("package.json", JSON.stringify({ engines }))
     await file("vercel.json", JSON.stringify(vercelJson))
     const options = { database: true }
     await prepareFiles(await configure({ root, nitro: vercel } as UserConfig, "serve", options))
-    const config = { root, nitro: { ...vercel, rootDir: root, vercel: { functions: { runtime } } } }
+    const config = { root, nitro: { ...vercel, rootDir: root } }
     await configure(config, "build", options)
     const nitro = await createNitro(config.nitro)
     try {
       await nitro.hooks.callHook("build:before", nitro)
       await expect(nitro.hooks.callHook("build:config", nitro, { builder: "vite", rollup: {} })).rejects.toMatchObject({
         code: "DAEMON_VERCEL_RUNTIME_UNSUPPORTED",
-        fix: expect.stringContaining("`engines.node` to `24.x`"),
+        fix: expect.stringMatching(/Set `engines\.node` to `24\.x`.*If `engines\.node` is not set, select Node\.js 24\.x/),
         why: expect.stringContaining(runtime),
       })
     }
