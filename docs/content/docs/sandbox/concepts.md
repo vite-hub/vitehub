@@ -11,7 +11,7 @@ A Sandbox is a machine away from your app process. Vercel, Cloudflare, and `cont
 
 ## A run has two sides
 
-The app calls `runSandboxTask(name, payload, options)` and gets `[error, data]`. The task gets the payload in its entry point. Validate requests and authenticate users in the app. Pass only the data the task needs.
+The app calls `useSandboxTask(name).run(payload, options)` and gets `[error, data]`. The task gets the payload in its entry point. Validate requests and authenticate users in the app. Pass only the data the task needs.
 
 The result reports the run outcome. No `error` means the entry point returned. It does not give the Sandbox access to your app's filesystem or credentials.
 

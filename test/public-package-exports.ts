@@ -49,6 +49,7 @@ const markdownEditorPeers = {
 
 const optionalPeerUsage = new Map<string, Readonly<Record<string, OptionalPeerUsage>>>([
   ["@vite-hub/agent", { "@vite-hub/workflow": "declaration" }],
+  ["@vite-hub/agent/server/internal", { "@vite-hub/workflow": "declaration" }],
   ["@vite-hub/agent/cli", { "vite": "both" }],
   ["@vite-hub/agent/observability", { "evlog": "both" }],
   ["@vite-hub/agent/observability/host", { "evlog": "both" }],
@@ -62,12 +63,14 @@ const optionalPeerUsage = new Map<string, Readonly<Record<string, OptionalPeerUs
   ["@vite-hub/agent/ui", { "@json-render/core": "both", "@json-render/vue": "runtime", "@vite-hub/forms": "both", "zod": "runtime" }],
   ["@vite-hub/agent/ui/vue", { "@json-render/vue": "both", "@ui-sdk/vue": "runtime", "@vite-hub/forms": "both", "zod": "runtime" }],
   ["@vite-hub/auth/agent", { "@vite-hub/agent": "both" }],
+  ["@vite-hub/auth/database", { "@vite-hub/database": "runtime" }],
   ["@vite-hub/auth/mcp", { "@better-auth/oauth-provider": "both" }],
   ["@vite-hub/auth/nuxt", { "vite": "both" }],
   ["@vite-hub/browser/controllers/playwright", { "playwright-core": "declaration" }],
   ["@vite-hub/comments/vite", { "vite": "both" }],
   ["@vite-hub/cms/access", { "@vite-hub/comments": "declaration", "better-auth": "both" }],
   ["@vite-hub/connections/agent", { "drizzle-orm": "both" }],
+  ["@vite-hub/content/collections", { "@vite-hub/workspace": "runtime" }],
   ["@vite-hub/content/database", { "drizzle-orm": "both" }],
   ["@vite-hub/daemon/database", { "drizzle-orm": "both" }],
   ["@vite-hub/docs/assistant", { "@vite-hub/agent": "both", "@vite-hub/gateways": "runtime" }],
@@ -76,6 +79,7 @@ const optionalPeerUsage = new Map<string, Readonly<Record<string, OptionalPeerUs
   ["@vite-hub/connections/server", { "drizzle-orm": "both" }],
   ["@vite-hub/env/cli", { "vite": "runtime" }],
   ["@vite-hub/env/database", { "drizzle-orm": "both" }],
+  ["@vite-hub/env/internal/agent", { "@vite-hub/agent": "runtime" }],
   ["@vite-hub/forms/formisch", { "@formisch/vue": "both", "vue": "both" }],
   ["@vite-hub/gateways/ai-sdk", { "@ai-sdk/provider": "declaration" }],
   ["@vite-hub/kit/nuxt", { "@nuxt/kit": "runtime", "@nuxt/schema": "declaration" }],
@@ -89,13 +93,17 @@ const optionalPeerUsage = new Map<string, Readonly<Record<string, OptionalPeerUs
   ["@vite-hub/workspace/blob-database", { "drizzle-orm": "both" }],
   ["@vite-hub/workspace/blob-database/postgres", { "drizzle-orm": "both" }],
   ["vite-hub", { "vite": "both" }],
+  ["vite-hub/channels/adapters", { "@vite-hub/agent": "both" }],
   ["vite-hub/agent/invocations/drizzle", { "drizzle-orm": "both" }],
   ["vite-hub/connections/server", { "drizzle-orm": "both" }],
   ["vite-hub/agent/invocations/database", { "@vite-hub/database": "both", "drizzle-orm": "both" }],
   ["vite-hub/agent/invocations/postgres", { "drizzle-orm": "both" }],
   ["vite-hub/observability", { "@vite-hub/agent": "both", "evlog": "both" }],
+  ["vite-hub/auth/database", { "@vite-hub/database": "runtime" }],
   ["vite-hub/auth/mcp", { "@better-auth/oauth-provider": "both" }],
+  ["vite-hub/console", { "@vite-hub/agent": "declaration" }],
   ["vite-hub/console/server", { "@libsql/client": "both", "@vite-hub/agent": "both", "drizzle-orm": "both" }],
+  ["vite-hub/content/collections", { "@vite-hub/workspace": "runtime" }],
   ["vite-hub/daemon/database", { "drizzle-orm": "both" }],
   ["vite-hub/doctor", { "vite-doctor": "both" }],
   ["vite-hub/test/register", { "vite": "runtime" }],
@@ -139,12 +147,11 @@ const optionalPeerUsage = new Map<string, Readonly<Record<string, OptionalPeerUs
   ["@vite-hub/schedule/internal/runtime/kv", { "@vite-hub/kv": "runtime" }],
 ])
 
-const optionalFrameworkOwners = new Set(["agent", "auth", "cms", "comments", "content", "daemon", "database", "device", "docs", "forge", "forms", "i18n", "mcp", "presets", "realtime", "schedule", "shell", "sync", "ui", "web-container", "webhooks", "workspace"])
-
-function optionalPeersForExport(specifier: string, subpath: string) {
+function optionalPeersForExport(specifier: string, subpath: string, manifest: ReturnType<typeof readPackageManifest>) {
   const usage: Record<string, OptionalPeerUsage> = { ...optionalPeerUsage.get(specifier) }
   const feature = subpath.replace(/^\.\//, "").split("/")[0]
-  if (specifier.startsWith("vite-hub/") && feature && optionalFrameworkOwners.has(feature)) usage[`@vite-hub/${feature}`] ??= "both"
+  const owner = `@vite-hub/${feature}`
+  if (specifier.startsWith("vite-hub/") && manifest.peerDependenciesMeta?.[owner]?.optional) usage[owner] ??= "both"
   if (/(?:^|\/)vite$/.test(subpath)) usage.vite ??= "both"
   if (/(?:^|\/)vue$/.test(subpath)) usage.vue ??= "both"
   if (specifier === "vite-hub/ui" || specifier.startsWith("vite-hub/ui/")) usage.vue ??= "both"
@@ -183,7 +190,7 @@ export const publicPackageExportContracts: readonly PublicPackageExportContract[
     const target = exportTarget(rawTarget)
     if (!target) throw new Error(`${info.packageName} ${subpath} has no import, default, or types target`)
     const specifier = exportSpecifier(info.packageName, subpath)
-    const optionalPeers = optionalPeersForExport(specifier, subpath)
+    const optionalPeers = optionalPeersForExport(specifier, subpath, manifest)
     return {
       kind: exportKind(info.packageName, subpath, specifier, target),
       ...optionalPeers,

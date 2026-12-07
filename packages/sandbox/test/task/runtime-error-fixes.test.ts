@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import { sandboxTaskErrorDiagnostics } from "../../src/task/error-diagnostics.ts"
-import { defineSandboxTask, resolveSandboxTaskRunner } from "../../src/task/index.ts"
+import { defineSandboxTask, useSandboxTask } from "../../src/task/index.ts"
 
 const fixedCodes = [
   ...[1, 2, 3, 4, 6, 7, 8].map(code),
@@ -31,14 +31,14 @@ describe("Sandbox Task runtime error fixes", () => {
   })
 
   it("asks for the Sandbox Task name", async () => {
-    await expect(resolveSandboxTaskRunner()).rejects.toMatchObject({
+    expect((await useSandboxTask("").run())[0]).toMatchObject({
       code: "SANDBOX_TASK_R0052",
-      fix: expect.stringContaining("`resolveSandboxTaskRunner(\"release-notes\")`"),
+      fix: expect.stringContaining("`useSandboxTask(\"release-notes\")`"),
     })
   })
 
   it("asks for a boolean project option", () => {
-    expect(() => defineSandboxTask({ handler: () => "ok", project: "yes" } as never)).toThrow(expect.objectContaining({
+    expect(() => defineSandboxTask({ run: () => "ok", project: "yes" } as never)).toThrow(expect.objectContaining({
       code: "SANDBOX_TASK_R0073",
       fix: expect.stringContaining("`project` of `defineSandboxTask()`"),
     }))
@@ -47,7 +47,7 @@ describe("Sandbox Task runtime error fixes", () => {
   it("asks for an options object", () => {
     expect(() => defineSandboxTask(undefined as never)).toThrow(expect.objectContaining({
       code: "SANDBOX_TASK_R0072",
-      fix: expect.stringContaining("`defineSandboxTask({ handler })`"),
+      fix: expect.stringContaining("`defineSandboxTask({ run })`"),
     }))
   })
 })

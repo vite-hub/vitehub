@@ -7,7 +7,7 @@ navigation.order: 1
 icon: i-lucide-terminal-square
 ---
 
-::product-hero{headline="Run code packages in Sandboxes from routes." tagline="Put a package in `server/sandbox-tasks` and call `runSandboxTask()`." hosts="Vercel, Cloudflare"}
+::product-hero{headline="Run code packages in Sandboxes from routes." tagline="Put a package in `server/sandbox-tasks` and call `useSandboxTask(name).run()`." hosts="Vercel, Cloudflare"}
   :landing-demo{name="sandbox"}
 ::
 
@@ -54,7 +54,7 @@ export default async function count(
   "type": "module",
   "exports": "./index.ts",
   "vitehub": {
-    "sandboxTask": { "timeout": 30000 }
+    "sandboxTask": { "timeout": "30s" }
   }
 }
 ```
@@ -62,14 +62,14 @@ export default async function count(
 ```ts [server/api/pixels.post.ts]
 import { defineEventHandler, readBody } from 'vite-hub/server'
 import { toResponse } from 'vite-hub/runtime'
-import { runSandboxTask } from 'vite-hub/sandbox/task'
+import { useSandboxTask } from 'vite-hub/sandbox/task'
 
 type ImageSize = { width: number, height: number }
 
 // Run the pixels package and return its result
 export default defineEventHandler(async (event) => {
   const input = await readBody<ImageSize>(event)
-  const [error, pixels] = await runSandboxTask('pixels', input)
+  const [error, pixels] = await useSandboxTask('pixels').run(input)
 
   // A failed or timed-out run answers with an error status
   if (error)

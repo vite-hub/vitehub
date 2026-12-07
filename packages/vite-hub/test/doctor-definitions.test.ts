@@ -146,12 +146,14 @@ describe("vitehub/no-module-scope-dispatch", () => {
       "server/plugins/warmup.ts": [
         'import { useQueue } from "vite-hub/queue"',
         'import { useWorkflow } from "vite-hub/workflow"',
+        'import { useSandboxTask } from "vite-hub/sandbox/task"',
         'await useQueue("warmup").send({})',
         'const queue = useQueue("warmup")',
         "queue.sendBatch([])",
         'useWorkflow("sync").defer({})',
+        'await useSandboxTask("warmup").run({})',
       ].join("\n"),
-    })).toEqual(["VHUB0017", "VHUB0017", "VHUB0017"])
+    })).toEqual(["VHUB0017", "VHUB0017", "VHUB0017", "VHUB0017"])
   })
 
   it("accepts dispatch calls in handlers and test files, and a useQueue() client at module scope", async () => {
@@ -159,6 +161,7 @@ describe("vitehub/no-module-scope-dispatch", () => {
       "server/api/a.ts": 'import { useQueue } from "vite-hub/queue"\nexport default defineEventHandler(async () => { await useQueue("warmup").send({}) })\n',
       "server/queues/a.test.ts": 'import { useQueue } from "vite-hub/queue"\nawait useQueue("warmup").send({})\n',
       "server/utils/welcome.ts": 'import { useQueue } from "vite-hub/queue"\nexport const welcome = useQueue("welcome")\n',
+      "server/utils/notes.ts": 'import { useSandboxTask } from "vite-hub/sandbox/task"\nexport const notes = useSandboxTask("release-notes")\n',
     })).toEqual([])
   })
 })
@@ -169,14 +172,16 @@ describe("vitehub/no-destructure-non-tuples", () => {
       "server/api/a.ts": [
         'import { useWorkflow } from "vite-hub/workflow"',
         'import { useQueue } from "vite-hub/queue"',
+        'import { useSandboxTask } from "vite-hub/sandbox/task"',
         "export async function run() {",
         '  const [workflowError, workflow] = useWorkflow("onboard")',
         '  const [error, queue] = useQueue("welcome-email")',
         '  const [awaitedError, awaited] = await useQueue("welcome-email")',
-        "  return { workflowError, workflow, error, queue, awaitedError, awaited }",
+        '  const [taskError, task] = useSandboxTask("resize")',
+        "  return { workflowError, workflow, error, queue, awaitedError, awaited, taskError, task }",
         "}",
       ].join("\n"),
-    })).toEqual(Array(3).fill("VHUB0018"))
+    })).toEqual(Array(4).fill("VHUB0018"))
   })
 
   it("accepts the tuple form of the calls that returned their value before", async () => {
@@ -196,15 +201,15 @@ describe("vitehub/no-destructure-non-tuples", () => {
     })).toEqual([])
   })
 
-  it("accepts the tuple form of a Workflow client, runSandboxTask, and runAgent", async () => {
+  it("accepts the tuple form of a Workflow client, a Sandbox Task handle, and runAgent", async () => {
     expect(await codes(noDestructureNonTuples, {
       "server/api/a.ts": [
         'import { useWorkflow } from "vite-hub/workflow"',
-        'import { runSandboxTask } from "vite-hub/sandbox/task"',
+        'import { useSandboxTask } from "vite-hub/sandbox/task"',
         'import { runAgent } from "vite-hub/agent"',
         "export async function run(agent, options) {",
         '  const [startError, run] = await useWorkflow("onboard").start({})',
-        '  const [taskError, output] = await runSandboxTask("resize", {})',
+        '  const [taskError, output] = await useSandboxTask("resize").run({})',
         '  const [error, answer] = await runAgent(agent, { prompt: "hi" })',
         '  const [failure, result] = await runAgent(agent, { prompt: "hi" }, { runtimeContext: options.runtimeContext })',
         '  const [unknown, value] = await runAgent(agent, { prompt: "hi" }, options)',

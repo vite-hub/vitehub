@@ -1,3 +1,5 @@
 export { closeViteHubPagePill, mountViteHubPagePill, readViteHubPageDock, viteHubPagePillStyles, viteHubPageSvgIcon } from "@vite-hub/internal/runtime/page-pill"
-export { mountViteHubPageAccount } from "@vite-hub/internal/runtime/page-account"
+export { mountViteHubPageAccount, mountViteHubPageMenu } from "@vite-hub/internal/runtime/page-account"
+export { arrangeViteHubPageActions, mountViteHubPageActions, readViteHubPageActionsLayout } from "@vite-hub/internal/runtime/page-actions"
+export type { ViteHubPageAction, ViteHubPageActionsLayout, ViteHubPageActionsOptions } from "@vite-hub/internal/runtime/page-actions"
 export { viteHubPillButtonStyles } from "@vite-hub/internal/runtime/page-tools-shared"
