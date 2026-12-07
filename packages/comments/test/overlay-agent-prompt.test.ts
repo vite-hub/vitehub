@@ -7,7 +7,7 @@ import { installViteHubSiteVisitor } from "@vite-hub/internal/runtime/page-tools
 import { commentsAgentPrompt, commentsPagePrompt, commentsT3CodeLink, t3CodeLinkLimit } from "../src/agent-prompt.ts"
 import { defineCommentSubject } from "../src/operations-core/define.ts"
 import { commentsOperations } from "../src/operations-core/operations.ts"
-import { commentsButton, openList, pageTools, serveComments, startOverlay } from "./overlay-harness.ts"
+import { actionButton, commentsButton, openList, pageTools, serveComments, startOverlay } from "./overlay-harness.ts"
 
 import type { ViteHubSiteVisitor } from "@vite-hub/internal/runtime/page-tools"
 import type { CommentsAgentPromptInput } from "../src/agent-prompt.ts"
@@ -135,7 +135,7 @@ describe("Copy prompt in the panel header", () => {
     const open = actions.querySelector<HTMLAnchorElement>('a[data-action="open-in-t3-code"]')!
     actions.querySelector<HTMLButtonElement>('button[data-action="copy-page-prompt"]')!.click()
     await vi.waitFor(() => expect(writeText).toHaveBeenCalledOnce())
-    tools.bar.shadowRoot!.querySelector<HTMLButtonElement>('[data-action="copy-page-prompt"]')!.click()
+    actionButton(tools.bar, "prompt")!.click()
     await vi.waitFor(() => expect(writeText).toHaveBeenCalledTimes(2))
     const [[prompt], [pillPrompt]] = writeText.mock.calls
     expect(prompt).toBe(pillPrompt)
@@ -164,7 +164,7 @@ describe("Copy prompt in the panel header", () => {
     const actions = () => tools.panel()?.querySelector('[data-slot="comment-panel-actions"]')
     await vi.waitFor(() => expect(actions()?.querySelector('[data-action="copy-page-prompt"]')).toBeTruthy())
     expect(actions()?.querySelector('[data-action="open-in-t3-code"]')).toBeTruthy()
-    const pillPrompt = () => tools.bar.shadowRoot!.querySelector<HTMLButtonElement>('[data-action="copy-page-prompt"]')
+    const pillPrompt = () => actionButton(tools.bar, "prompt")
     await vi.waitFor(() => expect(pillPrompt()).not.toBeNull())
     const previous = pillPrompt()!
     const fetchComments = tools.server.fetch.getMockImplementation()!
@@ -210,14 +210,14 @@ describe("Copy prompt in the panel header", () => {
 })
 
 describe("Copy prompt in the pill", () => {
-  const pagePrompt = (bar: HTMLElement) => bar.shadowRoot!.querySelector<HTMLButtonElement>('[data-action="copy-page-prompt"]')
+  const pagePrompt = (bar: HTMLElement) => actionButton(bar, "prompt")
 
   it("copies the exact open thread IDs, including mapped subjects and their replies", async () => {
     const writeText = clipboard()
     const { bar, ids, server } = await site({ ...member, commentsAgent: { project: { ...project, name: "Acme Docs" }, resolve: true } }, 2, { resolvedThreads: 1 })
     const [error] = await server.comments.reply(ids[0]!, { body: "Also on a tablet", author: { id: "grace", name: "Grace" } })
     expect(error).toBeUndefined()
-    await vi.waitFor(() => expect(pagePrompt(bar)?.querySelector('[data-shown="true"]')?.textContent).toBe("Copy prompt"))
+    await vi.waitFor(() => expect(pagePrompt(bar)?.textContent).toBe("Copy prompt"))
     pagePrompt(bar)!.click()
     await vi.waitFor(() => expect(writeText).toHaveBeenCalledOnce())
     const lines = writeText.mock.calls[0]![0].split("\n")
@@ -239,7 +239,7 @@ describe("Copy prompt in the pill", () => {
       { ok: true, value: expect.objectContaining({ id: ids[0], messages: [expect.objectContaining({ body: "Fix 0" }), expect.objectContaining({ body: "Also on a tablet" })] }) },
       { ok: true, value: expect.objectContaining({ id: ids[1], messages: [expect.objectContaining({ body: "Fix 1" })] }) },
     ]))
-    await vi.waitFor(() => expect(pagePrompt(bar)?.querySelector('[data-shown="true"]')?.textContent).toBe("Copied"))
+    await vi.waitFor(() => expect(pagePrompt(bar)?.textContent).toBe("Copied"))
   })
 
   it("copies the open threads' text for a guest, whose agent cannot read them in the Console", async () => {
@@ -254,7 +254,7 @@ describe("Copy prompt in the pill", () => {
 
   it("is not there while the page has no open threads", async () => {
     const { bar } = await site(member, 0, { resolvedThreads: 1 })
-    await vi.waitFor(() => expect(commentsButton(bar)?.getAttribute("aria-label")).toBe("Comments"))
+    await vi.waitFor(() => expect(commentsButton(bar)?.textContent).toBe("Comments"))
     expect(pagePrompt(bar)).toBeNull()
   })
 })
