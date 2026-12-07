@@ -91,6 +91,15 @@ function isWorkflowStep(resolver: Resolver, receiver: unknown): boolean {
 
 export function checkNumberDurations(ctx: RuleContext, resolver: Resolver, imports: (module: string) => boolean, node: unknown): void {
   const callee = unwrap(isNodeType(node, "CallExpression") ? node.callee : undefined)
+  if (isIdentifier(callee)) {
+    for (const row of durationRows) {
+      if (row.call !== callee.name || !imports(row.module)) continue
+      const argument = callArguments(node)[row.argument]
+      const value = row.option ? numberValue(objectProperty(unwrap(argument), row.option)?.value) : numberValue(argument)
+      if (value !== undefined) reportDuration(ctx, row, argument, value)
+    }
+    return
+  }
   if (!isNodeType(callee, "MemberExpression") || callee.computed === true || !isIdentifier(callee.property) || !isIdentifier(callee.object)) return
   for (const row of durationRows) {
     const receiver = row.module === "workflow" && row.call.startsWith("step.")

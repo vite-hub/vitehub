@@ -67,7 +67,7 @@ function registerTask(options: { timeout?: number }, installs = false) {
             }
           : {}),
       },
-      options,
+      options: options.timeout === undefined ? {} : { timeout: `${options.timeout}ms` as const },
     },
   })
 }

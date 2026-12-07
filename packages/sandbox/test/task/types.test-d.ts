@@ -40,11 +40,11 @@ declare module "#vitehub-sandbox-task-registry" {
 describe("types", () => {
   it("accepts a handler with a required payload", () => {
     const definition = defineSandboxTask({
-      timeout: 60000,
-      handler: async (payload: { width: number }) => ({ width: payload.width }),
+      timeout: "1m",
+      run: async (payload: { width: number }) => ({ width: payload.width }),
     })
 
-    expectTypeOf(definition.handler).parameter(0).toEqualTypeOf<{ width: number }>()
+    expectTypeOf(definition.run).parameter(0).toEqualTypeOf<{ width: number }>()
   })
 
   it("requires the payload declared by a registered task", () => {
@@ -84,7 +84,7 @@ describe("types", () => {
   it("types sandbox definitions and run results", async () => {
     const definition = defineSandboxTask({
       project: false,
-      handler: async (payload?: { value: string }) => ({ value: payload?.value || "" }),
+      run: async (payload?: { value: string }) => ({ value: payload?.value || "" }),
     })
 
     expectTypeOf(definition).toMatchTypeOf<SandboxTaskDefinition<{ value: string } | undefined, { value: string }>>()

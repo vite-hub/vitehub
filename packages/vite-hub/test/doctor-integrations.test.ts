@@ -445,6 +445,21 @@ describe("vitehub/no-removed-apis", () => {
     })).toEqual(Array(13).fill("VHUB0033"))
   })
 
+  it("reports the old Sandbox Task options: handler and a number timeout", async () => {
+    expect(await codes(noRemovedApis, {
+      "server/sandbox-tasks/a.ts": lines(
+        "import { defineSandboxTask } from \"vite-hub/sandbox/task\"",
+        "export default defineSandboxTask({ handler: async () => null, timeout: 30000 })",
+      ),
+    })).toEqual(["VHUB0033", "VHUB0033"])
+    expect(await codes(noRemovedApis, {
+      "server/sandbox-tasks/a.ts": lines(
+        "import { defineSandboxTask } from \"vite-hub/sandbox/task\"",
+        "export default defineSandboxTask({ run: async () => null, timeout: \"30s\" })",
+      ),
+    })).toEqual([])
+  })
+
   it("reports the removed Workflow functions, imported or auto-imported", async () => {
     expect(await codes(noRemovedApis, {
       "server/api/imported.ts": lines(

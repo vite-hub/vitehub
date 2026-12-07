@@ -26,7 +26,7 @@ describe("Cloudflare Sandbox runtime provider", () => {
     expect(resolveCloudflareSandbox).toHaveBeenCalledWith(
       expect.objectContaining({
         namespace,
-        cloudflare: expect.objectContaining({ sleepAfter: "5m" }),
+        cloudflare: expect.objectContaining({ sleepAfter: "300000ms" }),
       }),
       ["node"],
     )
@@ -41,7 +41,7 @@ describe("Cloudflare Sandbox runtime provider", () => {
     await provider.resolveSandbox(["node", "npm"])
     expect(resolveCloudflareSandbox).toHaveBeenCalledWith(
       expect.objectContaining({
-        cloudflare: expect.objectContaining({ sleepAfter: "30s" }),
+        cloudflare: expect.objectContaining({ sleepAfter: "30000ms" }),
       }),
       ["node", "npm"],
     )

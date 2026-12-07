@@ -172,9 +172,7 @@ describe("Sandbox runtime lifecycle", () => {
 
     const result = await useSandboxTask("example").run()
 
-    expect(result[0]).toMatchObject({
-      message: "[vitehub] Sandbox Task Definition timeout must be a positive integer no greater than 2147483647.",
-    })
+    expect(result[0]).toMatchObject({ code: "RUNTIME_DURATION_INVALID", status: 400 })
     expect(runtimeMocks.resolveTaskSandbox).not.toHaveBeenCalled()
   })
 

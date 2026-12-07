@@ -318,7 +318,7 @@ describe("Sandbox Task error preservation", () => {
     const { session, cleanup, execute } = createSession()
     if (failure === "session rejection") setSandboxTaskRuntimeConfig({ driver: "cloudflare" })
     setSandboxTaskRuntimeRegistry({ example: {
-      options: { timeout: 1000 },
+      options: { timeout: "1s" },
       bundle: { entry: "index.mjs", modules: { "index.mjs": "export default async () => true" } },
     } })
     execute.mockImplementation(async signal => await new Promise((_resolve, reject) => {

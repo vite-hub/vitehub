@@ -26,9 +26,9 @@ async function createApp() {
   await writeFile(join(root, "src/release-notes.sandbox-task.ts"), [
     `import { defineSandboxTask } from "@vite-hub/sandbox/task"`,
     `export default defineSandboxTask({`,
-    `  timeout: 20000,`,
+    `  timeout: "20s",`,
     `  env: { HOME: '/tmp/tool-home', APP_HOME: 'release-notes' },`,
-    `  handler: async ({ notes }: { notes: string }) => ({ items: notes.split("\\n"), pid: process.pid, home: process.env.HOME, appHome: process.env.APP_HOME }),`,
+    `  run: async ({ notes }: { notes: string }) => ({ items: notes.split("\\n"), pid: process.pid, home: process.env.HOME, appHome: process.env.APP_HOME }),`,
     `})`,
     ``,
   ].join("\n"))
@@ -36,7 +36,7 @@ async function createApp() {
     `import { writeSync } from "node:fs"`,
     `import { defineSandboxTask } from "@vite-hub/sandbox/task"`,
     `export default defineSandboxTask({`,
-    `  handler: async () => {`,
+    `  run: async () => {`,
     `    writeSync(1, '__VITEHUB_OUTPUT__{"ok":true,"result":"not the result"}\\n')`,
     `    writeSync(2, "warning\\n")`,
     `    await new Promise(resolve => setTimeout(resolve, 1500))`,

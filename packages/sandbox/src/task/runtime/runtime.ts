@@ -6,7 +6,7 @@ import { combineSandboxTaskErrors, readSandboxTaskErrorMetadata, toSandboxTaskEr
 import { createTaskSandbox, type SandboxTaskExecutionProvider, type TaskSandbox } from './task-sandbox'
 import type { ResolvedTaskSandbox } from './provider-loader'
 import {
-  assertSandboxTaskDefinitionOptions,
+  resolveSandboxTaskDefinitionOptions,
   createCloudflareExecutionSandboxId,
   DEFAULT_SANDBOX_TASK_TIMEOUT_MS,
   detectSandbox,
@@ -20,13 +20,15 @@ import { getSandboxTaskRuntimeConfig, getSandboxTaskRuntimeLocalProvider, getSan
 
 import type {
   AgentSandboxTaskConfig,
+  ResolvedSandboxTaskOptions,
   SandboxTaskError,
   SandboxTaskExecutionOptions,
   SandboxTaskRunArguments,
   SandboxTaskRunResult,
 } from '../module-types'
 import { getSandboxTaskFeatureDriver } from '../module-types'
-import type { ExecutionAuthority } from '@vite-hub/runtime'
+import { toResultError, type ExecutionAuthority } from '@vite-hub/runtime'
+import { runtimeErrorDiagnostics } from '@vite-hub/runtime/internal/error-diagnostics'
 import type { SandboxCapabilities } from '../../capabilities.ts'
 import { sandboxTaskErrorDiagnostics } from "../error-diagnostics.ts"
 import type { SandboxTaskDefinitionName, SandboxTaskPayload, SandboxTaskRegistryDefinition, SandboxTaskResult } from './registry-types'
@@ -137,11 +139,12 @@ function hasValidSandboxTaskBundle(definition: SandboxTaskRegistryEntry) {
         && Object.hasOwn(definition.bundle.project.files, definition.bundle.entry)))
 }
 
+type ResolvedSandboxTaskEntry = Omit<SandboxTaskRegistryEntry, 'options'> & { options: ResolvedSandboxTaskOptions }
+
 async function resolveSandboxTaskProvider(
   sandboxTaskConfig: false | AgentSandboxTaskConfig | undefined,
-  definition: SandboxTaskRegistryEntry,
+  definition: ResolvedSandboxTaskEntry,
 ): Promise<ResolvedTaskSandbox> {
-  assertSandboxTaskDefinitionOptions(definition.options ?? {})
   const local = getSandboxTaskRuntimeLocalProvider()
   if (local && !(sandboxTaskConfig && sandboxTaskConfig.remote))
     return await local(sandboxTaskConfig)
@@ -151,13 +154,13 @@ async function resolveSandboxTaskProvider(
   return await resolveTaskSandbox(
     provider,
     withSandboxTaskProvider(provider, config),
-    definition.options ?? {},
+    definition.options,
   )
 }
 
 async function createSandboxTaskRunner(
   name: string,
-  definition: SandboxTaskRegistryEntry,
+  definition: ResolvedSandboxTaskEntry,
   provider: ResolvedTaskSandbox,
 ): Promise<SandboxTaskRunner> {
   const packageManager = definition.bundle.project?.install.command
@@ -262,11 +265,11 @@ async function resolveSandboxTaskRunner(name: string): Promise<SandboxTaskRunner
       : `[vitehub] Unknown Sandbox Task "${name}". Sandbox Tasks are not enabled in this build. Set \`sandboxTask: true\` on a preset that supports Sandbox.` })
   if (!hasValidSandboxTaskBundle(definition))
     throw sandboxTaskErrorDiagnostics.SANDBOX_TASK_R0054({ message: `[vitehub] Sandbox "${name}" is invalid.` })
-  assertSandboxTaskDefinitionOptions(definition.options ?? {})
 
+  const resolved = resolveSandboxTaskDefinitionOptions(definition.options ?? {})
   const runDefinition = {
     ...definition,
-    options: { ...definition.options, timeout: definition.options?.timeout ?? DEFAULT_SANDBOX_TASK_TIMEOUT_MS },
+    options: { ...resolved, timeout: resolved.timeout ?? DEFAULT_SANDBOX_TASK_TIMEOUT_MS },
   }
   const provider = await resolveSandboxTaskProvider(config, runDefinition)
   return await createSandboxTaskRunner(name, runDefinition, provider)
@@ -280,6 +283,8 @@ async function settle<T>(signal: AbortSignal | undefined, run: () => Promise<T>)
   catch (error) {
     if (signal?.aborted)
       throw signal.reason ?? error
+    if (runtimeErrorDiagnostics.RUNTIME_DURATION_INVALID.is(error))
+      return [Object.assign(toResultError(error), { status: 400 }), undefined]
     return [toSandboxTaskResultError(toSandboxTaskError(error)), undefined]
   }
 }

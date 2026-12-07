@@ -115,7 +115,7 @@ function fakeContainer(cancellationGate?: Promise<void>) {
 
 const task = (source: string, timeout?: number) => ({
   bundle: { entry: "index.mjs", modules: { "index.mjs": `export default () => "${source}"` } },
-  ...(timeout ? { options: { timeout } } : {}),
+  ...(timeout ? { options: { timeout: `${timeout}ms` as const } } : {}),
 })
 
 async function isolate(namespace: unknown, config: Record<string, unknown>) {

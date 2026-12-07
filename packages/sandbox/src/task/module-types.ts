@@ -2,6 +2,7 @@ import type { SandboxNetworkPolicy } from '../internal/network-policy.ts'
 import type { VercelSandboxNetworkPolicy, VercelSandboxSource } from '../vercel.ts'
 import type { SandboxTaskProject } from './project'
 import type { ResultError, ViteHubErrorDetails } from '@vite-hub/runtime'
+import type { Duration } from '@vite-hub/runtime/duration'
 import type { SandboxTaskSizeOptions } from './size'
 
 export type { SandboxTaskSizeOptions } from './size'
@@ -9,7 +10,7 @@ export type { SandboxTaskSizeOptions } from './size'
 export type SandboxTaskDriver = 'cloudflare' | 'container' | 'vercel'
 
 export interface CloudflareSandboxTaskOptions {
-  sleepAfter?: string | number
+  sleepAfter?: Duration
   keepAlive?: boolean
   normalizeId?: boolean
 }
@@ -82,7 +83,7 @@ export interface SandboxTaskDefinitionBundle {
 }
 
 export interface SandboxTaskExecutionOptions {
-  /** Passed to the handler; defaults to an empty object. */
+  /** Passed to `run`; defaults to an empty object. */
   context?: Record<string, unknown>
   /** Abort this invocation and propagate the caller's abort reason. */
   signal?: AbortSignal
@@ -99,7 +100,7 @@ export type SandboxTaskRunArguments<TPayload> = undefined extends TPayload
   ? [payload?: TPayload, options?: SandboxTaskExecutionOptions]
   : [payload: TPayload, options?: SandboxTaskExecutionOptions]
 
-/** The handler of a Sandbox Task. The runtime calls it with the payload of the run and the run context. */
+/** The `run` function of a Sandbox Task. The runtime calls it with the payload of the run and the run context. */
 export type SandboxTaskDefinitionHandler<TPayload = unknown, TResult = unknown> = (
   payload: TPayload,
   context: Record<string, unknown>,
@@ -126,10 +127,16 @@ export interface SandboxTaskTransferOptions {
 }
 
 export interface SandboxTaskDefinitionOptions {
-  timeout?: number
+  /** The longest one attempt can run, such as `"30s"` or `"5m"`. A bare number is refused. Default: `"5m"`. */
+  timeout?: Duration
   env?: Record<string, string>
   /** The limits on the payload, the context, and the result of a run. */
   transfer?: SandboxTaskTransferOptions
+}
+
+/** The options of a Definition after the runtime reads `timeout` as milliseconds. */
+export interface ResolvedSandboxTaskOptions extends Omit<SandboxTaskDefinitionOptions, 'timeout'> {
+  timeout?: number
 }
 
 export type SandboxTaskProjectOptions = Pick<SandboxTaskDefinitionOptions, 'timeout' | 'transfer'>
@@ -138,26 +145,26 @@ export interface SandboxTaskDefinitionInput<TPayload = unknown, TResult = unknow
   extends SandboxTaskDefinitionOptions {
   /** Force project packaging on or off. Omit to detect project use automatically. */
   project?: boolean
-  handler: SandboxTaskDefinitionHandler<TPayload, TResult>
+  run: SandboxTaskDefinitionHandler<TPayload, TResult>
 }
 
 export interface SandboxTaskDefinition<TPayload = unknown, TResult = unknown> {
-  handler: SandboxTaskDefinitionHandler<TPayload, TResult>
+  run: SandboxTaskDefinitionHandler<TPayload, TResult>
   options?: SandboxTaskDefinitionOptions
 }
 
 export type SandboxTaskDefinitionFromHandler<THandler extends (...args: any[]) => any>
   = SandboxTaskDefinition<SandboxTaskDefinitionPayload<THandler>, SandboxTaskDefinitionResult<THandler>> & {
-    handler: THandler
+    run: THandler
   }
 
-/** A Sandbox Task code, such as `SANDBOX_TASK_TIMEOUT`, `SANDBOX_TASK_HANDLER_ERROR`, or `SANDBOX_TASK_TRANSFER_LIMIT`. */
-export type SandboxTaskErrorCode = `SANDBOX_TASK_${string}`
+/** A Sandbox Task code, such as `SANDBOX_TASK_TIMEOUT`, `SANDBOX_TASK_HANDLER_ERROR`, or `SANDBOX_TASK_TRANSFER_LIMIT`. A `timeout` that is not a Duration returns `RUNTIME_DURATION_INVALID`. */
+export type SandboxTaskErrorCode = `SANDBOX_TASK_${string}` | 'RUNTIME_DURATION_INVALID'
 
 /** A failed Sandbox Task call. `code` is the real code of the failure, and `status` is the HTTP status of `toResponse(error)`. */
 export type SandboxTaskError = ResultError<SandboxTaskErrorCode> & { readonly status: number, readonly details?: ViteHubErrorDetails }
 
-/** What `useSandboxTask(name).run()` returns: `[error, data]`. `data` is the decoded handler result. */
+/** What `useSandboxTask(name).run()` returns: `[error, data]`. `data` is the decoded `run` result. */
 export type SandboxTaskRunResult<TResult = unknown> =
   | [error: SandboxTaskError, data: undefined]
   | [error: undefined, data: TResult]

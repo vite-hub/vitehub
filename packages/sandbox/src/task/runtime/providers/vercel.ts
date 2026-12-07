@@ -1,4 +1,4 @@
-import type { SandboxTaskDefinitionOptions, VercelSandboxTaskDriverOptions } from '../../module-types'
+import type { ResolvedSandboxTaskOptions, VercelSandboxTaskDriverOptions } from '../../module-types'
 import { vercelCapabilities } from '../../../capabilities.ts'
 import { resolveVercelSandbox } from '../../../internal/vercel.ts'
 import { loadVercelSandbox, type VercelSandboxCreateOptions, type VercelSandboxInstance } from '../../../vercel.ts'
@@ -13,7 +13,7 @@ import { vercelCredentialEnv } from '../../vercel-credentials.ts'
 const VERCEL_TASK_SANDBOX_HEADROOM_MS = 30_000
 
 type SandboxTaskOptions = {
-  local: SandboxTaskDefinitionOptions
+  local: ResolvedSandboxTaskOptions
   provider: VercelSandboxTaskDriverOptions
 }
 

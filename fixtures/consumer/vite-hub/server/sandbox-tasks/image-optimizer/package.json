@@ -4,7 +4,7 @@
   "type": "module",
   "vitehub": {
     "sandboxTask": {
-      "timeout": 100
+      "timeout": "100ms"
     }
   }
 }

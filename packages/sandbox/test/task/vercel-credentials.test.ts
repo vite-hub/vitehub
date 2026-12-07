@@ -129,7 +129,7 @@ async function createVercelApp() {
   await mkdir(join(rootDir, "src"), { recursive: true })
   await writeFile(join(rootDir, "src/hello.sandbox-task.ts"), [
     `import { defineSandboxTask } from "@vite-hub/sandbox/task"`,
-    `export default defineSandboxTask({ handler: async () => "hello" })`,
+    `export default defineSandboxTask({ run: async () => "hello" })`,
     ``,
   ].join("\n"))
   return rootDir

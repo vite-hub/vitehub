@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { glob, readFile, realpath, stat } from 'node:fs/promises'
 import { dirname, relative, resolve } from 'node:path'
 import picomatch from 'picomatch'
+import { parseDuration, type Duration } from '@vite-hub/runtime/duration'
 import type { SandboxTaskProjectOptions } from './module-types'
 import { sandboxTaskErrorDiagnostics } from "./error-diagnostics.ts"
 import { isRecord as isPlainObject } from "@vite-hub/internal/object"
@@ -137,9 +138,12 @@ function parseSandboxTaskProjectOptions(manifest: PackageManifest, path: string)
     throw sandboxTaskErrorDiagnostics.SANDBOX_TASK_R0059({ message: `[vitehub] Sandbox package manifest "vitehub.sandboxTask" has unsupported keys: ${unsupported.join(', ')}.` })
   }
 
-  const { timeout, transfer } = sandbox
-  if (timeout !== undefined && (typeof timeout !== 'number' || !Number.isInteger(timeout) || timeout <= 0 || timeout > maxTimeout)) {
-    throw sandboxTaskErrorDiagnostics.SANDBOX_TASK_R0060({ message: `[vitehub] Sandbox package manifest "vitehub.sandboxTask.timeout" must be a positive integer no greater than ${maxTimeout}.` })
+  const { transfer } = sandbox
+  const timeout = sandbox.timeout as Duration | undefined
+  if (timeout !== undefined) {
+    const milliseconds = parseDuration(timeout as Duration, 'vitehub.sandboxTask.timeout')
+    if (milliseconds <= 0 || milliseconds > maxTimeout)
+      throw sandboxTaskErrorDiagnostics.SANDBOX_TASK_R0060({ message: `[vitehub] Sandbox package manifest "vitehub.sandboxTask.timeout" must be longer than 0 and no longer than ${maxTimeout} milliseconds.` })
   }
 
   assertSandboxTaskTransferOptions(transfer)

@@ -18,6 +18,7 @@ import {
   defaultCloudflareSandboxMigrationTag,
 } from './cloudflare'
 import { extractSandboxTaskDefinitionMetadata } from './definition-options'
+import { resolveSandboxTaskDefinitionOptions } from './runtime/provider-resolution'
 import { getSandboxTaskFeatureDriver } from './module-types'
 import type { AgentSandboxTaskConfig, SandboxTaskDefinitionOptions } from './module-types'
 import { getSandboxTaskProjectSourceFiles, resolveSandboxTaskProject, type SandboxTaskProject } from './project'
@@ -116,14 +117,17 @@ function normalizeSandboxTaskDefinitionOptions(name: string, options: SandboxTas
   if (!options)
     return undefined
 
+  let normalized: SandboxTaskDefinitionOptions
   try {
-    return JSON.parse(JSON.stringify(options)) as SandboxTaskDefinitionOptions
+    normalized = JSON.parse(JSON.stringify(options)) as SandboxTaskDefinitionOptions
   }
   catch (error) {
     throw sandboxTaskErrorDiagnostics.SANDBOX_TASK_R0011({ message: `[vitehub] Sandbox Task Definition "${name}" options must be JSON-serializable.`, ...{
       cause: error,
     } })
   }
+  resolveSandboxTaskDefinitionOptions(normalized)
+  return normalized
 }
 
 async function loadSandboxTaskDefinitionMetadata(definitions: DiscoveredSandboxTaskDefinition[], rootDir: string) {

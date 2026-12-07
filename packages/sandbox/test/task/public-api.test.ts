@@ -10,32 +10,32 @@ describe("sandbox public api", () => {
   it("keeps the handler out of the definition options", () => {
     const definition = defineSandboxTask({
       env: { FOO: "bar" },
-      handler: async (payload?: { value?: string }) => payload?.value,
-      timeout: 1_000,
+      run: async (payload?: { value?: string }) => payload?.value,
+      timeout: "1s",
     })
 
     expect(definition.options).toEqual({
       env: { FOO: "bar" },
-      timeout: 1_000,
+      timeout: "1s",
     })
   })
 
   it("keeps the project policy out of runtime Definition options", () => {
     const definition = defineSandboxTask({
       project: false,
-      handler: async () => "self-contained",
-      timeout: 1_000,
+      run: async () => "self-contained",
+      timeout: "1s",
     })
 
-    expect(definition.options).toEqual({ timeout: 1_000 })
+    expect(definition.options).toEqual({ timeout: "1s" })
     expect(() => defineSandboxTask({
       project: "auto",
-      handler: async () => null,
+      run: async () => null,
     } as never)).toThrow("project must be a boolean")
   })
 
-  it("names `handler` when a Definition still passes `run`", () => {
-    expect(() => defineSandboxTask({ run: async () => null } as never))
+  it("names `run` when a Definition still passes `handler`", () => {
+    expect(() => defineSandboxTask({ handler: async () => null } as never))
       .toThrow(expect.objectContaining({ code: "SANDBOX_TASK_C0014", message: expect.stringContaining("`defineSandboxTask({ handler })`") }))
   })
 

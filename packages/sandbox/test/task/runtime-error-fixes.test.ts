@@ -38,7 +38,7 @@ describe("Sandbox Task runtime error fixes", () => {
   })
 
   it("asks for a boolean project option", () => {
-    expect(() => defineSandboxTask({ handler: () => "ok", project: "yes" } as never)).toThrow(expect.objectContaining({
+    expect(() => defineSandboxTask({ run: () => "ok", project: "yes" } as never)).toThrow(expect.objectContaining({
       code: "SANDBOX_TASK_R0073",
       fix: expect.stringContaining("`project` of `defineSandboxTask()`"),
     }))
@@ -47,7 +47,7 @@ describe("Sandbox Task runtime error fixes", () => {
   it("asks for an options object", () => {
     expect(() => defineSandboxTask(undefined as never)).toThrow(expect.objectContaining({
       code: "SANDBOX_TASK_R0072",
-      fix: expect.stringContaining("`defineSandboxTask({ handler })`"),
+      fix: expect.stringContaining("`defineSandboxTask({ run })`"),
     }))
   })
 })

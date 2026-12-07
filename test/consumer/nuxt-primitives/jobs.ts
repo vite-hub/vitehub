@@ -174,7 +174,7 @@ export const jobs: PrimitiveRow[] = [
     dependencies: { "@cloudflare/sandbox": "1.0.3", "@vercel/sandbox": "4.0.0", typescript: "6.0.3" },
     vitehub: () => ({ sandboxTask: true }),
     files: {
-      "server/sandbox-tasks/primitive-sum/package.json": `${JSON.stringify({ private: true, type: "module", vitehub: { sandboxTask: { timeout: 60_000 } } }, null, 2)}\n`,
+      "server/sandbox-tasks/primitive-sum/package.json": `${JSON.stringify({ private: true, type: "module", vitehub: { sandboxTask: { timeout: "1m" } } }, null, 2)}\n`,
       "server/sandbox-tasks/primitive-sum/index.ts": `
         export default async function primitiveSum(payload: { values: number[] }) {
           return { sum: payload.values.reduce((sum, value) => sum + value, 0), node: process.version.startsWith("v") }

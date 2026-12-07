@@ -1,6 +1,6 @@
 import type { Sandbox } from '../../index.ts'
 import type { SandboxCapabilities } from '../../capabilities.ts'
-import type { SandboxTaskDefinitionOptions, SandboxTaskDefinitionDriverOptions } from '../module-types'
+import type { ResolvedSandboxTaskOptions, SandboxTaskDefinitionDriverOptions } from '../module-types'
 import type { SandboxTaskDriver } from '../module-types'
 import type { SandboxTaskExecutionProvider } from './task-sandbox'
 import { sandboxTaskErrorDiagnostics } from "../error-diagnostics.ts"
@@ -17,7 +17,7 @@ export interface ResolvedTaskSandbox {
 export interface SandboxTaskRuntimeProvider {
   resolveTaskSandbox: (
     options: {
-      local: SandboxTaskDefinitionOptions
+      local: ResolvedSandboxTaskOptions
       provider: SandboxTaskDefinitionDriverOptions & { driver: SandboxTaskDriver }
     } | any,
   ) => Promise<ResolvedTaskSandbox>
