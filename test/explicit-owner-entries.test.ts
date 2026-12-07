@@ -150,7 +150,6 @@ const pinnedOwnerEntries: Record<string, readonly string[]> = {
     "markdown",
     "mcpResources",
     "registerWorkspacePlugin",
-    "source",
     "sourceIgnores",
     "url",
     "useWorkspace",

@@ -583,7 +583,7 @@ function renderWorkspaceRuntimeModule(file: string, assetsRegistryFile: string) 
     "}",
     "const toResult = async run => { try { return [undefined, await run()] } catch (error) { return [error, undefined] } }",
     "const resultMethods = source => Object.fromEntries(Object.entries(source).map(([key, value]) => [key, (...args) => toResult(() => value.apply(source, args))]))",
-    "export const useWorkspace = (name, options = {}) => {",
+    `export const useWorkspace = (name, options = {}) => {`,
     "  const { fs, tools, ...methods } = useWorkspaceFacade(name, options)",
     "  return { ...resultMethods(methods), fs: resultMethods(fs), tools }",
     "}",
