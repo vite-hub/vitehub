@@ -7,12 +7,13 @@
  * - A send that Netlify refuses returns `QUEUE_NETLIFY_SEND_REFUSED`. The client does not throw in that case.
  * - `sendBatch()` sends one event at a time and stops at the first failure.
  */
+import { queueCapabilities } from "../internal/capabilities.ts"
 import { readQueueTimes } from "../duration.ts"
 import { normalizeQueueEnqueueInput } from "../enqueue.ts"
 import { queueBatchOptionsError, queueProviderResult, queueUnsupportedOptionsError } from "../errors.ts"
 import { queueErrorDiagnostics } from "../error-diagnostics.ts"
 
-import type { Duration, Result } from "@vite-hub/runtime"
+import type { DelayInput, Result } from "@vite-hub/runtime"
 import type { NetlifyAsyncWorkloadsSDK, NetlifyQueueClient, NetlifyQueueDriverOptions, NetlifyQueueErrorCode, QueueSendResult } from "../types.ts"
 
 type AsyncWorkloadsClientConstructor = new () => NetlifyAsyncWorkloadsSDK
@@ -44,7 +45,7 @@ export async function createNetlifyQueueClient(provider: NetlifyQueueDriverOptio
   if (!event) throw queueErrorDiagnostics.QUEUE_MISSING_EVENT()
   const client = provider.client ?? await loadNetlifyQueueClient()
 
-  async function sendEvent(payload: unknown, delay: Duration | undefined, operation: "send" | "send-batch"): Promise<Result<QueueSendResult, NetlifyQueueErrorCode>> {
+  async function sendEvent(payload: unknown, delay: DelayInput | undefined, operation: "send" | "send-batch"): Promise<Result<QueueSendResult, NetlifyQueueErrorCode>> {
     const [timeError, times] = readQueueTimes({ delay })
     if (timeError) return [timeError, undefined]
     const delayUntil = times.delaySeconds ? Date.now() + Math.ceil(times.delaySeconds * 1000) : undefined
@@ -60,16 +61,16 @@ export async function createNetlifyQueueClient(provider: NetlifyQueueDriverOptio
     event,
     async send(payload, options) {
       const normalized = normalizeQueueEnqueueInput(payload, options)
-      const optionsError = queueUnsupportedOptionsError(normalized.options, "netlify")
+      const optionsError = queueUnsupportedOptionsError(normalized.options, "netlify", queueCapabilities("netlify"))
       if (optionsError) return [optionsError, undefined]
       return await sendEvent(normalized.payload, normalized.options.delay, "send")
     },
     async sendBatch(items, options) {
-      const removed = queueBatchOptionsError("netlify", options, items)
+      const removed = queueBatchOptionsError("netlify", queueCapabilities("netlify"), options, items)
       if (removed) return [removed, undefined]
       const results: QueueSendResult[] = []
       for (const item of items) {
-        const [error, result] = await sendEvent(item.body, item.delay ?? options?.delay, "send-batch")
+        const [error, result] = await sendEvent(item.payload, item.delay ?? options?.delay, "send-batch")
         if (error) return [error, undefined]
         results.push(result)
       }

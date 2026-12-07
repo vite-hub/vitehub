@@ -82,7 +82,7 @@ function startEngine(world: World, slot: number): PostgresQueueEngine {
     drainTimeoutMs: 0,
     load: async () => ({
       concurrency: 100,
-      handler: (job: QueueJob) => new Promise<void>((resolve, reject) => {
+      run: (job: QueueJob) => new Promise<void>((resolve, reject) => {
         const generation = gen(world.gens, job.id)
         const run = `${job.id}:${generation}`
         world.starts.set(run, (world.starts.get(run) ?? 0) + 1)

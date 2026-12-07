@@ -108,8 +108,8 @@ export function getOrCreateQueueClient(name: string, createClient: () => Promise
 
 function isQueueDefinition(value: unknown): value is QueueDefinition {
   return isPlainObject(value)
-    && Object.hasOwn(value, "handler")
-    && typeof value.handler === "function"
+    && Object.hasOwn(value, "run")
+    && typeof value.run === "function"
 }
 
 export async function loadQueueDefinition(name: string): Promise<QueueDefinition | undefined> {
