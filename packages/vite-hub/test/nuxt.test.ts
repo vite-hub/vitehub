@@ -3232,7 +3232,7 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
     const policy = (window: string) => `import { requireRateLimit } from "vite-hub/rate-limit"\nrequireRateLimit(event, "uploads", { limit: 25, window: "${window}" })\n`
     await mkdir(resolve(definition, ".."), { recursive: true })
     onTestFinished(() => rm(definition, { force: true }))
-    mocks.vitehub.mockReturnValue([hubRateLimit({ driver: "cloudflare", namespace: "uploads-worker" }), hubKV({ driver: "upstash" }, { hosting: "cloudflare" })])
+    mocks.vitehub.mockReturnValue([hubRateLimit({ driver: "cloudflare-binding", namespace: "uploads-worker" })])
     const { nuxt, runNitroConfigHook } = createNuxt()
     await viteHubNuxtModule({ console: false, env: false, host: "cloudflare" }, nuxt)
     const config = nitroOptions(nuxt)
@@ -3243,8 +3243,8 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
     await writeFile(definition, policy("1d"))
     await runNitroConfigHook(config)
     expect(config).not.toHaveProperty("cloudflare.wrangler.ratelimits.0")
-    await expect(readFile(installer, "utf8")).resolves.toContain("getKVStoreDriver")
-    await expect(readFile(manifest, "utf8").then(JSON.parse)).resolves.toMatchObject({ rateLimits: [{ name: "uploads", provider: "kv" }] })
+    expect(config).toHaveProperty("cloudflare.wrangler.durable_objects.bindings", [{ class_name: "ViteHubRateLimit", name: "VITEHUB_RATE_LIMIT" }])
+    await expect(readFile(manifest, "utf8").then(JSON.parse)).resolves.toMatchObject({ rateLimits: [{ name: "uploads", provider: "durable-object" }] })
   })
 
   it("validates Cloudflare dev startup and updates against inferred production KV", async () => {

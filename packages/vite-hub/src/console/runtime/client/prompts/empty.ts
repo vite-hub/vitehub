@@ -26,7 +26,7 @@ const definitionAsks: Partial<Record<string, ConsoleAsk>> = {
   workflows: ask("Add a ViteHub Workflow to this app: create `server/workflows/<name>.ts` that exports `defineWorkflow({ async run(event, step) { ... } })`, with each durable part in `step.do(name, fn)`.", "workflows/get-started#define-the-workflow"),
   workspaces: ask("Add a ViteHub Workspace to this app: create `server/workspaces/<name>.ts` that default-exports `defineWorkspace()`.", "workspace/get-started#define-the-workspace"),
   schedules: ask("Add a ViteHub Schedule to this app: create `server/schedules/<name>.ts` that default-exports `defineSchedule({ cron, handler })`.", "schedule/get-started#write-the-schedule"),
-  "sandbox-tasks": ask("Add a ViteHub Sandbox Task to this app: create the package project `server/sandbox-tasks/<name>`.", "sandbox/get-started#create-the-package-project"),
+  "sandbox-tasks": ask("Add a ViteHub Sandbox Task to this app: create the package project `server/sandbox-tasks/<name>`.", "sandbox/tasks#define-a-task"),
 }
 
 export const consoleDefinitionSections = Object.keys(definitionAsks)

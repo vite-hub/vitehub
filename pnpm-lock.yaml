@@ -3676,12 +3676,18 @@ importers:
       '@vite-hub/internal':
         specifier: workspace:*
         version: link:../internal
+      esbuild:
+        specifier: catalog:tooling
+        version: 0.28.2
       evlog:
         specifier: 2.37.1
         version: 2.37.1(5036f59edfa34f7e74618c700e02bf0e)
       fast-check:
         specifier: catalog:tooling
         version: 4.11.0
+      miniflare:
+        specifier: 4.20260730.0
+        version: 4.20260730.0
       nitro:
         specifier: catalog:unjs
         version: 3.0.261103-rc(patch_hash=d4b68e995415b9e1f6cd2417efc51521b82bc47e4e28b9ec1387c18c11cbf11a)

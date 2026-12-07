@@ -63,6 +63,16 @@ describe("Cloudflare docs artifact", () => {
     expect(location).toBe("/docs/kv");
   });
 
+  it.each([
+    ["/docs/sandbox/server-api", "/docs/sandbox/tasks"],
+    ["/docs/sandbox/server-api/", "/docs/sandbox/tasks"],
+    ["/raw/docs/sandbox/server-api.md", "/raw/docs/sandbox/tasks.md"],
+  ])("redirects %s to the renamed Sandbox Tasks page", async (from, to) => {
+    const response = await server.fetch(from, { redirect: "manual" });
+    expect(response.status).toBe(301);
+    expect(new URL(response.headers.get("location") ?? "", "http://localhost").pathname).toBe(to);
+  });
+
   it("redirects a removed primitive landing's Markdown URL to Markdown in one hop", async () => {
     const options = { headers: { accept: "*/*" }, redirect: "manual" } as const;
     const redirect = await server.fetch("/forms.md", options);
