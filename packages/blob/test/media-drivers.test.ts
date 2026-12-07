@@ -95,13 +95,13 @@ describe("media on Vercel Blob", () => {
     const record = ok(await storage.media.put("posts/cover.jpg", await photo(320, 200), { alt: "Cover" }))
     expect(record).toMatchObject({ alt: "Cover", etag: "\"v1\"", height: 200, width: 320 })
     expect(vercel.objects.has("_vitehub/media/records/posts/cover.jpg.json")).toBe(true)
-    expect(vercel.calls.every(call => !("customMetadata" in call))).toBe(true)
+    expect(vercel.calls.every(call => !("metadata" in call))).toBe(true)
 
     expect(ok(await storage.media.update("posts/cover.jpg", { alt: "New" }))).toMatchObject({ alt: "New" })
     expect(ok(await storage.media.get("posts/cover.jpg"))).toMatchObject({ alt: "New" })
 
-    const [rejected] = await storage.put("x.txt", "x", { customMetadata: { a: "b" } })
-    expect(rejected?.cause).toMatchObject({ code: "BLOB_R0011" })
+    const [rejected] = await storage.put("x.txt", "x", { metadata: { a: "b" } })
+    expect(rejected).toMatchObject({ code: "BLOB_OPERATION_UNSUPPORTED", data: { driver: "vercel", operation: "metadata" } })
   })
 
   it("lists folded folders and moves media with copy and delete", async () => {
@@ -215,6 +215,6 @@ describe("media on a Cloudflare R2 binding", () => {
     await response.body?.cancel()
 
     const explicit = createBlobStorage(createR2Driver({ binding: "BLOB", driver: "cloudflare" }), "default", { images: { transformer: "cloudflare-images" } })
-    await expect(explicit.serve(request(), "a.jpg", { variant: { width: 64 } })).rejects.toMatchObject({ cause: { code: "BLOB_R0034" } })
+    await expect(explicit.serve(request(), "a.jpg", { variant: { width: 64 } })).rejects.toMatchObject({ cause: { code: "BLOB_IMAGE_TRANSFORMER_MISSING" } })
   })
 })

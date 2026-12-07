@@ -19,6 +19,7 @@ export interface RenamedOption {
   kind: "renamed-option"
   module: string
   call: string
+  argument?: number
   from: string
   to: string
 }
@@ -43,6 +44,13 @@ export interface RenamedResultField {
   to: string
 }
 
+export interface RenamedErrorCode {
+  kind: "renamed-error-code"
+  module: string
+  from: string
+  to: readonly string[]
+}
+
 export interface RenamedMethod {
   kind: "renamed-method"
   module: string
@@ -51,4 +59,4 @@ export interface RenamedMethod {
   to: string
 }
 
-export type RenameRow = RemovedExport | RemovedOption | RenamedOption | NumberDuration | RenamedResultField | RenamedMethod
+export type RenameRow = RemovedExport | RemovedOption | RenamedOption | NumberDuration | RenamedResultField | RenamedErrorCode | RenamedMethod

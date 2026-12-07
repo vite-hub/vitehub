@@ -46,7 +46,7 @@ async function historyDatabase() {
 async function objectCount(blob: BlobStorage) {
   const [error, page] = await blob.list({ prefix: "_vitehub/workspace-history/" })
   if (error) throw error
-  return page.blobs.length
+  return page.items.length
 }
 
 describe("history.deleteRef() on the Blob + Database Store", () => {

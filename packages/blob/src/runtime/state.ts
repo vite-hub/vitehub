@@ -71,6 +71,22 @@ export function getRequestCloudflareEnv(event: ViteHubContext): Record<string, u
   return getStandardContext(event).runtime?.cloudflare?.env
 }
 
+function envBlobRuntimeConfig(): false | ResolvedBlobModuleOptions {
+  const env = typeof process !== "undefined" ? process.env : {}
+  const hosting = getActiveCloudflareEnv()
+    ? "cloudflare"
+    : readEnv(env, "VITEHUB_HOST")
+      || (readEnv(env, "NETLIFY") || readEnv(env, "NETLIFY_DEV") || readEnv(env, "NETLIFY_LOCAL") ? "netlify" : undefined)
+      || (readEnv(env, "BLOB_STORE_ID", "BLOB_READ_WRITE_TOKEN") ? "vercel" : undefined)
+  return normalizeBlobOptions(undefined, { env, hosting }) || false
+}
+
+/** The Blob config that the runtime has now, without the async load of the virtual config. */
+export function peekBlobRuntimeConfig(): false | ResolvedBlobModuleOptions {
+  syncInstalledConfig()
+  return runtimeConfig ?? observedInstall?.config ?? envBlobRuntimeConfig()
+}
+
 export async function getBlobRuntimeConfig(): Promise<false | ResolvedBlobModuleOptions> {
   syncInstalledConfig()
   if (typeof runtimeConfig !== "undefined") {
@@ -88,14 +104,7 @@ export async function getBlobRuntimeConfig(): Promise<false | ResolvedBlobModule
       return module.blob
     }
     catch {
-      if (installed !== undefined) return installed
-      const env = typeof process !== "undefined" ? process.env : {}
-      const hosting = getActiveCloudflareEnv()
-        ? "cloudflare"
-        : readEnv(env, "VITEHUB_HOST")
-          || (readEnv(env, "NETLIFY") || readEnv(env, "NETLIFY_DEV") || readEnv(env, "NETLIFY_LOCAL") ? "netlify" : undefined)
-          || (readEnv(env, "BLOB_STORE_ID", "BLOB_READ_WRITE_TOKEN") ? "vercel" : undefined)
-      return normalizeBlobOptions(undefined, { env, hosting }) || false
+      return installed ?? envBlobRuntimeConfig()
     }
   })()
   const pending = runtimeConfigPromise

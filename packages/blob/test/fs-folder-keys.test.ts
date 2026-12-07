@@ -36,32 +36,32 @@ describe("fs blob driver: a pathname that is also a folder", () => {
     ["docs/a.txt", "docs"],
   ])("stores %s and then %s", async (first, second) => {
     const { driver } = await store()
-    await driver.put(first, first, { contentType: "text/plain", customMetadata: { name: first } })
-    await driver.put(second, second, { contentType: "text/plain", customMetadata: { name: second } })
+    await driver.put(first, first, { contentType: "text/plain", metadata: { name: first } })
+    await driver.put(second, second, { contentType: "text/plain", metadata: { name: second } })
 
     for (const pathname of ["docs", "docs/a.txt"]) {
       expect(await text(await driver.get(pathname))).toBe(pathname)
       expect(new TextDecoder().decode((await driver.getArrayBuffer(pathname))!)).toBe(pathname)
-      await expect(driver.head(pathname)).resolves.toMatchObject({ contentType: "text/plain", customMetadata: { name: pathname }, pathname, size: pathname.length })
+      await expect(driver.head(pathname)).resolves.toMatchObject({ contentType: "text/plain", metadata: { name: pathname }, pathname, size: pathname.length })
     }
-    expect((await driver.list()).blobs.map(blob => blob.pathname)).toEqual(["docs", "docs/a.txt"])
-    await expect(driver.list({ folded: true })).resolves.toMatchObject({ blobs: [{ pathname: "docs" }], folders: ["docs/"] })
-    await expect(driver.list({ folded: true, prefix: "docs/" })).resolves.toMatchObject({ blobs: [{ pathname: "docs/a.txt" }], folders: [] })
+    expect((await driver.list()).items.map(blob => blob.pathname)).toEqual(["docs", "docs/a.txt"])
+    await expect(driver.list({ folded: true })).resolves.toMatchObject({ items: [{ pathname: "docs" }], folders: ["docs/"] })
+    await expect(driver.list({ folded: true, prefix: "docs/" })).resolves.toMatchObject({ items: [{ pathname: "docs/a.txt" }], folders: [] })
   })
 
   it.each(["docs/a.txt", "docs/nested/a.txt"])("copies a file into its descendant %s", async (destination) => {
     const { driver } = await store()
-    await driver.put("docs", "parent", { contentType: "text/plain", customMetadata: { name: "parent" } })
-    await expect(driver.copy!("docs", destination)).resolves.toMatchObject({ pathname: destination, contentType: "text/plain", customMetadata: { name: "parent" } })
+    await driver.put("docs", "parent", { contentType: "text/plain", metadata: { name: "parent" } })
+    await expect(driver.copy!("docs", destination)).resolves.toMatchObject({ pathname: destination, contentType: "text/plain", metadata: { name: "parent" } })
     for (const pathname of ["docs", destination]) {
       expect(await text(await driver.get(pathname))).toBe("parent")
-      await expect(driver.head(pathname)).resolves.toMatchObject({ contentType: "text/plain", customMetadata: { name: "parent" } })
+      await expect(driver.head(pathname)).resolves.toMatchObject({ contentType: "text/plain", metadata: { name: "parent" } })
     }
   })
 
   it("recovers when a sibling writer completes an observed promotion", async () => {
     const { base, driver } = await store()
-    await driver.put("docs", "parent", { contentType: "text/plain", customMetadata: { name: "parent" } })
+    await driver.put("docs", "parent", { contentType: "text/plain", metadata: { name: "parent" } })
     let reached!: () => void
     let release!: () => void
     const paused = new Promise<void>(resolve => { reached = resolve })
@@ -88,7 +88,7 @@ describe("fs blob driver: a pathname that is also a folder", () => {
     expect(await text(await driver.get("docs/a.txt"))).toBe("first")
     expect(await text(await driver.get("docs/b.txt"))).toBe("second")
     expect(await text(await driver.get("docs"))).toBe("parent")
-    await expect(driver.head("docs")).resolves.toMatchObject({ contentType: "text/plain", customMetadata: { name: "parent" } })
+    await expect(driver.head("docs")).resolves.toMatchObject({ contentType: "text/plain", metadata: { name: "parent" } })
   })
 
   it("lists keys in order around a key that is also a folder, across pages", async () => {
@@ -96,16 +96,16 @@ describe("fs blob driver: a pathname that is also a folder", () => {
     for (const pathname of ["docs/a.txt", "docs", "docs!", "docs-x", "docs.txt", "doc", "docs/b/c.txt", "docs/b"]) await driver.put(pathname, pathname)
 
     const expected = ["doc", "docs", "docs!", "docs-x", "docs.txt", "docs/a.txt", "docs/b", "docs/b/c.txt"]
-    expect((await driver.list()).blobs.map(blob => blob.pathname)).toEqual(expected)
+    expect((await driver.list()).items.map(blob => blob.pathname)).toEqual(expected)
     const paged: string[] = []
-    let cursor: string | undefined
+    let cursor: string | null | undefined
     do {
       const page = await driver.list({ cursor, limit: 2 })
-      paged.push(...page.blobs.map(blob => blob.pathname))
+      paged.push(...page.items.map(blob => blob.pathname))
       cursor = page.cursor
     } while (cursor)
     expect(paged).toEqual(expected)
-    await expect(driver.list({ folded: true, prefix: "docs/" })).resolves.toMatchObject({ blobs: [{ pathname: "docs/a.txt" }, { pathname: "docs/b" }], folders: ["docs/b/"] })
+    await expect(driver.list({ folded: true, prefix: "docs/" })).resolves.toMatchObject({ items: [{ pathname: "docs/a.txt" }, { pathname: "docs/b" }], folders: ["docs/b/"] })
   })
 
   it("deletes one key and keeps the other", async () => {
@@ -116,13 +116,13 @@ describe("fs blob driver: a pathname that is also a folder", () => {
     await driver.delete("docs")
     await expect(driver.head("docs")).resolves.toBeNull()
     expect(await text(await driver.get("docs/a.txt"))).toBe("child")
-    expect((await driver.list()).blobs.map(blob => blob.pathname)).toEqual(["docs/a.txt"])
+    expect((await driver.list()).items.map(blob => blob.pathname)).toEqual(["docs/a.txt"])
 
     await driver.put("docs", "again")
     await driver.delete("docs/a.txt")
     expect(await text(await driver.get("docs"))).toBe("again")
-    expect((await driver.list()).blobs.map(blob => blob.pathname)).toEqual(["docs"])
-    await expect(driver.list({ folded: true })).resolves.toMatchObject({ blobs: [{ pathname: "docs" }], folders: [] })
+    expect((await driver.list()).items.map(blob => blob.pathname)).toEqual(["docs"])
+    await expect(driver.list({ folded: true })).resolves.toMatchObject({ items: [{ pathname: "docs" }], folders: [] })
   })
 
   it("replaces a key that is also a folder, and copies to and from it", async () => {
@@ -157,7 +157,7 @@ describe("fs blob driver: a pathname that is also a folder", () => {
     await writeFile(join(base, "readme"), "root")
     const driver = createDriver({ base, driver: "fs" })
 
-    expect((await driver.list()).blobs.map(blob => blob.pathname)).toEqual(["docs/a.txt", "readme"])
+    expect((await driver.list()).items.map(blob => blob.pathname)).toEqual(["docs/a.txt", "readme"])
     await driver.put("readme/notes.txt", "nested")
     expect(await text(await driver.get("readme"))).toBe("root")
     expect(await text(await driver.get("docs/a.txt"))).toBe("child")

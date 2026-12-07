@@ -94,6 +94,7 @@ export function renderBlobRuntimeModule(file: string, blobConfig: false | Resolv
     `import { ${secrets ? "blobRuntimeEnv, " : ""}setBlobRuntimeConfig, setBlobRuntimeStorage, setNamedBlobRuntimeStorage } from ${JSON.stringify(createImportPath(file, resolveRuntimeModule("runtime/state")))}`,
   ]
   if (selectedDriverModules.length > 0) {
+    imports.push(`import { configuredBlobCapabilities } from ${JSON.stringify(createImportPath(file, resolveRuntimeModule("runtime/storage")))}`)
     imports.push(`import { checkBlobDriverHealth, checkBlobStorageHealth, createBlobStorage, createLazyBlobMedia, handleBlobMultipartUpload, handleBlobUpload, blobStoreMode, readonlyBlobStorage, registerBlobStorageHealthCheck } from ${JSON.stringify(createImportPath(file, resolveRuntimeModule("storage")))}`)
     imports.push(`import { blobStoreResult, unknownBlobStoreError } from ${JSON.stringify(createImportPath(file, resolveRuntimeModule("errors")))}`)
   }
@@ -199,6 +200,7 @@ export function renderBlobRuntimeModule(file: string, blobConfig: false | Resolv
           "  const storage = createBlobStorage(driver, name, { images: blobConfig.images, url: pathname => servedBlobUrl(name, pathname) })",
           "  const runtimeStorage = {",
           "    ...storage,",
+          "    get capabilities() { return storage.capabilities },",
           "    async copy(from, to, options) {",
           "      const [error, object] = await storage.copy(from, to, options)",
           "      return error ? [error, undefined] : [undefined, withServedBlobUrl(name, object)]",
@@ -219,7 +221,7 @@ export function renderBlobRuntimeModule(file: string, blobConfig: false | Resolv
           "    },",
           "    async list(options) {",
           "      const [error, result] = await storage.list(options)",
-          "      return error ? [error, undefined] : [undefined, { ...result, blobs: result.blobs.map(object => withServedBlobUrl(name, object)) }]",
+          "      return error ? [error, undefined] : [undefined, { ...result, items: result.items.map(object => withServedBlobUrl(name, object)) }]",
           "    },",
           "    async put(pathname, body, options) {",
           "      const [error, object] = await storage.put(pathname, body, options)",
@@ -239,6 +241,7 @@ export function renderBlobRuntimeModule(file: string, blobConfig: false | Resolv
           "",
           "function createLazyGeneratedBlobStorage(name) {",
           "  const storage = {",
+          "    get capabilities() { return blobStorages.get(name)?.capabilities ?? configuredBlobCapabilities(name) },",
           "    media: createLazyBlobMedia(() => resolveGeneratedBlobStorage(name, \"media\")),",
           "    async copy(from, to, options) { const [error, storage] = await resolveGeneratedBlobStorage(name, \"copy\"); return error ? [error, undefined] : storage.copy(from, to, options) },",
           "    async createMultipartUpload(pathname, options) { const [error, storage] = await resolveGeneratedBlobStorage(name, \"multipart\"); return error ? [error, undefined] : storage.createMultipartUpload(pathname, options) },",
@@ -252,6 +255,8 @@ export function renderBlobRuntimeModule(file: string, blobConfig: false | Resolv
           "    async put(pathname, body, options) { const [error, storage] = await resolveGeneratedBlobStorage(name, \"put\"); return error ? [error, undefined] : storage.put(pathname, body, options) },",
           "    async sign(pathname, options) { const [error, storage] = await resolveGeneratedBlobStorage(name, \"sign\"); return error ? [error, undefined] : storage.sign(pathname, options) },",
           "    async serve(request, pathname, options) { const [error, storage] = await resolveGeneratedBlobStorage(name, \"serve\"); if (error) throw error; return storage.serve(request, pathname, options) },",
+          "    async stream(pathname, options) { const [error, storage] = await resolveGeneratedBlobStorage(name, \"get\"); return error ? [error, undefined] : storage.stream(pathname, options) },",
+          "    async url(pathname) { const [error, storage] = await resolveGeneratedBlobStorage(name, \"get\"); return error ? [error, undefined] : storage.url(pathname) },",
           "    store: (storeName, options) => selectGeneratedBlobStore(storeName, options, createLazyGeneratedBlobStorage),",
           "  }",
           "  registerBlobStorageHealthCheck(storage, () => checkBlobStorageHealth(createGeneratedBlobStorage(name)))",

@@ -8,7 +8,7 @@ icon: i-lucide-circle-alert
 
 ## Handle Blob errors
 
-Each Blob method returns `[error, value]`. On success, `error` is `undefined`. When `error` is set, `error.code` is `BLOB_CONFLICT`, `BLOB_INVALID_CURSOR`, `BLOB_NOT_FOUND`, `BLOB_OPERATION_FAILED`, `BLOB_PATHNAME_TOO_LONG`, or [`BLOB_STORE_ACCESS_MISMATCH`](/docs/blob/diagnostics/blob_store_access_mismatch). `error.why` explains what went wrong, `error.fix` tells what to do, `error.docs` links to the code in [Blob diagnostics](/docs/blob/diagnostics), and `error.cause` keeps the underlying error when one exists. Invalid arguments and configuration errors throw instead. See [Server API](/docs/blob/server-api) for each method.
+Each Blob method returns `[error, value]`. On success, `error` is `undefined`. When `error` is set, `error.code` is `BLOB_CONFLICT`, `BLOB_INVALID_CURSOR`, `BLOB_NOT_FOUND`, `BLOB_OPERATION_FAILED`, `BLOB_PATHNAME_TOO_LONG`, or [`BLOB_STORE_ACCESS_MISMATCH`](/docs/blob/diagnostics/blob_store_access_mismatch). An invalid option returns a named code with status `400`, such as `BLOB_LIST_LIMIT_INVALID`. An option that the driver does not support returns `BLOB_OPERATION_UNSUPPORTED` with status `501` (see [Capabilities](/docs/blob/server-api#capabilities)). `error.why` explains what went wrong, `error.fix` tells what to do, `error.docs` links to the code in [Blob diagnostics](/docs/blob/diagnostics), and `error.cause` keeps the underlying error when one exists. Invalid arguments and configuration errors throw instead. See [Server API](/docs/blob/server-api) for each method.
 
 ```ts [server/api/notes.post.ts]
 import { defineEventHandler } from 'vite-hub/server'
@@ -59,7 +59,7 @@ On Vercel, a request body above 4.5 MB gets `413 FUNCTION_PAYLOAD_TOO_LARGE` bef
 
 ### BLOB_CONFLICT
 
-`blob.copy()` or a media move found a file at the target pathname, or a folder removal found files in the folder. Pass `{ overwrite: true }` to replace the file. A `put()` returns it when its `ifMatch` or `overwrite: false` condition does not hold: read the file again, and retry with its new `httpEtag`.
+`blob.copy()` or a media move found a file at the target pathname, or a folder removal found files in the folder. Pass `{ overwrite: true }` to replace the file. A `put()` returns it when its `ifMatch` or `overwrite: false` condition does not hold: read the file again, and retry with its new `etag`.
 
 ### BLOB_NOT_FOUND
 
@@ -68,6 +68,10 @@ The file does not exist. The error has `statusCode: 404`, but H3 answers the sta
 ### BLOB_OPERATION_FAILED
 
 The provider failed. Read `error.cause` for the provider error.
+
+### BLOB_OPERATION_UNSUPPORTED
+
+The driver cannot do this operation, such as multipart uploads on `gcs` or `netlify-blobs`. Read `blob.capabilities` first. Each `false` flag has a reason in the capability object. Blob methods return this code as the error value, so check `error` before you use the result.
 
 ### BLOB_PATHNAME_TOO_LONG
 
