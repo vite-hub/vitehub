@@ -36,6 +36,8 @@ These are the rules of the Console team page.
 
 ## Invitations
 
+Inviting an unlinked GitHub account requires [GitHub sign-in](/docs/console/self-host#sign-in-with-github). If it is not configured, invite by email instead.
+
 The Console sends no email for an invitation, in the Console or here. `invitations.create` and `invitations.resend` return the `/invite/<id>` link, and you give it to the invited person. An invitation lasts 48 hours, and `resend` gives it 48 hours again. A team has at most 100 pending invitations. Repeating an invitation with the same email or GitHub login renews its link without changing the granted role. Email and GitHub invitations use separate links. `invitations.mine` only shows invitations for a verified email on your account.
 
 Pass `--email` or `--github`, not both. With `--github`, the Console asks GitHub for the numeric id of the login and binds the invitation to that id, not to the login. The Console shows the login instead of the email. If the GitHub account has already signed in to the Console, its email checks who can accept. If it has not, the invitation waits, and when that GitHub account signs in, or links GitHub to an existing account, the invitation takes the email of that account and works like any other invitation. A different account that later uses the same login name cannot take it. If GitHub does not know the login, or the Console account has no email, the call fails with a message to pass `--email` instead. A Console that restricts sign-in with `VITEHUB_MEMBERS` still refuses a person outside that list, with or without an invitation.

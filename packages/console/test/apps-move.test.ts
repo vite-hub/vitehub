@@ -47,7 +47,7 @@ async function setup() {
   const other = (await old.create({ createdBy: "u-ada", url: "https://other.example.com" }))!
   const key = async (userId: string, projectIds: string[]) => (await createConsoleApiKey(database, { name: "CI", projectIds, teamId: "t-old", userId }))!.apiKey.id
   const run = (name: string, input: Record<string, unknown>, userId = "u-ada") =>
-    runConsoleOperation(name, input, { identity: { user: { id: userId }, team: "t-old" }, origin: "https://console.test", surface: "cli" })
+    runConsoleOperation(name, input, { identity: { user: { id: userId }, team: "t-old" }, request: new Request("https://console.test"), surface: "cli" })
   const rows = async (sql: string) => (await client.execute(sql)).rows
   return { app, client, key, other, rows, run }
 }

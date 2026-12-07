@@ -35,7 +35,7 @@ export async function runConsoleOperation(name: string, input: unknown, call: Co
   const confirm = consoleOperationConfirmKey(operation)
   if (confirm && Reflect.get(Object(parsed), confirm) !== true) throw ConsoleOperationProblem.of(409, consoleErrorDiagnostics.CONSOLE_OPERATION_UNCONFIRMED({ key: confirm, name }))
   const team: unknown = Reflect.get(Object(parsed), "team")
-  const context: ConsoleOperationContext = { ...call, member: () => consoleOperationMember(call.identity, typeof team === "string" ? team : undefined) }
+  const context: ConsoleOperationContext = { ...call, origin: new URL(call.request.url).origin, member: () => consoleOperationMember(call.identity, typeof team === "string" ? team : undefined) }
   // SAFETY: The handler has the name of the operation, and its input passed the schema of that operation.
   const handler = handlers[operation.name] as (input: unknown, context: ConsoleOperationContext) => Promise<unknown>
   return handler(parsed, context)
