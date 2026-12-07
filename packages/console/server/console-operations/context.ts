@@ -39,6 +39,7 @@ export interface ConsoleMember extends ConsoleTeamCaller {
 export interface ConsoleOperationCall {
   identity: ConsoleOperationIdentity
   request: Request
+  scopes?: readonly string[]
   surface: "cli" | "console" | "mcp"
 }
 
