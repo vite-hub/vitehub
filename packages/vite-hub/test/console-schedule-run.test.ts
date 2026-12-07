@@ -249,7 +249,7 @@ describe("Console Schedule runs", () => {
     })
     expect(unavailable).toMatchObject({
       code: "SCHEDULE_DEFINITION_NOT_FOUND",
-      message: "The app has no Static Schedule Definition with this name, or the Console cannot run Schedules because `console.invoke` is off.",
+      message: "No Schedule Definition is named \"nightly\".",
       ok: false,
       status: 404,
     })
