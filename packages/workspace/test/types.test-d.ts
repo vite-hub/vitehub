@@ -278,7 +278,7 @@ describe("workspace types", () => {
     expectTypeOf(writable.tools.inspect().shell).toMatchTypeOf<Tool<{ command: string }, WorkspaceShellResult>>()
     expectTypeOf(writable.tools.write().writeFile).toMatchTypeOf<Tool<{ content: string, mediaType?: string, path: string }, { path: string }>>()
     expectTypeOf(writable.startSession).toBeFunction()
-    expectTypeOf(await writable.sync({ sources: ["externalDocs"] })).toMatchTypeOf<WorkspaceSourceSyncResult>()
+    expectTypeOf((await writable.sync({ sources: ["externalDocs"] }))[1]).toMatchTypeOf<WorkspaceSourceSyncResult | undefined>()
     // @ts-expect-error workspace.sync requires explicit sources
     await runtimeWorkspace.sync()
     expectTypeOf(await runtimeWorkspace.sync({ sources: ["externalDocs"] })).toMatchTypeOf<WorkspaceSourceSyncResult>()
@@ -289,7 +289,7 @@ describe("workspace types", () => {
     expectTypeOf(workspaceOptions).toMatchTypeOf<WorkspaceOptions>()
     expectTypeOf(githubWorkspaceOptions).toMatchTypeOf<WorkspaceOptions>()
     expectTypeOf(lazyGithubWorkspaceOptions).toMatchTypeOf<WorkspaceOptions>()
-    const session: Awaited<ReturnType<typeof writable.startSession>> = undefined!
+    const session: NonNullable<Awaited<ReturnType<typeof writable.startSession>>[1]> = undefined!
     // @ts-expect-error runtime selection belongs to Sandbox, not Workspace session options
     await writable.startSession({ runtime: "local" })
     expectTypeOf(session.exec).toBeFunction()
@@ -302,7 +302,7 @@ describe("workspace types", () => {
     await session.writeFile("README.md", "content", { ifDigest: "baseline" })
     // @ts-expect-error session paths are already concrete host or overlay paths
     await session.writeFile("README.md", "content", { preservePath: true })
-    expectTypeOf(await readonly.fs.readFile("AGENTS.md")).toEqualTypeOf<string>()
+    expectTypeOf((await readonly.fs.readFile("AGENTS.md"))[1]).toEqualTypeOf<string | undefined>()
     // @ts-expect-error typed workspace assets reject unknown literal paths when no fallback string is declared
     await readonly.fs.readFile("MISSING.md")
     // @ts-expect-error read-only facade does not expose writes

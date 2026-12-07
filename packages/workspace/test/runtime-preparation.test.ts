@@ -1,11 +1,8 @@
 import { describe, expect, it, vi } from "vitest"
 
 import { custom } from "../src/index.ts"
-import {
-  createWorkspacePreparation,
-  registerWorkspace,
-  useWorkspace,
-} from "../src/runtime.ts"
+import { createWorkspacePreparation, registerWorkspace } from "../src/runtime.ts"
+import { useWorkspaceFacade } from "../src/core/use-tools.ts"
 import { resetWorkspaceRegistry, resolveRegisteredWorkspaceDefinition, setWorkspaceRegistry } from "../src/core/registry.ts"
 import { createMemoryWorkspaceStore } from "../src/storage/memory.ts"
 
@@ -61,7 +58,7 @@ describe("Workspace runtime preparation", () => {
       },
       store: createMemoryWorkspaceStore(),
     })
-    const reading = useWorkspace(name).fs.readFile("lazy/lazy.md", { encoding: "utf8" })
+    const reading = useWorkspaceFacade(name).fs.readFile("lazy/lazy.md", { encoding: "utf8" })
     await materializing
     const preparation = createWorkspacePreparation({ workspace: name })
     const preparing = preparation.start()
@@ -133,8 +130,8 @@ describe("Workspace runtime preparation", () => {
     registerWorkspace(first, { loaders: [{ name: "first", async load() { loaded.push("first") } }], store })
     registerWorkspace(second, { loaders: [{ name: "second", async load() { loaded.push("second") } }], store })
 
-    await useWorkspace(first).fs.list("")
-    await useWorkspace(second).fs.list("")
+    await useWorkspaceFacade(first).fs.list("")
+    await useWorkspaceFacade(second).fs.list("")
 
     expect(loaded).toEqual(["first", "second"])
   })
@@ -151,17 +148,17 @@ describe("Workspace runtime preparation", () => {
     registerWorkspace(first, { sources: { first: source("first") }, store })
     registerWorkspace(second, { sources: { second: source("second") }, store })
 
-    await useWorkspace(first).fs.list("")
-    await useWorkspace(second).fs.list("")
+    await useWorkspaceFacade(first).fs.list("")
+    await useWorkspaceFacade(second).fs.list("")
     await expect(store.readFile("first/ready.md")).resolves.toMatchObject({ content: "first" })
     await expect(store.readFile("second/ready.md")).resolves.toMatchObject({ content: "second" })
 
     registerWorkspace(first, { sources: { first: source("first") }, store })
-    await useWorkspace(first).fs.list("")
+    await useWorkspaceFacade(first).fs.list("")
     await expect(store.readFile("second/ready.md")).resolves.toMatchObject({ content: "second" })
 
     registerWorkspace(first, { sources: {}, store })
-    await useWorkspace(first).fs.list("")
+    await useWorkspaceFacade(first).fs.list("")
     await expect(store.readFile("first/ready.md")).resolves.toBeUndefined()
     await expect(store.readFile("second/ready.md")).resolves.toMatchObject({ content: "second" })
   })
@@ -230,7 +227,7 @@ describe("Workspace runtime preparation", () => {
     const preparation = createWorkspacePreparation({ workspace: name })
 
     await expect(preparation.start()).resolves.toMatchObject({ status: "ready" })
-    await expect(useWorkspace(name).fs.readFile("docs/ready.md", { encoding: "utf8" })).resolves.toBe("# Ready")
+    await expect(useWorkspaceFacade(name).fs.readFile("docs/ready.md", { encoding: "utf8" })).resolves.toBe("# Ready")
     expect(getItems).toHaveBeenCalledOnce()
     await preparation.stop()
   })
@@ -368,9 +365,9 @@ describe("Workspace runtime preparation", () => {
       store: { driver: "memory" },
     })
 
-    const firstRead = useWorkspace(name).fs.readFile("ready.md", { encoding: "utf8" })
+    const firstRead = useWorkspaceFacade(name).fs.readFile("ready.md", { encoding: "utf8" })
     await loaderStarted
-    const secondRead = useWorkspace(name).fs.readFile("ready.md", { encoding: "utf8" })
+    const secondRead = useWorkspaceFacade(name).fs.readFile("ready.md", { encoding: "utf8" })
     await new Promise(resolve => setTimeout(resolve, 10))
     expect(load).toHaveBeenCalledOnce()
     release()
@@ -408,7 +405,7 @@ describe("Workspace runtime preparation", () => {
       },
       store: { driver: "memory" },
     })
-    const workspace = useWorkspace(name, { mode: "write" })
+    const workspace = useWorkspaceFacade(name, { mode: "write" })
     const abort = new AbortController()
 
     const materializing = workspace.materializeSources({ abortSignal: abort.signal })
@@ -465,7 +462,7 @@ describe("Workspace runtime preparation", () => {
 
   it("keeps startup Sources available as lazy read fallbacks", async () => {
     const name = registerPreparationWorkspace(async () => [{ content: "# Ready", key: "ready.md" }])
-    const workspace = useWorkspace(name)
+    const workspace = useWorkspaceFacade(name)
 
     await expect(workspace.fs.readFile("docs/ready.md", { encoding: "utf8" })).resolves.toBe("# Ready")
   })
@@ -657,7 +654,7 @@ describe("Workspace runtime preparation", () => {
     releaseFirst()
     await new Promise(resolve => setTimeout(resolve, 0))
 
-    await expect(useWorkspace(name).fs.readFile("docs/ready.md", { encoding: "utf8" })).resolves.toBe("# Fresh")
+    await expect(useWorkspaceFacade(name).fs.readFile("docs/ready.md", { encoding: "utf8" })).resolves.toBe("# Fresh")
     expect(attempts).toBe(2)
     await preparation.stop()
   })
@@ -702,7 +699,7 @@ describe("Workspace runtime preparation", () => {
     await stopping
     await expect(first).resolves.toMatchObject({ status: "stopped" })
     await expect(restarted).resolves.toMatchObject({ status: "ready" })
-    await expect(useWorkspace(name).fs.readFile("docs/ready.md", { encoding: "utf8" })).resolves.toBe("# Fresh")
+    await expect(useWorkspaceFacade(name).fs.readFile("docs/ready.md", { encoding: "utf8" })).resolves.toBe("# Fresh")
     await preparation.stop()
   })
 
@@ -874,7 +871,7 @@ describe("Workspace runtime preparation", () => {
 
     const preparing = preparation.start()
     await materializing
-    const reading = useWorkspace(name).fs.readFile("docs/ready.md", { encoding: "utf8" })
+    const reading = useWorkspaceFacade(name).fs.readFile("docs/ready.md", { encoding: "utf8" })
     release()
 
     await expect(preparing).resolves.toMatchObject({ status: "ready" })
@@ -889,7 +886,7 @@ describe("Workspace runtime preparation", () => {
     const preparation = createWorkspacePreparation({ workspace: name })
 
     await expect(preparation.start()).resolves.toMatchObject({ status: "ready" })
-    await expect(useWorkspace(name).fs.glob("docs/**/*.md")).resolves.toEqual([
+    await expect(useWorkspaceFacade(name).fs.glob("docs/**/*.md")).resolves.toEqual([
       expect.objectContaining({ path: "docs/ready.md", type: "file" }),
     ])
     expect(getItems).toHaveBeenCalledOnce()

@@ -1562,10 +1562,10 @@ describe("hubWorkspace", () => {
 
     const registry = (await import(`${pathToFileURL(join(root, ".vitehub", "nitro", "workspace", "registry.js")).href}?t=${Date.now()}`)).default
     const { resetWorkspaceRegistry } = await import("../src/core/registry.ts")
-    const { setWorkspaceRuntimeRegistry, useWorkspace } = await import("../src/runtime.ts")
+    const { setWorkspaceRuntimeRegistry, useWorkspaceFacade } = await import("../src/runtime.ts")
     setWorkspaceRuntimeRegistry(registry)
     try {
-      const workspace = useWorkspace("sync", { mode: "write" })
+      const workspace = useWorkspaceFacade("sync", { mode: "write" })
       await workspace.sync({ sources: ["colocated"] })
       await expect(workspace.fs.readFile("synced/source.md", { encoding: "utf8" })).resolves.toBe("COLOCATED_SOURCE_SYNC_OK\n")
     }

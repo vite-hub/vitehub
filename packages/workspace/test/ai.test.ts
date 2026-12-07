@@ -6,7 +6,8 @@ import { join } from "node:path"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { createWorkspaceTools, type WorkspaceShellResult } from "../src/ai.ts"
-import { url as urlSource, useWorkspace } from "../src/index.ts"
+import { url as urlSource } from "../src/index.ts"
+import { useWorkspaceFacade } from "../src/core/use-tools.ts"
 import { createWorkspaceAssets } from "../src/runtime/assets.ts"
 import { getWorkspaceDependencyRuntimeLoaders, setWorkspaceDependencyRuntimeLoaders } from "../src/runtime/dependency-loaders.ts"
 import { setWorkspaceRuntimeAssetsRegistry } from "../src/runtime/state.ts"
@@ -687,7 +688,7 @@ describe("useWorkspace facade tools", () => {
       }),
     })
 
-    const tools = useWorkspace("docs").tools.inspect()
+    const tools = useWorkspaceFacade("docs").tools.inspect()
 
     expect("shell" in tools).toBe(true)
     await expect(runShell(tools, "cat README.md")).resolves.toMatchObject({
@@ -703,7 +704,7 @@ describe("useWorkspace facade tools", () => {
       }),
     })
 
-    const workspace = useWorkspace("docs")
+    const workspace = useWorkspaceFacade("docs")
 
     expect("shell" in workspace.tools.inspect()).toBe(true)
     expect(workspace.tools.none()).toEqual({})

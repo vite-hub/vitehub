@@ -3,7 +3,8 @@ import { expect, it } from "vitest"
 import { contentStreamChunks } from "../src/core/path.ts"
 import { custom } from "../src/index.ts"
 import { syncWorkspaceDefinition } from "../src/lifecycle.ts"
-import { registerWorkspace, useWorkspace } from "../src/runtime.ts"
+import { registerWorkspace } from "../src/runtime.ts"
+import { useWorkspaceFacade } from "../src/core/use-tools.ts"
 import { createMemoryWorkspaceStore } from "../src/storage/memory.ts"
 import { sourceSnapshotMetaKey } from "../src/sources/materialization.ts"
 import { createWorkspaceSourceView } from "../src/sources/view.ts"
@@ -198,7 +199,7 @@ it("preserves a same-byte startup overwrite when the Store drops file metadata",
   registerWorkspace(name, { store, sources: {
     docs: custom({ materialize: "startup", mount: "", files: [{ path: "shared.md", content: "same" }] }),
   } })
-  await expect(useWorkspace(name).fs.readFile("shared.md", { encoding: "utf8" })).resolves.toBe("same")
+  await expect(useWorkspaceFacade(name).fs.readFile("shared.md", { encoding: "utf8" })).resolves.toBe("same")
   await syncWorkspaceDefinition({ name: "build-owner", sources: {} }, store)
   await expect(store.readFile("shared.md")).resolves.toMatchObject({ content: "same" })
 })

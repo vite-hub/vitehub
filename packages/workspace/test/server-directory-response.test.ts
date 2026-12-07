@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it } from "vitest"
 import { runInNewContext } from "node:vm"
 
-import { defineWorkspace, useWorkspace } from "../src/index.ts"
+import { defineWorkspace } from "../src/index.ts"
+import { useWorkspaceFacade } from "../src/core/use-tools.ts"
 import { resetWorkspaceRegistry } from "../src/core/registry.ts"
 import { registerWorkspace } from "../src/test.ts"
 
@@ -12,7 +13,7 @@ afterEach(() => {
 describe("workspace file responses", () => {
   it("returns not found for a directory path", async () => {
     registerWorkspace("directory-response", defineWorkspace({ store: { driver: "memory" } }))
-    const workspace = useWorkspace("directory-response", { mode: "write" })
+    const workspace = useWorkspaceFacade("directory-response", { mode: "write" })
     await workspace.fs.mkdir("docs")
 
     const { readWorkspaceFileResponse } = await import("../src/server.ts")

@@ -16,7 +16,8 @@ import { createBlobDatabaseWorkspaceStore, workspaceHistorySchema } from "../src
 import { formatWorkspaceStatus, localCheckoutStatus, mergeText } from "../src/checkout.ts"
 import { workspaceCheckoutFeatures } from "../src/checkout-cli.ts"
 import { registerWorkspace, resetWorkspaceRegistry } from "../src/core/registry.ts"
-import { registerWorkspacePlugin, useWorkspace } from "../src/index.ts"
+import { registerWorkspacePlugin } from "../src/index.ts"
+import { useWorkspaceFacade } from "../src/core/use-tools.ts"
 import { lineageDigest } from "../src/lineage.ts"
 import { workspaceOperations } from "../src/operations.ts"
 import { workspaceCommitRequestBytes } from "../src/results.ts"
@@ -70,10 +71,10 @@ async function app(user: OperationUser | null = null, rules?: WorkspaceDefinitio
   const blob = createBlobStorage(createDriver({ driver: "fs", base: join(root, "objects") }))
   const definition: WorkspaceDefinition = { name: workspace, store: createBlobDatabaseWorkspaceStore({ blob, database, workspace }), rules }
   registerWorkspace(workspace, { store: definition.store, rules })
-  const { history } = useWorkspace(workspace, { definition, mode: "write" })
+  const { history } = useWorkspaceFacade(workspace, { definition, mode: "write" })
   const notesDefinition: WorkspaceDefinition = { name: "notes", store: createBlobDatabaseWorkspaceStore({ blob, database, workspace: "notes" }) }
   registerWorkspace("notes", { store: notesDefinition.store })
-  const notes = useWorkspace("notes", { definition: notesDefinition, mode: "write" }).history
+  const notes = useWorkspaceFacade("notes", { definition: notesDefinition, mode: "write" }).history
   const calls: string[] = []
   const fetch = async (url: string | URL | Request, init?: RequestInit) => {
     expect(String(url)).toBe(`${remote}/_vitehub/rpc`)

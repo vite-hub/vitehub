@@ -20,6 +20,7 @@ export {
   setWorkspaceRuntimeRegistry,
   setWorkspaceRuntimeDefinitions,
   useWorkspace,
+  useWorkspaceFacade,
   useWorkspaceFiles,
 } from "./runtime/state.ts"
 export {
