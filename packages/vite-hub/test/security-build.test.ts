@@ -117,7 +117,7 @@ describe("security in a built Node server", () => {
       expect(foreign.headers.get("x-robots-tag")).toBe("noindex")
     }
     finally {
-      server.close()
+      await server.close()
     }
   }, 180_000)
 
@@ -135,7 +135,7 @@ describe("security in a built Node server", () => {
       expect((await server.fetch("/api/notes", { method: "POST", body: "a".repeat(4096) })).status).toBe(200)
     }
     finally {
-      server.close()
+      await server.close()
     }
   }, 180_000)
 
@@ -156,7 +156,7 @@ describe("security in a built Node server", () => {
       expect(await connect.json()).toEqual({ ok: true })
     }
     finally {
-      server.close()
+      await server.close()
     }
   }, 180_000)
 
@@ -176,7 +176,7 @@ describe("security in a built Node server", () => {
       expect(await streamed.json()).toMatchObject({ data: { code: "VITE_HUB_REQUEST_BODY_TOO_LARGE" } })
     }
     finally {
-      server.close()
+      await server.close()
     }
   }, 180_000)
 
@@ -188,7 +188,7 @@ describe("security in a built Node server", () => {
       expect((await server.fetch("/connect?own")).headers.get("referrer-policy")).toBe("no-referrer")
     }
     finally {
-      server.close()
+      await server.close()
     }
   }, 180_000)
 
@@ -201,7 +201,7 @@ describe("security in a built Node server", () => {
       expect(read.headers.get("x-robots-tag")).toBe("noindex")
     }
     finally {
-      server.close()
+      await server.close()
     }
   }, 180_000)
 
@@ -212,7 +212,7 @@ describe("security in a built Node server", () => {
       expect(await postWithTwoLabels(server.port, "/request", "abcd")).toEqual({ size: 4, same: true, labels: ["a", "b"] })
     }
     finally {
-      server.close()
+      await server.close()
     }
   }, 180_000)
 
@@ -225,7 +225,7 @@ describe("security in a built Node server", () => {
       expect(page.headers.has("x-content-type-options")).toBe(false)
     }
     finally {
-      server.close()
+      await server.close()
     }
   }, 180_000)
 })

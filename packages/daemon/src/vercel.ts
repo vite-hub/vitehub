@@ -89,7 +89,7 @@ function renderVercelDaemonDockerfile(daemons: readonly VercelDaemonInput[], com
     "WORKDIR /app",
     "COPY . .",
     `RUN ${commands.install}`,
-    ...buildArgs.filter(name => /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(name) && name !== "VITEHUB_HOST").map(name => `ARG ${name}`),
+    ...buildArgs.flatMap(name => /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(name) && name !== "VITEHUB_HOST" ? [`ARG ${name}`] : []),
     `RUN VITEHUB_HOST=vercel ${commands.build}`,
     "",
     "FROM node:24-slim AS vitehub-daemon",

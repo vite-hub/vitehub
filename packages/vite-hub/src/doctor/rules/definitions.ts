@@ -1,7 +1,7 @@
 import { createRule } from "vite-doctor/extension"
-import type { DoctorRule, RuleContext } from "vite-doctor/extension"
+import type { DoctorRule } from "vite-doctor/extension"
 
-import { callArguments, chainRoot, defaultExport, enclosingFunction, isExport, isFunctionNode, isIdentifier, isNode, isNodeType, isTestFile, memberPath, objectProperties, objectValue, propertyName, resolver, semanticParent, stringValue, unwrap, walkScript } from "../ast.ts"
+import { callArguments, defaultExport, enclosingFunction, isExport, isIdentifier, isNodeType, isTestFile, objectProperties, objectValue, propertyName, resolver, semanticParent, stringValue, unwrap, walkScript } from "../ast.ts"
 import type { AstNode, Resolver, ViteHubReference } from "../ast.ts"
 import { diagnostics } from "../diagnostics.ts"
 import { discoveredDefinition, viteHubInventory } from "../inventory.ts"
@@ -11,7 +11,7 @@ type NamedCall = { modules: readonly string[], names: readonly string[], kind: D
 
 const namedCalls: readonly NamedCall[] = [
   { modules: ["queue"], names: ["sendQueue", "deferQueue", "useQueue"], kind: "queue", label: "Queue" },
-  { modules: ["workflow"], names: ["startWorkflow", "deferWorkflow", "getWorkflowRun", "cancelWorkflow"], kind: "workflow", label: "Workflow" },
+  { modules: ["workflow"], names: ["useWorkflow"], kind: "workflow", label: "Workflow" },
   { modules: ["database"], names: ["useDatabase"], kind: "database", label: "Database" },
   { modules: ["channels", "channels/server"], names: ["useChannel"], kind: "channel", label: "Channel" },
   { modules: ["browser"], names: ["runBrowser"], kind: "browser", label: "Browser" },
@@ -45,7 +45,7 @@ export const knownDefinitionNames: DoctorRule = createRule({
     walkScript(ctx.file.scriptAst, (node) => {
       if (!isNodeType(node, "CallExpression")) return
       const callee = r.callee(node)
-      if (!isExport(callee, ["agent"], "agentWorkflow") && !isExport(callee, ["workflow"], "createWorkflow")) return
+      if (!isExport(callee, ["agent"], "agentWorkflow")) return
       const first = callArguments(node)[0]
       const name = stringValue(first) ?? stringValue(objectValue(first, "name"))
       if (name) localWorkflows.add(name)
@@ -85,18 +85,13 @@ export const definitionDefaultExport: DoctorRule = createRule({
   create(ctx) {
     if (ctx.file.relativePath.endsWith(".d.ts")) return
     const discovered = discoveredDefinition(ctx)
-    const step = viteHubInventory(ctx).definitions.workflow?.find(workflow => workflow.steps?.includes(ctx.file.relativePath))
-    if (!(discovered && defaultExportKinds.has(discovered.kind)) && !step) return
+    if (!(discovered && defaultExportKinds.has(discovered.kind))) return
     return {
       Program() {
         if (defaultExport(ctx)) return
         ctx.report(diagnostics.VHUB0014({
-          why: step
-            ? `\`${ctx.file.relativePath}\` is a step of the \`${step.name}\` Workflow, but it has no default export. The Workflow calls the default export, so the step fails when it runs.`
-            : `ViteHub discovers \`${ctx.file.relativePath}\` as the \`${discovered?.name}\` ${discovered?.kind} Definition, but the file has no default export. The Definition fails when it is used.`,
-          fix: step
-            ? "Default-export the step function: `export default async function (input) { ... }`."
-            : "Default-export the Definition, for example `export default defineQueue(...)`. Move helper modules out of the discovered directory, for example to `server/utils/`.",
+          why: `ViteHub discovers \`${ctx.file.relativePath}\` as the \`${discovered?.name}\` ${discovered?.kind} Definition, but the file has no default export. The Definition fails when it is used.`,
+          fix: "Default-export the Definition, for example `export default defineQueue(...)`. Move helper modules out of the discovered directory, for example to `server/utils/`.",
         }))
       },
     }
@@ -186,9 +181,10 @@ export const queuePayloadOptions: DoctorRule = createRule({
   },
 })
 
+const workflowDispatchMethods = new Set(["defer", "start", "startBatch"])
+
 const dispatchCalls: readonly { modules: readonly string[], names: readonly string[] }[] = [
   { modules: ["queue"], names: ["sendQueue", "deferQueue"] },
-  { modules: ["workflow"], names: ["startWorkflow", "deferWorkflow"] },
   { modules: ["sandbox/task"], names: ["runSandboxTask"] },
   { modules: ["browser"], names: ["runBrowser"] },
 ]
@@ -204,15 +200,19 @@ export const noModuleScopeDispatch: DoctorRule = createRule({
   create(ctx) {
     if (isTestFile(ctx.file.relativePath)) return
     const r = resolver(ctx)
+    const report = (node: unknown, name: string) => ctx.report(diagnostics.VHUB0017({
+      why: `\`${name}()\` runs once when the module loads, outside a request. ViteHub reads the host binding and \`waitUntil\` from the active request, so the call can fail or be dropped on Cloudflare and Vercel.`,
+      fix: `Call \`${name}()\` inside a route handler, Queue, Workflow, or Schedule handler.`,
+    }), { range: ctx.range(node) })
     return {
       CallExpression(node) {
         if (enclosingFunction(node)) return
         const reference = r.callee(node)
-        if (!reference || !dispatchCalls.some(entry => isExport(reference, entry.modules, entry.names))) return
-        ctx.report(diagnostics.VHUB0017({
-          why: `\`${reference.name}()\` runs once when the module loads, outside a request. ViteHub reads the host binding and \`waitUntil\` from the active request, so the call can fail or be dropped on Cloudflare and Vercel.`,
-          fix: `Call \`${reference.name}()\` inside a route handler, Queue, Workflow, or Schedule handler.`,
-        }), { range: ctx.range(node) })
+        if (reference && dispatchCalls.some(entry => isExport(reference, entry.modules, entry.names))) return report(node, reference.name)
+        const callee = unwrap(node.callee)
+        if (!isNodeType(callee, "MemberExpression") || callee.computed === true || !isIdentifier(callee.property) || !workflowDispatchMethods.has(callee.property.name)) return
+        const client = unwrap(callee.object)
+        if (isNodeType(client, "CallExpression") && isExport(r.callee(client), ["workflow"], "useWorkflow")) report(node, `useWorkflow().${callee.property.name}`)
       },
     }
   },
@@ -221,10 +221,10 @@ export const noModuleScopeDispatch: DoctorRule = createRule({
 function nonTupleResult(r: Resolver, call: unknown): { why: string, fix: string } | undefined {
   const reference = r.callee(call)
   if (!reference) return
-  if (isExport(reference, ["workflow"], "deferWorkflow")) {
+  if (isExport(reference, ["workflow"], "useWorkflow")) {
     return {
-      why: "`deferWorkflow()` returns its value and throws on failure. It does not return an `[error, value]` tuple, so this destructuring throws or reads the wrong values.",
-      fix: "Assign the result directly: `const value = await deferWorkflow(...)`. Use `try`/`catch` to handle failures.",
+      why: "`useWorkflow()` returns a Workflow client, not an `[error, value]` tuple, so this destructuring throws.",
+      fix: "Assign the client: `const workflow = useWorkflow(...)`. Then destructure the result of `workflow.start()`.",
     }
   }
   const name = isExport(reference, ["queue"], "useQueue") ? "useQueue" : reference.module === "queue" && reference.name === "dynamicQueue" && reference.path.join(".") === "use" ? "dynamicQueue.use" : undefined
@@ -269,96 +269,23 @@ export const noDestructureNonTuples: DoctorRule = createRule({
   },
 })
 
-function stepPropertyName(file: string): string {
-  const base = (file.split("/").pop() ?? file).replace(/\.(?:c|m)?[jt]s$/i, "").replace(/^\d+[.-]?/, "")
-  return base.replace(/[-_.]+([a-z0-9])/gi, (_, char: string) => char.toUpperCase())
-}
-
-const sourceFile = /\.(?:c|m)?[jt]sx?$/
-
-function workflowHandler(ctx: RuleContext, r: Resolver): { fn: AstNode, context?: string, steps?: string } | undefined {
-  const value = unwrap(defaultExport(ctx)?.value)
-  let fn = isNodeType(value, "CallExpression") ? unwrap(objectValue(callArguments(value)[0], "handler")) : value
-  if (isIdentifier(fn)) {
-    const declaration = r.binding(fn)?.declaration
-    fn = isNodeType(declaration, "VariableDeclarator") ? unwrap(declaration.init) : declaration
-  }
-  if (!isFunctionNode(fn) || !isNode(fn) || !Array.isArray(fn.params)) return
-  let param = unwrap(fn.params[0])
-  if (isNodeType(param, "AssignmentPattern")) param = unwrap(param.left)
-  if (isIdentifier(param)) return { fn, context: param.name }
-  const properties = isNodeType(param, "ObjectPattern") && Array.isArray(param.properties) ? param.properties.filter(isNode) : []
-  const property = properties.find(entry => propertyName(entry) === "steps")
-  const rest = property ? undefined : unwrap(properties.find(entry => isNodeType(entry, "RestElement"))?.argument)
-  if (isIdentifier(rest)) return { fn, context: rest.name }
-  let target = unwrap(property?.value)
-  if (isNodeType(target, "AssignmentPattern")) target = unwrap(target.left)
-  return { fn, ...(isIdentifier(target) ? { steps: target.name } : {}) }
-}
-
-export const workflowStepNames: DoctorRule = createRule({
+export const workflowStepFiles: DoctorRule = createRule({
   meta: {
-    id: "vitehub/workflow-step-names",
-    title: "Call folder Workflow steps by their file names",
+    id: "vitehub/workflow-step-files",
+    title: "Replace numbered Workflow step files with step.do()",
     category: "correctness",
     severity: "error",
     requires: { script: true },
   },
   create(ctx) {
-    const workflows = viteHubInventory(ctx).definitions.workflow ?? []
-    const path = ctx.file.relativePath
-    const workflow = workflows.find(definition => definition.file === path && definition.steps?.length)
-    const indexless = workflow ? undefined : workflows.find(definition => definition.steps?.includes(path) && !sourceFile.test(definition.file))
-    const steps = (workflow ?? indexless)?.steps
-    if (!steps) return
-    const owners = new Map<string, string[]>()
-    for (const step of steps) owners.set(stepPropertyName(step), [...owners.get(stepPropertyName(step)) ?? [], step])
-    if (indexless) {
-      const name = stepPropertyName(path)
-      const files = owners.get(name) ?? []
-      if (name && files.length < 2) return
-      return {
-        Program() {
-          ctx.report(diagnostics.VHUB0020({
-            why: name
-              ? `The step files ${quoteList(files)} of the \`${indexless.name}\` Workflow all become the \`steps.${name}\` property. The Workflow fails when it runs.`
-              : `The step file \`${path}\` has no name after its number prefix, so it has no \`steps\` property. The Workflow fails when it runs.`,
-            fix: "Rename the step files so that each one has a unique name after its number prefix, for example `01.create-user.ts`.",
-          }))
-        },
-      }
-    }
-    if (!workflow) return
-    const names = [...owners.keys()].filter(Boolean)
-    const r = resolver(ctx)
-    const handler = workflowHandler(ctx, r)
+    const folder = viteHubInventory(ctx).workflowStepFiles?.find(entry => entry.files.includes(ctx.file.relativePath))
+    if (!folder) return
     return {
       Program() {
-        for (const [name, files] of owners) {
-          if (name && files.length < 2) continue
-          ctx.report(diagnostics.VHUB0020({
-            why: name
-              ? `The step files ${quoteList(files)} all become the \`steps.${name}\` property. The Workflow fails when it runs.`
-              : `The step file ${quoteList(files)} has no name after its number prefix, so it has no \`steps\` property. The Workflow fails when it runs.`,
-            fix: "Rename the step files so that each one has a unique name after its number prefix, for example `01.create-user.ts`.",
-          }))
-        }
-      },
-      MemberExpression(node) {
-        if (node.computed === true || !isIdentifier(node.property)) return
-        const objectPath = memberPath(node.object)
-        if (!objectPath || objectPath.length > 2) return
-        const root = chainRoot(node.object)
-        const binding = r.binding(root)
-        if (!root || !binding || !handler || binding !== r.scopes.lookup(handler.fn, root.name)) return
-        const isSteps = objectPath.length === 1 ? root.name === handler.steps : root.name === handler.context && objectPath[1] === "steps"
-        if (!isSteps) return
-        const step = node.property.name
-        if (names.includes(step)) return
         ctx.report(diagnostics.VHUB0020({
-          why: `\`steps.${step}\` matches no step file of the \`${workflow.name}\` Workflow, so it is \`undefined\` when the Workflow runs. Known steps: ${quoteList(names)}.`,
-          fix: "Use a known step name, or add a step file. ViteHub removes the number prefix from the file name and converts it to camelCase: `01.send-email.ts` becomes `steps.sendEmail`.",
-        }), { range: ctx.range(node) })
+          why: `\`${ctx.file.relativePath}\` is a numbered step file of the \`${folder.name}\` Workflow. ViteHub no longer runs step files, and discovery stops with \`WORKFLOW_STEP_FILES_REMOVED\`.`,
+          fix: `Move the code into \`step.do("name", fn)\` in the \`run(event, step)\` function of \`server/workflows/${folder.name}/index.ts\`, then delete the file. For example, \`await step.do("create user", async () => createUser(event.payload))\`.`,
+        }))
       },
     }
   },
@@ -455,12 +382,10 @@ export const manualScheduleRun: DoctorRule = createRule({
   },
 })
 
-const chatAdapterNames = ["channelAdapter", "discord", "forgejo", "github", "gitlab", "gmail", "slack", "teams", "telegram", "webChat"]
-
 export const validChannel: DoctorRule = createRule({
   meta: {
     id: "vitehub/valid-channel",
-    title: "Give each Channel an adapter that fits its targets",
+    title: "Give each Channel an adapter with a kind",
     category: "correctness",
     severity: "error",
     requires: { script: true },
@@ -481,16 +406,6 @@ export const validChannel: DoctorRule = createRule({
         if (isNodeType(adapter, "ObjectExpression") && !objectValue(adapter, "kind") && !objectProperties(adapter).some(property => property.type === "SpreadElement")) {
           fail(adapter, "The adapter has no `kind`. `defineChannel()` throws `CHANNELS_C0007` when it loads.", "Add `kind`, the name of the platform, such as `kind: 'alerts'`.")
         }
-        const chatAdapter = isNodeType(adapter, "CallExpression") && chatAdapterNames.some(name => isExport(r.callee(adapter), ["channels/adapters", "agent/channels"], name))
-        if (!chatAdapter && !isNodeType(adapter, "ObjectExpression")) return
-        const on = unwrap(objectValue(definition, "on"))
-        if (!isNodeType(on, "ObjectExpression")) return
-        for (const property of objectProperties(on)) {
-          if (property.type === "SpreadElement") continue
-          const value = unwrap(property.value)
-          if (!isNodeType(value, "ArrowFunctionExpression") && !isNodeType(value, "FunctionExpression")) continue
-          fail(property, `The \`on\` handler \`${propertyName(property) ?? "?"}\` needs an adapter that receives webhooks. \`defineChannel()\` throws \`CHANNELS_C0010\` when it loads.`, "Use `webhook()` or `stripe()` as the adapter, or `defineChannelTrigger()` for a chat Channel. Chat messages go to the Agent that lists the Channel.")
-        }
       },
     }
   },
@@ -503,7 +418,7 @@ export const rules: DoctorRule[] = [
   queuePayloadOptions,
   noModuleScopeDispatch,
   noDestructureNonTuples,
-  workflowStepNames,
+  workflowStepFiles,
   validScheduleCron,
   manualScheduleRun,
   validChannel,

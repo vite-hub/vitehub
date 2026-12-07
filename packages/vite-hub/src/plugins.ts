@@ -33,7 +33,7 @@ import { assertEmailBuildDriver, assertHostService, browserProviderWarning, defa
 import type { HostSelectedService } from "./internal/feature-support.ts"
 import { assertFeaturePackages, forgetPackageChecks, hostFeaturePackages, isPackageInstalled, isPackageInstalledInApp, optionalFeaturePackages, requireOptionalOwner } from "./internal/optional-owners.ts"
 import { commentsOffPlugin, optionalOwnerEntriesPlugin, optionalOwnerImportsPlugin, ownerFacadeFeature, ownerModules } from "./internal/owner-modules.ts"
-import { featureOptionsResolved, withAuthDefinitionPlugins, withCmsPresetPlugins } from "./internal/cms-preset-features.ts"
+import { featureOptionsResolved, withAuthDefinitionPlugins, withCmsStorePlugins } from "./internal/cms-store-features.ts"
 import { definitionFeaturesRootPlugin, resolveDefinitionFeatures } from "./internal/definition-features.ts"
 import { assertViteHubOptions } from "./option-checks.ts"
 import { withPrintedDiagnostics } from "./hook-errors.ts"
@@ -501,7 +501,9 @@ export interface ViteHubNodeOptions {
   eventLoopWarning?: false | EventLoopWarningOptions
   /**
    * The production build starts the server through `index.mjs`, which turns on the Node compile cache in
-   * `.output/server/.compile-cache` before it imports the server, so the first response after a start is faster.
+   * `.output/server/.compile-cache` before it imports the server and writes the cache to disk once the import ends. A
+   * restart that keeps the folder, such as a restart of the same container or a start on a host, compiles less code.
+   * A new container from a Docker image starts with an empty cache, because the image does not hold the folder's files.
    * `false` writes no entry, and Nitro's own `index.mjs` starts the server. The server starts when the folder
    * cannot be written. `NODE_DISABLE_COMPILE_CACHE=1` turns the cache off at run time. Default: on.
    */
@@ -512,8 +514,8 @@ export interface ViteHubOptions {
   /** Local storage defaults for a Node host with a persistent filesystem. Relative to the working directory. */
   dataDir?: string
   /**
-   * The host to build for. When omitted, `detectHost()` reads it from `VITEHUB_HOST`, `NITRO_PRESET`,
-   * `SERVER_PRESET`, or the provider variables of Cloudflare Workers Builds, Netlify, Vercel, and Deno Deploy.
+   * The host to build for. When omitted, the `preset` of `nitro.config.ts` names it, or else `detectHost()` reads it
+   * from `VITEHUB_HOST`, `NITRO_PRESET`, `SERVER_PRESET`, or the provider variables of Cloudflare Workers Builds, Netlify, Vercel, and Deno Deploy.
    * Without any of them, ViteHub builds for `"node"`. `vitehub deploy --host` overrides it for its build.
    */
   host?: ViteHubHost
@@ -759,7 +761,7 @@ function assertQueueDriverHost(driver: string | undefined, host: ViteHubHost): v
   if ((driver === "local" || driver === "postgres") && host !== "node") {
     throw viteHubErrorDiagnostics.VITE_HUB_R0141({ message: `[vitehub] queue.driver "${driver}" works with the "node" host only. The "${host}" host uses its own Queue. Remove queue.driver, or use the "node" host.` })
   }
-  if ((driver === "cloudflare" || driver === "vercel") && host !== "node" && host !== driver) {
+  if ((driver === "netlify" && host !== "netlify") || ((driver === "cloudflare" || driver === "vercel") && host !== "node" && host !== driver)) {
     throw viteHubErrorDiagnostics.VITE_HUB_QUEUE_DRIVER_HOST_UNSUPPORTED({ driver, host })
   }
 }
@@ -1081,16 +1083,16 @@ function assertNoProviderKey(options: ViteHubOptions): void {
 
 function buildRateLimitDriver(plan: DeploymentPlan, options: ViteHubOptions): { driver: "cloudflare" | "kv" | "memory", memoryFallback?: true } {
   const configured = options.rateLimit && options.rateLimit !== true ? options.rateLimit.driver : undefined
-  if (configured === "kv" && plan.host !== "node" && plan.host !== "vercel") {
-    throw viteHubErrorDiagnostics.VITE_HUB_R0144({ message: `[vitehub] rateLimit.driver "kv" works with the "node" and "vercel" hosts only. The "${plan.host}" host uses its own Rate Limit. Remove rateLimit.driver, or use the "node" or "vercel" host.` })
+  const kvEnabled = options.kv || (options.cache && options.cache !== true && options.cache.driver === "kv")
+  if (configured === "kv") {
+    if (!kvEnabled) throw viteHubErrorDiagnostics.VITE_HUB_R0144({ message: "[vitehub] rateLimit.driver is \"kv\", but the app has no KV store. Each server process or Worker isolate would count on its own." })
+    return { driver: "kv" }
   }
   const explicit = explicitRateLimitDriver(options.rateLimit)
   if (explicit) return { driver: explicit }
   const policy = plan.services.rateLimit
   if (!policy.supported) return { driver: "memory" }
   if (plan.host !== "node") return { driver: policy.driver }
-  if (configured === "kv") return { driver: configured }
-  const kvEnabled = options.kv || (options.cache && options.cache !== true && options.cache.driver === "kv")
   return kvEnabled ? { driver: "kv", memoryFallback: true } : { driver: "memory" }
 }
 
@@ -1217,8 +1219,7 @@ function deploymentPlugins(
             })
           }
           const rateLimitOptions = cloneRecord(options.rateLimit === true ? undefined : options.rateLimit)
-          const rateLimitDriver = explicitRateLimitDriver(rateLimitOptions)
-          if (options.rateLimit && (rateLimitDriver || plan.services.rateLimit.supported)) {
+          if (options.rateLimit && (!usesHostRateLimit(options.rateLimit) || plan.services.rateLimit.supported)) {
             setResolvedFeatureOptions(config, "rateLimit", {
               ...rateLimitOptions,
               namespace: name,
@@ -1473,6 +1474,10 @@ function explicitRateLimitDriver(options: unknown): "cloudflare" | "memory" | un
   return driver === "cloudflare" || driver === "memory" ? driver : undefined
 }
 
+function usesHostRateLimit(options: ViteHubOptions["rateLimit"]): boolean {
+  return Boolean(options) && !explicitRateLimitDriver(options) && cloneRecord(options).driver !== "kv"
+}
+
 function hasExplicitBlobStore(options: boolean | BlobOptions | undefined): boolean {
   return Boolean(options && typeof options === "object" && ("driver" in options || "stores" in options))
 }
@@ -1638,7 +1643,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
   const requestedServices: HostSelectedService[] = []
   if (options.blob !== undefined && options.blob !== false && !hasExplicitBlobStore(options.blob)) requestedServices.push("blob")
   if (queueEnabled) requestedServices.push("queue")
-  if (options.rateLimit && !explicitRateLimitDriver(options.rateLimit)) requestedServices.push("rateLimit")
+  if (usesHostRateLimit(options.rateLimit)) requestedServices.push("rateLimit")
   const hostSandbox = plan.services.sandbox
   if (options.sandboxTask && (options.sandboxTask === true || !options.sandboxTask.driver || (hostSandbox.supported && options.sandboxTask.driver === hostSandbox.driver))) requestedServices.push("sandbox")
   const manifestServices = hasExplicitBlobStore(options.blob)
@@ -1842,7 +1847,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
     } as AgentPluginOptions))
   }
   if (options.browser) plugins.push(requireOptionalOwner(browserVite, "browser").hubBrowser(options.browser === true ? undefined : options.browser))
-  if (options.channels) plugins.push(requireOptionalOwner(channelsVite, "channels").hubChannels(options.channels === true ? undefined : options.channels, { databaseImport: "vite-hub/database" }))
+  if (options.channels) plugins.push(requireOptionalOwner(channelsVite, "channels").hubChannels(options.channels === true ? undefined : options.channels, { databaseImport: "vite-hub/database", queueImport: "vite-hub/queue", serverImport: "vite-hub/channels/server" }))
   if (options.connections) {
     const { database: databaseName, ...connections } = options.connections === true ? {} : options.connections
     const connectionsOptions: ConnectionsVitePluginOptions = { ...connections, database: "@vite-hub/database/runtime/registry", ...(databaseName !== undefined ? { databaseName } : {}), importBase: "vite-hub/connections" }
@@ -1963,6 +1968,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
         database: "vite-hub/daemon/database",
         databases: "@vite-hub/database/runtime/registry",
         leases: "vite-hub/database",
+        cloudflare: "vite-hub/daemon/cloudflare",
       },
     }))
   }
@@ -2021,6 +2027,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
       operations: "vite-hub/forms/operations",
       database: "vite-hub/forms/database",
       databases: "@vite-hub/database/runtime/registry",
+      databaseRateLimit: "vite-hub/database",
       email: "vite-hub/email",
       standard: "vite-hub/runtime",
       rateLimit: "vite-hub/rate-limit",
@@ -2092,7 +2099,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
  */
 export function viteHubPlugins(options: ViteHubOptions, reportVersionError = true, layerAliases?: Readonly<Record<string, string>>): PluginOption[] {
   assertViteHubOptions(options, "`vitehub()`")
-  const create = (resolved: ViteHubOptions) => withCmsPresetPlugins(withComments(resolved), variant => withPrintedDiagnostics(createViteHubPlugins(variant, reportVersionError, layerAliases)))
+  const create = (resolved: ViteHubOptions) => withCmsStorePlugins(withComments(resolved), variant => withPrintedDiagnostics(createViteHubPlugins(variant, reportVersionError, layerAliases)))
   if (featureOptionsResolved(options)) return create(options)
   const project = { projectRoot: resolveViteHubProjectRoot(process.cwd()), viteRoot: process.cwd() }
   const earlyOptions = { ...options, database: false as const }

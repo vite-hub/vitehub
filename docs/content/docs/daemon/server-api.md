@@ -64,7 +64,8 @@ A Daemon runs on one server at a time, so `instances` is `1` or `0`. Set `instan
 
 - On Node and Docker, the server does not start the Daemon.
 - On Vercel, run `vitehub prepare` before you deploy the new count. CLI and dashboard scaling overrides take precedence across deployments. If an override is set, run `vercel daemons scale <name> --reset` to use the deployed count. See [Quota and cost](/docs/daemon/hosts#quota-and-cost).
-- On Cloudflare, Netlify, and Deno, the build fails for every Daemon, also for one with `instances: 0`.
+- On Cloudflare, the Worker skips startup for a disabled Daemon. If an alarm from an earlier deployment fires, it does not start the Daemon or schedule another alarm.
+- On Netlify and Deno, the build fails for every Daemon, including one with `instances: 0`.
 
 ## Run and restart
 
@@ -137,7 +138,7 @@ Without `--url`, a command calls the dev server of this project. With `--url`, i
 | `restarts` | How many times the Daemon started again. |
 | `lastError` | `{ message, at }` of the last failure of `run()`. |
 | `state` | The stored state. |
-| `gracefulStop` | `true` when a stop runs `onStop()` and waits for `shutdownTimeout`. Always `true` on Node. |
+| `gracefulStop` | `true` when a stop runs `onStop()` and waits for `shutdownTimeout`. `true` on Node. `false` on Cloudflare, where a deploy or an eviction stops the Daemon without `onStop()`. |
 | `shutdownTimeout` | The `shutdownTimeout` of the Daemon. |
 | `memory` | The `memory` of the Daemon, when you set it. |
 | `server` | `{ id, role }` of the server that answered. `role` is `holder`, `standby`, or `off`. |

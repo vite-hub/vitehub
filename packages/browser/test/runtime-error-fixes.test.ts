@@ -65,8 +65,17 @@ describe("Browser runtime error fixes", () => {
   it.each([
     [{ handler: async () => {}, viewport: { width: 0, height: 800 } }, "`viewport` must have an integer `width` and `height` from 1 to 10000."],
     [{ handler: async () => {}, userAgent: "" }, "`userAgent` must be a non-empty string."],
-    [{ handler: async () => {}, extensions: [] }, "`defineBrowser()` does not support the \"extensions\" option."],
+    [{ handler: async () => {}, locale: "en" }, "`defineBrowser()` does not support the \"locale\" option."],
   ])("rejects invalid page options %#", (definition, message) => {
     expect(() => defineBrowser(definition as never)).toThrow(expect.objectContaining({ code: "BROWSER_DEFINITION_INVALID", message }))
+  })
+
+  it.each([
+    [[], "`extensions` must be an object with `paths`."],
+    [{ paths: "./extension" }, "`extensions.paths` must be an array of folder paths."],
+    [{ paths: ["./extension"], required: "no" }, "`extensions.required` must be a boolean."],
+    [{ paths: ["./extension"], incognito: true }, "`extensions` does not support the \"incognito\" option."],
+  ])("rejects invalid extensions %#", (extensions, message) => {
+    expect(() => defineBrowser({ handler: async () => {}, extensions } as never)).toThrow(expect.objectContaining({ code: "BROWSER_EXTENSIONS_INVALID", message }))
   })
 })
