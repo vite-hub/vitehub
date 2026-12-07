@@ -260,8 +260,8 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
     crashed.abort(crashFailure)
     return crashFailure
   }
-  const sendCommand = async <TResult>(method: string, params: object): Promise<TResult> => {
-    const response = await client.send<TResult & EvaluateResponse & { errorText?: string }>(method, params, sessionId).catch((error: unknown) => {
+  const checkCommand = async <TResponse extends EvaluateResponse & { errorText?: string }>(method: string, sendCommand: () => Promise<TResponse>): Promise<TResponse> => {
+    const response = await sendCommand().catch((error: unknown) => {
       const reason = kitesurf ? kitesurfCommandFailureReason(error) : undefined
       throw reason ? crashPage(reason) : error
     })
@@ -293,7 +293,7 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
       }
       const cleanup = () => signal.removeEventListener("abort", onAbort)
       signal.addEventListener("abort", onAbort, { once: true })
-      sendCommand<TResult>(method, params).then(
+      checkCommand(method, () => client.send<TResult & EvaluateResponse & { errorText?: string }>(method, params, sessionId)).then(
         value => {
           if (settled) return
           settled = true
