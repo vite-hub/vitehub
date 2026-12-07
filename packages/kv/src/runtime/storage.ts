@@ -179,8 +179,9 @@ export function createKVHandle(name: string, source: KVHandleSource): KVStorage 
     return method
   }
 
-  function metadataUnsupported(options: KVWriteOptions | undefined) {
+  async function metadataUnsupported(options: KVWriteOptions | undefined) {
     if (options?.metadata === undefined) return
+    await source.storage(name).catch(() => undefined)
     const capabilities = source.capabilities(name)
     if (!capabilities.metadata) return unsupportedOperation("KV", capabilities, "metadata")
   }
@@ -229,7 +230,7 @@ export function createKVHandle(name: string, source: KVHandleSource): KVStorage 
       return run("list", storage => kvListPage(storage, options), ["KV_INVALID_CURSOR"])
     },
     async set(key, value, options) {
-      const unsupported = metadataUnsupported(options)
+      const unsupported = await metadataUnsupported(options)
       if (unsupported) return [unsupported, undefined]
       return keyed("set", [key], async (storage) => {
         const write = kvWriteOptions("set", options)
@@ -237,7 +238,7 @@ export function createKVHandle(name: string, source: KVHandleSource): KVStorage 
       }, kvSetCodes)
     },
     async setMany(entries, options) {
-      const unsupported = metadataUnsupported(options)
+      const unsupported = await metadataUnsupported(options)
       if (unsupported) return [unsupported, undefined]
       return keyed("setMany", Array.isArray(entries) ? entries.map(entry => Reflect.get(Object(entry), "key")) : entries, async (storage) => {
         const write = kvWriteOptions("setMany", options)
@@ -268,7 +269,7 @@ export function createKVHandle(name: string, source: KVHandleSource): KVStorage 
   return handle
 }
 
-lastHostedConfig = await importHostedConfig().catch(() => undefined)
+void resolveHostedConfig().catch(() => undefined)
 
 const hostedSource: KVHandleSource = { capabilities: hostedCapabilities, storage: resolveStorage }
 
