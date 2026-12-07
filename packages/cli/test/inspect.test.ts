@@ -627,7 +627,7 @@ describe("vitehub inspect capabilities", () => {
 
     expect(result).toMatchObject({ exitCode: 0, stderr: "" })
     const reports: Array<{ driver: string, flags: Record<string, unknown>, primitive: string, reasons: Record<string, string> }> = JSON.parse(result.stdout).capabilities
-    expect(reports.map(report => report.driver).sort()).toEqual(["cloudflare", "local", "postgres", "vercel"])
+    expect(reports.map(report => report.driver).sort()).toEqual(["cloudflare", "local", "netlify", "postgres", "vercel"])
     const byDriver = Object.fromEntries(reports.map(report => [report.driver, report]))
     expect(byDriver.cloudflare.flags).toMatchObject({ delay: { max: "24h" }, jobs: false })
     expect(byDriver.vercel.reasons.jobs).toContain("Vercel dashboard")

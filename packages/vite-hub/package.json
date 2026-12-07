@@ -672,6 +672,11 @@
       "import": "./dist/queue/cloudflare.js",
       "default": "./dist/queue/cloudflare.js"
     },
+    "./queue/netlify": {
+      "types": "./dist/queue/netlify.d.ts",
+      "import": "./dist/queue/netlify.js",
+      "default": "./dist/queue/netlify.js"
+    },
     "./queue/vercel": {
       "types": "./dist/queue/vercel.d.ts",
       "import": "./dist/queue/vercel.js",
