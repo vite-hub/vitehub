@@ -137,7 +137,7 @@ describe("Vercel Sandbox Task timeout", () => {
     expect(response[0]?.status).toBe(500)
     expect(response[0]).toMatchObject({
       code: "SANDBOX_TASK_VERCEL_TIMEOUT_LIMIT",
-      message: expect.stringContaining("Vercel rejected the Sandbox session timeout of 3630000ms: `timeout` restricted to <= 45m on Hobby plans."),
+      details: { message: expect.stringContaining("Vercel rejected the Sandbox session timeout of 3630000ms: `timeout` restricted to <= 45m on Hobby plans.") },
     })
   })
 })

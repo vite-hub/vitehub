@@ -43,7 +43,7 @@ describe("sandbox public api", () => {
     const [error, data] = await useSandboxTask("missing").run()
 
     expect(data).toBeUndefined()
-    expect(error).toMatchObject({ code: "SANDBOX_TASK_R0053", status: 500, message: expect.stringContaining('"missing". Sandbox Tasks are not enabled in this build.') })
+    expect(error).toMatchObject({ code: "SANDBOX_TASK_R0053", status: 500, details: { message: expect.stringContaining('"missing". Sandbox Tasks are not enabled in this build.') } })
   })
 
   it("emits extensioned provider loader imports for published ESM", async () => {
