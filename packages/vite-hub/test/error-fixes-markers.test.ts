@@ -37,10 +37,16 @@ describe("vite-hub marked error codes", () => {
   })
 
   it("reports a quarantined attachment cleanup record with its code and fix", async () => {
-    const storage = {
+    const storage: Pick<BlobStorage, "get" | "list"> = {
       get: async () => [undefined, null],
-      list: async ({ prefix }: { prefix: string }) => [undefined, { blobs: prefix.includes("quarantine") ? [{ pathname: `${prefix}batch/1` }] : [], hasMore: false }],
-    } as unknown as Pick<BlobStorage, "get" | "list">
+      list: async ({ prefix } = {}) => [undefined, {
+        cursor: null,
+        folders: [],
+        items: prefix?.includes("quarantine")
+          ? [{ pathname: `${prefix}batch/1`, contentType: undefined, etag: undefined, metadata: {}, uploadedAt: new Date(0) }]
+          : [],
+      }],
+    }
     await expect(isConsoleAttachmentPendingCleanup(storage, "00000000-0000-4000-8000-000000000000")).rejects.toMatchObject({
       code: "VITE_HUB_CONSOLE_ATTACHMENT_CLEANUP_QUARANTINED",
       fix: expect.stringContaining("_vitehub/console/quarantine/"),
