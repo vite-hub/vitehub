@@ -33,6 +33,14 @@ describe("public package export contracts", () => {
     }
   })
 
+  it("requires Workspace at runtime for editable Content collections", () => {
+    for (const specifier of ["@vite-hub/content/collections", "vite-hub/content/collections"]) {
+      const contract = publicPackageExportContracts.find(entry => entry.specifier === specifier)!
+      expect(contract.optionalRuntimePeers).toContain("@vite-hub/workspace")
+      expect(contract.optionalDeclarationPeers).not.toContain("@vite-hub/workspace")
+    }
+  })
+
   it("limits the OAuth Provider peer to the MCP Auth subpaths", () => {
     for (const specifier of ["@vite-hub/auth/mcp", "vite-hub/auth/mcp"]) {
       const contract = publicPackageExportContracts.find(entry => entry.specifier === specifier)
