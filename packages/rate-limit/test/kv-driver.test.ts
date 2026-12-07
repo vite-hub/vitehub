@@ -1,4 +1,4 @@
-import { defineErrors } from "@vite-hub/runtime"
+import { defineErrors, parseDuration } from "@vite-hub/runtime"
 import { runWithActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
 import { mockEvent } from "h3"
 import { afterEach, describe, expect, it, vi } from "vitest"
@@ -32,9 +32,9 @@ function fakeKV(): FakeKV {
     async get(key) {
       return [undefined, values.get(key) ?? null]
     },
-    async increment(key, ttl) {
+    async increment(key, { ttl }) {
       const value = (values.get(key) ?? 0) + 1
-      if (value === 1) ttls.set(key, ttl)
+      if (value === 1) ttls.set(key, parseDuration(ttl) / 1_000)
       values.set(key, value)
       return [undefined, value]
     },
@@ -161,12 +161,12 @@ describe("kvRateLimitDriver", () => {
     const resume = new Promise<void>(resolve => { resumeRefund = resolve })
     const pendingStore: RateLimitKVStorage = {
       ...kv,
-      async increment(key, ttl) {
+      async increment(key, options) {
         if (key.endsWith(":refunds")) {
           notifyEntered()
           await resume
         }
-        return kv.increment(key, ttl)
+        return kv.increment(key, options)
       },
     }
     const limiter = (storage: RateLimitKVStorage) => createRateLimiter({ driver: kvRateLimitDriver({ now: () => windowStart, storage }), limit: 1, window: "1m" })

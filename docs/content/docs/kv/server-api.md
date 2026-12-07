@@ -114,7 +114,7 @@ The `redis`, `database`, `upstash`, and `fs-lite` drivers provide atomic single-
 const [consumeError, token] = await kv.getAndDelete('verification:token')
 if (consumeError) throw consumeError
 
-const [incrementError, attempts] = await kv.increment('rate-limit:user', 60)
+const [incrementError, attempts] = await kv.increment('rate-limit:user', { ttl: '1m' })
 if (incrementError) throw incrementError
 ```
 
@@ -135,15 +135,15 @@ if (!claimed) throw new HTTPError({ status: 409, message: 'Ticket already used' 
 | `upstash` | Atomic. One `SET NX` command, with `EX` when you pass `ttl`. |
 | `deno-kv` | Atomic. One commit that checks the key is missing. Deno KV deletes expired keys some time after the TTL, so a key can stay longer than `ttl`. |
 | `fs-lite` | Atomic on one disk, also across processes. It writes a temporary file and links it into place, so other calls see the whole value or none. A key with `ttl` expires on time, and a later call can claim it. |
-| `cloudflare` | Returns `KV_UNSUPPORTED_OPERATION`. Workers KV is eventually consistent, so two requests can both see a missing key. [Add a claims store on a D1 binding](/docs/kv/limits-and-errors#kv_unsupported_operation). |
+| `cloudflare` | Returns `KV_OPERATION_UNSUPPORTED`. Workers KV is eventually consistent, so two requests can both see a missing key. [Add a claims store on a D1 binding](/docs/kv/limits-and-errors#kv_operation_unsupported). |
 
-`increment()` applies the TTL only when it creates the counter. Redis and Upstash round it up to whole seconds. A stored value that is not an integer, or that is already `Number.MAX_SAFE_INTEGER`, returns `KV_OPERATION_FAILED` and does not change. Deno KV accepts a new relative expiry on each write, so matching that fixed window would require a hidden deadline and cleanup. Deno KV and Cloudflare KV therefore return `KV_UNSUPPORTED_OPERATION` for both methods. A local `fs-lite` store runs both under a file lock in its folder, so code that counts in development works the same on Redis. The lock holds for the processes of one host only.
+`increment()` applies the TTL only when it creates the counter. Redis and Upstash round it up to whole seconds. A stored value that is not an integer, or that is already `Number.MAX_SAFE_INTEGER`, returns `KV_OPERATION_FAILED` and does not change. Deno KV accepts a new relative expiry on each write, so matching that fixed window would require a hidden deadline and cleanup. Deno KV and Cloudflare KV therefore return `KV_OPERATION_UNSUPPORTED` for `increment()`. Cloudflare KV also returns it for `getAndDelete()`. A local `fs-lite` store runs both under a file lock in its folder, so code that counts in development works the same on Redis. The lock holds for the processes of one host only.
 
 `deleteIfEquals(key, expected)` deletes the key only when it holds `expected`, in one atomic step, and returns `true` when this call deleted it. Use it to free a token that only its owner may free. For a lock, use [`kv.lock()`](#locks), which does this for you:
 
 ```ts [server/jobs/report.ts] fragment
 const owner = crypto.randomUUID()
-const [claimError, claimed] = await kv.setIfAbsent('jobs:report', owner, { ttl: 60 })
+const [claimError, claimed] = await kv.setIfAbsent('jobs:report', owner, { ttl: '1m' })
 if (claimError) throw claimError
 if (claimed) {
   // ... run the job ...
@@ -152,7 +152,7 @@ if (claimed) {
 }
 ```
 
-KV compares the stored text with `expected` serialized as `set()` stores it, so objects with the same fields in another order are not equal. The `redis`, `database`, `upstash`, and `fs-lite` drivers support it. Other drivers return `KV_UNSUPPORTED_OPERATION`. The type `KVDriversWith<'deleteIfEquals'>` lists the drivers that support an operation. Use the [Rate Limit primitive](/docs/rate-limit) when provider-managed request budgets fit the application.
+KV compares the stored text with `expected` serialized as `set()` stores it, so objects with the same fields in another order are not equal. The `redis`, `database`, `upstash`, `deno-kv`, and `fs-lite` drivers support it. Cloudflare KV returns `KV_OPERATION_UNSUPPORTED`. `kv.capabilities.deleteIfEquals` tells you if the store supports it. Use the [Rate Limit primitive](/docs/rate-limit) when provider-managed request budgets fit the application.
 
 ## Locks
 
@@ -167,7 +167,7 @@ if (!result.acquired) return // Another runner holds the lock.
 console.log(result.value)
 ```
 
-- `ttl` is required: a duration such as `'1m'`, or a number of seconds. The lock expires after `ttl`, so a crashed runner never keeps it. Pick a value longer than the work.
+- `ttl` is required: a duration such as `'1m'`. The lock expires after `ttl`, so a crashed runner never keeps it. Pick a value longer than the work.
 - `wait` is optional, in seconds. Without it, `run()` returns `{ acquired: false }` at once when the lock is held. With it, `run()` polls with backoff until the lock is free or `wait` ends.
 - An error from your function is thrown again after the release. A failed release returns `KV_OPERATION_FAILED`, after your function ran. The lock then expires after `ttl`.
 
@@ -178,7 +178,7 @@ KV does not renew a lock. There is no compare-and-set that changes only the TTL,
 When you must hold the lock across code that does not fit in one function, use `acquire()`. Call `release()` in `finally`:
 
 ```ts [server/sync.ts] fragment
-const [error, lock] = await kv.lock('sync:github', { ttl: 30, wait: 5 }).acquire()
+const [error, lock] = await kv.lock('sync:github', { ttl: '30s', wait: '5s' }).acquire()
 if (error) throw error
 if (!lock.acquired) return
 try {
@@ -196,9 +196,10 @@ finally {
 | `redis`, `upstash` | Atomic. `SET NX` with a TTL, and a script that deletes the key only when it holds the owner token. Upstash rounds `ttl` up to whole seconds. |
 | `database` | Atomic. One `INSERT ... ON CONFLICT` statement, and one `DELETE` that checks the owner token. Expiry uses the clock of the Database. |
 | `fs-lite` | Atomic on one host. A file lock in the store folder guards the claim and the release, so the processes of one host share the lock. Two hosts that mount the same folder do not. Use it in development, app tests, and a single-server deployment. |
-| `deno-kv`, `cloudflare` | Returns `KV_UNSUPPORTED_OPERATION`, and does not call your function. These drivers have no `deleteIfEquals()`. |
+| `deno-kv` | Atomic. One commit that checks the key is missing, and one commit that deletes the key only when it holds the owner token. Deno KV deletes expired keys some time after the TTL, so the lock of a crashed holder can stay longer than `ttl`. |
+| `cloudflare` | Returns `KV_OPERATION_UNSUPPORTED`, and does not call your function. Cloudflare KV has no conditional write. |
 
-The type `KVDriversWith<'deleteIfEquals'>` lists the drivers that support `lock()`. For work that runs longer than you can predict, use a lease, which its holder can renew. See [Locks and leases](/docs/guides/run-one-at-a-time).
+`kv.capabilities.lock` tells you if the store supports `lock()`. For work that runs longer than you can predict, use a lease, which its holder can renew. See [Locks and leases](/docs/guides/run-one-at-a-time).
 
 ## Runtime helper
 
@@ -206,17 +207,18 @@ The type `KVDriversWith<'deleteIfEquals'>` lists the drivers that support `lock(
 
 | Method | Description |
 | --- | --- |
-| `kv.get<T>(key, { type? })` | Reads a value or returns `null`. Pass `type` to convert it, see [Typed reads](#typed-reads). |
-| `kv.getMany<T>(keys, { type? })` | Reads many keys in one call. Returns one value or `null` per key, in the order of `keys`. See [Read and write many keys](#read-and-write-many-keys). |
-| `kv.getAndDelete<T>(key, { type? })` | Atomically returns and deletes a value on `redis`, `database`, Upstash, and `fs-lite` (one host). `{ type: 'text' }` returns the stored text. |
-| `kv.set<T>(key, value, { ttl? })` | Writes a value. With `ttl`, a duration such as `'1h'` or a number of seconds, every driver expires the value after that time. Without `ttl`, the value stays until you delete or replace it. Other options return `KV_INVALID_OPTION`. |
-| `kv.setMany<T>(entries, { ttl? })` | Writes an array of `{ key, value }` entries, with the options of `kv.set()`. Not atomic. |
-| `kv.setIfAbsent<T>(key, value, { ttl? })` | Writes only when the key is empty, in one step. Returns `true` when this call wrote. Not on Cloudflare KV. |
+| `kv.get(key, { schema? \| type? })` | Reads a value or returns `null`. Pass `schema` to check it, or `type` to read text or bytes, see [Typed reads](#typed-reads). |
+| `kv.getMany(keys, { schema? \| type? })` | Reads many keys in one call. Returns one value or `null` per key, in the order of `keys`. See [Read and write many keys](#read-and-write-many-keys). |
+| `kv.getAndDelete(key, { type? })` | Atomically returns and deletes a value on `redis`, `database`, Upstash, and `fs-lite` (one host). `{ type: 'text' }` returns the stored text. |
+| `kv.set<T>(key, value, { ttl?, expiresAt?, metadata? })` | Writes a value. With `ttl`, a duration such as `'1h'`, or `expiresAt`, a `Date`, every driver expires the value then. With `metadata`, the key keeps JSON data that `list()` returns, when `capabilities.metadata` is true. Without `ttl`, the value stays until you delete or replace it. Other options return `KV_INVALID_OPTION`. |
+| `kv.setMany<T>(entries, { ttl?, expiresAt?, metadata? })` | Writes an array of `{ key, value }` entries, with the options of `kv.set()`. Not atomic. |
+| `kv.setIfAbsent<T>(key, value, { ttl?, expiresAt? })` | Writes only when the key is empty, in one step. Returns `true` when this call wrote. Not on Cloudflare KV. |
 | `kv.has(key)` | Checks whether a key exists. |
-| `kv.increment(key, ttl)` | Atomically increments a counter on `redis`, `database`, Upstash, and `fs-lite` (one host). |
+| `kv.increment(key, { by?, ttl? })` | Atomically adds `by` (default `1`) to a counter and returns the new count. `ttl` applies when the call creates the counter. On `redis`, `database`, Upstash, and `fs-lite` (one host). |
 | `kv.delete(key)` | Deletes one key. |
 | `kv.deleteIfEquals<T>(key, expected)` | Atomically deletes the key when it holds `expected`. Returns `true` when this call deleted it. On `redis`, `database`, Upstash, and `fs-lite` (one host). |
-| `kv.list({ prefix?, limit?, cursor? })` | Lists the keys that start with `prefix`, as text: `'user'` matches `users:alice`, and `'users:'` matches only the keys below `users`. Without `limit`, it returns every key and no cursor. With `limit`, it reads one page; pass the returned `cursor` to read the next page. On Cloudflare KV, each binding request returns at most 1,000 keys, so a bounded `limit` above 1,000 returns at most 1,000 keys per page; pass the returned `cursor` when present to read the rest. |
+| `kv.ttl(key)` | Returns `{ expiresAt }`, with `null` when the key does not expire, or `null` when the key is missing. Needs `capabilities.readExpiry`. |
+| `kv.list({ prefix?, limit?, cursor?, values? })` | Returns a page `{ items, cursor }`. Each item is `{ key, value?, metadata?, expiresAt? }`. It lists the keys that start with `prefix`, as text: `'user'` matches `users:alice`, and `'users:'` matches only the keys below `users`. Without `limit`, it returns every key and a `null` cursor. `values: true` reads the value of each key into `item.value`. With `limit`, it reads one page; pass the returned `cursor` to read the next page. On Cloudflare KV, each binding request returns at most 1,000 keys, so a bounded `limit` above 1,000 returns at most 1,000 keys per page; pass the returned `cursor` when present to read the rest. |
 | `kv.clear({ prefix? })` | Deletes the keys that start with `prefix`, with the same text match as `list()`. `kv.clear({ prefix: 'users:' })` deletes `users:alice` but not `users-old:alice`. Without `prefix`, it deletes every key of the store. The store deletes in batches: one statement on `database`, 1000 keys per command on Redis, one command on Upstash. Cloudflare KV deletes one key per call. |
 | `kv.store(name, options?)` | Selects a named KV Store. `{ mode: 'read' }` returns a [read-only handle](#read-only-handles). |
 
@@ -226,22 +228,26 @@ Keys are strings such as `users:alice` or `users/alice`. Both `/` and `:` separa
 
 ## Typed reads
 
-`kv.get()` parses a stored string as JSON, so the string `'123'` reads back as the number `123`, and `'true'` as `true`. Pass `type` to get a fixed form:
+`kv.get()` parses a stored string as JSON, so the string `'123'` reads back as the number `123`, and `'true'` as `true`. Without options, the value is `unknown`. Pass `schema`, any Standard Schema such as Valibot or Zod, to check it and get the typed output:
 
-```ts [server/invite.ts] fragment
-const [error, code] = await kv.get('invite:alice', { type: 'text' })
-// code is the string '123456', not the number 123456
+```ts [server/settings.ts] fragment
+import * as v from 'valibot'
+
+const settings = v.object({ theme: v.string() })
+const [error, value] = await kv.get('settings', { schema: settings })
+// value is { theme: string } | null
 ```
+
+A stored value that does not match returns `KV_INVALID_VALUE`, with the schema issues in `error.cause`. A missing key is `null` and the schema does not run.
+
+Pass `type` to read the stored form:
 
 | `type` | Returns |
 | --- | --- |
 | `'text'` | The stored text as a `string`. Objects and arrays come back as JSON text. |
-| `'json'` | The parsed JSON value, as without `type`. |
 | `'bytes'` | A `Uint8Array`. |
-| `'blob'` | A `Blob`. |
-| `'stream'` | A `ReadableStream<Uint8Array>`. |
 
-The return type follows `type`: `kv.get(key, { type: 'text' })` is `string | null`. A missing key is `null` for every `type`. `kv.getAndDelete()` accepts `{ type: 'text' }`. The Upstash client parses JSON first, so on Upstash `'text'` returns the JSON text of the value.
+`kv.getMany()` takes the same options. `kv.getAndDelete()` accepts `{ type: 'text' }`. The Upstash client parses JSON first, so on Upstash `'text'` returns the JSON text of the value.
 
 ## Use KV from useStorage and Nuxt modules
 
