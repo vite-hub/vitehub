@@ -15,6 +15,11 @@ export class ViteHubRateLimit extends Counter {
     const tables = this.ctx.storage.sql.exec("SELECT name FROM sqlite_master WHERE type = 'table' AND substr(name, 1, 4) <> '_cf_'").toArray().map(row => row.name)
     return { alarm: await this.ctx.storage.getAlarm(), tables }
   }
+
+  async expireWindows() {
+    this.ctx.storage.sql.exec("UPDATE windows SET reset_at = ?", Date.now())
+    await this.ctx.storage.setAlarm(Date.now())
+  }
 }
 
 export default {
@@ -24,6 +29,10 @@ export default {
     const driver = durableObjectRateLimitDriver({ binding: env.VITEHUB_RATE_LIMIT })
     if (url.pathname === "/windows") return Response.json(await rateLimitDurableObject(env.VITEHUB_RATE_LIMIT, undefined, "api", input.key).windows())
     if (url.pathname === "/storage") return Response.json(await rateLimitDurableObject(env.VITEHUB_RATE_LIMIT, undefined, "api", input.key).storage())
+    if (url.pathname === "/expire-windows") {
+      await rateLimitDurableObject(env.VITEHUB_RATE_LIMIT, undefined, "api", input.key).expireWindows()
+      return Response.json(null)
+    }
     const [error, result] = await driver[url.pathname.slice(1)](input)
     return Response.json(error ? { error: error.code } : result ?? null)
   },
@@ -56,8 +65,10 @@ afterAll(async () => {
   await miniflare?.dispose()
 })
 
-async function call(path: string, key: string, limit = 5, token = "", window = 60_000): Promise<unknown> {
-  const response = await miniflare.dispatchFetch(`http://localhost/${path}?key=${encodeURIComponent(key)}&limit=${limit}&window=${window}${token && `&token=${token}`}`)
+const longWindowMs = 2 ** 41
+
+async function call(path: string, key: string, limit = 5, token = ""): Promise<unknown> {
+  const response = await miniflare.dispatchFetch(`http://localhost/${path}?key=${encodeURIComponent(key)}&limit=${limit}&window=${longWindowMs}${token && `&token=${token}`}`)
   return await response.json()
 }
 
@@ -86,15 +97,15 @@ describe("the ViteHubRateLimit Durable Object in workerd", { timeout: 60_000 }, 
   })
 
   it("deletes all storage of a key when the alarm finds no live window", async () => {
-    const window = 3_000
-    expect(await call("storage", "idle", 2, "", window)).toEqual({ alarm: null, tables: [] })
-    await new Promise(resolve => setTimeout(resolve, window - Date.now() % window + 100))
-    await expect(call("consume", "idle", 2, "", window)).resolves.toMatchObject({ allowed: true, used: 1 })
-    expect(await call("storage", "idle", 2, "", window)).toEqual({ alarm: expect.any(Number), tables: ["windows"] })
+    expect(await call("storage", "idle", 2)).toEqual({ alarm: null, tables: [] })
+    const decision = await call("consume", "idle", 2) as { resetAt: number }
+    expect(decision).toMatchObject({ allowed: true, resetAt: expect.any(Number), used: 1 })
+    expect(await call("storage", "idle", 2)).toEqual({ alarm: decision.resetAt, tables: ["windows"] })
+    await call("expire-windows", "idle", 2)
 
     await vi.waitFor(async () => {
-      expect(await call("storage", "idle", 2, "", window)).toEqual({ alarm: null, tables: [] })
+      expect(await call("storage", "idle", 2)).toEqual({ alarm: null, tables: [] })
     }, { interval: 100, timeout: 15_000 })
-    await expect(call("consume", "idle", 2, "", window)).resolves.toMatchObject({ allowed: true, used: 1 })
+    await expect(call("consume", "idle", 2)).resolves.toMatchObject({ allowed: true, used: 1 })
   })
 })
