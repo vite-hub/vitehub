@@ -31,7 +31,7 @@ import { formatDiagnostic } from "nostics"
 import { viteHubTypesPlugin } from "./internal/types.ts"
 import { assertEmailBuildDriver, assertHostService, browserProviderWarning, defaultEmailDriver } from "./internal/feature-support.ts"
 import type { HostSelectedService } from "./internal/feature-support.ts"
-import { assertFeaturePackages, forgetPackageChecks, hostFeaturePackages, importOptionalOwner, isPackageInstalled, isPackageInstalledInApp, optionalFeaturePackages, requireOptionalOwner } from "./internal/optional-owners.ts"
+import { assertFeaturePackages, forgetPackageChecks, hostFeaturePackages, isPackageInstalled, isPackageInstalledInApp, optionalFeaturePackages, requireOptionalOwner } from "./internal/optional-owners.ts"
 import { commentsOffPlugin, optionalOwnerEntriesPlugin, optionalOwnerImportsPlugin, ownerFacadeFeature, ownerModules } from "./internal/owner-modules.ts"
 import { featureOptionsResolved, withAuthDefinitionPlugins, withCmsPresetPlugins } from "./internal/cms-preset-features.ts"
 import { definitionFeaturesRootPlugin, resolveDefinitionFeatures } from "./internal/definition-features.ts"
@@ -1818,7 +1818,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
     ))
   }
   const sandbox = options.sandbox
-  if (sandbox) plugins.push(importOptionalOwner("@vite-hub/sandbox", () => import("@vite-hub/sandbox/vite")).then(module => requireOptionalOwner(module, "sandboxTask").hubSandbox(sandbox)))
+  if (sandbox) plugins.push(requireOptionalOwner(ownerModules.sandboxVite, "sandboxTask").hubSandbox(sandbox))
   if (sandboxTaskEnabled) {
     const sandboxTaskPluginOptions = {
       ...options.sandboxTask === true ? {} : options.sandboxTask,

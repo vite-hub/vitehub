@@ -454,9 +454,9 @@ describe("vitehub", () => {
     expect(pluginNames(vitehub())).toContain("vite-hub/deployment-host")
   })
 
-  it("loads the Sandbox plugin only when the sandbox option is set", async () => {
-    expect(pluginNames(await Promise.all(vitehub({ host: "node" }).flat()))).not.toContain("@vite-hub/sandbox/vite")
-    expect(pluginNames(await Promise.all(vitehub({ host: "node", sandbox: { driver: "vercel" } }).flat()))).toContain("@vite-hub/sandbox/vite")
+  it("loads the Sandbox plugin only when the sandbox option is set, as a plugin that Nuxt keeps", () => {
+    expect(pluginNames(vitehub({ host: "node" }))).not.toContain("@vite-hub/sandbox/vite")
+    expect(pluginNames(vitehub({ host: "node", sandbox: { driver: "vercel" } }))).toContain("@vite-hub/sandbox/vite")
   })
 
   it("passes the Queue options of the app with the host's driver to the deployment config", async () => {
