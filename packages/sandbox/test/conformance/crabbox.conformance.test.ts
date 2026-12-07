@@ -14,7 +14,7 @@ case "$verb" in
     ;;
   run)
     while [ "$#" -gt 0 ]; do
-      if [ "$1" = --shell ]; then exec /bin/sh -c "$2"; fi
+      if [ "$1" = --shell ]; then exec node "\${0%/*}/group.cjs" "$2"; fi
       if [ "$1" = --script-stdin ]; then exec /bin/sh; fi
       shift
     done
@@ -28,6 +28,13 @@ case "$verb" in
     ;;
   *) exit 21 ;;
 esac
+`
+
+const processGroup = `const { constants } = require("node:os")
+const { spawn } = require("node:child_process")
+const child = spawn("/bin/sh", ["-c", process.argv[2]], { detached: true, stdio: "inherit" })
+process.on("SIGTERM", () => process.kill(-child.pid, "SIGTERM"))
+child.on("exit", (code, signal) => process.exit(code ?? 128 + constants.signals[signal]))
 `
 
 let root: string | undefined
@@ -49,6 +56,7 @@ defineSandboxConformance({
     await mkdir(workspace())
     await writeFile(join(root, "bin", "crabbox"), fakeCrabbox)
     await chmod(join(root, "bin", "crabbox"), 0o755)
+    await writeFile(join(root, "bin", "group.cjs"), processGroup)
     path = process.env.PATH
     process.env.PATH = `${join(root, "bin")}:${path ?? ""}`
   },
