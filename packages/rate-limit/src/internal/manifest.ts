@@ -4,6 +4,7 @@ import { resolve } from "node:path"
 import { writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
 
 import { cloudflareRateLimitDriver } from "../drivers/cloudflare.ts"
+import { durableObjectRateLimitDriver } from "../drivers/durable-object.ts"
 import { kvRateLimitDriver } from "../drivers/kv.ts"
 import { memoryRateLimitDriver } from "../drivers/memory.ts"
 import { createRateLimiter } from "../limiter.ts"
@@ -13,7 +14,7 @@ import type { RateLimitDeclaration, RateLimitDriverCapabilities } from "../types
 
 const rateLimitManifestPath = ".vitehub/rate-limit/manifest.json"
 
-export type RateLimitManifestProvider = "cloudflare" | "kv" | "memory"
+export type RateLimitManifestProvider = "cloudflare-binding" | "durable-object" | "kv" | "memory"
 
 export interface RateLimitManifestEntry {
   name: string
@@ -22,18 +23,20 @@ export interface RateLimitManifestEntry {
 }
 
 interface RateLimitManifest {
-  schemaVersion: 2
+  schemaVersion: 3
   rateLimits: RateLimitManifestEntry[]
 }
 
 const unusedResult = async (): Promise<[error: undefined, data: undefined]> => [undefined, undefined]
 
 function resolveProviderCapabilities(provider: RateLimitManifestProvider): RateLimitDriverCapabilities {
-  const driver = provider === "cloudflare"
+  const driver = provider === "cloudflare-binding"
     ? cloudflareRateLimitDriver({ binding: { limit: async () => ({ success: true }) } })
-    : provider === "kv"
-      ? kvRateLimitDriver({ storage: { delete: unusedResult, get: unusedResult, increment: async () => [undefined, 0] } })
-      : memoryRateLimitDriver()
+    : provider === "durable-object"
+      ? durableObjectRateLimitDriver({ binding: { get: id => id, idFromName: () => undefined } })
+      : provider === "kv"
+        ? kvRateLimitDriver({ storage: { delete: unusedResult, get: unusedResult, increment: async () => [undefined, 0] } })
+        : memoryRateLimitDriver()
   return createRateLimiter({ driver, limit: 1, window: "1m" }).capabilities
 }
 
@@ -42,11 +45,11 @@ export function createRateLimitManifest(
   provider: RateLimitManifestProvider,
 ): RateLimitManifest {
   return {
-    schemaVersion: 2,
+    schemaVersion: 3,
     rateLimits: [...declarations]
       .sort((left, right) => left.name < right.name ? -1 : left.name > right.name ? 1 : 0)
       .map((definition) => {
-        const counter = provider === "cloudflare" && !usesCloudflareBinding(definition) ? "kv" : provider
+        const counter = provider === "cloudflare-binding" && !usesCloudflareBinding(definition) ? "durable-object" : provider
         return { name: definition.name, provider: counter, capabilities: resolveProviderCapabilities(counter) }
       }),
   }
@@ -65,13 +68,13 @@ export function readRateLimitManifest(rootDir: string): RateLimitManifest | unde
 
 function isRateLimitManifest(value: unknown): value is RateLimitManifest {
   return typeof value === "object" && value !== null
-    && "schemaVersion" in value && value.schemaVersion === 2
+    && "schemaVersion" in value && value.schemaVersion === 3
     && "rateLimits" in value && Array.isArray(value.rateLimits) && value.rateLimits.every(isRateLimitManifestEntry)
 }
 
 function isRateLimitManifestEntry(value: unknown): boolean {
   if (typeof value !== "object" || !value || !("name" in value) || typeof value.name !== "string"
-    || !("provider" in value) || (value.provider !== "cloudflare" && value.provider !== "kv" && value.provider !== "memory")
+    || !("provider" in value) || (value.provider !== "cloudflare-binding" && value.provider !== "durable-object" && value.provider !== "kv" && value.provider !== "memory")
     || !("capabilities" in value)) return false
   const { capabilities } = value
   return typeof capabilities === "object" && capabilities !== null

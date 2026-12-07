@@ -2,9 +2,9 @@ import { asMetadataTarget, copyDefinitionDecorations, getAgentLayerOptions } fro
 import { forgeAccessKey } from "./internal/forge-access.ts"
 import type { AgentDefinition, AgentInterceptOutputCarrier, AgentSettings } from "./types.ts"
 
-export { activeProviderSandbox } from "./internal/provider-box.ts"
+export { activeProviderSandbox } from "./internal/provider-sandbox.ts"
 export { recordProviderCheckout } from "./internal/prepared-provider-checkout.ts"
-export type { ProviderSandboxSession } from "./internal/provider-box.ts"
+export type { ProviderSandboxSession } from "./internal/provider-sandbox.ts"
 
 /**
  * The resolved settings of an Agent Definition, with its `extends` layers applied. The result is a

@@ -171,7 +171,7 @@ export function createFilesSdkDriver<TOptions extends ResolvedBlobStoreConfig>(
   async function createFiles() {
     const Files = FilesConstructor ?? await loadFiles()
     adapterPromise = Promise.resolve(createAdapter(options))
-    const client = new Files({ adapter: await adapterPromise }) as FilesInstance
+    const client = new Files({ adapter: await adapterPromise })
     if (options.driver === "azure") {
       const { signedUpload, signedUrl } = client.capabilities
       if (!signedUpload.supported && (!signedUrl.supported || signedUrl.expiry !== "exact")) capabilities = azureUnsignedCapabilities

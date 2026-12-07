@@ -4,7 +4,7 @@ import { join } from "node:path"
 
 import { expect, it } from "vitest"
 
-import { normalizeKVOptions } from "../src/config.ts"
+import { normalizeKVOptions } from "../src/store-options.ts"
 import { createHostedKVStorage } from "../src/runtime/hosted-storage.ts"
 import type { ResolvedFsLiteKVStoreConfig } from "../src/types.ts"
 

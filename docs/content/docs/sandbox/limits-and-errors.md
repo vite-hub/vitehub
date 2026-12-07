@@ -1,10 +1,59 @@
 ---
 title: Sandbox limits and errors
-description: Sandbox timeouts, cancellation, and session reuse on each provider, and checks before production.
+description: The error codes of useSandbox(), why a driver returns SANDBOX_OPERATION_UNSUPPORTED, the limits of each driver, and checks before production.
 navigation.title: Limits and errors
-navigation.order: 8
+navigation.order: 10
 icon: i-lucide-circle-alert
 ---
+
+## Result codes
+
+The methods of `useSandbox()` return these codes as `error.code` in `[error, data]`. They do not throw. The one exception is a missing driver, see [Setup errors](#setup-errors).
+
+- `SANDBOX_OPERATION_UNSUPPORTED`: The driver cannot run the call, or an option that you set. `error.status` is 501, and `error.data` has `driver`, `operation`, and `reason`. Check [`capabilities`](/docs/sandbox/hosts#capabilities) first.
+- `SANDBOX_OPERATION_FAILED`: The driver failed `extend`, `setNetworkPolicy`, `snapshot`, or another call. `error.data` has the `operation`, and `error.cause` is the error of the driver.
+- `SANDBOX_OPEN_FAILED`: The driver could not open the Sandbox, for example because of missing credentials or no Docker daemon.
+- `SANDBOX_COMMAND_FAILED`: A command did not run or did not end, such as a timeout or an abort. A command that ran and exited with a code other than `0` is a result.
+- `SANDBOX_PROCESS_FAILED`: `spawn()` could not start the process.
+- `SANDBOX_FILE_NOT_FOUND`: The path does not exist in the Sandbox. The status is 404.
+- `SANDBOX_FILE_FAILED`: A file call failed in the driver.
+- `SANDBOX_PORT_FAILED`: `expose()` or `fetch()` could not reach the port. On Vercel, declare the port when the Sandbox opens.
+- `SANDBOX_CLOSED`: The handle was closed with `close()` or `destroy()`. Call `useSandbox(id)` again.
+
+```ts [server/utils/run-or-skip.ts]
+import { useSandbox } from 'vite-hub/sandbox'
+
+export async function snapshotIfPossible(id: string) {
+  const sandbox = useSandbox(id)
+  const [error, snapshot] = await sandbox.snapshot()
+  if (error?.code === 'SANDBOX_OPERATION_UNSUPPORTED') return { skipped: error.message }
+  if (error) throw error
+  return { snapshot: snapshot.id }
+}
+```
+
+### Why a driver returns SANDBOX_OPERATION_UNSUPPORTED
+
+Each driver declares a `capabilities` object. A flag is `false` only with a reason that names the limit of the host, not of ViteHub, for example "Cloudflare Sandbox 1.0 has no call that saves the files of a Container". A test fails when a flag is `false` without a reason, when a call with a `false` flag does not return the code, and when this docs table differs from the drivers. [Hosts](/docs/sandbox/hosts#capabilities) has every flag and reason.
+
+### Setup errors
+
+`useSandbox()` throws `SANDBOX_DRIVER_MISSING` when no driver is set and the host has no Sandbox. It throws at the call, because there is no handle to return an error from. Set `vitehub({ sandbox: { driver } })` or pass `driver`.
+
+## Limits of a session
+
+| Limit | Value | Reason |
+| --- | --- | --- |
+| Unread log of `spawn()` | 1 MiB per stream on Vercel and Cloudflare | The driver buffers output until you read it, and a full buffer errors the stream with `SANDBOX_R0159`. The process keeps running. |
+| Stream read chunk | 384 KiB | A read runs `dd` and `base64` in the Sandbox, one chunk per call. |
+| Vercel session | 5 minutes by default, 45 minutes on Hobby, 24 hours on Pro | Vercel plan limits. `extend()` adds time within the plan limit. |
+| Cloudflare idle time | `sleepAfter`, 5 minutes by default, 6 hours at most | Cloudflare stops an idle Container, and it starts again with no files. |
+| Cloudflare network allow list | 64 hostnames, no IP addresses | Cloudflare filters HTTPS by hostname. |
+| Snapshot expiration | Set with `expiration`, such as `'7d'` | Vercel deletes the snapshot after that time. |
+| Container network policy | `'deny-all'` and `{ allow }` need rootful Docker on native Linux | Docker Desktop, WSL, and rootless Docker have host routes outside the container network. |
+| Crabbox signals | `SIGTERM` only | ViteHub runs the command over SSH and cannot send other signals. |
+
+## Sandbox Task errors and limits
 
 ## Timeouts
 

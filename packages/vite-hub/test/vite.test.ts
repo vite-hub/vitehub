@@ -936,7 +936,7 @@ describe("vitehub", () => {
       runtime: { driver: "process" },
     })
     expect(integrationMocks.hubWorkflow).toHaveBeenLastCalledWith({}, {
-      databaseImport: "vite-hub/database",
+      databaseImport: "vite-hub/database/postgres",
       hosting: "node-server",
       importBase: "vite-hub/workflow",
       providerImportAliases: {
@@ -1021,7 +1021,7 @@ describe("vitehub", () => {
     expect(pluginNames(vitehub({ host: "cloudflare", rateLimit: true }))).toContain("@vite-hub/rate-limit/vite")
     expect(integrationMocks.hubRateLimit).toHaveBeenLastCalledWith({
       kvImport: "vite-hub/kv",
-      driver: "cloudflare",
+      driver: "durable-object",
     })
     expect(pluginNames(vitehub({
       host: "cloudflare",
@@ -1030,7 +1030,7 @@ describe("vitehub", () => {
     expect(integrationMocks.hubRateLimit).toHaveBeenLastCalledWith({
       kvImport: "vite-hub/kv",
       projectRoot: "packages/policies",
-      driver: "cloudflare",
+      driver: "durable-object",
       scanDirs: ["rules"],
     })
     expect(pluginNames(vitehub({ host: "cloudflare", rateLimit: { driver: "memory" } }))).toContain("@vite-hub/rate-limit/vite")
@@ -2219,7 +2219,7 @@ describe("vitehub", () => {
   it("keeps Rate Limit in memory on the dev server", async () => {
     const options = { name: "acme", host: "cloudflare", rateLimit: true } as const
     await expect(applyDeploymentConfig(options, {}, "build")).resolves.toMatchObject({
-      [VITEHUB_FEATURES]: { rateLimit: { namespace: "acme", driver: "cloudflare" } },
+      [VITEHUB_FEATURES]: { rateLimit: { namespace: "acme", driver: "durable-object" } },
     })
     await expect(applyDeploymentConfig(options, {}, "serve")).resolves.toMatchObject({
       [VITEHUB_FEATURES]: { rateLimit: { namespace: "acme", driver: "memory" } },
@@ -2231,7 +2231,7 @@ describe("vitehub", () => {
       const config = await applyDeploymentConfig({ name: "acme", host, rateLimit: { driver: "memory" } }, {}, "build")
       expect(getResolvedFeatureOptions(config, "rateLimit")).toEqual({ driver: "memory", namespace: "acme" })
     }
-    const config = await applyDeploymentConfig({ name: "acme", host: "cloudflare", rateLimit: { driver: "cloudflare" } }, {}, "serve")
+    const config = await applyDeploymentConfig({ name: "acme", host: "cloudflare", rateLimit: { driver: "cloudflare-binding" } }, {}, "serve")
     expect(getResolvedFeatureOptions(config, "rateLimit")).toEqual({ driver: "memory", namespace: "acme" })
   })
 
@@ -2303,7 +2303,7 @@ describe("vitehub", () => {
         { root: appRoot },
       )
       expect(config).toMatchObject({
-        [VITEHUB_FEATURES]: { blob: { bucketName: "acme-my-app", driver: "cloudflare" }, queue: { namePrefix: "acme-my-app-", driver: "cloudflare" }, rateLimit: { namespace: "acme-my-app", driver: "cloudflare" }, sandboxTask: { name: "acme-my-app-sandbox", driver: "cloudflare" } },
+        [VITEHUB_FEATURES]: { blob: { bucketName: "acme-my-app", driver: "cloudflare" }, queue: { namePrefix: "acme-my-app-", driver: "cloudflare" }, rateLimit: { namespace: "acme-my-app", driver: "durable-object" }, sandboxTask: { name: "acme-my-app-sandbox", driver: "cloudflare" } },
         nitro: { cloudflare: { wrangler: { name: "acme-my-app" } } },
       })
 
@@ -2315,7 +2315,7 @@ describe("vitehub", () => {
         { root: appRoot },
       )
       expect(getResolvedFeatureOptions(configuredRateLimit, "rateLimit")).toEqual({
-        driver: "cloudflare",
+        driver: "durable-object",
         namespace: "acme-my-app",
         projectRoot: "packages/policies",
         scanDirs: ["rules"],
@@ -2421,7 +2421,7 @@ describe("vitehub", () => {
       })
 
       expect(config).toMatchObject({
-        [VITEHUB_FEATURES]: { blob: { bucketName: "vitehub-drop-preview", driver: "cloudflare" }, queue: { namePrefix: "vitehub-drop-preview-", driver: "cloudflare" }, rateLimit: { namespace: "vitehub-drop-preview", driver: "cloudflare" }, sandboxTask: { name: "vitehub-drop-preview-sandbox", driver: "cloudflare" } },
+        [VITEHUB_FEATURES]: { blob: { bucketName: "vitehub-drop-preview", driver: "cloudflare" }, queue: { namePrefix: "vitehub-drop-preview-", driver: "cloudflare" }, rateLimit: { namespace: "vitehub-drop-preview", driver: "durable-object" }, sandboxTask: { name: "vitehub-drop-preview-sandbox", driver: "cloudflare" } },
         nitro: { cloudflare: { wrangler: { name: "vitehub-drop-preview" } } },
       })
     })

@@ -64,7 +64,7 @@ vi.mock("@vite-hub/sandbox", async (importOriginal) => {
 
 import { defineAgent, type AgentSandboxDefinition, type AgentRuntimeConfig, codexDriver } from "../src/index.ts"
 import { resolveAgentHealth } from "../src/health.ts"
-import { sandboxSharesHostNetwork, providerSandboxEnvironment, startProviderSandboxRelay, type ProviderSandboxSession } from "../src/internal/provider-box.ts"
+import { sandboxSharesHostNetwork, providerSandboxEnvironment, startProviderSandboxRelay, type ProviderSandboxSession } from "../src/internal/provider-sandbox.ts"
 import { createProviderAgentAdapter } from "../src/provider-agent.ts"
 
 const execFileAsync = promisify(execFile)
