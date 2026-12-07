@@ -191,7 +191,7 @@ async function readBrowserRunAction(binding: BrowserRunBinding, action: BrowserA
   catch (error) {
     return actionError(action, { cause: toBrowserError(error), status: response.ok ? undefined : response.status })
   }
-  if (!json) return [undefined, { bytes: action === "screenshot" ? decodeDataUrl(bytes) : bytes, json: false }]
+  if (!json) return [undefined, { bytes, json: false }]
   const body = parseQuickActionJson(new TextDecoder().decode(bytes))
   if (response.ok && body?.success === true && "result" in body) return [undefined, { bytes, json: true, value: body.result }]
   if (response.ok && body?.success !== false) return [undefined, { bytes, json: false }]
@@ -223,7 +223,13 @@ async function bytesAction(source: BrowserActionSource, action: "pdf" | "screens
   const [error, body] = await requestAction(source, action, input)
   if (error) return [error, undefined]
   if (body.json) return actionError(action, { cause: body.value })
-  return [undefined, body.bytes]
+  if (action === "pdf") return [undefined, body.bytes]
+  try {
+    return [undefined, decodeDataUrl(body.bytes)]
+  }
+  catch (cause) {
+    return actionError(action, { cause })
+  }
 }
 
 async function textAction(source: BrowserActionSource, action: "content" | "markdown", input: BrowserActionInput): Promise<Result<string, BrowserActionErrorCode>> {

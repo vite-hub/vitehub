@@ -213,6 +213,16 @@ describe("Browser Run actions", () => {
     expect(quickAction).toHaveBeenCalledWith("screenshot", input)
   })
 
+  it("returns an error tuple when the encoded screenshot cannot be decoded", async () => {
+    runtime.__env__ = { BROWSER: { quickAction: async () => new Response("data:image/png;base64,!") } }
+    const input = { url: "https://example.com", screenshotOptions: { encoding: "base64" } }
+
+    await expect(useBrowser().screenshot(input)).resolves.toEqual([
+      expect.objectContaining({ code: "BROWSER_CONTENT_FAILED", cause: expect.objectContaining({ name: "InvalidCharacterError" }) }),
+      undefined,
+    ])
+  })
+
   it("returns the result of a JSON action as data", async () => {
     const quickAction = vi.fn(async () => Response.json({ success: true, result: ["https://example.com/a", "https://example.com/b"] }))
     runtime.__env__ = { BROWSER: { quickAction } }

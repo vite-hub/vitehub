@@ -546,6 +546,7 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
     },
     async goto(url, options = {}) {
       assertPageUsable()
+      const timeoutMs = timeoutOf(options)
       const operation = `navigate to ${JSON.stringify(url)}`
       let expired = false
       let started = false
@@ -598,7 +599,7 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
       })
       pageQueue = barrier.catch(() => {})
       await withBrowserTimeout(barrier, () => browserProviderError("cdp", operation), {
-        timeoutMs: timeoutOf(options),
+        timeoutMs,
         onTimeout: (error) => {
           expired = true
           controller.abort(error)
