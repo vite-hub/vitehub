@@ -12,9 +12,9 @@ icon: i-lucide-code-2
 | --- | --- |
 | `defineDatabase` from `vite-hub/database` | Declare a Database Definition. |
 | `useDatabase` from `vite-hub/database` | Select a generated Drizzle database and its schema, by name or the only one. |
-| `useDatabaseBinding` from `vite-hub/database` | Get the D1 binding or request session of a database. |
+| `useDatabaseBinding` from `vite-hub/database/cloudflare` | Get the D1 binding or request session of a database. |
 | `chunkParameters` from `vite-hub/database` | Split values so each statement stays under the D1 parameter limit. |
-| `getPostgresConnectionUrl` from `vite-hub/database` | Read the connection URL of a Postgres Database, for a package that opens its own Postgres client, such as OpenWorkflow. |
+| `getPostgresConnectionUrl` from `vite-hub/database/postgres` | Read the connection URL of a Postgres Database, for a package that opens its own Postgres client, such as OpenWorkflow. |
 | `ensureMigrations` from `vite-hub/database` | Apply the pending migrations once in this process, from a task, a test, or a plugin. |
 | `withIdempotency` from `vite-hub/database` | Run work once for a key, such as a webhook delivery id, and give repeats the first result. |
 | `useLeases` from `vite-hub/database` | Let one server at a time hold a key, such as a sync or a leader job, and renew it while the work runs. |
@@ -222,8 +222,8 @@ export default defineEventHandler(async (event) => {
 
 | Option | Default | Use |
 | --- | --- | --- |
-| `ttl` | `86400` | Seconds that the stored result answers repeats. After that, the key is new again. |
-| `timeout` | `300` | Seconds that a running call holds the key. When a call crashes, the next call after `timeout` runs `fn` again. |
+| `ttl` | `"1d"` | How long the stored result answers repeats. After that, the key is new again. |
+| `timeout` | `"5m"` | How long a running call holds the key. When a call crashes, the next call after `timeout` runs `fn` again. |
 | `database` | the default or only Database | The Database that stores the keys. |
 
 The keys live in the table `vitehub_idempotency_keys`, which the first call creates, on SQLite, D1, libSQL, and Postgres. Read it with `vitehub database sql "SELECT * FROM vitehub_idempotency_keys"`. The result must be JSON: a repeat gets `JSON.parse(JSON.stringify(result))`, so a `Date` comes back as a string. Pick a `timeout` longer than `fn` can run. A call that runs past it no longer holds the key, and a repeat runs `fn` a second time.
@@ -239,7 +239,7 @@ import { defineEventHandler, HTTPError } from 'vite-hub/server'
 import { useLeases } from 'vite-hub/database'
 
 export default defineEventHandler(async () => {
-  const [error, lease] = await useLeases().acquire('sync:stripe-payouts', { ttl: 60 })
+  const [error, lease] = await useLeases().acquire('sync:stripe-payouts', { ttl: '1m' })
   if (error) throw new HTTPError({ status: 503, statusText: error.why })
   if (!lease) return { skipped: true }
   try {

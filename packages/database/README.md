@@ -66,17 +66,17 @@ for (const chunk of chunkParameters(ids, { reserved: 1 })) {
 }
 ```
 
-`withIdempotency(key, fn, { ttl, timeout, database })` from `@vite-hub/database` runs `fn` once for each key, such as a webhook delivery id or a queue message id, on every instance of the app. A repeat gets the stored JSON result without running `fn`, and a repeat while the first call runs gets `DATABASE_IDEMPOTENCY_IN_PROGRESS` in the `[error, data]` tuple. When `fn` throws, the key is free again. The keys live in the table `vitehub_idempotency_keys` of the Database, which the first call creates.
+`withIdempotency(key, fn, { ttl, timeout, database })` from `@vite-hub/database` takes `ttl` and `timeout` as durations such as `"1d"` or `"5m"`. A number returns `RUNTIME_DURATION_INVALID`. It runs `fn` once for each key, such as a webhook delivery id or a queue message id, on every instance of the app. A repeat gets the stored JSON result without running `fn`, and a repeat while the first call runs gets `DATABASE_IDEMPOTENCY_IN_PROGRESS` in the `[error, data]` tuple. When `fn` throws, the key is free again. The keys live in the table `vitehub_idempotency_keys` of the Database, which the first call creates.
 
 ```ts fragment
 const [error] = await withIdempotency(`rsvp-confirmation:${rsvpId}`, () => sendConfirmation(rsvpId))
 if (error) return // Another delivery of this job is sending the mail.
 ```
 
-`useLeases({ database })` from `@vite-hub/database` returns the leases of the app, in the table `vitehub_leases` of the default or only Database, which the first call creates. One server at a time holds a key. `acquire(key, { ttl, owner })`, `get(key)`, `lease.renew()`, and `lease.release()` return `[error, data]`. It runs on every Database driver, D1 included: each operation is one SQL statement.
+`useLeases({ database })` from `@vite-hub/database` returns the leases of the app, in the table `vitehub_leases` of the default or only Database, which the first call creates. One server at a time holds a key. `acquire(key, { ttl, owner })` takes `ttl` as a duration such as `"1m"`. `get(key)`, `lease.renew()`, and `lease.release()` return `[error, data]`. It runs on every Database driver, D1 included: each operation is one SQL statement.
 
 ```ts fragment
-const [error, lease] = await useLeases().acquire('sync:stripe-payouts', { ttl: 60 })
+const [error, lease] = await useLeases().acquire('sync:stripe-payouts', { ttl: '1m' })
 if (error) throw error
 if (lease) {
   try { await syncPayouts() }
@@ -84,7 +84,7 @@ if (lease) {
 }
 ```
 
-`useScheduleStorage()` from `@vite-hub/database` is the storage that Schedule runs use on Cloudflare. It keeps rows in the table `vitehub_schedule_kv` of the default or only Database, which the first call creates. The Schedule package calls it. You do not need to call it.
+`useScheduleStorage()` from `@vite-hub/database/schedule-storage` is the storage that Schedule runs use on Cloudflare. It keeps rows in the table `vitehub_schedule_kv` of the default or only Database, which the first call creates. The Schedule package calls it. You do not need to call it.
 
 `useDatabaseRateLimit()` from `@vite-hub/database` counts fixed-window request budgets in the table `vitehub_rate_limit` of the default or only Database, which the first call creates. Every instance shares the counts, including each Cloudflare Worker isolate. It has the shape of `checkRateLimit()`: `const [error, decision] = await useDatabaseRateLimit()(request, "signup", { key: address, limit: 5, window: "1m" })`. Forms uses it when the app has a Database.
 
@@ -329,7 +329,7 @@ Outside a Cloudflare request, when `connection.url` is not set or its environmen
 
 `db.transaction()` on Postgres runs the callback again, up to 3 more times with a short random wait, when the transaction fails with `40001` (serialization failure) or `40P01` (deadlock), in the error or in its `cause` chain. The callback can run more than once, so keep side effects that are not safe to repeat outside it. Only the outermost transaction retries, never a nested savepoint, and a committed transaction never runs again. This applies to Postgres only, not to SQLite, libSQL, or D1.
 
-`getPostgresConnectionUrl(name = "default")` from `@vite-hub/database` returns the URL that a Postgres Database connects to outside a request: the Hyperdrive binding, then `connection.url`. It returns `undefined` for a Database that is not Postgres, or that connects through PG* variables, throws `DATABASE_MISSING_CONNECTION` when a Postgres Database has no connection, and opens no client. Workflow uses it so that OpenWorkflow keeps its runs in the same database.
+`getPostgresConnectionUrl(name = "default")` from `@vite-hub/database/postgres` returns the URL that a Postgres Database connects to outside a request: the Hyperdrive binding, then `connection.url`. It returns `undefined` for a Database that is not Postgres, or that connects through PG* variables, throws `DATABASE_MISSING_CONNECTION` when a Postgres Database has no connection, and opens no client. Workflow uses it so that OpenWorkflow keeps its runs in the same database.
 
 `vitehub database generate` writes Drizzle Kit migrations with `dialect: "postgresql"`. `vitehub database migrate` applies them with `connection.url`, or with the PG* variables when the URL is empty. Query a Postgres Definition through `useDatabase()`; `defineDatabase()` returns only the Definition.
 

@@ -62,6 +62,11 @@
       "import": "./dist/cli.js",
       "default": "./dist/cli.js"
     },
+    "./cloudflare": {
+      "types": "./dist/cloudflare.d.ts",
+      "import": "./dist/cloudflare.js",
+      "default": "./dist/cloudflare.js"
+    },
     "./config": {
       "types": "./dist/config.d.ts",
       "import": "./dist/config.js",
@@ -87,6 +92,11 @@
       "import": "./dist/nuxt.js",
       "default": "./dist/nuxt.js"
     },
+    "./postgres": {
+      "types": "./dist/postgres.d.ts",
+      "import": "./dist/postgres.js",
+      "default": "./dist/postgres.js"
+    },
     "./runtime/libsql-drizzle": {
       "types": "./dist/runtime/libsql-drizzle.d.ts",
       "import": "./dist/runtime/libsql-drizzle.js",
@@ -111,6 +121,11 @@
       "types": "./dist/runtime/state.d.ts",
       "import": "./dist/runtime/state.js",
       "default": "./dist/runtime/state.js"
+    },
+    "./schedule-storage": {
+      "types": "./dist/schedule-storage.d.ts",
+      "import": "./dist/schedule-storage.js",
+      "default": "./dist/schedule-storage.js"
     },
     "./virtual": {
       "types": "./dist/virtual.d.ts",
