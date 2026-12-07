@@ -99,7 +99,7 @@ The overlay is the `comments` page tool from [Turn comment mode on and off](/doc
 
 ## Database
 
-With `server/comments.ts` and no `database` option, `vitehub()` turns the Database on, and Comments use the default Database. Without a Database Definition, that is the implicit `default` Database, as for the Content cms preset. `database: false` fails the build with `COMMENTS_B0001`. To pick another Database:
+With `server/comments.ts` and no `database` option, `vitehub()` turns the Database on, and Comments use the default Database. Without a Database Definition, that is the implicit `default` Database, as for the Content default store. `database: false` fails the build with `COMMENTS_B0001`. To pick another Database:
 
 ::tabs{sync="framework"}
 :::tabs-item{label="Nuxt"}

@@ -13,9 +13,8 @@ export interface CmsRoleSet {
 }
 
 /**
- * Builds the CMS roles from the Better Auth modules that the caller loaded. The root entry loads `better-auth` with a
- * dynamic import of the package, not of `./access.ts`: Nitro dev bundles the app into one file, and `./access.ts` would
- * then load `better-auth` when the app starts, also in apps that do not install it.
+ * Builds the CMS roles from the Better Auth modules that the caller loaded. `./access.ts` loads `better-auth`, so only
+ * apps that import `@vite-hub/cms/access` load it.
  */
 export function createCmsRoles(access: typeof BetterAuthAccess, adminAccess: typeof BetterAuthAdminAccess): CmsRoleSet {
   const statements: CmsStatements = {
