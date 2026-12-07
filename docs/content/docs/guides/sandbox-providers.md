@@ -68,7 +68,7 @@ An Agent Sandbox starts the Codex or Claude Code process and sends it input whil
 | `fetch` | Yes, with `ports` in the driver options. | No. The generated Durable Object exposes no port. | No. The container driver publishes no port. | Yes | Yes |
 | `status` | Yes | Yes | Yes | Yes | Yes |
 | `extend` | Yes, through `extendTimeout`. | No. `sleepAfter` is set when the Container starts. | No. A container runs until the session closes. | No. A session has no time limit. | No. ViteHub does not change the lease of a machine. |
-| `networkPolicyUpdate` | Yes, through `updateNetworkPolicy`. Credential rules stay. | No. A new policy destroys the Container. | No. The broker reads the policy when it opens. | No. Commands share the network of the host. | No. Commands use the network of your host. |
+| `networkPolicyUpdate` | Yes, through `updateNetworkPolicy`. Credentials apply only to hosts the new policy allows. | No. A new policy destroys the Container. | No. The broker reads the policy when it opens. | No. Commands share the network of the host. | No. Commands use the network of your host. |
 | `pty` | No. ViteHub has no bridge to the Vercel terminal yet. | No. Commands run without a terminal. | No. Commands run without a terminal. | No. Node.js has no built-in pseudo terminal. | No. Commands run over SSH without a terminal. |
 
 ## Vercel Sandbox for AI agents

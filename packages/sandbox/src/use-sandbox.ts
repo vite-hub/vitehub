@@ -77,7 +77,7 @@ export interface SandboxProcessOptions extends Omit<CommandOptions, "stdin"> {
   pty?: boolean
 }
 
-/** What `status()` reports. `state` is `"pending"` before the first operation opens the Sandbox. */
+/** Local handle status. `state` is `"pending"` until the session opens. */
 export interface SandboxStatus {
   readonly id: string | undefined
   readonly driver: string
@@ -97,9 +97,9 @@ export interface SandboxHandle {
   spawn: (command: string, args?: readonly string[], options?: SandboxProcessOptions) => SandboxResult<SandboxProcess>
   /** A URL that reaches `port` of the Sandbox. */
   expose: (port: number, options?: { protocol?: "http" | "https" | "ws" }) => SandboxResult<URL>
-  /** Sends `request` to `port` of the Sandbox. Only the path and the query of `request.url` are used. Needs `capabilities.fetch`. */
+  /** Sends `request` to `port` of the Sandbox without following redirects. Only the path and query of `request.url` are used. Needs `capabilities.fetch`. */
   fetch: (port: number, request: Request) => SandboxResult<Response>
-  /** Reports the state of the session without opening it. Needs `capabilities.status`. */
+  /** Reports the local handle state without calling the driver. Needs `capabilities.status`. */
   status: () => SandboxResult<SandboxStatus>
   /** Adds time before the Sandbox stops, such as `"10m"`. Needs `capabilities.extend`. */
   extend: (duration: Duration) => SandboxResult<void>
@@ -134,6 +134,7 @@ export function useSandbox(id?: string, options: UseSandboxOptions<unknown> = {}
   const { capabilities, name } = driver
   let resolving: Promise<Sandbox> | undefined
   let opening: Promise<SandboxSession> | undefined
+  let running = false
   let closed = false
 
   const unsupported = (operation: keyof SandboxCapabilities & string, reason?: string): [ResultError<SandboxErrorCode>, undefined] =>
@@ -165,7 +166,9 @@ export function useSandbox(id?: string, options: UseSandboxOptions<unknown> = {}
     try {
       opening ??= sandbox.open({ ...(id === undefined ? {} : { id }), ...(signal ? { signal } : {}) })
       const open = await opening
-      return closed ? [sandboxErrors.SANDBOX_CLOSED(), undefined] : [undefined, open]
+      if (closed) return [sandboxErrors.SANDBOX_CLOSED(), undefined]
+      running = true
+      return [undefined, open]
     }
     catch (cause) {
       opening = undefined
@@ -330,7 +333,12 @@ export function useSandbox(id?: string, options: UseSandboxOptions<unknown> = {}
       if (error) return [error, undefined]
       const source = new URL(request.url)
       try {
-        return [undefined, await fetch(new Request(new URL(`${source.pathname}${source.search}`, url), request))]
+        const target = new URL(url)
+        target.pathname = source.pathname
+        target.search = source.search
+        const headers = new Headers(request.headers)
+        headers.delete("host")
+        return [undefined, await fetch(new Request(target, request), { headers, redirect: "manual" })]
       }
       catch (cause) {
         return [sandboxErrors.SANDBOX_PORT_FAILED({ cause, port }), undefined]
@@ -338,15 +346,15 @@ export function useSandbox(id?: string, options: UseSandboxOptions<unknown> = {}
     },
     async status(): SandboxResult<SandboxStatus> {
       if (!capabilities.status) return unsupported("status")
-      return [undefined, { driver: name, id, state: closed ? "stopped" : opening ? "running" : "pending" }]
+      return [undefined, { driver: name, id, state: closed ? "stopped" : running ? "running" : "pending" }]
     },
     async extend(duration: Duration): SandboxResult<void> {
       if (!capabilities.extend) return unsupported("extend")
-      const milliseconds = parseDuration(duration, "duration")
-      const [error, open] = await session()
-      if (error) return [error, undefined]
-      if (!open.extend) return unsupported("extend", `The ${name} session has no time limit to extend.`)
       try {
+        const milliseconds = parseDuration(duration, "duration")
+        const [error, open] = await session()
+        if (error) return [error, undefined]
+        if (!open.extend) return unsupported("extend", `The ${name} session has no time limit to extend.`)
         await open.extend(milliseconds)
         return [undefined, undefined]
       }

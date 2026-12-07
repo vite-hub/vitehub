@@ -2,7 +2,7 @@ import { mkdtemp, realpath, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { afterEach, describe, expect, expectTypeOf, it } from "vitest"
+import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest"
 
 import { inspectCapabilities } from "@vite-hub/runtime/capabilities"
 
@@ -28,7 +28,7 @@ async function root() {
 describe("useSandbox", () => {
   it("runs a command and returns a tuple with exitCode", async () => {
     const sandbox = useSandbox(undefined, { driver: "trusted-host", cwd: await root() })
-    const [error, result] = await sandbox.exec("node", ["-e", "process.stdout.write('hi'); process.exit(3)"], { timeout: "30s" })
+    const [error, result] = await sandbox.exec("sh", ["-c", "printf hi; exit 3"], { timeout: "30s" })
     expect(error).toBeUndefined()
     expect(result).toEqual({ exitCode: 3, stderr: "", stdout: "hi" })
     expectTypeOf(result).toEqualTypeOf<CommandResult | undefined>()
@@ -80,6 +80,52 @@ describe("useSandbox", () => {
     expect(await sandbox.files.stat(".")).toEqual([undefined, { path: ".", size: 0, type: "directory" }])
     expect((await sandbox.files.stat("/"))[1]).toMatchObject({ type: "directory" })
     await sandbox.close()
+  })
+
+  it("reports pending while the driver is still opening", async () => {
+    let enter = () => {}
+    let release = () => {}
+    const entered = new Promise<void>(resolve => { enter = resolve })
+    const released = new Promise<void>(resolve => { release = resolve })
+    const sandbox = useSandbox(undefined, {
+      driver: { kind: "vercel", async create() {
+        enter()
+        await released
+        throw new Error("open failed")
+      } },
+    })
+    const opening = sandbox.open()
+    try {
+      await entered
+      expect((await sandbox.status())[1]?.state).toBe("pending")
+    }
+    finally {
+      release()
+      await sandbox.close()
+    }
+    expect((await opening)[0]?.code).toBe("SANDBOX_OPEN_FAILED")
+  })
+
+  it("uses the exposed origin and lets the caller handle redirects", async () => {
+    const sandbox = useSandbox(undefined, { driver: "trusted-host", cwd: await root() })
+    const send = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const request = new Request(input, init)
+      expect(request.url).toBe("http://127.0.0.1:3000/path?query=1")
+      expect(request.method).toBe("POST")
+      expect(await request.text()).toBe("sent")
+      expect(request.redirect).toBe("manual")
+      return Response.redirect("http://127.0.0.1:3000/next")
+    })
+    try {
+      const [error, response] = await sandbox.fetch(3000, new Request("https://sandbox.test/path?query=1", { body: "sent", method: "POST" }))
+      expect(error).toBeUndefined()
+      expect(response?.status).toBe(302)
+      expect(send).toHaveBeenCalledOnce()
+    }
+    finally {
+      send.mockRestore()
+      await sandbox.close()
+    }
   })
 
   it("reads the driver of the app config, and throws without one", async () => {

@@ -131,7 +131,8 @@ export function createVercelRuntime(options: VercelSandboxOptions = {}): Sandbox
     async open(input, openOptions) {
       const workspace = options.source ? "/vercel/sandbox" : "/workspace";
       const env = await resolveRemoteEnvironment(input, { workspace });
-      const networkPolicy = await brokerCredentials(input, credentials, env, options.networkPolicy);
+      const brokered = await brokerCredentials(input, credentials, env);
+      const networkPolicy = keepCredentialRules(options.networkPolicy, brokered, false);
       const create = options.create ?? await loadVercelSandbox();
       const instance = await create({
         ...(runtime ? { runtime } : {}),
@@ -152,7 +153,7 @@ export function createVercelRuntime(options: VercelSandboxOptions = {}): Sandbox
         env,
         options.ports,
         workspace,
-        networkPolicy,
+        brokered,
       );
       return await openRemoteSandbox(input, runtimeSession, {
         executionAuthority: openOptions.executionAuthority,
@@ -220,10 +221,8 @@ async function brokerCredentials(
   input: SandboxRuntimeInput,
   credentials: readonly [string, SandboxCredential][],
   env: Record<string, string>,
-  networkPolicy: VercelSandboxNetworkPolicy | undefined,
-): Promise<VercelSandboxNetworkPolicy | undefined> {
-  if (!credentials.length) return networkPolicy;
-  const { allow, subnets } = policyRules(networkPolicy);
+): Promise<Map<string, VercelNetworkRule[]>> {
+  const brokered = new Map<string, VercelNetworkRule[]>();
   for (const [name, credential] of credentials) {
     if (Object.hasOwn(input.plan.env, name))
       throw sandboxErrorDiagnostics.SANDBOX_NETWORK_POLICY_INVALID({ problem: `Credential ${name} is also in the Sandbox env. Declare it in one place.` });
@@ -234,10 +233,10 @@ async function brokerCredentials(
     env[name] = placeholder;
     for (const host of credential.hosts) {
       const domain = credentialHost(host, name);
-      allow[domain] = [...credentialRules(domain, placeholder, value), ...(Object.hasOwn(allow, domain) ? allow[domain]! : [])];
+      brokered.set(domain, [...credentialRules(domain, placeholder, value), ...(brokered.get(domain) ?? [])]);
     }
   }
-  return { allow, ...(subnets ? { subnets } : {}) };
+  return brokered;
 }
 
 function policyRules(networkPolicy: VercelSandboxNetworkPolicy | undefined) {
@@ -250,14 +249,12 @@ function policyRules(networkPolicy: VercelSandboxNetworkPolicy | undefined) {
   return { allow, subnets };
 }
 
-function keepCredentialRules(networkPolicy: VercelSandboxNetworkPolicy, brokered: VercelSandboxNetworkPolicy | undefined): VercelSandboxNetworkPolicy {
-  const kept = Object.entries(typeof brokered === "object" && brokered.allow && !Array.isArray(brokered.allow) ? brokered.allow : {}).filter(([, rules]) => rules.length > 0);
-  if (!kept.length) return networkPolicy;
-  if (networkPolicy === "deny-all")
-    throw sandboxErrorDiagnostics.SANDBOX_NETWORK_POLICY_INVALID({ problem: "Credentials need a network. Set networkPolicy to \"allow-all\" or { allow: [...] }." });
+function keepCredentialRules<T extends VercelSandboxNetworkPolicy | undefined>(networkPolicy: T, brokered: ReadonlyMap<string, VercelNetworkRule[]>, restrict: boolean): T | VercelSandboxNetworkPolicy {
+  if (!brokered.size || networkPolicy === "deny-all") return networkPolicy;
   const { allow, subnets } = policyRules(networkPolicy);
-  for (const [domain, rules] of kept) allow[domain] = [...rules, ...(Object.hasOwn(allow, domain) ? allow[domain]! : [])];
-  return { allow, ...(subnets ? { subnets } : {}) };
+  const allowedHosts = Object.keys(allow).map(hostPattern);
+  const kept = [...brokered].filter(([domain]) => !restrict || allowedHosts.some(pattern => pattern.test(domain)));
+  return kept.length ? { allow: { ...allow, ...Object.fromEntries(kept) }, ...(subnets ? { subnets } : {}) } : networkPolicy;
 }
 
 function vercelExecutionAuthority(
@@ -362,7 +359,7 @@ function createVercelSession(
   baseEnv: Record<string, string>,
   ports: readonly number[] | undefined,
   workspace: string,
-  brokered: VercelSandboxNetworkPolicy | undefined,
+  brokered: ReadonlyMap<string, VercelNetworkRule[]>,
 ): RuntimeSession {
   let destroyPromise: Promise<void> | undefined;
   const startCommand = (options: Parameters<RuntimeSession["run"]>[0]) => {
@@ -420,7 +417,7 @@ function createVercelSession(
     ...(instance.updateNetworkPolicy
       ? {
           async setNetworkPolicy(policy: SandboxNetworkPolicy) {
-            await instance.updateNetworkPolicy!(keepCredentialRules(policy, brokered));
+            await instance.updateNetworkPolicy!(keepCredentialRules(policy, brokered, true));
           },
         }
       : {}),

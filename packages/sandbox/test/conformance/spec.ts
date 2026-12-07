@@ -218,7 +218,7 @@ export function defineSandboxConformance(host: SandboxConformanceHost): void {
 
     it.runIf(host.capabilities.fetch)("sends a request to a port of the Sandbox", async () => {
       await within(async (sandbox) => {
-        const script = `require("node:http").createServer((request, response) => { let body = ""; request.on("data", chunk => { body += chunk }); request.on("end", () => response.end(request.method + " " + request.url + " " + body)) }).listen(${host.port}, "127.0.0.1")`
+        const script = `require("node:http").createServer((request, response) => { if (request.url === "/redirect") return response.writeHead(302, { location: "/path" }).end(); let body = ""; request.on("data", chunk => { body += chunk }); request.on("end", () => response.end(request.method + " " + request.url + " " + body)) }).listen(${host.port}, "127.0.0.1")`
         const [spawnError, server] = await sandbox.spawn("node", ["-e", script])
         expect(spawnError).toBeUndefined()
         try {
@@ -229,6 +229,9 @@ export function defineSandboxConformance(host: SandboxConformanceHost): void {
             else await new Promise(resolve => setTimeout(resolve, 200))
           }
           expect(text).toBe("POST /path?query=1 sent")
+          const [redirectError, redirect] = await sandbox.fetch(host.port, new Request("http://sandbox.test/redirect"))
+          expect(redirectError).toBeUndefined()
+          expect(redirect?.status).toBe(302)
         }
         finally {
           await server?.kill()
@@ -238,6 +241,9 @@ export function defineSandboxConformance(host: SandboxConformanceHost): void {
 
     it.runIf(host.capabilities.extend)("extends the time of the Sandbox", async () => {
       await within(async (sandbox) => {
+        const [error] = await sandbox.extend("-1s")
+        expect(error?.code).toBe("SANDBOX_OPERATION_FAILED")
+        expect((await sandbox.status())[1]?.state).toBe("pending")
         expect(await sandbox.extend("10m")).toEqual([undefined, undefined])
         expect(host.extended?.().at(-1)).toBe(600_000)
       })
@@ -249,6 +255,15 @@ export function defineSandboxConformance(host: SandboxConformanceHost): void {
         const [policy] = host.networkPolicies?.().slice(-1) ?? []
         expect(JSON.stringify(policy)).toContain("api.example.com")
         expect(JSON.stringify(policy)).toContain("authorization")
+      }, { credentials, networkPolicy: "allow-all" })
+    })
+
+    it.runIf(host.capabilities.networkPolicyUpdate)("does not widen the new allowlist to keep credentials active", async () => {
+      await within(async (sandbox) => {
+        expect(await sandbox.setNetworkPolicy({ allow: ["other.example.com"] })).toEqual([undefined, undefined])
+        expect(host.networkPolicies?.().at(-1)).toEqual({ allow: ["other.example.com"] })
+        expect(await sandbox.setNetworkPolicy("deny-all")).toEqual([undefined, undefined])
+        expect(host.networkPolicies?.().at(-1)).toBe("deny-all")
       }, { credentials, networkPolicy: "allow-all" })
     })
 
