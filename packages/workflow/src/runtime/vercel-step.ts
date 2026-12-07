@@ -14,7 +14,7 @@ import { createHook, getWorkflowMetadata, sleep } from "workflow"
 import { vercelEventToken } from "../integrations/vercel.ts"
 import { createWorkflowStep } from "./execute.ts"
 
-import type { WorkflowEvent, WorkflowRunEvent, WorkflowStep, WorkflowStepContext, WorkflowStepOptions } from "../types.ts"
+import type { ResolvedWorkflowStepOptions, WorkflowEvent, WorkflowRunEvent, WorkflowStep, WorkflowStepContext } from "../types.ts"
 
 export { vercelEventToken }
 
@@ -31,7 +31,7 @@ export interface VercelRunInput {
 /** The input that `step.do()` sends to a generated `"use step"` function. DevKit stores it with the step. */
 export interface VercelStepInput {
   name: string
-  options?: WorkflowStepOptions
+  options: ResolvedWorkflowStepOptions
   /** The values of `run` that the callback reads. The build lists them, because the step runs in another process. */
   captured: Record<string, unknown>
 }
@@ -93,7 +93,7 @@ function createVercelStep(runId: string): WorkflowStep {
     sleep: async (_name, milliseconds) => await sleep(milliseconds),
     sleepUntil: async (_name, date) => await sleep(date),
     waitForEvent: createEventInbox(runId),
-  }, { provider: "vercel" })
+  }, { driver: "vercel" })
   const stepDo: WorkflowStep["do"] = async (name: string, ...args: [unknown] | [unknown, unknown]) => {
     const callback = args.at(-1)
     compiled = typeof callback === "function" ? compiledSteps.get(callback) : undefined

@@ -89,7 +89,12 @@ const consolidatedOwnerExports = new Set(["@vite-hub/docs/navigation"]);
 const peerForwarders = new Map([["./server", "nitro/h3"]]);
 
 const lowLevelOwnerExports = new Set([
+  "@vite-hub/runtime/capabilities",
+  "@vite-hub/runtime/defer",
   "@vite-hub/runtime/duration",
+  "@vite-hub/runtime/execution",
+  "@vite-hub/runtime/grammar",
+  "@vite-hub/workflow/capabilities",
   "@vite-hub/realtime/client/browser.js",
   "@vite-hub/agent/messages",
   "@vite-hub/agent/state/postgres",

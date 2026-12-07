@@ -14495,7 +14495,7 @@ describe("server helpers", () => {
             id: "accepted-before-overlap-journal-failure",
             name: "calories",
             payload: workflowPayloads[0],
-            provider: "cloudflare",
+            driver: "cloudflare",
           },
           sideEffect,
         ),
@@ -14510,7 +14510,7 @@ describe("server helpers", () => {
             id: "overlap-after-journal-failure",
             name: "calories",
             payload: workflowPayloads[1],
-            provider: "cloudflare",
+            driver: "cloudflare",
           },
           sideEffect,
         ),
@@ -15014,7 +15014,7 @@ describe("server helpers", () => {
             id: "recovered-alpha",
             name: "calories",
             payload: workflowPayloads[1],
-            provider: "cloudflare",
+            driver: "cloudflare",
           },
           async () => "completed",
         ),
@@ -15076,10 +15076,10 @@ describe("server helpers", () => {
         id: "expired-steer-start-retry",
         name: "calories",
         payload: workflowPayloads[0],
-        provider: "cloudflare" as const,
+        driver: "cloudflare" as const,
       }
       const sideEffect = vi.fn(async () => "completed")
-      await expect(runAgentWorkflowDefinition(agent as never, staleWorkflow, sideEffect)).rejects.toThrow("Workflow provider failed during create.")
+      await expect(runAgentWorkflowDefinition(agent as never, staleWorkflow, sideEffect)).rejects.toThrow("Workflow driver failed during create.")
       expect(sideEffect).not.toHaveBeenCalled()
       expect(await state.queueDepth(`${ownershipKey}:queue`)).toBe(0)
       expect(await state.queueDepth(`${ownershipKey}:queue:pending`)).toBe(1)
@@ -15089,7 +15089,7 @@ describe("server helpers", () => {
 
       const recoveredAttempt = expect(runAgentWorkflowDefinition(agent as never, staleWorkflow, sideEffect))
       if (persistentOutage) {
-        await recoveredAttempt.rejects.toThrow("Workflow provider failed during create.")
+        await recoveredAttempt.rejects.toThrow("Workflow driver failed during create.")
       } else {
         await recoveredAttempt.resolves.toBeUndefined()
       }
@@ -15108,7 +15108,7 @@ describe("server helpers", () => {
       await expect(
         runAgentWorkflowDefinition(
           agent as never,
-          { id: "recovered-steer", name: "calories", payload: workflowPayloads.at(-1), provider: "cloudflare" },
+          { id: "recovered-steer", name: "calories", payload: workflowPayloads.at(-1), driver: "cloudflare" },
           sideEffect,
         ),
       ).resolves.toBe("completed")
@@ -15167,7 +15167,7 @@ describe("server helpers", () => {
       await expect(
         runAgentWorkflowDefinition(
           agent as never,
-          { id: "expired-steer-handoff-loss", name: "calories", payload: workflowPayloads[0], provider: "cloudflare" },
+          { id: "expired-steer-handoff-loss", name: "calories", payload: workflowPayloads[0], driver: "cloudflare" },
           vi.fn(async () => "must not run"),
         ),
       ).resolves.toBeUndefined()
@@ -15237,7 +15237,7 @@ describe("server helpers", () => {
             id: "stale-before-restore",
             name: "calories",
             payload: workflowPayloads[0],
-            provider: "cloudflare",
+            driver: "cloudflare",
           },
           async () => "stale",
         ),
@@ -15265,7 +15265,7 @@ describe("server helpers", () => {
           id: "restored-primary",
           name: "calories",
           payload: workflowPayloads[1],
-          provider: "cloudflare",
+          driver: "cloudflare",
         },
         async (_agent, context) => {
           recoveredRunIds.push(context.run?.runId)
@@ -15287,7 +15287,7 @@ describe("server helpers", () => {
             id: "restored-primary-retry",
             name: "calories",
             payload: workflowPayloads[1],
-            provider: "cloudflare",
+            driver: "cloudflare",
           },
           async () => {
             recoveredRunIds.push("unexpected retry")
@@ -15375,7 +15375,7 @@ describe("server helpers", () => {
           id: "completed-before-ack-failure",
           name: "calories",
           payload: workflowPayloads[0],
-          provider: "cloudflare",
+          driver: "cloudflare",
         },
         sideEffect,
       )
@@ -15397,7 +15397,7 @@ describe("server helpers", () => {
             id: "settlement-only-replay",
             name: "calories",
             payload: workflowPayloads[1],
-            provider: "cloudflare",
+            driver: "cloudflare",
           },
           sideEffect,
         ),
@@ -15468,7 +15468,7 @@ describe("server helpers", () => {
             id: "completed-before-owner-release-failure",
             name: "calories",
             payload: workflowPayloads[0],
-            provider: "cloudflare",
+            driver: "cloudflare",
           },
           sideEffect,
         ),
@@ -15486,7 +15486,7 @@ describe("server helpers", () => {
             id: "owner-release-settlement-retry",
             name: "calories",
             payload: workflowPayloads[1],
-            provider: "cloudflare",
+            driver: "cloudflare",
           },
           sideEffect,
         ),
@@ -15548,7 +15548,7 @@ describe("server helpers", () => {
             id: "before-merged-settlement",
             name: "calories",
             payload: workflowPayloads[0],
-            provider: "cloudflare",
+            driver: "cloudflare",
           },
           sideEffect,
         ),
@@ -15586,7 +15586,7 @@ describe("server helpers", () => {
             id: "merged-before-journal-failure",
             name: "calories",
             payload: workflowPayloads[1],
-            provider: "cloudflare",
+            driver: "cloudflare",
           },
           sideEffect,
         ),
@@ -15614,7 +15614,7 @@ describe("server helpers", () => {
             id: "merged-before-successor-read-failure",
             name: "calories",
             payload: workflowPayloads[2],
-            provider: "cloudflare",
+            driver: "cloudflare",
           },
           sideEffect,
         ),
@@ -15631,7 +15631,7 @@ describe("server helpers", () => {
             id: "merged-settlement-only-retry",
             name: "calories",
             payload: workflowPayloads[3],
-            provider: "cloudflare",
+            driver: "cloudflare",
           },
           sideEffect,
         ),
@@ -15746,7 +15746,7 @@ describe("server helpers", () => {
             | { message?: { settlementError?: string; settlementStatus?: string } }
             | null
           expect(failedPending?.message).toMatchObject({
-            settlementError: expect.stringContaining("Workflow provider failed during create."),
+            settlementError: expect.stringContaining("Workflow driver failed during create."),
             settlementStatus: "failed",
           })
           const sideEffect = vi.fn(async () => "must not run")
@@ -15758,7 +15758,7 @@ describe("server helpers", () => {
                 id: "failed-steer-settlement-recovery",
                 name: "calories",
                 payload: workflowPayloads[3],
-                provider: "cloudflare",
+                driver: "cloudflare",
               },
               sideEffect,
             ),
@@ -15902,7 +15902,7 @@ describe("server helpers", () => {
         | { message?: { settlementError?: string; settlementStatus?: string } }
         | null
       expect(pending?.message).toMatchObject({
-        settlementError: expect.stringContaining("Workflow provider failed during create."),
+        settlementError: expect.stringContaining("Workflow driver failed during create."),
         settlementStatus: "failed",
       })
       expect(await state.extendLock(binding!.steer!.lock as never, binding!.steer!.ttlMs)).toBe(true)
@@ -15914,7 +15914,7 @@ describe("server helpers", () => {
         id: "failed-start-settlement-recovery",
         name: "calories",
         payload: workflowPayloads[2],
-        provider: "cloudflare" as const,
+        driver: "cloudflare" as const,
       }
       await expect(
         runAgentWorkflowDefinition(
@@ -16504,7 +16504,7 @@ describe("server helpers", () => {
           id: "late-original",
           name: "calories",
           payload: workflowPayloads[0],
-          provider: "cloudflare",
+          driver: "cloudflare",
         },
         runAgentInline as never,
       )
@@ -16650,7 +16650,7 @@ describe("server helpers", () => {
         id: "completed-predecessor",
         name: "calories",
         payload: workflowPayloads[0],
-        provider: "cloudflare" as const,
+        driver: "cloudflare" as const,
       }
       const predecessorExecution = runAgentWorkflowDefinition(
         agent as never,
@@ -16680,7 +16680,7 @@ describe("server helpers", () => {
                   id: "successor-fallback-settlement-recovery",
                   name: "calories",
                   payload: workflowPayloads[3],
-                  provider: "cloudflare",
+                  driver: "cloudflare",
                 },
             settlementSideEffect,
           ),
@@ -16696,10 +16696,10 @@ describe("server helpers", () => {
       expect(successor?.events).toEqual(
         expect.arrayContaining([
           expect.objectContaining({
-            error: expect.stringContaining("Workflow provider failed during create."),
+            error: expect.stringContaining("Workflow driver failed during create."),
             type: "invocation.failed",
           }),
-          expect.objectContaining({ error: expect.stringContaining("Workflow provider failed during create."), type: "failed" }),
+          expect.objectContaining({ error: expect.stringContaining("Workflow driver failed during create."), type: "failed" }),
         ]),
       )
       expect(errorFallbackText).toHaveBeenCalledOnce()
@@ -16793,7 +16793,7 @@ describe("server helpers", () => {
         id: "ambiguous-steer-execution",
         name: "calories",
         payload: workflowPayloads[0],
-        provider: "cloudflare" as const,
+        driver: "cloudflare" as const,
       }
       const inline = async (...args: Parameters<typeof runAgentInline>) => {
         await runAgentInline(...args)
@@ -16978,7 +16978,7 @@ describe("server helpers", () => {
             id: "completed-before-terminal-state-failure",
             name: "calories",
             payload: workflowPayloads[0],
-            provider: "cloudflare",
+            driver: "cloudflare",
           },
           async () => "completed",
         ),
@@ -17079,7 +17079,7 @@ describe("server helpers", () => {
           },
           waitUntil: (task) => waitUntilTasks.push(task),
         }),
-      ).rejects.toThrow("Workflow provider failed during create.")
+      ).rejects.toThrow("Workflow driver failed during create.")
 
       expect(adapter.startTyping).toHaveBeenCalledWith("telegram:456", undefined, { initiatorUserId: "123", messageId: "91108" })
       await expect(

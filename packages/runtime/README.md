@@ -386,6 +386,11 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.vitehub_leases TO lease_app
 | ------------------------ | ---------------------------------------------------------------------------------------------------- |
 | `@vite-hub/runtime`      | Context, capability, policy, approval, trace, lease, diagnostic, error, execution-authority, public URL, and host binding APIs |
 | `@vite-hub/runtime/operations` | `defineOperation()`, operation and plugin contribution types |
+| `@vite-hub/runtime/duration` | `Duration`, `DelayInput`, `parseDuration()` and `parseDelay()`. A duration is a string such as `"30s"`; a bare number fails with the fix |
+| `@vite-hub/runtime/grammar` | `Retries` and `normalizeRetries()`, `Page<T>` and `PageOptions`, the ID rule, and the run status names that every primitive uses |
+| `@vite-hub/runtime/capabilities` | `defineDriverCapabilities()` for the flags of a driver, with a reason for each `false` flag, `inspectCapabilities()`, and `unsupportedOperation()` for the `<PRIMITIVE>_OPERATION_UNSUPPORTED` error |
+| `@vite-hub/runtime/defer` | `defer()`, which runs a task after the response through `waitUntil` and logs a failure |
+| `@vite-hub/runtime/execution` | Types of the file grammar (`readFile`, `writeFile`, `appendFile`, `stat`, `exists`, `list`, `mkdir`, `rm`, `rename`, `copyFile`) and of the command result `{ exitCode, stdout, stderr }` |
 | `@vite-hub/runtime/durability` | The `Durability` contract that each primitive reports, the boot table, and the instance check |
 | `@vite-hub/runtime/event-loop` | `watchEventLoop()`, which logs when a Node process stops running its event loop |
 | `@vite-hub/runtime/internal/node` | Node process observations, reconciliation, and graceful-drain lifecycle primitives                  |
