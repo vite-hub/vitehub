@@ -198,7 +198,7 @@ The rule checks these calls:
 - `email.send()` from `vite-hub/email`
 - `send()` and `sendBatch()` of a handle from `useQueue()`, also when the code awaits the handle
 - The methods of `useWorkflow()` from `vite-hub/workflow` except `defer()`, such as `start()`, `get()`, and `sendEvent()`
-- `runSchedule()` from `vite-hub/schedule`
+- The methods of `useSchedule()` from `vite-hub/schedule`, such as `run()` and `start()`
 - `send()` of a Channel from `useChannel()` or `createChannel()`
 - `callMcpTool()` from `vite-hub/agent/mcp`
 - `enqueueChannelTask()` and `cancelChannelTask()` from `vite-hub/agent/server`
@@ -616,7 +616,7 @@ Read [Blob server API](/docs/blob/server-api#use-with-other-schema-libraries).
 
 A Runtime Helper gets a literal name that matches no discovered Definition. The call fails only when it runs, for example with `QUEUE_DEFINITION_NOT_FOUND`.
 
-The rule checks the first argument of `useQueue()`, `useWorkflow()`, `useDatabase()`, `useChannel()`, `runBrowser()`, `runSandboxTask()`, `runSchedule()`, `useConnection()`, and `useAgent()` from `vite-hub/agent/vue`. Workflow names include Agents that run as Workflows, such as an Agent with `runtime: agentWorkflow(name)` in the same file. `useDatabase('default')` always passes.
+The rule checks the first argument of `useQueue()`, `useWorkflow()`, `useDatabase()`, `useChannel()`, `runBrowser()`, `runSandboxTask()`, `useSchedule()`, `useConnection()`, and `useAgent()` from `vite-hub/agent/vue`. Workflow names include Agents that run as Workflows, such as an Agent with `runtime: agentWorkflow(name)` in the same file. `useDatabase('default')` always passes.
 
 ```ts [server/utils/signup.ts] fails=TS2345
 import { useQueue } from 'vite-hub/queue'
@@ -772,7 +772,7 @@ const queue = useQueue('welcome-email')
 const [sendError] = await queue.send({ email: 'ada@example.com' })
 ```
 
-The rule skips the calls that return `[error, value]`, such as `useWorkflow().start()`, `runSchedule()`, `runBrowser()`, `runSandboxTask()`, `runAgent()`, and `streamAgent()`.
+The rule skips the calls that return `[error, value]`, such as `useWorkflow().start()`, `useSchedule().run()`, `runBrowser()`, `runSandboxTask()`, `runAgent()`, and `streamAgent()`.
 
 ## VHUB0020
 
@@ -818,15 +818,15 @@ export default defineSchedule({ cron: '0 8 * * 1', handler })
 
 **Run by name only Schedules that allow manual runs.** Rule `vitehub/manual-schedule-run`.
 
-`runSchedule(name)` from `vite-hub/schedule` runs Static Schedule Definitions. A Static Schedule with `manual: false` throws `SCHEDULE_MANUAL_RUN_DISABLED`.
+`useSchedule(name).run()` from `vite-hub/schedule` runs a Schedule Definition now. A Schedule with `manual: false` returns `SCHEDULE_MANUAL_RUN_DISABLED`.
 
 ```ts [server/api/report.post.ts]
 import { defineEventHandler } from 'vite-hub/server'
-import { runSchedule } from 'vite-hub/schedule'
+import { useSchedule } from 'vite-hub/schedule'
 
 // Invalid: server/schedules/report.ts sets manual: false.
 export default defineEventHandler(async () => {
-  const [error, run] = await runSchedule('report')
+  const [error, run] = await useSchedule('report').run()
   if (error) throw error
   return run
 })

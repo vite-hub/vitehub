@@ -97,7 +97,7 @@ function formatStartedSchedule(verb: string) {
 
 const list = defineScheduleOperation<{ name?: string }, ScheduleListResult>({
   cli: { command: "list", format: formatSchedules, namespace: "schedule", positional: ["name"] },
-  description: "List the Static Schedule Definitions with their cron, and the Schedules that code started with startSchedule(), oldest first. `name` keeps one Definition and its started Schedules.",
+  description: "List the Static Schedule Definitions with their cron, and the Schedules that code started with useSchedule(name).start(), oldest first. `name` keeps one Definition and its started Schedules.",
   input: v.object({ name: v.optional(id) }),
   kind: "read",
   name: "schedule.list",

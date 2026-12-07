@@ -1,13 +1,15 @@
 import { createScheduleError } from "./errors.ts"
 import { runScheduleErrors } from "./run-errors.ts"
 import { parseScheduledAt } from "./runtime/date.ts"
-import { executeManualSchedule, resolveManualSchedule } from "./runtime/execute.ts"
-import { waitForProcessScheduleRuntime } from "./runtime/state.ts"
+import { executeManualSchedule, loadStaticScheduleDefinition } from "./runtime/execute.ts"
+import { getStartedScheduleRuntime, waitForProcessScheduleRuntime } from "./runtime/state.ts"
+import { startedScheduleErrors } from "./started-errors.ts"
 
 import type { Result } from "@vite-hub/runtime"
 import type { RunScheduleErrorCode } from "./run-errors.ts"
 import type { RunScheduleOptions } from "./runtime/execute.ts"
-import type { DynamicScheduleName, ScheduleDefinitionRegistry, ScheduleName, ScheduleRunRecord } from "./types.ts"
+import type { StartedScheduleErrorCode } from "./started-errors.ts"
+import type { ScheduleDefinition, ScheduleDefinitionRegistry, ScheduleRunRecord } from "./types.ts"
 
 export type { RunScheduleErrorCode } from "./run-errors.ts"
 export type { RunScheduleOptions } from "./runtime/execute.ts"
@@ -23,18 +25,28 @@ export async function loadScheduleRegistry(): Promise<ScheduleDefinitionRegistry
   }
 }
 
+async function loadRunnableDefinition(name: string): Promise<ScheduleDefinition | undefined> {
+  const registry = await loadScheduleRegistry().catch(() => ({}))
+  const definition = await loadStaticScheduleDefinition(name, registry)
+  if (definition) return definition
+  const started = getStartedScheduleRuntime()?.registry
+  return started ? await loadStaticScheduleDefinition(name, started, false) : undefined
+}
+
 /**
- * Runs a Static Schedule Definition now, as if its cron fired at `scheduledAt` (default: now).
- * It returns `[error, run]`. A failed handler is a run with `status: "failed"`, not an error. An invalid `scheduledAt`
- * or a failed run store is `error`. Definition loading errors, unknown names, and Definitions with `manual: false` throw.
+ * Runs the Schedule Definition `name` now, as if its cron fired at `scheduledAt` (default: now). A failed handler is a
+ * run with `status: "failed"`, not an error.
  */
-export function runSchedule(name: ScheduleName, options?: RunScheduleOptions): Promise<Result<ScheduleRunRecord, RunScheduleErrorCode>>
-/** Runs the Static Schedule Definition with a name that the code reads at runtime. An unknown name throws. */
-export function runSchedule<TName extends string>(name: DynamicScheduleName<TName>, options?: RunScheduleOptions): Promise<Result<ScheduleRunRecord, RunScheduleErrorCode>>
-export async function runSchedule(name: string, options: RunScheduleOptions = {}): Promise<Result<ScheduleRunRecord, RunScheduleErrorCode>> {
-  await waitForProcessScheduleRuntime()
-  const registry = await loadScheduleRegistry()
-  const definition = await resolveManualSchedule(registry, name)
+export async function runScheduleByName(name: string, options: RunScheduleOptions = {}): Promise<Result<ScheduleRunRecord, RunScheduleErrorCode | StartedScheduleErrorCode>> {
+  try {
+    await waitForProcessScheduleRuntime()
+  }
+  catch (cause) {
+    return [startedScheduleErrors.SCHEDULE_RUNTIME_INSTALL_FAILED({ cause }), undefined]
+  }
+  const definition = await loadRunnableDefinition(name)
+  if (!definition) return [runScheduleErrors.SCHEDULE_DEFINITION_NOT_FOUND({ name }), undefined]
+  if (definition.options?.manual === false) return [runScheduleErrors.SCHEDULE_MANUAL_RUN_DISABLED({ name }), undefined]
   let scheduledAt: Date
   try {
     scheduledAt = parseScheduledAt(options.scheduledAt)

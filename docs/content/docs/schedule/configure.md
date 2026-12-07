@@ -71,7 +71,7 @@ The Process Runtime loads the discovered registry and runs each Static Schedule 
 
 ### Keep run history for a limited time
 
-The KV store starts the `retention` TTL after a run finishes and a newer run of the same Schedule and source replaces it, in either order. For `startSchedule(name, { at })`, the TTL starts when the one-shot run finishes. Pending and running records do not expire. The newest run of each repeating Schedule and source stays available, and the Process Runtime can find the newest cron run without listing history keys.
+The KV store starts the `retention` TTL after a run finishes and a newer run of the same Schedule and source replaces it, in either order. For `useSchedule(name).start({ at })`, the TTL starts when the one-shot run finishes. Pending and running records do not expire. The newest run of each repeating Schedule and source stays available, and the Process Runtime can find the newest cron run without listing history keys.
 
 ::tabs{sync="framework"}
 :::tabs-item{label="Nuxt"}
@@ -200,7 +200,7 @@ Cron uses UTC unless you set `timeZone`. The file name is the schedule name.
 | --- | --- | --- | --- |
 | `cron` | `string` | Yes | Five-field cron expression, evaluated in `timeZone`. |
 | `handler` | `ScheduleHandler` | Yes | Function called with Schedule Run Context. |
-| `manual` | `boolean` | No | Set `false` to stop `vitehub schedule run`, Console invocation, and `runSchedule()` from running this definition outside its cron. Defaults to `true`. |
+| `manual` | `boolean` | No | Set `false` to stop `vitehub schedule run`, Console invocation, and `useSchedule(name).run()` from running this definition outside its cron. Defaults to `true`. |
 | `timeZone` | `string` | No | IANA time zone of `cron`, such as `Europe/Madrid`. Defaults to `UTC`. Works on every host. |
 
 For a cron that works across hosts, use numbers, `*`, `,`, `-`, and `/`, such as `0 9 * * 1-5`. The Process Runtime also accepts month and weekday names. For Schedules run by the Process Runtime, Vite checks a literal `cron` in dev and at build time. The Process Runtime checks a dynamically computed cron when it loads the Definition. Both report [`SCHEDULE_CRON_UNSUPPORTED`](/docs/schedule/diagnostics/schedule_cron_unsupported) when the parser cannot read the cron. Provider builds instead check the effective host cron, including any override. To run on the last day of a month, use days 28-31 instead of `L` and return early in the handler when tomorrow is not the 1st.

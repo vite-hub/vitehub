@@ -25,7 +25,7 @@ export interface InstallStartedSchedulesOptions {
   store: StartedScheduleStore
 }
 
-/** Installs the store and the Definitions that `startSchedule()` and the tick use. The generated Nitro plugin calls it. */
+/** Installs the store and the Definitions that `useSchedule(name).start()` and the tick use. The generated Nitro plugin calls it. */
 export function installStartedSchedules(options: InstallStartedSchedulesOptions): void {
   setStartedScheduleRuntime({ catchUpMs: options.catchUpMs ?? 0, registry: options.registry, store: options.store })
 }

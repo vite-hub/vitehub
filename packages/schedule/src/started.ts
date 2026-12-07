@@ -10,7 +10,7 @@ import { startedScheduleErrors } from "./started-errors.ts"
 import type { Result } from "@vite-hub/runtime"
 import type { StartedScheduleRuntime } from "./runtime/state.ts"
 import type { StartedScheduleErrorCode } from "./started-errors.ts"
-import type { DynamicScheduleName, StartableScheduleName, StartedSchedule, StartScheduleOptions } from "./types.ts"
+import type { StartedSchedule, StartScheduleOptions } from "./types.ts"
 
 const optionKeys = new Set(["at", "cron", "payload", "timeZone"])
 
@@ -117,15 +117,8 @@ async function fromStore<T>(work: () => Promise<T>): Promise<Result<T, StartedSc
   }
 }
 
-/**
- * Starts the Schedule Definition `name`, which declares no `cron`, at a time that code picks: once at `at`, or on each
- * occurrence of `cron` in `timeZone` until `cancelSchedule()`. The store keeps it across restarts and deploys. The handler
- * receives `payload` as `context.payload`.
- */
-export function startSchedule(name: StartableScheduleName, options: StartScheduleOptions): Promise<Result<StartedSchedule, StartedScheduleErrorCode>>
-/** Starts the Schedule Definition without `cron` with a name that the code reads at runtime. */
-export function startSchedule<TName extends string>(name: DynamicScheduleName<TName>, options: StartScheduleOptions): Promise<Result<StartedSchedule, StartedScheduleErrorCode>>
-export async function startSchedule(name: string, options: StartScheduleOptions): Promise<Result<StartedSchedule, StartedScheduleErrorCode>> {
+/** Starts the Schedule Definition `name`, which declares no `cron`, once at `at` or on each occurrence of `cron`. */
+export async function startStartedSchedule(name: string, options: StartScheduleOptions): Promise<Result<StartedSchedule, StartedScheduleErrorCode>> {
   try {
     await waitForProcessScheduleRuntime()
   }
@@ -144,7 +137,7 @@ export async function startSchedule(name: string, options: StartScheduleOptions)
 }
 
 /** Reads one started Schedule. */
-export async function getSchedule(id: string): Promise<Result<StartedSchedule, StartedScheduleErrorCode>> {
+export async function getStartedSchedule(id: string): Promise<Result<StartedSchedule, StartedScheduleErrorCode>> {
   const [missing, runtime] = requireRuntime()
   if (missing) return [missing, undefined]
   const [error, schedule] = await fromStore(() => runtime.store.get(id))
@@ -153,7 +146,7 @@ export async function getSchedule(id: string): Promise<Result<StartedSchedule, S
 }
 
 /** Lists the started Schedules, oldest first. `name` keeps the Schedules of one Definition. */
-export async function listSchedules(options: { name?: string } = {}): Promise<Result<StartedSchedule[], StartedScheduleErrorCode>> {
+export async function listStartedSchedules(options: { name?: string } = {}): Promise<Result<StartedSchedule[], StartedScheduleErrorCode>> {
   const [missing, runtime] = requireRuntime()
   if (missing) return [missing, undefined]
   const [error, schedules] = await fromStore(() => runtime.store.list())
@@ -164,8 +157,8 @@ export async function listSchedules(options: { name?: string } = {}): Promise<Re
 }
 
 /** Removes a started Schedule, so it does not run again. A run that already started finishes. */
-export async function cancelSchedule(id: string): Promise<Result<StartedSchedule, StartedScheduleErrorCode>> {
-  const [error, schedule] = await getSchedule(id)
+export async function cancelStartedSchedule(id: string): Promise<Result<StartedSchedule, StartedScheduleErrorCode>> {
+  const [error, schedule] = await getStartedSchedule(id)
   if (error) return [error, undefined]
   const [missing, runtime] = requireRuntime()
   if (missing) return [missing, undefined]

@@ -39,7 +39,7 @@ export function defineSchedule<TResult = unknown>(input: ScheduleDefinitionInput
   }
 
   if (!Object.hasOwn(input, "handler")) {
-    throw scheduleErrorDiagnostics.SCHEDULE_C0003({ message: "`defineSchedule()` expects an object with `handler`, and `cron` unless code starts the Schedule with `startSchedule()`." })
+    throw scheduleErrorDiagnostics.SCHEDULE_C0003({ message: "`defineSchedule()` expects an object with `handler`, and `cron` unless code starts the Schedule with `useSchedule(name).start()`." })
   }
   assertOwnDefinitionFields(input, scheduleDefinitionKeys, "`defineSchedule()` does not accept inherited options.", scheduleErrorDiagnostics.SCHEDULE_C0004)
 
@@ -51,7 +51,7 @@ export function defineSchedule<TResult = unknown>(input: ScheduleDefinitionInput
   const hasCron = Object.hasOwn(input, "cron")
   if (hasCron) validateCron(input.cron)
   else if (input.timeZone !== undefined) {
-    throw scheduleErrorDiagnostics.SCHEDULE_C0006({ message: "`defineSchedule()` timeZone needs a cron. A Schedule without cron takes its time zone from `startSchedule()`." })
+    throw scheduleErrorDiagnostics.SCHEDULE_C0006({ message: "`defineSchedule()` timeZone needs a cron. A Schedule without cron takes its time zone from `useSchedule(name).start()`." })
   }
 
   if (typeof input.handler !== "function") {

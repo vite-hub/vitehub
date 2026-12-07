@@ -1,7 +1,7 @@
 export interface ScheduleRunContext {
   id: string
   attemptId?: string
-  /** The `payload` that `startSchedule()` stored. Absent for a run on the Definition's own cron. */
+  /** The `payload` that `useSchedule(name).start()` stored. Absent for a run on the Definition's own cron. */
   payload?: unknown
   /**
    * Key derived from `scheduledAt`: `schedule:<name>:<scheduledAt ISO>`. Cloudflare and the Process Runtime retain
@@ -23,13 +23,13 @@ export type ScheduleHandler<TResult = unknown> = {
 
 export interface ScheduleDefinitionInput<TResult = unknown> {
   /**
-   * Set `false` to stop `runSchedule()`, the Console, and `vitehub schedule run` from starting a Definition with `cron`
+   * Set `false` to stop `useSchedule(name).run()`, the Console, and `vitehub schedule run` from starting a Definition with `cron`
    * outside its cron. Defaults to `true`.
    */
   manual?: boolean
   /**
    * Five-field cron expression, evaluated in `timeZone`. Leave it out for a Schedule that runs only when code starts it
-   * with `startSchedule()`.
+   * with `useSchedule(name).start()`.
    */
   cron?: string
   handler: ScheduleHandler<TResult>
@@ -43,7 +43,7 @@ export interface ScheduleDefinitionInput<TResult = unknown> {
 
 export interface ScheduleDefinitionOptions {
   /**
-   * Set `false` to stop `runSchedule()`, the Console, and `vitehub schedule run` from starting a Definition with `cron`
+   * Set `false` to stop `useSchedule(name).run()`, the Console, and `vitehub schedule run` from starting a Definition with `cron`
    * outside its cron. Defaults to `true`.
    */
   manual?: boolean
@@ -52,7 +52,7 @@ export interface ScheduleDefinitionOptions {
 }
 
 export interface ScheduleDefinition<TResult = unknown> {
-  /** Absent for a Schedule that runs only when code starts it with `startSchedule()`. */
+  /** Absent for a Schedule that runs only when code starts it with `useSchedule(name).start()`. */
   cron?: string
   handler: ScheduleHandler<TResult>
   /** IANA time zone of `cron`. Absent means UTC. */
@@ -130,7 +130,7 @@ export interface ScheduleRunStore {
 export interface DiscoveredScheduleDefinition {
   /** False when the Definition sets `manual: false` or has no `cron`. Only these Definitions cannot run by name. */
   manual?: boolean
-  /** True when the Definition declares no `cron`, so it runs only when code starts it with `startSchedule()`. */
+  /** True when the Definition declares no `cron`, so it runs only when code starts it with `useSchedule(name).start()`. */
   startable?: boolean
   /** Plugin that contributed the Definition through `vitehub.schedules`. Only set for contributed Definitions. */
   contributor?: string
@@ -143,27 +143,18 @@ export interface DiscoveredScheduleDefinition {
 import type { SerializedResponse } from "@vite-hub/runtime"
 
 /**
- * The Static Schedule Definitions of the app, by name. ViteHub writes it to `.vitehub/schedule.d.ts` from the files
- * with `cron` in `server/schedules/` and the Schedules that plugins contribute, so `runSchedule()` checks the name.
+ * The Schedule Definitions of the app, by name. ViteHub writes it to `.vitehub/schedule.d.ts` from `server/schedules/`
+ * and the Schedules that plugins contribute, so `useSchedule()` checks the name.
  */
 export interface ScheduleRegistry {}
-
-/**
- * The Schedule Definitions without `cron`, by name. ViteHub writes it to `.vitehub/schedule.d.ts`, so
- * `startSchedule()` checks the name.
- */
-export interface StartableScheduleRegistry {}
 
 /** @internal Augmented when Schedule discovery writes a registry, even if it finds no Definitions. */
 export interface ScheduleRegistryState {}
 
 type RegistryName<TRegistry> = [keyof (TRegistry & ScheduleRegistryState)] extends [never] ? string : Extract<keyof TRegistry, string>
 
-/** A Static Schedule name from `ScheduleRegistry`. Any string before ViteHub writes the registry. */
+/** A Schedule name from `ScheduleRegistry`. Any string before ViteHub writes the registry. */
 export type ScheduleName = RegistryName<ScheduleRegistry>
-
-/** A name of a Schedule Definition without `cron`, from `StartableScheduleRegistry`. Any string before ViteHub writes the registry. */
-export type StartableScheduleName = RegistryName<StartableScheduleRegistry>
 
 /**
  * A name that the code reads at runtime, such as from a request. It accepts a `string` value but not a string
@@ -192,13 +183,13 @@ export type StartScheduleOptions = StartScheduleTiming & {
   payload?: unknown
 }
 
-/** A Schedule that code started with `startSchedule()`. It stays in the store until its last run or `cancelSchedule()`. */
+/** A Schedule that code started with `useSchedule(name).start()`. It stays in the store until its last run or `cancel()`. */
 export interface StartedSchedule {
   /** One-time run. Absent for a cron Schedule. */
   at?: Date
   createdAt: Date
   cron?: string
-  /** Pass it to `getSchedule()` and `cancelSchedule()`. Its runs use it as `scheduleId`. */
+  /** Pass it to `get()` and `cancel()`. Its runs use it as `scheduleId`. */
   id: string
   payload?: unknown
   /** Name of the Schedule Definition that runs. */

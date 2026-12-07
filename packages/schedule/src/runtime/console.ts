@@ -31,7 +31,7 @@ function startedScheduleRecord(schedule: StartedSchedule): ViteHubConsoleRecord 
 
 /**
  * The cron and time zone of each Schedule that this process runs, read from the loaded Definitions on each Console
- * request, and one record for each Schedule that code started with `startSchedule()`. Each Definition record updates the
+ * request, and one record for each Schedule that code started with `useSchedule(name).start()`. Each Definition record updates the
  * build-time record of its Schedule. Without a Process Runtime, provider cron output uses the static UTC cron that the
  * build checked.
  */

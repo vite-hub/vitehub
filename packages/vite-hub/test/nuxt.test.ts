@@ -1345,7 +1345,7 @@ describe("ViteHub Nuxt integration", () => {
     expect(transform).toHaveBeenCalledWith("t`Payment received`", "/server/api/pay.ts", { moduleType: "js", ssr: true })
   })
 
-  it("bundles the Schedule registry for runSchedule() in Nitro-only replay", async () => {
+  it("bundles the Schedule registry for useSchedule() in Nitro-only replay", async () => {
     const configResolved = vi.fn()
     mocks.vitehub.mockReturnValue([{
       name: "@vite-hub/schedule/vite",
@@ -5130,7 +5130,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
       ...names("vite-hub/kv", "kv"),
       ...names("vite-hub/queue", "defineQueue", "useQueue"),
       ...names("vite-hub/rate-limit", "checkRateLimit", "peekRateLimit", "requireRateLimit", "resetRateLimit"),
-      ...names("vite-hub/schedule", "cancelSchedule", "getSchedule", "listSchedules", "startSchedule"),
+      ...names("vite-hub/schedule", "useSchedule"),
       ...names("vite-hub/source", "useSource"),
     ])
   })

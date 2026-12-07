@@ -29,7 +29,7 @@ Provider output is the cron config that the build writes for your host.
 | Deno | `.output/schedule/deno-cron.mjs` registers each Schedule with `Deno.cron`. The generated `.output/main.ts` loads it before the server. Like `standalone` output, it runs without Nitro plugins. |
 | Node or Docker | None. The Process Runtime (`runtime: { driver: 'process' }`) runs schedules in the server process. |
 
-When a Definition has no `cron`, the build adds the `vitehub/started-schedules` Schedule with the cron `* * * * *`. Each host wakes it like the other Static Schedules, and it runs the Schedules that code started with [`startSchedule()`](/docs/schedule/server-api#start-a-schedule-from-code). On Cloudflare it is one more Cron Trigger.
+When a Definition has no `cron`, the build adds the `vitehub/started-schedules` Schedule with the cron `* * * * *`. Each host wakes it like the other Static Schedules, and it runs the Schedules that code started with [`useSchedule(name).start()`](/docs/schedule/server-api#start-a-schedule-from-code). On Cloudflare it is one more Cron Trigger.
 
 Node has no host cron, so `vitehub({ host: 'node', schedule: true })` runs the schedules in the server process with the Process Runtime. Set `schedule: { providerOutput: false }` when your code or an external cron starts them, such as with `vitehub schedule run <name> --url <origin>`.
 
@@ -65,7 +65,7 @@ The CLI and the Console hide credentials in URLs, bearer tokens, and secret assi
 | Deployed runtime | `vitehub schedule runs list` and `runs get` call the Console with `--url` and Console credentials. `schedule run --url` needs `console.invoke` and signs with `VITEHUB_CONSOLE_PRIVATE_KEY_<NAME>` when it is set. | Definitions, when the Console is on. |
 
 ::warning
-Memory stores lose run records on restart. On a Node server, the Process Runtime keeps run history in KV when configured, in the `vitehub_schedule_kv` table when there is a Default Database but no KV, and in memory otherwise. On Cloudflare and Vercel, Nitro-owned cron wakes record runs in `vitehub_schedule_kv` when the app has a default or only Database. `vitehub schedule` and the Console can list these runs. Standalone Schedule Workers and Nitro cron wakes without a Default Database do not record static cron runs. A Cloudflare build without the Process Runtime prints [`SCHEDULE_RUNS_IN_WORKER_MEMORY`](/docs/schedule/diagnostics/schedule_runs_in_worker_memory) when the schedules use standalone output or lack a Default Database. In that case, records for manual runs and runs of Schedules started with `startSchedule()` stay in the isolate that wrote them, even with KV.
+Memory stores lose run records on restart. On a Node server, the Process Runtime keeps run history in KV when configured, in the `vitehub_schedule_kv` table when there is a Default Database but no KV, and in memory otherwise. On Cloudflare and Vercel, Nitro-owned cron wakes record runs in `vitehub_schedule_kv` when the app has a default or only Database. `vitehub schedule` and the Console can list these runs. Standalone Schedule Workers and Nitro cron wakes without a Default Database do not record static cron runs. A Cloudflare build without the Process Runtime prints [`SCHEDULE_RUNS_IN_WORKER_MEMORY`](/docs/schedule/diagnostics/schedule_runs_in_worker_memory) when the schedules use standalone output or lack a Default Database. In that case, records for manual runs and runs of Schedules started with `useSchedule(name).start()` stay in the isolate that wrote them, even with KV.
 ::
 
 ## Production checks

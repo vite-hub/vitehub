@@ -505,7 +505,7 @@ const removedPaths = new Map([
   ["vite-hub/sandbox-task", { replacement: "vite-hub/sandbox/task", note: "Sandbox Task moved into the Sandbox package." }],
   ["@vite-hub/sandbox-task", { replacement: "@vite-hub/sandbox/task", note: "Sandbox Task moved into the Sandbox package." }],
   ...["vite-hub/content/presets/cms", "@vite-hub/content/presets/cms", "vite-hub/cms", "@vite-hub/cms"].map((specifier): [string, { replacement: string, note: string }] => [specifier, { replacement: "`defineContent({ collections })` from `vite-hub/content`, and `authorize: cmsContentAuthorize` from `vite-hub/cms/access` for the CMS roles", note: "The `cms` Content preset was removed. Content keeps its collections in the default store without `extends`." }]),
-  ["vite-hub/schedule/runtime/driver", { replacement: "`startSchedule()` from `vite-hub/schedule`, with a Definition without `cron` in `server/schedules/`", note: "Runtime Schedules are started with `startSchedule()`." }],
+  ["vite-hub/schedule/runtime/driver", { replacement: "`useSchedule(name).start()` from `vite-hub/schedule`, with a Definition without `cron` in `server/schedules/`", note: "Runtime Schedules are started with `useSchedule(name).start()`." }],
   ["vite-hub/database/drizzle", { replacement: "vite-hub/database", note: "`db`, `schema`, `useDatabase`, and `chunkParameters` moved to the Database root." }],
   ["@vite-hub/database/drizzle", { replacement: "@vite-hub/database", note: "`db`, `schema`, `useDatabase`, and `chunkParameters` moved to the Database root." }],
   ["vite-hub/email/server", { replacement: "vite-hub/email", note: "`email` moved to the Email root." }],
@@ -565,7 +565,7 @@ const renamedExports: { modules: (module: string) => boolean, renames: Map<strin
   },
   {
     modules: module => module === "schedule" || module === "schedule/runtime",
-    renames: new Map([["defineScheduleTarget", "defineSchedule"], ["schedules", "startSchedule"]]),
+    renames: new Map([["defineScheduleTarget", "defineSchedule"], ["schedules", "useSchedule"]]),
   },
 ]
 

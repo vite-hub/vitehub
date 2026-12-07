@@ -28,7 +28,7 @@ export const viteHubServerImports = {
   rateLimit: { "vite-hub/rate-limit": ["checkRateLimit", "peekRateLimit", "requireRateLimit", "resetRateLimit"] },
   realtime: { "vite-hub/realtime": ["defineRealtime"], "vite-hub/realtime/server": ["isRealtimeAvailable", "refreshRealtimeDocument"] },
   sandboxTask: { "vite-hub/sandbox/task": ["runSandboxTask"] },
-  schedule: { "vite-hub/schedule": ["cancelSchedule", "getSchedule", "listSchedules", "startSchedule"] },
+  schedule: { "vite-hub/schedule": ["useSchedule"] },
   seo: { "vite-hub/seo": ["defineSitemap"] },
   source: { "vite-hub/source": ["useSource"] },
   workflow: { "vite-hub/workflow": ["useWorkflow"] },

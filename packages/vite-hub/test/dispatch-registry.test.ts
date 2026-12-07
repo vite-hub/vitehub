@@ -66,14 +66,12 @@ it.each([
       'await useQueue("welcome").send({ email: "ada@example.test" })',
       '// @ts-expect-error Queue payload comes from the generated public map.',
       'await useQueue("welcome").send({ count: 1 })',
-      'import { runSchedule, startSchedule } from "vite-hub/schedule"',
-      'await runSchedule("report")',
+      'import { useSchedule } from "vite-hub/schedule"',
+      'await useSchedule("report").run()',
       '// @ts-expect-error Schedule names come from the generated registry.',
-      'await runSchedule("reprot")',
-      '// @ts-expect-error A Static Schedule remains invalid even when there are no startable Definitions.',
-      'await startSchedule("report", { at: new Date() })',
+      'useSchedule("reprot")',
       'declare const scheduleName: string',
-      'await startSchedule(scheduleName, { at: new Date() })',
+      'await useSchedule(scheduleName).start({ at: new Date() })',
     ].join("\n"))
     await writeFile(join(root, "tsconfig.json"), JSON.stringify({
       compilerOptions: {

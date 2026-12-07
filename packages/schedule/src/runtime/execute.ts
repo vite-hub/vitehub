@@ -277,21 +277,20 @@ export async function executeStaticSchedule(options: ExecuteStaticScheduleOption
   })
 }
 
-function isStaticScheduleDefinition(value: unknown): value is ScheduleDefinition {
+function isScheduleDefinition(value: unknown, cron: boolean): value is ScheduleDefinition {
   return isObjectRecord(value)
     && Object.hasOwn(value, "handler")
     && typeof value.handler === "function"
-    && Object.hasOwn(value, "cron")
-    && typeof value.cron === "string"
+    && (!cron || (Object.hasOwn(value, "cron") && typeof value.cron === "string"))
 }
 
-export async function loadStaticScheduleDefinition(name: string, registry: ScheduleDefinitionRegistry): Promise<ScheduleDefinition | undefined> {
+export async function loadStaticScheduleDefinition(name: string, registry: ScheduleDefinitionRegistry, cron = true): Promise<ScheduleDefinition | undefined> {
   const entry = Object.hasOwn(registry, name) ? registry[name] : undefined
   const loaded: unknown = typeof entry === "function" ? await entry() : undefined
   const record = isObjectRecord(loaded) ? loaded : undefined
-  const definition = record && isStaticScheduleDefinition(record)
+  const definition = record && isScheduleDefinition(record, cron)
     ? record
-    : record && Object.hasOwn(record, "default") && isStaticScheduleDefinition(record.default)
+    : record && Object.hasOwn(record, "default") && isScheduleDefinition(record.default, cron)
       ? record.default
       : undefined
   return definition

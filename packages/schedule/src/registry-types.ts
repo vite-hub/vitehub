@@ -9,7 +9,7 @@ function registryEntries(definitions: DiscoveredScheduleDefinition[]): string[] 
   return [...new Set(definitions.map(definition => definition.name))].sort().map(name => `    ${JSON.stringify(name)}: true`)
 }
 
-/** Types the names that `runSchedule()` (`ScheduleRegistry`) and `startSchedule()` (`StartableScheduleRegistry`) accept. */
+/** Types the names that `useSchedule()` accepts: the Definitions with `cron` and the ones without it. */
 export function createScheduleTypes(definitions: DiscoveredScheduleDefinition[], startableDefinitions: DiscoveredScheduleDefinition[], importBase = "@vite-hub/schedule"): string {
   return [
     `import ${JSON.stringify(importBase)}`,
@@ -18,10 +18,7 @@ export function createScheduleTypes(definitions: DiscoveredScheduleDefinition[],
     "    generated: true",
     "  }",
     "  interface ScheduleRegistry {",
-    ...registryEntries(definitions),
-    "  }",
-    "  interface StartableScheduleRegistry {",
-    ...registryEntries(startableDefinitions),
+    ...registryEntries([...definitions, ...startableDefinitions]),
     "  }",
     "}",
     "",

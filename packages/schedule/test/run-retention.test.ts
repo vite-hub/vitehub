@@ -4,7 +4,7 @@ import { installProcessScheduleRuntime } from "../src/runtime/process.ts"
 import { createKVStartedScheduleStore, installStartedSchedules, runStartedSchedules } from "../src/runtime/started.ts"
 import { resetScheduleRuntime, setScheduleRunStore } from "../src/runtime/state.ts"
 import { createKVScheduleRunStore } from "../src/runtime/store.ts"
-import { startSchedule } from "../src/started.ts"
+import { useSchedule } from "../src/schedule.ts"
 
 import type { ScheduleKVStorage } from "../src/runtime/kv-storage.ts"
 import type { ScheduleRunRecord } from "../src/types.ts"
@@ -117,7 +117,7 @@ it("expires a completed one-shot with its attempt and without leaving a newest m
   const startedStore = createKVStartedScheduleStore({ kvStore })
   installStartedSchedules({ registry: { reminder: async () => ({ handler }) }, store: startedStore })
   const at = new Date("2026-01-01T00:00:00Z")
-  const [error, schedule] = await startSchedule("reminder", { at })
+  const [error, schedule] = await useSchedule("reminder").start({ at })
   expect(error).toBeUndefined()
   await runStartedSchedules({ id: "tick", idempotencyKey: "tick", scheduledAt: at, waitUntil: () => {} })
   expect(handler).toHaveBeenCalledOnce()

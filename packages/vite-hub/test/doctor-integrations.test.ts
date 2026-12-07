@@ -475,6 +475,20 @@ describe("vitehub/no-removed-apis", () => {
     })).toEqual(Array(5).fill("VHUB0033"))
   })
 
+  it("reports the removed Schedule functions, imported or auto-imported", async () => {
+    expect(await codes(noRemovedApis, {
+      "server/api/imported.ts": lines(
+        "import { cancelSchedule, getSchedule, listSchedules, runSchedule, startSchedule } from \"vite-hub/schedule\"",
+        "export const run = () => runSchedule(\"report\")",
+        "export const start = () => startSchedule(\"reminder\", { at: new Date() })",
+        "export const get = () => getSchedule(\"sched_1\")",
+        "export const list = () => listSchedules()",
+        "export const cancel = () => cancelSchedule(\"sched_1\")",
+      ),
+      "server/api/auto.ts": "export const start = () => startSchedule(\"reminder\", { at: new Date() })\n",
+    })).toEqual(Array(6).fill("VHUB0033"))
+  })
+
   it("reports removed defineWorkflow keys and context.sleep", async () => {
     expect(await codes(noRemovedApis, {
       "server/workflows/onboard/index.ts": lines(
@@ -613,7 +627,7 @@ describe("vitehub/no-removed-apis", () => {
         "export const pages = documents({ url: page => `/blog/${page.id}` })",
         "export { runSandboxTask, cmsContentAuthorize }",
       ),
-      "server/api/reminders.post.ts": "import { startSchedule } from \"vite-hub/schedule\"\nexport const create = () => startSchedule(\"reminder\", { cron: \"0 9 * * *\" })\n",
+      "server/api/reminders.post.ts": "import { useSchedule } from \"vite-hub/schedule\"\nexport const create = () => useSchedule(\"reminder\").start({ cron: \"0 9 * * *\" })\n",
       "src/Chat.vue": "<script setup lang=\"ts\">\nimport { Chat, FileTree } from \"@vite-hub/ui\"\n</script>\n",
     })).toEqual([])
   })

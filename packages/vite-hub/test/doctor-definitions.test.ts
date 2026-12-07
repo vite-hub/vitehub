@@ -262,14 +262,14 @@ describe("vitehub/manual-schedule-run", () => {
   it("reports a manual run of a Schedule with manual: false", async () => {
     expect(await projectCodes(manualScheduleRun, {
       ...schedules,
-      "server/api/run.post.ts": 'import { runSchedule } from "vite-hub/schedule"\nexport default defineEventHandler(() => runSchedule("backfill"))\n',
+      "server/api/run.post.ts": 'import { useSchedule } from "vite-hub/schedule"\nexport default defineEventHandler(() => useSchedule("backfill").run())\n',
     })).toEqual(["VHUB0022"])
   })
 
   it("accepts a manual run of a Schedule with cron that does not set manual", async () => {
     expect(await projectCodes(manualScheduleRun, {
       ...schedules,
-      "server/api/run.post.ts": 'import { runSchedule } from "vite-hub/schedule"\nexport default defineEventHandler(() => runSchedule("report"))\n',
+      "server/api/run.post.ts": 'import { useSchedule } from "vite-hub/schedule"\nexport default defineEventHandler(() => useSchedule("report").run())\n',
     })).toEqual([])
   })
 })
@@ -301,11 +301,11 @@ describe("second review regressions", () => {
       "server/api/inline.post.ts": [
         'import { agentWorkflow, defineAgent } from "vite-hub/agent"',
         'import { useWorkflow } from "vite-hub/workflow"',
-        'import { runSchedule } from "vite-hub/schedule"',
+        'import { useSchedule } from "vite-hub/schedule"',
         'defineAgent({ runtime: agentWorkflow("inline") })',
         "export default defineEventHandler(async () => {",
         '  await useWorkflow("inline").start({})',
-        '  await runSchedule("custom")',
+        '  await useSchedule("custom").run()',
         "})",
       ].join("\n"),
     })).toEqual([])
@@ -324,9 +324,9 @@ describe("second review regressions", () => {
     })).toEqual(["VHUB0021"])
   })
 
-  it("accepts the tuple form of runSchedule()", async () => {
+  it("accepts the tuple form of useSchedule(name).run()", async () => {
     const result = await codes(noDestructureNonTuples, {
-      "server/api/run.post.ts": 'import { runSchedule } from "vite-hub/schedule"\nexport default defineEventHandler(async () => { const [error, run] = await runSchedule("digest") })\n',
+      "server/api/run.post.ts": 'import { useSchedule } from "vite-hub/schedule"\nexport default defineEventHandler(async () => { const [error, run] = await useSchedule("digest").run() })\n',
     })
     expect(result).toEqual([])
   })

@@ -573,7 +573,7 @@ morning-brief  0 9 * * 1-5 (Europe/Copenhagen)
 pr-upkeep      */15 * * * *
 ```
 
-`start` and `cancel` work on the Schedules that code starts with [`startSchedule()`](/docs/schedule/server-api#start-a-schedule-from-code). The Definition has no `cron`. `start` takes `--at` for one run, or `--cron` and `--time-zone` for a repeating one. To pass a payload, give the whole input as JSON with `--input`.
+`start` and `cancel` work on the Schedules that code starts with [`useSchedule(name).start()`](/docs/schedule/server-api#start-a-schedule-from-code). The Definition has no `cron`. `start` takes `--at` for one run, or `--cron` and `--time-zone` for a repeating one. To pass a payload, give the whole input as JSON with `--input`.
 
 ```bash [Terminal]
 pnpm vitehub schedule start reminder --at 2026-11-08T09:00:00Z

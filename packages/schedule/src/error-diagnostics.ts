@@ -7,10 +7,6 @@ const dynamicError = {
 export const scheduleErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
   docsBase: "https://vitehub.dev/docs/schedule/diagnostics",
   codes: {
-    SCHEDULE_DEFINITION_NOT_FOUND: {
-      why: "The app has no Static Schedule Definition with this name, or the Console cannot run Schedules because `console.invoke` is off.",
-      fix: "Pass the file name of a Schedule with `cron` in `server/schedules/`, such as `daily-report`. For a deployed app, set `console: { invoke: true }` (it is on in development).",
-    },
     SCHEDULE_OPERATION_FAILED: {
       why: "Schedule operation failed.",
       fix: "Read `error.cause` for the error of the Schedule store or handler. Check that the store is reachable, then retry.",
@@ -23,7 +19,7 @@ export const scheduleErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     // Published numbered errors.
     SCHEDULE_C0001: {
       ...dynamicError,
-      fix: "Pass `cron` to `defineSchedule()` as a non-empty string without spaces around it, such as `defineSchedule({ cron: \"0 9 * * *\", handler })`. Remove `cron` for a Schedule that only `startSchedule()` starts.",
+      fix: "Pass `cron` to `defineSchedule()` as a non-empty string without spaces around it, such as `defineSchedule({ cron: \"0 9 * * *\", handler })`. Remove `cron` for a Schedule that only `useSchedule(name).start()` starts.",
     },
     SCHEDULE_C0002: {
       ...dynamicError,
@@ -170,7 +166,7 @@ export const scheduleErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Set `retention` in `hubSchedule()` or in `vitehub({ schedule })` to a duration longer than zero and not shorter than `runtime.catchUpMs`, or remove it to use the greater of 30 days and `runtime.catchUpMs`.",
     },
     SCHEDULE_RUNS_IN_WORKER_MEMORY: {
-      why: "Static cron runs do not appear in `vitehub schedule runs` or the Console. The Worker keeps records for manual runs and runs of Schedules started with `startSchedule()` only in the isolate that wrote them, even with KV. The records are lost when that isolate stops.",
+      why: "Static cron runs do not appear in `vitehub schedule runs` or the Console. The Worker keeps records for manual runs and runs of Schedules started with `useSchedule(name).start()` only in the isolate that wrote them, even with KV. The records are lost when that isolate stops.",
       fix: "Use Nitro-owned cron wakes with a Default Database, for example a D1 binding in `server/databases/default.ts`, to record runs. Otherwise, write what a run must keep, such as its result, to a Database or KV from its handler.",
     },
     SCHEDULE_RUNTIME_CATCH_UP_INVALID: {

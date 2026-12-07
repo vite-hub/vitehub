@@ -112,11 +112,11 @@ export const jobs: PrimitiveRow[] = [
       "server/api/primitives/schedule.post.ts": `
         import { defineEventHandler, getQuery } from "nitro/h3"
         import { kv } from "vite-hub/kv"
-        import { runSchedule } from "vite-hub/schedule"
+        import { useSchedule } from "vite-hub/schedule"
 
         export default defineEventHandler(async (event) => {
           const scheduledAt = String(getQuery(event).at)
-          const [error, run] = await runSchedule("primitive-report", { scheduledAt })
+          const [error, run] = await useSchedule("primitive-report").run({ scheduledAt })
           if (error) throw error
           const [readError, value] = await kv.get(\`primitives:schedule:\${scheduledAt}\`)
           if (readError) throw readError

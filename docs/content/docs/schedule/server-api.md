@@ -11,8 +11,8 @@ icon: i-lucide-code-2
 | Import | Use |
 | --- | --- |
 | `defineSchedule` from `vite-hub/schedule` | Declare a Static Schedule Definition, or a Definition without `cron` that code starts. |
-| `startSchedule`, `getSchedule`, `listSchedules`, `cancelSchedule` from `vite-hub/schedule` | Start a Definition without `cron` once or on a cron, and read or cancel what you started. |
-| `runSchedule` from `vite-hub/schedule` | Run a Static Schedule Definition now. |
+| `useSchedule(name)` from `vite-hub/schedule` | The handle of one Schedule: `run()` it now, `start()` it once or on a cron, `get()`, `list()` or `cancel()` what you started, and read its `capabilities`. |
+| `@vite-hub/schedule/capabilities` | The capabilities of each Schedule driver, the same data as `vitehub inspect capabilities schedule`. |
 | `executeSchedule`, `executeStaticSchedule`, `createScheduleRun` from `vite-hub/schedule/runtime` | Execute one occurrence from provider hooks or custom runtime wiring. |
 | `createMemoryScheduleRunStore`, `createKVScheduleRunStore` from `vite-hub/schedule/runtime` | Configure Schedule Run storage. |
 | `setScheduleRunStore` from `vite-hub/schedule/runtime` | Wire custom runtime state. |
@@ -44,33 +44,33 @@ The route uses Valibot to validate the request body (`pnpm add valibot`):
 ```ts [server/api/reminders.post.ts]
 import { defineEventHandler, readValidatedBody } from 'vite-hub/server'
 import { object, parse, string } from 'valibot'
-import { startSchedule } from 'vite-hub/schedule'
+import { useSchedule } from 'vite-hub/schedule'
 
 export default defineEventHandler(async (event) => {
   const { at, text } = await readValidatedBody(event, body => parse(object({ at: string(), text: string() }), body))
-  const [error, schedule] = await startSchedule('reminder', { at, payload: { text } })
+  const [error, schedule] = await useSchedule('reminder').start({ at, payload: { text } })
   if (error) throw error
   return { id: schedule.id }
 })
 ```
 
-`startSchedule(name, options)` stores the Schedule and returns it. The handler of `name` runs:
+`useSchedule(name).start(options)` stores the Schedule and returns it. The handler of `name` runs:
 
 - once, at the first minute at or after `at`, when you pass `at`: a `Date` or an ISO 8601 date-time with `Z` or an offset;
 - on each occurrence of `cron` in `timeZone` (UTC by default), when you pass `cron`, until you cancel it.
 
-`startSchedule()` takes a `StartableScheduleName`, the name of a Definition without `cron`, from `.vitehub/schedule.d.ts`. A typo, or the name of a Static Schedule, fails typecheck. A `string` that your code reads at runtime still type-checks.
+`useSchedule()` takes a `ScheduleName` from `.vitehub/schedule.d.ts`, so a typo fails typecheck. A `string` that your code reads at runtime still type-checks.
 
 Pass `at` or `cron`, not both. `payload` is a JSON value that the handler gets as `context.payload`. The run has `scheduleId` set to the id of the started Schedule and `target` set to `name`.
 
-| Function | Returns |
+| Method | Returns |
 | --- | --- |
-| `startSchedule(name, { at, payload })` or `startSchedule(name, { cron, timeZone, payload })` | `Result<StartedSchedule>` |
-| `getSchedule(id)` | `Result<StartedSchedule>` |
-| `listSchedules({ name })` | `Result<StartedSchedule[]>`, oldest first. `name` is optional. |
-| `cancelSchedule(id)` | `Result<StartedSchedule>`, the Schedule that it removed. A run that already started finishes. |
+| `start({ at, payload })` or `start({ cron, timeZone, payload })` | `Result<StartedSchedule>` |
+| `get(id)` | `Result<StartedSchedule>` for a Schedule of this name. |
+| `list({ cursor, limit })` | `Result<Page<StartedSchedule>>`, oldest first. `limit` is 1 to 100, 20 by default. Pass the `cursor` of a page to read the next one. |
+| `cancel(id)` | `Result<StartedSchedule>`, the Schedule that it removed. A run that already started finishes. |
 
-Each function returns `[error, data]` and does not throw. A one-time Schedule leaves the store after its run, also when the handler fails. Its run stays in the run history: `vitehub schedule runs list <id>` lists it.
+Each method returns `[error, data]` and does not throw. A one-time Schedule leaves the store after its run, also when the handler fails. Its run stays in the run history: `vitehub schedule runs list <id>` lists it.
 
 ### How started Schedules run
 
@@ -107,35 +107,40 @@ The server has no store for started Schedules. The generated Nitro plugin instal
 
 KV failed. `error.cause` has the KV error.
 
+#### `SCHEDULE_OPERATION_UNSUPPORTED`
+
+The driver of this host cannot do the operation. `error.data` has the `driver`, the `operation`, and the `reason`. Read `useSchedule(name).capabilities` or run `vitehub inspect capabilities schedule` before you call it. On Deno, `start`, `get`, `list`, and `cancel` return this error, because `Deno.cron` registers each cron at startup and cannot add one later.
+
 #### `SCHEDULE_RUNTIME_INSTALL_FAILED`
 
-`startSchedule()` waits for the first Process Runtime install on hosts that use it. If the install fails, `startSchedule()` returns this error without storing the Schedule. Read `error.cause` or the server startup log for the install error.
+`start()` and `run()` wait for the first Process Runtime install on hosts that use it. If the install fails, they return this error without storing the Schedule. Read `error.cause` or the server startup log for the install error.
 
 ## Run a Definition now
 
-`runSchedule(name)` runs one Static Schedule Definition immediately. It reads the Static Schedule Definitions that ViteHub discovered. A Definition with `manual: false` cannot run this way. Each call creates a new Schedule Run with a `srun_manual_` id, so a manual run never collides with a cron occurrence.
+`useSchedule(name).run()` runs one Schedule Definition immediately. It reads the Schedule Definitions that ViteHub discovered. A Definition with `manual: false` cannot run this way. Each call creates a new Schedule Run with a `srun_manual_` id, so a manual run never collides with a cron occurrence.
 
 ```ts [server/api/reports/run.post.ts]
 import { defineEventHandler } from 'vite-hub/server'
-import { runSchedule } from 'vite-hub/schedule'
+import { useSchedule } from 'vite-hub/schedule'
 
 export default defineEventHandler(async () => {
-  const [error, run] = await runSchedule('daily-report')
+  const [error, run] = await useSchedule('daily-report').run()
   if (error) throw error
   return { id: run.id, status: run.status }
 })
 ```
 
-ViteHub writes the discovered names to `.vitehub/schedule.d.ts`. `runSchedule()` takes a `ScheduleName`, a Static Schedule name, so a typo such as `runSchedule('daily-reprot')` fails typecheck. A name that your code reads at runtime as a `string` still type-checks, and an unknown name throws `SCHEDULE_DEFINITION_NOT_FOUND` when the call runs.
+ViteHub writes the discovered names to `.vitehub/schedule.d.ts`. `useSchedule()` takes a `ScheduleName`, so a typo such as `useSchedule('daily-reprot')` fails typecheck. A name that your code reads at runtime as a `string` still type-checks.
 
-Pass `scheduledAt` to run the Definition as if its cron fired at that time: `runSchedule('daily-report', { scheduledAt: '2026-01-31T23:59:00Z' })`. It takes a `Date` or an ISO 8601 date-time with `Z` or an offset. The handler gets it as `scheduledAt`, and the run records it. It defaults to now.
+Pass `scheduledAt` to run the Definition as if its cron fired at that time: `useSchedule('daily-report').run({ scheduledAt: '2026-01-31T23:59:00Z' })`. It takes a `Date` or an ISO 8601 date-time with `Z` or an offset. The handler gets it as `scheduledAt`, and the run records it. It defaults to now.
 
-`runSchedule()` returns `[error, run]`. When the handler fails, `run` has `status: 'failed'`, and `error` is `undefined`. `error` is:
+`run()` returns `[error, run]` and does not throw. When the handler fails, `run` has `status: 'failed'`, and `error` is `undefined`. `error` is:
 
+- `SCHEDULE_DEFINITION_NOT_FOUND` for an unknown name.
+- `SCHEDULE_MANUAL_RUN_DISABLED` when the Definition sets `manual: false`.
+- `SCHEDULE_RUNTIME_INSTALL_FAILED` when the first Process Runtime install failed.
 - `SCHEDULE_INVALID_SCHEDULED_AT` when `scheduledAt` is not a valid date-time.
 - `SCHEDULE_RUN_STORE_FAILED` when the store of Schedule Runs fails. `error.cause` has the store error. Before retrying, confirm that the handler did not already run or that it is safe to repeat.
-
-A setup error throws: `SCHEDULE_DEFINITION_NOT_FOUND` for an unknown name, and `SCHEDULE_MANUAL_RUN_DISABLED` when the Definition sets `manual: false`. On hosts that use the Process Runtime, `runSchedule()` waits for the first install and throws its error if the install fails.
 
 ## Run Static Schedules in a custom Node process
 
@@ -189,7 +194,7 @@ A run has no request, so it has no request fields:
 | `name` | The Schedule Definition. |
 | `id` | The id of a started Schedule. |
 | `runId`, `attempt` | The run and its attempt number, when the runtime records runs. |
-| `source` | `static` for a cron run, `started` for a started Schedule, `manual` for `runSchedule()`. |
+| `source` | `static` for a cron run, `started` for a started Schedule, `manual` for `run()`. |
 | `scheduledAt`, `ms` | The time of the occurrence, and how long the handler ran. |
 | `outcome` | `success`, or `failure` with level `error` and the error in the event's `error` field. |
 

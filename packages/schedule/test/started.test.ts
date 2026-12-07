@@ -12,7 +12,7 @@ import { discoverScheduleDefinitions, discoverStartableScheduleDefinitions } fro
 import { scheduleIdempotencyKey } from "../src/runtime/date.ts"
 import { getScheduleRunStore, resetScheduleRuntime, setProcessScheduleRuntimeInstallation } from "../src/runtime/state.ts"
 import { createMemoryStartedScheduleStore, installStartedSchedules, runStartedSchedules } from "../src/runtime/started.ts"
-import { cancelSchedule, getSchedule, listSchedules, startSchedule } from "../src/started.ts"
+import { useSchedule } from "../src/schedule.ts"
 
 import type { ScheduleRunContext } from "../src/types.ts"
 
@@ -42,13 +42,13 @@ function installReminder() {
 }
 
 describe("defineSchedule without cron", () => {
-  it("returns a Definition that only startSchedule() runs", () => {
+  it("returns a Definition that only start() runs", () => {
     const definition = defineSchedule({ handler: () => {}, manual: true })
     expect(Object.hasOwn(definition, "cron")).toBe(false)
     expect(definition.options).toEqual({ manual: true })
   })
 
-  it("rejects timeZone, which belongs to startSchedule() then", () => {
+  it("rejects timeZone, which belongs to start() then", () => {
     expect(() => defineSchedule({ handler: () => {}, timeZone: "Europe/Madrid" })).toThrow(/timeZone needs a cron/)
   })
 })
@@ -80,16 +80,16 @@ describe("discovery of Definitions without cron", () => {
   })
 })
 
-describe("startSchedule()", () => {
+describe("useSchedule(name).start()", () => {
   it("waits for the first Process Runtime before writing a started Schedule", async () => {
     installReminder()
     let finishInstall!: () => void
     setProcessScheduleRuntimeInstallation(new Promise<void>(resolve => { finishInstall = resolve }))
-    const started = startSchedule("reminder", { at: new Date() })
-    const beforeInstall = await listSchedules()
+    const started = useSchedule("reminder").start({ at: new Date() })
+    const [, beforeInstall] = await useSchedule("reminder").list()
     finishInstall()
 
-    expect(beforeInstall).toEqual([undefined, []])
+    expect(beforeInstall?.items).toEqual([])
     expect(await started).toMatchObject([undefined, { name: "reminder" }])
   })
 
@@ -98,25 +98,25 @@ describe("startSchedule()", () => {
     const cause = new Error("runtime did not install")
     setProcessScheduleRuntimeInstallation(Promise.reject(cause))
 
-    expect(await startSchedule("reminder", { at: new Date() })).toMatchObject([{ cause, code: "SCHEDULE_RUNTIME_INSTALL_FAILED" }, undefined])
-    expect(await listSchedules()).toEqual([undefined, []])
+    expect(await useSchedule("reminder").start({ at: new Date() })).toMatchObject([{ cause, code: "SCHEDULE_RUNTIME_INSTALL_FAILED" }, undefined])
+    expect((await useSchedule("reminder").list())[1]?.items).toEqual([])
   })
 
   it("returns SCHEDULE_STORE_MISSING when the server installed no store", async () => {
-    const [error] = await startSchedule("reminder", { at: new Date() })
+    const [error] = await useSchedule("reminder").start({ at: new Date() })
     expect(error?.code).toBe("SCHEDULE_STORE_MISSING")
   })
 
   it("returns an error for a name without a Definition and for invalid options", async () => {
     installReminder()
-    expect((await startSchedule("daily", { at: new Date() }))[0]?.code).toBe("SCHEDULE_NOT_STARTABLE")
+    expect((await useSchedule("daily").start({ at: new Date() }))[0]?.code).toBe("SCHEDULE_NOT_STARTABLE")
     // @ts-expect-error at and cron are exclusive.
-    expect((await startSchedule("reminder", { at: new Date(), cron: "* * * * *" }))[0]?.why).toMatch(/not both/)
-    expect((await startSchedule("reminder", { cron: "* * *" }))[0]?.code).toBe("SCHEDULE_INVALID_OPTIONS")
-    expect((await startSchedule("reminder", { cron: "0 9 * * *", timeZone: "+01:00" }))[0]?.why).toMatch(/IANA/)
-    expect((await startSchedule("reminder", { at: "2026-11-08T09:00:00" }))[0]?.why).toMatch(/time zone/)
-    expect((await startSchedule("reminder", { at: new Date(), payload: 1n }))[0]?.why).toMatch(/JSON/)
-    expect((await listSchedules())[1]).toEqual([])
+    expect((await useSchedule("reminder").start({ at: new Date(), cron: "* * * * *" }))[0]?.why).toMatch(/not both/)
+    expect((await useSchedule("reminder").start({ cron: "* * *" }))[0]?.code).toBe("SCHEDULE_INVALID_OPTIONS")
+    expect((await useSchedule("reminder").start({ cron: "0 9 * * *", timeZone: "+01:00" }))[0]?.why).toMatch(/IANA/)
+    expect((await useSchedule("reminder").start({ at: "2026-11-08T09:00:00" }))[0]?.why).toMatch(/time zone/)
+    expect((await useSchedule("reminder").start({ at: new Date(), payload: 1n }))[0]?.why).toMatch(/JSON/)
+    expect((await useSchedule("reminder").list())[1]?.items).toEqual([])
   })
 
   it.each([
@@ -125,22 +125,22 @@ describe("startSchedule()", () => {
     [undefined], Array(1), new Date(), new Map(), new Set(), 1n, NaN, Infinity,
   ].map(payload => ({ payload })))("rejects non-JSON payload %# without storing it", async ({ payload }) => {
     installReminder()
-    const [error] = await startSchedule("reminder", { at: new Date(), payload })
+    const [error] = await useSchedule("reminder").start({ at: new Date(), payload })
     expect(error?.code).toBe("SCHEDULE_INVALID_OPTIONS")
-    expect((await listSchedules())[1]).toEqual([])
+    expect((await useSchedule("reminder").list())[1]?.items).toEqual([])
   })
 
   it("accepts nested JSON and shared values, but rejects cycles", async () => {
     installReminder()
     const shared = { value: [null, true, false, 1, "text"] }
     const payload = { left: shared, right: shared }
-    const [error, schedule] = await startSchedule("reminder", { at: new Date(), payload })
+    const [error, schedule] = await useSchedule("reminder").start({ at: new Date(), payload })
     expect(error).toBeUndefined()
     expect(schedule?.payload).toEqual(payload)
     expect(schedule?.payload).not.toBe(payload)
     const cycle: Record<string, unknown> = {}
     cycle.self = cycle
-    expect((await startSchedule("reminder", { at: new Date(), payload: cycle }))[0]?.code).toBe("SCHEDULE_INVALID_OPTIONS")
+    expect((await useSchedule("reminder").start({ at: new Date(), payload: cycle }))[0]?.code).toBe("SCHEDULE_INVALID_OPTIONS")
   })
 
   it.each(["list", "load"] as const)("catches up a minute after a transient %s failure without repeating successful runs", async (failure) => {
@@ -150,7 +150,7 @@ describe("startSchedule()", () => {
     const load = vi.fn(async () => reminder)
     installStartedSchedules({ catchUpMs: 3_600_000, registry: { reminder: load }, store })
     vi.useFakeTimers({ now: new Date("2026-11-08T08:58:00Z"), toFake: ["Date"] })
-    await startSchedule("reminder", { cron: "0 9 * * *" })
+    await useSchedule("reminder").start({ cron: "0 9 * * *" })
     vi.useRealTimers()
     await tick(new Date("2026-11-08T08:59:00Z"))
     const error = new Error("temporary failure")
@@ -167,7 +167,7 @@ describe("startSchedule()", () => {
 
   it("runs a one-time Schedule once at `at` with its payload, then removes it", async () => {
     const calls = installReminder()
-    const [error, schedule] = await startSchedule("reminder", { at: "2026-11-08T09:00:00Z", payload: { text: "Call Ana" } })
+    const [error, schedule] = await useSchedule("reminder").start({ at: "2026-11-08T09:00:00Z", payload: { text: "Call Ana" } })
     expect(error).toBeUndefined()
     expect(schedule).toMatchObject({ at: new Date("2026-11-08T09:00:00Z"), payload: { text: "Call Ana" }, name: "reminder" })
 
@@ -178,7 +178,7 @@ describe("startSchedule()", () => {
     expect(calls).toHaveLength(1)
     expect(calls[0]).toMatchObject({ idempotencyKey: `schedule:${schedule!.id}:2026-11-08T09:00:00.000Z`, payload: { text: "Call Ana" }, scheduleId: schedule!.id, scheduledAt: new Date("2026-11-08T09:00:00Z"), target: "reminder" })
 
-    expect((await getSchedule(schedule!.id))[0]?.code).toBe("SCHEDULE_NOT_FOUND")
+    expect((await useSchedule("reminder").get(schedule!.id))[0]?.code).toBe("SCHEDULE_NOT_FOUND")
     const runs = await getScheduleRunStore().listRuns({ scheduleId: schedule!.id })
     expect(runs.map(run => [run.id, run.status])).toEqual([[`srun_started_${schedule!.id}_2026-11-08T09:00:00.000Z`, "succeeded"]])
   })
@@ -186,25 +186,25 @@ describe("startSchedule()", () => {
   it("runs a cron Schedule in its time zone until it is cancelled", async () => {
     const calls = installReminder()
     vi.useFakeTimers({ now: new Date("2026-07-14T12:00:00Z"), toFake: ["Date"] })
-    const [, schedule] = await startSchedule("reminder", { cron: "0 9 * * *", timeZone: "Europe/Madrid" })
+    const [, schedule] = await useSchedule("reminder").start({ cron: "0 9 * * *", timeZone: "Europe/Madrid" })
     vi.useRealTimers()
 
     await tick(new Date("2026-07-15T06:00:00Z"))
     await tick(new Date("2026-07-15T07:00:00Z"))
     expect(calls.map(call => call.scheduledAt.toISOString())).toEqual(["2026-07-15T07:00:00.000Z"])
 
-    const [, cancelled] = await cancelSchedule(schedule!.id)
+    const [, cancelled] = await useSchedule("reminder").cancel(schedule!.id)
     expect(cancelled?.id).toBe(schedule!.id)
     await tick(new Date("2026-07-16T07:00:00Z"))
     expect(calls).toHaveLength(1)
-    expect((await cancelSchedule(schedule!.id))[0]?.code).toBe("SCHEDULE_NOT_FOUND")
+    expect((await useSchedule("reminder").cancel(schedule!.id))[0]?.code).toBe("SCHEDULE_NOT_FOUND")
   })
 
   it("records a failed handler as a failed run and does not fail the tick", async () => {
     const failing = defineSchedule({ handler: () => { throw new Error("boom") } })
     installStartedSchedules({ registry: { failing: async () => failing }, store: createMemoryStartedScheduleStore() })
     const log = vi.spyOn(console, "error").mockImplementation(() => {})
-    const [, schedule] = await startSchedule("failing", { at: "2026-11-08T09:00:00Z" })
+    const [, schedule] = await useSchedule("failing").start({ at: "2026-11-08T09:00:00Z" })
 
     await expect(tick(new Date("2026-11-08T09:00:00Z"))).resolves.toBeUndefined()
     const [run] = await getScheduleRunStore().listRuns({ scheduleId: schedule!.id })
@@ -239,15 +239,15 @@ const reminder = root.defineSchedule({ handler: context => { ran.push({ payload:
 runtime.setScheduleRunStore(runtime.createKVScheduleRunStore({ kvStore }))
 runtime.installStartedSchedules({ catchUpMs: 3_600_000, registry: { reminder: async () => reminder }, store: runtime.createKVStartedScheduleStore({ kvStore }) })
 if (phase === "start") {
-  const [error, once] = await root.startSchedule("reminder", { at: new Date(Date.parse(now) + 60_000), payload: "once" })
-  const [error2, every] = await root.startSchedule("reminder", { cron: "* * * * *", payload: "every minute" })
+  const [error, once] = await root.useSchedule("reminder").start({ at: new Date(Date.parse(now) + 60_000), payload: "once" })
+  const [error2, every] = await root.useSchedule("reminder").start({ cron: "* * * * *", payload: "every minute" })
   if (error || error2) throw error ?? error2
   console.log(JSON.stringify({ every: every.id, once: once.id }))
 }
 else {
   await runtime.runStartedSchedules({ id: "tick", idempotencyKey: "schedule:vitehub/started-schedules:" + new Date(now).toISOString(), scheduledAt: new Date(now), waitUntil: () => {} })
-  const [, left] = await root.listSchedules()
-  console.log(JSON.stringify({ left: left.map(schedule => schedule.payload), ran }))
+  const [, left] = await root.useSchedule("reminder").list()
+  console.log(JSON.stringify({ left: left.items.map(schedule => schedule.payload), ran }))
 }
 `
 

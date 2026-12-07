@@ -13,7 +13,7 @@ interface HostScheduleInventory {
   registry?: ScheduleDefinitionRegistry
 }
 
-/** What `startSchedule()` and the started-Schedule tick use. The generated Nitro plugin installs it. */
+/** What `useSchedule(name).start()` and the started-Schedule tick use. The generated Nitro plugin installs it. */
 export interface StartedScheduleRuntime {
   /** How far back the first tick after a start runs cron minutes that no tick checked. */
   catchUpMs: number

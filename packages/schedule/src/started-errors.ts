@@ -15,15 +15,15 @@ export const startedScheduleErrors: ErrorCatalog<StartedScheduleErrorCodes> = /*
   docs: "https://vitehub.dev/docs/schedule/diagnostics",
   codes: {
     SCHEDULE_INVALID_OPTIONS: {
-      why: ({ problem }: { problem: string }) => `\`startSchedule()\` options are invalid: ${problem}`,
+      why: ({ problem }: { problem: string }) => `\`start()\` options are invalid: ${problem}`,
       fix: "Pass `{ at }` for one run, or `{ cron, timeZone }` for a repeating Schedule, and a JSON `payload`.",
     },
     SCHEDULE_NOT_FOUND: {
       why: ({ id }: { id: string }) => `No started Schedule has the id "${id}". It ran its last time, was cancelled, or never existed.`,
-      fix: "List the started Schedules with `listSchedules()` or `vitehub schedule list`.",
+      fix: "List the started Schedules with `useSchedule(name).list()` or `vitehub schedule list`.",
     },
     SCHEDULE_NOT_STARTABLE: {
-      why: ({ name }: { name: string }) => `No Schedule Definition without \`cron\` is named "${name}", so \`startSchedule()\` cannot start it.`,
+      why: ({ name }: { name: string }) => `No Schedule Definition without \`cron\` is named "${name}", so \`useSchedule(name).start()\` cannot start it.`,
       fix: "Add `server/schedules/<name>.ts` with `export default defineSchedule({ handler })` and no `cron`. A Definition with its own `cron` runs only on that cron.",
     },
     SCHEDULE_RUNTIME_INSTALL_FAILED: {

@@ -8,7 +8,7 @@ import { createMemoryStartedScheduleStore, installStartedSchedules, runStartedSc
 import { executeSchedule } from "../src/runtime/execute.ts"
 import { executeMatchingStaticSchedules, logScheduleRuntimeError, markLoggedScheduleError, normalizeScheduleRuntimeError } from "../src/runtime/static.ts"
 import { createMemoryScheduleRunStore } from "../src/runtime/store.ts"
-import { startSchedule } from "../src/started.ts"
+import { useSchedule } from "../src/schedule.ts"
 
 import type { ScheduleDefinitionRegistry } from "../src/types.ts"
 
@@ -80,7 +80,7 @@ describe("Schedule runs in logs", () => {
     const events = evlogStub()
     const failing = defineSchedule({ handler: () => { throw new Error("boom") } })
     installStartedSchedules({ registry: { reminder: async () => failing }, store: createMemoryStartedScheduleStore() })
-    const [, schedule] = await startSchedule("reminder", { at: "2026-11-08T09:00:00Z" })
+    const [, schedule] = await useSchedule("reminder").start({ at: "2026-11-08T09:00:00Z" })
     const scheduledAt = new Date("2026-11-08T09:00:00Z")
 
     await runStartedSchedules({ id: "tick", idempotencyKey: scheduleIdempotencyKey("vitehub/started-schedules", scheduledAt), scheduledAt, waitUntil: () => {} })
@@ -173,7 +173,7 @@ describe("Schedule runs in logs", () => {
     const events = evlogStub()
     let load: ScheduleDefinitionRegistry[string] = async () => defineSchedule({ handler: () => {} })
     installStartedSchedules({ registry: { reminder: () => load() }, store: createMemoryStartedScheduleStore() })
-    await startSchedule("reminder", { at: "2026-11-08T09:00:00Z" })
+    await useSchedule("reminder").start({ at: "2026-11-08T09:00:00Z" })
     load = async () => { throw Object.assign(new Error("The module failed to load."), { code: "ERR_MODULE_NOT_FOUND" }) }
     const tick = (minute: number) => {
       const scheduledAt = new Date(Date.UTC(2026, 10, 8, 9, minute))

@@ -677,14 +677,14 @@ describe("schedule provider output", () => {
   it.each(["vite-hub/schedule", "@vite-hub/schedule"])("preserves runtime helpers imported from %s in Deno output", async (specifier) => {
     const rootDir = await createTempProject("vitehub-schedule-deno-runtime-")
     await writeFile(join(rootDir, "src", "heartbeat.schedule.ts"), [
-      `import { defineSchedule, startSchedule } from '${specifier}'`,
-      "export default defineSchedule({ cron: '0 0 * * *', handler: () => startSchedule('reminder', { at: '2026-12-01T00:00:00Z', payload: {} }) })",
+      `import { defineSchedule, useSchedule } from '${specifier}'`,
+      "export default defineSchedule({ cron: '0 0 * * *', handler: () => useSchedule('reminder').start({ at: '2026-12-01T00:00:00Z', payload: {} }) })",
     ].join("\n"), "utf8")
 
     await generateProviderOutputs({ clientOutDir: "dist/client", host: "deno", rootDir })
 
     const source = await readFile(join(rootDir, ".vitehub", "schedule", "deno-cron.mjs"), "utf8")
-    expect(source).toContain('startSchedule("reminder"')
+    expect(source).toContain('useSchedule("reminder").start(')
     expect(source).not.toContain('"vite-hub/schedule"')
   })
 

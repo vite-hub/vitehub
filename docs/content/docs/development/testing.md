@@ -180,7 +180,7 @@ test('a Telegram message starts a run', async () => {
 })
 ```
 
-The Channel adapter still calls the provider API for replies and files, so stub `fetch` for those calls, or give the Agent a test model. Only a test that calls `deliverChannel()` loads `@vite-hub/agent`, and only a test that calls `runSchedule()` loads `@vite-hub/schedule`.
+The Channel adapter still calls the provider API for replies and files, so stub `fetch` for those calls, or give the Agent a test model. Only a test that calls `deliverChannel()` loads `@vite-hub/agent`, and only a test that calls `hub.runSchedule()` loads `@vite-hub/schedule`.
 
 ## API
 
