@@ -16,9 +16,9 @@ Start with Browser Definitions, one file per browser task. Use Browser actions f
 | `useBrowser`, `runBrowserContent` from `vite-hub/browser` | Run one stateless action and get `[error, data]`. Off Cloudflare, only `content` works. |
 | `isBrowserAvailable` from `vite-hub/browser` | Check whether this build enables Browser. See [Builds without Browser](/docs/browser/hosts#builds-without-browser). |
 | `createBrowser` from `vite-hub/browser` | Create a low-level Browser Client. |
-| `cloudflareBrowser` from `vite-hub/browser/providers/cloudflare` | Low-level Cloudflare Browser Run driver. |
-| `localBrowser` from `vite-hub/browser/providers/local` | Low-level local Chromium driver for trusted Node hosts. |
-| `cdpBrowser` from `vite-hub/browser/providers/cdp` | Low-level driver for a remote Chromium over CDP. Attach with the `cdp()` controller. |
+| `cloudflareBrowser` from `vite-hub/browser/drivers/cloudflare` | Low-level Cloudflare Browser Run driver. |
+| `localBrowser` from `vite-hub/browser/drivers/local` | Low-level local Chromium driver for trusted Node hosts. |
+| `cdpBrowser` from `vite-hub/browser/drivers/cdp` | Low-level driver for a remote Chromium over CDP. Attach with the `cdp()` controller. |
 | `playwright`, `cdp` from `vite-hub/browser/controllers/playwright` and `vite-hub/browser/controllers/cdp` | Attach Playwright or CDP to a low-level session. |
 | `hubBrowser` from `@vite-hub/browser/vite` | The plugin that `vitehub({ browser })` adds, for `vitehub()` and library authors. |
 
@@ -120,7 +120,7 @@ export default defineBrowser({
     const { page } = await browser.open({ require: ['scale'] })
     await page.setCookies([{ name: 'cookie_consent', value: 'accepted', url: input.url }])
     await page.addInitScript(() => localStorage.setItem('cookie_consent', 'accepted'))
-    await page.goto(input.url, { timeoutMs: 30_000 })
+    await page.goto(input.url, { timeout: '30s' })
     await page.addStyle('[id*="cookie" i], [class*="consent" i] { display: none !important }')
     return {
       image: await page.screenshot({ type: 'jpeg', quality: 80 }),
@@ -142,7 +142,7 @@ A Browser Run session without `require` uses Kitesurf. Kitesurf takes unscaled s
 
 On Kitesurf, the requested viewport takes effect on the first navigation. Wait for `page.goto()` before you measure the viewport. Before navigation, `innerWidth` and `innerHeight` can still give the default size.
 
-Invalid or unsupported screenshot options fail with [`BROWSER_SCREENSHOT_OPTIONS_INVALID`](/docs/browser/diagnostics/browser_screenshot_options_invalid). `defineBrowser(handler)` with only a function fails with [`BROWSER_DEFINITION_INVALID`](/docs/browser/diagnostics/browser_definition_invalid). Move the function to `handler`.
+Invalid or unsupported screenshot options fail with [`BROWSER_SCREENSHOT_OPTIONS_INVALID`](/docs/browser/diagnostics/browser_screenshot_options_invalid). Times such as `timeout` of `page.goto()` and `locator.waitFor()` are duration strings, such as `'30s'`. A bare number fails with `RUNTIME_DURATION_INVALID`.
 
 ## Load extensions
 
@@ -182,12 +182,12 @@ A low-level client takes the same option: `createBrowser({ driver: localBrowser(
 pnpm add vite-hub @vite-hub/browser @cloudflare/playwright playwright-core
 ```
 
-Without `vite-hub`, install `@vite-hub/browser` instead and import the same paths from `@vite-hub/browser`, `@vite-hub/browser/controllers/playwright`, and `@vite-hub/browser/providers/cloudflare`.
+Without `vite-hub`, install `@vite-hub/browser` instead and import the same paths from `@vite-hub/browser`, `@vite-hub/browser/controllers/playwright`, and `@vite-hub/browser/drivers/cloudflare`.
 
 ```ts [server/browser.ts]
 import { createBrowser } from 'vite-hub/browser'
 import { playwright } from 'vite-hub/browser/controllers/playwright'
-import { cloudflareBrowser } from 'vite-hub/browser/providers/cloudflare'
+import { cloudflareBrowser } from 'vite-hub/browser/drivers/cloudflare'
 
 const browser = createBrowser({
   driver: cloudflareBrowser({ binding: 'BROWSER' }),
@@ -212,7 +212,7 @@ If reading the controller client or attach tracing fails, ViteHub releases the c
 
 For the Playwright controller on Cloudflare, install `@cloudflare/playwright` and `playwright-core`. Cloudflare builds use the `workerd` export condition and leave out the Node Playwright loader. Standalone Worker bundlers must also use `workerd`. The built-in Playwright CDP adapter needs Node.js.
 
-`localBrowser()` from `vite-hub/browser/providers/local` starts local Chromium on a trusted host. Without `executablePath`, it finds one the same way as Browser Definitions on Node. `sandbox: false` runs Chromium without its sandbox. It supports CDP and live handoff. `playwright-core` supplies the controller but no browser. ViteHub does not sandbox this process. It rejects `idleTimeoutMs`, from `open()` or `policy`, because nothing closes an idle local Chromium. Call `session.close()` when you are done.
+`localBrowser()` from `vite-hub/browser/drivers/local` starts local Chromium on a trusted host. Without `executablePath`, it finds one the same way as Browser Definitions on Node. `sandbox: false` runs Chromium without its sandbox. It supports CDP and live handoff. `playwright-core` supplies the controller but no browser. ViteHub does not sandbox this process. It refuses `idleTimeout`, from `open()` or `policy`, with `BROWSER_OPERATION_UNSUPPORTED`, because nothing closes an idle local Chromium. Call `session.close()` when you are done.
 
 ## Live handoff
 
@@ -221,7 +221,7 @@ A low-level session can pass its provider session to other code through an opaqu
 ```ts [server/browser-handoff.ts]
 import { createBrowser } from 'vite-hub/browser'
 import { cdp } from 'vite-hub/browser/controllers/cdp'
-import { cloudflareBrowser } from 'vite-hub/browser/providers/cloudflare'
+import { cloudflareBrowser } from 'vite-hub/browser/drivers/cloudflare'
 
 const browser = createBrowser({
   driver: cloudflareBrowser({ binding: 'BROWSER' }),

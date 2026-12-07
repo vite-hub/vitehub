@@ -73,7 +73,7 @@ Browser Run has two engines. Kitesurf is light and opens through the binding for
 | [Live handoff](/docs/browser/server-api#live-handoff) | `browser.open({ require: ['liveHandoff'] })` |
 | A screenshot `scale` other than `1` | `browser.open({ require: ['scale'] })` |
 | Pages with heavy scripts, or JPEG and WebP quality `0` | `browser.open({ require: ['fullChromium'] })` |
-| An idle timeout | `browser.open({ idleTimeoutMs })`, sent to Browser Run as `keep_alive` |
+| An idle timeout | `browser.open({ idleTimeout: '2m' })`, sent to Browser Run as `keep_alive` |
 | A viewport larger than 2560 × 1440 pixels | The `viewport` of `defineBrowser()`, or `browser.open({ viewport })` |
 
 A Chromium session needs the `@cloudflare/playwright` and `playwright-core` packages. Actions such as `useBrowser().content()` work without them.

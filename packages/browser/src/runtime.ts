@@ -25,7 +25,7 @@ import type {
   BrowserPage,
   BrowserPageOptions,
   BrowserPageSession,
-  BrowserDriverOpenOptions,
+  BrowserOpenOptions,
   BrowserSession,
 } from "./types.ts"
 import type { CDPClient } from "./controllers/cdp.ts"
@@ -121,13 +121,13 @@ class BrowserDefinitionBrowserImpl implements BrowserDefinitionBrowser {
     return content
   }
 
-  open(options?: BrowserDriverOpenOptions): Promise<BrowserPageSession> {
+  open(options?: BrowserOpenOptions): Promise<BrowserPageSession> {
     const opening = this.openSession(options)
     void opening.catch(() => {})
     return opening
   }
 
-  private async openSession(options?: BrowserDriverOpenOptions): Promise<BrowserPageSession> {
+  private async openSession(options?: BrowserOpenOptions): Promise<BrowserPageSession> {
     this.throwIfEnded()
     const viewport = options?.viewport ?? this.pageOptions.viewport
     const openOptions = { ...(this.extensions ? { extensions: this.extensions } : {}), ...(viewport ? { viewport } : {}), ...options }
@@ -219,11 +219,7 @@ function isViewportSize(value: unknown): boolean {
  * Defines a Browser task from one object: `defineBrowser({ handler, viewport, userAgent, extensions })`. The handler
  * receives `(input, { browser })`. The other options apply to each page that `browser.open()` opens.
  */
-export function defineBrowser<TInput = unknown, TResult = unknown>(definition: BrowserDefinition<TInput, TResult>): BrowserDefinition<TInput, TResult>
-export function defineBrowser<TInput = unknown, TResult = unknown>(definition: BrowserDefinition<TInput, TResult>, ...removed: unknown[]): BrowserDefinition<TInput, TResult> {
-  if (typeof definition === "function" || removed.length) {
-    throw invalidDefinition("`defineBrowser(handler)` was removed.")
-  }
+export function defineBrowser<TInput = unknown, TResult = unknown>(definition: BrowserDefinition<TInput, TResult>): BrowserDefinition<TInput, TResult> {
   if (!isRecord(definition)) throw invalidDefinition("`defineBrowser()` expects one object with `handler`.")
   const unknownKey = Object.keys(definition).find(key => !browserDefinitionKeys.has(key))
   if (unknownKey) throw invalidDefinition(`\`defineBrowser()\` does not support the "${unknownKey}" option.`)

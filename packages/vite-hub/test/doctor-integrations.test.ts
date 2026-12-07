@@ -572,8 +572,22 @@ describe("vitehub/no-removed-apis", () => {
       ),
       "server/api/other.ts": "export const go = (browser: { run(): void }) => browser.run()\n",
       "server/api/driver.ts": lines(
-        "import { cloudflareBrowser } from \"vite-hub/browser/providers/cloudflare\"",
+        "import { cloudflareBrowser } from \"vite-hub/browser/drivers/cloudflare\"",
         "export const driver = cloudflareBrowser({ engine: \"chromium\" })",
+      ),
+      "server/api/legacy.ts": lines(
+        "import { createBrowser } from \"vite-hub/browser\"",
+        "import { localBrowser } from \"vite-hub/browser/providers/local\"",
+        "export const client = createBrowser({ provider: localBrowser() })",
+      ),
+      "server/api/durations.ts": lines(
+        "import { createBrowser } from \"vite-hub/browser\"",
+        "import { localBrowser } from \"vite-hub/browser/drivers/local\"",
+        "const browser = createBrowser({ driver: localBrowser({ startupTimeout: 15000 }) })",
+        "export const share = async () => {",
+        "  const session = await browser.open()",
+        "  return await session.handoff({ audience: \"worker\", mode: \"live\", ttl: 60000 })",
+        "}",
       ),
     }
     const result = await runRuleFixture({ rule: noRemovedApis, framework: "vite", files })
@@ -582,6 +596,11 @@ describe("vitehub/no-removed-apis", () => {
     expect(text).toContain("`browser.run()` no longer exists in `vite-hub/browser`")
     expect(text).toContain("useBrowser().screenshot(url)")
     expect(text).toContain("require: [\\\"liveHandoff\\\"]")
+    expect(text).toContain("`localBrowser()` no longer exists in `vite-hub/browser/providers/local`")
+    expect(text).toContain("`vite-hub/browser/drivers/local`")
+    expect(text).toContain("`createBrowser()` no longer reads `provider`")
+    expect(text).toContain("Write `\\\"15s\\\"` instead of `15000`")
+    expect(text).toContain("Write `\\\"1m\\\"` instead of `60000`")
     expect(result.diagnostics.map(diagnostic => JSON.stringify(diagnostic)).some(message => message.includes("other.ts"))).toBe(false)
   })
 

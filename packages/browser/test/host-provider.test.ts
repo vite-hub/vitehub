@@ -21,7 +21,7 @@ vi.mock("#vitehub/browser/runtime", () => ({ default: runtimeConfig, loadCloudfl
 vi.mock("#vitehub/browser/availability", () => ({ default: availability }))
 vi.mock("#vitehub/browser/registry", () => ({ default: browserRegistry }))
 vi.mock("#vitehub/browser/local", () => ({ localBrowser }))
-vi.mock("../src/providers/cdp.ts", () => ({
+vi.mock("../src/drivers/cdp.ts", () => ({
   cdpBrowser: ({ url }: { url: string }) => ({
     features: { liveHandoff: false },
     isolation: "provider",

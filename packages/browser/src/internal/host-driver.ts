@@ -1,5 +1,5 @@
 import { browserErrorDiagnostics } from "../error-diagnostics.ts"
-import { cdpBrowser } from "../providers/cdp.ts"
+import { cdpBrowser } from "../drivers/cdp.ts"
 import { localBrowser } from "#vitehub/browser/local"
 
 import type { BrowserDriver } from "../types.ts"

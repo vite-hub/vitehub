@@ -11,8 +11,8 @@ import {
   useBrowser,
 } from "../src/index.ts"
 import { playwright, type PlaywrightClient } from "../src/controllers/playwright.ts"
-import { cloudflareBrowser } from "../src/providers/cloudflare.ts"
-import { localBrowser } from "../src/providers/local.ts"
+import { cloudflareBrowser } from "../src/drivers/cloudflare.ts"
+import { localBrowser } from "../src/drivers/local.ts"
 import { hubBrowser } from "../src/vite.ts"
 
 describe("published Browser types", () => {

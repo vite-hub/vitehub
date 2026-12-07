@@ -194,7 +194,7 @@ describe("Browser Sessions", () => {
     try {
       const { close, provider } = fixture()
       close.mockRejectedValueOnce(new Error("temporary close failure"))
-      const browser = createBrowser({ driver: provider, policy: { handoffTtl: 10 } })
+      const browser = createBrowser({ driver: provider, policy: { handoffTtl: "10ms" } })
       const session = await browser.open()
       const ref = await session.handoff({ audience: "run-1", mode: "live" })
 
@@ -215,7 +215,7 @@ describe("Browser Sessions", () => {
 
   it.each(["policy", "handoff"] as const)("rejects handoff timer overflow from %s without transferring ownership", async (source) => {
     const { close, provider } = fixture()
-    const ttl = 2_147_483_648
+    const ttl = "2147483648ms"
     const browser = createBrowser({
       driver: provider,
       policy: source === "policy" ? { handoffTtl: ttl } : undefined,
@@ -233,13 +233,33 @@ describe("Browser Sessions", () => {
     await session.close()
   })
 
+  it("refuses a bare number for a handoff ttl or an idle timeout", async () => {
+    const { close, provider } = fixture()
+    const browser = createBrowser({ driver: provider })
+    await expect(browser.open({ idleTimeout: 60_000 as never })).rejects.toMatchObject({ code: "RUNTIME_DURATION_INVALID" })
+    await expect(createBrowser({ driver: provider, policy: { idleTimeout: 60_000 as never } }).open()).rejects.toMatchObject({ code: "RUNTIME_DURATION_INVALID" })
+    const session = await browser.open()
+    await expect(session.handoff({ audience: "run-1", mode: "live", ttl: 60_000 as never })).rejects.toMatchObject({ code: "RUNTIME_DURATION_INVALID" })
+    expect(session.inspect().state).toBe("released")
+    await session.close()
+    expect(close).toHaveBeenCalledOnce()
+  })
+
+  it("passes an idle timeout to the driver in milliseconds", async () => {
+    const { provider } = fixture()
+    const open = vi.spyOn(provider, "open")
+    const session = await createBrowser({ driver: provider, policy: { idleTimeout: "2m" } }).open()
+    expect(open).toHaveBeenCalledWith(expect.objectContaining({ idleTimeoutMs: 120_000 }))
+    await session.close()
+  })
+
   it("accepts the maximum supported handoff timer without expiring early", async () => {
     vi.useFakeTimers()
     try {
       const { close, provider } = fixture()
       const browser = createBrowser({ driver: provider })
       const session = await browser.open()
-      const ref = await session.handoff({ audience: "run-1", mode: "live", ttl: 2_147_483_647 })
+      const ref = await session.handoff({ audience: "run-1", mode: "live", ttl: "2147483647ms" })
 
       await vi.advanceTimersByTimeAsync(1)
       expect(close).not.toHaveBeenCalled()
@@ -254,7 +274,7 @@ describe("Browser Sessions", () => {
 
   it("transfers one exact live session through an opaque one-time reference", async () => {
     const { close, controller, provider } = fixture()
-    const browser = createBrowser({ driver: provider, policy: { handoffTtl: 5_000 } })
+    const browser = createBrowser({ driver: provider, policy: { handoffTtl: "5s" } })
     const prepared = await browser.open()
 
     const preparedControl = await prepared.attach(controller)

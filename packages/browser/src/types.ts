@@ -1,4 +1,5 @@
 import type {
+  Duration,
   MaybePromise,
   Result,
   TraceEvent,
@@ -111,6 +112,11 @@ export interface BrowserDriverOpenOptions {
   viewport?: BrowserViewport
 }
 
+export interface BrowserOpenOptions extends Omit<BrowserDriverOpenOptions, "idleTimeoutMs"> {
+  /** How long an idle session stays open, such as `"2m"`. Only Cloudflare Browser Run supports it. */
+  idleTimeout?: Duration
+}
+
 export interface BrowserDriverSession<TConnection = unknown> {
   close(): MaybePromise<void>
   connection: TConnection
@@ -169,7 +175,8 @@ export interface BrowserSessionRef {
 export interface BrowserHandoffOptions {
   audience: string
   mode: "live"
-  ttl?: number
+  /** How long the ref stays valid, such as `"30s"`. Default `"1m"`. */
+  ttl?: Duration
 }
 
 export interface BrowserClaimOptions {
@@ -188,12 +195,12 @@ export interface BrowserClient<TConnection = unknown> {
   /** What the driver can do, or `undefined` for a driver without capabilities. */
   readonly capabilities: BrowserCapabilities | undefined
   claim(ref: BrowserSessionRef, options: BrowserClaimOptions): Promise<BrowserSession<TConnection>>
-  open(options?: BrowserDriverOpenOptions): Promise<BrowserSession<TConnection>>
+  open(options?: BrowserOpenOptions): Promise<BrowserSession<TConnection>>
 }
 
 export interface BrowserPolicy {
-  handoffTtl?: number
-  idleTimeoutMs?: number
+  handoffTtl?: Duration
+  idleTimeout?: Duration
 }
 
 export interface CreateBrowserOptions<TConnection> {
@@ -209,7 +216,7 @@ export interface BrowserLocatorOptions {
 
 export interface BrowserLocatorWaitOptions {
   state?: "visible"
-  timeoutMs?: number
+  timeout?: Duration
 }
 
 export interface BrowserLocator {
@@ -221,7 +228,7 @@ export interface BrowserLocator {
 }
 
 export interface BrowserPageGotoOptions {
-  timeoutMs?: number
+  timeout?: Duration
 }
 
 export interface BrowserScreenshotOptions {
@@ -284,7 +291,7 @@ export interface BrowserPageSession {
 
 export interface BrowserDefinitionBrowser {
   content(input: BrowserActionInput, options?: BrowserContentOptions): Promise<string>
-  open(options?: BrowserDriverOpenOptions): Promise<BrowserPageSession>
+  open(options?: BrowserOpenOptions): Promise<BrowserPageSession>
 }
 
 export interface BrowserDefinitionContext {

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest"
 
 import { cloudflareBrowserTerminated } from "../src/internal/connections.ts"
-import { cloudflareBrowser } from "../src/providers/cloudflare.ts"
+import { cloudflareBrowser } from "../src/drivers/cloudflare.ts"
 
 const chromium = { require: ["liveHandoff"] } as const
 

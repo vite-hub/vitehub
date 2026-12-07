@@ -3,9 +3,9 @@ import { describe, expect, it, vi } from "vitest"
 
 import { cdpBrowserCapabilities, cloudflareBrowserCapabilities, localBrowserCapabilities } from "../src/capabilities.ts"
 import { createBrowser } from "../src/client.ts"
-import { cdpBrowser } from "../src/providers/cdp.ts"
-import { cloudflareBrowser } from "../src/providers/cloudflare.ts"
-import { localBrowser } from "../src/providers/local.ts"
+import { cdpBrowser } from "../src/drivers/cdp.ts"
+import { cloudflareBrowser } from "../src/drivers/cloudflare.ts"
+import { localBrowser } from "../src/drivers/local.ts"
 
 import type { BrowserDriver } from "../src/types.ts"
 
@@ -55,11 +55,11 @@ describe("Browser capabilities", () => {
       data: { driver: "cdp", operation: "liveHandoff", reason: expect.stringContaining("Browser Context") },
       status: 501,
     })
-    await expect(browser.open({ idleTimeoutMs: 60_000 })).rejects.toMatchObject({
+    await expect(browser.open({ idleTimeout: "1m" })).rejects.toMatchObject({
       code: "BROWSER_OPERATION_UNSUPPORTED",
       data: { driver: "cdp", operation: "idleTimeout" },
     })
-    await expect(createBrowser({ driver, policy: { idleTimeoutMs: 60_000 } }).open()).rejects.toMatchObject({ code: "BROWSER_OPERATION_UNSUPPORTED" })
+    await expect(createBrowser({ driver, policy: { idleTimeout: "1m" } }).open()).rejects.toMatchObject({ code: "BROWSER_OPERATION_UNSUPPORTED" })
     expect(open).not.toHaveBeenCalled()
   })
 })

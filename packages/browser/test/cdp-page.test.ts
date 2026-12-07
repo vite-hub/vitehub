@@ -174,7 +174,7 @@ describe("CDP page", () => {
     })
     const { page } = await attachCDPPage(fake.client)
 
-    await expect(page.goto("https://example.com", { timeoutMs: 1 })).rejects.toMatchObject({
+    await expect(page.goto("https://example.com", { timeout: "1ms" })).rejects.toMatchObject({
       code: "BROWSER_PROVIDER_ERROR",
     })
     await expect(page.locator("main").count()).rejects.toMatchObject({
@@ -214,7 +214,7 @@ describe("CDP page", () => {
       })
       const { page } = await attachCDPPage(fake.client)
 
-      const wait = page.locator("main").waitFor({ timeoutMs: 10 })
+      const wait = page.locator("main").waitFor({ timeout: "10ms" })
       const result = expect(wait).rejects.toMatchObject({ code: "BROWSER_PROVIDER_ERROR" })
       await vi.advanceTimersByTimeAsync(10)
       await result
@@ -318,7 +318,7 @@ describe("CDP page", () => {
       const fake = fakeClient()
       const { page } = await attachCDPPage(fake.client)
 
-      const navigation = page.goto("https://example.com/slow", { timeoutMs: 60_000 })
+      const navigation = page.goto("https://example.com/slow", { timeout: "1m" })
       await vi.waitFor(() => expect(fake.send).toHaveBeenCalledWith(
         "Page.navigate",
         { url: "https://example.com/slow" },
@@ -599,7 +599,7 @@ describe("CDP page", () => {
     })
     const { page } = await attachCDPPage(fake.client)
 
-    await expect(page.locator("button").waitFor({ timeoutMs: 1 })).rejects.toMatchObject({
+    await expect(page.locator("button").waitFor({ timeout: "1ms" })).rejects.toMatchObject({
       code: "BROWSER_PROVIDER_ERROR",
     })
   })

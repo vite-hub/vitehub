@@ -53,7 +53,7 @@ A session that needs Chromium, such as `browser.open({ require: ['liveHandoff'] 
 
 ## Low-level clients
 
-`createBrowser()` takes a driver that you choose: `cloudflareBrowser()`, `localBrowser()`, or `cdpBrowser({ url })` from `vite-hub/browser/providers/cdp`. Use it when your code owns the session and its cleanup.
+`createBrowser()` takes a driver that you choose: `cloudflareBrowser()`, `localBrowser()`, or `cdpBrowser({ url })` from `vite-hub/browser/drivers/cdp`. Use it when your code owns the session and its cleanup.
 
 ## Builds without Browser
 

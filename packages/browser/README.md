@@ -20,7 +20,7 @@ The package requires Node.js 24.15 or newer.
 
 Use `vite-hub` with `@vite-hub/browser` for normal application code. `vite-hub` declares `@vite-hub/browser` as an optional peer dependency and keeps the Browser integration with the rest of the ViteHub deployment.
 
-Install `@vite-hub/browser` directly in a library, or when you need explicit providers and controllers. Choose one import family for application code so its package dependency stays clear.
+Install `@vite-hub/browser` directly in a library, or when you need explicit drivers and controllers. Choose one import family for application code so its package dependency stays clear.
 
 ## Choose the driver
 
@@ -133,7 +133,7 @@ export default defineBrowser({
 })
 ```
 
-`viewport` and `userAgent` next to `handler` apply to each page that `browser.open()` opens. The page also has `screenshot()`, `evaluate()`, `addInitScript()`, `addStyle()`, and `setCookies()`. Browser Run opens a Kitesurf session by default. Pass `browser.open({ require: ["scale"] })` for screenshot scale other than `1`, and `require: ["fullChromium"]` for JPEG or WebP quality `0` or pages with heavy scripts. A viewport larger than 2560 × 1440 pixels or an `idleTimeoutMs` also opens a Chromium session.
+`viewport` and `userAgent` next to `handler` apply to each page that `browser.open()` opens. The page also has `screenshot()`, `evaluate()`, `addInitScript()`, `addStyle()`, and `setCookies()`. Browser Run opens a Kitesurf session by default. Pass `browser.open({ require: ["scale"] })` for screenshot scale other than `1`, and `require: ["fullChromium"]` for JPEG or WebP quality `0` or pages with heavy scripts. A viewport larger than 2560 × 1440 pixels or an `idleTimeout` also opens a Chromium session.
 
 `extensions: { paths, required }` next to `handler` loads unpacked extensions in local Chromium or Chrome for Testing. Do not use commas in extension paths. If the driver cannot confirm that all requested extensions loaded, `browser.open()` fails with `BROWSER_EXTENSIONS_UNSUPPORTED`. With `required: false`, the local driver can open without them, and `session.inspect().features.extensions` is `false`. A build for an unsupported host warns when it finds `extensions` directly in the Definition object.
 
@@ -158,7 +158,7 @@ pnpm add @vite-hub/browser playwright-core
 ```ts
 import { createBrowser } from "@vite-hub/browser"
 import { playwright } from "@vite-hub/browser/controllers/playwright"
-import { localBrowser } from "@vite-hub/browser/providers/local"
+import { localBrowser } from "@vite-hub/browser/drivers/local"
 
 const browser = createBrowser({
   driver: localBrowser({ executablePath: "/usr/bin/chromium" }),
@@ -179,7 +179,7 @@ try {
 }
 ```
 
-Set `executablePath` to an installed Chromium-compatible browser, or remove it to find one as Browser Definitions do. The path above is a Linux example. `sandbox: false` runs Chromium without its sandbox. Use `cdpBrowser({ url })` from `@vite-hub/browser/providers/cdp` for a remote Chromium. `playwright-core` supplies the controller but does not download a browser. The local provider rejects `idleTimeoutMs`, from `open()` or `policy`, because nothing closes an idle local Chromium. Close the session yourself.
+Set `executablePath` to an installed Chromium-compatible browser, or remove it to find one as Browser Definitions do. The path above is a Linux example. `sandbox: false` runs Chromium without its sandbox. Use `cdpBrowser({ url })` from `@vite-hub/browser/drivers/cdp` for a remote Chromium. `playwright-core` supplies the controller but does not download a browser. The local driver refuses `idleTimeout`, from `open()` or `policy`, with `BROWSER_OPERATION_UNSUPPORTED`, because nothing closes an idle local Chromium. Close the session yourself.
 
 If reading the controller client or attachment tracing fails, ViteHub releases the attached controller before rejecting `session.attach()`. If that release also fails, the session keeps controller ownership and rejects another attachment or handoff. Call `session.close()` to retry failed rollback cleanup before terminating the provider session. Closure waits for pending controller rollback cleanup before terminating the provider; if it fails again, closure rejects and can be retried. Detach tracing does not delay provider termination after controller cleanup succeeds.
 
@@ -189,7 +189,7 @@ Use this adapter only when the process is allowed to start Chromium and isolate 
 
 Low-level Cloudflare sessions can also transfer an exact provider session through an audience-bound live handoff reference. Open the session with `require: ["liveHandoff"]`. The receiver must claim the reference through the same `createBrowser()` client that created the session; references do not cross clients or processes. A handed-off session is not closed for the original caller. Treat the reference as a short-lived credential and close the claimed session when its work finishes.
 
-Handoff references expire after 60 seconds by default. Set `policy.handoffTtl` or pass `ttl` to `session.handoff()` to change this duration. The value must be greater than zero and no greater than 2,147,483,647 milliseconds, the runtime timer limit.
+Handoff references expire after 60 seconds by default. Set `policy.handoffTtl` or pass `ttl` to `session.handoff()` to change this duration, as a string such as `"30s"`. The value must be greater than zero and no greater than 2,147,483,647 milliseconds, about 24 days, the runtime timer limit. A bare number fails with `RUNTIME_DURATION_INVALID`.
 
 ## Production checks
 

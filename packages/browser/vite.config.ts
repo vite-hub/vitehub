@@ -22,9 +22,9 @@ export default defineConfig({
       "src/internal/runtime/unconfigured.ts",
       "src/controllers/cdp.ts",
       "src/controllers/playwright.ts",
-      "src/providers/cdp.ts",
-      "src/providers/cloudflare.ts",
-      "src/providers/local.ts",
+      "src/drivers/cdp.ts",
+      "src/drivers/cloudflare.ts",
+      "src/drivers/local.ts",
       "src/vite.ts",
     ],
     exports: {

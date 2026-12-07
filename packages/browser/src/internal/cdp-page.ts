@@ -1,4 +1,5 @@
-import { getViteHubErrorShape } from "@vite-hub/runtime"
+import { getViteHubErrorShape, parseDuration } from "@vite-hub/runtime"
+import type { Duration } from "@vite-hub/runtime"
 import { isNativeError } from "@vite-hub/runtime/internal/runtime-type"
 
 import { browserErrorDiagnostics } from "../error-diagnostics.ts"
@@ -129,6 +130,10 @@ const pageSizeExpression = `(() => {
   }
 })()`
 
+function timeoutOf(options: { timeout?: Duration }): number {
+  return options.timeout === undefined ? DEFAULT_TIMEOUT_MS : parseDuration(options.timeout, "timeout")
+}
+
 function decodeBase64(data: string): Uint8Array<ArrayBuffer> {
   const binary = atob(data)
   const bytes = new Uint8Array(binary.length)
@@ -197,7 +202,7 @@ class CDPBrowserLocator implements BrowserLocator {
   }
 
   async waitFor(options: BrowserLocatorWaitOptions = {}): Promise<void> {
-    const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
+    const timeoutMs = timeoutOf(options)
     const deadline = Date.now() + timeoutMs
     const operation = `wait for Browser locator ${JSON.stringify(this.locator.selector)}`
     do {
@@ -593,7 +598,7 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
       })
       pageQueue = barrier.catch(() => {})
       await withBrowserTimeout(barrier, () => browserProviderError("cdp", operation), {
-        timeoutMs: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+        timeoutMs: timeoutOf(options),
         onTimeout: (error) => {
           expired = true
           controller.abort(error)

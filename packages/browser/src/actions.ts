@@ -160,7 +160,7 @@ async function readPageContent(input: Record<string, unknown>): Promise<string> 
     const control = await withBrowserTimeout(session.attach(cdp()), () => browserProviderError("cdp", "attach the browser controller"))
     try {
       const { page } = await attachCDPPage(control.client)
-      await page.goto(url, { timeoutMs })
+      await page.goto(url, { timeout: `${timeoutMs}ms` })
       return await page.content()
     }
     finally {

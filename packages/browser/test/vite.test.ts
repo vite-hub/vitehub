@@ -503,7 +503,7 @@ describe("hubBrowser", () => {
     expect(output).toContain("code-image")
     expect(output).toContain("CODE_BROWSER")
     expect(output).toContain("Target.getTargets")
-    expect(output).not.toContain("@vite-hub/browser/providers/cloudflare")
+    expect(output).not.toContain("@vite-hub/browser/drivers/cloudflare")
     expect(output).not.toContain("playwright-core")
   })
 
