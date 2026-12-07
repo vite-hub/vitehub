@@ -1260,7 +1260,7 @@ describe("Vite schedule integration", () => {
         registry: { cleanup: async () => ({ default: defineSchedule({ cron, run: handler }) }) },
         triggerCrons: { cleanup: expectedTrigger },
       })
-      expect(handler).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: `run_cleanup_${scheduledAt.toISOString()}`, scheduledAt }))
+      expect(handler).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: `srun_static_cleanup_${scheduledAt.toISOString()}`, scheduledAt }))
     })
 
     async function createHourlyCleanup(prefix: string) {

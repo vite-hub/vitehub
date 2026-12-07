@@ -113,6 +113,19 @@ describe("Process Runtime on more than one process", () => {
     expect((await leases.get("app-b:schedule/schedule/srun_static_daily_2026-11-09T08:00:00.000Z/done"))[1]).not.toBeNull()
   })
 
+  it("gives the run the same ID as its stored record and its lease", async () => {
+    const leases = createMemoryLeaseStore()
+    const scheduleRunStore = createMemoryScheduleRunStore()
+    const ids: string[] = []
+    const registry = { tick: async () => defineSchedule({ cron: "* * * * *", run: ({ id }) => { ids.push(id) } }) }
+    await install(await startProcess(), { leases, now: () => minute("2026-11-09T08:00:10.000Z"), registry, scheduleRunStore })
+    await vi.waitFor(async () => expect((await scheduleRunStore.listRuns({ scheduleId: "tick" }))[0]?.status).toBe("completed"))
+    const [stored] = await scheduleRunStore.listRuns({ scheduleId: "tick" })
+    expect(ids).toEqual([stored!.id])
+    expect(await scheduleRunStore.getRun(ids[0]!)).toMatchObject({ id: ids[0], scheduleId: "tick" })
+    expect((await leases.get(`vitehub:schedule/schedule/${ids[0]}/done`))[1]).not.toBeNull()
+  })
+
   it.each([1, 2])("retries a Static Schedule after a lease outage within its catch-up window (minutes late: %s)", async (minutesLate) => {
     const leases = createMemoryLeaseStore()
     const acquire = leases.acquire.bind(leases)

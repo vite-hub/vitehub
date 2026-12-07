@@ -11,6 +11,7 @@ import { runInRunScopes } from "@vite-hub/runtime/internal/run-scope"
 import { isScheduleDate, validateScheduledAt } from "./date.ts"
 import { cronWithWeekdayNames, isScheduleDue, latestCronMinute } from "./due.ts"
 import { isLoggedScheduleError, logScheduleRun, rememberLoggedScheduleError } from "./log.ts"
+import { toRunId } from "./run-id.ts"
 import { startedSchedulesTickName } from "./started-name.ts"
 
 export { cronWithWeekdayNames }
@@ -179,7 +180,7 @@ export function createStaticScheduleRun(
   const scheduledAt = validateScheduledAt(options.scheduledAt)
   return {
     attempt: 1,
-    id: `run_${options.name}_${scheduledAt.toISOString()}`,
+    id: toRunId("static", options.name, scheduledAt),
     payload: undefined,
     scheduledAt,
     signal: options.signal,

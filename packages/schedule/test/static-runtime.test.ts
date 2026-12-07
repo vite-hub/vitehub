@@ -127,7 +127,7 @@ describe("Static Schedule runtime", () => {
       { registry, timeZoneCrons: { brief: "0 6,7 * * *" } },
     )
     for (const time of ["2026-07-15T06:00:00Z", "2026-07-15T07:00:00Z", "2026-01-15T06:00:00Z", "2026-01-15T07:00:00Z"]) await wake(time)
-    expect(runs).toEqual(["run_brief_2026-07-15T06:00:00.000Z", "run_brief_2026-01-15T07:00:00.000Z"])
+    expect(runs).toEqual(["srun_static_brief_2026-07-15T06:00:00.000Z", "srun_static_brief_2026-01-15T07:00:00.000Z"])
   })
 
   it("runs a cron override in UTC, without the time zone check", async () => {
@@ -148,7 +148,7 @@ describe("Static Schedule runtime", () => {
     for (const now of ["2026-06-12T04:00:02Z", "2026-06-12T04:03:40Z"]) {
       await executeStaticSchedule({ cron: definition.cron, definition, name: "report", scheduledAt: scheduledWakeTime(definition.cron, new Date(now)) })
     }
-    expect(keys).toEqual(["run_report_2026-06-12T04:00:00.000Z", "run_report_2026-06-12T04:00:00.000Z"])
+    expect(keys).toEqual(["srun_static_report_2026-06-12T04:00:00.000Z", "srun_static_report_2026-06-12T04:00:00.000Z"])
   })
 
   it("estimates timestamp-free deliveries from the latest host match across cron boundaries", async () => {
@@ -157,7 +157,7 @@ describe("Static Schedule runtime", () => {
     for (const now of ["2026-06-12T12:00:59Z", "2026-06-12T12:01:00Z"]) {
       await executeStaticSchedule({ cron: definition.cron, definition, name: "report", scheduledAt: scheduledWakeTime(definition.cron, new Date(now)) })
     }
-    expect(keys).toEqual(["run_report_2026-06-12T12:00:00.000Z", "run_report_2026-06-12T12:01:00.000Z"])
+    expect(keys).toEqual(["srun_static_report_2026-06-12T12:00:00.000Z", "srun_static_report_2026-06-12T12:01:00.000Z"])
   })
 
   it("matches a Cloudflare trigger with weekday names to the standard cron of a Schedule", async () => {
@@ -195,7 +195,7 @@ describe("Static Schedule runtime", () => {
 
     await expect(executeCloudflareStaticSchedules({ cron }, options)).resolves.toEqual([])
     await executeCloudflareStaticSchedules({ cron: trigger }, options)
-    expect(handler).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: expect.stringMatching(/^run_report_/) }))
+    expect(handler).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: expect.stringMatching(/^srun_static_report_/) }))
   })
 
   it("matches equivalent cron whitespace from provider events", async () => {

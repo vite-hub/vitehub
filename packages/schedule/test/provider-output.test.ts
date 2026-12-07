@@ -427,7 +427,7 @@ describe("schedule provider output", () => {
       expect(listener).toHaveBeenCalledExactlyOnceWith({
         event: "schedule.failed",
         schedule: "cleanup",
-        runId: "run_cleanup_2026-11-18T00:00:00.000Z",
+        runId: "srun_static_cleanup_2026-11-18T00:00:00.000Z",
         error: { message: "Cleanup failed" },
         failedAt: expect.any(String),
       })
@@ -1265,7 +1265,7 @@ describe("schedule provider output", () => {
     for (const scheduledTime of ["2026-07-15T06:00:00Z", "2026-07-15T07:00:00Z"]) {
       await cloudflareHandler.scheduled({ cron: "0 6,7 * * *", scheduledTime: Date.parse(scheduledTime) }, {}, { waitUntil: vi.fn() })
     }
-    expect(runs()).toEqual(["run_cleanup_2026-07-15T06:00:00.000Z"])
+    expect(runs()).toEqual(["srun_static_cleanup_2026-07-15T06:00:00.000Z"])
 
     const netlifyModule = await import(pathToFileURL(join(createDefaultNetlifyOutputRoot(rootDir), "functions", "vitehub-schedule-cleanup.mjs")).href)
     expect(netlifyModule.config.schedule).toBe("0 6,7 * * *")
@@ -1279,7 +1279,7 @@ describe("schedule provider output", () => {
     finally {
       vi.useRealTimers()
     }
-    expect(runs()).toEqual(["run_cleanup_2026-07-15T06:00:00.000Z", "run_cleanup_2026-01-15T07:00:00.000Z"])
+    expect(runs()).toEqual(["srun_static_cleanup_2026-07-15T06:00:00.000Z", "srun_static_cleanup_2026-01-15T07:00:00.000Z"])
   })
 
   it("reads timeZone from the source and lets a cron override run in UTC", async () => {

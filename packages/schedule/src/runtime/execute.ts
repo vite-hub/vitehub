@@ -8,6 +8,7 @@ import { runInRunScopes } from "@vite-hub/runtime/internal/run-scope"
 import { createScheduleError } from "../errors.ts"
 import { parseScheduledAt, validateScheduledAt } from "./date.ts"
 import { logScheduleRun } from "./log.ts"
+import { normalizeRunSource, toRunId } from "./run-id.ts"
 import { markLoggedScheduleError, normalizeScheduleRuntimeError } from "./static.ts"
 import { getScheduleRunStore } from "./state.ts"
 import { runWithScheduleWaitUntil } from "./wait-until.ts"
@@ -52,14 +53,7 @@ export interface RunScheduleOptions<TPayload = unknown> {
   payload?: TPayload
 }
 
-function normalizeRunSource(source: ExecuteScheduleOptions["source"]): NonNullable<ExecuteScheduleOptions["source"]> {
-  return source ?? "direct"
-}
-
-/** Returns the Schedule Run id for one scheduled occurrence, with an optional unique suffix. */
-export function toRunId(source: ExecuteScheduleOptions["source"], scheduleId: string, scheduledAt: Date, runIdSuffix?: string): string {
-  return `srun_${normalizeRunSource(source)}_${encodeURIComponent(scheduleId)}_${scheduledAt.toISOString()}${runIdSuffix ? `_${runIdSuffix}` : ""}`
-}
+export { normalizeRunSource, toRunId } from "./run-id.ts"
 
 export { isScheduleDate, validateScheduledAt } from "./date.ts"
 
