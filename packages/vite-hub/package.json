@@ -457,6 +457,21 @@
       "import": "./dist/database.js",
       "default": "./dist/database.js"
     },
+    "./database/cloudflare": {
+      "types": "./dist/database/cloudflare.d.ts",
+      "import": "./dist/database/cloudflare.js",
+      "default": "./dist/database/cloudflare.js"
+    },
+    "./database/postgres": {
+      "types": "./dist/database/postgres.d.ts",
+      "import": "./dist/database/postgres.js",
+      "default": "./dist/database/postgres.js"
+    },
+    "./database/schedule-storage": {
+      "types": "./dist/database/schedule-storage.d.ts",
+      "import": "./dist/database/schedule-storage.js",
+      "default": "./dist/database/schedule-storage.js"
+    },
     "./device": {
       "types": "./dist/device.d.ts",
       "import": "./dist/device.js",

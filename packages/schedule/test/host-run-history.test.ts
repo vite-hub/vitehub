@@ -12,7 +12,7 @@ type InternalOptions = NonNullable<Parameters<typeof createScheduleNitroConfig>[
 }
 
 const roots: string[] = []
-const runDatabase = { from: "@vite-hub/database", name: "default" }
+const runDatabase = { from: "@vite-hub/database/schedule-storage", name: "default" }
 
 afterEach(async () => {
   await Promise.all(roots.splice(0).map(root => rm(root, { force: true, recursive: true })))

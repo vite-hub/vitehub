@@ -46,7 +46,7 @@ describe("database driver on a D1 binding", () => {
   })
 
   it("runs increment, getAndDelete, deleteIfEquals, and lock", async () => {
-    const counts = await Promise.all([kv.increment("hits", 60), kv.increment("hits", 60)])
+    const counts = await Promise.all([kv.increment("hits", { ttl: "1m" }), kv.increment("hits", { ttl: "1m" })])
     expect(counts.map(([, count]) => count).sort()).toEqual([1, 2])
     await kv.set("ticket", "t-1")
     expect(await kv.getAndDelete("ticket")).toEqual([undefined, "t-1"])
@@ -54,12 +54,12 @@ describe("database driver on a D1 binding", () => {
     await kv.set("owner", "a")
     expect(await kv.deleteIfEquals("owner", "b")).toEqual([undefined, false])
     expect(await kv.deleteIfEquals("owner", "a")).toEqual([undefined, true])
-    expect(await kv.lock("jobs:report", { ttl: 60 }).run(() => "done")).toEqual([undefined, { acquired: true, value: "done" }])
+    expect(await kv.lock("jobs:report", { ttl: "60s" }).run(() => "done")).toEqual([undefined, { acquired: true, value: "done" }])
   })
 
   it("reads and writes more keys than D1 binds in one statement", async () => {
     const entries = Array.from({ length: 250 }, (_, index) => ({ key: `k${index}`, value: index }))
-    expect((await kv.setMany(entries.slice(0, 120), { ttl: 60 }))[0]).toBeUndefined()
+    expect((await kv.setMany(entries.slice(0, 120), { ttl: "60s" }))[0]).toBeUndefined()
     expect((await kv.setMany(entries.slice(120)))[0]).toBeUndefined()
     expect(await kv.getMany(entries.map(entry => entry.key))).toEqual([undefined, entries.map(entry => entry.value)])
   })

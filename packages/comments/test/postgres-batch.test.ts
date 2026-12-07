@@ -1,0 +1,73 @@
+import { PGlite } from "@electric-sql/pglite"
+import { sql } from "drizzle-orm"
+import { drizzle } from "drizzle-orm/pglite"
+import { afterAll, beforeAll, describe, expect, it } from "vitest"
+
+import { runPostgresBatch } from "../../database/src/runtime/postgres-batch.ts"
+import { defineComments, defineCommentSubject } from "../src/index.ts"
+import { installComments } from "../src/install.ts"
+import { commentsPostgresSchema } from "../src/operations-core/database/postgres.ts"
+import { commentsTables } from "../src/tables.ts"
+import { ada } from "./harness.ts"
+
+import type { BatchItem } from "drizzle-orm/batch"
+import type { CommentsDatabase, CommentsTables } from "../src/operations-core/store.ts"
+
+const tables = {
+  commentCounters: commentsPostgresSchema.vitehubCommentCounters,
+  commentMessages: commentsPostgresSchema.vitehubCommentMessages,
+  commentThreads: commentsPostgresSchema.vitehubCommentThreads,
+} as unknown as CommentsTables
+
+const migration = commentsTables
+  .filter(statement => !statement.includes("forge"))
+  .map(statement => statement.replaceAll("`", "\"").replaceAll(" integer", " bigint"))
+
+const client = new PGlite()
+const pglite = drizzle({ client })
+
+function withBatch(failAt?: number): CommentsDatabase {
+  const batch = async (queries: readonly BatchItem<"pg">[]) => {
+    const group = failAt === undefined ? queries : [...queries.slice(0, failAt), pglite.execute(sql`select 1 / 0`), ...queries.slice(failAt)]
+    return await runPostgresBatch(pglite, group)
+  }
+  return new Proxy(pglite, {
+    get: (target, property) => property === "batch" ? batch : Reflect.get(target, property),
+  }) as unknown as CommentsDatabase
+}
+
+async function count(table: string) {
+  const result = await client.query<{ total: number }>(`select count(*)::int as total from ${table}`)
+  return result.rows[0]!.total
+}
+
+function open(database: CommentsDatabase) {
+  const comments = defineComments({ subjects: [defineCommentSubject({ kind: "doc", scope: () => "doc:one" })] })
+  installComments(comments, { database, dialect: "postgresql", tables })
+  return comments
+}
+
+describe("comments on the Postgres db.batch()", () => {
+  beforeAll(async () => {
+    for (const statement of migration) await client.exec(statement)
+  })
+  afterAll(async () => {
+    await client.close()
+  })
+
+  it("keeps the thread and its first message together when a statement in the batch fails", async () => {
+    await expect(open(withBatch(1)).create({ subject: { kind: "doc", id: "a" }, body: "first", author: ada })).rejects.toThrow()
+    expect(await count("vitehub_comment_threads")).toBe(0)
+    expect(await count("vitehub_comment_messages")).toBe(0)
+    const counter = await client.query<{ next: number }>("select next from vitehub_comment_counters where scope = 'doc:one'")
+    expect(counter.rows.map(row => Number(row.next))).toEqual([1])
+  })
+
+  it("writes the counter, the thread and the message in one batch when no statement fails", async () => {
+    const [error, thread] = await open(withBatch()).create({ subject: { kind: "doc", id: "a" }, body: "first", author: ada })
+    expect(error).toBeUndefined()
+    expect(thread?.n).toBe(1)
+    expect(await count("vitehub_comment_threads")).toBe(1)
+    expect(await count("vitehub_comment_messages")).toBe(1)
+  })
+})

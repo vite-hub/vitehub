@@ -117,7 +117,7 @@ describe("kv operations", () => {
     try {
       expect(await run({ key: "binary", operation: "get" })).toEqual({
         status: 200,
-        body: { found: true, key: "binary", store: "default", type: "bytes", encoding: "base64", expiry: "unknown", value: Buffer.from(value).toString("base64") },
+        body: { found: true, key: "binary", store: "default", type: "bytes", encoding: "base64", value: Buffer.from(value).toString("base64") },
       })
     }
     finally { get.mockRestore() }
@@ -151,7 +151,7 @@ describe("kv operations", () => {
     const set = vi.spyOn(kv, "set").mockResolvedValue([undefined, undefined])
     try {
       const response = await handle({ key: "fractional", operation: "set", ttl: 60.5, value: "x" }, [{ driver: "cloudflare", name: "default" }])
-      expect(set).toHaveBeenCalledWith("fractional", "x", { ttl: 61 })
+      expect(set).toHaveBeenCalledWith("fractional", "x", { ttl: "61s" })
       expect(await response.json()).toMatchObject({ ttl: 61, notice: expect.stringContaining("61 seconds") })
     }
     finally { set.mockRestore() }
@@ -177,7 +177,7 @@ describe("kv operations", () => {
       ttl: 30,
       type: "string",
     })
-    expect((await run({ key: "settings", operation: "get" })).body).toEqual({ expiry: "unknown", found: true, key: "settings", store: "default", type: "string", value: "light" })
+    expect((await run({ key: "settings", operation: "get" })).body).toEqual({ expiresAt: expect.any(String), found: true, key: "settings", store: "default", type: "string", value: "light" })
     expect((await run({ key: "settings", operation: "has" })).body).toEqual({ exists: true, key: "settings", store: "default" })
 
     await run({ key: "users:1", operation: "set", value: "Ada" })
@@ -231,7 +231,7 @@ describe("kv operations", () => {
     const set = vi.spyOn(kv, "set").mockResolvedValue([undefined, undefined])
     try {
       const response = await handle({ key: "rounded", operation: "set", ttl: 1.5, value: "x" }, [{ driver: "upstash", name: "default" }])
-      expect(set).toHaveBeenCalledWith("rounded", "x", { ttl: 2 })
+      expect(set).toHaveBeenCalledWith("rounded", "x", { ttl: "2s" })
       expect(await response.json()).toMatchObject({ ttl: 2, notice: expect.stringContaining("2 seconds") })
     }
     finally { set.mockRestore() }
@@ -248,14 +248,13 @@ describe("kv operations", () => {
     expect((await kv.get("vitehub:state"))[1]).toBe("x")
   })
 
-  it("says that a key can expire, since no driver reports the time left", async () => {
+  it("reports when a key expires, or null when it does not", async () => {
     await run({ key: "ephemeral", operation: "set", value: "x" })
-    expect((await run({ key: "ephemeral", operation: "get" })).body).toMatchObject({ expiry: "unknown" })
-    for (const driver of ["cloudflare", "upstash", "deno-kv"] as const) {
-      const response = await handle({ key: "ephemeral", operation: "get" }, [{ driver, name: "default" }])
-      expect(await response.json()).toMatchObject({ expiry: "unknown", found: true })
-    }
-    expect((await run({ key: "absent", operation: "get" })).body).not.toHaveProperty("expiry")
+    expect((await run({ key: "ephemeral", operation: "get" })).body).toMatchObject({ expiresAt: null, found: true })
+    await run({ key: "timed", operation: "set", ttl: 3600, value: "x" })
+    const body = (await run({ key: "timed", operation: "get" })).body
+    expect(Date.parse(String(body.expiresAt)) - Date.now()).toBeGreaterThan(3_500_000)
+    expect((await run({ key: "absent", operation: "get" })).body).not.toHaveProperty("expiresAt")
   })
 
   it("clamps Cloudflare TTL before calling storage", async () => {
@@ -263,7 +262,7 @@ describe("kv operations", () => {
     try {
       const response = await handle({ key: "clamped", operation: "set", ttl: 1.5, value: "x" }, [{ driver: "cloudflare", name: "default" }])
       expect(response.status).toBe(200)
-      expect(set).toHaveBeenCalledWith("clamped", "x", { ttl: 60 })
+      expect(set).toHaveBeenCalledWith("clamped", "x", { ttl: "60s" })
       expect(await response.json()).toMatchObject({ ttl: 60, notice: expect.stringContaining("60 seconds") })
     }
     finally {

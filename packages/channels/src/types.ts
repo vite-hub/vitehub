@@ -105,11 +105,11 @@ export type ChannelSendOutcome = [error: ChannelSendError, data: undefined] | [e
  */
 export interface ChannelStore {
   /**
-   * Runs `fn` once for `key` and stores its JSON result for `ttl` seconds. A repeat gets the stored result. A repeat
+   * Runs `fn` once for `key` and stores its JSON result for `ttl`. A repeat gets the stored result. A repeat
    * while `fn` runs gets an error. When `fn` throws, the key is free again. `withIdempotency()` of
    * `vite-hub/database` has this contract.
    */
-  withIdempotency: <T>(key: string, fn: () => Promise<T>, options: { ttl: number }) => Promise<Result<T>>
+  withIdempotency: <T>(key: string, fn: () => Promise<T>, options: { ttl: Duration }) => Promise<Result<T>>
   /** The leases that space sends, such as `useLeases()` from `vite-hub/database`. Defaults to memory. */
   useLeases?: () => LeaseStore
 }

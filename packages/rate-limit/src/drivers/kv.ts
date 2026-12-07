@@ -1,6 +1,6 @@
 import { toResultError } from "@vite-hub/runtime"
 
-import type { Result } from "@vite-hub/runtime"
+import type { Duration, Result } from "@vite-hub/runtime"
 import type { RateLimitDriver, RateLimitDriverInput } from "../types.ts"
 import { rateLimitErrorDiagnostics } from "../error-diagnostics.ts"
 
@@ -13,7 +13,7 @@ type KVOperationResult<T> = Result<T>
 export interface RateLimitKVStorage {
   delete?: (key: string) => Promise<KVOperationResult<void>>
   get: (key: string) => Promise<KVOperationResult<unknown>>
-  increment: (key: string, ttl: number) => Promise<KVOperationResult<number>>
+  increment: (key: string, options: { ttl: Duration }) => Promise<KVOperationResult<number>>
 }
 
 export interface KVRateLimitDriverOptions {
@@ -117,12 +117,12 @@ export function kvRateLimitDriver(options: KVRateLimitDriverOptions): KVRateLimi
       const window = fixedWindow(input, timestamp, prefix)
       const [keyError, counter] = await counterKeyAndCredits(window)
       if (keyError) return [keyError, undefined]
-      const [error, count] = await withKVDeadline(storage.increment(counter.key, input.windowMs / 1_000))
+      const [error, count] = await withKVDeadline(storage.increment(counter.key, { ttl: `${input.windowMs}ms` }))
       if (error) return [error, undefined]
       const used = Math.max(0, count - counter.refunds)
       const admitted = Math.max(0, used - counter.rejected)
       if (admitted > input.limit) {
-        await withKVDeadline(storage.increment(`${counter.key}:rejected`, input.windowMs / 1_000))
+        await withKVDeadline(storage.increment(`${counter.key}:rejected`, { ttl: `${input.windowMs}ms` }))
         return [undefined, {
           allowed: false,
           remaining: 0,
@@ -149,12 +149,12 @@ export function kvRateLimitDriver(options: KVRateLimitDriverOptions): KVRateLimi
       return [undefined, { resetAt: count ? window.resetAt : undefined, used }]
     },
     async refund(input) {
-      const [error] = await withKVDeadline(storage.increment(`${input.token}:refunds`, input.windowMs / 1_000))
+      const [error] = await withKVDeadline(storage.increment(`${input.token}:refunds`, { ttl: `${input.windowMs}ms` }))
       return error ? [error, undefined] : [undefined, undefined]
     },
     async reset(input) {
       const window = fixedWindow(input, now(), prefix)
-      const [error] = await withKVDeadline(storage.increment(`${window.key}:generation`, input.windowMs / 1_000))
+      const [error] = await withKVDeadline(storage.increment(`${window.key}:generation`, { ttl: `${input.windowMs}ms` }))
       return error ? [error, undefined] : [undefined, undefined]
     },
   }

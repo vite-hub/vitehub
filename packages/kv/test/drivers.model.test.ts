@@ -13,6 +13,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 import { hostileJson, hostileKey, hostilePath, propertyRuns } from "../../internal/test-utils/property.ts"
 import { kvInvalidKeyError, listKVKeys } from "../src/errors.ts"
 import { createHostedKVStorage } from "../src/runtime/hosted-storage.ts"
+import { cloudflareCapabilities, fsLiteCapabilities } from "../src/capabilities.ts"
 import { createKVLock } from "../src/runtime/lock.ts"
 
 import type { Client } from "@libsql/client"
@@ -222,9 +223,9 @@ function checkTraversal(traversal: Traversal): void {
   }
 }
 
-async function acquireLock(storage: RuntimeStorage, ttl: number) {
+async function acquireLock(storage: RuntimeStorage, ttl: number, capabilities = fsLiteCapabilities) {
   const started = performance.now()
-  const [error, acquisition] = await createKVLock("default", async () => storage, lockKey, { ttl }).acquire()
+  const [error, acquisition] = await createKVLock("default", () => capabilities, async () => storage, lockKey, { ttl: `${ttl}s` }).acquire()
   return { acquisition, error, slow: performance.now() - started >= ttl * 1000 }
 }
 
@@ -357,9 +358,9 @@ async function play(target: Target, commands: Command[]): Promise<void> {
           break
         }
         case "acquire": {
-          const { acquisition, error, slow } = await acquireLock(storage, step.ttl)
+          const { acquisition, error, slow } = await acquireLock(storage, step.ttl, target.atomic ? fsLiteCapabilities : cloudflareCapabilities)
           if (!target.atomic) {
-            expect(error?.code).toBe("KV_UNSUPPORTED_OPERATION")
+            expect(error?.code).toBe("KV_OPERATION_UNSUPPORTED")
             break
           }
           expect(error).toBeUndefined()
