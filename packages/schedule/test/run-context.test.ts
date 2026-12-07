@@ -126,7 +126,7 @@ describe("defineSchedule({ run, schema })", () => {
     expect(await store.list()).toEqual([])
 
     const [, started] = await handle.start({ at: "2026-01-01T09:00:00Z", payload: { email: "A@B.C" } })
-    expect(started?.payload).toEqual({ email: "A@B.C", lower: "a@b.c" })
+    expect(started?.payload).toEqual({ email: "A@B.C" })
     await runStartedSchedules({ scheduledAt: new Date("2026-01-01T09:00:00Z"), waitUntil: vi.fn() })
     expect(payloads).toEqual([{ email: "A@B.C", lower: "a@b.c" }])
 
@@ -135,6 +135,25 @@ describe("defineSchedule({ run, schema })", () => {
     expect(error).toBeUndefined()
     expect(run?.status).toBe("completed")
     expect(payloads.at(-1)).toEqual({ email: "Q@R.S", lower: "q@r.s" })
+  })
+
+  it("stores the JSON input of start() and passes the schema output on each wake", async () => {
+    const isoDate: StandardSchemaV1<string, Date> = {
+      "~standard": {
+        validate: value => typeof value === "string" && !Number.isNaN(Date.parse(value)) ? { value: new Date(value) } : { issues: [{ message: "an ISO date is required" }] },
+        vendor: "test",
+        version: 1,
+      },
+    }
+    const payloads: unknown[] = []
+    const store = createMemoryStartedScheduleStore()
+    installStartedSchedules({ registry: { due: async () => ({ default: defineSchedule({ schema: isoDate, run: ({ payload }) => { payloads.push(payload) } }) }) }, store })
+
+    const [error, started] = await useSchedule("due").start({ at: "2026-01-01T09:00:00Z", payload: "2026-02-01T00:00:00.000Z" })
+    expect(error).toBeUndefined()
+    expect(started?.payload).toBe("2026-02-01T00:00:00.000Z")
+    await runStartedSchedules({ scheduledAt: new Date("2026-01-01T09:00:00Z"), waitUntil: vi.fn() })
+    expect(payloads).toEqual([new Date("2026-02-01T00:00:00.000Z")])
   })
 
   it("checks an omitted payload and stores no timer when the schema refuses it", async () => {

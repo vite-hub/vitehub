@@ -4,6 +4,7 @@ import { isScheduleDue } from "./due.ts"
 import { executeSchedule, toRunId } from "./execute.ts"
 import { getScheduleOccurrenceClaims, getStartedScheduleRuntime, setStartedScheduleRuntime } from "./state.ts"
 import { joinKey, keySegments } from "./store.ts"
+import { checkSchedulePayload } from "../payload.ts"
 import { startedScheduleErrors } from "../started-errors.ts"
 import { isRecordOrFunction as isRecord } from "@vite-hub/internal/object"
 import { errorCode, logFailure } from "@vite-hub/internal/runtime/request-log"
@@ -162,6 +163,8 @@ async function runOccurrence(runtime: StartedScheduleRuntime, schedule: StartedS
     if (schedule.at) await runtime.store.delete(schedule.id)
     throw startedScheduleErrors.SCHEDULE_NOT_STARTABLE({ name: schedule.name })
   }
+  const [payloadError, payload] = await checkSchedulePayload(schedule.name, definition, schedule.payload)
+  if (payloadError) throw payloadError
   const claims = getScheduleOccurrenceClaims()
   const run = async (markFinal?: () => void) => {
     let final = false
@@ -171,7 +174,7 @@ async function runOccurrence(runtime: StartedScheduleRuntime, schedule: StartedS
         ...(claims ? { claimed: true } : {}),
         definition,
         oneShot: schedule.at !== undefined,
-        payload: schedule.payload,
+        payload,
         onExecution() {
           final = true
           markFinal?.()

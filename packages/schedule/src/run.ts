@@ -4,7 +4,7 @@ import { parseScheduledAt } from "./runtime/date.ts"
 import { executeManualSchedule, loadStaticScheduleDefinition } from "./runtime/execute.ts"
 import { getStartedScheduleRuntime, waitForProcessScheduleRuntime } from "./runtime/state.ts"
 import { startedScheduleErrors } from "./started-errors.ts"
-import { checkSchedulePayload } from "./started.ts"
+import { checkSchedulePayload } from "./payload.ts"
 
 import type { Result } from "@vite-hub/runtime"
 import type { RunScheduleErrorCode } from "./run-errors.ts"
