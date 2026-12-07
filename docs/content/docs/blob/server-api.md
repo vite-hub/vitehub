@@ -20,7 +20,7 @@ icon: i-lucide-code-2
 | `resolveBlobViteConfig` from `@vite-hub/blob/vite` | Resolve Blob runtime config yourself. |
 | `@vite-hub/blob/drivers/*` | Provider-specific driver modules that ViteHub loads for a store. App code does not import them. |
 
-`vite-hub/blob` exports `blob`, `image`, `file`, `detectContentType`, `ensureBlob`, and the core object, list, put, store, and error types. `@vite-hub/blob/types` has all types, including the host store configs. `vite-hub/blob` re-exports them as types.
+`vite-hub/blob` exports `blob`, `image`, `file`, `detectContentType`, `ensureBlob`, and the core object, list, put, store, and error types. `vite-hub/blob/types` has all types, including the host store configs and the `BlobServeAuthorize` types.
 
 Writes keep the metadata you give. `detectContentType()` checks the first bytes of a file. It does not validate the whole file or prove that it is safe.
 

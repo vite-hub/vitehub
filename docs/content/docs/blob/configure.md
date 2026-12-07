@@ -130,7 +130,7 @@ export default defineConfig({
 To decide each request yourself, export `authorize` from `server/blob.ts`. It gets `{ event, request, session, user }` and returns `true`, `false`, or a `Response`. `event` is the H3 event of the serve route, so the callback can pass it to your own server functions, such as a lookup that caches on `event.context`.
 
 ```ts [server/blob.ts]
-import type { BlobServeAuthorize } from 'vite-hub/blob'
+import type { BlobServeAuthorize } from 'vite-hub/blob/types'
 
 export const authorize: BlobServeAuthorize = ({ request, user }) =>
   new URL(request.url).pathname.startsWith(`/photos/${user.id}/`)
@@ -179,7 +179,7 @@ export default defineConfig({
 ::
 
 ```ts [server/blob.ts]
-import type { BlobServeAnonymousAuthorize } from 'vite-hub/blob'
+import type { BlobServeAnonymousAuthorize } from 'vite-hub/blob/types'
 
 export const authorize: BlobServeAnonymousAuthorize = ({ request, user }) => {
   const pathname = new URL(request.url).pathname
