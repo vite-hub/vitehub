@@ -60,7 +60,7 @@ it.each([
     await bundleEsmEntry(retained.resolve(schedule), output, { format: "esm", packages: "external", platform: "node", rootDir: root })
     await rm(join(root, "server"), { recursive: true })
     const built = await import(/* @vite-ignore */ pathToFileURL(output).href)
-    await expect(built.default.handler()).resolves.toMatchObject({
+    await expect(built.default.run()).resolves.toMatchObject({
       result: { id: expect.any(String) },
       calls: [{ id: expect.any(String), params: { agentIdentity: { name: "reporter", workspace: "reporter" }, input: { prompt: "Write the report." } } }],
     })

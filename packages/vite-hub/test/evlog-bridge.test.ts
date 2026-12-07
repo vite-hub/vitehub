@@ -97,7 +97,7 @@ describe("ViteHub failures with the real evlog", () => {
     const cron = "0 8 * * *"
     const handler = () => Promise.reject("quota exceeded")
 
-    await expect(executeStaticSchedule({ cron, definition: { cron, handler }, name: "digest" })).rejects.toBe("quota exceeded")
+    await expect(executeStaticSchedule({ cron, definition: { cron, run: handler }, name: "digest" })).rejects.toBe("quota exceeded")
     expect(drained).toMatchObject([{ error: { message: "quota exceeded" }, schedule: { name: "digest", outcome: "failure" } }])
   })
 

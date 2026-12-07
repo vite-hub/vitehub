@@ -136,7 +136,7 @@ To run a Queue handler, import its Definition and call the handler with a job fr
 
 ## Run a Schedule
 
-Import the Schedule Definition and pass it to `hub.runSchedule()`. The handler runs as if its cron fired at `scheduledAt`, with the test backends of the other Primitives. The promise resolves after the work that the handler starts with `waitUntil()`, and rejects with the handler's error.
+Import the Schedule Definition and pass it to `hub.runSchedule()`. Its `run` function runs as if its cron fired at `scheduledAt`, with the test backends of the other Primitives. The promise resolves after the work that `run` starts with `waitUntil()`, and rejects with the error of `run`.
 
 ```ts [test/reset-signups.test.ts] fragment
 import { expect, test } from 'vitest'

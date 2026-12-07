@@ -1,3 +1,4 @@
+import type { StandardSchemaV1 } from "@standard-schema/spec"
 import type { SerializedResponse } from "@vite-hub/runtime"
 
 export interface DeliverChannelOptions {
@@ -37,20 +38,18 @@ export type TestEmailMessage = EmailBody & {
 }
 
 export interface TestScheduleContext {
+  attempt: number
   id: string
-  attemptId?: string
-  payload?: unknown
-  idempotencyKey: string
-  runId?: string
-  scheduleId?: string
+  payload: unknown
   scheduledAt: Date
-  target?: string
+  signal: AbortSignal
   waitUntil(promise: PromiseLike<unknown>): void
 }
 
 export interface TestScheduleDefinition {
   cron?: string
-  handler(context: TestScheduleContext): unknown
+  run(context: TestScheduleContext): unknown
+  schema?: StandardSchemaV1<unknown, unknown>
   timeZone?: string
   options?: { manual?: boolean }
 }

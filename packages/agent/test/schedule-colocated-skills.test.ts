@@ -75,7 +75,7 @@ it.each(["default-expression", "default-binding", "default-reexport", "named-cha
       },
     })
     const schedule = await import(/* @vite-ignore */ pathToFileURL(join(root, "dist", "daily.mjs")).href)
-    await expect(schedule.default.handler()).resolves.toMatchObject({ text: "Review the report." })
+    await expect(schedule.default.run()).resolves.toMatchObject({ text: "Review the report." })
     const retained = await retainProviderOutputSources({ artifactDir: join(root, "snapshot"), roots: [root], paths: [join(root, "server", "schedules", "daily.ts")] })
     await prepareViteHubProviderSources([plugin], retained)
     await rm(join(root, "server"), { recursive: true, force: true })
