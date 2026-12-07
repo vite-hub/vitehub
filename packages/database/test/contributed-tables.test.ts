@@ -480,6 +480,17 @@ describe("contributed tables in generated artifacts", () => {
 })
 
 describe("contributed tables at runtime", () => {
+  it("finishes writing generated configs before closing the dev server", async () => {
+    const rootDir = await createProject()
+    const plugin = hubDatabase()
+    const contributor = { name: "history-owner/vite", vitehub: { databases: [historyContribution] } }
+    const server = await createViteServer({ configFile: false, logLevel: "silent", plugins: [plugin, contributor], root: rootDir, server: { middlewareMode: true, watch: null } })
+    await server.close()
+
+    const config = plugin.api.getConfig()!
+    await expect(readFile(config.generatedDrizzleConfigFilesByDatabase.default!, "utf8")).resolves.toContain("export default")
+  })
+
   it.each([false, true])("refreshes a linked workspace schema only outside CLI discovery (discovery: %s)", async (discovery) => {
     const rootDir = await createProject()
     const workspace = join(rootDir, "packages/audit-tables")
