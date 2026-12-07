@@ -4,31 +4,22 @@ import type { SandboxProcess, SandboxSession } from "../index.ts"
 
 type Spawn = NonNullable<SandboxSession["spawn"]>
 
-export async function readFileStream(spawn: Spawn, path: string): Promise<ReadableStream<Uint8Array>> {
-  const process = await spawn("sh", ["-c", "exec base64 < \"$1\"", "sh", path])
-  const stderr = new Response(process.stderr).text()
-  const reader = process.stdout.pipeThrough(new TextDecoderStream()).getReader()
-  let rest = ""
+export const fileChunkSize = 3 * 128 * 1024
+
+const readChunk = `[ -r "$1" ] || { echo "cannot read $1" >&2; exit 1; }; dd if="$1" bs=${fileChunkSize} skip="$2" count=1 2>/dev/null | base64`
+
+export function readFileStream(open: Pick<SandboxSession, "exec">, path: string): ReadableStream<Uint8Array> {
+  let index = 0
   return new ReadableStream<Uint8Array>({
     async pull(controller) {
-      const { done, value } = await reader.read()
-      if (!done) {
-        const text = rest + value.replace(/\s/g, "")
-        const end = text.length - text.length % 4
-        rest = text.slice(end)
-        if (end) controller.enqueue(decodeBase64(text.slice(0, end)))
-        return
-      }
-      const failure = await exitFailure(process, stderr)
-      if (failure) return controller.error(failure)
-      if (rest) controller.enqueue(decodeBase64(rest))
-      controller.close()
+      const result = await open.exec("sh", ["-c", readChunk, "sh", path, String(index)])
+      if (result.code !== 0) return controller.error(new Error(result.stderr.trim() || `base64 exited with code ${result.code}.`))
+      const bytes = decodeBase64(result.stdout.replace(/\s/g, ""))
+      index += 1
+      if (bytes.length) controller.enqueue(bytes)
+      if (bytes.length < fileChunkSize) controller.close()
     },
-    async cancel(reason) {
-      await reader.cancel(reason)
-      await process.kill()
-    },
-  })
+  }, { highWaterMark: 0 })
 }
 
 export async function writeFileStream(spawn: Spawn, path: string, source: ReadableStream<Uint8Array>): Promise<void> {

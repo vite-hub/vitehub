@@ -94,7 +94,7 @@ try {
 }
 ```
 
-`sandbox.files` has the file methods of `@vite-hub/runtime/execution`: `readFile`, `writeFile`, `appendFile`, `stat`, `exists`, `list`, `mkdir`, `rm`, `rename`, and `copyFile`. `readFile` returns text, bytes with `{ encoding: "binary" }`, or a `ReadableStream` with `{ encoding: "stream" }`. `writeFile` takes text, bytes, or a `ReadableStream`. The stream forms send the file in chunks through a process in the Sandbox, so they need `capabilities.spawn`, and neither side holds the whole file in memory:
+`sandbox.files` has the file methods of `@vite-hub/runtime/execution`: `readFile`, `writeFile`, `appendFile`, `stat`, `exists`, `list`, `mkdir`, `rm`, `rename`, and `copyFile`. `readFile` returns text, bytes with `{ encoding: "binary" }`, or a `ReadableStream` with `{ encoding: "stream" }`. `writeFile` takes text, bytes, or a `ReadableStream`. Neither side holds the whole file in memory. The stream form of `readFile` reads the file in chunks of 384 KiB, one command for each chunk, only when you read the stream, so a slow reader never fills a process output buffer. The stream form of `writeFile` sends the file to the stdin of a process in the Sandbox, so it needs `capabilities.spawn`:
 
 ```ts fragment
 const [error, stream] = await sandbox.files.readFile("dist/app.tar", { encoding: "stream" });

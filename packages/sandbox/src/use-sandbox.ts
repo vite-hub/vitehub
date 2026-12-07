@@ -183,7 +183,7 @@ export function useSandbox(id?: string, options: UseSandboxOptions<unknown> = {}
   const encode = (data: string | Uint8Array) => typeof data === "string" ? new TextEncoder().encode(data) : data
 
   const streams = (open: SandboxSession) => capabilities.spawn ? open.spawn : undefined
-  const noStreams = () => unsupported("spawn", `The stream form of readFile() and writeFile() runs a process in the Sandbox, and the ${name} driver cannot start one.`)
+  const noStreams = () => unsupported("spawn", `The stream form of writeFile() runs a process in the Sandbox, and the ${name} driver cannot start one.`)
 
   async function readFile(path: string, options?: ReadFileOptions<"utf8">): SandboxResult<string>
   async function readFile(path: string, options: ReadFileOptions<"binary">): SandboxResult<Uint8Array>
@@ -191,10 +191,8 @@ export function useSandbox(id?: string, options: UseSandboxOptions<unknown> = {}
   async function readFile(path: string, options: ReadFileOptions = {}): SandboxResult<string | Uint8Array | ReadableStream<Uint8Array>> {
     return await file<string | Uint8Array | ReadableStream<Uint8Array>>("readFile", path, async (open) => {
       if (options.encoding === "stream") {
-        const spawn = streams(open)
-        if (!spawn) return noStreams()
         if (!(await open.files.exists(at(open, path)))) return [sandboxErrors.SANDBOX_FILE_NOT_FOUND({ path }), undefined]
-        return [undefined, await readFileStream(spawn, at(open, path))]
+        return [undefined, readFileStream(open, at(open, path))]
       }
       const [error, bytes] = await readBytes(open, path)
       if (error) return [error, undefined]
@@ -203,12 +201,12 @@ export function useSandbox(id?: string, options: UseSandboxOptions<unknown> = {}
   }
 
   async function stat(path: string): SandboxResult<FileStat> {
+    return await file<FileStat>("stat", path, async (open) => {
+      const target = at(open, posix.normalize(path))
       const parent = posix.dirname(target)
       if (target === posix.normalize(open.cwd) || parent === target)
         return await open.files.exists(target) ? [undefined, { path, size: 0, type: "directory" }] : [sandboxErrors.SANDBOX_FILE_NOT_FOUND({ path }), undefined]
       const entries = await open.files.list(parent)
-    return await file<FileStat>("stat", path, async (open) => {
-      const target = at(open, posix.normalize(path))
       const entry = entries.find(item => posix.normalize(item.path) === target || posix.join(parent, posix.basename(item.path)) === target)
       if (!entry) return [sandboxErrors.SANDBOX_FILE_NOT_FOUND({ path }), undefined]
       return [undefined, { path, size: entry.size ?? 0, type: entry.type }]
