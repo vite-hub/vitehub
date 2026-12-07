@@ -1,13 +1,13 @@
 ---
 title: Use Vercel Queues in a Vite app with ViteHub
-description: Use Vercel Queues from a Vite app with ViteHub. Define a queue in one file, send jobs with sendQueue(), and let a private Vercel Function run each job.
+description: Use Vercel Queues from a Vite app with ViteHub. Define a queue in one file, send jobs with useQueue().send(), and let a private Vercel Function run each job.
 navigation.title: Vercel Queues
 navigation.order: 24
 navigation.group: Server work
 icon: i-simple-icons-vercel
 ---
 
-Install `@vercel/queue`, set `host: 'vercel'` in `vitehub()`, and add one file per queue in `server/queues/`. The files turn Queue on. A route calls `sendQueue()` to send a job and replies at once. The build writes one private Vercel Function per queue with a `queue/v2beta` trigger, and Vercel calls it for each job.
+Install `@vercel/queue`, set `host: 'vercel'` in `vitehub()`, and add one file per queue in `server/queues/`. The files turn Queue on. A route calls `useQueue(name).send()` to send a job and replies at once. The build writes one private Vercel Function per queue with a `queue/v2beta` trigger, and Vercel calls it for each job.
 
 ::warning
 ViteHub's nightly Vercel smoke currently misses both Queue completion markers. Verify that the handler runs on your deployment before relying on it. See the [host support matrix](/docs/frameworks-hosts/support-matrix#test-status).
@@ -63,7 +63,7 @@ import { defineQueue } from 'vite-hub/queue'
 
 // The file name is the queue name: welcome-email
 export default defineQueue<{ email: string }>({
-  handler: async ({ payload, id, attempts }) => {
+  run: async ({ payload, id, attempts }) => {
     console.log(`Welcome job ${id} for ${payload.email}, attempt ${attempts}`)
   },
 })
@@ -77,7 +77,7 @@ Vercel can deliver the same job twice. A handler that sends mail or charges a ca
 
 ```ts [server/api/signup.post.ts]
 import { defineEventHandler, HTTPError, readBody } from 'vite-hub/server'
-import { sendQueue } from 'vite-hub/queue'
+import { useQueue } from 'vite-hub/queue'
 
 export default defineEventHandler(async (event) => {
   const body = await readBody<{ email?: unknown }>(event)
@@ -85,23 +85,23 @@ export default defineEventHandler(async (event) => {
     throw new HTTPError({ status: 400, message: 'Send a non-empty email.' })
   }
 
-  const [error, result] = await sendQueue('welcome-email', { email: body.email.trim() })
+  const [error, result] = await useQueue('welcome-email').send({ email: body.email.trim() })
   if (error) throw error
   return result
 })
 ```
 
-`sendQueue()` returns `[error, result]`. When Vercel accepts the job, `result` is `{ status: 'queued', messageId }` with the Vercel message id, or `undefined` for deferred processing. The handler runs later in another function, so its result is not here. See [Queue server API](/docs/queue/server-api) for `useQueue()` and `deferQueue()`.
+`useQueue(name).send()` returns `[error, result]`. When Vercel accepts the job, `result` is `{ status: 'queued', messageId }` with the Vercel message id, or `undefined` for deferred processing. The handler runs later in another function, so its result is not here. See [Queue server API](/docs/queue/server-api) for `useQueue()` and `useQueue(name).defer()`.
 
 ### Use the Vercel enqueue options
 
-Vercel accepts more options than Cloudflare. Pass them as the third argument.
+Vercel accepts more options than Cloudflare. Pass them as the second argument of `send()`.
 
 ```ts [server/utils/enqueue-welcome.ts]
-import { sendQueue } from 'vite-hub/queue'
+import { useQueue } from 'vite-hub/queue'
 
 export async function enqueueWelcome(email: string) {
-  const [error, result] = await sendQueue('welcome-email', { email }, {
+  const [error, result] = await useQueue('welcome-email').send({ email }, {
     delay: '10m',
     idempotencyKey: `welcome:${email}`,
     retention: '1h',
@@ -118,7 +118,7 @@ export async function enqueueWelcome(email: string) {
 | `region` | The Vercel region for this send. |
 | `retention` | How long Vercel keeps the message before it expires, such as `'1h'`, or a number of seconds. |
 
-`idempotencyKey`, `region`, and `retention` work only on Vercel. On Cloudflare, they return `QUEUE_UNSUPPORTED_OPTION` and the job is not sent.
+`idempotencyKey`, `region`, and `retention` work only on Vercel. On Cloudflare, they return `QUEUE_OPERATION_UNSUPPORTED` and the job is not sent.
 
 ### Send many jobs in one request
 
@@ -150,7 +150,7 @@ Vercel keeps queue messages in one region. ViteHub reads it from `queue.region`,
 
 ## How Vercel delivers a job
 
-The build adds one Nitro route per queue file under `/api/vitehub/queues/vercel/<name>`. ViteHub gives it a `queue/v2beta` trigger through Nitro's `vercel.functionRules`, so Nitro writes one Vercel Function per queue. The topic name is `topic--` plus the queue name in hexadecimal. Do not use it in your code; pass the queue name to `sendQueue()`.
+The build adds one Nitro route per queue file under `/api/vitehub/queues/vercel/<name>`. ViteHub gives it a `queue/v2beta` trigger through Nitro's `vercel.functionRules`, so Nitro writes one Vercel Function per queue. The topic name is `topic--` plus the queue name in hexadecimal. Do not use it in your code; pass the queue name to `useQueue(name).send()`.
 
 The build reads `concurrency` and `retries.limit` from the queue file and writes them on the trigger. `concurrency: 5` becomes `maxConcurrency: 5`, so at most 5 jobs of the queue run at once in the deployment. `maxDeliveries` is `retries.limit + 1`, 4 by default, so Vercel stops delivering a job after its last attempt. Write the options as literals in `export default defineQueue({ ... })`.
 
@@ -169,7 +169,7 @@ import { defineQueue } from 'vite-hub/queue'
 import { getViteHubErrorShape, ViteHubError } from 'vite-hub/runtime'
 
 export default defineQueue<{ email: string }>({
-  handler: async ({ payload }) => {
+  run: async ({ payload }) => {
     if (!payload.email.includes('@')) {
       throw new ViteHubError('WELCOME_INVALID_EMAIL', 'The welcome job has no valid email.')
     }
@@ -235,7 +235,7 @@ Vercel sets these limits. Read [Vercel Queues pricing and limits](https://vercel
 | Idempotency window | The message retention, but never more than 24 hours. |
 | Order | About write order. No first-in, first-out guarantee. |
 
-Vercel bills per API operation, and each 4 KiB of a message is one operation. A send with an idempotency key costs 2 times the units. ViteHub sends a key with every job, so every `sendQueue()` send pays that rate.
+Vercel bills per API operation, and each 4 KiB of a message is one operation. A send with an idempotency key costs 2 times the units. ViteHub sends a key with every job, so every `useQueue(name).send()` send pays that rate.
 
 Vercel pins each message to the deployment that sent it. After you promote a new deployment, the old one keeps running its consumers until each of its messages succeeds or expires. To stop them, delete the old deployment. See [deployments and versioning](https://vercel.com/docs/queues/concepts#deployments-and-versioning).
 
@@ -246,7 +246,7 @@ See [Queue limits and errors](/docs/queue/limits-and-errors) for error codes.
 The queue file and route stay the same. To move to Cloudflare Queues:
 
 1. Change `host: 'vercel'` to `host: 'cloudflare'`.
-2. Remove `idempotencyKey`, `region`, and `retention` from `sendQueue()` calls.
+2. Remove `idempotencyKey`, `region`, and `retention` from `useQueue(name).send()` calls.
 3. Replace `callbackOptions` with `onError`, which returns `'ack'`, `'retry'`, or `{ retry: { delay: '30s' } }`.
 4. Create the queues with `vitehub provision run --host cloudflare`.
 

@@ -36,7 +36,7 @@ export interface RunScheduleTestOptions {
 export interface ViteHubTest {
   /** Messages that `email.send()` accepted during the current test. No provider runs. */
   readonly emails: readonly TestEmailMessage[]
-  /** Jobs that `sendQueue()`, `deferQueue()`, and Queue clients sent during the current test. No handler runs. */
+  /** Jobs that `useQueue(name).send()`, `sendBatch()`, and `defer()` sent during the current test. No handler runs. */
   readonly jobs: readonly ViteHubTestJob[]
   /** Runs that `useWorkflow(name).start()`, `startBatch()` and `defer()` started during the current test. No `run` function runs. */
   readonly workflows: readonly ViteHubTestWorkflowRun[]

@@ -29,7 +29,7 @@ function isBlobSetupError(value: unknown): value is Error {
 }
 
 export function blobError(
-  code: Exclude<BlobErrorCode, "BLOB_INVALID_CURSOR" | "BLOB_PATHNAME_TOO_LONG">,
+  code: Exclude<BlobErrorCode, "BLOB_INVALID_CURSOR" | "BLOB_PATHNAME_TOO_LONG" | "BLOB_STORE_ACCESS_MISMATCH">,
   operation: BlobOperation,
   store: string,
   options: { cause?: unknown, detail?: string } = {},

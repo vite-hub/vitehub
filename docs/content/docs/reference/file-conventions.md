@@ -53,7 +53,7 @@ A `<path>.sandbox-task.ts` file still default-exports `defineSandboxTask(...)`.
 import { defineQueue } from 'vite-hub/queue'
 
 export default defineQueue<{ email: string }>({
-  handler: async ({ payload }) => {
+  run: async ({ payload }) => {
     await sendWelcomeEmail(payload.email)
   },
 })
@@ -65,7 +65,7 @@ A define function takes one object with `handler` and the options. The file defa
 
 | Definition | Form |
 | --- | --- |
-| Queue | `defineQueue({ handler, concurrency })` |
+| Queue | `defineQueue({ run, concurrency })` |
 | Schedule | `defineSchedule({ cron, handler, manual, timeZone })` |
 | Sandbox Task | `defineSandboxTask({ handler, timeout, env, transfer, project })` |
 | Workflow | `defineWorkflow({ schema, concurrency, run(event, step) })` |
