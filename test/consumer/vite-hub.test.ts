@@ -893,6 +893,7 @@ export default {
             "@vite-hub/agent": specs["@vite-hub/agent"],
             "@vite-hub/channels": specs["@vite-hub/channels"],
             "@vite-hub/database": specs["@vite-hub/database"],
+            "@vite-hub/sandbox": specs["@vite-hub/sandbox"],
             "@vite-hub/workflow": specs["@vite-hub/workflow"],
             "drizzle-orm": "1.0.0-rc.6",
             h3: "2.0.8",
@@ -925,7 +926,7 @@ export default {
       ])
 
       await installApp(appDir, "--no-strict-peer-dependencies")
-      await assertOnlyViteHubDependencies(appDir, ["@vite-hub/agent", "@vite-hub/channels", "@vite-hub/database", "@vite-hub/workflow", "vite-hub"])
+      await assertOnlyViteHubDependencies(appDir, ["@vite-hub/agent", "@vite-hub/channels", "@vite-hub/database", "@vite-hub/sandbox", "@vite-hub/workflow", "vite-hub"])
       await run("pnpm", ["run", "typecheck"], appDir)
       await run("pnpm", ["run", "build"], appDir)
 

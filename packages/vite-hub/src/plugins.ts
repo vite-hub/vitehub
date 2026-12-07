@@ -107,6 +107,7 @@ import type { DeploymentPlan, DeploymentService } from "@vite-hub/internal/deplo
 import type { RateLimitOptions } from "@vite-hub/rate-limit"
 import type { RealtimeOptions } from "@vite-hub/realtime"
 import type { SandboxTaskOptions } from "@vite-hub/sandbox/task/vite"
+import type { SandboxOptions } from "@vite-hub/sandbox/vite"
 import type { ScheduleOptions } from "@vite-hub/schedule/vite"
 import type { WebContainerOptions } from "@vite-hub/web-container/vite"
 import type { WorkflowOptions } from "@vite-hub/workflow"
@@ -145,6 +146,7 @@ export type { QueueOptions } from "@vite-hub/queue"
 export type { RateLimitOptions } from "@vite-hub/rate-limit"
 export type { RealtimeOptions } from "@vite-hub/realtime"
 export type { SandboxTaskOptions } from "@vite-hub/sandbox/task/vite"
+export type { SandboxOptions } from "@vite-hub/sandbox/vite"
 export type { ScheduleOptions } from "@vite-hub/schedule/vite"
 export type { WebContainerOptions } from "@vite-hub/web-container/vite"
 export type { WorkflowOptions } from "@vite-hub/workflow"
@@ -703,6 +705,11 @@ export interface ViteHubOptions {
    * `false` writes no Dockerfile. Other hosts ignore it.
    */
   docker?: boolean
+  /**
+   * The Sandbox of `useSandbox()`. `driver` is the driver of each call that passes none, such as `"vercel"`,
+   * `"container"`, or `{ kind: "vercel", ports: [3000] }`. Without it, `useSandbox()` uses the Sandbox of the host.
+   */
+  sandbox?: SandboxOptions
   /**
    * Sandbox Tasks in `server/sandbox-tasks/` and `*.sandbox-task.ts` files. Each run starts an isolated Sandbox:
    * Cloudflare Sandbox on `cloudflare`, Vercel Sandbox on `vercel`, and a Docker container on `node`. `true` uses the
@@ -1812,6 +1819,8 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
       },
     ))
   }
+  const sandbox = options.sandbox
+  if (sandbox) plugins.push(requireOptionalOwner(ownerModules.sandboxVite, "sandboxTask").hubSandbox(sandbox))
   if (sandboxTaskEnabled) {
     const sandboxTaskPluginOptions = {
       ...options.sandboxTask === true ? {} : options.sandboxTask,

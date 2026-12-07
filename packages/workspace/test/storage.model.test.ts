@@ -128,7 +128,7 @@ async function newPlace(): Promise<Place> {
   return { dir, root, outside }
 }
 
-const siblings = ["outside", "root", "root.meta.json"]
+const siblings = ["outside", "root"]
 
 async function expectOutsideUnchanged({ dir, outside }: Place) {
   expect((await readdir(dir)).filter(name => !siblings.includes(name))).toEqual([])
