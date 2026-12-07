@@ -149,7 +149,7 @@ function createFakeSandbox(options: { execError?: Error, execResult?: SandboxExe
     id: "fake",
     provider: options.provider ?? "vercel",
     tempDir: "/tmp",
-    closesAfterRun: false,
+    reused: options.provider === "cloudflare",
     async close() {},
     async exec(cmd: string, args: string[] = [], execOptions?: { cwd?: string, env?: Record<string, string>, signal?: AbortSignal }): Promise<SandboxExecResult> {
       execCalls.push({ cmd, args, options: execOptions })
