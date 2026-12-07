@@ -83,10 +83,10 @@ function resultRows(path: NodePath, receiver: string, present: readonly RenameRo
   if (node.id.type !== "ArrayPattern" || node.id.elements[1] !== binding.identifier || node.init?.type !== "AwaitExpression" && node.init?.type !== "CallExpression") return []
   const call = node.init.type === "AwaitExpression" ? node.init.argument : node.init
   if (call.type !== "CallExpression" || call.callee.type !== "MemberExpression" || call.callee.computed || call.callee.property.type !== "Identifier") return []
-  const entry = call.callee.object
-  if (entry.type !== "CallExpression" || entry.callee.type !== "Identifier") return []
+  const entry = call.callee.object.type === "CallExpression" ? call.callee.object.callee : call.callee.object
+  if (entry.type !== "Identifier") return []
   const method = call.callee.property.name
-  return present.filter((row): row is Extract<RenameRow, { kind: "renamed-result-field" }> => row.kind === "renamed-result-field" && row.calls.includes(method) && importedFunction(binding.path, entry.callee, row.module, row.use))
+  return present.filter((row): row is Extract<RenameRow, { kind: "renamed-result-field" }> => row.kind === "renamed-result-field" && row.calls.includes(method) && importedFunction(binding.path, entry, row.module, row.use))
 }
 
 function memberCall(node: Node): { object: string, property: string } | undefined {
@@ -156,7 +156,8 @@ export function planRenames(file: string, code: string, rows: readonly RenameRow
           : undefined
         const value = target?.type === "ObjectProperty" ? target.value : argument
         if (value?.type !== "NumericLiteral") continue
-        output.overwrite(start(value), end(value), quoteString(durationText(value.value, row.unit), style))
+        const text = quoteString(durationText(value.value, row.unit), style)
+        output.overwrite(start(value), end(value), row.wrap ? `{ ${row.wrap}: ${text} }` : text)
         changed = true
         continue
       }

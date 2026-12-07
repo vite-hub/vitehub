@@ -70,7 +70,7 @@ function reportDuration(ctx: RuleContext, row: NumberDuration, node: unknown, va
   const text = durationText(value, row.unit)
   ctx.report(diagnostics.VHUB0033({
     why: `\`${row.call}()\` no longer takes the number ${value}. A duration is a string such as \`"30s"\`.`,
-    fix: `Write \`"${text}"\` instead of \`${value}\`. The old unit was ${row.unit === "ms" ? "milliseconds" : "seconds"}.`,
+    fix: `Write \`${row.wrap ? `{ ${row.wrap}: "${text}" }` : `"${text}"`}\` instead of \`${value}\`. The old unit was ${row.unit === "ms" ? "milliseconds" : "seconds"}.`,
   }), { range: ctx.range(node) })
 }
 
@@ -122,7 +122,7 @@ function resultRowOf(r: Resolver, init: unknown): RenamedResultField[] {
   const callee = unwrap(call.callee)
   if (!isNodeType(callee, "MemberExpression") || callee.computed === true || !isIdentifier(callee.property)) return []
   const method = callee.property.name
-  const entry = r.callee(callee.object)
+  const entry = isNodeType(unwrap(callee.object), "CallExpression") ? r.callee(callee.object) : r.reference(callee.object)
   if (!entry || entry.path.length > 0) return []
   return resultFieldRows.filter(row => row.module === entry.module && row.use === entry.name && row.calls.includes(method))
 }

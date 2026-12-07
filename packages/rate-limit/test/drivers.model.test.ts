@@ -1,4 +1,5 @@
 import fc from "fast-check"
+import { parseDuration } from "@vite-hub/runtime"
 import { describe, expect, it } from "vitest"
 
 import { propertyRuns } from "../../internal/test-utils/property.ts"
@@ -71,9 +72,9 @@ function memoryKV(clock: Clock): RateLimitKVStorage {
     async get(name) {
       return [undefined, live(name)?.value ?? null]
     },
-    async increment(name, ttl) {
+    async increment(name, { ttl }) {
       const item = live(name)
-      const next = item ? { ...item, value: item.value + 1 } : { expiresAt: clock.now + ttl * 1_000, value: 1 }
+      const next = item ? { ...item, value: item.value + 1 } : { expiresAt: clock.now + parseDuration(ttl), value: 1 }
       values.set(name, next)
       return [undefined, next.value]
     },
@@ -283,10 +284,10 @@ describe("rate limit drivers against KVRateLimit.tla", () => {
     const gate = new Promise<void>((resolve) => { release = resolve })
     const slow: RateLimitKVStorage = {
       ...storage,
-      async increment(name, ttl) {
+      async increment(name, options) {
         entered()
         await gate
-        return await storage.increment(name, ttl)
+        return await storage.increment(name, options)
       },
     }
     const input: RateLimitDriverInput = { key: "user", limit: 1, windowMs: 60_000 }

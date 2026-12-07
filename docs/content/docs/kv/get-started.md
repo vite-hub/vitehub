@@ -91,9 +91,12 @@ Create `server/api/settings.get.ts` for `GET /api/settings`. This route only rea
 ```ts [server/api/settings.get.ts]
 import { defineEventHandler, HTTPError } from 'vite-hub/server'
 import { kv } from 'vite-hub/kv'
+import * as v from 'valibot'
+
+const settingsSchema = v.object({ theme: v.string() })
 
 export default defineEventHandler(async () => {
-  const [error, settings] = await kv.get<{ theme: string }>('settings')
+  const [error, settings] = await kv.get('settings', { schema: settingsSchema })
   if (error) throw error
   if (settings === null) {
     throw new HTTPError({ status: 404, message: 'Save a theme first.' })
@@ -102,7 +105,7 @@ export default defineEventHandler(async () => {
 })
 ```
 
-- `kv.get()` returns `[error, value]`. The type in `<...>` is the type of the saved value.
+- `kv.get()` returns `[error, value]`. With `{ schema }`, the value has the type of the schema, and a saved value that does not match returns `KV_INVALID_VALUE`.
 - When the key does not exist, `value` is `null`. That is not an error. Here, the route returns `404`.
 
 A configuration error, such as an unknown store, throws. See [Limits and errors](/docs/kv/limits-and-errors).
