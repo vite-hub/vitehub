@@ -284,11 +284,11 @@ The event IDs live with the send keys: in `vitehub_idempotency_keys` of the app 
 ```ts [server/channels/bluesky.ts]
 import { bluesky } from 'vite-hub/channels/adapters'
 import { defineChannel } from 'vite-hub/channels'
-import { sendQueue } from 'vite-hub/queue'
+import { useQueue } from 'vite-hub/queue'
 
 export default defineChannel({
   adapter: bluesky({ connection: 'bluesky', replyTo: { dids: ['did:plc:owner'] } }),
-  on: { mention: event => sendQueue('reply', event.data) },
+  on: { mention: event => useQueue('reply').send(event.data) },
 })
 ```
 
