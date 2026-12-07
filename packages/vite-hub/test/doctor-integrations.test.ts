@@ -133,7 +133,7 @@ describe("vitehub/sandbox-runtime-options", () => {
         "export default defineAgent({ sandbox: { runtime: \"local\" } })",
         "export const other = defineAgent({ sandbox: { runtime: \"cloudflare\" } })",
       ),
-    })).toEqual(["VHUB0027", "VHUB0027", "VHUB0027", "VHUB0027", "VHUB0027"])
+    })).toEqual(["VHUB0027", "VHUB0027", "VHUB0027", "VHUB0027", "VHUB0027", "VHUB0027"])
   })
 
   it("accepts valid runtimes and definitions it cannot read", async () => {
@@ -519,6 +519,28 @@ describe("vitehub/no-removed-apis", () => {
     expect(text).toContain("useSandbox(id?")
     expect(text).toContain("@vite-hub/sandbox/drivers/vercel")
     expect(text).toContain("Write `\\\"5s\\\"` instead of `5000`")
+  })
+
+  it("reports renamed session file methods of the Sandbox rename table", async () => {
+    const files = {
+      "server/utils/runtime.ts": lines(
+        "import type { SandboxRuntime } from \"vite-hub/sandbox\"",
+        "export const files = { async read(path: string) { return null }, write: async () => {}, exists: async () => true }",
+        "export const session = { files: { async read(path: string) { return null }, remove: async () => {} } }",
+        "export const copy = async (open: { files: { read(path: string): Promise<null>, move(a: string, b: string): Promise<void> } }) => {",
+        "  await open.files.read(\"a\")",
+        "  await open.files.move(\"a\", \"b\")",
+        "  await open.other.read(\"a\")",
+        "}",
+      ),
+      "server/utils/unrelated.ts": "export const read = (open: { files: { read(): void } }) => open.files.read()\n",
+    }
+    const result = await runRuleFixture({ rule: noRemovedApis, framework: "vite", files })
+    const messages = result.diagnostics.map(diagnostic => JSON.stringify(diagnostic))
+    expect(messages.filter(message => message.includes("server/utils/runtime.ts"))).toHaveLength(4)
+    expect(messages.some(message => message.includes("unrelated.ts"))).toBe(false)
+    const text = JSON.stringify(result.diagnostics)
+    for (const [from, to] of [["read", "readFile"], ["remove", "rm"], ["move", "rename"]]) expect(text).toContain(`Rename \`files.${from}\` to \`files.${to}\``)
   })
 
   it("reports renamed result fields of the Workflow rename table", async () => {

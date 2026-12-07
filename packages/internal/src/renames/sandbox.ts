@@ -28,4 +28,8 @@ export const sandboxRenames: readonly RenameRow[] = [
   { kind: "renamed-result-field", module: "sandbox", use: "useSandbox", calls: ["exec"], from: "code", to: "exitCode" },
   { kind: "number-duration", module: "sandbox", call: "sandbox.exec", argument: 2, option: "timeout", unit: "ms" },
   { kind: "number-duration", module: "sandbox", call: "sandbox.spawn", argument: 2, option: "timeout", unit: "ms" },
+  { kind: "renamed-method", module: "sandbox", receiver: "files", from: "read", to: "readFile" },
+  { kind: "renamed-method", module: "sandbox", receiver: "files", from: "write", to: "writeFile" },
+  { kind: "renamed-method", module: "sandbox", receiver: "files", from: "remove", to: "rm" },
+  { kind: "renamed-method", module: "sandbox", receiver: "files", from: "move", to: "rename" },
 ]

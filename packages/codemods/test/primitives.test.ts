@@ -7,6 +7,7 @@ import { afterAll, describe, expect, it } from "vitest"
 import { runCodemod } from "../src/index.ts"
 import { planRenames } from "../src/primitives/index.ts"
 
+import { renames } from "@vite-hub/internal/renames"
 import type { RenameRow } from "@vite-hub/internal/renames"
 
 const scratch = fileURLToPath(new URL("../.tmp/primitives-test/", import.meta.url))
@@ -115,6 +116,23 @@ describe("primitives", () => {
     const run = await runCodemod("primitives", { cwd, dryRun: true })
     expect(run.result.edits).toEqual([])
     expect(run.result.followUps).toEqual([])
+  })
+
+  it("renames the session file methods of the Sandbox table", () => {
+    const code = [
+      "import type { SandboxRuntime } from \"vite-hub/sandbox\"",
+      "const session = { files: { async read(path) { return null }, write: async () => {}, remove, exists: async () => true } }",
+      "await open.files.move(\"a\", \"b\")",
+      "await open.other.read(\"a\")",
+      "",
+    ].join("\n")
+    expect(planRenames("a.ts", code, renames)?.after).toBe([
+      "import type { SandboxRuntime } from \"vite-hub/sandbox\"",
+      "const session = { files: { async readFile(path) { return null }, writeFile: async () => {}, rm: remove, exists: async () => true } }",
+      "await open.files.rename(\"a\", \"b\")",
+      "await open.other.read(\"a\")",
+      "",
+    ].join("\n"))
   })
 
   it("renames options and rewrites option durations of other tables", () => {
