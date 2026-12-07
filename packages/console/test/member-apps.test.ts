@@ -26,6 +26,7 @@ const { callProjectOperation, createApiKeyFor } = await import("../server/utils/
 
 const secret = "c".repeat(64)
 const origin = "https://console.test"
+const request = new Request(origin)
 const clients: ReturnType<typeof createClient>[] = []
 
 beforeEach(() => vi.stubEnv("VITEHUB_CONSOLE_SECRET", secret))
@@ -57,13 +58,13 @@ async function setup() {
   const shop = (await store.create({ createdBy: "u-ada", label: "Shop", url: "https://shop.example.com" }))!
   const elsewhere = (await createConsoleProjectStore(database, secret, "t-new").create({ createdBy: "u-ada", url: "https://elsewhere.example.com" }))!
   const run = (name: string, input: Record<string, unknown>, userId = "u-ada") =>
-    runConsoleOperation(name, { team: "t-old", ...input }, { identity: { user: { id: userId }, team: "t-old" }, origin, surface: "cli" })
+    runConsoleOperation(name, { team: "t-old", ...input }, { identity: { user: { id: userId }, team: "t-old" }, request, surface: "cli" })
   const restrict = (id: string, projectIds: string[] | null) => run("members.update", { id, projectIds })
   const appIds = async (answer: Promise<unknown>) => ((await answer) as { apps: { id: string }[] }).apps.map(app => app.id).sort()
   const keyOf = async (userId: string, input: { projectIds?: string[], accountWide?: boolean } = {}) => {
     const { key } = (await createConsoleApiKey(database, { name: "CI", teamId: "t-old", userId, ...input }))!
     return async (name: string, payload: Record<string, unknown> = {}) =>
-      runConsoleOperation(name, payload, { identity: { key: (await verifyConsoleApiKey(database, key))! }, origin, surface: "cli" })
+      runConsoleOperation(name, payload, { identity: { key: (await verifyConsoleApiKey(database, key))! }, request, surface: "cli" })
   }
   const rows = async (sql: string) => (await client.execute(sql)).rows
   return { client, database, docs, elsewhere, keyOf, restrict, rows, appIds, run, shop, store }
