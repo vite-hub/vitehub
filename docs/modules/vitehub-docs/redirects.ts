@@ -164,6 +164,7 @@ export const docsPageRedirects = {
   "/docs/agents/boxes": "/docs/agents/sandboxes",
   "/docs/reference/github-inbox-waits": "/docs/presets/babysitter",
   "/docs/schedule/agent-capability": "/docs/schedule",
+  "/docs/sandbox/server-api": "/docs/sandbox/tasks",
 
   "/docs/server-primitives/env-bridge": "/docs/env/bridge",
   "/docs/ui/chat-prompt": "/docs/ui/prompt-input",

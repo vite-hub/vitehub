@@ -2,12 +2,12 @@
 title: Sandbox concepts
 description: How a Sandbox Task, its provider, and the app that starts it fit together.
 navigation.title: Concepts
-navigation.order: 9
+navigation.order: 10
 navigation.group: Concepts
 icon: i-lucide-lightbulb
 ---
 
-A Sandbox Task runs a named package in a Sandbox, away from your app process. The app chooses the provider in Vite config. The task code stays portable. The provider supplies the isolation, filesystem, network, and process limits.
+A Sandbox is a machine away from your app process. `useSandbox()` opens one for commands, files, and ports. A Sandbox Task runs a named package in one. The app chooses the driver in Vite config, and the code stays portable. The driver supplies the isolation, filesystem, network, and process limits, and `capabilities` reports what it can do.
 
 ## A run has two sides
 
