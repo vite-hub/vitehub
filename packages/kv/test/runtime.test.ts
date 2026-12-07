@@ -778,12 +778,12 @@ describe("kv runtime", () => {
   })
 
   it("uses one bounded Upstash scan with a literal prefix", async () => {
-    upstashScan = vi.fn(async () => ["7", ["app:user:*literal"]])
+    upstashScan = vi.fn(async () => ["7", ["app:user:*literal", "app:user:*other"]])
     const { default: createUpstashKVDriver } = await import("../src/runtime/upstash-driver.ts")
     const driver = createUpstashKVDriver({ base: "app", driver: "upstash", token: "token", url: "https://example.com" })
 
     await expect(driver.listKeys({ limit: 2, prefix: "user:*?[\\" })).resolves.toMatchObject({
-      keys: ["user:*literal"],
+      keys: ["user:*literal", "user:*other"],
       cursor: expect.any(String),
     })
     expect(upstashScan).toHaveBeenCalledOnce()
@@ -805,8 +805,8 @@ describe("kv runtime", () => {
 
   it("keeps ordinary Upstash scan cursors portable across driver instances", async () => {
     upstashScan = vi.fn()
-      .mockResolvedValueOnce([7, ["app:one", "app:one"]])
-      .mockResolvedValueOnce([0, ["app:one", "app:two"]])
+      .mockResolvedValueOnce([7, ["app:one", "app:two"]])
+      .mockResolvedValueOnce([0, ["app:three", "app:four"]])
     const { default: createUpstashKVDriver } = await import("../src/runtime/upstash-driver.ts")
     const firstDriver = createUpstashKVDriver({ base: "app", driver: "upstash", token: "token", url: "https://example.com" })
 
@@ -814,8 +814,8 @@ describe("kv runtime", () => {
     const secondDriver = createUpstashKVDriver({ base: "app", driver: "upstash", token: "token", url: "https://example.com" })
     const second = await secondDriver.listKeys({ cursor: first.cursor, limit: 2 })
 
-    expect(first).toMatchObject({ keys: ["one"], cursor: expect.any(String) })
-    expect(second).toEqual({ keys: ["one", "two"] })
+    expect(first).toMatchObject({ keys: ["one", "two"], cursor: expect.any(String) })
+    expect(second).toEqual({ keys: ["four", "three"] })
     expect(upstashScan).toHaveBeenNthCalledWith(2, "7", { count: 2, match: "app:*" })
   })
 

@@ -95,6 +95,7 @@ const lowLevelOwnerExports = new Set([
   "@vite-hub/runtime/execution",
   "@vite-hub/runtime/grammar",
   "@vite-hub/kv/capabilities",
+  "@vite-hub/kv/config",
   "@vite-hub/workflow/capabilities",
   "@vite-hub/queue/capabilities",
   "@vite-hub/sandbox/capabilities",
