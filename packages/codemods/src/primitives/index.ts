@@ -69,6 +69,13 @@ function isWorkflowStep(path: NodePath, receiver: string): boolean {
   return call.isCallExpression() && call.node.arguments[0] === options.node && importedFunction(call, call.node.callee, "workflow", "defineWorkflow")
 }
 
+function matchesMemberCall(path: NodePath, row: Extract<RenameRow, { kind: "number-duration" }>, member: { object: string, property: string }): boolean {
+  const receiver = row.module === "workflow" && row.call.startsWith("step.")
+    ? isWorkflowStep(path, member.object) && "step"
+    : member.object
+  return Boolean(receiver) && `${receiver}.${member.property}` === row.call
+}
+
 function resultRows(path: NodePath, receiver: string, present: readonly RenameRow[]): Extract<RenameRow, { kind: "renamed-result-field" }>[] {
   const binding = path.scope.getBinding(receiver)
   if (!binding?.constant || !binding.path.isVariableDeclarator()) return []
@@ -76,10 +83,10 @@ function resultRows(path: NodePath, receiver: string, present: readonly RenameRo
   if (node.id.type !== "ArrayPattern" || node.id.elements[1] !== binding.identifier || node.init?.type !== "AwaitExpression" && node.init?.type !== "CallExpression") return []
   const call = node.init.type === "AwaitExpression" ? node.init.argument : node.init
   if (call.type !== "CallExpression" || call.callee.type !== "MemberExpression" || call.callee.computed || call.callee.property.type !== "Identifier") return []
-  const entry = call.callee.object
-  if (entry.type !== "CallExpression" || entry.callee.type !== "Identifier") return []
+  const entry = call.callee.object.type === "CallExpression" ? call.callee.object.callee : call.callee.object
+  if (entry.type !== "Identifier") return []
   const method = call.callee.property.name
-  return present.filter((row): row is Extract<RenameRow, { kind: "renamed-result-field" }> => row.kind === "renamed-result-field" && row.calls.includes(method) && importedFunction(binding.path, entry.callee, row.module, row.use))
+  return present.filter((row): row is Extract<RenameRow, { kind: "renamed-result-field" }> => row.kind === "renamed-result-field" && row.calls.includes(method) && importedFunction(binding.path, entry, row.module, row.use))
 }
 
 function memberCall(node: Node): { object: string, property: string } | undefined {
@@ -142,18 +149,15 @@ export function planRenames(file: string, code: string, rows: readonly RenameRow
     for (const row of present) {
       if (row.kind === "number-duration") {
         const member = memberCall(node)
-        if (!member) continue
-        const receiver = row.module === "workflow" && row.call.startsWith("step.")
-          ? isWorkflowStep(path, member.object) && "step"
-          : member.object
-        if (!receiver || `${receiver}.${member.property}` !== row.call) continue
+        if (!member ? !importedFunction(path, node.callee, row.module, row.call) : !matchesMemberCall(path, row, member)) continue
         const argument = node.arguments[row.argument]
         const target = row.option && argument?.type === "ObjectExpression"
           ? argument.properties.find(property => propertyKey(property) === row.option)
           : undefined
         const value = target?.type === "ObjectProperty" ? target.value : argument
         if (value?.type !== "NumericLiteral") continue
-        output.overwrite(start(value), end(value), quoteString(durationText(value.value, row.unit), style))
+        const text = quoteString(durationText(value.value, row.unit), style)
+        output.overwrite(start(value), end(value), row.wrap ? `{ ${row.wrap}: ${text} }` : text)
         changed = true
         continue
       }

@@ -1,6 +1,8 @@
 import type { Driver, TransactionOptions } from "unstorage"
 
-import type { KVAtomicOperation, KVDriver, KVDriverAtomicOperations, KVPageOptions, KVListPage, ResolvedKVModuleOptions, ResolvedKVStoreConfig } from "../types.ts"
+import type { KVCapabilities } from "../capabilities.ts"
+import { kvDriverCapabilities } from "../driver-capabilities.ts"
+import type { KVDriver, KVPageOptions, KVDriverPage, ResolvedKVModuleOptions, ResolvedKVStoreConfig } from "../types.ts"
 import type { KVDatabases } from "./database.ts"
 import { resolveRuntimeKVOptions } from "./upstash.ts"
 import { kvErrorDiagnostics } from "../error-diagnostics.ts"
@@ -10,42 +12,37 @@ export type KVRuntimeDriver = Driver & Record<string, unknown> & {
   validateBatch?: (items: Parameters<NonNullable<Driver["setItems"]>>[0], removals: string[], options?: TransactionOptions) => void | Promise<void>
   /** Deletes the key when it holds the serialized `expected` value. Resolves `true` when this call deleted it. */
   deleteIfEqualsItem?: (key: string, expected: string) => Promise<boolean>
+  /** The expiry of the key in milliseconds since the epoch, `null` when it does not expire, `undefined` when it is missing. */
+  expiryItem?: (key: string) => Promise<number | null | undefined>
   getAndDeleteItem?: (key: string) => Promise<string | null>
-  incrementItem?: (key: string, ttl: number) => Promise<number>
-  listKeys: (options: KVPageOptions) => Promise<KVListPage>
+  incrementItem?: (key: string, ttl: number | undefined, by?: number) => Promise<number>
+  listKeys: (options: KVPageOptions) => Promise<KVDriverPage>
   /** Writes the serialized value only when the key is missing. Resolves `true` when this call wrote it. */
   setIfAbsentItem?: (key: string, value: string, ttl?: number) => Promise<boolean>
 }
+
+const atomicOperations = ["deleteIfEquals", "getAndDelete", "increment", "readExpiry", "setIfAbsent"] as const satisfies readonly (keyof KVCapabilities)[]
 
 const atomicDriverMethods = {
   deleteIfEquals: "deleteIfEqualsItem",
   getAndDelete: "getAndDeleteItem",
   increment: "incrementItem",
+  readExpiry: "expiryItem",
   setIfAbsent: "setIfAbsentItem",
-} as const satisfies Record<KVAtomicOperation, keyof KVRuntimeDriver>
-
-const driverAtomicOperations: { [Driver in KVDriver]: Record<KVDriverAtomicOperations[Driver], true> } = {
-  "cloudflare": {},
-  "database": { deleteIfEquals: true, getAndDelete: true, increment: true, setIfAbsent: true },
-  "deno-kv": { setIfAbsent: true },
-  "fs-lite": { deleteIfEquals: true, getAndDelete: true, increment: true, setIfAbsent: true },
-  "redis": { deleteIfEquals: true, getAndDelete: true, increment: true, setIfAbsent: true },
-  "upstash": { deleteIfEquals: true, getAndDelete: true, increment: true, setIfAbsent: true },
-}
+} as const satisfies Record<typeof atomicOperations[number], keyof KVRuntimeDriver>
 
 const otherOptionalDriverMethods: Partial<Record<KVDriver, readonly string[]>> = {
   "cloudflare": ["validateBatch"],
   "fs-lite": ["getItemRaw", "getMeta", "setItemRaw"],
 }
 
-const lazyOptionalDriverMethods = Object.fromEntries(Object.entries(driverAtomicOperations).map(([driver, operations]) => [
-  driver,
-  new Set<PropertyKey>([
-    // SAFETY: The keys of each entry are atomic operations, as the type of `driverAtomicOperations` says.
-    ...Object.keys(operations).map(operation => atomicDriverMethods[operation as KVAtomicOperation]),
-    ...otherOptionalDriverMethods[driver as KVDriver] ?? [],
-  ]),
-])) as Record<KVDriver, Set<PropertyKey>>
+function optionalDriverMethods(driver: KVDriver): Set<PropertyKey> {
+  const capabilities = kvDriverCapabilities(driver)
+  return new Set<PropertyKey>([
+    ...atomicOperations.flatMap(operation => capabilities[operation] ? [atomicDriverMethods[operation]] : []),
+    ...otherOptionalDriverMethods[driver] ?? [],
+  ])
+}
 
 /** Loads the databases of the app for the `database` driver. The generated KV config provides it when a store needs it. */
 export type KVDatabasesLoader = () => Promise<KVDatabases>
@@ -110,7 +107,7 @@ export function createLazyKVRuntimeDriver(config: ResolvedKVModuleOptions, loadD
     return pending
   }
 
-  const optionalMethods = lazyOptionalDriverMethods[config.store.driver]
+  const optionalMethods = optionalDriverMethods(config.store.driver)
   const driver: KVRuntimeDriver = {
     name: `lazy:${config.store.driver}`,
     options: config.store,
@@ -139,7 +136,8 @@ export function createLazyKVRuntimeDriver(config: ResolvedKVModuleOptions, loadD
     validateBatch: optionalMethods.has("validateBatch") ? async (items, removals, options) => (await resolve()).validateBatch!(items, removals, options) : undefined,
     deleteIfEqualsItem: optionalMethods.has("deleteIfEqualsItem") ? async (key, expected) => (await resolve()).deleteIfEqualsItem!(key, expected) : undefined,
     getAndDeleteItem: optionalMethods.has("getAndDeleteItem") ? async key => (await resolve()).getAndDeleteItem!(key) : undefined,
-    incrementItem: optionalMethods.has("incrementItem") ? async (key, ttl) => (await resolve()).incrementItem!(key, ttl) : undefined,
+    expiryItem: optionalMethods.has("expiryItem") ? async key => (await resolve()).expiryItem!(key) : undefined,
+    incrementItem: optionalMethods.has("incrementItem") ? async (key, ttl, by) => (await resolve()).incrementItem!(key, ttl, by) : undefined,
     setIfAbsentItem: optionalMethods.has("setIfAbsentItem") ? async (key, value, ttl) => (await resolve()).setIfAbsentItem!(key, value, ttl) : undefined,
   }
   return driver

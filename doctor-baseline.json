@@ -15870,12 +15870,12 @@
     },
     {
       "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
-      "file": "packages/kv/src/config.ts",
+      "file": "packages/kv/src/store-options.ts",
       "fingerprint": "29f6b0200cbdc332face1808a122c4e3e8af6f1b8c0c28782479b6ba0fb2b6a3"
     },
     {
       "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
-      "file": "packages/kv/src/config.ts",
+      "file": "packages/kv/src/store-options.ts",
       "fingerprint": "4ae2d0bfcf90fd6d354934f8394e6c129908fe62aa21c41401b64fe68fea4de3"
     },
     {

@@ -13,9 +13,11 @@ import { isPasskeyEmail } from "./accounts.ts"
 import { consoleMemberApps } from "./member-apps.ts"
 
 import type { ConsoleDatabase } from "./projects.ts"
+import type { RuntimeDrizzleDatabase } from "@vite-hub/database"
 
 const { invitation, member, organization, session, user } = authSqliteSchema
 const membershipLimit = 100
+type InvitationDatabase = ConsoleDatabase & Pick<RuntimeDrizzleDatabase<Record<string, never>>, "batch">
 
 /** One row for each invitation that gives only some apps of its team. */
 export const consoleInvitationApps = sqliteTable("console_invitation_apps", {
@@ -28,7 +30,7 @@ export function writeInvitationApps(db: ConsoleDatabase, invitationId: string, p
   const pending = and(eq(invitation.id, invitationId), eq(invitation.status, "pending"))
   if (!projectIds) return db.delete(consoleInvitationApps).where(and(eq(consoleInvitationApps.invitationId, invitationId), exists(db.select({ id: invitation.id }).from(invitation).where(pending))))
   const ids = [...new Set(projectIds)]
-  return db.insert(consoleInvitationApps).select(db.select({ invitationId: invitation.id, projectIds: sql<string[]>`${JSON.stringify(ids)}` }).from(invitation).where(pending))
+  return db.insert(consoleInvitationApps).select(db.select({ invitationId: invitation.id, projectIds: sql<string[]>`${JSON.stringify(ids)}`.as("project_ids") }).from(invitation).where(pending))
     .onConflictDoUpdate({ target: consoleInvitationApps.invitationId, set: { projectIds: ids } })
 }
 
@@ -36,7 +38,7 @@ const notFound = { status: 404, code: "CONSOLE_INVITATION_NOT_FOUND", message: "
 const wrongRecipient = { status: 403, code: "CONSOLE_INVITATION_RECIPIENT", message: "This invitation was sent to another email address than the one of your Console account.", fix: "Sign in with the invited email, or ask for a new invitation." } as const
 
 /** Accept a pending invitation and return the policy written to the new membership. */
-export async function acceptConsoleInvitation(db: ConsoleDatabase, invitationId: string, userId: string, sessionId?: string) {
+export async function acceptConsoleInvitation(db: InvitationDatabase, invitationId: string, userId: string, sessionId?: string) {
   const [person] = await db.select({ email: user.email, name: user.name }).from(user).where(eq(user.id, userId))
   const now = new Date()
   const pending = and(eq(invitation.id, invitationId), eq(invitation.status, "pending"), gt(invitation.expiresAt, now))
@@ -53,7 +55,7 @@ export async function acceptConsoleInvitation(db: ConsoleDatabase, invitationId:
   const created = db.select({ id: member.id }).from(member).where(eq(member.id, memberId))
   const join = db.insert(member).select(sql`select ${memberId}, ${invitation.organizationId}, ${userId}, coalesce(${invitation.role}, 'member'), ${now.getTime()}
     from ${invitation} where ${and(pending, eq(invitation.organizationId, teamId), exists(recipient), notExists(existing), notExists(full))}`).returning()
-  const policy = db.insert(consoleMemberApps).select(db.select({ memberId: sql<string>`${memberId}`, projectIds: consoleInvitationApps.projectIds })
+  const policy = db.insert(consoleMemberApps).select(db.select({ memberId: sql<string>`${memberId}`.as("member_id"), projectIds: consoleInvitationApps.projectIds })
     .from(consoleInvitationApps).innerJoin(invitation, eq(invitation.id, consoleInvitationApps.invitationId))
     .where(and(eq(invitation.id, invitationId), sql`trim(coalesce(${invitation.role}, 'member')) = 'member'`, exists(created))))
     .returning({ projectIds: consoleMemberApps.projectIds })
@@ -69,7 +71,7 @@ export async function acceptConsoleInvitation(db: ConsoleDatabase, invitationId:
 }
 
 /** Keep the standard organization routes, with atomic invitation acceptance on the Console route. */
-export function consoleOrganization(options: { database: () => ConsoleDatabase }) {
+export function consoleOrganization(options: { database: () => InvitationDatabase }) {
   const plugin = organizationPlugin({ creatorRole: "owner" })
   return {
     ...plugin,

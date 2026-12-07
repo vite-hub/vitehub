@@ -8,10 +8,13 @@ import { and, eq } from "drizzle-orm"
 import { drizzle } from "drizzle-orm/libsql"
 import { migrate } from "drizzle-orm/libsql/migrator"
 import { authSqliteSchema } from "vite-hub/auth/schema"
+import * as authServer from "vite-hub/auth/server"
+import { SecretEnv } from "vite-hub/env"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { consoleOperations } from "@vite-hub/internal/console-operations"
 
+import consoleAuth from "../server/auth.ts"
 import { ConsoleOperationProblem, runConsoleOperation } from "../server/console-operations/index.ts"
 import { consoleOrganization } from "../src/invitation-apps.ts"
 import { keepInvitationEmailPrivate } from "../src/invitation-privacy.ts"
@@ -24,6 +27,7 @@ const state = vi.hoisted(() => ({ db: undefined as unknown }))
 vi.mock("vite-hub/database", () => ({ useDatabase: () => ({ db: state.db }) }))
 
 const origin = "https://console.example.com"
+const request = new Request(origin)
 const { account, invitation, member, organization, user } = authSqliteSchema
 const db = () => state.db as ReturnType<typeof drizzle>
 
@@ -31,7 +35,7 @@ const people = ["owner", "admin", "member", "outsider", "invitee", "second", "pa
 type Person = (typeof people)[number]
 
 const as = (person: Person): ConsoleOperationIdentity => ({ team: "t1", user: { id: person } })
-const run = (name: string, input: Record<string, unknown>, person: Person) => runConsoleOperation(name, { team: "t1", ...input }, { identity: as(person), origin, surface: "cli" })
+const run = (name: string, input: Record<string, unknown>, person: Person) => runConsoleOperation(name, { team: "t1", ...input }, { identity: as(person), request, surface: "cli" })
 const refusal = async (promise: Promise<unknown>) => promise.then(() => undefined, (error: unknown) => error instanceof ConsoleOperationProblem ? error : Promise.reject(error))
 
 function stubGitHub(users: Record<string, number | "down">) {
@@ -41,6 +45,20 @@ function stubGitHub(users: Record<string, number | "down">) {
     if (found === "down") throw new TypeError("fetch failed")
     return found === undefined ? new Response("{}", { status: 404 }) : Response.json({ id: found, login })
   })
+}
+
+function stubGitHubSignIn(enabled: boolean) {
+  const options = consoleAuth.options({
+    env: { auth: { github: enabled ? { clientId: "client", clientSecret: new SecretEnv("secret") } : {} }, realtime: {}, vitehub: {} },
+    requestOrigin: origin,
+  })
+  const testOptions = {
+    ...options,
+    baseURL: origin,
+    database: drizzleAdapter(db(), { provider: "sqlite", schema: authSqliteSchema }),
+    secret: "console-member-test-secret-1234567890",
+  }
+  vi.spyOn(authServer, "useAuth").mockReturnValue(betterAuth<ReturnType<typeof authServer.useAuth>["options"]>(testOptions))
 }
 
 beforeEach(async () => {
@@ -65,6 +83,7 @@ beforeEach(async () => {
 })
 
 afterEach(() => {
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
 
@@ -126,7 +145,7 @@ describe("the member and invitation operations", () => {
 
     const keyOf = (accountWide: boolean, person: Person, teamId: string, roles: string[], projectIds: string[] | null = null) =>
       ({ accountWide, expiresAt: Date.now() + 1000, keyId: "k1", projectIds, roles, teamId, teamName: "Acme", user: { email: `${person}@example.com`, id: person, name: person } })
-    const withKey = (name: string, input: Record<string, unknown>, key: ReturnType<typeof keyOf>) => refusal(runConsoleOperation(name, input, { identity: { key }, origin, surface: "cli" }))
+    const withKey = (name: string, input: Record<string, unknown>, key: ReturnType<typeof keyOf>) => refusal(runConsoleOperation(name, input, { identity: { key }, request, surface: "cli" }))
 
     it("a key made in the Console reads its team but writes nothing and reaches no other team", async () => {
       const bound = keyOf(false, "owner", "t1", ["owner"])
@@ -158,9 +177,9 @@ describe("the member and invitation operations", () => {
 
     it("a key for some projects manages no members", async () => {
       const key = keyOf(false, "owner", "t1", ["owner"], ["p1"])
-      const problem = await refusal(runConsoleOperation("members.update", { id: "m-member", role: "admin" }, { identity: { key }, origin, surface: "cli" }))
+      const problem = await refusal(runConsoleOperation("members.update", { id: "m-member", role: "admin" }, { identity: { key }, request, surface: "cli" }))
       expect(problem?.status).toBe(403)
-      expect((await refusal(runConsoleOperation("invitations.accept", { id: "x" }, { identity: { key }, origin, surface: "cli" })))?.status).toBe(403)
+      expect((await refusal(runConsoleOperation("invitations.accept", { id: "x" }, { identity: { key }, request, surface: "cli" })))?.status).toBe(403)
     })
   })
 
@@ -269,22 +288,69 @@ describe("the member and invitation operations", () => {
       const visible = expect.arrayContaining([expect.objectContaining({ id: stored.id, email: "@invitee" }), expect.objectContaining({ id: emailId, email: "other@example.com" })])
       expect(await request("list-invitations?organizationId=t1")).toEqual(visible)
       expect(await request("get-full-organization?organizationId=t1")).toMatchObject({ invitations: visible })
+      expect(await request("invite-member", { email: "583232@GitHub.Invalid", organizationId: "t1", role: "member" }, 400)).toMatchObject({ code: "CONSOLE_INVITATION_INVALID" })
+      expect(await request("invite-member", { email: "new@example.com", organizationId: "t1", role: "member" })).toMatchObject({ email: "new@example.com" })
       const refused = await request("invite-member", { email: stored.email, organizationId: "t1", resend: true, role: "member" }, 400)
       expect(JSON.stringify(refused)).not.toContain(stored.id)
       expect(await request("cancel-invitation", { invitationId: stored.id })).toMatchObject({ id: stored.id, email: "@invitee" })
     })
 
-    it("tells the caller to pass an email when nobody with that GitHub login signed in", async () => {
-      stubGitHub({ stranger: 1234, ghost: 9 })
-      const unknown = await refusal(run("invitations.create", { github: "stranger" }, "owner"))
-      expect(unknown).toMatchObject({ code: "CONSOLE_GITHUB_USER_UNKNOWN", status: 404 })
-      expect(unknown?.fix).toContain("email")
-      expect((await refusal(run("invitations.create", { github: "nobody-here" }, "owner")))?.code).toBe("CONSOLE_GITHUB_USER_UNKNOWN")
+    it("only invites a linked GitHub login when GitHub sign-in is unavailable", async () => {
+      stubGitHubSignIn(false)
+      stubGitHub({ octocat: 583_232, invitee: 583_231 })
+      expect(await refusal(run("invitations.create", { github: "octocat" }, "owner"))).toMatchObject({
+        code: "CONSOLE_GITHUB_SIGN_IN_UNAVAILABLE",
+        fix: expect.stringContaining("GITHUB_CLIENT_SECRET"),
+        status: 409,
+      })
+      expect(await db().select().from(invitation)).toEqual([])
+      expect(await run("invitations.create", { github: "invitee" }, "owner")).toMatchObject({ created: true, invitation: { invitee: "@invitee" } })
+    })
+
+    it("invites a GitHub login that has not signed in, and shows only the login", async () => {
+      stubGitHubSignIn(true)
+      stubGitHub({ octocat: 583_232 })
+      const result = await run("invitations.create", { github: "@Octocat", projectIds: [] }, "owner")
+      expect(result).toMatchObject({ created: true, invitation: { invitee: "@octocat", projectIds: [] } })
+      expect(JSON.stringify(result)).not.toContain("github.invalid")
+      expect((result as { next: string }).next).toContain("GitHub account @octocat")
+      const [stored] = await db().select().from(invitation)
+      expect(stored?.email).toBe("583232@github.invalid")
+      expect(stored?.id).toMatch(/^gh\.octocat\./u)
+      const listed = await run("invitations.list", {}, "admin")
+      expect(listed).toMatchObject({ invitations: [{ invitee: "@octocat", projectIds: [] }] })
+      expect(JSON.stringify(listed)).not.toContain("github.invalid")
+      const again = await run("invitations.create", { github: "octocat", role: "admin" }, "admin")
+      expect(again).toMatchObject({ created: false, invitation: { id: stored?.id, role: "member" } })
+      expect(again).toMatchObject({
+        invitation: { projectIds: [] },
+        next: expect.stringContaining("GitHub account @octocat"),
+      })
+      expect(await db().select().from(invitation)).toHaveLength(1)
+    })
+
+    it("refuses a GitHub login that GitHub does not know, a missing email, and a bad login", async () => {
+      stubGitHub({ ghost: 9 })
+      expect((await refusal(run("invitations.create", { github: "nobody-here" }, "owner")))).toMatchObject({ code: "CONSOLE_GITHUB_USER_UNKNOWN", status: 404 })
       expect((await refusal(run("invitations.create", { github: "ghost" }, "owner")))?.code).toBe("CONSOLE_GITHUB_EMAIL_MISSING")
       expect((await refusal(run("invitations.create", { github: "not a login" }, "owner")))?.code).toBe("CONSOLE_INVITATION_INVALID")
       stubGitHub({ down: "down" })
       expect((await refusal(run("invitations.create", { github: "down" }, "owner")))?.status).toBe(502)
       expect(await db().select().from(invitation)).toEqual([])
+    })
+
+    it("refuses an email invitation to the github.invalid address of a waiting GitHub invitation", async () => {
+      expect((await refusal(run("invitations.create", { email: "583232@github.invalid" }, "owner")))?.code).toBe("CONSOLE_INVITATION_INVALID")
+      expect((await refusal(run("invitations.create", { email: "583232@GitHub.Invalid" }, "owner")))?.code).toBe("CONSOLE_INVITATION_INVALID")
+      expect(await db().select().from(invitation)).toEqual([])
+    })
+
+    it("does not list or let a Console account accept a waiting GitHub invitation", async () => {
+      stubGitHubSignIn(true)
+      stubGitHub({ octocat: 583_232 })
+      const { invitation: created } = await run("invitations.create", { github: "octocat" }, "owner") as { invitation: { id: string } }
+      expect((await run("invitations.mine", {}, "invitee") as { invitations: unknown[] }).invitations).toEqual([])
+      expect((await refusal(run("invitations.accept", { id: created.id }, "invitee")))?.code).toBe("CONSOLE_INVITATION_RECIPIENT")
     })
 
     it("resends with a new expiry and cancels", async () => {

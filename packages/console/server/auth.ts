@@ -6,7 +6,7 @@ import { useDatabase } from "vite-hub/database"
 
 import { consoleOAuthScopes } from "@vite-hub/internal/console-operations"
 
-import { adoptGitHubEmail, passkeySignUp, sessionTeam } from "../src/accounts.ts"
+import { adoptGitHubEmail, bindGitHubInvitations, passkeySignUp, sessionTeam } from "../src/accounts.ts"
 import { consoleCliDeviceFlow, consoleDeviceDisabledPaths } from "../src/device.ts"
 import { consoleOrganization } from "../src/invitation-apps.ts"
 import { keepInvitationEmailPrivate } from "../src/invitation-privacy.ts"
@@ -25,11 +25,13 @@ export default defineAuth(({ env, requestOrigin }) => ({
       create: {
         async after(account, context) {
           await adoptGitHubEmail(account, context)
+          await bindGitHubInvitations(account, context)
         },
       },
       update: {
         async after(account, context) {
           await adoptGitHubEmail(account, context)
+          await bindGitHubInvitations(account, context)
         },
       },
     },

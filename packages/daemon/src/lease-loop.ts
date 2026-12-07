@@ -39,7 +39,7 @@ interface Term {
  */
 export function startLeaseLoop(options: LeaseLoopOptions): LeaseLoop {
   const windowMs = options.ttlMs - Math.min(options.intervalMs, options.ttlMs / 2)
-  const ttl = options.ttlMs / 1000
+  const ttl = `${options.ttlMs}ms` as const
   let term: Term | undefined
   let peer: string | undefined
   let pending: Promise<void> | undefined

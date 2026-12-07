@@ -46,6 +46,14 @@ function packageReader(primitive: string): CapabilityReader {
   }
 }
 
+const kvReader: CapabilityReader = {
+  primitive: "kv",
+  async read({ rootDir }) {
+    const drivers = await importFromProject(rootDir, "@vite-hub/kv/capabilities")
+    return Object.values(drivers).map(capabilities => toReport(capabilities))
+  },
+}
+
 const sandboxReader: CapabilityReader = {
   primitive: "sandbox",
   async read({ rootDir }) {
@@ -55,4 +63,4 @@ const sandboxReader: CapabilityReader = {
 }
 
 /** Each primitive that reports its capabilities adds one reader here. */
-export const capabilityReaders: readonly CapabilityReader[] = [packageReader("queue"), packageReader("workflow"), sandboxReader]
+export const capabilityReaders: readonly CapabilityReader[] = [kvReader, packageReader("database"), packageReader("queue"), packageReader("workflow"), sandboxReader]

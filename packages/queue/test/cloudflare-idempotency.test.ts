@@ -11,7 +11,7 @@ import type { IdempotencyDatabase } from "../../database/src/runtime/idempotency
 import type { CloudflareQueueIdempotency } from "../src/types.ts"
 
 const registry = {} as { db: IdempotencyDatabase }
-const idempotency: CloudflareQueueIdempotency = (key, send) => runIdempotent(registry.db, key, send, { ttl: 86_400 })
+const idempotency: CloudflareQueueIdempotency = (key, send) => runIdempotent(registry.db, key, send, { ttl: "1d" })
 
 let worker: Miniflare | undefined
 const pglite = new PGlite()

@@ -1,7 +1,9 @@
+import type { Duration } from "@vite-hub/runtime"
+
 /** The part of a ViteHub KV store that Content uses, such as `kv` from `@vite-hub/kv`. */
 export interface ContentKV {
-  get<T>(key: string): Promise<readonly [unknown, T | null | undefined]>
-  set<T>(key: string, value: T, options?: { ttl?: number }): Promise<readonly [unknown, unknown]>
+  get(key: string): Promise<readonly [unknown, unknown]>
+  set<T>(key: string, value: T, options?: { ttl?: Duration }): Promise<readonly [unknown, unknown]>
 }
 
 let installedKV: ContentKV | undefined
