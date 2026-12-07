@@ -23,7 +23,7 @@ const triangleFilter = 2
 type Region = NonNullable<BlobImageOperation["extract"]>
 
 function rejected(message: string, cause?: unknown): Error {
-  return blobErrorDiagnostics.BLOB_R0036({ message: `The photon image transformer ${message}`, ...(cause === undefined ? {} : { cause }) })
+  return blobErrorDiagnostics.BLOB_IMAGE_INPUT_UNSUPPORTED({ message: `The photon image transformer ${message}`, ...(cause === undefined ? {} : { cause }) })
 }
 
 interface Size {
@@ -110,10 +110,10 @@ async function loadPhoton(): Promise<PhotonLike> {
     const message = isMissingPeerError(cause, specifier)
       ? "The photon image transformer requires @cf-wasm/photon. Install it with: pnpm add @cf-wasm/photon"
       : `The photon image transformer cannot load @cf-wasm/photon: ${cause instanceof Error ? cause.message : String(cause)}`
-    throw blobErrorDiagnostics.BLOB_R0034({ message, cause })
+    throw blobErrorDiagnostics.BLOB_IMAGE_TRANSFORMER_MISSING({ message, cause })
   }
   const photon = photonFromModule(module)
-  if (!photon) throw blobErrorDiagnostics.BLOB_R0034({ message: "The photon image transformer loaded a module without the @cf-wasm/photon API." })
+  if (!photon) throw blobErrorDiagnostics.BLOB_IMAGE_TRANSFORMER_MISSING({ message: "The photon image transformer loaded a module without the @cf-wasm/photon API." })
   return photon
 }
 

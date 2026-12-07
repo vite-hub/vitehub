@@ -8,10 +8,9 @@ const uploaded: BlobObject = {
   pathname: "posts/cover.png",
   contentType: "image/png",
   size: 2048,
-  httpEtag: "\"etag\"",
+  etag: "\"etag\"",
   uploadedAt: new Date("2026-01-01T00:00:00.000Z"),
-  httpMetadata: {},
-  customMetadata: { source: "upload" },
+  metadata: { source: "upload" },
   url: "https://cdn.example.com/posts/cover.png",
 }
 

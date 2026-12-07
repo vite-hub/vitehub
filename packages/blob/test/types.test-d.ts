@@ -3,7 +3,8 @@ import virtualConfig, { blob as virtualBlob, hosting as virtualHosting } from "#
 import { describe, expectTypeOf, it } from "vitest"
 
 import type { Result } from "@vite-hub/runtime"
-import { blob, file, image, type BlobOptions, type BlobStorage, type ReadonlyBlobStorage, type BlobReference, type BlobReferenceInput, type BlobErrorCode, type BlobObject, type BlobPutOptions, type BlobServeAnonymousAuthorize, type BlobServeAuthorize, type BlobStoreConfig, type ResolvedBlobModuleOptions } from "../src/index.ts"
+import { blob, file, image } from "../src/index.ts"
+import type { BlobOptions, BlobStorage, ReadonlyBlobStorage, BlobReference, BlobReferenceInput, BlobErrorCode, BlobObject, BlobPutOptions, BlobServeAnonymousAuthorize, BlobServeAuthorize, BlobStoreConfig, ResolvedBlobModuleOptions } from "../src/types.ts"
 import type { H3Event } from "h3"
 import { hubBlob } from "../src/vite.ts"
 
@@ -15,6 +16,21 @@ describe("types", () => {
     } satisfies BlobStoreConfig
 
     expectTypeOf(store.base).toEqualTypeOf<string>()
+  })
+
+  it("gives every driver the same object and page shape", async () => {
+    expectTypeOf<BlobObject["etag"]>().toEqualTypeOf<string | undefined>()
+    expectTypeOf<BlobObject["metadata"]>().toEqualTypeOf<Record<string, string>>()
+    expectTypeOf<BlobObject["cacheControl"]>().toEqualTypeOf<string | undefined>()
+    expectTypeOf<BlobPutOptions["metadata"]>().toEqualTypeOf<Record<string, string> | undefined>()
+    expectTypeOf<BlobPutOptions["cacheControl"]>().toEqualTypeOf<string | undefined>()
+
+    const [, page] = await blob.list()
+    expectTypeOf(page!.items).toEqualTypeOf<BlobObject[]>()
+    expectTypeOf(page!.folders).toEqualTypeOf<string[]>()
+    expectTypeOf(page!.cursor).toEqualTypeOf<string | null>()
+    expectTypeOf(blob.capabilities.metadata).toEqualTypeOf<boolean>()
+    expectTypeOf(blob.capabilities.cacheControl).toEqualTypeOf<boolean>()
   })
 
   it("exposes the resolved module options shape", () => {
@@ -142,7 +158,7 @@ describe("types", () => {
   it("narrows Blob results by the error element", async () => {
     const [error, value] = await blob.put("proof.txt", "value")
     if (error) {
-      expectTypeOf(error.code).toEqualTypeOf<"BLOB_CONFLICT" | "BLOB_INVALID_CURSOR" | "BLOB_NOT_FOUND" | "BLOB_OPERATION_FAILED" | "BLOB_PATHNAME_TOO_LONG" | "BLOB_STORE_ACCESS_MISMATCH">()
+      expectTypeOf(error.code).toEqualTypeOf<BlobErrorCode>()
       expectTypeOf(value).toEqualTypeOf<undefined>()
       return
     }

@@ -54,9 +54,9 @@ it.each([
 
   const page = await driver.list({ folded })
 
-  expect(page.blobs.map(blob => blob.pathname)).toEqual(["stable.txt"])
-  expect(page.hasMore).toBe(false)
-  expect(page.cursor).toBeUndefined()
+  expect(page.items.map(blob => blob.pathname)).toEqual(["stable.txt"])
+  expect(page.cursor).toBeNull()
+  expect(page.cursor).toBeNull()
   if (folded) expect(page.folders).toEqual([])
   expect(await (await driver.get("stable.txt"))?.text()).toBe("stable")
 })
@@ -86,7 +86,7 @@ it("rejects a listed directory replaced by a symbolic link", async () => {
 it("keeps an absent store empty", async () => {
   const { base } = await fixture()
 
-  await expect(createDriver({ base: join(base, "missing"), driver: "fs" }).list()).resolves.toEqual({ blobs: [], hasMore: false })
+  await expect(createDriver({ base: join(base, "missing"), driver: "fs" }).list()).resolves.toEqual({ cursor: null, folders: [], items: [] })
 })
 
 it("rejects a store root that is a regular file", async () => {

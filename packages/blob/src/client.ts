@@ -110,11 +110,11 @@ function isSerializedBlobObject(value: unknown): value is SerializedBlobObject {
   if (!isRecord(value)
     || !isString(value.pathname)
     || (value.contentType !== undefined && !isString(value.contentType))
-    || (value.httpEtag !== undefined && !isString(value.httpEtag))
+    || (value.etag !== undefined && !isString(value.etag))
+    || (value.cacheControl !== undefined && !isString(value.cacheControl))
     || (value.size !== undefined && !isFiniteNonNegativeNumber(value.size))
     || !isString(value.uploadedAt)
-    || !isStringRecord(value.httpMetadata)
-    || !isStringRecord(value.customMetadata)
+    || !isStringRecord(value.metadata)
     || (value.url !== undefined && !isString(value.url))) return false
   return true
 }

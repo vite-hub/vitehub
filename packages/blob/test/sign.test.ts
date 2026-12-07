@@ -42,7 +42,7 @@ function createUnsignedDriver() {
       return null
     },
     async list() {
-      return { blobs: [], hasMore: false }
+      return { cursor: null, folders: [], items: [] }
     },
     async put() {
       throw new Error("unused")
@@ -66,10 +66,10 @@ describe("signed Blob requests", () => {
     const storage = createR2Storage()
     const sign = awsMock.getSignedUrl.mock.calls.length
     for (const pathname of ["_vitehub", "%5Fvitehub", "_vitehub/derived/forged", "_vitehub/media/forged", "%5Fvitehub/derived/forged", "_vitehub\\derived\\forged"]) {
-      await expect(storage.sign(pathname, { expiresIn: 60, method: "PUT" })).rejects.toThrow("reserved ViteHub namespace")
+      expect((await storage.sign(pathname, { expiresIn: 60, method: "PUT" }))[0]).toMatchObject({ code: "BLOB_RESERVED_PATH" })
     }
     for (const pathname of ["elsewhere/../_vitehub", "elsewhere/../_vitehub/derived/forged"]) {
-      await expect(storage.sign(pathname, { expiresIn: 60, method: "PUT" })).rejects.toMatchObject({ code: "BLOB_R0034" })
+      expect((await storage.sign(pathname, { expiresIn: 60, method: "PUT" }))[0]).toMatchObject({ code: "BLOB_PATHNAME_INVALID" })
     }
     expect(awsMock.getSignedUrl).toHaveBeenCalledTimes(sign)
   })
@@ -240,26 +240,23 @@ describe("signed Blob requests", () => {
 
     expect(signed).toBeUndefined()
     expect(error).toMatchObject({
-      code: "BLOB_OPERATION_FAILED",
-      why: "The Blob sign operation failed on the \"cloudflare\" store.",
-    })
-    expect(error?.cause).toMatchObject({
-      message: "Cloudflare R2 signed requests require `accountId`, `accessKeyId`, `secretAccessKey`, and `bucketName` HTTP credentials.",
+      code: "BLOB_OPERATION_UNSUPPORTED",
+      data: { driver: "cloudflare", operation: "signGet", reason: expect.stringContaining("`accessKeyId`") },
     })
   })
 
   it("fails explicitly when a driver cannot sign requests", async () => {
     const storage = createBlobStorage(createUnsignedDriver())
 
-    await expect(storage.sign("source.mp3", { expiresIn: 60, method: "GET" })).rejects.toThrow('Blob driver "fs" does not support signed requests.')
+    expect((await storage.sign("source.mp3", { expiresIn: 60, method: "GET" }))[0]).toMatchObject({ code: "BLOB_OPERATION_UNSUPPORTED", data: { operation: "signGet", reason: "The driver has no `sign` method." } })
   })
 
   it("rejects invalid expiry before reaching the driver", async () => {
     const driver = { ...createUnsignedDriver(), sign: vi.fn() }
     const storage = createBlobStorage(driver)
 
-    await expect(storage.sign("source.mp3", { expiresIn: 0, method: "GET" })).rejects.toThrow("`expiresIn` must be a positive whole number of seconds")
-    await expect(storage.sign("source.mp3", { expiresIn: "1500ms", method: "GET" })).rejects.toMatchObject({ code: "BLOB_R0024" })
+    expect((await storage.sign("source.mp3", { expiresIn: 0, method: "GET" }))[0]).toMatchObject({ code: "BLOB_SIGN_EXPIRES_IN_INVALID", status: 400 })
+    expect((await storage.sign("source.mp3", { expiresIn: "1500ms", method: "GET" }))[0]).toMatchObject({ code: "BLOB_SIGN_EXPIRES_IN_INVALID" })
     await expect(storage.sign("source.mp3", { expiresIn: "soon" as never, method: "GET" })).rejects.toMatchObject({ code: "RUNTIME_DURATION_INVALID" })
     expect(driver.sign).not.toHaveBeenCalled()
   })
