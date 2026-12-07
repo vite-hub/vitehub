@@ -22,6 +22,7 @@ function createSandboxTaskDefinition<THandler extends (...args: any[]) => any>(
     throw sandboxTaskErrorDiagnostics.SANDBOX_TASK_R0073({ message: `[vitehub] \`${functionName}()\` project must be a boolean.` })
   const { project: _project, run, ...options } = validated
   assertDefinitionHandler(functionName, run, 'Sandbox function in `run`')
+  // SAFETY: The checks above leave only the declared Definition options.
   return {
     run,
     options: Object.keys(options).length ? options as SandboxTaskDefinitionOptions : undefined,

@@ -50,6 +50,7 @@ async function describeTimeout(definition: DiscoveredSandboxTaskDefinition) {
   if (timeout === undefined)
     return `${formatTimeout(DEFAULT_SANDBOX_TASK_TIMEOUT_MS)} (default)`
   try {
+    // SAFETY: A bad value is shown as invalid by the catch below.
     return formatTimeout(parseDuration(timeout as Duration, 'timeout'))
   }
   catch {

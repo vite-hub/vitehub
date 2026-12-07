@@ -139,9 +139,10 @@ function parseSandboxTaskProjectOptions(manifest: PackageManifest, path: string)
   }
 
   const { transfer } = sandbox
+  // SAFETY: A bad value is rejected by parseDuration, which accepts every Duration form.
   const timeout = sandbox.timeout as Duration | undefined
   if (timeout !== undefined) {
-    const milliseconds = parseDuration(timeout as Duration, 'vitehub.sandboxTask.timeout')
+    const milliseconds = parseDuration(timeout, 'vitehub.sandboxTask.timeout')
     if (milliseconds <= 0 || milliseconds > maxTimeout)
       throw sandboxTaskErrorDiagnostics.SANDBOX_TASK_R0060({ message: `[vitehub] Sandbox package manifest "vitehub.sandboxTask.timeout" must be longer than 0 and no longer than ${maxTimeout} milliseconds.` })
   }

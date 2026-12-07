@@ -118,6 +118,7 @@ function normalizeSandboxTaskDefinitionOptions(name: string, options: SandboxTas
 
   let normalized: SandboxTaskDefinitionOptions
   try {
+    // SAFETY: The JSON round trip keeps only the static Definition options.
     normalized = JSON.parse(JSON.stringify(options)) as SandboxTaskDefinitionOptions
   }
   catch (error) {
