@@ -1,16 +1,17 @@
 import type { Sandbox } from '../../index.ts'
-import type { SandboxCapabilities } from '../../capabilities.ts'
+import type { SandboxTaskCapabilities } from '../capabilities.ts'
 import type { ResolvedSandboxTaskOptions, SandboxTaskDefinitionDriverOptions } from '../module-types'
 import type { SandboxTaskDriver } from '../module-types'
 import type { SandboxTaskExecutionProvider } from './task-sandbox'
 import { sandboxTaskErrorDiagnostics } from "../error-diagnostics.ts"
 
 export interface ResolvedTaskSandbox {
-  /** The capabilities of the Sandbox driver that runs the Task. */
-  capabilities: SandboxCapabilities
+  /** The capabilities of the driver that runs the Task. */
+  capabilities: SandboxTaskCapabilities
   check?: (signal?: AbortSignal) => Promise<void>
   provider: SandboxTaskExecutionProvider
-  resolveSandbox: (requirements: readonly string[]) => Promise<Sandbox>
+  /** The Sandbox of the Task. With `snapshot`, it starts from that snapshot. Only drivers with `capabilities.warmStart` take it. */
+  resolveSandbox: (requirements: readonly string[], snapshot?: string) => Promise<Sandbox>
   sandboxId?: string
 }
 

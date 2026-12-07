@@ -1,6 +1,3 @@
-import { is } from "drizzle-orm"
-import { PgDatabase } from "drizzle-orm/pg-core"
-
 import { clientAddressKey, createClientRateLimit } from "@vite-hub/internal/runtime/client-rate-limit"
 import { registerViteHubUserData } from "@vite-hub/internal/runtime/user-data"
 
@@ -67,10 +64,8 @@ const emptyFormsStore: FormsStore = {
 
 function createHistoricalFormsStore(database: () => FormsDatabase): FormsStore {
   async function withStore<T>(run: (store: FormsStore) => Promise<T>, fallback: T): Promise<T> {
-    const db = database()
-    if (is(db, PgDatabase)) return fallback
     try {
-      return await run(createDrizzleFormsStore(db))
+      return await run(createDrizzleFormsStore(database))
     }
     catch (error) {
       if (isFormsDiagnostic(error) && error.code === "FORMS_TABLES_MISSING") return fallback

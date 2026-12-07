@@ -1,4 +1,4 @@
-import { capabilities } from "../../../src/drivers/trusted-host.ts"
+import { localTaskCapabilities as capabilities } from "../../../src/task/capabilities.ts"
 import { resolveLocalTaskSandbox } from "../../../src/task/runtime/providers/local.ts"
 import { defineSandboxTaskConformance } from "./spec.ts"
 

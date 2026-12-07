@@ -9,6 +9,7 @@ const providerMocks = vi.hoisted(() => ({ check: vi.fn(), open: vi.fn() }))
 vi.mock("#vitehub-sandbox-task-provider-loader", () => ({
   loadSandboxTaskRuntimeProvider: async () => ({
     resolveTaskSandbox: async ({ provider }: { provider: { driver: "cloudflare" | "vercel", keepAlive?: boolean, sandboxId?: string } }) => ({
+      capabilities: (await import("../../src/task/capabilities.ts"))[provider.driver === "cloudflare" ? "cloudflareTaskCapabilities" : "vercelTaskCapabilities"],
       provider: provider.driver,
       sandboxId: provider.sandboxId,
       check: providerMocks.check,
@@ -198,7 +199,44 @@ describe("Sandbox Task error preservation", () => {
     expect(await useSandboxTask("example").run({ input: "private input" })).toEqual([undefined, { answer: 42 }])
     expect(files.size).toBe(0)
     expect(cleanup).toHaveBeenCalledOnce()
-    expect(session.close).not.toHaveBeenCalled()
+    expect(session.close).toHaveBeenCalledOnce()
+  })
+
+  it("rejects a snapshot on a named run instead of resuming older files", async () => {
+    setSandboxTaskRuntimeConfig({ driver: "vercel" })
+    createSession()
+
+    const [error] = await useSandboxTask("example").run(undefined, { sandboxId: "named", snapshot: "snap_1" })
+
+    expect(error).toMatchObject({ code: "SANDBOX_TASK_RUN_OPTIONS_VALIDATION", status: 400 })
+    expect(providerMocks.open).not.toHaveBeenCalled()
+  })
+
+  it("removes the files of a cancelled named run before the Sandbox stays", async () => {
+    const { files, session, cleanup, execute } = createSession()
+    let openSignal: AbortSignal | undefined
+    providerMocks.open.mockImplementation(async (options: { signal?: AbortSignal }) => {
+      openSignal = options.signal
+      return session
+    })
+    const exec = session.exec.getMockImplementation()!
+    session.exec.mockImplementation(async (command, args, options) => {
+      openSignal?.throwIfAborted()
+      return await exec(command, args, options)
+    })
+    execute.mockImplementation(async signal => await new Promise((_resolve, reject) => {
+      signal!.addEventListener("abort", () => reject(signal!.reason), { once: true })
+    }))
+    const controller = new AbortController()
+    const run = useSandboxTask("example").run(undefined, { signal: controller.signal })
+    await vi.waitFor(() => expect(execute).toHaveBeenCalledOnce())
+    const reason = new DOMException("request disconnected", "AbortError")
+    controller.abort(reason)
+
+    await expect(run).rejects.toBe(reason)
+    await vi.waitFor(() => expect(session.close).toHaveBeenCalledOnce())
+    expect(cleanup).toHaveBeenCalledOnce()
+    expect(files.size).toBe(0)
   })
 
   it.each(["rejection", "nonzero"])("reports a cleanup %s after a successful handler", async (failure) => {
@@ -214,7 +252,7 @@ describe("Sandbox Task error preservation", () => {
     expect(files.size).toBe(4)
     expect(cleanup).toHaveBeenCalledOnce()
     expect(execute).toHaveBeenCalledOnce()
-    expect(session.close).not.toHaveBeenCalled()
+    expect(session.close).toHaveBeenCalledOnce()
   })
 
   it("returns the handler result from a per-run Sandbox without deleting files it closes", async () => {
@@ -367,13 +405,8 @@ describe("Sandbox Task error preservation", () => {
       expect(error).toMatchObject({ status: 504, code: "SANDBOX_TASK_TIMEOUT" })
       expect(toResponse(error).status).toBe(504)
     }
-    if (failure === "session rejection") {
-      expect(session.close).toHaveBeenCalledOnce()
-    }
-    else {
-      expect(session.exec.mock.calls.find(([command]) => command === "rm")?.[2]).toEqual({ timeout: 1000 })
-      expect(session.close).not.toHaveBeenCalled()
-    }
+    if (failure !== "session rejection") expect(session.exec.mock.calls.find(([command]) => command === "rm")?.[2]).toEqual({ timeout: 1000 })
+    expect(session.close).toHaveBeenCalledOnce()
     expect(execute).toHaveBeenCalledOnce()
   })
 })
