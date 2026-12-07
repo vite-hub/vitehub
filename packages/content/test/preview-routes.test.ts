@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { createFakeGitHub } from "../../workspace/test/fake-github.ts"
 import { mergeGeneratedSourceNitroConfig, prepareSourceGeneration } from "../../source/src/vite.ts"
-import { contentRefTokenParameter, defineContent, defineContentPreset, defineContentPreviewRoutesPlugin, parseContentPreviewPath, registerContentKV, rewriteContentLinks } from "../src/index.ts"
+import { contentRefTokenParameter, defineContent, defineContentPreviewRoutesPlugin, parseContentPreviewPath, registerContentKV, rewriteContentLinks } from "../src/index.ts"
 
 import type { FakeGitHub } from "../../workspace/test/fake-github.ts"
 import type { ContentAuthorize, ContentPreviewPath, ContentSourcePreview } from "../src/index.ts"
@@ -127,10 +127,9 @@ function repository() {
 }
 
 function server(options: { previews?: boolean | { source: string }, sources?: Record<string, ReturnType<typeof github>>, authorize?: ContentAuthorize } = {}) {
-  const drafts = defineContentPreset({ name: "drafts", options: {}, configure: () => ({ privateBranches: [draftBranch] }) })
   const content = defineContent({
     ...options.authorize ? { authorize: options.authorize } : { access: "public" as const },
-    extends: drafts,
+    store: { repo: "acme/site", draftBranch },
     sources: options.sources ?? { docs: github({ repo: "acme/docs", ref: "main" }) },
     previews: options.previews ?? true,
     seo: { site: "https://docs.example" },
