@@ -1,6 +1,7 @@
 import type { QueueDriverOptions, ResolvedQueueOptions } from "../../types.ts"
 
 interface QueueDevelopmentOptions {
+  defaultDatabase?: boolean
   development?: boolean
 }
 

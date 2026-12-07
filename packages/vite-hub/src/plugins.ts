@@ -1847,7 +1847,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
     } as AgentPluginOptions))
   }
   if (options.browser) plugins.push(requireOptionalOwner(browserVite, "browser").hubBrowser(options.browser === true ? undefined : options.browser))
-  if (options.channels) plugins.push(requireOptionalOwner(channelsVite, "channels").hubChannels(options.channels === true ? undefined : options.channels, { databaseImport: "vite-hub/database" }))
+  if (options.channels) plugins.push(requireOptionalOwner(channelsVite, "channels").hubChannels(options.channels === true ? undefined : options.channels, { databaseImport: "vite-hub/database", queueImport: "vite-hub/queue", serverImport: "vite-hub/channels/server" }))
   if (options.connections) {
     const { database: databaseName, ...connections } = options.connections === true ? {} : options.connections
     const connectionsOptions: ConnectionsVitePluginOptions = { ...connections, database: "@vite-hub/database/runtime/registry", ...(databaseName !== undefined ? { databaseName } : {}), importBase: "vite-hub/connections" }

@@ -8,6 +8,10 @@ export const channelErrors = /*#__PURE__*/ defineErrors({
       why: ({ channel }: { channel: string }) => `The Channel Definition "${channel}" is missing or failed to load.`,
       fix: "Add `server/channels/<name>.ts` with a default export from `defineChannel()`. Read `error.cause` for the load error.",
     },
+    CHANNEL_INVALID_RECEIVE: {
+      why: ({ detail }: { detail: string }) => detail,
+      fix: "Pass the raw event that the adapter's `receive()` reads, or `{ name, id, data }` with a non-empty `name` and `id` when the adapter has no `receive()`. Use JSON-safe `data` and give the event name an `on` handler function.",
+    },
     CHANNEL_INVALID_SEND: {
       why: ({ detail }: { detail: string }) => detail,
       fix: "Pass non-empty text and an options object. Send through a Channel whose adapter has `send`, such as `slack()` or `{ kind, send }`.",
@@ -16,9 +20,13 @@ export const channelErrors = /*#__PURE__*/ defineErrors({
       why: ({ channel, deliveryId }: { channel: string, deliveryId: string }) => `Channel "${channel}" sent delivery "${deliveryId}" but could not save its receipt.`,
       fix: "Do not retry automatically. Read `error.cause` for the store error and check the delivery in the provider before you send again.",
     },
-    CHANNEL_TRIGGER_FAILED: {
-      why: ({ channel, trigger }: { channel: string, trigger: string }) => `The trigger "${trigger}" of Channel "${channel}" could not start.`,
-      fix: "Read `error.cause`. Name a trigger or an `on` handler of the Channel, and call from the persistent server that hosts the Channel, with SQLite or libSQL Agent State and `agent: true`.",
+    CHANNEL_RECEIVE_FAILED: {
+      why: ({ channel, name }: { channel: string, name: string }) => `Channel "${channel}" could not run or queue the \`on\` handler of event "${name}".`,
+      fix: "Read `error.cause` for the handler or Queue error. The event ID is free again, so receive the event again to retry it.",
+    },
+    CHANNEL_RECEIVE_IN_PROGRESS: {
+      why: ({ channel, id }: { channel: string, id: string }) => `Channel "${channel}" is still taking the event ${JSON.stringify(id)} from an earlier \`receive()\`.`,
+      fix: "Receive the event again later. The repeat then is a `duplicate`, or runs the event when the first `receive()` failed.",
     },
     CHANNEL_SEND_FAILED: {
       why: ({ channel, detail, kind }: { channel: string, detail?: string, kind: string }) => `The "${kind}" adapter of Channel "${channel}" failed to send the message.${detail ? ` ${detail}` : ""}`,
@@ -33,8 +41,12 @@ export const channelErrors = /*#__PURE__*/ defineErrors({
       fix: "Send again after `error.retryAfter` seconds. In a Queue handler, cap each retry delay at 3600 seconds and allow enough attempts for the full wait.",
     },
     CHANNEL_STORE_FAILED: {
-      why: ({ channel }: { channel: string }) => `Channel "${channel}" could not read or write its send keys or interval lease.`,
+      why: ({ channel }: { channel: string }) => `Channel "${channel}" could not read or write its send keys, received event IDs, or interval lease.`,
       fix: "Read `error.cause` for the store error. Name one Database `default` when the app has more than one. Retry when the Database is available again.",
+    },
+    CHANNEL_TRIGGER_FAILED: {
+      why: ({ channel, trigger }: { channel: string, trigger: string }) => `The trigger "${trigger}" of Channel "${channel}" could not start.`,
+      fix: "Read `error.cause`. Name a trigger or an `on` handler of the Channel, and call from the persistent server that hosts the Channel, with SQLite or libSQL Agent State and `agent: true`.",
     },
   },
 })
@@ -57,15 +69,11 @@ export const channelsErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     CHANNELS_C0008: {
       ...dynamicError,
-      fix: "Make `send` of the adapter in `defineChannel({ adapter })` a function, or remove `send` from the adapter.",
+      fix: "Make `send` and `receive` of the adapter in `defineChannel({ adapter })` functions, or remove them from the adapter.",
     },
     CHANNELS_C0009: {
       ...dynamicError,
       fix: "Pass `defineChannel({ on })` an object that maps each non-empty event name to a function or to a trigger from `defineChannelTrigger()`.",
-    },
-    CHANNELS_C0010: {
-      ...dynamicError,
-      fix: "Use `webhook()` or `stripe()` as the adapter of a Channel with `on` handlers, or make the target a trigger from `defineChannelTrigger()`.",
     },
     CHANNELS_C0011: {
       ...dynamicError,

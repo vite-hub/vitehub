@@ -56,7 +56,7 @@ describe("inline runs", () => {
     const { state, work } = trackActive()
     const definition = defineWorkflow({ concurrency: 2, run: async () => await work(20) })
 
-    await Promise.all(Array.from({ length: 7 }, (_, index) => executeWorkflow({ id: `run-${index}`, name: "review", payload: undefined, provider: "cloudflare" }, definition)))
+    await Promise.all(Array.from({ length: 7 }, (_, index) => executeWorkflow({ id: `run-${index}`, name: "review", payload: undefined, driver: "cloudflare" }, definition)))
 
     expect(state).toEqual({ active: 0, done: 7, max: 2 })
   })
@@ -71,7 +71,7 @@ describe("inline runs", () => {
       },
     })
 
-    const results = await Promise.allSettled([0, 1, 2].map(payload => executeWorkflow({ id: `run-${payload}`, name: "review", payload, provider: "openworkflow" }, definition)))
+    const results = await Promise.allSettled([0, 1, 2].map(payload => executeWorkflow({ id: `run-${payload}`, name: "review", payload, driver: "openworkflow" }, definition)))
 
     expect(results.map(result => result.status)).toEqual(["rejected", "fulfilled", "fulfilled"])
     expect(state.max).toBe(1)
@@ -81,7 +81,7 @@ describe("inline runs", () => {
     const { state, work } = trackActive()
     const definition = defineWorkflow({ concurrency: 1, run: async () => await work(20) })
 
-    await Promise.all(["review", "deploy"].map(name => executeWorkflow({ name, payload: undefined, provider: "cloudflare" }, definition)))
+    await Promise.all(["review", "deploy"].map(name => executeWorkflow({ name, payload: undefined, driver: "cloudflare" }, definition)))
 
     expect(state.max).toBe(2)
   })
@@ -89,7 +89,7 @@ describe("inline runs", () => {
 
 describe("durable runs", () => {
   function durableContext(slots: WorkflowConcurrencySlots): WorkflowProviderContext {
-    return { name: "review", payload: undefined, provider: "openworkflow", slots, step: { do: async (_name, _options, run) => await run(1), sleep: async () => {} } }
+    return { name: "review", payload: undefined, driver: "openworkflow", slots, step: { do: async (_name, _options, run) => await run(1), sleep: async () => {} } }
   }
 
   const openWorkflowParkSignal = Object.assign(new Error("SleepSignal"), { name: "SleepSignal" })
