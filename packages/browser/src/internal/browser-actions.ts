@@ -1,3 +1,4 @@
+import { isRecord } from "@vite-hub/internal/object"
 import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
 
 import { browserProviderError, toBrowserError } from "../errors.ts"
@@ -6,7 +7,17 @@ import { readPageAction } from "./page-actions.ts"
 import { withBrowserTimeout } from "./timeout.ts"
 
 import type { Result, ResultError } from "@vite-hub/runtime"
-import type { BrowserAction, BrowserActionData, BrowserActionErrorCode, BrowserActionInput, BrowserClient, BrowserHandle } from "../types.ts"
+import type {
+  BrowserAccessibilityNode,
+  BrowserAction,
+  BrowserActionData,
+  BrowserActionErrorCode,
+  BrowserActionInput,
+  BrowserClient,
+  BrowserHandle,
+  BrowserScrapeResult,
+  BrowserSnapshot,
+} from "../types.ts"
 import type { BrowserCapabilities } from "./capabilities.ts"
 import type { CDPBrowserConnection } from "./connections.ts"
 
@@ -223,7 +234,17 @@ async function textAction(source: BrowserActionSource, action: "content" | "mark
   return actionError(action, { cause: body.json ? body.value : undefined })
 }
 
-async function jsonAction<TAction extends "accessibilityTree" | "json" | "links" | "scrape" | "snapshot">(
+type JsonAction = "accessibilityTree" | "json" | "links" | "scrape" | "snapshot"
+
+const jsonShapes: { [TAction in JsonAction]: (value: unknown) => value is BrowserActionData[TAction] } = {
+  accessibilityTree: (value): value is BrowserAccessibilityNode => isRecord(value) && typeof value.role === "string",
+  json: (value): value is unknown => value !== undefined,
+  links: (value): value is string[] => Array.isArray(value) && value.every(link => typeof link === "string"),
+  scrape: (value): value is BrowserScrapeResult[] => Array.isArray(value) && value.every(item => isRecord(item) && typeof item.selector === "string" && Array.isArray(item.results)),
+  snapshot: (value): value is BrowserSnapshot => isRecord(value) && typeof value.content === "string" && typeof value.screenshot === "string",
+}
+
+async function jsonAction<TAction extends JsonAction>(
   source: BrowserActionSource,
   action: TAction,
   input: BrowserActionInput,
@@ -237,8 +258,8 @@ async function jsonAction<TAction extends "accessibilityTree" | "json" | "links"
   catch (cause) {
     return actionError(action, { cause })
   }
-  if (action === "links" && !(Array.isArray(value) && value.every(link => typeof link === "string"))) return actionError(action, { cause: value })
-  return [undefined, value as BrowserActionData[TAction]]
+  const shape: (value: unknown) => value is BrowserActionData[TAction] = jsonShapes[action]
+  return shape(value) ? [undefined, value] : actionError(action, { cause: value })
 }
 
 /**

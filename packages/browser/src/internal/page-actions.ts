@@ -37,38 +37,60 @@ function isPixels(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0
 }
 
+function readViewport(value: unknown): BrowserViewport | undefined {
+  if (value === undefined) return
+  if (!isRecord(value) || !isPixels(value.width) || !isPixels(value.height)) throw invalidInput("`viewport` must be `{ width, height }` in CSS pixels.")
+  return { height: value.height, width: value.width }
+}
+
+function readWaitForSelector(value: unknown): PageActionInput["waitForSelector"] {
+  if (value === undefined) return
+  const valid = isRecord(value) && Object.keys(value).every(key => key === "selector" || key === "timeout")
+  const selector = valid ? value.selector : undefined
+  const timeout = valid ? value.timeout : undefined
+  if (typeof selector !== "string" || !selector || (timeout !== undefined && !isTimeout(timeout))) {
+    throw invalidInput("Off Cloudflare, `waitForSelector` is `{ selector, timeout? }` with a timeout in milliseconds from 1 to 300000. It waits until the element is visible.")
+  }
+  return { selector, timeout }
+}
+
+function readScreenshotOptions(value: unknown): BrowserScreenshotOptions | undefined {
+  if (value === undefined) return
+  const invalid = () => invalidInput("Off Cloudflare, `screenshotOptions` is `{ type?, quality?, fullPage? }`, with `type` set to \"png\", \"jpeg\", or \"webp\".")
+  if (!isRecord(value) || Object.keys(value).some(key => key !== "type" && key !== "quality" && key !== "fullPage")) throw invalid()
+  const { fullPage, quality, type } = value
+  if ((fullPage !== undefined && typeof fullPage !== "boolean") || (quality !== undefined && typeof quality !== "number")) throw invalid()
+  if (type !== undefined && type !== "png" && type !== "jpeg" && type !== "webp") throw invalid()
+  return { fullPage, quality, type }
+}
+
+function readElements(action: BrowserAction, value: unknown): string[] | undefined {
+  if (value === undefined) {
+    if (action === "scrape") throw invalidInput("The scrape action needs `elements`, such as `[{ selector: \"h1\" }]`.")
+    return
+  }
+  const selectors = Array.isArray(value) ? value.map(element => isRecord(element) ? element.selector : undefined) : []
+  if (!selectors.length || !selectors.every((selector): selector is string => typeof selector === "string" && selector.length > 0)) {
+    throw invalidInput("`elements` must be a list of `{ selector }`.")
+  }
+  return selectors
+}
+
 function readInput(action: BrowserAction, input: Record<string, unknown>): PageActionInput {
   const extra = Object.keys(input).find(key => !portableKeys.includes(key))
   if (extra) throw invalidInput(`The \`${extra}\` option needs Cloudflare Browser Run. Off Cloudflare, an action accepts ${portableKeys.map(key => `\`${key}\``).join(", ")}.`)
-  const { elements, screenshotOptions, timeout, url, userAgent, viewport, waitForSelector } = input
+  const { timeout, url, userAgent } = input
   if (typeof url !== "string" || !url) throw invalidInput("A Browser action needs a URL.")
   if (timeout !== undefined && !isTimeout(timeout)) throw invalidInput("`timeout` is the navigation timeout in milliseconds, an integer from 1 to 300000.")
   if (userAgent !== undefined && typeof userAgent !== "string") throw invalidInput("`userAgent` must be a string.")
-  if (viewport !== undefined && !(isRecord(viewport) && isPixels(viewport.width) && isPixels(viewport.height))) {
-    throw invalidInput("`viewport` must be `{ width, height }` in CSS pixels.")
-  }
-  if (waitForSelector !== undefined && !(isRecord(waitForSelector) && typeof waitForSelector.selector === "string" && waitForSelector.selector
-    && Object.keys(waitForSelector).every(key => key === "selector" || key === "timeout")
-    && (waitForSelector.timeout === undefined || isTimeout(waitForSelector.timeout)))) {
-    throw invalidInput("Off Cloudflare, `waitForSelector` is `{ selector, timeout? }` with a timeout in milliseconds from 1 to 300000. It waits until the element is visible.")
-  }
-  if (screenshotOptions !== undefined && !isRecord(screenshotOptions)) throw invalidInput("`screenshotOptions` must be `{ type?, quality?, fullPage? }`.")
-  if (screenshotOptions && Object.keys(screenshotOptions).some(key => key !== "type" && key !== "quality" && key !== "fullPage")) {
-    throw invalidInput("Off Cloudflare, `screenshotOptions` accepts `type`, `quality`, and `fullPage`.")
-  }
-  const selectors = Array.isArray(elements) ? elements.map(element => isRecord(element) ? element.selector : undefined) : undefined
-  if (elements !== undefined && !(selectors?.length && selectors.every(selector => typeof selector === "string" && selector))) {
-    throw invalidInput("`elements` must be a list of `{ selector }`.")
-  }
-  if (action === "scrape" && !selectors) throw invalidInput("The scrape action needs `elements`, such as `[{ selector: \"h1\" }]`.")
   return {
-    elements: selectors?.filter((selector): selector is string => typeof selector === "string"),
-    screenshot: screenshotOptions as BrowserScreenshotOptions | undefined,
-    timeout: isTimeout(timeout) ? timeout : DEFAULT_NAVIGATION_TIMEOUT_MS,
+    elements: readElements(action, input.elements),
+    screenshot: readScreenshotOptions(input.screenshotOptions),
+    timeout: timeout ?? DEFAULT_NAVIGATION_TIMEOUT_MS,
     url,
     userAgent,
-    viewport: viewport as BrowserViewport | undefined,
-    waitForSelector: waitForSelector as PageActionInput["waitForSelector"],
+    viewport: readViewport(input.viewport),
+    waitForSelector: readWaitForSelector(input.waitForSelector),
   }
 }
 
@@ -109,7 +131,12 @@ function accessibilityTree(nodes: readonly AXNode[]): BrowserAccessibilityNode |
 
 type PageActionData = { bytes: Uint8Array<ArrayBuffer> } | { value: unknown }
 
-async function read(page: BrowserPage, send: <TResult>(method: string, params?: object) => Promise<TResult>, action: BrowserAction, input: PageActionInput): Promise<PageActionData> {
+interface PageCommands {
+  accessibilityNodes(): Promise<AXNode[]>
+  printToPDF(): Promise<string>
+}
+
+async function read(page: BrowserPage, commands: PageCommands, action: BrowserAction, input: PageActionInput): Promise<PageActionData> {
   switch (action) {
     case "content":
       return { value: await page.content() }
@@ -123,14 +150,10 @@ async function read(page: BrowserPage, send: <TResult>(method: string, params?: 
       return { bytes: await page.screenshot(input.screenshot) }
     case "snapshot":
       return { value: { content: await page.content(), screenshot: encodeBase64(await page.screenshot(input.screenshot)) } }
-    case "pdf": {
-      const { data } = await send<{ data: string }>("Page.printToPDF", { printBackground: true })
-      return { bytes: decodeBase64(data) }
-    }
-    case "accessibilityTree": {
-      const { nodes } = await send<{ nodes: AXNode[] }>("Accessibility.getFullAXTree")
-      return { value: accessibilityTree(nodes) }
-    }
+    case "pdf":
+      return { bytes: decodeBase64(await commands.printToPDF()) }
+    case "accessibilityTree":
+      return { value: accessibilityTree(await commands.accessibilityNodes()) }
     case "json":
       throw browserProviderError("cdp", "run the json action")
   }
@@ -152,7 +175,10 @@ export async function readPageAction(client: BrowserClient<CDPBrowserConnection>
         const { selector, timeout } = input.waitForSelector
         await page.locator(selector).waitFor({ timeout: `${timeout ?? input.timeout}ms` })
       }
-      return await read(page, send, action, input)
+      return await read(page, {
+        accessibilityNodes: async () => (await send<{ nodes: AXNode[] }>("Accessibility.getFullAXTree")).nodes,
+        printToPDF: async () => (await send<{ data: string }>("Page.printToPDF", { printBackground: true })).data,
+      }, action, input)
     }
     finally {
       await control.release()
