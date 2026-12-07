@@ -70,7 +70,7 @@ export async function createNetlifyQueueClient(provider: NetlifyQueueDriverOptio
       if (removed) return [removed, undefined]
       const results: QueueSendResult[] = []
       for (const item of items) {
-        const [error, result] = await sendEvent(item.body, item.delay ?? options?.delay, "send-batch")
+        const [error, result] = await sendEvent(item.payload, item.delay ?? options?.delay, "send-batch")
         if (error) return [error, undefined]
         results.push(result)
       }

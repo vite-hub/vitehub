@@ -437,7 +437,7 @@ describe("local queue client", () => {
     const handler = vi.fn(async () => {})
     const client = createLocalQueueClient(engineFor({ welcome: { run: handler } }), "welcome")
 
-    const [error, results] = await client.sendBatch([{ body: 1 }, { body: 2, delay: "0s" }])
+    const [error, results] = await client.sendBatch([{ payload: 1 }, { payload: 2, delay: "0s" }])
 
     expect(error).toBeUndefined()
     expect(results).toEqual([{ messageId: expect.stringMatching(/^queue_/), status: "queued" }, { messageId: expect.stringMatching(/^queue_/), status: "queued" }])
@@ -640,9 +640,9 @@ describe("local queue review regressions", () => {
     const client = createLocalQueueClient(engine, "welcome")
 
     const [error, sent] = await client.sendBatch([
-      { body: 1, idempotencyKey: "signup-ada" },
-      { body: 2, idempotencyKey: "signup-ada" },
-      { body: 3, idempotencyKey: "signup-grace" },
+      { payload: 1, idempotencyKey: "signup-ada" },
+      { payload: 2, idempotencyKey: "signup-ada" },
+      { payload: 3, idempotencyKey: "signup-grace" },
     ], { delay: "1m" })
 
     engine.close()
@@ -734,13 +734,13 @@ describe("local queue review regressions", () => {
       .mockImplementationOnce(actual)
       .mockImplementationOnce(async () => { throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" }) })
 
-    const [error] = await client.sendBatch([{ body: 1 }, { body: 2 }])
+    const [error] = await client.sendBatch([{ payload: 1 }, { payload: 2 }])
 
     expect(error).toMatchObject({ code: "QUEUE_PROVIDER_FAILED" })
     expect(await readdir(base)).toEqual([])
     expect((await engine.status()).queues).toEqual({})
 
-    const [retryError] = await client.sendBatch([{ body: 1 }, { body: 2 }])
+    const [retryError] = await client.sendBatch([{ payload: 1 }, { payload: 2 }])
     expect(retryError).toBeUndefined()
     await vi.waitFor(() => expect(handler).toHaveBeenCalledTimes(2))
   })
@@ -957,9 +957,9 @@ describe("local queue delivery with hosted provider rules", () => {
     expect(number).toMatchObject({ code: "RUNTIME_DURATION_INVALID", fix: expect.stringContaining('60 seconds is "1m"'), why: expect.stringContaining("`delay` is 60") })
     const [renamed] = await client.send({}, { delaySeconds: 60 } as never)
     expect(renamed).toMatchObject({ code: "QUEUE_UNSUPPORTED_OPTION", fix: expect.stringContaining("Rename `delaySeconds` to `delay`") })
-    const [batch] = await client.sendBatch(Array.from({ length: 101 }, () => ({ body: {} })))
+    const [batch] = await client.sendBatch(Array.from({ length: 101 }, () => ({ payload: {} })))
     expect(causeMessage(batch)).toBe("Cloudflare accepts up to 100 jobs in one `sendBatch()`, got 101.")
-    const [bytes] = await client.sendBatch([{ body: "x".repeat(100 * 1024) }, { body: "x".repeat(100 * 1024) }, { body: "x".repeat(100 * 1024) }])
+    const [bytes] = await client.sendBatch([{ payload: "x".repeat(100 * 1024) }, { payload: "x".repeat(100 * 1024) }, { payload: "x".repeat(100 * 1024) }])
     expect(causeMessage(bytes)).toContain("bytes in one `sendBatch()`")
     await vi.waitFor(async () => expect(await readdir(base)).toEqual([]))
   })

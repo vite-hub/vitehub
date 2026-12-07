@@ -33,6 +33,7 @@ export const queueRenames: readonly RenameRow[] = [
   { kind: "removed-export", module: "queue", name: "QueueDriverOptions", fix: "Use `QueueHandle`, the type of `useQueue(name)`. `QueueEnqueueOptions` types the options of `send()`." },
   { kind: "removed-export", module: "queue", name: "ResolvedLocalQueueOptions", fix: "Use `QueueHandle`, the type of `useQueue(name)`. `QueueEnqueueOptions` types the options of `send()`." },
   { kind: "renamed-option", module: "queue", call: "defineQueue", from: "handler", to: "run" },
+  { kind: "removed-option", module: "queue", call: "queue.sendBatch", name: "body", fix: "Rename the item key `body` to `payload`. `sendBatch()` now returns `{ sent, errors }`: `sent` holds each queued job with its `index`, and `errors` holds each failed job with its `code`, `index` and `message`." },
   { kind: "number-duration", module: "queue", call: "job.retry", argument: 0, option: "delay", unit: "s" },
   { kind: "number-duration", module: "queue", call: "queue.send", argument: 1, option: "delay", unit: "s" },
   { kind: "number-duration", module: "queue", call: "queue.send", argument: 1, option: "retention", unit: "s" },

@@ -32,6 +32,7 @@ export type {
   QueueRetryDeadResult,
   QueueSendBatchItem,
   QueueSendBatchOptions,
+  QueueSendBatchResult,
   QueueSendResult,
   QueueTransaction,
   ResolvedQueueOptions,

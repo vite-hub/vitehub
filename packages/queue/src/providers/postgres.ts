@@ -672,7 +672,7 @@ export function createPostgresQueueClient(engine: PostgresQueueEngine, queue: st
       for (const item of items) {
         const [timeError, times] = readQueueTimes({ delay: item.delay ?? options?.delay })
         if (timeError) return [timeError, undefined]
-        entries.push({ delaySeconds: times.delaySeconds, id: createQueueMessageId(), idempotencyKey: item.idempotencyKey, payload: item.body })
+        entries.push({ delaySeconds: times.delaySeconds, id: createQueueMessageId(), idempotencyKey: item.idempotencyKey, payload: item.payload })
       }
       const [error, ids] = await queueProviderResult("postgres", "send-batch", () => enqueue(entries))
       if (error) return [error, undefined]

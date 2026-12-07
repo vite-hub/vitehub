@@ -162,7 +162,7 @@ export async function createVercelQueueClient(provider: VercelQueueDriverOptions
         messages.push({
           delaySeconds: times.delaySeconds,
           idempotencyKey: item.idempotencyKey || createQueueMessageId(),
-          payload: item.body,
+          payload: item.payload,
           retentionSeconds: times.retentionSeconds,
         })
       }

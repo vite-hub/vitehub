@@ -1,6 +1,7 @@
 import { queueCapabilities } from "../internal/capabilities.ts"
 import { readQueueTimes } from "../duration.ts"
-import { normalizeQueueEnqueueInput } from "../enqueue.ts"
+import { createQueueMessageId, normalizeQueueEnqueueInput } from "../enqueue.ts"
+import { wrapCloudflareQueueBody } from "../internal/cloudflare-envelope.ts"
 import { isQueueError, normalizePublicQueueIdentifier, queueBatchOptionsError, queueProviderResult, queueRemovedOptionsError, queueUnsupportedOptionsError } from "../errors.ts"
 import { queueErrorDiagnostics } from "../error-diagnostics.ts"
 import { getCloudflareQueueDefinitionName } from "../integrations/cloudflare.ts"
@@ -134,14 +135,15 @@ export function createCloudflareQueueClient(provider: CloudflareQueueDriverOptio
       const normalized = normalizeQueueEnqueueInput(payload, options)
       const [optionsError, sendOptions] = toSendOptions(normalized.options)
       if (optionsError) return [optionsError, undefined]
-      const [error] = await queueProviderResult("cloudflare", "send", () => binding.send(normalized.payload, sendOptions))
+      const [error] = await queueProviderResult("cloudflare", "send", () => binding.send(wrapCloudflareQueueBody(normalized.id, normalized.payload, sendOptions.contentType), sendOptions))
       if (error) return [error, undefined]
-      return [undefined, { status: "queued" }]
+      return [undefined, { messageId: normalized.id, status: "queued" }]
     },
     async sendBatch(items, options) {
       const removed = queueBatchOptionsError("cloudflare", queueCapabilities("cloudflare"), options, items)
       if (removed) return [removed, undefined]
       const messages: ({ body: unknown } & CloudflareSendOptions)[] = []
+      const ids: string[] = []
       for (const item of items) {
         const [optionsError, sendOptions] = toSendOptions({
           ...options,
@@ -149,11 +151,13 @@ export function createCloudflareQueueClient(provider: CloudflareQueueDriverOptio
           delay: item.delay ?? options?.delay,
         })
         if (optionsError) return [optionsError, undefined]
-        messages.push({ body: item.body, ...sendOptions })
+        const id = createQueueMessageId()
+        ids.push(id)
+        messages.push({ body: wrapCloudflareQueueBody(id, item.payload, sendOptions.contentType), ...sendOptions })
       }
       const [error] = await queueProviderResult("cloudflare", "send-batch", () => binding.sendBatch(messages))
       if (error) return [error, undefined]
-      return [undefined, messages.map(() => ({ status: "queued" as const }))]
+      return [undefined, ids.map(messageId => ({ messageId, status: "queued" as const }))]
     },
     createBatchHandler: createCloudflareQueueBatchHandler,
   }

@@ -5,7 +5,7 @@ import type { Plugin } from "vite"
 import { useQueue } from "../src/runtime/client.ts"
 import { defineQueue } from "../src/definition.ts"
 import type { Result } from "@vite-hub/runtime"
-import type { QueueCapabilities, QueueErrorCode, QueueHandle, QueueJob, QueueJobRetryOptions, QueueSendResult } from "../src/index.ts"
+import type { QueueCapabilities, QueueErrorCode, QueueHandle, QueueJob, QueueJobRetryOptions, QueueSendBatchResult, QueueSendResult } from "../src/index.ts"
 import type { CloudflareQueueClient, CloudflareQueueErrorCode } from "../src/cloudflare.ts"
 import type { VercelQueueClient, VercelQueueErrorCode } from "../src/vercel.ts"
 import type { LocalQueueDriverOptions, ResolvedLocalQueueOptions } from "../src/types.ts"
@@ -65,6 +65,7 @@ it("rejects an extra options argument", () => {
 
 it("types Queue error codes", () => {
   expectTypeOf<QueueErrorCode>().toEqualTypeOf<
+    | "QUEUE_DELAY_TOO_LONG"
     | "QUEUE_NETLIFY_SEND_REFUSED"
     | "QUEUE_OPERATION_UNSUPPORTED"
     | "QUEUE_PAYLOAD_INVALID"
@@ -76,12 +77,12 @@ it("types Queue error codes", () => {
     | "RUNTIME_DURATION_INVALID"
   >()
   expectTypeOf<CloudflareQueueErrorCode>().toEqualTypeOf<"QUEUE_OPERATION_UNSUPPORTED" | "QUEUE_PROVIDER_FAILED" | "QUEUE_UNSUPPORTED_OPTION" | "RUNTIME_DELAY_INVALID" | "RUNTIME_DURATION_INVALID">()
-  expectTypeOf<VercelQueueErrorCode>().toEqualTypeOf<Exclude<QueueErrorCode, "QUEUE_NETLIFY_SEND_REFUSED" | "QUEUE_PAYLOAD_INVALID" | "QUEUE_TRANSACTION_DATABASE_MISMATCH">>()
+  expectTypeOf<VercelQueueErrorCode>().toEqualTypeOf<Exclude<QueueErrorCode, "QUEUE_DELAY_TOO_LONG" | "QUEUE_NETLIFY_SEND_REFUSED" | "QUEUE_PAYLOAD_INVALID" | "QUEUE_TRANSACTION_DATABASE_MISMATCH">>()
 })
 
 it("types the codes of each method", () => {
   expectTypeOf<QueueHandle["send"]>().returns.toEqualTypeOf<Promise<Result<QueueSendResult, QueueErrorCode>>>()
-  expectTypeOf<QueueHandle["sendBatch"]>().returns.toEqualTypeOf<Promise<Result<QueueSendResult[], QueueErrorCode>>>()
+  expectTypeOf<QueueHandle["sendBatch"]>().returns.toEqualTypeOf<Promise<Result<QueueSendBatchResult, QueueErrorCode>>>()
   expectTypeOf<QueueHandle["capabilities"]>().toEqualTypeOf<QueueCapabilities>()
   expectTypeOf<CloudflareQueueClient["send"]>().returns.toEqualTypeOf<Promise<Result<QueueSendResult, "QUEUE_OPERATION_UNSUPPORTED" | "QUEUE_PROVIDER_FAILED" | "QUEUE_UNSUPPORTED_OPTION" | "RUNTIME_DELAY_INVALID" | "RUNTIME_DURATION_INVALID">>>()
   expectTypeOf<CloudflareQueueClient["sendBatch"]>().returns.toEqualTypeOf<Promise<Result<QueueSendResult[], "QUEUE_OPERATION_UNSUPPORTED" | "QUEUE_PROVIDER_FAILED" | "QUEUE_UNSUPPORTED_OPTION" | "RUNTIME_DELAY_INVALID" | "RUNTIME_DURATION_INVALID">>>()
@@ -145,7 +146,7 @@ it("checks dispatch against the selected Queue Definition", async () => {
   // @ts-expect-error Named clients retain their definition's payload.
   await client.send({ count: 1 })
   if (client.capabilities.contentType) {
-    await client.sendBatch([{ body: { email: "ada@example.test" } }])
+    await client.sendBatch([{ payload: { email: "ada@example.test" } }])
     // @ts-expect-error A batch does not accept a message ID.
     await client.sendBatch([{ body: { email: "ada@example.test" } }], { id: "job-1" })
     // @ts-expect-error Batch payloads also belong to the named definition.

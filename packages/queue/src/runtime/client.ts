@@ -7,7 +7,8 @@ import { getViteHubTestMode } from "@vite-hub/runtime/internal/test-mode"
 
 import { queueCapabilities } from "../internal/capabilities.ts"
 import { normalizeQueueOptions } from "../config.ts"
-import { isQueueError, normalizePublicQueueIdentifier, unsupportedQueueOperation } from "../errors.ts"
+import { isQueueError, normalizePublicQueueIdentifier, queueBatchOptionsError, queueUnsupportedOptionsError, unsupportedQueueOperation } from "../errors.ts"
+import { queueDelayError } from "../internal/delay-limit.ts"
 import { resolveVercelQueueRegion } from "../internal/vercel-region.ts"
 import { getCloudflareQueueBindingName } from "../integrations/cloudflare.ts"
 import { getNetlifyQueueEventName } from "../integrations/netlify.ts"
@@ -22,7 +23,7 @@ import { toResultError } from "@vite-hub/runtime"
 import type { StandardSchemaV1 } from "@standard-schema/spec"
 import type { Result } from "@vite-hub/runtime"
 import type { QueueCapabilities } from "../internal/capabilities.ts"
-import type { CloudflareQueueClient, CloudflareQueueDriverOptions, LocalQueueDriverOptions, NetlifyQueueDriverOptions, PostgresQueueDriverOptions, QueueClient, QueueDeferOptions, QueueDriver, QueueEnqueueOptions, QueueErrorCode, QueueHandle, QueueName, QueuePayload, QueueSendBatchItem, QueueSendBatchOptions, QueueSendResult, VercelQueueDriverOptions } from "../types.ts"
+import type { CloudflareQueueClient, CloudflareQueueDriverOptions, LocalQueueDriverOptions, NetlifyQueueDriverOptions, PostgresQueueDriverOptions, QueueClient, QueueDeferOptions, QueueDriver, QueueEnqueueOptions, QueueErrorCode, QueueHandle, QueueName, QueuePayload, QueueSendBatchItem, QueueSendBatchOptions, QueueSendBatchResult, QueueSendResult, VercelQueueDriverOptions } from "../types.ts"
 import type { QueueRuntimeOptions, QueueRuntimeDriverOptions } from "../internal/runtime/types.ts"
 import { queueErrorDiagnostics } from "../error-diagnostics.ts"
 
@@ -157,6 +158,9 @@ async function sendQueueJob(name: string, payload: unknown, options?: QueueEnque
   if (error) return [error, undefined]
   const [invalid, value] = await validateQueuePayload(name, (await loadNamedQueueDefinition(name))?.schema, payload)
   if (invalid) return [invalid, undefined]
+  const { rules } = activeQueueRules()
+  const delayError = queueDelayError({ delay: options?.delay }, activeQueueCapabilities(), name, rules)
+  if (delayError) return [delayError, undefined]
   return await queue.send(value, options)
 }
 
@@ -164,37 +168,63 @@ function logEnqueuedJobs(ids: readonly (string | undefined)[]): void {
   if (ids.length > 0) logStartedWork(getQueueRuntimeEvent(), "queue", { count: "enqueued", ids: "jobIds" }, ids)
 }
 
-function acceptedVercelBatchIds(cause: unknown): (string | undefined)[] {
-  if (!isRecord(cause) || !isQueueError(cause, ["QUEUE_VERCEL_BATCH_REJECTED"]) || !Array.isArray(cause.results)) return []
-  return cause.results.flatMap((entry: unknown) => {
-    if (!isRecord(entry)) return []
-    if (entry.status === "sent" && typeof entry.messageId === "string") return [entry.messageId]
-    if (entry.status === "deferred" && entry.messageId === null) return [undefined]
-    return []
-  })
+interface VercelBatchEntry {
+  error?: string
+  messageId?: string | null
+  status?: string
 }
 
-async function sendBatchToNamedQueue(name: string, items: QueueSendBatchItem[], options?: QueueSendBatchOptions): Promise<Result<QueueSendResult[], QueueErrorCode>> {
+function vercelBatchEntries(cause: unknown): VercelBatchEntry[] | undefined {
+  if (!isRecord(cause) || !isQueueError(cause, ["QUEUE_VERCEL_BATCH_REJECTED"]) || !Array.isArray(cause.results)) return
+  return cause.results.map((entry: unknown) => isRecord(entry) ? entry : {})
+}
+
+type BatchError = QueueSendBatchResult["errors"][number]
+
+function batchError(index: number, error: { code: QueueErrorCode, why: string }): BatchError {
+  return { code: error.code, index, message: error.why }
+}
+
+async function sendBatchToNamedQueue(name: string, items: QueueSendBatchItem[], options?: QueueSendBatchOptions): Promise<Result<QueueSendBatchResult, QueueErrorCode>> {
   const [error, queue] = await loadQueueClientForSend(name)
   if (error) return [error, undefined]
-  const [invalid, checked] = await validateQueueBatch(name, items)
-  if (invalid) return [invalid, undefined]
-  const result = await queue.sendBatch(checked, options)
-  if (result[1]) logEnqueuedJobs(result[1].map(job => job.messageId))
-  else if (queue.provider === "vercel" && isQueueError(result[0], ["QUEUE_PROVIDER_FAILED"])) logEnqueuedJobs(acceptedVercelBatchIds(result[0].cause))
-  return result
-}
-
-async function validateQueueBatch(name: string, items: QueueSendBatchItem[]): Promise<Result<QueueSendBatchItem[], "QUEUE_PAYLOAD_INVALID">> {
+  const { rules } = activeQueueRules()
+  const capabilities = activeQueueCapabilities()
+  const batchOptionsError = queueBatchOptionsError(rules, capabilities, options, items)
+  if (batchOptionsError) return [batchOptionsError, undefined]
+  const callError = queueDelayError({ delay: options?.delay }, capabilities, name, rules)
+    ?? queueUnsupportedOptionsError({ ...options, transaction: undefined }, rules, capabilities)
+  if (callError) return [callError, undefined]
   const schema = (await loadNamedQueueDefinition(name))?.schema
-  if (!schema || !Array.isArray(items)) return [undefined, items]
-  const checked: QueueSendBatchItem[] = []
-  for (const item of items) {
-    const [invalid, body] = await validateQueuePayload(name, schema, item.body)
-    if (invalid) return [invalid, undefined]
-    checked.push({ ...item, body })
+  const errors: BatchError[] = []
+  const accepted: Array<{ index: number, item: QueueSendBatchItem }> = []
+  for (const [index, item] of items.entries()) {
+    const [invalid, payload] = await validateQueuePayload(name, schema, item.payload)
+    const itemError = invalid
+      ?? queueDelayError({ delay: item.delay }, capabilities, name, rules)
+      ?? queueUnsupportedOptionsError({ ...item, transaction: undefined }, rules, capabilities)
+    if (itemError) errors.push(batchError(index, itemError))
+    else accepted.push({ index, item: { ...item, payload } })
   }
-  return [undefined, checked]
+  if (accepted.length === 0 && items.length > 0) return [undefined, { errors, sent: [] }]
+  const [sendError, results] = await queue.sendBatch(accepted.map(entry => entry.item), options)
+  const sent: QueueSendBatchResult["sent"] = []
+  if (results) {
+    for (const [position, result] of results.entries()) sent.push({ ...result, index: accepted[position]!.index })
+  }
+  else {
+    const entries = queue.provider === "vercel" && isQueueError(sendError, ["QUEUE_PROVIDER_FAILED"]) ? vercelBatchEntries(sendError.cause) : undefined
+    if (!entries) return [sendError, undefined]
+    for (const [position, entry] of entries.entries()) {
+      const index = accepted[position]?.index
+      if (index === undefined) continue
+      if (entry.status === "sent" && typeof entry.messageId === "string") sent.push({ index, messageId: entry.messageId, status: "queued" })
+      else if (entry.status === "deferred") sent.push({ index, status: "queued" })
+      else errors.push({ code: "QUEUE_PROVIDER_FAILED", index, message: typeof entry.error === "string" ? entry.error : sendError.why })
+    }
+  }
+  logEnqueuedJobs(sent.map(job => job.messageId))
+  return [undefined, { errors: errors.toSorted((first, second) => first.index - second.index), sent }]
 }
 
 interface ActiveQueueRules {

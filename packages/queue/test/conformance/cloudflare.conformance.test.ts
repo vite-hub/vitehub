@@ -34,7 +34,7 @@ function binding(name: string) {
 }
 
 defineQueueConformanceSuite({
-  behavior: { stableId: false },
+  behavior: { stableId: true },
   capabilities: cloudflareQueueCapabilities,
   async deliver() {
     for (const name of names) {

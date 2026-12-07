@@ -12,6 +12,10 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
       why: ({ queue }: { queue: string }) => `This worker lost the claim of a running "${queue}" job, so another worker can run it. ViteHub aborted the job's signal and failed this attempt, and the attempt's staged writes are dropped.`,
       fix: "Keep the event loop free and the jobs database reachable, so the worker renews the claim in time. Pass `job.signal` to `fetch()` and other calls, so they stop when the claim is lost. Delivery is at least once, so make side effects safe to repeat.",
     },
+    QUEUE_DELAY_TOO_LONG: {
+      why: ({ driver, max, queue }: { driver: string, max: string, queue: string }) => `A "${queue}" job asked for a \`delay\` longer than the ${max} that the ${driver} driver keeps. ViteHub sent nothing.`,
+      fix: "Send with a shorter `delay`, or start a Workflow and call `step.sleep()` for a longer wait. `useQueue(name).capabilities.delay.max` is the longest delay of the driver.",
+    },
     QUEUE_JOB_TIMEOUT: {
       why: ({ queue, timeout }: { queue: string, timeout: string }) => `A "${queue}" job ran longer than its timeout of ${timeout}. ViteHub aborted the job's signal and failed this attempt.`,
       fix: "Make `run` finish sooner, or set a longer `timeout` in `defineQueue()`. Pass `job.signal` to `fetch()` and other calls, so they stop when the attempt times out. A `run` that ignores the signal keeps running and can overlap the retry.",

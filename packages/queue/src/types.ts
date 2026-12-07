@@ -26,7 +26,7 @@ interface CloudflareQueueSendBatchMessage<T = unknown> extends CloudflareQueueSe
 
 /** One job in `sendBatch()` of a Cloudflare QueueClient. */
 export interface CloudflareQueueSendBatchItem<T = unknown> {
-  body: T
+  payload: T
   transaction?: never
   contentType?: CloudflareQueueContentType
   /** Time before delivery, such as `"1m"`, or the `Date` to deliver at. */
@@ -112,7 +112,7 @@ export type VercelQueueBatchSendResult =
  * Supply a stable key from the first attempt to deduplicate retries.
  */
 export interface VercelQueueSendBatchMessage<T = unknown> {
-  body: T
+  payload: T
   transaction?: never
   /** Time before delivery, such as `"1m"`, or the `Date` to deliver at. */
   delay?: DelayInput
@@ -152,7 +152,7 @@ export interface NetlifyAsyncWorkloadsSDK {
 
 /** One job in `sendBatch()` of a Netlify QueueClient. */
 export interface NetlifyQueueSendBatchMessage<T = unknown> {
-  body: T
+  payload: T
   transaction?: never
   /** Time before delivery, such as `"1m"`, or the `Date` to deliver at. */
   delay?: DelayInput
@@ -411,6 +411,7 @@ export interface NormalizedQueueEnqueueInput<TPayload = unknown> {
 
 /** Codes that Queue operations return in the `[error, data]` tuple. Config errors throw instead. */
 export type QueueErrorCode =
+  | "QUEUE_DELAY_TOO_LONG"
   | "QUEUE_NETLIFY_SEND_REFUSED"
   | "QUEUE_OPERATION_UNSUPPORTED"
   | "QUEUE_PAYLOAD_INVALID"
@@ -435,7 +436,7 @@ export type PostgresQueueErrorCode = "QUEUE_OPERATION_UNSUPPORTED" | "QUEUE_PROV
 
 /** One job in `sendBatch()` of a local or postgres QueueClient. */
 export interface LocalQueueSendBatchMessage<T = unknown> {
-  body: T
+  payload: T
   transaction?: never
   /** Time before delivery, such as `"1m"`, or the `Date` to deliver at. */
   delay?: DelayInput
@@ -443,7 +444,7 @@ export interface LocalQueueSendBatchMessage<T = unknown> {
 }
 
 /** Codes that `send()` and `sendBatch()` of a Vercel QueueClient return. */
-export type VercelQueueErrorCode = Exclude<QueueErrorCode, "QUEUE_NETLIFY_SEND_REFUSED" | "QUEUE_PAYLOAD_INVALID" | "QUEUE_TRANSACTION_DATABASE_MISMATCH">
+export type VercelQueueErrorCode = Exclude<QueueErrorCode, "QUEUE_DELAY_TOO_LONG" | "QUEUE_NETLIFY_SEND_REFUSED" | "QUEUE_PAYLOAD_INVALID" | "QUEUE_TRANSACTION_DATABASE_MISMATCH">
 
 interface QueueClientBase<P extends QueueDriver = QueueDriver> {
   readonly native: unknown
@@ -522,7 +523,16 @@ export type QueueClient<P extends QueueDriver = QueueDriver, TPayload = unknown>
 
 /** One job of `sendBatch()` on a Queue handle. Options of the job override the options of the batch. */
 export interface QueueSendBatchItem<TPayload = unknown> extends QueueSendBatchOptions {
-  body: TPayload
+  payload: TPayload
+}
+
+/**
+ * The result of `sendBatch()`. A job that fails is in `errors` with its `index`, and the other jobs are sent. `sent`
+ * holds the `index` of each job that the driver accepted.
+ */
+export interface QueueSendBatchResult {
+  errors: Array<{ code: QueueErrorCode, index: number, message: string }>
+  sent: Array<QueueSendResult & { index: number }>
 }
 
 /** Options of `sendBatch()`, for every job of the batch. A batch takes no `transaction`. */
@@ -546,7 +556,7 @@ export interface QueueHandle<TPayload = unknown> {
   readonly name: string
   send: (payload: TPayload, options?: QueueEnqueueOptions) => Promise<Result<QueueSendResult, QueueErrorCode>>
   /** Sends 1 to 100 jobs in one call. */
-  sendBatch: (items: QueueSendBatchItem<TPayload>[], options?: QueueSendBatchOptions) => Promise<Result<QueueSendResult[], QueueErrorCode>>
+  sendBatch: (items: QueueSendBatchItem<TPayload>[], options?: QueueSendBatchOptions) => Promise<Result<QueueSendBatchResult, QueueErrorCode>>
 }
 
 /** Codes that the methods of `useQueue(name).jobs` return. */

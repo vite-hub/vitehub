@@ -714,7 +714,7 @@ export function createLocalQueueClient(engine: LocalQueueEngine, queue: string):
         // SAFETY: readQueueTimes() checks the value at runtime, and returns RUNTIME_DURATION_INVALID for a wrong one.
         const [timeError, times] = readQueueTimes({ delay: item.delay ?? options?.delay, retention: retention as Duration | undefined }, round)
         if (timeError) return [timeError, undefined]
-        entries.push({ ...times, id: createQueueMessageId(), idempotencyKey: item.idempotencyKey, payload: item.body })
+        entries.push({ ...times, id: createQueueMessageId(), idempotencyKey: item.idempotencyKey, payload: item.payload })
       }
       const [error, ids] = await queueProviderResult("local", "send-batch", () => engine.enqueue(queue, entries))
       if (error) return [error, undefined]

@@ -251,7 +251,7 @@ describe.skipIf(!url)("postgres Queue provider", () => {
     await sql!`alter table ${sql!(name)} set (autovacuum_enabled = false)`
     await sql!`analyze ${sql!(name)}`
     for (let offset = 1; offset < 200; offset += 100) {
-      await client.sendBatch(Array.from({ length: Math.min(100, 200 - offset) }, (_, index) => ({ body: offset + index })))
+      await client.sendBatch(Array.from({ length: Math.min(100, 200 - offset) }, (_, index) => ({ payload: offset + index })))
     }
     const connection = postgres(url!, {
       max: 1,
@@ -444,7 +444,7 @@ describe.skipIf(!url)("postgres Queue provider", () => {
     const client = createPostgresQueueClient(producer, "jobs")
     const [, first] = await client.send({ n: 1 }, { delay: "1m", idempotencyKey: "order-1" })
     const [, second] = await client.send({ n: 2 }, { delay: "1m", idempotencyKey: "order-1" })
-    const [, batch] = await client.sendBatch([{ body: { n: 3 }, idempotencyKey: "order-2" }, { body: { n: 4 }, idempotencyKey: "order-2" }, { body: { n: 5 }, idempotencyKey: "order-1" }], { delay: "1m" })
+    const [, batch] = await client.sendBatch([{ payload: { n: 3 }, idempotencyKey: "order-2" }, { payload: { n: 4 }, idempotencyKey: "order-2" }, { payload: { n: 5 }, idempotencyKey: "order-1" }], { delay: "1m" })
     expect(second?.messageId).toBe(first?.messageId)
     expect(batch![1]!.messageId).toBe(batch![0]!.messageId)
     expect(batch![2]!.messageId).toBe(first?.messageId)
@@ -457,8 +457,8 @@ describe.skipIf(!url)("postgres Queue provider", () => {
   it("pages jobs with a cursor, keeps jobs created at the same time once, and ends without a cursor", async () => {
     const producer = engine({ table: table() })
     const client = createPostgresQueueClient(producer, "jobs")
-    const [, first] = await client.sendBatch(Array.from({ length: 7 }, (_, index) => ({ body: { n: index } })), { delay: "1m" })
-    const [, second] = await client.sendBatch([{ body: { n: 7 } }, { body: { n: 8 } }], { delay: "1m" })
+    const [, first] = await client.sendBatch(Array.from({ length: 7 }, (_, index) => ({ payload: { n: index } })), { delay: "1m" })
+    const [, second] = await client.sendBatch([{ payload: { n: 7 } }, { payload: { n: 8 } }], { delay: "1m" })
     const sent = [...first!, ...second!].map(result => result.messageId!)
 
     const seen: string[] = []
@@ -487,7 +487,7 @@ describe.skipIf(!url)("postgres Queue provider", () => {
   it("orders pages by time, not by the text of the time", async () => {
     const name = table()
     const producer = engine({ table: name })
-    const [, sent] = await createPostgresQueueClient(producer, "jobs").sendBatch([{ body: 1 }, { body: 2 }], { delay: "1m" })
+    const [, sent] = await createPostgresQueueClient(producer, "jobs").sendBatch([{ payload: 1 }, { payload: 2 }], { delay: "1m" })
     await sql!`update ${sql!(name)} set created_at = '2030-01-01 00:00:00.5+00' where message_id = ${sent![0]!.messageId!}`
     await sql!`update ${sql!(name)} set created_at = '2030-01-01 00:00:00.49+00' where message_id = ${sent![1]!.messageId!}`
 
@@ -498,7 +498,7 @@ describe.skipIf(!url)("postgres Queue provider", () => {
 
   it("stores no job of a batch that breaks a rule", async () => {
     const producer = engine({ table: table() })
-    const [error] = await createPostgresQueueClient(producer, "jobs").sendBatch([{ body: 1 }, { body: 2, delay: "-1s" as never }])
+    const [error] = await createPostgresQueueClient(producer, "jobs").sendBatch([{ payload: 1 }, { payload: 2, delay: "-1s" as never }])
     expect(error?.code).toBe("RUNTIME_DURATION_INVALID")
     expect(await producer.jobs()).toEqual([])
   })
@@ -757,7 +757,7 @@ describe.skipIf(!url)("postgres Queue provider", () => {
       expect(await loadQueueClient(queue)).toBe(held)
       expect((await held.send("held"))[0]).toBeUndefined()
       expect((await namedQueueHandle(queue).send("named"))[0]).toBeUndefined()
-      expect((await held.sendBatch([{ body: "batch" }]))[0]).toBeUndefined()
+      expect((await held.sendBatch([{ payload: "batch" }]))[0]).toBeUndefined()
       await until(async () => ran, values => ["held", "named", "batch"].every(value => values.includes(value)), 8000)
     }
     finally {
@@ -780,7 +780,7 @@ describe.skipIf(!url)("postgres Queue provider", () => {
     try {
       const client = await createQueueClient({ driver: "postgres", queue })
       expect((await client.send("one"))[0]).toBeUndefined()
-      expect((await client.sendBatch([{ body: "two" }]))[0]).toBeUndefined()
+      expect((await client.sendBatch([{ payload: "two" }]))[0]).toBeUndefined()
       await new Promise(resolve => setTimeout(resolve, 1200))
       expect(factory).not.toHaveBeenCalled()
       expect(handler).not.toHaveBeenCalled()
@@ -865,7 +865,7 @@ describe.skipIf(!url)("postgres Queue provider", () => {
     const name = table()
     const producer = engine({ table: name })
     const client = createPostgresQueueClient(producer, "jobs")
-    await client.sendBatch([{ body: 1 }, { body: 2 }], { delay: "1m" })
+    await client.sendBatch([{ payload: 1 }, { payload: 2 }], { delay: "1m" })
     await createPostgresQueueClient(producer, "other").send(3, { delay: "1m" })
     expect(await producer.clear({ queue: "other" })).toBe(1)
     expect(await producer.clear({ state: "dead" })).toBe(0)
@@ -943,7 +943,7 @@ describe.skipIf(!url)("postgres Queue provider", () => {
     const client = createPostgresQueueClient(producer, "jobs")
     const keys = Array.from({ length: 1000 }, (_, index) => `job-${index}`)
     for (let start = 0; start < keys.length; start += 100) {
-      const [error] = await client.sendBatch(keys.slice(start, start + 100).map(key => ({ body: { key } })))
+      const [error] = await client.sendBatch(keys.slice(start, start + 100).map(key => ({ payload: { key } })))
       expect(error).toBeUndefined()
     }
     const read = async () => (await sql!<{ distinct: number, total: number }[]>`select count(*)::int as total, count(distinct key)::int as distinct

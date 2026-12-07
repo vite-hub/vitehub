@@ -1,3 +1,4 @@
+import { unwrapCloudflareQueueBody } from "../src/internal/cloudflare-envelope.ts"
 import * as v from "valibot"
 import { afterEach, expect, it, vi } from "vitest"
 
@@ -29,15 +30,15 @@ it.each(["cloudflare", "local", "postgres", "vercel"] as const)("rejects removed
         : createLocalQueueClient({ enqueue: dispatch, rules: localQueueDeliveryRules.local } as unknown as LocalQueueEngine, "audit")
 
   for (const key of ["delaySeconds", "retentionSeconds"]) {
-    const item = { body: {}, [key]: 60 }
+    const item = { payload: {}, [key]: 60 }
     const options = { delay: "1m" as const, [key]: 60 }
-    for (const result of [await client.sendBatch([{ body: {} }, item]), await client.sendBatch([{ body: {} }], options)]) {
+    for (const result of [await client.sendBatch([{ payload: {} }, item]), await client.sendBatch([{ payload: {} }], options)]) {
       expect(result).toMatchObject([{ code: "QUEUE_UNSUPPORTED_OPTION", fix: expect.stringContaining("Rename `delaySeconds` to `delay`"), why: expect.stringContaining(key) }, undefined])
     }
   }
   const item = { body: {}, transaction }
   const options = { delay: "1m", transaction }
-  for (const result of [await Reflect.apply(client.sendBatch, client, [[item]]), await Reflect.apply(client.sendBatch, client, [[{ body: {} }], options])]) {
+  for (const result of [await Reflect.apply(client.sendBatch, client, [[item]]), await Reflect.apply(client.sendBatch, client, [[{ payload: {} }], options])]) {
     expect(result).toMatchObject([{ code: "QUEUE_OPERATION_UNSUPPORTED", why: expect.stringContaining("`transaction`") }, undefined])
   }
   expect(dispatch).not.toHaveBeenCalled()
@@ -75,7 +76,7 @@ it.each(["cloudflare", "vercel"] as const)("preserves business option names thro
   for (const payload of payloads) {
     expect((await namedQueueHandle("audit").send(payload, { delay: "5s" }))[0]).toBeUndefined()
   }
-  expect(sent.map(call => call.payload)).toEqual(payloads)
+  expect(sent.map(call => provider === "cloudflare" ? unwrapCloudflareQueueBody(call.payload).payload : call.payload)).toEqual(payloads)
   for (const call of sent) {
     expect(call.options).toMatchObject({ delaySeconds: 5 })
     expect(call.options).not.toMatchObject({ region: "business-region" })
@@ -104,10 +105,10 @@ it.each(["cloudflare", "vercel"] as const)("rejects a caller message id through 
   expect(send).not.toHaveBeenCalled()
 })
 
-it("returns no message id from Cloudflare, which assigns the id that the handler gets", async () => {
+it("returns the message id that the Cloudflare envelope carries to the handler", async () => {
   const client = createCloudflareQueueClient({ driver: "cloudflare", binding: { send: vi.fn(async () => {}), sendBatch: vi.fn(async () => {}) } })
 
-  expect(await client.send("event")).toEqual([undefined, { status: "queued" }])
+  expect(await client.send("event")).toEqual([undefined, { messageId: expect.any(String), status: "queued" }])
 })
 
 it("generates the message id and ignores an inherited id", () => {
@@ -181,8 +182,9 @@ it("checks the payload with the schema of the Queue Definition and sends nothing
   const handle = namedQueueHandle("audit")
   const [invalid] = await handle.send({ email: 1 })
   expect(invalid).toMatchObject({ code: "QUEUE_PAYLOAD_INVALID", data: { issues: [{ path: "email" }], queue: "audit" } })
-  const [invalidBatch] = await handle.sendBatch([{ body: { email: "ada@example.com" } }, { body: {} }])
-  expect(invalidBatch).toMatchObject({ code: "QUEUE_PAYLOAD_INVALID" })
+  const [invalidBatch, invalidResult] = await handle.sendBatch([{ payload: {} }])
+  expect(invalidBatch).toBeUndefined()
+  expect(invalidResult).toMatchObject({ errors: [{ code: "QUEUE_PAYLOAD_INVALID", index: 0 }], sent: [] })
   expect(send).not.toHaveBeenCalled()
   expect(sendBatch).not.toHaveBeenCalled()
 
@@ -196,7 +198,7 @@ it("sends with a Date delay as the seconds until that time", async () => {
     const send = vi.fn(async () => undefined)
     const client = createCloudflareQueueClient({ driver: "cloudflare", binding: { send, sendBatch: vi.fn() } })
     expect((await client.send("event", { delay: new Date(90_000) }))[0]).toBeUndefined()
-    expect(send).toHaveBeenCalledWith("event", expect.objectContaining({ delaySeconds: 90 }))
+    expect(send).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ delaySeconds: 90 }))
     expect((await client.send("event", { delay: new Date(Number.NaN) }))[0]).toMatchObject({ code: "RUNTIME_DELAY_INVALID" })
   }
   finally {

@@ -99,8 +99,8 @@ describe("cloudflare queue runtime", () => {
   it("selects an explicit Queue client without generated runtime state", async () => {
     const cloudflareSend = vi.fn(async () => {})
     const cloudflare = await createQueueClient({ binding: { send: cloudflareSend, sendBatch: vi.fn(async () => {}) }, driver: "cloudflare" })
-    expect(await cloudflare.send("cloudflare")).toEqual([undefined, { status: "queued" }])
-    expect(cloudflareSend).toHaveBeenCalledWith("cloudflare", {})
+    expect(await cloudflare.send("cloudflare")).toEqual([undefined, { messageId: expect.any(String), status: "queued" }])
+    expect(cloudflareSend).toHaveBeenCalledWith(expect.objectContaining({ payload: "cloudflare" }), {})
 
     const vercelSend = vi.fn(async () => ({ messageId: "message-1" }))
     const vercel = await createQueueClient({
@@ -161,14 +161,14 @@ describe("cloudflare queue runtime", () => {
       why: "The cloudflare driver cannot run `region`. Cloudflare Queues picks the location of the queue. `region` is a Vercel option.",
     }, undefined]
     await expect(client.send({ id: 1 }, { region: "weur" })).resolves.toMatchObject(unsupportedRegion)
-    await expect(client.sendBatch([{ body: { id: 2 } }], { region: "weur" })).resolves.toMatchObject(unsupportedRegion)
+    await expect(client.sendBatch([{ payload: { id: 2 } }], { region: "weur" })).resolves.toMatchObject(unsupportedRegion)
     expect(send).not.toHaveBeenCalled()
     expect(sendBatch).not.toHaveBeenCalled()
 
     expect((await client.send({ id: 3 }, { contentType: "json", delay: "1s" }))[0]).toBeUndefined()
-    expect(await client.sendBatch([{ body: { id: 4 }, contentType: "json" }], { delay: "2s" })).toEqual([undefined, [{ status: "queued" }]])
-    expect(send).toHaveBeenCalledWith({ id: 3 }, { contentType: "json", delaySeconds: 1 })
-    expect(sendBatch).toHaveBeenCalledWith([{ body: { id: 4 }, contentType: "json", delaySeconds: 2 }])
+    expect(await client.sendBatch([{ payload: { id: 4 }, contentType: "json" }], { delay: "2s" })).toEqual([undefined, [{ messageId: expect.any(String), status: "queued" }]])
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ payload: { id: 3 } }), { contentType: "json", delaySeconds: 1 })
+    expect(sendBatch).toHaveBeenCalledWith([{ body: expect.objectContaining({ payload: { id: 4 } }), contentType: "json", delaySeconds: 2 }])
   })
 
   it.each(["clear", "append"])("keeps batch receipts tied to sent messages when callers %s the input", async (mutation) => {
@@ -178,18 +178,18 @@ describe("cloudflare queue runtime", () => {
       binding: { send: vi.fn(async () => {}), sendBatch },
       driver: "cloudflare",
     })
-    const items = [{ body: "one" }, { body: "two" }]
+    const items = [{ payload: "one" }, { payload: "two" }]
     const result = client.sendBatch(items)
     expect(sendBatch).toHaveBeenCalledWith([
-      expect.objectContaining({ body: "one" }),
-      expect.objectContaining({ body: "two" }),
+      expect.objectContaining({ body: expect.objectContaining({ payload: "one" }) }),
+      expect.objectContaining({ body: expect.objectContaining({ payload: "two" }) }),
     ])
 
     if (mutation === "clear") items.length = 0
-    else items.push({ body: "three" })
+    else items.push({ payload: "three" })
     acceptBatch()
 
-    await expect(result).resolves.toEqual([undefined, [{ status: "queued" }, { status: "queued" }]])
+    await expect(result).resolves.toEqual([undefined, [{ messageId: expect.any(String), status: "queued" }, { messageId: expect.any(String), status: "queued" }]])
   })
 
   it("scopes the Cloudflare environment to the downstream request", async () => {
@@ -461,7 +461,7 @@ describe("cloudflare queue runtime", () => {
     const client = createCloudflareQueueClient({ binding, driver: "cloudflare" })
 
     const [sendError] = await client.send({ email: "ava@example.com" })
-    const [batchError] = await client.sendBatch([{ body: { email: "ava@example.com" } }])
+    const [batchError] = await client.sendBatch([{ payload: { email: "ava@example.com" } }])
 
     expect(sendError).toMatchObject({
       cause,
@@ -1076,8 +1076,8 @@ describe("vercel provider", () => {
     })
 
     await expect(client.sendBatch([
-      { body: { email: "ava@example.com" }, retention: undefined },
-      { body: { email: "ben@example.com" }, delay: "4500ms", idempotencyKey: "welcome-ben", retention: "60.5s" },
+      { payload: { email: "ava@example.com" }, retention: undefined },
+      { payload: { email: "ben@example.com" }, delay: "4500ms", idempotencyKey: "welcome-ben", retention: "60.5s" },
     ], { delay: "1m", retention: "60.5s" })).resolves.toEqual([undefined, [
       { messageId: "message-0", status: "queued" },
       { messageId: undefined, status: "queued" },
@@ -1118,7 +1118,7 @@ describe("vercel provider", () => {
       topic: "topic--77656c636f6d65",
     })
 
-    const [error, sent] = await client.sendBatch([{ body: 1 }, { body: 2 }])
+    const [error, sent] = await client.sendBatch([{ payload: 1 }, { payload: 2 }])
     expect(sent).toBeUndefined()
     expect(error).toMatchObject({ code: "QUEUE_PROVIDER_FAILED", cause: { results } })
   })
@@ -1142,7 +1142,7 @@ describe("vercel provider", () => {
       driver: "vercel",
       topic: "topic--77656c636f6d65",
     })
-    const items = [{ body: 1, idempotencyKey: "job-1" }, { body: 2, idempotencyKey: "job-2" }]
+    const items = [{ payload: 1, idempotencyKey: "job-1" }, { payload: 2, idempotencyKey: "job-2" }]
 
     const [error] = await client.sendBatch(items)
     expect(error).toMatchObject({ code: "QUEUE_PROVIDER_FAILED" })
@@ -1171,7 +1171,7 @@ describe("vercel provider", () => {
       driver: "vercel",
       topic: "topic--77656c636f6d65",
     })
-    const items = [{ body: 1 }, { body: 2 }]
+    const items = [{ payload: 1 }, { payload: 2 }]
 
     const [error] = await client.sendBatch(items)
     expect(error).toMatchObject({ code: "QUEUE_PROVIDER_FAILED" })
@@ -1184,7 +1184,7 @@ describe("vercel provider", () => {
       expect(retry![index]!.idempotencyKey).toMatch(/^queue_/)
       expect(retry![index]!.idempotencyKey).not.toBe(message.idempotencyKey)
     }
-    expect(items).toEqual([{ body: 1 }, { body: 2 }])
+    expect(items).toEqual([{ payload: 1 }, { payload: 2 }])
   })
 
   it("fails a Vercel batch explicitly when the client has no sendBatch", async () => {
@@ -1194,7 +1194,7 @@ describe("vercel provider", () => {
       topic: "topic--77656c636f6d65",
     })
 
-    const [error] = await client.sendBatch([{ body: 1 }])
+    const [error] = await client.sendBatch([{ payload: 1 }])
     expect(error).toMatchObject({ code: "QUEUE_PROVIDER_FAILED", cause: expect.objectContaining({ message: expect.stringContaining("sendBatch()") }) })
   })
 

@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
 
 import { defineCapabilityConformance } from "../../../internal/test-utils/conformance.ts"
+import { parseDuration } from "../../../runtime/src/duration.ts"
 import { inspectCapabilities } from "../../../runtime/src/capabilities.ts"
 
 import type { StandardSchemaV1 } from "@standard-schema/spec"
@@ -111,9 +112,10 @@ export function defineQueueConformanceSuite(host: QueueConformanceHost): void {
       }, TEST_TIMEOUT)
 
       it("sends every job of a batch", async () => {
-        const [error, sent] = await host.queue("conformance").sendBatch([{ body: { order: 1 } }, { body: { order: 2 } }])
+        const [error, sent] = await host.queue("conformance").sendBatch([{ payload: { order: 1 } }, { payload: { order: 2 } }])
         expect(error).toBeUndefined()
-        expect(sent).toHaveLength(2)
+        expect(sent?.errors).toEqual([])
+        expect(sent?.sent.map(job => job.index)).toEqual([0, 1])
         const jobs = await delivered("conformance", 2)
         expect(jobs.map(job => job.payload)).toEqual(expect.arrayContaining([{ order: 1 }, { order: 2 }]))
       }, TEST_TIMEOUT)
@@ -122,10 +124,35 @@ export function defineQueueConformanceSuite(host: QueueConformanceHost): void {
         const [error, sent] = await host.queue("checked").send({ email: 1 })
         expect(sent).toBeUndefined()
         expect(error).toMatchObject({ code: "QUEUE_PAYLOAD_INVALID" })
-        const [batchError] = await host.queue("checked").sendBatch([{ body: { email: "ada@example.com" } }, { body: {} }])
-        expect(batchError).toMatchObject({ code: "QUEUE_PAYLOAD_INVALID" })
         await host.deliver()
         expect(deliveries.filter(delivery => delivery.queue === "checked")).toEqual([])
+      })
+
+      it("reports a job of a batch that fails with its index, and sends the others", async () => {
+        const [error, result] = await host.queue("checked").sendBatch([{ payload: { email: "ada@example.com" } }, { payload: {} }])
+        expect(error).toBeUndefined()
+        expect(result?.sent.map(job => job.index)).toEqual([0])
+        expect(result?.errors).toMatchObject([{ code: "QUEUE_PAYLOAD_INVALID", index: 1 }])
+        const [job] = await delivered("checked", 1)
+        expect(job?.payload).toEqual({ email: "ada@example.com" })
+      }, TEST_TIMEOUT)
+
+      it("gives run() the id that send() returned, for a batch too", async () => {
+        const [, result] = await host.queue("conformance").sendBatch([{ payload: { order: 3 } }])
+        const [job] = await delivered("conformance", 1)
+        if (host.behavior.stableId) expect(job?.id).toBe(result?.sent[0]?.messageId)
+      }, TEST_TIMEOUT)
+
+      it("returns QUEUE_DELAY_TOO_LONG for a delay above capabilities.delay.max", async () => {
+        const max = host.capabilities.delay.max
+        if (max === false) return
+        const over = `${parseDuration(max) / 1000 + 60}s` as const
+        const [error, sent] = await host.queue("flags").send({}, { delay: over })
+        expect(sent).toBeUndefined()
+        expect(error).toMatchObject({ code: "QUEUE_DELAY_TOO_LONG" })
+        const [batchError, result] = await host.queue("flags").sendBatch([{ payload: {}, delay: over }])
+        expect(batchError).toBeUndefined()
+        expect(result?.errors).toMatchObject([{ code: "QUEUE_DELAY_TOO_LONG", index: 0 }])
       })
 
       it("gives run() the schema output", async () => {

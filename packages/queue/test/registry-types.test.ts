@@ -21,7 +21,7 @@ it.each(["@vite-hub/queue", "vite-hub/queue"])("checks %s dispatch through gener
     await writeFile(consumer, [
       `import { useQueue } from ${JSON.stringify(importBase)}`,
       'const [error, result] = await useQueue("welcome").send({ email: "ada@example.test" }, { delay: "5s" })',
-      'if (error) error.code satisfies "QUEUE_NETLIFY_SEND_REFUSED" | "QUEUE_OPERATION_UNSUPPORTED" | "QUEUE_PAYLOAD_INVALID" | "QUEUE_PROVIDER_FAILED" | "QUEUE_PROVIDER_INVALID_RESPONSE" | "QUEUE_TRANSACTION_DATABASE_MISMATCH" | "QUEUE_UNSUPPORTED_OPTION" | "RUNTIME_DELAY_INVALID" | "RUNTIME_DURATION_INVALID"',
+      'if (error) error.code satisfies "QUEUE_DELAY_TOO_LONG" | "QUEUE_NETLIFY_SEND_REFUSED" | "QUEUE_OPERATION_UNSUPPORTED" | "QUEUE_PAYLOAD_INVALID" | "QUEUE_PROVIDER_FAILED" | "QUEUE_PROVIDER_INVALID_RESPONSE" | "QUEUE_TRANSACTION_DATABASE_MISMATCH" | "QUEUE_UNSUPPORTED_OPTION" | "RUNTIME_DELAY_INVALID" | "RUNTIME_DURATION_INVALID"',
       'else result.status satisfies "queued"',
       'const queue = useQueue("welcome")',
       'await queue.send({ email: "ada@example.test" })',

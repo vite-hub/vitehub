@@ -62,7 +62,7 @@ it("puts a local provider limit in the cause of QUEUE_PROVIDER_FAILED with a fix
     missing: missingQueueDefinitionError,
     rules: localQueueDeliveryRules.cloudflare,
   })
-  const [error] = await createLocalQueueClient(engine, "welcome").sendBatch(Array.from({ length: 101 }, () => ({ body: {} })))
+  const [error] = await createLocalQueueClient(engine, "welcome").sendBatch(Array.from({ length: 101 }, () => ({ payload: {} })))
   expect(error).toMatchObject({ code: "QUEUE_PROVIDER_FAILED" })
   expect(error?.cause).toMatchObject({
     code: "QUEUE_LOCAL_LIMIT_EXCEEDED",
@@ -79,6 +79,6 @@ it("keeps the per-job results on the cause when Vercel rejects jobs of a batch",
     region: "iad1",
     topic: "welcome",
   } as never)
-  const [error] = await client.sendBatch([{ body: 1 }, { body: 2 }])
+  const [error] = await client.sendBatch([{ payload: 1 }, { payload: 2 }])
   expect(error?.cause).toMatchObject({ code: "QUEUE_VERCEL_BATCH_REJECTED", results, message: "@vercel/queue did not accept 1 of 2 batch messages." })
 })

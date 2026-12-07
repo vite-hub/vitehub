@@ -89,7 +89,7 @@ describe("netlify provider", () => {
       .mockResolvedValueOnce({ eventId: "", sendStatus: "failed" })
     const queue = await createNetlifyQueueClient({ client: { send }, driver: "netlify", event: "event" })
 
-    const [error] = await queue.sendBatch([{ body: 1 }, { body: 2, delay: "5s" }, { body: 3 }])
+    const [error] = await queue.sendBatch([{ payload: 1 }, { payload: 2, delay: "5s" }, { payload: 3 }])
     expect(error).toMatchObject({ code: "QUEUE_NETLIFY_SEND_REFUSED" })
     expect(send).toHaveBeenCalledTimes(2)
     expect(send.mock.calls[1]?.[1]).toMatchObject({ data: 2, delayUntil: expect.any(Number) })

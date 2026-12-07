@@ -23,7 +23,7 @@ beforeEach(async () => {
   setQueueRuntimeRegistry({ welcome: async () => ({ run: vi.fn() }) })
 })
 
-it.each(["mixed", "unknown"] as const)("records accepted Vercel jobs without changing the batch error (%s outcomes)", async (outcomes) => {
+it.each(["mixed", "unknown"] as const)("records accepted Vercel jobs and reports the failed ones (%s outcomes)", async (outcomes) => {
   Reflect.deleteProperty(globalThis, Symbol.for("vitehub.test"))
   const { event, log } = requestEvent()
   const results = [
@@ -46,15 +46,16 @@ it.each(["mixed", "unknown"] as const)("records accepted Vercel jobs without cha
   })
   setQueueRuntimeConfig({ driver: "vercel" }, () => client)
 
-  const [error, sent] = await runWithQueueRuntimeEvent(event, () => namedQueueHandle("welcome").sendBatch(results.map(() => ({ body: {} }))))
+  const [error, sent] = await runWithQueueRuntimeEvent(event, () => namedQueueHandle("welcome").sendBatch(results.map(() => ({ payload: {} }))))
 
-  expect(sent).toBeUndefined()
-  expect(error?.code).toBe("QUEUE_PROVIDER_FAILED")
   if (outcomes === "mixed") {
-    expect(error?.cause).toMatchObject({ code: "QUEUE_VERCEL_BATCH_REJECTED", results })
+    expect(error).toBeUndefined()
+    expect(sent).toMatchObject({ errors: [{ code: "QUEUE_PROVIDER_FAILED", index: 1 }], sent: [{ index: 0, messageId: "message-0" }, { index: 2 }] })
     expect(log.set.mock.calls).toEqual([[{ queue: { enqueued: 2, jobIds: ["message-0"] } }]])
   }
   else {
+    expect(sent).toBeUndefined()
+    expect(error?.code).toBe("QUEUE_PROVIDER_FAILED")
     expect(error?.cause).toBe(failure)
     expect(log.set).not.toHaveBeenCalled()
   }
@@ -74,8 +75,8 @@ it("names the jobs that a request enqueues on its wide event, and keeps the list
     const [, first] = await namedQueueHandle("welcome").send({ userId: 1 })
     namedQueueHandle("welcome").defer({ userId: 2 })
     await Promise.all(pending)
-    const [, batch] = await namedQueueHandle("welcome").sendBatch(Array.from({ length: 24 }, (_, day) => ({ body: { day } })))
-    return [first?.messageId, ...(batch ?? []).map(result => result.messageId)]
+    const [, batch] = await namedQueueHandle("welcome").sendBatch(Array.from({ length: 24 }, (_, day) => ({ payload: { day } })))
+    return [first?.messageId, ...(batch?.sent ?? []).map(result => result.messageId)]
   })
 
   expect(log.set.mock.calls).toEqual([

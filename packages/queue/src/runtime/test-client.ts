@@ -41,10 +41,10 @@ export function createTestQueueClient(test: ViteHubTestMode, queue: string, prov
       if (error) return [error, undefined]
       return [undefined, recordQueueTestMessage(test, queue, input)]
     },
-    async sendBatch(items: ({ body: unknown } & QueueEnqueueOptions)[], options: QueueEnqueueOptions = {}) {
+    async sendBatch(items: ({ payload: unknown } & QueueEnqueueOptions)[], options: QueueEnqueueOptions = {}) {
       const removed = queueBatchOptionsError(provider, queueCapabilities(provider, true), options, items)
       if (removed) return [removed, undefined]
-      const inputs = items.map(({ body, ...itemOptions }) => normalizeQueueEnqueueInput(body, {
+      const inputs = items.map(({ payload, ...itemOptions }) => normalizeQueueEnqueueInput(payload, {
         ...options,
         ...Object.fromEntries(Object.entries(itemOptions).filter(([, value]) => value !== undefined)),
       }))

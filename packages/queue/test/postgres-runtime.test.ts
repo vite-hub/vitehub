@@ -68,7 +68,7 @@ it("rejects a connection replacement from a send whose Definition finishes loadi
     vi.stubEnv("QUEUE_POSTGRES_URL", "postgres://localhost/queue?application_name=after")
     definition.resolve()
     expect((await send)[0]).toMatchObject({ code: "QUEUE_PROVIDER_FAILED", cause: { code: "QUEUE_POSTGRES_CLOSING" } })
-    expect((await held.sendBatch([{ body: "late" }]))[0]).toMatchObject({ cause: { code: "QUEUE_POSTGRES_CLOSING" } })
+    expect((await held.sendBatch([{ payload: "late" }]))[0]).toMatchObject({ cause: { code: "QUEUE_POSTGRES_CLOSING" } })
     await expect(createPostgresQueueRuntimeClient({ ...config, database: "other", queue: "jobs" }))
       .rejects.toMatchObject({ code: "QUEUE_POSTGRES_CLOSING" })
     expect(created).toHaveLength(1)
