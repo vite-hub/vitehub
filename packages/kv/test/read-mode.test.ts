@@ -2,6 +2,7 @@ import { rm } from "node:fs/promises"
 
 import { afterAll, describe, expect, it, vi } from "vitest"
 
+import { fsLiteCapabilities } from "../src/capabilities.ts"
 import { kv } from "../src/runtime/storage.ts"
 import type { KVStoreOptions } from "../src/types.ts"
 
@@ -20,6 +21,14 @@ vi.mock("#vitehub/kv/config", () => ({
 
 afterAll(async () => {
   await rm(fixture.base, { force: true, recursive: true })
+})
+
+describe("kv.store(name).capabilities", () => {
+  it("reads the generated config of a named store before the first KV call", async () => {
+    vi.resetModules()
+    const { kv: fresh } = await import("../src/runtime/storage.ts")
+    expect(fresh.store("settings").capabilities).toEqual(fsLiteCapabilities)
+  })
 })
 
 describe("kv.store(name, { mode: \"read\" })", () => {

@@ -1,5 +1,7 @@
 import "../virtual-module.d.ts"
 
+import * as generatedConfig from "#vitehub/kv/config"
+
 import { readEnv } from "@vite-hub/internal/env"
 import { invariant } from "@vite-hub/internal/invariant"
 import { getActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
@@ -9,7 +11,7 @@ import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
 import { fsLiteCapabilities } from "../capabilities.ts"
 import { normalizeKVOptions } from "../store-options.ts"
 import { kvDriverCapabilities } from "../driver-capabilities.ts"
-import { kvClearOptionsError, kvExpiryOf, kvIncrementOptions, kvInvalidKeyError, kvKeyLimitCodes, kvListLimitInvalid, kvListPage, kvReadValue, kvReadValues, kvResult, kvSetCodes, kvWriteOptions, listKVKeys } from "../errors.ts"
+import { kvClearOptionsError, kvExpiryOf, kvIncrementOptions, kvInvalidKeyError, kvKeyLimitCodes, kvListLimitInvalid, kvListPage, kvReadValue, kvReadValues, kvResult, kvSetCodes, kvWriteOptions } from "../errors.ts"
 import type { Result } from "@vite-hub/runtime"
 import { getViteHubTestMode } from "@vite-hub/runtime/internal/test-mode"
 import type { KVCapabilities } from "../capabilities.ts"
@@ -21,7 +23,6 @@ import { kvStoreWithMode } from "../store-mode.ts"
 import { createKVLock } from "./lock.ts"
 
 const storagePromises = new Map<string, Promise<RuntimeStorage>>()
-let lastHostedConfig: HostedConfig | undefined
 let disposal: Promise<void> | undefined
 
 /** Releases every cached store. Call from the application's shutdown hook after stopping new work. */
@@ -58,54 +59,29 @@ function inferHosting(env: Record<string, string | undefined>) {
   return readEnv(env, "KV_REST_API_URL") ? "vercel" : undefined
 }
 
-function shouldFallbackHostedConfigImport(error: unknown) {
-  // SAFETY: Node import errors expose an optional string code; unknown errors safely yield undefined.
-  const code = (error as NodeJS.ErrnoException | undefined)?.code
-  return code === "MODULE_NOT_FOUND"
-    || code === "ERR_MODULE_NOT_FOUND"
-    || code === "ERR_PACKAGE_IMPORT_NOT_DEFINED"
-    || code === "ERR_UNSUPPORTED_ESM_URL_SCHEME"
-}
-
 interface HostedConfig {
   kv: false | ResolvedKVModuleOptions | undefined
   loadDatabases?: KVDatabasesLoader
 }
 
-function envHostedConfig(): HostedConfig {
+function hostedConfig(): HostedConfig {
+  if (generatedConfig.kv !== undefined) {
+    const loadDatabases = "loadDatabases" in generatedConfig ? generatedConfig.loadDatabases : undefined
+    return { kv: generatedConfig.kv, ...(loadDatabases ? { loadDatabases } : {}) }
+  }
   const env = typeof process !== "undefined" ? process.env : {}
   return { kv: normalizeKVOptions(undefined, { env, hosting: inferHosting(env) }) || false }
 }
 
-async function importHostedConfig(): Promise<HostedConfig> {
-  try {
-    // SAFETY: ViteHub generates this private module from validated KV configuration.
-    const module = await import("#vitehub/kv/config") as HostedConfig
-    const loadDatabases = "loadDatabases" in module ? module.loadDatabases : undefined
-    return { kv: module.kv, ...(loadDatabases ? { loadDatabases } : {}) }
-  }
-  catch (error) {
-    if (!shouldFallbackHostedConfigImport(error)) {
-      throw error
-    }
-    return envHostedConfig()
-  }
-}
-
-async function resolveHostedConfig(): Promise<HostedConfig> {
-  lastHostedConfig = await importHostedConfig()
-  return lastHostedConfig
-}
-
 function hostedCapabilities(name: string): KVCapabilities {
   if (getViteHubTestMode()) return fsLiteCapabilities
-  return kvDriverCapabilities(resolveHostedKVStore((lastHostedConfig ?? envHostedConfig()).kv, name).driver)
+  return kvDriverCapabilities(resolveHostedKVStore(hostedConfig().kv, name).driver)
 }
 
 async function resolveStorage(name = "default") {
   const test = getViteHubTestMode()
   if (test) {
-    resolveHostedKVStore((await resolveHostedConfig()).kv, name)
+    resolveHostedKVStore(hostedConfig().kv, name)
     return await test.backend(`kv:${name}`, async () => createHostedKVStorage({
       store: { base: await test.directory(`kv-${name}`), driver: "fs-lite" },
     }, "default"), storage => storage.dispose())
@@ -113,7 +89,10 @@ async function resolveStorage(name = "default") {
   if (disposal) await disposal
   const existing = storagePromises.get(name)
   if (existing) return existing
-  const promise = resolveHostedConfig().then(config => createHostedKVStorage(config.kv, name, config.loadDatabases))
+  const promise = Promise.resolve().then(() => {
+    const config = hostedConfig()
+    return createHostedKVStorage(config.kv, name, config.loadDatabases)
+  })
   storagePromises.set(name, promise)
   void promise.catch(() => {
     if (storagePromises.get(name) === promise) storagePromises.delete(name)
@@ -126,8 +105,7 @@ async function resolveStorage(name = "default") {
  * An unknown store throws. Reading the driver does not open a connection to the store.
  */
 export async function getKVStoreDriver(name: KVStoreName = "default"): Promise<KVDriver> {
-  const config = await resolveHostedConfig()
-  const store = resolveHostedKVStore(config.kv, name)
+  const store = resolveHostedKVStore(hostedConfig().kv, name)
   if (getViteHubTestMode()) return "fs-lite"
   return store.driver
 }
@@ -179,9 +157,8 @@ export function createKVHandle(name: string, source: KVHandleSource): KVStorage 
     return method
   }
 
-  async function metadataUnsupported(options: KVWriteOptions | undefined) {
+  function metadataUnsupported(options: KVWriteOptions | undefined) {
     if (options?.metadata === undefined) return
-    await source.storage(name).catch(() => undefined)
     const capabilities = source.capabilities(name)
     if (!capabilities.metadata) return unsupportedOperation("KV", capabilities, "metadata")
   }
@@ -230,7 +207,7 @@ export function createKVHandle(name: string, source: KVHandleSource): KVStorage 
       return run("list", storage => kvListPage(storage, options), ["KV_INVALID_CURSOR"])
     },
     async set(key, value, options) {
-      const unsupported = await metadataUnsupported(options)
+      const unsupported = metadataUnsupported(options)
       if (unsupported) return [unsupported, undefined]
       return keyed("set", [key], async (storage) => {
         const write = kvWriteOptions("set", options)
@@ -238,7 +215,7 @@ export function createKVHandle(name: string, source: KVHandleSource): KVStorage 
       }, kvSetCodes)
     },
     async setMany(entries, options) {
-      const unsupported = await metadataUnsupported(options)
+      const unsupported = metadataUnsupported(options)
       if (unsupported) return [unsupported, undefined]
       return keyed("setMany", Array.isArray(entries) ? entries.map(entry => Reflect.get(Object(entry), "key")) : entries, async (storage) => {
         const write = kvWriteOptions("setMany", options)
@@ -268,8 +245,6 @@ export function createKVHandle(name: string, source: KVHandleSource): KVStorage 
 
   return handle
 }
-
-void resolveHostedConfig().catch(() => undefined)
 
 const hostedSource: KVHandleSource = { capabilities: hostedCapabilities, storage: resolveStorage }
 
