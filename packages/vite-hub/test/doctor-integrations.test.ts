@@ -609,6 +609,17 @@ describe("vitehub/no-removed-apis", () => {
     expect(text).toContain("Write `\\\"5s\\\"` instead of `5000`")
   })
 
+  it("reports the Workspace rename table", async () => {
+    const files = {
+      "server/workspaces/docs.ts": lines(
+        "import { source } from \"vite-hub/workspace\"",
+        "export const docs = source.github({ repo: \"acme/docs\" })",
+      ),
+    }
+    const result = await runRuleFixture({ rule: noRemovedApis, framework: "vite", files })
+    expect(JSON.stringify(result.diagnostics)).toContain("`github(options)`")
+  })
+
   it("reports the Shell rename table", async () => {
     const files = {
       "server/api/search.ts": lines(

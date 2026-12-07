@@ -170,6 +170,16 @@ describe("primitives", () => {
     expect(messages).toContain("`dispose()` is `close()`")
   })
 
+  it("reports the removed Workspace source namespace", async () => {
+    const cwd = await createApp({
+      "server/workspaces/docs.ts": "import { source } from \"vite-hub/workspace\"\nexport const docs = source.github({ repo: \"acme/docs\" })\n",
+    })
+    const run = await runCodemod("primitives", { cwd, dryRun: true })
+    const messages = run.result.followUps.map(followUp => followUp.message).join("\n")
+    expect(messages).toContain("`source` no longer exists in `vite-hub/workspace`")
+    expect(messages).toContain("`github(options)`")
+  })
+
   it("does nothing for an app that is already current", async () => {
     const cwd = await createApp({ "server/a.ts": "import { useWorkflow } from \"vite-hub/workflow\"\nexport const start = () => useWorkflow(\"a\").start({})\n" })
     const run = await runCodemod("primitives", { cwd, dryRun: true })

@@ -10,7 +10,7 @@ import {
 import { createWorkspaceTools, type WorkspaceMaterializeSourcesResult, type WorkspaceShellResult } from "../src/ai.ts"
 import { createWorkspaceAssets } from "../src/runtime/assets.ts"
 import * as loader from "../src/loader.ts"
-import { custom, file, github, glob, markdown, mcpResources, source, url as urlSource, type FetchSourceOptions, type GitHubSourceOptions, type GlobSourceOptions, type McpResourcesSourceOptions } from "../src/index.ts"
+import { custom, file, github, glob, markdown, mcpResources, url as urlSource, type FetchSourceOptions, type GitHubSourceOptions, type GlobSourceOptions, type McpResourcesSourceOptions } from "../src/index.ts"
 import { discoverViteWorkspaceDefinitions, hubWorkspace } from "../src/vite.ts"
 import type { DiscoveredWorkspaceDefinition } from "../src/vite.ts"
 import type { GitHubWorkspaceStoreOptions, Workspace, WorkspaceOptions, WorkspacePlugin, WorkspaceSourceSyncResult, WorkspaceWriteInput } from "../src/core/types.ts"
@@ -70,6 +70,11 @@ describe("workspace types", () => {
     custom({ files: [{ content: 42, path: "invalid.txt" }] })
   })
 
+  it("has no source namespace at the root", () => {
+    // @ts-expect-error the source namespace is removed; import file, glob, github and the other helpers from the root
+    void import("../src/index.ts").then(module => module.source)
+  })
+
   it("exports source helper option types from the root", () => {
     const fetchOptions = { url: "https://status.example.com/api/summary" } satisfies FetchSourceOptions
     const githubOptions = { auth: false, repo: "acme/docs" } satisfies GitHubSourceOptions
@@ -82,7 +87,6 @@ describe("workspace types", () => {
     expectTypeOf(globOptions).toMatchTypeOf<GlobSourceOptions>()
     expectTypeOf(mcpResourcesOptions).toMatchTypeOf<McpResourcesSourceOptions>()
     expectTypeOf(githubStoreOptions).toMatchTypeOf<GitHubWorkspaceStoreOptions>()
-    expectTypeOf(source.github(githubOptions)).toMatchTypeOf(github(githubOptions))
   })
 
   it("types the facade helpers", async () => {
