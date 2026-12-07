@@ -4,11 +4,12 @@ import { runtimeErrorDiagnostics } from "@vite-hub/runtime/internal/error-diagno
 import { queueErrorDiagnostics } from "../error-diagnostics.ts"
 import { isQueueError, normalizePublicQueueIdentifier } from "../errors.ts"
 import { getQueueRuntimeConfig, getQueueRuntimeJobStore, getQueueRuntimeJobWorkers, listQueueDefinitionNames, loadQueueDefinition } from "../internal/runtime/state.ts"
-import { dynamicQueue } from "./client.ts"
+import { sendToNamedQueue } from "./client.ts"
+import { loadQueueJobStore, queueJobsUnavailable } from "./jobs.ts"
 
 import type { LocalQueueJob, LocalQueueJobDetail, LocalQueueStatus, QueueJobStore } from "../providers/local.ts"
 
-import type { Duration } from "@vite-hub/runtime"
+import type { Duration, ResultError } from "@vite-hub/runtime"
 import type { LocalQueueRules, QueueEnqueueOptions, QueueDriver, QueueRetryDeadResult } from "../types.ts"
 
 export interface QueueListResult {
@@ -97,13 +98,19 @@ const statuses: Readonly<Record<string, number>> = {
   QUEUE_JOBS_UNAVAILABLE: 409,
   QUEUE_JOB_NOT_FOUND: 404,
   QUEUE_JOB_RUNNING: 409,
+  QUEUE_PAYLOAD_INVALID: 400,
   QUEUE_PROVIDER_FAILED: 502,
   QUEUE_PROVIDER_INVALID_RESPONSE: 502,
   QUEUE_UNSUPPORTED_OPTION: 400,
 }
 
+function isOperationUnsupported(error: unknown): error is ResultError<"QUEUE_OPERATION_UNSUPPORTED"> {
+  return typeof error === "object" && error !== null && "code" in error && error.code === "QUEUE_OPERATION_UNSUPPORTED"
+}
+
 function failure(error: unknown): unknown {
-  if (runtimeErrorDiagnostics.RUNTIME_DURATION_INVALID.is(error)) return Object.assign(error, { status: 400, statusMessage: redactInspectionText(error.message) })
+  if (runtimeErrorDiagnostics.RUNTIME_DURATION_INVALID.is(error) || runtimeErrorDiagnostics.RUNTIME_DELAY_INVALID.is(error)) return Object.assign(error, { status: 400, statusMessage: redactInspectionText(error.message) })
+  if (isOperationUnsupported(error)) return Object.assign(error, { statusMessage: redactInspectionText(error.message) })
   if (!isQueueError(error)) return error
   return Object.assign(error, { status: statuses[error.code] ?? 500, statusMessage: redactInspectionText(error.message) })
 }
@@ -145,7 +152,7 @@ export async function sendToQueue(input: QueueSendOperationInput): Promise<Queue
   }
   let result
   try {
-    result = await dynamicQueue.send(queue, input.payload, options)
+    result = await sendToNamedQueue(queue, input.payload, options)
   }
   catch (error) {
     throw failure(error)
@@ -162,13 +169,11 @@ export async function sendToQueue(input: QueueSendOperationInput): Promise<Queue
 }
 
 async function localJobs(): Promise<QueueJobStore> {
-  const config = getQueueRuntimeConfig()
-  if (config === false) throw failure(queueErrorDiagnostics.QUEUE_DISABLED())
-  const store = config?.driver === "postgres"
-    ? await getQueueRuntimeJobStore()
-    : config ? (await import("../internal/runtime/local-client.ts")).useLocalQueueEngine(config) : undefined
+  const store = await loadQueueJobStore().catch((error: unknown) => {
+    throw failure(error)
+  })
   if (!store) {
-    throw failure(queueErrorDiagnostics.QUEUE_JOBS_UNAVAILABLE({ driver: config?.driver ?? "configured" }))
+    throw failure(queueJobsUnavailable())
   }
   return store
 }

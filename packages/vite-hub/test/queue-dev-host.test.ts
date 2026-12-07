@@ -18,7 +18,7 @@ it.each(["vite", "nuxt"] as const)("runs the Queue of a Node app with the local 
   roots.push(root)
   await mkdir(join(root, "server/queues"), { recursive: true })
   await writeFile(join(root, "package.json"), '{"name":"queue-dev-host","type":"module"}')
-  await writeFile(join(root, "server/queues/narrate.ts"), "export default { handler: async () => undefined }\n")
+  await writeFile(join(root, "server/queues/narrate.ts"), "export default { run: async () => undefined }\n")
   const options = {
     agent: false, auth: false, blob: false, database: false,
     env: false, host: "node", kv: false, queue: true, rateLimit: false,

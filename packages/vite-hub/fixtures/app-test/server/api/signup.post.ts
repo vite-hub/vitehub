@@ -3,7 +3,7 @@ import { useServerEnv } from "vite-hub/env"
 import { useDatabase } from "vite-hub/database"
 import { email } from "vite-hub/email"
 import { kv } from "vite-hub/kv"
-import { sendQueue } from "vite-hub/queue"
+import { useQueue } from "vite-hub/queue"
 import { useWorkflow } from "vite-hub/workflow"
 
 export default defineHandler(async (event) => {
@@ -22,7 +22,7 @@ export default defineHandler(async (event) => {
   const [sendError] = await email.send({ from: useServerEnv().mailFrom, subject: "Welcome", text: "Thanks for signing up.", to: user.email })
   if (sendError) throw sendError
 
-  const [queueError] = await sendQueue("welcome", { userId: user.id }, { delay: "1d" })
+  const [queueError] = await useQueue("welcome").send({ userId: user.id }, { delay: "1d" })
   if (queueError) throw queueError
 
   const [workflowError] = await useWorkflow("onboarding").start({ userId: user.id })

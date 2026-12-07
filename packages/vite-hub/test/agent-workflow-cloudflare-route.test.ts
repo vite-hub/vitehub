@@ -41,14 +41,14 @@ beforeAll(async () => {
   await mkdir(join(root, "server/agents"), { recursive: true })
   await mkdir(join(root, "server/api"), { recursive: true })
   await mkdir(join(root, "server/queues"), { recursive: true })
-  await writeFile(join(root, "server/queues/welcome.ts"), 'import { defineQueue } from "vite-hub/queue"\nexport default defineQueue({ handler() {} })\n')
+  await writeFile(join(root, "server/queues/welcome.ts"), 'import { defineQueue } from "vite-hub/queue"\nexport default defineQueue({ run() {} })\n')
   await writeFile(join(root, "server/agents/hello.ts"), agent("hello"))
   await writeFile(join(root, "server/agents/greeter.ts"), agent("greeter", "agentWorkflow(\"greeter\")"))
   await writeFile(join(root, "server/api/run.post.ts"), [
     "import { defineEventHandler, getQuery } from \"h3\"",
     `import { createRequestLogger, initLogger } from ${JSON.stringify(import.meta.resolve("evlog"))}`,
     "import { defineAgent, startAgentInvocation, agentWorkflow } from \"vite-hub/agent\"",
-    "import { sendQueue } from \"vite-hub/queue\"",
+    "import { useQueue } from \"vite-hub/queue\"",
     "import { getRuntimeContext } from \"vite-hub/runtime\"",
     "import greeter from \"../agents/greeter\"",
     "import hello from \"../agents/hello\"",
@@ -65,7 +65,7 @@ beforeAll(async () => {
     "  try {",
     "    const run = await startAgentInvocation(agents[getQuery(event).agent as keyof typeof agents], runtime, { prompt: \"ping\" })",
     "    if (typeof run !== \"object\" || !run || !(\"id\" in run)) return { inline: run }",
-    "    const [error] = await sendQueue(\"welcome\", { id: run.id })",
+    "    const [error] = await useQueue(\"welcome\").send({ id: run.id })",
     "    if (error) throw error",
     "    const wideEvent = log.emit({ status: 200 })",
     "    return { id: run.id, queue: wideEvent?.queue, workflow: wideEvent?.workflow }",
@@ -117,7 +117,7 @@ it.each([
   assert(typeof id === "string")
   expect(started).toEqual({
     id,
-    queue: { enqueued: 1 },
+    queue: { enqueued: 1, jobIds: [expect.any(String)] },
     workflow: { started: 2, runIds: [id, `${id}-invocation-recovery`] },
   })
 
