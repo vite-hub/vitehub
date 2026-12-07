@@ -3,6 +3,9 @@ import type { Duration } from "@vite-hub/runtime"
 import type { ChannelWebhookSecret, WebhookAdapterOptions, WebhookChannelAdapter } from "./types.ts"
 import { channelsErrorDiagnostics } from "./error-diagnostics.ts"
 
+export { bluesky } from "./bluesky.ts"
+export type { BlueskyAdapterOptions, BlueskyChannelAdapter, BlueskyImage, BlueskyInbound, BlueskyLinkCard, BlueskyMention, BlueskyMessage, BlueskyPost, BlueskyReplyRefs, BlueskySelfLabel } from "./bluesky.ts"
+
 /**
  * Receives webhooks from any HTTP sender. ViteHub checks the signature, stores the delivery, deduplicates it by
  * delivery ID, and retries the `on` target until it succeeds. Set `signature` and `secret`, the name of the server
