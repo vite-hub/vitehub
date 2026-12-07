@@ -10,7 +10,7 @@
 
 ## File access without Agent tools
 
-Use `useWorkspaceFiles()` from `@vite-hub/workspace/files` for file, history, and Content operations that do not need Agent tools. It accepts the same name, mode, and definition options as `useWorkspace()`, and returns the same facade without `tools`. This entry skips constructing and loading Agent tools, including when Workspace is external to a consumer bundle.
+Use `useWorkspaceFiles()` from `@vite-hub/workspace/files` for file, history, and Content operations that do not need Agent tools. It accepts the same name, mode, and definition options as `useWorkspace()`. It returns a facade without `tools` whose methods throw instead of returning `[error, data]`. This entry skips constructing and loading Agent tools, including when Workspace is external to a consumer bundle.
 
 ```ts
 import { useWorkspaceFiles } from "@vite-hub/workspace/files"
@@ -83,19 +83,20 @@ import { defineEventHandler } from "nitro/h3"
 
 export default defineEventHandler(async () => {
   const workspace = useWorkspace("docs", { mode: "write" })
-  const sync = await workspace.sync({ sources: "all", details: "paths" })
+  const [syncError, sync] = await workspace.sync({ sources: "all", details: "paths" })
+  if (syncError) throw syncError
+  const [globError, files] = await workspace.fs.glob("**/*.md")
+  if (globError) throw globError
+  const [readError, readme] = await workspace.fs.readFile("README.md", { encoding: "utf8" })
+  if (readError) throw readError
 
-  return {
-    sync,
-    files: await workspace.fs.glob("**/*.md"),
-    readme: await workspace.fs.readFile("README.md", { encoding: "utf8" }),
-  }
+  return { sync, files, readme }
 })
 ```
 
 `workspace.fs.glob("*.md", { cwd: "guides" })` matches Markdown files directly inside `guides`. It returns Workspace-relative paths such as `guides/start.md`. Pattern arrays and recursive patterns use the same directory.
 
-`useWorkspace(name)` returns read access. For read-only inspection of an existing Workspace, use `useWorkspace("docs", { refresh: false })` to reuse current persisted snapshots of Sources with `materialize: "startup"`. Snapshots are reused when they are ready and match the current Source configuration, even if upstream content has changed. Missing snapshots or snapshots that no longer match the configuration still materialize. Omitting `refresh`, or setting it to `true`, keeps normal startup Source refresh behavior. Custom Stores that omit `getMeta` or `setMeta` retain ownership and Source snapshots only for the lifetime of the Store instance.
+`useWorkspace(name)` returns read access. Every async method on the Workspace, `workspace.fs`, and `workspace.history` returns `[error, data]` and does not throw. `workspace.tools` keeps its own shape. For read-only inspection of an existing Workspace, use `useWorkspace("docs", { refresh: false })` to reuse current persisted snapshots of Sources with `materialize: "startup"`. Snapshots are reused when they are ready and match the current Source configuration, even if upstream content has changed. Missing snapshots or snapshots that no longer match the configuration still materialize. Omitting `refresh`, or setting it to `true`, keeps normal startup Source refresh behavior. Custom Stores that omit `getMeta` or `setMeta` retain ownership and Source snapshots only for the lifetime of the Store instance.
 
 Workspace shell tools exclude controlled `curl` by default. Set `sourceRequests: true` in `createWorkspaceTools(workspace, { sourceRequests: true })` or `workspace.tools.inspect({ sourceRequests: true })` to permit requests to visible Source targets. This does not grant access to other network targets. The Agent `workspaceShell()` Capability enables these scoped Source requests explicitly.
 
@@ -191,16 +192,19 @@ are both shared. With objects, it trusts them, as it does a custom Store.
 import { useWorkspace } from "@vite-hub/workspace"
 
 const workspace = useWorkspace("notes", { mode: "write" })
-const revision = await workspace.history.commit({
-  ifHead: (await workspace.history.head())?.id ?? null,
+const [, head] = await workspace.history.head()
+const [commitError, revision] = await workspace.history.commit({
+  ifHead: head?.id ?? null,
   files: { "index.html": "<h1>Hello</h1>" },
   message: "Publish",
   metadata: { author: "ada" },
 })
-const version = await workspace.history.open(revision.id)
+if (commitError) throw commitError
+const [openError, version] = await workspace.history.open(revision.id)
+if (openError) throw openError
 await version.readFile("index.html")
-await workspace.history.list({ limit: 20 })
-await workspace.history.usage()
+const [, page] = await workspace.history.list({ limit: 20 })
+const [, usage] = await workspace.history.usage()
 ```
 
 Commits publish the complete desired file set with an atomic head comparison.
@@ -214,13 +218,14 @@ and timeline, and revisions and bytes are shared across refs. A `changes` commit
 patches the ref head, so saving one draft file does not resend the folder:
 
 ```ts fragment
-const draft = await workspace.history.head({ ref: "draft" })
-await workspace.history.commit({
+const [, draft] = await workspace.history.head({ ref: "draft" })
+const [commitError] = await workspace.history.commit({
   ref: "draft",
   ifHead: draft?.id ?? null,
   changes: { put: { "posts/hello.md": markdown }, delete: ["posts/old.md"] },
 })
-await workspace.history.refs() // [{ name: "draft", head }, { name: "main", head }]
+if (commitError) throw commitError
+const [, refs] = await workspace.history.refs() // [{ name: "draft", head }, { name: "main", head }]
 ```
 
 `history.diff({ from, to })` lists the files that were added, modified, or removed
@@ -228,13 +233,14 @@ between two revisions, also on different refs. Changes to bytes, media type, or
 retained metadata count as modifications:
 
 ```ts fragment
-const [published, saved] = await Promise.all([
+const [[, published], [, saved]] = await Promise.all([
   workspace.history.head({ ref: "published" }),
   workspace.history.head({ ref: "draft" }),
 ])
 if (saved) {
-  const { entries } = await workspace.history.diff({ from: published?.id, to: saved.id })
-  // [{ path: "posts/hello.md", type: "modified", before, after }]
+  const [error, diff] = await workspace.history.diff({ from: published?.id, to: saved.id })
+  if (error) throw error
+  // diff.entries: [{ path: "posts/hello.md", type: "modified", before, after }]
 }
 ```
 
@@ -246,8 +252,8 @@ does not exist and no `ifHead` was supplied. It cannot delete `main` or the Stor
 working ref:
 
 ```ts fragment
-const head = await workspace.history.head({ ref: runId })
-await workspace.history.deleteRef({ ref: runId, ifHead: head?.id })
+const [, head] = await workspace.history.head({ ref: runId })
+const [error, deleted] = await workspace.history.deleteRef({ ref: runId, ifHead: head?.id })
 ```
 
 Blob + Database checks `ifHead` atomically with ref deletion and also removes the

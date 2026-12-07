@@ -12,7 +12,7 @@ const spec: RuleSpec = {
     },
     {
       "path": "server/api/drafts.post.ts",
-      "code": "import { defineEventHandler } from 'vite-hub/server'\nimport { useWorkspace } from 'vite-hub/workspace'\n\n// Write a draft, return the change\nexport default defineEventHandler(async () => {\n  const docs = useWorkspace('docs', { mode: 'write' })\n\n  await docs.fs.writeFile('drafts/hello.md', '# Hello')\n  return docs.diff()\n})"
+      "code": "import { defineEventHandler } from 'vite-hub/server'\nimport { useWorkspace } from 'vite-hub/workspace'\n\n// Write a draft, return the change\nexport default defineEventHandler(async () => {\n  const docs = useWorkspace('docs', { mode: 'write' })\n\n  const [writeError] = await docs.fs.writeFile('drafts/hello.md', '# Hello')\n  if (writeError) throw writeError\n\n  const [error, changes] = await docs.diff()\n  if (error) throw error\n  return changes\n})"
     }
   ],
   "code": [
@@ -27,8 +27,8 @@ const spec: RuleSpec = {
       "path": "server/api/drafts.post.ts",
       "lines": [
         "const docs = useWorkspace('docs', { mode: 'write' })",
-        "await docs.fs.writeFile('drafts/hello.md', '# Hello')",
-        "return docs.diff()"
+        "const [writeError] = await docs.fs.writeFile('drafts/hello.md', '# Hello')",
+        "const [error, changes] = await docs.diff()"
       ]
     }
   ],

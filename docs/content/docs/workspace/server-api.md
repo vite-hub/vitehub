@@ -27,6 +27,8 @@ icon: i-lucide-code-2
 
 `useWorkspace(name)` returns read access. `useWorkspace(name, { mode: 'write' })` returns write access.
 
+Every async method on `workspace`, `workspace.fs`, and `workspace.history` returns `[error, data]` and does not throw. When `error` is set, it has `code`, `why`, and `fix`. `workspace.tools` keeps its own shape.
+
 To inspect an existing Workspace without refreshing it, pass `refresh: false`:
 
 ```ts
@@ -48,7 +50,9 @@ import { isWorkspaceName, useWorkspace } from 'vite-hub/workspace'
 export default defineHandler(async (event) => {
   const project = getRouterParam(event, 'project') ?? ''
   if (!isWorkspaceName(project)) throw new HTTPError({ status: 404, message: `No project ${project}.` })
-  return await useWorkspace(project).fs.list('', { recursive: true })
+  const [error, files] = await useWorkspace(project).fs.list('', { recursive: true })
+  if (error) throw error
+  return files
 })
 ```
 
@@ -111,8 +115,9 @@ Retained history publishes a full folder and lets you read earlier versions. It 
 import { useWorkspace } from 'vite-hub/workspace'
 
 const workspace = useWorkspace('notes', { mode: 'write' })
-const base = await workspace.history.head()
-const revision = await workspace.history.commit({
+const [headError, base] = await workspace.history.head()
+if (headError) throw headError
+const [commitError, revision] = await workspace.history.commit({
   ifHead: base?.id ?? null,
   files: {
     'index.html': '<h1>Hello</h1>',
@@ -121,15 +126,15 @@ const revision = await workspace.history.commit({
   message: 'Publish the site',
   metadata: { author: 'ada' },
 })
+if (commitError) throw commitError
 
-const version = await workspace.history.open(revision.id)
+const [openError, version] = await workspace.history.open(revision.id)
+if (openError) throw openError
 const html = await version.readFile('index.html')
 const bytes = await version.readFile('assets/data.bin', { encoding: 'binary' })
-const page = await workspace.history.list({ limit: 20 })
-const next = page.cursor
-  ? await workspace.history.list({ cursor: page.cursor, limit: 20 })
-  : undefined
-const usage = await workspace.history.usage()
+const [listError, page] = await workspace.history.list({ limit: 20 })
+if (listError) throw listError
+const [usageError, usage] = await workspace.history.usage()
 ```
 
 `files` is the full file set. Paths you leave out are deleted from the next version, and earlier versions keep their bytes.
@@ -142,13 +147,13 @@ const usage = await workspace.history.usage()
 
 ### Refs
 
-History has named refs, each with its own head and timeline. Refs share revisions and bytes, so `history.open(id)` opens a revision from any ref, and the same bytes on two refs upload once. Calls without `ref` use `main`. Ref names use letters, numbers, `_`, and `-`, joined by single `.` or `/`, up to 128 characters. Invalid names throw `WORKSPACE_R0071`.
+History has named refs, each with its own head and timeline. Refs share revisions and bytes, so `history.open(id)` opens a revision from any ref, and the same bytes on two refs upload once. Calls without `ref` use `main`. Ref names use letters, numbers, `_`, and `-`, joined by single `.` or `/`, up to 128 characters. Invalid names return a `WORKSPACE_R0071` error.
 
 Drafts are the usual reason for a ref. Save each edit to `draft`, then commit the chosen files to `published`:
 
 ```ts fragment
-const draft = await workspace.history.head({ ref: 'draft' })
-const saved = await workspace.history.commit({
+const [, draft] = await workspace.history.head({ ref: 'draft' })
+const [saveError, saved] = await workspace.history.commit({
   ref: 'draft',
   ifHead: draft?.id ?? null,
   changes: {
@@ -157,20 +162,23 @@ const saved = await workspace.history.commit({
   },
   message: 'Save hello',
 })
+if (saveError) throw saveError
 
-const view = await workspace.history.open(saved.id)
-const published = await workspace.history.head({ ref: 'published' })
-await workspace.history.commit({
+const [openError, view] = await workspace.history.open(saved.id)
+if (openError) throw openError
+const [, published] = await workspace.history.head({ ref: 'published' })
+const [publishError] = await workspace.history.commit({
   ref: 'published',
   ifHead: published?.id ?? null,
   changes: { put: { 'posts/hello.md': await view.readFile('posts/hello.md') } },
   message: 'Publish hello',
 })
+if (publishError) throw publishError
 ```
 
 `changes` patches the head of `ref`. `put` adds or replaces files, `delete` removes them, and other paths stay the same. It uploads only the bytes it adds.
 
-- Deleting a path missing from the head throws `WORKSPACE_NOT_FOUND`.
+- Deleting a path missing from the head returns a `WORKSPACE_NOT_FOUND` error.
 - A path goes in `put` or `delete`, not both.
 - A commit takes `files` or `changes`, never both.
 
@@ -181,11 +189,11 @@ In both forms, rules, validators, hooks, `maxBytes`, and Source write grants run
 When you no longer need a ref, such as the ref of one Agent run, delete it:
 
 ```ts fragment
-const head = await workspace.history.head({ ref: runId })
-await workspace.history.deleteRef({ ref: runId, ifHead: head?.id })
+const [, head] = await workspace.history.head({ ref: runId })
+const [deleteError, deleted] = await workspace.history.deleteRef({ ref: runId, ifHead: head?.id })
 ```
 
-It removes the ref or returns `false` when the ref does not exist and no `ifHead` was supplied. A head that does not match `ifHead` throws `WORKSPACE_CONFLICT`. Deleting `main` or the Store's working ref throws `WORKSPACE_DEFAULT_REF_DELETE`, including through a GitHub ref alias.
+It removes the ref or returns `false` when the ref does not exist and no `ifHead` was supplied. A head that does not match `ifHead` returns a `WORKSPACE_CONFLICT` error. Deleting `main` or the Store's working ref returns a `WORKSPACE_DEFAULT_REF_DELETE` error, including through a GitHub ref alias.
 
 - The Blob + Database Store checks `ifHead` and removes the ref and its revisions in one transaction. It then deletes the bytes that no other revision uses. If cleanup fails and `history.head()` confirms the ref is still absent, call `deleteRef({ ref })` without `ifHead` to finish cleanup. This call returns `false` because there was no ref left to delete.
   This cleanup includes bytes uploaded by commits that lost a head race on the deleted ref. Only committed revisions on other refs keep those bytes alive.
@@ -195,7 +203,7 @@ It removes the ref or returns `false` when the ref does not exist and no `ifHead
 
 `ifHead` is required: `null` for the first revision on a ref, then a revision id. If the ref head changed, the commit fails with `WORKSPACE_CONFLICT` and `details.ref`, `details.expected`, and `details.actual`. Commits to other refs never conflict. Catch `isWorkspaceConflict(error)` and load the new head before you merge the edits. A conflict changes no ref. After any other error, read the head before you retry, because Database responses and post-write hooks can fail after publication.
 
-| Method | Result |
+| Method | `data` in `[error, data]` |
 | --- | --- |
 | `history.commit({ ref?, ifHead, files, message?, metadata? })` | A revision with `id`, `ref`, `parentId`, `createdAt`, optional message and metadata, file count `files`, and total `bytes`. |
 | `history.commit({ ref?, ifHead, changes: { put?, delete? }, message?, metadata? })` | The same revision, built from the ref head plus the changes. |
@@ -210,7 +218,7 @@ It removes the ref or returns `false` when the ref does not exist and no `ifHead
 
 - Read mode has `head`, `list`, `refs`, `open`, `diff`, and `usage`. `commit` needs write mode.
 - `deleteRef` needs write mode and access to the complete Workspace.
-- `capabilities().retainedHistory` on the writable facade tells you if the Store supports history. Stores without it throw `WORKSPACE_R0069`.
+- `capabilities().retainedHistory` on the writable facade tells you if the Store supports history. Stores without it return a `WORKSPACE_R0069` error.
 - `history.checkpoint()` and `history.rebase()` work as before and use `main`. A checkpoint does not prove that every Store kept the file bytes.
 - History covers the Store file tree, not live Source responses or a running Session. Empty directories are not part of it.
 - The working tree follows `main`. A commit to `main` replaces staged `fs` writes. Commits to other refs leave them alone.
@@ -218,7 +226,7 @@ It removes the ref or returns `false` when the ref does not exist and no `ifHead
 
 A commit waits for Definition sync before it checks Source ownership. Sync can publish a Source revision and move the `main` head. The commit then reports `WORKSPACE_CONFLICT`, so read the new head and retry. No ref can change or delete Source-owned files, including materialized files not yet in a revision.
 
-Retained history needs access to the whole Workspace. A facade limited to some paths or Sources throws `WORKSPACE_R0069`, so it cannot expose or replace a full folder outside its scope.
+Retained history needs access to the whole Workspace. A Workspace limited to some paths or Sources returns a `WORKSPACE_R0069` error, so it cannot expose or replace a full folder outside its scope.
 
 ### Work on a ref in a local folder
 
@@ -365,10 +373,12 @@ import { useWorkspace } from 'vite-hub/workspace'
 export async function syncDocs() {
   const workspace = useWorkspace('docs', { mode: 'write' })
 
-  return workspace.sync({
+  const [error, result] = await workspace.sync({
     sources: ['handbook'],
     snapshot: { message: 'Sync handbook source' },
   })
+  if (error) throw error
+  return result
 }
 ```
 
@@ -406,7 +416,8 @@ export async function testDocs() {
   const sandbox = useSandbox(undefined, { driver: 'trusted-host' })
   const [error, host] = await sandbox.open()
   if (error) throw error
-  const session = await useWorkspace('docs', { mode: 'write' }).startSession({ host })
+  const [sessionError, session] = await useWorkspace('docs', { mode: 'write' }).startSession({ host })
+  if (sessionError) throw sessionError
 
   try {
     await session.exec('pnpm', ['test'])

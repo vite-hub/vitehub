@@ -138,7 +138,9 @@ Each schedule is one JSON file, named by its id, on the `schedules` ref of the C
 ```ts
 import { useWorkspace } from 'vite-hub/workspace'
 
-const { revisions } = await useWorkspace('content').history.list({ ref: 'schedules' })
+const [error, page] = await useWorkspace('content').history.list({ ref: 'schedules' })
+if (error) throw error
+const { revisions } = page
 ```
 
 Schedules need no other storage and are as durable as the Workspace history. Each change is a compare-and-swap on the `schedules` head, so concurrent writers retry instead of overwriting.
