@@ -22,13 +22,13 @@ const removeBatchSize = 100
 /** Gives `clear(prefix)` the text-prefix meaning of `list({ prefix })`, and adds the batch methods. */
 export function createKVStorage(driver: Driver & { validateBatch?: (items: Parameters<NonNullable<Driver["setItems"]>>[0], removals: string[], options?: TransactionOptions) => void | Promise<void> }) {
   const { setItem } = driver
-  const storage = createStorage({ driver: {
-    ...driver,
-    setItem: setItem && ((key, text, options) => {
+  if (setItem) {
+    driver.setItem = (key, text, options) => {
       assertKVTextValue(text, "set")
       return setItem(key, text, options)
-    }),
-  } })
+    }
+  }
+  const storage = createStorage({ driver })
   const writeBatch = driver.setItems ?? setItemsOneByOne(driver)
   const clear = storage.clear
   storage.clear = async (base, options = {}) => {
