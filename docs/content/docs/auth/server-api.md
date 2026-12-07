@@ -495,7 +495,9 @@ With the evlog Nitro module, added through `vitehub({ observability })` or by ha
 | `code` | Better Auth's error code, such as `INVALID_EMAIL_OR_PASSWORD`, the `error` of an OAuth error response such as `invalid_grant` or of an OAuth callback redirect, or the code of a guard refusal: `SIGNED_OUT` or `FORBIDDEN`. |
 | `userId` | The user of a completed sign-in or sign-up. |
 
-When a guard such as `requireAuth()` or `withAuth()` resolves a session, the event also names the signed-in user: `user.id`, `user.role` when the user has one, and `session.impersonatedBy` during an impersonation. Auth sets them from the session it already read, so there is no extra lookup, and a route that never reads the session sets nothing.
+When a guard finds a signed-in user, the event also names that user: `user.id`, `user.role` when the user has one, and `session.impersonatedBy` during an impersonation. These guards set the fields: `requireAuth()`, `withAuth()`, `requireAuthorization()`, `withAuthorization()`, `withAnonymousAuthorization()`, `requireAbility()`, `can()`, `requireCaller()`, also for an Agent with an MCP access token, and the `access.routes` checks. Auth uses the credentials the guards already checked, with no extra lookup. If an `access.routes` role check uses the session, that session takes precedence over other guard identities, including an Agent token. If the role check reads the stored session and finds it has ended, Auth removes the earlier identity fields. Without a session role check, a verified Agent token takes precedence over an ordinary session read.
+
+These fields identify people. To keep them out of your logs, add their paths to Evlog's `redact` option, for example `observability: { evlog: { redact: { paths: ['user.id', 'session.impersonatedBy'] } } }`. To show the events on the person's profile with Evlog's PostHog drain, set `createPostHogDrain({ distinctIdField: 'user.id' })`. The drain reads `userId` by default.
 
 Better Auth's warnings and errors also go on the event, with `[Better Auth]` before the message. Auth keeps your `logger` option: your `logger.log`, or Better Auth's console output, still gets every message.
 
