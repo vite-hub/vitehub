@@ -3,6 +3,6 @@
  * Callers supply a parser. Discovery never runs the Definition.
  */
 
-import { cmsPresetStoreSync } from "./build.ts"
+import { cmsStoreSync } from "./build.ts"
 
-export { cmsPresetStoreSync }
+export { cmsStoreSync }

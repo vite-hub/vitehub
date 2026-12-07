@@ -283,7 +283,7 @@ export function startDaemonHost(options: DaemonHostOptions): DaemonHost {
     if (stopping) await writeHeld({ status: "stopped", holder: null }).catch(report)
   }
 
-  const enabled = options.enabled !== false
+  const enabled = options.enabled !== false && definition.instances !== 0
   let loop: LeaseLoop | undefined
   const starting = enabled
     ? Promise.resolve(options.after).catch(report).then(() => {
@@ -415,7 +415,7 @@ const iso = (time: number | undefined) => time === undefined ? undefined : new D
 
 function toInfo(host: DaemonHost, record: DaemonRecord | undefined): DaemonInfo {
   const stale = record?.heartbeatAt === undefined || Date.now() - record.heartbeatAt > 3 * host.heartbeatMs
-  const status = !record || (record.status !== "stopped" && stale) ? "stopped" : record.status
+  const status = host.definition.instances === 0 || !record || (record.status !== "stopped" && stale) ? "stopped" : record.status
   return {
     name: host.name,
     status,

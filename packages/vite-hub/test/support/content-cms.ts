@@ -37,11 +37,9 @@ export async function createProject(files: Record<string, string>): Promise<stri
 export const contentDefinition = [
   "import { defineContent } from 'vite-hub/content'",
   "import { documents } from 'vite-hub/content/collections'",
-  "import cms from 'vite-hub/cms'",
   "import * as v from 'valibot'",
   "",
   "export default defineContent({",
-  "  extends: cms,",
   "  collections: { posts: documents({ path: 'posts/**/*.md', fields: { title: v.string() } }) },",
   "  logger: false,",
   "})",

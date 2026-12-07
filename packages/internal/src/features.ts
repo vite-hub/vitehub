@@ -327,13 +327,11 @@ export default defineDaemon({
       dir: "server",
       file: () => "server/content.ts",
       named: false,
-      template: () => `import { cms } from "vite-hub/cms"
-import { defineContent } from "vite-hub/content"
+      template: () => `import { defineContent } from "vite-hub/content"
 import { documents } from "vite-hub/content/collections"
 import { z } from "zod"
 
 export default defineContent({
-  extends: cms,
   collections: {
     posts: documents({
       path: "posts/**/*.md",
@@ -359,7 +357,7 @@ export default defineContent({
     id: "content",
     nextSteps: ["Run `vitehub database generate` to write the migration for the Content tables. The dev server applies it on start."],
     packages: ["@vite-hub/content", "@vite-hub/cms", "zod"],
-    summary: "Editable Markdown documents in `server/content.ts`, with drafts, publishing, and the CMS preset.",
+    summary: "Editable Markdown documents in `server/content.ts`, with drafts and publishing.",
     title: "Content",
   }),
   database: feature({
