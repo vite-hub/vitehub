@@ -148,6 +148,7 @@ the same behavior.
 | `vite-hub/queue` | Queue Definitions and `useQueue()`. |
 | `vite-hub/queue/cloudflare` | Types for the Cloudflare Queue driver, such as `CloudflareQueueMessageBatch`. |
 | `vite-hub/queue/vercel` | Types for the Vercel Queue driver, such as `VercelQueueCallbackOptions`. |
+| `vite-hub/queue/netlify` | Types for the Netlify Queue driver, such as `NetlifyQueueSendBatchMessage`. |
 | `vite-hub/rate-limit` | Rate Limit handles declared in your source, and direct Rate Limiters. |
 | `vite-hub/rate-limit/drivers/memory` | `memoryRateLimitDriver()`: fixed windows in one process, for local runs and tests. |
 | `vite-hub/rate-limit/drivers/kv` | `kvRateLimitDriver()`: counts in a KV store with an atomic `increment`, shared by every process that uses the store. |

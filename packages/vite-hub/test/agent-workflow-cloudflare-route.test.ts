@@ -117,7 +117,7 @@ it.each([
   assert(typeof id === "string")
   expect(started).toEqual({
     id,
-    queue: { enqueued: 1 },
+    queue: { enqueued: 1, jobIds: [expect.any(String)] },
     workflow: { started: 2, runIds: [id, `${id}-invocation-recovery`] },
   })
 

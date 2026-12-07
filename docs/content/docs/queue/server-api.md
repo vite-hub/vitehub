@@ -430,7 +430,7 @@ The postgres and local drivers keep the jobs, so `jobs` works there and in `vite
 
 ### Host types
 
-The types of the Cloudflare and Vercel clients, such as `CloudflareQueueMessageBatch` and `VercelQueueSendResult`, come from `vite-hub/queue/cloudflare` and `vite-hub/queue/vercel`.
+The types of the Cloudflare and Vercel clients, such as `CloudflareQueueMessageBatch` and `VercelQueueSendResult`, come from `vite-hub/queue/cloudflare`, `vite-hub/queue/netlify` and `vite-hub/queue/vercel`.
 
 ```ts [examples/host-types.ts]
 import type { CloudflareQueueMessageBatch } from 'vite-hub/queue/cloudflare'
