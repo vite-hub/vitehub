@@ -9,6 +9,15 @@ import { blueskyErrors } from "./error-diagnostics.ts"
 
 type MaybePromise<T> = T | Promise<T>
 
+async function loadConnections(): Promise<typeof import("@vite-hub/connections/server")> {
+  try {
+    return await import("@vite-hub/connections/server")
+  }
+  catch (cause) {
+    throw blueskyErrors.BLUESKY_CONNECTIONS_LOAD_FAILED({ cause })
+  }
+}
+
 /** The labels that a post can give itself. */
 export type BlueskySelfLabel = "porn" | "sexual" | "nudity" | "graphic-media"
 
@@ -195,14 +204,14 @@ export function bluesky(options: BlueskyAdapterOptions): BlueskyChannelAdapter {
   let account: Promise<string> | undefined
 
   async function client(): Promise<ConnectionClient<BlueskyApis>> {
-    const { useConnection } = await import("@vite-hub/connections/server")
+    const { useConnection } = await loadConnections()
     // SAFETY: The `bluesky()` provider has the BlueskyApis catalog. The name is a runtime string, so the registry types do not know it.
     return useConnection(connection, actor ? { actor } : {}) as unknown as ConnectionClient<BlueskyApis>
   }
 
   function did(): Promise<string> {
     return account ??= (async () => {
-      const { getConnectionsRuntime } = await import("@vite-hub/connections/server")
+      const { getConnectionsRuntime } = await loadConnections()
       const id = (await getConnectionsRuntime().inspect(connection)).account?.id
       if (!id) throw blueskyErrors.BLUESKY_NOT_CONNECTED({ connection })
       return id
