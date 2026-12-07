@@ -6,7 +6,7 @@ import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
 
 import type { BlobDriverAdapter, BlobDriverMultipartUpload, BlobDriverPutCondition, BlobDriverSignOptions, BlobObject, BlobPutBody, BlobPutOptions, BlobSignedRequest, ResolvedVercelBlobStoreConfig } from "../types.ts"
 import { vercelCapabilities } from "../capabilities.ts"
-import { blobErrorDiagnostics } from "../error-diagnostics.ts"
+import { blobErrorDiagnostics, blobErrors } from "../error-diagnostics.ts"
 import isBlob from "../internal/is-blob.ts"
 import { fromProviderListCursor, toProviderListCursor, unconsumedListCursor } from "../internal/provider-list-cursor.ts"
 import { blobSizeToBytes } from "../internal/size.ts"
@@ -178,6 +178,14 @@ export function createBundledVercelBlobDriver(options: ResolvedVercelBlobStoreCo
     }
   }
 
+  function nameAccessMismatch(error: unknown): unknown {
+    if (!(error instanceof BlobError)) return error
+    const { message } = error
+    // provider-message-match: Vercel Blob reports an access mismatch as a plain BlobError with only a message.
+    if (!/Cannot use (public|private) access on a (public|private) store/i.test(message)) return error
+    return blobErrors.BLOB_STORE_ACCESS_MISMATCH({ access: options.access, cause: error, detail: message.replace(/^Vercel Blob:\s*/, "") })
+  }
+
   async function write(pathname: string, body: BlobPutBody, putOptions: BlobPutOptions, condition?: BlobDriverPutCondition): Promise<BlobObject> {
     const result = await put(pathname, body as Parameters<typeof put>[1], {
       ...await auth(),
@@ -187,7 +195,7 @@ export function createBundledVercelBlobDriver(options: ResolvedVercelBlobStoreCo
       ...(condition?.type === "create"
         ? { allowOverwrite: false }
         : condition ? { allowOverwrite: true, ifMatch: condition.etag } : { allowOverwrite: options.allowOverwrite ?? true }),
-    })
+    }).catch((error: unknown) => { throw nameAccessMismatch(error) })
     let size = typeof body === "string"
       ? new TextEncoder().encode(body).byteLength
       : isBlob(body)
@@ -226,7 +234,7 @@ export function createBundledVercelBlobDriver(options: ResolvedVercelBlobStoreCo
         addRandomSuffix: false,
         allowOverwrite: options.allowOverwrite ?? true,
         contentType: multipartOptions.contentType,
-      })
+      }).catch((error: unknown) => { throw nameAccessMismatch(error) })
       return multipartUpload(pathname, { contentType: multipartOptions.contentType, key: created.key, uploadId: created.uploadId })
     },
     async resumeMultipartUpload(pathname, uploadId) {
