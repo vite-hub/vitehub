@@ -1,32 +1,37 @@
 import { resolveWaitUntil } from "@vite-hub/internal/runtime/cloudflare-env"
 import { randomId } from "@vite-hub/internal/runtime/random"
+import { logStartedWork } from "@vite-hub/internal/runtime/request-log"
 import { getViteHubErrorShape, isRuntimeDiagnostic, toResultError } from "@vite-hub/runtime"
 import { getViteHubTestMode } from "@vite-hub/runtime/internal/test-mode"
 
 import { normalizeWorkflowOptions } from "../config.ts"
-import { createWorkflowError } from "../errors.ts"
+import { workflowErrorDiagnostics } from "../error-diagnostics.ts"
+import { createWorkflowError, unsupportedWorkflowOperation } from "../errors.ts"
 
-import { getWorkflowRuntimeAdapter } from "./adapters.ts"
 import { resolveWorkflowStartAt } from "./delay.ts"
+import { getWorkflowCapabilities, getWorkflowRuntimeDriver } from "./drivers.ts"
+import { validateWorkflowPayload } from "./payload.ts"
 import { safeWorkflowName } from "./provider-operation.ts"
-import { getWorkflowRuntimeConfig, getWorkflowRuntimeEvent, loadWorkflowDefinition, registerInlineWorkflowDefinition, runWithWorkflowRuntimeEvent } from "./state.ts"
-import { getWorkflowTestRun, recordWorkflowTestRun } from "./test-client.ts"
+import { getWorkflowRequestEvent, getWorkflowRuntimeConfig, getWorkflowRuntimeEvent, loadWorkflowDefinition, runWithWorkflowRuntimeEvent } from "./state.ts"
+import { getWorkflowTestRun, listWorkflowTestRuns, recordWorkflowTestRun } from "./test-client.ts"
 
 import type { Result, ResultError } from "@vite-hub/runtime"
 import type { Diagnostic } from "nostics"
 import type { WorkflowProviderFailure } from "../errors.ts"
-import type { NamedWorkflowRun, ResolvedWorkflowOptions, WorkflowCreateOptions, WorkflowDefinition, WorkflowHandle, WorkflowHandler, WorkflowName, WorkflowPayload, WorkflowResultErrorCode, WorkflowRun, WorkflowRunIdValue, WorkflowRunName, WorkflowSignalResult, WorkflowStartArguments, WorkflowStartOptions } from "../types.ts"
-import { workflowErrorDiagnostics } from "../error-diagnostics.ts"
+import type { ResolvedWorkflowOptions, WorkflowBatchItem, WorkflowBatchResult, WorkflowClient, WorkflowDefinition, WorkflowListOptions, WorkflowName, WorkflowPayload, WorkflowRegistry, WorkflowResultErrorCode, WorkflowRun, WorkflowRunList, WorkflowStartOptions } from "../types.ts"
+import type { WorkflowDriverListOptions, WorkflowDriverStartRequest, WorkflowDriverTarget, WorkflowRuntimeDriver } from "./driver.ts"
 
 const resultErrorCodes: ReadonlySet<string> = new Set<WorkflowResultErrorCode>([
   "RUNTIME_DURATION_INVALID",
-  "WORKFLOW_CLOUDFLARE_RUN_ID_INVALID",
+  "WORKFLOW_EVENT_INVALID",
+  "WORKFLOW_EVENT_NOT_WAITING",
+  "WORKFLOW_LIST_OPTIONS_INVALID",
   "WORKFLOW_OPERATION_UNSUPPORTED",
+  "WORKFLOW_PAYLOAD_INVALID",
   "WORKFLOW_PROVIDER_OPERATION_FAILED",
-  "WORKFLOW_R0014",
+  "WORKFLOW_RUN_ID_INVALID",
   "WORKFLOW_RUN_ID_UNSUPPORTED",
-  "WORKFLOW_SIGNAL_NOT_WAITING",
-  "WORKFLOW_SIGNAL_TOKEN_INVALID",
+  "WORKFLOW_RUN_NOT_FOUND",
   "WORKFLOW_START_DELAY_INVALID",
 ])
 
@@ -46,7 +51,7 @@ function toWorkflowResultError(error: unknown): ResultError<WorkflowResultErrorC
     return resultError(workflowErrorDiagnostics.WORKFLOW_PROVIDER_OPERATION_FAILED({ ...details, cause }))
   }
   if (shape.code === "WORKFLOW_RUN_ID_UNSUPPORTED") {
-    return resultError(workflowErrorDiagnostics.WORKFLOW_RUN_ID_UNSUPPORTED({ cause }))
+    return resultError(workflowErrorDiagnostics.WORKFLOW_RUN_ID_UNSUPPORTED({ ...(details.provider ? { provider: details.provider } : {}), cause }))
   }
   return resultError(workflowErrorDiagnostics.WORKFLOW_OPERATION_UNSUPPORTED({ cause, operation: details.operation, provider: details.provider }))
 }
@@ -62,271 +67,130 @@ async function toWorkflowResult<T>(run: () => Promise<T>): Promise<Result<T, Wor
 
 function getActiveWorkflowConfig(): ResolvedWorkflowOptions {
   const config = getWorkflowRuntimeConfig()
-  if (config === false) {
-    throw createWorkflowError({
-      code: "WORKFLOW_DISABLED",
-    })
-  }
-
+  if (config === false) throw createWorkflowError({ code: "WORKFLOW_DISABLED" })
   return config || normalizeWorkflowOptions(undefined, { hosting: "vercel" })!
 }
 
-async function loadRequiredWorkflowDefinition(name: string) {
+async function loadRequiredWorkflowDefinition(name: string): Promise<WorkflowDefinition> {
   const definition = await loadWorkflowDefinition(name)
-  if (!definition) {
-    throw createWorkflowError({
-      code: "WORKFLOW_DEFINITION_NOT_FOUND",
-      details: safeWorkflowName(name) ? { name } : undefined,
-    })
-  }
-  return definition
+  if (definition) return definition
+  throw createWorkflowError({ code: "WORKFLOW_DEFINITION_NOT_FOUND", details: safeWorkflowName(name) ? { name } : undefined })
 }
 
-function normalizeWorkflowRunIdValue(value: WorkflowRunIdValue): unknown {
-  if (value === undefined) {
-    return null
-  }
-  if (value === null || typeof value !== "object") {
-    return value
-  }
-  if (Array.isArray(value)) {
-    return value.map(item => normalizeWorkflowRunIdValue(item))
-  }
-  // SAFETY: Workflow definition registration establishes the asserted typed handle contract.
-  const record = value as { readonly [key: string]: WorkflowRunIdValue }
-  return Object.fromEntries(
-    Object.keys(record)
-      .filter(key => record[key] !== undefined)
-      .sort()
-      .map(key => [key, normalizeWorkflowRunIdValue(record[key])]),
-  )
-}
+/** A run id that every host accepts: a letter, a digit, or `_`, then letters, digits, `-`, and `_`, up to 100 characters. */
+const runIdPattern = /^[a-zA-Z0-9_][a-zA-Z0-9_-]{0,99}$/
 
-async function sha256Hex(value: string): Promise<string> {
-  const data = new TextEncoder().encode(value)
-  const digest = await crypto.subtle.digest("SHA-256", data)
-  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("")
-}
-
-async function createStableWorkflowRunId(name: string, value: WorkflowRunIdValue): Promise<string> {
-  const normalized = JSON.stringify(normalizeWorkflowRunIdValue(value))
-  const hash = await sha256Hex(`${name}:${normalized}`)
-  const prefix = name.replace(/[^a-zA-Z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 67) || "workflow"
-  return `${prefix}-${hash.slice(0, 32)}`
-}
-
-async function resolveWorkflowStartOptions<TPayload>(
+async function prepareStart(
+  driver: WorkflowRuntimeDriver,
   name: string,
-  payload: TPayload | undefined,
-  createOptions: WorkflowCreateOptions<TPayload> | undefined,
-  startOptions: WorkflowStartOptions,
-): Promise<WorkflowStartOptions> {
-  if (startOptions.id || !createOptions?.id) {
-    return startOptions
+  definition: WorkflowDefinition,
+  payload: unknown,
+  options: WorkflowStartOptions = {},
+  runtimeEvent: unknown,
+): Promise<WorkflowDriverStartRequest> {
+  const customId = options.id !== undefined
+  if (customId && !driver.capabilities.customId) {
+    throw createWorkflowError({ code: "WORKFLOW_RUN_ID_UNSUPPORTED", details: { ...(safeWorkflowName(name) ? { name } : {}), provider: driver.provider } })
   }
-
-  return {
-    ...startOptions,
-    id: await createStableWorkflowRunId(name, await createOptions.id({ name, payload })),
-  }
-}
-
-export function createWorkflow<TPayload = unknown, TResult = unknown>(
-  options: WorkflowCreateOptions<TPayload, TResult> & { handler: WorkflowHandler<TPayload, TResult>, name: string },
-): WorkflowHandle<TPayload, TResult>
-export function createWorkflow<TPayload = unknown, TResult = unknown>(
-  name: string,
-  options: WorkflowCreateOptions<TPayload, TResult> & { handler: WorkflowHandler<TPayload, TResult> },
-): WorkflowHandle<TPayload, TResult>
-export function createWorkflow<TPayload = unknown>(
-  name: string,
-  options?: Omit<WorkflowCreateOptions<TPayload, unknown>, "handler"> & { handler?: never },
-): WorkflowHandle<TPayload, unknown>
-export function createWorkflow<TPayload = unknown, TResult = unknown>(
-  name: string,
-  handler: WorkflowHandler<TPayload, TResult>,
-  options?: WorkflowCreateOptions<TPayload, TResult>,
-): WorkflowHandle<TPayload, TResult>
-export function createWorkflow<TPayload = unknown, TResult = unknown>(
-  nameOrOptions: string | WorkflowCreateOptions<TPayload, TResult>,
-  handlerOrOptions?: WorkflowCreateOptions<TPayload, TResult> | WorkflowHandler<TPayload, TResult>,
-  options?: WorkflowCreateOptions<TPayload, TResult>,
-): WorkflowHandle<TPayload, TResult> {
-  let name: string
-  let handler: WorkflowHandler<TPayload, TResult> | undefined
-  let createOptions: WorkflowCreateOptions<TPayload, TResult> | undefined
-
-  if (typeof nameOrOptions === "object" && nameOrOptions !== null) {
-    createOptions = nameOrOptions
-    if (!createOptions.name || typeof createOptions.name !== "string") {
-      throw workflowErrorDiagnostics.WORKFLOW_R0009({ message: "`createWorkflow()` requires a workflow name." })
-    }
-    if (typeof createOptions.handler !== "function") {
-      throw workflowErrorDiagnostics.WORKFLOW_R0010({ message: "`createWorkflow()` requires a workflow handler." })
-    }
-    name = createOptions.name
-    handler = createOptions.handler
-  }
-  else {
-    name = nameOrOptions
-    if (!name || typeof name !== "string") {
-      throw workflowErrorDiagnostics.WORKFLOW_R0011({ message: "`createWorkflow()` requires a workflow name." })
-    }
-    handler = typeof handlerOrOptions === "function"
-      ? handlerOrOptions
-      : typeof handlerOrOptions === "object" && handlerOrOptions !== null
-        ? handlerOrOptions.handler
-        : undefined
-    createOptions = typeof handlerOrOptions === "function" ? options : handlerOrOptions
-    if (handler !== undefined && typeof handler !== "function") {
-      throw workflowErrorDiagnostics.WORKFLOW_R0012({ message: "`createWorkflow()` requires a workflow handler." })
-    }
-    if (handler === undefined && handlerOrOptions !== undefined && (typeof handlerOrOptions !== "object" || handlerOrOptions === null)) {
-      throw workflowErrorDiagnostics.WORKFLOW_R0013({ message: "`createWorkflow()` options must be an object." })
-    }
-  }
-
-  if (handler !== undefined) {
-    registerInlineWorkflowDefinition(name, {
-      // SAFETY: Workflow definition registration establishes the handler's erased registry payload contract.
-      handler: handler as WorkflowHandler,
-      ...(createOptions?.internalAgentWorkflow ? { internalAgentWorkflow: true } : {}),
-      ...(createOptions?.rootStep === undefined ? {} : { rootStep: createOptions.rootStep }),
-    })
-  }
-
-  return {
-    // SAFETY: The provider returns a run of this Workflow, whose payload and result types the handle carries.
-    cancel: async (id: string) => await cancelWorkflowRun(name, id) as Awaited<ReturnType<WorkflowHandle<TPayload, TResult>["cancel"]>>,
-    name,
-    defer: (payload?: TPayload, options: WorkflowStartOptions = {}) => deferWorkflowStart(
-      name,
-      async () => await startWorkflowRun<TPayload>(name, payload, await resolveWorkflowStartOptions(name, payload, createOptions, options), true),
-    ),
-    // SAFETY: The provider returns a run of this Workflow, whose payload and result types the handle carries.
-    getRun: async (id: string) => await readWorkflowRun(name, id) as Awaited<ReturnType<WorkflowHandle<TPayload, TResult>["getRun"]>>,
-    async start(payload?: TPayload, options: WorkflowStartOptions = {}) {
-      const startOptions = await resolveWorkflowStartOptions(name, payload, createOptions, options)
-      const result = await toWorkflowResult(() => startWorkflowRun<TPayload>(name, payload, startOptions))
-      // SAFETY: Typed createWorkflow overloads require a handler; handler-free handles expose unknown results.
-      return result as Awaited<ReturnType<WorkflowHandle<TPayload, TResult>["start"]>>
-    },
-  }
-}
-
-/**
- * Starts one durable run of a Workflow Definition and returns `[error, run]`. `run` has the id and the status.
- * The name and the payload type come from `WorkflowRegistry`, which ViteHub writes to `.vitehub/workflow.d.ts`.
- * A provider failure, an unsupported option, or an invalid `delay` is `error`. Config errors, for example an unknown
- * Workflow name, throw.
- */
-export function startWorkflow<TArgs extends WorkflowStartCall>(
-  ...args: TArgs
-): Promise<Result<NamedWorkflowRun<TArgs[0]>, WorkflowResultErrorCode>>
-export async function startWorkflow(name: string, payload?: unknown, options: WorkflowStartOptions = {}): Promise<Result<WorkflowRun, WorkflowResultErrorCode>> {
-  return await toWorkflowResult(() => startWorkflowRun(name, payload, options))
-}
-
-type WorkflowStartCall = {
-  [TName in WorkflowName]: [name: TName, ...WorkflowStartArguments<WorkflowPayload<TName>>]
-}[WorkflowName]
-
-async function startWorkflowRun<TPayload>(
-  name: string,
-  payload: TPayload | undefined,
-  options: WorkflowStartOptions,
-  deferred = false,
-): Promise<WorkflowRun<TPayload, unknown>> {
-  const config = getActiveWorkflowConfig()
-
-  const id = options.id || randomId("wrun")
+  if (customId && (typeof options.id !== "string" || !runIdPattern.test(options.id))) throw workflowErrorDiagnostics.WORKFLOW_RUN_ID_INVALID({ id: String(options.id) })
   const startAt = resolveWorkflowStartAt(options.delay)
+  if (startAt !== undefined && !driver.capabilities.delay) throw unsupportedWorkflowOperation(driver.provider, "delay")
+  return {
+    customId,
+    definition,
+    id: customId ? options.id! : randomId("wrun"),
+    name,
+    payload: await validateWorkflowPayload(name, definition.schema, payload),
+    rawPayload: payload,
+    runtimeEvent,
+    ...(startAt === undefined ? {} : { startAt }),
+  }
+}
+
+async function startOne(name: string, payload: unknown, options: WorkflowStartOptions | undefined, deferred: boolean): Promise<WorkflowRun> {
+  const config = getActiveWorkflowConfig()
   const definition = await loadRequiredWorkflowDefinition(name)
-  if (config.driver === "vercel" && definition.native && options.id) {
-    throw createWorkflowError({
-      code: "WORKFLOW_RUN_ID_UNSUPPORTED",
-      details: { ...(safeWorkflowName(name) ? { name } : {}), provider: "vercel" },
-    })
+  const runtimeEvent = getWorkflowRuntimeEvent()
+  const driver = getWorkflowRuntimeDriver(config, name, runtimeEvent, definition)
+  const request = await prepareStart(driver, name, definition, payload, options, runtimeEvent)
+  const test = getViteHubTestMode()
+  const run = test ? recordWorkflowTestRun(test, config.driver, { deferred, id: request.id, name, payload: request.payload }) : await driver.start(request)
+  if (!deferred) logStartedWork(getWorkflowRequestEvent(), "workflow", { count: "started", ids: "runIds" }, [run.id])
+  return run
+}
+
+async function startMany(name: string, items: Array<WorkflowBatchItem<unknown>>): Promise<WorkflowBatchResult> {
+  const config = getActiveWorkflowConfig()
+  const definition = await loadRequiredWorkflowDefinition(name)
+  const runtimeEvent = getWorkflowRuntimeEvent()
+  const driver = getWorkflowRuntimeDriver(config, name, runtimeEvent, definition)
+  if (!driver.capabilities.startBatch) throw unsupportedWorkflowOperation(driver.provider, "start-batch")
+  const requests: WorkflowDriverStartRequest[] = []
+  const errors: WorkflowBatchResult["errors"] = []
+  for (const [index, item] of items.entries()) {
+    try {
+      requests.push(await prepareStart(driver, name, definition, item?.payload, item, runtimeEvent))
+    }
+    catch (error) {
+      const failure = toWorkflowResultError(error)
+      errors.push({ code: failure.code, index, message: failure.message })
+    }
   }
   const test = getViteHubTestMode()
-  if (test) return recordWorkflowTestRun(test, config.driver, { deferred, id, name, payload })
-  return await getWorkflowRuntimeAdapter(config).run<TPayload, unknown>({
-    // SAFETY: The named Workflow definition receives the caller-provided payload and its result remains unknown.
-    definition: definition as WorkflowDefinition<TPayload, unknown>,
-    event: getWorkflowRuntimeEvent(),
-    id,
-    name,
-    options,
-    payload,
-    startAt,
-  })
+  const created = test
+    ? requests.map(({ id, payload }) => recordWorkflowTestRun(test, config.driver, { deferred: false, id, name, payload }))
+    : requests.length ? await driver.startBatch(requests) : []
+  logStartedWork(getWorkflowRequestEvent(), "workflow", { count: "started", ids: "runIds" }, created.map(run => run.id))
+  return { created, errors }
 }
 
-/**
- * Reads one run and returns `[error, run]`. Standalone Workflow names and types come from `WorkflowRegistry`.
- * Discovered Agent Workflows have unknown payload and result types. A provider failure is
- * `error`. A run that the provider does not know has `status: "unknown"`. Config errors throw.
- */
-export function getWorkflowRun<TName extends WorkflowRunName>(name: TName, id: string): Promise<Result<NamedWorkflowRun<TName>, WorkflowResultErrorCode>>
-export async function getWorkflowRun(name: string, id: string): Promise<Result<WorkflowRun, WorkflowResultErrorCode>> {
-  return await readWorkflowRun(name, id)
-}
+type WorkflowOperation = "cancel" | "get" | "pause" | "restart" | "resume"
 
-async function readWorkflowRun(name: string, id: string): Promise<Result<WorkflowRun, WorkflowResultErrorCode>> {
+async function operate(name: string, id: string, operation: WorkflowOperation): Promise<WorkflowRun> {
   const config = getActiveWorkflowConfig()
+  if (operation !== "get") await loadRequiredWorkflowDefinition(name)
   const test = getViteHubTestMode()
-  if (test) return [undefined, getWorkflowTestRun(test, config.driver, name, id)]
-
-  return await toWorkflowResult(() => getWorkflowRuntimeAdapter(config).get({
-    event: getWorkflowRuntimeEvent(),
-    id,
-    name,
-  }))
+  if (test) return getWorkflowTestRun(test, config.driver, name, id, operation === "cancel")
+  const target: WorkflowDriverTarget = { id, name, runtimeEvent: getWorkflowRuntimeEvent() }
+  return await getWorkflowRuntimeDriver(config, name, target.runtimeEvent)[operation](target)
 }
 
-/**
- * Cancels one run and returns `[error, run]` with the same run types as `getWorkflowRun()`.
- * A provider failure, or a provider that cannot cancel the run, is `error`. Config errors, for
- * example an unknown Workflow name, throw.
- */
-export function cancelWorkflow<TName extends WorkflowRunName>(name: TName, id: string): Promise<Result<NamedWorkflowRun<TName>, WorkflowResultErrorCode>>
-export async function cancelWorkflow(name: string, id: string): Promise<Result<WorkflowRun, WorkflowResultErrorCode>> {
-  return await cancelWorkflowRun(name, id)
-}
-
-async function cancelWorkflowRun(name: string, id: string): Promise<Result<WorkflowRun, WorkflowResultErrorCode>> {
+async function sendEvent(name: string, id: string, event: { payload?: unknown, type: string }): Promise<{ id: string }> {
   const config = getActiveWorkflowConfig()
-
-  const definition = await loadRequiredWorkflowDefinition(name)
+  await loadRequiredWorkflowDefinition(name)
+  if (typeof event?.type !== "string" || event.type === "") throw workflowErrorDiagnostics.WORKFLOW_EVENT_INVALID({ type: JSON.stringify(event?.type) ?? String(event?.type) })
   const test = getViteHubTestMode()
   if (test) {
-    if (config.driver === "vercel" && !definition.native) {
-      return [resultError(workflowErrorDiagnostics.WORKFLOW_OPERATION_UNSUPPORTED({ operation: "cancellation", provider: config.driver })), undefined]
-    }
-    return [undefined, getWorkflowTestRun(test, config.driver, name, id, true)]
+    if (getWorkflowTestRun(test, config.driver, name, id).status === "unknown") throw workflowErrorDiagnostics.WORKFLOW_RUN_NOT_FOUND({ run: id })
+    return { id }
   }
-  return await toWorkflowResult(() => getWorkflowRuntimeAdapter(config).cancel({
-    event: getWorkflowRuntimeEvent(),
-    id,
-    name,
-  }))
+  const target: WorkflowDriverTarget = { id, name, runtimeEvent: getWorkflowRuntimeEvent() }
+  await getWorkflowRuntimeDriver(config, name, target.runtimeEvent).sendEvent(target, { payload: event.payload, timestamp: new Date(), type: event.type })
+  return { id }
 }
 
-/**
- * Resumes a run that waits for a signal and returns `[error, signal]`. `token` is `signal.token` from
- * `context.createSignal()`, or the hook token of a native Vercel entry. `payload` is the value that `signal.wait()`
- * returns: send a JSON value. An invalid token, a run that does not wait for the token, or a provider failure is
- * `error`. Config errors throw.
- */
-export async function resumeWorkflow<TPayload = unknown>(token: string, payload: TPayload): Promise<Result<WorkflowSignalResult, WorkflowResultErrorCode>> {
-  if (!token || typeof token !== "string") {
-    return [resultError(workflowErrorDiagnostics.WORKFLOW_R0014({ message: "`resumeWorkflow()` requires an opaque signal token." })), undefined]
-  }
+const listStatuses: ReadonlySet<unknown> = new Set(["queued", "running", "waiting", "paused", "completed", "failed", "cancelled"])
+
+function invalidListOption(option: string, value: unknown): Error {
+  return workflowErrorDiagnostics.WORKFLOW_LIST_OPTIONS_INVALID({ option, value: JSON.stringify(value) ?? String(value) })
+}
+
+function resolveListOptions(options: WorkflowListOptions = {}): WorkflowDriverListOptions {
+  const { cursor, limit = 20, status } = options
+  if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw invalidListOption("limit", limit)
+  if (status !== undefined && !listStatuses.has(status)) throw invalidListOption("status", status)
+  if (cursor !== undefined && (typeof cursor !== "string" || cursor === "")) throw invalidListOption("cursor", cursor)
+  return { ...(cursor === undefined ? {} : { cursor }), limit, ...(status === undefined ? {} : { status }) }
+}
+
+async function list(name: string, options: WorkflowListOptions | undefined): Promise<WorkflowRunList> {
   const config = getActiveWorkflowConfig()
-  if (getViteHubTestMode()) {
-    return [resultError(workflowErrorDiagnostics.WORKFLOW_OPERATION_UNSUPPORTED({ operation: "signals", provider: config.driver })), undefined]
-  }
-  return await toWorkflowResult(() => getWorkflowRuntimeAdapter(config).resume(token, payload))
+  await loadRequiredWorkflowDefinition(name)
+  const resolved = resolveListOptions(options)
+  const test = getViteHubTestMode()
+  if (test) return listWorkflowTestRuns(test, config.driver, name, resolved)
+  const runtimeEvent = getWorkflowRuntimeEvent()
+  return await getWorkflowRuntimeDriver(config, name, runtimeEvent).list({ name, runtimeEvent }, resolved)
 }
 
 function deferWorkflowStart(name: string, start: () => Promise<unknown>): void {
@@ -334,16 +198,46 @@ function deferWorkflowStart(name: string, start: () => Promise<unknown>): void {
   const promise = runWithWorkflowRuntimeEvent(request, start).then(() => undefined, (error: unknown) => {
     console.error(`[vitehub] Deferred Workflow start failed for "${name}"`, error)
   })
-  const waitUntil = resolveWaitUntil(request)
-  if (typeof waitUntil === "function") {
-    waitUntil(promise)
-  }
+  resolveWaitUntil(request)?.(promise)
 }
 
+function createWorkflowClient<TName extends WorkflowName>(name: TName): WorkflowClient<WorkflowPayload<TName>, RegistryResult<TName>> {
+  type Client = WorkflowClient<WorkflowPayload<TName>, RegistryResult<TName>>
+  const run = (operation: WorkflowOperation) => async (id: string) => await toWorkflowResult(() => operate(name, id, operation))
+  const client = {
+    get capabilities() {
+      return getWorkflowCapabilities(getActiveWorkflowConfig(), name, getWorkflowRuntimeEvent())
+    },
+    cancel: run("cancel"),
+    defer: (payload?: unknown, options?: WorkflowStartOptions) => deferWorkflowStart(name, async () => await startOne(name, payload, options, true)),
+    get: run("get"),
+    list: async (options?: WorkflowListOptions) => await toWorkflowResult(() => list(name, options)),
+    name,
+    pause: run("pause"),
+    restart: run("restart"),
+    resume: run("resume"),
+    sendEvent: async (id: string, event: { payload?: unknown, type: string }) => await toWorkflowResult(() => sendEvent(name, id, event)),
+    start: async (payload?: unknown, options?: WorkflowStartOptions) => await toWorkflowResult(() => startOne(name, payload, options, false)),
+    startBatch: async (items: Array<WorkflowBatchItem<unknown>>) => await toWorkflowResult(() => startMany(name, items)),
+  }
+  // SAFETY: Each method returns runs of this Workflow, whose payload and result types `Client` names.
+  return client as unknown as Client
+}
+
+type RegistryResult<TName extends string> = TName extends keyof WorkflowRegistry
+  ? WorkflowRegistry[TName] extends { run: (...args: never[]) => infer TResult } ? Awaited<TResult> : unknown
+  : unknown
+
 /**
- * Starts a run after the response, through `waitUntil`. It returns nothing: a failure goes to the log.
- * Call `startWorkflow()` when the caller needs the run ID or the start error.
+ * The client of one Workflow. The name, the payload and the result types come from `WorkflowRegistry`, which ViteHub
+ * writes to `.vitehub/workflow.d.ts`. Each method returns `[error, data]`: a known failure, such as a payload that the
+ * schema rejects, is `error`. Config errors, such as an unknown Workflow name, throw.
+ *
+ * ```ts
+ * const [error, run] = await useWorkflow("onboarding").start({ email })
+ * ```
  */
-export function deferWorkflow(...[name, payload, options = {}]: WorkflowStartCall): void {
-  deferWorkflowStart(name, () => startWorkflowRun(name, payload, options, true))
+export function useWorkflow<TName extends WorkflowName>(name: TName): WorkflowClient<WorkflowPayload<TName>, RegistryResult<TName>> {
+  if (!name || typeof name !== "string") throw workflowErrorDiagnostics.WORKFLOW_R0011({ message: "`useWorkflow()` requires a Workflow name." })
+  return createWorkflowClient(name)
 }

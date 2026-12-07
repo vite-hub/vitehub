@@ -220,7 +220,7 @@ export function consoleOperationCall(path: string, call: { body?: unknown, metho
   }
   if (route === "workflow") {
     const { action, ...input } = body
-    if (action !== "start" && action !== "get" && action !== "cancel" && action !== "resume") throw new ConsoleRequestError(400, "Unsupported Workflow action.")
+    if (action !== "start" && action !== "get" && action !== "cancel" && action !== "pause" && action !== "resume" && action !== "restart" && action !== "send-event") throw new ConsoleRequestError(400, "Unsupported Workflow action.")
     return { input, operation: `workflow.${action}` }
   }
   if (route === "schedule-run") return { input: body, operation: "schedule.run" }

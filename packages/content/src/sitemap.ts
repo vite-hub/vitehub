@@ -282,8 +282,10 @@ export async function contentRoutedPages(collections: readonly AnyContentCollect
     if (!collection.routable) continue
     for (const locale of collection.locales ?? [undefined]) {
       let cursor: string | undefined
+      let revision: string | undefined
       do {
-        const page = await collection.list({ ref: "published", limit: 1_000, ...(cursor ? { cursor } : {}), ...(locale === undefined ? {} : { locale }) })
+        const page = await collection.list({ ...(revision ? { revision } : { ref: "published" }), limit: 1_000, ...(cursor ? { cursor } : {}), ...(locale === undefined ? {} : { locale }) })
+        revision ??= page.revision ?? undefined
         for (const document of page.items) {
           if (document.fallback || String(document.url) !== document.url) continue
           const seo: unknown = collection.seo ? document.data[collection.seo] : undefined
@@ -420,8 +422,10 @@ async function routedMarkdown(collections: Iterable<AnyContentCollection>, page:
   for (const collection of collections) {
     if (!collection.routable || collection.format !== "markdown" || (singletons && collection.kind !== "singleton")) continue
     let cursor: string | undefined
+    let revision: string | undefined
     do {
-      const result = await collection.list({ ref: "published", limit: 1_000, ...(cursor ? { cursor } : {}) })
+      const result = await collection.list({ ...(revision ? { revision } : { ref: "published" }), limit: 1_000, ...(cursor ? { cursor } : {}) })
+      revision ??= result.revision ?? undefined
       for (const document of result.items) {
         if (String(document.url) === document.url && trimRoute(document.url) === trimRoute(page)) return { collection: collection.name, id: document.id }
       }

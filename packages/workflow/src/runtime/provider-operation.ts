@@ -16,8 +16,12 @@ type WorkflowProviderOperation =
   | "import"
   | "list-runs"
   | "list-steps"
+  | "pause"
+  | "restart"
+  | "resume"
   | "resume-signal"
   | "run"
+  | "send-event"
   | "start"
   | "status"
 

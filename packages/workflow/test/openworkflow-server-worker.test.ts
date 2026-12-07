@@ -3,10 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { resetOpenWorkflowRuntime } from "../src/runtime/openworkflow.ts"
 import { installOpenWorkflow } from "../src/runtime/openworkflow-worker.ts"
 import { createWorkflowDevPluginModule } from "../src/internal/dev-registry.ts"
-import { createWorkflow, startWorkflow } from "../src/runtime/client.ts"
+import { defineWorkflow, useWorkflow } from "../src/index.ts"
 import { loadWorkflowDefinition, resetWorkflowRuntime, setWorkflowRuntimeConfig, setWorkflowRuntimeRegistry } from "../src/runtime/state.ts"
 
-import type { ResolvedWorkflowOptions, WorkflowDefinitionRegistry, WorkflowHandle } from "../src/types.ts"
+import type { ResolvedWorkflowOptions, WorkflowDefinitionRegistry } from "../src/types.ts"
 import { unwrap } from "./unwrap.ts"
 
 interface FakeWorker {
@@ -96,16 +96,16 @@ afterEach(async () => {
 })
 
 describe("installOpenWorkflow", () => {
-  it.each(["default", "named"])("keeps a discovered %s handle available for dispatch after startup and reinstall", async (exportName) => {
-    let loaded: Partial<Record<"default" | "named", WorkflowHandle<unknown, string>>> | undefined
-    const loader = vi.fn(async () => loaded ??= { [exportName]: createWorkflow("welcome", async () => "ok") })
+  it("keeps a discovered definition available for dispatch after startup and reinstall", async () => {
+    const loaded = { default: defineWorkflow({ run: async () => "ok" }) }
+    const loader = vi.fn(async () => loaded)
     setWorkflowRuntimeConfig(config)
     setWorkflowRuntimeRegistry({ welcome: loader as unknown as WorkflowDefinitionRegistry[string] })
     const app = createApp()
     try {
       for (let attempt = 0; attempt < 2; attempt++) {
         await expect(installOpenWorkflow(app)).resolves.toBe(true)
-        await expect(unwrap(startWorkflow("welcome"))).resolves.toMatchObject({ provider: "openworkflow", status: "queued" })
+        await expect(unwrap(useWorkflow("welcome").start())).resolves.toMatchObject({ driver: "openworkflow", status: "queued" })
       }
       expect(loader).toHaveBeenCalledOnce()
     }
@@ -119,7 +119,7 @@ describe("installOpenWorkflow", () => {
     const pending = new Promise<void>(resolve => { complete = resolve })
     const loader = vi.fn(async () => {
       await pending
-      return { default: createWorkflow("welcome", async () => "ok") }
+      return { default: defineWorkflow({ run: async () => "ok" }) }
     })
     setWorkflowRuntimeConfig(config)
     setWorkflowRuntimeRegistry({ welcome: loader as unknown as WorkflowDefinitionRegistry[string] })
@@ -140,7 +140,7 @@ describe("installOpenWorkflow", () => {
 
   it("closes the predecessor backend after a full runtime module reload drains its worker", async () => {
     setWorkflowRuntimeConfig(config)
-    setWorkflowRuntimeRegistry({ welcome: async () => ({ handler: async () => "old" }) })
+    setWorkflowRuntimeRegistry({ welcome: async () => ({ default: defineWorkflow({ run: async () => "old" }) }) })
     const oldApp = createApp()
     await expect(installOpenWorkflow(oldApp)).resolves.toBe(true)
     const [oldWorker] = fake.state.workers
@@ -152,7 +152,7 @@ describe("installOpenWorkflow", () => {
     const runtime = await import("../src/runtime/openworkflow.ts")
     const installer = await import("../src/runtime/openworkflow-worker.ts")
     state.setWorkflowRuntimeConfig(config)
-    state.setWorkflowRuntimeRegistry({ welcome: async () => ({ handler: async () => "new" }) })
+    state.setWorkflowRuntimeRegistry({ welcome: async () => ({ default: defineWorkflow({ run: async () => "new" }) }) })
     const app = createApp()
     try {
       await expect(installer.installOpenWorkflow(app)).resolves.toBe(true)
@@ -193,7 +193,7 @@ describe("installOpenWorkflow", () => {
 
   it.each([{}, undefined])("drains the dev worker when the discovered registry becomes %s", async (registry) => {
     setWorkflowRuntimeConfig(config)
-    setWorkflowRuntimeRegistry({ welcome: async () => ({ default: { handler: async () => "ok" } }) })
+    setWorkflowRuntimeRegistry({ welcome: async () => ({ default: defineWorkflow({ run: async () => "ok" }) }) })
     const app = createApp()
     await expect(installOpenWorkflow(app)).resolves.toBe(true)
     const [worker] = fake.state.workers
@@ -213,7 +213,7 @@ describe("installOpenWorkflow", () => {
 
   it("starts a worker with the registry definitions and stops it when Nitro closes", async () => {
     setWorkflowRuntimeConfig(config)
-    setWorkflowRuntimeRegistry({ welcome: async () => ({ default: { handler: async () => "ok" } }) })
+    setWorkflowRuntimeRegistry({ welcome: async () => ({ default: defineWorkflow({ run: async () => "ok" }) }) })
     const app = createApp()
 
     await expect(installOpenWorkflow(app)).resolves.toBe(true)
@@ -231,13 +231,13 @@ describe("installOpenWorkflow", () => {
 
   it("keeps the old backend until the old worker finishes when the startup plugin runs again", async () => {
     setWorkflowRuntimeConfig(config)
-    setWorkflowRuntimeRegistry({ welcome: async () => ({ default: { handler: async () => "v1" } }) })
+    setWorkflowRuntimeRegistry({ welcome: async () => ({ default: defineWorkflow({ run: async () => "v1" }) }) })
     await expect(installOpenWorkflow(createApp())).resolves.toBe(true)
     const [first] = fake.state.workers
     let finishOldRuns!: () => void
     first!.stop.mockImplementation(() => new Promise<void>(resolve => { finishOldRuns = resolve }))
 
-    setWorkflowRuntimeRegistry({ welcome: async () => ({ default: { handler: async () => "v2" } }), added: async () => ({ default: { handler: async () => "new" } }) })
+    setWorkflowRuntimeRegistry({ welcome: async () => ({ default: defineWorkflow({ run: async () => "v2" }) }), added: async () => ({ default: defineWorkflow({ run: async () => "new" }) }) })
     const app = createApp()
     await expect(installOpenWorkflow(app)).resolves.toBe(true)
 
@@ -259,7 +259,7 @@ describe("installOpenWorkflow", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
     for (const workflow of [{ driver: "openworkflow", worker: false }, config] satisfies ResolvedWorkflowOptions[]) {
       setWorkflowRuntimeConfig(workflow)
-      setWorkflowRuntimeRegistry({ welcome: async () => ({ default: { handler: async () => "ok" } }) })
+      setWorkflowRuntimeRegistry({ welcome: async () => ({ default: defineWorkflow({ run: async () => "ok" }) }) })
       const app = createApp()
       await installOpenWorkflow(app)
       await app.close()
@@ -273,7 +273,7 @@ describe("installOpenWorkflow", () => {
   it("does not start a worker with worker: false or another provider", async () => {
     for (const workflow of [{ ...config, worker: false }, { driver: "vercel" }] satisfies ResolvedWorkflowOptions[]) {
       setWorkflowRuntimeConfig(workflow)
-      setWorkflowRuntimeRegistry({ welcome: async () => ({ default: { handler: async () => "ok" } }) })
+      setWorkflowRuntimeRegistry({ welcome: async () => ({ default: defineWorkflow({ run: async () => "ok" }) }) })
       await expect(installOpenWorkflow(createApp())).resolves.toBe(false)
     }
     expect(fake.state.workers).toHaveLength(0)
@@ -282,7 +282,7 @@ describe("installOpenWorkflow", () => {
   it("tries again until the setup and the worker start work, and reports each failure", async () => {
     vi.useFakeTimers()
     setWorkflowRuntimeConfig(config)
-    setWorkflowRuntimeRegistry({ welcome: async () => ({ default: { handler: async () => "ok" } }) })
+    setWorkflowRuntimeRegistry({ welcome: async () => ({ default: defineWorkflow({ run: async () => "ok" }) }) })
     fake.state.connectErrors = Array.from({ length: 8 }, () => new Error("connection refused"))
     fake.state.startErrors = [new Error("start failed")]
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {})
@@ -306,7 +306,7 @@ describe("installOpenWorkflow", () => {
 
   it.each(["WORKFLOW_OPENWORKFLOW_DATABASE_URL_MISSING", "WORKFLOW_OPENWORKFLOW_DATABASE_URL_IGNORED"])("stops trying when only a configuration change can fix the setup: %s", async (code) => {
     setWorkflowRuntimeConfig(config)
-    setWorkflowRuntimeRegistry({ welcome: async () => ({ default: { handler: async () => "ok" } }) })
+    setWorkflowRuntimeRegistry({ welcome: async () => ({ default: defineWorkflow({ run: async () => "ok" }) }) })
     fake.state.connectErrors = [Object.assign(new Error("No connection URL."), { code })]
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {})
     const app = createApp()
@@ -321,7 +321,7 @@ describe("installOpenWorkflow", () => {
   it("tries again when the pool gives no second connection, because a busy pool frees one later", async () => {
     vi.useFakeTimers()
     setWorkflowRuntimeConfig(config)
-    setWorkflowRuntimeRegistry({ welcome: async () => ({ default: { handler: async () => "ok" } }) })
+    setWorkflowRuntimeRegistry({ welcome: async () => ({ default: defineWorkflow({ run: async () => "ok" }) }) })
     fake.state.connectErrors = [
       Object.assign(new Error("No second connection."), { code: "WORKFLOW_OPENWORKFLOW_SETUP_CONNECTION_UNAVAILABLE" }),
       Object.assign(new Error("No second connection."), { code: "WORKFLOW_OPENWORKFLOW_SETUP_CONNECTION_UNAVAILABLE" }),
@@ -355,7 +355,7 @@ describe("installOpenWorkflow", () => {
   it("stops trying when the server closes", async () => {
     vi.useFakeTimers()
     setWorkflowRuntimeConfig(config)
-    setWorkflowRuntimeRegistry({ welcome: async () => ({ default: { handler: async () => "ok" } }) })
+    setWorkflowRuntimeRegistry({ welcome: async () => ({ default: defineWorkflow({ run: async () => "ok" }) }) })
     fake.state.connectErrors = Array.from({ length: 100 }, () => new Error("connection refused"))
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {})
     const consoleWarn = vi.spyOn(console, "warn").mockImplementation(() => {})

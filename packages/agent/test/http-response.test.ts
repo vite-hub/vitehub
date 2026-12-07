@@ -31,13 +31,13 @@ describe("agent HTTP response helpers", () => {
       id: "github:delivery",
       metadata: { workflow: "support-agent" },
       payload: { prompt: "private input" },
-      provider: "vercel",
+      driver: "vercel",
       result: "accepted",
       status: "queued",
     })).toEqual({
       id: "github:delivery",
       metadata: { workflow: "support-agent" },
-      provider: "vercel",
+      driver: "vercel",
       result: "accepted",
       status: "queued",
     })
