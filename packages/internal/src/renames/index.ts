@@ -1,3 +1,4 @@
+import { blobRenames } from "./blob.ts"
 import { browserRenames } from "./browser.ts"
 import { databaseRenames } from "./database.ts"
 import { kvRenames } from "./kv.ts"
@@ -8,12 +9,13 @@ import { workflowRenames } from "./workflow.ts"
 
 import type { NumberUnit, RenameRow } from "./types.ts"
 
-export type { NumberDuration, NumberUnit, RemovedExport, RemovedMethod, RemovedOption, RenamedOption, RenamedMethod, RenamedResultField, RenameRow } from "./types.ts"
+export type { NumberDuration, NumberUnit, RemovedExport, RemovedMethod, RemovedOption, RenamedErrorCode, RenamedMethod, RenamedOption, RenamedResultField, RenameRow } from "./types.ts"
 
 export const renames: readonly RenameRow[] = [
   ...kvRenames,
   ...queueRenames,
   ...workflowRenames,
+  ...blobRenames,
   ...sandboxRenames,
   ...sandboxTaskRenames,
   ...databaseRenames,

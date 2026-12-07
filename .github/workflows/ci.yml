@@ -554,9 +554,20 @@ jobs:
           echo "found=${files:+true}" >> "$GITHUB_OUTPUT"
       - if: ${{ steps.find.outputs.found == 'true' }}
         uses: ./.github/actions/setup
+      - name: Start MinIO
+        if: ${{ steps.find.outputs.found == 'true' }}
+        run: |
+          docker run -d --name minio --user 0:0 -p 127.0.0.1:9000:9000 -e MINIO_ROOT_USER=minioadmin -e MINIO_ROOT_PASSWORD=minioadmin chainguard/minio@sha256:3afa53f93cbc0f3301d3d0fb455a66462b0195f0010d587c2f589dcec0a6627e server /data
+          for _ in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:9000/minio/health/ready && exit 0
+            sleep 2
+          done
+          docker logs minio
+          exit 1
       - if: ${{ steps.find.outputs.found == 'true' }}
         run: vp run test:services
         env:
+          BLOB_CONFORMANCE_MINIO_ENDPOINT: http://127.0.0.1:9000
           VITEHUB_TEST_POSTGRES_URL: postgres://postgres:vitehub@127.0.0.1:5432/postgres
           VITEHUB_TEST_REDIS_URL: redis://127.0.0.1:6379
           VITEHUB_TEST_LIBSQL_URL: http://127.0.0.1:8080

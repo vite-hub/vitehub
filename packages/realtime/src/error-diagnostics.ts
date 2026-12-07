@@ -127,8 +127,8 @@ export const realtimeErrorDiagnostics = /*#__PURE__*/ defineErrors({
 
     // Config errors.
     REALTIME_BLOB_ETAG_MISSING: {
-      why: ({ pathname }: { pathname: string }) => `The Blob store returned no \`httpEtag\` for ${pathname}, so \`blobDocument()\` cannot save the file only if it is unchanged.`,
-      fix: "Pass a ViteHub Blob store, such as `blob` from `vite-hub/blob`, whose `head()` returns `httpEtag` on every driver. A store of your own must return `httpEtag` from `head()` and accept `ifMatch` in `put()`.",
+      why: ({ pathname }: { pathname: string }) => `The Blob store returned no \`etag\` for ${pathname}, so \`blobDocument()\` cannot save the file only if it is unchanged.`,
+      fix: "Pass a ViteHub Blob store, such as `blob` from `vite-hub/blob`, whose `head()` returns `etag` on every driver. A store of your own must return `etag` from `head()` and accept `ifMatch` in `put()`.",
     },
     REALTIME_INVALID_PERSISTENCE: {
       why: ({ name, reason }: { name: "debounce" | "maxWait", reason: "below-debounce" | "not-milliseconds" }) => reason === "below-debounce"

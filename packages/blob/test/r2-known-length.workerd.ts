@@ -79,10 +79,10 @@ describe("Cloudflare R2 binding put() with contentLength", () => {
     const [putError, putObject] = await storage.put("stream/normal.txt", unknownLengthStream("ab", "c"), {
       contentLength: "3",
       contentType: "text/plain",
-      customMetadata: { source: "stream" },
+      metadata: { source: "stream" },
     })
     expect(putError).toBeUndefined()
-    expect(putObject).toMatchObject({ contentType: "text/plain", customMetadata: { source: "stream" }, pathname: "stream/normal.txt", size: 3 })
+    expect(putObject).toMatchObject({ contentType: "text/plain", metadata: { source: "stream" }, pathname: "stream/normal.txt", size: 3 })
     expect(await readText(storage, "stream/normal.txt")).toBe("abc")
 
     const [identityError, identityObject] = await storage.put("stream/identity.txt", identityReadable("xyz"), { contentLength: "3", contentType: "text/plain" })
@@ -95,7 +95,7 @@ describe("Cloudflare R2 binding put() with contentLength", () => {
     expect(created?.size).toBe(3)
     expect(await readText(storage, "stream/create.txt")).toBe("abc")
 
-    const [replaceError, replaced] = await storage.put("stream/create.txt", unknownLengthStream("wxyz"), { contentLength: "4", contentType: "text/plain", ifMatch: created!.httpEtag })
+    const [replaceError, replaced] = await storage.put("stream/create.txt", unknownLengthStream("wxyz"), { contentLength: "4", contentType: "text/plain", ifMatch: created!.etag })
     expect(replaceError).toBeUndefined()
     expect(replaced?.size).toBe(4)
     expect(await readText(storage, "stream/create.txt")).toBe("wxyz")
@@ -133,7 +133,7 @@ describe("Cloudflare R2 binding put() with contentLength", () => {
     const [createConflict] = await storage.put("stream/conflict.txt", unknownLengthStream("new"), { contentLength: "3", contentType: "text/plain", overwrite: false })
     expect(createConflict?.code).toBe("BLOB_CONFLICT")
 
-    const [replaceConflict] = await storage.put("stream/conflict.txt", unknownLengthStream("new"), { contentLength: "3", contentType: "text/plain", ifMatch: `"wrong-${existing!.httpEtag}"` })
+    const [replaceConflict] = await storage.put("stream/conflict.txt", unknownLengthStream("new"), { contentLength: "3", contentType: "text/plain", ifMatch: `"wrong-${existing!.etag}"` })
     expect(replaceConflict?.code).toBe("BLOB_CONFLICT")
     expect(await readText(storage, "stream/conflict.txt")).toBe("keep")
   })
@@ -171,7 +171,7 @@ describe("Cloudflare R2 binding put() with contentLength", () => {
     const [, existing] = await storage.put("stream/early.txt", "keep", { contentType: "text/plain" })
     let cancelled = false
     const waiting = new ReadableStream<Uint8Array>({ cancel() { cancelled = true } })
-    const [error] = await storage.put("stream/early.txt", waiting, { contentLength: "3", ifMatch: `"${existing!.httpEtag}"` })
+    const [error] = await storage.put("stream/early.txt", waiting, { contentLength: "3", ifMatch: `"${existing!.etag}"` })
     expect(error).toBeDefined()
     await vi.waitFor(() => expect(cancelled).toBe(true))
     expect(await readText(storage, "stream/early.txt")).toBe("keep")

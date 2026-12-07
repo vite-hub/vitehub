@@ -63,7 +63,7 @@ function sentBody(fetch: ReturnType<typeof devServer>): Record<string, unknown> 
 }
 
 const binary = Uint8Array.from([0, 255, 1, 128, 10, 13, 0xef, 0xbb, 0xbf, 0xc3, 0x28])
-const object = { contentType: "image/png", customMetadata: {}, httpEtag: "\"abc\"", httpMetadata: {}, pathname: "images/a.png", size: 1234, uploadedAt: "2026-09-29T10:00:00.000Z" }
+const object = { contentType: "image/png", metadata: {}, etag: "\"abc\"", pathname: "images/a.png", size: 1234, uploadedAt: "2026-09-29T10:00:00.000Z" }
 
 describe("Blob delete confirmation", () => {
   it.each([{ target: [] }, { target: ["--url", "https://app.example/base/"] }])("refuses an unconfirmed deletion: $target", async ({ target }) => {
@@ -118,7 +118,7 @@ describe("Blob delete confirmation", () => {
 describe("vitehub blob", () => {
   it("sends a call on --url through the Console after vitehub login", async () => {
     const output = context()
-    const fetch = devServer({ blobs: [], hasMore: false, limit: 100, prefix: "", store: "default", stores: ["default"] })
+    const fetch = devServer({ cursor: null, folders: [], items: [], limit: 100, prefix: "", store: "default", stores: ["default"] })
     const consoleRoute = vi.fn(async () => ({ authorization: "Bearer vhk_secret", target: "https://console.example.com/p/a1" }))
 
     await expect(runBlobCli(["list", "--url", "https://app.example.com"], { ...output.context, consoleRoute }, { fetch })).resolves.toBe(0)
@@ -130,7 +130,7 @@ describe("vitehub blob", () => {
 
   it("sends the operation to the dev server of the project", async () => {
     const output = context()
-    const fetch = devServer({ blobs: [], hasMore: false, limit: 100, prefix: "", store: "default", stores: ["default"] })
+    const fetch = devServer({ cursor: null, folders: [], items: [], limit: 100, prefix: "", store: "default", stores: ["default"] })
     await expect(runBlobCli(["list"], output.context, { fetch })).resolves.toBe(0)
     expect(String(fetch.mock.calls[0]?.[0])).toBe("http://localhost:5173/_vitehub/rpc")
     expect(sentBody(fetch)).toEqual({ operation: "list", showVitehub: true })
@@ -141,7 +141,7 @@ describe("vitehub blob", () => {
     const output = context()
     const fetch = vi.fn()
     await expect(runBlobCli(args, output.context, { fetch })).resolves.toBe(1)
-    expect(JSON.parse(output.stdout.output())).toEqual({ error: { code: "BLOB_R0029", fix: expect.stringContaining("--help"), message: expect.any(String) } })
+    expect(JSON.parse(output.stdout.output())).toEqual({ error: { code: "BLOB_CLI_USAGE_INVALID", fix: expect.stringContaining("--help"), message: expect.any(String) } })
     expect(output.stderr.output()).toBe("")
     expect(fetch).not.toHaveBeenCalled()
   })
@@ -157,12 +157,12 @@ describe("vitehub blob", () => {
 
   it.each([{ flags: [] }, { flags: ["--json"] }])("reports malformed blob rows with flags %j", async ({ flags }) => {
     const output = context()
-    await expect(runBlobCli(["list", ...flags], output.context, { fetch: devServer({ blobs: [{}], hasMore: false, limit: 100, prefix: "", store: "default", stores: ["default"] }) })).resolves.toBe(1)
+    await expect(runBlobCli(["list", ...flags], output.context, { fetch: devServer({ cursor: null, folders: [], items: [{}], limit: 100, prefix: "", store: "default", stores: ["default"] }) })).resolves.toBe(1)
     expect(output.stdout.output() + output.stderr.output()).toContain("answered with an invalid result")
   })
 
   it("lists blobs as a table and as JSON", async () => {
-    const result = { blobs: [object, { ...object, contentType: undefined, pathname: "images/b", size: 5 }], cursor: "next", hasMore: true, limit: 2, prefix: "images/", store: "default", stores: ["default", "media"] }
+    const result = { items: [object, { ...object, contentType: undefined, pathname: "images/b", size: 5 }], cursor: "next", folders: [], limit: 2, prefix: "images/", store: "default", stores: ["default", "media"] }
     const human = context()
     const fetch = devServer(result)
 
@@ -185,21 +185,21 @@ describe("vitehub blob", () => {
     expect(JSON.parse(json.stdout.output())).toEqual(JSON.parse(JSON.stringify(result)))
 
     const empty = context()
-    await expect(runBlobCli(["list", "--prefix", "x/"], empty.context, { fetch: devServer({ blobs: [], hasMore: false, limit: 100, prefix: "x/", store: "default", stores: ["default"] }) })).resolves.toBe(0)
+    await expect(runBlobCli(["list", "--prefix", "x/"], empty.context, { fetch: devServer({ cursor: null, folders: [], items: [], limit: 100, prefix: "x/", store: "default", stores: ["default"] }) })).resolves.toBe(0)
     expect(empty.stdout.output()).toBe("No blobs with prefix x/ in store default.\n")
   })
 
   it("prints blob metadata", async () => {
     const human = context()
-    await expect(runBlobCli(["head", "images/a.png"], human.context, { fetch: devServer({ object: { ...object, customMetadata: { owner: "ada", token: "[redacted]" } }, store: "default" }) })).resolves.toBe(0)
+    await expect(runBlobCli(["head", "images/a.png"], human.context, { fetch: devServer({ object: { ...object, metadata: { owner: "ada", token: "[redacted]" } }, store: "default" }) })).resolves.toBe(0)
     expect(human.stdout.output()).toBe([
-      "Pathname         images/a.png",
-      "Store            default",
-      "Size             1234 B",
-      "Content type     image/png",
-      "ETag             \"abc\"",
-      "Uploaded         2026-09-29T10:00:00.000Z",
-      "Custom metadata  owner=ada, token=[redacted]",
+      "Pathname      images/a.png",
+      "Store         default",
+      "Size          1234 B",
+      "Content type  image/png",
+      "ETag          \"abc\"",
+      "Uploaded      2026-09-29T10:00:00.000Z",
+      "Metadata      owner=ada, token=[redacted]",
       "",
     ].join("\n"))
 
@@ -281,7 +281,7 @@ describe("vitehub blob", () => {
 
     const missingJson = context()
     await expect(runBlobCli(["put", "a.txt", "missing.txt", "--json"], missingJson.context, { fetch })).resolves.toBe(1)
-    expect(JSON.parse(missingJson.stdout.output())).toEqual({ error: { code: "BLOB_R0029", fix: expect.stringContaining("--help"), message: `File not found: ${join(cwd, "missing.txt")}` } })
+    expect(JSON.parse(missingJson.stdout.output())).toEqual({ error: { code: "BLOB_CLI_USAGE_INVALID", fix: expect.stringContaining("--help"), message: `File not found: ${join(cwd, "missing.txt")}` } })
     expect(missingJson.stderr.output()).toBe("")
     expect(fetch).not.toHaveBeenCalled()
   })
@@ -328,7 +328,7 @@ describe("vitehub blob", () => {
     const output = context()
     const fetch = vi.fn()
     await expect(runBlobCli(["put", "target.bin", "folder", "--json"], output.context, { fetch })).resolves.toBe(1)
-    expect(JSON.parse(output.stdout.output())).toMatchObject({ error: { code: "BLOB_R0029", message: `File not found: ${join(cwd, "folder")}` } })
+    expect(JSON.parse(output.stdout.output())).toMatchObject({ error: { code: "BLOB_CLI_USAGE_INVALID", message: `File not found: ${join(cwd, "folder")}` } })
     expect(fetch).not.toHaveBeenCalled()
   })
 

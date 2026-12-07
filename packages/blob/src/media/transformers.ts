@@ -45,7 +45,7 @@ export function createSharpImageTransformer(sharp?: SharpLike): BlobImageTransfo
     name: "sharp",
     async transform(input, operation) {
       const module = sharp ?? await loadSharp()
-      if (!module) throw blobErrorDiagnostics.BLOB_R0034({ message: "The sharp image transformer requires sharp. Install it with: pnpm add sharp" })
+      if (!module) throw blobErrorDiagnostics.BLOB_IMAGE_TRANSFORMER_MISSING({ message: "The sharp image transformer requires sharp. Install it with: pnpm add sharp" })
       let pipeline = module(new Uint8Array(await input.arrayBuffer())).rotate()
       if (operation.extract) pipeline = pipeline.extract(operation.extract)
       pipeline = pipeline.resize(operation.width, operation.height, { fit: "fill" })
@@ -61,7 +61,7 @@ export function createCloudflareImagesTransformer(binding: CloudflareImagesBindi
     name: "cloudflare-images",
     async transform(input, operation) {
       const images = binding instanceof Object ? binding : getActiveCloudflareBinding<CloudflareImagesBindingLike>(binding)
-      if (!images) throw blobErrorDiagnostics.BLOB_R0034({ message: `Cloudflare Images binding "${String(binding)}" was not found. Add an \`images\` binding to the Worker.` })
+      if (!images) throw blobErrorDiagnostics.BLOB_IMAGE_TRANSFORMER_MISSING({ message: `Cloudflare Images binding "${String(binding)}" was not found. Add an \`images\` binding to the Worker.` })
       const size = { fit: "cover", height: operation.height, width: operation.width }
       const options = operation.extract
         ? { ...size, trim: { left: operation.extract.left, top: operation.extract.top, right: operation.extract.left + operation.extract.width, bottom: operation.extract.top + operation.extract.height } }

@@ -14,6 +14,7 @@ const removedExports = rowsOf("removed-export")
 const optionRows = [...rowsOf("removed-option"), ...rowsOf("renamed-option")]
 const durationRows = rowsOf("number-duration")
 const resultFieldRows = rowsOf("renamed-result-field")
+const errorCodeRows = new Map(rowsOf("renamed-error-code").map(row => [row.from, row]))
 const methodRows = rowsOf("renamed-method")
 const removedMethodRows = rowsOf("removed-method")
 
@@ -59,9 +60,10 @@ function reportOption(ctx: RuleContext, row: RemovedOption | RenamedOption, prop
   }), { range: ctx.range(property) })
 }
 
-export function checkOptions(ctx: RuleContext, module: string, call: string, options: unknown): void {
+export function checkOptions(ctx: RuleContext, module: string, call: string, args: unknown[]): void {
   for (const row of optionRows) {
     if (row.module !== module || row.call !== call) continue
+    const options = args[row.kind === "renamed-option" ? row.argument ?? 0 : 0]
     const property = objectProperty(options, row.kind === "renamed-option" ? row.from : row.name)
     if (property) reportOption(ctx, row, property)
   }
@@ -114,6 +116,17 @@ export function checkNumberDurations(ctx: RuleContext, resolver: Resolver, impor
     const value = row.option ? numberValue(objectProperty(unwrap(argument), row.option)?.value) : numberValue(argument)
     if (value !== undefined) reportDuration(ctx, row, argument, value)
   }
+}
+
+export function checkErrorCode(ctx: RuleContext, node: unknown): void {
+  if (!isNodeType(node, "Literal") || typeof node.value !== "string") return
+  const row = errorCodeRows.get(node.value)
+  if (!row) return
+  const codes = row.to.map(code => `\`${code}\``).join(", ")
+  ctx.report(diagnostics.VHUB0033({
+    why: `\`vite-hub/${row.module}\` no longer returns or throws \`${row.from}\`.`,
+    fix: row.to.length === 1 ? `Compare with ${codes}.` : `Compare with the code for this case: ${codes}.`,
+  }), { range: ctx.range(node) })
 }
 
 function resultRowOf(r: Resolver, init: unknown): RenamedResultField[] {
