@@ -7865,8 +7865,8 @@
     },
     {
       "ruleId": "typescript/evidence/no-chained-type-assertions",
-      "file": "packages/browser/src/providers/cloudflare.ts",
-      "fingerprint": "8508affdad40d520aa7c4d400800d89ef3c7ee9622d3cab4283da3651b9e61fc"
+      "file": "packages/browser/src/drivers/cloudflare.ts",
+      "fingerprint": "e49f6c4ec8e4395082e16121c9525a98d08fba0f46326f57d2ca8cfe8ecade9c"
     },
     {
       "ruleId": "typescript/evidence/no-chained-type-assertions",
@@ -8295,13 +8295,13 @@
     },
     {
       "ruleId": "typescript/evidence/no-object-parameters",
-      "file": "packages/browser/src/providers/cdp.ts",
-      "fingerprint": "950a5882efe34da77e00706c1eb7a3955c310bde419a0a700e8da7301c09b908"
+      "file": "packages/browser/src/drivers/cdp.ts",
+      "fingerprint": "a5cec120901652a582c8228bfc156b64ceb72cea01843acaeea4f5a39fdad816"
     },
     {
       "ruleId": "typescript/evidence/no-object-parameters",
-      "file": "packages/browser/src/providers/cdp.ts",
-      "fingerprint": "d9c70eeac45b6ac82123675cb6e67824801fde5897dfd6400f6cfe53747f0ce8"
+      "file": "packages/browser/src/drivers/cdp.ts",
+      "fingerprint": "c2e6709b0daab9fd33d097fb40982b7b099b6a28a16481c4d1bf312f014a33a7"
     },
     {
       "ruleId": "typescript/evidence/no-object-parameters",
@@ -13845,8 +13845,8 @@
     },
     {
       "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
-      "file": "packages/browser/src/providers/cloudflare.ts",
-      "fingerprint": "a8c7778f65ba54eae172b561df82deb34e5e2b27f9a5974487ec775bb4d47269"
+      "file": "packages/browser/src/drivers/cloudflare.ts",
+      "fingerprint": "74b919e2b3d3f30ab4b811d61b750619fd2c45612e2065e12d43c3064a4b7005"
     },
     {
       "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",

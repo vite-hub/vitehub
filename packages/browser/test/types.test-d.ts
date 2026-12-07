@@ -49,6 +49,12 @@ describe("published Browser types", () => {
     expectTypeOf(browser.json("https://example.com")).resolves.toEqualTypeOf<Result<unknown, "BROWSER_CONTENT_FAILED" | "BROWSER_OPERATION_UNSUPPORTED">>()
   })
 
+  it("returns binary data that a Response accepts", async () => {
+    const [, png] = await useBrowser().screenshot("https://example.com")
+    const [, pdf] = await useBrowser().pdf("https://example.com")
+    if (png && pdf) expectTypeOf([new Response(png), new Response(pdf)]).toEqualTypeOf<Response[]>()
+  })
+
   it("types runBrowser errors", () => {
     const name: string = "page"
     expectTypeOf(runBrowser(name)).resolves.toEqualTypeOf<Result<unknown, "BROWSER_DEFINITION_NOT_FOUND" | "BROWSER_RUN_FAILED" | "BROWSER_UNAVAILABLE">>()

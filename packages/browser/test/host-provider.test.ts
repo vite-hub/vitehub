@@ -66,14 +66,31 @@ const openPage = defineBrowser({ handler: async (_input, { browser }) => {
 } })
 
 describe("Browser providers per host", () => {
-  it("reports the CDP setup diagnostic on a remote-only host without an endpoint", async () => {
+  it("returns BROWSER_UNAVAILABLE on a remote-only host without an endpoint", async () => {
     runtimeConfig.host = "vercel"
     runtimeConfig.driver = "cdp"
     expect(isBrowserAvailable()).toBe(false)
     browserRegistry.page = openPage
     const name: string = "page"
     const [error] = await runBrowser(name)
-    expect(error).toMatchObject({ code: "BROWSER_RUN_FAILED", cause: { code: "BROWSER_CDP_URL_REQUIRED" } })
+    expect(error).toMatchObject({
+      code: "BROWSER_UNAVAILABLE",
+      status: 503,
+      data: { host: "vercel", reason: expect.stringContaining("BROWSER_CDP_URL"), fix: expect.stringContaining("BROWSER_CDP_URL") },
+      cause: { code: "BROWSER_CDP_URL_REQUIRED" },
+    })
+  })
+
+  it("keeps a failure to reach a configured endpoint as BROWSER_RUN_FAILED", async () => {
+    runtimeConfig.host = "vercel"
+    runtimeConfig.driver = "cdp"
+    process.env.BROWSER_CDP_URL = "ws://127.0.0.1:1"
+    browserRegistry.page = defineBrowser({ handler: async () => {
+      throw new Error("connect failed")
+    } })
+    const name: string = "page"
+    const [error] = await runBrowser(name)
+    expect(error).toMatchObject({ code: "BROWSER_RUN_FAILED" })
   })
 
   it("is not available on the Cloudflare host when the Worker has no Browser binding", () => {

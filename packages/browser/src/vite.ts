@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises"
+import { createRequire } from "node:module"
 import { normalize, relative, resolve } from "node:path"
 
 import { unwrapExpression, walk } from "@vite-hub/internal/build/ast-walk"
@@ -168,6 +169,16 @@ function configureNitroBrowser(value: unknown, options: Required<BrowserOptions>
   }
 }
 
+function hasPackage(root: string, name: string): boolean {
+  try {
+    createRequire(resolve(root, "package.json")).resolve(name)
+    return true
+  }
+  catch {
+    return false
+  }
+}
+
 function isBrowserDefinitionUpdate(file: string, projectRoot: string, serverDirs: string[] | undefined): boolean {
   const normalized = normalize(file).replace(/\\/g, "/")
   if (/\.browser\.(?:c|m)?[jt]s$/i.test(normalized)) return true
@@ -237,7 +248,7 @@ export function hubBrowser(options?: BrowserOptions | false): BrowserVitePlugin 
     const workerBuild = cloudflare && building
     return [
       ...(workerBuild ? ['import { env } from "cloudflare:workers"'] : []),
-      cloudflare
+      cloudflare && hasPackage(projectRoot, "@cloudflare/playwright")
         ? "export const loadCloudflarePlaywright = () => import(\"@cloudflare/playwright\")"
         : "export const loadCloudflarePlaywright = undefined",
       enabled && !cloudflare

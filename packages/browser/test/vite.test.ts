@@ -171,6 +171,16 @@ describe("hubBrowser", () => {
     expect(nitroConfig.cloudflare?.wrangler?.browser).toEqual(wrangler ? { binding: "BROWSER" } : undefined)
   })
 
+  it.each([
+    { installed: false, root: tmpdir() },
+    { installed: true, root: import.meta.dirname },
+  ])("imports @cloudflare/playwright in the Cloudflare runtime only when it is installed: $installed", async ({ installed, root }) => {
+    const plugin = hubBrowser()
+    await runHook(plugin.config, { nitro: { preset: "cloudflare-module" }, root }, { command: "build", mode: "production" })
+    const runtime = String(await runHook(plugin.load, await runHook(plugin.resolveId, "#vitehub/browser/runtime")))
+    expect(runtime.includes(`import("@cloudflare/playwright")`)).toBe(installed)
+  })
+
   it("filters resolveId and load to the Browser virtual modules", () => {
     const plugin = hubBrowser()
     const resolveFilter = (plugin.resolveId as { filter: { id: RegExp } }).filter.id
@@ -261,19 +271,6 @@ describe("hubBrowser", () => {
     expect(worker).toContain('"host": "cloudflare"')
     expect(worker).toContain('import { env } from "cloudflare:workers"')
     expect(await load("cloudflare-module", "serve")).not.toContain("cloudflare:workers")
-  })
-
-  it("generates a bundleable Playwright loader for Cloudflare runtimes", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-browser-chromium-runtime-"))
-    roots.push(root)
-    const plugin = hubBrowser()
-    const config = { nitro: { preset: "cloudflare-module" }, root }
-    await runHook(plugin.config, config, { command: "build", mode: "production" })
-
-    const runtimeId = await runHook(plugin.resolveId, "#vitehub/browser/runtime")
-    const runtime = await runHook(plugin.load, runtimeId)
-
-    expect(runtime).toContain('import("@cloudflare/playwright")')
   })
 
   it("executes a generated registry with an own __proto__ Browser Definition", async () => {
@@ -478,7 +475,6 @@ describe("hubBrowser", () => {
         outDir: "dist",
         rolldownOptions: {
           external: [
-            "@cloudflare/playwright",
             "@vite-hub/runtime",
             "cloudflare:workers",
           ],

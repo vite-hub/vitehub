@@ -17,10 +17,6 @@ icon: i-lucide-circle-alert
 
 ## Errors
 
-### BROWSER_UNAVAILABLE
-
-The build does not turn on Browser, or a Browser Definition cannot use its Browser Run binding. `runBrowser()` returns it with status `503`, and `error.data` has the `host`, the `reason`, and the `fix`. `useBrowser()` and `runBrowserContent()` return `BROWSER_CONTENT_FAILED` with it in `error.cause`. `browser.open()` in a Definition throws it, and `runBrowser()` returns it. See [Builds without Browser](/docs/browser/hosts#builds-without-browser).
-
 See [Browser diagnostics](/docs/browser/diagnostics) for driver errors and fixes.
 
 ## Production checks

@@ -40,6 +40,13 @@ describe("Browser Run actions", () => {
     expect(useBrowser().capabilities).toMatchObject({ actions: ["content"] })
   })
 
+  it("reports the CDP capabilities when BROWSER_CDP_URL replaces the local driver", () => {
+    runtimeConfig.driver = "local"
+    expect(useBrowser().capabilities?.liveHandoff).toBe(true)
+    vi.stubEnv("BROWSER_CDP_URL", "ws://127.0.0.1:9222")
+    expect(useBrowser().capabilities?.liveHandoff).toBe(false)
+  })
+
   it("has the capabilities of the Cloudflare driver on Cloudflare", () => {
     expect(useBrowser().capabilities).toMatchObject({ actions: expect.arrayContaining(["markdown", "pdf"]), liveHandoff: true })
   })
@@ -193,6 +200,17 @@ describe("Browser Run actions", () => {
     expect(error).toBeUndefined()
     expect(bytes).toEqual(new Uint8Array([1, 2, 3]))
     expect(quickAction).toHaveBeenCalledWith(action, { url: "https://example.com" })
+  })
+
+  it("decodes a base64 screenshot to image bytes", async () => {
+    const quickAction = vi.fn(async () => new Response("data:image/png;base64,AQID", { headers: { "content-type": "text/plain" } }))
+    runtime.__env__ = { BROWSER: { quickAction } }
+    const input = { url: "https://example.com", screenshotOptions: { encoding: "base64" } }
+
+    const [error, bytes] = await useBrowser().screenshot(input)
+    expect(error).toBeUndefined()
+    expect(bytes).toEqual(new Uint8Array([1, 2, 3]))
+    expect(quickAction).toHaveBeenCalledWith("screenshot", input)
   })
 
   it("returns the result of a JSON action as data", async () => {

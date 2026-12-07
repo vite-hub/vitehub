@@ -3,9 +3,10 @@ import browserRegistry from "#vitehub/browser/registry"
 import availability from "#vitehub/browser/availability"
 
 import { browserProviderError, browserSessionStateError } from "./errors.ts"
-import { getViteHubErrorShape } from "@vite-hub/runtime"
+import { getViteHubErrorShape, isRuntimeDiagnostic } from "@vite-hub/runtime"
 import { browserRunErrors } from "./run-errors.ts"
 import { browserUnavailableError } from "./availability.ts"
+import { missingProvider } from "./internal/host-provider.ts"
 import { cdp } from "./controllers/cdp.ts"
 import { runBrowserContent } from "./actions.ts"
 import { attachCDPPage } from "./internal/cdp-page.ts"
@@ -298,6 +299,10 @@ export async function runBrowser(name: string, input?: unknown): Promise<Result<
   }
   catch (error) {
     if (getViteHubErrorShape(error)?.code === "BROWSER_UNAVAILABLE") return unavailableResult(error)
+    if (isRuntimeDiagnostic(error) && error.code === "BROWSER_CDP_URL_REQUIRED") {
+      const { host, reason, fix } = missingProvider()
+      return [browserRunErrors.BROWSER_UNAVAILABLE({ ...(host ? { host } : {}), reason, fix, cause: error }), undefined]
+    }
     return [browserRunErrors.BROWSER_RUN_FAILED({ name, cause: error }), undefined]
   }
 }

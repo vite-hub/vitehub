@@ -5,7 +5,7 @@ import availability from "#vitehub/browser/availability"
 import runtimeConfig from "#vitehub/browser/runtime"
 
 import { browserActionsUnavailableError, browserUnavailableError } from "./availability.ts"
-import { isCloudflareBrowserHost } from "./internal/host-provider.ts"
+import { activeBrowserDriver, isCloudflareBrowserHost } from "./internal/host-provider.ts"
 export { isBrowserAvailable } from "./availability.ts"
 import { cdp } from "./controllers/cdp.ts"
 import { browserErrorDiagnostics } from "./error-diagnostics.ts"
@@ -183,7 +183,8 @@ const driverCapabilities: Readonly<Record<string, BrowserCapabilities>> = {
 }
 
 function configuredCapabilities(): BrowserCapabilities | undefined {
-  return availability.available && runtimeConfig.driver ? driverCapabilities[runtimeConfig.driver] : undefined
+  const driver = activeBrowserDriver()
+  return availability.available && driver && Object.hasOwn(driverCapabilities, driver) ? driverCapabilities[driver] : undefined
 }
 
 type ActionError = ResultError<BrowserActionErrorCode>
@@ -194,6 +195,16 @@ type ActionBody =
 
 function actionError(action: BrowserAction, data: { cause?: unknown, status?: number } = {}): [ResultError<"BROWSER_CONTENT_FAILED">, undefined] {
   return [browserRunErrors.BROWSER_CONTENT_FAILED({ action, ...data }), undefined]
+}
+
+const base64DataUrl = /^data:image\/[\w.+-]+;base64,/
+
+function decodeDataUrl(bytes: Uint8Array<ArrayBuffer>): Uint8Array<ArrayBuffer> {
+  const text = new TextDecoder().decode(bytes.subarray(0, 64))
+  const prefix = base64DataUrl.exec(text)?.[0]
+  if (!prefix) return bytes
+  const binary = atob(new TextDecoder().decode(bytes.subarray(prefix.length)))
+  return Uint8Array.from(binary, char => char.charCodeAt(0))
 }
 
 function isJsonResponse(response: Response): boolean {
@@ -237,7 +248,7 @@ async function requestAction(action: BrowserAction, input: BrowserActionInput): 
   catch (error) {
     return actionError(action, { cause: toBrowserError(error), status: response.ok ? undefined : response.status })
   }
-  if (!json) return [undefined, { bytes, json: false }]
+  if (!json) return [undefined, { bytes: action === "screenshot" ? decodeDataUrl(bytes) : bytes, json: false }]
   const body = parseQuickActionJson(new TextDecoder().decode(bytes))
   if (response.ok && body?.success === true && "result" in body) return [undefined, { bytes, json: true, value: body.result }]
   if (response.ok && body?.success !== false) return [undefined, { bytes, json: false }]

@@ -36,7 +36,7 @@ export const browserRunErrors: ErrorCatalog<BrowserRunErrorCodes> = /*#__PURE__*
     },
     BROWSER_UNAVAILABLE: {
       why: ({ host, reason }: BrowserUnavailableData) => `Browser is not available${host ? ` on the ${host} host` : ""}. ${reason}`,
-      fix: ({ fix }: BrowserUnavailableData) => fix,
+      fix: ({ fix }: BrowserUnavailableData) => fix || "Turn on Browser for this build and give the host a Browser driver. See https://vitehub.dev/docs/browser/hosts#builds-without-browser.",
       data: ({ fix, host, reason }: BrowserUnavailableData) => ({ fix, ...(host ? { host } : {}), reason }),
       status: 503,
     },
