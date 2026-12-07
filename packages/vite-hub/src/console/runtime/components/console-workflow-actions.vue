@@ -2,7 +2,7 @@
 import { Button } from "@ui-sdk/vue/button";
 import { computed, ref, watch } from "vue";
 
-import { cancelConsoleWorkflow, isConsoleWorkflowRunActive, parseConsoleWorkflowPayload, readConsoleWorkflow, resumeConsoleWorkflow, startConsoleWorkflow } from "../client/workflow";
+import { cancelConsoleWorkflow, controlConsoleWorkflow, isConsoleWorkflowRunActive, parseConsoleWorkflowPayload, readConsoleWorkflow, sendConsoleWorkflowEvent, startConsoleWorkflow } from "../client/workflow";
 import type { ConsoleWorkflowRunView } from "../client/workflow";
 import { consoleStatusValue } from "../client/format";
 import { useConsoleToast } from "../client/toast";
@@ -16,8 +16,7 @@ import ConsoleTooltip from "./console-tooltip.vue";
 
 const props = defineProps<{
   base: string;
-  canResume: boolean;
-  canStart: boolean;
+  operations: readonly string[];
   workflow: string;
 }>();
 
@@ -28,11 +27,16 @@ const startError = ref<string>();
 const runs = ref<ConsoleWorkflowRunView[]>([]);
 const busyRun = ref<string>();
 const cancelTarget = ref<ConsoleWorkflowRunView>();
-const signalToken = ref("");
-const signalPayload = ref("");
-const resuming = ref(false);
-const resumeError = ref<string>();
+const eventRunId = ref("");
+const eventType = ref("");
+const eventPayload = ref("");
+const sending = ref(false);
+const eventError = ref<string>();
 
+const canStart = computed(() => props.operations.includes("workflow.start"));
+const canSendEvent = computed(() => props.operations.includes("workflow.send-event"));
+const canResume = computed(() => props.operations.includes("workflow.resume"));
+const canRestart = computed(() => props.operations.includes("workflow.restart"));
 const workflowRuns = computed(() => runs.value.filter((run) => run.workflow === props.workflow));
 
 watch(() => props.workflow, () => {
@@ -94,25 +98,38 @@ async function confirmCancel(): Promise<void> {
   }
 }
 
-async function resume(): Promise<void> {
-  if (resuming.value || !signalToken.value.trim()) return;
-  resuming.value = true;
-  resumeError.value = undefined;
+async function control(run: ConsoleWorkflowRunView, action: "pause" | "restart" | "resume"): Promise<void> {
+  if (busyRun.value) return;
+  busyRun.value = run.id;
   try {
-    await resumeConsoleWorkflow(props.base, signalToken.value.trim(), parseConsoleWorkflowPayload(signalPayload.value));
-    toast.show({ title: "Signal delivered" });
-    signalToken.value = "";
-    signalPayload.value = "";
+    replaceRun(await controlConsoleWorkflow(props.base, action, run));
+    toast.show({ title: `Run ${action === "pause" ? "paused" : action === "resume" ? "resumed" : "restarted"}` });
   } catch (error) {
-    resumeError.value = message(error, "The Console could not resume this signal.");
+    toast.error(message(error, `The Console could not ${action} this run.`));
   } finally {
-    resuming.value = false;
+    busyRun.value = undefined;
+  }
+}
+
+async function sendEvent(): Promise<void> {
+  if (sending.value || !eventRunId.value.trim() || !eventType.value.trim()) return;
+  sending.value = true;
+  eventError.value = undefined;
+  try {
+    await sendConsoleWorkflowEvent(props.base, { id: eventRunId.value.trim(), workflow: props.workflow }, eventType.value.trim(), parseConsoleWorkflowPayload(eventPayload.value));
+    toast.show({ title: "Event sent" });
+    eventType.value = "";
+    eventPayload.value = "";
+  } catch (error) {
+    eventError.value = message(error, "The Console could not send this event.");
+  } finally {
+    sending.value = false;
   }
 }
 </script>
 
 <template>
-  <div v-if="canStart || canResume || workflowRuns.length" class="grid gap-6">
+  <div v-if="canStart || canSendEvent || workflowRuns.length" class="grid gap-6">
     <ConsoleSection v-if="canStart" :level="3" title="Start a run">
       <ConsoleTextarea v-model="payloadText" :rows="5" textarea-class="font-mono" aria-label="Payload (JSON)" placeholder="Payload as JSON. Leave empty to start without one." />
       <p v-if="startError" class="text-xs text-error" role="alert">{{ startError }}</p>
@@ -133,6 +150,15 @@ async function resume(): Promise<void> {
             <ConsoleTooltip text="Refresh">
               <Button aria-label="Refresh run" data-variant="ghost" data-size="xs" data-square :disabled="busyRun === run.id" :aria-busy="(busyRun === run.id) || undefined" @click="refresh(run)"><Icon v-if="busyRun === run.id" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" /></Button>
             </ConsoleTooltip>
+            <ConsoleTooltip v-if="run.status === 'paused' && canResume" text="Resume run">
+              <Button aria-label="Resume run" data-variant="ghost" data-size="xs" data-square :disabled="Boolean(busyRun)" @click="control(run, 'resume')"><Icon name="i-lucide-play" data-slot="leadingIcon" /></Button>
+            </ConsoleTooltip>
+            <ConsoleTooltip v-else-if="isConsoleWorkflowRunActive(run.status)" text="Pause run">
+              <Button aria-label="Pause run" data-variant="ghost" data-size="xs" data-square :disabled="Boolean(busyRun)" @click="control(run, 'pause')"><Icon name="i-lucide-pause" data-slot="leadingIcon" /></Button>
+            </ConsoleTooltip>
+            <ConsoleTooltip v-if="canRestart" text="Restart run">
+              <Button aria-label="Restart run" data-variant="ghost" data-size="xs" data-square :disabled="Boolean(busyRun)" @click="control(run, 'restart')"><Icon name="i-lucide-rotate-ccw" data-slot="leadingIcon" /></Button>
+            </ConsoleTooltip>
             <ConsoleTooltip v-if="isConsoleWorkflowRunActive(run.status)" text="Cancel run">
               <Button aria-label="Cancel run" data-variant="ghost" data-color="error" data-size="xs" data-square :disabled="Boolean(busyRun)" @click="cancelTarget = run"><Icon name="i-lucide-square" data-slot="leadingIcon" /></Button>
             </ConsoleTooltip>
@@ -148,12 +174,13 @@ async function resume(): Promise<void> {
       </ul>
     </ConsoleSection>
 
-    <ConsoleSection v-if="canResume" :level="3" title="Resume a signal">
-      <ConsoleInput v-model="signalToken" aria-label="Signal token" placeholder="Opaque signal token" input-class="font-mono" />
-      <ConsoleTextarea v-model="signalPayload" :rows="3" textarea-class="font-mono" aria-label="Signal payload (JSON)" placeholder="Payload as JSON. Optional." />
-      <p v-if="resumeError" class="text-xs text-error" role="alert">{{ resumeError }}</p>
+    <ConsoleSection v-if="canSendEvent" :level="3" title="Send an event">
+      <ConsoleInput v-model="eventRunId" aria-label="Run ID" placeholder="Run ID" input-class="font-mono" />
+      <ConsoleInput v-model="eventType" aria-label="Event type" placeholder="Event type, such as approved" input-class="font-mono" />
+      <ConsoleTextarea v-model="eventPayload" :rows="3" textarea-class="font-mono" aria-label="Event payload (JSON)" placeholder="Payload as JSON. Optional." />
+      <p v-if="eventError" class="text-xs text-error" role="alert">{{ eventError }}</p>
       <div class="flex justify-end">
-        <Button data-variant="outline" data-size="sm" :disabled="(!signalToken.trim()) || resuming" :aria-busy="resuming || undefined" @click="resume"><Icon v-if="resuming" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-corner-down-right" data-slot="leadingIcon" /><span data-slot="label">Resume</span></Button>
+        <Button data-variant="outline" data-size="sm" :disabled="(!eventRunId.trim()) || (!eventType.trim()) || sending" :aria-busy="sending || undefined" @click="sendEvent"><Icon v-if="sending" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-corner-down-right" data-slot="leadingIcon" /><span data-slot="label">Send</span></Button>
       </div>
     </ConsoleSection>
 
@@ -168,7 +195,7 @@ async function resume(): Promise<void> {
       @confirm="confirmCancel"
     >
       <p>
-        <span class="font-mono text-xs text-highlighted">{{ cancelTarget?.id }}</span> stops. Only providers that support cancellation accept this.
+        <span class="font-mono text-xs text-highlighted">{{ cancelTarget?.id }}</span> stops. A run that already ended keeps its status.
       </p>
     </ConsoleConfirm>
   </div>

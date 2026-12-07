@@ -3,8 +3,10 @@ import { defineWorkflow } from "vite-hub/workflow"
 import { instance, record } from "../oracle"
 
 export default defineWorkflow<{ token: string }>({
-  handler: async ({ payload }) => {
-    await record("workflow", payload.token)
-    return { instance, token: payload.token }
+  async run(event, step) {
+    return await step.do("echo", async () => {
+      await record("workflow", event.payload.token)
+      return { instance, token: event.payload.token }
+    })
   },
 })

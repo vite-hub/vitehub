@@ -2925,8 +2925,8 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
     const rootAgent = `${tmp}/vitehub-nuxt/unrelated.agent.ts`
     const viteAgent = `${tmp}/vitehub-nuxt/app/support.agent.ts`
     await mkdir(resolve(viteWorkflow, ".."), { recursive: true })
-    await writeFile(rootWorkflow, "export default defineWorkflow({ handler: async () => undefined })\n")
-    await writeFile(viteWorkflow, "export default defineWorkflow({ handler: async () => undefined })\n")
+    await writeFile(rootWorkflow, "export default defineWorkflow({ run: async () => undefined })\n")
+    await writeFile(viteWorkflow, "export default defineWorkflow({ run: async () => undefined })\n")
     await writeFile(rootAgent, "export default defineAgent({})\n")
     await writeFile(viteAgent, "export default defineAgent({})\n")
     const development = createNuxt(true)
@@ -5161,7 +5161,10 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     await viteHubNuxtModule({ env: false, host: "netlify", queue: true }, netlify.nuxt)
     const netlifyConfig: Record<string, unknown> = { imports: { imports: [] } }
     await netlify.runNitroConfigHook(netlifyConfig)
-    expect(netlifyConfig).toHaveProperty("imports.imports", [{ from: "vite-hub/source", name: "useSource", priority: -1 }])
+    expect(netlifyConfig).toHaveProperty("imports.imports", [
+      ...["defineQueue", "deferQueue", "useQueue", "sendQueue"].map(name => ({ from: "vite-hub/queue", name, priority: -1 })),
+      { from: "vite-hub/source", name: "useSource", priority: -1 },
+    ])
   })
 
   it.each([
@@ -5180,7 +5183,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     const config: { imports: { imports: { from: string, name: string }[] } } = { imports: { imports: [] } }
     await runNitroConfigHook(config)
     expect(config.imports.imports.filter(entry => entry.from === "vite-hub/workflow").map(entry => entry.name)).toEqual(
-      enabled ? ["cancelWorkflow", "deferWorkflow", "getWorkflowRun", "resumeWorkflow", "startWorkflow"] : [],
+      enabled ? ["useWorkflow"] : [],
     )
   })
 

@@ -1,6 +1,6 @@
 import { readQueueTimes } from "../duration.ts"
 import { normalizeQueueEnqueueInput } from "../enqueue.ts"
-import { queueBatchOptionsError, queueUnsupportedOptionsError } from "../errors.ts"
+import { queueBatchOptionsError, queueIdempotencyPrerequisiteError, queueUnsupportedOptionsError } from "../errors.ts"
 
 import type { ViteHubTestMode } from "@vite-hub/runtime/internal/test-mode"
 import type { LocalQueueClient, NormalizedQueueEnqueueInput, QueueEnqueueOptions, QueueDriver } from "../types.ts"
@@ -29,14 +29,14 @@ function recordQueueTestMessage(test: ViteHubTestMode, queue: string, input: Nor
 }
 
 /** A Queue client that records every job in the test's list. */
-export function createTestQueueClient(test: ViteHubTestMode, queue: string, provider: QueueDriver): LocalQueueClient {
+export function createTestQueueClient(test: ViteHubTestMode, queue: string, provider: QueueDriver, defaultDatabase = false): LocalQueueClient {
   return {
     native: undefined,
     provider: "local",
     queue,
     async send(payload, options) {
       const input = normalizeQueueEnqueueInput(payload, options)
-      const error = queueUnsupportedOptionsError(input.options, provider) ?? queueUnsupportedOptionsError(input.options, provider, ["transaction"]) ?? readQueueTimes(input.options)[0]
+      const error = queueUnsupportedOptionsError(input.options, provider) ?? queueUnsupportedOptionsError(input.options, provider, ["transaction"]) ?? readQueueTimes(input.options)[0] ?? queueIdempotencyPrerequisiteError(input.options, provider, defaultDatabase)
       if (error) return [error, undefined]
       return [undefined, recordQueueTestMessage(test, queue, input)]
     },

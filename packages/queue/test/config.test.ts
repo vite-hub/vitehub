@@ -36,7 +36,7 @@ describe("normalizeQueueOptions", () => {
     expect(normalizeQueueOptions(cloudflareOptions as never, { hosting: "cloudflare" })).toEqual({ driver: "cloudflare" })
   })
 
-  it.each(["deno-deploy", "netlify"])("does not infer Vercel for %s hosting", (hosting) => {
+  it.each(["deno-deploy"])("does not infer Vercel for %s hosting", (hosting) => {
     expect(() => normalizeQueueOptions(undefined, { hosting })).toThrow(expect.objectContaining({ code: "QUEUE_MISSING_DRIVER", why: `ViteHub cannot select a Queue driver for ${hosting} hosting.` }))
   })
 

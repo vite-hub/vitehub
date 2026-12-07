@@ -1,4 +1,6 @@
-import type { Duration, Result } from "@vite-hub/runtime"
+import type { DelayInput, Duration } from "@vite-hub/runtime/duration"
+import type { Page, PageOptions, ResolvedRetries, RetryBackoff, Retries } from "@vite-hub/runtime/grammar"
+import type { Result } from "@vite-hub/runtime"
 
 export type WorkflowDriver = "cloudflare" | "openworkflow" | "vercel"
 
@@ -10,8 +12,13 @@ export interface CloudflareWorkflowBinding<TPayload = unknown> {
 export interface CloudflareWorkflowInstance {
   id: string
   status: () => Promise<unknown>
+  /** Stops the instance at its next step boundary. */
+  pause: () => Promise<void>
+  /** Runs the instance again from the start and forgets its step results. */
+  restart: () => Promise<void>
+  resume: () => Promise<void>
   /** Sends an event that `step.waitForEvent()` of the instance waits for. */
-  sendEvent?: (event: { payload: unknown, type: string }) => Promise<void>
+  sendEvent: (event: { payload: unknown, type: string }) => Promise<void>
   /** Stops the instance. Cloudflare rejects the call when the instance has already finished. */
   terminate: () => Promise<void>
 }
@@ -101,6 +108,23 @@ export type WorkflowOptions =
 
 export type ResolvedWorkflowOptions = WorkflowDriverOptions
 
+/**
+ * The Standard Schema interface (https://standardschema.dev), copied as the spec asks libraries to do. Zod, Valibot,
+ * ArkType and others implement it.
+ */
+export interface StandardSchemaV1<Input = unknown, Output = Input> {
+  readonly "~standard": {
+    readonly version: 1
+    readonly vendor: string
+    readonly validate: (value: unknown) => StandardSchemaResult<Output> | Promise<StandardSchemaResult<Output>>
+    readonly types?: { readonly input: Input, readonly output: Output } | undefined
+  }
+}
+
+export type StandardSchemaResult<Output> =
+  | { readonly value: Output, readonly issues?: undefined }
+  | { readonly issues: ReadonlyArray<{ readonly message: string, readonly path?: ReadonlyArray<PropertyKey | { readonly key: PropertyKey }> | undefined }> }
+
 /** The failure of a failed Workflow Run. Every provider fills it, and it is safe to send as JSON. */
 export interface WorkflowRunError {
   /** Code of the thrown error, when it has one. */
@@ -110,13 +134,21 @@ export interface WorkflowRunError {
   name?: string
 }
 
+/**
+ * The status of a run on every host. `waiting`: the run sleeps or waits for an event. `paused`: `pause()` stopped it at
+ * a step boundary. `unknown`: the host does not know the run.
+ */
+export type WorkflowRunStatus = "queued" | "running" | "waiting" | "paused" | "completed" | "failed" | "cancelled" | "unknown"
+
 export interface WorkflowRun<TPayload = unknown, TResult = unknown> {
   completedAt?: Date
   createdAt?: Date
   /** Set when `status` is `failed`. */
   error?: WorkflowRunError
+  /** The driver that runs the run, as the config `driver` names it. */
+  driver: WorkflowDriver
   id: string
-  provider: WorkflowDriver
+  name?: string
   result?: TResult
   startedAt?: Date
   status: WorkflowRunStatus
@@ -125,97 +157,123 @@ export interface WorkflowRun<TPayload = unknown, TResult = unknown> {
   payload?: TPayload
 }
 
-export type WorkflowRunStatus = "queued" | "running" | "completed" | "failed" | "cancelled" | "unknown"
-
 export interface WorkflowRunStep {
   attempt: number
   completedAt?: Date
   error?: { code?: string; message: string }
   id: string
   name: string
-  /** The time a sleep step wakes. Only a `context.sleep()` step has it. */
+  /** The time a sleep step wakes. Only `step.sleep()` and `step.sleepUntil()` have it. */
   sleepUntil?: Date
   startedAt?: Date
   status: WorkflowRunStatus
 }
 
-/** How the wait between retries grows: `exponential` doubles it after each retry, `constant` keeps it. */
-export type WorkflowStepBackoff = "constant" | "exponential"
-
-/** When a step runs again after it throws. The defaults are `{ limit: 3, delay: '10 seconds', backoff: 'exponential' }`. */
-export interface WorkflowStepRetries {
-  backoff?: WorkflowStepBackoff
-  /** How long to wait before the first retry. */
-  delay?: WorkflowDuration
-  /** How many times to run the step again after the first attempt fails. `0` runs it once. */
-  limit?: number
-}
+/**
+ * A duration string such as `"30s"`, `"5m"`, `"30 seconds"`, or `"1 day"`. Every host and every option
+ * (`step.sleep()`, `timeout`, `retries.delay`, `waitForEvent()`, `start({ delay })`) reads it the same way. A number
+ * is not a duration.
+ */
+export type WorkflowDuration = Duration
 
 /**
- * The options of one step. A step file exports them as `retries` and `timeout`. `timeout` is the time limit of one
- * attempt: when it passes, the step's `signal` aborts and the attempt fails with `WORKFLOW_STEP_TIMEOUT`.
+ * How the wait between retries grows. `constant` keeps `delay`, `linear` waits `delay * retry`, `exponential` doubles
+ * it after each retry.
+ */
+export type WorkflowStepBackoff = RetryBackoff
+
+/** When a step runs again after it throws. The defaults are `{ limit: 3, delay: '10 seconds', backoff: 'exponential' }`. */
+export type WorkflowStepRetries = Retries
+
+/**
+ * The options of `step.do()`. `timeout` is the time limit of one attempt: when it passes, the `signal` of the step
+ * aborts and the attempt fails with `WORKFLOW_STEP_TIMEOUT`.
  */
 export interface WorkflowStepOptions {
   retries?: WorkflowStepRetries
   timeout?: WorkflowDuration
 }
 
-/** The second argument of a step function. */
+/** The argument of a `step.do()` callback. */
 export interface WorkflowStepContext {
-  /** Aborts when the `timeout` of the step passes. Pass it to `fetch()` and other calls that take a signal. */
+  /** The attempt number, `1` for the first run of the step. */
+  attempt: number
+  /** Aborts when the `timeout` of the step passes. Pass it to `fetch()` and other calls, so they stop with the attempt. */
   signal: AbortSignal
 }
 
-export type WorkflowStepFunction<TInput = unknown, TResult = unknown> = (input: TInput, context: WorkflowStepContext) => TResult | Promise<TResult>
+/** An event that `sendEvent()` gives to a run, as `step.waitForEvent()` returns it. */
+export interface WorkflowEvent<TPayload = unknown> {
+  payload: TPayload
+  timestamp: Date
+  type: string
+}
 
-export interface WorkflowProviderStep {
-  do?: <TResult>(
-    name: string,
-    options: WorkflowStepOptions,
-    run: () => TResult | Promise<TResult>,
-  ) => Promise<TResult>
-  /** Sleeps for a number of milliseconds. ViteHub names each sleep by call order. */
-  sleep?: (name: string, milliseconds: number) => Promise<void>
-  /** Sleeps until a date. Without it, ViteHub sleeps for the time that is left until the date. */
-  sleepUntil?: (name: string, date: Date) => Promise<void>
-  /**
-   * Waits durably until `resumeWorkflow(token, value)` sends the signal, and returns the value. ViteHub names each
-   * wait by call order (`signal-1`, `signal-2`).
-   */
-  waitForSignal?: (name: string, token: string) => Promise<unknown>
+export interface WorkflowWaitForEventOptions {
+  /** Waits only for events of this type. Without it, the type is the step name, so `waitForEvent('approval')` waits for `sendEvent(id, { type: 'approval' })`. */
+  type?: string
+  /** How long to wait. When it passes, `waitForEvent()` returns `null`. Without it, the run waits until an event comes. */
+  timeout?: WorkflowDuration
 }
 
 /**
- * A signal of one run, from `context.createSignal()`. Give `token` to the code that will resume the run, such as the
- * webhook URL of an outside service. `wait()` returns the value of `resumeWorkflow(token, value)`.
+ * The second argument of `run(event, step)`. Each method takes a name that is unique in the run: a host stores the
+ * result under that name and returns it on replay without running the work again. A name used twice gets a suffix
+ * by call order, so a loop can call `step.do("send", ...)` many times.
  */
-export interface WorkflowSignal<TValue = unknown> {
+export interface WorkflowStep {
   /**
-   * The token of this signal. It is the same on each replay of the run. It is not a secret: check the caller, such as
-   * a webhook signature, before you pass a token from a request to `resumeWorkflow()`.
+   * Runs `run` once and stores its result. The result is JSON on every host: a `Date` comes back as its ISO string, and
+   * `undefined` in an object goes away.
    */
-  readonly token: string
-  /** Waits until `resumeWorkflow(token, value)` sends the signal, and returns the value. */
-  wait: () => Promise<TValue>
+  do: {
+    <T>(name: string, run: (context: WorkflowStepContext) => T | Promise<T>): Promise<WorkflowJson<Awaited<T>>>
+    <T>(name: string, options: WorkflowStepOptions, run: (context: WorkflowStepContext) => T | Promise<T>): Promise<WorkflowJson<Awaited<T>>>
+  }
+  /** Sleeps for a duration such as `'1 day'`. Durable hosts free the worker while the run sleeps. */
+  sleep: (name: string, duration: WorkflowDuration) => Promise<void>
+  /** Sleeps until a date. A date in the past returns at once. */
+  sleepUntil: (name: string, date: Date) => Promise<void>
+  /**
+   * Waits for `sendEvent(id, { type, payload })`. Returns `null` when `timeout` passes first. An event sent before the
+   * wait is kept for it.
+   */
+  // doctor-disable-next-line typescript/evidence/no-caller-chosen-result-type -- The payload comes from a sendEvent() call in another request, so no input at this call site can type it.
+  waitForEvent: <TPayload = unknown>(name: string, options?: WorkflowWaitForEventOptions) => Promise<WorkflowEvent<TPayload> | null>
 }
 
-export type WorkflowDurationUnit = "second" | "minute" | "hour" | "day" | "week" | "month" | "year"
+/** The first argument of `run(event, step)`: the run that executes. */
+export interface WorkflowRunEvent<TPayload = unknown> {
+  /** The run ID. */
+  id: string
+  /** The Workflow name, its file path in `server/workflows/`. */
+  name: string
+  /** The payload of `start()`, after `schema` checked and changed it. */
+  payload: TPayload
+  /** When the run was created. */
+  timestamp: Date
+}
 
-/**
- * A sleep duration: milliseconds, or a string such as `'30 seconds'` or `'1 day'`. Cloudflare and OpenWorkflow read
- * this form the same way. A month is 30 days and a year is 365.25 days.
- */
-export type WorkflowDuration = number | `${number} ${WorkflowDurationUnit}` | `${number} ${WorkflowDurationUnit}s`
-
-/**
- * The step files of each folder Workflow, by Workflow name and step name. ViteHub writes it to
- * `.vitehub/workflow.d.ts` from the numbered files in `server/workflows/<name>/`.
- */
-export interface WorkflowStepRegistry {}
+/** A Workflow Definition: `defineWorkflow({ schema, concurrency, run })`. Its file path is its name. */
+export interface WorkflowDefinition<TPayload = unknown, TResult = unknown> {
+  /**
+   * The most runs of this Workflow that run at the same time, on all servers. A run that starts while the limit is
+   * full waits until a run ends. Vercel cannot keep the count: a Vercel build fails with
+   * `WORKFLOW_CONCURRENCY_VERCEL_UNSUPPORTED`.
+   */
+  concurrency?: number
+  /** @internal Identifies provider-generated Agent invocation recovery definitions. */
+  internalAgentInvocationRecovery?: true
+  /** @internal Identifies the Agent Workflow that the Agent package creates for an Agent turn. */
+  internalAgentWorkflow?: true
+  run(event: WorkflowRunEvent<TPayload>, step: WorkflowStep): TResult | Promise<TResult>
+  /** A Standard Schema that checks the payload when a run starts. `start()` returns `WORKFLOW_PAYLOAD_INVALID` when it fails. */
+  schema?: StandardSchemaV1<unknown, TPayload>
+}
 
 /**
  * The Workflow Definitions of the app, by name. ViteHub writes it to `.vitehub/workflow.d.ts` from the files in
- * `server/workflows/`, so `startWorkflow()` checks the name and the payload.
+ * `server/workflows/`, so `useWorkflow()` checks the name and the payload.
  */
 export interface WorkflowRegistry {}
 
@@ -227,62 +285,56 @@ export type WorkflowName = [keyof WorkflowRegistry] extends [never] ? string : E
 
 export type WorkflowRunName = WorkflowName | Extract<keyof AgentWorkflowRegistry, string>
 
-/** The payload type of the Workflow `TName`, from the `payload` that its handler reads. */
-export type WorkflowPayload<TName extends string> = TName extends keyof WorkflowRegistry
-  ? WorkflowRegistry[TName] extends { handler: (context: infer TContext) => unknown }
-    ? TContext extends { payload: infer TPayload } ? TPayload : unknown
+type RegistryEntry<TName extends string> = TName extends keyof WorkflowRegistry ? WorkflowRegistry[TName] : undefined
+
+/** The payload type that `start()` takes: the schema input, or the payload type of `run`. */
+export type WorkflowPayload<TName extends string> = RegistryEntry<TName> extends { schema: StandardSchemaV1<infer TInput, unknown> }
+  ? TInput
+  : RegistryEntry<TName> extends { run: (event: infer TEvent, ...rest: never[]) => unknown }
+    ? TEvent extends { payload: infer TPayload } ? TPayload : unknown
     : unknown
+
+type WorkflowRunValue<T> = WorkflowJson<T, Date | string | null>
+
+/**
+ * The JSON form of `T`, as a host stores it: a `Date` becomes `TDate` (its ISO string), `undefined` in an array becomes
+ * `null`, and a value with functions becomes `unknown`.
+ */
+export type WorkflowJson<T, TDate = string> = T extends string | number | boolean | null | undefined | void ? T
+  : T extends Date ? TDate
+  : T extends readonly unknown[] ? { [K in keyof T]: WorkflowJson<T[K], TDate> | (undefined extends T[K] ? null : never) }
+  : T extends object ? WorkflowJsonObject<T, TDate>
   : unknown
 
-type WorkflowRunValue<T> = T extends string | number | boolean | null | undefined | void ? T
-  : T extends Date ? Date | string | null
-  : T extends readonly unknown[] ? { [K in keyof T]: WorkflowRunValue<T[K]> | (undefined extends T[K] ? null : never) }
-  : T extends object ? WorkflowRunObject<T>
-  : unknown
-
-type WorkflowRunObject<T extends object> = [keyof T] extends [never] ? unknown
+type WorkflowJsonObject<T extends object, TDate> = [keyof T] extends [never] ? unknown
   : { [K in keyof T]-?: Extract<T[K], (...args: never[]) => unknown> }[keyof T] extends never
-    ? { [K in keyof T as K extends string | number ? K : never]: WorkflowRunValue<T[K]> }
+    ? { [K in keyof T as K extends string | number ? K : never]: WorkflowJson<T[K], TDate> }
     : unknown
 
 type WorkflowRunResultValue<T> = T extends Response ? Response : WorkflowRunValue<T>
 
-/** The stored `result` type of a run of the Workflow `TName`, inferred from its handler. */
-export type WorkflowResult<TName extends string> = TName extends keyof WorkflowRegistry
-  ? WorkflowRegistry[TName] extends { handler: (context: never) => infer TResult } ? WorkflowRunResultValue<Awaited<TResult>> : unknown
+/** The stored `result` type of a run of the Workflow `TName`, inferred from its `run` function. */
+export type WorkflowResult<TName extends string> = RegistryEntry<TName> extends { run: (...args: never[]) => infer TResult }
+  ? WorkflowRunResultValue<Awaited<TResult>>
   : unknown
 
-export type NamedWorkflowRun<TName extends string> = WorkflowRun<WorkflowRunValue<WorkflowPayload<TName>>, WorkflowResult<TName>>
+/** A run as `get()` returns it, with the stored payload and result types of the Workflow. */
+export type WorkflowHandleRun<TPayload, TResult> = WorkflowRun<WorkflowRunValue<TPayload>, WorkflowRunResultValue<TResult>>
 
-type WorkflowHandleRun<TPayload, TResult> = WorkflowRun<WorkflowRunValue<TPayload>, WorkflowRunResultValue<TResult>>
-
-/** A step runs one input through its step file, inside a durable provider step. */
-export type WorkflowStep<TStep> = TStep extends (...args: infer TArguments) => infer TResult
-  ? (...input: TArguments extends [] ? [] : TArguments extends [unknown, ...unknown[]] ? [input: TArguments[0]] : [input?: TArguments[0]]) => Promise<Awaited<TResult>>
-  : never
-
-type StepsInFolder<TFolder> = TFolder extends unknown ? keyof TFolder : never
-type StepInFolder<TFolder, TStep> = TFolder extends unknown ? TStep extends keyof TFolder ? WorkflowStep<TFolder[TStep]> : never : never
-type WorkflowStepFolders = WorkflowStepRegistry[keyof WorkflowStepRegistry]
-
-/**
- * The step functions of the folder Workflows. A definition does not name its Workflow, so `steps` has the steps of
- * every folder Workflow: a step name that no folder has is a type error. A shared step name accepts only inputs
- * valid for all its implementations and returns any of their results. At runtime, a Workflow gets only its own steps.
- */
-export type WorkflowSteps = {
-  readonly [TStep in StepsInFolder<WorkflowStepFolders>]: StepInFolder<WorkflowStepFolders, TStep>
-}
-
-/** Run data that a provider gives to ViteHub before ViteHub adds the step runner. */
+/** @internal Run data that a provider gives to ViteHub before ViteHub adds the step runner. */
 export interface WorkflowProviderContext<TPayload = unknown> {
   id?: string
   name: string
   payload: TPayload
-  provider: WorkflowDriver
+  driver: WorkflowDriver
   /** @internal The shared store of a Workflow that sets `concurrency`. The Cloudflare and OpenWorkflow runners pass it. */
   slots?: WorkflowConcurrencySlots
+  /** Aborts when the run is cancelled. ViteHub passes it on to the `signal` of each step. */
+  signal?: AbortSignal
+  /** The durable primitives of the host. Without it, ViteHub runs the steps in memory. */
   step?: WorkflowProviderStep
+  /** When the run was created. Defaults to the time the run starts executing. */
+  timestamp?: Date
 }
 
 /**
@@ -307,114 +359,133 @@ export interface WorkflowConcurrencySlots {
   lease?: number
 }
 
-/** The one object that a Workflow handler receives: the `payload` of the run, the run data, `sleep`, and `steps`. */
-export interface WorkflowExecutionContext<TPayload = unknown> extends Omit<WorkflowProviderContext<TPayload>, "step"> {
-  /**
-   * Makes a signal that the run can wait for. `resumeWorkflow(signal.token, value)` ends the wait of
-   * `signal.wait()`. Only a folder Workflow's `index.ts` can wait: in a single-file Workflow, `wait()` throws
-   * `WORKFLOW_ROOT_STEP_SIGNAL`. The wait is durable on Cloudflare and OpenWorkflow. Inline runs (`vite dev`) wait in
-   * memory. Vercel does not support signals yet: `createSignal()` throws `WORKFLOW_SIGNAL_VERCEL_UNSUPPORTED`.
-   */
-  // doctor-disable-next-line typescript/evidence/no-caller-chosen-result-type -- The value comes from a resumeWorkflow() call in another request, so no input at this call site can type it.
-  createSignal: <TValue = unknown>() => WorkflowSignal<TValue>
-  /** The provider step runner. Use `context.sleep()` to sleep and `context.createSignal()` to wait for a signal. */
-  step?: Omit<WorkflowProviderStep, "sleep" | "sleepUntil" | "waitForSignal">
-  /**
-   * Sleeps for a duration such as `'1 day'` or a number of milliseconds, or until a `Date`. Only a folder Workflow's
-   * `index.ts` can sleep. In a single-file Workflow it throws `WORKFLOW_ROOT_STEP_SLEEP`. The sleep is durable on
-   * Cloudflare and OpenWorkflow. Inline runs (`vite dev` and Vercel handlers) wait with a timer, which is not durable.
-   */
-  sleep: (until: WorkflowDuration | Date) => Promise<void>
-  /** Step functions from the numbered files in the Workflow folder. Empty when the Workflow has no step files. */
-  steps: WorkflowSteps
-}
-
-export type WorkflowHandler<TPayload = unknown, TResult = unknown> = (
-  context: WorkflowExecutionContext<TPayload>,
-) => TResult | Promise<TResult>
-
-export type WorkflowRunIdValue =
-  | boolean
-  | null
-  | number
-  | string
-  | undefined
-  | { readonly [key: string]: WorkflowRunIdValue }
-  | readonly WorkflowRunIdValue[]
-
-export interface WorkflowCreateOptions<TPayload = unknown, TResult = unknown> {
-  handler?: WorkflowHandler<TPayload, TResult>
-  id?: (context: { name: string, payload?: TPayload }) => Promise<WorkflowRunIdValue> | WorkflowRunIdValue
-  /** @internal Identifies the Agent Workflow handler that the Agent package creates for an Agent turn. */
-  internalAgentWorkflow?: true
-  name?: string
-  rootStep?: boolean
-}
-
-/** Options of `defineWorkflow()`, next to `handler`. */
-export interface WorkflowDefinitionOptions<TPayload = unknown, TResult = unknown> {
-  /**
-   * The most runs of this Workflow that run their handler at the same time, on all servers. A run that starts while the
-   * limit is full waits until a run ends. Cloudflare and OpenWorkflow keep the count in their store. Vercel cannot
-   * keep it, so a Vercel build fails with `WORKFLOW_CONCURRENCY_VERCEL_UNSUPPORTED`.
-   */
-  concurrency?: number
-  /** Vercel native entry. Vercel calls it with the provider context only, so it gets no step runner. */
-  native?: (context: WorkflowProviderContext<TPayload>) => TResult | Promise<TResult>
-  rootStep?: boolean
-}
-
-/** A Workflow Definition: `defineWorkflow({ handler, ...options })`. Its file path is its name. */
-export interface WorkflowDefinition<TPayload = unknown, TResult = unknown> extends WorkflowDefinitionOptions<TPayload, TResult> {
-  /** @internal Identifies provider-generated Agent invocation recovery definitions. */
-  internalAgentInvocationRecovery?: true
-  /** @internal Identifies the inline Agent Workflow handler that the Agent package creates for an Agent turn. */
-  internalAgentWorkflow?: true
-  handler: WorkflowHandler<TPayload, TResult>
-}
-
-/** Omission is valid only when the handler accepts undefined. */
-export type WorkflowStartArguments<TPayload> = undefined extends TPayload
-  ? [payload?: TPayload, options?: WorkflowStartOptions]
-  : [payload: TPayload, options?: WorkflowStartOptions]
-
 /**
- * Codes that `startWorkflow()`, `getWorkflowRun()`, `cancelWorkflow()`, `resumeWorkflow()`, and the methods of a
- * WorkflowHandle return in the `[error, data]` tuple. Config errors throw instead.
+ * The durable primitives of one host. ViteHub maps `step.do`, `step.sleep`, `step.sleepUntil` and `step.waitForEvent`
+ * onto them, after it adds the call-count suffix to each name. Each method must store its result under `name` and
+ * return it on replay without running the work again. See `runtime/driver.ts`.
  */
-export type WorkflowResultErrorCode =
-  | "RUNTIME_DURATION_INVALID"
-  | "WORKFLOW_CLOUDFLARE_RUN_ID_INVALID"
-  | "WORKFLOW_OPERATION_UNSUPPORTED"
-  | "WORKFLOW_PROVIDER_OPERATION_FAILED"
-  | "WORKFLOW_R0014"
-  | "WORKFLOW_RUN_ID_UNSUPPORTED"
-  | "WORKFLOW_SIGNAL_NOT_WAITING"
-  | "WORKFLOW_SIGNAL_TOKEN_INVALID"
-  | "WORKFLOW_START_DELAY_INVALID"
+export interface WorkflowProviderStep {
+  /**
+   * Runs `run` and stores its result. `run` is one attempt: it already applies `options.timeout`. The host retries it
+   * as `options.retries` says, natively or with `runWithWorkflowRetries()`, and passes the attempt number from 1. It
+   * must not retry an error that `isNonRetryableError()` accepts.
+   */
+  do: <TResult>(name: string, options: ResolvedWorkflowStepOptions, run: (attempt: number) => Promise<TResult>) => Promise<TResult>
+  sleep: (name: string, milliseconds: number) => Promise<void>
+  /** Sleeps until a date. Without it, ViteHub sleeps for the time that is left until the date. */
+  sleepUntil?: (name: string, date: Date) => Promise<void>
+  /** Waits for an event of `type`. ViteHub passes the `type` option, or the step name when the caller sets none. Resolves `null` after `timeout` milliseconds. */
+  waitForEvent?: (name: string, options: { timeout?: number, type?: string }) => Promise<WorkflowEvent | null>
+}
 
-/** `cancel()`, `getRun()`, and `start()` return `[error, data]`, as `cancelWorkflow()`, `getWorkflowRun()`, and `startWorkflow()` do. */
-export interface WorkflowHandle<TPayload = unknown, TResult = unknown> {
-  cancel: (id: string) => Promise<Result<WorkflowHandleRun<TPayload, TResult>, WorkflowResultErrorCode>>
-  /** Starts a run after the response, through `waitUntil`. A failure goes to the log. */
-  defer: (...args: WorkflowStartArguments<TPayload>) => void
-  getRun: (id: string) => Promise<Result<WorkflowHandleRun<TPayload, TResult>, WorkflowResultErrorCode>>
-  name: string
-  start: (...args: WorkflowStartArguments<TPayload>) => Promise<Result<WorkflowHandleRun<TPayload, TResult>, WorkflowResultErrorCode>>
+/** The options of a step with the default retries filled in. */
+export interface ResolvedWorkflowStepOptions {
+  retries: ResolvedRetries
+  timeout?: WorkflowDuration
 }
 
 /** A duration such as `"30m"` or `"3 days"`, or a `Date` that the run must not start before. */
-export type WorkflowStartDelay = Duration | Date
+export type WorkflowStartDelay = DelayInput
 
 export interface WorkflowStartOptions {
   /** Starts the run later. A `Date` in the past starts it now. */
   delay?: WorkflowStartDelay
+  /** The run ID. A second `start()` with the same ID returns the first run. */
   id?: string
 }
 
-export interface WorkflowSignalResult {
-  id: string
-  provider: WorkflowDriver
+/** Omission is valid only when the payload accepts `undefined`. */
+export type WorkflowStartArguments<TPayload> = undefined extends TPayload
+  ? [payload?: TPayload, options?: WorkflowStartOptions]
+  : [payload: TPayload, options?: WorkflowStartOptions]
+
+/** One item of `startBatch()`. */
+export interface WorkflowBatchItem<TPayload = unknown> extends WorkflowStartOptions {
+  payload: TPayload
+}
+
+/** The result of `startBatch()`. An item that fails is in `errors` with its index. The other items start. */
+export interface WorkflowBatchResult<TRun = WorkflowRun> {
+  created: TRun[]
+  errors: Array<{ code: WorkflowResultErrorCode, index: number, message: string }>
+}
+
+/**
+ * What the host of a Workflow can do. A method that the host cannot run returns `WORKFLOW_OPERATION_UNSUPPORTED`, and
+ * `inspectCapabilities()` from `@vite-hub/runtime/capabilities` gives the reason of each `false` flag.
+ */
+export type WorkflowCapabilities = Readonly<{
+  /** The backoff kinds of `retries.backoff` that the host runs. */
+  backoffs: readonly WorkflowStepBackoff[]
+  cancel: boolean
+  /** The host keeps the `concurrency` limit. */
+  concurrency: boolean
+  /** `start({ id })` sets the run ID. */
+  customId: boolean
+  /** `start({ delay })` starts the run later. */
+  delay: boolean
+  /** The host keeps runs after a restart of the process. `false` for inline runs. */
+  durable: boolean
+  /** `list()` reads the runs of the Workflow. */
+  list: boolean
+  pause: boolean
+  restart: boolean
+  resume: boolean
+  /** The host keeps `retries.maxDelay`, the longest wait between two attempts. */
+  retryMaxDelay: boolean
+  sendEvent: boolean
+  startBatch: boolean
+}>
+
+/** Codes that the methods of `useWorkflow()` return in the `[error, data]` tuple. Config errors throw instead. */
+export type WorkflowResultErrorCode =
+  | "RUNTIME_DELAY_INVALID"
+  | "RUNTIME_DURATION_INVALID"
+  | "WORKFLOW_EVENT_INVALID"
+  | "WORKFLOW_EVENT_NOT_WAITING"
+  | "WORKFLOW_LIST_OPTIONS_INVALID"
+  | "WORKFLOW_OPERATION_UNSUPPORTED"
+  | "WORKFLOW_PAYLOAD_INVALID"
+  | "WORKFLOW_PROVIDER_OPERATION_FAILED"
+  | "WORKFLOW_RUN_ID_INVALID"
+  | "WORKFLOW_RUN_NOT_FOUND"
+
+type WorkflowCallResult<T> = Promise<Result<T, WorkflowResultErrorCode>>
+
+/** The options of `list()`. */
+export interface WorkflowListOptions extends PageOptions {
+  /** Only the runs with this status, as `get()` reports it. */
+  status?: Exclude<WorkflowRunStatus, "unknown">
+}
+
+/** One run in a page of `list()`. `get(id)` reads its payload, result, error and steps. */
+export type WorkflowRunSummary = Pick<WorkflowRun, "completedAt" | "createdAt" | "driver" | "id" | "name" | "startedAt" | "status">
+
+/** One page of `list()`, newest run first. `cursor` reads older runs. It is `null` on the last page. */
+export type WorkflowRunList = Page<WorkflowRunSummary>
+
+/** The client of one Workflow, from `useWorkflow(name)`. Each method returns `[error, data]`. */
+export interface WorkflowClient<TPayload = unknown, TResult = unknown> {
+  /** What the host of this Workflow can do. */
+  readonly capabilities: WorkflowCapabilities
+  /** Stops a run. A run that already ended is returned as it is. */
+  cancel: (id: string) => WorkflowCallResult<WorkflowHandleRun<TPayload, TResult>>
+  /** Starts a run after the response, through `waitUntil`. A failure goes to the log. */
+  defer: (...args: WorkflowStartArguments<TPayload>) => void
+  /** Reads a run. A run that the host does not know has `status: "unknown"`. */
+  get: (id: string) => WorkflowCallResult<WorkflowHandleRun<TPayload, TResult>>
+  /** Reads the runs of this Workflow, newest first, one page at a time. */
+  list: (options?: WorkflowListOptions) => WorkflowCallResult<WorkflowRunList>
+  readonly name: string
+  /** Stops a run at the next step boundary. `resume()` continues it. */
+  pause: (id: string) => WorkflowCallResult<WorkflowHandleRun<TPayload, TResult>>
+  /** Runs the Workflow again from the start, with the same ID and payload. */
+  restart: (id: string) => WorkflowCallResult<WorkflowHandleRun<TPayload, TResult>>
+  resume: (id: string) => WorkflowCallResult<WorkflowHandleRun<TPayload, TResult>>
+  /** Sends an event that `step.waitForEvent()` of the run receives. */
+  sendEvent: (id: string, event: { payload?: unknown, type: string }) => WorkflowCallResult<{ id: string }>
+  start: (...args: WorkflowStartArguments<TPayload>) => WorkflowCallResult<WorkflowHandleRun<TPayload, TResult>>
+  startBatch: (items: Array<WorkflowBatchItem<TPayload>>) => WorkflowCallResult<WorkflowBatchResult<WorkflowHandleRun<TPayload, TResult>>>
 }
 
 /**
@@ -423,7 +494,7 @@ export interface WorkflowSignalResult {
  * payload type fits without a cast.
  */
 export interface WorkflowDefinitionRegistry {
-  [name: string]: (() => Promise<{ default?: WorkflowDefinition<never, unknown>, [exportName: string]: unknown } | WorkflowDefinition<never, unknown>>) & {
+  [name: string]: (() => Promise<{ default?: WorkflowDefinition, [exportName: string]: unknown } | WorkflowDefinition>) & {
     /** @internal Identifies provider-generated Agent invocation recovery definitions without evaluating their modules. */
     internalAgentInvocationRecovery?: true
   }
@@ -431,9 +502,9 @@ export interface WorkflowDefinitionRegistry {
 
 export interface DiscoveredWorkflowDefinition {
   agentIdentity?: string
+  /** The absolute path of the file that default-exports the definition. It is not the `run` function. */
   handler: string
   name: string
   source?: "agent-workflow" | "agent-workflow-recovery" | "inline" | "server-workflows" | "vite-suffix"
   sourceRootDir?: string
-  steps?: string[]
 }

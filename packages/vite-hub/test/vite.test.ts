@@ -454,6 +454,11 @@ describe("vitehub", () => {
     expect(pluginNames(vitehub())).toContain("vite-hub/deployment-host")
   })
 
+  it("loads the Sandbox plugin only when the sandbox option is set, as a plugin that Nuxt keeps", () => {
+    expect(pluginNames(vitehub({ host: "node" }))).not.toContain("@vite-hub/sandbox/vite")
+    expect(pluginNames(vitehub({ host: "node", sandbox: { driver: "vercel" } }))).toContain("@vite-hub/sandbox/vite")
+  })
+
   it("passes the Queue options of the app with the host's driver to the deployment config", async () => {
     const config = await applyDeploymentConfig({ name: "jobs-app", host: "cloudflare", queue: { cache: true } })
     expect(getResolvedFeatureOptions(config, "queue")).toEqual({ cache: true, namePrefix: "jobs-app-", driver: "cloudflare" })
@@ -580,8 +585,7 @@ describe("vitehub", () => {
       await writeFile(join(root, "server/content.ts"), [
         "import { defineContent } from 'vite-hub/content'",
         "import { documents } from 'vite-hub/content/collections'",
-        "import cms from 'vite-hub/cms'",
-        "export const content = defineContent({ extends: cms, collections: { posts: documents({ path: 'posts/*.md', fields: {} }) } })",
+        "export const content = defineContent({ collections: { posts: documents({ path: 'posts/*.md', fields: {} }) } })",
         "export default content",
       ].join("\n"))
       const plugin = dependencyPluginByName(vitehub({ blob: true, database: true, host: "node", workspace: true }), "vite-hub/console")
@@ -785,6 +789,7 @@ describe("vitehub", () => {
       workflow: true,
       workspace: true,
     }))).toEqual([
+      "vite-hub/nitro-host",
       "vite-hub/nuxt-layers",
       "vite-hub/doctor",
       "vite-hub/hints",
@@ -912,7 +917,7 @@ describe("vitehub", () => {
       runtimeEnvImport: expect.stringMatching(/[\\/]env[\\/]dist[\\/]internal[\\/]server\.js$/),
       workflowDriver: undefined,
     })
-    expect(integrationMocks.hubChannels).toHaveBeenLastCalledWith(undefined, { databaseImport: "vite-hub/database" })
+    expect(integrationMocks.hubChannels).toHaveBeenLastCalledWith(undefined, { databaseImport: "vite-hub/database", queueImport: "vite-hub/queue", serverImport: "vite-hub/channels/server" })
     expect(integrationMocks.hubKV).toHaveBeenCalledWith(undefined, { databaseImport: "@vite-hub/database/runtime/registry", hosting: "cloudflare-module" })
     expect(integrationMocks.hubKV).toHaveBeenLastCalledWith(undefined, { databaseImport: "@vite-hub/database/runtime/registry", hosting: "node-server" })
     expect(integrationMocks.hubSandboxTask).toHaveBeenLastCalledWith({

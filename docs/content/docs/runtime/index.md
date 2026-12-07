@@ -82,6 +82,10 @@ Inspect Trace Event, policy, approval, stream, and usage records.
 Return `[error, data]` tuples and define a catalog of error codes.
 :::
 
+:::card{title="Grammar" icon="i-lucide-spell-check" to="/docs/runtime/grammar"}
+Write durations, delays, pages, retries, and capabilities the same way in every primitive.
+:::
+
 :::card{title="Server API" icon="i-lucide-square-function" to="/docs/runtime/server-api"}
 Use host bindings, Capabilities, policy, traces, leases, and shutdown.
 :::
