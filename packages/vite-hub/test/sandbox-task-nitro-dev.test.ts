@@ -13,7 +13,7 @@ it.skipIf(process.platform === "win32")("rejects local Sandbox Tasks during Nitr
     await mkdir(join(root, "src"))
     await writeFile(join(root, "src/hello.sandbox-task.ts"), `
       import { defineSandboxTask } from "@vite-hub/sandbox/task"
-      export default defineSandboxTask({ handler: async () => "hello" })
+      export default defineSandboxTask({ run: async () => "hello" })
     `)
     const start = async () => {
       const server = await createServer({

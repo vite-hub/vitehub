@@ -1,5 +1,5 @@
 import { forgeArchive, repoRef, useForge } from "vite-hub/forge"
-import { checkSandboxTask, runSandboxTask } from "vite-hub/sandbox/task"
+import { useSandboxTask } from "vite-hub/sandbox/task"
 import type { WorkflowStepContext } from "vite-hub/workflow"
 
 import type { SandboxResult } from "#shared/jobs"
@@ -10,7 +10,8 @@ export default async function checks(input: { runId: string, cloneUrl: string, r
   const run = await readRun(input.runId)
   await setStep(run, "checks", { status: "running" })
 
-  const [unavailable] = await checkSandboxTask("review", { signal })
+  const review = useSandboxTask("review")
+  const [unavailable] = await review.check({ signal })
   if (unavailable) {
     const sandbox: SandboxResult = { status: "not-configured", code: unavailable.code, message: unavailable.message }
     await saveRun(run, { sandbox })
@@ -45,12 +46,11 @@ export default async function checks(input: { runId: string, cloneUrl: string, r
     source = { archive: new Uint8Array(await new Blob(chunks).arrayBuffer()), commit: sha }
   }
 
-  const [error, result] = await runSandboxTask("review", source, { signal })
+  const [error, result] = await review.run(source, { signal })
   if (error) {
-    const message = error.cause instanceof Error ? error.cause.message : error.message
-    await saveRun(run, { sandbox: { status: "failed", code: typeof error.data?.code === "string" ? error.data.code : error.code, message } })
-    await log(run, "checks", `Sandbox failed: ${message}`)
-    await setStep(run, "checks", { status: "failed", detail: message })
+    await saveRun(run, { sandbox: { status: "failed", code: error.code, message: error.message } })
+    await log(run, "checks", `Sandbox failed: ${error.message}`)
+    await setStep(run, "checks", { status: "failed", detail: error.message })
     return { runId: run.id }
   }
 

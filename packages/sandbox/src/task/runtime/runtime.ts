@@ -6,7 +6,7 @@ import { combineSandboxTaskErrors, readSandboxTaskErrorMetadata, toSandboxTaskEr
 import { createTaskSandbox, type SandboxTaskExecutionProvider, type TaskSandbox } from './task-sandbox'
 import type { ResolvedTaskSandbox } from './provider-loader'
 import {
-  assertSandboxTaskDefinitionOptions,
+  resolveSandboxTaskDefinitionOptions,
   createCloudflareExecutionSandboxId,
   DEFAULT_SANDBOX_TASK_TIMEOUT_MS,
   detectSandbox,
@@ -15,17 +15,21 @@ import {
   resolveTaskSandbox,
   withSandboxTaskProvider,
 } from './provider-resolution'
-import { runFailed } from './result'
+import { toSandboxTaskResultError } from './result'
 import { getSandboxTaskRuntimeConfig, getSandboxTaskRuntimeLocalProvider, getSandboxTaskRuntimeRegistry, type SandboxTaskRegistryEntry, type SandboxTaskRuntimeRegistry } from './state'
 
 import type {
-  AgentSandboxTaskConfig,
+  SandboxTaskConfig,
+  ResolvedSandboxTaskOptions,
+  SandboxTaskError,
   SandboxTaskExecutionOptions,
   SandboxTaskRunArguments,
   SandboxTaskRunResult,
 } from '../module-types'
 import { getSandboxTaskFeatureDriver } from '../module-types'
-import type { ExecutionAuthority } from '@vite-hub/runtime'
+import { toResultError, type ExecutionAuthority } from '@vite-hub/runtime'
+import { runtimeErrorDiagnostics } from '@vite-hub/runtime/internal/error-diagnostics'
+import type { SandboxCapabilities } from '../../capabilities.ts'
 import { sandboxTaskErrorDiagnostics } from "../error-diagnostics.ts"
 import type { SandboxTaskDefinitionName, SandboxTaskPayload, SandboxTaskRegistryDefinition, SandboxTaskResult } from './registry-types'
 
@@ -105,18 +109,13 @@ function canRerunCloudflareTask(error: unknown, commandMayHaveRun: boolean) {
   return canRetryCloudflareRequest(failure, true)
 }
 
-export interface SandboxTaskRunner {
+interface SandboxTaskRunner {
+  readonly capabilities: SandboxCapabilities
   check: (options?: { signal?: AbortSignal }) => Promise<void>
   readonly executionAuthority: ExecutionAuthority
   name: string
   provider: SandboxTaskExecutionProvider
-  run: <TPayload = unknown, TResult = unknown>(
-    ...args: SandboxTaskRunArguments<TPayload>
-  ) => Promise<TResult>
-}
-
-type ResolvedSandboxTaskRunner<TPayload, TResult> = Omit<SandboxTaskRunner, 'run'> & {
-  run: (...args: SandboxTaskRunArguments<TPayload>) => Promise<TResult>
+  run: (payload?: unknown, options?: SandboxTaskExecutionOptions) => Promise<unknown>
 }
 
 async function loadSandboxTaskDefinition(name: string): Promise<SandboxTaskRegistryEntry | undefined> {
@@ -140,11 +139,12 @@ function hasValidSandboxTaskBundle(definition: SandboxTaskRegistryEntry) {
         && Object.hasOwn(definition.bundle.project.files, definition.bundle.entry)))
 }
 
+type ResolvedSandboxTaskEntry = Omit<SandboxTaskRegistryEntry, 'options'> & { options: ResolvedSandboxTaskOptions }
+
 async function resolveSandboxTaskProvider(
-  sandboxTaskConfig: false | AgentSandboxTaskConfig | undefined,
-  definition: SandboxTaskRegistryEntry,
+  sandboxTaskConfig: false | SandboxTaskConfig | undefined,
+  definition: ResolvedSandboxTaskEntry,
 ): Promise<ResolvedTaskSandbox> {
-  assertSandboxTaskDefinitionOptions(definition.options ?? {})
   const local = getSandboxTaskRuntimeLocalProvider()
   if (local && !(sandboxTaskConfig && sandboxTaskConfig.remote))
     return await local(sandboxTaskConfig)
@@ -154,19 +154,20 @@ async function resolveSandboxTaskProvider(
   return await resolveTaskSandbox(
     provider,
     withSandboxTaskProvider(provider, config),
-    definition.options ?? {},
+    definition.options,
   )
 }
 
 async function createSandboxTaskRunner(
   name: string,
-  definition: SandboxTaskRegistryEntry,
+  definition: ResolvedSandboxTaskEntry,
   provider: ResolvedTaskSandbox,
 ): Promise<SandboxTaskRunner> {
   const packageManager = definition.bundle.project?.install.command
   const sandbox = await provider.resolveSandbox(['node', ...(packageManager ? [packageManager] : [])])
 
   return {
+    capabilities: provider.capabilities,
     async check(options = {}) {
       options.signal?.throwIfAborted()
       await provider.check?.(options.signal)
@@ -174,7 +175,7 @@ async function createSandboxTaskRunner(
     executionAuthority: sandbox.plan.executionAuthority,
     name,
     provider: provider.provider,
-    async run<TPayload = unknown, TResult = unknown>(payload?: TPayload, options: SandboxTaskExecutionOptions = {}): Promise<TResult> {
+    async run(payload?: unknown, options: SandboxTaskExecutionOptions = {}): Promise<unknown> {
       const namedSandboxId = options.sandboxId || provider.sandboxId
       const cloudflareSandboxId = provider.provider === 'cloudflare'
         ? createCloudflareExecutionSandboxId(name, namedSandboxId)
@@ -205,11 +206,9 @@ async function createSandboxTaskRunner(
               },
               onOutput: options.onOutput,
             }
-            const result = options.signal
-              ? await executeSandboxTaskDefinition<TPayload>(taskSandbox, name, definition.options, definition.bundle, payload, options.context, lifecycle, options.signal)
-              : await executeSandboxTaskDefinition<TPayload>(taskSandbox, name, definition.options, definition.bundle, payload, options.context, lifecycle)
-            // SAFETY: The generated registry binds this runtime Definition to its public result contract.
-            return result as TResult
+            return options.signal
+              ? await executeSandboxTaskDefinition(taskSandbox, name, definition.options, definition.bundle, payload, options.context, lifecycle, options.signal)
+              : await executeSandboxTaskDefinition(taskSandbox, name, definition.options, definition.bundle, payload, options.context, lifecycle)
           }
           catch (error) {
             if (options.signal?.aborted)
@@ -255,12 +254,7 @@ async function createSandboxTaskRunner(
   }
 }
 
-export function resolveSandboxTaskRunner<const TName extends SandboxTaskDefinitionName>(name: TName): Promise<ResolvedSandboxTaskRunner<
-  SandboxTaskPayload<SandboxTaskRegistryDefinition<TName>>,
-  SandboxTaskResult<SandboxTaskRegistryDefinition<TName>>
->>
-export function resolveSandboxTaskRunner<TPayload = unknown, TResult = unknown>(name?: string): Promise<ResolvedSandboxTaskRunner<TPayload, TResult>>
-export async function resolveSandboxTaskRunner(name?: string) {
+async function resolveSandboxTaskRunner(name: string): Promise<SandboxTaskRunner> {
   if (!name)
     throw sandboxTaskErrorDiagnostics.SANDBOX_TASK_R0052({ message: '[vitehub] Sandbox name is required. An explicit name is required.' })
   const config = getSandboxTaskRuntimeConfig()
@@ -271,51 +265,68 @@ export async function resolveSandboxTaskRunner(name?: string) {
       : `[vitehub] Unknown Sandbox Task "${name}". Sandbox Tasks are not enabled in this build. Set \`sandboxTask: true\` on a preset that supports Sandbox.` })
   if (!hasValidSandboxTaskBundle(definition))
     throw sandboxTaskErrorDiagnostics.SANDBOX_TASK_R0054({ message: `[vitehub] Sandbox "${name}" is invalid.` })
-  assertSandboxTaskDefinitionOptions(definition.options ?? {})
 
+  const resolved = resolveSandboxTaskDefinitionOptions(definition.options ?? {})
   const runDefinition = {
     ...definition,
-    options: { ...definition.options, timeout: definition.options?.timeout ?? DEFAULT_SANDBOX_TASK_TIMEOUT_MS },
+    options: { ...resolved, timeout: resolved.timeout ?? DEFAULT_SANDBOX_TASK_TIMEOUT_MS },
   }
   const provider = await resolveSandboxTaskProvider(config, runDefinition)
   return await createSandboxTaskRunner(name, runDefinition, provider)
 }
 
-export async function runSandboxTaskRuntime<TPayload = unknown, TResult = unknown>(
-  name?: string,
-  payload?: TPayload,
-  options?: SandboxTaskExecutionOptions,
-): Promise<SandboxTaskRunResult<TResult>> {
+async function settle<T>(signal: AbortSignal | undefined, run: () => Promise<T>): Promise<[error: SandboxTaskError, data: undefined] | [error: undefined, data: T]> {
   try {
-    options?.signal?.throwIfAborted()
-    const sandbox = await resolveSandboxTaskRunner<TPayload | undefined, TResult>(name)
-    return [undefined, await sandbox.run(payload, options)]
+    signal?.throwIfAborted()
+    return [undefined, await run()]
   }
   catch (error) {
-    if (options?.signal?.aborted)
-      throw options.signal.reason ?? error
-    return [runFailed(name ?? '', toSandboxTaskError(error)), undefined]
+    if (signal?.aborted)
+      throw signal.reason ?? error
+    if (runtimeErrorDiagnostics.RUNTIME_DURATION_INVALID.is(error))
+      return [Object.assign(toResultError(error), { status: 400 }), undefined]
+    return [toSandboxTaskResultError(toSandboxTaskError(error)), undefined]
   }
 }
 
-export async function checkSandboxTaskRuntime(
-  name?: string,
-  options?: { signal?: AbortSignal },
-): Promise<SandboxTaskCheckResult> {
-  try {
-    options?.signal?.throwIfAborted()
-    const sandbox = await resolveSandboxTaskRunner(name)
-    await sandbox.check(options)
-    return [undefined, { provider: sandbox.provider }]
-  }
-  catch (error) {
-    if (options?.signal?.aborted)
-      throw options.signal.reason ?? error
-    return [toSandboxTaskError(error), undefined]
-  }
+/** The handle of a named Sandbox Task. Each method resolves the Task again, so a reloaded Definition takes effect. */
+export interface SandboxTask<TPayload = unknown, TResult = unknown> {
+  readonly name: string
+  /** Runs the Task with `payload`. A failure returns the real code, such as `SANDBOX_TASK_TIMEOUT`, as `error.code`. */
+  run: (...args: SandboxTaskRunArguments<TPayload>) => Promise<SandboxTaskRunResult<TResult>>
+  /** Checks that the driver can run the Task, without a run. `data` names the driver, its capabilities, and the isolation it gives. */
+  check: (options?: { signal?: AbortSignal }) => Promise<SandboxTaskCheckResult>
 }
 
-export type SandboxTaskCheckResult = [error: ReturnType<typeof toSandboxTaskError>, data: undefined] | [error: undefined, data: { provider: SandboxTaskExecutionProvider }]
+/**
+ * The Sandbox Task named `name`. Each method returns `[error, data]`.
+ *
+ * ```ts
+ * const [error, notes] = await useSandboxTask("release-notes").run({ tag: "v1.0.0" })
+ * if (error?.code === "SANDBOX_TASK_TIMEOUT") return new Response("Try again", { status: 503 })
+ * ```
+ */
+export function useSandboxTask<const TName extends string>(name: TName): SandboxTask<
+  TName extends SandboxTaskDefinitionName ? SandboxTaskPayload<SandboxTaskRegistryDefinition<TName>> : unknown,
+  TName extends SandboxTaskDefinitionName ? SandboxTaskResult<SandboxTaskRegistryDefinition<TName>> : unknown
+>
+export function useSandboxTask(name: string): SandboxTask {
+  return Object.freeze({
+    name,
+    async run(payload?: unknown, options: SandboxTaskExecutionOptions = {}): Promise<SandboxTaskRunResult<unknown>> {
+      return await settle(options.signal, async () => await (await resolveSandboxTaskRunner(name)).run(payload, options))
+    },
+    async check(options: { signal?: AbortSignal } = {}): Promise<SandboxTaskCheckResult> {
+      return await settle(options.signal, async () => {
+        const runner = await resolveSandboxTaskRunner(name)
+        await runner.check(options)
+        return { provider: runner.provider, capabilities: runner.capabilities, executionAuthority: runner.executionAuthority }
+      })
+    },
+  })
+}
+
+export type SandboxTaskCheckResult = [error: SandboxTaskError, data: undefined] | [error: undefined, data: { provider: SandboxTaskExecutionProvider, capabilities: SandboxCapabilities, executionAuthority: ExecutionAuthority }]
 
 export {
   detectSandbox,
