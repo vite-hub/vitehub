@@ -122,7 +122,7 @@ Behind a reverse proxy such as nginx, Caddy, or Docker ingress, all visitors sha
 
 ### Share the count across instances
 
-Each server process and each Cloudflare Worker isolate counts in memory by default. To give all instances one budget, enable `rateLimit` and `kv` in `vitehub()` with a Redis or Upstash KV store, or a Postgres Database. Forms counts under the Rate Limit name `forms`. If that store fails, Forms logs the error and counts in memory.
+An app with a Database counts in the table `vitehub_rate_limit` of that Database, so every server process and every Cloudflare Worker isolate shares one budget. An app with `rateLimit` and `kv` in `vitehub()` and a shared KV store, such as Redis, Upstash, or a Postgres Database, counts there under the Rate Limit name `forms`. Without a Database, each process counts in memory. If the store fails, Forms logs the error and counts in memory.
 
 ## Catch bots with the honeypot
 
