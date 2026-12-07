@@ -12,11 +12,13 @@ import type { PostgresDrizzle } from "./postgres-database.ts"
 export async function runPostgresBatch<TRelations extends AnyRelations>(db: PostgresDrizzle<TRelations>, queries: readonly BatchItem<"pg">[]): Promise<unknown[]> {
   if (!queries.length) return []
   return await db.transaction(async (tx) => {
-    const session: unknown = Reflect.get(tx, "session")
+    const session: object = Reflect.get(tx, "session")
     const results: unknown[] = []
     for (const query of queries) {
       if (is(query, PgAsyncRaw)) {
-        results.push(await tx.execute(query.getSQL()))
+        const prepared: { query: unknown, mode: unknown, mapper: unknown } = Reflect.get(query, "prepared")
+        const rebound: { execute: () => Promise<unknown> } = Reflect.apply(Reflect.get(session, "prepareQuery"), session, [prepared.query, prepared.mode, false, prepared.mapper])
+        results.push(await rebound.execute())
         continue
       }
       const copy: object = Object.create(Object.getPrototypeOf(query))
