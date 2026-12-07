@@ -37,6 +37,11 @@ export function kvInvalidKeyError(keys: unknown): ResultError<"KV_INVALID_KEY"> 
   }
 }
 
+/** Throws `KV_INVALID_VALUE` for a literal NUL in serialized write text, not an escaped NUL in JSON. */
+export function assertKVTextValue(value: unknown, operation: "set" | "setIfAbsent" | "setMany"): void {
+  if (typeof value === "string" && value.includes("\u0000")) throw kvErrorDiagnostics.KV_INVALID_VALUE({ operation, problem: "nul" })
+}
+
 function hasCode<TCode extends KVErrorCode>(error: { code: string }, codes: readonly TCode[]): error is { code: TCode } {
   return codes.some(code => code === error.code)
 }
@@ -159,7 +164,7 @@ export const kvKeyLimitCodes: readonly ["KV_KEY_TOO_LONG"] = ["KV_KEY_TOO_LONG"]
 export const kvWriteLimitCodes: readonly ["KV_KEY_TOO_LONG", "KV_VALUE_TOO_LARGE"] = ["KV_KEY_TOO_LONG", "KV_VALUE_TOO_LARGE"]
 
 /** The codes that `set()` and `setMany()` return: the write limits and an invalid option or `ttl`. */
-export const kvSetCodes: readonly ["KV_KEY_TOO_LONG", "KV_VALUE_TOO_LARGE", "KV_INVALID_OPTION", "KV_INVALID_TTL"] = [...kvWriteLimitCodes, "KV_INVALID_OPTION", "KV_INVALID_TTL"]
+export const kvSetCodes: readonly ["KV_KEY_TOO_LONG", "KV_VALUE_TOO_LARGE", "KV_INVALID_OPTION", "KV_INVALID_TTL", "KV_INVALID_VALUE"] = [...kvWriteLimitCodes, "KV_INVALID_OPTION", "KV_INVALID_TTL", "KV_INVALID_VALUE"]
 
 /** What a driver writes: the `ttl` in seconds and the `metadata`. */
 export interface KVDriverWrite {
