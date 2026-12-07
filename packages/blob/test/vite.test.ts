@@ -1174,6 +1174,7 @@ describe("hubBlob", () => {
         plugins: [{
           name: "blob-route-stub",
           setup(build) {
+            build.onResolve({ filter: /^virtual:blob-test\/media$/ }, () => ({ path: join(workspaceRoot, "packages/blob/src/media/variant.ts") }))
             build.onResolve({ filter: /^virtual:blob-test$/ }, () => ({
               namespace: "blob-route-stub",
               path: "blob",
@@ -1181,7 +1182,6 @@ describe("hubBlob", () => {
             build.onLoad({ filter: /.*/, namespace: "blob-route-stub" }, () => ({
               contents: [
                 `import { createBlobStorage } from ${JSON.stringify(join(workspaceRoot, "packages/blob/src/storage.ts"))}`,
-                `export { parseImageVariant } from ${JSON.stringify(join(workspaceRoot, "packages/blob/src/media/variant.ts"))}`,
                 "const storage = createBlobStorage({",
                 "  name: 'blob-route-test',",
                 "  async head(pathname) {",
@@ -1303,11 +1303,11 @@ describe("hubBlob", () => {
       plugins: [{
         name: "blob-route-csp-stub",
         setup(build) {
+          build.onResolve({ filter: /^virtual:blob-test\/media$/ }, () => ({ path: join(workspaceRoot, "packages/blob/src/media/variant.ts") }))
           build.onResolve({ filter: /^virtual:blob-test$/ }, () => ({ namespace: "blob-route-csp-stub", path: "blob" }))
           build.onLoad({ filter: /.*/, namespace: "blob-route-csp-stub" }, () => ({
             contents: [
               `import { createBlobStorage } from ${JSON.stringify(join(workspaceRoot, "packages/blob/src/storage.ts"))}`,
-              `export { parseImageVariant } from ${JSON.stringify(join(workspaceRoot, "packages/blob/src/media/variant.ts"))}`,
               "const types = { 'page.html': 'text/html', 'photo.png': 'image/png' }",
               "const storage = createBlobStorage({",
               "  name: 'blob-route-csp-test',",
@@ -1367,6 +1367,7 @@ describe("hubBlob", () => {
         plugins: [{
           name: "blob-authorize-route-stub",
           setup(build) {
+            build.onResolve({ filter: /^virtual:blob-test\/media$/ }, () => ({ path: join(workspaceRoot, "packages/blob/src/media/variant.ts") }))
             build.onResolve({ filter: /^virtual:blob-test$/ }, args => ({
               namespace: "blob-authorize-route-stub",
               path: args.path,
@@ -1374,7 +1375,6 @@ describe("hubBlob", () => {
             build.onLoad({ filter: /^virtual:blob-test$/, namespace: "blob-authorize-route-stub" }, () => ({
               contents: [
                 `import { createBlobStorage } from ${JSON.stringify(join(workspaceRoot, "packages/blob/src/storage.ts"))}`,
-                "export const parseImageVariant = () => undefined",
                 "const storage = createBlobStorage({",
                 "  name: 'blob-auth-test',",
                 "  async head(pathname) { return { pathname, contentType: 'image/jpeg', size: 3, etag: '\"photo-v1\"', uploadedAt: new Date(0), metadata: {} } },",

@@ -29,17 +29,6 @@ function importedModules(program: ReturnType<typeof parseProgram>): Set<string> 
   return modules
 }
 
-function importedNames(program: ReturnType<typeof parseProgram>, module: string): Map<string, string> {
-  const names = new Map<string, string>()
-  for (const statement of program.program.body) {
-    if (statement.type !== "ImportDeclaration" || !new RegExp(`^(?:@)?vite-hub/${module}(?:/|$)`).test(statement.source.value)) continue
-    for (const specifier of statement.specifiers) {
-      if (specifier.type === "ImportSpecifier" && specifier.imported.type === "Identifier") names.set(specifier.local.name, specifier.imported.name)
-    }
-  }
-  return names
-}
-
 function propertyKey(node: Node): string | undefined {
   if (node.type !== "ObjectProperty" && node.type !== "ObjectMethod") return undefined
   if (node.key.type === "Identifier" && !node.computed) return node.key.name
@@ -104,7 +93,6 @@ export function planRenames(file: string, code: string, rows: readonly RenameRow
   const output = new MagicString(code)
   const followUps: Planned["followUps"] = []
   let changed = false
-  const namesByModule = new Map([...modules].map(module => [module, importedNames(program, module)]))
   function visit(path: NodePath) {
     const node = path.node
     if (node.type === "StringLiteral") {
@@ -127,8 +115,8 @@ export function planRenames(file: string, code: string, rows: readonly RenameRow
     if (node.type === "ImportDeclaration") {
       for (const row of present) {
         if (row.kind !== "removed-export") continue
-        const names = namesByModule.get(row.module)
-        if (names && [...names.values()].includes(row.name) && new RegExp(`^(?:@)?vite-hub/${row.module}(?:/|$)`).test(node.source.value)) {
+        const imported = node.specifiers.some(specifier => specifier.type === "ImportSpecifier" && specifier.imported.type === "Identifier" && specifier.imported.name === row.name)
+        if (imported && new RegExp(`^(?:@)?vite-hub/${row.module}$`).test(node.source.value)) {
           followUps.push({ line: line(node), message: `\`${row.name}\` no longer exists in \`vite-hub/${row.module}\`. ${row.fix}` })
         }
       }

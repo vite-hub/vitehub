@@ -130,6 +130,17 @@ describe("primitives", () => {
     ])
   })
 
+  it("lists the media helpers that left the Blob root and accepts the media subpath", () => {
+    const code = [
+      "import { blob, responsiveImage } from \"vite-hub/blob\"",
+      "import { parseImageVariant } from \"vite-hub/blob/media\"",
+      "export const sources = [blob, responsiveImage, parseImageVariant]",
+      "",
+    ].join("\n")
+    const planned = planRenames("server/utils/media.ts", code, renames)
+    expect(planned?.followUps).toEqual([{ line: 1, message: expect.stringContaining("`responsiveImage` no longer exists in `vite-hub/blob`. Import it from `vite-hub/blob/media`.") }])
+  })
+
   it("does nothing for an app that is already current", async () => {
     const cwd = await createApp({ "server/a.ts": "import { useWorkflow } from \"vite-hub/workflow\"\nexport const start = () => useWorkflow(\"a\").start({})\n" })
     const run = await runCodemod("primitives", { cwd, dryRun: true })

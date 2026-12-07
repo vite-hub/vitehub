@@ -152,7 +152,8 @@ Variants are cached under `_vitehub/derived/` like every [transformed object](/d
 In your own routes, pass the variant to `blob.serve()`:
 
 ```ts fragment
-import { blob, parseImageVariant } from 'vite-hub/blob'
+import { blob } from 'vite-hub/blob'
+import { parseImageVariant } from 'vite-hub/blob/media'
 
 const url = new URL(request.url)
 return blob.serve(request, pathname, {
@@ -314,7 +315,8 @@ Replacements must be JPEG, PNG, WebP, or AVIF images. They crop from their cente
 `responsiveImage()` from `vite-hub/blob/media` turns a record into `<picture>` sources and `<img>` attributes. It works with any framework and in the browser.
 
 ```ts [server/api/posts/[slug].get.ts] fragment
-import { blob, responsiveImage } from 'vite-hub/blob'
+import { blob } from 'vite-hub/blob'
+import { responsiveImage } from 'vite-hub/blob/media'
 
 export default defineEventHandler(async (event) => {
   const post = await findPost(getRouterParam(event, 'slug')!)

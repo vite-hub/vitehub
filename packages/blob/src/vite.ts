@@ -289,7 +289,8 @@ function renderBlobServeRouteHandler(serve: BlobServeConfig, importBase = blobPa
   const errorInit = (status: number) => Object.keys(cors).length ? `{ headers: ${JSON.stringify(cors)}, status: ${status} }` : `{ status: ${status} }`
   const routeSegments = normalizeRoute(normalizeNitroRoute(serve.route)).split("/").filter(Boolean)
   return [
-    `import { blob, parseImageVariant } from '${importBase}'`,
+    `import { blob } from '${importBase}'`,
+    `import { parseImageVariant } from '${importBase}/media'`,
     ...(serve.authorize ? [`import { ${serve.anonymous ? "withAnonymousAuthorization" : "withAuthorization"} } from ${JSON.stringify(AUTH_SERVER_ID)}`, "import { defineHandler } from 'nitro/h3'"] : []),
     ...(authorizeModule ? [`import { authorize } from ${JSON.stringify(authorizeModule)}`] : []),
     "",

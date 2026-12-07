@@ -13,14 +13,14 @@ icon: i-lucide-code-2
 | `blob` from `vite-hub/blob` | Read and write the default or named Blob Stores. |
 | `image`, `file` from `vite-hub/blob` | Validate Blob references and describe them as JSON Schema for pickers. |
 | `blob.media` from `vite-hub/blob` | Store and edit [media records](/docs/blob/media), folders, crops, and image variants. |
-| `responsiveImage`, `parseImageVariant`, `imageVariantUrl`, `probeImage` from `vite-hub/blob/media` | Image helpers that also run in the browser. `vite-hub/blob` re-exports them. |
+| `responsiveImage`, `parseImageVariant`, `imageVariantUrl`, `probeImage` from `vite-hub/blob/media` | Image helpers that also run in the browser. |
 | `detectContentType` from `vite-hub/blob`, or from `vite-hub/blob/client` in browser code | Classify common image and PDF signatures before storage. |
 | `ensureBlob` from `vite-hub/blob` | Validate upload size and content type. |
 | `hubBlob` from `@vite-hub/blob/vite` | The plugin that `vitehub({ blob })` adds, for `vitehub()` and library authors. It registers Blob runtime config and its Nitro plugin. |
 | `resolveBlobViteConfig` from `@vite-hub/blob/vite` | Resolve Blob runtime config yourself. |
-| `@vite-hub/blob/drivers/*` | Provider-specific driver modules. |
+| `@vite-hub/blob/drivers/*` | Provider-specific driver modules that ViteHub loads for a store. App code does not import them. |
 
-`vite-hub/blob` exports all driver, object, list, put, store, and module types.
+`vite-hub/blob` exports `blob`, `image`, `file`, `detectContentType`, `ensureBlob`, and the core object, list, put, store, and error types. `@vite-hub/blob/types` has all types, including the host store configs. `vite-hub/blob` re-exports them as types.
 
 Writes keep the metadata you give. `detectContentType()` checks the first bytes of a file. It does not validate the whole file or prove that it is safe.
 

@@ -743,3 +743,16 @@ export interface ResolvedBlobModuleOptions {
   store: ResolvedBlobStoreConfig
   stores?: Record<string, ResolvedBlobStoreConfig>
 }
+
+export type {
+  BlobReference,
+  BlobReferenceHint,
+  BlobReferenceInput,
+  BlobReferenceIssue,
+  BlobReferenceJsonSchemaOptions,
+  BlobReferenceJsonSchemaTarget,
+  BlobReferenceKind,
+  BlobReferenceOptions,
+  BlobReferenceResult,
+  BlobReferenceSchema,
+} from "./reference.ts"

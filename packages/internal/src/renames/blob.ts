@@ -1,5 +1,29 @@
 import type { RenameRow } from "./types.ts"
 
+const mediaExports = [
+  "defaultImageQuality",
+  "defaultImageSizes",
+  "defaultResponsiveWidths",
+  "focalCropRegion",
+  "focalPointToObjectPosition",
+  "imageVariantUrl",
+  "isMediaCropName",
+  "parseAspectRatio",
+  "parseImageVariant",
+  "probeImage",
+  "resolveImageGeometry",
+  "responsiveImage",
+  "snapImageSize",
+  "BlobImageTransformer",
+  "ImageProbe",
+  "MediaCrop",
+  "MediaFocalPoint",
+  "MediaRecord",
+  "MediaUpdate",
+  "MediaVariantEntry",
+  "ResponsiveImage",
+]
+
 export const blobRenames: readonly RenameRow[] = [
   { kind: "renamed-error-code", module: "blob", from: "BLOB_PUT_CONDITION_UNSUPPORTED", to: ["BLOB_OPERATION_UNSUPPORTED"] },
   { kind: "renamed-error-code", module: "blob", from: "BLOB_R0001", to: ["BLOB_R2_BINDING_MISSING"] },
@@ -53,4 +77,5 @@ export const blobRenames: readonly RenameRow[] = [
   { kind: "renamed-result-field", module: "blob", use: "blob", calls: ["list"], from: "blobs", to: "items" },
   { kind: "renamed-option", module: "blob", call: "blob.put", argument: 2, from: "customMetadata", to: "metadata" },
   { kind: "renamed-option", module: "blob", call: "blob.createMultipartUpload", argument: 1, from: "customMetadata", to: "metadata" },
+  ...mediaExports.map((name): RenameRow => ({ kind: "removed-export", module: "blob", name, fix: "Import it from `vite-hub/blob/media`." })),
 ]

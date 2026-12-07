@@ -220,7 +220,8 @@ The JSON Schema `x-vitehub-blob` keyword tells a form to render a Blob picker. Z
 Pass the uploaded `file` from your app to this helper.
 
 ```ts
-import { blob, responsiveImage } from "@vite-hub/blob"
+import { blob } from "@vite-hub/blob"
+import { responsiveImage } from "@vite-hub/blob/media"
 
 export async function storeCover(file: Blob) {
   const [error] = await blob.media.put("posts/cover.jpg", file, { alt: "Cover", focal: { x: 0.7, y: 0.4 } })

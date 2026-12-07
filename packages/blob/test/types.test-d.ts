@@ -3,7 +3,8 @@ import virtualConfig, { blob as virtualBlob, hosting as virtualHosting } from "#
 import { describe, expectTypeOf, it } from "vitest"
 
 import type { Result } from "@vite-hub/runtime"
-import { blob, file, image, type BlobOptions, type BlobStorage, type ReadonlyBlobStorage, type BlobReference, type BlobReferenceInput, type BlobErrorCode, type BlobObject, type BlobPutOptions, type BlobServeAnonymousAuthorize, type BlobServeAuthorize, type BlobStoreConfig, type ResolvedBlobModuleOptions } from "../src/index.ts"
+import { blob, file, image } from "../src/index.ts"
+import type { BlobOptions, BlobStorage, ReadonlyBlobStorage, BlobReference, BlobReferenceInput, BlobErrorCode, BlobObject, BlobPutOptions, BlobServeAnonymousAuthorize, BlobServeAuthorize, BlobStoreConfig, ResolvedBlobModuleOptions } from "../src/types.ts"
 import type { H3Event } from "h3"
 import { hubBlob } from "../src/vite.ts"
 

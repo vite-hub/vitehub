@@ -5,7 +5,8 @@ import { consoleRequestError } from "../../console/runtime/server/request.ts"
 import { getConsoleSections } from "../../console/runtime/server/sections.ts"
 import { isRecordOrFunction as isRecord } from "@vite-hub/internal/object"
 
-import type { BlobErrorCode, BlobStorage, MediaFocalPoint, MediaRecord, MediaUpdate } from "@vite-hub/blob"
+import type { BlobErrorCode, BlobStorage } from "@vite-hub/blob"
+import type { MediaFocalPoint, MediaRecord, MediaUpdate } from "@vite-hub/blob/media"
 import type { Result } from "@vite-hub/runtime"
 
 /** The media actions that one Console request may call. */

@@ -196,7 +196,7 @@ export function createBundledVercelBlobDriver(options: ResolvedVercelBlobStoreCo
           ? body.byteLength
           : Number(putOptions.contentLength) || 0
     let uploadedAt = new Date()
-    let etag = (result as typeof result & { etag?: string }).etag
+    let etag = "etag" in result && typeof result.etag === "string" ? result.etag : undefined
     if (!size) {
       const metadata = await head(result.url, await auth())
       size = metadata.size
