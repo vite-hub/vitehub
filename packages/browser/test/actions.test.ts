@@ -57,6 +57,15 @@ describe("Browser Run actions", () => {
     expect(error).toMatchObject({ code: "BROWSER_CONTENT_FAILED", cause: { code: "BROWSER_QUICK_ACTION_REQUIRES_BROWSER_RUN", details: { fix: expect.any(String) } } })
   })
 
+  it.each([
+    ["viewport", { width: 800, height: 600, deviceScaleFactor: 2 }],
+    ["elements", [{ selector: "h1", timeout: 100 }]],
+  ])("rejects a Browser Run key inside the portable %s option", async (key, value) => {
+    runtimeConfig.driver = "local"
+    const [error] = await useBrowser().scrape({ url: "https://example.com", elements: [{ selector: "h1" }], [key]: value })
+    expect(error).toMatchObject({ code: "BROWSER_CONTENT_FAILED", cause: { code: "BROWSER_QUICK_ACTION_REQUIRES_BROWSER_RUN" } })
+  })
+
   it("keeps actionable setup diagnostics in action errors", async () => {
     vi.stubEnv("BROWSER_CDP_URL", "")
     runtimeConfig.driver = "cdp"
@@ -229,6 +238,23 @@ describe("Browser Run actions", () => {
 
     await expect(useBrowser().links("https://example.com")).resolves.toEqual([undefined, ["https://example.com/a", "https://example.com/b"]])
     expect(quickAction).toHaveBeenCalledWith("links", { url: "https://example.com" })
+  })
+
+  it("returns the root node of the Browser Run accessibility tree, or null when no node matches", async () => {
+    const node = { role: "RootWebArea", name: "Example", children: [{ role: "heading", name: "Hello" }] }
+    runtime.__env__ = { BROWSER: { quickAction: async () => Response.json({ success: true, result: { accessibilityTree: node } }) } }
+    await expect(useBrowser().accessibilityTree("https://example.com")).resolves.toEqual([undefined, node])
+
+    runtime.__env__ = { BROWSER: { quickAction: async () => Response.json({ success: true, result: { accessibilityTree: null } }) } }
+    await expect(useBrowser().accessibilityTree({ url: "https://example.com", root: "#missing" })).resolves.toEqual([undefined, null])
+  })
+
+  it("returns an error when a snapshot misses the content or the screenshot", async () => {
+    const result = { content: "<html></html>", markdown: "# Hi" }
+    runtime.__env__ = { BROWSER: { quickAction: async () => Response.json({ success: true, result }) } }
+    const [error, snapshot] = await useBrowser().snapshot({ url: "https://example.com", formats: ["content", "markdown"] })
+    expect(snapshot).toBeUndefined()
+    expect(error).toMatchObject({ code: "BROWSER_CONTENT_FAILED", cause: result })
   })
 
   it("returns a failed JSON body of a binary action as an error", async () => {

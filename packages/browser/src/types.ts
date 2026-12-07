@@ -50,7 +50,7 @@ export interface BrowserSnapshot {
 
 /** The data of each Browser action. */
 export interface BrowserActionData {
-  accessibilityTree: BrowserAccessibilityNode
+  accessibilityTree: BrowserAccessibilityNode | null
   content: string
   json: unknown
   links: string[]

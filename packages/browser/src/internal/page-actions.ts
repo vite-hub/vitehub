@@ -39,7 +39,9 @@ function isPixels(value: unknown): value is number {
 
 function readViewport(value: unknown): BrowserViewport | undefined {
   if (value === undefined) return
-  if (!isRecord(value) || !isPixels(value.width) || !isPixels(value.height)) throw invalidInput("`viewport` must be `{ width, height }` in CSS pixels.")
+  if (!isRecord(value) || !isPixels(value.width) || !isPixels(value.height) || Object.keys(value).some(key => key !== "width" && key !== "height")) {
+    throw invalidInput("Off Cloudflare, `viewport` is `{ width, height }` in CSS pixels. Other viewport fields need Cloudflare Browser Run.")
+  }
   return { height: value.height, width: value.width }
 }
 
@@ -69,9 +71,9 @@ function readElements(action: BrowserAction, value: unknown): string[] | undefin
     if (action === "scrape") throw invalidInput("The scrape action needs `elements`, such as `[{ selector: \"h1\" }]`.")
     return
   }
-  const selectors = Array.isArray(value) ? value.map(element => isRecord(element) ? element.selector : undefined) : []
+  const selectors = Array.isArray(value) ? value.map(element => isRecord(element) && Object.keys(element).length === 1 ? element.selector : undefined) : []
   if (!selectors.length || !selectors.every((selector): selector is string => typeof selector === "string" && selector.length > 0)) {
-    throw invalidInput("`elements` must be a list of `{ selector }`.")
+    throw invalidInput("Off Cloudflare, `elements` is a list of `{ selector }`. Other element fields need Cloudflare Browser Run.")
   }
   return selectors
 }
@@ -113,7 +115,7 @@ interface AXNode {
   role?: { value?: unknown }
 }
 
-function accessibilityTree(nodes: readonly AXNode[]): BrowserAccessibilityNode | undefined {
+function accessibilityTree(nodes: readonly AXNode[]): BrowserAccessibilityNode | null {
   const byId = new Map(nodes.map(node => [node.nodeId, node]))
   const build = (node: AXNode): BrowserAccessibilityNode[] => {
     const children = (node.childIds ?? []).flatMap(id => {
@@ -126,7 +128,7 @@ function accessibilityTree(nodes: readonly AXNode[]): BrowserAccessibilityNode |
     return [{ role, ...(name ? { name } : {}), ...(children.length ? { children } : {}) }]
   }
   const root = nodes.find(node => !node.parentId)
-  return root ? build(root)[0] : undefined
+  return (root && build(root)[0]) ?? null
 }
 
 type PageActionData = { bytes: Uint8Array<ArrayBuffer> } | { value: unknown }
@@ -153,7 +155,7 @@ async function read(page: BrowserPage, commands: PageCommands, action: BrowserAc
     case "pdf":
       return { bytes: decodeBase64(await commands.printToPDF()) }
     case "accessibilityTree":
-      return { value: accessibilityTree(await commands.accessibilityNodes()) }
+      return { value: { accessibilityTree: accessibilityTree(await commands.accessibilityNodes()) } }
     case "json":
       throw browserProviderError("cdp", "run the json action")
   }

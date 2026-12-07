@@ -243,7 +243,7 @@ async function textAction(source: BrowserActionSource, action: "content" | "mark
 type JsonAction = "accessibilityTree" | "json" | "links" | "scrape" | "snapshot"
 
 const jsonShapes: { [TAction in JsonAction]: (value: unknown) => value is BrowserActionData[TAction] } = {
-  accessibilityTree: (value): value is BrowserAccessibilityNode => isRecord(value) && typeof value.role === "string",
+  accessibilityTree: (value): value is BrowserAccessibilityNode | null => value === null || (isRecord(value) && typeof value.role === "string"),
   json: (value): value is unknown => value !== undefined,
   links: (value): value is string[] => Array.isArray(value) && value.every(link => typeof link === "string"),
   scrape: (value): value is BrowserScrapeResult[] => Array.isArray(value) && value.every(item => isRecord(item) && typeof item.selector === "string" && Array.isArray(item.results)),
@@ -264,6 +264,7 @@ async function jsonAction<TAction extends JsonAction>(
   catch (cause) {
     return actionError(action, { cause })
   }
+  if (action === "accessibilityTree" && isRecord(value) && "accessibilityTree" in value) value = value.accessibilityTree
   const shape: (value: unknown) => value is BrowserActionData[TAction] = jsonShapes[action]
   return shape(value) ? [undefined, value] : actionError(action, { cause: value })
 }
