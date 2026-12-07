@@ -1,15 +1,13 @@
 export { disposeKVStores, getKVStoreDriver, kv } from "./runtime/storage.ts"
+export type { KVCapabilities } from "./capabilities.ts"
 export type {
   CloudflareKVStoreConfig,
   DatabaseKVStoreConfig,
   DenoKVStoreConfig,
   FsLiteKVStoreConfig,
   InferredKVStoreConfig,
-  KVAtomicOperation,
   KVClearOptions,
   KVDriver,
-  KVDriverAtomicOperations,
-  KVDriversWith,
   KVEntry,
   KVErrorCode,
   KVGetOptions,

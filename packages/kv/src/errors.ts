@@ -2,8 +2,13 @@ import { isRuntimeDiagnostic, toResultError } from "@vite-hub/runtime"
 import { normalizeKey } from "unstorage"
 
 import type { Result, ResultError } from "@vite-hub/runtime"
+import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
+import type { OperationUnsupportedData } from "@vite-hub/runtime/capabilities"
 
-import type { KVErrorCode, KVListOptions, KVListPage, KVOperation, KVPageOptions, KVSetOptions } from "./types.ts"
+import type { KVCapabilities } from "./capabilities.ts"
+import { kvDriverCapabilities } from "./driver-capabilities.ts"
+
+import type { KVDriver, KVErrorCode, KVListOptions, KVListPage, KVOperation, KVPageOptions, KVSetOptions } from "./types.ts"
 import { kvConfigErrorCodes, kvErrorDiagnostics } from "./error-diagnostics.ts"
 import { ttlSeconds } from "./runtime/ttl.ts"
 
@@ -61,9 +66,12 @@ export function kvStoreNotFoundError(store: string): ResultError<"KV_STORE_NOT_F
   return kvErrorDiagnostics.KV_STORE_NOT_FOUND({ store })
 }
 
-export function kvUnsupportedOperationError(operation: KVOperation, store: string): ResultError<"KV_UNSUPPORTED_OPERATION"> {
-  return kvErrorDiagnostics.KV_UNSUPPORTED_OPERATION({ operation, store })
+/** The `KV_OPERATION_UNSUPPORTED` error of `operation` on a store of `driver`, with the reason from its capabilities. */
+export function kvUnsupportedOperationError(driver: KVDriver, operation: keyof KVCapabilities): ResultError<"KV_OPERATION_UNSUPPORTED", OperationUnsupportedData> {
+  return unsupportedOperation("KV", kvDriverCapabilities(driver), operation)
 }
+
+export { kvDriverCapabilities } from "./driver-capabilities.ts"
 
 export function kvInvalidLimitError(): ResultError<"KV_INVALID_LIMIT"> {
   return kvErrorDiagnostics.KV_INVALID_LIMIT()

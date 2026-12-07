@@ -47,7 +47,7 @@ Configuration errors throw instead, such as an unknown store name or a missing `
 | `KV_KEY_TOO_LONG` | `delete()`, `get()`, `getMany()`, `has()`, `set()`, `setMany()` | |
 | `KV_VALUE_TOO_LARGE` | `set()`, `setMany()` | |
 | `KV_OPERATION_FAILED` | Every method | |
-| `KV_UNSUPPORTED_OPERATION` | `deleteIfEquals()`, `getAndDelete()`, `increment()`, `lock()`, `setIfAbsent()` | |
+| `KV_OPERATION_UNSUPPORTED` | `deleteIfEquals()`, `getAndDelete()`, `increment()`, `lock()`, `setIfAbsent()` | |
 | `KV_INVALID_STORE_MODE` | | When calling `kv.store()` |
 | `KV_DATABASE_UNAVAILABLE`, `KV_DENO_KV_UNAVAILABLE`, `KV_DISABLED`, `KV_INVALID_BATCH`, `KV_MISSING_ENV`, `KV_STORE_NOT_FOUND` | | When an operation starts |
 | `KV_INVALID_CONFIG`, `KV_INVALID_DRIVER`, `KV_INVALID_REMOTE`, `KV_MISSING_DEFAULT_STORE`, `KV_REMOTE_CONFLICT` | | When Vite reads the config |
@@ -105,11 +105,18 @@ The key is longer than 512 UTF-8 bytes, the Cloudflare KV limit. ViteHub measure
 
 The provider failed. `error.why` names the operation and the store. `error.cause` has the provider error. A retry can help when the provider is back.
 
-### KV_UNSUPPORTED_OPERATION
+### KV_OPERATION_UNSUPPORTED
 
-`deleteIfEquals()`, `getAndDelete()`, `increment()`, and `lock()` need atomic operations. The `redis`, `database`, and `upstash` drivers support them across servers, and `fs-lite` across the processes of one host. Deno KV and Cloudflare KV return this code. For request budgets, use the [Rate Limit primitive](/docs/rate-limit).
+The driver of the store cannot run the method. `error.data` has the `driver`, the `operation`, and the `reason`. Read `kv.capabilities` (or `kv.store(name).capabilities`) before you call the method:
 
-`setIfAbsent()` works on `redis`, `database`, `upstash`, `deno-kv`, and `fs-lite`. Cloudflare KV returns this code, because Workers KV is eventually consistent and cannot write a key only when it is missing.
+| Driver | `setIfAbsent` | `increment` | `getAndDelete` | `deleteIfEquals` | `lock` |
+| --- | --- | --- | --- | --- | --- |
+| `redis`, `database`, `upstash` | Yes | Yes | Yes | Yes | Yes |
+| `fs-lite` | One host | One host | One host | One host | One host |
+| `deno-kv` | Yes | No | Yes | Yes | Yes |
+| `cloudflare` | No | No | No | No | No |
+
+Deno KV cannot change a value and keep its expiry, so it has no counter. Cloudflare KV is eventually consistent and has no conditional write. `vitehub inspect capabilities kv` prints the flags and reasons of every driver. For request budgets, use the [Rate Limit primitive](/docs/rate-limit).
 
 On Cloudflare Workers, follow the [D1 binding guide](/docs/guides/cloudflare-d1) to install Database, enable it with `database: true`, and configure a binding for `server/databases/default.ts`. In your [KV store configuration](/docs/kv/configure#configuration-options), keep `stores.default` on `cloudflare` and add `stores.claims` with `{ driver: 'database' }`. Use that store for single-use tokens and locks:
 

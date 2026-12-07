@@ -1,5 +1,5 @@
 import { logFailure } from "@vite-hub/internal/runtime/request-log"
-import { disposeKVStores } from "@vite-hub/kv"
+import { disposeKVStores, getKVStoreDriver } from "@vite-hub/kv"
 
 import { kvInferredStoreNotice } from "../config.ts"
 
@@ -7,13 +7,15 @@ interface NitroAppLike {
   hooks: { hook(name: "close", callback: () => Promise<void>): unknown }
 }
 
-async function logInferredStores(): Promise<void> {
+async function readKVConfig(): Promise<void> {
   const { durabilityReportsStores, kv } = await import("#vitehub/kv/config")
-  if (!kv || durabilityReportsStores) return
-  for (const [name, store] of Object.entries(kv.stores ?? { default: kv.store })) {
+  if (!kv) return
+  const stores = Object.entries(kv.stores ?? { default: kv.store })
+  for (const [name, store] of durabilityReportsStores ? [] : stores) {
     const notice = kvInferredStoreNotice(name, store)
     if (notice) console.info(notice)
   }
+  await Promise.all(stores.map(([name]) => getKVStoreDriver(name)))
 }
 
 /**
@@ -22,7 +24,7 @@ async function logInferredStores(): Promise<void> {
  */
 export default function kvNitroPlugin(nitroApp: NitroAppLike): void {
   nitroApp.hooks.hook("close", disposeKVStores)
-  void logInferredStores().catch((error: unknown) => {
+  void readKVConfig().catch((error: unknown) => {
     logFailure({ field: "kv", fields: { op: "read-config" }, message: "KV could not read its configuration", error }, () => console.warn("[vitehub] Could not read the KV configuration.", error))
   })
 }

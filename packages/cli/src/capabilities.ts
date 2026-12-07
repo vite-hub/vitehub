@@ -44,5 +44,13 @@ const workflowReader: CapabilityReader = {
   },
 }
 
+const kvReader: CapabilityReader = {
+  primitive: "kv",
+  async read({ rootDir }) {
+    const drivers = await importFromProject(rootDir, "@vite-hub/kv/capabilities")
+    return Object.values(drivers).map(capabilities => toReport(capabilities))
+  },
+}
+
 /** Each primitive that reports its capabilities adds one reader here. */
-export const capabilityReaders: readonly CapabilityReader[] = [workflowReader]
+export const capabilityReaders: readonly CapabilityReader[] = [kvReader, workflowReader]

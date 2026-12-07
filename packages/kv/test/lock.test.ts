@@ -8,6 +8,7 @@ import postgres from "postgres"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 
 import { createHostedKVStorage } from "../src/runtime/hosted-storage.ts"
+import { fsLiteCapabilities } from "../src/capabilities.ts"
 import { createKVLock } from "../src/runtime/lock.ts"
 import { kv } from "../src/runtime/storage.ts"
 
@@ -104,7 +105,7 @@ const targets: Target[] = [
 ]
 
 function locks(target: Target, count: number, key: string, options: KVLockOptions): KVLock[] {
-  return target.stores(count).map(storage => createKVLock("default", async () => storage, key, options))
+  return target.stores(count).map(storage => createKVLock("default", () => fsLiteCapabilities, async () => storage, key, options))
 }
 
 describe("kv.lock()", () => {
@@ -127,7 +128,7 @@ describe("kv.lock()", () => {
     expect(await kv.lock("cron:daily", { ttl: 30 }).run(() => "next")).toEqual([undefined, { acquired: true, value: "next" }])
   })
 
-  it("returns KV_UNSUPPORTED_OPERATION on a driver without deleteIfEquals and does not call the callback", async () => {
+  it("returns KV_OPERATION_UNSUPPORTED on a driver without deleteIfEquals and does not call the callback", async () => {
     fixture.kv = {
       store: { driver: "database", database: "default", namespace: `test-${randomUUID()}` },
       stores: {
@@ -141,10 +142,10 @@ describe("kv.lock()", () => {
     const [error, data] = await kv.store("edge").lock("cron:daily", { ttl: 30 }).run(callback)
 
     expect(data).toBeUndefined()
-    expect(error).toMatchObject({ code: "KV_UNSUPPORTED_OPERATION" })
-    expect(error?.fix).toContain("`redis`, `database`, or `upstash`")
+    expect(error).toMatchObject({ code: "KV_OPERATION_UNSUPPORTED" })
+    expect(error?.why).toContain("`redis`, or `upstash`")
     expect(callback).not.toHaveBeenCalled()
-    expect((await kv.store("edge").lock("cron:daily", { ttl: 30 }).acquire())[0]).toMatchObject({ code: "KV_UNSUPPORTED_OPERATION" })
+    expect((await kv.store("edge").lock("cron:daily", { ttl: 30 }).acquire())[0]).toMatchObject({ code: "KV_OPERATION_UNSUPPORTED" })
   })
 
   it("rejects an invalid ttl or wait before it touches the store", async () => {
@@ -170,14 +171,14 @@ describe.each(targets)("lock on $name", (target) => {
       return result
     }
     const callback = vi.fn()
-    const pending = createKVLock("default", async () => first, "delayed", { ttl: 0.05 }).run(callback)
+    const pending = createKVLock("default", () => fsLiteCapabilities, async () => first, "delayed", { ttl: 0.05 }).run(callback)
     await commit
-    const [, successor] = await createKVLock("default", async () => second, "delayed", { ttl: 30, wait: 1 }).acquire()
+    const [, successor] = await createKVLock("default", () => fsLiteCapabilities, async () => second, "delayed", { ttl: 30, wait: 1 }).acquire()
     expect(successor?.acquired).toBe(true)
     deliver()
     expect(await pending).toEqual([undefined, { acquired: false }])
     expect(callback).not.toHaveBeenCalled()
-    expect(await createKVLock("default", async () => first, "delayed", { ttl: 30 }).acquire()).toEqual([undefined, { acquired: false }])
+    expect(await createKVLock("default", () => fsLiteCapabilities, async () => first, "delayed", { ttl: 30 }).acquire()).toEqual([undefined, { acquired: false }])
     if (successor?.acquired) expect(await successor.release()).toEqual([undefined, true])
   })
 
@@ -209,7 +210,7 @@ describe.each(targets)("lock on $name", (target) => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
     const failure = new Error("job failed")
     try {
-      await expect(createKVLock("default", async () => storage, "job", { ttl: 1 }).run(() => { throw failure })).rejects.toBe(failure)
+      await expect(createKVLock("default", () => fsLiteCapabilities, async () => storage, "job", { ttl: 1 }).run(() => { throw failure })).rejects.toBe(failure)
       expect(warn).toHaveBeenCalledWith(expect.stringContaining("could not release the lock \"job\""), expect.objectContaining({ code: "KV_OPERATION_FAILED" }))
     }
     finally {
@@ -219,20 +220,20 @@ describe.each(targets)("lock on $name", (target) => {
 
   it("lets the next runner in after the ttl, and the expired holder cannot free the new lock", async () => {
     const [first, second, third] = target.stores(3)
-    const [firstError, held] = await createKVLock("default", async () => first!, "job", { ttl: 0.3 }).acquire()
+    const [firstError, held] = await createKVLock("default", () => fsLiteCapabilities, async () => first!, "job", { ttl: 0.3 }).acquire()
     expect(firstError).toBeUndefined()
     expect(held?.acquired).toBe(true)
-    expect((await createKVLock("default", async () => second!, "job", { ttl: 30 }).acquire())[1]).toEqual({ acquired: false })
+    expect((await createKVLock("default", () => fsLiteCapabilities, async () => second!, "job", { ttl: 30 }).acquire())[1]).toEqual({ acquired: false })
 
     await sleep(500)
-    const [secondError, next] = await createKVLock("default", async () => second!, "job", { ttl: 30 }).acquire()
+    const [secondError, next] = await createKVLock("default", () => fsLiteCapabilities, async () => second!, "job", { ttl: 30 }).acquire()
     expect(secondError).toBeUndefined()
     expect(next?.acquired).toBe(true)
 
     expect(held?.acquired && await held.release()).toEqual([undefined, false])
-    expect((await createKVLock("default", async () => third!, "job", { ttl: 30 }).acquire())[1]).toEqual({ acquired: false })
+    expect((await createKVLock("default", () => fsLiteCapabilities, async () => third!, "job", { ttl: 30 }).acquire())[1]).toEqual({ acquired: false })
     expect(next?.acquired && await next.release()).toEqual([undefined, true])
-    expect((await createKVLock("default", async () => third!, "job", { ttl: 30 }).run(() => 1))[1]).toEqual({ acquired: true, value: 1 })
+    expect((await createKVLock("default", () => fsLiteCapabilities, async () => third!, "job", { ttl: 30 }).run(() => 1))[1]).toEqual({ acquired: true, value: 1 })
   })
 
   it("waits for a held lock up to `wait` seconds", async () => {
@@ -248,10 +249,10 @@ describe.each(targets)("lock on $name", (target) => {
 
   it("gives up after `wait` seconds while the lock stays held", async () => {
     const [holder, waiter] = target.stores(2)
-    await createKVLock("default", async () => holder!, "job", { ttl: 30 }).acquire()
+    await createKVLock("default", () => fsLiteCapabilities, async () => holder!, "job", { ttl: 30 }).acquire()
 
     const started = Date.now()
-    const result = await createKVLock("default", async () => waiter!, "job", { ttl: 30, wait: 0.3 }).run(() => "never")
+    const result = await createKVLock("default", () => fsLiteCapabilities, async () => waiter!, "job", { ttl: 30, wait: 0.3 }).run(() => "never")
 
     expect(result).toEqual([undefined, { acquired: false }])
     expect(Date.now() - started).toBeGreaterThanOrEqual(300)

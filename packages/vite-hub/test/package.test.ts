@@ -94,6 +94,7 @@ const lowLevelOwnerExports = new Set([
   "@vite-hub/runtime/duration",
   "@vite-hub/runtime/execution",
   "@vite-hub/runtime/grammar",
+  "@vite-hub/kv/capabilities",
   "@vite-hub/workflow/capabilities",
   "@vite-hub/realtime/client/browser.js",
   "@vite-hub/agent/messages",

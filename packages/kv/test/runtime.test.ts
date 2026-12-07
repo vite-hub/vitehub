@@ -398,7 +398,7 @@ describe("kv runtime", () => {
     expect(upstashEval).toHaveBeenCalledWith("attempt:path", 60)
   })
 
-  it("runs atomic operations on the default local store, and rejects them on Deno KV", async () => {
+  it("runs atomic operations on the default local store, and has no increment on Deno KV", async () => {
     process.env.VITEHUB_HOST = "local"
     const { default: createFsLiteDriver } = await vi.importActual<typeof import("unstorage/drivers/fs-lite")>("unstorage/drivers/fs-lite")
     fsLiteDriver = createFsLiteDriver({ base: ".vitehub/data/kv" })
@@ -415,7 +415,7 @@ describe("kv runtime", () => {
 
     const { createHostedKVStorage } = await import("../src/runtime/hosted-storage.ts")
     const denoStorage = createHostedKVStorage({ store: { driver: "deno-kv" } })
-    expect(denoStorage.getAndDeleteItem).toBeUndefined()
+    expect(denoStorage.getAndDeleteItem).toBeTypeOf("function")
     expect(denoStorage.incrementItem).toBeUndefined()
   })
 

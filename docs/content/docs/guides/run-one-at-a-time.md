@@ -52,7 +52,7 @@ export default defineEventHandler(async () => {
 
 - `ttl` is required: a duration such as `'1m'`, or a number of seconds. Pick a value longer than the work. A lock does not renew, so when the work runs longer than `ttl`, another runner can take the key while the first one still runs.
 - `wait` is optional, in seconds. Without it, a held lock returns `{ acquired: false }` at once. With it, `run()` tries again until the lock is free or `wait` ends.
-- The `redis`, `upstash`, and `database` KV drivers support locks across servers. The local `fs-lite` driver locks across the processes of one host only. Cloudflare KV and Deno KV return `KV_UNSUPPORTED_OPERATION` and do not call your function. On Cloudflare, give the KV store the `upstash` driver (see [KV configuration](/docs/kv/configure)), or use a lease.
+- The `redis`, `upstash`, `database`, and `deno-kv` KV drivers support locks across servers. The local `fs-lite` driver locks across the processes of one host only. Cloudflare KV returns `KV_OPERATION_UNSUPPORTED` and does not call your function. On Cloudflare, give the KV store the `upstash` driver (see [KV configuration](/docs/kv/configure)), or use a lease.
 
 ## Hold a lease for long work
 
@@ -116,6 +116,6 @@ The [runtime README](https://github.com/vite-hub/vitehub/tree/main/packages/runt
 | Extend while the work runs | No | `renew()` |
 | See who holds the key | No | `get()` |
 | Release after a crash | After `ttl` | After `ttl` |
-| Errors | `KV_UNSUPPORTED_OPERATION`, `KV_OPERATION_FAILED` | `RUNTIME_LEASE_FAILED`, `RUNTIME_LEASE_INVALID_TTL` |
+| Errors | `KV_OPERATION_UNSUPPORTED`, `KV_OPERATION_FAILED` | `RUNTIME_LEASE_FAILED`, `RUNTIME_LEASE_INVALID_TTL` |
 
 Neither one can stop a runner that paused longer than its `ttl`, such as a server that froze, from writing after another runner took the key. When a late write does damage, make the write itself safe: check a version column in the `UPDATE`, or use `withIdempotency()`.

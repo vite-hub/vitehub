@@ -75,7 +75,7 @@ export function kvRemoteNotice(name: string, store: ResolvedKVStoreConfig): stri
   }
 }
 
-export function resolveHostedKVStore(config: false | ResolvedKVModuleOptions | undefined, name = "default") {
+export function resolveHostedKVStore(config: false | ResolvedKVModuleOptions | undefined, name = "default"): ResolvedKVStoreConfig {
   const resolved = assertHostedConfig(config)
   const stores = resolved.stores || { default: resolved.store }
   const store = Object.hasOwn(stores, name) ? stores[name] : undefined

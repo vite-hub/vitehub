@@ -135,9 +135,9 @@ if (!claimed) throw new HTTPError({ status: 409, message: 'Ticket already used' 
 | `upstash` | Atomic. One `SET NX` command, with `EX` when you pass `ttl`. |
 | `deno-kv` | Atomic. One commit that checks the key is missing. Deno KV deletes expired keys some time after the TTL, so a key can stay longer than `ttl`. |
 | `fs-lite` | Atomic on one disk, also across processes. It writes a temporary file and links it into place, so other calls see the whole value or none. A key with `ttl` expires on time, and a later call can claim it. |
-| `cloudflare` | Returns `KV_UNSUPPORTED_OPERATION`. Workers KV is eventually consistent, so two requests can both see a missing key. [Add a claims store on a D1 binding](/docs/kv/limits-and-errors#kv_unsupported_operation). |
+| `cloudflare` | Returns `KV_OPERATION_UNSUPPORTED`. Workers KV is eventually consistent, so two requests can both see a missing key. [Add a claims store on a D1 binding](/docs/kv/limits-and-errors#kv_operation_unsupported). |
 
-`increment()` applies the TTL only when it creates the counter. Redis and Upstash round it up to whole seconds. A stored value that is not an integer, or that is already `Number.MAX_SAFE_INTEGER`, returns `KV_OPERATION_FAILED` and does not change. Deno KV accepts a new relative expiry on each write, so matching that fixed window would require a hidden deadline and cleanup. Deno KV and Cloudflare KV therefore return `KV_UNSUPPORTED_OPERATION` for both methods. A local `fs-lite` store runs both under a file lock in its folder, so code that counts in development works the same on Redis. The lock holds for the processes of one host only.
+`increment()` applies the TTL only when it creates the counter. Redis and Upstash round it up to whole seconds. A stored value that is not an integer, or that is already `Number.MAX_SAFE_INTEGER`, returns `KV_OPERATION_FAILED` and does not change. Deno KV accepts a new relative expiry on each write, so matching that fixed window would require a hidden deadline and cleanup. Deno KV and Cloudflare KV therefore return `KV_OPERATION_UNSUPPORTED` for `increment()`. Cloudflare KV also returns it for `getAndDelete()`. A local `fs-lite` store runs both under a file lock in its folder, so code that counts in development works the same on Redis. The lock holds for the processes of one host only.
 
 `deleteIfEquals(key, expected)` deletes the key only when it holds `expected`, in one atomic step, and returns `true` when this call deleted it. Use it to free a token that only its owner may free. For a lock, use [`kv.lock()`](#locks), which does this for you:
 
@@ -152,7 +152,7 @@ if (claimed) {
 }
 ```
 
-KV compares the stored text with `expected` serialized as `set()` stores it, so objects with the same fields in another order are not equal. The `redis`, `database`, `upstash`, and `fs-lite` drivers support it. Other drivers return `KV_UNSUPPORTED_OPERATION`. The type `KVDriversWith<'deleteIfEquals'>` lists the drivers that support an operation. Use the [Rate Limit primitive](/docs/rate-limit) when provider-managed request budgets fit the application.
+KV compares the stored text with `expected` serialized as `set()` stores it, so objects with the same fields in another order are not equal. The `redis`, `database`, `upstash`, `deno-kv`, and `fs-lite` drivers support it. Cloudflare KV returns `KV_OPERATION_UNSUPPORTED`. `kv.capabilities.deleteIfEquals` tells you if the store supports it. Use the [Rate Limit primitive](/docs/rate-limit) when provider-managed request budgets fit the application.
 
 ## Locks
 
@@ -196,9 +196,10 @@ finally {
 | `redis`, `upstash` | Atomic. `SET NX` with a TTL, and a script that deletes the key only when it holds the owner token. Upstash rounds `ttl` up to whole seconds. |
 | `database` | Atomic. One `INSERT ... ON CONFLICT` statement, and one `DELETE` that checks the owner token. Expiry uses the clock of the Database. |
 | `fs-lite` | Atomic on one host. A file lock in the store folder guards the claim and the release, so the processes of one host share the lock. Two hosts that mount the same folder do not. Use it in development, app tests, and a single-server deployment. |
-| `deno-kv`, `cloudflare` | Returns `KV_UNSUPPORTED_OPERATION`, and does not call your function. These drivers have no `deleteIfEquals()`. |
+| `deno-kv` | Atomic. One commit that checks the key is missing, and one commit that deletes the key only when it holds the owner token. Deno KV deletes expired keys some time after the TTL, so the lock of a crashed holder can stay longer than `ttl`. |
+| `cloudflare` | Returns `KV_OPERATION_UNSUPPORTED`, and does not call your function. Cloudflare KV has no conditional write. |
 
-The type `KVDriversWith<'deleteIfEquals'>` lists the drivers that support `lock()`. For work that runs longer than you can predict, use a lease, which its holder can renew. See [Locks and leases](/docs/guides/run-one-at-a-time).
+`kv.capabilities.lock` tells you if the store supports `lock()`. For work that runs longer than you can predict, use a lease, which its holder can renew. See [Locks and leases](/docs/guides/run-one-at-a-time).
 
 ## Runtime helper
 

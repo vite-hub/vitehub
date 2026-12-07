@@ -1,0 +1,164 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
+
+import { defineCapabilityConformance } from "../../../internal/test-utils/conformance.ts"
+import { kvDriverCapabilities } from "../../src/driver-capabilities.ts"
+import { createKVHandle } from "../../src/runtime/storage.ts"
+
+import type { KVCapabilities } from "../../src/capabilities.ts"
+import type { RuntimeStorage } from "../../src/runtime/hosted-storage.ts"
+import type { KVDriver, KVStorage } from "../../src/types.ts"
+
+export interface KVConformanceHost {
+  driver: KVDriver
+  capabilities: KVCapabilities
+  open: (name: "one" | "two") => Promise<RuntimeStorage>
+  expiry?: number
+  skip?: string
+  teardown?: () => Promise<void>
+}
+
+const TEST_TIMEOUT = 30_000
+
+export function defineKVConformance(host: KVConformanceHost): void {
+  describe.skipIf(host.skip)(`kv conformance: ${host.driver}${host.skip ? ` (${host.skip})` : ""}`, { timeout: TEST_TIMEOUT }, () => {
+    const storages = new Map<string, RuntimeStorage>()
+    const source = {
+      capabilities: () => kvDriverCapabilities(host.driver),
+      async storage(name: string) {
+        const storage = storages.get(name)
+        if (!storage) throw new Error(`The conformance host has no store ${name}.`)
+        return storage
+      },
+    }
+    const kv: KVStorage = createKVHandle("one", source)
+    const { capabilities } = host
+
+    beforeAll(async () => {
+      storages.set("one", await host.open("one"))
+      storages.set("two", await host.open("two"))
+    }, TEST_TIMEOUT)
+    afterAll(async () => {
+      for (const storage of storages.values()) await storage.dispose()
+      await host.teardown?.()
+    }, TEST_TIMEOUT)
+    beforeEach(async () => {
+      for (const name of storages.keys()) await kv.store(name).clear()
+    })
+
+    it("reports the capabilities of the driver", () => {
+      expect(kv.capabilities).toBe(capabilities)
+      expect(kv.store("two", { mode: "read" }).capabilities).toBe(capabilities)
+    })
+
+    defineCapabilityConformance({
+      capabilities,
+      operations: {
+        deleteIfEquals: () => kv.deleteIfEquals("flag:delete-if-equals", "a"),
+        getAndDelete: () => kv.getAndDelete("flag:get-and-delete"),
+        increment: () => kv.increment("flag:increment", "1m"),
+        lock: () => kv.lock("flag:lock", { ttl: "1m" }).run(() => "done"),
+        setIfAbsent: () => kv.setIfAbsent("flag:set-if-absent", "a"),
+      },
+      primitive: "KV",
+    })
+
+    it("writes, reads, checks, and deletes text, JSON, and numbers", async () => {
+      const values = { "round:json": { count: 2, tags: ["a", "b"] }, "round:number": 42, "round:text": "hello" }
+      for (const [key, value] of Object.entries(values)) expect(await kv.set(key, value)).toEqual([undefined, undefined])
+      for (const [key, value] of Object.entries(values)) {
+        expect(await kv.get(key)).toEqual([undefined, value])
+        expect(await kv.has(key)).toEqual([undefined, true])
+      }
+      expect(await kv.delete("round:text")).toEqual([undefined, undefined])
+      expect(await kv.get("round:text")).toEqual([undefined, null])
+      expect(await kv.has("round:text")).toEqual([undefined, false])
+    })
+
+    it("reads many keys in order, with null for a missing key", async () => {
+      expect(await kv.setMany<unknown>([{ key: "many:a", value: "one" }, { key: "many:b", value: { b: true } }])).toEqual([undefined, undefined])
+      expect(await kv.getMany(["many:b", "many:missing", "many:a"])).toEqual([undefined, [{ b: true }, null, "one"]])
+    })
+
+    it("lists a prefix page by page until the cursor ends, with no key twice", async () => {
+      const keys = Array.from({ length: 7 }, (_, index) => `page:${index}`)
+      await kv.setMany(keys.map(key => ({ key, value: key })))
+      await kv.set("other:0", "x")
+      const seen: string[] = []
+      let cursor: string | undefined
+      for (let page = 0; page < 20; page++) {
+        const [error, result] = await kv.list({ cursor, limit: 3, prefix: "page:" })
+        expect(error).toBeUndefined()
+        expect(result?.keys.length).toBeLessThanOrEqual(3)
+        seen.push(...result?.keys ?? [])
+        cursor = result?.cursor
+        if (!cursor) break
+      }
+      expect(cursor).toBeUndefined()
+      expect(seen.sort()).toEqual(keys)
+    })
+
+    it("clears only the keys of a prefix", async () => {
+      await kv.setMany([{ key: "clear:a", value: 1 }, { key: "keep:a", value: 2 }])
+      expect(await kv.clear({ prefix: "clear:" })).toEqual([undefined, undefined])
+      expect(await kv.getMany(["clear:a", "keep:a"])).toEqual([undefined, [null, 2]])
+    })
+
+    it("keeps the keys of two stores apart", async () => {
+      await kv.set("shared", "one")
+      expect(await kv.store("two").get("shared")).toEqual([undefined, null])
+      await kv.store("two").set("shared", "two")
+      expect(await kv.get("shared")).toEqual([undefined, "one"])
+    })
+
+    it("returns KV_INVALID_KEY for an empty key", async () => {
+      const [error] = await kv.get("")
+      expect(error?.code).toBe("KV_INVALID_KEY")
+    })
+
+    it.runIf(host.expiry !== undefined)("expires a key after its ttl", async () => {
+      const ttl = host.expiry ?? 1
+      await kv.set("ttl:short", "a", { ttl })
+      await kv.set("ttl:long", "b", { ttl: "1h" })
+      expect(await kv.get("ttl:short")).toEqual([undefined, "a"])
+      await new Promise(resolve => setTimeout(resolve, ttl * 1000 + 1500))
+      expect(await kv.get("ttl:short")).toEqual([undefined, null])
+      expect(await kv.get("ttl:long")).toEqual([undefined, "b"])
+    })
+
+    it.runIf(capabilities.setIfAbsent)("gives setIfAbsent() to one of many racing calls", async () => {
+      const results = await Promise.all(Array.from({ length: 10 }, (_, index) => kv.setIfAbsent("race:claim", `runner-${index}`)))
+      expect(results.map(([error]) => error)).toEqual(results.map(() => undefined))
+      const winner = results.findIndex(([, claimed]) => claimed)
+      expect(results.filter(([, claimed]) => claimed)).toHaveLength(1)
+      expect(await kv.get("race:claim")).toEqual([undefined, `runner-${winner}`])
+    })
+
+    it.runIf(capabilities.increment)("counts 50 concurrent increments", async () => {
+      const results = await Promise.all(Array.from({ length: 50 }, () => kv.increment("count:hits", "1m")))
+      expect(results.map(([error]) => error)).toEqual(results.map(() => undefined))
+      expect(results.map(([, count]) => count).sort((a, b) => (a ?? 0) - (b ?? 0))).toEqual(Array.from({ length: 50 }, (_, index) => index + 1))
+    })
+
+    it.runIf(capabilities.getAndDelete)("reads and deletes a key once", async () => {
+      await kv.set("once:token", { id: 1 })
+      expect(await kv.getAndDelete("once:token")).toEqual([undefined, { id: 1 }])
+      expect(await kv.getAndDelete("once:token")).toEqual([undefined, null])
+    })
+
+    it.runIf(capabilities.deleteIfEquals)("deletes a key only when its value is equal", async () => {
+      await kv.set("owner:job", "runner-a")
+      expect(await kv.deleteIfEquals("owner:job", "runner-b")).toEqual([undefined, false])
+      expect(await kv.deleteIfEquals("owner:job", "runner-a")).toEqual([undefined, true])
+      expect(await kv.has("owner:job")).toEqual([undefined, false])
+    })
+
+    it.runIf(capabilities.lock)("lets one runner hold a lock at a time", async () => {
+      const [error, held] = await kv.lock("lock:report", { ttl: "1m" }).acquire()
+      expect(error).toBeUndefined()
+      expect(held?.acquired).toBe(true)
+      expect(await kv.lock("lock:report", { ttl: "1m" }).run(() => "second")).toEqual([undefined, { acquired: false }])
+      if (held?.acquired) expect(await held.release()).toEqual([undefined, true])
+      expect(await kv.lock("lock:report", { ttl: "1m" }).run(() => "third")).toEqual([undefined, { acquired: true, value: "third" }])
+    })
+  })
+}

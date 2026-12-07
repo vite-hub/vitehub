@@ -427,11 +427,11 @@ describe("KV Vite output", () => {
     expect(output).not.toContain("@upstash/redis")
     expect(output).toContain("cloudflare-kv-binding")
     expect(output).toContain("KV_STORE_NOT_FOUND")
-    expect(output).toContain("KV_UNSUPPORTED_OPERATION")
+    expect(output).toContain("KV_OPERATION_UNSUPPORTED")
     expect(output).toContain("KV_INVALID_LIMIT")
     expect(output).toContain("KV_CUSTOM")
     const worker = await import(pathToFileURL(join(rootDir, "dist", "worker.js")).href) as { atomic: () => Promise<unknown[]> }
-    const unsupported = (operation: string) => [expect.objectContaining({ code: "KV_UNSUPPORTED_OPERATION", message: expect.stringContaining(`kv.${operation}() needs`) }), undefined]
+    const unsupported = (operation: string) => [expect.objectContaining({ code: "KV_OPERATION_UNSUPPORTED", why: expect.stringContaining(`The cloudflare driver cannot run \`${operation}\``) }), undefined]
     expect(await worker.atomic()).toEqual([unsupported("getAndDelete"), unsupported("increment"), unsupported("setIfAbsent"), unsupported("lock")])
   })
 
@@ -549,7 +549,7 @@ describe("KV Vite output", () => {
       reader: object
       writer: object
     }
-    expect(Object.keys(worker.reader).sort()).toEqual(["get", "getMany", "has", "list"])
+    expect(Object.keys(worker.reader).sort()).toEqual(["capabilities", "get", "getMany", "has", "list"])
     expect("set" in worker.writer).toBe(true)
     for (const mode of ["readonly", null]) {
       expect(() => worker.badMode(mode)).toThrow(expect.objectContaining({ code: "KV_INVALID_STORE_MODE" }))

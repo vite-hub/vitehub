@@ -1,28 +1,9 @@
 import type { Duration, Result } from "@vite-hub/runtime"
+
+import type { KVCapabilities } from "./capabilities.ts"
 import type { GetItemType, GetItemTypeMap } from "unstorage"
 
 export type KVDriver = "cloudflare" | "database" | "deno-kv" | "fs-lite" | "redis" | "upstash"
-
-/**
- * The atomic operations of each driver. A store returns `KV_UNSUPPORTED_OPERATION` for an atomic operation that its
- * driver does not list. `get`, `set`, `delete`, `has`, `list`, and `clear` work on every driver.
- */
-export interface KVDriverAtomicOperations {
-  "cloudflare": never
-  "database": "deleteIfEquals" | "getAndDelete" | "increment" | "setIfAbsent"
-  "deno-kv": "setIfAbsent"
-  "fs-lite": "deleteIfEquals" | "getAndDelete" | "increment" | "setIfAbsent"
-  "redis": "deleteIfEquals" | "getAndDelete" | "increment" | "setIfAbsent"
-  "upstash": "deleteIfEquals" | "getAndDelete" | "increment" | "setIfAbsent"
-}
-
-/** The drivers that run `operation` atomically, for example `KVDriversWith<"deleteIfEquals">`. */
-export type KVDriversWith<TOperation extends KVAtomicOperation> = {
-  [Driver in KVDriver]: TOperation extends KVDriverAtomicOperations[Driver] ? Driver : never
-}[KVDriver]
-
-/** The KV operations that need an atomic provider operation. */
-export type KVAtomicOperation = "deleteIfEquals" | "getAndDelete" | "increment" | "setIfAbsent"
 
 export interface CloudflareKVStoreConfig {
   driver: "cloudflare"
@@ -188,7 +169,7 @@ export type KVErrorCode =
   | "KV_INVALID_WAIT"
   | "KV_KEY_TOO_LONG"
   | "KV_OPERATION_FAILED"
-  | "KV_UNSUPPORTED_OPERATION"
+  | "KV_OPERATION_UNSUPPORTED"
   | "KV_VALUE_TOO_LARGE"
 
 export interface KVListOptions {
@@ -243,7 +224,7 @@ export interface KVLockOptions {
 }
 
 /** Codes that `kv.lock().run()` and `kv.lock().acquire()` return. */
-export type KVLockErrorCode = "KV_INVALID_KEY" | "KV_INVALID_TTL" | "KV_INVALID_WAIT" | "KV_OPERATION_FAILED" | "KV_UNSUPPORTED_OPERATION"
+export type KVLockErrorCode = "KV_INVALID_KEY" | "KV_INVALID_TTL" | "KV_INVALID_WAIT" | "KV_OPERATION_FAILED" | "KV_OPERATION_UNSUPPORTED"
 
 /** The data of `kv.lock().run()`: the callback's value, or `acquired: false` when another runner held the lock. */
 export type KVLockRunResult<T> = { acquired: true, value: T } | { acquired: false }
@@ -291,34 +272,36 @@ export interface KVListPage {
  * Config errors, for example an unknown store name, throw.
  */
 export interface KVStorage {
+  /** What the driver of this store can do. A method that needs a `false` flag returns `KV_OPERATION_UNSUPPORTED`. */
+  readonly capabilities: KVCapabilities
   clear(options?: KVClearOptions): Promise<Result<void, "KV_INVALID_CLEAR_OPTIONS" | "KV_OPERATION_FAILED">>
   delete(key: string, options?: unknown): Promise<Result<void, "KV_INVALID_KEY" | "KV_KEY_TOO_LONG" | "KV_OPERATION_FAILED">>
   /**
    * Deletes the key only when its value equals `expected`, in one atomic step. Returns `true` when this call deleted it.
    * KV compares the stored text with `expected` serialized as `set()` stores it, so `{ a: 1, b: 2 }` and
    * `{ b: 2, a: 1 }` are different values. Use it to free a token that only its owner may free.
-   * The drivers in {@link KVDriversWith}`<"deleteIfEquals">` support it. The others return `KV_UNSUPPORTED_OPERATION`.
+   * Read `capabilities.deleteIfEquals` first: a driver without it returns `KV_OPERATION_UNSUPPORTED`.
    */
-  deleteIfEquals<T = unknown>(key: string, expected: T): Promise<Result<boolean, "KV_INVALID_KEY" | "KV_INVALID_VALUE" | "KV_OPERATION_FAILED" | "KV_UNSUPPORTED_OPERATION">>
+  deleteIfEquals<T = unknown>(key: string, expected: T): Promise<Result<boolean, "KV_INVALID_KEY" | "KV_INVALID_VALUE" | "KV_OPERATION_FAILED" | "KV_OPERATION_UNSUPPORTED">>
   // doctor-disable-next-line typescript/evidence/no-caller-chosen-result-type -- KV values are intentionally caller-typed until schema-aware reads are added.
   get<T = unknown, K extends KVGetType | undefined = undefined>(key: string, options?: KVGetOptions<K>): Promise<Result<KVValue<T, K> | null, "KV_INVALID_KEY" | "KV_KEY_TOO_LONG" | "KV_OPERATION_FAILED">>
   // doctor-disable-next-line typescript/evidence/no-caller-chosen-result-type -- KV values are intentionally caller-typed until schema-aware reads are added.
   getMany<T = unknown, K extends KVGetType | undefined = undefined>(keys: readonly string[], options?: KVGetOptions<K>): Promise<Result<Array<KVValue<T, K> | null>, "KV_INVALID_KEY" | "KV_KEY_TOO_LONG" | "KV_OPERATION_FAILED">>
   // doctor-disable-next-line typescript/evidence/no-caller-chosen-result-type -- KV values are intentionally caller-typed until schema-aware reads are added.
-  getAndDelete<T = unknown, K extends "text" | undefined = undefined>(key: string, options?: { type?: K }): Promise<Result<KVValue<T, K> | null, "KV_INVALID_KEY" | "KV_OPERATION_FAILED" | "KV_UNSUPPORTED_OPERATION">>
+  getAndDelete<T = unknown, K extends "text" | undefined = undefined>(key: string, options?: { type?: K }): Promise<Result<KVValue<T, K> | null, "KV_INVALID_KEY" | "KV_OPERATION_FAILED" | "KV_OPERATION_UNSUPPORTED">>
   has(key: string, options?: unknown): Promise<Result<boolean, "KV_INVALID_KEY" | "KV_KEY_TOO_LONG" | "KV_OPERATION_FAILED">>
   /**
    * Atomically increments a counter. The TTL, a number of seconds or a duration such as `"1m"`, is applied only when
    * the counter is created.
-   * The drivers in {@link KVDriversWith}`<"increment">` support it. The others return `KV_UNSUPPORTED_OPERATION`.
+   * Read `capabilities.increment` first: a driver without it returns `KV_OPERATION_UNSUPPORTED`.
    */
-  increment(key: string, ttl: number | Duration): Promise<Result<number, "KV_INVALID_KEY" | "KV_INVALID_TTL" | "KV_OPERATION_FAILED" | "KV_UNSUPPORTED_OPERATION">>
+  increment(key: string, ttl: number | Duration): Promise<Result<number, "KV_INVALID_KEY" | "KV_INVALID_TTL" | "KV_OPERATION_FAILED" | "KV_OPERATION_UNSUPPORTED">>
   list(options?: KVListOptions): Promise<Result<KVListPage, "KV_INVALID_CURSOR" | "KV_INVALID_LIMIT" | "KV_OPERATION_FAILED">>
   /**
    * A lock on `key` that one runner holds at a time, across server processes that share the store. It writes a random
    * owner token with `setIfAbsent()` and a TTL, and frees it with `deleteIfEquals()`, so a runner never deletes a lock
    * that another runner took after it expired. Nothing renews a lock.
-   * The drivers in {@link KVDriversWith}`<"deleteIfEquals">` support it. The others return `KV_UNSUPPORTED_OPERATION`.
+   * Read `capabilities.lock` first: a driver without it returns `KV_OPERATION_UNSUPPORTED`.
    */
   lock(key: string, options: KVLockOptions): KVLock
   /**
@@ -338,10 +321,9 @@ export interface KVStorage {
   /**
    * Writes the value only when the key has no value, in one atomic step.
    * Returns `true` when this call wrote the value and `false` when the key already had one.
-   * The drivers in {@link KVDriversWith}`<"setIfAbsent">` support it. Cloudflare KV is eventually consistent and returns
-   * `KV_UNSUPPORTED_OPERATION`.
+   * Read `capabilities.setIfAbsent` first: a driver without it, such as Cloudflare KV, returns `KV_OPERATION_UNSUPPORTED`.
    */
-  setIfAbsent<T = unknown>(key: string, value: T, options?: KVSetOptions): Promise<Result<boolean, "KV_INVALID_KEY" | "KV_INVALID_OPTION" | "KV_INVALID_TTL" | "KV_INVALID_VALUE" | "KV_OPERATION_FAILED" | "KV_UNSUPPORTED_OPERATION">>
+  setIfAbsent<T = unknown>(key: string, value: T, options?: KVSetOptions): Promise<Result<boolean, "KV_INVALID_KEY" | "KV_INVALID_OPTION" | "KV_INVALID_TTL" | "KV_INVALID_VALUE" | "KV_OPERATION_FAILED" | "KV_OPERATION_UNSUPPORTED">>
   /** Selects a named KV store. `{ mode: "read" }` returns a handle without write methods. */
   store(name: KVStoreName, options?: { mode?: "write" }): KVStorage
   store(name: KVStoreName, options: { mode: "read" }): ReadonlyKVStorage
@@ -360,6 +342,7 @@ export interface KVStoreOptions {
  * boundary against code that reads the binding directly.
  */
 export interface ReadonlyKVStorage {
+  readonly capabilities: KVCapabilities
   get: KVStorage["get"]
   getMany: KVStorage["getMany"]
   has: KVStorage["has"]

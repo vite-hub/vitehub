@@ -63,18 +63,6 @@ export const kvErrorDiagnostics = /*#__PURE__*/ defineErrors({
       why: ({ operation, store }: { operation: KVOperation, store: string }) => `kv.${operation}() failed on the "${store}" store.`,
       fix: "Read `error.cause` for the provider error. Retry when the provider is available again.",
     },
-    KV_UNSUPPORTED_OPERATION: {
-      why: ({ operation, store }: { operation: KVOperation, store: string }) => operation === "setIfAbsent"
-        ? `kv.setIfAbsent() needs an atomic write, and the "${store}" store cannot give one. Cloudflare KV is eventually consistent, so two requests can both see a missing key.`
-        : operation === "lock"
-          ? `kv.lock() needs \`setIfAbsent()\` with a TTL and \`deleteIfEquals()\`, and the "${store}" store does not support both.`
-          : `kv.${operation}() needs atomic operations, and the "${store}" store does not support them.`,
-      fix: ({ operation }: { operation: KVOperation, store: string }) => operation === "setIfAbsent"
-        ? "On Cloudflare Workers, install `@vite-hub/database`, set `database: true`, and configure a native D1 binding in `server/databases/default.ts`. Add `claims: { driver: 'database' }` to `kv.stores` and call `kv.store('claims').setIfAbsent()`. A Durable Object also works. Elsewhere, use the `redis`, `database`, `upstash`, `deno-kv`, or `fs-lite` driver for this store."
-        : operation === "lock"
-          ? "Use the `redis`, `database`, or `upstash` driver for this store, or `fs-lite` on one host. On Cloudflare Workers, install `@vite-hub/database`, set `database: true`, and configure a native D1 binding in `server/databases/default.ts`. Add `locks: { driver: 'database' }` to `kv.stores` and call `kv.store('locks').lock()`."
-          : "Use the `redis`, `database`, or `upstash` driver for this store. For request budgets, use the Rate Limit primitive.",
-    },
 
     // Operation errors.
     KV_INVALID_INPUT: {

@@ -38,7 +38,7 @@ describe("kv.store(name, { mode: \"read\" })", () => {
     for (const method of ["set", "setIfAbsent", "setMany", "delete", "clear", "getAndDelete", "increment", "store"]) {
       expect(method in reader).toBe(false)
     }
-    expect(Object.keys(reader).sort()).toEqual(["get", "getMany", "has", "list"])
+    expect(Object.keys(reader).sort()).toEqual(["capabilities", "get", "getMany", "has", "list"])
   })
 
   it.each(["readonly", null])("rejects the invalid mode %j instead of returning a writable handle", (mode) => {

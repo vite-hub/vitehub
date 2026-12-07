@@ -1,6 +1,8 @@
 import type { Driver, TransactionOptions } from "unstorage"
 
-import type { KVAtomicOperation, KVDriver, KVDriverAtomicOperations, KVPageOptions, KVListPage, ResolvedKVModuleOptions, ResolvedKVStoreConfig } from "../types.ts"
+import type { KVCapabilities } from "../capabilities.ts"
+import { kvDriverCapabilities } from "../driver-capabilities.ts"
+import type { KVDriver, KVPageOptions, KVListPage, ResolvedKVModuleOptions, ResolvedKVStoreConfig } from "../types.ts"
 import type { KVDatabases } from "./database.ts"
 import { resolveRuntimeKVOptions } from "./upstash.ts"
 import { kvErrorDiagnostics } from "../error-diagnostics.ts"
@@ -17,35 +19,27 @@ export type KVRuntimeDriver = Driver & Record<string, unknown> & {
   setIfAbsentItem?: (key: string, value: string, ttl?: number) => Promise<boolean>
 }
 
+const atomicOperations = ["deleteIfEquals", "getAndDelete", "increment", "setIfAbsent"] as const satisfies readonly (keyof KVCapabilities)[]
+
 const atomicDriverMethods = {
   deleteIfEquals: "deleteIfEqualsItem",
   getAndDelete: "getAndDeleteItem",
   increment: "incrementItem",
   setIfAbsent: "setIfAbsentItem",
-} as const satisfies Record<KVAtomicOperation, keyof KVRuntimeDriver>
-
-const driverAtomicOperations: { [Driver in KVDriver]: Record<KVDriverAtomicOperations[Driver], true> } = {
-  "cloudflare": {},
-  "database": { deleteIfEquals: true, getAndDelete: true, increment: true, setIfAbsent: true },
-  "deno-kv": { setIfAbsent: true },
-  "fs-lite": { deleteIfEquals: true, getAndDelete: true, increment: true, setIfAbsent: true },
-  "redis": { deleteIfEquals: true, getAndDelete: true, increment: true, setIfAbsent: true },
-  "upstash": { deleteIfEquals: true, getAndDelete: true, increment: true, setIfAbsent: true },
-}
+} as const satisfies Record<typeof atomicOperations[number], keyof KVRuntimeDriver>
 
 const otherOptionalDriverMethods: Partial<Record<KVDriver, readonly string[]>> = {
   "cloudflare": ["validateBatch"],
   "fs-lite": ["getItemRaw", "getMeta", "setItemRaw"],
 }
 
-const lazyOptionalDriverMethods = Object.fromEntries(Object.entries(driverAtomicOperations).map(([driver, operations]) => [
-  driver,
-  new Set<PropertyKey>([
-    // SAFETY: The keys of each entry are atomic operations, as the type of `driverAtomicOperations` says.
-    ...Object.keys(operations).map(operation => atomicDriverMethods[operation as KVAtomicOperation]),
-    ...otherOptionalDriverMethods[driver as KVDriver] ?? [],
-  ]),
-])) as Record<KVDriver, Set<PropertyKey>>
+function optionalDriverMethods(driver: KVDriver): Set<PropertyKey> {
+  const capabilities = kvDriverCapabilities(driver)
+  return new Set<PropertyKey>([
+    ...atomicOperations.flatMap(operation => capabilities[operation] ? [atomicDriverMethods[operation]] : []),
+    ...otherOptionalDriverMethods[driver] ?? [],
+  ])
+}
 
 /** Loads the databases of the app for the `database` driver. The generated KV config provides it when a store needs it. */
 export type KVDatabasesLoader = () => Promise<KVDatabases>
@@ -110,7 +104,7 @@ export function createLazyKVRuntimeDriver(config: ResolvedKVModuleOptions, loadD
     return pending
   }
 
-  const optionalMethods = lazyOptionalDriverMethods[config.store.driver]
+  const optionalMethods = optionalDriverMethods(config.store.driver)
   const driver: KVRuntimeDriver = {
     name: `lazy:${config.store.driver}`,
     options: config.store,

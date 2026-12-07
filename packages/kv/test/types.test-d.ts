@@ -4,7 +4,7 @@ import { describe, expectTypeOf, it } from "vitest"
 
 import type { Result } from "@vite-hub/runtime"
 
-import { kv, type KVClearOptions, type KVDriversWith, type KVErrorCode, type KVLockAcquisition, type KVLockErrorCode, type KVLockRunResult, type KVStorage, type ReadonlyKVStorage, type KVListOptions, type KVListPage, type KVOptions, type KVSetOptions, type KVStoreConfig, type ResolvedKVModuleOptions } from "../src/index.ts"
+import { kv, type KVCapabilities, type KVClearOptions, type KVErrorCode, type KVLockAcquisition, type KVLockErrorCode, type KVLockRunResult, type KVStorage, type ReadonlyKVStorage, type KVListOptions, type KVListPage, type KVOptions, type KVSetOptions, type KVStoreConfig, type ResolvedKVModuleOptions } from "../src/index.ts"
 import { hubKV } from "../src/vite.ts"
 
 describe("types", () => {
@@ -49,7 +49,7 @@ describe("types", () => {
     expectTypeOf(kv.get("code", { type: "text" })).toEqualTypeOf<Promise<Result<string | null, "KV_INVALID_KEY" | "KV_KEY_TOO_LONG" | "KV_OPERATION_FAILED">>>()
     expectTypeOf(kv.get("code", { type: "bytes" })).toEqualTypeOf<Promise<Result<Uint8Array | null, "KV_INVALID_KEY" | "KV_KEY_TOO_LONG" | "KV_OPERATION_FAILED">>>()
     expectTypeOf(kv.get<{ theme: string }>("settings")).toEqualTypeOf<Promise<Result<{ theme: string } | null, "KV_INVALID_KEY" | "KV_KEY_TOO_LONG" | "KV_OPERATION_FAILED">>>()
-    expectTypeOf(kv.getAndDelete("code", { type: "text" })).toEqualTypeOf<Promise<Result<string | null, "KV_INVALID_KEY" | "KV_OPERATION_FAILED" | "KV_UNSUPPORTED_OPERATION">>>()
+    expectTypeOf(kv.getAndDelete("code", { type: "text" })).toEqualTypeOf<Promise<Result<string | null, "KV_INVALID_KEY" | "KV_OPERATION_FAILED" | "KV_OPERATION_UNSUPPORTED">>>()
     // @ts-expect-error getAndDelete() converts only to text.
     void kv.getAndDelete("code", { type: "bytes" })
   })
@@ -58,15 +58,15 @@ describe("types", () => {
     expectTypeOf(kv.clear).returns.toEqualTypeOf<Promise<Result<void, "KV_INVALID_CLEAR_OPTIONS" | "KV_OPERATION_FAILED">>>()
     expectTypeOf(kv.delete).returns.toEqualTypeOf<Promise<Result<void, "KV_INVALID_KEY" | "KV_KEY_TOO_LONG" | "KV_OPERATION_FAILED">>>()
     expectTypeOf(kv.get<string>).returns.toEqualTypeOf<Promise<Result<string | null, "KV_INVALID_KEY" | "KV_KEY_TOO_LONG" | "KV_OPERATION_FAILED">>>()
-    expectTypeOf(kv.getAndDelete<string>).returns.toEqualTypeOf<Promise<Result<string | null, "KV_INVALID_KEY" | "KV_OPERATION_FAILED" | "KV_UNSUPPORTED_OPERATION">>>()
+    expectTypeOf(kv.getAndDelete<string>).returns.toEqualTypeOf<Promise<Result<string | null, "KV_INVALID_KEY" | "KV_OPERATION_FAILED" | "KV_OPERATION_UNSUPPORTED">>>()
     expectTypeOf(kv.has).returns.toEqualTypeOf<Promise<Result<boolean, "KV_INVALID_KEY" | "KV_KEY_TOO_LONG" | "KV_OPERATION_FAILED">>>()
-    expectTypeOf(kv.increment).returns.toEqualTypeOf<Promise<Result<number, "KV_INVALID_KEY" | "KV_INVALID_TTL" | "KV_OPERATION_FAILED" | "KV_UNSUPPORTED_OPERATION">>>()
+    expectTypeOf(kv.increment).returns.toEqualTypeOf<Promise<Result<number, "KV_INVALID_KEY" | "KV_INVALID_TTL" | "KV_OPERATION_FAILED" | "KV_OPERATION_UNSUPPORTED">>>()
     // @ts-expect-error `keys()` is gone: `list({ prefix })` reads every key without a `limit`.
     void kv.keys
     expectTypeOf(kv.list).parameter(0).toEqualTypeOf<KVListOptions | undefined>()
     expectTypeOf(kv.clear).parameter(0).toEqualTypeOf<KVClearOptions | undefined>()
     expectTypeOf(kv.list).returns.toEqualTypeOf<Promise<Result<KVListPage, "KV_INVALID_CURSOR" | "KV_INVALID_LIMIT" | "KV_OPERATION_FAILED">>>()
-    expectTypeOf(kv.setIfAbsent<string>).returns.toEqualTypeOf<Promise<Result<boolean, "KV_INVALID_KEY" | "KV_INVALID_OPTION" | "KV_INVALID_TTL" | "KV_INVALID_VALUE" | "KV_OPERATION_FAILED" | "KV_UNSUPPORTED_OPERATION">>>()
+    expectTypeOf(kv.setIfAbsent<string>).returns.toEqualTypeOf<Promise<Result<boolean, "KV_INVALID_KEY" | "KV_INVALID_OPTION" | "KV_INVALID_TTL" | "KV_INVALID_VALUE" | "KV_OPERATION_FAILED" | "KV_OPERATION_UNSUPPORTED">>>()
     expectTypeOf(kv.setIfAbsent<string>).parameter(2).toEqualTypeOf<KVSetOptions | undefined>()
     expectTypeOf(kv.set<string>).parameter(2).toEqualTypeOf<KVSetOptions | undefined>()
     expectTypeOf(kv.set<string>).returns.toEqualTypeOf<Promise<Result<void, "KV_INVALID_KEY" | "KV_INVALID_OPTION" | "KV_INVALID_TTL" | "KV_KEY_TOO_LONG" | "KV_OPERATION_FAILED" | "KV_VALUE_TOO_LARGE">>>()
@@ -94,12 +94,12 @@ describe("types", () => {
 
     const [incrementError] = await kv.increment("attempts", 60)
     if (incrementError) {
-      expectTypeOf(incrementError.code).toEqualTypeOf<"KV_INVALID_KEY" | "KV_INVALID_TTL" | "KV_OPERATION_FAILED" | "KV_UNSUPPORTED_OPERATION">()
+      expectTypeOf(incrementError.code).toEqualTypeOf<"KV_INVALID_KEY" | "KV_INVALID_TTL" | "KV_OPERATION_FAILED" | "KV_OPERATION_UNSUPPORTED">()
       // @ts-expect-error `increment()` never returns a cursor error.
       void (incrementError.code === "KV_INVALID_CURSOR")
     }
 
-    expectTypeOf<KVErrorCode>().toEqualTypeOf<"KV_INVALID_CLEAR_OPTIONS" | "KV_INVALID_CURSOR" | "KV_INVALID_KEY" | "KV_INVALID_LIMIT" | "KV_INVALID_OPTION" | "KV_INVALID_TTL" | "KV_INVALID_VALUE" | "KV_INVALID_WAIT" | "KV_KEY_TOO_LONG" | "KV_OPERATION_FAILED" | "KV_UNSUPPORTED_OPERATION" | "KV_VALUE_TOO_LARGE">()
+    expectTypeOf<KVErrorCode>().toEqualTypeOf<"KV_INVALID_CLEAR_OPTIONS" | "KV_INVALID_CURSOR" | "KV_INVALID_KEY" | "KV_INVALID_LIMIT" | "KV_INVALID_OPTION" | "KV_INVALID_TTL" | "KV_INVALID_VALUE" | "KV_INVALID_WAIT" | "KV_KEY_TOO_LONG" | "KV_OPERATION_FAILED" | "KV_OPERATION_UNSUPPORTED" | "KV_VALUE_TOO_LARGE">()
   })
 
   it("types kv.lock() results and lists the drivers that support it", async () => {
@@ -115,7 +115,8 @@ describe("types", () => {
     }
     // @ts-expect-error A lock needs a ttl.
     void kv.lock("cron:daily", {})
-    expectTypeOf<KVDriversWith<"deleteIfEquals">>().toEqualTypeOf<"database" | "fs-lite" | "redis" | "upstash">()
+    expectTypeOf(kv.capabilities).toEqualTypeOf<KVCapabilities>()
+    expectTypeOf(kv.store("cache", { mode: "read" }).capabilities).toEqualTypeOf<KVCapabilities>()
   })
 
   it("returns a vite plugin with runtime config access", () => {
