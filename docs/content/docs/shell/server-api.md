@@ -11,6 +11,7 @@ icon: i-lucide-code-2
 | Import | Use |
 | --- | --- |
 | `useShell` from `vite-hub/shell` | Create a Shell from a Workspace or a driver. |
+| `sandboxShell` from `vite-hub/shell` | Create a Shell driver that runs commands in a Sandbox. |
 | `analyzeShellCommand` from `vite-hub/shell` | Parse a command and return facts about it. |
 | `createJustBashDriver` from `vite-hub/shell/providers/just-bash` | Run Bash-compatible commands in the `just-bash` runtime. |
 | `createReadonlyWorkspaceFs`, `createWritableWorkspaceFs`, `workspaceMountPoint` from `vite-hub/shell/workspace` | Mount Workspace files in Shell drivers at `/workspace`. |

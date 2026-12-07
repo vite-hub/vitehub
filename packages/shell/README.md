@@ -63,6 +63,7 @@ For writable access, pass `useWorkspace(name, { mode: "write" }).fs` directly to
 ## Drivers and boundaries
 
 - `@vite-hub/shell/providers/just-bash` runs selected commands in `just-bash` against a supplied filesystem adapter.
+- `sandboxShell(useSandbox())` runs each command with `sh -c` in a Sandbox. It takes any `CommandRunner` from `@vite-hub/runtime/execution`.
 - A custom `ShellDriver` declares its boundary and implements execution for another host.
 
 Custom drivers can return Shell Processes as class instances. A Shell reads the process ID, command, and working directory from the driver handle when inspected. These public metadata fields are readonly. A failed metadata read does not prevent process cleanup.

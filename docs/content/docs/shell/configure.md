@@ -13,7 +13,15 @@ A Shell driver implements `ShellDriver`. Shell has no Vite plugin and generates 
 | Driver | Configure with | Boundary |
 | --- | --- | --- |
 | Just Bash | `createJustBashDriver({ fs, commands?, cwd?, executionLimits?, executionLimitProfile?, networkGrants? })` | Runs `just-bash` on the filesystem adapter you give it. Network is off unless you pass `networkGrants`. No background or interactive processes. Output callbacks run once, after the command ends. |
+| Sandbox | `sandboxShell(useSandbox())` from `vite-hub/shell` | Runs each command with `sh -c` through `exec()` of the Sandbox, on a real machine. It can write files. The Shell enforces the timeout and aborts the command. No background processes. Output callbacks run once, after the command ends. An error of the Sandbox, such as `SANDBOX_COMMAND_FAILED`, keeps its code. |
 | Custom | A `ShellDriver` object | Implement `boundary`, `exec`, and optional `analyze` and `startProcess`. |
+
+```ts fragment
+const shell = useShell({ driver: sandboxShell(useSandbox()), policy: { timeout: "30s" } })
+const [error, observation] = await shell.exec("pnpm test")
+```
+
+`sandboxShell()` takes any object with the `exec()` of `CommandRunner` from `@vite-hub/runtime/execution`.
 
 Without `cwd`, Just Bash starts in `/workspace`. A driver `cwd` sets the default directory, and an `exec` `cwd` wins over it. Observations report the directory used, also for controlled curl and timeout results. Set `cwd` when your custom filesystem uses another root.
 
