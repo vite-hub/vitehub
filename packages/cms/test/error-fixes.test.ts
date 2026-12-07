@@ -4,10 +4,10 @@ import { z } from "zod"
 
 import { defineContent } from "@vite-hub/content"
 import { documents } from "@vite-hub/content/collections"
+import { contentErrorDiagnostics } from "../../content/src/error-diagnostics.ts"
 
-import { readCmsPresetUsage, resolveCmsPresetPlan } from "../src/build.ts"
+import { readCmsStoreUsage, resolveCmsStorePlan } from "../src/build.ts"
 import { cmsErrorDiagnostics } from "../src/error-diagnostics.ts"
-import cms from "../src/index.ts"
 
 import type { CmsDatabaseChoices } from "../src/build.ts"
 
@@ -19,7 +19,7 @@ const databases: CmsDatabaseChoices = {
   resolveDefault: () => ({ name: "default", reason: "default", status: "resolved" }),
 }
 
-it("gives each Content build code of the cms preset a fix and its own docs page", () => {
+it("gives each Content build code of the default store a fix and its own docs page", () => {
   for (const code of fixedCodes) {
     const error = cmsErrorDiagnostics[code]({ message: "m" })
     expect(error.fix, code).toMatch(/\S/)
@@ -27,27 +27,35 @@ it("gives each Content build code of the cms preset a fix and its own docs page"
   }
 })
 
-it("names extends when the build cannot read the cms preset selection", () => {
-  const source = "import { defineContent } from 'vite-hub/content'\nimport cms from 'vite-hub/cms'\nexport default defineContent({ extends: [cms, { speed: 'x' }] })\n"
+it("names store when the build cannot read the store options", () => {
+  const source = "import { defineContent } from 'vite-hub/content'\nexport default defineContent({ collections: {}, store: { speed: 'x' } })\n"
 
-  expect(() => readCmsPresetUsage(source, file, "/app", parseAst)).toThrow(expect.objectContaining({
+  expect(() => readCmsStoreUsage(source, file, "/app", parseAst)).toThrow(expect.objectContaining({
     code: "CONTENT_B0001",
-    fix: expect.stringContaining("`extends: [cms, { ... }]`"),
+    fix: expect.stringContaining("`store: { repo: \"owner/name\" }`"),
   }))
 })
 
-it("names the preset option when the cms preset asks for a Database that does not exist", () => {
-  expect(() => resolveCmsPresetPlan({ file, options: { database: "history" } }, databases, "/app")).toThrow(expect.objectContaining({
+it("names the store option when the default store asks for a Database that does not exist", () => {
+  expect(() => resolveCmsStorePlan({ file, options: { database: "history" } }, databases, "/app")).toThrow(expect.objectContaining({
     code: "CONTENT_B0002",
-    fix: expect.stringContaining("`cms` preset option"),
+    fix: expect.stringContaining("`store` option"),
   }))
 })
 
-it("puts the fix of CONTENT_CMS_OPTION_INVALID on the error of a cms preset option that is not valid", () => {
+it("puts the fix of CONTENT_STORE_OPTION_INVALID on the error of a store option that is not valid", () => {
   const collections = { posts: documents({ path: "posts/*.md", fields: { title: z.string() } }) }
-  expect(() => defineContent({ extends: [cms, { workspace: "Bad name!" }], collections })).toThrow(expect.objectContaining({
-    code: "CONTENT_CMS_OPTION_INVALID",
-    docs: "https://vitehub.dev/docs/cms/diagnostics/content_cms_option_invalid",
-    fix: cmsErrorDiagnostics.CONTENT_CMS_OPTION_INVALID({ problem: "p" }).fix,
+  expect(() => defineContent({ store: { workspace: "Bad name!" }, collections })).toThrow(expect.objectContaining({
+    code: "CONTENT_STORE_OPTION_INVALID",
+    fix: contentErrorDiagnostics.CONTENT_STORE_OPTION_INVALID({ problem: "p" }).fix,
+  }))
+})
+
+it("puts the fix of CONTENT_EXTENDS_REMOVED on the error of the removed extends option", () => {
+  const collections = { posts: documents({ path: "posts/*.md", fields: { title: z.string() } }) }
+  // @ts-expect-error -- extends was removed.
+  expect(() => defineContent({ extends: {}, collections })).toThrow(expect.objectContaining({
+    code: "CONTENT_EXTENDS_REMOVED",
+    fix: expect.stringContaining("cmsContentAuthorize"),
   }))
 })

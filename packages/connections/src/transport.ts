@@ -1,4 +1,5 @@
 import { isApiKeyProvider } from "./api-key.ts"
+import { isBlueskyProvider } from "./bluesky.ts"
 import { connectionsErrorDiagnostics } from "./error-diagnostics.ts"
 import { providerApis } from "./catalog.ts"
 
@@ -46,7 +47,7 @@ export function createConnectionTransport(name: string, definition: ConnectionDe
     const { json, ...requestInit } = init
     if (json && init.body !== undefined && !headers.has("content-type")) headers.set("content-type", "application/json")
     const authenticated = { ...requestInit, headers }
-    const dispatchAttempt = (attempt: RequestInit) => isApiKeyProvider(provider)
+    const dispatchAttempt = (attempt: RequestInit) => isApiKeyProvider(provider) || isBlueskyProvider(provider)
       ? sendKey(url, attempt)
       : isMcpEndpoint(provider.mcp, url) ? sendMcp(url, attempt) : request(url, attempt)
     const dispatch = startAttempt

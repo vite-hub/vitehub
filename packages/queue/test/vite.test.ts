@@ -260,16 +260,15 @@ describe("hubQueue", () => {
     expect(nitroPlugin).toContain("startLocalQueue(queueConfig)")
     expect(nitroPlugin).toContain("setQueueRuntimeRegistry(queueRegistry)")
     expect(nitroPlugin).not.toContain("createCloudflareQueueRuntimeClient")
-    expect(nitroPlugin).not.toContain("enterQueueRuntimeEvent")
+    expect(nitroPlugin).not.toContain("runWithQueueRequestEvent")
     expect(nitroPlugin).not.toContain("hooks.hook('request'")
     expect(nitroPlugin).not.toContain("cloudflare:workers")
     expect(nitroPlugin).not.toContain("cloudflare:queue")
     expect(nitroPlugin).not.toContain("setQueueRuntimeEventDefaults({")
-    expect(nitroMiddleware).toContain("defineMiddleware((event) =>")
+    expect(nitroMiddleware).toContain("defineMiddleware((event, next) =>")
     expect(nitroMiddleware).not.toContain("cloudflare:workers")
     expect(nitroMiddleware).not.toContain("runtimeEvent")
-    expect(nitroMiddleware).toContain("enterQueueRuntimeEvent(event)")
-    expect(nitroMiddleware).not.toContain("next")
+    expect(nitroMiddleware).toContain("return runWithQueueRequestEvent(event, next)")
     expect(registry).toContain("welcome.queue.ts")
 
     await symlink(join(workspaceRoot, "node_modules"), join(root, "node_modules"), "dir")
@@ -722,6 +721,42 @@ describe("hubQueue", () => {
       },
     }
   }
+
+  it.each([["with", "sqlite", true], ["without", undefined, false]] as const)("wires Cloudflare idempotencyKey storage %s a Default Database", async (_name, dialect, wired) => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-queue-cloudflare-idempotency-"))
+    roots.push(root)
+    await writeFile(join(root, "welcome.queue.ts"), "export default { handler: async () => undefined }\n")
+    const plugin = hubQueue({ driver: "cloudflare" })
+    const config = { command: "build", nitro: { preset: "cloudflare_module" }, plugins: [databasePlugin(dialect)], root }
+    await (plugin.config as unknown as (config: Record<string, unknown>) => Promise<void>)(config)
+    await (plugin.configResolved as (config: unknown) => Promise<void>)(config)
+    const nitroPlugin = await readFile(join(root, ".vitehub", "nitro", "queue", "plugin.ts"), "utf8")
+    expect(nitroPlugin.includes("setQueueRuntimeIdempotency(")).toBe(wired)
+    expect(nitroPlugin.includes('from "@vite-hub/database"')).toBe(wired)
+  })
+
+  it("waits for the Default Database before generating Cloudflare dev and test settings", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-queue-cloudflare-idempotency-"))
+    roots.push(root)
+    await writeFile(join(root, "welcome.queue.ts"), "export default { handler: async () => undefined }\n")
+    const database = databasePlugin()
+    let finishConfig = () => {}
+    const ready = new Promise<void>(resolve => { finishConfig = resolve })
+    let markWaiting = () => {}
+    const waiting = new Promise<void>(resolve => { markWaiting = resolve })
+    const plugin = hubQueue({ driver: "cloudflare" })
+    const config = {
+      command: "serve", nitro: { preset: "cloudflare_module" }, root,
+      plugins: [{ ...database, api: { ...database.api, whenConfigResolved: () => { markWaiting(); return ready } } }],
+    }
+    const write = (plugin.configResolved as (config: unknown) => Promise<void>)(config)
+    await Promise.race([write, waiting])
+    database.resolve("sqlite")
+    finishConfig()
+    await write
+    expect(await readFile(join(root, ".vitehub/nitro/queue/plugin.ts"), "utf8")).toContain('"defaultDatabase": true')
+    expect(await readFile(join(root, ".vitehub/queue/test-setup.mjs"), "utf8")).toContain('"defaultDatabase":true')
+  })
 
   it("runs Queue on Postgres on a Node preset with a Postgres Default Database", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-queue-nitro-node-postgres-"))

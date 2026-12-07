@@ -68,13 +68,13 @@ export function createTaskSandbox(
       await session.files.mkdir(path, options)
     },
     async readFile(path, options) {
-      const contents = await session.files.read(path, options)
+      const contents = await session.files.readFile(path, options)
       if (!contents)
         throw sandboxTaskErrorDiagnostics.SANDBOX_TASK_R0066({ message: `[vitehub] Sandbox file does not exist: ${path}` })
       return new TextDecoder().decode(contents)
     },
     async writeFile(path, contents, options) {
-      await session.files.write(path, new TextEncoder().encode(contents), options)
+      await session.files.writeFile(path, new TextEncoder().encode(contents), options)
     },
   }
 }

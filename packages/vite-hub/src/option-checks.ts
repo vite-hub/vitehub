@@ -40,6 +40,7 @@ const viteHubOptionForms: Readonly<Record<keyof ViteHubOptions, ViteHubOptionFor
   realtime: "feature",
   redirects: "object",
   sameOriginWrites: "feature",
+  sandbox: "object",
   sandboxTask: "feature",
   schedule: "feature",
   security: "object",

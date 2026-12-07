@@ -5,7 +5,8 @@ import { runInNewContext } from "node:vm";
 
 import { describe, expect, it } from "vitest";
 
-import { resolveSandbox, type SandboxDefinition, type SandboxRuntime } from "../src/index.ts";
+import { resolveSandbox } from "../src/internal/resolve.ts";
+import { type SandboxDefinition, type SandboxRuntime } from "../src/index.ts";
 
 describe("Sandbox runtime selection", () => {
   it("accepts default built-ins by literal name", async () => {

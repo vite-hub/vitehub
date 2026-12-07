@@ -669,18 +669,6 @@ useDatabase('default').db.query.users.findMany({ with: { comments: true } })`),
     ])
   }, 60_000)
 
-  it("checks the Workflow README steps against generated declarations", async () => {
-    const root = join(repoRoot, "packages/workflow")
-    const snippets = collectSnippets([{ file: join(root, "README.md"), root }])
-    const declarations = await generatedDeclarations(snippets)
-    expect(declarations).toHaveLength(1)
-    expect(checkSnippets(snippets, declarations).failures).toEqual([])
-
-    const misspelled = snippets.map(snippet => ({ ...snippet, code: snippet.code.replace("steps.sendWelcome(user)", "steps.sendWelcomeEmail(user)") }))
-    const failures = checkSnippets(misspelled, declarations).failures
-    expect(failures.map(failure => failure.diagnostics.map(diagnostic => diagnostic.code))).toEqual([[2551]])
-  }, 60_000)
-
   it("checks the Email README template send against the template of the page", async () => {
     const root = join(repoRoot, "packages/email")
     const snippets = collectSnippets([{ file: join(root, "README.md"), root }])

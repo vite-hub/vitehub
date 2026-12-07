@@ -13,13 +13,11 @@ A preview cookie lets one browser see drafts through your real pages. Requests w
 `content.preview.enable(event)` signs a token and sets it as a cookie on the response. `content.preview.disable(event)` clears it. The routes below preview this `posts` collection:
 
 ```ts [server/content.ts]
-import { cms } from 'vite-hub/cms'
 import { defineContent } from 'vite-hub/content'
 import { documents } from 'vite-hub/content/collections'
 import { z } from 'zod'
 
 export default defineContent({
-  extends: cms,
   authorize: ({ user, action }) => action === 'read' || (action === 'read-draft' && Boolean(user)),
   collections: {
     posts: documents({ path: 'posts/**/*.md', url: '/blog/:id', fields: { title: z.string() } }),

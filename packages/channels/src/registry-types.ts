@@ -1,4 +1,4 @@
-import type { ChannelMessage, ChannelSendOptions } from "./types.ts"
+import type { ChannelInboundEvent, ChannelMessage, ChannelSendOptions } from "./types.ts"
 
 declare global {
   interface ViteHubChannelDefinitionModules {}
@@ -18,3 +18,7 @@ export type ChannelDefinitionSendOptions<TDefinition>
 /** The message of a discovered Channel's adapter. */
 export type ChannelDefinitionMessage<TDefinition>
   = TDefinition extends { adapter: infer TAdapter } ? ChannelMessage<TAdapter> : never
+
+/** The event that `receive()` of a discovered Channel takes. */
+export type ChannelDefinitionInboundEvent<TDefinition>
+  = TDefinition extends { adapter: infer TAdapter } ? ChannelInboundEvent<TAdapter> : never
