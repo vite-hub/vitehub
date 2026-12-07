@@ -2,6 +2,8 @@ import { AsyncLocalStorage } from "node:async_hooks"
 
 import { getStandardContext } from "@vite-hub/runtime/internal/h3"
 
+import { splitSqlStatements } from "../internal/migration-sql.ts"
+
 import type { ViteHubContext, ViteHubStandardProps } from "@vite-hub/runtime"
 
 /** A D1 session from the Sessions API. Drizzle queries it like a D1 database. */
@@ -12,7 +14,11 @@ export interface D1SessionLike {
 interface DatabaseRequest {
   standard: ViteHubStandardProps
   sessions: Map<string, D1SessionLike>
-  bindingsThatRanNonSelect: Set<string>
+  bindingsThatMayHaveWritten: Set<string>
+}
+
+interface D1BatchResult {
+  meta?: { changed_db?: boolean, rows_written?: number }
 }
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"])
@@ -40,21 +46,25 @@ function readCookie(headers: Headers, name: string) {
 }
 
 const writes = (standard: ViteHubStandardProps) => !SAFE_METHODS.has(standard.req.method.toUpperCase())
-const isSelect = (query: unknown) => typeof query === "string" && /^\s*select\b/i.test(query)
+const isSelect = (query: string) => /^\s*select\b/i.test(query)
+
+function mayWrite(query: string) {
+  return query.includes(";") ? splitSqlStatements(query).some(statement => !isSelect(statement)) : !isSelect(query)
+}
 
 /**
  * Runs one request with its own D1 sessions. After the request, a request that can write (a method other than GET,
  * HEAD, or OPTIONS) gets a bookmark cookie for each D1 session that it used. A GET, HEAD, or OPTIONS request, such as
- * an OAuth callback, gets one for each D1 session that ran a statement other than a `SELECT`.
+ * an OAuth callback, gets one for each D1 session that may have written.
  */
 export async function runWithDatabaseRequest<T>(event: ViteHubContext, next: () => T): Promise<Awaited<T>> {
   const standard = getStandardContext(event)
-  const request: DatabaseRequest = { standard, sessions: new Map(), bindingsThatRanNonSelect: new Set() }
+  const request: DatabaseRequest = { standard, sessions: new Map(), bindingsThatMayHaveWritten: new Set() }
   const result = await requestStorage.run(request, next)
   if (request.sessions.size) {
     const secure = standard.req.url.startsWith("https:")
     for (const [binding, session] of request.sessions) {
-      if (!writes(standard) && !request.bindingsThatRanNonSelect.has(binding)) continue
+      if (!writes(standard) && !request.bindingsThatMayHaveWritten.has(binding)) continue
       const bookmark = session.getBookmark()
       if (!bookmark) continue
       standard.res.headers?.append("set-cookie", `${d1BookmarkCookieName(binding)}=${encodeURIComponent(bookmark)}; Path=/; HttpOnly; SameSite=Lax${secure ? "; Secure" : ""}`)
@@ -63,16 +73,44 @@ export async function runWithDatabaseRequest<T>(event: ViteHubContext, next: () 
   return result
 }
 
-function onNonSelect<TSession extends D1SessionLike>(session: TSession, ranNonSelect: () => void): TSession {
+function trackStatement<TStatement extends object>(statement: TStatement, markWrite: () => void): TStatement {
+  for (const method of ["all", "first", "raw", "run"]) {
+    const execute: unknown = Reflect.get(statement, method)
+    if (typeof execute !== "function") continue
+    Reflect.set(statement, method, (...args: unknown[]) => {
+      markWrite()
+      return Reflect.apply(execute, statement, args)
+    })
+  }
+  const bind: unknown = Reflect.get(statement, "bind")
+  if (typeof bind === "function") {
+    Reflect.set(statement, "bind", (...args: unknown[]) => {
+      const bound: object = Reflect.apply(bind, statement, args)
+      return bound === statement ? bound : trackStatement(bound, markWrite)
+    })
+  }
+  return statement
+}
+
+function trackSessionWrites<TSession extends D1SessionLike>(session: TSession, markWrite: () => void): TSession {
   return new Proxy(session, {
     get(target, property) {
       const value: unknown = Reflect.get(target, property, target)
       if (typeof value !== "function") return value
-      if (property !== "prepare" && property !== "exec") return value.bind(target)
-      return (query: unknown, ...rest: unknown[]) => {
-        if (!isSelect(query)) ranNonSelect()
-        return Reflect.apply(value, target, [query, ...rest])
+      if (property === "batch") {
+        return async (...args: unknown[]) => {
+          const results: D1BatchResult[] = await Reflect.apply(value, target, args)
+          if (results.some(({ meta }) => meta?.changed_db || (meta?.rows_written ?? 0) > 0)) markWrite()
+          return results
+        }
       }
+      if (property === "prepare") {
+        return (query: string) => {
+          const statement: object = Reflect.apply(value, target, [query])
+          return mayWrite(query) ? trackStatement(statement, markWrite) : statement
+        }
+      }
+      return value.bind(target)
     },
   })
 }
@@ -94,7 +132,10 @@ export function useD1Session<TSession extends D1SessionLike>(
     const constraint = writes(request.standard)
       ? "first-primary"
       : readCookie(request.standard.req.headers, d1BookmarkCookieName(bindingName)) ?? "first-unconstrained"
-    session = onNonSelect(binding.withSession(constraint), () => request.bindingsThatRanNonSelect.add(bindingName))
+    session = binding.withSession(constraint)
+    if (!writes(request.standard)) {
+      session = trackSessionWrites(session, () => request.bindingsThatMayHaveWritten.add(bindingName))
+    }
     request.sessions.set(bindingName, session)
   }
   return session
