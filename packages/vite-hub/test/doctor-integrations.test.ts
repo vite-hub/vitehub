@@ -561,6 +561,25 @@ describe("vitehub/no-removed-apis", () => {
     expect(text).toContain("items")
   })
 
+  it("reports the Browser rename table", async () => {
+    const files = {
+      "server/browsers/page.ts": lines(
+        "import { defineBrowser, runBrowserAction } from \"vite-hub/browser\"",
+        "export default defineBrowser({",
+        "  handler: async (input, { browser }) => browser.run(\"screenshot\", input),",
+        "})",
+        "export const old = () => runBrowserAction(\"pdf\", \"https://example.com\")",
+      ),
+      "server/api/other.ts": "export const go = (browser: { run(): void }) => browser.run()\n",
+    }
+    const result = await runRuleFixture({ rule: noRemovedApis, framework: "vite", files })
+    const text = JSON.stringify(result.diagnostics)
+    expect(text).toContain("`runBrowserAction()` no longer exists in `vite-hub/browser`")
+    expect(text).toContain("`browser.run()` no longer exists in `vite-hub/browser`")
+    expect(text).toContain("useBrowser().screenshot(url)")
+    expect(result.diagnostics.map(diagnostic => JSON.stringify(diagnostic)).some(message => message.includes("other.ts"))).toBe(false)
+  })
+
   it("reports the Sandbox rename table", async () => {
     const files = {
       "server/api/build.ts": lines(

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { runBrowserAction } from "../src/actions.ts"
+import { useBrowser } from "../src/actions.ts"
 import { isBrowserAvailable } from "../src/availability.ts"
 import { defineBrowser, executeBrowserDefinition, runBrowser } from "../src/runtime.ts"
 
@@ -134,10 +134,8 @@ describe("Browser providers per host", () => {
 
   it("explains that screenshot quick actions need Cloudflare Browser Run on a host that uses BROWSER_CDP_URL", async () => {
     process.env.BROWSER_CDP_URL = "wss://browser.example/devtools"
-    const response = await runBrowserAction("screenshot", { url: "https://example.com" })
-    await expect(response.json()).resolves.toMatchObject({
-      error: { code: "BROWSER_QUICK_ACTION_REQUIRES_BROWSER_RUN" },
-    })
+    const [error] = await useBrowser().screenshot({ url: "https://example.com" })
+    expect(error).toMatchObject({ code: "BROWSER_CONTENT_FAILED", cause: { code: "BROWSER_QUICK_ACTION_REQUIRES_BROWSER_RUN" } })
   })
 
   it("explains that quick actions need Cloudflare Browser Run on Node without a host preset or provider", async () => {
@@ -145,10 +143,8 @@ describe("Browser providers per host", () => {
     runtimeConfig.driver = undefined
     vi.stubEnv("BROWSER_CDP_URL", undefined)
     vi.stubEnv("BROWSER_EXECUTABLE_PATH", undefined)
-    const response = await runBrowserAction("content", { url: "https://example.com" })
-    await expect(response.json()).resolves.toMatchObject({
-      error: { code: "BROWSER_UNAVAILABLE", details: { reason: expect.stringContaining("Cloudflare Browser Run") } },
-    })
+    const [error] = await useBrowser().content({ url: "https://example.com" })
+    expect(error).toMatchObject({ code: "BROWSER_CONTENT_FAILED", cause: { code: "BROWSER_UNAVAILABLE", details: { reason: expect.stringContaining("Cloudflare Browser Run") } } })
   })
 
   it("is not available in a build that turns Browser off, whatever the Env says", () => {

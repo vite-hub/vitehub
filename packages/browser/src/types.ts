@@ -1,5 +1,6 @@
 import type {
   MaybePromise,
+  Result,
   TraceEvent,
 } from "@vite-hub/runtime"
 
@@ -17,6 +18,44 @@ export type BrowserAction =
   | "snapshot"
 
 export type BrowserActionInput = string | ({ url?: string } & Record<string, unknown>)
+
+/** The data of each Browser action. */
+export interface BrowserActionData {
+  accessibilityTree: unknown
+  content: string
+  json: unknown
+  links: string[]
+  markdown: string
+  pdf: Uint8Array
+  scrape: unknown
+  screenshot: Uint8Array
+  snapshot: unknown
+}
+
+/** One Browser action: `[error, data]`, never a throw. */
+export type BrowserActionResult<TAction extends BrowserAction> = Promise<Result<BrowserActionData[TAction], "BROWSER_CONTENT_FAILED">>
+
+/** What `useBrowser()` returns. Each action loads the page at `input` (a URL, or `{ url, ...options }`) and returns `[error, data]`. */
+export interface BrowserHandle {
+  /** The accessibility tree of the page. */
+  accessibilityTree(input: BrowserActionInput): BrowserActionResult<"accessibilityTree">
+  /** The HTML of the page, with the changes that its scripts made. */
+  content(input: BrowserActionInput): BrowserActionResult<"content">
+  /** Data from the page in the shape that `prompt` or `response_format` asks for. */
+  json(input: BrowserActionInput): BrowserActionResult<"json">
+  /** The URLs of the links on the page. */
+  links(input: BrowserActionInput): BrowserActionResult<"links">
+  /** The page as Markdown. */
+  markdown(input: BrowserActionInput): BrowserActionResult<"markdown">
+  /** The page as PDF bytes. */
+  pdf(input: BrowserActionInput): BrowserActionResult<"pdf">
+  /** The elements that `elements` selects. */
+  scrape(input: BrowserActionInput): BrowserActionResult<"scrape">
+  /** The page as image bytes. */
+  screenshot(input: BrowserActionInput): BrowserActionResult<"screenshot">
+  /** The HTML and a screenshot of the page. */
+  snapshot(input: BrowserActionInput): BrowserActionResult<"snapshot">
+}
 
 export interface BrowserContentOptions {
   /** `"html"` returns the rendered HTML. `"markdown"` returns the page as Markdown, for a model or a search index. Default `"html"`. */
@@ -229,7 +268,6 @@ export interface BrowserPageSession {
 export interface BrowserDefinitionBrowser {
   content(input: BrowserActionInput, options?: BrowserContentOptions): Promise<string>
   open(options?: BrowserDriverOpenOptions): Promise<BrowserPageSession>
-  run(action: BrowserAction, input: BrowserActionInput): Promise<Response>
 }
 
 export interface BrowserDefinitionContext {
@@ -262,8 +300,6 @@ export interface BrowserDefinition<TInput = unknown, TResult = unknown> extends 
   extensions?: BrowserExtensions
   handler: BrowserDefinitionHandler<TInput, TResult>
 }
-
-export type BrowserRunResult = Response
 
 export type BrowserDefinitionRegistry = Record<
   string,

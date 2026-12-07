@@ -64,7 +64,8 @@ export type {
   BrowserPageGotoOptions,
   BrowserPageOptions,
   BrowserPageSession,
-  BrowserRunResult,
+  BrowserHandle,
+  BrowserActionData,
   BrowserScreenshotOptions,
   BrowserViewport,
 } from "./types.ts"

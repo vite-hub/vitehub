@@ -7,14 +7,13 @@ import { getViteHubErrorShape } from "@vite-hub/runtime"
 import { browserRunErrors } from "./run-errors.ts"
 import { browserUnavailableError } from "./availability.ts"
 import { cdp } from "./controllers/cdp.ts"
-import { runBrowserAction, runBrowserContent } from "./actions.ts"
+import { runBrowserContent } from "./actions.ts"
 import { attachCDPPage } from "./internal/cdp-page.ts"
 import { resolveConfiguredClient } from "./internal/configured-client.ts"
 import { assertBrowserExtensions } from "./internal/extensions.ts"
 import { isRecord } from "@vite-hub/internal/object"
 
 import type {
-  BrowserAction,
   BrowserActionInput,
   BrowserContentOptions,
   BrowserClient,
@@ -38,7 +37,7 @@ import type {
   BrowserRegistryDefinition,
 } from "./registry-types.ts"
 import type { BrowserRunErrorCode } from "./run-errors.ts"
-import type { Result } from "@vite-hub/runtime"
+import type { Result, ResultError } from "@vite-hub/runtime"
 import { browserErrorDiagnostics } from "./error-diagnostics.ts"
 
 const ATTACH_TIMEOUT_MS = 30_000
@@ -120,10 +119,6 @@ class BrowserDefinitionBrowserImpl implements BrowserDefinitionBrowser {
     const [error, content] = await runBrowserContent(input, options)
     if (error) throw error
     return content
-  }
-
-  async run(action: BrowserAction, input: BrowserActionInput): Promise<Response> {
-    return await runBrowserAction(action, input)
   }
 
   open(options?: BrowserDriverOpenOptions): Promise<BrowserPageSession> {
@@ -277,8 +272,8 @@ export async function executeBrowserDefinition<TInput, TResult>(
 
 /**
  * Run a Browser Definition by its name. `data` is the value that the handler returned, such as a string or a `Response`.
- * An unknown name returns `BROWSER_DEFINITION_NOT_FOUND`; an import, handler, or provider failure returns `BROWSER_RUN_FAILED`.
- * A build without Browser and a file that does not default-export `defineBrowser()` throw.
+ * It never throws. An unknown name returns `BROWSER_DEFINITION_NOT_FOUND`, a build or host without a Browser driver
+ * returns `BROWSER_UNAVAILABLE`, and an import, handler, or provider failure returns `BROWSER_RUN_FAILED`.
  */
 export function runBrowser<const TName extends BrowserDefinitionName>(
   name: TName,
@@ -289,7 +284,7 @@ export function runBrowser<TName extends string>(
   input?: unknown,
 ): Promise<Result<unknown, BrowserRunErrorCode>>
 export async function runBrowser(name: string, input?: unknown): Promise<Result<unknown, BrowserRunErrorCode>> {
-  if (!availability.available) throw browserUnavailableError()
+  if (!availability.available) return unavailableResult(browserUnavailableError())
   const entry = Object.hasOwn(browserRegistry, name) ? browserRegistry[name] : undefined
   if (!entry) return [browserRunErrors.BROWSER_DEFINITION_NOT_FOUND({ name }), undefined]
 
@@ -301,12 +296,18 @@ export async function runBrowser(name: string, input?: unknown): Promise<Result<
     return [browserRunErrors.BROWSER_RUN_FAILED({ name, cause }), undefined]
   }
 
-  const definition = readBrowserDefinition(name, loaded)
   try {
-    return [undefined, await executeBrowserDefinition(definition, input)]
+    return [undefined, await executeBrowserDefinition(readBrowserDefinition(name, loaded), input)]
   }
   catch (error) {
-    if (getViteHubErrorShape(error)?.code === "BROWSER_UNAVAILABLE") throw error
+    if (getViteHubErrorShape(error)?.code === "BROWSER_UNAVAILABLE") return unavailableResult(error)
     return [browserRunErrors.BROWSER_RUN_FAILED({ name, cause: error }), undefined]
   }
+}
+
+function unavailableResult(error: unknown): [ResultError<"BROWSER_UNAVAILABLE">, undefined] {
+  const details = getViteHubErrorShape(error)?.details
+  const read = (key: string) => isRecord(details) && typeof details[key] === "string" ? details[key] : undefined
+  const host = read("host")
+  return [browserRunErrors.BROWSER_UNAVAILABLE({ ...(host ? { host } : {}), reason: read("reason") ?? "", fix: read("fix") ?? "", cause: error }), undefined]
 }

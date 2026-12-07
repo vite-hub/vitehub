@@ -137,6 +137,13 @@ export function planRenames(file: string, code: string, rows: readonly RenameRow
     }
     if (node.type !== "CallExpression") return
     const callee = node.callee
+    if (callee.type === "MemberExpression" && !callee.computed && callee.property.type === "Identifier") {
+      const object = callee.object
+      const receiver = object.type === "Identifier" ? object.name : object.type === "MemberExpression" && !object.computed && object.property.type === "Identifier" ? object.property.name : undefined
+      const name = callee.property.name
+      const gone = present.find(entry => entry.kind === "removed-method" && entry.receiver === receiver && entry.name === name)
+      if (gone?.kind === "removed-method") followUps.push({ line: line(callee.property), message: `\`${gone.receiver}.${gone.name}()\` no longer exists in \`vite-hub/${gone.module}\`. ${gone.fix}` })
+    }
     if (callee.type === "MemberExpression" && !callee.computed && callee.property.type === "Identifier" && callee.object.type === "MemberExpression" && !callee.object.computed && callee.object.property.type === "Identifier") {
       const receiver = callee.object.property.name
       const method = callee.property
@@ -161,7 +168,7 @@ export function planRenames(file: string, code: string, rows: readonly RenameRow
         changed = true
         continue
       }
-      if (row.kind === "removed-export" || row.kind === "renamed-result-field" || row.kind === "renamed-method") continue
+      if (row.kind === "removed-export" || row.kind === "renamed-result-field" || row.kind === "renamed-method" || row.kind === "removed-method") continue
       if (!importedFunction(path, node.callee, row.module, row.call)) continue
       const options = node.arguments[0]
       if (options?.type !== "ObjectExpression") continue

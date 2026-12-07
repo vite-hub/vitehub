@@ -16,12 +16,12 @@ import {
 import { attachCDPPage } from "./internal/cdp-page.ts"
 import { resolveHostClient, usesBrowserRun } from "./internal/host-client.ts"
 
-import type { Result } from "@vite-hub/runtime"
+import type { Result, ResultError } from "@vite-hub/runtime"
 import type {
   BrowserAction,
   BrowserActionInput,
   BrowserContentOptions,
-  BrowserRunResult,
+  BrowserHandle,
 } from "./types.ts"
 
 interface BrowserRunBinding {
@@ -74,24 +74,31 @@ async function resolveBinding(): Promise<BrowserRunBinding> {
   return binding as BrowserRunBinding
 }
 
-async function readQuickActionText(
+async function readQuickActionBytes(
   response: Response,
   action: BrowserAction,
   input: Record<string, unknown>,
-): Promise<string> {
-  if (!response.body) return ""
+): Promise<Uint8Array> {
+  if (!response.body) return new Uint8Array()
   const reader = response.body.getReader()
-  const decoder = new TextDecoder()
   let timeoutError: Error | undefined
   const read = async () => {
-    let text = ""
+    const chunks: Uint8Array[] = []
+    let length = 0
     while (true) {
       const { done, value } = await reader.read()
       if (done) {
         if (timeoutError) throw timeoutError
-        return text + decoder.decode()
+        const bytes = new Uint8Array(length)
+        let offset = 0
+        for (const chunk of chunks) {
+          bytes.set(chunk, offset)
+          offset += chunk.length
+        }
+        return bytes
       }
-      text += decoder.decode(value, { stream: true })
+      chunks.push(value)
+      length += value.length
     }
   }
   try {
@@ -167,22 +174,14 @@ async function runPageAction(action: BrowserAction, input: Record<string, unknow
   return new Response(await readPageContent(input), { headers: { "content-type": "text/html; charset=utf-8" } })
 }
 
-export async function runBrowserAction(
-  action: BrowserAction,
-  input: BrowserActionInput,
-): Promise<BrowserRunResult> {
-  try {
-    if (!availability.available) throw browserUnavailableError()
-    if (!runtimeConfig.driver) throw browserActionsUnavailableError()
-    const normalized = normalizeInput(input)
-    if (!usesBrowserRun()) return await runPageAction(action, normalized)
-    const binding = await resolveBinding()
-    return await runQuickAction(binding, action, normalized)
-  }
-  catch (error) {
-    const normalized = toBrowserError(error)
-    return Response.json({ error: { code: normalized.code, message: normalized.message, details: normalized.details } }, { status: 500 })
-  }
+type ActionError = ResultError<"BROWSER_CONTENT_FAILED">
+
+type ActionBody =
+  | { bytes: Uint8Array, json: false }
+  | { bytes: Uint8Array, json: true, value: unknown }
+
+function actionError(action: BrowserAction, data: { cause?: unknown, status?: number } = {}): [ActionError, undefined] {
+  return [browserRunErrors.BROWSER_CONTENT_FAILED({ action, ...data }), undefined]
 }
 
 function isJsonResponse(response: Response): boolean {
@@ -199,16 +198,8 @@ function parseQuickActionJson(text: string): { result?: unknown, success?: unkno
   }
 }
 
-/**
- * Read a page as HTML through Browser Run or a CDP session. On Browser Run, `{ format: "markdown" }` reads Markdown instead.
- * A failed request returns `BROWSER_CONTENT_FAILED`: inspect `error.cause` on the server for the provider diagnostics or underlying error.
- */
-export async function runBrowserContent(
-  input: BrowserActionInput,
-  options: BrowserContentOptions = {},
-): Promise<Result<string, "BROWSER_CONTENT_FAILED">> {
+async function requestAction(action: BrowserAction, input: BrowserActionInput): Promise<[ActionError, undefined] | [undefined, ActionBody]> {
   const normalized = normalizeInput(input)
-  const action = options.format === "markdown" ? "markdown" : "content"
   let response: Response
   try {
     if (!availability.available) throw browserUnavailableError()
@@ -218,22 +209,89 @@ export async function runBrowserContent(
       : await runPageAction(action, normalized)
   }
   catch (error) {
-    return [browserRunErrors.BROWSER_CONTENT_FAILED({ cause: toBrowserError(error) }), undefined]
+    return actionError(action, { cause: toBrowserError(error) })
   }
-  if (!response.ok && !isJsonResponse(response)) {
+  const json = isJsonResponse(response)
+  if (!response.ok && !json) {
     void response.body?.cancel().catch(() => {})
-    return [browserRunErrors.BROWSER_CONTENT_FAILED({ status: response.status }), undefined]
+    return actionError(action, { status: response.status })
   }
-  let text: string
+  let bytes: Uint8Array
   try {
-    text = await readQuickActionText(response, action, normalized)
+    bytes = await readQuickActionBytes(response, action, normalized)
   }
   catch (error) {
-    return [browserRunErrors.BROWSER_CONTENT_FAILED({ cause: toBrowserError(error), status: response.ok ? undefined : response.status }), undefined]
+    return actionError(action, { cause: toBrowserError(error), status: response.ok ? undefined : response.status })
   }
-  if (!isJsonResponse(response)) return [undefined, text]
-  const body = parseQuickActionJson(text)
-  if (response.ok && body?.success === true && typeof body.result === "string") return [undefined, body.result]
-  if (response.ok && body?.success !== false) return [undefined, text]
-  return [browserRunErrors.BROWSER_CONTENT_FAILED({ status: response.status, cause: body }), undefined]
+  if (!json) return [undefined, { bytes, json: false }]
+  const body = parseQuickActionJson(new TextDecoder().decode(bytes))
+  if (response.ok && body?.success === true && "result" in body) return [undefined, { bytes, json: true, value: body.result }]
+  if (response.ok && body?.success !== false) return [undefined, { bytes, json: false }]
+  return actionError(action, { status: response.status, cause: body })
+}
+
+async function bytesAction(action: "pdf" | "screenshot", input: BrowserActionInput): Promise<Result<Uint8Array, "BROWSER_CONTENT_FAILED">> {
+  const [error, body] = await requestAction(action, input)
+  if (error) return [error, undefined]
+  if (body.json) return actionError(action, { cause: body.value })
+  return [undefined, body.bytes]
+}
+
+async function textAction(action: "content" | "markdown", input: BrowserActionInput): Promise<Result<string, "BROWSER_CONTENT_FAILED">> {
+  const [error, body] = await requestAction(action, input)
+  if (error) return [error, undefined]
+  if (body.json && typeof body.value === "string") return [undefined, body.value]
+  return [undefined, new TextDecoder().decode(body.bytes)]
+}
+
+async function jsonAction(action: "accessibilityTree" | "json" | "links" | "scrape" | "snapshot", input: BrowserActionInput): Promise<Result<unknown, "BROWSER_CONTENT_FAILED">> {
+  const [error, body] = await requestAction(action, input)
+  if (error) return [error, undefined]
+  if (body.json) return [undefined, body.value]
+  try {
+    const value: unknown = JSON.parse(new TextDecoder().decode(body.bytes))
+    return [undefined, value]
+  }
+  catch (cause) {
+    return actionError(action, { cause })
+  }
+}
+
+async function linksAction(input: BrowserActionInput): Promise<Result<string[], "BROWSER_CONTENT_FAILED">> {
+  const [error, value] = await jsonAction("links", input)
+  if (error) return [error, undefined]
+  if (!Array.isArray(value) || !value.every(link => typeof link === "string")) return actionError("links", { cause: value })
+  return [undefined, value]
+}
+
+const browserHandle: BrowserHandle = Object.freeze({
+  accessibilityTree: (input: BrowserActionInput) => jsonAction("accessibilityTree", input),
+  content: (input: BrowserActionInput) => textAction("content", input),
+  json: (input: BrowserActionInput) => jsonAction("json", input),
+  links: linksAction,
+  markdown: (input: BrowserActionInput) => textAction("markdown", input),
+  pdf: (input: BrowserActionInput) => bytesAction("pdf", input),
+  scrape: (input: BrowserActionInput) => jsonAction("scrape", input),
+  screenshot: (input: BrowserActionInput) => bytesAction("screenshot", input),
+  snapshot: (input: BrowserActionInput) => jsonAction("snapshot", input),
+})
+
+/**
+ * The Browser of this build. Each action loads one page and returns `[error, data]`: bytes for `screenshot` and `pdf`,
+ * text for `content` and `markdown`, and the JSON result for the others. A failure returns `BROWSER_CONTENT_FAILED`
+ * with the provider error in `error.cause`.
+ */
+export function useBrowser(): BrowserHandle {
+  return browserHandle
+}
+
+/**
+ * Read a page as HTML through Browser Run or a CDP session. On Browser Run, `{ format: "markdown" }` reads Markdown instead.
+ * A failed request returns `BROWSER_CONTENT_FAILED`: inspect `error.cause` on the server for the provider diagnostics or underlying error.
+ */
+export async function runBrowserContent(
+  input: BrowserActionInput,
+  options: BrowserContentOptions = {},
+): Promise<Result<string, "BROWSER_CONTENT_FAILED">> {
+  return await textAction(options.format === "markdown" ? "markdown" : "content", input)
 }

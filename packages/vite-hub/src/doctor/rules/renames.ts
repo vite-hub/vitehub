@@ -1,5 +1,5 @@
 import { durationText, renames } from "@vite-hub/internal/renames"
-import type { NumberDuration, RemovedExport, RemovedOption, RenamedMethod, RenamedOption, RenamedResultField, RenameRow } from "@vite-hub/internal/renames"
+import type { NumberDuration, RemovedExport, RemovedMethod, RemovedOption, RenamedMethod, RenamedOption, RenamedResultField, RenameRow } from "@vite-hub/internal/renames"
 import type { RuleContext, ScriptVisitor } from "vite-doctor/extension"
 
 import { callArguments, isIdentifier, isNode, isNodeType, numberValue, objectProperty, parentOf, propertyName, unwrap } from "../ast.ts"
@@ -15,6 +15,7 @@ const optionRows = [...rowsOf("removed-option"), ...rowsOf("renamed-option")]
 const durationRows = rowsOf("number-duration")
 const resultFieldRows = rowsOf("renamed-result-field")
 const methodRows = rowsOf("renamed-method")
+const removedMethodRows = rowsOf("removed-method")
 
 function importedName(specifier: unknown): string | undefined {
   return isNode(specifier) && isIdentifier(specifier.imported) ? specifier.imported.name : undefined
@@ -158,15 +159,29 @@ function memberName(node: unknown): string | undefined {
   return isNodeType(node, "MemberExpression") && node.computed !== true && isIdentifier(node.property) ? node.property.name : undefined
 }
 
+function receiverName(node: unknown): string | undefined {
+  return isIdentifier(node) ? node.name : memberName(node)
+}
+
+function reportRemovedMethod(ctx: RuleContext, row: RemovedMethod, node: unknown): void {
+  ctx.report(diagnostics.VHUB0033({
+    why: `\`${row.receiver}.${row.name}()\` no longer exists in \`vite-hub/${row.module}\`.`,
+    fix: row.fix,
+  }), { range: ctx.range(node) })
+}
+
 export function renamedMethodVisitors(ctx: RuleContext, imports: (module: string) => boolean): ScriptVisitor {
   const rows = methodRows.filter(row => imports(row.module))
+  const removed = removedMethodRows.filter(row => imports(row.module))
   return {
     CallExpression(node) {
       const callee = unwrap(isNodeType(node, "CallExpression") ? node.callee : undefined)
+      if (!isNodeType(callee, "MemberExpression")) return
       const method = memberName(callee)
-      const receiver = isNodeType(callee, "MemberExpression") ? memberName(unwrap(callee.object)) : undefined
-      const row = rows.find(entry => entry.receiver === receiver && entry.from === method)
-      if (row && isNodeType(callee, "MemberExpression")) reportMethod(ctx, row, callee.property)
+      const row = rows.find(entry => entry.receiver === memberName(unwrap(callee.object)) && entry.from === method)
+      if (row) reportMethod(ctx, row, callee.property)
+      const gone = removed.find(entry => entry.receiver === receiverName(unwrap(callee.object)) && entry.name === method)
+      if (gone) reportRemovedMethod(ctx, gone, callee.property)
     },
     Property(node) {
       const object = parentOf(node)

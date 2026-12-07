@@ -400,15 +400,13 @@ export const ops: PrimitiveRow[] = [
     files: {
       "server/api/primitives/browser.get.ts": `
         import { defineEventHandler, getQuery } from "nitro/h3"
-        import { runBrowserAction, runBrowserContent } from "vite-hub/browser"
+        import { useBrowser } from "vite-hub/browser"
 
         export default defineEventHandler(async (event) => {
           const url = String(getQuery(event).url)
-          const [error, html] = await runBrowserContent(url)
+          const [error, html] = await useBrowser().content(url)
           if (!error) return { rendered: html.includes("Nuxt primitives") }
-          // The action answer names the provider error, which the Result leaves out.
-          const action = await runBrowserAction("content", url)
-          return Response.json({ code: error.code, action: await action.text() }, { status: 502 })
+          return Response.json({ code: error.code, cause: String(error.cause) }, { status: 502 })
         })
       `,
     },

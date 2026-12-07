@@ -13,7 +13,7 @@ Start with Browser Definitions, one file per browser task. Use Browser actions f
 | Import | Use |
 | --- | --- |
 | `defineBrowser`, `runBrowser` from `vite-hub/browser` | Declare and run Browser Definitions. |
-| `runBrowserAction`, `runBrowserContent` from `vite-hub/browser` | Run one stateless action. Off Cloudflare, only `content` works. |
+| `useBrowser`, `runBrowserContent` from `vite-hub/browser` | Run one stateless action and get `[error, data]`. Off Cloudflare, only `content` works. |
 | `isBrowserAvailable` from `vite-hub/browser` | Check whether this build enables Browser. See [Builds without Browser](/docs/browser/hosts#builds-without-browser). |
 | `createBrowser` from `vite-hub/browser` | Create a low-level Browser Client. |
 | `cloudflareBrowser` from `vite-hub/browser/providers/cloudflare` | Low-level Cloudflare Browser Run driver. |
@@ -30,7 +30,6 @@ Libraries and custom Vite setups import the same APIs from `@vite-hub/browser` a
 | --- | --- |
 | `defineBrowser({ handler, viewport?, userAgent?, extensions? })` | Defines one browser task. The handler gets `(input, { browser })`. `viewport`, `userAgent`, and `extensions` apply to each page that `browser.open()` opens. |
 | `browser.content(input, options?)` | Returns the rendered HTML as text, or Markdown with `{ format: 'markdown' }` on Browser Run. |
-| `browser.run(action, input)` | Runs a Browser action and returns its `Response`. |
 | `browser.open(options?)` | Opens a page session for this run. ViteHub closes it for you. `session.inspect().features.extensions` tells if the session loaded the extensions. |
 | `session.page.goto(url, options?)` | Goes to a URL and waits for the page to load. |
 | `session.page.locator(selector, options?)` | Creates a locator with `click()`, `count()`, `fill()`, `inputValue()`, and `waitFor()`. |
@@ -42,7 +41,7 @@ Libraries and custom Vite setups import the same APIs from `@vite-hub/browser` a
 | `session.page.setCookies(cookies)` | Sets cookies. Each cookie has `name`, `value`, and `url` or `domain`. |
 | `session.inspect()` | Returns the session id, state, features, and expiry, the same on every provider. |
 | `session.close()` | Releases the controller and provider session. Parallel calls share one cleanup. |
-| `runBrowser(name, input)` | Runs a Definition with typed input and returns `[error, data]`. `data` is the value that the handler returned. |
+| `runBrowser(name, input)` | Runs a Definition with typed input and returns `[error, data]`. `data` is the value that the handler returned. It never throws. |
 
 ## Browser actions
 
@@ -64,13 +63,26 @@ const [error, markdown] = await runBrowserContent('https://example.com', { forma
 if (error) throw error
 ```
 
-`runBrowserAction(action, input)` returns the raw `Response`. Provider failures return a non-2xx JSON `Response`. `runBrowserContent(input, options?)` returns `[error, text]`. `options.format` defaults to `'html'`. The text is the page HTML or Markdown, even when Browser Run answers with a JSON `{ success, result }` body. A failed request returns [`BROWSER_CONTENT_FAILED`](/docs/browser/diagnostics/browser_content_failed). Inspect `error.cause` on the server for the provider's JSON error body or an underlying error, such as a missing binding. Public error responses omit the cause.
+Take a screenshot or a PDF as bytes:
+
+```ts [server/api/screenshot.get.ts]
+import { useBrowser } from 'vite-hub/browser'
+import { toResponse } from 'vite-hub/runtime'
+
+export default defineEventHandler(async () => {
+  const [error, png] = await useBrowser().screenshot('https://example.com')
+  if (error) return toResponse(error)
+  return new Response(png, { headers: { 'content-type': 'image/png' } })
+})
+```
+
+Each method of `useBrowser()` returns `[error, data]` and never throws. `screenshot()` and `pdf()` return a `Uint8Array`. `content()` and `markdown()` return text. `links()` returns the URLs as `string[]`. `json()`, `scrape()`, `snapshot()`, and `accessibilityTree()` return the `result` of the Browser Run answer. `runBrowserContent(input, options?)` returns `[error, text]`. `options.format` defaults to `'html'`. The text is the page HTML or Markdown, even when Browser Run answers with a JSON `{ success, result }` body. A failed request returns [`BROWSER_CONTENT_FAILED`](/docs/browser/diagnostics/browser_content_failed). Inspect `error.cause` on the server for the provider's JSON error body or an underlying error, such as a missing binding. Public error responses omit the cause.
 
 On Cloudflare Browser Run, pass a URL string or an object with `url` and provider options. Browser Run supports `accessibilityTree`, `content`, `json`, `links`, `markdown`, `pdf`, `scrape`, `screenshot`, and `snapshot`.
 
 On the local and remote CDP drivers, only `content` is available. Pass a URL string or `{ url, timeout }`. The optional navigation timeout is an integer from 1 to 300,000 milliseconds and defaults to 30,000. Other options, such as `waitForSelector`, and other actions fail with `BROWSER_QUICK_ACTION_REQUIRES_BROWSER_RUN`. With `runBrowserContent()`, this diagnostic is in `error.cause`. Use `browser.open()` for steps such as waiting for a selector or taking a screenshot.
 
-In a Browser Definition, use `browser.content(input, options?)` or `browser.run(action, input)` for the same actions. Definitions do not expose the provider method.
+In a Browser Definition, use `browser.content(input, options?)`, or call `useBrowser()` for the other actions. Definitions do not expose the provider method.
 
 ## Keep a page session open
 

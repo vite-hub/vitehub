@@ -51,4 +51,13 @@ export interface RenamedMethod {
   to: string
 }
 
-export type RenameRow = RemovedExport | RemovedOption | RenamedOption | NumberDuration | RenamedResultField | RenamedMethod
+/** A method of a context object that no longer exists, such as `browser.run()` in a Browser Definition. */
+export interface RemovedMethod {
+  kind: "removed-method"
+  module: string
+  receiver: string
+  name: string
+  fix: string
+}
+
+export type RenameRow = RemovedExport | RemovedOption | RenamedOption | NumberDuration | RenamedResultField | RenamedMethod | RemovedMethod

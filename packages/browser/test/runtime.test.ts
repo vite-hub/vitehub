@@ -64,15 +64,26 @@ describe("Browser Definitions", () => {
     expect(toResponse(error).status).toBe(500)
   })
 
-  it("throws BROWSER_UNAVAILABLE in a build without a Browser provider", async () => {
+  it("returns BROWSER_UNAVAILABLE in a build without a Browser provider", async () => {
     availability.available = false
     runtimeConfig.driver = undefined
 
     const name: string = "page"
-    await expect(runBrowser(name)).rejects.toMatchObject({
-      code: "BROWSER_UNAVAILABLE",
-      details: { host: "node", fix: availability.fix },
-    })
+    const [error, data] = await runBrowser(name)
+    expect(data).toBeUndefined()
+    expect(error).toMatchObject({ code: "BROWSER_UNAVAILABLE", data: { host: "node", fix: availability.fix } })
+    expect(toResponse(error).status).toBe(503)
+  })
+
+  it("returns BROWSER_UNAVAILABLE when the handler opens a page in a build without a provider", async () => {
+    runtimeConfig.driver = undefined
+    browserRegistry.page = { default: defineBrowser({ handler: async (_input, { browser }) => {
+      await browser.open()
+    } }) }
+
+    const name: string = "page"
+    const [error] = await runBrowser(name)
+    expect(error).toMatchObject({ code: "BROWSER_UNAVAILABLE" })
   })
 
   it("returns BROWSER_RUN_FAILED when a Definition loader rejects", async () => {
@@ -105,9 +116,10 @@ describe("Browser Definitions", () => {
 
     const name: string = "inheritedRun"
 
-    await expect(runBrowser(name)).rejects.toMatchObject({
-      code: "BROWSER_R0009",
-      message: '[vitehub:browser] Browser Definition "inheritedRun" must default-export defineBrowser().',
+    const [error] = await runBrowser(name)
+    expect(error).toMatchObject({
+      code: "BROWSER_RUN_FAILED",
+      cause: { code: "BROWSER_R0009", message: '[vitehub:browser] Browser Definition "inheritedRun" must default-export defineBrowser().' },
     })
   })
 
@@ -116,9 +128,10 @@ describe("Browser Definitions", () => {
 
     const name: string = "nullDefinition"
 
-    await expect(runBrowser(name)).rejects.toMatchObject({
-      code: "BROWSER_R0009",
-      message: '[vitehub:browser] Browser Definition "nullDefinition" must default-export defineBrowser().',
+    const [error] = await runBrowser(name)
+    expect(error).toMatchObject({
+      code: "BROWSER_RUN_FAILED",
+      cause: { code: "BROWSER_R0009", message: '[vitehub:browser] Browser Definition "nullDefinition" must default-export defineBrowser().' },
     })
   })
 
@@ -147,19 +160,10 @@ describe("Browser Definitions", () => {
     expect(quickAction).toHaveBeenCalledWith("markdown", { url: "https://example.com" })
   })
 
-  it("runs generic browser actions without exposing the provider method", async () => {
-    const response = new Response(new Uint8Array([1, 2, 3]), {
-      headers: { "content-type": "image/png" },
-    })
-    const quickAction = vi.fn(async () => response)
-    runtime.__env__ = { BROWSER: { quickAction } }
-    const definition = defineBrowser({ handler: async (input: { url: string }, { browser }) => {
-      return await browser.run("screenshot", input)
-    } })
+  it("has no run method on the Definition browser", async () => {
+    const definition = defineBrowser({ handler: async (_input, { browser }) => "run" in browser })
 
-    await expect(executeBrowserDefinition(definition, { url: "https://example.com" })).resolves.toBe(response)
-
-    expect(quickAction).toHaveBeenCalledWith("screenshot", { url: "https://example.com" })
+    await expect(executeBrowserDefinition(definition, undefined)).resolves.toBe(false)
   })
 
   it("bounds stalled Browser Definition quick actions", async () => {

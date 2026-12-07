@@ -96,6 +96,21 @@ describe("primitives", () => {
     ])
   })
 
+  it("reports the Browser table", async () => {
+    const cwd = await createApp({
+      "server/browsers/page.ts": [
+        "import { defineBrowser, runBrowserAction } from \"vite-hub/browser\"",
+        "export default defineBrowser({ handler: async (input, { browser }) => browser.run(\"pdf\", input) })",
+        "export const old = () => runBrowserAction(\"pdf\", \"https://example.com\")",
+        "",
+      ].join("\n"),
+    })
+    const run = await runCodemod("primitives", { cwd, dryRun: true })
+    const messages = run.result.followUps.map(followUp => followUp.message).join("\n")
+    expect(messages).toContain("`runBrowserAction` no longer exists in `vite-hub/browser`")
+    expect(messages).toContain("`browser.run()` no longer exists in `vite-hub/browser`")
+  })
+
   it("applies the Sandbox table", async () => {
     const cwd = await createApp({
       "server/api/build.ts": [
