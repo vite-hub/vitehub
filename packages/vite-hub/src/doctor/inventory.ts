@@ -19,7 +19,6 @@ export type DefinitionKind = typeof definitionKinds[number]
 const definitionSchema = v.object({
   name: v.string(),
   file: v.string(),
-  steps: v.optional(v.array(v.string())),
   manual: v.optional(v.boolean()),
   imports: v.optional(v.array(v.string())),
 })
@@ -27,6 +26,7 @@ const serverImportOriginsSchema = v.record(v.string(), v.object({ name: v.string
 const defaultServerImportOrigins = Object.fromEntries(Array.from(viteHubServerImportSources, ([name, source]) => [name, { name, source }]))
 const inventorySchema = v.object({
   definitions: v.record(v.string(), v.array(definitionSchema)),
+  workflowStepFiles: v.optional(v.array(v.object({ name: v.string(), files: v.array(v.string()) }))),
   auth: v.optional(v.boolean()),
   env: v.optional(v.object({ secret: v.array(v.string()), provider: v.array(v.string()) })),
   serverDirs: v.optional(v.array(v.string())),
@@ -35,6 +35,8 @@ const inventorySchema = v.object({
 })
 export type ViteHubInventory = {
   definitions: Partial<Record<DefinitionKind, DiscoveredFile[]>>
+  /** Numbered step files of Workflow folders, which ViteHub no longer runs. Paths are relative to the project root. */
+  workflowStepFiles?: Array<{ name: string, files: string[] }>
   /** True when the project has an Auth Definition, so ViteHub Auth is enabled. */
   auth?: boolean
   env?: { secret: string[], provider: string[] }
@@ -47,8 +49,6 @@ export type NuxtHubDependent = { name: string, field: "peerDependencies" | "depe
 export type DiscoveredFile = {
   name: string
   file: string
-  /** Step files of a folder Workflow, relative to the project root. */
-  steps?: string[]
   /** False when a Schedule Definition sets `manual: false`. */
   manual?: boolean
   /** Relative imports of the Definition file, relative to the project root and without an extension. */
@@ -71,7 +71,7 @@ export function discoveredDefinition(ctx: RuleContext): { kind: DefinitionKind, 
   }
 }
 
-type Discovered = { name: string, handler: string, steps?: readonly string[], manual?: boolean }
+type Discovered = { name: string, handler: string, manual?: boolean }
 type Discover = (root: string, serverDirs: string[]) => Promise<readonly Discovered[]>
 
 const discoverers: Record<DefinitionKind, Discover> = {
@@ -336,6 +336,26 @@ function readNuxtHubDependents(root: string): NuxtHubDependent[] {
   })
 }
 
+const workflowStepFilePattern = /^\d+[.-].*\.(?:c|m)?[jt]s$/i
+
+function readWorkflowStepFiles(root: string, serverDirs: readonly string[]): NonNullable<ViteHubInventory["workflowStepFiles"]> {
+  const folders = new Map<string, string[]>()
+  const visit = (directory: string, workflowsDir: string): void => {
+    const entries = readdirSync(directory, { withFileTypes: true }).filter(entry => entry.name !== "node_modules")
+    const steps = entries.filter(entry => entry.isFile() && workflowStepFilePattern.test(entry.name))
+    if (directory !== workflowsDir && steps.length) {
+      const name = relative(workflowsDir, directory).replaceAll("\\", "/")
+      folders.set(name, [...folders.get(name) ?? [], ...steps.map(entry => relative(root, resolve(directory, entry.name)).replaceAll("\\", "/")).sort()])
+    }
+    for (const entry of entries) if (entry.isDirectory()) visit(resolve(directory, entry.name), workflowsDir)
+  }
+  for (const serverDir of serverDirs) {
+    const workflowsDir = resolve(serverDir, "workflows")
+    if (isDirectory(workflowsDir)) visit(workflowsDir, workflowsDir)
+  }
+  return [...folders].map(([name, files]) => ({ name, files }))
+}
+
 export const viteHubInventoryContributor: ProjectInventoryContributor = {
   name: inventoryName,
   async contribute(project) {
@@ -349,7 +369,6 @@ export const viteHubInventoryContributor: ProjectInventoryContributor = {
         definitions[kind] = found.map(definition => ({
           name: definition.name,
           file: path(definition.handler),
-          ...(definition.steps?.length ? { steps: definition.steps.map(path) } : {}),
           ...(definition.manual === undefined ? {} : { manual: definition.manual }),
           ...relativeImports(root, definition.handler),
         }))
@@ -358,6 +377,7 @@ export const viteHubInventoryContributor: ProjectInventoryContributor = {
         // Discovery reports its own errors during dev and build. Rules skip a kind that Doctor cannot read.
       }
     }))
+    const workflowStepFiles = readWorkflowStepFiles(root, serverDirs)
     let auth = false
     try {
       auth = Boolean((await importOptionalOwner("@vite-hub/auth", () => import("@vite-hub/auth/vite")))?.discoverProjectAuthDefinition({ projectRoot: root, serverDirs }))
@@ -379,6 +399,7 @@ export const viteHubInventoryContributor: ProjectInventoryContributor = {
       : undefined
     return {
       definitions,
+      ...(workflowStepFiles.length ? { workflowStepFiles } : {}),
       ...(auth ? { auth } : {}),
       serverDirs: serverDirs.map(dir => relative(root, dir).replaceAll("\\", "/")),
       ...(env ? { env } : {}),

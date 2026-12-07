@@ -229,8 +229,8 @@ describe("package manifest contracts", () => {
   })
 
   it("keeps the Better Auth Drizzle adapter on the range of better-auth", () => {
-    const { dependencies } = readPackageManifest("auth")
-    expect(catalogRange("@better-auth/drizzle-adapter", dependencies!["@better-auth/drizzle-adapter"]!)).toBe(catalogRange("better-auth", dependencies!["better-auth"]!))
+    const { peerDependencies } = readPackageManifest("auth")
+    expect(catalogRange("@better-auth/drizzle-adapter", peerDependencies!["@better-auth/drizzle-adapter"]!)).toBe(catalogRange("better-auth", peerDependencies!["better-auth"]!))
   })
 
   it("declares Drizzle peer ranges whose highest published match is the version that ViteHub tests", () => {

@@ -101,7 +101,7 @@ export function withCloudflareD1Default(
   nuxtHostResource = false,
 ): CloudflareDatabaseOptions {
   if (database.driver !== undefined && database.driver !== "cloudflare") return database
-  if (database.driver === undefined && (database.connection !== undefined || onlyPostgres())) return database
+  if (database.driver === undefined && (database.dialect === "postgresql" || database.connection !== undefined || onlyPostgres())) return database
   const named = database.databaseId !== undefined || database.databaseName !== undefined || database.cloudflare?.http !== undefined
   if (named || database.defaultD1) return { ...database, driver: "cloudflare" }
   const name = `${cloudflareResourceScope(deploymentName) || "app"}-db`

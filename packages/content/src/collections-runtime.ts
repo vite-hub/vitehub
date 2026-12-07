@@ -194,6 +194,11 @@ export interface ContentListOptions<TData = Record<string, unknown>> {
   /** `published` or `draft`. Defaults to `draft` inside a preview request and `published` otherwise. */
   ref?: ContentRef
   /**
+   * List one history revision instead of a ref head, such as `revision` of an earlier page. A cursor stays valid on the
+   * revision it came from after a publish.
+   */
+  revision?: string
+  /**
    * Match field values case-insensitively. An array matches any of its values; array fields match when any element
    * matches. Dates match their ISO string. `empty` lists fields that must have no value.
    */
@@ -205,7 +210,10 @@ export interface ContentListOptions<TData = Record<string, unknown>> {
   facets?: ReadonlyArray<FieldName<TData>>
   /** Page size, default 50, at most 1000. */
   limit?: number
-  /** `nextCursor` from the previous page. A cursor from another revision or query is rejected as stale. */
+  /**
+   * `nextCursor` from the previous page. A cursor from another revision or query is rejected as stale. Pass the page's
+   * `revision` with it to keep reading that revision after a publish.
+   */
   cursor?: string
   /**
    * The locale to list in a collection with `locales`. Defaults to the source locale. A document without a translation
@@ -221,6 +229,11 @@ export interface ContentPage<TData = Record<string, unknown>> {
   /** Matching documents across every page. */
   total: number
   facets?: CollectionFacets
+  /**
+   * The history revision the page was read from, or null before the first save. Pass it to the next `list()` and to
+   * `get()` to read one revision. In a preview frame, the framed draft document is not on this revision.
+   */
+  revision: string | null
 }
 
 export interface ContentSaveInput<TInput = Record<string, unknown>> {
@@ -1588,22 +1601,22 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
 
     async function list(options: ContentListOptions = {}): Promise<ContentPage> {
       const locale = localeOf(options.locale)
-      const state = await refState(assertRef(options.ref, defaultRef()))
-      let stored = state.opened ? await index(state.opened, locale) : []
-      if (state.opened && locale !== sourceLocale) {
+      const opened = await openFor("list", options)
+      let stored = opened ? await index(opened, locale) : []
+      if (opened && locale !== sourceLocale) {
         const translated = new Set(stored.map(item => item.id))
-        const fallbacks = (await index(state.opened, sourceLocale)).filter(item => !translated.has(item.id)).map(item => fallbackOf(item, locale))
+        const fallbacks = (await index(opened, sourceLocale)).filter(item => !translated.has(item.id)).map(item => fallbackOf(item, locale))
         stored = [...stored, ...fallbacks].sort((left, right) => left.id.localeCompare(right.id))
       }
       const target = framed(options)
       const draftItem = target && await frameDraft(target)
       const query = queryOf(options)
       const allDates = options.sort?.field === "updatedAt" || Object.hasOwn(query, "updatedAt") || options.facets?.includes("updatedAt") === true
-      if (allDates && state.opened) stored = await withUpdatedAt(state.opened, stored)
+      if (allDates && opened) stored = await withUpdatedAt(opened, stored)
       const items = target
         ? [...stored.filter(item => item.id !== target.id), ...draftItem ? [draftItem] : []].sort((left, right) => left.id.localeCompare(right.id))
         : stored
-      const digest = `${name}:${locale ? `${locale}:` : ""}${state.revision?.id ?? "empty"}${allDates ? ":dated" : ""}${target ? `:${target.id}@${draftItem?.digest ?? "none"}` : ""}`
+      const digest = `${name}:${locale ? `${locale}:` : ""}${opened?.revision.id ?? "empty"}${allDates ? ":dated" : ""}${target ? `:${target.id}@${draftItem?.digest ?? "none"}` : ""}`
       const listed = defineCollection({
         source: array(() => ({ digest, items }), {
           defaultLimit: listDefaultLimit,
@@ -1617,8 +1630,8 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       })
       const page = await listed.page({ cursor: options.cursor, limit: options.limit, query, signal: options.signal })
       const facets = page.facets && Object.fromEntries(Object.entries(page.facets).map(([path, values]) => [path.replace(/^data\./, ""), values]))
-      const dated = allDates || !state.opened ? page.items : await withUpdatedAt(state.opened, page.items, draftItem ?? undefined)
-      const result: ContentPage = { items: dated, nextCursor: page.nextCursor, total: page.total ?? page.items.length }
+      const dated = allDates || !opened ? page.items : await withUpdatedAt(opened, page.items, draftItem ?? undefined)
+      const result: ContentPage = { items: dated, nextCursor: page.nextCursor, total: page.total ?? page.items.length, revision: opened?.revision.id ?? null }
       if (facets) result.facets = facets
       return result
     }

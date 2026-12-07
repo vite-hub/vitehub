@@ -13,7 +13,7 @@ describe("Console migrations", () => {
     const db = drizzle({ client })
     await migrate(db, { migrationsFolder: folder })
     const tables = (await client.execute("select name from sqlite_master where type = 'table'")).rows.map(row => String(row.name))
-    expect(tables).toEqual(expect.arrayContaining(["user", "session", "organization", "member", "console_projects", "vitehub_comment_threads", "vitehub_comment_messages", "vitehub_comment_counters", "vitehub_comment_forge", "console_api_keys", "device_code", "console_site_grants", "console_site_links", "console_mcp_connections", "console_mcp_clients", "console_comment_threads", "console_comment_messages", "console_comment_counters", "console_comment_sessions"]))
+    expect(tables).toEqual(expect.arrayContaining(["user", "session", "organization", "member", "console_projects", "vitehub_comment_threads", "vitehub_comment_messages", "vitehub_comment_counters", "vitehub_comment_forge", "console_api_keys", "device_code", "console_site_grants", "console_site_links", "console_mcp_connections", "console_mcp_clients", "console_comment_threads", "console_comment_messages", "console_comment_counters", "console_comment_sessions", "console_member_apps"]))
     const sql = await import("node:fs/promises").then(fs => fs.readFile(resolve(folder, "20261113093416_comments/migration.sql"), "utf8"))
     expect(sql).not.toMatch(/\b(?:DROP TABLE|ALTER TABLE|INSERT INTO)\b/)
     const cli = await import("node:fs/promises").then(fs => fs.readFile(resolve(folder, "20261115091657_cli_auth/migration.sql"), "utf8"))
@@ -26,6 +26,8 @@ describe("Console migrations", () => {
     expect(hosted).not.toMatch(/\b(?:DROP TABLE|ALTER TABLE|INSERT INTO)\b/)
     const sessions = await import("node:fs/promises").then(fs => fs.readFile(resolve(folder, "20261124092954_hosted_comments_sessions/migration.sql"), "utf8"))
     expect(sessions).not.toMatch(/\b(?:DROP TABLE|ALTER TABLE|INSERT INTO)\b/)
+    const memberApps = await import("node:fs/promises").then(fs => fs.readFile(resolve(folder, "20261206155021_member_apps/migration.sql"), "utf8"))
+    expect(memberApps).not.toMatch(/\b(?:DROP TABLE|ALTER TABLE|INSERT INTO)\b/)
   })
 
   it("add the account-wide flag to API keys and keep every existing key bound to its team", async () => {
@@ -33,7 +35,7 @@ describe("Console migrations", () => {
     const { tmpdir } = await import("node:os")
     const added = "20261205150000_cli_account_wide_keys"
     const before = await mkdtemp(resolve(tmpdir(), "console-migrations-"))
-    await cp(folder, before, { filter: source => !source.includes(added), recursive: true })
+    await cp(folder, before, { filter: source => (/\/(\d{14})_/.exec(source.slice(folder.length))?.[1] ?? "") < added.slice(0, 14), recursive: true })
     const client = createClient({ url: ":memory:" })
     const db = drizzle({ client })
     await migrate(db, { migrationsFolder: before })

@@ -42,7 +42,7 @@ describe("Definition inspection parity", () => {
     await writeProjectFile(root, "server/api/login.post.ts", 'export default defineHandler(async (event) => { await requireRateLimit(event, "login", { limit: 5, window: "1m" }) })\n')
     await writeProjectFile(root, "src/runner.sandbox-task.ts", "export default defineSandboxTask({ handler: async () => ({}) })\n")
     await writeProjectFile(root, "server/schedules/adhoc.ts", "export default defineSchedule({ cron: '0 9 * * *', handler() {} })\n")
-    await writeProjectFile(root, "server/workflows/welcome.ts", "export default defineWorkflow({ handler: async () => {} })\n")
+    await writeProjectFile(root, "server/workflows/welcome.ts", "export default defineWorkflow({ run: async () => {} })\n")
     await writeProjectFile(root, "server/workspaces/docs/config.ts", "export default { store: { driver: 'memory' } }\n")
 
     const config = await resolveConfig({
@@ -53,7 +53,9 @@ describe("Definition inspection parity", () => {
     const inspectors = await collectViteHubDefinitionInspectors(config.plugins)
     const catalog = await discoverConsoleBuildCatalog({
       discoveryRoot: root,
+      plugins: config.plugins,
       projectRoot: root,
+      rateLimitConfig: config,
       sections: Object.values(sectionByKind),
     })
 
@@ -62,6 +64,10 @@ describe("Definition inspection parity", () => {
       expect(inspector, `Expected a ${kind} inspector`).toBeDefined()
       const listed = await inspector!.list()
       expect(listed.length, `Expected ${kind} Definitions`).toBeGreaterThan(0)
+      if (kind === "rate-limit") expect(listed[0]?.fields).toContainEqual({
+        label: "Counter",
+        value: "cloudflare, best-effort, local checks with counts shared asynchronously within each location",
+      })
       const content = catalog.content[section]
       if (content?.kind === "record-table") {
         expect(content.records.map(record => record.id), kind).toEqual(listed.map(definition => `definition:${definition.name}`))

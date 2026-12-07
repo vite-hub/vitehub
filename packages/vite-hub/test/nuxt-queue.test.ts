@@ -23,6 +23,8 @@ it.each([
   await mkdir(join(serverDir, "queues"), { recursive: true })
   await writeFile(join(serverDir, "queues", "sync.ts"), "export default {}\n", "utf8")
   await writeFile(join(rootDir, "package.json"), JSON.stringify({ name: "nuxt-queue-app" }), "utf8")
+  await mkdir(join(serverDir, "databases"), { recursive: true })
+  await writeFile(join(serverDir, "databases", "default.ts"), 'export default defineDatabase({ cloudflare: { binding: "APP_DB", databaseName: "app" }, schema: {} })\n')
 
   let nitroConfigHook: ((config: Record<string, unknown>) => Promise<void>) | undefined
   const nuxt = {
@@ -36,7 +38,7 @@ it.each([
       serverDir,
       srcDir: join(rootDir, "app"),
       vite: { define: {}, root: join(rootDir, viteRoot) },
-      vitehub: { host: "cloudflare" as const, queue },
+      vitehub: { host: "cloudflare" as const, database: true, queue },
     },
   }
 
@@ -59,4 +61,5 @@ it.each([
   const runtime = await readFile(join(rootDir, ".vitehub/nitro/queue/plugin.ts"), "utf8")
   expect(runtime).toContain(`"namePrefix": "nuxt-queue-app-"`)
   expect(runtime).toContain(`"${name}": "sync"`)
+  expect(runtime).toContain('import { withIdempotency } from "vite-hub/database"')
 })

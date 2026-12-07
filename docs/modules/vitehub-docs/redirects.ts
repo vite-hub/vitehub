@@ -631,6 +631,7 @@ export function createDocsRedirectRouteRules(redirects: Record<string, string> =
     "/blog": "/learn",
     "/guides": "/learn",
     "/learn/decisions": "/learn/choices",
+    "/docs/workflows/concepts": "/docs/workflows",
   })) {
     routeRules[from] = { redirect: { status: 301, to } };
   }
