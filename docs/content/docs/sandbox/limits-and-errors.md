@@ -26,7 +26,7 @@ import { useSandbox } from 'vite-hub/sandbox'
 export async function snapshotIfPossible(id: string) {
   const sandbox = useSandbox(id)
   const [error, snapshot] = await sandbox.snapshot()
-  if (error?.code === 'SANDBOX_OPERATION_UNSUPPORTED') return { skipped: error.data.reason }
+  if (error?.code === 'SANDBOX_OPERATION_UNSUPPORTED') return { skipped: error.message }
   if (error) throw error
   return { snapshot: snapshot.id }
 }

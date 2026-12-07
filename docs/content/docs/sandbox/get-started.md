@@ -99,11 +99,13 @@ Docker pulls the `node:24-bookworm` image on the first run. If the Docker CLI ca
 A Sandbox has its own files. Add a second route that writes a file and reads it back:
 
 ```ts [server/api/notes.post.ts]
-import { defineEventHandler, readBody } from 'vite-hub/server'
+import { createError, defineEventHandler, readBody } from 'vite-hub/server'
 import { useSandbox } from 'vite-hub/sandbox'
 
 export default defineEventHandler(async (event) => {
-  const { text } = await readBody<{ text: string }>(event)
+  const body = await readBody<{ text?: string }>(event)
+  if (!body?.text) throw createError({ statusCode: 400, statusMessage: 'text is required' })
+  const { text } = body
   const sandbox = useSandbox()
   try {
     const [writeError] = await sandbox.files.writeFile('notes.txt', text)

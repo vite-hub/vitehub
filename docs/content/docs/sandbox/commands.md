@@ -74,9 +74,10 @@ export async function watchBuild(onLine: (text: string) => void) {
   try {
     const [error, build] = await sandbox.spawn('pnpm', ['build'], { stdin: false })
     if (error) throw error
-    const reader = build.stdout.pipeThrough(new TextDecoderStream()).getReader()
+    const reader = build.stdout.getReader()
+    const decoder = new TextDecoder()
     for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read())
-      onLine(chunk.value)
+      onLine(decoder.decode(chunk.value, { stream: true }))
     const { code } = await build.wait()
     return code
   }
