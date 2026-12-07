@@ -181,6 +181,24 @@ describe("Cloudflare KV limits", () => {
     expect(puts).toHaveLength(3)
   })
 
+  it("validates only the serialized winning batch values in the generated Cloudflare runtime", async () => {
+    const kv = await cloudflareBuildRuntimeKV()
+    const invalid = "a\u0000b"
+    const value = new class {
+      calls = 0
+      toJSON() { return this.calls++ === 0 ? "first" : invalid }
+    }()
+
+    expect((await kv.setMany<string | typeof value>([{ key: "batch/key", value: invalid }, { key: "batch:key", value }]))[0]).toBeUndefined()
+    expect(value.calls).toBe(1)
+    expect((await kv.setMany([{ key: "valid", value: "ok" }, { key: "bad", value: invalid }]))[0]).toMatchObject({
+      code: "KV_INVALID_VALUE",
+      why: expect.stringContaining("kv.setMany()"),
+    })
+    expect((await kv.setIfAbsent("bad", invalid))[0]?.code).toBe("KV_OPERATION_UNSUPPORTED")
+    expect(puts).toHaveLength(1)
+  })
+
   it.each(["set", "setMany"] as const)("throws KV_STORE_NOT_FOUND before validating TTL in generated %s", async (operation) => {
     const kv = await cloudflareBuildRuntimeKV()
     const store = kv.store("missing")
