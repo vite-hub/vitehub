@@ -32,7 +32,6 @@ it.each(["memory", "volatile", "local"] as const)("preserves a retained empty st
   finally {
     if (root) {
       await rm(root, { recursive: true, force: true })
-      await rm(`${root}.meta.json`, { force: true })
     }
   }
 })
@@ -147,7 +146,6 @@ it("transfers shared directory ownership after reopening a persistent Store", as
   }
   finally {
     await rm(root, { recursive: true, force: true })
-    await rm(`${root}.meta.json`, { force: true })
   }
 })
 

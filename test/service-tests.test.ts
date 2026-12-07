@@ -28,6 +28,7 @@ async function repository(files: Record<string, string>) {
 describe("service tests", () => {
   it("selects package test files that read a service variable, whatever their name", async () => {
     const root = await repository({
+      "packages/kv/test/conformance/upstash.conformance.test.ts": "const url = process.env.VITEHUB_TEST_UPSTASH_URL",
       "packages/kv/test/shared-drivers.test.ts": "const url = process.env.VITEHUB_TEST_REDIS_URL",
       "packages/queue/test/fixtures/worker.ts": "const url = process.env.VITEHUB_TEST_POSTGRES_URL",
       "packages/queue/test/unit.test.ts": "it('runs without services', () => {})",
@@ -37,9 +38,9 @@ describe("service tests", () => {
 
     const files = findServiceTests(root)
 
-    expect(files).toEqual(["packages/kv/test/shared-drivers.test.ts", "packages/runtime/test/lease/sql.test.ts"])
+    expect(files).toEqual(["packages/kv/test/conformance/upstash.conformance.test.ts", "packages/kv/test/shared-drivers.test.ts", "packages/runtime/test/lease/sql.test.ts"])
     expect([...groupByPackage(files)]).toEqual([
-      ["packages/kv", ["test/shared-drivers.test.ts"]],
+      ["packages/kv", ["test/conformance/upstash.conformance.test.ts", "test/shared-drivers.test.ts"]],
       ["packages/runtime", ["test/lease/sql.test.ts"]],
     ])
   })

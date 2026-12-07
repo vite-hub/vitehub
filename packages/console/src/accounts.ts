@@ -23,6 +23,20 @@ export function isPasskeyEmail(email: string): boolean {
   return email.toLowerCase().endsWith(`@${passkeyEmailDomain}`)
 }
 
+/**
+ * An invitation to a GitHub login that has not signed in yet has no email to match. It holds this address on the
+ * reserved `.invalid` domain, bound to the numeric GitHub id, until that GitHub account signs in.
+ */
+export const githubInvitationDomain = "github.invalid"
+
+export function githubInvitationEmail(githubId: number | string): string {
+  return `${githubId}@${githubInvitationDomain}`
+}
+
+export function isGitHubInvitationEmail(email: string): boolean {
+  return email.toLowerCase().endsWith(`@${githubInvitationDomain}`)
+}
+
 /** What `GET /api/account` answers: everything the Console page needs before its first view. */
 export interface ConsoleAccountAnswer {
   user: { id: string, name: string, email: string, image: string | null }
@@ -139,7 +153,7 @@ export const passkeySignUp = {
   },
 }
 
-interface LinkedAccount { userId: string, providerId: string, accessToken?: string | null }
+interface LinkedAccount { userId: string, providerId: string, accountId?: string, accessToken?: string | null }
 
 /**
  * A passkey account that links GitHub takes the verified primary email of that GitHub account, so invitations sent to
@@ -166,5 +180,25 @@ export async function adoptGitHubEmail(account: LinkedAccount, context: GenericE
   }
   catch (error) {
     context.context.logger.warn("The Console could not copy the GitHub email to a passkey account.", error)
+  }
+}
+
+/**
+ * Gives the invitations that wait for this GitHub id the email of the person who linked it. Run it after
+ * `adoptGitHubEmail`. The id, not the login, selects the invitations, so a renamed or reused login takes nothing.
+ */
+export async function bindGitHubInvitations(account: LinkedAccount, context: GenericEndpointContext | null): Promise<void> {
+  if (!context || account.providerId !== "github" || !account.accountId) return
+  try {
+    const user = await context.context.internalAdapter.findUserById(account.userId)
+    if (!user || isPasskeyEmail(user.email) || isGitHubInvitationEmail(user.email)) return
+    await context.context.adapter.updateMany({
+      model: "invitation",
+      where: [{ field: "email", value: githubInvitationEmail(account.accountId) }, { field: "status", value: "pending" }],
+      update: { email: user.email.toLowerCase() },
+    })
+  }
+  catch (error) {
+    context.context.logger.warn("The Console could not bind GitHub invitations to the account.", error)
   }
 }

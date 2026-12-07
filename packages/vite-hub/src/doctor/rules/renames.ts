@@ -22,7 +22,7 @@ function importedName(specifier: unknown): string | undefined {
 
 function reportRemovedExport(ctx: RuleContext, row: RemovedExport, node: unknown): void {
   ctx.report(diagnostics.VHUB0033({
-    why: `\`${row.name}()\` no longer exists in \`vite-hub/${row.module}\`.`,
+    why: `\`${/^[A-Z]/.test(row.name) ? row.name : `${row.name}()`}\` no longer exists in \`vite-hub/${row.module}\`.`,
     fix: row.fix,
   }), { range: ctx.range(node) })
 }
@@ -70,7 +70,7 @@ function reportDuration(ctx: RuleContext, row: NumberDuration, node: unknown, va
   const text = durationText(value, row.unit)
   ctx.report(diagnostics.VHUB0033({
     why: `\`${row.call}()\` no longer takes the number ${value}. A duration is a string such as \`"30s"\`.`,
-    fix: `Write \`"${text}"\` instead of \`${value}\`. The old unit was ${row.unit === "ms" ? "milliseconds" : "seconds"}.`,
+    fix: `Write \`${row.wrap ? `{ ${row.wrap}: "${text}" }` : `"${text}"`}\` instead of \`${value}\`. The old unit was ${row.unit === "ms" ? "milliseconds" : "seconds"}.`,
   }), { range: ctx.range(node) })
 }
 
@@ -89,8 +89,20 @@ function isWorkflowStep(resolver: Resolver, receiver: unknown): boolean {
   return entry?.module === "workflow" && entry.name === "defineWorkflow" && entry.path.length === 0
 }
 
+function checkImportedFunctionDuration(ctx: RuleContext, resolver: Resolver, node: unknown): void {
+  const entry = resolver.callee(node)
+  if (!entry || entry.path.length > 0) return
+  for (const row of durationRows) {
+    if (row.module !== entry.module || row.call !== entry.name) continue
+    const argument = callArguments(node)[row.argument]
+    const value = row.option ? numberValue(objectProperty(unwrap(argument), row.option)?.value) : numberValue(argument)
+    if (value !== undefined) reportDuration(ctx, row, argument, value)
+  }
+}
+
 export function checkNumberDurations(ctx: RuleContext, resolver: Resolver, imports: (module: string) => boolean, node: unknown): void {
   const callee = unwrap(isNodeType(node, "CallExpression") ? node.callee : undefined)
+  if (isIdentifier(callee)) return checkImportedFunctionDuration(ctx, resolver, node)
   if (!isNodeType(callee, "MemberExpression") || callee.computed === true || !isIdentifier(callee.property) || !isIdentifier(callee.object)) return
   for (const row of durationRows) {
     const receiver = row.module === "workflow" && row.call.startsWith("step.")
@@ -110,7 +122,7 @@ function resultRowOf(r: Resolver, init: unknown): RenamedResultField[] {
   const callee = unwrap(call.callee)
   if (!isNodeType(callee, "MemberExpression") || callee.computed === true || !isIdentifier(callee.property)) return []
   const method = callee.property.name
-  const entry = r.callee(callee.object)
+  const entry = isNodeType(unwrap(callee.object), "CallExpression") ? r.callee(callee.object) : r.reference(callee.object)
   if (!entry || entry.path.length > 0) return []
   return resultFieldRows.filter(row => row.module === entry.module && row.use === entry.name && row.calls.includes(method))
 }

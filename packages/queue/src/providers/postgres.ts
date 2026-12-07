@@ -6,7 +6,8 @@ import { isRecord } from "@vite-hub/internal/object"
 
 import { readQueueTimes } from "../duration.ts"
 import { createQueueMessageId, normalizeQueueEnqueueInput } from "../enqueue.ts"
-import { isQueueError, postgresUnsupportedEnqueueOptions, queueBatchOptionsError, queueProviderResult, queueUnsupportedOptionsError } from "../errors.ts"
+import { queueCapabilities, queueUnsupportedEnqueueOptions } from "../internal/capabilities.ts"
+import { isQueueError, queueBatchOptionsError, queueProviderResult, queueUnsupportedOptionsError } from "../errors.ts"
 import { queueErrorDiagnostics } from "../error-diagnostics.ts"
 import { createQueueDeliveryErrorReport, isNonRetryableQueueError, reportQueueDeliveryError } from "../internal/delivery-error.ts"
 import { decodeQueueJobsCursor, encodeQueueJobsCursor, queueJobsLimit } from "../internal/jobs-cursor.ts"
@@ -149,7 +150,7 @@ function toJobSummary(row: JobRow): LocalQueueJob {
 export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): PostgresQueueEngine {
   const table = options.table ?? postgresQueueTable
   invariant(identifier.test(table), "the Queue table name is a lowercase SQL identifier, because only the Queue runtime and its tests choose it")
-  const rules: LocalQueueDeliveryRules = { ...localQueueDeliveryRules.postgres, unsupportedOptions: postgresUnsupportedEnqueueOptions }
+  const rules: LocalQueueDeliveryRules = { ...localQueueDeliveryRules.postgres, unsupportedOptions: queueUnsupportedEnqueueOptions(queueCapabilities("postgres")) }
   const lockSeconds = options.lockSeconds ?? postgresQueueLockSeconds
   const pollIntervalMs = options.pollIntervalMs ?? postgresQueuePollIntervalMs
   const drainTimeoutMs = options.drainTimeoutMs ?? postgresQueueDrainTimeoutMs
@@ -364,7 +365,7 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
     try {
       const definition = await options.load(row.queue)
       if (!definition) throw options.missing(row.queue)
-      retryLater = await runQueueJob(definition, { attempts: row.attempts, id: row.message_id, payload: row.no_payload ? undefined : row.payload }, row.queue, claim.signal)
+      retryLater = await runQueueJob(definition, { attempts: row.attempts, enqueuedAt: iso(row.created_at), id: row.message_id, payload: row.no_payload ? undefined : row.payload }, row.queue, claim.signal)
     }
     catch (error) {
       failure = { error }
@@ -650,7 +651,7 @@ export function createPostgresQueueClient(engine: PostgresQueueEngine, queue: st
     queue,
     async send(payload, options) {
       const normalized = normalizeQueueEnqueueInput(payload, options)
-      const optionsError = queueUnsupportedOptionsError(normalized.options, "postgres", engine.rules.unsupportedOptions)
+      const optionsError = queueUnsupportedOptionsError(normalized.options, "postgres", queueCapabilities("postgres"))
       if (optionsError) return [optionsError, undefined]
       const [timeError, times] = readQueueTimes(normalized.options)
       if (timeError) return [timeError, undefined]
@@ -665,13 +666,13 @@ export function createPostgresQueueClient(engine: PostgresQueueEngine, queue: st
       return [undefined, { messageId: ids[0], status: "queued" }]
     },
     async sendBatch(items, options) {
-      const removed = queueBatchOptionsError("postgres", options, items)
+      const removed = queueBatchOptionsError("postgres", queueCapabilities("postgres"), options, items)
       if (removed) return [removed, undefined]
       const entries: LocalQueueEntry[] = []
       for (const item of items) {
         const [timeError, times] = readQueueTimes({ delay: item.delay ?? options?.delay })
         if (timeError) return [timeError, undefined]
-        entries.push({ delaySeconds: times.delaySeconds, id: createQueueMessageId(), idempotencyKey: item.idempotencyKey, payload: item.body })
+        entries.push({ delaySeconds: times.delaySeconds, id: createQueueMessageId(), idempotencyKey: item.idempotencyKey, payload: item.payload })
       }
       const [error, ids] = await queueProviderResult("postgres", "send-batch", () => enqueue(entries))
       if (error) return [error, undefined]

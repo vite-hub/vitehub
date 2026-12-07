@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import { buildHints, providerEnabled, readOutputFile } from "./helpers.ts"
 import { getCloudflareQueueName } from "../../packages/queue/src/internal/cloudflare-resource-name.ts"
-import { getCloudflareRateLimitBindingName } from "../../packages/rate-limit/src/drivers/cloudflare.ts"
+import { rateLimitDurableObjectBinding, rateLimitDurableObjectClassName, rateLimitDurableObjectMigrationTag } from "../../packages/rate-limit/src/internal/durable-object-counter.ts"
 
 const BUNDLE = "playground/vite/dist/vite/index.js"
 const WRANGLER = "playground/vite/dist/vite/wrangler.json"
@@ -48,11 +48,15 @@ describe.runIf(providerEnabled("cloudflare"))("cloudflare provider output", () =
     expect(wrangler().kv_namespaces.length).toBeGreaterThan(0)
   })
 
-  it("wrangler.json declares Rate Limit bindings", () => {
-    expect(wrangler().ratelimits).toEqual(expect.arrayContaining([
-      expect.objectContaining({ name: getCloudflareRateLimitBindingName("e2e-rate-limit-address") }),
-      expect.objectContaining({ name: getCloudflareRateLimitBindingName("e2e-rate-limit-key") }),
+  it("wrangler.json declares the Rate Limit Durable Object", () => {
+    const config = wrangler()
+    expect(config.durable_objects.bindings).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: rateLimitDurableObjectBinding, class_name: rateLimitDurableObjectClassName }),
     ]))
+    expect(config.migrations).toEqual(expect.arrayContaining([
+      expect.objectContaining({ tag: rateLimitDurableObjectMigrationTag, new_sqlite_classes: [rateLimitDurableObjectClassName] }),
+    ]))
+    expect(config.ratelimits).toBeUndefined()
   })
 
   it("wrangler.json declares D1 databases", () => {

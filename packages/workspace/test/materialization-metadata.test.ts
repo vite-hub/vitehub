@@ -82,7 +82,6 @@ it.each(["sidecar", "tree"])("keeps cached Source paths read-only after losing t
   }
   finally {
     await rm(root, { recursive: true, force: true })
-    await rm(`${root}.meta.json`, { force: true })
   }
 })
 
@@ -145,7 +144,6 @@ it.each([
   finally {
     resetWorkspaceRegistry()
     await rm(root, { recursive: true, force: true })
-    await rm(`${root}.meta.json`, { force: true })
   }
 })
 
@@ -289,7 +287,7 @@ it.each([3600, 0])("restores legacy materialization ownership with cache maxAge 
     expect(getItem).toHaveBeenCalledTimes(2)
   }
   finally {
-    await Promise.all([root, sidecars, `${root}.meta.json`]
+    await Promise.all([root, sidecars]
       .map(path => rm(path, { recursive: true, force: true })))
   }
 })
@@ -348,7 +346,7 @@ it.each([3600, 0])("converges scoped legacy materialization ownership with cache
     await expect(createLocalWorkspaceStore(root).getMeta!(snapshotKey)).resolves.toMatchObject({ status: "ready", files: 2 })
   }
   finally {
-    await Promise.all([root, sidecars, `${root}.meta.json`]
+    await Promise.all([root, sidecars]
       .map(path => rm(path, { recursive: true, force: true })))
   }
 })
@@ -417,7 +415,6 @@ it.each(["enumeration", "item"])("preserves unowned legacy files after failed %s
   }
   finally {
     await rm(root, { recursive: true, force: true })
-    await rm(`${root}.meta.json`, { force: true })
   }
 })
 

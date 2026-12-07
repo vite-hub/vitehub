@@ -38,6 +38,11 @@
       "import": "./dist/drivers/cloudflare.js",
       "default": "./dist/drivers/cloudflare.js"
     },
+    "./drivers/durable-object": {
+      "types": "./dist/drivers/durable-object.d.ts",
+      "import": "./dist/drivers/durable-object.js",
+      "default": "./dist/drivers/durable-object.js"
+    },
     "./drivers/kv": {
       "types": "./dist/drivers/kv.d.ts",
       "import": "./dist/drivers/kv.js",
@@ -82,8 +87,10 @@
   "devDependencies": {
     "@types/node": "catalog:tooling",
     "@vite-hub/internal": "workspace:*",
+    "esbuild": "catalog:tooling",
     "evlog": "2.37.1",
     "fast-check": "catalog:tooling",
+    "miniflare": "4.20260730.0",
     "nitro": "catalog:unjs",
     "publint": "catalog:tooling",
     "typescript": "catalog:tooling",

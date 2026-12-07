@@ -99,7 +99,8 @@ export type RateLimitDecision = RateLimitAllowedDecision | RateLimitLimitedDecis
 
 /**
  * The errors that `checkRateLimit()` returns. `RATE_LIMIT_R0013`: the request has no client address and the call has
- * no `key`. `RATE_LIMIT_R0009`: the Cloudflare Rate Limiting binding of the policy is not on the request.
+ * no `key`. `RATE_LIMIT_R0009`: the Cloudflare binding that counts the policy, the `VITEHUB_RATE_LIMIT` Durable Object
+ * or a Rate Limiting binding, is not on the request.
  */
 export type CheckRateLimitErrorCode = "RATE_LIMIT_R0009" | "RATE_LIMIT_R0013"
 
@@ -112,6 +113,8 @@ export interface RateLimitDriverCapabilities {
 
 /** Counter state that a driver reads without consuming a token. */
 export interface RateLimitDriverPeekResult {
+  /** Available slots when rejected attempts contribute to `used` but do not hold a slot. */
+  remaining?: number
   /** Positive window-end timestamp in milliseconds, at most `8.64e15`. Omit it when no counter is active. */
   resetAt?: number
   /** Tokens consumed in the current window. `0` when the key has no active counter. */
@@ -199,10 +202,13 @@ export interface CreateRateLimiterOptions extends RateLimitPolicy {
 }
 
 /**
- * `kv` counts in the default KV store, shared by every server process when KV uses `redis`, `database`, or `upstash`.
- * With another KV driver, it counts in process memory and prints a warning at boot.
+ * `durable-object` counts in one Cloudflare Durable Object for each Rate Limit name and key, exact and shared by every
+ * Worker isolate. It is the default on Cloudflare. `cloudflare-binding` counts 10s and 1m windows in the Workers Rate
+ * Limiting binding, which checks local cached counts for each location, and other windows in the Durable Object. `kv` counts in the default KV store, shared
+ * by every server process when KV uses `redis`, `database`, or `upstash`. With another KV driver, it counts in process
+ * memory and prints a warning at boot.
  */
-export type RateLimitDriverName = "auto" | "cloudflare" | "kv" | "memory"
+export type RateLimitDriverName = "auto" | "cloudflare-binding" | "durable-object" | "kv" | "memory"
 
 export interface RateLimitOptions {
   /** The driver of the counters. Defaults to `auto`. */
@@ -214,7 +220,9 @@ export interface RateLimitOptions {
 
 export interface RateLimitRuntimeConfig {
   driver: Exclude<RateLimitDriverName, "auto">
-  /** The prefix of KV counter keys. The build sets it to the deployment name on the Cloudflare host only. */
+  /** Rate Limit IDs that use the Durable Object with the `cloudflare-binding` driver. */
+  durableObjectPolicies?: readonly string[]
+  /** The prefix of KV counter keys and Durable Object names. The build sets it from `rateLimit.namespace` on the Cloudflare host only. */
   namespace?: string
   /**
    * With the `kv` driver: count in the memory of this process, with a warning, when the KV store cannot share counts.

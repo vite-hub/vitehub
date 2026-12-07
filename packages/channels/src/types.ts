@@ -105,11 +105,11 @@ export type ChannelSendOutcome = [error: ChannelSendError, data: undefined] | [e
  */
 export interface ChannelStore {
   /**
-   * Runs `fn` once for `key` and stores its JSON result for `ttl` seconds. A repeat gets the stored result. A repeat
+   * Runs `fn` once for `key` and stores its JSON result for `ttl`. A repeat gets the stored result. A repeat
    * while `fn` runs gets an error. When `fn` throws, the key is free again. `withIdempotency()` of
    * `vite-hub/database` has this contract.
    */
-  withIdempotency: <T>(key: string, fn: () => Promise<T>, options: { ttl: number }) => Promise<Result<T>>
+  withIdempotency: <T>(key: string, fn: () => Promise<T>, options: { ttl: Duration }) => Promise<Result<T>>
   /** The leases that space sends, such as `useLeases()` from `vite-hub/database`. Defaults to memory. */
   useLeases?: () => LeaseStore
 }
@@ -275,8 +275,8 @@ export interface ChannelHandlerContext {
 }
 
 /**
- * Handles one inbound event after ViteHub claims its ID. A throw or a returned failed `Result`, such as the
- * result of `sendQueue()`, marks the event as failed. Whether it is retried depends on how it was received.
+ * Handles one inbound event after ViteHub stored the delivery. A throw or a returned failed `Result`, such as the
+ * result of `useQueue(name).send()`, retries the delivery.
  */
 export type ChannelHandler<TData = unknown> = (event: ChannelEvent<TData>, context: ChannelHandlerContext) => unknown
 

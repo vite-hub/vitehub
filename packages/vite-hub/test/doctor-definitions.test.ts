@@ -16,7 +16,7 @@ import { codes, doctorTestTimeout, projectCodes } from "./doctor-helpers.ts"
 
 vi.setConfig({ testTimeout: doctorTestTimeout })
 
-const queue = 'import { defineQueue } from "vite-hub/queue"\nexport default defineQueue({ handler: async () => {} })\n'
+const queue = 'import { defineQueue } from "vite-hub/queue"\nexport default defineQueue({ run: async () => {} })\n'
 const workflow = 'import { defineWorkflow } from "vite-hub/workflow"\nexport default defineWorkflow({ run: async () => {} })\n'
 
 describe("vitehub/known-definition-names", () => {
@@ -30,11 +30,11 @@ describe("vitehub/known-definition-names", () => {
     expect(await projectCodes(knownDefinitionNames, {
       ...definitions,
       "server/api/send.post.ts": [
-        'import { sendQueue, deferQueue } from "vite-hub/queue"',
+        'import { useQueue } from "vite-hub/queue"',
         'import { useWorkflow } from "@vite-hub/workflow"',
         "export default async () => {",
-        '  await sendQueue("welcom-email", {})',
-        '  deferQueue("digest", {})',
+        '  await useQueue("welcom-email").send({})',
+        '  useQueue("digest").defer({})',
         '  await useWorkflow("onbaord").start({})',
         "}",
       ].join("\n"),
@@ -45,12 +45,12 @@ describe("vitehub/known-definition-names", () => {
     expect(await projectCodes(knownDefinitionNames, {
       ...definitions,
       "server/api/send.post.ts": [
-        'import { sendQueue } from "vite-hub/queue"',
+        'import { useQueue } from "vite-hub/queue"',
         'import { useWorkflow } from "vite-hub/workflow"',
         'import { useChannel } from "vite-hub/channels/server"',
         "export default async (name: string) => {",
-        '  await sendQueue("welcome-email", {})',
-        "  await sendQueue(name, {})",
+        '  await useQueue("welcome-email").send({})',
+        "  await useQueue(name).send({})",
         '  await useWorkflow("onboard").start({})',
         '  await useChannel("alerts").send("hi", {})',
         "}",
@@ -116,23 +116,24 @@ describe("vitehub/queue-payload-options", () => {
   it("reports enqueue options inside the payload", async () => {
     expect(await codes(queuePayloadOptions, {
       "server/api/a.ts": [
-        'import { sendQueue, dynamicQueue } from "vite-hub/queue"',
+        'import { useQueue } from "vite-hub/queue"',
         "export async function send(email: string) {",
-        '  await sendQueue("welcome-email", { payload: { email }, delay: "1m" })',
-        '  dynamicQueue.defer("welcome-email", { payload: { email }, idempotencyKey: email })',
+        '  await useQueue("welcome-email").send({ payload: { email }, delay: "1m" })',
+        '  const queue = useQueue("welcome-email")',
+        "  queue.defer({ payload: { email }, idempotencyKey: email })",
         "}",
       ].join("\n"),
     })).toEqual(["VHUB0016", "VHUB0016"])
   })
 
-  it("accepts options as the third argument and a payload field named payload", async () => {
+  it("accepts options as the second argument and a payload field named payload", async () => {
     expect(await codes(queuePayloadOptions, {
       "server/api/a.ts": [
-        'import { sendQueue } from "vite-hub/queue"',
+        'import { useQueue } from "vite-hub/queue"',
         "export async function send(email: string) {",
-        '  await sendQueue("welcome-email", { email }, { delay: "1m" })',
-        '  await sendQueue("audit", { payload: { email }, region: "eu" })',
-        '  await sendQueue("audit", { payload: { email } }, { delay: "1s" })',
+        '  await useQueue("welcome-email").send({ email }, { delay: "1m" })',
+        '  await useQueue("audit").send({ payload: { email }, region: "eu" })',
+        '  await useQueue("audit").send({ payload: { email } }, { delay: "1s" })',
         "}",
       ].join("\n"),
     })).toEqual([])
@@ -143,18 +144,20 @@ describe("vitehub/no-module-scope-dispatch", () => {
   it("reports dispatch calls at module scope", async () => {
     expect(await codes(noModuleScopeDispatch, {
       "server/plugins/warmup.ts": [
-        'import { sendQueue } from "vite-hub/queue"',
+        'import { useQueue } from "vite-hub/queue"',
         'import { useWorkflow } from "vite-hub/workflow"',
-        'await sendQueue("warmup", {})',
+        'await useQueue("warmup").send({})',
+        'const queue = useQueue("warmup")',
+        "queue.sendBatch([])",
         'useWorkflow("sync").defer({})',
       ].join("\n"),
-    })).toEqual(["VHUB0017", "VHUB0017"])
+    })).toEqual(["VHUB0017", "VHUB0017", "VHUB0017"])
   })
 
   it("accepts dispatch calls in handlers and test files, and a useQueue() client at module scope", async () => {
     expect(await codes(noModuleScopeDispatch, {
-      "server/api/a.ts": 'import { sendQueue } from "vite-hub/queue"\nexport default defineEventHandler(async () => { await sendQueue("warmup", {}) })\n',
-      "server/queues/a.test.ts": 'import { sendQueue } from "vite-hub/queue"\nawait sendQueue("warmup", {})\n',
+      "server/api/a.ts": 'import { useQueue } from "vite-hub/queue"\nexport default defineEventHandler(async () => { await useQueue("warmup").send({}) })\n',
+      "server/queues/a.test.ts": 'import { useQueue } from "vite-hub/queue"\nawait useQueue("warmup").send({})\n',
       "server/utils/welcome.ts": 'import { useQueue } from "vite-hub/queue"\nexport const welcome = useQueue("welcome")\n',
     })).toEqual([])
   })
@@ -165,16 +168,15 @@ describe("vitehub/no-destructure-non-tuples", () => {
     expect(await codes(noDestructureNonTuples, {
       "server/api/a.ts": [
         'import { useWorkflow } from "vite-hub/workflow"',
-        'import { dynamicQueue, useQueue } from "vite-hub/queue"',
+        'import { useQueue } from "vite-hub/queue"',
         "export async function run() {",
         '  const [workflowError, workflow] = useWorkflow("onboard")',
         '  const [error, queue] = useQueue("welcome-email")',
         '  const [awaitedError, awaited] = await useQueue("welcome-email")',
-        '  const [dynamicError, dynamic] = dynamicQueue.use("welcome-email")',
-        "  return { workflowError, workflow, error, queue, awaitedError, awaited, dynamicError, dynamic }",
+        "  return { workflowError, workflow, error, queue, awaitedError, awaited }",
         "}",
       ].join("\n"),
-    })).toEqual(Array(4).fill("VHUB0018"))
+    })).toEqual(Array(3).fill("VHUB0018"))
   })
 
   it("accepts the tuple form of the calls that returned their value before", async () => {
@@ -344,11 +346,11 @@ describe("TypeScript parameter properties", () => {
     expect(await projectCodes(knownDefinitionNames, {
       "server/queues/welcome.ts": queue,
       "server/utils/mailer.ts": [
-        'import { sendQueue } from "vite-hub/queue"',
+        'import { useQueue } from "vite-hub/queue"',
         "export class Mailer {",
-        '  constructor(private sendQueue: (name: string) => void) { sendQueue("local") }',
+        '  constructor(private useQueue: (name: string) => void) { useQueue("local") }',
         "}",
-        'export const send = () => sendQueue("welcome", {})',
+        'export const send = () => useQueue("welcome").send({})',
       ].join("\n"),
     })).toEqual([])
   })

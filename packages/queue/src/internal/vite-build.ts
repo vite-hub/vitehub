@@ -4,13 +4,14 @@ import { mkdir, readdir, rm } from "node:fs/promises"
 import { createRequire } from "node:module"
 import { dirname, resolve } from "node:path"
 
+import { parseDuration } from "@vite-hub/runtime"
 import { computePackageDir, createImportPath, resolveRuntimeModule as resolveRuntimeFromPkg } from "@vite-hub/internal/build/paths"
 import { viteHubGeneratedCodeDir } from "@vite-hub/internal/build/vite"
 import type { ViteHubGeneratedOwner } from "@vite-hub/internal/build/vite"
 import { createRuntimeRegistryContents, writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
 
 import { defaultLocalQueueBase, normalizeQueueOptions } from "../config.ts"
-import { isQueueConcurrency, isQueueMaxBatchSize } from "../definition.ts"
+import { isQueueBatchTimeout, isQueueConcurrency, isQueueDeadLetter, isQueueMaxBatchSize, isQueueRetryDelay } from "../definition.ts"
 import { discoverQueueDefinitions } from "../discovery.ts"
 import { getCloudflareQueueBindingName } from "../integrations/cloudflare.ts"
 import { getNetlifyQueueEventName } from "../integrations/netlify.ts"
@@ -135,18 +136,24 @@ type ScannedProperties = ReturnType<QueueModuleScanner["objectProperties"]>
 /** The Queue options that the build reads from a Definition file to configure the host. */
 export interface QueueBuildOptions {
   concurrency?: number
+  deadLetter?: string
   maxBatchSize?: number
+  maxBatchTimeoutSeconds?: number
+  retriesDelaySeconds?: number
   retriesLimit?: number
 }
 
 export type CloudflareQueueConsumer = {
+  dead_letter_queue?: string
   max_batch_size?: number
+  max_batch_timeout?: number
   max_concurrency?: number
   max_retries?: number
   queue: string
+  retry_delay?: number
 }
 
-function readLiteral(properties: ScannedProperties, key: string, valid: (value: unknown) => value is number, exported: boolean, invalid: () => never) {
+function readLiteral<T>(properties: ScannedProperties, key: string, valid: (value: unknown) => value is T, exported: boolean, invalid: () => never): T | undefined {
   const property = properties.findLast(candidate => candidate.key === key)
   if (!property) return undefined
   if (!exported || property.node.type !== "Property" || property.node.kind !== "init" || property.node.method
@@ -175,6 +182,15 @@ export function readQueueBuildOptions(file: string, { argumentExpression, defaul
   const invalidBatchSize = (): never => {
     throw queueErrorDiagnostics.QUEUE_MAX_BATCH_SIZE_INVALID({ where: file })
   }
+  const invalidBatchTimeout = (): never => {
+    throw queueErrorDiagnostics.QUEUE_BATCH_TIMEOUT_INVALID({ where: file })
+  }
+  const invalidDeadLetter = (): never => {
+    throw queueErrorDiagnostics.QUEUE_DEAD_LETTER_INVALID({ where: file })
+  }
+  const invalidRetriesDelay = (): never => {
+    throw queueErrorDiagnostics.QUEUE_RETRIES_DELAY_INVALID({ where: file })
+  }
   const invalidRetries = (): never => {
     throw queueErrorDiagnostics.QUEUE_RETRIES_LIMIT_INVALID({ where: file })
   }
@@ -200,6 +216,10 @@ export function readQueueBuildOptions(file: string, { argumentExpression, defaul
     if (concurrency !== undefined) options.concurrency = concurrency
     const maxBatchSize = readLiteral(properties, "maxBatchSize", isQueueMaxBatchSize, definition.exported, invalidBatchSize)
     if (maxBatchSize !== undefined) options.maxBatchSize = maxBatchSize
+    const batchTimeout = readLiteral(properties, "maxBatchTimeout", isQueueBatchTimeout, definition.exported, invalidBatchTimeout)
+    if (batchTimeout !== undefined) options.maxBatchTimeoutSeconds = parseDuration(batchTimeout) / 1000
+    const deadLetter = readLiteral(properties, "deadLetter", isQueueDeadLetter, definition.exported, invalidDeadLetter)
+    if (deadLetter !== undefined) options.deadLetter = deadLetter
     const retries = properties.findLast(candidate => candidate.key === "retries")
     if (!retries) continue
     if (retries.node.type !== "Property" || retries.node.kind !== "init" || retries.node.method || retries.value?.type !== "ObjectExpression") return invalidRetries()
@@ -207,6 +227,8 @@ export function readQueueBuildOptions(file: string, { argumentExpression, defaul
     if (retryProperties.some(property => property.key === undefined || property.computed)) return invalidRetries()
     const limit = readLiteral(retryProperties, "limit", isQueueRetriesLimit, definition.exported, invalidRetries)
     if (limit !== undefined) options.retriesLimit = limit
+    const retryDelay = readLiteral(retryProperties, "delay", isQueueRetryDelay, definition.exported, invalidRetriesDelay)
+    if (retryDelay !== undefined) options.retriesDelaySeconds = parseDuration(retryDelay) / 1000
   }
   if (!definitions.some(definition => definition.exported)) return unreadable()
   return options
@@ -218,12 +240,15 @@ export async function readQueueDefinitionsBuildOptions(definitions: DiscoveredQu
   return definitions.map(definition => readQueueBuildOptions(definition.handler, scanner))
 }
 
-function cloudflareQueueConsumer(queue: string, { concurrency, maxBatchSize, retriesLimit }: QueueBuildOptions): CloudflareQueueConsumer {
+function cloudflareQueueConsumer(queue: string, { concurrency, deadLetter, maxBatchSize, maxBatchTimeoutSeconds, retriesDelaySeconds, retriesLimit }: QueueBuildOptions, namePrefix: string): CloudflareQueueConsumer {
   return {
+    ...(deadLetter === undefined ? {} : { dead_letter_queue: getCloudflareQueueName(deadLetter, namePrefix) }),
     ...(maxBatchSize === undefined ? {} : { max_batch_size: maxBatchSize }),
+    ...(maxBatchTimeoutSeconds === undefined ? {} : { max_batch_timeout: maxBatchTimeoutSeconds }),
     ...(concurrency === undefined ? {} : { max_concurrency: 1 }),
     ...(retriesLimit === undefined ? {} : { max_retries: retriesLimit }),
     queue,
+    ...(retriesDelaySeconds === undefined ? {} : { retry_delay: retriesDelaySeconds }),
   }
 }
 
@@ -245,8 +270,13 @@ export async function createCloudflareQueueBindings(definitions: DiscoveredQueue
 
   createCloudflareQueueDefinitionNames(definitions, namePrefix)
   const options = await readQueueDefinitionsBuildOptions(definitions)
+  for (const [index, { deadLetter }] of options.entries()) {
+    if (deadLetter !== undefined && !definitions.some(definition => definition.name === deadLetter)) {
+      throw queueErrorDiagnostics.QUEUE_DEAD_LETTER_INVALID({ where: definitions[index]!.handler })
+    }
+  }
   return {
-    consumers: definitions.map((definition, index) => cloudflareQueueConsumer(getCloudflareQueueName(definition.name, namePrefix), options[index]!)),
+    consumers: definitions.map((definition, index) => cloudflareQueueConsumer(getCloudflareQueueName(definition.name, namePrefix), options[index]!, namePrefix)),
     producers: definitions.map(definition => ({
       binding: getCloudflareQueueBindingName(definition.name),
       queue: getCloudflareQueueName(definition.name, namePrefix),
@@ -300,7 +330,7 @@ function renderNitroPlugin(pluginFile: string, registryFile: string, queueConfig
     `export default definePlugin((${cloudflare || localRuntime || postgresRuntime ? "nitro" : ""}) => {`,
     `  setQueueRuntimeConfig(queueConfig${runtimeClientFactory ? `, ${runtimeClientFactory}` : ""})`,
     "  setQueueRuntimeRegistry(queueRegistry)",
-    ...(cloudflareIdempotency ? ["  setQueueRuntimeIdempotency((key, send) => withIdempotency(key, send, { ttl: 86_400 }))"] : []),
+    ...(cloudflareIdempotency ? ['  setQueueRuntimeIdempotency((key, send) => withIdempotency(key, send, { ttl: "1d" }))'] : []),
     ...(cloudflareGlobals ? ["  setQueueRuntimeEventDefaults({ env: vitehubEnv, waitUntil: vitehubWaitUntil })"] : []),
     ...(cloudflare ? ["  nitro.hooks.hook('cloudflare:queue', ({ batch, context, env }) => queueWorker.queue(batch, env, context))"] : []),
     ...(localRuntime ? ["  startLocalQueue(queueConfig)", "  nitro.hooks.hook('close', closeLocalQueues)"] : []),
