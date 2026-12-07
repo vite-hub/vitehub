@@ -9,7 +9,11 @@ describe("vitehub members and invitations", () => {
     const console = fakeConsole()
 
     const list = await runSetup(["members", "list"], home, env(home), { fetch: console.fetch })
-    expect(list.stdout).toMatch(/^id\s+name\s+email\s+role\nm1\s+Ada\s+ada@example.com\s+owner\nm2\s+Bob\s+bob@example.com\s+member\n$/)
+    expect(list.stdout).toMatch(/^id\s+name\s+email\s+role\s+apps\nm1\s+Ada\s+ada@example.com\s+owner\s+all\nm2\s+Bob\s+bob@example.com\s+member\s+all\n$/)
+
+    const limited = await runSetup(["members", "update", "m2", "--project-ids", "p-docs"], home, env(home), { fetch: console.fetch })
+    expect(limited.stdout).toBe("Bob is now member and reaches 1 app of the team.\n")
+    expect(console.requests.at(-1)?.body).toEqual({ id: "m2", projectIds: ["p-docs"] })
 
     const update = await runSetup(["members", "update", "m2", "--role", "admin"], home, env(home), { fetch: console.fetch })
     expect(update.stdout).toBe("Bob is now admin.\n")
