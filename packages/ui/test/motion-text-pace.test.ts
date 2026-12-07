@@ -10,13 +10,15 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  if (label) discardMorph(label);
-  label = undefined;
-  // A letter timer left pending would fire after the test environment ends, with no requestAnimationFrame.
-  expect(vi.getTimerCount()).toBe(0);
-  vi.useRealTimers();
-  vi.restoreAllMocks();
-  document.body.innerHTML = "";
+  try {
+    if (label) discardMorph(label);
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+    label = undefined;
+    document.body.innerHTML = "";
+  }
 });
 
 function typingDelays(from: string, to: string): number[] {
