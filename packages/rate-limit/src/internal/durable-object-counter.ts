@@ -92,9 +92,9 @@ export function createRateLimitCounter(store: RateLimitCounterStore, options: Ra
       save(windows, created)
       return { allowed: true, refundToken: window.id, remaining: limit - window.admitted, resetAt, used: used(window) }
     },
-    peek(windowMs: number): RateLimitDriverPeekResult {
+    peek(windowMs: number): RateLimitDriverPeekResult & { admitted: number } {
       const window = live(now()).find(candidate => candidate.windowMs === windowMs)
-      return window ? { resetAt: window.resetAt, used: used(window) } : { resetAt: undefined, used: 0 }
+      return window ? { admitted: window.admitted, resetAt: window.resetAt, used: used(window) } : { admitted: 0, resetAt: undefined, used: 0 }
     },
     refund(windowMs: number, token: string): void {
       const windows = live(now())

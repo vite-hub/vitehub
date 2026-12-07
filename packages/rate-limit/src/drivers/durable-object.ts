@@ -15,7 +15,7 @@ type MaybePromise<T> = Promise<T> | T
 /** The RPC methods of the `ViteHubRateLimit` Durable Object. */
 export interface RateLimitDurableObjectStub {
   consume: (limit: number, windowMs: number) => MaybePromise<RateLimitDriverResult>
-  peek: (windowMs: number) => MaybePromise<RateLimitDriverPeekResult>
+  peek: (windowMs: number) => MaybePromise<RateLimitDriverPeekResult & { admitted: number }>
   refund: (windowMs: number, token: string) => MaybePromise<void>
   /** Deletes the window of `windowMs`, or every window of the key without it. */
   reset: (windowMs?: number) => MaybePromise<void>
@@ -79,7 +79,10 @@ export function durableObjectRateLimitDriver(options: DurableObjectRateLimitDriv
     },
     consume: async input => await call(() => counter(input).consume(input.limit, input.windowMs)),
     name: "durable-object",
-    peek: async input => await call(() => counter(input).peek(input.windowMs)),
+    peek: async input => await call(async () => {
+      const { admitted, ...state } = await counter(input).peek(input.windowMs)
+      return { ...state, remaining: Math.max(0, input.limit - admitted) }
+    }),
     refund: async input => await call(() => counter(input).refund(input.windowMs, input.token)),
     reset: async input => await call(() => counter(input).reset(input.windowMs)),
   }

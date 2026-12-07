@@ -32,15 +32,40 @@
       "import": "./dist/index.js",
       "default": "./dist/index.js"
     },
+    "./capabilities": {
+      "types": "./dist/capabilities.d.ts",
+      "import": "./dist/capabilities.js",
+      "default": "./dist/capabilities.js"
+    },
+    "./defer": {
+      "types": "./dist/defer.d.ts",
+      "import": "./dist/defer.js",
+      "default": "./dist/defer.js"
+    },
     "./durability": {
       "types": "./dist/durability.d.ts",
       "import": "./dist/durability.js",
       "default": "./dist/durability.js"
     },
+    "./duration": {
+      "types": "./dist/duration.d.ts",
+      "import": "./dist/duration.js",
+      "default": "./dist/duration.js"
+    },
     "./event-loop": {
       "types": "./dist/event-loop.d.ts",
       "import": "./dist/event-loop.js",
       "default": "./dist/event-loop.js"
+    },
+    "./execution": {
+      "types": "./dist/execution.d.ts",
+      "import": "./dist/execution.js",
+      "default": "./dist/execution.js"
+    },
+    "./grammar": {
+      "types": "./dist/grammar.d.ts",
+      "import": "./dist/grammar.js",
+      "default": "./dist/grammar.js"
     },
     "./internal/console": {
       "types": "./dist/internal/console.d.ts",

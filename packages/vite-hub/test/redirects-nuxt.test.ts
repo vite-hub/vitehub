@@ -64,7 +64,7 @@ describe("redirects in a built Nuxt app", () => {
         expect(where(await server.fetch("/data", { redirect: "manual" }))).toEqual([301, `${origin}/data/`])
       }
       finally {
-        server.close()
+        await server.close()
       }
     }
     finally {

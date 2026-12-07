@@ -573,7 +573,7 @@ describe("hubRateLimit", () => {
     expect(resolvedConfig).toHaveProperty("nitro.cloudflare.wrangler.ratelimits", [expect.objectContaining({ name: getCloudflareRateLimitBindingName("upload") })])
     expect(resolvedConfig).toHaveProperty("nitro.cloudflare.wrangler.durable_objects.bindings", [{ class_name: "ViteHubRateLimit", name: "VITEHUB_RATE_LIMIT" }])
     const installer = await readFile(join(root, ".vitehub", "nitro", "rate-limit", "plugin.ts"), "utf8")
-    expect(installer).toContain('const config = {"driver":"cloudflare-binding","namespace":"formula"}')
+    expect(installer).toContain('const config = {"driver":"cloudflare-binding","durableObjectPolicies":["tutor"],"namespace":"formula"}')
     expect(installer).not.toContain("kv")
     const manifest = JSON.parse(await readFile(join(root, ".vitehub", "rate-limit", "manifest.json"), "utf8"))
     expect(manifest.rateLimits.map((entry: { name: string, provider: string }) => [entry.name, entry.provider])).toEqual([["tutor", "durable-object"], ["upload", "cloudflare-binding"]])

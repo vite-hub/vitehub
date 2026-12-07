@@ -501,7 +501,9 @@ export interface ViteHubNodeOptions {
   eventLoopWarning?: false | EventLoopWarningOptions
   /**
    * The production build starts the server through `index.mjs`, which turns on the Node compile cache in
-   * `.output/server/.compile-cache` before it imports the server, so the first response after a start is faster.
+   * `.output/server/.compile-cache` before it imports the server and writes the cache to disk once the import ends. A
+   * restart that keeps the folder, such as a restart of the same container or a start on a host, compiles less code.
+   * A new container from a Docker image starts with an empty cache, because the image does not hold the folder's files.
    * `false` writes no entry, and Nitro's own `index.mjs` starts the server. The server starts when the folder
    * cannot be written. `NODE_DISABLE_COMPILE_CACHE=1` turns the cache off at run time. Default: on.
    */
@@ -512,8 +514,8 @@ export interface ViteHubOptions {
   /** Local storage defaults for a Node host with a persistent filesystem. Relative to the working directory. */
   dataDir?: string
   /**
-   * The host to build for. When omitted, `detectHost()` reads it from `VITEHUB_HOST`, `NITRO_PRESET`,
-   * `SERVER_PRESET`, or the provider variables of Cloudflare Workers Builds, Netlify, Vercel, and Deno Deploy.
+   * The host to build for. When omitted, the `preset` of `nitro.config.ts` names it, or else `detectHost()` reads it
+   * from `VITEHUB_HOST`, `NITRO_PRESET`, `SERVER_PRESET`, or the provider variables of Cloudflare Workers Builds, Netlify, Vercel, and Deno Deploy.
    * Without any of them, ViteHub builds for `"node"`. `vitehub deploy --host` overrides it for its build.
    */
   host?: ViteHubHost
@@ -759,7 +761,7 @@ function assertQueueDriverHost(driver: string | undefined, host: ViteHubHost): v
   if ((driver === "local" || driver === "postgres") && host !== "node") {
     throw viteHubErrorDiagnostics.VITE_HUB_R0141({ message: `[vitehub] queue.driver "${driver}" works with the "node" host only. The "${host}" host uses its own Queue. Remove queue.driver, or use the "node" host.` })
   }
-  if ((driver === "cloudflare" || driver === "vercel") && host !== "node" && host !== driver) {
+  if ((driver === "netlify" && host !== "netlify") || ((driver === "cloudflare" || driver === "vercel") && host !== "node" && host !== driver)) {
     throw viteHubErrorDiagnostics.VITE_HUB_QUEUE_DRIVER_HOST_UNSUPPORTED({ driver, host })
   }
 }
@@ -1011,8 +1013,8 @@ function deploymentNitroModule(
         removeCheck?.()
         removeCheck = nitro.hooks.hookOnce("compiled", async () => {
           if (nitro.options.cloudflare?.deployConfig === false) return
-          const projectMigrations = readProjectWranglerConfig(nitro.options.rootDir)?.migrations
-          await assertCloudflareResources(nitro.options.output.serverDir, resolvedPlugins() ?? [], { projectMigrations: Array.isArray(projectMigrations) ? projectMigrations : [], realtime })
+          const project = readProjectWranglerConfig(nitro.options.rootDir)
+          await assertCloudflareResources(nitro.options.output.serverDir, resolvedPlugins() ?? [], { project, realtime })
         })
       })
     }
@@ -1847,7 +1849,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
     } as AgentPluginOptions))
   }
   if (options.browser) plugins.push(requireOptionalOwner(browserVite, "browser").hubBrowser(options.browser === true ? undefined : options.browser))
-  if (options.channels) plugins.push(requireOptionalOwner(channelsVite, "channels").hubChannels(options.channels === true ? undefined : options.channels, { databaseImport: "vite-hub/database" }))
+  if (options.channels) plugins.push(requireOptionalOwner(channelsVite, "channels").hubChannels(options.channels === true ? undefined : options.channels, { databaseImport: "vite-hub/database", queueImport: "vite-hub/queue", serverImport: "vite-hub/channels/server" }))
   if (options.connections) {
     const { database: databaseName, ...connections } = options.connections === true ? {} : options.connections
     const connectionsOptions: ConnectionsVitePluginOptions = { ...connections, database: "@vite-hub/database/runtime/registry", ...(databaseName !== undefined ? { databaseName } : {}), importBase: "vite-hub/connections" }
@@ -1968,6 +1970,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
         database: "vite-hub/daemon/database",
         databases: "@vite-hub/database/runtime/registry",
         leases: "vite-hub/database",
+        cloudflare: "vite-hub/daemon/cloudflare",
       },
     }))
   }

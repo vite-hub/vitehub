@@ -79,13 +79,56 @@ function findKeyValueClass(migrations: readonly unknown[], resources: readonly V
   return undefined
 }
 
+function finalizeRateLimitTarget(target: Record<string, unknown>, root: Record<string, unknown>, resource: ViteHubResourceSummary, project: readonly unknown[], file: string): void {
+  const { binding, migration, name } = resource
+  if (!binding || !migration || !name) return
+  const durableObjects = section(target, "durable_objects")
+  const bindings = entries(durableObjects.bindings)
+  if (target !== root && !bindings.some(entry => entry.name === binding)) {
+    target.durable_objects = { ...durableObjects, bindings: [...bindings, { class_name: name, name: binding }] }
+  }
+  const current = target.migrations
+  const exports = { ...section(Object.hasOwn(target, "exports") ? target : root, "exports") }
+  const migrations = Array.isArray(current) ? entries(current) : []
+  const declared = migrations.some(entry => entry.tag !== migration && Array.isArray(entry.new_sqlite_classes) && entry.new_sqlite_classes.includes(name))
+  const keyValue = findKeyValueClass(migrations, [resource])
+  if (keyValue) throw viteHubErrorDiagnostics.VITE_HUB_CLOUDFLARE_DURABLE_OBJECT_NOT_SQLITE({ ...keyValue, file })
+  if (Object.values(exports).some(entry => typeof entry === "object" && entry !== null && "type" in entry && entry.type === "durable-object")) {
+    const managedClasses = new Set(["$DurableObject", "ViteHubWorkflowConcurrency", "ViteHubDaemon", name])
+    const generatedTags = new Set(["vitehub-realtime-v1", "vitehub-workflow-concurrency-v1", "vitehub-daemon-v1", migration])
+    const remaining = migrations.filter(entry => {
+      if (project.some(item => tagOf(item) === entry.tag) || typeof entry.tag !== "string" || !generatedTags.has(entry.tag)) return true
+      const classes = entry.new_sqlite_classes
+      if (!Array.isArray(classes) || !classes.length || !classes.every(className => managedClasses.has(className)) || Object.keys(entry).length !== 2) return true
+      for (const className of classes) {
+        if (typeof className === "string" && !Object.hasOwn(exports, className)) exports[className] = { storage: "sqlite", type: "durable-object" }
+      }
+      return false
+    })
+    if (!Object.hasOwn(exports, name)) exports[name] = { storage: "sqlite", type: "durable-object" }
+    if (target === root || Object.hasOwn(target, "exports") || Array.isArray(current)) target.exports = exports
+    if (Array.isArray(current)) {
+      if (remaining.length) target.migrations = remaining
+      else if (target !== root && Array.isArray(root.migrations)) target.migrations = []
+      else delete target.migrations
+    }
+    return
+  }
+  if (target !== root && !Array.isArray(current) && !Object.hasOwn(target, "exports")) return
+  const appMigrations = declared ? migrations.filter(entry => entry.tag !== migration || project.some(item => tagOf(item) === migration)) : migrations
+  if (!appMigrations.some(entry => Array.isArray(entry.new_sqlite_classes) && entry.new_sqlite_classes.includes(name))) {
+    appMigrations.push({ new_sqlite_classes: [name], tag: migration })
+  }
+  target.migrations = orderCloudflareMigrations(appMigrations, [resource], project)
+}
+
 /**
  * Checks the final `wrangler.json` against the resources that the ViteHub plugins list for this build, and throws when one
  * is missing or when it creates a SQLite Durable Object class with key-value storage. It puts the migration of each new
  * ViteHub class last. A Worker deployed without a binding fails only when code first reads it. A missing or invalid file
  * lacks every resource.
  */
-export async function assertCloudflareResources(serverDir: string, plugins: readonly unknown[], options: { projectMigrations?: readonly unknown[], realtime?: boolean } = {}): Promise<void> {
+export async function assertCloudflareResources(serverDir: string, plugins: readonly unknown[], options: { project?: Record<string, unknown>, realtime?: boolean } = {}): Promise<void> {
   const file = join(serverDir, "wrangler.json")
   let config: Record<string, unknown> = {}
   if (existsSync(file)) {
@@ -101,10 +144,15 @@ export async function assertCloudflareResources(serverDir: string, plugins: read
   const resources = [...await collectViteHubResourceSummaries(plugins), ...options.realtime ? [realtimeDurableObject] : []]
   const missing = findMissingCloudflareResources(config, resources)
   if (missing.length) throw viteHubErrorDiagnostics.VITE_HUB_CLOUDFLARE_RESOURCE_MISSING({ file, resources: missing.map(describe).join("; ") })
-  const current = config.migrations
-  if (!Array.isArray(current)) return
-  const keyValue = findKeyValueClass(current, resources)
-  if (keyValue) throw viteHubErrorDiagnostics.VITE_HUB_CLOUDFLARE_DURABLE_OBJECT_NOT_SQLITE({ ...keyValue, file })
-  const migrations = orderCloudflareMigrations(current, resources, options.projectMigrations ?? [])
-  if (migrations.some((entry, index) => entry !== current[index])) await writeFile(file, `${JSON.stringify({ ...config, migrations }, null, 2)}\n`)
+  const rateLimit = resources.find(resource => resource.owner === "rate-limit" && resource.migration)
+  if (!rateLimit) return
+  const before = JSON.stringify(config)
+  finalizeRateLimitTarget(config, config, rateLimit, entries(options.project?.migrations), file)
+  const projectEnvs = section(options.project ?? {}, "env")
+  for (const [name, value] of Object.entries(section(config, "env"))) {
+    if (typeof value !== "object" || value === null || Array.isArray(value)) continue
+    const target = section(section(config, "env"), name)
+    finalizeRateLimitTarget(target, config, rateLimit, entries(section(projectEnvs, name).migrations), file)
+  }
+  if (JSON.stringify(config) !== before) await writeFile(file, `${JSON.stringify(config, null, 2)}\n`)
 }

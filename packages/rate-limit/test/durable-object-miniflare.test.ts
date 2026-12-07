@@ -65,7 +65,7 @@ describe("the ViteHubRateLimit Durable Object in workerd", { timeout: 60_000 }, 
   it("admits exactly the limit of 40 parallel requests", async () => {
     const results = await Promise.all(Array.from({ length: 40 }, async () => await call("consume", "parallel")))
     expect(results.filter(result => (result as { allowed: boolean }).allowed)).toHaveLength(5)
-    expect(await call("peek", "parallel")).toEqual({ resetAt: expect.any(Number), used: 40 })
+    expect(await call("peek", "parallel")).toEqual({ remaining: 0, resetAt: expect.any(Number), used: 40 })
   })
 
   it("keeps one counter for each key", async () => {

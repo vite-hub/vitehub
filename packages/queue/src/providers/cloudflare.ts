@@ -133,7 +133,15 @@ export function createCloudflareQueueClient(provider: CloudflareQueueDriverOptio
       const normalized = normalizeQueueEnqueueInput(payload, options)
       const [optionsError, sendOptions] = toSendOptions(normalized.options)
       if (optionsError) return [optionsError, undefined]
-      const [error] = await queueProviderResult("cloudflare", "send", () => binding.send(normalized.payload, sendOptions))
+      const key = normalized.options.idempotencyKey
+      const { idempotency } = provider
+      if (key !== undefined && !idempotency) return [queueErrorDiagnostics.QUEUE_IDEMPOTENCY_NEEDS_DATABASE(), undefined]
+      const send = async () => { await binding.send(normalized.payload, sendOptions) }
+      const [error] = await queueProviderResult("cloudflare", "send", async () => {
+        if (key === undefined || !idempotency) return send()
+        const [claimError] = await idempotency(`queue:${provider.queue ?? ""}:${key}`, send)
+        if (claimError) throw claimError
+      })
       if (error) return [error, undefined]
       return [undefined, { status: "queued" }]
     },

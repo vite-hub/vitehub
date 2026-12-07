@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { createDriver as createR2Driver } from "../src/drivers/cloudflare.ts"
 import { createDriver } from "../src/drivers/fs.ts"
+import { sidecarFolder } from "./fs-sidecars.ts"
 import { clearActiveCloudflareEnv, setActiveCloudflareEnv } from "../src/runtime/state.ts"
 import { createBlobStorage } from "../src/storage.ts"
 import type { BlobStorage } from "../src/types.ts"
@@ -328,8 +329,8 @@ describe("Blob response transforms", () => {
     const path = "legacy/photo"
     const file = join(directory, path)
     await driver.put(path, "legacy")
-    const metadataFile = join(directory, ".vitehub/blob-meta", `${Buffer.from(path).toString("base64url")}.json`)
-    const hashFile = join(directory, ".vitehub/blob-hashes", `${Buffer.from(path).toString("base64url")}.json`)
+    const metadataFile = join(sidecarFolder(directory, path), "meta.json")
+    const hashFile = join(sidecarFolder(directory, path), "hash.json")
     await rm(hashFile)
     await writeFile(metadataFile, JSON.stringify({ contentType: "text/plain" }))
     const meta = await driver.head(path)

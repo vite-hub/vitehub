@@ -113,6 +113,8 @@ export interface RateLimitDriverCapabilities {
 
 /** Counter state that a driver reads without consuming a token. */
 export interface RateLimitDriverPeekResult {
+  /** Available slots when rejected attempts contribute to `used` but do not hold a slot. */
+  remaining?: number
   /** Positive window-end timestamp in milliseconds, at most `8.64e15`. Omit it when no counter is active. */
   resetAt?: number
   /** Tokens consumed in the current window. `0` when the key has no active counter. */
@@ -218,6 +220,8 @@ export interface RateLimitOptions {
 
 export interface RateLimitRuntimeConfig {
   driver: Exclude<RateLimitDriverName, "auto">
+  /** Rate Limit IDs that use the Durable Object with the `cloudflare-binding` driver. */
+  durableObjectPolicies?: readonly string[]
   /** The prefix of KV counter keys and Durable Object names. The build sets it from `rateLimit.namespace` on the Cloudflare host only. */
   namespace?: string
   /**

@@ -11,7 +11,7 @@ import { requireRateLimit } from "@vite-hub/rate-limit"
 import { runSandboxTask } from "@vite-hub/sandbox/task"
 import { useWorkspace } from "@vite-hub/workspace"
 import { getWorkspaceRuntimeConfig, resetWorkspaceStoreCache } from "@vite-hub/workspace/runtime"
-import { deferWorkflow, getWorkflowRun, startWorkflow } from "@vite-hub/workflow"
+import { useWorkflow } from "@vite-hub/workflow"
 import { getQueueMarkerKey, getQueueMarkerValue, queueMarkerStages, resolveTrustedMarkerCallbackUrl } from "../../_shared/queue-test"
 
 const app = new H3()
@@ -385,7 +385,7 @@ app.post("/api/workflows/welcome", async (event) => {
   const marker = resolveMarker(body, event)
   const callbackUrl = marker ? resolveTrustedMarkerCallbackUrl(getRequestURL(event), body?.callbackUrl) : undefined
 
-  const [error, run] = await startWorkflow(workflowName, { callbackUrl, email: body?.email || "ava@example.com", marker })
+  const [error, run] = await useWorkflow(workflowName).start({ callbackUrl, email: body?.email || "ava@example.com", marker })
   if (error) throw error
   return { ok: true, result: run }
 })
@@ -394,14 +394,14 @@ app.post("/api/workflows/welcome-defer", async (event) => {
   const body = await readValidatedBody(event, workflowBody)
   const marker = resolveMarker(body, event)
   const callbackUrl = marker ? resolveTrustedMarkerCallbackUrl(getRequestURL(event), body?.callbackUrl) : undefined
-  deferWorkflow(workflowName, { callbackUrl, email: body?.email || "ava@example.com", marker })
+  useWorkflow(workflowName).defer({ callbackUrl, email: body?.email || "ava@example.com", marker })
   return { ok: true }
 })
 
 app.get("/api/workflows/welcome/:id", async (event) => {
   const id = event.context.params?.id
   if (!id) return { status: "unknown" }
-  const [error, run] = await getWorkflowRun(workflowName, id)
+  const [error, run] = await useWorkflow(workflowName).get(id)
   if (error) throw error
   return run
 })

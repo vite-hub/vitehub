@@ -401,7 +401,7 @@ describe("Rate Limit refund", () => {
   })
 
   it("counts a window that the Cloudflare binding does not support in the Durable Object, and refunds it", async () => {
-    const deploy = (namespace: string) => setRateLimitRuntimeConfig({ driver: "cloudflare-binding", namespace })
+    const deploy = (namespace: string) => setRateLimitRuntimeConfig({ driver: "cloudflare-binding", durableObjectPolicies: ["tutor"], namespace })
     deploy("production")
     const limit = vi.fn(async () => ({ success: true }))
     const env = { [getCloudflareRateLimitBindingName("tutor")]: { limit }, [rateLimitDurableObjectBinding]: memoryDurableObjects() }
@@ -413,14 +413,19 @@ describe("Rate Limit refund", () => {
     await expect(checkRateLimit(event, "tutor", policy)).resolves.toMatchObject([undefined, { allowed: false, reason: "limited" }])
     await expect(production!.refund()).resolves.toEqual({ status: "refunded" })
     const counter = durableObjectRateLimitDriver({ binding: env[rateLimitDurableObjectBinding], namespace: "production" })
-    await expect(counter.peek!({ key: "198.51.100.7", limit: 1, name: "tutor", windowMs: 86_400_000 })).resolves.toEqual([undefined, expect.objectContaining({ used: 1 })])
+    await expect(counter.peek({ key: "198.51.100.7", limit: 1, name: "tutor", windowMs: 86_400_000 })).resolves.toEqual([undefined, expect.objectContaining({ remaining: 1, used: 1 })])
     expect(limit).not.toHaveBeenCalled()
     deploy("staging")
     const [, staging] = await checkRateLimit(event, "tutor", policy)
     expect(staging).toMatchObject({ allowed: true, remaining: 0 })
     await expect(staging!.refund()).resolves.toEqual({ status: "refunded" })
     deploy("production")
-    await expect(checkRateLimit(event, "tutor", policy)).resolves.toMatchObject([undefined, { allowed: true, remaining: 0 }])
+    await runWithActiveCloudflareEnv(env, async () => {
+      await expect(peekRateLimit("tutor", "198.51.100.7")).resolves.toMatchObject({ counters: [{ remaining: 1, used: 1 }], provider: "durable-object", status: "known" })
+      await expect(peekRateLimit("uploads", "198.51.100.7")).resolves.toMatchObject({ provider: "cloudflare-binding", status: "unsupported" })
+      await expect(resetRateLimit("tutor", "198.51.100.7")).resolves.toMatchObject({ provider: "durable-object", status: "reset" })
+    })
+    await expect(checkRateLimit(event, "tutor", policy)).resolves.toMatchObject([undefined, { allowed: true, remaining: 0, used: 1 }])
   })
 })
 

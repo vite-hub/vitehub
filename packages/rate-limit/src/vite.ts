@@ -20,7 +20,7 @@ import { createRateLimitCatalogDiscovery } from "./discovery.ts"
 import { inspectRateLimitDefinitions, type RateLimitInspectionOptions } from "./inspect.ts"
 import { writeRateLimitManifest } from "./internal/manifest.ts"
 import { resolveKVRateLimitDriver } from "./internal/kv-provider.ts"
-import { assertCloudflareRateLimitPolicies, createCloudflareRateLimitBindings } from "./internal/cloudflare-bindings.ts"
+import { assertCloudflareRateLimitPolicies, createCloudflareRateLimitBindings, usesCloudflareBinding } from "./internal/cloudflare-bindings.ts"
 import { addRateLimitDurableObject, rateLimitDurableObjectResource } from "./internal/cloudflare-durable-object.ts"
 
 import type { DurabilityPluginMetadata } from "@vite-hub/internal/durability"
@@ -237,6 +237,9 @@ export function hubRateLimit(options: RateLimitVitePluginOptions = {}): RateLimi
 
   async function writeRuntimeOutput(config: ResolvedConfig, root: string): Promise<void> {
     const runtimeConfig: RateLimitRuntimeConfig = { driver }
+    if (driver === "cloudflare-binding") {
+      runtimeConfig.durableObjectPolicies = declarations.filter(declaration => !usesCloudflareBinding(declaration)).map(declaration => declaration.name).sort()
+    }
     if (driver === "kv" && ((rateLimit as InternalRateLimitOptions).memoryFallback === true || config.command === "serve")) {
       runtimeConfig.memoryFallback = true
     }

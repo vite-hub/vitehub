@@ -2,7 +2,7 @@ import { DurableObject } from "cloudflare:workers"
 
 import { createRateLimitCounter } from "../internal/durable-object-counter.ts"
 
-import type { RateLimitDriverPeekResult, RateLimitDriverResult } from "../types.ts"
+import type { RateLimitDriverResult } from "../types.ts"
 import type { RateLimitCounter, RateLimitCounterWindow } from "../internal/durable-object-counter.ts"
 
 type SqlValue = number | string | null
@@ -65,7 +65,7 @@ export class ViteHubRateLimit extends DurableObject<Record<string, unknown>> {
     return this.counter.consume(limit, windowMs)
   }
 
-  peek(windowMs: number): RateLimitDriverPeekResult {
+  peek(windowMs: number): ReturnType<RateLimitCounter["peek"]> {
     return this.counter.peek(windowMs)
   }
 
