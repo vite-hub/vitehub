@@ -6,7 +6,7 @@ import { join } from "node:path"
 
 import type { AgentToolSet, ResolvedAgentRuntimeContext } from "../src/types.ts"
 import { createWorkspace as createRuntimeWorkspace, custom, file, github, type ReadonlyWorkspaceFacade, type WorkspaceDefinition, type WorkspaceEntry, type WorkspaceSearchHit, type WorkspaceSourceRequestDescriptor, type WorkspaceSession, type WorkspaceStat } from "@vite-hub/workspace"
-import { attachWorkspaceSourceRequestExecution, registerWorkspace, useWorkspace } from "@vite-hub/workspace/runtime"
+import { attachWorkspaceSourceRequestExecution, registerWorkspace, useWorkspaceFacade } from "@vite-hub/workspace/runtime"
 import { listMaterializedWorkspaceSourceEntries, normalizeWorkspaceSourceMetadata, readWorkspaceSourceMaterializationStatus } from "@vite-hub/workspace/source-metadata"
 
 function runtime(): ResolvedAgentRuntimeContext {
@@ -332,7 +332,7 @@ describe("access capability", () => {
       await rm(`${root}.meta.json`, { force: true })
     })
     registerWorkspace(name, { sources: { docs: source }, store: { driver: provider, root } })
-    const workspace = useWorkspace(name)
+    const workspace = useWorkspaceFacade(name)
     await workspace.fs.list("")
     const resolved = await resolveAgentCapabilities({
       capabilities: [access({ workspace: {

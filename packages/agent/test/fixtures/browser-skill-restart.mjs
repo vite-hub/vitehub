@@ -1,11 +1,11 @@
-import { useWorkspace } from "@vite-hub/workspace"
+import { useWorkspaceFacade } from "@vite-hub/workspace/runtime"
 import { resolveAgentCapabilities } from "../../src/capability-runtime.ts"
 import { browser } from "../../src/capabilities/browser.ts"
 
 const [root, skillContent] = process.argv.slice(2)
 const path = ".agents/skills/agent-browser/SKILL.md"
 const definition = { name: "browser-skill-restart", store: { driver: "local", root }, sources: {} }
-const workspace = useWorkspace(definition.name, { definition, mode: "write" })
+const workspace = useWorkspaceFacade(definition.name, { definition, mode: "write" })
 const resolved = await resolveAgentCapabilities({
   capabilities: [browser({ runtime: "external", skillContent })],
 }, { runtime: "unknown", runtimeConfig: {}, memo() {}, waitUntil() {} }, {}, workspace, "write", {

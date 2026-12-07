@@ -45,7 +45,7 @@ const workspaceStartSession = vi.hoisted(() => vi.fn(async () => ({
 })))
 const installHostedWorkspaceRuntime = vi.hoisted(() => vi.fn())
 const installHostedVercelBlobWorkspaceRuntime = vi.hoisted(() => vi.fn())
-const useWorkspace = vi.hoisted(() => vi.fn(() => ({
+const useWorkspaceFacade = vi.hoisted(() => vi.fn(() => ({
   diff,
   fs: {
     exists: vi.fn(),
@@ -82,11 +82,11 @@ vi.mock("@vite-hub/workspace/internal/runtime/hosted-vercel-blob", async (import
   }
 })
 
-vi.mock("@vite-hub/workspace", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@vite-hub/workspace")>()
+vi.mock("@vite-hub/workspace/runtime", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@vite-hub/workspace/runtime")>()
   return {
     ...actual,
-    useWorkspace,
+    useWorkspaceFacade,
   }
 })
 
@@ -232,7 +232,7 @@ describe("Agent Invocation Stream write workspace finish lifecycle", () => {
     installHostedWorkspaceRuntime.mockClear()
     installHostedVercelBlobWorkspaceRuntime.mockClear()
     setWorkspaceHostedStoreLoader(undefined)
-    useWorkspace.mockClear()
+    useWorkspaceFacade.mockClear()
   })
 
   it("previews trigger finish effects before write workspace auto-commit completes", async () => {
@@ -311,7 +311,7 @@ describe("Agent Invocation Stream write workspace finish lifecycle", () => {
       "workspace-diff",
       "workspace-snapshot",
     ])
-    expect(useWorkspace).toHaveBeenCalledWith("review", { mode: "write" })
+    expect(useWorkspaceFacade).toHaveBeenCalledWith("review", { mode: "write" })
     expect(replyEffect).not.toHaveBeenCalled()
   })
 
@@ -345,7 +345,7 @@ describe("Agent Invocation Stream write workspace finish lifecycle", () => {
       const response = await invokeMiddleware(handlers, body, url, headers, { onRequest: (req) => { if (method) req.method = method } })
       expect([response.statusCode, response.body]).toEqual([403, "Forbidden Agent Dev Loop token."])
     }
-    expect(useWorkspace).not.toHaveBeenCalled()
+    expect(useWorkspaceFacade).not.toHaveBeenCalled()
 
     const discovery = await invokeMiddleware(handlers, {}, agentInvocationStreamRoute, guard, { onRequest: (req) => { req.method = "GET" } })
     expect(discovery.statusCode).toBe(200)
@@ -417,7 +417,7 @@ describe("Agent Invocation Stream write workspace finish lifecycle", () => {
 
     expect(response.statusCode).toBe(403)
     expect(response.body).toBe("Agent Dev Loop command requires workspace.mode: \"write\".")
-    expect(useWorkspace).not.toHaveBeenCalled()
+    expect(useWorkspaceFacade).not.toHaveBeenCalled()
   })
 
   it("runs Agent Workspace commands through prepared Workspace access", async () => {
@@ -463,7 +463,7 @@ describe("Agent Invocation Stream write workspace finish lifecycle", () => {
       stderr: "",
       stdout: "ok\n",
     })
-    expect(useWorkspace).toHaveBeenCalledWith("shared", {
+    expect(useWorkspaceFacade).toHaveBeenCalledWith("shared", {
       definition: expect.objectContaining({
         name: "shared",
         sources: expect.objectContaining({

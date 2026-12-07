@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest"
-import { defineWorkspace, useWorkspace } from "@vite-hub/workspace"
+import { defineWorkspace } from "@vite-hub/workspace"
+import { useWorkspaceFacade } from "@vite-hub/workspace/runtime"
 import { registerWorkspace } from "@vite-hub/workspace/test"
 
 import { resolveAgentCapabilities, workspaceMaterializationPathsSymbol } from "../src/capability-runtime.ts"
@@ -41,7 +42,7 @@ async function resolveWithWorkspace(capability: ReturnType<typeof mcp>, sources:
   const name = `mcp-skills-${crypto.randomUUID()}`
   const definition = defineWorkspace({ store: { driver: "memory" }, sources })
   registerWorkspace(name, definition)
-  const workspace = useWorkspace(name, { mode: "write" })
+  const workspace = useWorkspaceFacade(name, { mode: "write" })
   const context = createAgentInvocationContextStore()
   if (colocatedSkills) context.set("agent.colocatedSkills", colocatedSkills)
   await setAgentTelemetryConfiguration(context, { capabilities: [{ id: "mcp" }], driver: { kind: "run" }, runtime: { name: "unknown" } })

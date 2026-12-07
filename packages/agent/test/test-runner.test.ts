@@ -43,7 +43,11 @@ vi.mock("ai", async importOriginal => ({ createGateway: (await importOriginal<ty
 vi.mock("@vite-hub/workspace", () => ({
   defineWorkspace: vi.fn(definition => definition),
   resolveRegisteredWorkspaceDefinition: vi.fn(() => undefined),
-  useWorkspace: vi.fn(() => ({
+}))
+
+vi.mock("@vite-hub/workspace/runtime", async importOriginal => ({
+  ...await importOriginal<typeof import("@vite-hub/workspace/runtime")>(),
+  useWorkspaceFacade: vi.fn(() => ({
     fs: { list, readFile },
     tools: {
       inspect: inspectTools,
