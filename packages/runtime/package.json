@@ -37,6 +37,11 @@
       "import": "./dist/durability.js",
       "default": "./dist/durability.js"
     },
+    "./duration": {
+      "types": "./dist/duration.d.ts",
+      "import": "./dist/duration.js",
+      "default": "./dist/duration.js"
+    },
     "./event-loop": {
       "types": "./dist/event-loop.d.ts",
       "import": "./dist/event-loop.js",

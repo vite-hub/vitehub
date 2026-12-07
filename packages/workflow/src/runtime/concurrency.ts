@@ -40,9 +40,10 @@ async function takeInlinePlace(name: string, limit: number): Promise<() => void>
 }
 
 /**
- * Runs `run` when the Workflow has a free place for this run. A durable run asks its store in a step and sleeps between
- * tries, so a waiting run holds no server. It frees its place in a step after `run` ends. When the run fails, the store
- * frees the place the next time it counts, because it drops runs that ended.
+ * Runs `run` when the Workflow has a free place for this run. Without `context.slots`, the places are in the memory of
+ * this process. A durable run asks its store in a step and sleeps between tries, so a waiting run holds no server. It
+ * frees its place in a step after `run` ends. When the run fails, the store frees the place the next time it counts,
+ * because it drops runs that ended.
  *
  * Each execution takes a lease on the place with `enter()` before `run`, renews it four times per lease while `run` runs,
  * and clears it with `leave()` when `run` stops, also when the provider parks the run with an error to sleep or wait.
@@ -60,8 +61,8 @@ export async function runInWorkflowPlace<TResult>(
 ): Promise<TResult> {
   if (limit === undefined) return await run()
 
-  const step = context.step
-  if (!step?.do) {
+  const { slots, step } = context
+  if (!slots) {
     const release = await takeInlinePlace(context.name, limit)
     try {
       return await run()
@@ -70,9 +71,7 @@ export async function runInWorkflowPlace<TResult>(
       release()
     }
   }
-
-  const slots = context.slots
-  if (!slots || !step.sleep) throw invariantError(`The ${context.provider} runner started the Workflow ${JSON.stringify(context.name)} without the store that counts its runs.`)
+  if (!step) throw invariantError(`The ${context.provider} runner passed the store that counts the runs of the Workflow ${JSON.stringify(context.name)} without its step primitives.`)
   for (let attempt = 1; ; attempt++) {
     const admitted = await step.do(`vitehub-concurrency-${attempt}`, slotStepOptions, async () => await slots.acquire(limit))
     if (admitted && await slots.enter()) break

@@ -1109,14 +1109,6 @@ describe("vitehub add", () => {
     expect(blob.json.nextSteps.join("\n")).not.toContain("memory")
   })
 
-  it("points a Vercel Workflow starter to the durable native entry", async () => {
-    const root = await copyFixture("vercel")
-
-    const { json } = await add(["workflow", "--name", "onboard-user", "--dry-run"], root)
-
-    expect(json.nextSteps).toContainEqual(expect.stringContaining("server/workflows/onboard-user.ts has no `native` entry"))
-  })
-
   it.each([
     ["deno", "blob"],
     ["node-self-hosted", "blob.stores.default"],

@@ -2,11 +2,13 @@ import { afterAll, beforeEach, expect, it, vi } from "vitest"
 
 import { enableViteHubTestMode } from "@vite-hub/runtime/internal/test-mode-setup"
 
-import { createWorkflow, deferWorkflow, startWorkflow } from "../src/runtime/client.ts"
+import { defineWorkflow } from "../src/definition.ts"
+import { useWorkflow } from "../src/runtime/client.ts"
 import { enterWorkflowRuntimeEvent, getWorkflowRuntimeEvent, runWithWorkflowRequestEvent, runWithWorkflowRuntimeEvent, setWorkflowRuntimeConfig, setWorkflowRuntimeRegistry } from "../src/runtime/state.ts"
 import { unwrap } from "./unwrap.ts"
 
 const mode = enableViteHubTestMode()
+const definition = defineWorkflow<{ day?: number, userId?: number }>({ run: vi.fn() })
 
 function requestEvent() {
   const log = { set: vi.fn(), warn: vi.fn(), error: vi.fn() }
@@ -18,7 +20,7 @@ function requestEvent() {
 beforeEach(async () => {
   await mode.reset()
   setWorkflowRuntimeConfig({ driver: "openworkflow" })
-  setWorkflowRuntimeRegistry({ digest: async () => ({ handler: vi.fn() }), onboarding: async () => ({ handler: vi.fn() }) })
+  setWorkflowRuntimeRegistry({ digest: async () => ({ default: definition }), onboarding: async () => ({ default: definition }) })
 })
 
 afterAll(async () => {
@@ -30,12 +32,13 @@ afterAll(async () => {
 
 it("names the runs that a request starts on its wide event, once each", async () => {
   const { event, log, pending } = requestEvent()
-  const digest = createWorkflow<{ day: number }>("digest")
+  const onboarding = useWorkflow("onboarding")
+  const digest = useWorkflow("digest")
 
   await runWithWorkflowRuntimeEvent(event, async () => {
-    await unwrap(startWorkflow("onboarding", { userId: 1 }, { id: "run-1" }))
-    await unwrap(startWorkflow("onboarding", { userId: 1 }, { id: "run-1" }))
-    deferWorkflow("onboarding", { userId: 2 })
+    await unwrap(onboarding.start({ userId: 1 }, { id: "run-1" }))
+    await unwrap(onboarding.start({ userId: 1 }, { id: "run-1" }))
+    onboarding.defer({ userId: 2 })
     await Promise.all(pending)
     await unwrap(digest.start({ day: 1 }, { id: "run-2" }))
   })
@@ -50,7 +53,7 @@ it("names the runs in the Workflow request scope and keeps the provider event", 
   const { event, log } = requestEvent()
 
   const providerEvent = await runWithWorkflowRequestEvent(event, async () => {
-    await unwrap(startWorkflow("onboarding", { userId: 1 }, { id: "run-3" }))
+    await unwrap(useWorkflow("onboarding").start({ userId: 1 }, { id: "run-3" }))
     return getWorkflowRuntimeEvent()
   })
 
@@ -65,8 +68,8 @@ it("sets nothing without a request log, or for the event of an earlier request",
     resolve()
   }))
 
-  await runWithWorkflowRuntimeEvent({ req: new Request("https://shop.example/orders") }, () => unwrap(startWorkflow("onboarding", { userId: 1 })))
-  await unwrap(startWorkflow("onboarding", { userId: 2 }))
+  await runWithWorkflowRuntimeEvent({ req: new Request("https://shop.example/orders") }, () => unwrap(useWorkflow("onboarding").start({ userId: 1 })))
+  await unwrap(useWorkflow("onboarding").start({ userId: 2 }))
 
   expect(log.set).not.toHaveBeenCalled()
 })
