@@ -386,9 +386,9 @@ describe.skipIf(!dockerTests)("container Sandbox runtime with Docker", () => {
     try {
       const result = await session.exec("sh", ["-c", "curl -sS -m 5 https://example.com -o /dev/null"]);
       expect(result.ok).toBe(false);
-      await session.files.write("input.bin", new Uint8Array([0, 1, 255]));
-      expect(await session.files.read("input.bin")).toEqual(new Uint8Array([0, 1, 255]));
-      expect(await session.files.read("missing.bin")).toBeNull();
+      await session.files.writeFile("input.bin", new Uint8Array([0, 1, 255]));
+      expect(await session.files.readFile("input.bin")).toEqual(new Uint8Array([0, 1, 255]));
+      expect(await session.files.readFile("missing.bin")).toBeNull();
     } finally {
       await session.close();
     }

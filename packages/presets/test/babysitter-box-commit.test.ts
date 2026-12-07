@@ -161,7 +161,7 @@ it("leaves the host HEAD unchanged when bundle transfer fails", async () => {
   try {
     await writeFile(join(f.remote, "source.txt"), "repair\n");
     await git(f.remote, "commit", "-am", "repair");
-    const read = vi.spyOn(f.session.files, "read").mockRejectedValueOnce(new Error("transfer failed"));
+    const read = vi.spyOn(f.session.files, "readFile").mockRejectedValueOnce(new Error("transfer failed"));
     await expect(importSandboxCommit(f.session, f.checkout, f.base, f.signal)).rejects.toThrow("transfer failed");
     expect(read).toHaveBeenCalled();
     expect(await git(f.checkout, "rev-parse", "HEAD")).toBe(f.base);
@@ -218,13 +218,13 @@ it.each([
     await git(f.remote, "commit", "-am", "repair");
     const head = await git(f.remote, "rev-parse", "HEAD");
     const failure = new Error("transfer failed");
-    if (transferFails) vi.spyOn(f.session.files, "read").mockRejectedValueOnce(failure);
+    if (transferFails) vi.spyOn(f.session.files, "readFile").mockRejectedValueOnce(failure);
     const actual = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
     if (localCleanupFails) vi.mocked(rm).mockImplementationOnce(async (path, options) => {
       await actual.rm(path, options);
       throw new Error("local cleanup failed");
     });
-    const remove = vi.spyOn(f.session.files, "remove").mockRejectedValueOnce(new Error("remote cleanup failed"));
+    const remove = vi.spyOn(f.session.files, "rm").mockRejectedValueOnce(new Error("remote cleanup failed"));
     const result = importSandboxCommit(f.session, f.checkout, f.base, f.signal);
     if (transferFails) await expect(result).rejects.toBe(failure);
     else await expect(result).resolves.toBeUndefined();

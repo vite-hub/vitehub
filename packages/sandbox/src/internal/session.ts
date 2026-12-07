@@ -178,7 +178,7 @@ export function createSandboxSession(
       },
       ...(runtime.moveFile
         ? {
-            async move(source: string, destination: string, options?: { signal?: AbortSignal }) {
+            async rename(source: string, destination: string, options?: { signal?: AbortSignal }) {
               await runtime.moveFile!({
                 abortSignal: operationSignal(options?.signal),
                 destination,
@@ -187,21 +187,21 @@ export function createSandboxSession(
             },
           }
         : {}),
-      async read(path, options) {
+      async readFile(path, options) {
         const contents = await runtime.readBinaryFile({
           abortSignal: operationSignal(options?.signal),
           path,
         });
         return contents === null ? null : new Uint8Array(contents);
       },
-      async remove(path, options) {
+      async rm(path, options) {
         await runtime.removeFile({
           abortSignal: operationSignal(options?.signal),
           path,
           recursive: options?.recursive,
         });
       },
-      async write(path, contents, options) {
+      async writeFile(path, contents, options) {
         await runtime.writeBinaryFile({
           abortSignal: operationSignal(options?.signal),
           content: contents,

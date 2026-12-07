@@ -221,10 +221,10 @@ export interface SandboxFiles {
   exists(path: string, options?: SandboxFileOptions): Promise<boolean>;
   list(path: string, options?: SandboxListFilesOptions): Promise<readonly SandboxFileEntry[]>;
   mkdir(path: string, options?: SandboxFileOptions & { recursive?: boolean }): Promise<void>;
-  move?(source: string, destination: string, options?: SandboxFileOptions): Promise<void>;
-  read(path: string, options?: SandboxFileOptions): Promise<Uint8Array | null>;
-  remove(path: string, options?: SandboxRemoveFileOptions): Promise<void>;
-  write(path: string, contents: Uint8Array, options?: SandboxFileOptions): Promise<void>;
+  readFile(path: string, options?: SandboxFileOptions): Promise<Uint8Array | null>;
+  rename?(source: string, destination: string, options?: SandboxFileOptions): Promise<void>;
+  rm(path: string, options?: SandboxRemoveFileOptions): Promise<void>;
+  writeFile(path: string, contents: Uint8Array, options?: SandboxFileOptions): Promise<void>;
 }
 
 export interface SandboxPorts {

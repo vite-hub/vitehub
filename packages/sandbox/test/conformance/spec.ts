@@ -135,6 +135,36 @@ export function defineSandboxConformance(host: SandboxConformanceHost): void {
       })
     })
 
+    it.runIf(host.capabilities.spawn)("writes and reads a stream of bytes in chunks", async () => {
+      await within(async (sandbox) => {
+        const chunk = Uint8Array.from({ length: 64 * 1024 + 1 }, (_, index) => index % 251)
+        const chunks = 64
+        let sent = 0
+        const source = new ReadableStream<Uint8Array>({
+          pull(controller) {
+            if (sent++ === chunks) return controller.close()
+            controller.enqueue(chunk)
+          },
+        })
+        expect(await sandbox.files.writeFile("streams/big.bin", source, { recursive: true })).toEqual([undefined, undefined])
+        expect(await sandbox.files.stat("streams/big.bin")).toEqual([undefined, { path: "streams/big.bin", size: chunk.length * chunks, type: "file" }])
+        const [error, stream] = await sandbox.files.readFile("streams/big.bin", { encoding: "stream" })
+        expect(error).toBeUndefined()
+        let size = 0
+        let reads = 0
+        let same = true
+        for await (const part of stream!) {
+          for (let index = 0; index < part.length; index++)
+            same &&= part[index] === chunk[(size + index) % chunk.length]
+          size += part.length
+          reads++
+        }
+        expect({ reads: reads > 1, same, size }).toEqual({ reads: true, same: true, size: chunk.length * chunks })
+        const [missing] = await sandbox.files.readFile("streams/missing.bin", { encoding: "stream" })
+        expect(missing?.code).toBe("SANDBOX_FILE_NOT_FOUND")
+      })
+    })
+
     it("lists, stats, and removes files", async () => {
       await within(async (sandbox) => {
         await sandbox.files.writeFile("listed.txt", "four")

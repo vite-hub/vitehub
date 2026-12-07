@@ -21,6 +21,7 @@ import { markBuiltInSandboxRuntime } from "./internal/runtime.ts";
 import { killOnAbort } from "./internal/abortable.ts";
 import { sandboxErrorDiagnostics } from "./error-diagnostics.ts"
 import { cloudflareSignalNumber, type CloudflareSandboxDurableObject } from "./internal/cloudflare-durable-object.ts";
+import { decodeBase64, encodeBase64 } from "./internal/file-stream.ts";
 import {
   cloudflareInterceptedHttpsEnv,
   normalizeCloudflareNetworkPolicy,
@@ -385,18 +386,7 @@ function createCloudflareSession(
   };
 }
 
-function decodeBase64(value: string) {
-  const decoded = atob(value);
-  return Uint8Array.from(decoded, character => character.charCodeAt(0));
-}
 
-function encodeBase64(value: Uint8Array) {
-  let binary = "";
-  for (let offset = 0; offset < value.length; offset += 8192) {
-    binary += String.fromCharCode(...value.subarray(offset, offset + 8192));
-  }
-  return btoa(binary);
-}
 
 function cloudflareProcess(
   process: Awaited<ReturnType<NonNullable<CloudflareSandboxStub["startProcess"]>>>,

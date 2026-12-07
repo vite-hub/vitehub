@@ -94,6 +94,16 @@ try {
 }
 ```
 
+`sandbox.files` has the file methods of `@vite-hub/runtime/execution`: `readFile`, `writeFile`, `appendFile`, `stat`, `exists`, `list`, `mkdir`, `rm`, `rename`, and `copyFile`. `readFile` returns text, bytes with `{ encoding: "binary" }`, or a `ReadableStream` with `{ encoding: "stream" }`. `writeFile` takes text, bytes, or a `ReadableStream`. The stream forms send the file in chunks through a process in the Sandbox, so they need `capabilities.spawn`, and neither side holds the whole file in memory:
+
+```ts fragment
+const [error, stream] = await sandbox.files.readFile("dist/app.tar", { encoding: "stream" });
+if (error) throw error;
+await sandbox.files.writeFile("backup/app.tar", stream, { recursive: true });
+```
+
+A custom runtime implements the same names on its session: `files.readFile`, `files.writeFile`, `files.rm`, and the optional `files.rename`.
+
 An operation that the driver cannot do returns `SANDBOX_OPERATION_UNSUPPORTED` with `error.data.reason`. Read `sandbox.capabilities`, or `vitehub inspect capabilities --json`, before you call it.
 
 Set the driver for the whole app in `vite.config.ts` with `vitehub({ sandbox: { driver: "vercel" } })`. The value is a driver name or a built-in driver with plain options, such as `{ kind: "container", networkPolicy: "allow-all" }`.

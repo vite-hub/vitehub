@@ -33,10 +33,10 @@ describe("SandboxSession", () => {
 
     try {
       await session.files.mkdir("workspace/nested", { recursive: true });
-      await session.files.write("workspace/nested/data.bin", new Uint8Array([0, 1, 127, 255]));
+      await session.files.writeFile("workspace/nested/data.bin", new Uint8Array([0, 1, 127, 255]));
 
       await expect(session.files.exists("workspace/nested/data.bin")).resolves.toBe(true);
-      await expect(session.files.read("workspace/nested/data.bin")).resolves.toEqual(
+      await expect(session.files.readFile("workspace/nested/data.bin")).resolves.toEqual(
         new Uint8Array([0, 1, 127, 255]),
       );
       await expect(session.files.list("workspace", { recursive: true })).resolves.toEqual([
@@ -47,10 +47,10 @@ describe("SandboxSession", () => {
         session.files.list("workspace", { exclude: ["/"], recursive: true }),
       ).resolves.toEqual([]);
 
-      await session.files.move?.("workspace/nested/data.bin", "workspace/data.bin");
-      await session.files.remove("workspace/nested");
+      await session.files.rename?.("workspace/nested/data.bin", "workspace/data.bin");
+      await session.files.rm("workspace/nested");
       await expect(session.files.exists("workspace/data.bin")).resolves.toBe(true);
-      await session.files.remove("workspace", { recursive: true });
+      await session.files.rm("workspace", { recursive: true });
       await expect(session.files.exists("workspace")).resolves.toBe(false);
     } finally {
       await session.close();

@@ -6,6 +6,7 @@ import { parseDuration } from "@vite-hub/runtime/duration"
 import { sandboxErrors } from "./errors.ts"
 import { resolveSandbox } from "./internal/resolve.ts"
 import { resolveSandboxDriver } from "./internal/driver.ts"
+import { readFileStream, writeFileStream } from "./internal/file-stream.ts"
 
 import type { SandboxCapabilities } from "./capabilities.ts"
 import type { SandboxErrorCode } from "./errors.ts"
@@ -167,22 +168,32 @@ export function useSandbox(id?: string, options: UseSandboxOptions<unknown> = {}
   const at = (open: SandboxSession, path: string) => posix.isAbsolute(path) ? path : posix.join(open.cwd, path)
 
   async function readBytes(open: SandboxSession, path: string): SandboxResult<Uint8Array> {
-    const bytes = await open.files.read(at(open, path))
+    const bytes = await open.files.readFile(at(open, path))
     return bytes === null ? [sandboxErrors.SANDBOX_FILE_NOT_FOUND({ path }), undefined] : [undefined, bytes]
   }
 
   async function writeBytes(open: SandboxSession, path: string, data: Uint8Array, options: WriteFileOptions = {}): SandboxResult<void> {
     if (options.recursive && posix.dirname(path) !== ".") await open.files.mkdir(at(open, posix.dirname(path)), { recursive: true })
-    await open.files.write(at(open, path), data)
+    await open.files.writeFile(at(open, path), data)
     return [undefined, undefined]
   }
 
   const encode = (data: string | Uint8Array) => typeof data === "string" ? new TextEncoder().encode(data) : data
 
+  const streams = (open: SandboxSession) => capabilities.spawn ? open.spawn : undefined
+  const noStreams = () => unsupported("spawn", `The stream form of readFile() and writeFile() runs a process in the Sandbox, and the ${name} driver cannot start one.`)
+
   async function readFile(path: string, options?: ReadFileOptions<"utf8">): SandboxResult<string>
   async function readFile(path: string, options: ReadFileOptions<"binary">): SandboxResult<Uint8Array>
-  async function readFile(path: string, options: ReadFileOptions = {}): SandboxResult<string | Uint8Array> {
-    return await file("readFile", path, async (open) => {
+  async function readFile(path: string, options: ReadFileOptions<"stream">): SandboxResult<ReadableStream<Uint8Array>>
+  async function readFile(path: string, options: ReadFileOptions = {}): SandboxResult<string | Uint8Array | ReadableStream<Uint8Array>> {
+    return await file<string | Uint8Array | ReadableStream<Uint8Array>>("readFile", path, async (open) => {
+      if (options.encoding === "stream") {
+        const spawn = streams(open)
+        if (!spawn) return noStreams()
+        if (!(await open.files.exists(at(open, path)))) return [sandboxErrors.SANDBOX_FILE_NOT_FOUND({ path }), undefined]
+        return [undefined, await readFileStream(spawn, at(open, path))]
+      }
       const [error, bytes] = await readBytes(open, path)
       if (error) return [error, undefined]
       return [undefined, options.encoding === "binary" ? bytes : new TextDecoder().decode(bytes)]
@@ -202,9 +213,16 @@ export function useSandbox(id?: string, options: UseSandboxOptions<unknown> = {}
 
   const files: FileSystem<SandboxErrorCode> = {
     readFile,
-    writeFile: async (path, data, options) => await file("writeFile", path, async open => await writeBytes(open, path, encode(data), options)),
+    writeFile: async (path, data, options = {}) => await file("writeFile", path, async (open) => {
+      if (!(data instanceof ReadableStream)) return await writeBytes(open, path, encode(data), options)
+      const spawn = streams(open)
+      if (!spawn) return noStreams()
+      if (options.recursive && posix.dirname(path) !== ".") await open.files.mkdir(at(open, posix.dirname(path)), { recursive: true })
+      await writeFileStream(spawn, at(open, path), data)
+      return [undefined, undefined]
+    }),
     appendFile: async (path, data, options) => await file("appendFile", path, async (open) => {
-      const before = await open.files.read(at(open, path))
+      const before = await open.files.readFile(at(open, path))
       const added = encode(data)
       if (!before) return await writeBytes(open, path, added, options)
       const joined = new Uint8Array(before.length + added.length)
@@ -224,12 +242,12 @@ export function useSandbox(id?: string, options: UseSandboxOptions<unknown> = {}
     }),
     rm: async (path, options: RmOptions = {}) => await file("rm", path, async (open) => {
       if (!(await open.files.exists(at(open, path)))) return options.force ? [undefined, undefined] : [sandboxErrors.SANDBOX_FILE_NOT_FOUND({ path }), undefined]
-      await open.files.remove(at(open, path), options.recursive === undefined ? {} : { recursive: options.recursive })
+      await open.files.rm(at(open, path), options.recursive === undefined ? {} : { recursive: options.recursive })
       return [undefined, undefined]
     }),
     rename: async (from, to) => await file("rename", from, async (open) => {
-      if (!open.files.move) return unsupported("rename")
-      await open.files.move(at(open, from), at(open, to))
+      if (!open.files.rename) return unsupported("rename")
+      await open.files.rename(at(open, from), at(open, to))
       return [undefined, undefined]
     }),
     copyFile: async (from, to) => await file("copyFile", from, async (open) => {
