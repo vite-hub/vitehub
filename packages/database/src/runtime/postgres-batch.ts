@@ -27,3 +27,8 @@ export async function runPostgresBatch<TRelations extends AnyRelations>(db: Post
     return results
   })
 }
+
+/** Adds `batch()` to a plain Drizzle Postgres database, so it matches the runtime database that `useDatabase()` returns. */
+export function withPostgresBatch<TRelations extends AnyRelations, TDatabase extends PostgresDrizzle<TRelations>>(db: TDatabase): TDatabase & { batch: (queries: readonly BatchItem<"pg">[]) => Promise<unknown[]> } {
+  return Object.assign(db, { batch: async (queries: readonly BatchItem<"pg">[]) => await runPostgresBatch(db, queries) })
+}
