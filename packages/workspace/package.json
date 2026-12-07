@@ -182,6 +182,7 @@
     "@vite-hub/shell": "workspace:*",
     "ai": "catalog:ai",
     "esbuild": "catalog:tooling",
+    "fast-check": "catalog:tooling",
     "publint": "catalog:tooling",
     "typescript": "catalog:tooling",
     "vite": "catalog:vite",

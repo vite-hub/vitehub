@@ -4,39 +4,30 @@ const spec: CodeResultSpec = {
   "key": "workflows",
   "type": "code-result",
   "label": "Cloudflare · Workflows",
-  "summary": "POST /api/onboard returns the run id at once. Step 01 creates user:ada@example.com. Step 02 fails once and the host retries it. The run reads completed with welcomeSent: true.",
+  "summary": "POST /api/onboard returns the run id at once. Step create-user saves user:ada@example.com. Step send-welcome fails once and the host retries it. The run reads completed with welcomeSent: true.",
   "files": [
     {
       "path": "server/api/onboard.post.ts",
-      "code": "import { defineEventHandler, readBody } from 'vite-hub/server'\nimport { startWorkflow } from 'vite-hub/workflow'\n\n// Start a run and return its id at once\nexport default defineEventHandler(async (event) => {\n  const body = await readBody<{ email: string }>(event)\n  if (!body) return new Response('Missing body', { status: 400 })\n  const [error, run] = await startWorkflow('onboard-user', body)\n  if (error) throw error\n  return run\n})"
+      "code": "import { defineEventHandler, readBody } from 'vite-hub/server'\nimport { useWorkflow } from 'vite-hub/workflow'\n\n// Start a run and return its id at once\nexport default defineEventHandler(async (event) => {\n  const body = await readBody<{ email: string }>(event)\n  if (!body) return new Response('Missing body', { status: 400 })\n  const [error, run] = await useWorkflow('onboard-user').start(body)\n  if (error) throw error\n  return run\n})"
     },
     {
-      "path": "server/workflows/onboard-user/01.create-user.ts",
-      "code": "// Each numbered file in this folder is a step. The steps run\n// in order, and each step gets the result of the step before.\n// Step 1: create the user\nexport default async function createUser(input: {\n  email: string\n}) {\n  // Save the user in your database here\n  const id = `user:${input.email}`\n  return { id, email: input.email }\n}"
-    },
-    {
-      "path": "server/workflows/onboard-user/02.send-welcome.ts",
-      "code": "// Step 2: send the welcome message\nexport default async function sendWelcome(user: {\n  id: string\n  email: string\n}) {\n  return { userId: user.id, welcomeSent: true }\n}"
+      "path": "server/workflows/onboard-user.ts",
+      "code": "import { defineWorkflow } from 'vite-hub/workflow'\n\n// Each step.do() stores its result. After a crash or a retry,\n// a finished step returns its stored result and does not run again.\nexport default defineWorkflow<{ email: string }>({\n  async run(event, step) {\n    // Step 1: create the user\n    const user = await step.do('create-user', async () => {\n      // Save the user in your database here\n      return { id: `user:${event.payload.email}`, email: event.payload.email }\n    })\n    // Step 2: send the welcome message\n    return await step.do('send-welcome', async () => {\n      return { userId: user.id, welcomeSent: true }\n    })\n  },\n})"
     }
   ],
   "code": [
     {
       "path": "server/api/onboard.post.ts",
       "lines": [
-        "const [error, run] = await startWorkflow('onboard-user', body)",
+        "const [error, run] = await useWorkflow('onboard-user').start(body)",
         "return run"
       ]
     },
     {
-      "path": "server/workflows/onboard-user/01.create-user.ts",
+      "path": "server/workflows/onboard-user.ts",
       "lines": [
-        "return { id, email: input.email }"
-      ]
-    },
-    {
-      "path": "server/workflows/onboard-user/02.send-welcome.ts",
-      "lines": [
-        "return { userId: user.id, welcomeSent: true }"
+        "const user = await step.do('create-user', async () => {",
+        "return await step.do('send-welcome', async () => {"
       ]
     }
   ],
@@ -50,7 +41,7 @@ const spec: CodeResultSpec = {
     {
       "id": "s1",
       "who": "step 1",
-      "req": "01.create-user",
+      "req": "create-user",
       "status": "ok",
       "tone": "ok",
       "body": "{ id: \"user:ada@example.com\" }"
@@ -58,7 +49,7 @@ const spec: CodeResultSpec = {
     {
       "id": "s2",
       "who": "step 2",
-      "req": "02.send-welcome",
+      "req": "send-welcome",
       "status": "failed",
       "tone": "err",
       "body": "attempt 1"

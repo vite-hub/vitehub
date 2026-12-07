@@ -72,8 +72,10 @@
     "pathe": "catalog:unjs"
   },
   "devDependencies": {
+    "@atproto/api": "^0.33.1",
     "@libsql/client": "catalog:database",
     "@types/node": "catalog:tooling",
+    "@vite-hub/connections": "workspace:*",
     "@vite-hub/internal": "workspace:*",
     "drizzle-orm": "catalog:database",
     "postgres": "catalog:database",
@@ -84,9 +86,13 @@
     "vitest": "catalog:tooling"
   },
   "peerDependencies": {
+    "@vite-hub/connections": "workspace:*",
     "vite": "catalog:vite-compat"
   },
   "peerDependenciesMeta": {
+    "@vite-hub/connections": {
+      "optional": true
+    },
     "vite": {
       "optional": true
     }

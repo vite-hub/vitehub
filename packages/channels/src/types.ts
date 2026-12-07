@@ -22,7 +22,7 @@ export interface ChannelSendResult extends ChannelSendReceipt {
 export type ChannelErrorCode = "CHANNEL_DEFINITION_FAILED" | "CHANNEL_INVALID_SEND" | "CHANNEL_RECEIPT_STORE_FAILED" | "CHANNEL_SEND_FAILED" | "CHANNEL_SEND_IN_PROGRESS" | "CHANNEL_SEND_PACED" | "CHANNEL_STORE_FAILED"
 
 /** Codes of the errors that `receive()` returns. */
-export type ChannelReceiveErrorCode = "CHANNEL_DEFINITION_FAILED" | "CHANNEL_INVALID_RECEIVE" | "CHANNEL_RECEIVE_FAILED" | "CHANNEL_RECEIVE_IN_PROGRESS" | "CHANNEL_STORE_FAILED"
+export type ChannelReceiveErrorCode = "CHANNEL_DEFINITION_FAILED" | "CHANNEL_INVALID_RECEIVE" | "CHANNEL_PULL_FAILED" | "CHANNEL_RECEIVE_FAILED" | "CHANNEL_RECEIVE_IN_PROGRESS" | "CHANNEL_STORE_FAILED"
 
 /** What `receive()` returns on success. */
 export interface ChannelReceiveResult {
@@ -41,6 +41,33 @@ export interface ChannelReceiveResult {
 
 /** What `receive()` returns: `[undefined, result]` or `[error, undefined]`. */
 export type ChannelReceiveOutcome = Result<ChannelReceiveResult, ChannelReceiveErrorCode>
+
+/** The options of `pull()`. */
+export interface ChannelPullOptions {
+  /** The `cursor` that the last `pull()` returned. Without it, the adapter reads its newest page. */
+  cursor?: string
+  /** The most events that the adapter reads in one page. */
+  limit?: number
+}
+
+/** What an adapter's `pull()` reads: raw events, oldest first, as the adapter's `receive()` takes them. */
+export interface ChannelPullPage {
+  events: unknown[]
+  /** Pass it to the next `pull()`. It stays the same when the adapter found no new events. */
+  cursor?: string
+}
+
+/** What `pull()` returns on success. */
+export interface ChannelPullResult {
+  channel: string
+  /** Pass it to the next `pull()`. */
+  cursor?: string
+  /** One result for each pulled event, in the order that the adapter read them. */
+  results: ChannelReceiveResult[]
+}
+
+/** What `pull()` returns: `[undefined, result]` or `[error, undefined]`. */
+export type ChannelPullOutcome = Result<ChannelPullResult, ChannelReceiveErrorCode>
 
 /** The Queue job that runs one `on` handler. `runChannelEvent()` runs it. */
 export interface ChannelEventJob {
@@ -109,9 +136,14 @@ export interface ChannelAdapter<TSendOptions = never, TMessage = string> {
   /**
    * Reads one raw platform event that server code gives to `useChannel(name).receive(raw)`, such as a post from a
    * firehose. Return `{ name, id, data }`, or `undefined` to skip the event. Without it, `receive()` takes
-   * `{ name, id, data }` as is.
+   * `{ name, id, data }` as is. In both cases `data` must use JSON values that round-trip without loss.
    */
   receive?: (raw: never) => MaybePromise<ChannelEvent | undefined>
+  /**
+   * Reads the raw events that the platform has kept since `cursor`, such as a notification list, for a Schedule that
+   * reconciles what a live feed missed. `useChannel(name).pull()` gives each event to `receive()`.
+   */
+  pull?: (options: ChannelPullOptions) => MaybePromise<ChannelPullPage>
 }
 
 /** The request of an inbound webhook, as the adapter's `event` and `id` functions receive it. */
@@ -243,8 +275,8 @@ export interface ChannelHandlerContext {
 }
 
 /**
- * Handles one inbound event, from a webhook or from `receive()`, after ViteHub stored its ID. A throw or a returned
- * failed `Result`, such as the result of `sendQueue()`, retries the event.
+ * Handles one inbound event after ViteHub claims its ID. A throw or a returned failed `Result`, such as the
+ * result of `sendQueue()`, marks the event as failed. Whether it is retried depends on how it was received.
  */
 export type ChannelHandler<TData = unknown> = (event: ChannelEvent<TData>, context: ChannelHandlerContext) => unknown
 
@@ -321,7 +353,14 @@ export interface ChannelClient<TSendOptions = never, TMessage = string, TEvent =
   /**
    * Gives the Channel one inbound event from server code, such as a Daemon that reads a firehose or a Schedule that
    * pulls notifications. The adapter reads it, and a second event with the same ID is a `duplicate`. The `on` handler
-   * runs through the `vitehub-channels` Queue, which retries it when it throws.
+   * runs through the `vitehub-channels` Queue when configured. The normalized event's `data` must be JSON-safe,
+   * whether the handler runs inline or through the Queue.
    */
   receive: (event: TEvent) => Promise<ChannelReceiveOutcome>
+  /**
+   * Reads the events that the adapter's `pull()` finds since `cursor`, and gives each one to `receive()`. Keep the
+   * returned `cursor` for the next call. Events that an earlier `receive()` took are `duplicate`. Without a `pull()` on
+   * the adapter, it returns `CHANNEL_INVALID_RECEIVE`.
+   */
+  pull: (options?: ChannelPullOptions) => Promise<ChannelPullOutcome>
 }

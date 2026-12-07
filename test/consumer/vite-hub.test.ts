@@ -2,6 +2,7 @@ import { spawn } from "node:child_process"
 import { once } from "node:events"
 import { existsSync } from "node:fs"
 import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises"
+import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
 import { isAbsolute, join, relative, resolve } from "node:path"
 
@@ -436,7 +437,7 @@ export default {
       await expect(run("pnpm", ["exec", "vite", "build"], appDir)).rejects.toThrow('pnpm add @vite-hub/comments @vite-hub/database "drizzle-orm@1.0.0-rc.5 || 1.0.0-rc.6 || ^1.0.0"')
       await rm(join(appDir, "server/comments.ts"))
       await writeFile(join(appDir, "server/content.cts"), 'export { default } from "./definition"\n', "utf8")
-      await writeFile(join(appDir, "server/definition.ts"), 'import { cms } from "vite-hub/cms"\nexport default { extends: cms }\n', "utf8")
+      await writeFile(join(appDir, "server/definition.ts"), 'import { defineContent } from "vite-hub/content"\nexport default defineContent({ collections: {} })\n', "utf8")
       await expect(run("pnpm", ["exec", "vite", "build"], appDir)).rejects.toThrow('pnpm add @vite-hub/content @vite-hub/cms @vite-hub/database "drizzle-orm@1.0.0-rc.5 || 1.0.0-rc.6 || ^1.0.0" @vite-hub/workspace')
     }
     finally {
@@ -1346,6 +1347,12 @@ export default {
       await usePackedPeerManifests(appDir, specs)
       await writeFile(join(appDir, "pnpm-workspace.yaml"), workspaceConfig(specs), "utf8")
       await installApp(appDir, "--strict-peer-dependencies")
+
+      const appRequire = createRequire(join(appDir, "package.json"))
+      const authRequire = createRequire(appRequire.resolve("@vite-hub/auth/package.json"))
+      for (const peer of ["better-auth", "@better-auth/drizzle-adapter/relations-v2"]) {
+        expect(authRequire.resolve(peer), `packed Auth must resolve the app's ${peer}`).toBe(appRequire.resolve(peer))
+      }
 
       await run("node", [
         "--input-type=module",

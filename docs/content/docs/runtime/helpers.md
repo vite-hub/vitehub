@@ -44,7 +44,7 @@ The options below read the same duration string: a number, an optional space, an
 ```ts [server/api/session.post.ts] fragment
 const [kvError] = await kv.set('session', session, { ttl: '1h' })
 if (kvError) throw kvError
-const [workflowError] = await startWorkflow('reminder', payload, { delay: '3 days' })
+const [workflowError] = await useWorkflow('reminder').start(payload, { delay: '3 days' })
 if (workflowError) throw workflowError
 ```
 

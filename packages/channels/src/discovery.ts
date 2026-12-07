@@ -141,21 +141,6 @@ export function receivesChannelWebhooks(file: string): boolean {
   return receivesWebhooks
 }
 
-/**
- * Whether a Channel module can have `on` handlers: an object in it has an `on` property. A source that does not
- * parse counts, so the `vitehub-channels` Queue is never missing for a Channel that needs it.
- */
-export function hasChannelHandlers(file: string): boolean {
-  const module = scanSourceFile(file)
-  if (module.errors.length) return true
-  let found = false
-  walk(module.program, (node) => {
-    if (found || node.type !== "ObjectExpression") return
-    found = objectProperties(node).some(property => property.key === "on")
-  })
-  return found
-}
-
 function discoverServerChannels(scanDirs: string[]): DiscoveredChannelDefinition[] {
   return discoverServerChannelModules(scanDirs)
     .map(definition => ({ handler: definition.handler, name: definition.name, source: "server-channels" as const }))

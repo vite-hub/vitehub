@@ -3,9 +3,10 @@ import type { OwnerPlugin } from "@vite-hub/internal/owner-plugins"
 import { createRule } from "vite-doctor/extension"
 import type { DoctorRule, RuleContext } from "vite-doctor/extension"
 
-import { callArguments, defaultExport, isIdentifier, isNode, isNodeType, moduleSourceVisitors, numberValue, objectProperties, objectProperty, objectValue, propertyName, resolver, semanticParent, stringValue, unwrap, vitehubModule } from "../ast.ts"
+import { callArguments, defaultExport, isFunctionNode, isIdentifier, isNode, isNodeType, moduleSourceVisitors, numberValue, objectProperties, objectProperty, objectValue, propertyName, resolver, semanticParent, stringValue, unwrap, vitehubModule, walkScript } from "../ast.ts"
 import type { AstNode, Resolver } from "../ast.ts"
 import { diagnostics } from "../diagnostics.ts"
+import { checkNumberDurations, checkOptions, checkRemovedCall, checkRemovedImports, resultFieldVisitors } from "./renames.ts"
 import { viteHubInventory } from "../inventory.ts"
 import { closestViteHubOptionKey, isViteHubOptionKey, viteHubNestedOptionKeys } from "../../option-checks.ts"
 
@@ -500,8 +501,7 @@ const removedPaths = new Map([
   ["vite-hub/box", { replacement: "vite-hub/sandbox", note: "Box was renamed to Sandbox." }],
   ["vite-hub/sandbox-task", { replacement: "vite-hub/sandbox/task", note: "Sandbox Task moved into the Sandbox package." }],
   ["@vite-hub/sandbox-task", { replacement: "@vite-hub/sandbox/task", note: "Sandbox Task moved into the Sandbox package." }],
-  ["vite-hub/content/presets/cms", { replacement: "vite-hub/cms", note: "The CMS has its own package." }],
-  ["@vite-hub/content/presets/cms", { replacement: "@vite-hub/cms", note: "The CMS has its own package." }],
+  ...["vite-hub/content/presets/cms", "@vite-hub/content/presets/cms", "vite-hub/cms", "@vite-hub/cms"].map((specifier): [string, { replacement: string, note: string }] => [specifier, { replacement: "`defineContent({ collections })` from `vite-hub/content`, and `authorize: cmsContentAuthorize` from `vite-hub/cms/access` for the CMS roles", note: "The `cms` Content preset was removed. Content keeps its collections in the default store without `extends`." }]),
   ["vite-hub/schedule/runtime/driver", { replacement: "`startSchedule()` from `vite-hub/schedule`, with a Definition without `cron` in `server/schedules/`", note: "Runtime Schedules are started with `startSchedule()`." }],
   ["vite-hub/database/drizzle", { replacement: "vite-hub/database", note: "`db`, `schema`, `useDatabase`, and `chunkParameters` moved to the Database root." }],
   ["@vite-hub/database/drizzle", { replacement: "@vite-hub/database", note: "`db`, `schema`, `useDatabase`, and `chunkParameters` moved to the Database root." }],
@@ -566,6 +566,22 @@ const renamedExports: { modules: (module: string) => boolean, renames: Map<strin
   },
 ]
 
+function checkWorkflowDefinition(ctx: RuleContext, options: unknown): void {
+  const run = unwrap(objectValue(options, "run") ?? objectValue(options, "handler"))
+  if (!isFunctionNode(run) || !isNode(run) || !Array.isArray(run.params)) return
+  const context = unwrap(run.params[0])
+  if (!isIdentifier(context)) return
+  walkScript(run, (node) => {
+    if (!isNodeType(node, "CallExpression")) return
+    const callee = unwrap(node.callee)
+    if (!isNodeType(callee, "MemberExpression") || callee.computed === true || !isIdentifier(callee.property, "sleep") || !isIdentifier(unwrap(callee.object), context.name)) return
+    ctx.report(diagnostics.VHUB0033({
+      why: `\`${context.name}.sleep()\` no longer exists. The first argument of \`run\` is the event, and it has no sleep.`,
+      fix: "Use `await step.sleep(name, duration)` or `await step.sleepUntil(name, date)` with the `step` argument of `run(event, step)`.",
+    }), { range: ctx.range(node) })
+  })
+}
+
 export const noRemovedApis: DoctorRule = createRule({
   meta: {
     id: "vitehub/no-removed-apis",
@@ -576,7 +592,10 @@ export const noRemovedApis: DoctorRule = createRule({
   },
   create(ctx) {
     const r = resolver(ctx)
+    const imported = new Set(importsOf(ctx).flatMap(entry => vitehubModule(entry.source) ?? []))
+    const importsModule = (module: string): boolean => imported.has(module)
     return {
+      ...resultFieldVisitors(ctx, r),
       ...moduleSourceVisitors((node, source) => {
         const removed = removedPaths.get(source.specifier)
         if (removed) {
@@ -587,6 +606,7 @@ export const noRemovedApis: DoctorRule = createRule({
           return
         }
         const module = vitehubModule(source.specifier)
+        if (module && isNodeType(node, "ImportDeclaration") && Array.isArray(node.specifiers)) checkRemovedImports(ctx, module, node.specifiers)
         const table = module ? renamedExports.find(entry => entry.modules(module)) : undefined
         if (table && isNodeType(node, "ImportDeclaration") && Array.isArray(node.specifiers)) {
           for (const specifier of node.specifiers) {
@@ -602,7 +622,14 @@ export const noRemovedApis: DoctorRule = createRule({
       }),
       CallExpression(node) {
         const options = callArguments(node)[0]
-        if (calls(r, node, ["agent/capabilities"], "gmail")) {
+        if (checkRemovedCall(ctx, r, node)) return
+        checkNumberDurations(ctx, r, importsModule, node)
+        const reference = r.callee(node)
+        if (reference && reference.path.length === 0) checkOptions(ctx, reference.module, reference.name, options)
+        if (calls(r, node, ["workflow"], "defineWorkflow")) {
+          checkWorkflowDefinition(ctx, options)
+        }
+        else if (calls(r, node, ["agent/capabilities"], "gmail")) {
           const mode = objectProperty(options, "mode")
           if (mode) {
             ctx.report(diagnostics.VHUB0033({

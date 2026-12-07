@@ -203,7 +203,7 @@ describe("Browser Definitions", () => {
           release,
         })),
         close,
-        inspect: vi.fn(() => ({ features: { liveHandoff: false }, id: "browser-1", provider: "test", state: "released" })),
+        inspect: vi.fn(() => ({ features: { extensions: false, liveHandoff: false }, id: "browser-1", provider: "test", state: "released" })),
       })),
     } as unknown as BrowserClient
     const definition = defineBrowser({ handler: async (_input, { browser }) => {
@@ -334,7 +334,7 @@ describe("Browser Definitions", () => {
           id: "browser-1",
           attach: vi.fn(async () => await new Promise(() => {})),
           close,
-          inspect: vi.fn(() => ({ features: { liveHandoff: false }, id: "browser-1", provider: "test", state: "released" })),
+          inspect: vi.fn(() => ({ features: { extensions: false, liveHandoff: false }, id: "browser-1", provider: "test", state: "released" })),
         })),
       } as unknown as BrowserClient
       const definition = defineBrowser({ handler: async (_input, { browser }) => {
@@ -365,7 +365,7 @@ describe("Browser Definitions", () => {
           id: "browser-1",
           attach: vi.fn(async () => await new Promise(() => {})),
           close: vi.fn(async () => await new Promise(() => {})),
-          inspect: vi.fn(() => ({ features: { liveHandoff: false }, id: "browser-1", provider: "test", state: "released" })),
+          inspect: vi.fn(() => ({ features: { extensions: false, liveHandoff: false }, id: "browser-1", provider: "test", state: "released" })),
         })),
       } as unknown as BrowserClient
       const definition = defineBrowser({ handler: async (_input, { browser }) => {
@@ -395,7 +395,7 @@ describe("Browser Definitions", () => {
             release: vi.fn(async () => await new Promise(() => {})),
           })),
           close,
-          inspect: vi.fn(() => ({ features: { liveHandoff: false }, id: "browser-1", provider: "test", state: "released" })),
+          inspect: vi.fn(() => ({ features: { extensions: false, liveHandoff: false }, id: "browser-1", provider: "test", state: "released" })),
         })),
       } as unknown as BrowserClient
       const definition = defineBrowser({ handler: async (_input, { browser }) => {

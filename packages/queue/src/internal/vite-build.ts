@@ -13,6 +13,7 @@ import { defaultLocalQueueBase, normalizeQueueOptions } from "../config.ts"
 import { isQueueConcurrency, isQueueMaxBatchSize } from "../definition.ts"
 import { discoverQueueDefinitions } from "../discovery.ts"
 import { getCloudflareQueueBindingName } from "../integrations/cloudflare.ts"
+import { getNetlifyQueueEventName } from "../integrations/netlify.ts"
 import { getVercelQueueTopicName } from "../integrations/vercel.ts"
 import { getCloudflareQueueName } from "./cloudflare-resource-name.ts"
 import { defaultQueueRetries } from "./retries.ts"
@@ -30,6 +31,7 @@ export function queueGeneratedPaths(owner: ViteHubGeneratedOwner = "app") {
   const dir = viteHubGeneratedCodeDir(owner)
   return {
     middleware: `${dir}/nitro/queue/middleware.ts`,
+    netlifyConsumer: `${dir}/nitro/queue/netlify.mjs`,
     plugin: `${dir}/nitro/queue/plugin.ts`,
     registryDir: `${dir}/${productName}`,
     testSetup: `${dir}/${productName}/test-setup.mjs`,
@@ -37,6 +39,10 @@ export function queueGeneratedPaths(owner: ViteHubGeneratedOwner = "app") {
   }
 }
 
+/** The Nitro route that runs the Netlify Async Workloads deliveries of every Queue Definition. */
+export const netlifyQueueConsumerRoute = "/api/vitehub/queues/netlify"
+/** The folder of the generated Netlify workload functions, relative to the Nitro root. Netlify reads it as `build.functions`. */
+export const netlifyQueueFunctionsDir = ".netlify/v1/vitehub-queue"
 export const vercelQueueFunctionEnv = "VITEHUB_VERCEL_QUEUE_FUNCTION"
 const vercelQueueConsumerRoutePrefix = "/api/vitehub/queues/vercel"
 const packageDir = computePackageDir(import.meta.url)
@@ -49,6 +55,14 @@ function resolveVercelDependency(specifier: "@vercel/functions" | "@vercel/queue
   }
   catch (cause) {
     throw queueErrorDiagnostics.QUEUE_VERCEL_SDK_UNAVAILABLE({ cause })
+  }
+}
+function resolveNetlifyDependency(pluginFile: string) {
+  try {
+    return createRequire(pluginFile).resolve("@netlify/async-workloads")
+  }
+  catch (cause) {
+    throw queueErrorDiagnostics.QUEUE_NETLIFY_SDK_UNAVAILABLE({ cause })
   }
 }
 const resolveRuntimeModule = (modulePath: string) => resolveRuntimeFromPkg(packageDir, modulePath)
@@ -77,21 +91,25 @@ export interface QueueDatabaseIntegration {
   import?: string
   /** The Default Database is on Postgres, as the Database integration resolved it. */
   postgres?: boolean
+  /** The app has a Default Database, on any dialect. Cloudflare stores `idempotencyKey` values in it. */
+  default?: boolean
 }
 
 export const defaultQueueDatabaseImport = "@vite-hub/database/runtime/registry"
+const standaloneDatabaseImport = "@vite-hub/database"
 
 function resolveOutputQueueConfig(queue: QueueOptions | undefined, hosting: string, postgresDatabase: boolean): NormalizedQueueOptions {
   if (typeof queue === "undefined") return false
   return normalizeQueueOptions(queue, { hosting, postgresDatabase }) || false
 }
 
-function resolveRuntimeQueueConfig(queueConfig: NormalizedQueueOptions, development: boolean, rootDir: string): false | QueueRuntimeOptions {
+function resolveRuntimeQueueConfig(queueConfig: false | QueueRuntimeOptions, development: boolean, rootDir: string): false | QueueRuntimeOptions {
   if (!development || queueConfig === false) return queueConfig
   if (queueConfig.driver === "local") return { ...queueConfig, development }
   return {
     base: resolve(rootDir, defaultLocalQueueBase),
     ...(queueConfig.cache === undefined ? {} : { cache: queueConfig.cache }),
+    ...(queueConfig.defaultDatabase ? { defaultDatabase: true } : {}),
     development,
     driver: "local",
     rules: queueConfig.driver,
@@ -236,19 +254,23 @@ export async function createCloudflareQueueBindings(definitions: DiscoveredQueue
   }
 }
 
-function renderNitroPlugin(pluginFile: string, registryFile: string, queueConfig: NormalizedQueueOptions, cloudflareQueues: boolean, queueDefinitions: Record<string, string>, development: boolean, databaseImport: string) {
+function renderNitroPlugin(pluginFile: string, registryFile: string, queueConfig: false | QueueRuntimeOptions, cloudflareQueues: boolean, queueDefinitions: Record<string, string>, development: boolean, databaseImport: string, idempotencyImport: string) {
   const cloudflareRuntime = queueConfig !== false && queueConfig.driver === "cloudflare"
   const vercelRuntime = queueConfig !== false && queueConfig.driver === "vercel"
+  const netlifyRuntime = queueConfig !== false && queueConfig.driver === "netlify"
   const localRuntime = queueConfig !== false && queueConfig.driver === "local"
   const postgresRuntime = queueConfig !== false && queueConfig.driver === "postgres"
   const postgresDatabase = queueConfig !== false && queueConfig.driver === "postgres" ? queueConfig.database : undefined
   const cloudflare = cloudflareQueues && cloudflareRuntime
   const cloudflareGlobals = cloudflareRuntime && !development
+  const cloudflareIdempotency = cloudflareRuntime && queueConfig.defaultDatabase
   const runtimeClientFactory = cloudflareRuntime
     ? "createCloudflareQueueRuntimeClient"
     : vercelRuntime
       ? "createVercelQueueRuntimeClient"
-      : localRuntime
+      : netlifyRuntime
+        ? "createNetlifyQueueRuntimeClient"
+        : localRuntime
         ? "createLocalQueueRuntimeClient"
         : postgresRuntime
           ? "createPostgresQueueRuntimeClient"
@@ -256,17 +278,21 @@ function renderNitroPlugin(pluginFile: string, registryFile: string, queueConfig
   return [
     "import { definePlugin } from 'nitro'",
     ...(vercelRuntime ? [`import * as __vitehubVercelQueue from ${JSON.stringify(createImportPath(pluginFile, resolveVercelDependency("@vercel/queue")))}`] : []),
+    ...(netlifyRuntime ? [`import * as __vitehubNetlifyQueue from ${JSON.stringify(createImportPath(pluginFile, resolveNetlifyDependency(pluginFile)))}`] : []),
     ...(cloudflareGlobals ? ["import * as vitehubCloudflareWorkers from 'cloudflare:workers'"] : []),
     ...(cloudflare ? [`import { createQueueCloudflareWorker } from ${JSON.stringify(createImportPath(pluginFile, resolveRuntimeModule("internal/runtime/cloudflare-vite")))}`] : []),
     ...(cloudflareRuntime ? [`import { createCloudflareQueueRuntimeClient } from ${JSON.stringify(createImportPath(pluginFile, resolveRuntimeModule("internal/runtime/cloudflare-client")))}`] : []),
     ...(localRuntime ? [`import { closeLocalQueues, createLocalQueueRuntimeClient, startLocalQueue } from ${JSON.stringify(createImportPath(pluginFile, resolveRuntimeModule("internal/runtime/local-client")))}`] : []),
+    ...(netlifyRuntime ? [`import { createNetlifyQueueRuntimeClient } from ${JSON.stringify(createImportPath(pluginFile, resolveRuntimeModule("internal/runtime/netlify-client")))}`] : []),
     ...(postgresRuntime ? [`import { closePostgresQueues, createPostgresQueueRuntimeClient, readQueueWorkers, startPostgresQueue } from ${JSON.stringify(createImportPath(pluginFile, resolveRuntimeModule("internal/runtime/postgres-client")))}`] : []),
     ...(vercelRuntime ? [`import { createVercelQueueRuntimeClient } from ${JSON.stringify(createImportPath(pluginFile, resolveRuntimeModule("internal/runtime/vercel-client")))}`] : []),
-    `import { setQueueRuntimeConfig, setQueueRuntimeEventDefaults, setQueueRuntimeRegistry } from ${JSON.stringify(createImportPath(pluginFile, resolveRuntimeModule("internal/runtime/state")))}`,
+    ...(cloudflareIdempotency ? [`import { withIdempotency } from ${JSON.stringify(idempotencyImport)}`] : []),
+    `import { setQueueRuntimeConfig, setQueueRuntimeEventDefaults, ${cloudflareIdempotency ? "setQueueRuntimeIdempotency, " : ""}setQueueRuntimeRegistry } from ${JSON.stringify(createImportPath(pluginFile, resolveRuntimeModule("internal/runtime/state")))}`,
     `import queueRegistry from ${JSON.stringify(createImportPath(pluginFile, registryFile))}`,
     "",
     ...(cloudflareGlobals ? ["const { env: vitehubEnv, waitUntil: vitehubWaitUntil } = vitehubCloudflareWorkers as unknown as { env: Record<string, unknown>, waitUntil(promise: Promise<unknown>): void }", ""] : []),
     ...(vercelRuntime ? ["globalThis.__vitehubVercelQueue = __vitehubVercelQueue", ""] : []),
+    ...(netlifyRuntime ? ["globalThis.__vitehubNetlifyQueue = __vitehubNetlifyQueue", ""] : []),
     `const queueConfig = ${JSON.stringify(queueConfig, null, 2)}`,
     ...(postgresRuntime ? ["const queueWorkers = readQueueWorkers()"] : []),
     ...(cloudflare ? [`const queueDefinitions = ${JSON.stringify(queueDefinitions, null, 2)}`, "const queueWorker = createQueueCloudflareWorker({ definitions: queueDefinitions, queue: queueConfig, registry: queueRegistry })"] : []),
@@ -274,6 +300,7 @@ function renderNitroPlugin(pluginFile: string, registryFile: string, queueConfig
     `export default definePlugin((${cloudflare || localRuntime || postgresRuntime ? "nitro" : ""}) => {`,
     `  setQueueRuntimeConfig(queueConfig${runtimeClientFactory ? `, ${runtimeClientFactory}` : ""})`,
     "  setQueueRuntimeRegistry(queueRegistry)",
+    ...(cloudflareIdempotency ? ["  setQueueRuntimeIdempotency((key, send) => withIdempotency(key, send, { ttl: 86_400 }))"] : []),
     ...(cloudflareGlobals ? ["  setQueueRuntimeEventDefaults({ env: vitehubEnv, waitUntil: vitehubWaitUntil })"] : []),
     ...(cloudflare ? ["  nitro.hooks.hook('cloudflare:queue', ({ batch, context, env }) => queueWorker.queue(batch, env, context))"] : []),
     ...(localRuntime ? ["  startLocalQueue(queueConfig)", "  nitro.hooks.hook('close', closeLocalQueues)"] : []),
@@ -296,14 +323,14 @@ function renderNitroMiddleware(middlewareFile: string, queueConfig: NormalizedQu
     "import { defineMiddleware } from 'nitro'",
     ...(vercel ? [`import { waitUntil as vitehubWaitUntil } from ${JSON.stringify(createImportPath(middlewareFile, resolveVercelDependency("@vercel/functions")))}`] : []),
     ...(cloudflareGlobals ? ["import * as vitehubCloudflareWorkers from 'cloudflare:workers'"] : []),
-    `import { enterQueueRuntimeEvent } from ${JSON.stringify(createImportPath(middlewareFile, resolveRuntimeModule("internal/runtime/state")))}`,
+    `import { runWithQueueRequestEvent } from ${JSON.stringify(createImportPath(middlewareFile, resolveRuntimeModule("internal/runtime/state")))}`,
     "",
     ...(cloudflareGlobals ? ["const { env: vitehubEnv, waitUntil: vitehubWaitUntil } = vitehubCloudflareWorkers as unknown as { env: Record<string, unknown>, waitUntil(promise: Promise<unknown>): void }", ""] : []),
-    "export default defineMiddleware((event) => {",
+    "export default defineMiddleware((event, next) => {",
     ...(cloudflare ? ["  const runtimeEvent = event as any"] : []),
     ...(vercel ? ["  Object.assign(event, { waitUntil: vitehubWaitUntil })"] : []),
     ...(cloudflare ? [`  Object.assign(event, { env: runtimeEvent.env ?? runtimeEvent.context?.cloudflare?.env ?? runtimeEvent.context?._platform?.cloudflare?.env ?? runtimeEvent.req?.runtime?.cloudflare?.env${cloudflareGlobals ? " ?? vitehubEnv, waitUntil: vitehubWaitUntil" : ""} })`] : []),
-    "  enterQueueRuntimeEvent(event)",
+    "  return runWithQueueRequestEvent(event, next)",
     "})",
     "",
   ].join("\n")
@@ -321,11 +348,17 @@ export async function writeQueueNitroIntegration(rootDir: string, queue: QueueOp
   const queueDefinitions = cloudflareQueues && queueConfig !== false && queueConfig.driver === "cloudflare"
     ? createCloudflareQueueDefinitionNames(definitions, queueConfig.namePrefix)
     : {}
-  const runtimeConfig = resolveRuntimeQueueConfig(queueConfig, development, rootDir)
+  const hasCloudflareDatabase = queueConfig !== false && queueConfig.driver === "cloudflare" && database.default === true
+  const configWithDatabase = hasCloudflareDatabase ? { ...queueConfig, defaultDatabase: true } : queueConfig
+  const runtimeConfig = resolveRuntimeQueueConfig(configWithDatabase, development, rootDir)
+  const idempotencyImport = importBase === "vite-hub/queue" ? "vite-hub/database" : standaloneDatabaseImport
   await Promise.all([
     mkdir(dirname(pluginFile), { recursive: true }),
     mkdir(generatedDir, { recursive: true }),
   ])
+  const netlifyConsumerFile = resolve(rootDir, paths.netlifyConsumer)
+  const netlifyConsumer = queueConfig !== false && queueConfig.driver === "netlify" && definitions.length > 0
+  if (!netlifyConsumer) await rm(netlifyConsumerFile, { force: true })
   const vercelConsumerDir = resolve(rootDir, paths.vercelConsumerDir)
   const vercelConsumers = queueConfig !== false && queueConfig.driver === "vercel" ? createVercelQueueConsumerRoutes(definitions, owner) : []
   const vercelConsumerFiles = new Set(vercelConsumers.map((consumer) => resolve(rootDir, consumer.handler)))
@@ -335,8 +368,9 @@ export async function writeQueueNitroIntegration(rootDir: string, queue: QueueOp
   await Promise.all(staleVercelConsumerFiles.map((file) => rm(file, { force: true, recursive: true })))
   await Promise.all([
     writeFileIfChanged(registryFile, createRuntimeRegistryContents(registryFile, definitions)),
-    writeFileIfChanged(pluginFile, renderNitroPlugin(pluginFile, registryFile, runtimeConfig, cloudflareQueues, queueDefinitions, development, database.import ?? defaultQueueDatabaseImport)),
+    writeFileIfChanged(pluginFile, renderNitroPlugin(pluginFile, registryFile, runtimeConfig, cloudflareQueues, queueDefinitions, development, database.import ?? defaultQueueDatabaseImport, idempotencyImport)),
     writeFileIfChanged(middlewareFile, renderNitroMiddleware(middlewareFile, runtimeConfig, definitions.length > 0, development)),
+    ...(netlifyConsumer ? [writeFileIfChanged(netlifyConsumerFile, renderNetlifyQueueConsumerHandler(netlifyConsumerFile))] : []),
     ...vercelConsumers.map(async (consumer) => {
       const file = resolve(rootDir, consumer.handler)
       await writeFileIfChanged(file, renderVercelQueueConsumerHandler(file, consumer))
@@ -344,7 +378,7 @@ export async function writeQueueNitroIntegration(rootDir: string, queue: QueueOp
     ...(process.env.VITEST ? [writeFileIfChanged(resolve(rootDir, paths.testSetup), [
       `import { setQueueRuntimeConfig, setQueueRuntimeRegistry } from ${JSON.stringify(createImportPath(resolve(rootDir, paths.testSetup), resolveRuntimeModule("internal/runtime/state")))}`,
       `import registry from "./${generatedRegistryFileName}"`,
-      `setQueueRuntimeConfig(${JSON.stringify(queueConfig)})`,
+      `setQueueRuntimeConfig(${JSON.stringify(configWithDatabase)})`,
       "setQueueRuntimeRegistry(registry)",
       "",
     ].join("\n"))] : []),
@@ -412,6 +446,59 @@ function renderVercelQueueConsumerHandler(file: string, { consumer, name }: Verc
     "    return await handleHostedVercelQueueCallback(request, name, definition)",
     "  },",
     "}",
+    "",
+  ].join("\n")
+}
+
+function renderNetlifyQueueConsumerHandler(file: string) {
+  return [
+    `import { handleHostedNetlifyQueueRequest } from ${JSON.stringify(createImportPath(file, resolveRuntimeModule("runtime/hosted-netlify")))}`,
+    "",
+    "export default { fetch: handleHostedNetlifyQueueRequest }",
+    "",
+  ].join("\n")
+}
+
+/** One generated Netlify Async Workloads function, which forwards the deliveries of one Queue Definition to Nitro. */
+export interface NetlifyQueueWorkload {
+  event: string
+  /** The file name in `netlifyQueueFunctionsDir`. Netlify names the function after it. */
+  file: string
+  name: string
+}
+
+/** Maps each Queue Definition to its Async Workloads event and its workload function. */
+export function createNetlifyQueueWorkloads(definitions: DiscoveredQueueDefinition[]): NetlifyQueueWorkload[] {
+  return definitions.map((definition) => {
+    const event = getNetlifyQueueEventName(definition.name)
+    return { event, file: `${event}.mjs`, name: definition.name }
+  })
+}
+
+/**
+ * Renders one workload function. The Async Workloads build step finds it by the literal `export const
+ * asyncWorkloadConfig`, and its router imports that config, so the file imports only `@netlify/async-workloads`.
+ */
+export function renderNetlifyQueueWorkload({ event, name }: NetlifyQueueWorkload, route: string, { retriesLimit = defaultQueueRetries.limit }: QueueBuildOptions): string {
+  return [
+    "import { asyncWorkloadFn, ErrorDoNotRetry, ErrorRetryAfterDelay } from \"@netlify/async-workloads\"",
+    "",
+    `const queue = ${JSON.stringify(name)}`,
+    "",
+    "export default asyncWorkloadFn(async (event) => {",
+    `  const response = await fetch(new URL(${JSON.stringify(route)}, event.request.url), {`,
+    "    body: JSON.stringify({ attempt: event.attempt, data: event.eventData, id: event.eventId, queue }),",
+    "    headers: { authorization: event.request.headers.get(\"authorization\") ?? \"\", \"content-type\": \"application/json\" },",
+    "    method: \"POST\",",
+    "  })",
+    "  const result = response.ok ? await response.json().catch(() => undefined) : undefined",
+    "  if (result?.outcome === \"done\") return",
+    "  if (result?.outcome === \"retry\") throw new ErrorRetryAfterDelay({ forceDelayTime: true, message: `[vitehub] Queue \"${queue}\" retries the job.`, retryDelay: Math.max(1, Number(result.delayMs) || 0) })",
+    "  if (result?.outcome === \"fail\") throw new ErrorDoNotRetry(String(result.message))",
+    "  throw new Error(`[vitehub] The Queue route answered ${response.status} for \"${queue}\".`)",
+    "})",
+    "",
+    `export const asyncWorkloadConfig = ${JSON.stringify({ events: [event], maxRetries: retriesLimit })}`,
     "",
   ].join("\n")
 }

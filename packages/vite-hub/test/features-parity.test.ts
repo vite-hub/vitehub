@@ -19,7 +19,7 @@ describe("feature catalog parity with vite-hub", () => {
     }
   })
 
-  it("adds the CMS preset and Zod to the Content owner package, which has no vitehub() key", () => {
+  it("adds the CMS and Zod to the Content owner package, which has no vitehub() key", () => {
     expect(features.content.packages).toEqual([...optionalFeaturePackages.content, "@vite-hub/cms", "zod"])
   })
 

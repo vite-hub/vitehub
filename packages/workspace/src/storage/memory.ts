@@ -1,7 +1,7 @@
 import { assertWorkspaceDigest, workspaceConflictError, workspaceError } from "../core/errors.ts"
 import { copyJsonFileMetadata } from "../core/file-metadata.ts"
 import { createWorkspaceGlobMatcher } from "../core/glob.ts"
-import { isExcludedWorkspacePath, isWorkspaceBytes, normalizeWorkspacePath, sha256 } from "../core/path.ts"
+import { compareWorkspacePaths, isExcludedWorkspacePath, isWorkspaceBytes, normalizeWorkspacePath, sha256 } from "../core/path.ts"
 import { provideWorkspaceStoreTarget } from "./target.ts"
 import { replaceStorePath, type WorkspaceReplacement } from "./replacement.ts"
 
@@ -88,7 +88,7 @@ class MemoryWorkspaceStore implements WorkspaceStore {
       if (!options.recursive && normalizeWorkspacePath(path.slice(normalizedPrefix.length)).replace(/^\//, "").includes("/")) continue
       result.push(await this.#entry(path, node))
     }
-    return result.sort((a, b) => a.path.localeCompare(b.path))
+    return result.sort((a, b) => compareWorkspacePaths(a.path, b.path))
   }
 
   async glob(pattern: string | string[], options: GlobOptions = {}): Promise<WorkspaceEntry[]> {

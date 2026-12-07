@@ -154,7 +154,7 @@ function importsGitHubSource(source: string, file: string, parse: typeof parseAs
 
 /**
  * Content build integration. When the app defines `server/content.ts`, it adds the `vitehub content` commands, the
- * Content operations, and the Content Definition inspector. The `cms` preset and the infrastructure it needs come from
+ * Content operations, and the Content Definition inspector. The default store of `collections` and the infrastructure it needs come from
  * `@vite-hub/cms/vite`.
  *
  * A server build also parses the read-only `glob()` and `files()` Sources of `server/content.ts` once and ships the
@@ -331,8 +331,7 @@ export interface ContentConsoleOptions {
    */
   schedules?: readonly string[]
   /**
-   * False when the Workspace store of the collections cannot schedule publishes, such as the GitHub store of the
-   * `cms` preset. The Console then does not ask for a Schedule Definition that calls `content.publishDue()`.
+   * False when the Workspace store of the collections cannot schedule publishes, such as the GitHub store. The Console then does not ask for a Schedule Definition that calls `content.publishDue()`.
    */
   scheduling?: boolean
 }
