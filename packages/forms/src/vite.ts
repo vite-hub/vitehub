@@ -6,7 +6,6 @@ import { resolveViteHubProjectRoot, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } 
 import { viteHubPageToolsBase } from "@vite-hub/internal/build/page-tools"
 import { findDefaultExportCall, objectProperties, scanModule, staticValue } from "@vite-hub/internal/build/scan-module"
 import { isDefinitionSourceFile } from "@vite-hub/internal/definition-catalog"
-import { flattenPluginOptions } from "@vite-hub/internal/contributions"
 import { createNitroServerKit } from "@vite-hub/internal/nitro-kit"
 import { installStandaloneOperationRpc, publishStandaloneOperationServer } from "@vite-hub/internal/operations-vite"
 
@@ -157,9 +156,8 @@ interface FormsDatabaseContext {
 async function readDefaultDialect(context: FormsDatabaseContext, root: string, serverDirs: readonly string[] | undefined): Promise<"postgresql" | "sqlite"> {
   const { discoverDatabaseDefinitions, readDatabaseDefinitionDialect, resolveDefaultDatabase } = await import("@vite-hub/database/config")
   const { collectDatabaseContributions } = await import("@vite-hub/database/vite")
-  const plugins = (await flattenPluginOptions(context.plugins)).filter(plugin => Reflect.get(plugin, "name") !== FORMS_VITE_PLUGIN_NAME)
   const rootDir = context.rootDir ?? root
-  const contributions = await collectDatabaseContributions(plugins, { ...context, plugins, projectRoot: context.projectRoot ?? root, root: context.root ?? root, rootDir })
+  const contributions = await collectDatabaseContributions(context.plugins, { ...context, projectRoot: context.projectRoot ?? root, root: context.root ?? root, rootDir }, { skipTableFactories: true })
   const dirs = (context.serverDirs ?? serverDirs)?.slice()
   const definitions = discoverDatabaseDefinitions(rootDir, { contributions, serverDirs: dirs })
   const resolution = resolveDefaultDatabase(definitions.map(definition => definition.name))
@@ -172,7 +170,7 @@ async function readDefaultDialect(context: FormsDatabaseContext, root: string, s
  * `POST <base>_vitehub/forms/<name>`, and its submissions go to the `vitehub_form_submissions` table of the
  * default Database. The table is added only when a form stores submissions.
  */
-export function hubForms(options: HubFormsOptions = {}): Plugin & { vitehub: { databases: (context: FormsDatabaseContext) => Promise<unknown[]>, operations: OperationContributions } } {
+export function hubForms(options: HubFormsOptions = {}): Plugin & { vitehub: { databaseTablesOnly: true, databases: (context: FormsDatabaseContext) => Promise<unknown[]>, operations: OperationContributions } } {
   const imports: FormsImports = { ...defaultImports, ...options.imports }
   let projectRoot: string | undefined
   let serverDirs: readonly string[] | undefined
@@ -180,6 +178,7 @@ export function hubForms(options: HubFormsOptions = {}): Plugin & { vitehub: { d
     name: FORMS_VITE_PLUGIN_NAME,
     enforce: "pre",
     vitehub: {
+      databaseTablesOnly: true,
       operations: () => usesForms({ projectRoot: projectRoot ?? process.cwd(), ...(serverDirs ? { serverDirs } : {}) })
         ? [{ export: "formsOperations", load: async () => (await import(/* @vite-ignore */ import.meta.url.endsWith(".ts") ? "./operations.ts" : "./operations.js")).formsOperations, module: imports.operations }]
         : [],

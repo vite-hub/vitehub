@@ -69,7 +69,7 @@ export type CmsVitePlugin = Plugin & {
    * `server/content.ts`, the `vitehub cms roles` command. With the preset, a `cms` inspector that says whether the CMS
    * roles or the app's `authorize` decide access.
    */
-  vitehub: { databases: DatabaseContributionFactory, workspaces: WorkspaceContributionFactory } & ViteHubCliPluginMetadata & ViteHubInspectionPluginMetadata
+  vitehub: { databaseTablesOnly: true, databases: DatabaseContributionFactory, workspaces: WorkspaceContributionFactory } & ViteHubCliPluginMetadata & ViteHubInspectionPluginMetadata
 }
 
 type CmsPluginConfig = UserConfig & {
@@ -166,6 +166,7 @@ export function hubCms(options: CmsVitePluginOptions = {}): CmsVitePlugin {
     enforce: "post",
     api: { resolvePlan },
     vitehub: {
+      databaseTablesOnly: true,
       cli: async () => {
         if (!await findContentEntry({ projectRoot: projectRoot ?? process.cwd(), serverDirs })) return
         return createCmsCliContributor()
@@ -197,7 +198,7 @@ export function hubCms(options: CmsVitePluginOptions = {}): CmsVitePlugin {
         const otherPlugins = await pluginsWithoutCms(context.plugins)
         const databaseRoot = databaseDiscoveryRoot(otherPlugins, projectRoot)
         const { collectDatabaseContributions } = await import("@vite-hub/database/vite")
-        const contributed = await collectDatabaseContributions(otherPlugins, { root: context.root, rootDir: databaseRoot, projectRoot, serverDirs: context.serverDirs ?? serverDirs, plugins: otherPlugins })
+        const contributed = await collectDatabaseContributions(otherPlugins, { root: context.root, rootDir: databaseRoot, projectRoot, serverDirs: context.serverDirs ?? serverDirs }, { skipTableFactories: true })
         const plan = await resolvePlan({ databaseRoot, projectRoot, serverDirs: context.serverDirs ?? serverDirs, contributedDefinitions: contributed.definitions })
         const module = resolve(projectRoot, cmsWorkspaceModulePath)
         if (!plan) {
@@ -209,9 +210,8 @@ export function hubCms(options: CmsVitePluginOptions = {}): CmsVitePlugin {
       },
       async databases(context: DatabaseContributionContext) {
         const root = projectRoot ?? context.projectRoot ?? context.rootDir ?? context.root ?? process.cwd()
-        const otherPlugins = await pluginsWithoutCms(resolvedPlugins ?? context.plugins)
         const { collectDatabaseContributions } = await import("@vite-hub/database/vite")
-        const contributed = await collectDatabaseContributions(otherPlugins, { ...context, rootDir: context.rootDir ?? root, projectRoot: context.projectRoot ?? root, plugins: otherPlugins })
+        const contributed = await collectDatabaseContributions(context.plugins ?? resolvedPlugins, { ...context, rootDir: context.rootDir ?? root, projectRoot: context.projectRoot ?? root }, { skipTableFactories: true })
         const plan = await resolvePlan({ databaseRoot: context.rootDir ?? root, projectRoot: root, serverDirs: serverDirs ?? context.serverDirs?.slice(), contributedDefinitions: contributed.definitions })
         if (!plan) return []
         return [
