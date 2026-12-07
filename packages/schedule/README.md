@@ -37,17 +37,17 @@ Install the owner package directly when a library needs Schedule without the fra
 pnpm add @vite-hub/schedule
 ```
 
-Direct integrations use `@vite-hub/schedule`, `@vite-hub/schedule/runtime`, and `@vite-hub/schedule/vite`. The last one exports `hubSchedule()`, the plugin that `vitehub({ schedule })` adds. It is for `vitehub()` and library authors. An app that adds it to `plugins` gets Doctor rule [VHUB0040](https://vitehub.dev/docs/reference/doctor-rules#vhub0040). Add `@vite-hub/kv` when using the KV Schedule Run store through `@vite-hub/schedule/runtime/kv` or the generated Process Runtime. Static Schedule Definitions, memory stores, and custom `ScheduleKVStorage` implementations do not require KV.
+Direct integrations use `@vite-hub/schedule`, `@vite-hub/schedule/internal/runtime`, and `@vite-hub/schedule/vite`. The last one exports `hubSchedule()`, the plugin that `vitehub({ schedule })` adds. It is for `vitehub()` and library authors. An app that adds it to `plugins` gets Doctor rule [VHUB0040](https://vitehub.dev/docs/reference/doctor-rules#vhub0040). Add `@vite-hub/kv` when using the KV Schedule Run store through `@vite-hub/schedule/internal/runtime/kv` or the generated Process Runtime. Static Schedule Definitions, memory stores, and custom `ScheduleKVStorage` implementations do not require KV.
 
 Both packages require Node.js 24.15 or newer.
 
 ## Run one occurrence
 
-This smoke test uses the direct owner-package import. If the application installed `vite-hub`, use `vite-hub/schedule` and `vite-hub/schedule/runtime`. It defines a Static Schedule and executes one fixed occurrence without a Vite config or hosted scheduler.
+This smoke test uses the direct owner-package import. If the application installed `vite-hub`, use `vite-hub/schedule` for the Definition and `useSchedule`. It defines a Static Schedule and executes one fixed occurrence without a Vite config or hosted scheduler.
 
 ```ts
 import { defineSchedule } from "@vite-hub/schedule";
-import { executeStaticSchedule } from "@vite-hub/schedule/runtime";
+import { executeStaticSchedule } from "@vite-hub/schedule/internal/runtime";
 
 const dailyReport = defineSchedule({
   cron: "0 8 * * *",
@@ -209,7 +209,7 @@ The generated runtime keeps the leases in the `vitehub_leases` table of the Defa
 
 With the Process Runtime, the default `providerOutput: "auto"` emits no host Provider Output, so the process owns Static Schedule wakes. Set `providerOutput: "standalone"` or `"nitro"` to move Static Schedule wakes to that Provider Output. `providerOutput: false` records the same wake ownership as `"auto"` in this configuration.
 
-A custom long-running host can call `installProcessScheduleRuntime({ registry, scheduleRunStore, leases, prefix })` from `@vite-hub/schedule/runtime/process`. Pass the same shared `LeaseStore` and prefix to every process of one app. `prefix` defaults to `vitehub:schedule`; use the same prefix for the app's Schedule stores. Without `leases`, it uses `createMemoryLeaseStore()`, which is for one process only. Call and await `controller.close()` during shutdown. It waits for active runs and their `waitUntil()` work, then stops the timer. It does not delete Schedule Definitions or run history. The generated Nitro Process Runtime registers the same close operation with ViteHub shutdown. See [graceful shutdown](../runtime/README.md).
+A custom long-running host can call `installProcessScheduleRuntime({ registry, scheduleRunStore, leases, prefix })` from `@vite-hub/schedule/internal/runtime/process`. Pass the same shared `LeaseStore` and prefix to every process of one app. `prefix` defaults to `vitehub:schedule`; use the same prefix for the app's Schedule stores. Without `leases`, it uses `createMemoryLeaseStore()`, which is for one process only. Call and await `controller.close()` during shutdown. It waits for active runs and their `waitUntil()` work, then stops the timer. It does not delete Schedule Definitions or run history. The generated Nitro Process Runtime registers the same close operation with ViteHub shutdown. See [graceful shutdown](../runtime/README.md).
 
 ## Install an OS timer
 
@@ -244,21 +244,21 @@ Schedule Runs record manual runs and Process Runtime runs. Provider cron output 
 The memory store is the default for direct calls. It is process-local and loses Schedule Run history on restart. Use `createKVScheduleRunStore({ kvStore })` when runs must survive a restart. The factory requires an explicit `ScheduleKVStorage`. To use ViteHub KV, install `@vite-hub/kv` and import the adapter explicitly:
 
 ```ts
-import { createKVScheduleRunStore } from "@vite-hub/schedule/runtime"
-import { scheduleKVStorage } from "@vite-hub/schedule/runtime/kv"
+import { createKVScheduleRunStore } from "@vite-hub/schedule/internal/runtime"
+import { scheduleKVStorage } from "@vite-hub/schedule/internal/runtime/kv"
 
 const scheduleRunStore = createKVScheduleRunStore({ kvStore: scheduleKVStorage })
 ```
 
-Generated Process Runtime wiring selects this adapter automatically. Applications using the framework can import it from `vite-hub/schedule/runtime/kv`. Use `setScheduleRunStore(store)` to install a custom `ScheduleRunStore`.
+Generated Process Runtime wiring selects this adapter automatically. Use `setScheduleRunStore(store)` to install a custom `ScheduleRunStore`.
 
 ### Keep run history for a limited time
 
 The KV store starts the `retention` TTL after a run finishes and a newer run of the same Schedule and source replaces it, in either order. One-shot Schedules (`useSchedule(name).start({ at })`) start the TTL when their run finishes. Pending and running records have no TTL. The newest run of each repeating Schedule and source stays available for catch-up.
 
 ```ts
-import { createKVScheduleRunStore } from "@vite-hub/schedule/runtime"
-import { scheduleKVStorage } from "@vite-hub/schedule/runtime/kv"
+import { createKVScheduleRunStore } from "@vite-hub/schedule/internal/runtime"
+import { scheduleKVStorage } from "@vite-hub/schedule/internal/runtime/kv"
 import { vitehub } from "vite-hub"
 
 vitehub({ schedule: { retention: "7 days", runtime: { driver: "process" } } })
@@ -291,7 +291,7 @@ On Cloudflare, Nitro records cron runs in the table `vitehub_schedule_kv` when t
 
 ## Import runtime helpers
 
-The main `@vite-hub/schedule` entry exports `defineSchedule`, `useSchedule`, and public types. Import the driver capabilities from `@vite-hub/schedule/capabilities`. Import execution, storage, and runtime state helpers from `@vite-hub/schedule/runtime`. Import `installProcessScheduleRuntime` from `@vite-hub/schedule/runtime/process`. Import `installOsSchedule`, `osScheduleStatus`, and `uninstallOsSchedule` from `@vite-hub/schedule/os`. Import `discoverScheduleDefinitions` from `@vite-hub/schedule/vite` when writing a build integration. Applications use `vite-hub/schedule` and `vite-hub/schedule/runtime`.
+The main `@vite-hub/schedule` entry exports `defineSchedule`, `useSchedule`, and public types. Import the driver capabilities from `@vite-hub/schedule/capabilities`. Import execution, storage, and runtime state helpers from `@vite-hub/schedule/internal/runtime`. Import `installProcessScheduleRuntime` from `@vite-hub/schedule/internal/runtime/process`. Import `installOsSchedule`, `osScheduleStatus`, and `uninstallOsSchedule` from `@vite-hub/schedule/os`. Import `discoverScheduleDefinitions` from `@vite-hub/schedule/vite` when writing a build integration. Applications use `vite-hub/schedule`. The `internal` entries are for ViteHub wiring and can change in any release.
 
 Static Schedule execution logs each failed `run` as `[vitehub:schedule] Schedule "<name>" failed` with the message, stack, status, and cause chain. The other schedules on the same cron still finish. The run rejects with the error, or with an `AggregateError` when several failed.
 

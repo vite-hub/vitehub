@@ -3,9 +3,9 @@ import registry from "#vitehub/schedule/registry"
 
 import type { ScheduleDefinitionRegistry, ScheduleErrorCode, ScheduleErrorDetails } from "@vite-hub/schedule"
 import { defineSchedule } from "@vite-hub/schedule"
-import { createKVScheduleRunStore, createMemoryScheduleRunStore, executeSchedule } from "@vite-hub/schedule/runtime"
-import { scheduleKVStorage } from "@vite-hub/schedule/runtime/kv"
-import { installProcessScheduleRuntime } from "@vite-hub/schedule/runtime/process"
+import { createKVScheduleRunStore, createMemoryScheduleRunStore, executeSchedule } from "@vite-hub/schedule/internal/runtime"
+import { scheduleKVStorage } from "@vite-hub/schedule/internal/runtime/kv"
+import { installProcessScheduleRuntime } from "@vite-hub/schedule/internal/runtime/process"
 
 createKVScheduleRunStore({ kvStore: scheduleKVStorage })
 // @ts-expect-error KV storage must be selected explicitly.
@@ -18,7 +18,7 @@ import { discoverScheduleDefinitions } from "@vite-hub/schedule"
 // @ts-expect-error Execution and store helpers belong to the runtime entry.
 import { executeSchedule as rootExecuteSchedule } from "@vite-hub/schedule"
 // @ts-expect-error Runtime Schedules were removed.
-import { schedules } from "@vite-hub/schedule/runtime"
+import { schedules } from "@vite-hub/schedule/internal/runtime"
 
 void discoverScheduleDefinitions
 void rootExecuteSchedule

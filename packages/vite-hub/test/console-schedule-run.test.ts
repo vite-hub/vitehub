@@ -9,9 +9,9 @@ import { afterEach, describe, expect, it } from "vitest"
 
 import { defineSchedule } from "@vite-hub/schedule"
 import { scheduleOperations } from "../../schedule/dist/operations.js"
-import { createMemoryScheduleRunStore, resetScheduleRuntime } from "@vite-hub/schedule/runtime"
+import { createMemoryScheduleRunStore, resetScheduleRuntime } from "@vite-hub/schedule/internal/runtime"
 import { readScheduleConsoleRecords } from "../../schedule/dist/runtime/console.js"
-import { installProcessScheduleRuntime } from "@vite-hub/schedule/runtime/process"
+import { installProcessScheduleRuntime } from "@vite-hub/schedule/internal/runtime/process"
 
 import { consoleSchedulesKey, consoleStateKey } from "../src/console/internal.ts"
 import { discoverConsoleBuildCatalog } from "../src/console/build.ts"

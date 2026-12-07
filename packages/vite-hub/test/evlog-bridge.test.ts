@@ -4,7 +4,7 @@ import { join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 
 import { evlogBridge, logFailure, setEvlogBridge } from "@vite-hub/internal/runtime/request-log"
-import { executeStaticSchedule } from "@vite-hub/schedule/runtime/static"
+import { executeStaticSchedule } from "@vite-hub/schedule/internal/runtime/static"
 import { createLogger, createRequestLogger, initLogger } from "evlog"
 import { afterEach, describe, expect, it, vi } from "vitest"
 

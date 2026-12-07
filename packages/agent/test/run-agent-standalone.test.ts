@@ -1,5 +1,5 @@
 import { createRuntimeContext } from "@vite-hub/runtime"
-import { createMemoryScheduleRunStore, executeSchedule } from "@vite-hub/schedule/runtime"
+import { createMemoryScheduleRunStore, executeSchedule } from "@vite-hub/schedule/internal/runtime"
 import { describe, expect, expectTypeOf, it, vi } from "vitest"
 import { Response as ForeignResponse } from "@whatwg-node/node-fetch"
 import { defineAgent, runAgent, startAgentInvocation, streamAgent, agentWorkflow } from "../src/index.ts"

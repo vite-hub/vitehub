@@ -341,11 +341,11 @@ Manual runs and Process Runtime runs are recorded as Schedule Runs. Nitro-owned 
 | KV Schedule Run Store | `createKVScheduleRunStore({ kvStore, prefix? })` | Keeps runs and attempts in KV storage. |
 | Custom Store | `setScheduleRunStore(store)` | Your own `ScheduleRunStore`. |
 
-The KV factory needs a `ScheduleKVStorage`. For ViteHub KV, pass `scheduleKVStorage` from `vite-hub/schedule/runtime/kv`. Without `vite-hub`, import it from `@vite-hub/schedule/runtime/kv` and install `@vite-hub/kv`. Static schedules, memory stores, and custom stores do not need it.
+The KV factory needs a `ScheduleKVStorage`. For ViteHub KV, pass `scheduleKVStorage`. It lives in the owner package, so import it from `@vite-hub/schedule/internal/runtime/kv` and install `@vite-hub/kv`. Static schedules, memory stores, and custom stores do not need it.
 
 ```ts
-import { createKVScheduleRunStore } from "vite-hub/schedule/runtime"
-import { scheduleKVStorage } from "vite-hub/schedule/runtime/kv"
+import { createKVScheduleRunStore } from "@vite-hub/schedule/internal/runtime"
+import { scheduleKVStorage } from "@vite-hub/schedule/internal/runtime/kv"
 
 const scheduleRunStore = createKVScheduleRunStore({ kvStore: scheduleKVStorage })
 ```

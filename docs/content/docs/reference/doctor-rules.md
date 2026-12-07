@@ -162,7 +162,7 @@ The rule checks Vue components and, in Nuxt, files in `app/components`, `app/com
 
 - `#vitehub/env/server` and `#vitehub/auth/server`
 - every `vite-hub` or `@vite-hub/*` path with a `server` segment, for example `vite-hub/env/server` and `vite-hub/agent/server/github`
-- package entries that load server runtime code, such as generated registries, Node.js built-ins, or `process.env`: `agent`, `agent/capabilities`, `agent/channels`, `agent/mcp`, `blob`, `browser` and its subpaths, `channels`, `comments`, `content`, `database`, `email`, `env` and its server subpaths, `forge`, `gateways`, `kv`, `markdown-template/file`, `queue`, `rate-limit`, `sandbox`, `sandbox/ssh`, `sandbox/task`, `schedule`, `schedule/runtime` and its subpaths, `workflow`, `workspace`, and `workspace/runtime`
+- package entries that load server runtime code, such as generated registries, Node.js built-ins, or `process.env`: `agent`, `agent/capabilities`, `agent/channels`, `agent/mcp`, `blob`, `browser` and its subpaths, `channels`, `comments`, `content`, `database`, `email`, `env` and its server subpaths, `forge`, `gateways`, `kv`, `markdown-template/file`, `queue`, `rate-limit`, `sandbox`, `sandbox/ssh`, `sandbox/task`, `schedule`, `schedule/os`, `workflow`, `workspace`, and `workspace/runtime`
 
 Each name follows `vite-hub/` or `@vite-hub/`. Browser entries such as `vite-hub/agent/vue`, `vite-hub/blob/vue`, `vite-hub/blob/client`, and `vite-hub/realtime/vue` are allowed.
 
@@ -1084,6 +1084,7 @@ Code uses a ViteHub API that a release removed or renamed:
 | `vite-hub/sandbox-task`, `@vite-hub/sandbox-task` | `vite-hub/sandbox/task`, `@vite-hub/sandbox/task` |
 | `vite-hub/content/presets/cms`, `@vite-hub/content/presets/cms`, `vite-hub/cms`, `@vite-hub/cms` | `defineContent({ collections })` from `vite-hub/content`, and `authorize: cmsContentAuthorize` from `vite-hub/cms/access` for the CMS roles |
 | `vite-hub/schedule/runtime/driver` | `defineSchedule()` in `server/schedules/` |
+| `vite-hub/schedule/runtime`, `/kv`, `/process`, and `@vite-hub/schedule/runtime`, `/kv`, `/process`, `/static` | `useSchedule(name)` from `vite-hub/schedule` |
 | `vite-hub/database/drizzle`, `@vite-hub/database/drizzle` | `vite-hub/database`, `@vite-hub/database`. |
 | `vite-hub/email/server`, `@vite-hub/email/server` | `vite-hub/email`, `@vite-hub/email`. |
 | `#vitehub/env/server` | `vite-hub/env`. |

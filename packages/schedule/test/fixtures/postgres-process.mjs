@@ -1,8 +1,8 @@
 // One server process for `process-postgres.test.ts`. It runs the built Process Runtime with leases on Postgres and a
 // clock that runs `SPEED` times faster than real time, so a `* * * * *` Schedule is due every few seconds.
 import { createSqlLeaseStore } from "@vite-hub/runtime"
-import { createMemoryScheduleRunStore } from "@vite-hub/schedule/runtime"
-import { installProcessScheduleRuntime } from "@vite-hub/schedule/runtime/process"
+import { createMemoryScheduleRunStore } from "@vite-hub/schedule/internal/runtime"
+import { installProcessScheduleRuntime } from "@vite-hub/schedule/internal/runtime/process"
 import postgres from "postgres"
 
 const { CRASH_AT, DATABASE_URL, FAKE_START, LEASE_TTL_MS, REAL_START, SPEED } = process.env

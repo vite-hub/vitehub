@@ -366,7 +366,7 @@ describe("schedule provider output", () => {
     const packageJson = JSON.parse(await readFile(join(packageRoot, "package.json"), "utf8")) as { exports: Record<string, unknown> }
 
     expect(packageJson.exports).not.toHaveProperty("./definition")
-    expect(packageJson.exports).toHaveProperty(["./runtime/process", "import"], "./dist/runtime/process.js")
+    expect(packageJson.exports).toHaveProperty(["./internal/runtime/process", "import"], "./dist/runtime/process.js")
     expect(packageJson.exports).not.toHaveProperty("./runtime/driver")
   })
 
@@ -600,7 +600,7 @@ describe("schedule provider output", () => {
     expect(cronNames).toHaveLength(4)
     expect(new Set(cronNames).size).toBe(cronNames.length)
     expect(cronNames.every(name => name.length <= 64 && /^[a-z0-9 _-]+$/i.test(name))).toBe(true)
-    expect(source).toContain('from "@vite-hub/schedule/runtime/static"')
+    expect(source).toContain('from "@vite-hub/schedule/internal/runtime/static"')
     expect(source).toContain("unwrapScheduleDefinition")
     expect(source).not.toContain("./registry.mjs")
     expect(source).toContain("run: () => \"ok\"")

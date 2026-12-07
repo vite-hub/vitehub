@@ -44,7 +44,7 @@ export interface ExecuteMatchingStaticSchedulesOptions {
 }
 
 export interface ExecuteCloudflareStaticSchedulesOptions {
-  /** Runs each due Schedule. Pass the recording `executeStaticSchedule()` of `@vite-hub/schedule/runtime`. */
+  /** Runs each due Schedule. Pass the recording `executeStaticSchedule()` of `@vite-hub/schedule/internal/runtime`. */
   run?: ExecuteMatchingStaticSchedulesOptions["run"]
   /** Cron per Schedule name that the host registered in place of the Definition's cron. */
   cronOverrides?: Readonly<Record<string, string>>

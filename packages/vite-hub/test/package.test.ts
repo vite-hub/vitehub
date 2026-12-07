@@ -176,7 +176,7 @@ const generatedRuntimeOwnerExports = new Set([
   "@vite-hub/sandbox/task/runtime/empty-registry",
   "@vite-hub/sandbox/task/runtime/provider-loader",
   "@vite-hub/sandbox/task/runtime/state",
-  "@vite-hub/schedule/runtime/static",
+  "@vite-hub/schedule/internal/runtime/static",
   "@vite-hub/workflow/runtime/openworkflow",
   "@vite-hub/workflow/runtime/state",
 ]);

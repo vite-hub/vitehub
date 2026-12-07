@@ -13,17 +13,11 @@ icon: i-lucide-code-2
 | `defineSchedule` from `vite-hub/schedule` | Declare a Static Schedule Definition, or a Definition without `cron` that code starts. |
 | `useSchedule(name)` from `vite-hub/schedule` | The handle of one Schedule: `run()` it now, `start()` it once or on a cron, `get()`, `list()` or `cancel()` what you started, and read its `capabilities`. |
 | `@vite-hub/schedule/capabilities` | The capabilities of each Schedule driver, the same data as `vitehub inspect capabilities schedule`. |
-| `executeSchedule`, `executeStaticSchedule`, `createScheduleRun` from `vite-hub/schedule/runtime` | Execute one occurrence from provider hooks or custom runtime wiring. |
-| `createMemoryScheduleRunStore`, `createKVScheduleRunStore` from `vite-hub/schedule/runtime` | Configure Schedule Run storage. |
-| `setScheduleRunStore` from `vite-hub/schedule/runtime` | Wire custom runtime state. |
-| `installProcessScheduleRuntime` from `vite-hub/schedule/runtime/process` | Run Static Schedule Definitions on their cron inside a long-running process. |
-| `createScheduleKVStorage` from `vite-hub/schedule/runtime` | Adapt a ViteHub KV store to Schedule storage. |
-| `installStartedSchedules`, `runStartedSchedules`, `createKVStartedScheduleStore`, `createMemoryStartedScheduleStore` from `vite-hub/schedule/runtime` | Wire the store and the tick of started Schedules yourself. The generated Nitro plugin does it for you. |
 | `discoverScheduleDefinitions`, `discoverStartableScheduleDefinitions` from `@vite-hub/schedule/vite` | Discover Schedule Definitions in a build integration. |
 | `hubSchedule`, `createScheduleNitroConfig` from `@vite-hub/schedule/vite` | The plugin that `vitehub({ schedule })` adds, for `vitehub()` and library authors. It registers discovery and generated provider output. |
 | `installOsSchedule`, `osScheduleStatus`, `uninstallOsSchedule` from `@vite-hub/schedule/os` | [Run a Schedule from an OS timer](/docs/schedule/os-timers) on Linux, macOS, or Windows. |
 
-`vite-hub/schedule` exports the Definition, Run, and Store types. Framework apps import runtime helpers from `vite-hub/schedule/runtime`. The main entry does not load file discovery or its build dependencies.
+`vite-hub/schedule` exports the Definition, Run, and Store types. The main entry does not load file discovery or its build dependencies.
 
 ## Start a Schedule from code
 
@@ -145,43 +139,6 @@ Pass `scheduledAt` to run the Definition as if its cron fired at that time: `use
 - `SCHEDULE_RUNTIME_INSTALL_FAILED` when the first Process Runtime install failed.
 - `SCHEDULE_INVALID_SCHEDULED_AT` when `scheduledAt` is not a valid date-time.
 - `SCHEDULE_RUN_STORE_FAILED` when the store of Schedule Runs fails. `error.cause` has the store error. Before retrying, confirm that `run` did not already finish or that it is safe to repeat.
-
-## Run Static Schedules in a custom Node process
-
-The generated Process Runtime calls `installProcessScheduleRuntime()`. Call it yourself on a long-running host without generated Nitro code:
-
-```ts [server/schedule-runtime.ts]
-import registry from '#vitehub/schedule/registry'
-import { createSqlLeaseStore } from 'vite-hub/runtime'
-import { createKVScheduleRunStore } from 'vite-hub/schedule/runtime'
-import { scheduleKVStorage } from 'vite-hub/schedule/runtime/kv'
-import { installProcessScheduleRuntime } from 'vite-hub/schedule/runtime/process'
-import postgres from 'postgres'
-
-const sql = postgres(process.env.DATABASE_URL!)
-const controller = await installProcessScheduleRuntime({
-  leases: createSqlLeaseStore({ dialect: 'postgresql', query: (text, params) => sql.unsafe(text, params) }),
-  onError: error => console.error(error),
-  registry,
-  scheduleRunStore: createKVScheduleRunStore({ kvStore: scheduleKVStorage }),
-})
-
-process.once('SIGTERM', () => void controller.close())
-```
-
-| Option | Type | Default | Description |
-| --- | --- | --- | --- |
-| `registry` | `ScheduleDefinitionRegistry` | Required | Static Schedule Definitions that this process runs. |
-| `scheduleRunStore` | `ScheduleRunStore` | Required | Stores Schedule Runs. Catch-up after a restart reads the newest cron-triggered run of each Schedule from it. |
-| `onError` | `(error: unknown) => void` | None | Receives `run`, store, and `waitUntil` failures. |
-| `intervalMs` | `number` | `60_000` | Milliseconds between two checks, from 1 to 60000. |
-| `concurrency` | `number` | `1` | Maximum number of runs at the same time. |
-| `catchUpMs` | `number` | One hour | How far back the runtime runs minutes that no process checked. `0` disables catch-up. |
-| `leases` | `LeaseStore` | `createMemoryLeaseStore()` | Where processes claim each occurrence, so one process runs it. Give every process the same shared store. The memory store works for one process only. |
-| `prefix` | `string` | `vitehub:schedule` | Namespace for occurrence leases. Use the same prefix as the app's Schedule stores, and a different prefix for each app that shares a Database. |
-| `leaseTtlMs` | `number` | `60_000` | Milliseconds that a process holds an occurrence after it stops renewing it, for example after a crash. Then another process runs it, unless a process finished it. |
-
-Call `controller.close()` on shutdown. It waits for active runs and their `waitUntil` work, then stops the timer.
 
 ## See Schedule runs in logs
 

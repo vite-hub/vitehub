@@ -83,7 +83,7 @@ it.each(["default-expression", "default-binding", "default-reexport", "named-cha
     const cronEntry = join(root, "deno-cron-input.mjs")
     await writeFile(cronEntry, [
       `import daily from ${JSON.stringify(retained.resolve(join(root, "server", "schedules", "daily.ts")))}`,
-      "import { executeStaticSchedule } from '@vite-hub/schedule/runtime/static'",
+      "import { executeStaticSchedule } from '@vite-hub/schedule/internal/runtime/static'",
       "Deno.cron('daily', '0 9 * * *', async () => { await executeStaticSchedule({ cron: '0 9 * * *', definition: daily, name: 'daily', scheduledAt: new Date() }) })",
     ].join("\n"))
     const cronOutput = join(root, "dist", "deno-cron.mjs")

@@ -101,7 +101,7 @@ describe("public package export contracts", () => {
       ["@vite-hub/database/nuxt", "vite"],
       ["@vite-hub/database/vite", "vite"],
       ["@vite-hub/mcp/eval", "@ai-sdk/mcp"],
-      ["@vite-hub/schedule/runtime/kv", "@vite-hub/kv"],
+      ["@vite-hub/schedule/internal/runtime/kv", "@vite-hub/kv"],
       ["@vite-hub/schedule/vite", "vite"],
       ["@vite-hub/source/client", "vue"],
       ["@vite-hub/source/mcp", "@modelcontextprotocol/sdk"],
@@ -164,7 +164,7 @@ describe("public package export contracts", () => {
   })
 
   it("keeps Schedule KV adapter declarations independent from its runtime peer", () => {
-    const adapter = publicPackageExportContracts.find(contract => contract.specifier === "@vite-hub/schedule/runtime/kv")
+    const adapter = publicPackageExportContracts.find(contract => contract.specifier === "@vite-hub/schedule/internal/runtime/kv")
     expect(adapter?.optionalDeclarationPeers).toEqual([])
     expect(adapter?.optionalRuntimePeers).toEqual(["@vite-hub/kv"])
   })

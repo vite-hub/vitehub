@@ -18,7 +18,7 @@ This CLI syncs photos every hour. `photo-sync install` installs the timer. The t
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { defineSchedule } from '@vite-hub/schedule'
-import { executeStaticSchedule } from '@vite-hub/schedule/runtime'
+import { executeStaticSchedule } from '@vite-hub/schedule/internal/runtime'
 import { installOsSchedule } from '@vite-hub/schedule/os'
 
 const photoSync = defineSchedule({
