@@ -79,13 +79,13 @@ export function defineKVConformance(host: KVConformanceHost): void {
       expect(await kv.getMany(["many:b", "many:missing", "many:a"])).toEqual([undefined, [{ b: true }, null, "one"]])
     })
 
-    it("lists a prefix page by page until the cursor ends, with no key twice", async () => {
+    it("lists a prefix page by page until the cursor ends, with no key twice, also when a page is empty", async () => {
       const keys = Array.from({ length: 7 }, (_, index) => `page:${index}`)
       await kv.setMany(keys.map(key => ({ key, value: key })))
       await kv.set("other:0", "x")
       const seen: string[] = []
       let cursor: string | undefined
-      for (let page = 0; page < 20; page++) {
+      for (let page = 0; page < 10_000; page++) {
         const [error, result] = await kv.list({ cursor, limit: 3, prefix: "page:" })
         expect(error).toBeUndefined()
         expect(result?.keys.length).toBeLessThanOrEqual(3)
