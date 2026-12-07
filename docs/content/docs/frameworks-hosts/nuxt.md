@@ -78,7 +78,7 @@ pnpm nuxt build
 
 The module follows Nuxt's server auto-imports. When Nuxt auto-imports the
 Nitro and H3 helpers, the module also auto-imports the ViteHub helpers of each
-feature that you turn on, such as `kv`, `db`, `sendQueue`, and
+feature that you turn on, such as `kv`, `db`, `useQueue`, and
 `requireRateLimit`, and `nuxt typecheck` knows their types.
 
 - **Nuxt 4.7:** server auto-imports are on by default. Nuxt 4.7 sets

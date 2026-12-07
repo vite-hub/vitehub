@@ -6,7 +6,7 @@ import { blob } from "@vite-hub/blob"
 import { useDatabase } from "@vite-hub/database"
 import { getCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
 import { kv } from "@vite-hub/kv"
-import { deferQueue, sendQueue } from "@vite-hub/queue"
+import { useQueue } from "@vite-hub/queue"
 import { requireRateLimit } from "@vite-hub/rate-limit"
 import { runSandboxTask } from "@vite-hub/sandbox/task"
 import { useWorkspace } from "@vite-hub/workspace"
@@ -224,7 +224,7 @@ app.post("/api/queues/welcome", async (event) => {
   const marker = resolveMarker(body, event)
   const callbackUrl = marker ? resolveTrustedMarkerCallbackUrl(getRequestURL(event), body?.callbackUrl) : undefined
 
-  const [error, result] = await sendQueue(queueName, {
+  const [error, result] = await useQueue(queueName).send({
     email: body?.email || "ava@example.com",
     callbackUrl,
     marker,
@@ -243,7 +243,7 @@ app.post("/api/queues/welcome-defer", async (event) => {
     marker,
   }
 
-  deferQueue(queueName, payload)
+  useQueue(queueName).defer(payload)
 
   return { ok: true }
 })

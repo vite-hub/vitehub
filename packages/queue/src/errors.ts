@@ -1,42 +1,54 @@
 import type { Result, ResultError } from "@vite-hub/runtime"
 import type { InferDiagnosticCodes } from "nostics"
 
+import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
+import type { OperationUnsupportedData } from "@vite-hub/runtime/capabilities"
+
+import { queueOptionCapabilities, queueUnsupportedEnqueueOptions } from "./internal/capabilities.ts"
+import type { QueueCapabilities } from "./internal/capabilities.ts"
 import type { QueueDriver, QueueEnqueueOptions } from "./types.ts"
 import { queueErrorDiagnostics, type QueueProviderOperation } from "./error-diagnostics.ts"
 
 export type { QueueProviderOperation }
 
-export const cloudflareUnsupportedEnqueueOptions = ["region", "retention", "transaction"] as const
-export const netlifyUnsupportedEnqueueOptions = ["contentType", "idempotencyKey", "region", "retention", "transaction"] as const
-export const localUnsupportedEnqueueOptions = ["contentType", "region", "retention", "transaction"] as const
-export const postgresUnsupportedEnqueueOptions = ["contentType", "region", "retention"] as const
-export const vercelUnsupportedEnqueueOptions = ["contentType", "transaction"] as const
-
-const unsupportedEnqueueOptions = {
-  cloudflare: cloudflareUnsupportedEnqueueOptions,
-  local: localUnsupportedEnqueueOptions,
-  netlify: netlifyUnsupportedEnqueueOptions,
-  postgres: postgresUnsupportedEnqueueOptions,
-  vercel: vercelUnsupportedEnqueueOptions,
-} as const
-
 const removedEnqueueOptions = ["delaySeconds", "id", "retentionSeconds"] as const
 
-export function queueRemovedOptionsError(provider: QueueDriver, options?: object, items: readonly object[] = []): ResultError<"QUEUE_UNSUPPORTED_OPTION"> | undefined {
-  const removed = removedEnqueueOptions.filter(name => (options && Object.hasOwn(options, name)) || items.some(item => Object.hasOwn(item, name)))
+export function queueRemovedOptionsError(provider: QueueDriver, options?: object): ResultError<"QUEUE_UNSUPPORTED_OPTION"> | undefined {
+  if (!options) return
+  const removed = removedEnqueueOptions.filter(name => Object.hasOwn(options, name))
   if (removed.length) return queueErrorDiagnostics.QUEUE_UNSUPPORTED_OPTION({ options: formatQueueOptionNames(removed), provider })
 }
 
-type BatchOptions = { idempotencyKey?: unknown, transaction?: unknown }
+/** The error of an operation or option that the Queue driver cannot run, with the reason from its capabilities. */
+export function unsupportedQueueOperation(capabilities: QueueCapabilities, operation: keyof QueueCapabilities, reason?: string): ResultError<"QUEUE_OPERATION_UNSUPPORTED", OperationUnsupportedData> {
+  return unsupportedOperation("QUEUE", capabilities, operation, reason)
+}
 
-export function queueBatchOptionsError(provider: QueueDriver, options: BatchOptions | undefined, items: readonly BatchOptions[]): ResultError<"QUEUE_UNSUPPORTED_OPTION"> | undefined {
-  const removed = queueRemovedOptionsError(provider, options, items)
+type BatchOptions = { idempotencyKey?: unknown, region?: unknown, transaction?: unknown }
+
+export function queueBatchEntryOptionsError(provider: QueueDriver, capabilities: QueueCapabilities, options: BatchOptions | undefined, scope: "call" | "item"): ResultError<"QUEUE_OPERATION_UNSUPPORTED" | "QUEUE_UNSUPPORTED_OPTION"> | undefined {
+  const removed = queueRemovedOptionsError(provider, options)
   if (removed) return removed
-  if (options?.transaction !== undefined || items.some(item => item.transaction !== undefined)) {
-    return queueErrorDiagnostics.QUEUE_UNSUPPORTED_OPTION({ options: "`transaction`", provider })
+  if (options?.transaction !== undefined) {
+    return unsupportedQueueOperation(capabilities, "transaction", "`sendBatch()` takes no transaction. Call `send()` for each job inside the transaction.")
   }
-  if (provider === "cloudflare" && (options?.idempotencyKey !== undefined || items.some(item => item.idempotencyKey !== undefined))) {
-    return queueErrorDiagnostics.QUEUE_UNSUPPORTED_OPTION({ options: "`idempotencyKey`", provider })
+  if (options?.idempotencyKey !== undefined && provider === "cloudflare") {
+    return unsupportedQueueOperation(capabilities, "idempotency", "`sendBatch()` takes no idempotency key on Cloudflare. Call `send()` for each job that needs one.")
+  }
+  if (options?.idempotencyKey !== undefined && scope === "call") {
+    return unsupportedQueueOperation(capabilities, "idempotency", "`sendBatch()` takes idempotency keys on individual jobs, not on the call.")
+  }
+  if (options?.region !== undefined) {
+    return unsupportedQueueOperation(capabilities, "region", capabilities.region ? "`sendBatch()` uses the configured region. Call `send()` to set a region for a job." : undefined)
+  }
+}
+
+export function queueBatchOptionsError(provider: QueueDriver, capabilities: QueueCapabilities, options: BatchOptions | undefined, items: readonly BatchOptions[]): ResultError<"QUEUE_OPERATION_UNSUPPORTED" | "QUEUE_UNSUPPORTED_OPTION"> | undefined {
+  const error = queueBatchEntryOptionsError(provider, capabilities, options, "call")
+  if (error) return error
+  for (const item of items) {
+    const itemError = queueBatchEntryOptionsError(provider, capabilities, item, "item")
+    if (itemError) return itemError
   }
 }
 
@@ -47,11 +59,11 @@ export function queueIdempotencyPrerequisiteError(options: QueueEnqueueOptions, 
 }
 
 /** Shared pre-dispatch option validation for provider clients and the test backend. */
-export function queueUnsupportedOptionsError(options: QueueEnqueueOptions, provider: QueueDriver, names: readonly (keyof QueueEnqueueOptions)[] = unsupportedEnqueueOptions[provider]): ResultError<"QUEUE_UNSUPPORTED_OPTION"> | undefined {
-  const unsupported = [...removedEnqueueOptions.filter(option => Object.hasOwn(options, option)), ...names.filter(option => options[option] !== undefined)]
-  return unsupported.length
-    ? queueErrorDiagnostics.QUEUE_UNSUPPORTED_OPTION({ options: formatQueueOptionNames(unsupported), provider })
-    : undefined
+export function queueUnsupportedOptionsError(options: QueueEnqueueOptions, provider: QueueDriver, capabilities: QueueCapabilities): ResultError<"QUEUE_OPERATION_UNSUPPORTED" | "QUEUE_UNSUPPORTED_OPTION"> | undefined {
+  const removed = queueRemovedOptionsError(provider, options)
+  if (removed) return removed
+  const option = queueUnsupportedEnqueueOptions(capabilities).find(name => options[name] !== undefined)
+  if (option) return unsupportedQueueOperation(capabilities, queueOptionCapabilities[option])
 }
 
 type QueueCatalogCode = InferDiagnosticCodes<typeof queueErrorDiagnostics>

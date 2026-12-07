@@ -20,10 +20,10 @@ export default defineEventHandler(async (event) => {
   }
 
   if (!runInBackground(event, async () => {
-    const [error] = await sendQueue(queueName, payload)
+    const [error] = await useQueue(queueName).send(payload)
     if (error) throw error
   })) {
-    deferQueue(queueName, payload)
+    useQueue(queueName).defer(payload)
   }
 
   return { ok: true }

@@ -174,7 +174,7 @@ it("derives Cloudflare provider output from the Workers Builds target", async ()
     await writeFile(join(root, "index.html"), "<!doctype html><title>ViteHub</title>\n", "utf8")
     await writeFile(join(root, "server/queues/image-optimization.ts"), [
       'import { defineQueue } from "vite-hub/queue"',
-      'export default defineQueue<string>({ handler: async () => undefined })',
+      'export default defineQueue<string>({ run: async () => undefined })',
       '',
     ].join("\n"), "utf8")
     await writeFile(join(root, "server/api/upload.get.ts"), [
@@ -187,8 +187,8 @@ it("derives Cloudflare provider output from the Workers Builds target", async ()
     ].join("\n"), "utf8")
     await writeFile(join(root, "server/api/queue.get.ts"), [
       "export default defineEventHandler(async () => {",
-      '  const { deferQueue } = await import("vite-hub/queue")',
-      '  deferQueue("image-optimization", "queued")',
+      '  const { useQueue } = await import("vite-hub/queue")',
+      '  useQueue("image-optimization").defer("queued")',
       '  return "queued"',
       "})",
       "",
