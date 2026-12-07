@@ -5,6 +5,8 @@ import { useDatabase } from "vite-hub/database"
 
 import { githubInvitationEmail, isGitHubInvitationEmail, isPasskeyEmail } from "../../src/accounts.ts"
 import { invitationLogin } from "../../src/invitation-privacy.ts"
+import { consoleMemberApps, isPlainMember, memberAppsFor, setMemberApps } from "../../src/member-apps.ts"
+import { listConsoleProjects } from "../../src/projects.ts"
 import { ConsoleOperationProblem } from "./context.ts"
 
 import type { ConsoleInvitation, ConsoleMemberEntry, ConsoleMyInvitation } from "@vite-hub/internal/console-operations"
@@ -47,14 +49,20 @@ function writer(caller: ConsoleMember, identity: ConsoleOperationIdentity, what:
   return manager(caller, what)
 }
 
-function memberEntry(row: { id: string, userId: string, role: string, createdAt: Date, name: string, email: string }): ConsoleMemberEntry {
-  return { createdAt: row.createdAt.toISOString(), email: isPasskeyEmail(row.email) ? null : row.email, id: row.id, name: row.name, role: row.role, userId: row.userId }
+function memberEntry(row: { id: string, userId: string, role: string, createdAt: Date, name: string, email: string, projectIds: string[] | null }): ConsoleMemberEntry {
+  const projectIds = memberAppsFor(rolesOf(row.role), row.projectIds)
+  return { createdAt: row.createdAt.toISOString(), email: isPasskeyEmail(row.email) ? null : row.email, id: row.id, name: row.name, projectIds, role: row.role, userId: row.userId }
 }
 
-const memberColumns = { createdAt: member.createdAt, email: user.email, id: member.id, name: user.name, role: member.role, userId: member.userId }
+const memberColumns = { createdAt: member.createdAt, email: user.email, id: member.id, name: user.name, projectIds: consoleMemberApps.projectIds, role: member.role, userId: member.userId }
+
+function memberRows() {
+  return db().select(memberColumns).from(member).innerJoin(user, eq(user.id, member.userId))
+    .leftJoin(consoleMemberApps, eq(consoleMemberApps.memberId, member.id))
+}
 
 async function findMember(teamId: string, id: string): Promise<ConsoleMemberEntry> {
-  const [row] = await db().select(memberColumns).from(member).innerJoin(user, eq(user.id, member.userId))
+  const [row] = await memberRows()
     .where(and(eq(member.organizationId, teamId), eq(member.id, id))).limit(1)
   if (!row) throw problem(404, "CONSOLE_MEMBER_NOT_FOUND", "The team has no member with this id.", "Use an id from list_members.")
   return memberEntry(row)
@@ -139,21 +147,33 @@ async function invitationEmail(input: { email?: string | undefined, github?: str
 export const membersHandlers: ConsoleOperationGroup<"invitations" | "members"> = {
   "members.list": async (_input, { member: callerOf }) => {
     const { team, teamId } = await callerOf()
-    const rows = await db().select(memberColumns).from(member).innerJoin(user, eq(user.id, member.userId))
+    const rows = await memberRows()
       .where(eq(member.organizationId, teamId)).orderBy(member.createdAt, member.id)
     return { members: rows.map(memberEntry), team }
   },
-  "members.update": async ({ id, role }, { identity, member: callerOf }) => {
+  "members.update": async ({ id, projectIds, role }, { identity, member: callerOf }) => {
+    if (role === undefined && projectIds === undefined) throw problem(400, "CONSOLE_REQUEST_INVALID", "Pass role, projectIds, or both.")
     const caller = await callerOf()
-    const { owner } = writer(caller, identity, "change roles")
+    const { owner } = writer(caller, identity, "change roles or apps")
     const target = await findMember(caller.teamId, id)
+    const newRole = role ?? target.role
     requireOwnerFor(target.role, owner, "change an owner")
-    requireOwnerFor(role, owner, "make an owner")
-    if (rolesOf(target.role).includes("owner") && role !== "owner" && await ownerCount(caller.teamId) <= 1) {
+    requireOwnerFor(newRole, owner, "make an owner")
+    if (projectIds && !isPlainMember(rolesOf(newRole))) {
+      throw problem(400, "CONSOLE_MEMBER_APPS_ROLE_INVALID", "Only a member with the role member can be limited to some apps. Owners and admins reach every app.", "Pass role member with projectIds, or omit projectIds.")
+    }
+    if (rolesOf(target.role).includes("owner") && !rolesOf(newRole).includes("owner") && await ownerCount(caller.teamId) <= 1) {
       throw problem(400, "CONSOLE_TEAM_OWNER_REQUIRED", "A team keeps one owner, so its last owner cannot change role.", "Make another member an owner first.")
     }
-    await db().update(member).set({ role }).where(and(eq(member.organizationId, caller.teamId), eq(member.id, id)))
-    return { member: { ...target, role } }
+    if (projectIds?.length) {
+      const known = new Set((await listConsoleProjects(db(), caller.teamId)).map(project => project.id))
+      const unknown = projectIds.filter(projectId => !known.has(projectId))
+      if (unknown.length) throw problem(400, "CONSOLE_API_KEY_PROJECT_UNKNOWN", `The team has no project ${unknown.join(", ")}.`, "Use ids from list_apps.")
+    }
+    if (projectIds !== undefined) await setMemberApps(db(), id, projectIds)
+    if (role !== undefined) await db().update(member).set({ role }).where(and(eq(member.organizationId, caller.teamId), eq(member.id, id)))
+    if (!isPlainMember(rolesOf(newRole))) await setMemberApps(db(), id, null)
+    return { member: await findMember(caller.teamId, id) }
   },
   "members.remove": async ({ id }, { identity, member: callerOf }) => {
     const caller = await callerOf()
@@ -243,7 +263,7 @@ export const membersHandlers: ConsoleOperationGroup<"invitations" | "members"> =
     const [self] = await db().select({ email: user.email, name: user.name }).from(user).where(eq(user.id, userId)).limit(1)
     return {
       invitation: { ...invitationEntry(found.invitation, origin), status: "accepted" },
-      member: memberEntry({ ...joined, email: self?.email ?? email, name: self?.name ?? "" }),
+      member: memberEntry({ ...joined, email: self?.email ?? email, name: self?.name ?? "", projectIds: null }),
       team: found.team,
     }
   },

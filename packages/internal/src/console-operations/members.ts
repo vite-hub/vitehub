@@ -11,6 +11,8 @@ export interface ConsoleMemberEntry {
   /** `null` for an account that signed up with a passkey and has no email address. */
   email: string | null
   role: string
+  /** The apps of the team that the member may reach, or `null` for every app. Only a member with the role `member` can have a list. */
+  projectIds: string[] | null
   createdAt: string
 }
 
@@ -38,7 +40,7 @@ const teamRole = v.picklist(["owner", "admin", "member"])
 export const membersList = defineConsoleOperation<{ members: ConsoleMemberEntry[], team: { id: string, name: string, role: string } }>()({
   name: "members.list",
   kind: "read",
-  description: "List the members of a team, each with the member id that update_member and remove_member take, the name, the email, and the role (owner, admin, or member). Any member of the team may list. Pass team (see list_teams) to choose the team.",
+  description: "List the members of a team, each with the member id that update_member and remove_member take, the name, the email, the role (owner, admin, or member), and projectIds: the apps that the member may reach, or null for every app. Any member of the team may list. Pass team (see list_teams) to choose the team.",
   input: v.object({ team: teamInput }),
   mcp: { name: "list_members", title: "List members", idempotent: true },
   cli: { namespace: "members", command: "list" },
@@ -47,14 +49,15 @@ export const membersList = defineConsoleOperation<{ members: ConsoleMemberEntry[
 export const membersUpdate = defineConsoleOperation<{ member: ConsoleMemberEntry }>()({
   name: "members.update",
   kind: "write",
-  description: "Change the role of a member of a team. Only owners and admins may change roles. Only an owner can make a member an owner, or change an owner. A team always keeps one owner, so the last owner cannot be demoted.",
+  description: "Change the role of a member of a team, or the apps that the member may reach. Pass role, projectIds, or both. Only owners and admins may do it. Only an owner can make a member an owner, or change an owner. A team always keeps one owner, so the last owner cannot be demoted. projectIds limits a member with the role member to those apps of the team (see list_apps); an empty list gives no app, and null gives every app again. A new app is not in the list until you add it. Owners and admins always reach every app, so a new role of admin or owner removes the list.",
   input: v.object({
     team: teamInput,
     id: memberId,
-    role: v.pipe(teamRole, v.description("The new role: owner, admin, or member")),
+    role: v.optional(v.pipe(teamRole, v.description("The new role: owner, admin, or member"))),
+    projectIds: v.optional(v.nullable(v.pipe(v.array(v.string()), v.description("The ids of the apps of the team that the member may reach. An empty list gives no app, null gives every app. Only for the role member.")))),
   }),
   oauthScope: "teams:write",
-  mcp: { name: "update_member", title: "Change a member's role", idempotent: true },
+  mcp: { name: "update_member", title: "Change a member's role or apps", idempotent: true },
   cli: { namespace: "members", command: "update", positional: ["id"] },
 })
 

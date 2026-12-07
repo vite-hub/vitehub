@@ -77,7 +77,7 @@ export async function openProviderSandbox<Context>(options: {
   signal?: AbortSignal
 }): Promise<ProviderSandboxSession> {
   // SAFETY: The split specifier keeps @vite-hub/sandbox optional for bundlers. It resolves to the @vite-hub/sandbox module.
-  const { resolveSandbox } = await import("@vite-hub/" + "sandbox") as typeof import("@vite-hub/sandbox")
+  const { useSandbox } = await import("@vite-hub/" + "sandbox") as typeof import("@vite-hub/sandbox")
   const declared = options.definition.home?.files || {}
   const generated: Record<string, SandboxFile<Context>> = {}
   for (const [path, contents] of Object.entries(options.files)) {
@@ -92,26 +92,33 @@ export async function openProviderSandbox<Context>(options: {
     if (typeof resolved === "string") environment[name] = resolved
     return resolved
   }]))
-  const sandbox = await resolveSandbox({
-    ...options.definition,
+  const { runtime, ...definition } = options.definition
+  const sandbox = useSandbox(undefined, {
+    ...definition,
+    context: options.context,
+    driver: runtime,
     env,
-    home: { ...options.definition.home, files: { ...declared, ...generated } },
-  }, options.context, { requires: [options.command] })
-  const session = await sandbox.open({ signal: options.signal })
+    home: { ...definition.home, files: { ...declared, ...generated } },
+    requires: [...definition.requires ?? [], options.command],
+  })
+  const [planError, plan] = await sandbox.plan()
+  if (planError) throw planError
+  const [openError, session] = await sandbox.open({ signal: options.signal })
+  if (openError) throw openError
   try {
     const spawn = session.spawn
     if (!spawn) {
-      throw agentDiagnostics.AGENT_R0951({ message: `[vitehub] Agent Sandbox runtime ${sandbox.plan.runtime} cannot start long-running processes. Use a Sandbox runtime with process support, such as trusted-host, crabbox, or container.` })
+      throw agentDiagnostics.AGENT_R0951({ message: `[vitehub] Agent Sandbox runtime ${plan.runtime} cannot start long-running processes. Use a Sandbox runtime with process support, such as trusted-host, crabbox, or container.` })
     }
     const home = await session.exec("sh", ["-c", "printf %s \"$HOME\""], { signal: options.signal })
     if (!home.ok || !home.stdout.startsWith("/")) {
       throw agentDiagnostics.AGENT_R0952({ message: "[vitehub] Agent Sandbox did not report an absolute HOME path." })
     }
     const omitDiagnosticOutput = Object.keys(declared).length > 0 || Object.keys(options.definition.home?.state ?? {}).length > 0
-    return { localWorkspace: sandbox.plan.runtime === "trusted-host", environment, omitDiagnosticOutput, home: home.stdout, session, spawn: spawn.bind(session), workspace: sandbox.plan.workspace }
+    return { localWorkspace: plan.runtime === "trusted-host", environment, omitDiagnosticOutput, home: home.stdout, session, spawn: spawn.bind(session), workspace: plan.workspace }
   }
   catch (error) {
-    await session.close().catch(() => undefined)
+    await sandbox.close().catch(() => undefined)
     throw error
   }
 }

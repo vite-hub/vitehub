@@ -4,6 +4,7 @@ import { and, asc, eq, ne, sql } from "drizzle-orm"
 import { alias } from "drizzle-orm/sqlite-core"
 import { authSqliteSchema } from "vite-hub/auth/schema"
 
+import { consoleMemberApps, memberAppsFor } from "./member-apps.ts"
 import { listConsoleProjects } from "./projects.ts"
 
 import type { GenericEndpointContext } from "better-auth"
@@ -50,7 +51,7 @@ export interface ConsoleAccountAnswer {
   teamId?: string
   /** The roles of the person in that team, such as `owner`. */
   roles: string[]
-  /** The linked projects of that team. */
+  /** The linked projects of that team that the person may reach. */
   projects: ConsoleProject[]
 }
 
@@ -75,22 +76,25 @@ export async function readConsoleAccount(
     ))
     .limit(1)
   const [memberships, projects] = await Promise.all([
-    db.select({ id: organization.id, name: organization.name, slug: organization.slug, role: member.role, owner: sql<string | null>`(${ownerName})` })
+    db.select({ id: organization.id, name: organization.name, slug: organization.slug, role: member.role, owner: sql<string | null>`(${ownerName})`, projectIds: consoleMemberApps.projectIds })
       .from(member)
       .innerJoin(organization, eq(organization.id, member.organizationId))
+      .leftJoin(consoleMemberApps, eq(consoleMemberApps.memberId, member.id))
       .where(eq(member.userId, user.id))
       .orderBy(asc(member.createdAt), asc(organization.id)),
     sessionTeam ? listConsoleProjects(db, sessionTeam) : [],
   ])
   const active = memberships.find(team => team.id === sessionTeam)
+  const roles = active ? active.role.split(",").map(role => role.trim()).filter(Boolean) : []
+  const reached = active ? memberAppsFor(roles, active.projectIds) : null
   const email = String(user.email ?? "")
   return {
     user: { id: user.id, name: String(user.name ?? ""), email, image: typeof user.image === "string" ? user.image : null },
     hasEmail: !isPasskeyEmail(email),
     teams: memberships.map(({ id, name, slug, owner }) => ({ id, name, slug, ...(owner !== null ? { owner } : {}) })),
     ...(active ? { teamId: active.id } : {}),
-    roles: active ? active.role.split(",").map(role => role.trim()).filter(Boolean) : [],
-    projects: active ? projects : [],
+    roles,
+    projects: active ? projects.filter(project => !reached || reached.includes(project.id)) : [],
   }
 }
 

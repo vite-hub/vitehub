@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { createFakeGitHub, fakeSha } from "../../workspace/test/fake-github.ts"
 import { prepareSourceGeneration } from "../../source/src/vite.ts"
-import { contentPreviewCookieName, contentRefTokenParameter, defineContent, defineContentPreset, registerContentKV } from "../src/index.ts"
+import { contentPreviewCookieName, contentRefTokenParameter, defineContent, registerContentKV } from "../src/index.ts"
 
 import type { FakeGitHub } from "../../workspace/test/fake-github.ts"
 import type { ContentSourceAccess } from "../src/index.ts"
@@ -51,8 +51,7 @@ afterEach(async () => {
 })
 
 function server() {
-  const drafts = defineContentPreset({ name: "drafts", options: {}, configure: () => ({ privateBranches: [draftBranch] }) })
-  const content = defineContent({ access: "public", extends: drafts, sources: { docs: github({ repo: "acme/docs", ref: "main" }) }, logger: false })
+  const content = defineContent({ access: "public", store: { repo: "acme/site", draftBranch }, sources: { docs: github({ repo: "acme/docs", ref: "main" }) }, logger: false })
   cleanup.push(() => content.dispose())
   return content
 }

@@ -60,7 +60,7 @@ function time(value: string | undefined): number | undefined {
 }
 
 function item(connection: ConnectionInspection): ConnectionsConsoleItem {
-  const account = connection.account?.email ?? connection.account?.id
+  const account = connection.account?.email ?? (connection.account?.handle ? `@${connection.account.handle}` : connection.account?.id)
   return {
     id: connection.name,
     ...(account ? { account } : {}),

@@ -104,6 +104,20 @@ describe("apps.move", () => {
     expect(left.every(row => row.project_ids !== "[]" && row.project_ids !== null)).toBe(true)
   })
 
+  it("takes the app out of the member app lists of the old team, and moving it back gives no access again", async () => {
+    const { app, other, rows, run } = await setup()
+    const listOf = async () => (await rows("select project_ids from console_member_apps where member_id = 'm4'"))[0]?.project_ids
+    const bobApps = async () => ((await run("apps.list", {}, "u-bob")) as { apps: { id: string }[] }).apps.map(found => found.id)
+    await run("members.update", { id: "m4", projectIds: [app.id, other.id] })
+    await run("apps.move", { confirm: true, id: app.id, to: "t-new" })
+    expect(await listOf()).toBe(JSON.stringify([other.id]))
+    await run("members.update", { id: "m4", projectIds: [other.id] })
+    await run("apps.move", { confirm: true, id: other.id, to: "t-new" })
+    expect(await listOf()).toBe("[]")
+    await run("apps.move", { confirm: true, id: app.id, team: "t-new", to: "t-old" })
+    expect(await bobApps()).toEqual([])
+  })
+
   it("drops the Console connections of people who are not in the target team", async () => {
     const { app, client, rows, run } = await setup()
     for (const [id, user] of [["c-ada", "u-ada"], ["c-bob", "u-bob"]]) {

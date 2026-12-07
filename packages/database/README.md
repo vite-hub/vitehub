@@ -86,6 +86,8 @@ if (lease) {
 
 `useScheduleStorage()` from `@vite-hub/database` is the storage that Schedule runs use on Cloudflare. It keeps rows in the table `vitehub_schedule_kv` of the default or only Database, which the first call creates. The Schedule package calls it. You do not need to call it.
 
+`useDatabaseRateLimit()` from `@vite-hub/database` counts fixed-window request budgets in the table `vitehub_rate_limit` of the default or only Database, which the first call creates. Every instance shares the counts, including each Cloudflare Worker isolate. It has the shape of `checkRateLimit()`: `const [error, decision] = await useDatabaseRateLimit()(request, "signup", { key: address, limit: 5, window: "1m" })`. Forms uses it when the app has a Database.
+
 ## Vite Integration
 
 Database instances expose Drizzle's `batch()` method on D1, D1 HTTP, and libSQL.
@@ -231,7 +233,8 @@ A package that needs a Database does not add one. It contributes its tables, or 
 
 - It has no tables of its own, keeps migrations in `server/databases/default/migrations/`, and uses the `dialect` of the contributions for it (SQLite when none sets one). Two different dialects fail with `DATABASE_INVALID_CONTRIBUTION_TARGET`.
 - `vitehub inspect definitions --kind database` shows `Definition: Implicit` with the plugins that need it, and each contribution with its `reason`.
-- When the app adds `server/databases/default.ts`, the tables move to it and keep the same migrations directory.
+- `database: { dialect: "postgresql" }` makes it a Postgres Database without a Definition file, such as for an app with an empty schema and hand-written SQL migrations. The same option takes `driver` (`postgres-js`, `drizzle-postgres`, `node-postgres`, or `pglite`), `migrationsSchema`, `connection` (`url`, `max`, `replicas`), and `cloudflare` (`hyperdriveId`, `binding`). ViteHub writes a Definition with these values to `.vitehub/`, so the CLI, inspection, and provisioning read it like a Definition file. A `driver` other than a Postgres driver with `dialect: "postgresql"` fails with `DATABASE_INVALID_DRIVER`.
+- When the app adds `server/databases/default.ts`, the tables move to it and keep the same migrations directory. The Definition replaces the Postgres `database` options.
 - Several Database Definitions without one named `default` are ambiguous for a contribution without `database`, and fail with `DATABASE_INVALID_CONTRIBUTION_TARGET` with the names to choose from.
 
 The CMS preset, Comments, Connections, and Auth's `authDatabase()` use this rule.
@@ -354,7 +357,7 @@ export default defineNuxtConfig({
 })
 ```
 
-`driver` takes only `"cloudflare"`; any other value, such as the former `"d1"`, fails with `DATABASE_UNKNOWN_DRIVER`. Run `vitehub provision run --host cloudflare` once to create or resolve the database and write its non-secret id to `.vitehub/provision.json`. `vite-hub/nuxt` reads that state, configures Nuxt Content, merges the D1 binding into `nitro.cloudflare.wrangler.d1_databases`, and stages discovered migrations. Without `databaseId` or provision state, the build writes the binding with `database_name` only, and `vitehub deploy` provisions the database before it builds. A matching binding with a `database_name` that is already in Nitro Wrangler config is kept.
+`driver` takes only `"cloudflare"` unless `dialect` is `"postgresql"`; any other value, such as the former `"d1"`, fails with `DATABASE_UNKNOWN_DRIVER`. Run `vitehub provision run --host cloudflare` once to create or resolve the database and write its non-secret id to `.vitehub/provision.json`. `vite-hub/nuxt` reads that state, configures Nuxt Content, merges the D1 binding into `nitro.cloudflare.wrangler.d1_databases`, and stages discovered migrations. Without `databaseId` or provision state, the build writes the binding with `database_name` only, and `vitehub deploy` provisions the database before it builds. A matching binding with a `database_name` that is already in Nitro Wrangler config is kept.
 
 A Definition that owns a different D1 resource must use a binding that differs from the Nuxt host's `vitehub.database.binding`. Nuxt rejects native bindings that would point Content and the Definition at different resources through the same binding. One Definition with statically fixed database ID and name values that match the host can share that binding. Generated binding names must remain distinct between Definitions. Env declarations require a distinct binding, including declarations with a provisioned default.
 

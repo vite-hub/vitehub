@@ -16,8 +16,12 @@ type WorkflowProviderOperation =
   | "import"
   | "list-runs"
   | "list-steps"
+  | "pause"
+  | "restart"
+  | "resume"
   | "resume-signal"
   | "run"
+  | "send-event"
   | "start"
   | "status"
 
@@ -65,7 +69,7 @@ function isDevelopment(): boolean {
 }
 
 export async function runWorkflowProviderOperation<T>(
-  provider: WorkflowDriver,
+  driver: WorkflowDriver,
   operation: WorkflowProviderOperation,
   run: () => T | PromiseLike<T>,
   options: {
@@ -89,17 +93,17 @@ export async function runWorkflowProviderOperation<T>(
     const details: {
       acknowledgement?: WorkflowProviderAcknowledgement
       operation: WorkflowProviderOperation
-      provider: WorkflowDriver
+      driver: WorkflowDriver
       reason?: string
       status?: number
     } = {
+      driver,
       operation,
-      provider,
     }
     if (acknowledgement) details.acknowledgement = acknowledgement
     if (reason) details.reason = reason
     if (status !== undefined) details.status = status
-    if (isDevelopment()) console.error(`[vitehub:workflow] Workflow ${operation} failed in the ${provider} provider.`, error)
+    if (isDevelopment()) console.error(`[vitehub:workflow] Workflow ${operation} failed in the ${driver} provider.`, error)
     throw createWorkflowError({
       cause: error,
       code: "WORKFLOW_PROVIDER_OPERATION_FAILED",
