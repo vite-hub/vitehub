@@ -1,3 +1,4 @@
+import * as decoding from "lib0/decoding"
 import * as Y from "yjs"
 
 type Struct = Y.Item | Y.GC
@@ -83,7 +84,9 @@ export function planRealtimeSyncUpdate(update: Uint8Array, document: Y.Doc, stat
   const { store } = document
   if (store.pendingStructs || store.pendingDs) return
   let decoded: ReturnType<typeof Y.decodeUpdate>
+  let declaredClientSections: number
   try {
+    declaredClientSections = decoding.readVarUint(decoding.createDecoder(update))
     decoded = Y.decodeUpdate(update)
   }
   catch {
@@ -152,6 +155,7 @@ export function planRealtimeSyncUpdate(update: Uint8Array, document: Y.Doc, stat
     }
     entries.push({ clock, end: clock + struct.length, parent, parentSub })
   }
+  if (ends.size !== declaredClientSections) return
 
   for (const [client, list] of decoded.ds.clients) {
     const known = Y.getState(store, client)

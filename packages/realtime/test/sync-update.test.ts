@@ -196,6 +196,33 @@ function differential(seed: number) {
 }
 
 describe("sync update checks", () => {
+  it("only plans updates whose declared client sections match the decoded clients", () => {
+    const first = new Y.Doc()
+    const second = new Y.Doc()
+    const room = new Y.Doc()
+    try {
+      first.clientID = 1
+      second.clientID = 2
+      room.getText("body")
+      first.getText("body").insert(0, "first")
+      second.getText("body").insert(0, "second")
+      const merged = Y.mergeUpdates([Y.encodeStateAsUpdate(first), Y.encodeStateAsUpdate(second)])
+      expect(planRealtimeSyncUpdate(merged, room, "status")?.changes).toBe(true)
+
+      const sectionCount = 1
+      const structCount = 0
+      const startClock = 0
+      const deleteClientCount = 0
+      const emptySection = Uint8Array.of(sectionCount, structCount, first.clientID, startClock, deleteClientCount)
+      expect(planRealtimeSyncUpdate(emptySection, room, "status")).toBeUndefined()
+    }
+    finally {
+      first.destroy()
+      second.destroy()
+      room.destroy()
+    }
+  })
+
   it("rejects a struct that extends a known status write into another map", () => {
     const documents = [new Y.Doc(), new Y.Doc()]
     const seedDocument = new Y.Doc()
