@@ -4,7 +4,7 @@ import { toArray } from "@vite-hub/internal/arrays"
 import { vitehubOwnedPrefix } from "@vite-hub/internal/owned-paths"
 import { logFailure } from "@vite-hub/internal/runtime/request-log"
 
-import { blobError, blobHttpError, blobResult } from "./errors.ts"
+import { blobError, blobResult } from "./errors.ts"
 import { createUploadHandler, handleBlobMultipartUpload, handleBlobUpload, validateMultipartParts } from "./upload.ts"
 
 export { handleBlobMultipartUpload, handleBlobUpload }
@@ -26,7 +26,7 @@ import { edgeCacheKey, keepInEdgeCache, matchEdgeCache } from "./internal/edge-c
 import isBlob from "./internal/is-blob.ts"
 import { readDerivedHeader } from "./internal/derived-header.ts"
 import { withHostPathnameLimits } from "./internal/host-limits.ts"
-import { assertValidPathname, decodePathname, normalizeBlobPath, pathnameIssue } from "./internal/pathname.ts"
+import { assertValidPathname, checkBlobPath, checkPathname, decodePathname, pathnameIssue } from "./internal/pathname.ts"
 import { blobSizeToBytes } from "./internal/size.ts"
 import { createBlobMedia } from "./media/records.ts"
 import { resolveBlobImages } from "./media/transformers.ts"
@@ -87,6 +87,10 @@ function missingSignCapability(capabilities: BlobCapabilities, options: BlobSign
   return capabilities.signPut ? undefined : "signPut"
 }
 
+function checkRequestPathname(pathname: string, options?: { prefix?: boolean }): Result<string, BlobErrorCode> {
+  return checkPathname(decodePathname(pathname), options)
+}
+
 function normalizePathname(pathname: string, options?: { prefix?: boolean }): string {
   return assertValidPathname(decodePathname(pathname), options)
 }
@@ -112,10 +116,22 @@ function isInternalPath(pathname: string): boolean {
   return resolvedParts(pathname)[0]?.toLowerCase() === ".vitehub"
 }
 
-function assertWritablePath(pathname: string, operation: string) {
-  if (isReservedPath(pathname)) {
-    throw blobHttpError(403, blobErrorDiagnostics.BLOB_RESERVED_PATH({ operation, pathname }))
-  }
+function checkWritablePath(pathname: string, operation: string): Result<string, BlobErrorCode> {
+  return isReservedPath(pathname)
+    ? [blobErrors.BLOB_RESERVED_PATH({ operation, pathname }), undefined]
+    : [undefined, pathname]
+}
+
+function checkWritableRequestPath(pathname: string, operation: string): Result<string, BlobErrorCode> {
+  const [error, path] = checkRequestPathname(pathname)
+  return error ? [error, undefined] : checkWritablePath(path, operation)
+}
+
+function checkWritableBlobPath(pathname: string, options: { addRandomSuffix?: boolean, prefix?: string }, operation: string): Result<string, BlobErrorCode> {
+  const [decodeError, decoded] = checkRequestPathname(pathname)
+  if (decodeError) return [decodeError, undefined]
+  const [pathError, path] = checkBlobPath(decoded, options)
+  return pathError ? [pathError, undefined] : checkWritablePath(path, operation)
 }
 
 function putAccessError(options: object) {
@@ -240,7 +256,8 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
     }
   }
   async function deletePrefix(options: BlobDeletePrefixOptions): Promise<Result<BlobDeletePrefixResult, BlobErrorCode>> {
-    const normalizedPrefix = typeof options.prefix === "string" ? normalizePathname(options.prefix, { prefix: true }) : ""
+    const [prefixError, normalizedPrefix = ""] = typeof options.prefix === "string" ? checkRequestPathname(options.prefix, { prefix: true }) : [undefined, ""]
+    if (prefixError) return [prefixError, undefined]
     if (!normalizedPrefix) return [blobErrors.BLOB_DELETE_PREFIX_EMPTY(), undefined]
     const reservedPrefix = resolvedParts(normalizedPrefix).length > 1 && isReservedPath(normalizedPrefix)
     return blobResult("delete", store, async () => {
@@ -266,7 +283,12 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
   function deleteObjects(options: BlobDeletePrefixOptions): Promise<Result<BlobDeletePrefixResult, BlobErrorCode>>
   async function deleteObjects(target: string | string[] | BlobDeletePrefixOptions): Promise<Result<void | BlobDeletePrefixResult, BlobErrorCode>> {
     if (typeof target === "object" && !Array.isArray(target)) return deletePrefix(target)
-    const normalizedPathnames = toArray(target).map(value => normalizePathname(value))
+    const normalizedPathnames: string[] = []
+    for (const value of toArray(target)) {
+      const [pathError, normalized] = checkRequestPathname(value)
+      if (pathError) return [pathError, undefined]
+      normalizedPathnames.push(normalized)
+    }
     return blobResult("delete", store, async () => {
       await driver.delete(normalizedPathnames)
       await Promise.all(normalizedPathnames.map(clearDerived))
@@ -300,9 +322,10 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
     },
     media,
     async copy(from, to, options = {}) {
-      const source = normalizePathname(from)
-      const target = normalizeBlobPath(normalizePathname(to), {})
-      assertWritablePath(target, "copy")
+      const [sourceError, source] = checkRequestPathname(from)
+      if (sourceError) return [sourceError, undefined]
+      const [targetError, target] = checkWritableBlobPath(to, {}, "copy")
+      if (targetError) return [targetError, undefined]
       const [error, copied] = await blobResult("copy", store, async (): Promise<BlobObject | "conflict" | null> => {
         const canonical = (pathname: string) => driver.canonicalPathname?.(pathname) ?? pathname
         if (canonical(source) === canonical(target)) return driver.head(source)
@@ -322,8 +345,8 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
       if (hasCustomMetadata(options) && !capabilities.customMetadata) return unsupported(capabilities, "customMetadata")
       const accessError = putAccessError(options)
       if (accessError) return [accessError, undefined]
-      const normalizedPath = normalizeBlobPath(normalizePathname(pathname), options)
-      assertWritablePath(normalizedPath, "multipart")
+      const [pathError, normalizedPath] = checkWritableBlobPath(pathname, options, "multipart")
+      if (pathError) return [pathError, undefined]
       const contentType = options.contentType || guessContentType(normalizedPath)
       return blobResult("multipart", store, async () => toBlobMultipartUpload(
         await driver.createMultipartUpload!(normalizedPath, { ...options, contentType }),
@@ -335,8 +358,8 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
     async resumeMultipartUpload(pathname, uploadId) {
       const capabilities = blobDriverCapabilities(driver)
       if (!capabilities.multipart || !driver.resumeMultipartUpload) return unsupported(capabilities, "multipart")
-      const normalizedPath = normalizePathname(pathname)
-      assertWritablePath(normalizedPath, "multipart")
+      const [pathError, normalizedPath] = checkWritableRequestPath(pathname, "multipart")
+      if (pathError) return [pathError, undefined]
       return blobResult("multipart", store, async () => toBlobMultipartUpload(
         await driver.resumeMultipartUpload!(normalizedPath, uploadId),
         store,
@@ -344,19 +367,22 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
     },
     delete: deleteObjects,
     async get(pathname: string) {
-      const normalizedPathname = normalizePathname(pathname)
+      const [pathError, normalizedPathname] = checkRequestPathname(pathname)
+      if (pathError) return [pathError, undefined]
       if (isInternalPath(normalizedPathname)) return [undefined, null]
       return blobResult("get", store, () => driver.get(normalizedPathname))
     },
     async head(pathname: string) {
-      const normalizedPathname = normalizePathname(pathname)
+      const [pathError, normalizedPathname] = checkRequestPathname(pathname)
+      if (pathError) return [pathError, undefined]
       if (isInternalPath(normalizedPathname)) return [undefined, null]
       return blobResult("head", store, () => driver.head(normalizedPathname))
     },
     async list(options: BlobListOptions = {}) {
       if (options.limit !== undefined && !(Number.isSafeInteger(options.limit) && options.limit >= 0))
         return [blobErrors.BLOB_LIST_LIMIT_INVALID({ limit: String(options.limit) }), undefined]
-      const normalizedPrefix = options.prefix ? normalizePathname(options.prefix, { prefix: true }) : options.prefix
+      const [prefixError, normalizedPrefix] = options.prefix ? checkRequestPathname(options.prefix, { prefix: true }) : [undefined, options.prefix]
+      if (prefixError) return [prefixError, undefined]
       return blobResult("list", store, () => driver.list({
         ...options,
         prefix: normalizedPrefix,
@@ -373,8 +399,8 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
       if (condition?.type === "create" && (!capabilities.createOnly || !driver.putIf)) return unsupported(capabilities, "createOnly")
       if (condition?.type === "replace" && (!capabilities.ifMatch || !driver.putIf)) return unsupported(capabilities, "ifMatch")
       if (hasCustomMetadata(putOptions) && !capabilities.customMetadata) return unsupported(capabilities, "customMetadata")
-      const normalizedPath = normalizeBlobPath(normalizePathname(pathname), putOptions)
-      assertWritablePath(normalizedPath, "put")
+      const [pathError, normalizedPath] = checkWritableBlobPath(pathname, putOptions, "put")
+      if (pathError) return [pathError, undefined]
       const contentType = putOptions.contentType || (isBlob(body) ? body.type : undefined) || guessContentType(normalizedPath)
       const [error, object] = await blobResult("put", store, async () => condition
         ? driver.putIf!(normalizedPath, body, { ...putOptions, contentType }, condition)
@@ -402,8 +428,8 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
       const missing = missingSignCapability(capabilities, options)
       if (missing) return unsupported(capabilities, missing)
       if (!driver.sign) return unsupported(capabilities, options.method === "GET" ? "signGet" : "signPut")
-      const normalizedPathname = normalizePathname(pathname)
-      if (options.method === "PUT") assertWritablePath(normalizedPathname, "sign")
+      const [pathError, normalizedPathname] = options.method === "PUT" ? checkWritableRequestPath(pathname, "sign") : checkRequestPathname(pathname)
+      if (pathError) return [pathError, undefined]
       return blobResult("sign", store, () => driver.sign!(normalizedPathname, { ...options, expiresIn }, { store }))
     },
     async serve(request, pathname, options = {}) {

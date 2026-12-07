@@ -85,7 +85,7 @@ describe("blob.delete({ prefix }) on fs", () => {
     await storage.put("a.txt", "x")
     expect((await storage.delete({ prefix: "" }))[0]).toMatchObject({ code: "BLOB_DELETE_PREFIX_EMPTY", status: 400 })
     expect((await storage.delete({} as { prefix: string }))[0]).toMatchObject({ code: "BLOB_DELETE_PREFIX_EMPTY" })
-    await expect(storage.delete({ prefix: "../a" })).rejects.toMatchObject({ code: "BLOB_PATHNAME_INVALID" })
+    expect((await storage.delete({ prefix: "../a" }))[0]).toMatchObject({ code: "BLOB_PATHNAME_INVALID" })
     for (const prefix of ["/", "///", "%2F"]) {
       expect((await storage.delete({ prefix }))[0]).toMatchObject({ code: "BLOB_DELETE_PREFIX_EMPTY", status: 400 })
     }

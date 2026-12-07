@@ -1,6 +1,7 @@
-import { azureCapabilities, cloudflareCapabilities, cloudflareHttpCapabilities, fsCapabilities, gcsCapabilities, minioCapabilities, netlifyBlobsCapabilities, vercelCapabilities } from "../capabilities.ts"
+import { azureCapabilities, cloudflareCapabilities, fsCapabilities, gcsCapabilities, minioCapabilities, netlifyBlobsCapabilities, vercelCapabilities } from "../capabilities.ts"
 import { getOptionalBucket } from "../drivers/cloudflare-native.ts"
 import { s3StoreCapabilities } from "./driver-capabilities.ts"
+import { cloudflareHttpCapabilities } from "./capability-variants.ts"
 
 import type { BlobCapabilities } from "../capabilities.ts"
 import type { ResolvedBlobStoreConfig } from "../types.ts"

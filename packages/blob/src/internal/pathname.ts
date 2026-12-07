@@ -1,5 +1,8 @@
-import { blobErrorDiagnostics } from "../error-diagnostics.ts"
+import type { Result } from "@vite-hub/runtime"
+
+import { blobErrors } from "../error-diagnostics.ts"
 import { blobHttpError } from "../errors.ts"
+import type { BlobErrorCode } from "../types.ts"
 
 // eslint-disable-next-line no-control-regex -- the check must match control characters.
 const controlCharacters = /[\u0000-\u001F\u007F]/
@@ -31,16 +34,17 @@ export function pathnameIssue(pathname: string, { prefix = false } = {}): string
   return undefined
 }
 
-/**
- * Reject a decoded pathname that a driver, filesystem, or request URL could resolve to another object,
- * folder, or bucket. A list prefix can be empty.
- */
-export function assertValidPathname(pathname: string, { prefix = false } = {}): string {
+export function checkPathname(pathname: string, { prefix = false } = {}): Result<string, BlobErrorCode> {
   const issue = pathnameIssue(pathname, { prefix })
-  if (issue) {
-    throw blobHttpError(400, blobErrorDiagnostics.BLOB_PATHNAME_INVALID({ message: `Invalid blob ${prefix ? "prefix" : "pathname"} ${JSON.stringify(pathname)}: it ${issue}.` }))
-  }
-  return pathname
+  return issue
+    ? [blobErrors.BLOB_PATHNAME_INVALID({ issue, kind: prefix ? "prefix" : "pathname", pathname }), undefined]
+    : [undefined, pathname]
+}
+
+export function assertValidPathname(pathname: string, options?: { prefix?: boolean }): string {
+  const [error, valid] = checkPathname(pathname, options)
+  if (error) throw error
+  return valid
 }
 
 function joinPath(...parts: Array<string | undefined>): string {
@@ -63,16 +67,21 @@ function splitPath(pathname: string) {
   }
 }
 
-/** Applies `prefix` and `addRandomSuffix` as `put()` does, then checks the final pathname. */
-export function normalizeBlobPath(pathname: string, options: { addRandomSuffix?: boolean, prefix?: string }) {
+export function checkBlobPath(pathname: string, options: { addRandomSuffix?: boolean, prefix?: string }): Result<string, BlobErrorCode> {
   const { dir, ext, name } = splitPath(pathname)
   const filename = options.addRandomSuffix
     ? `${name}-${globalThis.crypto.randomUUID().split("-")[0]}${ext}`
     : `${name}${ext}`
   const normalized = joinPath(dir, filename)
-  return assertValidPathname(options.prefix
+  return checkPathname(options.prefix
     ? joinPath(options.prefix, normalized)
     : normalized)
+}
+
+export function normalizeBlobPath(pathname: string, options: { addRandomSuffix?: boolean, prefix?: string }): string {
+  const [error, normalized] = checkBlobPath(pathname, options)
+  if (error) throw blobHttpError(400, error)
+  return normalized
 }
 
 export function decodePathname(pathname: string): string {

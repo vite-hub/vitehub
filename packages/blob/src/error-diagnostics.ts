@@ -44,6 +44,11 @@ export const blobErrors = /*#__PURE__*/ defineErrors({
       why: ({ operation, store }: BlobErrorParams) => `The Blob ${operation} operation failed on the "${store}" store.`,
       fix: "Read `error.cause` for the provider error. Retry when the provider is available again.",
     },
+    BLOB_PATHNAME_INVALID: {
+      status: 400,
+      why: ({ issue, kind, pathname }: { issue: string, kind: "pathname" | "prefix", pathname: string }) => `Invalid blob ${kind} ${JSON.stringify(pathname)}: it ${issue}.`,
+      fix: "Pass a non-empty pathname that names an object. Remove control characters, broken Unicode, `%` followed by two hex digits after decoding, and `.` or `..` segments.",
+    },
     BLOB_PATHNAME_TOO_LONG: {
       why: ({ bytes, limit }: { bytes: number, limit: number }) => `The pathname is ${bytes} bytes in UTF-8. Cloudflare R2 accepts object keys of at most ${limit} bytes.`,
       fix: "Use a shorter pathname. Cloudflare R2 accepts object keys of at most 1,024 bytes in UTF-8, after `prefix` and `addRandomSuffix`.",
@@ -52,6 +57,11 @@ export const blobErrors = /*#__PURE__*/ defineErrors({
       status: 400,
       why: "`access` is not a `put()` option. One object cannot be private on its own: the store and `blob.serve` decide who may read it.",
       fix: "Remove `access` from the `put()` options. Keep private files in a store that `blob.serve` does not serve, or serve it with `blob.serve.authorize: true`. On Vercel Blob, set `access` on the store in the Vite config.",
+    },
+    BLOB_RESERVED_PATH: {
+      status: 403,
+      why: ({ operation, pathname }: { operation: string, pathname: string }) => `The ${operation} operation cannot change ${pathname}. ViteHub owns the paths under \`_vitehub/\`.`,
+      fix: "Use another pathname. Read access (get, head) stays open.",
     },
     BLOB_SIGN_CONTENT_LENGTH_INVALID: {
       status: 400,
@@ -127,10 +137,6 @@ export const blobErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
         : "The ReadableStream body emitted a chunk that is not a typed array or a DataView.",
       fix: "Pass the exact byte length of the stream in `contentLength`, and emit `Uint8Array` or other typed array chunks from the `ReadableStream`.",
     },
-    BLOB_RESERVED_PATH: {
-      why: ({ operation, pathname }: { operation: string, pathname: string }) => `The ${operation} operation cannot change ${pathname}. ViteHub owns the paths under \`_vitehub/\`.`,
-      fix: "Use another pathname. Read access (get, head) stays open.",
-    },
     BLOB_STORE_NOT_FOUND: {
       why: ({ name, stores }: { name: string, stores: string }) => `Blob store "${name}" was not found. Stores: ${stores}.`,
       fix: "Pass `store` with one of the store names that the message lists, or add the store to `blob.stores` in the Vite config.",
@@ -175,7 +181,6 @@ export const blobErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     BLOB_NETLIFY_DEPLOY_REGION_MISSING: withFix("Run the app in a Netlify deploy, which gives the deploy ID and the region, or remove `deployScoped: true` from the `netlify-blobs` store."),
     BLOB_NETLIFY_LIST_RESPONSE_INVALID: withFix("Check the `siteID` and `token` of the `netlify-blobs` store, then retry. A status of 401 or 403 means that the token cannot read the store. If the response stays invalid, report it at https://github.com/vite-hub/vitehub/issues with the message."),
     BLOB_NETLIFY_STRONG_CONSISTENCY_UNAVAILABLE: withFix("Remove `consistency: \"strong\"` from the `netlify-blobs` store. This environment has no uncached Netlify edge URL."),
-    BLOB_PATHNAME_INVALID: withFix("Pass a non-empty pathname that names an object. Remove control characters, broken Unicode, `%` followed by two hex digits after decoding, and `.` or `..` segments."),
     BLOB_PROVISION_RESPONSE_INVALID: withFix("Run `vitehub provision run --host cloudflare` or `vitehub provision run --host vercel` again. If it fails again, check the provider status and the API token, then report it at https://github.com/vite-hub/vitehub/issues with the message."),
     BLOB_R2_BINDING_MISSING: withFix("Add an `r2_buckets` entry with this binding to the Wrangler config, or set `binding` on the `cloudflare` store to an existing binding. The default binding is `BLOB`. A build with a Cloudflare preset adds the binding to `wrangler.json`."),
     BLOB_R2_BUCKET_NAME_MISSING: withFix("Set `BLOB_BUCKET_NAME` in the runtime environment, or set `bucketName` on the `cloudflare` store. Without an R2 binding, the store uses the R2 HTTP API, which needs the bucket name."),

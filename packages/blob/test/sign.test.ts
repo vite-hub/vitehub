@@ -66,10 +66,10 @@ describe("signed Blob requests", () => {
     const storage = createR2Storage()
     const sign = awsMock.getSignedUrl.mock.calls.length
     for (const pathname of ["_vitehub", "%5Fvitehub", "_vitehub/derived/forged", "_vitehub/media/forged", "%5Fvitehub/derived/forged", "_vitehub\\derived\\forged"]) {
-      await expect(storage.sign(pathname, { expiresIn: 60, method: "PUT" })).rejects.toMatchObject({ code: "BLOB_RESERVED_PATH" })
+      expect((await storage.sign(pathname, { expiresIn: 60, method: "PUT" }))[0]).toMatchObject({ code: "BLOB_RESERVED_PATH" })
     }
     for (const pathname of ["elsewhere/../_vitehub", "elsewhere/../_vitehub/derived/forged"]) {
-      await expect(storage.sign(pathname, { expiresIn: 60, method: "PUT" })).rejects.toMatchObject({ code: "BLOB_PATHNAME_INVALID" })
+      expect((await storage.sign(pathname, { expiresIn: 60, method: "PUT" }))[0]).toMatchObject({ code: "BLOB_PATHNAME_INVALID" })
     }
     expect(awsMock.getSignedUrl).toHaveBeenCalledTimes(sign)
   })

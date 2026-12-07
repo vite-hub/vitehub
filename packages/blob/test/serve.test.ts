@@ -440,16 +440,16 @@ describe("Blob response transforms", () => {
     const [, cache] = await storage.list({ prefix: "_vitehub/derived/" })
     const path = cache!.blobs[0]!.pathname
     for (const pathname of ["_vitehub", "_VITEHUB/", "%5Fvitehub", "_vitehub/media/records/forged", path, path.replace("_", "%5F"), path.replaceAll("/", "\\")]) {
-      await expect(storage.put(pathname, "forged")).rejects.toMatchObject({ code: "BLOB_RESERVED_PATH" })
-      await expect(storage.createMultipartUpload(pathname)).rejects.toMatchObject({ code: "BLOB_RESERVED_PATH" })
-      await expect(storage.resumeMultipartUpload(pathname, "forged-upload")).rejects.toMatchObject({ code: "BLOB_RESERVED_PATH" })
+      expect((await storage.put(pathname, "forged"))[0]).toMatchObject({ code: "BLOB_RESERVED_PATH" })
+      expect((await storage.createMultipartUpload(pathname))[0]).toMatchObject({ code: "BLOB_RESERVED_PATH" })
+      expect((await storage.resumeMultipartUpload(pathname, "forged-upload"))[0]).toMatchObject({ code: "BLOB_RESERVED_PATH" })
     }
     for (const pathname of ["elsewhere/../_vitehub", `elsewhere/../${path}`]) {
-      await expect(storage.put(pathname, "forged")).rejects.toMatchObject({ code: "BLOB_PATHNAME_INVALID" })
-      await expect(storage.createMultipartUpload(pathname)).rejects.toMatchObject({ code: "BLOB_PATHNAME_INVALID" })
-      await expect(storage.resumeMultipartUpload(pathname, "forged-upload")).rejects.toMatchObject({ code: "BLOB_PATHNAME_INVALID" })
+      expect((await storage.put(pathname, "forged"))[0]).toMatchObject({ code: "BLOB_PATHNAME_INVALID" })
+      expect((await storage.createMultipartUpload(pathname))[0]).toMatchObject({ code: "BLOB_PATHNAME_INVALID" })
+      expect((await storage.resumeMultipartUpload(pathname, "forged-upload"))[0]).toMatchObject({ code: "BLOB_PATHNAME_INVALID" })
     }
-    await expect(storage.put("forged", "body", { prefix: "_vitehub/derived" })).rejects.toMatchObject({ code: "BLOB_RESERVED_PATH" })
+    expect((await storage.put("forged", "body", { prefix: "_vitehub/derived" }))[0]).toMatchObject({ code: "BLOB_RESERVED_PATH" })
     const response = await storage.serve(request(), "private/original", options)
     expect(await response.text()).toBe("public")
     expect(run).toHaveBeenCalledTimes(1)

@@ -3,7 +3,7 @@ import { createError } from "nitro/h3"
 
 import { ensureBlob } from "../ensure.ts"
 import { blobError, isBlobResultError } from "../errors.ts"
-import { blobErrorDiagnostics } from "../error-diagnostics.ts"
+import { blobErrorDiagnostics, blobErrors } from "../error-diagnostics.ts"
 import { readDerivedHeader } from "../internal/derived-header.ts"
 import { averageImageColor } from "./color.ts"
 import { probeImage } from "./probe.ts"
@@ -243,7 +243,7 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
     }
     catch (cause) {
       if (isBlobResultError(cause)) return [cause, undefined]
-      if (cause instanceof Error && "code" in cause && /^BLOB_(?:MEDIA_ARGUMENT_INVALID|RESERVED_PATH)$/.test(String(cause.code))) throw cause
+      if (cause instanceof Error && "code" in cause && cause.code === "BLOB_MEDIA_ARGUMENT_INVALID") throw cause
       return [blobError("BLOB_OPERATION_FAILED", "media", store, { cause }), undefined]
     }
   }
@@ -465,14 +465,14 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
     }
     const normalized = context.normalizePathname(pathname)
     if (!normalized || normalized.endsWith("/")) throw invalid("Media pathname must name a file, not a folder.")
-    if (isReservedPathname(normalized)) throw blobErrorDiagnostics.BLOB_RESERVED_PATH({ operation: "media", pathname: normalized })
+    if (isReservedPathname(normalized)) throw blobErrors.BLOB_RESERVED_PATH({ operation: "media", pathname: normalized })
     return normalized
   }
 
   function normalizeFolder(path: string): string {
     const folder = context.normalizePathname(path).replace(/\/+$/, "")
     if (!folder) throw invalid("Media folder must not be the store root.")
-    if (isReservedPathname(folder)) throw blobErrorDiagnostics.BLOB_RESERVED_PATH({ operation: "media", pathname: folder })
+    if (isReservedPathname(folder)) throw blobErrors.BLOB_RESERVED_PATH({ operation: "media", pathname: folder })
     return folder
   }
 

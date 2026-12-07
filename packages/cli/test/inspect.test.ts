@@ -659,6 +659,7 @@ describe("vitehub inspect capabilities", () => {
 
     expect(result).toMatchObject({ exitCode: 0, stderr: "" })
     const reports: Array<{ driver: string, flags: Record<string, unknown>, primitive: string, reasons: Record<string, string> }> = JSON.parse(result.stdout).capabilities
+    expect(reports.map(report => report.driver).sort()).toEqual([...new Set(reports.map(report => report.driver))].sort())
     expect(new Set(reports.map(report => report.driver))).toEqual(new Set(["azure", "cloudflare", "fs", "gcs", "minio", "netlify-blobs", "s3", "vercel"]))
     expect(reports.every(report => report.primitive === "blob")).toBe(true)
     expect(reports.find(report => report.driver === "netlify-blobs")?.flags).toMatchObject({ multipart: false, signPut: false })

@@ -8,7 +8,8 @@ import { r2Credential, r2S3Endpoint, runtimeValue } from "./cloudflare-runtime.t
 import { createFilesSdkDriver } from "./files-sdk.ts"
 
 import type { BlobDriverAdapter, BlobSignedRequest, BlobDriverSignOptions, ResolvedCloudflareR2BlobStoreConfig } from "../types.ts"
-import { cloudflareCapabilities, cloudflareHttpCapabilities } from "../capabilities.ts"
+import { cloudflareCapabilities } from "../capabilities.ts"
+import { cloudflareHttpCapabilities } from "../internal/capability-variants.ts"
 import { blobErrorDiagnostics } from "../error-diagnostics.ts"
 
 const s3PeerInstall = "@aws-sdk/client-s3 @aws-sdk/lib-storage @aws-sdk/s3-presigned-post @aws-sdk/s3-request-presigner"

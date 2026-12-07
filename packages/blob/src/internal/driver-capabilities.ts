@@ -1,6 +1,7 @@
 import { defineDriverCapabilities } from "@vite-hub/runtime/capabilities"
 
-import { s3Capabilities, s3CompatibleCapabilities } from "../capabilities.ts"
+import { s3Capabilities } from "../capabilities.ts"
+import { s3CompatibleCapabilities } from "./capability-variants.ts"
 
 import type { BlobCapabilities } from "../capabilities.ts"
 import type { BlobDriverAdapter } from "../types.ts"

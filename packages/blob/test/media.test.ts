@@ -80,8 +80,8 @@ describe("media records on the fs driver", () => {
 
   it("keeps ViteHub's media namespace out of public writes, serving, and reference pathnames", async () => {
     await storage.media.put("cover.jpg", await photo(10, 10))
-    await expect(storage.put("_vitehub/media/records/cover.jpg.json", "{}")).rejects.toMatchObject({ code: "BLOB_RESERVED_PATH" })
-    await expect(storage.media.put("_vitehub/media/x.jpg", "x")).rejects.toMatchObject({ code: "BLOB_RESERVED_PATH" })
+    expect((await storage.put("_vitehub/media/records/cover.jpg.json", "{}"))[0]).toMatchObject({ code: "BLOB_RESERVED_PATH" })
+    expect((await storage.media.put("_vitehub/media/x.jpg", "x"))[0]).toMatchObject({ code: "BLOB_RESERVED_PATH" })
     expect((await storage.serve(request(), "_vitehub/media/records/cover.jpg.json")).status).toBe(404)
   })
 

@@ -4,7 +4,7 @@ import { redactInspectionText, redactInspectionValue } from "@vite-hub/internal/
 import { blob } from "@vite-hub/blob"
 import { getBlobRuntimeConfig } from "@vite-hub/blob/runtime/state"
 
-import { blobErrorDiagnostics } from "../error-diagnostics.ts"
+import { blobErrorDiagnostics, blobErrors } from "../error-diagnostics.ts"
 import { blobError } from "../errors.ts"
 
 import {
@@ -206,7 +206,7 @@ function requireWritablePath(operation: string, pathname: string): void {
   try { pathname = decodeURIComponent(pathname) }
   catch { /* Storage also keeps the original pathname when decoding fails. */ }
   if (!isVitehubOwnedPath(pathname)) return
-  throw blobErrorDiagnostics.BLOB_RESERVED_PATH({ operation, pathname })
+  throw blobErrors.BLOB_RESERVED_PATH({ operation, pathname })
 }
 
 function decodeUpload(data: string | undefined): Uint8Array {
@@ -238,7 +238,8 @@ export async function runBlobOperation(operation: BlobDevOperation, input: BlobO
     const status = typeof code === "string" ? blobOperationStatus[code] : undefined
     if (!status || !(error instanceof Error)) throw error
     const cause = error.cause instanceof Error ? ` ${error.cause.message}` : ""
-    throw Object.assign(error, { status, statusMessage: redactInspectionText(`${error.message}${cause}`) })
+    Object.defineProperty(error, "status", { configurable: true, enumerable: true, value: status, writable: true })
+    throw Object.assign(error, { statusMessage: redactInspectionText(`${error.message}${cause}`) })
   }
 }
 

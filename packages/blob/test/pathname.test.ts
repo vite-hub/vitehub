@@ -1,10 +1,9 @@
 import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises"
-import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
-import { dirname, join } from "node:path"
-import { pathToFileURL } from "node:url"
+import { join } from "node:path"
 
 import { getRouterParam, H3, H3Event } from "h3"
+import { toResponse } from "@vite-hub/runtime"
 import { memory } from "files-sdk/memory"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
@@ -15,10 +14,9 @@ import { createDriver as createFsDriver } from "../src/drivers/fs.ts"
 import { clearActiveCloudflareEnv, setActiveCloudflareEnv } from "../src/runtime/state.ts"
 import { createBlobStorage } from "../src/storage.ts"
 
-import type { H3Config } from "h3"
 import type { BlobDriverAdapter, BlobObject, BlobStorage } from "../src/types.ts"
 
-const invalidPathname = { code: "BLOB_PATHNAME_INVALID", statusCode: 400 }
+const invalidPathname = { code: "BLOB_PATHNAME_INVALID", status: 400 }
 
 let root: string
 let base: string
@@ -76,18 +74,18 @@ describe("blob pathname validation", () => {
     const driver = spyDriver()
     const storage = createBlobStorage(driver, "default")
 
-    await expect(storage.get(pathname)).rejects.toMatchObject(invalidPathname)
-    await expect(storage.head(pathname)).rejects.toMatchObject(invalidPathname)
-    await expect(storage.delete(pathname)).rejects.toMatchObject(invalidPathname)
-    await expect(storage.delete(["ok.txt", pathname])).rejects.toMatchObject(invalidPathname)
-    await expect(storage.put(pathname, "x")).rejects.toMatchObject(invalidPathname)
+    expect((await storage.get(pathname))[0]).toMatchObject(invalidPathname)
+    expect((await storage.head(pathname))[0]).toMatchObject(invalidPathname)
+    expect((await storage.delete(pathname))[0]).toMatchObject(invalidPathname)
+    expect((await storage.delete(["ok.txt", pathname]))[0]).toMatchObject(invalidPathname)
+    expect((await storage.put(pathname, "x"))[0]).toMatchObject(invalidPathname)
     const served = await storage.serve(new Request("https://example.test/x"), pathname)
     expect(served.status).toBe(400)
     expect(await served.json()).toEqual({ error: expect.stringMatching(/^Invalid Blob pathname: it must /) })
-    await expect(storage.sign(pathname, { expiresIn: 60, method: "GET" })).rejects.toMatchObject(invalidPathname)
-    await expect(storage.sign(pathname, { expiresIn: 60, method: "PUT" })).rejects.toMatchObject(invalidPathname)
-    await expect(storage.createMultipartUpload(pathname)).rejects.toMatchObject(invalidPathname)
-    await expect(storage.resumeMultipartUpload(pathname, "upload")).rejects.toMatchObject(invalidPathname)
+    expect((await storage.sign(pathname, { expiresIn: 60, method: "GET" }))[0]).toMatchObject(invalidPathname)
+    expect((await storage.sign(pathname, { expiresIn: 60, method: "PUT" }))[0]).toMatchObject(invalidPathname)
+    expect((await storage.createMultipartUpload(pathname))[0]).toMatchObject(invalidPathname)
+    expect((await storage.resumeMultipartUpload(pathname, "upload"))[0]).toMatchObject(invalidPathname)
 
     for (const method of ["get", "head", "delete", "put", "sign", "createMultipartUpload", "resumeMultipartUpload", "getArrayBuffer"] as const) {
       expect(driver[method], method).not.toHaveBeenCalled()
@@ -98,9 +96,9 @@ describe("blob pathname validation", () => {
     const driver = spyDriver()
     const storage = createBlobStorage(driver, "default")
 
-    await expect(storage.put("a.txt", "x", { prefix: "../outside" })).rejects.toMatchObject(invalidPathname)
-    await expect(storage.put("a.txt", "x", { prefix: "uploads/./x", addRandomSuffix: true })).rejects.toMatchObject(invalidPathname)
-    await expect(storage.createMultipartUpload("a.txt", { prefix: "..\\outside" })).rejects.toMatchObject(invalidPathname)
+    expect((await storage.put("a.txt", "x", { prefix: "../outside" }))[0]).toMatchObject(invalidPathname)
+    expect((await storage.put("a.txt", "x", { prefix: "uploads/./x", addRandomSuffix: true }))[0]).toMatchObject(invalidPathname)
+    expect((await storage.createMultipartUpload("a.txt", { prefix: "..\\outside" }))[0]).toMatchObject(invalidPathname)
     expect(driver.put).not.toHaveBeenCalled()
     expect(driver.createMultipartUpload).not.toHaveBeenCalled()
   })
@@ -110,7 +108,7 @@ describe("blob pathname validation", () => {
     const storage = createBlobStorage(driver, "default")
 
     for (const prefix of ["..", "../", "a/../", "a\u0000", "%2e%2e/"]) {
-      await expect(storage.list({ prefix }), prefix).rejects.toMatchObject(invalidPathname)
+      expect((await storage.list({ prefix }))[0]).toMatchObject(invalidPathname)
     }
     expect(driver.list).not.toHaveBeenCalled()
 
@@ -128,8 +126,8 @@ describe("blob pathname validation", () => {
   })
 
   it("rejects control characters with a 400-class error instead of a Node error", async () => {
-    await expect(storage.put("a\u0000b.txt", "x")).rejects.toMatchObject(invalidPathname)
-    await expect(storage.get("a%00b.txt")).rejects.toMatchObject(invalidPathname)
+    expect((await storage.put("a\u0000b.txt", "x"))[0]).toMatchObject(invalidPathname)
+    expect((await storage.get("a%00b.txt"))[0]).toMatchObject(invalidPathname)
   })
 })
 
@@ -173,9 +171,9 @@ describe("reserved serve pathnames", () => {
     const driver = spyDriver()
     const storage = createBlobStorage(driver, "default")
     for (const pathname of [".vitehub/blob-meta/x.json", ".VITEHUB/x"]) {
-      await expect(storage.put(pathname, "x")).rejects.toMatchObject({ code: "BLOB_RESERVED_PATH" })
-      await expect(storage.createMultipartUpload(pathname)).rejects.toMatchObject({ code: "BLOB_RESERVED_PATH" })
-      await expect(storage.sign(pathname, { expiresIn: 60, method: "PUT" })).rejects.toMatchObject({ code: "BLOB_RESERVED_PATH" })
+      expect((await storage.put(pathname, "x"))[0]).toMatchObject({ code: "BLOB_RESERVED_PATH" })
+      expect((await storage.createMultipartUpload(pathname))[0]).toMatchObject({ code: "BLOB_RESERVED_PATH" })
+      expect((await storage.sign(pathname, { expiresIn: 60, method: "PUT" }))[0]).toMatchObject({ code: "BLOB_RESERVED_PATH" })
     }
     expect(driver.put).not.toHaveBeenCalled()
   })
@@ -213,24 +211,22 @@ describe("HTTP routes", () => {
     expect((await app().fetch(new Request("http://localhost/blob/.vitehub/blob-meta/x.json"))).status).toBe(404)
   })
 
-  it("answers the status of a thrown pathname error through Nitro's production error handler", async () => {
-    const nitroRoot = dirname(createRequire(import.meta.url).resolve("nitro/package.json"))
-    const { default: onError }: { default: NonNullable<H3Config["onError"]> } = await import(pathToFileURL(join(nitroRoot, "dist/runtime/internal/error/prod.mjs")).href)
+  it("answers the status of a pathname error through toResponse", async () => {
     const pathname = (event: H3Event) => getRouterParam(event, "pathname", { decode: false }) || ""
-    const nitro = new H3({ onError })
+    const nitro = new H3()
       .get("/files/**:pathname", async (event) => {
         const [error, file] = await storage.get(pathname(event))
-        if (error) throw error
+        if (error) return toResponse(error)
         return file ? file.text() : new Response("Not found", { status: 404 })
       })
       .get("/meta/**:pathname", async (event) => {
         const [error, object] = await storage.head(pathname(event))
-        if (error) throw error
+        if (error) return toResponse(error)
         return object ?? new Response("Not found", { status: 404 })
       })
       .put("/files/**:pathname", async (event) => {
         const [error, object] = await storage.put(pathname(event), "x")
-        if (error) throw error
+        if (error) return toResponse(error)
         return object
       })
 
@@ -320,17 +316,17 @@ describe("handleUpload pathnames", () => {
 
   it("rejects a pathname that still has a percent-encoded sequence after decoding", async () => {
     for (const pathname of ["x%2541.txt", "a/b%25%32%30c"]) {
-      await expect(storage.put(pathname, "x"), pathname).rejects.toMatchObject(invalidPathname)
-      await expect(storage.get(pathname), pathname).rejects.toMatchObject(invalidPathname)
-      await expect(storage.createMultipartUpload(pathname), pathname).rejects.toMatchObject(invalidPathname)
-      await expect(storage.sign(pathname, { expiresIn: 60, method: "GET" }), pathname).rejects.toMatchObject(invalidPathname)
+      expect((await storage.put(pathname, "x"))[0]).toMatchObject(invalidPathname)
+      expect((await storage.get(pathname))[0]).toMatchObject(invalidPathname)
+      expect((await storage.createMultipartUpload(pathname))[0]).toMatchObject(invalidPathname)
+      expect((await storage.sign(pathname, { expiresIn: 60, method: "GET" }))[0]).toMatchObject(invalidPathname)
       expect((await storage.serve(new Request("https://example.test/x"), pathname)).status, pathname).toBe(400)
     }
-    await expect(storage.put("x.txt", "x", { prefix: "a%41" })).rejects.toMatchObject(invalidPathname)
+    expect((await storage.put("x.txt", "x", { prefix: "a%41" }))[0]).toMatchObject(invalidPathname)
   })
 
   it("rejects dot file names with a 400 error", async () => {
-    await expect(storage.handleUpload(formRequest([".."]), { put: { prefix: "uploads" } })).rejects.toMatchObject(invalidPathname)
+    expect((await storage.handleUpload(formRequest([".."]), { put: { prefix: "uploads" } }))[0]).toMatchObject(invalidPathname)
   })
 })
 
@@ -348,8 +344,8 @@ describe("Cloudflare R2 native signed requests", () => {
     const driver = createR2NativeDriver(options)
 
     for (const pathname of ["x/..", "../other/key", "a/./b", ""]) {
-      await expect(driver.sign!(pathname, { expiresIn: 60, method: "GET" }, { store: "default" }), pathname).rejects.toMatchObject(invalidPathname)
-      await expect(driver.sign!(pathname, { expiresIn: 60, method: "PUT" }, { store: "default" }), pathname).rejects.toMatchObject(invalidPathname)
+      await expect(driver.sign!(pathname, { expiresIn: 60, method: "GET" }, { store: "default" })).rejects.toMatchObject(invalidPathname)
+      await expect(driver.sign!(pathname, { expiresIn: 60, method: "PUT" }, { store: "default" })).rejects.toMatchObject(invalidPathname)
     }
   })
 
