@@ -8,7 +8,7 @@ import type { TrustedHostOptions } from "./internal/trusted-host.ts";
 import type { VercelSandboxOptions } from "./vercel.ts";
 
 export { useSandbox } from "./use-sandbox.ts";
-export type { SandboxCommandOptions, SandboxConfigDriver, SandboxDriver, SandboxDriverName, SandboxHandle, SandboxProcessOptions, SandboxStatus, UseSandboxOptions } from "./use-sandbox.ts";
+export type { SandboxCommandOptions, SandboxConfigDriver, SandboxDriver, SandboxDriverName, SandboxHandle, SandboxProcessOptions, SandboxSnapshot, SandboxStatus, UseSandboxOptions } from "./use-sandbox.ts";
 export type { SandboxCapabilities } from "./capabilities.ts";
 export type { SandboxRuntimeDriver } from "./internal/driver.ts";
 export type { SandboxCredential, SandboxNetworkPolicy, SandboxSettings } from "./internal/network-policy.ts";
@@ -148,6 +148,8 @@ export interface SandboxRuntime {
 
 export interface SandboxOpenOptions {
   id?: string;
+  /** Reach the Sandbox named `id` when it exists, and keep it when the session closes. `destroy()` deletes it. */
+  resume?: boolean;
   initialize?: (
     session: SandboxSession,
     context: { signal?: AbortSignal },
@@ -263,6 +265,10 @@ export interface SandboxSession {
   extend?(milliseconds: number): Promise<void>;
   /** Changes the network of the running session. Missing when the runtime fixes it when it opens. */
   setNetworkPolicy?(policy: SandboxNetworkPolicy): Promise<void>;
+  /** Deletes the Sandbox and its files, also when the session opened with `resume`. Missing means `close()` deletes it. */
+  destroy?(): Promise<void>;
+  /** Saves the files of the Sandbox and returns the snapshot id. Missing when the runtime cannot save them. */
+  snapshot?(options?: { expiration?: number }): Promise<string>;
 }
 
 export interface ResolvedSandboxFile {

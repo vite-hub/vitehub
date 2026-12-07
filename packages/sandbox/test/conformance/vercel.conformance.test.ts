@@ -1,5 +1,7 @@
-import { lstat, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises"
-import { dirname } from "node:path"
+import { randomUUID } from "node:crypto"
+import { cp, lstat, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { dirname, join } from "node:path"
 
 import { capabilities } from "../../src/drivers/vercel.ts"
 import { LocalMachine } from "./machine.ts"
@@ -13,6 +15,8 @@ let machine: LocalMachine | undefined
 let created: VercelSandboxCreateOptions | undefined
 let extended: number[] = []
 let policies: unknown[] = []
+let expirations: (number | undefined)[] = []
+let snapshots: string | undefined
 
 function local(): LocalMachine {
   if (!machine) throw new Error("The Vercel conformance machine is not set up.")
@@ -72,9 +76,20 @@ function command(cmd: string, args: readonly string[], options: { cwd?: string, 
   }
 }
 
-function instance(): VercelSandboxInstance {
+function instance(persistent: boolean): VercelSandboxInstance {
   return {
+    async delete() {
+      await local().reset()
+    },
     domain: exposed => `http://127.0.0.1:${exposed}`,
+    async snapshot(options = {}) {
+      if (!snapshots) throw new Error("The Vercel conformance snapshot folder is not set up.")
+      const snapshotId = `snap_${randomUUID()}`
+      expirations.push(options.expiration)
+      await cp(local().root, join(snapshots, snapshotId), { recursive: true })
+      if (!persistent) await local().reset()
+      return { snapshotId }
+    },
     async extendTimeout(milliseconds) {
       extended.push(milliseconds)
     },
@@ -120,7 +135,7 @@ function instance(): VercelSandboxInstance {
       return command(options.cmd, options.args ?? [], options)
     },
     async stop() {
-      await local().reset()
+      if (!persistent) await local().reset()
     },
     async writeFiles(files) {
       for (const file of files) await write(file.path, file.content)
@@ -136,20 +151,27 @@ defineSandboxConformance({
   async setup() {
     extended = []
     policies = []
+    expirations = []
     machine = await LocalMachine.create(["/workspace", "/home"])
+    snapshots = await mkdtemp(join(tmpdir(), "vitehub-vercel-snapshots-"))
   },
   driver() {
     return {
       kind: "vercel",
       create: async (options) => {
         created = options
-        return instance()
+        if (options.source?.type === "snapshot" && snapshots) {
+          await local().reset()
+          await cp(join(snapshots, options.source.snapshotId), local().root, { force: true, recursive: true })
+        }
+        return instance(options.persistent === true)
       },
       ports: [port],
     }
   },
   extended: () => extended,
   networkPolicies: () => policies,
+  snapshotExpirations: () => expirations,
   async credentialRequest(host, headers) {
     const policy = created?.networkPolicy
     const allow = typeof policy === "object" ? policy.allow : undefined
@@ -164,5 +186,7 @@ defineSandboxConformance({
   async teardown() {
     await machine?.dispose()
     machine = undefined
+    if (snapshots) await rm(snapshots, { force: true, recursive: true })
+    snapshots = undefined
   },
 })

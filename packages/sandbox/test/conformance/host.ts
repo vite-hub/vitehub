@@ -11,5 +11,6 @@ export interface SandboxConformanceHost {
   teardown: () => Promise<void>
   extended?: () => readonly number[]
   networkPolicies?: () => readonly unknown[]
+  snapshotExpirations?: () => readonly (number | undefined)[]
   credentialRequest?: (host: string, headers: Record<string, string>) => Promise<Record<string, string>>
 }

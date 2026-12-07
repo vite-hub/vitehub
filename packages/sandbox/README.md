@@ -191,6 +191,26 @@ Every Sandbox session receives a new private `HOME` plus `XDG_CONFIG_HOME`, `XDG
 
 The project may commit declarations, non-secret files, and ciphertext. Resolve plaintext through Server Env or another runtime capability. Do not commit plaintext credentials or the capability that decrypts committed ciphertext.
 
+## Resume and snapshot a Sandbox
+
+`capabilities.resume` tells if the host keeps a Sandbox by its id. On Vercel and Cloudflare, `close()` keeps a Sandbox that has an id, and `useSandbox(id)` reaches it and its files again. `destroy()` deletes it. A Sandbox without an id is deleted when it closes, as on every other driver.
+
+```ts
+import { useSandbox } from "@vite-hub/sandbox";
+
+const first = useSandbox("review-985", { driver: "vercel" });
+await first.files.writeFile("notes.txt", "step 1 done");
+await first.close();
+
+const again = useSandbox("review-985", { driver: "vercel" });
+const [error, notes] = await again.files.readFile("notes.txt");
+await again.destroy();
+```
+
+On Vercel, `useSandbox(id)` opens a persistent Sandbox named `id`, and `close()` stops it. Vercel saves its files when it stops. On Cloudflare, the id names the Durable Object, and `close()` leaves the Container to sleep after `sleepAfter`. A Container that sleeps starts again with no files. With a `checkout`, each open checks out the workspace again on both hosts.
+
+`capabilities.snapshot` tells if `snapshot()` can save the files. Only Vercel can. `snapshot()` stops the Sandbox and returns `{ id }`. Pass it to `useSandbox(undefined, { snapshot: id })` to start a new Sandbox from those files. `expiration`, such as `"7d"`, deletes the snapshot after that time. Other drivers return `SANDBOX_OPERATION_UNSUPPORTED` with the reason, and a failure of the host returns `SANDBOX_OPERATION_FAILED`.
+
 ## Separate files from state
 
 `home.files` is rebuilt at every boot and never becomes authoritative runtime state. Use it for `.gitconfig`, Codex configuration, arbitrary CLI settings, and immutable credential files.

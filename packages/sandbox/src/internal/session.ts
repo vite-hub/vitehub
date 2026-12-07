@@ -29,6 +29,7 @@ export interface RuntimeSession {
   readonly ports?: readonly number[];
   readonly workspaceTarget?: string;
   destroy?(): Promise<void>;
+  snapshot?(options: { expiration?: number }): Promise<string>;
   extend?(milliseconds: number): Promise<void>;
   setNetworkPolicy?(policy: SandboxNetworkPolicy): Promise<void>;
   existsFile(options: { abortSignal?: AbortSignal; path: string }): Promise<boolean>;
@@ -134,6 +135,7 @@ export function createSandboxSession(
   cwd: string = runtime.defaultWorkingDirectory,
 ): SandboxSession {
   let closePromise: Promise<void> | undefined;
+  let destroyPromise: Promise<void> | undefined;
   let closed = false;
 
   const assertOpen = () => {
@@ -248,10 +250,28 @@ export function createSandboxSession(
       : {}),
     ...(runtime.extend ? { extend: runtime.extend.bind(runtime) } : {}),
     ...(runtime.setNetworkPolicy ? { setNetworkPolicy: runtime.setNetworkPolicy.bind(runtime) } : {}),
+    ...(runtime.snapshot
+      ? {
+          async snapshot(options: { expiration?: number } = {}) {
+            assertOpen();
+            return await runtime.snapshot!(options);
+          },
+        }
+      : {}),
+    async destroy() {
+      closed = true;
+      destroyPromise ??= runtime.destroy ? runtime.destroy() : runtime.stop();
+      try {
+        await destroyPromise;
+      } catch (error) {
+        destroyPromise = undefined;
+        throw error;
+      }
+    },
     async close() {
       if (closePromise) return await closePromise;
       closed = true;
-      closePromise = runtime.destroy ? runtime.destroy() : runtime.stop();
+      closePromise = openOptions.resume || !runtime.destroy ? runtime.stop() : runtime.destroy();
       try {
         await closePromise;
       } catch (error) {

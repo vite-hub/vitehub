@@ -63,6 +63,8 @@ export interface UseSandboxOptions<Context = undefined> extends Omit<SandboxDefi
   driver?: SandboxDriver
   /** The value that each option function gets, such as `cwd: context => context.path`. */
   context?: Context
+  /** Starts a new Sandbox from the files of a snapshot, with the id that `snapshot()` returned. Needs `capabilities.snapshot`. */
+  snapshot?: string
 }
 
 /** The options of `exec()`. `stdin` can also be bytes. */
@@ -84,11 +86,19 @@ export interface SandboxStatus {
   readonly state: "pending" | "running" | "stopped"
 }
 
+/** What `snapshot()` returns. Pass `id` to `useSandbox(undefined, { snapshot: id })` to start a new Sandbox from it. */
+export interface SandboxSnapshot {
+  readonly id: string
+}
+
 type SandboxResult<T> = Promise<Result<T, SandboxErrorCode>>
 
 /** A Sandbox session. It opens on the first call, and each operation returns `[error, data]`. */
 export interface SandboxHandle {
-  /** The id that `useSandbox(id)` got, or `undefined` for a new Sandbox. */
+  /**
+   * The id that `useSandbox(id)` got, or `undefined` for a new Sandbox. With `capabilities.resume`, the id names a
+   * Sandbox that the host keeps: `close()` keeps it, and `useSandbox(id)` reaches it and its files again.
+   */
   readonly id: string | undefined
   readonly driver: string
   readonly capabilities: SandboxCapabilities
@@ -112,7 +122,18 @@ export interface SandboxHandle {
    * Workspace Session host. `signal` stops the open. The handle shares this session and closes it in `close()`.
    */
   open: (options?: { signal?: AbortSignal | undefined }) => SandboxResult<SandboxSession>
-  /** Stops the Sandbox. Calls after it return `SANDBOX_CLOSED`. */
+  /**
+   * Saves the files of the Sandbox and returns the snapshot id. The Sandbox stops. With an id, the next call resumes
+   * it; without one, calls after it return `SANDBOX_CLOSED`. `expiration` deletes the snapshot after that time, such
+   * as `"7d"`. Needs `capabilities.snapshot`.
+   */
+  snapshot: (options?: { expiration?: Duration }) => SandboxResult<SandboxSnapshot>
+  /** Deletes the Sandbox and its files, also one that `close()` keeps. Calls after it return `SANDBOX_CLOSED`. */
+  destroy: () => SandboxResult<void>
+  /**
+   * Ends the session. A Sandbox with an id on a driver with `capabilities.resume` stays, and `useSandbox(id)` reaches
+   * it again. Any other Sandbox is deleted. Calls after it return `SANDBOX_CLOSED`.
+   */
   close: () => Promise<void>
 }
 
@@ -128,10 +149,11 @@ export interface SandboxHandle {
  */
 export function useSandbox<Context = undefined>(id?: string, options?: UseSandboxOptions<Context>): SandboxHandle
 export function useSandbox(id?: string, options: UseSandboxOptions<unknown> = {}): SandboxHandle {
-  const { driver: option, context, cpu, memory, networkPolicy, credentials, ...definition } = options
+  const { driver: option, context, cpu, memory, networkPolicy, credentials, snapshot, ...definition } = options
   const settings: SandboxSettings = { ...cpu === undefined ? {} : { cpu }, ...memory === undefined ? {} : { memory }, ...networkPolicy === undefined ? {} : { networkPolicy }, ...credentials === undefined ? {} : { credentials } }
   const driver = resolveSandboxDriver(option)
   const { capabilities, name } = driver
+  const resume = id !== undefined && capabilities.resume
   let resolving: Promise<Sandbox> | undefined
   let opening: Promise<SandboxSession> | undefined
   let closed = false
@@ -143,13 +165,15 @@ export function useSandbox(id?: string, options: UseSandboxOptions<unknown> = {}
     ? "resources"
     : settings.networkPolicy !== undefined && !capabilities.networkPolicy
       ? "networkPolicy"
-      : settings.credentials !== undefined && !capabilities.credentials ? "credentials" : undefined
+      : settings.credentials !== undefined && !capabilities.credentials
+        ? "credentials"
+        : snapshot !== undefined && !capabilities.snapshot ? "snapshot" : undefined
 
   async function resolved(): SandboxResult<Sandbox> {
     if (closed) return [sandboxErrors.SANDBOX_CLOSED(), undefined]
     if (missing) return unsupported(missing)
     try {
-      resolving ??= Promise.resolve().then(async () => await resolveSandbox({ ...definition, runtime: driver.runtime(settings) }, context))
+      resolving ??= Promise.resolve().then(async () => await resolveSandbox({ ...definition, runtime: driver.runtime(settings, snapshot) }, context))
       return [undefined, await resolving]
     }
     catch (cause) {
@@ -163,7 +187,7 @@ export function useSandbox(id?: string, options: UseSandboxOptions<unknown> = {}
     if (error) return [error, undefined]
     if (closed) return [sandboxErrors.SANDBOX_CLOSED(), undefined]
     try {
-      opening ??= sandbox.open({ ...(id === undefined ? {} : { id }), ...(signal ? { signal } : {}) })
+      opening ??= sandbox.open({ ...(id === undefined ? {} : { id }), ...(resume ? { resume } : {}), ...(signal ? { signal } : {}) })
       const open = await opening
       return closed ? [sandboxErrors.SANDBOX_CLOSED(), undefined] : [undefined, open]
     }
@@ -365,6 +389,37 @@ export function useSandbox(id?: string, options: UseSandboxOptions<unknown> = {}
       }
       catch (cause) {
         return [sandboxErrors.SANDBOX_OPERATION_FAILED({ cause, operation: "setNetworkPolicy" }), undefined]
+      }
+    },
+    async snapshot(options: { expiration?: Duration } = {}): SandboxResult<SandboxSnapshot> {
+      if (!capabilities.snapshot) return unsupported("snapshot")
+      const expiration = options.expiration === undefined ? {} : { expiration: parseDuration(options.expiration, "expiration") }
+      const [error, open] = await session()
+      if (error) return [error, undefined]
+      if (!open.snapshot) return unsupported("snapshot", `The ${name} session cannot save its files.`)
+      try {
+        const saved = { id: await open.snapshot(expiration) }
+        if (!resume) {
+          closed = true
+          opening = undefined
+        }
+        return [undefined, saved]
+      }
+      catch (cause) {
+        return [sandboxErrors.SANDBOX_OPERATION_FAILED({ cause, operation: "snapshot" }), undefined]
+      }
+    },
+    async destroy(): SandboxResult<void> {
+      const [error, open] = await session()
+      if (error) return [error, undefined]
+      closed = true
+      opening = undefined
+      try {
+        await (open.destroy ? open.destroy() : open.close())
+        return [undefined, undefined]
+      }
+      catch (cause) {
+        return [sandboxErrors.SANDBOX_OPERATION_FAILED({ cause, operation: "destroy" }), undefined]
       }
     },
     async plan(): SandboxResult<SandboxPlan> {

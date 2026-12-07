@@ -148,6 +148,7 @@ export function createCloudflareRuntime(options: CloudflareSandboxOptions): Sand
         initialize: openOptions?.initialize,
         preserveHome: true,
         preserveWorkspace: !input.checkout,
+        resume: openOptions.resume,
         runtime: "cloudflare",
         signal: openOptions?.signal,
       }, env);

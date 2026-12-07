@@ -70,6 +70,8 @@ An Agent Sandbox starts the Codex or Claude Code process and sends it input whil
 | `extend` | Yes, through `extendTimeout`. | No. `sleepAfter` is set when the Container starts. | No. A container runs until the session closes. | No. A session has no time limit. | No. ViteHub does not change the lease of a machine. |
 | `networkPolicyUpdate` | Yes, through `updateNetworkPolicy`. Credential rules stay. | No. A new policy destroys the Container. | No. The broker reads the policy when it opens. | No. Commands share the network of the host. | No. Commands use the network of your host. |
 | `pty` | No. ViteHub has no bridge to the Vercel terminal yet. | No. Commands run without a terminal. | No. Commands run without a terminal. | No. Node.js has no built-in pseudo terminal. | No. Commands run over SSH without a terminal. |
+| `resume` | Yes. `useSandbox(id)` opens a persistent Vercel Sandbox with that name. | Yes, while the Container runs. It loses its files when it sleeps after `sleepAfter`. | No. The container is removed when the session closes. | No. The session folder is removed when it closes. | No. The lease ends when the session closes. |
+| `snapshot` | Yes, through `snapshot()`. The Sandbox stops. | No. Cloudflare Sandbox 1.0 cannot save the files of a Container. | No. The container is not saved as an image. | No. There is no copy of the files to save. | No. ViteHub does not save the disk of your machine. |
 
 ## Vercel Sandbox for AI agents
 

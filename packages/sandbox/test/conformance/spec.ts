@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto"
+
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { defineCapabilityConformance, expectDocsMatrix } from "../../../internal/test-utils/conformance.ts"
@@ -12,11 +14,13 @@ const credentials = { VITEHUB_TOKEN: { hosts: ["api.example.com"], value: secret
 const providersPage = new URL("../../../../docs/content/docs/guides/sandbox-providers.md", import.meta.url)
 
 export function defineSandboxConformance(host: SandboxConformanceHost): void {
-  function open(settings: SandboxSettings = {}): SandboxHandle {
-    return useSandbox(undefined, { ...host.options?.(), ...settings, driver: host.driver() })
+  type OpenOptions = SandboxSettings & { snapshot?: string }
+
+  function open(settings: OpenOptions = {}, id?: string): SandboxHandle {
+    return useSandbox(id, { ...host.options?.(), ...settings, driver: host.driver() })
   }
 
-  async function within<T>(run: (sandbox: SandboxHandle) => Promise<T>, settings?: SandboxSettings): Promise<T> {
+  async function within<T>(run: (sandbox: SandboxHandle) => Promise<T>, settings?: OpenOptions): Promise<T> {
     const sandbox = open(settings)
     try {
       return await run(sandbox)
@@ -47,7 +51,7 @@ export function defineSandboxConformance(host: SandboxConformanceHost): void {
     defineCapabilityConformance({
       primitive: "SANDBOX",
       capabilities: host.capabilities,
-      facts: ["homeState", "hostCwd"],
+      facts: ["homeState", "hostCwd", "resume"],
       operations: {
         resources: async () => await within(async sandbox => await sandbox.exec("true"), { cpu: 1, memory: 2048 }),
         networkPolicy: async () => await within(async sandbox => await sandbox.exec("true"), { networkPolicy: "allow-all" }),
@@ -63,6 +67,7 @@ export function defineSandboxConformance(host: SandboxConformanceHost): void {
         extend: async () => await within(async sandbox => await sandbox.extend("1m")),
         networkPolicyUpdate: async () => await within(async sandbox => await sandbox.setNetworkPolicy("allow-all")),
         pty: async () => await within(async sandbox => await sandbox.spawn("sh", ["-c", "true"], { pty: true })),
+        snapshot: async () => await within(async sandbox => await sandbox.snapshot()),
         spawn: async () => await within(async (sandbox) => {
           const [error, process] = await sandbox.spawn("sh", ["-c", "printf spawned"])
           await process?.wait()
@@ -250,6 +255,45 @@ export function defineSandboxConformance(host: SandboxConformanceHost): void {
         expect(JSON.stringify(policy)).toContain("api.example.com")
         expect(JSON.stringify(policy)).toContain("authorization")
       }, { credentials, networkPolicy: "allow-all" })
+    })
+
+    it.runIf(host.capabilities.resume)("keeps a Sandbox with an id after close and resumes it", async () => {
+      const id = `resume-${randomUUID()}`
+      const first = open({}, id)
+      expect(await first.files.writeFile("kept.txt", "kept")).toEqual([undefined, undefined])
+      await first.close()
+      const second = open({}, id)
+      expect(await second.files.readFile("kept.txt")).toEqual([undefined, "kept"])
+      expect(await second.destroy()).toEqual([undefined, undefined])
+      const [closed] = await second.exec("true")
+      expect(closed?.code).toBe("SANDBOX_CLOSED")
+      const third = open({}, id)
+      try {
+        const [missing] = await third.files.readFile("kept.txt")
+        expect(missing?.code).toBe("SANDBOX_FILE_NOT_FOUND")
+      }
+      finally {
+        await third.destroy()
+      }
+    })
+
+    it.runIf(!host.capabilities.snapshot)("returns SANDBOX_OPERATION_UNSUPPORTED for the snapshot option", async () => {
+      const sandbox = open({ snapshot: "snap_missing" })
+      const [error] = await sandbox.exec("true")
+      expect(error?.code).toBe("SANDBOX_OPERATION_UNSUPPORTED")
+      expect(error?.data).toMatchObject({ operation: "snapshot" })
+    })
+
+    it.runIf(host.capabilities.snapshot)("starts a new Sandbox from a snapshot", async () => {
+      const [saveError, saved] = await within(async (sandbox) => {
+        await sandbox.files.writeFile("saved.txt", "saved")
+        return await sandbox.snapshot({ expiration: "1d" })
+      })
+      expect(saveError).toBeUndefined()
+      expect(host.snapshotExpirations?.().at(-1)).toBe(86_400_000)
+      await within(async (sandbox) => {
+        expect(await sandbox.files.readFile("saved.txt")).toEqual([undefined, "saved"])
+      }, { snapshot: saved!.id })
     })
 
     it("closes once and returns SANDBOX_CLOSED after close", async () => {
