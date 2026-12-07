@@ -240,7 +240,6 @@ export async function executeSchedule(options: ExecuteScheduleOptions): Promise<
   const policy = resolveAttemptPolicy(options.definition)
   try {
     response = await runAttempts(policy, async ({ attempt: number, signal }) => {
-      if (number > 1) attempt = await startAttempt(run, firstAttempt + number - 1, runStore)
       const value = await runInRunScopes(() => runWithScheduleWaitUntil(
         waitUntil => options.definition.run(toRunContext(run, firstAttempt + number - 1, options.payload, signal, waitUntil)),
         options.waitUntil,
@@ -250,6 +249,8 @@ export async function executeSchedule(options: ExecuteScheduleOptions): Promise<
       if (final) return
       const now = new Date()
       await runStore.updateAttempt(attempt.id, { completedAt: now, error: toRunError(error), status: "failed", updatedAt: now })
+    }, async (number) => {
+      if (number > 1) attempt = await startAttempt(run, firstAttempt + number - 1, runStore)
     })
   }
   catch (error) {

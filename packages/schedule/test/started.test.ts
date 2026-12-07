@@ -250,6 +250,40 @@ else {
 }
 `
 
+describe("a stored payload that a tighter schema rejects", () => {
+  it("fails once per occurrence and does not replay earlier minutes on the next wake", async () => {
+    let accept = true
+    let checks = 0
+    const schema = {
+      "~standard": {
+        validate(value: unknown) {
+          checks++
+          return accept ? { value } : { issues: [{ message: "rejected" }] }
+        },
+        vendor: "test",
+        version: 1 as const,
+      },
+    }
+    const calls: unknown[] = []
+    const reminder = defineSchedule({ run: (context) => { calls.push(context.payload) }, schema })
+    installStartedSchedules({ registry: { reminder: async () => ({ default: reminder }) }, store: createMemoryStartedScheduleStore() })
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    vi.useFakeTimers({ now: new Date("2026-07-14T12:00:00Z"), toFake: ["Date"] })
+    await useSchedule("reminder").start({ cron: "* * * * *", payload: { ok: true } })
+    vi.useRealTimers()
+    accept = false
+
+    for (const minute of ["12:01", "12:02", "12:03"]) {
+      checks = 0
+      await tick(new Date(`2026-07-14T${minute}:00Z`))
+      expect(checks).toBe(1)
+    }
+    accept = true
+    await tick(new Date("2026-07-14T12:04:00Z"))
+    expect(calls).toHaveLength(1)
+  })
+})
+
 describe("started Schedules across a process restart", () => {
   it("keep their store, run when due in the next process, and catch up minutes that no process checked", async () => {
     const dir = await createTempDir("vitehub-schedule-restart-")

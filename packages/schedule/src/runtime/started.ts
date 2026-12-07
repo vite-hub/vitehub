@@ -164,7 +164,13 @@ async function runOccurrence(runtime: StartedScheduleRuntime, schedule: StartedS
     throw startedScheduleErrors.SCHEDULE_NOT_STARTABLE({ name: schedule.name })
   }
   const [payloadError, payload] = await checkSchedulePayload(schedule.name, definition, schedule.payload)
-  if (payloadError) throw payloadError
+  if (payloadError) {
+    if (schedule.at) await runtime.store.delete(schedule.id)
+    logFailure({ field: "schedule", fields: { op: "started", name: schedule.name, id: schedule.id }, level: "error", message: "Started Schedule payload rejected by its schema", error: payloadError, waitUntil: promise => waitUntil(promise) }, () => {
+      console.error(`[vitehub:schedule] Started Schedule "${schedule.id}" of "${schedule.name}" has a payload that its schema rejects.`, normalizeRuntimeDiagnosticError(payloadError, { includeStack: true }))
+    })
+    return true
+  }
   const claims = getScheduleOccurrenceClaims()
   const run = async (markFinal?: () => void) => {
     let final = false

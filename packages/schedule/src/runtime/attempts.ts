@@ -36,11 +36,13 @@ export async function runAttempts<T>(
   policy: AttemptPolicy,
   attempt: (input: AttemptInput) => Promise<T>,
   onFailed?: (attempt: number, error: unknown, final: boolean) => Promise<void>,
+  before?: (attempt: number) => Promise<void>,
 ): Promise<T> {
   for (let number = 1; ; number++) {
     const controller = new AbortController()
     let timer: ReturnType<typeof setTimeout> | undefined
     try {
+      await before?.(number)
       const work = attempt({ attempt: number, signal: controller.signal })
       if (policy.timeoutMs === undefined) return await work
       const { timeoutMs } = policy
