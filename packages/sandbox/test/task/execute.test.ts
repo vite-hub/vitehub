@@ -214,7 +214,7 @@ function createFakeSandbox(options: { execError?: Error, execResult?: SandboxExe
         if (result) return result
       }
       if (cmd === "rm") {
-        await sandbox.files.remove(args.at(-1) || "", { recursive: true })
+        await sandbox.files.rm(args.at(-1) || "", { recursive: true })
         return { ok: true, stdout: "", stderr: "", code: 0 }
       }
       files.set(normalize(outputPath), new TextEncoder().encode(JSON.stringify({ ok: true, result: { ok: true } })))
@@ -238,10 +238,10 @@ function createFakeSandbox(options: { execError?: Error, execResult?: SandboxExe
         addParents(target)
         directories.add(target)
       },
-      async read(path: string) {
+      async readFile(path: string) {
         return files.get(normalize(path)) || null
       },
-      async remove(path: string, removeOptions?: { recursive?: boolean }) {
+      async rm(path: string, removeOptions?: { recursive?: boolean }) {
         const target = normalize(path)
         files.delete(target)
         directories.delete(target)
@@ -250,7 +250,7 @@ function createFakeSandbox(options: { execError?: Error, execResult?: SandboxExe
           for (const directory of directories) if (directory.startsWith(`${target}/`)) directories.delete(directory)
         }
       },
-      async write(path: string, content: Uint8Array, writeOptions?: { signal?: AbortSignal }) {
+      async writeFile(path: string, content: Uint8Array, writeOptions?: { signal?: AbortSignal }) {
         if (options.holdFileWrite) {
           await new Promise<void>((_resolve, reject) => {
             writeOptions?.signal?.addEventListener("abort", () => reject(writeOptions.signal?.reason), { once: true })
@@ -459,7 +459,7 @@ describe("executeSandboxTaskDefinition", () => {
   it("does not cross the handler boundary when Definition staging fails", async () => {
     const { sandbox } = createFakeSandbox({ provider: "cloudflare" })
     const onCommandStart = vi.fn()
-    sandbox.files.write = vi.fn(async () => {
+    sandbox.files.writeFile = vi.fn(async () => {
       throw new Error("container is starting")
     })
 
@@ -568,7 +568,7 @@ describe("executeSandboxTaskDefinition", () => {
       {
         entry: "definition.mjs",
         modules: {
-          "definition.mjs": "export default { handler() { return { ok: true } } }",
+          "definition.mjs": "export default { run() { return { ok: true } } }",
         },
       },
       undefined,
@@ -596,7 +596,7 @@ describe("executeSandboxTaskDefinition", () => {
       {
         entry: "definition.mjs",
         modules: {
-          "definition.mjs": "export default { handler() { return { ok: true } } }",
+          "definition.mjs": "export default { run() { return { ok: true } } }",
         },
       },
       undefined,
@@ -617,7 +617,7 @@ describe("executeSandboxTaskDefinition", () => {
       {
         entry: "definition.mjs",
         modules: {
-          "definition.mjs": "export default { handler() { return { ok: true } } }",
+          "definition.mjs": "export default { run() { return { ok: true } } }",
         },
       },
     )).resolves.toEqual({ ok: true })
@@ -648,7 +648,7 @@ describe("executeSandboxTaskDefinition", () => {
     const entry = await sandbox.readFile(launch.args[2]!)
     expect(entry).toContain("if (typeof exported !== 'function')")
     expect(entry).toContain("const result = await exported(input.payload, input.context)")
-    expect(entry).not.toContain("definition.handler")
+    expect(entry).not.toContain("definition.run")
   })
 
   it("stages and revives nested binary values through Sandbox files", async () => {
@@ -1255,7 +1255,7 @@ describe("executeSandboxTaskDefinition", () => {
     const { sandbox, execCalls, hasFile, mkdirCalls } = createFakeSandbox()
     const bundle = {
       entry: ".vitehub-sandbox-task/definition.js",
-      modules: { ".vitehub-sandbox-task/definition.js": "export default { handler() { return { ok: true } } }" },
+      modules: { ".vitehub-sandbox-task/definition.js": "export default { run() { return { ok: true } } }" },
       project: {
         digest: "a".repeat(64),
         files: {
@@ -1294,7 +1294,7 @@ describe("executeSandboxTaskDefinition", () => {
     const { sandbox, execCalls, releaseInstall } = createFakeSandbox({ holdInstall: true })
     const bundle = {
       entry: ".vitehub-sandbox-task/definition.js",
-      modules: { ".vitehub-sandbox-task/definition.js": "export default { handler() { return { ok: true } } }" },
+      modules: { ".vitehub-sandbox-task/definition.js": "export default { run() { return { ok: true } } }" },
       project: {
         digest: "b".repeat(64),
         files: {
@@ -1324,7 +1324,7 @@ describe("executeSandboxTaskDefinition", () => {
     const secondSandbox = createFakeSandbox()
     const bundle = {
       entry: ".vitehub-sandbox-task/definition.js",
-      modules: { ".vitehub-sandbox-task/definition.js": "export default { handler() { return { ok: true } } }" },
+      modules: { ".vitehub-sandbox-task/definition.js": "export default { run() { return { ok: true } } }" },
       project: {
         digest: "c".repeat(64),
         files: {
@@ -1354,7 +1354,7 @@ describe("executeSandboxTaskDefinition", () => {
     const digest = "d".repeat(64)
     const bundle = {
       entry: ".vitehub-sandbox-task/definition.js",
-      modules: { ".vitehub-sandbox-task/definition.js": "export default { handler() { return { ok: true } } }" },
+      modules: { ".vitehub-sandbox-task/definition.js": "export default { run() { return { ok: true } } }" },
       project: {
         digest,
         files: {
@@ -1389,7 +1389,7 @@ describe("executeSandboxTaskDefinition", () => {
       {
         entry: "definition.mjs",
         modules: {
-          "definition.mjs": "export default { handler() { return { ok: true } } }",
+          "definition.mjs": "export default { run() { return { ok: true } } }",
         },
       },
     )).resolves.toEqual({ ok: true })
@@ -1412,7 +1412,7 @@ describe("executeSandboxTaskDefinition", () => {
 
     await expect(executeSandboxTaskDefinition(sandbox, "release-notes", undefined, {
       entry: "definition.mjs",
-      modules: { "definition.mjs": "export default { handler() { return { ok: true } } }" },
+      modules: { "definition.mjs": "export default { run() { return { ok: true } } }" },
     })).rejects.toBe(coldStart)
     expect(readFile).not.toHaveBeenCalled()
   })
@@ -1422,7 +1422,7 @@ describe("executeSandboxTaskDefinition", () => {
 
     await expect(executeSandboxTaskDefinition(sandbox, "image-optimizer", { timeout: 100 }, {
       entry: ".vitehub-sandbox-task/definition.js",
-      modules: { ".vitehub-sandbox-task/definition.js": "export default { handler() { return { ok: true } } }" },
+      modules: { ".vitehub-sandbox-task/definition.js": "export default { run() { return { ok: true } } }" },
       project: {
         digest: "e".repeat(64),
         files: {
@@ -1443,8 +1443,8 @@ describe("executeSandboxTaskDefinition", () => {
     onTestFinished(() => { vi.useRealTimers() })
     const { sandbox, execCalls } = createFakeSandbox()
     let uploadStarted = false
-    const writeFile = sandbox.files.write.bind(sandbox.files)
-    vi.spyOn(sandbox.files, "write").mockImplementation(async (path, content, options) => {
+    const writeFile = sandbox.files.writeFile.bind(sandbox.files)
+    vi.spyOn(sandbox.files, "writeFile").mockImplementation(async (path, content, options) => {
       if (path.endsWith("/package.json")) {
         uploadStarted = true
         await new Promise(resolve => setTimeout(resolve, 2_000))
@@ -1478,7 +1478,7 @@ describe("executeSandboxTaskDefinition", () => {
 
     const run = executeSandboxTaskDefinition(sandbox, "image-optimizer", { timeout: 1_000 }, {
       entry: ".vitehub-sandbox-task/definition.js",
-      modules: { ".vitehub-sandbox-task/definition.js": "export default { handler() { return { ok: true } } }" },
+      modules: { ".vitehub-sandbox-task/definition.js": "export default { run() { return { ok: true } } }" },
       project: {
         digest: "f".repeat(64),
         files: {
@@ -1516,7 +1516,7 @@ describe("executeSandboxTaskDefinition", () => {
 
     await executeSandboxTaskDefinition(sandbox, "release-notes", undefined, {
       entry: ".vitehub-sandbox-task/definition.js",
-      modules: { ".vitehub-sandbox-task/definition.js": "export default { handler() { return { ok: true } } }" },
+      modules: { ".vitehub-sandbox-task/definition.js": "export default { run() { return { ok: true } } }" },
       project: {
         digest: "c".repeat(64),
         files: {
@@ -1546,7 +1546,7 @@ describe("executeSandboxTaskDefinition", () => {
       {
         entry: "definition.mjs",
         modules: {
-          "definition.mjs": "export default { handler() { return { ok: true } } }",
+          "definition.mjs": "export default { run() { return { ok: true } } }",
         },
       },
     )).rejects.toThrow(execError)
@@ -1569,7 +1569,7 @@ describe("executeSandboxTaskDefinition", () => {
       {
         entry: "definition.mjs",
         modules: {
-          "definition.mjs": "export default { handler() { return { ok: true } } }",
+          "definition.mjs": "export default { run() { return { ok: true } } }",
         },
       },
     )).rejects.toMatchObject({

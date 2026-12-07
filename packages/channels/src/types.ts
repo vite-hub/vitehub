@@ -1,4 +1,4 @@
-import type { Duration, Result } from "@vite-hub/runtime"
+import type { Duration, LeaseStore, Result, ResultError } from "@vite-hub/runtime"
 
 import type { channelDefinitionBrand } from "./brand.ts"
 
@@ -19,7 +19,100 @@ export interface ChannelSendResult extends ChannelSendReceipt {
 }
 
 /** Codes of the errors that `send()` returns. */
-export type ChannelErrorCode = "CHANNEL_DEFINITION_FAILED" | "CHANNEL_INVALID_SEND" | "CHANNEL_SEND_FAILED"
+export type ChannelErrorCode = "CHANNEL_DEFINITION_FAILED" | "CHANNEL_INVALID_SEND" | "CHANNEL_RECEIPT_STORE_FAILED" | "CHANNEL_SEND_FAILED" | "CHANNEL_SEND_IN_PROGRESS" | "CHANNEL_SEND_PACED" | "CHANNEL_STORE_FAILED"
+
+/** Codes of the errors that `receive()` returns. */
+export type ChannelReceiveErrorCode = "CHANNEL_DEFINITION_FAILED" | "CHANNEL_INVALID_RECEIVE" | "CHANNEL_PULL_FAILED" | "CHANNEL_RECEIVE_FAILED" | "CHANNEL_RECEIVE_IN_PROGRESS" | "CHANNEL_STORE_FAILED"
+
+/** What `receive()` returns on success. */
+export interface ChannelReceiveResult {
+  channel: string
+  /** The event ID. Absent when the adapter skipped the event. */
+  id?: string
+  /** The event name. Absent when the adapter skipped the event. */
+  name?: string
+  /**
+   * `queued`: the `vitehub-channels` Queue runs the `on` handler, and retries it when it throws. `handled`: the handler
+   * ran in the call, because the app has no Queue. `duplicate`: an earlier `receive()` took the same event ID.
+   * `ignored`: the adapter skipped the event, or no `on` handler takes its name.
+   */
+  status: "duplicate" | "handled" | "ignored" | "queued"
+}
+
+/** What `receive()` returns: `[undefined, result]` or `[error, undefined]`. */
+export type ChannelReceiveOutcome = Result<ChannelReceiveResult, ChannelReceiveErrorCode>
+
+/** The options of `pull()`. */
+export interface ChannelPullOptions {
+  /** The `cursor` that the last `pull()` returned. Without it, the adapter reads its newest page. */
+  cursor?: string
+  /** The most events that the adapter reads in one page. */
+  limit?: number
+}
+
+/** What an adapter's `pull()` reads: raw events, oldest first, as the adapter's `receive()` takes them. */
+export interface ChannelPullPage {
+  events: unknown[]
+  /** Pass it to the next `pull()`. It stays the same when the adapter found no new events. */
+  cursor?: string
+}
+
+/** What `pull()` returns on success. */
+export interface ChannelPullResult {
+  channel: string
+  /** Pass it to the next `pull()`. */
+  cursor?: string
+  /** One result for each pulled event, in the order that the adapter read them. */
+  results: ChannelReceiveResult[]
+}
+
+/** What `pull()` returns: `[undefined, result]` or `[error, undefined]`. */
+export type ChannelPullOutcome = Result<ChannelPullResult, ChannelReceiveErrorCode>
+
+/** The Queue job that runs one `on` handler. `runChannelEvent()` runs it. */
+export interface ChannelEventJob {
+  channel: string
+  event: ChannelEvent
+}
+
+/** Options of `send()` that every Channel accepts, next to the options of its adapter. The adapter also receives them. */
+export interface ChannelDeliveryOptions {
+  /**
+   * Channels-managed keys replay the first receipt for one year without calling the adapter. A failed send frees
+   * the key. Adapters with `handlesIdempotencyKey: true` manage their own keys and receive a separate call for
+   * each send, with a new `deliveryId` in the Channel receipt even if the adapter reuses a provider receipt.
+   */
+  idempotencyKey?: string
+  /** Spaces new sends through this Channel, such as `"15m"`. A failed send frees the lease. */
+  interval?: Duration
+}
+
+/** A new send blocked by the interval of an earlier send. */
+export interface ChannelSendPacedError extends ResultError<"CHANNEL_SEND_PACED"> {
+  /** Seconds until the interval ends. For Queue retries, cap each delay at 3600 seconds. */
+  readonly retryAfter: number
+}
+
+/** The error that `send()` returns. Check `error.code` to read `retryAfter` on `CHANNEL_SEND_PACED`. */
+export type ChannelSendError = ResultError<Exclude<ChannelErrorCode, "CHANNEL_SEND_PACED">> | ChannelSendPacedError
+
+/** What `send()` returns: `[undefined, receipt]` or `[error, undefined]`. */
+export type ChannelSendOutcome = [error: ChannelSendError, data: undefined] | [error: undefined, data: ChannelSendResult]
+
+/**
+ * Where Channels keeps send keys, received event IDs, and interval leases. With a Database, servers share them.
+ * Otherwise, they live in memory.
+ */
+export interface ChannelStore {
+  /**
+   * Runs `fn` once for `key` and stores its JSON result for `ttl`. A repeat gets the stored result. A repeat
+   * while `fn` runs gets an error. When `fn` throws, the key is free again. `withIdempotency()` of
+   * `vite-hub/database` has this contract.
+   */
+  withIdempotency: <T>(key: string, fn: () => Promise<T>, options: { ttl: Duration }) => Promise<Result<T>>
+  /** The leases that space sends, such as `useLeases()` from `vite-hub/database`. Defaults to memory. */
+  useLeases?: () => LeaseStore
+}
 
 /**
  * The connection of a Channel to one platform, such as Slack, Teams, Stripe, or your own API.
@@ -33,6 +126,24 @@ export interface ChannelAdapter<TSendOptions = never, TMessage = string> {
    * `useChannel(name).send()` returns `CHANNEL_INVALID_SEND`.
    */
   send?: (message: TMessage, options: TSendOptions) => MaybePromise<ChannelSendReceipt>
+  /**
+   * The adapter deduplicates `idempotencyKey` itself, as the chat adapters do. Channels then passes the key to the
+   * adapter and does not store it.
+   */
+  readonly handlesIdempotencyKey?: boolean
+  /** For adapters that own idempotency: await `beforePost` once before a new post, and skip it on receipt replays. */
+  sendPaced?: (message: TMessage, options: TSendOptions, beforePost: () => Promise<void>) => MaybePromise<ChannelSendReceipt>
+  /**
+   * Reads one raw platform event that server code gives to `useChannel(name).receive(raw)`, such as a post from a
+   * firehose. Return `{ name, id, data }`, or `undefined` to skip the event. Without it, `receive()` takes
+   * `{ name, id, data }` as is. In both cases `data` must use JSON values that round-trip without loss.
+   */
+  receive?: (raw: never) => MaybePromise<ChannelEvent | undefined>
+  /**
+   * Reads the raw events that the platform has kept since `cursor`, such as a notification list, for a Schedule that
+   * reconciles what a live feed missed. `useChannel(name).pull()` gives each event to `receive()`.
+   */
+  pull?: (options: ChannelPullOptions) => MaybePromise<ChannelPullPage>
 }
 
 /** The request of an inbound webhook, as the adapter's `event` and `id` functions receive it. */
@@ -151,9 +262,9 @@ export interface WebhookChannelAdapter<TData = unknown> extends ChannelAdapter {
 export interface ChannelEvent<TData = unknown> {
   /** The event name, such as `"checkout.session.completed"`. */
   name: string
-  /** The provider's delivery ID. */
+  /** The provider's event or delivery ID. A second event with this ID is a duplicate. */
   id: string
-  /** The parsed JSON body. */
+  /** The parsed JSON body of a webhook, or the data that the adapter's `receive()` returns. */
   data: TData
 }
 
@@ -165,7 +276,7 @@ export interface ChannelHandlerContext {
 
 /**
  * Handles one inbound event after ViteHub stored the delivery. A throw or a returned failed `Result`, such as the
- * result of `sendQueue()`, retries the delivery.
+ * result of `useQueue(name).send()`, retries the delivery.
  */
 export type ChannelHandler<TData = unknown> = (event: ChannelEvent<TData>, context: ChannelHandlerContext) => unknown
 
@@ -180,7 +291,9 @@ export interface ChannelTrigger {
 /** The target of one inbound event. */
 export type ChannelTarget<TData = unknown> = ChannelHandler<TData> | ChannelTrigger
 
-type AdapterEventData<TAdapter> = TAdapter extends WebhookChannelAdapter<infer TData> ? TData : unknown
+type AdapterEventData<TAdapter> = ChannelAdapter<never, never> extends TAdapter ? never : TAdapter extends WebhookChannelAdapter<infer TData>
+  ? TData
+  : TAdapter extends { receive?: (raw: never) => MaybePromise<ChannelEvent<infer TData> | undefined> } ? TData : unknown
 
 /**
  * More Channel options from other packages. `@vite-hub/agent` adds the options that Agents read, such as
@@ -200,8 +313,9 @@ export type ChannelDefinition<TAdapter extends ChannelAdapter<never, never> = Ch
   readonly [channelDefinitionBrand]: true
 }
 
+/** Channel modules by name. Each entry loads a module whose default export is a Channel Definition. */
 export interface ChannelDefinitionRegistry {
-  [name: string]: () => Promise<{ default?: ChannelDefinitionOptions } | ChannelDefinitionOptions>
+  [name: string]: () => Promise<unknown>
 }
 
 /**
@@ -216,6 +330,11 @@ export interface DiscoveredChannelDefinition {
   source: "server-channels" | "vite-suffix"
 }
 
+/** What `receive()` takes: the argument of the adapter's `receive()`, or else `{ name, id, data }`. */
+export type ChannelInboundEvent<TAdapter> = TAdapter extends { receive?: infer TReceive }
+  ? NonNullable<TReceive> extends (raw: infer TRaw) => unknown ? [TRaw] extends [never] ? unknown : TRaw : ChannelEvent
+  : ChannelEvent
+
 /** The options of the adapter's `send()`. */
 export type ChannelSendOptions<TAdapter> = TAdapter extends { send?: (message: never, options: infer TOptions) => unknown } ? TOptions : never
 
@@ -225,10 +344,23 @@ export type ChannelMessage<TAdapter> = TAdapter extends { send?: infer TSend }
   : string
 
 type SendArguments<TOptions> = [TOptions] extends [never]
-  ? [options?: Record<string, unknown>]
-  : undefined extends TOptions ? [options?: TOptions] : [options: TOptions]
+  ? [options?: Record<string, unknown> & ChannelDeliveryOptions]
+  : undefined extends TOptions ? [options?: TOptions & ChannelDeliveryOptions] : [options: TOptions & ChannelDeliveryOptions]
 
-export interface ChannelClient<TSendOptions = never, TMessage = string> {
+export interface ChannelClient<TSendOptions = never, TMessage = string, TEvent = ChannelEvent> {
   readonly name: string
-  send: (message: TMessage, ...options: SendArguments<TSendOptions>) => Promise<Result<ChannelSendResult, ChannelErrorCode>>
+  send: (message: TMessage, ...options: SendArguments<TSendOptions>) => Promise<ChannelSendOutcome>
+  /**
+   * Gives the Channel one inbound event from server code, such as a Daemon that reads a firehose or a Schedule that
+   * pulls notifications. The adapter reads it, and a second event with the same ID is a `duplicate`. The `on` handler
+   * runs through the `vitehub-channels` Queue when configured. The normalized event's `data` must be JSON-safe,
+   * whether the handler runs inline or through the Queue.
+   */
+  receive: (event: TEvent) => Promise<ChannelReceiveOutcome>
+  /**
+   * Reads the events that the adapter's `pull()` finds since `cursor`, and gives each one to `receive()`. Keep the
+   * returned `cursor` for the next call. Events that an earlier `receive()` took are `duplicate`. Without a `pull()` on
+   * the adapter, it returns `CHANNEL_INVALID_RECEIVE`.
+   */
+  pull: (options?: ChannelPullOptions) => Promise<ChannelPullOutcome>
 }

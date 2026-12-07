@@ -44,7 +44,7 @@ The options below read the same duration string: a number, an optional space, an
 ```ts [server/api/session.post.ts] fragment
 const [kvError] = await kv.set('session', session, { ttl: '1h' })
 if (kvError) throw kvError
-const [workflowError] = await startWorkflow('reminder', payload, { delay: '3 days' })
+const [workflowError] = await useWorkflow('reminder').start(payload, { delay: '3 days' })
 if (workflowError) throw workflowError
 ```
 
@@ -57,7 +57,7 @@ if (workflowError) throw workflowError
 | `d` | `day`, `days` |
 | `w` | `week`, `weeks` |
 
-- A lifetime, such as KV and `seal()` `ttl`, Blob `sign({ expiresIn })`, Auth `stateless({ maxAge })`, and Queue `retention`, also takes a number. The number is seconds, so `{ ttl: 60 }` is one minute.
+- A lifetime, such as `seal()` `ttl`, Blob `sign({ expiresIn })`, Auth `stateless({ maxAge })`, and Queue `retention`, also takes a number. The number is seconds, so `{ ttl: 60 }` is one minute.
 - Workflow and Queue `delay`, Webhooks `debounce`, and Auth `recheck` do not take a bare number. A number fails with [`RUNTIME_DURATION_INVALID`](/docs/runtime/diagnostics/runtime_duration_invalid), and its fix shows the string to write. Workflow `delay` also takes a `Date`.
 - Rate Limit `window` requires a duration string. A non-string fails with `RATE_LIMIT_R0031` at runtime or `RATE_LIMIT_R0001` during discovery.
 - `parseDuration()` and the `Duration` type from `vite-hub/runtime` read the same strings, for your own options. `parseDuration('5m')` returns `300000` milliseconds.

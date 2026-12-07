@@ -153,7 +153,7 @@ export interface WebhooksImports {
   database: string
   /** The Database registry of the app, with `useDatabase()`. */
   databases: string
-  /** `defineQueue` and `dynamicQueue`. */
+  /** `defineQueue` and `useQueue`. */
   queue: string
   /** The module whose `WebhookRegistry` the generated types extend. */
   types: string
@@ -215,7 +215,7 @@ export function renderWebhooksRegistry(webhooks: readonly DiscoveredWebhook[], i
     `import { ${stores} } from ${JSON.stringify(imports.database)}`,
     `import { useDatabase } from ${JSON.stringify(imports.databases)}`,
     ...auth ? [`import { findVerifiedAuthUserId } from ${JSON.stringify(auth)}`] : [],
-    ...features.queue ? [`import { dynamicQueue } from ${JSON.stringify(imports.queue)}`] : [],
+    ...features.queue ? [`import { useQueue } from ${JSON.stringify(imports.queue)}`] : [],
     ...webhooks.map((webhook, index) => `import webhook${index} from ${JSON.stringify(webhook.file)}`),
     "",
     "const db = () => selectDefaultDatabase(() => useDatabase())",
@@ -226,7 +226,7 @@ export function renderWebhooksRegistry(webhooks: readonly DiscoveredWebhook[], i
     ...features.memberEndpoints ? ["  endpoints: createDrizzleWebhookEndpointStore(db),"] : [],
     ...features.developmentKeyFile ? [`  developmentKey: readFileSync(${JSON.stringify(features.developmentKeyFile)}, "utf8").trim(),`] : [],
     ...auth ? ["  resolveVerifiedOwner: findVerifiedAuthUserId,"] : [],
-    ...features.queue ? [`  wake: (wake, options) => dynamicQueue.send(${JSON.stringify(webhooksQueueName)}, wake, options),`] : [],
+    ...features.queue ? [`  wake: (wake, options) => useQueue(${JSON.stringify(webhooksQueueName)}).send(wake, options),`] : [],
     ...features.retention ? [`  retention: ${JSON.stringify(features.retention)},`] : [],
     "})",
     "",
@@ -241,7 +241,7 @@ export function renderWebhooksQueue(imports: WebhooksImports): string {
     "import \"./registry.mjs\"",
     "",
     "// A slow receiver must not hold back the deliveries of other webhooks.",
-    "export default defineQueue({ handler: ({ payload }) => deliverWebhookWake(payload), concurrency: 4 })",
+    "export default defineQueue({ run: ({ payload }) => deliverWebhookWake(payload), concurrency: 4 })",
     "",
   ].join("\n")
 }

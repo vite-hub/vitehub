@@ -17,7 +17,7 @@ afterEach(async () => {
   for (const task of cleanup.splice(0)) await task()
 })
 
-it("runs connections commands against the running app without loading the project", async () => {
+it.each(["leading", "between", "trailing"])("runs connections commands without loading the project (%s URL)", async (position) => {
   const root = await mkdtemp(join(tmpdir(), "vitehub-connections-cli-"))
   cleanup.push(() => rm(root, { force: true, recursive: true }))
   await writeFile(join(root, "vite.config.mjs"), "throw new Error('the project config was loaded')\n")
@@ -31,7 +31,10 @@ it("runs connections commands against the running app without loading the projec
   const address = server.address()
   if (!address || typeof address === "string") throw new Error("The test server has no port.")
 
-  const { stdout } = await execFileAsync(process.execPath, [bin, "connections", "list", "--url", `http://127.0.0.1:${address.port}`], {
+  const url = `http://127.0.0.1:${address.port}`
+  const args = position === "leading" ? ["--url", url, "connections", "list"]
+    : position === "between" ? ["connections", `--url=${url}`, "list"] : ["connections", "list", "--url", url]
+  const { stdout } = await execFileAsync(process.execPath, [bin, ...args], {
     cwd: root,
     env: { ...process.env, NO_COLOR: "1" },
     timeout: 10_000,
@@ -87,6 +90,8 @@ it("loads the project for agent emulator without an explicit emulator, and not w
 
   const { stdout } = await execFileAsync(process.execPath, [bin, "agent", "emulator", "--json", "--url", url], { cwd: root, env: { ...env, NO_COLOR: "1" }, timeout: 10_000 })
   expect(JSON.parse(stdout)).toMatchObject({ url })
+  const leading = await execFileAsync(process.execPath, [bin, `--url=${url}`, "agent", "emulator", "--json"], { cwd: root, env: { ...env, NO_COLOR: "1" }, timeout: 10_000 })
+  expect(JSON.parse(leading.stdout)).toMatchObject({ url })
   const fromEnv = await execFileAsync(process.execPath, [bin, "agent", "emulator", "--json"], { cwd: root, env: { ...env, NO_COLOR: "1", VITEHUB_EMULATE_URL: url }, timeout: 10_000 })
   expect(JSON.parse(fromEnv.stdout)).toMatchObject({ url })
 })

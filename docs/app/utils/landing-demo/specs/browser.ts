@@ -8,7 +8,7 @@ const spec: CodeResultSpec = {
   "files": [
     {
       "path": "server/browsers/page-html.ts",
-      "code": "import { defineBrowser } from 'vite-hub/browser'\n\n// Returns the HTML of a page after it renders\nexport default defineBrowser(async (\n  input: { url: string },\n  { browser },\n) => {\n  return await browser.content(input.url)\n})"
+      "code": "import { defineBrowser } from 'vite-hub/browser'\n\n// Returns the HTML of a page after it renders\nexport default defineBrowser({\n  handler: async (input: { url: string }, { browser }) => {\n    return await browser.content(input.url)\n  },\n})"
     },
     {
       "path": "server/api/page-html.post.ts",

@@ -1,3 +1,4 @@
+import { parseDuration } from "@vite-hub/runtime"
 import { randomUUID } from "node:crypto"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -42,7 +43,7 @@ function counterStorage(storage: RuntimeStorage): RateLimitKVStorage {
   return {
     delete: key => kvResult("delete", "default", () => storage.removeItem(key)),
     get: key => kvResult("get", "default", () => storage.getItem(key)),
-    increment: (key, ttl) => kvResult("increment", "default", () => storage.incrementItem!(key, ttl)),
+    increment: (key, { ttl }) => kvResult("increment", "default", () => storage.incrementItem!(key, parseDuration(ttl) / 1000)),
   }
 }
 

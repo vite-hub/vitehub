@@ -6,6 +6,7 @@ import { isDeepStrictEqual, parseArgs } from "node:util"
 
 import { createMCPClient, MCPClientError, type ListToolsResult } from "@ai-sdk/mcp"
 import { generateText, type LanguageModel, type LanguageModelUsage, type StopCondition, type ToolSet } from "ai"
+import { mcpBudgetCost, mcpBudgetDiff, type McpBudget } from "is-mcp-ok"
 import { createOut, failure, FailureError, readerFlags, resolveProfile, type DiagnosticInput, type Out } from "readerly"
 
 import { mcpErrorDiagnostics } from "./error-diagnostics.ts"
@@ -16,7 +17,6 @@ import { mcpOkReport } from "./eval/mcp-ok.ts"
 import { scoreMcpEvalRun, type McpEvalBudgets, type McpEvalScore } from "./eval/score.ts"
 import { caseVerdict, gradeSample, needsAnotherSample, type McpEvalCall, type McpEvalCase, type McpEvalCaseStatus, type McpEvalCheck } from "./eval/grade.ts"
 
-export type { McpEvalTokens } from "./eval/mcp-ok.ts"
 export type { McpEvalRun, McpEvalRunCase, McpEvalRunUsage, McpEvalSize } from "./eval/baseline.ts"
 export { scoreMcpEvalRun } from "./eval/score.ts"
 export type { McpEvalBudgets, McpEvalCaseScore, McpEvalLost, McpEvalSampleScore, McpEvalScore } from "./eval/score.ts"
@@ -293,7 +293,7 @@ function signed(value: number): string {
   return value > 0 ? `+${value.toLocaleString("en-US")}` : value.toLocaleString("en-US")
 }
 
-function sizeSection(size: McpEvalSize, base: McpEvalSize | undefined): string[] {
+function sizeSection(size: McpEvalSize & { budget: McpBudget }, base: McpEvalSize | undefined): string[] {
   const currentTools = new Map(Object.entries(size.tools))
   const baselineTools = new Map(Object.entries(base?.tools ?? {}))
   const names = [...new Set([...currentTools.keys(), ...baselineTools.keys()])]
@@ -305,10 +305,13 @@ function sizeSection(size: McpEvalSize, base: McpEvalSize | undefined): string[]
   ]
   const cell = (now: number | undefined) => now === undefined ? "removed" : now.toLocaleString("en-US")
   const delta = (now: number | undefined, before: number | undefined) => now === undefined ? signed(-(before ?? 0)) : before === undefined ? "new" : signed(now - before)
+  const tokens = base?.budget?.ratio === size.budget.ratio ? mcpBudgetDiff(base.budget, size.budget) : undefined
   return [
     "## Tool list size",
     "",
     "The characters the model reads: the server instructions, and the name, description, and input schema of each tool.",
+    "",
+    `is-mcp-ok estimates ${mcpBudgetCost(size.budget).toLocaleString("en-US")} Claude tokens for the raw tool list and the server instructions${tokens ? ` (${signed(tokens.delta)} against the baseline)` : ""}.`,
     "",
     base ? "| Part | Characters | Delta |" : "| Part | Characters |",
     base ? "| --- | --: | --: |" : "| --- | --: |",
@@ -603,7 +606,7 @@ async function executeEval<MODELS extends Record<string, LanguageModel>>(
     const base = baseline && "run" in baseline ? { path: flags.baseline ?? "", run: baseline.run } : undefined
     const surfaceChanged = base !== undefined && base.run.surface !== surface
     const mcpTools = client.toolsFromDefinitions(toolList)
-    const size: McpEvalSize = { ...await measureSize(mcpTools, client.instructions, surface), tokens: mcpOk.tokens }
+    const size = { ...await measureSize(mcpTools, client.instructions, surface), budget: mcpOk.budget }
     report.size = size
     const baseSize = baseline && "size" in baseline ? baseline.size : base?.run.size
     const sizeLines = sizeSection(size, baseSize)

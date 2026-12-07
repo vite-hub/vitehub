@@ -6,7 +6,7 @@ import { promisify } from "node:util";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { resolveSandbox } from "../src/index.ts";
+import { resolveSandbox } from "../src/internal/resolve.ts";
 import { createTrustedHostRuntime } from "../src/internal/trusted-host.ts";
 import { materializeGitCheckout } from "../src/internal/git-checkout.ts";
 import { sandboxProvider } from "./helpers.ts";

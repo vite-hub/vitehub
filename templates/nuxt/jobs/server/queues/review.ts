@@ -6,7 +6,7 @@ import { startReview } from "../utils/runs"
 const maxStartAttempts = 4
 
 export default defineQueue<{ runId: string }>({
-  handler: async ({ attempts, payload }) => {
+  run: async ({ attempts, payload }) => {
     try {
       await startReview(payload.runId)
     }

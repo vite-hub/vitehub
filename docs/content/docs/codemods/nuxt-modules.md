@@ -230,13 +230,13 @@ The diff below starts with an explicit H3 import from `nitro/h3`. The codemod do
 ```diff [server/api/welcome.post.ts]
  import { createError, defineEventHandler, readBody } from 'nitro/h3'
 +import { kv } from 'vite-hub/kv'
-+import { sendQueue } from 'vite-hub/queue'
++import { useQueue } from 'vite-hub/queue'
 
  export default defineEventHandler(async (event) => {
    const body = await readBody<{ email?: unknown }>(event)
    const email = typeof body?.email === 'string' ? body.email.trim() : ''
    if (!email) throw createError({ status: 400, message: 'Email is required.' })
-   const [queueError] = await sendQueue('welcome', { email })
+   const [queueError] = await useQueue('welcome').send({ email })
    if (queueError) throw queueError
    try {
      const [kvError] = await kv.set(`welcome:${email}`, 'queued')
@@ -256,7 +256,7 @@ The full `npx @vite-hub/codemods` migration runs it last, so it imports the name
 
 ## vite-hub-server
 
-`vite-hub/server` exports the H3 server API, so an app does not install `h3`. `vite-hub-server` changes the source of each import or export from `h3` or `nitro/h3` to `vite-hub/server` in apps that depend on `vite-hub`. It keeps the specifiers and the quotes, and it does not change dynamic `import()` calls:
+`vite-hub/server` exports Nitro 3's H3 API, so an app does not need a separate `h3` dependency. The codemod moves static imports and re-exports from `nitro/h3` to `vite-hub/server`. It also moves bare `h3` imports and re-exports when the app declares an H3 2-only dependency range. Otherwise, it lists the affected files for manual migration: check their APIs against Nitro 3's H3 before switching. The codemod preserves specifiers and quotes, and it does not change dynamic `import()` calls:
 
 ```bash [Terminal]
 npx @vite-hub/codemods vite-hub-server [dir] [--dry-run]

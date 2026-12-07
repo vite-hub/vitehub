@@ -52,7 +52,7 @@ async function callServices(root: string) {
     return await (await server.fetch("/services")).json()
   }
   finally {
-    server.close()
+    await server.close()
   }
 }
 

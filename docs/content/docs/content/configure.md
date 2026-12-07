@@ -1,6 +1,6 @@
 ---
 title: Content configuration
-description: Define read-only Sources and editable document collections with defineContent(), choose plugins, and set access.
+description: Define editable document collections and read-only Sources with defineContent(), choose plugins, and set access.
 navigation.title: Configure
 navigation.order: 3
 icon: i-lucide-sliders-horizontal
@@ -8,15 +8,15 @@ icon: i-lucide-sliders-horizontal
 
 ## Definition options
 
-`defineContent(options)` takes read-only Sources, editable collections, or both. Each one becomes a Comark instance, joined with Comark's `contentHub()`. A single `source` becomes the instance `default`.
+`defineContent(options)` takes editable collections, read-only Sources, or both. Start with collections: a publish goes live with no build and no deploy. [Collections and Sources](/docs/content/collections-and-sources) compares them. Each one becomes a Comark instance, joined with Comark's `contentHub()`. A single `source` becomes the instance `default`.
 
 | Option | Type | Description |
 | --- | --- | --- |
 | `source` | Content Source input | One read-only Source. Not with `sources`. |
 | `sources` | `Record<string, ContentSourceInput>` | Named read-only Sources, one instance each. |
 | `collections` | `Record<string, documents(...) \| singleton(...)>` | Editable collections and singletons in Markdown, JSON, or YAML. Each is an instance that serves published documents. See [Document collections](#document-collections) and [Singletons and data files](#singletons-and-data-files). |
-| `extends` | `cms` or `[cms, { ... }]` | Preset that stores `collections` with no setup. See [CMS options](/docs/cms/configure#options). Not with `workspace`. |
-| `workspace` | `string` | Your own Workspace for `collections`. Required with `collections` unless `extends` sets it. It needs retained history. |
+| `store` | `{ database?, blob?, workspace?, type?, repo?, branch?, draftBranch?, root?, publish? }` | Names the resources of the default store, or picks the GitHub store. Plain literal values only. See [CMS options](/docs/cms/configure#options). Not with `workspace`. |
+| `workspace` | `string` | Your own Workspace for `collections`. Without it, `collections` use the default store. It needs retained history. Not with `store`. |
 | `authorize` | `({ user, actor?, collection, action, id? }) => boolean \| Promise<boolean>` | Access policy that every Content reader and surfaces check with `content.can()`. See [Access](#access). |
 | `route` | `boolean` | The `/api/content/**` route. `true` (default) serves it. `false` serves no `/api/content/**`. |
 | `access` | `'public'` | Serves `/api/content/**` and every other reader to everyone without asking `authorize` for `read`. `authorize` still decides writes and publishing. See [Public access](#public-access). |
@@ -51,35 +51,31 @@ Use a collection when people or Agents edit content at runtime. A collection sto
 
 ### Store the collection
 
-Collections need a Workspace with retained history. The [CMS](/docs/cms) preset, `defineContent({ extends: cms })`, sets it up at build time. It turns on Workspace, Database, and Blob, adds a `content` Workspace on the [Blob + Database Store](/docs/workspace/configure#blob-database-store), and adds the history tables and the [Editing together](/docs/content/editing-together) `contentSessionsSchema` table to your Database (the implicit `default` Database if you define none).
+Collections need a Workspace with retained history. Without a top-level `workspace`, `collections` use the default store, which the [CMS](/docs/cms) package sets up at build time. `vitehub add content` installs it. The build reads `server/content.ts` without running it. It turns on Workspace, Database, and Blob, adds a `content` Workspace on the [Blob + Database Store](/docs/workspace/configure#blob-database-store), and adds the history tables and the [Editing together](/docs/content/editing-together) `contentSessionsSchema` table to your Database (the implicit `default` Database if you define none).
 
 ```ts [server/content.ts]
 import { defineContent } from 'vite-hub/content'
 import { documents } from 'vite-hub/content/collections'
-import { cms } from 'vite-hub/cms'
 import { z } from 'zod'
 
 export default defineContent({
-  extends: cms,
   collections: { posts: documents({ path: 'posts/**/*.md', fields: { title: z.string() } }) },
 })
 ```
 
-Run `vitehub database generate` and `vitehub database migrate` before the first save. ViteHub needs no feature settings for the preset.
+Run `vitehub database generate` once and commit the migration. The dev server applies it to the local database when it starts. For a hosted deploy, apply it as [Hosts](/docs/cms/hosts#provision-resources) shows. ViteHub needs no feature settings for the store. To name the Database, Blob store, or Workspace, or to keep documents in GitHub, set `store`: see [CMS options](/docs/cms/configure#options). Without `@vite-hub/cms` installed, `collections` fail with an error that says to install it or to set `workspace`.
 
-To use your own Workspace, pass its name as `workspace` instead of `extends`. Its Store must keep history, such as the Blob + Database Store with `workspaceHistorySchema` in a Database Definition. For presence and edit leases, add `contentSessionsSchema` from `vite-hub/content/database` to that Database. A Workspace without retained history fails on first use with `CONTENT_R0007`.
+To use your own Workspace, pass its name as `workspace` instead of using the default store. Its Store must keep history, such as the Blob + Database Store with `workspaceHistorySchema` in a Database Definition. For presence and edit leases, add `contentSessionsSchema` from `vite-hub/content/database` to that Database. A Workspace without retained history fails on first use with `CONTENT_R0007`.
 
 ### Define collections
 
 ```ts [server/content.ts]
 import { defineContent, optional } from 'vite-hub/content'
 import { documents } from 'vite-hub/content/collections'
-import { cms } from 'vite-hub/cms'
 import { z } from 'zod'
 import * as v from 'valibot'
 
 export default defineContent({
-  extends: cms,
   collections: {
     posts: documents({
       path: 'posts/**/*.md',
@@ -361,7 +357,7 @@ The hook starts when `server/content.ts` loads, through the generated Content ro
 
 ### Sources and collections together
 
-A runtime can combine read-only `sources` with `collections`. They share one namespace, so a collection cannot reuse a Source name. Use Sources for content you change in code, such as repository files, and collections for content edited at runtime.
+A runtime can combine read-only `sources` with `collections`. They share one namespace, so a collection cannot reuse a Source name. Use collections for content edited at runtime, and Sources for content you change in code, such as repository files.
 
 ## Access
 
@@ -373,7 +369,6 @@ Add an `authorize` function to `defineContent()` in this app that decides who ma
 
 ```ts [server/content.ts] fragment
 export default defineContent({
-  extends: cms,
   collections: { posts },
   authorize: ({ user, action }) => action === 'read' || user?.role === 'editor' || (action === 'read-draft' && Boolean(user)),
 })
@@ -396,7 +391,7 @@ authorize: ({ user, actor, action }) => {
 },
 ```
 
-Without `authorize`, `content.can()` returns `false` for every action, and `content.hasPolicy` is `false`. A preset can set a default: with `extends: [cms, { roles: true }]`, the [CMS roles](/docs/cms/access) decide, and your `authorize` replaces them. With no policy, the Console shows no collections and asks you to add `authorize`. With a policy, the readers serve only the requests that `authorize` allows for `read`, with `Cache-Control: private, no-store`. Without one, they serve everyone, as [Public access](#public-access) explains. `read-draft` covers drafts, including a [preview cookie](/docs/content/preview). The [Agent Capability](/docs/content/agent-capability#access-and-approval) also checks `read-draft` on each published document it shows.
+Without `authorize`, `content.can()` returns `false` for every action, and `content.hasPolicy` is `false`. To use the [CMS roles](/docs/cms/access), set `authorize: cmsContentAuthorize` from `vite-hub/cms/access`. With no policy, the Console shows no collections and asks you to add `authorize`. With a policy, the readers serve only the requests that `authorize` allows for `read`, with `Cache-Control: private, no-store`. Without one, they serve everyone, as [Public access](#public-access) explains. `read-draft` covers drafts, including a [preview cookie](/docs/content/preview). The [Agent Capability](/docs/content/agent-capability#access-and-approval) also checks `read-draft` on each published document it shows.
 
 ::warning
 Runtime methods, such as `save()` and `publish()`, are trusted server API and skip `authorize`. Check `content.can()` before you call them from a route that acts for a user.

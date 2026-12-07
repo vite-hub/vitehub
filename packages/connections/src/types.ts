@@ -3,7 +3,7 @@ import * as v from "valibot"
 
 import type { ConnectionsErrorCode } from "./errors.ts"
 import type { EnvAccessContext } from "@vite-hub/env/bridge"
-import type { EnvDatabase } from "@vite-hub/env/database"
+import type { EnvStoreDatabase } from "@vite-hub/env/database"
 
 /** Maximum name length that fits the Env Bridge `connection/<name>` key. */
 export const CONNECTION_NAME_MAX_LENGTH = 501
@@ -30,8 +30,8 @@ export function isConnectionReadMethod(method: string): method is ConnectionRead
 export interface ConnectionApiCatalog {
   /** Base URL that method paths are relative to. */
   readonly rootUrl: string
-  /** Method id to `[HTTP method, path template, accepts a JSON body]`. */
-  readonly methods: Readonly<Record<string, readonly [string, string, boolean]>>
+  /** Method id to `[HTTP method, path template, body]`. The body is `true` for JSON, `"binary"` for raw bytes, or `false` for none. */
+  readonly methods: Readonly<Record<string, readonly [string, string, boolean | "binary"]>>
   /** Write methods that an access rule must name exactly. A trailing `.*` matches a subtree. */
   readonly highRisk?: readonly string[]
 }
@@ -52,6 +52,8 @@ export interface ConnectionTokenResponse {
 
 export interface ConnectionAccount {
   email?: string
+  /** The account handle, for providers that have one, such as Bluesky. */
+  handle?: string
   id: string
 }
 
@@ -197,6 +199,21 @@ export interface ConnectionApiKeyProvider<TApis extends object = object> {
   readonly "~apis"?: TApis
 }
 
+/** A Bluesky account that signs in with an app password. `bluesky()` from `@vite-hub/connections/bluesky` creates it. */
+export interface ConnectionBlueskyProvider<TApis extends object = object> {
+  readonly kind: "bluesky"
+  readonly id: "bluesky"
+  /** The account handle that ViteHub signs in with. `set-key` rejects a session with another handle. */
+  readonly handle: ConnectionValue
+  /** The PDS or entryway origin. The app password and session tokens go only here. */
+  readonly service: string
+  readonly apis: { readonly [TApi in keyof TApis]: ConnectionApiCatalog }
+  readonly requests?: ConnectionRequestPolicy
+  readonly mcp?: never
+  /** Type-only method map. It has no runtime value. */
+  readonly "~apis"?: TApis
+}
+
 interface ConnectionDefinitionRules<TApis extends object, TSelection extends ConnectionApiSelection<TApis>> {
   docs?: string
   api?: TSelection
@@ -219,6 +236,15 @@ export interface ConnectionApiKeyDefinition<
   TSelection extends ConnectionApiSelection<TApis> = ConnectionApiSelection<TApis>,
 > extends ConnectionDefinitionRules<TApis, TSelection> {
   provider: ConnectionApiKeyProvider<TApis>
+  scopes?: undefined
+}
+
+/** A Bluesky Connection. An admin sets the app password with `vitehub connections set-key`. */
+export interface ConnectionBlueskyDefinition<
+  TApis extends object = object,
+  TSelection extends ConnectionApiSelection<TApis> = ConnectionApiSelection<TApis>,
+> extends ConnectionDefinitionRules<TApis, TSelection> {
+  provider: ConnectionBlueskyProvider<TApis>
   scopes?: undefined
 }
 
@@ -251,7 +277,7 @@ export interface ConnectionChatGPTDefinition {
 export type ConnectionDefinition<
   TApis extends object = object,
   TSelection extends ConnectionApiSelection<TApis> = ConnectionApiSelection<TApis>,
-> = ConnectionOAuthDefinition<TApis, TSelection> | ConnectionApiKeyDefinition<TApis, TSelection> | ConnectionChatGPTDefinition
+> = ConnectionOAuthDefinition<TApis, TSelection> | ConnectionApiKeyDefinition<TApis, TSelection> | ConnectionBlueskyDefinition<TApis, TSelection> | ConnectionChatGPTDefinition
 
 /**
  * One definition for several Connections of the same kind, such as one per tenant. Each instance is a
@@ -275,7 +301,7 @@ export type ConnectionFetchInit = Pick<RequestInit, "headers" | "method" | "redi
 export type ConnectionDefinitionRegistry = Record<string, () => Promise<unknown>>
 
 /** Loads the ViteHub Database that the default store uses. */
-export type ConnectionsDatabaseLoader = () => Promise<EnvDatabase>
+export type ConnectionsDatabaseLoader = () => Promise<EnvStoreDatabase>
 
 /**
  * How long the database keeps Connection activity. Connections write one activity event per
@@ -396,7 +422,7 @@ export interface ConnectionInspection {
   actions: ConnectionActionInfo[]
   connectedAt?: string
   /** ChatGPT uses loopback OAuth; ordinary OAuth providers also support website callbacks. */
-  credential: "api-key" | "oauth2" | "chatgpt"
+  credential: "api-key" | "app-password" | "oauth2" | "chatgpt"
   /** The provider's MCP endpoint, when it declares one. */
   mcp?: string
   /** Markdown for the person who connects it, from the definition's `docs` or a `<name>.md` next to it. */

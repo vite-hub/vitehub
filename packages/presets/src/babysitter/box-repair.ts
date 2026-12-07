@@ -47,7 +47,7 @@ export async function importSandboxRepairFiles(session: SandboxSession, checkout
       ? (await session.files.list(posix.dirname(remote), { signal })).find(entry => posix.basename(entry.path) === posix.basename(remote))
       : undefined;
     if (entry?.type === "directory") throw presetsErrorDiagnostics.PRESETS_SANDBOX_REPAIR_PATH_DIRECTORY();
-    const contents = entry?.type === "file" ? await session.files.read(remote, { signal }) : undefined;
+    const contents = entry?.type === "file" ? await session.files.readFile(remote, { signal }) : undefined;
     if (entry?.type === "file" && !contents) throw presetsErrorDiagnostics.PRESETS_SANDBOX_REPAIR_FILE_MISSING();
     const link = entry?.type === "symlink"
       ? (await sandboxCommand(session, "sh", ["-c", 'readlink "$1"', "sh", remote], signal)).replace(/\n$/, "") : undefined;
@@ -96,7 +96,7 @@ export async function publishSandboxDependencies(session: SandboxSession, checko
   const present: string[] = [];
   for (const path of outputs) {
     if (await lstat(join(checkout, path)).catch(() => undefined)) present.push(path);
-    if (await sandboxParent(session, path, signal)) await session.files.remove(posix.join(session.cwd, path), { recursive: true, signal });
+    if (await sandboxParent(session, path, signal)) await session.files.rm(posix.join(session.cwd, path), { recursive: true, signal });
   }
   if (!present.length) return;
   const directory = await mkdtemp(join(checkout, ".git", "vitehub-sandbox-dependencies-"));
@@ -104,10 +104,10 @@ export async function publishSandboxDependencies(session: SandboxSession, checko
   try {
     const archive = join(directory, "dependencies.tar");
     await exec("tar", ["-C", checkout, "-cf", archive, "--", ...present], { signal });
-    await session.files.write(remote, await readFile(archive), { signal });
+    await session.files.writeFile(remote, await readFile(archive), { signal });
     await sandboxCommand(session, "tar", ["-C", session.cwd, "--no-same-owner", "-xf", remote], signal);
   } finally {
     await rm(directory, { recursive: true, force: true });
-    await session.files.remove(remote, { signal }).catch(() => {});
+    await session.files.rm(remote, { signal }).catch(() => {});
   }
 }

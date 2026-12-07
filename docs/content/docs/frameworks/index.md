@@ -13,7 +13,7 @@ ViteHub runs in a Nuxt app and in a Vite app. The two use the same `vite-hub/*` 
 
 | Framework | Register | Options live in | Server | Needs |
 | --- | --- | --- | --- | --- |
-| [Nuxt](/docs/frameworks/nuxt) | `vite-hub/nuxt` in `modules` | `vitehub:` in `nuxt.config.ts` | Nuxt's Nitro | Nuxt 4.7 with `nitro`, or Nuxt 5 |
+| [Nuxt](/docs/frameworks/nuxt) | `vite-hub/nuxt` in `modules` | `vitehub:` in `nuxt.config.ts` | Nuxt's Nitro | Nuxt 4.7 with `nitro` and ViteHub 0.5.1 or newer, or Nuxt 5 |
 | Vite | `vitehub()` in `plugins` | `vitehub({...})` in `vite.config.ts` | Nitro 3, included | Vite 8 |
 
 Every framework can also read an optional `vitehub.config.ts`. See [Config file](/docs/reference/config-file).

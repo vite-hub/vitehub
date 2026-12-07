@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest"
 import type { ViteHubHost } from "../src/deployment.ts"
 import { resolveDeploymentPlan } from "../src/deployment.ts"
 import type { FeatureId } from "../src/features.ts"
-import { featureHosts, featureIds, featurePackages, features, featureSupport, impliedFeatures, installSpecifier, isOwnerCheckedPackage } from "../src/features.ts"
+import { featureConfigKeys, featureHosts, featureIds, featurePackages, features, featureSupport, impliedFeatures, installSpecifier, isOwnerCheckedPackage } from "../src/features.ts"
 
 interface OwnerManifest {
   peerDependencies: Record<string, string>
@@ -26,6 +26,14 @@ describe("feature catalog", () => {
     expect(featurePackages(feature, true, "vercel")).toContain(sdk)
     expect(featurePackages(feature, { driver: "vercel" }, "vercel")).toContain(sdk)
     expect(featurePackages(feature, { driver }, "vercel")).not.toContain(sdk)
+  })
+
+  it("selects the Async Workloads SDK for Queue on Netlify unless another driver is explicit", () => {
+    expect(featurePackages("queue", true, "netlify")).toContain("@netlify/async-workloads")
+    expect(featurePackages("queue", { driver: "netlify" }, "netlify")).toContain("@netlify/async-workloads")
+    expect(featurePackages("queue", { driver: "postgres" }, "netlify")).not.toContain("@netlify/async-workloads")
+    expect(featurePackages("queue", true, "vercel")).not.toContain("@netlify/async-workloads")
+    expect(isOwnerCheckedPackage("queue", "@netlify/async-workloads")).toBe(true)
   })
 
   it("adds nodemailer only for the SMTP Email driver off Cloudflare, and leaves its check to Email", () => {
@@ -95,11 +103,14 @@ describe("feature catalog", () => {
     expect(featureIds.flatMap(id => features[id].service ?? []).sort()).toEqual(services)
   })
 
-  it("names an option of the same feature in explicit support", () => {
+  it("names an option of the same feature or the editable starter's Database in explicit support", () => {
     for (const id of featureIds) {
       for (const host of featureHosts) {
         const support = featureSupport(id, host, "node")
-        if (support.level === "explicit") expect(support.option.startsWith(`${id}.`), `${id} on ${host}`).toBe(true)
+        if (support.level === "explicit") {
+          if (id === "content") expect(support.option).toBe("database.connection")
+          else expect(support.option.startsWith(`${id}.`), `${id} on ${host}`).toBe(true)
+        }
       }
     }
   })
@@ -122,6 +133,17 @@ describe("feature catalog", () => {
     }
   })
 
+  it("lists Content as the only feature without a vitehub() key", () => {
+    expect(featureIds.filter(id => !featureConfigKeys.includes(id))).toEqual(["content"])
+    expect(featureConfigKeys).toHaveLength(featureIds.length - 1)
+    expect(features.content.enabledByDiscovery).toEqual(["content.ts", "content.mts", "content.js", "content.mjs", "content.cts", "content.cjs"])
+  })
+
+  it("installs the CMS packages and turns on Database, Workspace, and Blob for Content", () => {
+    expect(featurePackages("content", undefined, "node")).toEqual(["@vite-hub/content", "@vite-hub/cms", "zod"])
+    expect(impliedFeatures(["content"])).toEqual([])
+  })
+
   it("turns on only Env by default", () => {
     expect(featureIds.filter(id => features[id].enabledByDefault)).toEqual(["env"])
   })
@@ -138,7 +160,7 @@ describe("feature catalog", () => {
       level: "native",
     })
     expect(featureSupport("rateLimit", "cloudflare")).toMatchObject({
-      driver: "cloudflare",
+      driver: "durable-object",
       guarantee: "native",
       level: "native",
     })

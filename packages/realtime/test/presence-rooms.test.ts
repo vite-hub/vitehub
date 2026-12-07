@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from "vitest"
 import * as Y from "yjs"
 
-import type { RealtimeAuthorizeContext, RealtimePresenceDefinition } from "../src/types.ts"
+import type { RealtimeAuthorizeContext, RealtimeDocumentDefinition, RealtimePresenceDefinition } from "../src/types.ts"
 import { localNotifiers } from "../src/request.ts"
 import { notifyRealtimeRoom, refreshRealtimeDocument } from "../src/server.ts"
-import { FakeSql, appendParagraph, createClientAwareness, createMemoryBusNetwork, createTestServer, presence, settle } from "./harness.ts"
+import { FakeSql, appendParagraph, createClientAwareness, createMemoryAdapter, createMemoryBusNetwork, createStubEditor, createTestServer, paragraphs, presence, settle } from "./harness.ts"
 
 const runtime = vi.hoisted(() => ({ available: true, noticeBase: "/portal" }))
 vi.mock("#vitehub/realtime/availability", () => ({ default: runtime }))
@@ -186,5 +186,88 @@ describe("rooms of a definition without a document", () => {
     expect(fetch).toHaveBeenCalledTimes(1)
     expect(getWebSockets).toHaveBeenCalledTimes(1)
     expect(sockets.map(socket => socket.send.mock.calls.length)).toEqual([1, 1, 0])
+  })
+})
+
+function documentDefinition(memory = createMemoryAdapter({ page: { body: "Start" } })) {
+  const load = vi.spyOn(memory.adapter, "load")
+  const definition = {
+    authorize: vi.fn((_context: RealtimeAuthorizeContext) => true),
+    document: memory.adapter,
+    editor: createStubEditor().editor,
+  } satisfies RealtimeDocumentDefinition
+  return { definition, load }
+}
+
+describe("notices to rooms of a document definition", () => {
+  it("reach every browser in the room without a re-seed or a new authorize", async () => {
+    const { definition, load } = documentDefinition()
+    const server = createTestServer(definition)
+    const ada = await server.connect("page")
+    const grace = await server.connect("page")
+    const elsewhere = await server.connect("other")
+    await settle()
+    const authorized = definition.authorize.mock.calls.length
+    const loaded = load.mock.calls.length
+    const controls = [...ada.controls]
+
+    await notifyRealtimeRoom("docs", "page", { type: "draft", rev: 1 })
+    await notifyRealtimeRoom("docs", "page", { type: "draft", rev: 2 })
+    await settle()
+
+    expect(ada.notices).toEqual([{ type: "draft", rev: 1 }, { type: "draft", rev: 2 }])
+    expect(grace.notices).toEqual([{ type: "draft", rev: 1 }, { type: "draft", rev: 2 }])
+    expect(elsewhere.notices).toEqual([])
+    expect(ada.controls).toEqual(controls)
+    expect(ada.closed).toBeUndefined()
+    expect(paragraphs(ada.doc)).toEqual(["Start"])
+    expect(definition.authorize.mock.calls.length).toBe(authorized)
+    expect(load.mock.calls.length).toBe(loaded)
+  })
+
+  it("reach browsers on the other instances through the bus", async () => {
+    const network = createMemoryBusNetwork()
+    const memory = createMemoryAdapter({ page: { body: "Start" } })
+    const reader = createTestServer(documentDefinition(memory).definition, { handler: { bus: () => network.bus() } })
+    const page = await reader.connect("page")
+    await settle()
+    const controls = [...page.controls]
+
+    const registrations = [...localNotifiers()]
+    localNotifiers().clear()
+    try {
+      createTestServer(documentDefinition(memory).definition, { handler: { bus: () => network.bus() } })
+      await notifyRealtimeRoom("docs", "page", "changed")
+    }
+    finally {
+      for (const registration of registrations) localNotifiers().add(registration)
+    }
+    await settle()
+
+    expect(page.notices).toEqual(["changed"])
+    expect(page.controls).toEqual(controls)
+  })
+
+  it("reach the room through the Durable Object", async () => {
+    const sql = new FakeSql()
+    const server = createTestServer(documentDefinition().definition, { durable: sql })
+    const page = await server.connect("page")
+    await settle()
+    const controls = [...page.controls]
+    const durableObjects = {
+      idFromName: (name: string) => name,
+      get: () => ({
+        fetch: (request: Request) => {
+          const inside = new Request(request.url, request) as Request & { runtime?: unknown }
+          inside.runtime = { cloudflare: { env: {}, context: { storage: { sql: sql.carrier } } } }
+          return server.handler.fetch(inside)
+        },
+      }),
+    }
+
+    await notifyRealtimeRoom("docs", "page", { type: "draft", rev: 3 }, { durableObjects })
+
+    expect(page.notices).toEqual([{ type: "draft", rev: 3 }])
+    expect(page.controls).toEqual(controls)
   })
 })

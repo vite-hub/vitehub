@@ -164,6 +164,11 @@ const serverPrimitives: SupportMatrixGroup = {
       "Uses the cache driver selected for the deployment host.",
       "Host driver",
     )),
+    featureRow("daemon", "Long-running server work", cell(
+      "package",
+      "ViteHub generates a Nitro startup plugin for Node servers and a Durable Object for Cloudflare.",
+      "Nitro plugin",
+    )),
     featureRow("database", "Named SQL databases", cell(
       "available",
       "Nuxt can wire one Cloudflare D1 host resource for Nuxt Content and Nitro.",
@@ -181,12 +186,12 @@ const serverPrimitives: SupportMatrixGroup = {
     )),
     featureRow("queue", "Message delivery", cell(
       "package",
-      "Cloudflare Queue bindings or the Vercel Queues runtime client can be composed through Nitro output.",
-      "Cloudflare / Vercel",
+      "Cloudflare Queue bindings, Netlify Async Workloads, or the Vercel Queues runtime client can be composed through Nitro output.",
+      "Cloudflare / Netlify / Vercel",
     )),
     featureRow("rateLimit", "Atomic request budgets", cell(
       "package",
-      "Cloudflare Nitro presets infer the Cloudflare binding. Vercel Nitro presets count in the KV store of the app.",
+      "Cloudflare Nitro presets count in a Durable Object. Vercel Nitro presets count in the KV store of the app.",
       "Cloudflare / KV",
     ), "rate-limit"),
     featureRow("realtime", "Authoritative collaborative rooms", cell(
@@ -251,6 +256,11 @@ const applicationFeatures: SupportMatrixGroup = {
       "The Console endpoint runs in the Nitro output of the selected host. The Console at console.vitehub.dev calls it with signed requests.",
       "Nitro routes",
     )),
+    featureRow("content", "Editable Markdown documents", cell(
+      "package",
+      "The editable starter uses a SQLite-compatible Database and the host's Blob store. The optional GitHub store replaces Blob, not Database.",
+      "SQLite-compatible Database + Blob",
+    )),
     featureRow("env", "Typed variables and secrets", cell(
       "package",
       "Variables are validated at build and in the Nitro output of the selected host.",
@@ -297,7 +307,7 @@ export const supportMatrixGroups: SupportMatrixGroup[] = [
           ),
           netlify: cell(
             "package",
-            "Blob uses netlify-blobs. Agent HTTP routes and static Schedules have generated function output.",
+            "Blob uses netlify-blobs. Queue uses Netlify Async Workloads, so Netlify keeps the jobs. Agent HTTP routes and static Schedules have generated function output.",
           ),
           deno: cell(
             "package",

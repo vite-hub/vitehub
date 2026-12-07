@@ -7,7 +7,6 @@ import { isRuntimeResponse } from "@vite-hub/runtime/internal/runtime-type"
 import { betterAuth } from "better-auth"
 import { parseUserOutput } from "better-auth/db"
 import { isRecord } from "@vite-hub/internal/object"
-import { requestLog } from "@vite-hub/internal/runtime/request-log"
 import { HTTPError } from "nitro/h3"
 import { canonicalAccessPath, resolveAuthMountPath } from "../application-path.ts"
 import { normalizeAuthBasePath } from "../shared.ts"
@@ -24,7 +23,7 @@ import { eventClientAddress, setRequestClientAddress, withClientAddress } from "
 import { withEndpointRateLimits } from "../rate-limit-endpoints.ts"
 import { createAuthAccessRouteMatcher } from "../runtime/server.ts"
 import { checkAbility } from "../ability-check.ts"
-import { runWithAuthEvent, setAuthOutcome, setAuthResponseOutcome } from "../request-log.ts"
+import { runWithAuthEvent, setAuthOutcome, setAuthRequestIdentity, setAuthResponseOutcome } from "../request-log.ts"
 import { AbilityError } from "../ability-error.ts"
 import {
   authForRequest,
@@ -359,12 +358,16 @@ function createForbiddenResponse(request: Pick<Request, "headers" | "method">): 
     : createRefusalResponse("FORBIDDEN")
 }
 
+function accessConfiguration(options: AuthRuntimeOptions & Record<string, unknown>): AuthAccessConfiguration | undefined {
+  // SAFETY: Auth Definitions validate `access` before the runtime resolves their options.
+  return (options as { access?: AuthAccessConfiguration }).access
+}
+
 function authAccessRoutes(
   options: AuthRuntimeOptions & Record<string, unknown>,
   routeIndexes: number[],
 ): AuthAccessRoute[] {
-  // SAFETY: Auth Definitions validate `access` before the runtime resolves their options.
-  const routes = (options as { access?: AuthAccessConfiguration }).access?.routes
+  const routes = accessConfiguration(options)?.routes
   return routeIndexes.map((routeIndex) => {
     const route = routes?.[routeIndex]
     if (!route) {
@@ -413,7 +416,6 @@ async function createSignInResponse(
 }
 
 const sessionReads = new WeakMap<object, WeakMap<AuthDefinition, Promise<RequestSessionRead>>>()
-const loggedSessionReads = new WeakSet<RequestSessionRead>()
 
 interface RequestSessionRead {
   refusal?: AuthenticationRefusal
@@ -426,17 +428,8 @@ async function readSession(input: AuthRequestInput, auth: ViteHubAuth, headers: 
   return { refusal, session }
 }
 
-function setSessionUser(input: AuthRequestInput, read: RequestSessionRead, selected = read): void {
-  if (selected === read && loggedSessionReads.has(read)) return
-  loggedSessionReads.add(read)
-  const { session } = selected
-  if (!session) return
-  const { id, role } = session.user
-  const { impersonatedBy } = session.session
-  requestLog(input)?.set({
-    user: { id, ...(typeof role === "string" ? { role } : {}) },
-    ...(typeof impersonatedBy === "string" ? { session: { impersonatedBy } } : {}),
-  })
+function setSessionUser(input: AuthRequestInput, { session }: RequestSessionRead, roleCheck = false): void {
+  if (session || roleCheck) setAuthRequestIdentity(input, roleCheck ? "roleCheck" : "session", session?.user, session?.session.impersonatedBy)
 }
 
 function cachesSessions(options: Record<string, unknown>): boolean {
@@ -536,10 +529,11 @@ async function checkAuthRequest(
     const requiredRoleRoutes = new Set(requiredRoleRouteIndexes)
     const routes = authAccessRoutes(options, routeIndexes)
     let selected = read
-    if (!identity && cachesSessions(options) && routes.some(route => typeof route === "object" && route.role !== undefined)) {
+    const checksSessionRole = !identity && routes.some(route => typeof route === "object" && route.role !== undefined)
+    if (checksSessionRole && cachesSessions(options)) {
       selected = await readSession(input, auth, request.headers, { disableCookieCache: true })
     }
-    setSessionUser(input, read, selected)
+    setSessionUser(input, selected, checksSessionRole)
     if (selected.refusal) return reject(input, createProviderRefusalResponse(selected.refusal))
     if (!identity && !selected.session) return reject(input, createRefusalResponse("SIGNED_OUT"))
     const authorization = checkedAuthorization(request, identity ? {} : selected.session!.session, identity ?? selected.session!.user)
@@ -854,12 +848,14 @@ async function readCaller(event: AuthRequestInput, definition: AuthDefinition): 
       const origin = clientRequestOrigin(request, trustsProxyHeaders(options))
       const [error, caller] = await verifyAppAccessToken(token, origin, url, auth)
       if (error) return [error, undefined]
+      // SAFETY: The token check read this record with `findUserById()`, so it is the Auth user row.
+      const user = parseUserOutput(options, caller.user as AuthCallerUser)
+      setAuthRequestIdentity(event, "agent", user)
       return [undefined, Object.freeze({
         client: { id: caller.clientId, name: caller.clientName },
         kind: "agent",
         scopes: caller.scopes,
-        // SAFETY: The token check read this record with `findUserById()`, so it is the Auth user row.
-        user: parseUserOutput(options, caller.user as AuthCallerUser),
+        user,
       })]
     }
   }

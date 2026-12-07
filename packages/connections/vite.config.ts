@@ -13,6 +13,7 @@ export default defineConfig({
     entry: [
       "src/index.ts",
       "src/agent.ts",
+      "src/bluesky.ts",
       "src/google.ts",
       "src/operations.ts",
       "src/chatgpt.ts",

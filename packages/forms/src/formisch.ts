@@ -5,7 +5,7 @@ import { submitForm } from "./client.ts"
 
 import type { FormSchema, FormStore } from "@formisch/vue"
 import type { Ref } from "vue"
-import type { FormSubmitError, SubmitFormOptions } from "./client.ts"
+import type { FormSent, FormSubmitError, SubmitFormOptions } from "./client.ts"
 
 /** What `useFormSubmit()` returns. */
 export interface FormSubmitState {
@@ -16,6 +16,8 @@ export interface FormSubmitState {
   send: (extra?: Record<string, unknown>) => Promise<void>
   /** The id of the stored submission after a success. */
   sent: Ref<string | true | undefined>
+  /** The answer of the last success: the `id` and what `onSubmit` returned. */
+  data: Ref<FormSent | undefined>
   /** The last failure. Field issues are also set on the Formisch form, under their field. */
   error: Ref<FormSubmitError | undefined>
 }
@@ -26,16 +28,19 @@ export interface FormSubmitState {
  */
 export function useFormSubmit<TSchema extends FormSchema>(name: string, form: FormStore<TSchema>, options: SubmitFormOptions = {}): FormSubmitState {
   const sent = ref<string | true>()
+  const answer = ref<FormSent>()
   const error = ref<FormSubmitError>()
   let pending = false
   async function send(extra: Record<string, unknown> = {}) {
     if (pending) return
     pending = true
     sent.value = undefined
+    answer.value = undefined
     error.value = undefined
     const [failure, data] = await submitForm(name, { ...getInput(form), ...extra }, options).finally(() => { pending = false })
     if (!failure) {
-      sent.value = data.id ?? true
+      sent.value = typeof data.id === "string" ? data.id : true
+      answer.value = data
       reset(form)
       return
     }
@@ -55,5 +60,5 @@ export function useFormSubmit<TSchema extends FormSchema>(name: string, form: Fo
     const message = formIssues[0] ?? (failure.issues.length ? undefined : failure.message)
     if (message) setErrors(form, { errors: [message, ...formIssues.slice(1)] })
   }
-  return { send, sent, error }
+  return { send, sent, data: answer, error }
 }

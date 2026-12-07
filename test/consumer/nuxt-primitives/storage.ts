@@ -263,6 +263,7 @@ export const storage: PrimitiveRow[] = [
   {
     id: "rate-limit",
     packages: ["@vite-hub/rate-limit"],
+    workerLocal: true,
     vitehub: () => ({ rateLimit: true }),
     files: {
       "server/api/primitives/rate-limit.ts": `

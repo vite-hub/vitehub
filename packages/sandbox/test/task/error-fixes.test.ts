@@ -41,27 +41,27 @@ it("gives each Sandbox Task definition code a fix and its own docs page", () => 
 })
 
 it("lists the accepted options in the fix of an unknown option", () => {
-  expect(() => defineSandboxTask({ handler: async () => {}, retries: 3 } as never)).toThrow(expect.objectContaining({
+  expect(() => defineSandboxTask({ run: async () => {}, retries: 3 } as never)).toThrow(expect.objectContaining({
     code: "SANDBOX_TASK_C0012",
-    fix: expect.stringContaining("`handler`, `timeout`, `env`, `transfer`, and `project`"),
-    message: "[vitehub] `defineSandboxTask()` supports only portable Sandbox options (handler, timeout, env, transfer, project). Unsupported keys: retries.",
+    fix: expect.stringContaining("`run`, `timeout`, `env`, `transfer`, and `project`"),
+    message: "[vitehub] `defineSandboxTask()` supports only portable Sandbox options (run, timeout, env, transfer, project). Unsupported keys: retries.",
   }))
 })
 
 it("keeps the transfer option of a Definition", () => {
   const transfer = { maxInputBytes: 2_097_152, maxSidecars: 8 }
-  expect(defineSandboxTask({ handler: async () => {}, transfer }).options).toEqual({ transfer })
+  expect(defineSandboxTask({ run: async () => {}, transfer }).options).toEqual({ transfer })
 })
 
-it("names handler in the fix of a missing handler function", () => {
-  expect(() => defineSandboxTask({ handler: "run" } as never)).toThrow(expect.objectContaining({
+it("names run in the fix of a missing run function", () => {
+  expect(() => defineSandboxTask({ run: "run" } as never)).toThrow(expect.objectContaining({
     code: "SANDBOX_TASK_C0010",
-    fix: expect.stringContaining("`handler`"),
+    fix: expect.stringContaining("`run`"),
   }))
 })
 
 it("names project in the fix of a project option that the build cannot read", async () => {
-  const file = await definitionFile("import { defineSandboxTask } from '@vite-hub/sandbox/task'\nexport default defineSandboxTask({ project: 'yes', handler: async () => {} })\n")
+  const file = await definitionFile("import { defineSandboxTask } from '@vite-hub/sandbox/task'\nexport default defineSandboxTask({ project: 'yes', run: async () => {} })\n")
   await expect(extractSandboxTaskDefinitionMetadata(file)).rejects.toMatchObject({
     code: "SANDBOX_TASK_C0008",
     fix: expect.stringContaining("`project`"),
