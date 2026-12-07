@@ -29,10 +29,10 @@ export interface BlobDevStore {
  * signed URL can carry credentials. Metadata values under secret names are redacted.
  */
 export interface BlobDevObject {
+  cacheControl?: string
   contentType?: string
-  customMetadata: Record<string, unknown>
-  httpEtag?: string
-  httpMetadata: Record<string, unknown>
+  etag?: string
+  metadata: Record<string, unknown>
   pathname: string
   size?: number
   uploadedAt: string
@@ -41,12 +41,11 @@ export interface BlobDevObject {
 }
 
 export interface BlobDevListResult {
-  blobs: BlobDevObject[]
-  /** Present when more blobs exist. Pass it as `--cursor` to read the next page. */
-  cursor?: string
+  /** `null` on the last page. Otherwise pass it as `--cursor` to read the next page. */
+  cursor: string | null
   /** With `folded`: the folders directly under `prefix`, without a trailing slash. */
-  folders?: string[]
-  hasMore: boolean
+  folders: string[]
+  items: BlobDevObject[]
   limit: number
   prefix: string
   store: string
@@ -160,13 +159,13 @@ function redactedMetadata(value: Record<string, string>): Record<string, unknown
 /** Converts one Blob object to the metadata that the CLI and the Console show. */
 export function serializeBlobDevObject(object: BlobObject): BlobDevObject {
   const serialized: BlobDevObject = {
-    customMetadata: redactedMetadata(object.customMetadata),
-    httpMetadata: redactedMetadata(object.httpMetadata),
+    metadata: redactedMetadata(object.metadata),
     pathname: object.pathname,
     uploadedAt: object.uploadedAt.toISOString(),
   }
+  if (object.cacheControl) serialized.cacheControl = object.cacheControl
   if (object.contentType) serialized.contentType = object.contentType
-  if (object.httpEtag) serialized.httpEtag = object.httpEtag
+  if (object.etag) serialized.etag = object.etag
   if (object.size !== undefined) serialized.size = object.size
   if (object.url) serialized.urlAvailable = true
   return serialized
@@ -258,23 +257,22 @@ async function runOperation(operation: BlobDevOperation, input: BlobOperationInp
       const visible = (pathname: string) => input.showVitehub === true || !isVitehubOwnedPath(pathname)
       const listOptions = (cursor: string | undefined, size: number) => ({ ...(cursor ? { cursor } : {}), ...(folded ? { folded } : {}), limit: size, prefix })
       let page = unwrap(await selected.storage.list(listOptions(input.cursor, limit)))
-      const blobs = page.blobs.filter(object => visible(object.pathname))
-      const folders = new Set((page.folders ?? []).filter(visible))
-      for (let pages = 1; input.showVitehub !== true && blobs.length + folders.size < limit && page.hasMore && page.cursor && pages < maximumListPages; pages++) {
-        page = unwrap(await selected.storage.list(listOptions(page.cursor, limit - blobs.length - folders.size)))
-        blobs.push(...page.blobs.filter(object => visible(object.pathname)))
-        for (const folder of page.folders ?? []) if (visible(folder)) folders.add(folder)
+      const items = page.items.filter(object => visible(object.pathname))
+      const folders = new Set(page.folders.filter(visible))
+      for (let pages = 1; input.showVitehub !== true && items.length + folders.size < limit && page.cursor && pages < maximumListPages; pages++) {
+        page = unwrap(await selected.storage.list(listOptions(page.cursor, limit - items.length - folders.size)))
+        items.push(...page.items.filter(object => visible(object.pathname)))
+        for (const folder of page.folders) if (visible(folder)) folders.add(folder)
       }
       const result: BlobDevListResult = {
-        blobs: blobs.map(serializeBlobDevObject),
-        hasMore: page.hasMore,
+        cursor: page.cursor,
+        folders: folded ? [...folders].map(folder => folder.replace(/\/+$/, "")).sort() : [],
+        items: items.map(serializeBlobDevObject),
         limit,
         prefix,
         store: selected.name,
         stores: available.map(store => store.name),
       }
-      if (folded) result.folders = [...folders].map(folder => folder.replace(/\/+$/, "")).sort()
-      if (page.cursor) result.cursor = page.cursor
       return result
     }
     case "head": {

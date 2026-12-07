@@ -48,6 +48,11 @@ function propertyKey(node: Node): string | undefined {
 }
 
 function importedFunction(path: NodePath, callee: Node, module: string, name: string): boolean {
+  const [exported, member] = name.split(".")
+  if (member !== undefined) {
+    return callee.type === "MemberExpression" && !callee.computed && callee.property.type === "Identifier" && callee.property.name === member
+      && importedFunction(path, callee.object, module, exported!)
+  }
   if (callee.type !== "Identifier") return false
   const binding = path.scope.getBinding(callee.name)?.path
   if (!binding?.isImportSpecifier() || binding.node.importKind === "type") return false
@@ -76,10 +81,10 @@ function resultRows(path: NodePath, receiver: string, present: readonly RenameRo
   if (node.id.type !== "ArrayPattern" || node.id.elements[1] !== binding.identifier || node.init?.type !== "AwaitExpression" && node.init?.type !== "CallExpression") return []
   const call = node.init.type === "AwaitExpression" ? node.init.argument : node.init
   if (call.type !== "CallExpression" || call.callee.type !== "MemberExpression" || call.callee.computed || call.callee.property.type !== "Identifier") return []
-  const entry = call.callee.object
-  if (entry.type !== "CallExpression" || entry.callee.type !== "Identifier") return []
+  const entry = call.callee.object.type === "CallExpression" ? call.callee.object.callee : call.callee.object
+  if (entry.type !== "Identifier") return []
   const method = call.callee.property.name
-  return present.filter((row): row is Extract<RenameRow, { kind: "renamed-result-field" }> => row.kind === "renamed-result-field" && row.calls.includes(method) && importedFunction(binding.path, entry.callee, row.module, row.use))
+  return present.filter((row): row is Extract<RenameRow, { kind: "renamed-result-field" }> => row.kind === "renamed-result-field" && row.calls.includes(method) && importedFunction(binding.path, entry, row.module, row.use))
 }
 
 function memberCall(node: Node): { object: string, property: string } | undefined {
@@ -150,7 +155,7 @@ export function planRenames(file: string, code: string, rows: readonly RenameRow
       }
       if (row.kind === "removed-export" || row.kind === "renamed-result-field" || row.kind === "renamed-error-code") continue
       if (!importedFunction(path, node.callee, row.module, row.call)) continue
-      const options = node.arguments[0]
+      const options = node.arguments[row.kind === "renamed-option" ? row.argument ?? 0 : 0]
       if (options?.type !== "ObjectExpression") continue
       for (const property of options.properties) {
         const key = propertyKey(property)

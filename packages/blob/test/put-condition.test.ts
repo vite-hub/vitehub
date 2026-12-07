@@ -53,15 +53,15 @@ describe("put() with a condition on fs", () => {
   it("writes with the current ETag and returns BLOB_CONFLICT with an old one", async () => {
     const storage = await fsStorage()
     const [, first] = await storage.put("notes.md", "one")
-    const [, second] = await storage.put("notes.md", "two", { ifMatch: first!.httpEtag })
-    expect(second?.httpEtag).not.toBe(first?.httpEtag)
+    const [, second] = await storage.put("notes.md", "two", { ifMatch: first!.etag })
+    expect(second?.etag).not.toBe(first?.etag)
 
-    const [conflict, object] = await storage.put("notes.md", "three", { ifMatch: first!.httpEtag })
+    const [conflict, object] = await storage.put("notes.md", "three", { ifMatch: first!.etag })
     expect(object).toBeUndefined()
     expect(conflict).toMatchObject({ code: "BLOB_CONFLICT", why: expect.stringContaining("ifMatch") })
     expect(await text(storage, "notes.md")).toBe("two")
 
-    const [missing] = await storage.put("gone.md", "x", { ifMatch: first!.httpEtag })
+    const [missing] = await storage.put("gone.md", "x", { ifMatch: first!.etag })
     expect(missing?.code).toBe("BLOB_CONFLICT")
     expect((await storage.head("gone.md"))[1]).toBeNull()
   })
@@ -78,7 +78,7 @@ describe("put() with a condition on fs", () => {
   it("lets one of two writes with the same ETag win", async () => {
     const storage = await fsStorage()
     const [, object] = await storage.put("counter.txt", "0")
-    const results = await Promise.all(["a", "b", "c"].map(body => storage.put("counter.txt", body, { ifMatch: object!.httpEtag })))
+    const results = await Promise.all(["a", "b", "c"].map(body => storage.put("counter.txt", body, { ifMatch: object!.etag })))
     expect(results.filter(([error]) => !error)).toHaveLength(1)
     expect(results.filter(([error]) => error?.code === "BLOB_CONFLICT")).toHaveLength(2)
   })
@@ -101,7 +101,7 @@ describe("put() with a condition on fs", () => {
         controller.close()
       },
     }, { highWaterMark: 0 })
-    const writing = storage.put("target.txt", stream, { ifMatch: original!.httpEtag })
+    const writing = storage.put("target.txt", stream, { ifMatch: original!.etag })
     await pulling
     let completed = false
     const changing = (mutation === "copy"
@@ -148,7 +148,7 @@ describe("put() condition checks", () => {
       get: async () => null,
       getArrayBuffer: async () => null,
       head: async () => null,
-      list: async () => ({ blobs: [], hasMore: false }),
+      list: async () => ({ cursor: null, folders: [], items: [] }),
       put: vi.fn(),
     }
     const custom = createBlobStorage(driver, "default", { images: false })
@@ -171,7 +171,7 @@ describe("put() with a condition on Cloudflare R2", () => {
     vi.stubGlobal("BUCKET", { put })
     const storage = createBlobStorage(createCloudflareDriver({ binding: "BUCKET", driver: "cloudflare" }), "default", { images: false })
 
-    expect((await storage.put("a.txt", "a", { ifMatch: "\"current\"" }))[1]).toMatchObject({ httpEtag: "\"new\"" })
+    expect((await storage.put("a.txt", "a", { ifMatch: "\"current\"" }))[1]).toMatchObject({ etag: "\"new\"" })
     expect(put).toHaveBeenLastCalledWith("a.txt", "a", expect.objectContaining({ onlyIf: { etagMatches: "current" } }))
 
     const [conflict] = await storage.put("a.txt", "a", { ifMatch: "\"old\"" })
@@ -223,7 +223,7 @@ describe("put() with a condition through files-sdk", () => {
   it("passes the condition with a bare ETag and maps Conflict to BLOB_CONFLICT", async () => {
     const { storage, upload } = filesStorage({ create: true, replace: true })
     const [, object] = await storage.put("a.txt", new Blob(["a"]).stream(), { ifMatch: "\"current\"" })
-    expect(object).toMatchObject({ httpEtag: "next" })
+    expect(object).toMatchObject({ etag: "next" })
     expect(upload).toHaveBeenLastCalledWith("a.txt", expect.any(ArrayBuffer), expect.objectContaining({ condition: { etag: "current", type: "replace" } }))
 
     const [conflict] = await storage.put("a.txt", "a", { ifMatch: "old" })
@@ -250,7 +250,7 @@ describe("put() with a condition on Netlify Blobs", () => {
   it("sends onlyIfMatch and onlyIfNew, and returns BLOB_CONFLICT for an unmodified entry", async () => {
     const storage = createBlobStorage(createNetlifyDriver({ driver: "netlify-blobs", name: "store", siteID: "site", token: "token" }), "default", { images: false })
     netlify.set.mockResolvedValueOnce({ etag: "\"next\"", modified: true })
-    expect((await storage.put("a.txt", "a", { ifMatch: "\"current\"" }))[1]).toMatchObject({ httpEtag: "\"next\"" })
+    expect((await storage.put("a.txt", "a", { ifMatch: "\"current\"" }))[1]).toMatchObject({ etag: "\"next\"" })
     expect(netlify.set).toHaveBeenLastCalledWith("a.txt", "a", expect.objectContaining({ onlyIfMatch: "\"current\"" }))
 
     netlify.set.mockResolvedValueOnce({ modified: false })
@@ -267,7 +267,7 @@ describe("put() with a condition on Vercel Blob", () => {
     const storage = createBlobStorage(createVercelDriver({ access: "private", allowOverwrite: false, driver: "vercel", token: "token" }), "default", { images: false })
     vercel.put.mockResolvedValueOnce(object)
     const [, written] = await storage.put("a.txt", "a", { ifMatch: "\"current\"" })
-    expect(written satisfies BlobObject | undefined).toMatchObject({ httpEtag: "\"next\"" })
+    expect(written satisfies BlobObject | undefined).toMatchObject({ etag: "\"next\"" })
     expect(vercel.put).toHaveBeenLastCalledWith("a.txt", "a", expect.objectContaining({ allowOverwrite: true, ifMatch: "\"current\"" }))
 
     vercel.put.mockRejectedValueOnce(new BlobPreconditionFailedError())

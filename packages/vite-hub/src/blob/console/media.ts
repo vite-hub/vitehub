@@ -264,14 +264,14 @@ async function list(context: MediaContext, input: Record<string, unknown>): Prom
     let next: string | undefined
     do {
       const page = await blobCall(() => context.storage.list({ folded: false, limit: 1_000, prefix, ...(next ? { cursor: next } : {}) }))
-      scanned += page.blobs.length
-      for (const object of page.blobs) {
+      scanned += page.items.length
+      for (const object of page.items) {
         const name = baseName(object.pathname)
         if (name === ".keep" || isReservedPath(object.pathname) || !name.toLowerCase().includes(search)) continue
         if (type && consoleMediaType(object.contentType ?? "") !== type) continue
         found.push(object.pathname)
       }
-      next = page.hasMore ? page.cursor : undefined
+      next = page.cursor ?? undefined
     } while (next && scanned < searchScanLimit && found.length < searchResultLimit)
     const records = await Promise.all(found.slice(0, searchResultLimit).map(pathname => blobCall(() => context.storage.media.get(pathname))))
     const items = records.flatMap(record => record ? [mediaFile(record)] : [])
@@ -282,10 +282,10 @@ async function list(context: MediaContext, input: Record<string, unknown>): Prom
   const listing: ConsoleMediaListing = {
     ...base,
     folders: cursor ? [] : folders,
-    hasMore: page.hasMore,
+    hasMore: page.cursor !== null,
     items: page.items.map(mediaFile).filter(matches),
   }
-  if (page.hasMore && page.cursor) listing.cursor = page.cursor
+  if (page.cursor) listing.cursor = page.cursor
   return listing
 }
 

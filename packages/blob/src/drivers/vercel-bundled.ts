@@ -59,9 +59,8 @@ function toBlobObject(blob: {
 }): BlobObject {
   return {
     contentType: blob.contentType,
-    customMetadata: {},
-    httpEtag: blob.etag,
-    httpMetadata: blob.contentType ? { contentType: blob.contentType } : {},
+    etag: blob.etag,
+    metadata: {},
     pathname: blob.pathname,
     size: blob.size,
     uploadedAt: blob.uploadedAt,
@@ -197,21 +196,18 @@ export function createBundledVercelBlobDriver(options: ResolvedVercelBlobStoreCo
           ? body.byteLength
           : Number(putOptions.contentLength) || 0
     let uploadedAt = new Date()
-    let httpEtag = (result as typeof result & { etag?: string }).etag
+    let etag = (result as typeof result & { etag?: string }).etag
     if (!size) {
       const metadata = await head(result.url, await auth())
       size = metadata.size
       uploadedAt = metadata.uploadedAt
-      httpEtag ||= metadata.etag
+      etag ||= metadata.etag
     }
     const contentType = result.contentType || putOptions.contentType
-    const httpMetadata: Record<string, string> = {}
-    if (contentType) httpMetadata.contentType = contentType
     return {
       contentType,
-      customMetadata: {},
-      httpEtag,
-      httpMetadata,
+      etag,
+      metadata: {},
       pathname: result.pathname,
       size,
       uploadedAt,
@@ -283,10 +279,9 @@ export function createBundledVercelBlobDriver(options: ResolvedVercelBlobStoreCo
       })
       const heldBlob = empty && result.blobs.length > 0
       return {
-        blobs: empty ? [] : result.blobs.map(toBlobObject),
-        cursor: heldBlob ? unconsumedListCursor(cursor) : fromProviderListCursor(result.cursor),
-        ...(folded && "folders" in result ? { folders: result.folders } : {}),
-        hasMore: heldBlob || result.hasMore,
+        cursor: heldBlob ? unconsumedListCursor(cursor) : result.hasMore ? fromProviderListCursor(result.cursor) : null,
+        folders: folded && "folders" in result ? result.folders : [],
+        items: empty ? [] : result.blobs.map(toBlobObject),
       }
     },
     put: (pathname, body, putOptions = {}) => write(pathname, body, putOptions),

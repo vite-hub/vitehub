@@ -33,7 +33,7 @@ afterEach(async () => {
 })
 
 function spyDriver(name = "spy"): BlobDriverAdapter<{ driver: "fs" }> {
-  const object: BlobObject = { contentType: undefined, customMetadata: {}, httpEtag: undefined, httpMetadata: {}, pathname: "x", uploadedAt: new Date() }
+  const object: BlobObject = { contentType: undefined, metadata: {}, etag: undefined, pathname: "x", uploadedAt: new Date() }
   return {
     name,
     options: { driver: "fs" },
@@ -42,7 +42,7 @@ function spyDriver(name = "spy"): BlobDriverAdapter<{ driver: "fs" }> {
     get: vi.fn(async () => null),
     getArrayBuffer: vi.fn(async () => null),
     head: vi.fn(async () => null),
-    list: vi.fn(async () => ({ blobs: [], hasMore: false })),
+    list: vi.fn(async () => ({ cursor: null, folders: [], items: [] })),
     put: vi.fn(async () => object),
     resumeMultipartUpload: vi.fn(async () => { throw new Error("driver called") }),
     sign: vi.fn(async () => ({ headers: {}, method: "GET" as const, url: "https://signed.example" })),
@@ -302,7 +302,7 @@ describe("handleUpload pathnames", () => {
     expect(error).toBeUndefined()
 
     const [, listed] = await storage.list({ prefix: "uploads/" })
-    const pathnames = listed!.blobs.map(object => object.pathname).sort()
+    const pathnames = listed!.items.map(object => object.pathname).sort()
     expect(pathnames).toEqual(objects!.map(object => object.pathname).sort())
     for (const pathname of pathnames) {
       expect((await storage.head(pathname))[1]?.pathname, pathname).toBe(pathname)
@@ -311,7 +311,7 @@ describe("handleUpload pathnames", () => {
       expect(deleteError).toBeUndefined()
       expect((await storage.head(pathname))[1], pathname).toBeNull()
     }
-    expect((await storage.list({ prefix: "uploads/" }))[1]!.blobs).toEqual([])
+    expect((await storage.list({ prefix: "uploads/" }))[1]!.items).toEqual([])
   })
 
   it("rejects a pathname that still has a percent-encoded sequence after decoding", async () => {

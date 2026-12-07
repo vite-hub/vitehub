@@ -112,6 +112,24 @@ describe("primitives", () => {
     expect(planned?.followUps).toEqual([{ line: 4, message: expect.stringContaining("`BLOB_PATHNAME_INVALID`, `BLOB_LIST_LIMIT_INVALID`") }])
   })
 
+  it("renames the Blob put option and lists the renamed result fields", () => {
+    const code = [
+      "import { blob } from \"vite-hub/blob\"",
+      "export async function save() {",
+      "  const [error, object] = await blob.put(\"a.txt\", \"a\", { customMetadata: { a: \"b\" } })",
+      "  const [listError, page] = await blob.list()",
+      "  return [object?.httpEtag, page?.blobs]",
+      "}",
+      "",
+    ].join("\n")
+    const planned = planRenames("server/utils/save.ts", code, renames)
+    expect(planned?.after).toContain("{ metadata: { a: \"b\" } }")
+    expect(planned?.followUps.map(followUp => followUp.message)).toEqual([
+      "The result of `blob()` no longer has `httpEtag`. Read `etag` instead.",
+      "The result of `blob()` no longer has `blobs`. Read `items` instead.",
+    ])
+  })
+
   it("does nothing for an app that is already current", async () => {
     const cwd = await createApp({ "server/a.ts": "import { useWorkflow } from \"vite-hub/workflow\"\nexport const start = () => useWorkflow(\"a\").start({})\n" })
     const run = await runCodemod("primitives", { cwd, dryRun: true })

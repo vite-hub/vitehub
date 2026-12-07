@@ -53,11 +53,11 @@ export default defineConfig({
 })
 ```
 
-`blob.put(pathname, body, { ifMatch })` writes only when the stored file still has the `httpEtag` that you read, and `{ overwrite: false }` writes only when no file exists. Otherwise it writes nothing and returns `BLOB_CONFLICT`. R2 with its binding, Vercel Blob, Netlify Blobs, and S3 on AWS check the condition in the provider, and `fs` checks it in the process. Other drivers return `BLOB_OPERATION_UNSUPPORTED`. Read `blob.capabilities.createOnly` and `blob.capabilities.ifMatch` first.
+`blob.put(pathname, body, { ifMatch })` writes only when the stored file still has the `etag` that you read, and `{ overwrite: false }` writes only when no file exists. Otherwise it writes nothing and returns `BLOB_CONFLICT`. R2 with its binding, Vercel Blob, Netlify Blobs, and S3 on AWS check the condition in the provider, and `fs` checks it in the process. Other drivers return `BLOB_OPERATION_UNSUPPORTED`. Read `blob.capabilities.createOnly` and `blob.capabilities.ifMatch` first.
 
 To write a `ReadableStream` with no known length to R2 through its binding, such as a compressed or transformed stream, pass its exact byte length as `contentLength`. A stream of another length stores nothing and returns `BLOB_OPERATION_FAILED` with `BLOB_PUT_STREAM_INVALID` in `cause`.
 
-`blob.copy(from, to, { overwrite? })` copies a file in the same store with its content type and custom metadata, and returns the new `BlobObject`. A missing source returns `BLOB_NOT_FOUND`, and a file at `to` returns `BLOB_CONFLICT` unless `overwrite` is `true`. S3-compatible stores and Vercel Blob copy on the server, `fs` copies the file, R2 streams the object from the binding, and Netlify Blobs reads and writes it.
+`blob.copy(from, to, { overwrite? })` copies a file in the same store with its content type, cache control, and metadata, and returns the new `BlobObject`. A missing source returns `BLOB_NOT_FOUND`, and a file at `to` returns `BLOB_CONFLICT` unless `overwrite` is `true`. S3-compatible stores and Vercel Blob copy on the server, `fs` copies the file, R2 streams the object from the binding, and Netlify Blobs reads and writes it.
 
 ## Vite Integration
 
@@ -162,7 +162,7 @@ A Netlify Blobs listing makes one request for each page and returns the pathname
 
 With `folded: true`, files-sdk drivers (S3 and S3-compatible stores, R2, GCS, and Azure) ask the provider for the folders, so each page is one provider request. For a positive `limit`, a page holds at most `limit` blobs and folders together; with `limit: 0`, the page has no blobs and can still return folders.
 
-With a partial prefix such as `docs/re`, a native page can be empty while `hasMore` is true. Continue with the returned cursor to reach the matching entries.
+With a partial prefix such as `docs/re`, a native page can be empty while `cursor` is not `null`. Continue with the returned cursor to reach the matching entries.
 
 Filesystem listings sort keys by UTF-16 code unit, so `B.txt` comes before `a.txt`. The `fs`, `cloudflare` (R2 binding), and files-sdk drivers also sort folded `folders` by UTF-16 code unit. On `fs`, the cursor holds the last listed key, so a key added or removed between pages does not repeat or skip another key. A listing reads only the directories on the `prefix` path and the directories that the page reaches.
 
@@ -370,7 +370,8 @@ blob: {
 | --- | --- |
 | `createOnly` | `put()` with `overwrite: false` |
 | `ifMatch` | `put()` with `ifMatch` |
-| `customMetadata` | `customMetadata` on `put()` and multipart uploads |
+| `metadata` | `metadata` on `put()` and multipart uploads |
+| `cacheControl` | `cacheControl` on `put()` and multipart uploads |
 | `multipart` | `createMultipartUpload()` and `resumeMultipartUpload()` |
 | `signGet`, `signPut` | `sign()` with that method |
 | `signContentLength`, `signMaxSize`, `signCreateOnly` | `contentLength`, `maxSize`, and `createOnly` on a signed `PUT` |

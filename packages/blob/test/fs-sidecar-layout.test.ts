@@ -61,11 +61,11 @@ describe("fs Blob sidecar layout", () => {
     const { base, long } = await storeInFlatSidecarLayout(3)
     const driver = createDriver({ base, driver: "fs" })
 
-    await expect(driver.head("docs/1.txt")).resolves.toMatchObject({ contentType: "text/plain", customMetadata: { index: "1" }, size: 6 })
+    await expect(driver.head("docs/1.txt")).resolves.toMatchObject({ contentType: "text/plain", metadata: { index: "1" }, size: 6 })
     expect((await driver.get("legacy.md"))?.type).toBe("text/markdown")
     await expect(driver.head(long)).resolves.toMatchObject({ contentType: "text/x-long" })
     await expect(driver.list({ prefix: "docs/" })).resolves.toMatchObject({
-      blobs: [0, 1, 2].map(index => ({ pathname: `docs/${index}.txt`, contentType: "text/plain", customMetadata: { index: String(index) } })),
+      items: [0, 1, 2].map(index => ({ pathname: `docs/${index}.txt`, contentType: "text/plain", metadata: { index: String(index) } })),
     })
 
     expect((await readdir(join(base, ".vitehub", "blob-meta"))).filter(name => name.endsWith(".json"))).toEqual([])
@@ -82,7 +82,7 @@ describe("fs Blob sidecar layout", () => {
 
     const heads = await Promise.all(drivers.flatMap(driver => Array.from({ length: 50 }, (_, index) => driver.head(`docs/${index}.txt`))))
 
-    expect(heads.map(head => head?.customMetadata.index)).toEqual([...Array.from({ length: 50 }, (_, index) => String(index)), ...Array.from({ length: 50 }, (_, index) => String(index))])
+    expect(heads.map(head => head?.metadata.index)).toEqual([...Array.from({ length: 50 }, (_, index) => String(index)), ...Array.from({ length: 50 }, (_, index) => String(index))])
     const files = await sidecarFiles(base)
     expect(files.filter(path => path.includes("generation-"))).toHaveLength(50)
     expect(files.filter(path => !/blob-meta\/[\da-f]{2}\/[\da-f]{64}\/[^/]+$/.test(path))).toEqual([])
@@ -119,12 +119,12 @@ describe("fs Blob sidecar layout", () => {
     vi.spyOn(console, "error").mockImplementation(() => {})
     const driver = createDriver({ base, driver: "fs" })
 
-    await expect(driver.head("docs/0.txt")).resolves.toMatchObject({ contentType: "text/plain", customMetadata: { index: "0" } })
-    await expect(driver.head("docs/1.txt")).resolves.toMatchObject({ contentType: "text/plain", customMetadata: { index: "1" } })
+    await expect(driver.head("docs/0.txt")).resolves.toMatchObject({ contentType: "text/plain", metadata: { index: "0" } })
+    await expect(driver.head("docs/1.txt")).resolves.toMatchObject({ contentType: "text/plain", metadata: { index: "1" } })
     expect((await driver.get("legacy.md"))?.type).toBe("text/markdown")
     await expect(driver.head(long)).resolves.toMatchObject({ contentType: "text/x-long" })
     await expect(driver.list({ prefix: "docs/" })).resolves.toMatchObject({
-      blobs: [0, 1, 2].map(index => ({ pathname: `docs/${index}.txt`, customMetadata: { index: String(index) } })),
+      items: [0, 1, 2].map(index => ({ pathname: `docs/${index}.txt`, metadata: { index: String(index) } })),
     })
     expect((await readdir(meta)).filter(name => name.endsWith(".json"))).toHaveLength(4)
   })
@@ -132,13 +132,13 @@ describe("fs Blob sidecar layout", () => {
   it.skipIf(!canTestReadOnly)("reads a new layout store that the process cannot write", async () => {
     const base = await mkdtemp(join(tmpdir(), "vitehub-blob-layout-"))
     tempDirs.push(base)
-    await createDriver({ base, driver: "fs" }).put("docs/a.txt", "a", { contentType: "text/plain", customMetadata: { name: "a" } })
+    await createDriver({ base, driver: "fs" }).put("docs/a.txt", "a", { contentType: "text/plain", metadata: { name: "a" } })
     await makeReadOnly(base)
     vi.resetModules()
     const reader = (await import("../src/drivers/fs.ts")).createDriver({ base, driver: "fs" })
 
-    await expect(reader.head("docs/a.txt")).resolves.toMatchObject({ contentType: "text/plain", customMetadata: { name: "a" } })
+    await expect(reader.head("docs/a.txt")).resolves.toMatchObject({ contentType: "text/plain", metadata: { name: "a" } })
     expect((await reader.get("docs/a.txt"))?.type).toBe("text/plain")
-    await expect(reader.list()).resolves.toMatchObject({ blobs: [{ pathname: "docs/a.txt" }] })
+    await expect(reader.list()).resolves.toMatchObject({ items: [{ pathname: "docs/a.txt" }] })
   })
 })

@@ -15,6 +15,7 @@ import isBlob from "../internal/is-blob.ts"
 import { signFsRequest } from "../internal/fs-sign.ts"
 
 interface FsMultipartState {
+  cacheControl?: string
   contentType?: string
   customMetadata?: Record<string, string>
   pathname: string
@@ -42,11 +43,13 @@ function partEtag(bytes: Uint8Array) {
 }
 
 interface FsBlobMetadata {
+  cacheControl?: string
   contentType?: string
   customMetadata?: Record<string, string>
 }
 
 const fsBlobMetadataSchema = object({
+  cacheControl: optional(string()),
   contentType: optional(string()),
   customMetadata: optional(record(string(), string())),
 })
@@ -74,8 +77,8 @@ function encodeCursor(after: string) {
   return Buffer.from(`${cursorPrefix}${after}`).toString("base64url")
 }
 
-function decodeCursor(cursor: string | undefined) {
-  if (cursor === undefined) return ""
+function decodeCursor(cursor: string | null | undefined) {
+  if (cursor === undefined || cursor === null) return ""
   if (!/^[A-Za-z0-9_-]*$/.test(cursor) || cursor.length % 4 === 1) throw blobErrors.BLOB_INVALID_CURSOR()
   const decodedBytes = Buffer.from(cursor, "base64url")
   const decoded = decodedBytes.toString("utf8")
@@ -297,13 +300,13 @@ async function sha256File(path: string) {
 
 function metadataKey(metadata: FsBlobMetadata) {
   const custom = Object.entries(metadata.customMetadata || {}).sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0)
-  return JSON.stringify([metadata.contentType ?? null, custom])
+  return JSON.stringify([metadata.cacheControl ?? null, metadata.contentType ?? null, custom])
 }
 
 function singleMetadata(candidates: FsBlobMetadata[]): FsBlobMetadata | undefined {
   const [first] = candidates
   if (!first || candidates.some(candidate => metadataKey(candidate) !== metadataKey(first))) return
-  return { contentType: first.contentType, customMetadata: first.customMetadata }
+  return { cacheControl: first.cacheControl, contentType: first.contentType, customMetadata: first.customMetadata }
 }
 
 async function readCopiedMetadata(root: string, path: string, stats: BigIntStats, contentHash: () => Promise<string>, sidecars: Sidecars): Promise<FsBlobMetadata | undefined> {
@@ -495,10 +498,10 @@ function migrateSidecarsOnce(root: string): Promise<boolean> {
 
 function toBlobObject(entry: FsBlobEntry): BlobObject {
   return {
+    cacheControl: entry.meta.cacheControl,
     contentType: entry.meta.contentType,
-    customMetadata: entry.meta.customMetadata || {},
-    httpEtag: `"${entry.contentHash}"`,
-    httpMetadata: entry.meta.contentType ? { contentType: entry.meta.contentType } : {},
+    etag: `"${entry.contentHash}"`,
+    metadata: entry.meta.customMetadata || {},
     pathname: entry.path,
     size: entry.size,
     uploadedAt: entry.uploadedAt,
@@ -635,10 +638,10 @@ async function listKeys(root: string, options: BlobListOptions, after: string): 
   const folded = Boolean(options.folded)
   const folders: string[] = []
   const selected: string[] = []
-  const items = walkKeys(root, { after, folded, hasFolderObject: folderObjectIndex(root), prefix: options.prefix || "" })
+  const keys = walkKeys(root, { after, folded, hasFolderObject: folderObjectIndex(root), prefix: options.prefix || "" })
   let hasMore = false
 
-  for await (const item of items) {
+  for await (const item of keys) {
     if (selected.length >= limit && (limit > 0 || !folded)) {
       hasMore = true
       break
@@ -651,10 +654,9 @@ async function listKeys(root: string, options: BlobListOptions, after: string): 
   const entries = await listEntries(root, selected)
   const last = limit > 0 ? selected.at(-1) ?? after : after
   return {
-    blobs: entries.map(toBlobObject),
-    cursor: hasMore ? encodeCursor(last) : undefined,
-    ...(folded ? { folders } : {}),
-    hasMore,
+    cursor: hasMore ? encodeCursor(last) : null,
+    folders,
+    items: entries.map(toBlobObject),
   }
 }
 
@@ -681,6 +683,7 @@ export function createDriver(options: ResolvedFsBlobStoreConfig): BlobDriverAdap
       await mkdir(dirname(metadataPath), { recursive: true })
       await mkdir(dirname(folderObjectPath(root, pathname)), { recursive: true })
       await writeAtomic(root, metadataPath, JSON.stringify({
+        cacheControl: metadata.cacheControl,
         contentType: metadata.contentType,
         customMetadata: metadata.customMetadata,
         contentHash,
@@ -747,7 +750,7 @@ export function createDriver(options: ResolvedFsBlobStoreConfig): BlobDriverAdap
             await output.close()
           }
           return contentHash.digest("hex")
-        }, { contentType: state.contentType, customMetadata: state.customMetadata })
+        }, { cacheControl: state.cacheControl, contentType: state.contentType, customMetadata: state.customMetadata })
         await rm(dir, { force: true, recursive: true })
         return object
       }),
@@ -770,7 +773,7 @@ export function createDriver(options: ResolvedFsBlobStoreConfig): BlobDriverAdap
     return await publish(pathname, async (temporary) => {
       await writeFile(temporary, bytes, { flag: "wx" })
       return sha256(bytes)
-    }, { contentType: putOptions.contentType || (isBlob(body) ? body.type : undefined), customMetadata: putOptions.customMetadata })
+    }, { cacheControl: putOptions.cacheControl, contentType: putOptions.contentType || (isBlob(body) ? body.type : undefined), customMetadata: putOptions.metadata })
   }
 
   async function oneWriteAtATime<T>(pathname: string, write: () => Promise<T>): Promise<T> {
@@ -797,8 +800,9 @@ export function createDriver(options: ResolvedFsBlobStoreConfig): BlobDriverAdap
       resolveBlobPath(root, pathname)
       const uploadId = randomUUID()
       const state: FsMultipartState = {
+        cacheControl: multipartOptions.cacheControl,
         contentType: multipartOptions.contentType,
-        customMetadata: multipartOptions.customMetadata,
+        customMetadata: multipartOptions.metadata,
         pathname,
       }
       const dir = resolveMultipartDir(root, uploadId)
@@ -904,7 +908,7 @@ export function createDriver(options: ResolvedFsBlobStoreConfig): BlobDriverAdap
       }
       catch (error) {
         if (isNotFound(error)) {
-          return { blobs: [], hasMore: false }
+          return { cursor: null, folders: [], items: [] }
         }
         if (isDirectoryError(error)) {
           throw Object.assign(error as object, { code: "ENOTDIR" })

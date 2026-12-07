@@ -105,12 +105,12 @@ export function createDriver(options: ResolvedCloudflareR2BlobStoreConfig): Blob
       const driver = activeDriver()
       const object = await driver.head(pathname)
       if (!object) return null
-      if (streamOptions.etag && object.httpEtag !== streamOptions.etag) return false
+      if (streamOptions.etag && object.etag !== streamOptions.etag) return false
       const body = await driver.get(pathname)
       if (!body) return null
       const after = await driver.head(pathname)
       if (!after) return null
-      if (after.httpEtag !== object.httpEtag || after.contentType !== object.contentType) return false
+      if (after.etag !== object.etag || after.contentType !== object.contentType) return false
       const { range } = streamOptions
       const bounds = range ? byteRangeBounds(range, body.size) : { start: 0, end: body.size - 1 }
       return { body: (bounds ? body.slice(bounds.start, bounds.end + 1) : new Blob([])).stream(), object: { ...object, size: body.size } }

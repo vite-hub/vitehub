@@ -541,6 +541,35 @@ describe("vitehub/no-removed-apis", () => {
     expect(text).toContain("Read `driver` instead of `provider`")
   })
 
+  it("reports the renamed Blob object fields, list field and put option", async () => {
+    const files = {
+      "server/api/files.ts": lines(
+        "import { blob } from \"vite-hub/blob\"",
+        "export const read = async () => {",
+        "  const [error, object] = await blob.head(\"a.txt\")",
+        "  const [listError, page] = await blob.list()",
+        "  await blob.put(\"a.txt\", \"a\", { customMetadata: { a: \"b\" } })",
+        "  return [object?.httpEtag, object?.customMetadata, page?.blobs]",
+        "}",
+      ),
+      "server/api/current.ts": lines(
+        "import { blob } from \"vite-hub/blob\"",
+        "export const read = async () => {",
+        "  const [error, object] = await blob.head(\"a.txt\")",
+        "  const [listError, page] = await blob.list()",
+        "  await blob.put(\"a.txt\", \"a\", { metadata: { a: \"b\" } })",
+        "  return [object?.etag, object?.metadata, page?.items]",
+        "}",
+      ),
+    }
+    expect(await codes(noRemovedApis, files)).toEqual(Array(4).fill("VHUB0033"))
+    const text = JSON.stringify((await runRuleFixture({ rule: noRemovedApis, framework: "vite", files })).diagnostics)
+    expect(text).toContain("Read `etag` instead of `httpEtag`")
+    expect(text).toContain("Read `metadata` instead of `customMetadata`")
+    expect(text).toContain("Read `items` instead of `blobs`")
+    expect(text).toContain("Rename `customMetadata` to `metadata`")
+  })
+
   it("accepts the current Workflow API", async () => {
     expect(await codes(noRemovedApis, {
       "server/workflows/onboard/index.ts": lines(

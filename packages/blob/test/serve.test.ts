@@ -246,7 +246,7 @@ describe("Blob response transforms", () => {
     const [, original] = await storage.get("private/original")
     expect(await original?.text()).toBe("public:private-camera-data")
     const [, cache] = await storage.list({ prefix: "_vitehub/derived/" })
-    expect(cache?.blobs).toHaveLength(1)
+    expect(cache?.items).toHaveLength(1)
   })
 
   it.each(["x".repeat(8192), "€".repeat(3000)])("reuses and inspects cached transforms with long keys (%#)", async (key) => {
@@ -271,7 +271,7 @@ describe("Blob response transforms", () => {
     const first = await storage.serve(request(), "private/original", options)
     await first.body?.cancel()
     const cache = await driver.list({ prefix: "_vitehub/derived/" })
-    await driver.put(cache.blobs[0]!.pathname, damaged)
+    await driver.put(cache.items[0]!.pathname, damaged)
 
     const [, variants] = await storage.media.variants("private/original")
     expect(variants?.[0]?.size).toBe(new TextEncoder().encode(damaged).length)
@@ -284,7 +284,7 @@ describe("Blob response transforms", () => {
   it("caches through drivers that reject custom metadata", async () => {
     const put = driver.put.bind(driver)
     vi.spyOn(driver, "put").mockImplementation(async (path, body, settings) => {
-      if (Object.keys(settings?.customMetadata ?? {}).length) throw new Error("custom metadata unsupported")
+      if (Object.keys(settings?.metadata ?? {}).length) throw new Error("custom metadata unsupported")
       return put(path, body, settings)
     })
     for (let count = 0; count < 2; count++) {
@@ -322,7 +322,7 @@ describe("Blob response transforms", () => {
     }
     expect(run).toHaveBeenCalledTimes(2)
     const [, cache] = await storage.list({ prefix: "_vitehub/derived/" })
-    expect(cache?.blobs).toHaveLength(1)
+    expect(cache?.items).toHaveLength(1)
   })
 
   it("backfills filesystem hashes and reuses the persisted file version", async () => {
@@ -335,14 +335,14 @@ describe("Blob response transforms", () => {
     await writeFile(metadataFile, JSON.stringify({ contentType: "text/plain" }))
     const meta = await driver.head(path)
     const backfilled = JSON.parse(await readFile(hashFile, "utf8"))
-    expect(backfilled.contentHash).toBe(meta!.httpEtag!.slice(1, -1))
+    expect(backfilled.contentHash).toBe(meta!.etag!.slice(1, -1))
     expect(backfilled.fileVersion).toBeTypeOf("string")
     const before = await stat(hashFile)
-    expect((await driver.head(path))!.httpEtag).toBe(meta!.httpEtag)
+    expect((await driver.head(path))!.etag).toBe(meta!.etag)
     expect((await stat(hashFile)).mtimeMs).toBe(before.mtimeMs)
     expect(JSON.parse(await readFile(metadataFile, "utf8"))).toEqual({ contentType: "text/plain" })
     await writeFile(file, "updated")
-    expect((await driver.head(path))!.httpEtag).not.toBe(meta!.httpEtag)
+    expect((await driver.head(path))!.etag).not.toBe(meta!.etag)
     expect(JSON.parse(await readFile(hashFile, "utf8")).contentHash).not.toBe(backfilled.contentHash)
   })
 
@@ -358,7 +358,7 @@ describe("Blob response transforms", () => {
     expect(third.headers.get("etag")).not.toBe(second.headers.get("etag"))
     expect(run).toHaveBeenCalledTimes(3)
     const [, cache] = await storage.list({ prefix: "_vitehub/derived/" })
-    expect(cache?.blobs).toHaveLength(2)
+    expect(cache?.items).toHaveLength(2)
   })
 
   it("handles conditional GET and HEAD without returning a body", async () => {
@@ -420,7 +420,7 @@ describe("Blob response transforms", () => {
     const response = await storage.serve(request({ "if-none-match": first.headers.get("etag")! }), "private/original", options)
     expect(response.status).toBe(404)
     const [, cache] = await storage.list({ prefix: "_vitehub/derived/" })
-    expect(cache?.blobs).toHaveLength(0)
+    expect(cache?.items).toHaveLength(0)
   })
 
   it("shares and removes filesystem derivatives across pathname aliases", async () => {
@@ -432,13 +432,13 @@ describe("Blob response transforms", () => {
     expect(run).toHaveBeenCalledTimes(1)
     await storage.delete("private/original")
     const [, cache] = await storage.list({ prefix: "_vitehub/derived/" })
-    expect(cache?.blobs).toHaveLength(0)
+    expect(cache?.items).toHaveLength(0)
   })
 
   it("rejects public writes and multipart uploads into the derived cache", async () => {
     await (await storage.serve(request(), "private/original", options)).body?.cancel()
     const [, cache] = await storage.list({ prefix: "_vitehub/derived/" })
-    const path = cache!.blobs[0]!.pathname
+    const path = cache!.items[0]!.pathname
     for (const pathname of ["_vitehub", "_VITEHUB/", "%5Fvitehub", "_vitehub/media/records/forged", path, path.replace("_", "%5F"), path.replaceAll("/", "\\")]) {
       expect((await storage.put(pathname, "forged"))[0]).toMatchObject({ code: "BLOB_RESERVED_PATH" })
       expect((await storage.createMultipartUpload(pathname))[0]).toMatchObject({ code: "BLOB_RESERVED_PATH" })
@@ -489,7 +489,7 @@ describe("Blob response transforms", () => {
     const head = driver.head.bind(driver)
     vi.spyOn(driver, "head").mockImplementation(async (path) => {
       const meta = await head(path)
-      return meta ? { ...meta, httpEtag: undefined, uploadedAt: new Date(0) } : null
+      return meta ? { ...meta, etag: undefined, uploadedAt: new Date(0) } : null
     })
     const first = await storage.serve(request(), "private/original", options)
     await first.body?.cancel()
@@ -547,7 +547,7 @@ describe("Blob response transforms", () => {
     finish()
     await pending
     const [, cache] = await storage.list({ prefix: "_vitehub/derived/" })
-    expect(cache?.blobs).toHaveLength(0)
+    expect(cache?.items).toHaveLength(0)
   })
 
   it("removes a derivative if deletion finishes while its cache write is in flight", async () => {
@@ -566,7 +566,7 @@ describe("Blob response transforms", () => {
     finish()
     await pending
     const [, cache] = await storage.list({ prefix: "_vitehub/derived/" })
-    expect(cache?.blobs).toHaveLength(0)
+    expect(cache?.items).toHaveLength(0)
   })
 
   it("shares an in-flight transformation between concurrent requests", async () => {
@@ -625,7 +625,7 @@ describe("Blob response transforms", () => {
     expect(await fresh.text()).toBe("newer")
     expect(run).toHaveBeenCalledTimes(4)
     const [, cache] = await storage.list({ prefix: "_vitehub/derived/" })
-    expect(cache?.blobs).toHaveLength(1)
+    expect(cache?.items).toHaveLength(1)
   })
 
   it("throws transformation failures as Blob errors without their detail", async () => {

@@ -24,17 +24,17 @@ describe("fs blob driver", () => {
     await mkdir(dirname(join(base, pathname)), { recursive: true })
     await writeFile(join(base, pathname), "external")
     const driver = createDriver({ base, driver: "fs" })
-    const metadata = { contentType: "text/plain", customMetadata: { owner: "docs" } }
+    const metadata = { contentType: "text/plain", metadata: { owner: "docs" } }
 
     await expect(driver.put(pathname, "stored", metadata)).resolves.toMatchObject({ pathname, size: 6, ...metadata })
     const reopened = createDriver({ base, driver: "fs" })
     await expect(reopened.head(pathname)).resolves.toMatchObject({ pathname, size: 6, ...metadata })
     expect(await (await reopened.get(pathname))?.text()).toBe("stored")
-    await expect(reopened.list()).resolves.toMatchObject({ blobs: [{ pathname, ...metadata }] })
+    await expect(reopened.list()).resolves.toMatchObject({ items: [{ pathname, ...metadata }] })
 
     await reopened.delete(pathname)
     await expect(reopened.head(pathname)).resolves.toBeNull()
-    await expect(reopened.list()).resolves.toMatchObject({ blobs: [], hasMore: false })
+    await expect(reopened.list()).resolves.toMatchObject({ cursor: null, folders: [], items: [] })
     expect((await sidecarFiles(base)).filter(path => path.endsWith("hash.json"))).toEqual([])
   })
 
@@ -104,10 +104,9 @@ describe("fs blob driver", () => {
     await driver.put("docs/reports/one.txt", "one")
 
     await expect(driver.list({ folded: true, prefix })).resolves.toMatchObject({
-      blobs: [],
+      items: [],
       folders,
-      hasMore: false,
-    })
+      })
   })
 
   it("rejects listings when the base points at a file", async () => {
@@ -147,7 +146,7 @@ describe("fs blob driver", () => {
 
     await expect(driver.list({ cursor: "MB", folded })).rejects.toMatchObject({ code: "BLOB_INVALID_CURSOR" })
     await expect(driver.list({ cursor: "", folded })).rejects.toMatchObject({ code: "BLOB_INVALID_CURSOR" })
-    await expect(driver.list({ folded })).resolves.toEqual({ blobs: [], hasMore: false })
+    await expect(driver.list({ folded })).resolves.toEqual({ cursor: null, folders: [], items: [] })
   })
 
   it("returns a cursor for folded listings that stop before the end", async () => {
@@ -163,10 +162,9 @@ describe("fs blob driver", () => {
     const firstPage = await driver.list({ folded: true, limit: 1, prefix: "a/" })
 
     expect(firstPage).toMatchObject({
-      blobs: [{ pathname: "a/root.txt" }],
+      items: [{ pathname: "a/root.txt" }],
       folders: ["a/nested/"],
-      hasMore: true,
-    })
+      })
     expect(firstPage.cursor).toBeDefined()
 
     const secondPage = await driver.list({
@@ -177,10 +175,9 @@ describe("fs blob driver", () => {
     })
 
     expect(secondPage).toMatchObject({
-      blobs: [{ pathname: "a/z-last.txt" }],
+      items: [{ pathname: "a/z-last.txt" }],
       folders: [],
-      hasMore: false,
-    })
+      })
 
     await expect(driver.list({
       cursor: firstPage.cursor,
@@ -188,10 +185,9 @@ describe("fs blob driver", () => {
       limit: 0,
       prefix: "a/",
     })).resolves.toMatchObject({
-      blobs: [],
+      items: [],
       folders: [],
-      hasMore: true,
-    })
+      })
     const resumedEmptyPage = await driver.list({
       cursor: firstPage.cursor,
       folded: true,
@@ -210,10 +206,9 @@ describe("fs blob driver", () => {
     await driver.put("nested/file.txt", "nested")
 
     await expect(driver.list({ folded: true, limit: 0 })).resolves.toMatchObject({
-      blobs: [],
+      items: [],
       folders: ["nested/"],
-      hasMore: true,
-    })
+      })
     const emptyPage = await driver.list({ folded: true, limit: 0 })
     expect(emptyPage.cursor).toBeDefined()
   })

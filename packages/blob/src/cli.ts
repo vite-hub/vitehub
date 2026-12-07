@@ -233,10 +233,10 @@ function formatObject(object: BlobDevObject, store: string): string {
     ["Store", store],
     ["Size", formatSize(object.size)],
     ["Content type", object.contentType],
-    ["ETag", object.httpEtag],
+    ["ETag", object.etag],
+    ["Cache control", object.cacheControl],
     ["Uploaded", object.uploadedAt],
-    ["HTTP metadata", formatMetadata(object.httpMetadata)],
-    ["Custom metadata", formatMetadata(object.customMetadata)],
+    ["Metadata", formatMetadata(object.metadata)],
   ]
   const present = rows.filter((row): row is [string, string] => row[1] !== undefined)
   return `${formatTable(present)}\n`
@@ -276,12 +276,12 @@ type BlobCliResult =
   | { operation: "variants", value: BlobDevVariantsResult }
 
 const blobObjectSchema = v.object({
-  contentType: v.optional(v.string()), customMetadata: v.record(v.string(), v.unknown()), httpEtag: v.optional(v.string()),
-  httpMetadata: v.record(v.string(), v.unknown()), pathname: v.string(), size: v.optional(v.pipe(v.number(), v.finite())),
+  cacheControl: v.optional(v.string()), contentType: v.optional(v.string()), etag: v.optional(v.string()),
+  metadata: v.record(v.string(), v.unknown()), pathname: v.string(), size: v.optional(v.pipe(v.number(), v.finite())),
   uploadedAt: v.string(), urlAvailable: v.optional(v.literal(true)),
 })
 const resultSchemas = {
-  list: v.object({ blobs: v.array(blobObjectSchema), cursor: v.optional(v.string()), hasMore: v.boolean(), limit: v.pipe(v.number(), v.finite()), prefix: v.string(), store: v.string(), stores: v.array(v.string()) }),
+  list: v.object({ cursor: v.nullable(v.string()), folders: v.array(v.string()), items: v.array(blobObjectSchema), limit: v.pipe(v.number(), v.finite()), prefix: v.string(), store: v.string(), stores: v.array(v.string()) }),
   head: v.object({ object: blobObjectSchema, store: v.string() }),
   put: v.object({ created: v.boolean(), object: blobObjectSchema, store: v.string() }),
   delete: v.object({ deleted: v.boolean(), pathname: v.string(), store: v.string() }),
@@ -312,16 +312,15 @@ function writeResult(result: BlobCliResult, context: BlobCliContext): void {
   switch (result.operation) {
     case "list": {
       const page = result.value
-      if (page.blobs.length === 0 && page.cursor) context.stdout.write("No blobs on this page.\n")
-      else if (page.blobs.length === 0) context.stdout.write(`No blobs${page.prefix ? ` with prefix ${page.prefix}` : ""} in store ${page.store}.\n`)
+      if (page.items.length === 0 && page.cursor) context.stdout.write("No blobs on this page.\n")
+      else if (page.items.length === 0) context.stdout.write(`No blobs${page.prefix ? ` with prefix ${page.prefix}` : ""} in store ${page.store}.\n`)
       else {
         context.stdout.write(`${formatTable([
           ["PATHNAME", "SIZE", "CONTENT TYPE", "UPLOADED"],
-          ...page.blobs.map(object => [object.pathname, formatSize(object.size), object.contentType ?? "-", object.uploadedAt]),
+          ...page.items.map(object => [object.pathname, formatSize(object.size), object.contentType ?? "-", object.uploadedAt]),
         ])}\n`)
       }
       if (page.cursor) context.stderr.write(`More blobs exist. Next page: --cursor ${page.cursor}\n`)
-      else if (page.hasMore) context.stderr.write("More blobs exist, but the provider returned no cursor.\n")
       return
     }
     case "head": {

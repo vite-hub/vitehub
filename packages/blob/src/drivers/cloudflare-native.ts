@@ -19,7 +19,7 @@ interface R2ObjectLike {
   body?: ReadableStream
   customMetadata?: Record<string, string>
   httpEtag?: string
-  httpMetadata?: { contentType?: string }
+  httpMetadata?: R2HttpMetadataLike
   key: string
   size?: number
   uploaded?: Date
@@ -33,9 +33,14 @@ interface R2MultipartUploadLike {
   uploadPart(partNumber: number, value: BlobPutBody): Promise<BlobMultipartPart>
 }
 
+interface R2HttpMetadataLike {
+  cacheControl?: string
+  contentType?: string
+}
+
 interface R2PutOptionsLike {
   customMetadata?: Record<string, string>
-  httpMetadata?: { contentType?: string }
+  httpMetadata?: R2HttpMetadataLike
 }
 
 type R2PutCondition = { etagDoesNotMatch: "*" } | { etagMatches: string }
@@ -89,12 +94,11 @@ function getBucket(options: ResolvedCloudflareR2BlobStoreConfig): R2BucketLike {
 }
 
 function mapObject(object: R2ObjectLike): BlobObject {
-  const contentType = object.httpMetadata?.contentType
   return {
-    contentType,
-    customMetadata: object.customMetadata || {},
-    httpEtag: object.httpEtag,
-    httpMetadata: contentType ? { contentType } : {},
+    cacheControl: object.httpMetadata?.cacheControl,
+    contentType: object.httpMetadata?.contentType,
+    etag: object.httpEtag,
+    metadata: object.customMetadata || {},
     pathname: object.key,
     size: object.size,
     uploadedAt: object.uploaded || new Date(),
@@ -236,8 +240,9 @@ async function withKnownLength<T>(body: BlobPutBody, putOptions: BlobPutOptions,
 
 export function createDriver(options: ResolvedCloudflareR2BlobStoreConfig): BlobDriverAdapter<ResolvedCloudflareR2BlobStoreConfig> {
   const putOptionsOf = (body: BlobPutBody, putOptions: BlobPutOptions): R2PutOptionsLike => ({
-    customMetadata: putOptions.customMetadata,
+    customMetadata: putOptions.metadata,
     httpMetadata: {
+      cacheControl: putOptions.cacheControl,
       contentType: putOptions.contentType || (isBlob(body) ? body.type : undefined),
     },
   })
@@ -247,8 +252,8 @@ export function createDriver(options: ResolvedCloudflareR2BlobStoreConfig): Blob
     capabilities: cloudflareCapabilities,
     async createMultipartUpload(pathname, multipartOptions) {
       return toDriverMultipartUpload(await getBucket(options).createMultipartUpload(pathname, {
-        customMetadata: multipartOptions.customMetadata,
-        httpMetadata: { contentType: multipartOptions.contentType },
+        customMetadata: multipartOptions.metadata,
+        httpMetadata: { cacheControl: multipartOptions.cacheControl, contentType: multipartOptions.contentType },
       }))
     },
     async resumeMultipartUpload(pathname, uploadId) {
@@ -310,10 +315,9 @@ export function createDriver(options: ResolvedCloudflareR2BlobStoreConfig): Blob
       assertListPageCursor(result)
       const heldBlob = limit === 0 && result.objects.length > 0
       return {
-        blobs: limit === 0 ? [] : result.objects.map(mapObject),
         cursor: heldBlob ? unconsumedListCursor(cursor) : fromProviderListCursor(result.cursor),
-        folders: listOptions.folded ? result.delimitedPrefixes?.sort() : undefined,
-        hasMore: heldBlob || Boolean(result.truncated),
+        folders: listOptions.folded ? result.delimitedPrefixes?.sort() ?? [] : [],
+        items: limit === 0 ? [] : result.objects.map(mapObject),
       }
     },
     async put(pathname: string, body: BlobPutBody, putOptions: BlobPutOptions = {}) {

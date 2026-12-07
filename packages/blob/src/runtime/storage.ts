@@ -229,7 +229,7 @@ function createRuntimeBlobStorage(name = "default"): BlobStorage {
       const [error, result] = await storage.list(options)
       return error
         ? [error, undefined]
-        : [undefined, { ...result, blobs: await Promise.all(result.blobs.map(object => withServedBlobUrl(name, object))) }]
+        : [undefined, { ...result, items: await Promise.all(result.items.map(object => withServedBlobUrl(name, object))) }]
     },
     async put(pathname, body, options) {
       const [resolutionError, storage] = await resolveStorageResult("put", name)

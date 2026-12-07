@@ -58,9 +58,10 @@ function reportOption(ctx: RuleContext, row: RemovedOption | RenamedOption, prop
   }), { range: ctx.range(property) })
 }
 
-export function checkOptions(ctx: RuleContext, module: string, call: string, options: unknown): void {
+export function checkOptions(ctx: RuleContext, module: string, call: string, args: unknown[]): void {
   for (const row of optionRows) {
     if (row.module !== module || row.call !== call) continue
+    const options = args[row.kind === "renamed-option" ? row.argument ?? 0 : 0]
     const property = objectProperty(options, row.kind === "renamed-option" ? row.from : row.name)
     if (property) reportOption(ctx, row, property)
   }
@@ -121,7 +122,7 @@ function resultRowOf(r: Resolver, init: unknown): RenamedResultField[] {
   const callee = unwrap(call.callee)
   if (!isNodeType(callee, "MemberExpression") || callee.computed === true || !isIdentifier(callee.property)) return []
   const method = callee.property.name
-  const entry = r.callee(callee.object)
+  const entry = r.callee(callee.object) ?? r.reference(callee.object)
   if (!entry || entry.path.length > 0) return []
   return resultFieldRows.filter(row => row.module === entry.module && row.use === entry.name && row.calls.includes(method))
 }

@@ -16,7 +16,8 @@ const noConditionalWrite = "This provider has no conditional write."
 
 export function filesSdkCapabilities(driver: string, conditional: boolean, signNote?: string): BlobCapabilities {
   const flags = {
-    customMetadata: true,
+    cacheControl: true,
+    metadata: true,
     multipart: false,
     signContentLength: false,
     signCreateOnly: false,

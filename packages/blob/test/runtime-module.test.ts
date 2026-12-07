@@ -46,9 +46,8 @@ const vercelBlobMock = vi.hoisted(() => ({
     url: `https://blob.example/${pathname}`,
   })),
   list: vi.fn(async () => ({
-    blobs: [],
-    hasMore: false,
-  })),
+    items: [],
+    })),
   put: vi.fn(async (pathname: string) => ({
     contentType: "text/plain",
     key: pathname,
@@ -195,14 +194,14 @@ describe("Blob Nitro runtime module", () => {
       const runtime = await import(pathToFileURL(file).href) as { blob: BlobStorage, createGeneratedBlobStorage: () => BlobStorage }
       const storage = kind === "lazy" ? runtime.blob : runtime.createGeneratedBlobStorage()
 
-      expect(await storage.list()).toMatchObject([undefined, { blobs: [], hasMore: false }])
+      expect(await storage.list()).toMatchObject([undefined, { cursor: null, folders: [], items: [] }])
       expect(await storage.put("local.txt", "hello")).toMatchObject([undefined, { pathname: "local.txt", size: 5 }])
       expect(localList).toHaveBeenCalledOnce()
       expect(localPut).toHaveBeenCalledWith("local.txt", "hello", expect.any(Object))
       expect(send).not.toHaveBeenCalled()
 
       const remote = storage.store("remote")
-      expect(await remote.list()).toMatchObject([undefined, { blobs: [], hasMore: false }])
+      expect(await remote.list()).toMatchObject([undefined, { cursor: null, folders: [], items: [] }])
       expect((await remote.put("remote.txt", "hello"))[0]).toBeUndefined()
       expect(send).toHaveBeenCalledWith(expect.objectContaining({ input: expect.objectContaining({ Bucket: "assets", Key: "remote.txt" }) }), undefined)
       expect(list).not.toHaveBeenCalled()
@@ -227,7 +226,7 @@ describe("Blob Nitro runtime module", () => {
     expect(await readFile(file, "utf8")).not.toMatch(/test-key|test-secret/)
     const runtime = await import(pathToFileURL(file).href) as { blob: BlobStorage }
 
-    expect(await runtime.blob.list()).toMatchObject([undefined, { blobs: [], hasMore: false }])
+    expect(await runtime.blob.list()).toMatchObject([undefined, { cursor: null, folders: [], items: [] }])
     expect(list).toHaveBeenCalledOnce()
   })
 
@@ -285,9 +284,9 @@ describe("Blob Nitro runtime module", () => {
     })
 
     const [error] = await createBlobStorage(driver).put("metadata.txt", "value", {
-      customMetadata: { owner: "vitehub" },
+      metadata: { owner: "vitehub" },
     })
-    expect(error).toMatchObject({ code: "BLOB_OPERATION_UNSUPPORTED", data: { driver: "vercel", operation: "customMetadata" } })
+    expect(error).toMatchObject({ code: "BLOB_OPERATION_UNSUPPORTED", data: { driver: "vercel", operation: "metadata" } })
     expect(vercelBlobMock.put).not.toHaveBeenCalled()
   })
 
@@ -475,7 +474,7 @@ describe("Blob Nitro runtime module", () => {
     expect(getError).toBeUndefined()
     expect(await object?.text()).toBe("revenue")
     expect((await reader.head("q1.txt"))[1]).toMatchObject({ pathname: "q1.txt", size: 7, url: "/reports/q1.txt" })
-    expect((await reader.list())[1]?.blobs.map(item => item.pathname)).toEqual(["archive/q1.txt", "q1.txt"])
+    expect((await reader.list())[1]?.items.map(item => item.pathname)).toEqual(["archive/q1.txt", "q1.txt"])
     expect((await reader.media.get("q1.txt"))[1]).toMatchObject({ pathname: "q1.txt" })
     const [, defaultObject] = await storage.store("default", { mode: "read" }).get("q1.txt")
     expect(await defaultObject?.text()).toBe("default")

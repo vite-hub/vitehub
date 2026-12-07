@@ -23,25 +23,26 @@ export interface BlobObject {
   pathname: string
   contentType: string | undefined
   size?: number
-  httpEtag: string | undefined
+  etag: string | undefined
   uploadedAt: Date
-  httpMetadata: Record<string, string>
-  customMetadata: Record<string, string>
+  metadata: Record<string, string>
+  cacheControl?: string
   url?: string
 }
 
 export interface BlobListOptions {
-  cursor?: string
+  /** The `cursor` of the last page. `null` and `undefined` start at the first page. */
+  cursor?: string | null
   folded?: boolean
   limit?: number
   prefix?: string
 }
 
 export interface BlobListResult {
-  blobs: BlobObject[]
-  cursor?: string
-  folders?: string[]
-  hasMore: boolean
+  /** `null` on the last page. */
+  cursor: string | null
+  folders: string[]
+  items: BlobObject[]
 }
 
 /**
@@ -50,8 +51,9 @@ export interface BlobListResult {
 export interface BlobPutOptions {
   addRandomSuffix?: boolean
   contentLength?: string
+  cacheControl?: string
   contentType?: string
-  customMetadata?: Record<string, string>
+  metadata?: Record<string, string>
   prefix?: string
 }
 
@@ -61,7 +63,7 @@ export interface BlobPutOptions {
  */
 export type BlobPutCondition =
   | {
-    /** Write only when the stored object still has this `httpEtag`, from `head()`, `put()`, or `list()` of the same store. */
+    /** Write only when the stored object still has this `etag`, from `head()`, `put()`, or `list()` of the same store. */
     ifMatch?: string
     overwrite?: true
   }
@@ -204,7 +206,7 @@ export interface BlobDriverAdapter<TOptions> {
   getArrayBuffer(pathname: string): Promise<ArrayBuffer | null>
   /**
    * Stream an object, or a range of it, with its metadata, without reading it into memory. `serve()` uses it when the
-   * driver has it. With `etag` (an `httpEtag` the driver returned), returns `false` once the object has changed.
+   * driver has it. With `etag` (an `etag` the driver returned), returns `false` once the object has changed.
    */
   getStream?(pathname: string, options?: BlobDriverStreamOptions): Promise<BlobDriverStream | false | null>
   head(pathname: string): Promise<BlobObject | null>
@@ -374,10 +376,10 @@ export interface BlobMediaListOptions {
 }
 
 export interface BlobMediaListResult {
-  cursor?: string
+  /** `null` on the last page. */
+  cursor: string | null
   /** Child folders, each ending in `/`. ViteHub's reserved folders are hidden. */
   folders: string[]
-  hasMore: boolean
   /**
    * Records of the listed objects. An object without a current record lists with its object fields and any stored
    * alt text, caption, focal point, and crops. `media.get()` reads it and stores a full record.

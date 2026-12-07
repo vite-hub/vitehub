@@ -42,7 +42,7 @@ function createUnsignedDriver() {
       return null
     },
     async list() {
-      return { blobs: [], hasMore: false }
+      return { cursor: null, folders: [], items: [] }
     },
     async put() {
       throw new Error("unused")

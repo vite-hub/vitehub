@@ -187,7 +187,7 @@ function assertUpdate(patch: MediaUpdate): void {
 
 function isFresh(record: MediaRecord, object: BlobObject): boolean {
   if (record.hash === undefined || record.contentType !== (object.contentType ?? record.contentType)) return false
-  return Boolean(object.httpEtag && record.etag === object.httpEtag)
+  return Boolean(object.etag && record.etag === object.etag)
 }
 
 function editorialFields(record: MediaRecord | undefined): Pick<MediaRecord, "alt" | "caption" | "crops" | "focal"> {
@@ -314,7 +314,7 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
     delete next.width
     delete next.height
     delete next.color
-    if (object.httpEtag) next.etag = object.httpEtag
+    if (object.etag) next.etag = object.etag
     else delete next.etag
     if (analysis.probe) {
       next.width = analysis.probe.width
@@ -431,7 +431,7 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
       }
     }
     const next: MediaRecord = { ...record, pathname: moved.pathname, size: moved.size ?? record.size, updatedAt: new Date().toISOString() }
-    if (moved.httpEtag) next.etag = moved.httpEtag
+    if (moved.etag) next.etag = moved.etag
     else delete next.etag
     if (crops) next.crops = crops
     await context.clearDerived(moved.pathname)
@@ -481,8 +481,8 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
     let cursor: string | undefined
     do {
       const page = unwrap(await context.storage.list({ prefix, ...(cursor ? { cursor } : {}) }))
-      objects.push(...page.blobs)
-      cursor = page.hasMore ? page.cursor : undefined
+      objects.push(...page.items)
+      cursor = page.cursor ?? undefined
     } while (cursor)
     return objects
   }
@@ -609,17 +609,16 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
       if (!Number.isInteger(limit) || limit < 1 || limit > 1000) throw invalid("Media list `limit` must be an integer from 1 to 1000.")
       const prefix = options.prefix ? context.normalizePathname(options.prefix) : ""
       const page = unwrap(await context.storage.list({ folded: options.folded ?? true, limit, prefix, ...(options.cursor ? { cursor: options.cursor } : {}) }))
-      const objects = page.blobs.filter(object => !isReservedPathname(object.pathname) && baseName(object.pathname) !== mediaFolderMarker)
+      const objects = page.items.filter(object => !isReservedPathname(object.pathname) && baseName(object.pathname) !== mediaFolderMarker)
       const items = await Promise.all(objects.map(async (object) => {
         const stored = await readRecord(object.pathname)
         return withUrl(stored && isFresh(stored, object) ? stored : objectRecord(object, stored))
       }))
       const result: BlobMediaListResult = {
-        folders: (page.folders ?? []).filter(folder => !isReservedPathname(folder.replace(/\/$/, ""))),
-        hasMore: page.hasMore,
+        cursor: page.cursor,
+        folders: page.folders.filter(folder => !isReservedPathname(folder.replace(/\/$/, ""))),
         items,
       }
-      if (page.cursor) result.cursor = page.cursor
       return result
     }),
     move: (from, to, options = {}) => run(async () => withUrl(await moveMedia(normalizeTarget(from), normalizeTarget(to), options.overwrite ?? false))),

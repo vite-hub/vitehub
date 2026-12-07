@@ -10,8 +10,9 @@ const path = (name: string) => `conformance/${name}`
 
 function operations(storage: () => BlobStorage): Record<keyof BlobCapabilities, CapabilityCall> {
   return {
+    cacheControl: () => storage().put(path("cache-control.txt"), "a", { cacheControl: "no-store" }),
     createOnly: () => storage().put(path("create-only.txt"), "a", { overwrite: false }),
-    customMetadata: () => storage().put(path("metadata.txt"), "a", { customMetadata: { owner: "conformance" } }),
+    metadata: () => storage().put(path("metadata.txt"), "a", { metadata: { owner: "conformance" } }),
     ifMatch: () => storage().put(path("if-match.txt"), "a", { ifMatch: "\"missing\"" }),
     multipart: async () => {
       const result = await storage().createMultipartUpload(path("multipart.bin"))

@@ -53,7 +53,7 @@ export async function handleSignedBlobRequest(request: Request): Promise<Respons
   if (wrongSize && contentLength !== undefined) return rejectSize(contentLength)
   if (tooLarge && maxSize !== undefined) return rejectTooLarge(maxSize)
   if (error) throw error
-  return new Response(null, { headers: object.httpEtag ? { ETag: object.httpEtag } : {} })
+  return new Response(null, { headers: object.etag ? { ETag: object.etag } : {} })
 }
 
 /**

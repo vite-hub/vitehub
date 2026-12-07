@@ -325,9 +325,9 @@ async function signDirectUpload(
     throw badRequest("The `sign` step needs the file `name`, its `contentType`, and its `size` in bytes.")
   }
   const uploadPut = options.put ?? {}
-  const { contentLength, customMetadata, ...put } = uploadPut
-  if (("access" in uploadPut && uploadPut.access !== undefined) || contentLength !== undefined || (customMetadata && Object.keys(customMetadata).length)) {
-    throw blobErrorDiagnostics.BLOB_DIRECT_UPLOAD_OPTION_INVALID({ message: "A direct upload cannot set `put.access`, `put.contentLength`, or `put.customMetadata`." })
+  const { cacheControl, contentLength, metadata, ...put } = uploadPut
+  if (("access" in uploadPut && uploadPut.access !== undefined) || cacheControl !== undefined || contentLength !== undefined || (metadata && Object.keys(metadata).length)) {
+    throw blobErrorDiagnostics.BLOB_DIRECT_UPLOAD_OPTION_INVALID({ message: "A direct upload cannot set `put.access`, `put.cacheControl`, `put.contentLength`, or `put.metadata`." })
   }
   if (options.ensure) {
     ensureBlobType(declaredType, options.ensure)

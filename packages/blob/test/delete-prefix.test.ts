@@ -23,7 +23,7 @@ async function fsStorage() {
 
 async function pathnames(storage: Awaited<ReturnType<typeof fsStorage>>) {
   const [, page] = await storage.list()
-  return page!.blobs.map(object => object.pathname).sort()
+  return page!.items.map(object => object.pathname).sort()
 }
 
 describe("blob.delete({ prefix }) on fs", () => {
@@ -63,7 +63,7 @@ describe("blob.delete({ prefix }) on fs", () => {
     const [, result] = await storage.delete({ prefix: "photos/" })
     expect(result).toEqual({ deleted: 1 })
     const [, after] = await storage.list({ prefix: "_vitehub/derived/" })
-    expect(after!.blobs).toEqual([])
+    expect(after!.items).toEqual([])
   })
 
   it("keeps reserved ViteHub objects unless the prefix names them", async () => {
@@ -113,7 +113,7 @@ describe("blob.delete({ prefix }) on Cloudflare R2", () => {
         if (!truncated) listing = false
         return {
           cursor: truncated ? String(start + page.length) : undefined,
-          objects: page.map(key => ({ customMetadata: {}, httpMetadata: {}, key, size: 1, uploaded: new Date(0) })),
+          objects: page.map(key => ({ metadata: {}, key, size: 1, uploaded: new Date(0) })),
           truncated,
         }
       }),

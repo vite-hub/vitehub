@@ -17,6 +17,21 @@ describe("types", () => {
     expectTypeOf(store.base).toEqualTypeOf<string>()
   })
 
+  it("gives every driver the same object and page shape", async () => {
+    expectTypeOf<BlobObject["etag"]>().toEqualTypeOf<string | undefined>()
+    expectTypeOf<BlobObject["metadata"]>().toEqualTypeOf<Record<string, string>>()
+    expectTypeOf<BlobObject["cacheControl"]>().toEqualTypeOf<string | undefined>()
+    expectTypeOf<BlobPutOptions["metadata"]>().toEqualTypeOf<Record<string, string> | undefined>()
+    expectTypeOf<BlobPutOptions["cacheControl"]>().toEqualTypeOf<string | undefined>()
+
+    const [, page] = await blob.list()
+    expectTypeOf(page!.items).toEqualTypeOf<BlobObject[]>()
+    expectTypeOf(page!.folders).toEqualTypeOf<string[]>()
+    expectTypeOf(page!.cursor).toEqualTypeOf<string | null>()
+    expectTypeOf(blob.capabilities.metadata).toEqualTypeOf<boolean>()
+    expectTypeOf(blob.capabilities.cacheControl).toEqualTypeOf<boolean>()
+  })
+
   it("exposes the resolved module options shape", () => {
     const config = {
       store: {

@@ -19,6 +19,7 @@ export interface RenamedOption {
   kind: "renamed-option"
   module: string
   call: string
+  argument?: number
   from: string
   to: string
 }

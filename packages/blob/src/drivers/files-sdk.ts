@@ -48,7 +48,7 @@ function isString(value: unknown): value is string {
   return String(value) === value
 }
 
-function decodeFoldedCursor(cursor: string | undefined): FoldedCursor {
+function decodeFoldedCursor(cursor: string | null | undefined): FoldedCursor {
   if (!cursor) return { index: 0 }
   if (!/^[A-Za-z0-9_-]*$/.test(cursor) || cursor.length % 4 === 1) throw blobErrors.BLOB_INVALID_CURSOR()
   let decoded: string
@@ -89,9 +89,8 @@ function decodeFoldedCursor(cursor: string | undefined): FoldedCursor {
 function mapFileInfo(file: FileInfo): BlobObject {
   return {
     contentType: file.contentType,
-    customMetadata: file.metadata || {},
-    httpEtag: file.etag,
-    httpMetadata: file.contentType ? { contentType: file.contentType } : {},
+    etag: file.etag,
+    metadata: file.metadata || {},
     pathname: file.key,
     size: file.size,
     uploadedAt: file.lastModified ? new Date(file.lastModified) : new Date(),
@@ -102,9 +101,9 @@ function mapUploadResult(result: FileInfo, fallback: BlobPutOptions): BlobObject
   const contentType = result.contentType || fallback.contentType
   return {
     contentType,
-    customMetadata: fallback.customMetadata || {},
-    httpEtag: result.etag,
-    httpMetadata: contentType ? { contentType } : {},
+    cacheControl: fallback.cacheControl,
+    etag: result.etag,
+    metadata: fallback.metadata || {},
     pathname: result.key,
     size: result.size,
     uploadedAt: result.lastModified ? new Date(result.lastModified) : new Date(),
@@ -181,12 +180,13 @@ export function createFilesSdkDriver<TOptions extends ResolvedBlobStoreConfig>(
   async function upload(client: FilesInstance, pathname: string, body: BlobPutBody, putOptions: BlobPutOptions, condition?: UploadCondition): Promise<BlobObject> {
     const contentType = putOptions.contentType || (isBlob(body) ? body.type : undefined)
     const uploadOptions = {
+      cacheControl: putOptions.cacheControl,
       contentLength: putOptions.contentLength,
       contentType,
-      metadata: putOptions.customMetadata,
+      metadata: putOptions.metadata,
     }
     const result = condition
-      ? await client.upload(pathname, body as never, { condition, contentType, metadata: putOptions.customMetadata })
+      ? await client.upload(pathname, body as never, { cacheControl: putOptions.cacheControl, condition, contentType, metadata: putOptions.metadata })
       : await client.upload(pathname, body as never, uploadOptions)
     return {
       ...mapUploadResult(result, putOptions),
@@ -255,10 +255,9 @@ export function createFilesSdkDriver<TOptions extends ResolvedBlobStoreConfig>(
           const items = result.items.filter(item => item.key.startsWith(prefix))
           const heldBlob = limit === 0 && items.length > 0
           return {
-            blobs: limit === 0 ? [] : items.map(mapFileInfo),
             cursor: heldBlob ? unconsumedListCursor(listOptions.cursor) : fromProviderListCursor(result.cursor),
             folders: (result.prefixes ?? []).filter(folder => folder.startsWith(prefix)).sort(),
-            hasMore: heldBlob || Boolean(result.cursor),
+            items: limit === 0 ? [] : items.map(mapFileInfo),
           }
         }
 
@@ -266,12 +265,12 @@ export function createFilesSdkDriver<TOptions extends ResolvedBlobStoreConfig>(
         const limit = listOptions.limit ?? 1000
         const initialCursor = decodeFoldedCursor(listOptions.cursor)
         const folders = new Set<string>()
-        const blobs: BlobObject[] = []
+        const objects: BlobObject[] = []
         let providerCursor = initialCursor.providerCursor
         const seenProviderCursors = new Set<string>(initialCursor.providerCursorHistory)
         if (providerCursor) seenProviderCursors.add(providerCursor)
         let start = initialCursor.index
-        let nextCursor: string | undefined
+        let nextCursor: string | null = null
 
         if (limit === 0) {
           const result = await listPage(client, { cursor: providerCursor, limit: 1000, prefix: listOptions.prefix })
@@ -288,10 +287,10 @@ export function createFilesSdkDriver<TOptions extends ResolvedBlobStoreConfig>(
           }
           nextCursor = heldBlob
             ? listOptions.cursor ?? encodeFoldedCursor({ index: 0 })
-            : result.cursor ? encodeFoldedCursor({ index: 0, providerCursor: result.cursor, providerCursorHistory: [...seenProviderCursors] }) : undefined
+            : result.cursor ? encodeFoldedCursor({ index: 0, providerCursor: result.cursor, providerCursorHistory: [...seenProviderCursors] }) : null
         }
 
-        while (limit > 0 && blobs.length < limit) {
+        while (limit > 0 && objects.length < limit) {
           const result = await listPage(client, {
             cursor: providerCursor,
             limit: 1000,
@@ -311,17 +310,17 @@ export function createFilesSdkDriver<TOptions extends ResolvedBlobStoreConfig>(
               folders.add(item.key.slice(0, prefix.length + firstSlash + 1))
               continue
             }
-            blobs.push(mapFileInfo(item))
-            if (blobs.length >= limit) break
+            objects.push(mapFileInfo(item))
+            if (objects.length >= limit) break
           }
 
           if (result.cursor && seenProviderCursors.has(result.cursor)) {
             throw blobErrorDiagnostics.BLOB_LIST_CURSOR_REPEATED({ message: "Blob provider listing returned a repeated pagination cursor." })
           }
-          if (blobs.length >= limit) {
+          if (objects.length >= limit) {
             nextCursor = consumed < result.items.length
               ? encodeFoldedCursor({ index: consumed, providerCursor, providerCursorHistory: [...seenProviderCursors] })
-              : result.cursor ? encodeFoldedCursor({ index: 0, providerCursor: result.cursor, providerCursorHistory: [...seenProviderCursors] }) : undefined
+              : result.cursor ? encodeFoldedCursor({ index: 0, providerCursor: result.cursor, providerCursorHistory: [...seenProviderCursors] }) : null
             break
           }
           if (consumed < result.items.length) {
@@ -329,7 +328,7 @@ export function createFilesSdkDriver<TOptions extends ResolvedBlobStoreConfig>(
             break
           }
           if (!result.cursor) {
-            nextCursor = undefined
+            nextCursor = null
             break
           }
           seenProviderCursors.add(result.cursor)
@@ -338,10 +337,9 @@ export function createFilesSdkDriver<TOptions extends ResolvedBlobStoreConfig>(
         }
 
         return {
-          blobs,
           cursor: nextCursor,
           folders: [...folders].sort(),
-          hasMore: Boolean(nextCursor),
+          items: objects,
         }
       }
 
@@ -354,9 +352,9 @@ export function createFilesSdkDriver<TOptions extends ResolvedBlobStoreConfig>(
       const heldBlob = limit === 0 && result.items.length > 0
 
       return {
-        blobs: limit === 0 ? [] : result.items.map(mapFileInfo),
         cursor: heldBlob ? unconsumedListCursor(listOptions.cursor) : fromProviderListCursor(result.cursor),
-        hasMore: heldBlob || Boolean(result.cursor),
+        folders: [],
+        items: limit === 0 ? [] : result.items.map(mapFileInfo),
       }
     },
     async copy(from, to) {

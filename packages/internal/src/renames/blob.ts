@@ -48,4 +48,9 @@ export const blobRenames: readonly RenameRow[] = [
   { kind: "renamed-error-code", module: "blob", from: "BLOB_R0045", to: ["BLOB_PUT_ACCESS_INVALID"] },
   { kind: "renamed-error-code", module: "blob", from: "BLOB_R0046", to: ["BLOB_DIRECT_UPLOAD_OPTION_INVALID"] },
   { kind: "renamed-error-code", module: "blob", from: "BLOB_R0047", to: ["BLOB_EDGE_CACHE_MAX_AGE_INVALID"] },
+  { kind: "renamed-result-field", module: "blob", use: "blob", calls: ["head", "put", "copy"], from: "httpEtag", to: "etag" },
+  { kind: "renamed-result-field", module: "blob", use: "blob", calls: ["head", "put", "copy"], from: "customMetadata", to: "metadata" },
+  { kind: "renamed-result-field", module: "blob", use: "blob", calls: ["list"], from: "blobs", to: "items" },
+  { kind: "renamed-option", module: "blob", call: "blob.put", argument: 2, from: "customMetadata", to: "metadata" },
+  { kind: "renamed-option", module: "blob", call: "blob.createMultipartUpload", argument: 1, from: "customMetadata", to: "metadata" },
 ]

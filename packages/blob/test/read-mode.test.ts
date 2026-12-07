@@ -31,7 +31,7 @@ describe("blob.store(name, { mode: \"read\" })", () => {
     expect(getError).toBeUndefined()
     expect(await object?.text()).toBe("revenue")
     expect((await reader.head("q1.txt"))[1]).toMatchObject({ pathname: "q1.txt", size: 7 })
-    expect((await reader.list())[1]?.blobs.map(item => item.pathname)).toEqual(["q1.txt"])
+    expect((await reader.list())[1]?.items.map(item => item.pathname)).toEqual(["q1.txt"])
     expect((await reader.media.get("q1.txt"))[1]).toMatchObject({ pathname: "q1.txt" })
   })
 

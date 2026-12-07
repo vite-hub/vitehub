@@ -148,7 +148,7 @@ describe("direct uploads on the fs driver", () => {
   })
 
   it("rejects put options that a signed PUT cannot carry", async () => {
-    await expect(sign(blob, { contentType: "text/plain", name: "a.txt", size: 1 }, { put: { customMetadata: { owner: "u1" } } })).rejects.toMatchObject({ code: "BLOB_DIRECT_UPLOAD_OPTION_INVALID" })
+    await expect(sign(blob, { contentType: "text/plain", name: "a.txt", size: 1 }, { put: { metadata: { owner: "u1" } } })).rejects.toMatchObject({ code: "BLOB_DIRECT_UPLOAD_OPTION_INVALID" })
   })
 
   it("runs the hooks for a form too", async () => {
@@ -253,7 +253,7 @@ describe("uploadFiles({ direct: true })", () => {
   it("sends a form when the route answers form", async () => {
     const fetch = vi.fn(async (_input: Parameters<typeof globalThis.fetch>[0], init?: RequestInit) => {
       if (typeof init?.body === "string") return Response.json({ action: "form" })
-      return Response.json([{ contentType: "text/plain", customMetadata: {}, httpEtag: undefined, httpMetadata: {}, pathname: "a.txt", size: 5, uploadedAt: "2026-01-01T00:00:00.000Z" }])
+      return Response.json([{ contentType: "text/plain", metadata: {}, etag: undefined, pathname: "a.txt", size: 5, uploadedAt: "2026-01-01T00:00:00.000Z" }])
     })
     await expect(uploadFiles("/api/files", [new File(["hello"], "a.txt")], { direct: true, fetch })).resolves.toMatchObject([{ pathname: "a.txt" }])
     expect(fetch.mock.calls[1]![1]!.body).toBeInstanceOf(FormData)

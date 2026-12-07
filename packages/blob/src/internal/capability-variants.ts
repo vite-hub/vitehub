@@ -5,9 +5,10 @@ import { filesSdkCapabilities, r2NeedsBinding, r2SignMaxSize, r2SignNeedsCredent
 import type { BlobCapabilities } from "../capabilities.ts"
 
 export const cloudflareHttpCapabilities: BlobCapabilities = defineDriverCapabilities("cloudflare", {
+  cacheControl: true,
   createOnly: false,
-  customMetadata: true,
   ifMatch: false,
+  metadata: true,
   multipart: false,
   signContentLength: true,
   signCreateOnly: true,

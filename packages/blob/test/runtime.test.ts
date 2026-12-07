@@ -386,7 +386,7 @@ describe("blob runtime", () => {
       async get() { return null },
       async getArrayBuffer() { return null },
       async head() { return null },
-      async list() { return { blobs: [], hasMore: false } },
+      async list() { return { cursor: null, folders: [], items: [] } },
       async put() { throw cause },
     }, "archive")
 
@@ -429,7 +429,7 @@ describe("blob runtime", () => {
       get,
       async getArrayBuffer() { return null },
       async head() { return null },
-      async list() { return { blobs: [], hasMore: false } },
+      async list() { return { cursor: null, folders: [], items: [] } },
       async put() { throw new Error("not reached") },
     })
 
@@ -529,7 +529,7 @@ describe("blob runtime", () => {
       ...(folded ? { mode: "folded" } : {}),
       prefix: "a/",
     })
-    expect(result).toEqual({ blobs: [], cursor: "next-page", ...(folded ? { folders: [] } : {}), hasMore: true })
+    expect(result).toEqual({ cursor: "next-page", folders: [], items: [] })
   })
 
   it("preserves provider cursors for folded Vercel listings", async () => {
@@ -573,9 +573,8 @@ describe("blob runtime", () => {
     const firstPage = expectBlobSuccess(await blob.list({ folded: true, limit: 1, prefix: "a/" }))
 
     expect(firstPage).toMatchObject({
-      blobs: [{ pathname: "a/root.txt" }],
+      items: [{ pathname: "a/root.txt" }],
       folders: ["a/nested/"],
-      hasMore: true,
     })
     expect(firstPage.cursor).toBeDefined()
 
@@ -583,9 +582,9 @@ describe("blob runtime", () => {
 
     expect(vercelBlobMock.list).toHaveBeenLastCalledWith(expect.objectContaining({ cursor: "page-2", mode: "folded" }))
     expect(secondPage).toMatchObject({
-      blobs: [{ pathname: "a/z-last.txt" }],
+      cursor: null,
+      items: [{ pathname: "a/z-last.txt" }],
       folders: [],
-      hasMore: false,
     })
   })
 
@@ -660,7 +659,7 @@ describe("blob runtime", () => {
 
     expect(put.url).toBe("https://assets.example/_vitehub/blob/notes/served.txt")
     expect(head?.url).toBe("https://assets.example/_vitehub/blob/notes/served.txt")
-    expect(list.blobs[0]?.url).toBe("https://assets.example/_vitehub/blob/notes/served.txt")
+    expect(list.items[0]?.url).toBe("https://assets.example/_vitehub/blob/notes/served.txt")
     expect(otherStore.url).toBe("https://blob.example/notes/private.txt")
 
     const reserved = expectBlobSuccess(await blob.store("assets").put("notes/query?draft#one.txt", "value"))
@@ -820,15 +819,15 @@ describe("blob runtime", () => {
 
     expectBlobSuccess(await blob.put("notes/hello.txt", "hello", {
       contentType: "text/plain",
-      customMetadata: { test: "true" },
+      metadata: { test: "true" },
     }))
 
     const list = expectBlobSuccess(await blob.list())
     const head = expectBlobSuccess(await blob.head("notes/hello.txt"))
     const body = expectBlobSuccess(await blob.get("notes/hello.txt"))
 
-    expect(list.blobs).toHaveLength(1)
-    expect(head?.customMetadata).toEqual({ test: "true" })
+    expect(list.items).toHaveLength(1)
+    expect(head?.metadata).toEqual({ test: "true" })
     expect(body?.type).toBe("text/plain")
     expect(await body?.text()).toBe("hello")
     expect(filesSdkMock.r2).not.toHaveBeenCalled()
@@ -891,7 +890,7 @@ describe("blob runtime", () => {
       publicBaseUrl: "https://assets.example.com",
       secretAccessKey: "secret-key",
     })
-    expect(list.blobs).toEqual([
+    expect(list.items).toEqual([
       expect.objectContaining({ pathname: "notes/hello.txt" }),
     ])
   })
@@ -976,7 +975,7 @@ describe("blob runtime", () => {
 
     const list = expectBlobSuccess(await blob.list({ folded: true }))
 
-    expect(list.blobs).toEqual([])
+    expect(list.items).toEqual([])
     expect(list.folders).toEqual(["images/", "notes/"])
   })
 
@@ -1012,7 +1011,7 @@ describe("blob runtime", () => {
     const list = expectBlobSuccess(await blob.list())
 
     expect(filesSdkMock.s3).toHaveBeenCalledWith(expect.objectContaining({ driver: "s3" }))
-    expect(list.blobs).toEqual([
+    expect(list.items).toEqual([
       expect.objectContaining({
         pathname: "notes/hello.txt",
       }),
@@ -1037,7 +1036,7 @@ describe("blob runtime", () => {
     setBlobRuntimeConfig({ store: { bucket: "assets", driver: "s3" } })
 
     const result = expectBlobSuccess(await blob.list({ folded: true, prefix }))
-    expect(result).toMatchObject({ blobs: [], folders, hasMore: false })
+    expect(result).toMatchObject({ items: [], folders })
   })
 
   it.each(["any", "slash"] as const)("folds files-sdk listings on the provider when the adapter supports delimiter %j", async (delimiter) => {
@@ -1054,9 +1053,9 @@ describe("blob runtime", () => {
     const firstPage = expectBlobSuccess(await blob.list({ folded: true, limit: 2, prefix: "docs/" }))
     const secondPage = expectBlobSuccess(await blob.list({ cursor: firstPage.cursor, folded: true, limit: 2, prefix: "docs/" }))
 
-    expect(firstPage).toMatchObject({ cursor: "page-2", folders: ["docs/assets/", "docs/reports/"], hasMore: true })
-    expect(firstPage.blobs.map(blob => blob.pathname)).toEqual(["docs/readme.md"])
-    expect(secondPage).toMatchObject({ blobs: [], cursor: undefined, folders: ["docs/zz/"], hasMore: false })
+    expect(firstPage).toMatchObject({ cursor: "page-2", folders: ["docs/assets/", "docs/reports/"] })
+    expect(firstPage.items.map(blob => blob.pathname)).toEqual(["docs/readme.md"])
+    expect(secondPage).toMatchObject({ items: [], cursor: null, folders: ["docs/zz/"] })
     expect(filesSdkMock.list.mock.calls.map(([options]) => options)).toEqual([
       { cursor: undefined, delimiter: "/", limit: 2, prefix: "docs/" },
       { cursor: "page-2", delimiter: "/", limit: 2, prefix: "docs/" },
@@ -1089,10 +1088,10 @@ describe("blob runtime", () => {
     const second = expectBlobSuccess(await blob.list({ cursor: first.cursor, folded: true, limit: 4, prefix }))
     const third = expectBlobSuccess(await blob.list({ cursor: second.cursor, folded: true, limit: 4, prefix }))
 
-    expect(first).toMatchObject({ cursor: "page-2", folders: [folder], hasMore: true })
-    expect(first.blobs.map(blob => blob.pathname)).toEqual([matchingFile.key])
-    expect(second).toMatchObject({ blobs: [], cursor: "page-3", folders: [], hasMore: true })
-    expect(third).toMatchObject({ blobs: [], folders: [folder], hasMore: false })
+    expect(first).toMatchObject({ cursor: "page-2", folders: [folder] })
+    expect(first.items.map(blob => blob.pathname)).toEqual([matchingFile.key])
+    expect(second).toMatchObject({ items: [], cursor: "page-3", folders: [] })
+    expect(third).toMatchObject({ items: [], folders: [folder] })
     expect(filesSdkMock.list.mock.calls.map(([options]) => options)).toEqual([
       { cursor: undefined, delimiter: "/", limit: 4, prefix: parent },
       { cursor: "page-2", delimiter: "/", limit: 4, prefix: parent },
@@ -1123,11 +1122,11 @@ describe("blob runtime", () => {
     const secondPage = expectBlobSuccess(await blob.list({ cursor: firstPage.cursor, folded: true, limit: 1, prefix: "a/" }))
     const thirdPage = expectBlobSuccess(await blob.list({ cursor: secondPage.cursor, folded: true, limit: 1, prefix: "a/" }))
 
-    expect(firstPage.blobs.map(blob => blob.pathname)).toEqual(["a/first.txt"])
-    expect(secondPage.blobs.map(blob => blob.pathname)).toEqual(["a/second.txt"])
+    expect(firstPage.items.map(blob => blob.pathname)).toEqual(["a/first.txt"])
+    expect(secondPage.items.map(blob => blob.pathname)).toEqual(["a/second.txt"])
     expect(secondPage.folders).toEqual(["a/nested/"])
-    expect(thirdPage.blobs.map(blob => blob.pathname)).toEqual(["a/third.txt"])
-    expect(thirdPage).toMatchObject({ cursor: undefined, folders: [], hasMore: false })
+    expect(thirdPage.items.map(blob => blob.pathname)).toEqual(["a/third.txt"])
+    expect(thirdPage).toMatchObject({ cursor: null, folders: [] })
     expect(filesSdkMock.list.mock.calls.map(([options]) => options)).toEqual([
       { cursor: undefined, limit: 1000, prefix: "a/" },
       { cursor: "folders", limit: 1000, prefix: "a/" },
@@ -1198,7 +1197,7 @@ describe("blob runtime", () => {
     const first = await driver.list({ folded: true, limit: 1 })
     const second = await driver.list({ cursor: first.cursor, folded: true, limit: 1 })
     const third = await driver.list({ cursor: second.cursor, folded: true, limit: 1 })
-    expect(third.hasMore).toBe(true)
+    expect(third.cursor).not.toBeNull()
     await expect(driver.list({ cursor: third.cursor, folded: true, limit: 1 })).rejects.toThrow("Blob provider listing returned a repeated pagination cursor.")
     expect(filesSdkMock.list).toHaveBeenCalledTimes(4)
   })
@@ -1274,7 +1273,7 @@ describe("blob runtime", () => {
       forcePathStyle: true,
       secretAccessKey: "password",
     }))
-    expect(list.blobs).toEqual([
+    expect(list.items).toEqual([
       expect.objectContaining({
         pathname: "notes/hello.txt",
       }),
@@ -1293,7 +1292,7 @@ describe("blob runtime", () => {
     expectBlobSuccess(await blob.put("notes/space%20file.txt", "raw"))
 
     const list = expectBlobSuccess(await blob.list())
-    const keys = list.blobs.map((b: { pathname: string }) => b.pathname).sort()
+    const keys = list.items.map((b: { pathname: string }) => b.pathname).sort()
     expect(keys).toEqual([
       "notes/100%.txt",
       "notes/héllo.txt",
@@ -1335,7 +1334,7 @@ describe("blob runtime", () => {
     expectBlobSuccess(await blob.put("notes/100%.txt", "value"))
 
     expect(await expectBlobSuccess(await blob.get("notes/100%.txt"))?.text()).toBe("value")
-    expect(expectBlobSuccess(await blob.list()).blobs).toEqual([
+    expect(expectBlobSuccess(await blob.list()).items).toEqual([
       expect.objectContaining({
         pathname: "notes/100%.txt",
       }),
@@ -1349,7 +1348,7 @@ describe("blob runtime", () => {
     const list = await cloudflareRequest(config, env, async () => expectBlobSuccess(await blob.list()))
 
     expect(list).toMatchObject({
-      blobs: [{
+      items: [{
         pathname: "notes/worker.txt",
       }],
     })
@@ -1362,7 +1361,7 @@ describe("blob runtime", () => {
     if (!config) throw new Error("Expected a store.")
     const env = { MEDIA: createMemoryBucket() }
     await cloudflareRequest(config, env, async () => expectBlobSuccess(await blob.put("notes/worker.txt", "hello")))
-    expect(await cloudflareRequest(config, env, async () => expectBlobSuccess(await blob.list()))).toMatchObject({ blobs: [{ pathname: "notes/worker.txt" }] })
+    expect(await cloudflareRequest(config, env, async () => expectBlobSuccess(await blob.list()))).toMatchObject({ items: [{ pathname: "notes/worker.txt" }] })
     expect(await cloudflareRequest(config, env, async () => blob.sign("notes/worker.txt", { expiresIn: 60, method: "GET" })))
       .toMatchObject([expect.objectContaining({ cause: expect.objectContaining({ code: "BLOB_RUNTIME_ENV_MISSING", message: expect.stringContaining("`TEST_MEDIA_KEY`") }) }), undefined])
     const signed = await cloudflareRequest(config, { ...env, R2_ACCOUNT_ID: "account", TEST_MEDIA_KEY: "worker-key", TEST_MEDIA_SECRET: "worker-secret" }, async () => expectBlobSuccess(await blob.sign("notes/worker.txt", { expiresIn: 60, method: "GET" })))
@@ -1450,7 +1449,7 @@ describe("blob runtime", () => {
     const list = await cloudflareRequest(config, env, async () => expectBlobSuccess(await blob.list()))
 
     expect(list).toMatchObject({
-      blobs: [{
+      items: [{
         pathname: "notes/deferred.txt",
       }],
     })

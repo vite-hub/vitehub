@@ -34,12 +34,12 @@ describe("blob.list({ limit })", () => {
   it("pages through every blob with a safe-integer limit", async () => {
     const storage = await fsStorage()
     const pathnames: string[] = []
-    let cursor: string | undefined
+    let cursor: string | null | undefined
     do {
       const [error, page] = await storage.list({ cursor, limit: 2 })
       expect(error).toBeUndefined()
-      expect(page!.blobs.length).toBeLessThanOrEqual(2)
-      pathnames.push(...page!.blobs.map(object => object.pathname))
+      expect(page!.items.length).toBeLessThanOrEqual(2)
+      pathnames.push(...page!.items.map(object => object.pathname))
       cursor = page!.cursor
     } while (cursor)
     expect(pathnames).toEqual(["a.txt", "b.txt", "c.txt"])
@@ -49,6 +49,6 @@ describe("blob.list({ limit })", () => {
     const storage = await fsStorage()
     const [error, page] = await storage.list({ limit: 0 })
     expect(error).toBeUndefined()
-    expect(page).toMatchObject({ blobs: [], hasMore: true })
+    expect(page).toMatchObject({ folders: [], items: [] })
   })
 })

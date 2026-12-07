@@ -16,7 +16,7 @@ import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
 import type { Result } from "@vite-hub/runtime"
 
 import type { BlobCapabilities } from "./capabilities.ts"
-import type { BlobDeletePrefixOptions, BlobDeletePrefixResult, BlobDriverAdapter, BlobDriverMultipartUpload, BlobDriverPutCondition, BlobErrorCode, BlobListOptions, BlobMultipartUpload, BlobObject, BlobServeResponseOptions, BlobSignOptions, BlobStorage } from "./types.ts"
+import type { BlobDeletePrefixOptions, BlobDeletePrefixResult, BlobDriverAdapter, BlobDriverMultipartUpload, BlobDriverPutCondition, BlobErrorCode, BlobListOptions, BlobMultipartUpload, BlobObject, BlobPutOptions, BlobServeResponseOptions, BlobSignOptions, BlobStorage } from "./types.ts"
 import type { BlobImagesOptions, BlobImageTransformer } from "./media/types.ts"
 import { blobErrorDiagnostics, blobErrors } from "./error-diagnostics.ts"
 import { blobDriverCapabilities } from "./internal/driver-capabilities.ts"
@@ -75,8 +75,9 @@ function unsupported(capabilities: BlobCapabilities, operation: keyof BlobCapabi
   return [unsupportedOperation("BLOB", capabilities, operation), undefined]
 }
 
-function hasCustomMetadata(options: { customMetadata?: Record<string, string> }): boolean {
-  return Boolean(options.customMetadata && Object.keys(options.customMetadata).length)
+function unsupportedPutOption(capabilities: BlobCapabilities, options: BlobPutOptions): Result<never, BlobErrorCode> | undefined {
+  if (options.metadata && Object.keys(options.metadata).length && !capabilities.metadata) return unsupported(capabilities, "metadata")
+  if (options.cacheControl && !capabilities.cacheControl) return unsupported(capabilities, "cacheControl")
 }
 
 function missingSignCapability(capabilities: BlobCapabilities, options: BlobSignOptions): keyof BlobCapabilities | undefined {
@@ -246,8 +247,8 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
       let cursor: string | undefined
       do {
         const page = await driver.list({ prefix, cursor })
-        paths.push(...page.blobs.map(object => object.pathname))
-        cursor = page.hasMore ? page.cursor : undefined
+        paths.push(...page.items.map(object => object.pathname))
+        cursor = page.cursor ?? undefined
       } while (cursor)
       if (paths.length) await driver.delete(paths)
     }
@@ -265,11 +266,11 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
       let cursor: string | undefined
       do {
         const page = await driver.list({ prefix: normalizedPrefix, cursor })
-        for (const object of page.blobs) {
+        for (const object of page.items) {
           if (isInternalPath(object.pathname) || (!reservedPrefix && isReservedPath(object.pathname))) continue
           paths.push(object.pathname)
         }
-        cursor = page.hasMore ? page.cursor : undefined
+        cursor = page.cursor ?? undefined
       } while (cursor)
       for (let index = 0; index < paths.length; index += deleteBatchSize) {
         const batch = paths.slice(index, index + deleteBatchSize)
@@ -313,8 +314,12 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
     const object = await driver.head(from)
     const body = object && await driver.get(from)
     if (!object || !body) return null
-    const customMetadata = Object.keys(object.customMetadata).length ? { customMetadata: object.customMetadata } : {}
-    return driver.put(to, body, { ...(object.contentType ? { contentType: object.contentType } : {}), ...customMetadata })
+    const metadata = Object.keys(object.metadata).length ? { metadata: object.metadata } : {}
+    return driver.put(to, body, {
+      ...(object.cacheControl ? { cacheControl: object.cacheControl } : {}),
+      ...(object.contentType ? { contentType: object.contentType } : {}),
+      ...metadata,
+    })
   }
   const storage: BlobStorage = {
     get capabilities() {
@@ -342,7 +347,8 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
     async createMultipartUpload(pathname, options = {}) {
       const capabilities = blobDriverCapabilities(driver)
       if (!capabilities.multipart || !driver.createMultipartUpload) return unsupported(capabilities, "multipart")
-      if (hasCustomMetadata(options) && !capabilities.customMetadata) return unsupported(capabilities, "customMetadata")
+      const unsupportedOption = unsupportedPutOption(capabilities, options)
+      if (unsupportedOption) return unsupportedOption
       const accessError = putAccessError(options)
       if (accessError) return [accessError, undefined]
       const [pathError, normalizedPath] = checkWritableBlobPath(pathname, options, "multipart")
@@ -398,7 +404,8 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
       const capabilities = blobDriverCapabilities(driver)
       if (condition?.type === "create" && (!capabilities.createOnly || !driver.putIf)) return unsupported(capabilities, "createOnly")
       if (condition?.type === "replace" && (!capabilities.ifMatch || !driver.putIf)) return unsupported(capabilities, "ifMatch")
-      if (hasCustomMetadata(putOptions) && !capabilities.customMetadata) return unsupported(capabilities, "customMetadata")
+      const unsupportedOption = unsupportedPutOption(capabilities, putOptions)
+      if (unsupportedOption) return unsupportedOption
       const [pathError, normalizedPath] = checkWritableBlobPath(pathname, putOptions, "put")
       if (pathError) return [pathError, undefined]
       const contentType = putOptions.contentType || (isBlob(body) ? body.type : undefined) || guessContentType(normalizedPath)
@@ -512,7 +519,7 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
           }
           const { object } = read
           const contentType = object.contentType || guessContentType(normalizedPath)
-          const etag = object.httpEtag ? `"${await hashCacheKey([object.httpEtag, object.contentType])}"` : undefined
+          const etag = object.etag ? `"${await hashCacheKey([object.etag, object.contentType])}"` : undefined
           const headers = responseHeaders(options, normalizedPath)
           if (etag) headers.set("ETag", etag)
           sandboxActiveContent(headers, options, contentType)
@@ -523,10 +530,10 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
           const range = selectByteRange(request, etag, object.size)
           if (requested && !range) {
             await read.body.cancel()
-            read = await driver.getStream(normalizedPath, { etag: object.httpEtag })
+            read = await driver.getStream(normalizedPath, { etag: object.etag })
             if (read === false) return false
             if (!read) return
-            if (read.object.httpEtag !== object.httpEtag || read.object.contentType !== object.contentType) {
+            if (read.object.etag !== object.etag || read.object.contentType !== object.contentType) {
               await read.body.cancel()
               return false
             }
@@ -555,8 +562,8 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
           return
         }
 
-        let etag = meta.httpEtag ? `"${await hashCacheKey([meta.httpEtag, meta.contentType])}"` : undefined
-        let sourceVersion = meta.httpEtag
+        let etag = meta.etag ? `"${await hashCacheKey([meta.etag, meta.contentType])}"` : undefined
+        let sourceVersion = meta.etag
         let cachePath: string | undefined
         let originalBody: Blob | null | undefined
         if (options.transform) {
@@ -603,7 +610,7 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
         if (body && !transform) {
           const snapshot = await driver.head(normalizedPath)
           if (!snapshot) return
-          if (snapshot.httpEtag !== meta.httpEtag || snapshot.contentType !== meta.contentType) return false
+          if (snapshot.etag !== meta.etag || snapshot.contentType !== meta.contentType) return false
         }
         if (!body && cachePath && transform) {
           const key = cachePath
@@ -615,12 +622,12 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
               if (!original) return
               const snapshot = await driver.head(normalizedPath)
               if (!snapshot) return
-              if (snapshot.httpEtag !== meta.httpEtag || snapshot.contentType !== meta.contentType) return false as const
+              if (snapshot.etag !== meta.etag || snapshot.contentType !== meta.contentType) return false as const
               const derived = await transform.run(original)
               const current = await driver.head(normalizedPath)
-              const currentBody = current && !meta.httpEtag ? await driver.get(normalizedPath) : null
-              const sameVersion = meta.httpEtag
-                ? current?.httpEtag === meta.httpEtag
+              const currentBody = current && !meta.etag ? await driver.get(normalizedPath) : null
+              const sameVersion = meta.etag
+                ? current?.etag === meta.etag
                 : currentBody && await hashBlob(currentBody) === sourceVersion
               if (current && current.contentType === meta.contentType && sameVersion) {
                 try {

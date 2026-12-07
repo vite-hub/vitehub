@@ -75,7 +75,7 @@ describe("handleUpload", () => {
       .rejects.toThrow("File type is invalid, must be: image")
     await expect(storage.handleUpload(new H3Event(new Request("http://localhost", { body: "plain", method: "POST" }))))
       .rejects.toThrow("Expected a multipart/form-data request body.")
-    expect(ok(await storage.list()).blobs).toEqual([])
+    expect(ok(await storage.list()).items).toEqual([])
   })
 
   it("serves an uploaded type that a browser opens as a page in a CSP sandbox", async () => {
@@ -129,7 +129,7 @@ describe("handleUpload maxFiles", () => {
       statusCode: 400,
     })
     expect(read).toEqual(["a.txt", "b.txt"])
-    expect(ok(await storage.list()).blobs).toEqual([])
+    expect(ok(await storage.list()).items).toEqual([])
   })
 
   it("counts the files of a non-ASCII formKey before it reads the extra file", async () => {

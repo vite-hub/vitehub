@@ -15,7 +15,7 @@ import type { BlobDriverAdapter, BlobObject } from "../src/types.ts"
 function memoryDriver(name: string) {
   const objects = new Map<string, Blob>()
   const puts: string[] = []
-  const object = (pathname: string, body: Blob): BlobObject => ({ contentType: body.type, customMetadata: {}, httpEtag: "\"1\"", httpMetadata: {}, pathname, size: body.size, uploadedAt: new Date(0) })
+  const object = (pathname: string, body: Blob): BlobObject => ({ contentType: body.type, metadata: {}, etag: "\"1\"", pathname, size: body.size, uploadedAt: new Date(0) })
   const driver: BlobDriverAdapter<object> = {
     name,
     options: {},
@@ -23,7 +23,7 @@ function memoryDriver(name: string) {
     async get(pathname) { return objects.get(pathname) ?? null },
     async getArrayBuffer(pathname) { return await objects.get(pathname)?.arrayBuffer() ?? null },
     async head(pathname) { const body = objects.get(pathname); return body ? object(pathname, body) : null },
-    async list() { return { blobs: [], hasMore: false } },
+    async list() { return { cursor: null, folders: [], items: [] } },
     async put(pathname, body) {
       puts.push(pathname)
       const blob = body instanceof Blob ? body : new Blob([typeof body === "string" ? body : new Uint8Array(0)])

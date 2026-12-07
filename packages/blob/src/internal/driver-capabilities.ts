@@ -29,9 +29,10 @@ export function blobDriverCapabilities(driver: BlobDriverAdapter<unknown>): Blob
   const multipart = Boolean(driver.createMultipartUpload && driver.resumeMultipartUpload)
   const sign = Boolean(driver.sign)
   return defineDriverCapabilities(driver.name, {
+    cacheControl: true,
     createOnly: conditional,
-    customMetadata: true,
     ifMatch: conditional,
+    metadata: true,
     multipart,
     signContentLength: sign,
     signCreateOnly: sign,

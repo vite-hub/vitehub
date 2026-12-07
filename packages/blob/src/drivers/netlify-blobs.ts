@@ -126,7 +126,7 @@ function readProperty(value: unknown, key: string) {
     : undefined
 }
 
-function decodeCursor(cursor: string | undefined): FoldedCursor {
+function decodeCursor(cursor: string | null | undefined): FoldedCursor {
   if (!cursor) return { directoriesConsumed: false, index: 0 }
   if (!/^[A-Za-z0-9_-]*$/.test(cursor) || cursor.length % 4 === 1) throw blobErrors.BLOB_INVALID_CURSOR()
   const decoded = decodeBase64(cursor)
@@ -362,9 +362,8 @@ function toBlobObject(
     : envelope === "legacy" ? new Date(metadata.uploadedAt!) : new Date(0)
   return {
     contentType,
-    customMetadata,
-    httpEtag: etag,
-    httpMetadata: contentType ? { contentType } : {},
+    etag,
+    metadata: customMetadata,
     pathname,
     size,
     uploadedAt,
@@ -375,9 +374,8 @@ function listedBlobObject(listed: NetlifyListBlob): BlobObject {
   const uploadedAt = listed.uploaded_at ?? listed.uploadedAt ?? listed.last_modified ?? listed.lastModified
   return {
     contentType: undefined,
-    customMetadata: {},
-    httpEtag: listed.etag,
-    httpMetadata: {},
+    etag: listed.etag,
+    metadata: {},
     pathname: listed.key,
     ...(listed.size === undefined ? {} : { size: listed.size }),
     uploadedAt: uploadedAt ? new Date(uploadedAt) : new Date(0),
@@ -412,7 +410,7 @@ export function createDriver(options: NetlifyBlobsStoreConfig): BlobDriverAdapte
       __contentType: contentType,
       __lastModified: uploadedAt.getTime(),
       __size: size,
-      __user: putOptions.customMetadata,
+      __user: putOptions.metadata,
     }
     const result = await store.set(pathname, normalizedBody, { metadata, ...condition })
     return condition && !result.modified ? null : toBlobObject(pathname, result.etag, metadata)
@@ -489,10 +487,9 @@ export function createDriver(options: NetlifyBlobsStoreConfig): BlobDriverAdapte
         directoriesConsumed = false
       }
       return {
-        blobs: selected.map(listedBlobObject),
-        cursor: hasMore && nextCursor ? encodeCursor(nextCursor) : undefined,
-        folders: listOptions.folded ? [...folders] : undefined,
-        hasMore,
+        cursor: hasMore && nextCursor ? encodeCursor(nextCursor) : null,
+        folders: listOptions.folded ? [...folders] : [],
+        items: selected.map(listedBlobObject),
       }
     },
     put: (pathname, body, putOptions = {}) => write(pathname, body, putOptions),

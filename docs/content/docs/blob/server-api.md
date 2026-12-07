@@ -38,7 +38,7 @@ export default defineEventHandler(async (event) => {
 
   const [error] = await blob.put(body.path, body.text, {
     contentType: 'text/plain',
-    customMetadata: { source: 'api' },
+    metadata: { source: 'api' },
   })
   if (error) throw error
 
@@ -109,8 +109,8 @@ Every async method except `serve()` returns a `Result` from `vite-hub/runtime`: 
 | `blob.put(pathname, body, options?)` | Stores text, bytes, streams, ArrayBuffers, or `Blob` objects. |
 | `blob.get(pathname)` | Reads a `Blob` or returns `null`. |
 | `blob.head(pathname)` | Reads metadata or returns `null`. |
-| `blob.list(options?)` | Lists files with optional `prefix`, `limit`, `cursor`, and folded folders. |
-| `blob.copy(from, to, options?)` | Copies a file in the same store, with its content type and custom metadata. Read [Copy a file](#copy-a-file). |
+| `blob.list(options?)` | Lists files with optional `prefix`, `limit`, `cursor`, and folded folders. Returns `{ items, folders, cursor }`. `cursor` is `null` on the last page. |
+| `blob.copy(from, to, options?)` | Copies a file in the same store, with its content type, cache control, and metadata. Read [Copy a file](#copy-a-file). |
 | `blob.delete(pathnames)` | Deletes one or more files. |
 | `blob.delete({ prefix })` | Deletes every file under a prefix and returns `{ deleted }`. Read [Delete a folder](#delete-a-folder). |
 | `blob.sign(pathname, options)` | Signs a short-lived `GET` or `PUT` request for one file. |
@@ -125,7 +125,7 @@ Methods decode a URL-encoded `pathname` once and remove leading slashes. A pathn
 
 ### Copy a file
 
-`blob.copy(from, to)` copies a file in the same store and returns the new `BlobObject`. The copy keeps the content type and the custom metadata of the source. `to` follows the pathname rules of `put()`.
+`blob.copy(from, to)` copies a file in the same store and returns the new `BlobObject`. The copy keeps the content type, the cache control, and the metadata of the source. `to` follows the pathname rules of `put()`.
 
 ```ts [server/api/reports/[id]/archive.post.ts] fragment
 const [error, archived] = await blob.copy(`reports/${id}.pdf`, `archive/${id}.pdf`)
@@ -145,11 +145,11 @@ A missing source returns [`BLOB_NOT_FOUND`](/docs/blob/limits-and-errors#blob_no
 
 Pass the cursor from `blob.list()` unchanged to the next call on the same store, with the same `prefix` and `folded`. Netlify Blobs listings fail if they cannot decode the cursor.
 
-A Netlify Blobs listing makes one request for each page. Its files have the pathname, `httpEtag`, `size`, and `uploadedAt` that the list answer holds, but no `contentType` and empty `customMetadata`. Call `blob.head(pathname)` for the content type and custom metadata of one file.
+A Netlify Blobs listing makes one request for each page. Its files have the pathname, `etag`, `size`, and `uploadedAt` that the list answer holds, but no `contentType` and empty `metadata`. Call `blob.head(pathname)` for the content type and metadata of one file.
 
 With `folded: true`, the files-sdk drivers (S3 and S3-compatible stores, R2, GCS, and Azure) ask the provider for folders, so each page is one request. For a positive `limit`, a page holds at most `limit` blobs and folders together; with `limit: 0`, the page has no blobs and can still return folders.
 
-With a partial prefix such as `docs/re`, a page can be empty while `hasMore` is true. Continue with the cursor to reach the matches.
+With a partial prefix such as `docs/re`, a page can be empty while `cursor` is not `null`. Continue with the cursor to reach the matches.
 
 `limit` must be a safe integer of 0 or more, or omitted. Another value, such as `-1`, `2.5`, `9007199254740992`, or `NaN` from `Number(query.limit)`, returns `BLOB_LIST_LIMIT_INVALID` with status `400` before `list()` reads the store. With `limit: 0`, `fs`, files-sdk, Vercel Blob, and Netlify Blobs return no blobs, while a folded zero-limit page can still return folders.
 
@@ -285,7 +285,8 @@ export default defineEventHandler((event) => {
 | --- | --- |
 | `createOnly` | `put()` with `overwrite: false` |
 | `ifMatch` | `put()` with `ifMatch` |
-| `customMetadata` | `customMetadata` on `put()` and multipart uploads |
+| `metadata` | `metadata` on `put()` and multipart uploads |
+| `cacheControl` | `cacheControl` on `put()` and multipart uploads |
 | `multipart` | `createMultipartUpload()` and `resumeMultipartUpload()` |
 | `signGet`, `signPut` | `sign()` with that method |
 | `signContentLength`, `signMaxSize`, `signCreateOnly` | `contentLength`, `maxSize`, and `createOnly` on a signed `PUT` |
@@ -304,15 +305,16 @@ export const canUploadInParts = blob.capabilities.multipart
 | --- | --- | --- |
 | `contentType` | `string` | Stored MIME type. |
 | `contentLength` | `string` | Exact byte length of the body, when the provider supports it. The `cloudflare` driver needs it to write a `ReadableStream` with no known length to R2. A stream of another length fails the write and stores nothing. |
-| `customMetadata` | `Record<string, string>` | Provider custom metadata. |
+| `metadata` | `Record<string, string>` | Custom metadata that the store keeps with the file. |
+| `cacheControl` | `string` | `Cache-Control` value that the store keeps with the file, when the provider supports it. |
 | `addRandomSuffix` | `boolean` | Adds a random suffix, when the driver supports it. |
 | `prefix` | `string` | Path prefix, when the driver supports it. |
-| `ifMatch` | `string` | Writes only when the stored file still has this `httpEtag`. |
+| `ifMatch` | `string` | Writes only when the stored file still has this `etag`. |
 | `overwrite` | `boolean` | `false` writes only when no file exists at the pathname. Defaults to `true`. |
 
 ### Write only if unchanged
 
-Two requests that read a file, change it, and write it back can lose a change. Pass the `httpEtag` that you read as `ifMatch`, and the write happens only when nobody wrote the file in between:
+Two requests that read a file, change it, and write it back can lose a change. Pass the `etag` that you read as `ifMatch`, and the write happens only when nobody wrote the file in between:
 
 ```ts [server/api/settings.put.ts]
 import { defineEventHandler, readBody } from 'vite-hub/server'
@@ -326,7 +328,7 @@ export default defineEventHandler(async (event) => {
 
   const settings = { ...JSON.parse(await file?.text() ?? '{}'), ...await readBody<Record<string, unknown>>(event) }
   const [error] = await blob.put('settings.json', JSON.stringify(settings), object
-    ? { contentType: 'application/json', ifMatch: object.httpEtag }
+    ? { contentType: 'application/json', ifMatch: object.etag }
     : { contentType: 'application/json', overwrite: false })
   if (error?.code === 'BLOB_CONFLICT') return { retry: true }
   if (error) throw error
@@ -485,8 +487,8 @@ the stored size or type fails `ensure`, it deletes the object and throws a
 
 The signed `PUT` must start within 10 minutes. The ticket for `complete` is
 valid for 24 hours. Direct uploads need `VITEHUB_SECRET`, which signs the
-ticket. A direct upload cannot set `put.access`, `put.contentLength`, or
-`put.customMetadata`, so they throw `BLOB_DIRECT_UPLOAD_OPTION_INVALID`. `put.contentType`,
+ticket. A direct upload cannot set `put.access`, `put.contentLength`, `put.cacheControl`, or
+`put.metadata`, so they throw `BLOB_DIRECT_UPLOAD_OPTION_INVALID`. `put.contentType`,
 `put.prefix`, and `put.addRandomSuffix` apply.
 
 | Driver | Direct upload | Notes |

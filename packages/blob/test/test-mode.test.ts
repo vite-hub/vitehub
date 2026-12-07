@@ -43,14 +43,14 @@ it("stores each store in a temporary folder that a reset empties", async () => {
   const [putError] = await blob.put("notes/a.txt", "hello")
   expect(putError).toBeUndefined()
   const [, archived] = await blob.store("archive").list()
-  expect(archived?.blobs).toEqual([])
+  expect(archived?.items).toEqual([])
   const [, body] = await blob.get("notes/a.txt")
   expect(await body?.text()).toBe("hello")
 
   await mode.reset()
 
   const [, listed] = await blob.list()
-  expect(listed?.blobs).toEqual([])
+  expect(listed?.items).toEqual([])
 })
 
 it.each([false as const, { transformer: "passthrough" as const }])("preserves image configuration %j when serving variants", async (images) => {

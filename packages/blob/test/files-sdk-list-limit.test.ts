@@ -38,26 +38,26 @@ describe("files-sdk blob.list({ limit: 0 })", () => {
 
     const [error, page] = await storage.list({ limit: 0 })
     expect(error).toBeUndefined()
-    expect(page).toMatchObject({ blobs: [], hasMore: true })
+    expect(page).toMatchObject({ folders: [], items: [] })
     expect(page?.cursor).toBeTruthy()
     expect(calls.every(call => call.limit >= 1)).toBe(true)
 
     const [firstError, first] = await storage.list({ cursor: page?.cursor, limit: 1 })
     expect(firstError).toBeUndefined()
-    expect(first?.blobs.map(blob => blob.pathname)).toEqual(["a.txt"])
+    expect(first?.items.map(blob => blob.pathname)).toEqual(["a.txt"])
     const [probeError, probe] = await storage.list({ cursor: first?.cursor, limit: 0 })
     expect(probeError).toBeUndefined()
-    expect(probe).toMatchObject({ blobs: [], cursor: first?.cursor, hasMore: true })
+    expect(probe).toMatchObject({ items: [], cursor: first?.cursor })
     const [nextError, next] = await storage.list({ cursor: probe?.cursor, limit: 1 })
     expect(nextError).toBeUndefined()
-    expect(next).toMatchObject({ blobs: [{ pathname: "b.txt" }], hasMore: false })
+    expect(next).toMatchObject({ items: [{ pathname: "b.txt" }] })
   })
 
   it.each(["slash", false] as const)("ends a zero-limit listing of an empty store with delimiter %j", async (delimiter) => {
     const { storage } = filesSdkStorage([], delimiter)
     const [error, page] = await storage.list({ limit: 0 })
     expect(error).toBeUndefined()
-    expect(page).toEqual({ blobs: [], hasMore: false })
+    expect(page).toEqual({ cursor: null, folders: [], items: [] })
   })
 
   it.each(["slash", false] as const)("reports folders and holds the next blob of a folded listing with delimiter %j", async (delimiter) => {
@@ -65,17 +65,17 @@ describe("files-sdk blob.list({ limit: 0 })", () => {
 
     const [error, page] = await storage.list({ folded: true, limit: 0 })
     expect(error).toBeUndefined()
-    expect(page).toMatchObject({ blobs: [], folders: ["docs/"], hasMore: true })
+    expect(page).toMatchObject({ items: [], folders: ["docs/"] })
 
     const [nextError, next] = await storage.list({ cursor: page?.cursor, folded: true, limit: 1 })
     expect(nextError).toBeUndefined()
-    expect(next?.blobs.map(blob => blob.pathname)).toEqual(["x.txt"])
+    expect(next?.items.map(blob => blob.pathname)).toEqual(["x.txt"])
   })
 
   it.each(["slash", false] as const)("ends a folded zero-limit listing that holds only folders with delimiter %j", async (delimiter) => {
     const { storage } = filesSdkStorage(["docs/reports/b.txt"], delimiter)
     const [error, page] = await storage.list({ folded: true, limit: 0, prefix: "docs/" })
     expect(error).toBeUndefined()
-    expect(page).toEqual({ blobs: [], folders: ["docs/reports/"], hasMore: false })
+    expect(page).toEqual({ cursor: null, items: [], folders: ["docs/reports/"] })
   })
 })

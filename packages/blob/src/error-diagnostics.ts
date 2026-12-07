@@ -167,7 +167,7 @@ export const blobErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     // Runtime errors. Drivers, the runtime, and the CLI throw them for a setup or an argument that ViteHub cannot use.
     BLOB_CLI_USAGE_INVALID: withFix("Change the command as the message says. `vitehub blob <command> --help` lists the arguments and options."),
-    BLOB_DIRECT_UPLOAD_OPTION_INVALID: withFix("Remove `put.access`, `put.contentLength`, and `put.customMetadata` from `handleUpload({ direct: true })`. A signed `PUT` cannot carry them. Set access on the store, or store the metadata in your own record in `onCompleted`."),
+    BLOB_DIRECT_UPLOAD_OPTION_INVALID: withFix("Remove `put.access`, `put.cacheControl`, `put.contentLength`, and `put.metadata` from `handleUpload({ direct: true })`. A signed `PUT` cannot carry them. Set access on the store, or store the metadata in your own record in `onCompleted`."),
     BLOB_DRIVER_PACKAGE_MISSING: withFix("Install the package that the message names with the command in the message. Or set another `driver` on the store."),
     BLOB_EDGE_CACHE_MAX_AGE_INVALID: withFix("Pass `edgeCache.maxAge` in seconds as a positive integer, for example `blob.serve(request, pathname, { edgeCache: { maxAge: 3600 } })`."),
     BLOB_FS_PATH_UNSAFE: withFix("Use a pathname inside the store, without `..` segments or a `.vitehub` folder. Remove symbolic links and hard links from the `fs` store folder, which is `.vitehub/data/blob` by default."),

@@ -219,7 +219,7 @@ export function renderBlobRuntimeModule(file: string, blobConfig: false | Resolv
           "    },",
           "    async list(options) {",
           "      const [error, result] = await storage.list(options)",
-          "      return error ? [error, undefined] : [undefined, { ...result, blobs: result.blobs.map(object => withServedBlobUrl(name, object)) }]",
+          "      return error ? [error, undefined] : [undefined, { ...result, items: result.items.map(object => withServedBlobUrl(name, object)) }]",
           "    },",
           "    async put(pathname, body, options) {",
           "      const [error, object] = await storage.put(pathname, body, options)",
