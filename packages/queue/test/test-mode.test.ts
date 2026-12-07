@@ -116,8 +116,7 @@ it.each<QueueDriver>(["local", "vercel"])("deduplicates %s sends and batches by 
   expect(mode.peek("queue")).toMatchObject([{ id: afterReset?.messageId, payload: { userId: 8 } }])
 })
 
-it.each<[QueueDriver, Omit<QueueEnqueueOptions, "transaction">]>([
-  ["cloudflare", { idempotencyKey: "key" }],
+it.each<[QueueDriver, Omit<QueueEnqueueOptions, "idempotencyKey" | "transaction">]>([
   ["cloudflare", { region: "iad1" }],
   ["cloudflare", { retention: "60s" }],
   ["vercel", { contentType: "json" }],
@@ -130,9 +129,18 @@ it.each<[QueueDriver, Omit<QueueEnqueueOptions, "transaction">]>([
   expect(mode.peek("queue")).toBeUndefined()
 })
 
-it("uses the configured local delivery rules", async () => {
-  setQueueRuntimeConfig({ driver: "local", rules: "cloudflare" })
-  expect(await namedQueueHandle("welcome").send({}, { idempotencyKey: "key" })).toMatchObject([{ code: "QUEUE_OPERATION_UNSUPPORTED" }, undefined])
+it.each([{ driver: "cloudflare" }, { driver: "local", rules: "cloudflare" }] as const)("checks the Cloudflare Database prerequisite in $driver test mode", async (config) => {
+  setQueueRuntimeConfig(config)
+  const queue = namedQueueHandle("welcome")
+  const options = { idempotencyKey: "key" }
+  expect(await queue.send({}, options)).toMatchObject([{ code: "QUEUE_IDEMPOTENCY_NEEDS_DATABASE" }, undefined])
+  expect(await queue.sendBatch([{ payload: {} }], options as never)).toMatchObject([{ code: "QUEUE_OPERATION_UNSUPPORTED" }, undefined])
+  expect(mode.peek("queue")).toBeUndefined()
+  setQueueRuntimeConfig({ ...config, defaultDatabase: true })
+  const first = await queue.send({ first: true }, options)
+  expect(first).toMatchObject([undefined, { status: "queued" }])
+  expect(await queue.send({}, options)).toEqual(first)
+  expect(mode.peek("queue")).toMatchObject([{ payload: { first: true } }])
 })
 
 it("rejects a batch item with an explicitly undefined legacy timing key", async () => {

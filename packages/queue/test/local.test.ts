@@ -944,7 +944,10 @@ describe("local queue delivery with hosted provider rules", () => {
     const client = createLocalQueueClient(engine, "welcome")
 
     const [unsupported] = await client.send({}, { idempotencyKey: "once" })
-    expect(unsupported).toMatchObject({ code: "QUEUE_OPERATION_UNSUPPORTED", why: "The cloudflare driver cannot run `idempotency`. Cloudflare Queues has no idempotency key, so each send makes a new job." })
+    expect(unsupported).toMatchObject({ code: "QUEUE_IDEMPOTENCY_NEEDS_DATABASE" })
+    expect(await client.sendBatch([{ payload: {}, idempotencyKey: "once" }])).toMatchObject([{ code: "QUEUE_OPERATION_UNSUPPORTED" }, undefined])
+    const withDatabase = createLocalQueueClient(engine, "welcome", true)
+    expect(await withDatabase.send({}, { idempotencyKey: "once" })).toMatchObject([undefined, { status: "queued" }])
     const [accepted] = await client.send({}, { contentType: "json" })
     expect(accepted).toBeUndefined()
 

@@ -16,7 +16,7 @@ icon: i-lucide-cloud-cog
 | `contentType` | Yes | No. Netlify sends JSON. | No. Vercel sends JSON. | No. The local driver keeps JSON. | No. The postgres driver keeps JSON. |
 | `deadLetter` | Yes. `deadLetter` sets `dead_letter_queue`. | No. Netlify has no dead letter queue. | No. Vercel stops a job after `maxDeliveries`. | No. Read dead jobs with `jobs.list()`. | No. Read dead jobs with `jobs.list()`. |
 | `delay` | 24h | 365d | 7d | Unlimited | Unlimited |
-| `idempotency` | No. Each send makes a new job. | No. Each send makes a new event. | Yes | Yes | Yes |
+| `idempotency` | Yes, with a Default Database. | No. Each send makes a new event. | Yes | Yes | Yes |
 | `jobs` | No. Read jobs in the Cloudflare dashboard. | No. Read events in the Netlify UI. | No. Read jobs in the Vercel dashboard. | Yes | Yes |
 | `region` | No. Cloudflare picks the location. | No. Netlify uses the region of the site. | Yes | No. The local driver runs in this process. | No. The postgres driver uses one database. |
 | `retention` | No. Cloudflare sets it on the queue. | No. Netlify keeps an event until it runs. | Yes | No. The local driver keeps a job until it runs. | No. The postgres driver keeps a job until it runs. |

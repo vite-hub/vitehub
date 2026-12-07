@@ -23,11 +23,22 @@ export function unsupportedQueueOperation(capabilities: QueueCapabilities, opera
   return unsupportedOperation("QUEUE", capabilities, operation, reason)
 }
 
-export function queueBatchOptionsError(provider: QueueDriver, capabilities: QueueCapabilities, options: { transaction?: unknown } | undefined, items: readonly { transaction?: unknown }[]): ResultError<"QUEUE_OPERATION_UNSUPPORTED" | "QUEUE_UNSUPPORTED_OPTION"> | undefined {
+type BatchOptions = { idempotencyKey?: unknown, transaction?: unknown }
+
+export function queueBatchOptionsError(provider: QueueDriver, capabilities: QueueCapabilities, options: BatchOptions | undefined, items: readonly BatchOptions[]): ResultError<"QUEUE_OPERATION_UNSUPPORTED" | "QUEUE_UNSUPPORTED_OPTION"> | undefined {
   const removed = queueRemovedOptionsError(provider, options, items)
   if (removed) return removed
   if (options?.transaction !== undefined || items.some(item => item.transaction !== undefined)) {
     return unsupportedQueueOperation(capabilities, "transaction", "`sendBatch()` takes no transaction. Call `send()` for each job inside the transaction.")
+  }
+  if (provider === "cloudflare" && (options?.idempotencyKey !== undefined || items.some(item => item.idempotencyKey !== undefined))) {
+    return unsupportedQueueOperation(capabilities, "idempotency", "`sendBatch()` takes no idempotency key on Cloudflare. Call `send()` for each job that needs one.")
+  }
+}
+
+export function queueIdempotencyPrerequisiteError(options: QueueEnqueueOptions, provider: QueueDriver, hasDefaultDatabase = false) {
+  if (provider === "cloudflare" && !hasDefaultDatabase && options.idempotencyKey !== undefined) {
+    return queueErrorDiagnostics.QUEUE_IDEMPOTENCY_NEEDS_DATABASE()
   }
 }
 

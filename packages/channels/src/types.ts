@@ -21,6 +21,33 @@ export interface ChannelSendResult extends ChannelSendReceipt {
 /** Codes of the errors that `send()` returns. */
 export type ChannelErrorCode = "CHANNEL_DEFINITION_FAILED" | "CHANNEL_INVALID_SEND" | "CHANNEL_RECEIPT_STORE_FAILED" | "CHANNEL_SEND_FAILED" | "CHANNEL_SEND_IN_PROGRESS" | "CHANNEL_SEND_PACED" | "CHANNEL_STORE_FAILED"
 
+/** Codes of the errors that `receive()` returns. */
+export type ChannelReceiveErrorCode = "CHANNEL_DEFINITION_FAILED" | "CHANNEL_INVALID_RECEIVE" | "CHANNEL_RECEIVE_FAILED" | "CHANNEL_RECEIVE_IN_PROGRESS" | "CHANNEL_STORE_FAILED"
+
+/** What `receive()` returns on success. */
+export interface ChannelReceiveResult {
+  channel: string
+  /** The event ID. Absent when the adapter skipped the event. */
+  id?: string
+  /** The event name. Absent when the adapter skipped the event. */
+  name?: string
+  /**
+   * `queued`: the `vitehub-channels` Queue runs the `on` handler, and retries it when it throws. `handled`: the handler
+   * ran in the call, because the app has no Queue. `duplicate`: an earlier `receive()` took the same event ID.
+   * `ignored`: the adapter skipped the event, or no `on` handler takes its name.
+   */
+  status: "duplicate" | "handled" | "ignored" | "queued"
+}
+
+/** What `receive()` returns: `[undefined, result]` or `[error, undefined]`. */
+export type ChannelReceiveOutcome = Result<ChannelReceiveResult, ChannelReceiveErrorCode>
+
+/** The Queue job that runs one `on` handler. `runChannelEvent()` runs it. */
+export interface ChannelEventJob {
+  channel: string
+  event: ChannelEvent
+}
+
 /** Options of `send()` that every Channel accepts, next to the options of its adapter. The adapter also receives them. */
 export interface ChannelDeliveryOptions {
   /**
@@ -46,7 +73,8 @@ export type ChannelSendError = ResultError<Exclude<ChannelErrorCode, "CHANNEL_SE
 export type ChannelSendOutcome = [error: ChannelSendError, data: undefined] | [error: undefined, data: ChannelSendResult]
 
 /**
- * Where Channels keeps send keys and interval leases. With a Database, servers share them. Otherwise, they live in memory.
+ * Where Channels keeps send keys, received event IDs, and interval leases. With a Database, servers share them.
+ * Otherwise, they live in memory.
  */
 export interface ChannelStore {
   /**
@@ -54,7 +82,7 @@ export interface ChannelStore {
    * while `fn` runs gets an error. When `fn` throws, the key is free again. `withIdempotency()` of
    * `vite-hub/database` has this contract.
    */
-  withIdempotency: (key: string, fn: () => Promise<ChannelSendResult>, options: { ttl: number }) => Promise<Result<ChannelSendResult>>
+  withIdempotency: <T>(key: string, fn: () => Promise<T>, options: { ttl: number }) => Promise<Result<T>>
   /** The leases that space sends, such as `useLeases()` from `vite-hub/database`. Defaults to memory. */
   useLeases?: () => LeaseStore
 }
@@ -78,6 +106,12 @@ export interface ChannelAdapter<TSendOptions = never, TMessage = string> {
   readonly handlesIdempotencyKey?: boolean
   /** For adapters that own idempotency: await `beforePost` once before a new post, and skip it on receipt replays. */
   sendPaced?: (message: TMessage, options: TSendOptions, beforePost: () => Promise<void>) => MaybePromise<ChannelSendReceipt>
+  /**
+   * Reads one raw platform event that server code gives to `useChannel(name).receive(raw)`, such as a post from a
+   * firehose. Return `{ name, id, data }`, or `undefined` to skip the event. Without it, `receive()` takes
+   * `{ name, id, data }` as is. In both cases `data` must use JSON values that round-trip without loss.
+   */
+  receive?: (raw: never) => MaybePromise<ChannelEvent | undefined>
 }
 
 /** The request of an inbound webhook, as the adapter's `event` and `id` functions receive it. */
@@ -196,9 +230,9 @@ export interface WebhookChannelAdapter<TData = unknown> extends ChannelAdapter {
 export interface ChannelEvent<TData = unknown> {
   /** The event name, such as `"checkout.session.completed"`. */
   name: string
-  /** The provider's delivery ID. */
+  /** The provider's event or delivery ID. A second event with this ID is a duplicate. */
   id: string
-  /** The parsed JSON body. */
+  /** The parsed JSON body of a webhook, or the data that the adapter's `receive()` returns. */
   data: TData
 }
 
@@ -225,7 +259,9 @@ export interface ChannelTrigger {
 /** The target of one inbound event. */
 export type ChannelTarget<TData = unknown> = ChannelHandler<TData> | ChannelTrigger
 
-type AdapterEventData<TAdapter> = TAdapter extends WebhookChannelAdapter<infer TData> ? TData : unknown
+type AdapterEventData<TAdapter> = ChannelAdapter<never, never> extends TAdapter ? never : TAdapter extends WebhookChannelAdapter<infer TData>
+  ? TData
+  : TAdapter extends { receive?: (raw: never) => MaybePromise<ChannelEvent<infer TData> | undefined> } ? TData : unknown
 
 /**
  * More Channel options from other packages. `@vite-hub/agent` adds the options that Agents read, such as
@@ -245,8 +281,9 @@ export type ChannelDefinition<TAdapter extends ChannelAdapter<never, never> = Ch
   readonly [channelDefinitionBrand]: true
 }
 
+/** Channel modules by name. Each entry loads a module whose default export is a Channel Definition. */
 export interface ChannelDefinitionRegistry {
-  [name: string]: () => Promise<{ default?: ChannelDefinitionOptions } | ChannelDefinitionOptions>
+  [name: string]: () => Promise<unknown>
 }
 
 /**
@@ -261,6 +298,11 @@ export interface DiscoveredChannelDefinition {
   source: "server-channels" | "vite-suffix"
 }
 
+/** What `receive()` takes: the argument of the adapter's `receive()`, or else `{ name, id, data }`. */
+export type ChannelInboundEvent<TAdapter> = TAdapter extends { receive?: infer TReceive }
+  ? NonNullable<TReceive> extends (raw: infer TRaw) => unknown ? [TRaw] extends [never] ? unknown : TRaw : ChannelEvent
+  : ChannelEvent
+
 /** The options of the adapter's `send()`. */
 export type ChannelSendOptions<TAdapter> = TAdapter extends { send?: (message: never, options: infer TOptions) => unknown } ? TOptions : never
 
@@ -273,7 +315,14 @@ type SendArguments<TOptions> = [TOptions] extends [never]
   ? [options?: Record<string, unknown> & ChannelDeliveryOptions]
   : undefined extends TOptions ? [options?: TOptions & ChannelDeliveryOptions] : [options: TOptions & ChannelDeliveryOptions]
 
-export interface ChannelClient<TSendOptions = never, TMessage = string> {
+export interface ChannelClient<TSendOptions = never, TMessage = string, TEvent = ChannelEvent> {
   readonly name: string
   send: (message: TMessage, ...options: SendArguments<TSendOptions>) => Promise<ChannelSendOutcome>
+  /**
+   * Gives the Channel one inbound event from server code, such as a Daemon that reads a firehose or a Schedule that
+   * pulls notifications. The adapter reads it, and a second event with the same ID is a `duplicate`. The `on` handler
+   * runs through the `vitehub-channels` Queue when configured. The normalized event's `data` must be JSON-safe,
+   * whether the handler runs inline or through the Queue.
+   */
+  receive: (event: TEvent) => Promise<ChannelReceiveOutcome>
 }

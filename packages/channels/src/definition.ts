@@ -80,8 +80,10 @@ export function validateChannelDefinition(value: unknown): asserts value is Chan
   if (!isRecord(adapter) || typeof adapter.kind !== "string" || !adapter.kind.trim()) {
     throw channelsErrorDiagnostics.CHANNELS_C0007({ message: "`defineChannel()` needs an `adapter` with a non-empty `kind`, such as `stripe()`, `webhook()`, or `slack()` from `vite-hub/channels/adapters`, or `{ kind, send }`." })
   }
-  if (adapter.send !== undefined && typeof adapter.send !== "function") {
-    throw channelsErrorDiagnostics.CHANNELS_C0008({ message: `The "${adapter.kind}" adapter \`send\` must be a function.` })
+  for (const method of ["send", "receive"] as const) {
+    if (adapter[method] !== undefined && typeof adapter[method] !== "function") {
+      throw channelsErrorDiagnostics.CHANNELS_C0008({ message: `The "${adapter.kind}" adapter \`${method}\` must be a function.` })
+    }
   }
   if (isWebhookChannelAdapter(adapter)) validateWebhookVerification(adapter.kind, adapter.webhook)
   if (value.on === undefined) return
@@ -92,12 +94,7 @@ export function validateChannelDefinition(value: unknown): asserts value is Chan
     if (!name.trim()) {
       throw channelsErrorDiagnostics.CHANNELS_C0009({ message: "`defineChannel({ on })` event names must be non-empty." })
     }
-    if (typeof target === "function") {
-      if (!isWebhookChannelAdapter(adapter)) {
-        throw channelsErrorDiagnostics.CHANNELS_C0010({ message: `The \`on\` handler "${name}" needs an adapter that receives webhooks, such as \`webhook()\` or \`stripe()\`. The "${adapter.kind}" adapter sends its messages to the Agent that lists the Channel. Use \`defineChannelTrigger()\` for a custom trigger.` })
-      }
-      continue
-    }
+    if (typeof target === "function") continue
     if (!isRecord(target) || typeof target.invoke !== "function") {
       throw channelsErrorDiagnostics.CHANNELS_C0009({ message: `The \`on\` target "${name}" must be a function or a trigger from \`defineChannelTrigger()\`.` })
     }
@@ -106,8 +103,8 @@ export function validateChannelDefinition(value: unknown): asserts value is Chan
 
 /**
  * Defines a Channel: one connection to a platform, in both directions. Put it in `server/channels/<name>.ts`.
- * Inbound events go to the targets in `on`, or to the Agent that lists the Channel. `useChannel(name).send()` sends
- * through the adapter.
+ * Inbound events, from a webhook or from `useChannel(name).receive()`, go to the targets in `on`, or to the Agent that
+ * lists the Channel. `useChannel(name).send()` sends through the adapter.
  *
  * @example
  * export default defineChannel({

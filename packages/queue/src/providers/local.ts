@@ -6,7 +6,7 @@ import { join, resolve } from "pathe"
 import { readQueueTimes } from "../duration.ts"
 import { createQueueMessageId, normalizeQueueEnqueueInput } from "../enqueue.ts"
 import { queueCapabilities, queueUnsupportedEnqueueOptions } from "../internal/capabilities.ts"
-import { queueBatchOptionsError, queueProviderResult, queueUnsupportedOptionsError } from "../errors.ts"
+import { queueBatchOptionsError, queueIdempotencyPrerequisiteError, queueProviderResult, queueUnsupportedOptionsError } from "../errors.ts"
 import { createQueueDeliveryErrorReport, isNonRetryableQueueError, reportQueueDeliveryError } from "../internal/delivery-error.ts"
 import { decodeQueueJobsCursor, encodeQueueJobsCursor, queueJobsLimit } from "../internal/jobs-cursor.ts"
 import { queueRetryPolicy } from "../internal/retries.ts"
@@ -684,7 +684,7 @@ function unsupportedOptions(options: QueueEnqueueOptions, rules: LocalQueueDeliv
   return queueUnsupportedOptionsError(options, rules.rules, queueCapabilities(rules.rules, true))
 }
 
-export function createLocalQueueClient(engine: LocalQueueEngine, queue: string): LocalQueueClient {
+export function createLocalQueueClient(engine: LocalQueueEngine, queue: string, defaultDatabase = false): LocalQueueClient {
   const round = engine.rules.rules === "vercel" || engine.rules.rules === "cloudflare" ? "ceil" : undefined
   return {
     provider: "local",
@@ -696,6 +696,8 @@ export function createLocalQueueClient(engine: LocalQueueEngine, queue: string):
       if (optionsError) return [optionsError, undefined]
       const [timeError, times] = readQueueTimes(normalized.options, round)
       if (timeError) return [timeError, undefined]
+      const databaseError = queueIdempotencyPrerequisiteError(normalized.options, engine.rules.rules, defaultDatabase)
+      if (databaseError) return [databaseError, undefined]
       const [error, ids] = await queueProviderResult("local", "send", () => engine.enqueue(queue, [{
         ...times,
         id: normalized.id,

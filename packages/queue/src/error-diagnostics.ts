@@ -16,6 +16,10 @@ export const queueErrorDiagnostics = /*#__PURE__*/ defineErrors({
       why: ({ driver, max, queue }: { driver: string, max: string, queue: string }) => `A "${queue}" job asked for a \`delay\` longer than the ${max} that the ${driver} driver keeps. ViteHub sent nothing.`,
       fix: "Send with a shorter `delay`, or start a Workflow and call `step.sleep()` for a longer wait. `useQueue(name).capabilities.delay.max` is the longest delay of the driver.",
     },
+    QUEUE_IDEMPOTENCY_NEEDS_DATABASE: {
+      why: "The Cloudflare queue provider keeps `idempotencyKey` values in the Default Database, and this app has none. ViteHub sent nothing.",
+      fix: "Add a Default Database, for example a D1 binding in `server/databases/default.ts`, or remove `idempotencyKey` from the send.",
+    },
     QUEUE_JOB_TIMEOUT: {
       why: ({ queue, timeout }: { queue: string, timeout: string }) => `A "${queue}" job ran longer than its timeout of ${timeout}. ViteHub aborted the job's signal and failed this attempt.`,
       fix: "Make `run` finish sooner, or set a longer `timeout` in `defineQueue()`. Pass `job.signal` to `fetch()` and other calls, so they stop when the attempt times out. A `run` that ignores the signal keeps running and can overlap the retry.",

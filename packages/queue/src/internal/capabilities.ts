@@ -35,9 +35,8 @@ export type QueueCapabilities = {
 
 const transactionReason = "cannot join a Database transaction, because it keeps jobs outside Postgres."
 
-const cloudflareFlags = { batch: true, contentType: true, deadLetter: true, delay: { max: "24h" }, idempotency: false, region: false, retention: false, stats: false, transaction: false } as const
+const cloudflareFlags = { batch: true, contentType: true, deadLetter: true, delay: { max: "24h" }, idempotency: true, region: false, retention: false, stats: false, transaction: false } as const
 const cloudflareReasons = {
-  idempotency: "Cloudflare Queues has no idempotency key, so each send makes a new job.",
   stats: "The Cloudflare Queue binding has no call that counts the jobs of a queue. Read the backlog in the Cloudflare dashboard or its API.",
   region: "Cloudflare Queues picks the location of the queue. `region` is a Vercel option.",
   retention: "Cloudflare Queues sets retention on the queue, not on one job.",

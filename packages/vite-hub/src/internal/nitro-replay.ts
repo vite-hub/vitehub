@@ -54,6 +54,7 @@ export const nitroServerTransformNames = new Set([
 export const nitroConfigResolvedNames = new Set([
   ...nitroRuntimeResolverNames,
   "@vite-hub/content/vite",
+  "@vite-hub/queue/vite",
   "@vite-hub/sandbox/task/vite",
   "@vite-hub/workflow/vite",
   "vite-hub/agent-invocations",
