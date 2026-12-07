@@ -30,8 +30,8 @@ function validateCron(cron: unknown): asserts cron is string {
 const positionalFormMessage = "`defineSchedule(cron, handler)` was removed. Pass one object: `defineSchedule({ cron: \"0 9 * * *\", run })`, with `manual` and `timeZone` in the same object."
 
 export function defineSchedule<TResult = unknown>(input: Omit<ScheduleDefinitionInput<undefined, TResult>, "schema"> & { cron: string, schema?: never }): ScheduleDefinition<undefined, TResult> & { cron: string }
-export function defineSchedule<TPayload = unknown, TResult = unknown>(input: ScheduleDefinitionInput<TPayload, TResult>): ScheduleDefinition<TPayload, TResult>
-export function defineSchedule<TPayload = unknown, TResult = unknown>(input: ScheduleDefinitionInput<TPayload, TResult>, ...removed: unknown[]): ScheduleDefinition<TPayload, TResult> {
+export function defineSchedule<TPayload = unknown, TResult = unknown, TInput = TPayload>(input: ScheduleDefinitionInput<TPayload, TResult, TInput>): ScheduleDefinition<TPayload, TResult, TInput>
+export function defineSchedule<TPayload = unknown, TResult = unknown, TInput = TPayload>(input: ScheduleDefinitionInput<TPayload, TResult, TInput>, ...removed: unknown[]): ScheduleDefinition<TPayload, TResult, TInput> {
   if (isCronString(input) || removed.length) {
     throw scheduleErrorDiagnostics.SCHEDULE_C0007({ message: positionalFormMessage })
   }
@@ -79,7 +79,7 @@ export function defineSchedule<TPayload = unknown, TResult = unknown>(input: Sch
     throw scheduleErrorDiagnostics.SCHEDULE_C0006({ message: "`defineSchedule()` timeZone must be an IANA time zone, such as \"Europe/Madrid\"." })
   }
 
-  const definition: ScheduleDefinition<TPayload, TResult> = hasCron
+  const definition: ScheduleDefinition<TPayload, TResult, TInput> = hasCron
     ? { cron: input.cron, run: input.run }
     : { run: input.run, ...(input.schema === undefined ? {} : { schema: input.schema }) }
   if (input.timeZone !== undefined) {

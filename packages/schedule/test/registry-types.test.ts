@@ -18,8 +18,8 @@ it.each(["@vite-hub/schedule", "vite-hub/schedule"])("checks %s Schedule names t
     await writeFile(join(root, "server/schedules/reminder.ts"), [
       `import { defineSchedule } from ${JSON.stringify(importBase)}`,
       'import type { StandardSchemaV1 } from "@standard-schema/spec"',
-      'declare const schema: StandardSchemaV1<{ email: string }, { email: string }>',
-      "export default defineSchedule({ schema, run({ payload }) { const email: string = payload.email; return email } })",
+      'declare const schema: StandardSchemaV1<{ email: string, sendAt: string }, { email: string, sendAt: Date }>',
+      "export default defineSchedule({ schema, run({ payload }) { const sendAt: Date = payload.sendAt; return [payload.email, sendAt] } })",
       "",
     ].join("\n"))
     await writeScheduleTypes(root, [{ handler: join(root, "server/schedules/daily-report.ts"), name: "daily-report" }], [{ handler: join(root, "server/schedules/reminder.ts"), name: "reminder", startable: true }], importBase)
@@ -27,7 +27,9 @@ it.each(["@vite-hub/schedule", "vite-hub/schedule"])("checks %s Schedule names t
     await writeFile(consumer, [
       `import { useSchedule } from ${JSON.stringify(importBase)}`,
       'await useSchedule("daily-report").run()',
-      'await useSchedule("reminder").start({ at: "2026-11-28T09:00:00Z", payload: { email: "a@b.c" } })',
+      'await useSchedule("reminder").start({ at: "2026-11-28T09:00:00Z", payload: { email: "a@b.c", sendAt: "2026-11-28T09:00:00Z" } })',
+      '// @ts-expect-error The payload is the schema input, not its output.',
+      'await useSchedule("reminder").start({ at: "2026-11-28T09:00:00Z", payload: { email: "a@b.c", sendAt: new Date() } })',
       '// @ts-expect-error The payload must match the schema input.',
       'await useSchedule("reminder").start({ at: "2026-11-28T09:00:00Z", payload: { name: "x" } })',
       '// @ts-expect-error A Schedule with cron takes no payload.',

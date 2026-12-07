@@ -21,7 +21,7 @@ export type ScheduleRunFunction<TPayload = unknown, TResult = unknown> = {
   bivarianceHack(context: ScheduleRunContext<TPayload>): TResult | Promise<TResult>
 }["bivarianceHack"]
 
-export interface ScheduleDefinitionInput<TPayload = unknown, TResult = unknown> {
+export interface ScheduleDefinitionInput<TPayload = unknown, TResult = unknown, TInput = TPayload> {
   /**
    * Set `false` to stop `useSchedule(name).run()`, the Console, and `vitehub schedule run` from starting a Definition with `cron`
    * outside its cron. Defaults to `true`.
@@ -37,7 +37,7 @@ export interface ScheduleDefinitionInput<TPayload = unknown, TResult = unknown> 
    * A Standard Schema, such as a Zod or Valibot schema, that checks the payload of `start()` and `run()`. They return
    * `SCHEDULE_PAYLOAD_INVALID` when it fails. `run` gets the schema output. Only a Definition without `cron` takes one.
    */
-  schema?: StandardSchemaV1<unknown, TPayload>
+  schema?: StandardSchemaV1<TInput, TPayload>
   /**
    * IANA time zone of `cron`, such as `"Europe/Madrid"`. Defaults to `"UTC"`. Every host follows daylight saving time:
    * a skipped local time runs once, shifted by the gap, and a repeated local time runs once. For host cron output
@@ -56,11 +56,11 @@ export interface ScheduleDefinitionOptions {
   timeZone?: string
 }
 
-export interface ScheduleDefinition<TPayload = unknown, TResult = unknown> {
+export interface ScheduleDefinition<TPayload = unknown, TResult = unknown, TInput = TPayload> {
   /** Absent for a Schedule that runs only when code starts it with `useSchedule(name).start()`. */
   cron?: string
   run: ScheduleRunFunction<TPayload, TResult>
-  schema?: StandardSchemaV1<unknown, TPayload>
+  schema?: StandardSchemaV1<TInput, TPayload>
   /** IANA time zone of `cron`. Absent means UTC. */
   timeZone?: string
   options?: Omit<ScheduleDefinitionOptions, "timeZone">
@@ -187,13 +187,13 @@ export type StartScheduleTiming =
     timeZone?: string
   }
 
-/** The payload type of the Schedule `TName`: the payload type of its `run`, which is the `schema` output when it has one. */
+/** The payload type that `start()` and `run()` of the Schedule `TName` take: the `schema` input when it has one. */
 export type SchedulePayload<TName extends string> = TName extends keyof ScheduleRegistry
-  ? ScheduleRegistry[TName] extends ScheduleDefinition<infer TPayload, infer _TResult> ? TPayload : unknown
+  ? ScheduleRegistry[TName] extends ScheduleDefinition<infer _TPayload, infer _TResult, infer TInput> ? TInput : unknown
   : unknown
 
 export type StartScheduleOptions<TPayload = unknown> = StartScheduleTiming & {
-  /** JSON value that `run` receives as `context.payload`, after `schema` checked it. */
+  /** JSON value that `schema` checks, when the Definition has one. `run` receives the result as `context.payload`. */
   payload?: TPayload
 }
 
