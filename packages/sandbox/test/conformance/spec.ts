@@ -11,7 +11,7 @@ import type { SandboxConformanceHost } from "./host.ts"
 const TEST_TIMEOUT = 30_000
 const secret = "conformance-secret-value"
 const credentials = { VITEHUB_TOKEN: { hosts: ["api.example.com"], value: secret } }
-const providersPage = new URL("../../../../docs/content/docs/guides/sandbox-providers.md", import.meta.url)
+const hostsPage = new URL("../../../../docs/content/docs/sandbox/hosts.md", import.meta.url)
 
 export function defineSandboxConformance(host: SandboxConformanceHost): void {
   type OpenOptions = SandboxSettings & { snapshot?: string }
@@ -44,8 +44,8 @@ export function defineSandboxConformance(host: SandboxConformanceHost): void {
       expect(sandbox.capabilities).toBe(host.capabilities)
     })
 
-    it("matches its column of the capability table in the providers guide", async () => {
-      await expectDocsMatrix(providersPage, { [host.column]: host.capabilities })
+    it("matches its column of the capability table in the hosts page", async () => {
+      await expectDocsMatrix(hostsPage, { [host.column]: host.capabilities })
     })
 
     defineCapabilityConformance({
