@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
 
 import { writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
@@ -12,9 +13,9 @@ import type { RateLimitDeclaration, RateLimitDriverCapabilities } from "../types
 
 const rateLimitManifestPath = ".vitehub/rate-limit/manifest.json"
 
-type RateLimitManifestProvider = "cloudflare" | "kv" | "memory"
+export type RateLimitManifestProvider = "cloudflare" | "kv" | "memory"
 
-interface RateLimitManifestEntry {
+export interface RateLimitManifestEntry {
   name: string
   provider: RateLimitManifestProvider
   capabilities: RateLimitDriverCapabilities
@@ -36,7 +37,7 @@ function resolveProviderCapabilities(provider: RateLimitManifestProvider): RateL
   return createRateLimiter({ driver, limit: 1, window: "1m" }).capabilities
 }
 
-function createRateLimitManifest(
+export function createRateLimitManifest(
   declarations: RateLimitDeclaration[],
   provider: RateLimitManifestProvider,
 ): RateLimitManifest {
@@ -49,6 +50,35 @@ function createRateLimitManifest(
         return { name: definition.name, provider: counter, capabilities: resolveProviderCapabilities(counter) }
       }),
   }
+}
+
+/** The manifest of the last build or dev server, or `undefined` before the first one. */
+export function readRateLimitManifest(rootDir: string): RateLimitManifest | undefined {
+  try {
+    const manifest: unknown = JSON.parse(readFileSync(resolve(rootDir, rateLimitManifestPath), "utf8"))
+    return isRateLimitManifest(manifest) ? manifest : undefined
+  }
+  catch {
+    return
+  }
+}
+
+function isRateLimitManifest(value: unknown): value is RateLimitManifest {
+  return typeof value === "object" && value !== null
+    && "schemaVersion" in value && value.schemaVersion === 2
+    && "rateLimits" in value && Array.isArray(value.rateLimits) && value.rateLimits.every(isRateLimitManifestEntry)
+}
+
+function isRateLimitManifestEntry(value: unknown): boolean {
+  if (typeof value !== "object" || !value || !("name" in value) || typeof value.name !== "string"
+    || !("provider" in value) || (value.provider !== "cloudflare" && value.provider !== "kv" && value.provider !== "memory")
+    || !("capabilities" in value)) return false
+  const { capabilities } = value
+  return typeof capabilities === "object" && capabilities !== null
+    && "scope" in capabilities && (capabilities.scope === "global" || capabilities.scope === "location" || capabilities.scope === "process")
+    && "enforcement" in capabilities && (capabilities.enforcement === "strict" || capabilities.enforcement === "best-effort")
+    && "rejectedAttempts" in capabilities && (capabilities.rejectedAttempts === "counted" || capabilities.rejectedAttempts === "not-counted" || capabilities.rejectedAttempts === "unknown")
+    && (!("windows" in capabilities) || (Array.isArray(capabilities.windows) && capabilities.windows.every(window => typeof window === "number")))
 }
 
 export async function writeRateLimitManifest(

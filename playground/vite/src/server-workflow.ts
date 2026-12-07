@@ -1,7 +1,7 @@
 import { H3, readValidatedBody } from "h3"
 import * as v from "valibot"
 
-import { deferWorkflow, getWorkflowRun, startWorkflow } from "@vite-hub/workflow"
+import { useWorkflow } from "@vite-hub/workflow"
 
 const app = new H3()
 const workflowName = "welcome"
@@ -20,20 +20,20 @@ app.get("/", () => ({ ok: true, workflow: workflowName }))
 app.get("/api/workflows/welcome", () => ({ ok: true, workflow: workflowName }))
 
 app.post("/api/workflows/welcome", async (event) => {
-  const [error, run] = await startWorkflow(workflowName, await readPayload(event))
+  const [error, run] = await useWorkflow(workflowName).start(await readPayload(event))
   if (error) throw error
   return { ok: true, result: run }
 })
 
 app.post("/api/workflows/welcome-defer", async (event) => {
-  deferWorkflow(workflowName, await readPayload(event))
+  useWorkflow(workflowName).defer(await readPayload(event))
   return { ok: true }
 })
 
 app.get("/api/workflows/welcome/:id", async (event) => {
   const id = event.context.params?.id
   if (!id) return { status: "unknown" }
-  const [error, run] = await getWorkflowRun(workflowName, id)
+  const [error, run] = await useWorkflow(workflowName).get(id)
   if (error) throw error
   return run
 })

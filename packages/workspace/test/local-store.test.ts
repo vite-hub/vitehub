@@ -373,7 +373,7 @@ describe("local workspace store", () => {
     const root = tempDirs.at(-1)!
     await store.writeFile("missing", { path: "missing", content: "existing", mediaType: "text/custom", metadata: { source: "docs" } })
     await rm(`${root}/missing`)
-    await expect(store.rm("missing", { recursive })).rejects.toMatchObject({ code: "ENOENT" })
+    await expect(store.rm("missing", { recursive })).rejects.toMatchObject({ code: "WORKSPACE_NOT_FOUND" })
     expect(await readdir(`${root}/.vitehub/file-removals`)).toEqual([])
     const restarted = createLocalWorkspaceStore(root)
     await expect(restarted.stat("missing")).resolves.toBeUndefined()
@@ -1845,6 +1845,25 @@ describe("local workspace store", () => {
     await expect(restarted.list("", { recursive: true })).resolves.toEqual(expect.arrayContaining([
       expect.objectContaining({ path: "file.txt", ...expected }),
     ]))
+  })
+
+  it("reads file metadata written before repeated separators were collapsed", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-workspace-store-"))
+    tempDirs.push(root)
+    const path = "notes/one.txt"
+    const legacyPath = "notes//one.txt"
+    const attributes = { mediaType: "text/plain", metadata: { owner: "notes" } }
+    const sidecar = `${metadataRoot(root)}/${path}/metadata.json`
+    await createLocalWorkspaceStore(root).writeFile(path, { path, content: "hello", ...attributes })
+    await writeFile(sidecar, JSON.stringify({ path: legacyPath, ...attributes }))
+
+    const reopened = createLocalWorkspaceStore(root)
+    await expect(reopened.readFile(path)).resolves.toMatchObject({ path, content: new TextEncoder().encode("hello"), ...attributes })
+    await expect(reopened.stat(path)).resolves.toMatchObject({ path, ...attributes })
+    await expect(reopened.list("notes")).resolves.toEqual([expect.objectContaining({ path, ...attributes })])
+
+    await writeFile(sidecar, JSON.stringify({ path: "notes//other.txt", ...attributes }))
+    await expect(createLocalWorkspaceStore(root).readFile(path)).rejects.toMatchObject({ code: "WORKSPACE_FAILED" })
   })
 
   it.each([undefined, { source: "old" }])("refreshes cached attributes after another Store writes: %j", async (metadata) => {

@@ -31,7 +31,7 @@ it("tells a Connections app to install the Connections and Database packages", (
 })
 
 it("tells an Auth app to install the Drizzle release that Auth requires", () => {
-  expect(missingFeaturePackagesError(["auth"]).message).toContain('The auth feature needs @vite-hub/auth, better-auth, drizzle-orm. Install them in your app with: pnpm add @vite-hub/auth better-auth "drizzle-orm@1.0.0-rc.5 || 1.0.0-rc.6 || ^1.0.0"')
+  expect(missingFeaturePackagesError(["auth"]).message).toContain('The auth feature needs @vite-hub/auth, better-auth, @better-auth/drizzle-adapter, drizzle-orm. Install them in your app with: pnpm add @vite-hub/auth better-auth @better-auth/drizzle-adapter "drizzle-orm@1.0.0-rc.5 || 1.0.0-rc.6 || ^1.0.0"')
 })
 
 it("installs every package that it names, also one that another dependency provides", () => {

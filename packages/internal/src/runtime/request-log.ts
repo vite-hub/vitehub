@@ -31,6 +31,36 @@ export function requestLog(input: unknown): RequestLog | undefined {
   return isRequestLog(log) ? log : undefined
 }
 
+/** The most ids that `logStartedWork()` puts on one wide event for one field. The count goes on. */
+export const startedWorkIdLimit = 20
+
+const startedWork = new WeakMap<RequestLog, Map<string, { count: number, ids: Set<string> }>>()
+
+/**
+ * Names work that a request started on its wide event, such as `queue: { enqueued: 3, jobIds: [...] }`. It counts each
+ * id once per request, counts work without an id (`undefined`) each time, and lists the first `startedWorkIdLimit` ids.
+ * evlog joins the lists of each call. It sets nothing for an id that it already counted, and nothing without an evlog
+ * request logger.
+ */
+export function logStartedWork(input: unknown, field: string, keys: { count: string, ids: string }, ids: readonly (string | undefined)[]): void {
+  const log = requestLog(input)
+  if (!log) return
+  const fields = startedWork.get(log) ?? new Map<string, { count: number, ids: Set<string> }>()
+  startedWork.set(log, fields)
+  const work = fields.get(field) ?? { count: 0, ids: new Set<string>() }
+  fields.set(field, work)
+  const counted = work.count
+  const listed = Math.min(work.ids.size, startedWorkIdLimit)
+  for (const id of ids) {
+    if (id !== undefined && work.ids.has(id)) continue
+    work.count++
+    if (id !== undefined) work.ids.add(id)
+  }
+  if (work.count === counted) return
+  const added = [...work.ids].slice(listed, startedWorkIdLimit)
+  log.set({ [field]: { [keys.count]: work.count, ...(added.length ? { [keys.ids]: added } : {}) } })
+}
+
 /** The part of evlog's standalone logger that ViteHub uses. evlog's `createLogger` fits it. */
 export interface StandaloneLogger {
   info: (message: string) => void

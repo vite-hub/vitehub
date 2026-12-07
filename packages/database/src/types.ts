@@ -86,8 +86,9 @@ export interface DatabaseIntegrationOptions {
    * `file:` URL, such as the default local file. Postgres migrations hold an advisory lock, so several instances can
    * start together; run one server process per SQLite file. `true` migrates every database. `false` turns it off.
    *
-   * The development server also migrates its local databases, a SQLite file or PGlite, when it starts. It logs a
-   * migration that fails or loses data and keeps running. `false` turns this off too.
+   * The development server also migrates its local databases, a SQLite file or PGlite, when it starts. When the app
+   * sets `migrateOnStart`, `true` or an object, it migrates Postgres servers too. It logs a migration that fails or
+   * loses data and keeps running. `false` turns this off too.
    */
   migrateOnStart?: boolean | {
     /** Apply migrations that drop tables or columns or delete rows. */
@@ -111,9 +112,24 @@ export interface DatabaseIntegrationOptions {
   projectRoot?: string
 }
 
-export type DatabaseNuxtIntegrationOptions = false | DatabaseIntegrationOptions & Partial<DatabaseRuntimeD1Options> & {
-  connection?: DatabaseConnectionConfig
+/**
+ * What the `database` option sets beyond the D1 options. `dialect: "postgresql"` describes the default Database of an
+ * app with no Definition file, such as one with an empty schema and hand-written SQL migrations. A Database Definition
+ * file replaces these Postgres options.
+ */
+export interface DatabaseDefaultOptions {
+  /** `http` for D1. `binding` and `hyperdriveId` for Postgres. */
+  cloudflare?: Pick<CloudflareD1BindingConfig, "http"> & CloudflareHyperdriveConfig
+  /** `url` and `authToken` for libSQL. `url`, `max`, and `replicas` for Postgres. */
+  connection?: DatabaseConnectionConfig & PostgresConnectionConfig
+  dialect?: DatabaseDialect
+  /** `cloudflare` selects D1 output. A Postgres driver needs `dialect: "postgresql"`. */
+  driver?: "cloudflare" | PostgresDatabaseDriver
+  /** Postgres only. The schema of the migration ledger. */
+  migrationsSchema?: string
 }
+
+export type DatabaseNuxtIntegrationOptions = false | DatabaseIntegrationOptions & Omit<Partial<DatabaseRuntimeD1Options>, "cloudflare" | "driver"> & DatabaseDefaultOptions
 
 export interface DatabaseDefinitionOptions<
   TSchema extends Record<string, unknown> = Record<string, unknown>,
@@ -396,9 +412,7 @@ export interface ResolvedDBViteConfig {
   migrationContributionsByDatabase: Record<string, ResolvedDatabaseMigrations[]>
 }
 
-export type DatabaseOptions = false | DatabaseIntegrationOptions & Partial<DatabaseRuntimeD1Options> & {
-  connection?: DatabaseConnectionConfig
-}
+export type DatabaseOptions = DatabaseNuxtIntegrationOptions
 
 export type DatabaseBuildOptions = DatabaseOptions & (false | {
   defaultD1?: { name: string, externalBindings: string[] }
