@@ -57,6 +57,26 @@ describe("discovery", () => {
     expect(() => readDaemonOptions("const count = 0\nexport default defineDaemon({ instances: count, run() {} })", "reader.ts")).toThrow(expect.objectContaining({ code: "DAEMON_DEFINITION_INVALID" }))
     expect(() => readDaemonOptions("export default defineDaemon({ instances: 2, run() {} })", "reader.ts")).toThrow(expect.objectContaining({ code: "DAEMON_DEFINITION_INVALID" }))
   })
+
+  it.each([
+    `import { defineDaemon as daemon } from "vite-hub/daemon"; export default daemon({ instances: 0, run() {} })`,
+    `import * as daemon from "@vite-hub/daemon"; export default daemon.defineDaemon({ instances: 0, run() {} })`,
+    "export default defineDaemon({ ...shared, instances: 0, run() {} })",
+    "export default defineDaemon({ instances: 1, ...{ instances: 0 }, run() {} })",
+    "export default { instances: 0, run() {} }",
+  ])("reads the final count from %s", (source) => {
+    expect(readDaemonOptions(source, "reader.ts")).toEqual({ instances: 0 })
+  })
+
+  it.each([
+    "export default defineDaemon({ ...shared, run() {} })",
+    "export default defineDaemon({ instances: 0, ...shared, run() {} })",
+    "export default defineDaemon({ instances: 0, [key]: 1, run() {} })",
+    "export default defineDaemon(shared)",
+    "export default shared",
+  ])("rejects an unread count in %s", (source) => {
+    expect(() => readDaemonOptions(source, "reader.ts")).toThrow(expect.objectContaining({ code: "DAEMON_DEFINITION_INVALID" }))
+  })
 })
 
 describe("hubDaemon", () => {
@@ -164,7 +184,7 @@ describe("Vercel", () => {
       plain: { instances: { fra1: 1 } },
     })
 
-    await file("server/daemons/idle.ts", "export default defineDaemon({ instances: 0, run() {} })\n")
+    await file("server/daemons/idle.ts", `import { defineDaemon as daemon } from "vite-hub/daemon"; export default daemon({ instances: 0, run() {} })`)
     await file("server/daemons/plain.ts")
     const options = { database: true }
     const plugin = await configure({ root, nitro: vercel } as UserConfig, "serve", options)
@@ -173,6 +193,15 @@ describe("Vercel", () => {
     expect(written.daemons.idle?.instances).toEqual({ iad1: 0 })
     expect(written.daemons.plain?.instances).toEqual({ iad1: 1 })
     await expect(configure({ root, nitro: vercel } as UserConfig, "build", options)).resolves.toBeDefined()
+  })
+
+  it("rejects an unread count when preparing or checking Vercel files", async () => {
+    await file("server/daemons/reader.ts", "const shared = { instances: 1 }; export default defineDaemon({ instances: 0, ...shared, run() {} })")
+    const options = { database: true }
+    const plugin = await configure({ root, nitro: vercel } as UserConfig, "serve", options)
+    await expect(prepareFiles(plugin)).rejects.toMatchObject({ code: "DAEMON_DEFINITION_INVALID" })
+    await expect(configure({ root, nitro: vercel } as UserConfig, "build", options)).rejects.toMatchObject({ code: "DAEMON_DEFINITION_INVALID" })
+    await expect(configure({ root, nitro: { preset: "node-server" } } as UserConfig)).resolves.toBeDefined()
   })
 
   it("fails the build without a Database", async () => {

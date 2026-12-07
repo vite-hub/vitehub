@@ -34,7 +34,7 @@ export default defineDaemon<number>({
 - A stop aborts `signal`, then runs the `onStop()` callbacks one at a time in reverse order. ViteHub waits at most `shutdownTimeout` (default `"25s"`) for them and for `run()`. A deploy, SIGTERM, a lost Lease, and `vitehub daemon restart` stop a Daemon.
 - `state.get()` and `state.set(value)` hold one JSON value of at most 64 KB. It survives restarts and deploys. `state.set()` fails with `DAEMON_STATE_CLOSED` after the stop ends, so an old server cannot overwrite the state of the next one.
 - `memory` is a string literal such as `"1GB"`. The build reads it for hosts that size a Daemon process.
-- `instances` is the literal `1` (default) or `0`. A Daemon never runs on more than one server, so other values fail with `DAEMON_DEFINITION_INVALID`. With `0`, no server runs the Daemon, and `vitehub daemon list` shows it with the role `off`. On Vercel, `vitehub prepare` writes `0` to `instances` in `vercel.json`, so a deploy keeps the Daemon off. On Node and Docker, the server does not start it. Cloudflare and other hosts fail the build for any Daemon, as before.
+- `instances` is the literal `1` (default) or `0`. Other values fail with `DAEMON_DEFINITION_INVALID`. With `0`, no server runs the Daemon. Where you can query it, `vitehub daemon list` shows `stopped` and `vitehub daemon get <name>` shows the server role `off`. On Vercel, `vitehub prepare` writes the declared count to `vercel.json`, but CLI and dashboard scaling overrides take precedence across deployments. Run `vercel daemons scale <name> --reset` to clear them. Cloudflare and other unsupported hosts still fail the build for any Daemon.
 
 ## Hosts
 

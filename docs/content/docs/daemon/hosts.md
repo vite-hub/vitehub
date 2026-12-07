@@ -152,7 +152,13 @@ export default defineDaemon({
 })
 ```
 
-The entry in `vercel.json` then has `"instances": { "iad1": 0 }`, and each deploy keeps it. `vercel daemons scale feeds-poller iad1=0` changes one deployment by hand and does not change the file.
+The entry in `vercel.json` then has `"instances": { "iad1": 0 }`. Scaling from the Vercel CLI or dashboard does not change this file. It sets an override that takes precedence in the regions it changes and stays in effect across deployments. An override of `1` can keep a container allocated even after you deploy `instances: 0`, but ViteHub does not call `run()` in that container.
+
+To make the deployed count take effect again, clear the scaling overrides for the Daemon:
+
+```bash [Terminal]
+vercel daemons scale feeds-poller --reset
+```
 
 ### Queue, Blob, and the token file
 

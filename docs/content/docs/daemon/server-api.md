@@ -56,12 +56,14 @@ export default defineDaemon<{ cursor: number }>({
 
 `memory` and `instances` must be literals, because the build reads the file and does not run it. A `memory` that is not a size, an `instances` that is not `0` or `1`, or a `run` that is not a function, fails with `DAEMON_DEFINITION_INVALID`.
 
+For Vercel, default-export `defineDaemon()` with an inline options object. If a spread or computed key could set `instances`, put an explicit `instances: 0` or `instances: 1` after it so the build can determine the count.
+
 ### Turn a Daemon off
 
-A Daemon runs on one server at a time, so `instances` is `1` or `0`. Set `instances: 0` to keep the Daemon in the app and run it nowhere. The Daemon stays in `vitehub daemon list` with the role `off`. Set it back to `1` to run the Daemon again.
+A Daemon runs on one server at a time, so `instances` is `1` or `0`. Set `instances: 0` to keep the Daemon in the app without starting it. In a deployment where you can query the Daemon, the `vitehub daemon list` table shows `stopped` and `vitehub daemon get <name>` shows the server role `off`. Set `instances` back to `1` and redeploy to run the Daemon again.
 
 - On Node and Docker, the server does not start the Daemon.
-- On Vercel, `vitehub prepare` writes `"instances": { "iad1": 0 }` to the entry in `vercel.json`. The change is part of your code, so a deploy keeps it. See [Quota and cost](/docs/daemon/hosts#quota-and-cost).
+- On Vercel, run `vitehub prepare` before you deploy the new count. CLI and dashboard scaling overrides take precedence across deployments. If an override is set, run `vercel daemons scale <name> --reset` to use the deployed count. See [Quota and cost](/docs/daemon/hosts#quota-and-cost).
 - On Cloudflare, Netlify, and Deno, the build fails for every Daemon, also for one with `instances: 0`.
 
 ## Run and restart
