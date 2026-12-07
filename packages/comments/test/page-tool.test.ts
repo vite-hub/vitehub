@@ -24,11 +24,12 @@ function site(can: { read: boolean, comment: boolean }, realtime = false) {
 async function start() {
   await loadViteHubPageTools({ load: () => import("../src/overlay/index.ts") })
   const pill = document.querySelector("vitehub-pill")!
-  const bar = pill.querySelector<HTMLElement>("vitehub-tool[slot=comments]")!
-  return { pill, bar }
+  const bar = pill.querySelector<HTMLElement>("vitehub-actions")!
+  const segment = pill.querySelector<HTMLElement>("vitehub-tool[slot=comments]")!
+  return { pill, bar, segment }
 }
 
-const comment = (bar: HTMLElement) => bar.shadowRoot?.querySelector<HTMLButtonElement>("button[aria-keyshortcuts=\"C\"]")
+const comment = (bar: HTMLElement) => bar.shadowRoot?.querySelector<HTMLButtonElement>('button[data-action="comments.comments"]')
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -69,7 +70,7 @@ describe("the Comments page tool", () => {
     vi.stubGlobal("fetch", request)
     const originalPush = history.pushState
     const originalReplace = history.replaceState
-    const { pill, bar } = await start()
+    const { pill, bar, segment } = await start()
     await vi.waitFor(() => expect(request.mock.calls.some(([path]) => path.startsWith(`/_vitehub/comments/${stage}`))).toBe(true))
     if (stage === "threads") await vi.waitFor(() => expect(comment(bar)).toBeTruthy())
     if (action === "exit") pill.shadowRoot!.querySelector<HTMLButtonElement>("button.exit")!.click()
@@ -99,7 +100,8 @@ describe("the Comments page tool", () => {
     expect(connectRealtimeRoom).not.toHaveBeenCalled()
     expect(document.querySelector("vitehub-comments")).toBeNull()
     expect(threads()).toHaveLength(1)
-    if (stage === "session") expect(bar.hidden).toBe(true)
+    if (stage === "session") expect(segment.hidden).toBe(true)
+    expect(comment(bar)).toBeNull()
   })
 
   it("keeps the launch button's place, busy, until the session answers, so the pill does not shrink first", async () => {
@@ -108,22 +110,23 @@ describe("the Comments page tool", () => {
     let respond!: (response: Response) => void
     const pending = new Promise<Response>((resolve) => { respond = resolve })
     vi.stubGlobal("fetch", vi.fn((input: string) => new URL(String(input), location.href).pathname === "/_vitehub/comments/session" ? pending : serve(input)))
-    const { bar } = await start()
+    const { bar, segment } = await start()
     await vi.waitFor(() => expect(document.querySelector("vitehub-comments")).not.toBeNull())
-    const placeholder = bar.shadowRoot!.querySelector<HTMLButtonElement>("button")!
-    expect(bar.hidden).toBe(false)
+    const placeholder = segment.shadowRoot!.querySelector<HTMLButtonElement>("button")!
+    expect(segment.hidden).toBe(false)
     expect([placeholder.textContent, placeholder.disabled, placeholder.getAttribute("aria-busy")]).toEqual(["Comments", true, "true"])
     respond(Response.json({ data: { user: { id: "ada", name: "Ada" }, can: { read: true, comment: true, resolve: true }, realtime: false, content: false } }))
     await vi.waitFor(() => expect(comment(bar)).toBeTruthy())
-    expect(bar.shadowRoot!.querySelector("button[aria-busy]")).toBeNull()
+    expect(segment.shadowRoot!.querySelector("button[aria-busy]")).toBeNull()
   })
 
-  it("draws its toolbar in its pill segment, without its own exit button", async () => {
+  it("draws Comments in the shared actions bar, without its own exit button", async () => {
     site({ read: true, comment: true })
-    const { pill, bar } = await start()
+    const { pill, bar, segment } = await start()
     await vi.waitFor(() => expect(comment(bar)).toBeTruthy())
     expect(bar.hidden).toBe(false)
-    expect(bar.shadowRoot!.querySelector("[role=group]")!.getAttribute("aria-label")).toBe("Comments")
+    expect(comment(bar)!.closest("[role=group]")!.getAttribute("aria-label")).toBe("Comments")
+    expect(segment.shadowRoot!.querySelector("button")).toBeNull()
     expect(bar.shadowRoot!.querySelector("[aria-label=\"Leave comment mode\"]")).toBeNull()
     const overlay = document.querySelector("vitehub-comments")!
     expect(overlay.shadowRoot!.querySelector(".toolbar")).toBeNull()
@@ -156,8 +159,9 @@ describe("the Comments page tool", () => {
 
   it("keeps its segment hidden when the Comments session does not allow reading", async () => {
     site({ read: false, comment: false })
-    const { bar } = await start()
-    await vi.waitFor(() => expect(bar.hidden).toBe(true))
+    const { bar, segment } = await start()
+    await vi.waitFor(() => expect(segment.hidden).toBe(true))
+    expect(bar.hidden).toBe(true)
     expect(document.querySelector("vitehub-comments")!.shadowRoot!.querySelector(".toast")).toBeNull()
   })
 })
