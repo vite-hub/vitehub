@@ -7,6 +7,8 @@ import { createDatabaseScheduleStorage } from "./runtime/schedule-storage.ts"
 
 import type { ScheduleStorage } from "./runtime/schedule-storage.ts"
 
+export type { ScheduleStorage } from "./runtime/schedule-storage.ts"
+
 const storages = new WeakMap<object, ScheduleStorage>()
 
 export interface UseScheduleStorageOptions {

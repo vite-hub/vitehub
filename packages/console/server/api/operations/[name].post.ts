@@ -25,7 +25,7 @@ async function run(request: Request, identity: ConsoleOperationCall["identity"],
   const url = new URL(request.url)
   const name = decodeURIComponent(url.pathname.slice(url.pathname.indexOf(prefix) + prefix.length))
   try {
-    const value = await runConsoleOperation(name, inputOf(await request.text()), { identity, origin: url.origin, surface })
+    const value = await runConsoleOperation(name, inputOf(await request.text()), { identity, request, surface })
     return consoleJson({ ok: true, value: value ?? null })
   }
   catch (error: unknown) {
