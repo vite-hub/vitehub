@@ -65,11 +65,17 @@ describe("sandboxShell", () => {
     expect(aborted).toBe(true)
   })
 
+  it("gives the Shell timeout to the Sandbox so the provider can stop the command", async () => {
+    const { calls, sandbox } = recordingSandbox({ exitCode: 0, stdout: "", stderr: "" })
+    await useShell({ driver: sandboxShell(sandbox), policy: { timeout: "5m" } }).exec("ls", { timeout: "90s" })
+    expect(calls[0]?.options).toMatchObject({ timeout: "90000ms" })
+  })
+
   it("declares what it can do with a reason for each missing capability", () => {
     const shell = useShell({ driver: sandboxShell(recordingSandbox({ exitCode: 0, stdout: "", stderr: "" }).sandbox) })
     expect(inspectCapabilities(shell.capabilities)).toMatchObject({ driver: "sandbox", flags: { processes: false, streaming: false, write: true } })
     expect(inspectCapabilities(shell.capabilities)?.reasons.processes).toContain("spawn()")
-    expect(shell.boundary).toMatchObject({ processes: { background: false }, timeout: { enforcedBy: "runtime", supported: true } })
+    expect(shell.boundary).toMatchObject({ processes: { background: false }, timeout: { enforcedBy: "runtime", supported: true }, execution: { isolation: "unknown", model: "unknown" } })
   })
 
   it("is the same driver from the workspace entry", () => {

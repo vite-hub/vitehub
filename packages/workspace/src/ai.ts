@@ -7,6 +7,7 @@ import type { Workspace, WorkspaceAssets, WorkspaceMaterializeSourcesResult, Wri
 import type { JSONSchema7, Schema, Tool, ToolSet } from "ai"
 import type { ExecutionBudget } from "@vite-hub/runtime"
 import type { CommandRunner } from "@vite-hub/runtime/execution"
+import { parseDuration } from "@vite-hub/runtime/duration"
 import { executionBudgetCharged, executionBudgetOverride, markExecutionBudgetHandled } from "@vite-hub/runtime/internal/execution-budget"
 import { workspaceErrorDiagnostics } from "./error-diagnostics.ts"
 
@@ -295,6 +296,7 @@ function createWorkspaceSessionShellDriver(starter: WorkspaceSessionStarter, san
           cwd: options.cwd,
           env: options.env,
           ...(options.signal ? { abortSignal: options.signal } : {}),
+          ...(options.timeout ? { timeout: parseDuration(options.timeout) } : {}),
         })],
       }
       let observation: ShellObservation

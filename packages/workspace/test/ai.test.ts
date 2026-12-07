@@ -276,14 +276,14 @@ describe("createWorkspaceTools", () => {
       exec,
     } as unknown as WorkspaceSession))
     const budget = createExecutionBudget()
-    const tools = createWorkspaceTools(workspace, { executionBudget: budget })
+    const tools = createWorkspaceTools(workspace, { executionBudget: budget, timeout: 4000 })
 
     await expect(runShell(tools, "rg orders models")).resolves.toMatchObject({
       exitCode: 0,
       stdout: "session:sh -c rg orders models /workspace\n",
     })
     expect(workspace.startSession).toHaveBeenCalledWith({ abortSignal: expect.any(AbortSignal), paths: ["models"] })
-    expect(exec).toHaveBeenCalledWith("sh", ["-c", "rg orders models"], expect.objectContaining({ abortSignal: expect.any(AbortSignal), cwd: "/workspace" }))
+    expect(exec).toHaveBeenCalledWith("sh", ["-c", "rg orders models"], expect.objectContaining({ abortSignal: expect.any(AbortSignal), cwd: "/workspace", timeout: 4000 }))
     await expect(runShell(tools, "cat $(python -c 'print(\"models/orders.sql\")')")).resolves.toMatchObject({
       event: "policy_denied",
       exitCode: 126,

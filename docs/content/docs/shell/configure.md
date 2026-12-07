@@ -13,7 +13,7 @@ A Shell driver implements `ShellDriver`. Shell has no Vite plugin and generates 
 | Driver | Configure with | Boundary |
 | --- | --- | --- |
 | Just Bash | `createJustBashDriver({ fs, commands?, cwd?, executionLimits?, executionLimitProfile?, networkGrants? })` | Runs `just-bash` on the filesystem adapter you give it. Network is off unless you pass `networkGrants`. No background or interactive processes. Output callbacks run once, after the command ends. |
-| Sandbox | `sandboxShell(useSandbox())` from `vite-hub/shell` | Runs each command with `sh -c` through `exec()` of the Sandbox, on a real machine. It can write files. The Shell enforces the timeout and aborts the command. No background processes. Output callbacks run once, after the command ends. An error of the Sandbox, such as `SANDBOX_COMMAND_FAILED`, keeps its code. |
+| Sandbox | `sandboxShell(useSandbox())` from `vite-hub/shell` | Runs each command with `sh -c` through `exec()` of the Sandbox, It can write files. The Sandbox gets the timeout, and the Shell also aborts the command when the timeout ends. The boundary reports unknown isolation, because isolation depends on the Sandbox driver. No background processes. Output callbacks run once, after the command ends. An error of the Sandbox, such as `SANDBOX_COMMAND_FAILED`, keeps its code. |
 | Custom | A `ShellDriver` object | Implement `boundary`, `exec`, and optional `analyze` and `startProcess`. |
 
 ```ts fragment
