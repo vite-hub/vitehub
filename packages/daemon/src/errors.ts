@@ -53,5 +53,9 @@ export const daemonErrors = /*#__PURE__*/ defineErrors({
       why: ({ files }: { files: string }) => `On Vercel, a Daemon runs in its own container and the app runs in Functions. They share the Daemon records and Leases only through a Database. These files define Daemons: ${files}.`,
       fix: "Add a Database that every container reaches: `server/databases/default.ts` with `dialect: 'postgresql'` and `connection: { url: process.env.DATABASE_URL }`, or a remote libSQL in `TURSO_DATABASE_URL`. A local SQLite file is not shared. See https://vitehub.dev/docs/database/postgres.",
     },
+    DAEMON_VERCEL_RUNTIME_UNSUPPORTED: {
+      why: ({ runtime }: { runtime: string }) => `A Daemon image runs the Vercel bundle on Node.js 24, and this build targets ${runtime}. Vercel builds new projects on Node.js 26 by default.`,
+      fix: "Set `engines.node` to `24.x` in `package.json`. A range such as `>=24.15` can still select Node.js 26. If `engines.node` is not set, select Node.js 24.x in the Vercel project settings. Remove `bunVersion` from `vercel.json`. Then deploy again.",
+    },
   },
 })

@@ -16505,21 +16505,6 @@
     },
     {
       "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
-      "file": "packages/sandbox/src/index.ts",
-      "fingerprint": "1e2054bd44bf9407bdd2394bdaff96c3fb9df412975f4eeb688bc760c2b381d7"
-    },
-    {
-      "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
-      "file": "packages/sandbox/src/index.ts",
-      "fingerprint": "757cd6871a14584a47aa22d00c350627ba5b0051e50f00481c851afa8799abd9"
-    },
-    {
-      "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
-      "file": "packages/sandbox/src/index.ts",
-      "fingerprint": "bdf2afb3a1319f5db071db95ebfdd85ef756b654c33599aa3abd6310614bc57c"
-    },
-    {
-      "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
       "file": "packages/sandbox/src/internal/cloudflare-durable-object.ts",
       "fingerprint": "516f3352ed5a15095d1a024c4c85e55fd3a0439791adcffed60714989753c136"
     },

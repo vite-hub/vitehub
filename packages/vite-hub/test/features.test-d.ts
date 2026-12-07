@@ -10,5 +10,5 @@ it("exports the Sandbox Task owner options", () => {
 })
 
 it("lists every feature key of ViteHubOptions", () => {
-  expectTypeOf<FeatureConfigKey>().toEqualTypeOf<Exclude<keyof ViteHubOptions, "bundle" | "cloudflare" | "dataDir" | "deploy" | "device" | "docker" | "errorReport" | "health" | "logs" | "name" | "node" | "host" | "publicUrl" | "redirects" | "sameOriginWrites" | "security" | "seo" | "systemd" | "trustProxy" | "webContainer" | "webhooks">>()
+  expectTypeOf<FeatureConfigKey>().toEqualTypeOf<Exclude<keyof ViteHubOptions, "bundle" | "cloudflare" | "dataDir" | "deploy" | "device" | "docker" | "errorReport" | "health" | "logs" | "name" | "node" | "host" | "publicUrl" | "redirects" | "sameOriginWrites" | "sandbox" | "security" | "seo" | "systemd" | "trustProxy" | "webContainer" | "webhooks">>()
 })

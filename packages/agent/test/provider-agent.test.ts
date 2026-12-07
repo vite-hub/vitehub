@@ -6006,7 +6006,7 @@ cli_auth_credentials_store = "keyring"
       controller.abort(reason)
 
       await expect(localWorkspaceHost().files.list(root, { recursive: true, signal: controller.signal })).rejects.toBe(reason)
-      await expect(localWorkspaceHost().files.read(`${root}/README.md`, { signal: controller.signal })).rejects.toMatchObject({ name: "AbortError" })
+      await expect(localWorkspaceHost().files.readFile(`${root}/README.md`, { signal: controller.signal })).rejects.toMatchObject({ name: "AbortError" })
     }
     finally {
       await rm(root, { force: true, recursive: true })
