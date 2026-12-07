@@ -529,8 +529,8 @@ export const databaseErrorDiagnostics = /*#__PURE__*/ defineErrors({
       fix: "Read `error.cause` for the import error, and fix the module. `vitehub database generate` needs every schema module to load.",
     },
     DATABASE_UNKNOWN_DRIVER: {
-      why: ({ driver }: { driver: string }) => `\`database.driver\` ${driver} is not a Database driver. The only driver of the \`database\` option is "cloudflare".`,
-      fix: "Set `database.driver` to \"cloudflare\" for Cloudflare D1, or remove it. On `host: \"cloudflare\"`, ViteHub uses D1 without it. Set Postgres drivers in the Database Definition.",
+      why: ({ driver }: { driver: string }) => `\`database.driver\` ${driver} is not a Database driver. The only driver of the \`database\` option is "cloudflare", unless it sets \`dialect: "postgresql"\`.`,
+      fix: "Set `database.driver` to \"cloudflare\" for Cloudflare D1, or remove it. On `host: \"cloudflare\"`, ViteHub uses D1 without it. Set a Postgres driver with `database: { dialect: \"postgresql\", driver }` or in the Database Definition.",
     },
     DATABASE_WRANGLER_BINDING_CONFLICT: {
       why: ({ binding, field, generated, project, scope }: { binding: string, field: string, generated: string, project: string, scope: string }) => `The D1 binding "${binding}"${scope} is declared by ViteHub and by the project's Wrangler config with a different ${field}: ${JSON.stringify(generated)} and ${JSON.stringify(project)}.`,

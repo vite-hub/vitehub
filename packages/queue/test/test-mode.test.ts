@@ -86,6 +86,7 @@ it("rejects disabled Queues and unknown Definitions", async () => {
 it.each<QueueDriver>(["local", "vercel"])("deduplicates %s sends and batches by Queue and idempotency key until reset", async (provider) => {
   setQueueRuntimeConfig({ driver: provider })
   const queue = dynamicQueue.use("welcome")
+  if (queue.provider === "cloudflare") throw new Error("Expected a provider with batch keys")
   const [error, first] = await queue.send({ userId: 1 }, { idempotencyKey: "signup" })
   expect(error).toBeUndefined()
   expect(await queue.send({ userId: 2 }, { idempotencyKey: "signup" })).toEqual([undefined, first])
@@ -116,8 +117,7 @@ it.each<QueueDriver>(["local", "vercel"])("deduplicates %s sends and batches by 
   expect(mode.peek("queue")).toMatchObject([{ id: afterReset?.messageId, payload: { userId: 8 } }])
 })
 
-it.each<[QueueDriver, Omit<QueueEnqueueOptions, "transaction">]>([
-  ["cloudflare", { idempotencyKey: "key" }],
+it.each<[QueueDriver, Omit<QueueEnqueueOptions, "idempotencyKey" | "transaction">]>([
   ["cloudflare", { region: "iad1" }],
   ["cloudflare", { retention: 60 }],
   ["vercel", { contentType: "json" }],
@@ -130,9 +130,18 @@ it.each<[QueueDriver, Omit<QueueEnqueueOptions, "transaction">]>([
   expect(mode.peek("queue")).toBeUndefined()
 })
 
-it("uses the configured local delivery rules", async () => {
-  setQueueRuntimeConfig({ driver: "local", rules: "cloudflare" })
-  expect(await dynamicQueue.send("welcome", {}, { idempotencyKey: "key" })).toMatchObject([{ code: "QUEUE_UNSUPPORTED_OPTION" }, undefined])
+it.each([{ driver: "cloudflare" }, { driver: "local", rules: "cloudflare" }] as const)("checks the Cloudflare Database prerequisite in $driver test mode", async (config) => {
+  setQueueRuntimeConfig(config)
+  const queue = dynamicQueue.use("welcome")
+  const options = { idempotencyKey: "key" }
+  expect(await queue.send({}, options)).toMatchObject([{ code: "QUEUE_IDEMPOTENCY_NEEDS_DATABASE" }, undefined])
+  expect(await queue.sendBatch([{ body: {} }], options as never)).toMatchObject([{ code: "QUEUE_UNSUPPORTED_OPTION" }, undefined])
+  expect(mode.peek("queue")).toBeUndefined()
+  setQueueRuntimeConfig({ ...config, defaultDatabase: true })
+  const first = await queue.send({ first: true }, options)
+  expect(first).toMatchObject([undefined, { status: "queued" }])
+  expect(await queue.send({}, options)).toEqual(first)
+  expect(mode.peek("queue")).toMatchObject([{ payload: { first: true } }])
 })
 
 it("reports a deferred validation failure through the host task and dispatch-error hook", async () => {

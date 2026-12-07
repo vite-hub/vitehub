@@ -7,7 +7,7 @@ import { createLogger, resolveConfig } from "vite"
 import type { DurabilityContribution, DurabilityPluginMetadata } from "@vite-hub/internal/durability"
 import type { Plugin } from "vite"
 import { describe, expect, it, vi } from "vitest"
-import { defaultDatabaseD1Binding, agentJournalStateUrl, withComments, withConnectionsDatabase, withDataDir } from "../src/storage-config.ts"
+import { defaultDatabaseD1Binding, agentJournalStateUrl, withCloudflareD1Default, withComments, withConnectionsDatabase, withDataDir } from "../src/storage-config.ts"
 import { vitehub } from "../src/index.ts"
 
 import type { ViteHubOptions } from "../src/index.ts"
@@ -448,5 +448,11 @@ describe("Connections database default", () => {
     finally {
       await rm(root, { force: true, recursive: true })
     }
+  })
+
+  it.each([true, false])("keeps Hyperdrive-only Postgres options without auto-selecting D1 (Nuxt: %s)", (nuxt) => {
+    const postgres = { dialect: "postgresql", cloudflare: { hyperdriveId: "hd-1" } } as const
+    expect(withCloudflareD1Default(postgres, "app", () => false, [], nuxt)).toEqual(postgres)
+    expect(withCloudflareD1Default({ dialect: "sqlite" }, "app", () => false, [], nuxt).driver).toBe("cloudflare")
   })
 })
