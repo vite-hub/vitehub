@@ -4,6 +4,7 @@ import { parseScheduledAt } from "./runtime/date.ts"
 import { executeManualSchedule, loadStaticScheduleDefinition } from "./runtime/execute.ts"
 import { getStartedScheduleRuntime, waitForProcessScheduleRuntime } from "./runtime/state.ts"
 import { startedScheduleErrors } from "./started-errors.ts"
+import { checkSchedulePayload } from "./started.ts"
 
 import type { Result } from "@vite-hub/runtime"
 import type { RunScheduleErrorCode } from "./run-errors.ts"
@@ -54,8 +55,10 @@ export async function runScheduleByName(name: string, options: RunScheduleOption
   catch (cause) {
     return [runScheduleErrors.SCHEDULE_INVALID_SCHEDULED_AT({ cause }), undefined]
   }
+  const [payloadError, payload] = await checkSchedulePayload(name, definition, options.payload)
+  if (payloadError) return [payloadError, undefined]
   try {
-    return [undefined, await executeManualSchedule(definition, name, scheduledAt)]
+    return [undefined, await executeManualSchedule(definition, name, scheduledAt, payload)]
   }
   catch (cause) {
     return [runScheduleErrors.SCHEDULE_RUN_STORE_FAILED({ cause }), undefined]

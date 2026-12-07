@@ -1,27 +1,27 @@
-export interface ScheduleRunContext {
-  id: string
-  attemptId?: string
-  /** The `payload` that `useSchedule(name).start()` stored. Absent for a run on the Definition's own cron. */
-  payload?: unknown
+/** The one argument of `run(context)`: the run that executes. */
+export interface ScheduleRunContext<TPayload = unknown> {
+  /** The attempt number, `1` for the first attempt of the run. */
+  attempt: number
   /**
-   * Key derived from `scheduledAt`: `schedule:<name>:<scheduledAt ISO>`. Cloudflare and the Process Runtime retain
-   * occurrence identity. Vercel, Netlify, and Deno estimate it from callback time, so a late delivery or retry across
-   * a host cron boundary can have a different key. Pass it to Queue, Email, or a Channel to dedupe the same key.
+   * The run ID. A run on the Definition's cron keeps it for the same occurrence on Cloudflare and the Process Runtime.
+   * Vercel, Netlify and Deno estimate `scheduledAt` from callback time, so a late retry can get another ID. Pass it to
+   * Queue, Email or a Channel to dedupe one occurrence.
    */
-  idempotencyKey: string
-  runId?: string
-  scheduleId?: string
+  id: string
+  /** The `payload` of `start()` or `run()`, after `schema` checked and changed it. `undefined` for a run on `cron`. */
+  payload: TPayload
+  /** The time the run is for: the cron occurrence, the `at` of `start()`, or the `scheduledAt` of `run()`. */
   scheduledAt: Date
-  /** Name of the Schedule Definition that runs. */
-  target?: string
+  /** Aborts when the attempt ends. Pass it to `fetch()` and other calls, so they stop with the attempt. */
+  signal: AbortSignal
   waitUntil(promise: PromiseLike<unknown>): void
 }
 
-export type ScheduleHandler<TResult = unknown> = {
-  bivarianceHack(context: ScheduleRunContext): TResult | Promise<TResult>
+export type ScheduleRunFunction<TPayload = unknown, TResult = unknown> = {
+  bivarianceHack(context: ScheduleRunContext<TPayload>): TResult | Promise<TResult>
 }["bivarianceHack"]
 
-export interface ScheduleDefinitionInput<TResult = unknown> {
+export interface ScheduleDefinitionInput<TPayload = unknown, TResult = unknown> {
   /**
    * Set `false` to stop `useSchedule(name).run()`, the Console, and `vitehub schedule run` from starting a Definition with `cron`
    * outside its cron. Defaults to `true`.
@@ -32,7 +32,12 @@ export interface ScheduleDefinitionInput<TResult = unknown> {
    * with `useSchedule(name).start()`.
    */
   cron?: string
-  handler: ScheduleHandler<TResult>
+  run: ScheduleRunFunction<TPayload, TResult>
+  /**
+   * A Standard Schema, such as a Zod or Valibot schema, that checks the payload of `start()` and `run()`. They return
+   * `SCHEDULE_PAYLOAD_INVALID` when it fails. `run` gets the schema output. Only a Definition without `cron` takes one.
+   */
+  schema?: StandardSchemaV1<unknown, TPayload>
   /**
    * IANA time zone of `cron`, such as `"Europe/Madrid"`. Defaults to `"UTC"`. Every host follows daylight saving time:
    * a skipped local time runs once, shifted by the gap, and a repeated local time runs once. For host cron output
@@ -51,10 +56,11 @@ export interface ScheduleDefinitionOptions {
   timeZone?: string
 }
 
-export interface ScheduleDefinition<TResult = unknown> {
+export interface ScheduleDefinition<TPayload = unknown, TResult = unknown> {
   /** Absent for a Schedule that runs only when code starts it with `useSchedule(name).start()`. */
   cron?: string
-  handler: ScheduleHandler<TResult>
+  run: ScheduleRunFunction<TPayload, TResult>
+  schema?: StandardSchemaV1<unknown, TPayload>
   /** IANA time zone of `cron`. Absent means UTC. */
   timeZone?: string
   options?: Omit<ScheduleDefinitionOptions, "timeZone">
@@ -66,9 +72,10 @@ export interface ScheduleDefinitionRegistry {
   [name: string]: () => Promise<{ default?: ScheduleRegistryDefinition } | ScheduleRegistryDefinition>
 }
 
-export type ScheduleRunStatus = "pending" | "running" | "succeeded" | "failed"
+/** The status of a run, with the names of Workflow: `queued`, `running`, `completed` or `failed`. */
+export type ScheduleRunStatus = Extract<RunStatus, "queued" | "running" | "completed" | "failed">
 
-export type ScheduleRunAttemptStatus = "running" | "succeeded" | "failed"
+export type ScheduleRunAttemptStatus = Extract<RunStatus, "running" | "completed" | "failed">
 
 export interface ScheduleRunError {
   message: string
@@ -140,7 +147,9 @@ export interface DiscoveredScheduleDefinition {
   reason?: string
   source?: "server-schedules" | "vite-plugin-contribution" | "vite-suffix"
 }
+import type { StandardSchemaV1 } from "@standard-schema/spec"
 import type { SerializedResponse } from "@vite-hub/runtime"
+import type { RunStatus } from "@vite-hub/runtime/grammar"
 
 /**
  * The Schedule Definitions of the app, by name. ViteHub writes it to `.vitehub/schedule.d.ts` from `server/schedules/`
@@ -178,9 +187,14 @@ export type StartScheduleTiming =
     timeZone?: string
   }
 
-export type StartScheduleOptions = StartScheduleTiming & {
-  /** JSON value that the handler receives as `context.payload`. */
-  payload?: unknown
+/** The payload type of the Schedule `TName`: the payload type of its `run`, which is the `schema` output when it has one. */
+export type SchedulePayload<TName extends string> = TName extends keyof ScheduleRegistry
+  ? ScheduleRegistry[TName] extends ScheduleDefinition<infer TPayload, infer _TResult> ? TPayload : unknown
+  : unknown
+
+export type StartScheduleOptions<TPayload = unknown> = StartScheduleTiming & {
+  /** JSON value that `run` receives as `context.payload`, after `schema` checked it. */
+  payload?: TPayload
 }
 
 /** A Schedule that code started with `useSchedule(name).start()`. It stays in the store until its last run or `cancel()`. */

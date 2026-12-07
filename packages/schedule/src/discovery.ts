@@ -61,12 +61,12 @@ function readScheduleDiscoveryMetadata(file: string, contribution?: string): Pic
     const message = "Schedule discovery requires a direct default export of defineSchedule() with literal options."
     if (call && call.arguments.length > 1) {
       const line = source.slice(0, call.start).split("\n").length
-      throw scheduleErrorDiagnostics.SCHEDULE_C0007({ message: `[vitehub] ${file}:${line}: \`defineSchedule(cron, handler)\` was removed. Write \`export default defineSchedule({ cron: "...", handler })\`.` })
+      throw scheduleErrorDiagnostics.SCHEDULE_C0007({ message: `[vitehub] ${file}:${line}: \`defineSchedule(cron, handler)\` was removed. Write \`export default defineSchedule({ cron: "...", run })\`.` })
     }
     if (call) unsupported(call.start, message)
     if (module.errors[0]) unsupported(0, `${message} The file has a syntax error: ${module.errors[0].message}`)
     if (contribution) {
-      throw scheduleErrorDiagnostics.SCHEDULE_B0005({ message: `[vitehub] ${contribution} has no default export of defineSchedule(). The build reads contributed Schedules from source, so the module must contain \`export default defineSchedule({ cron: "...", handler })\`.` })
+      throw scheduleErrorDiagnostics.SCHEDULE_B0005({ message: `[vitehub] ${contribution} has no default export of defineSchedule(). The build reads contributed Schedules from source, so the module must contain \`export default defineSchedule({ cron: "...", run })\`.` })
     }
     return {}
   }
@@ -211,7 +211,7 @@ function startedTickSource(): string {
     `import { defineSchedule } from ${resolveEntry("@vite-hub/schedule")}`,
     `import { runStartedSchedules } from ${resolveEntry("@vite-hub/schedule/runtime")}`,
     "",
-    "export default defineSchedule({ cron: \"* * * * *\", handler: runStartedSchedules })",
+    "export default defineSchedule({ cron: \"* * * * *\", run: runStartedSchedules })",
     "",
   ].join("\n")
 }

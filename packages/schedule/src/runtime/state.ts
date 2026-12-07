@@ -45,8 +45,8 @@ const loadingRegistryStorage = new AsyncLocalStorage<Set<string>>()
 
 function isScheduleDefinition(value: unknown): value is ScheduleRegistryDefinition {
   return isObjectRecord(value)
-    && Object.hasOwn(value, "handler")
-    && typeof Reflect.get(value, "handler") === "function"
+    && Object.hasOwn(value, "run")
+    && typeof Reflect.get(value, "run") === "function"
 }
 
 export function setScheduleRuntimeRegistry(registry: ScheduleDefinitionRegistry | undefined): void {
