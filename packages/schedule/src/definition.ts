@@ -5,8 +5,9 @@ import { isStandardSchema } from "@vite-hub/internal/standard-schema"
 import type { ScheduleDefinition, ScheduleDefinitionInput } from "./types.ts"
 import { assertScheduleCronFields } from "./cron.ts"
 import { scheduleErrorDiagnostics } from "./error-diagnostics.ts"
+import { resolveAttemptPolicy } from "./runtime/attempts.ts"
 
-const scheduleDefinitionKeys = new Set(["manual", "cron", "run", "schema", "timeZone"])
+const scheduleDefinitionKeys = new Set(["manual", "cron", "retries", "run", "schema", "timeZone", "timeout"])
 
 function isCronString(value: unknown): value is string {
   return value !== null && value !== undefined && String(value) === value
@@ -79,12 +80,19 @@ export function defineSchedule<TPayload = unknown, TResult = unknown, TInput = T
     throw scheduleErrorDiagnostics.SCHEDULE_C0006({ message: "`defineSchedule()` timeZone must be an IANA time zone, such as \"Europe/Madrid\"." })
   }
 
+  const policy = resolveAttemptPolicy(input)
+  if (policy.timeoutMs !== undefined && policy.timeoutMs <= 0) {
+    throw scheduleErrorDiagnostics.SCHEDULE_C0006({ message: "`defineSchedule()` timeout must be longer than 0, such as \"5m\"." })
+  }
+
   const definition: ScheduleDefinition<TPayload, TResult, TInput> = hasCron
     ? { cron: input.cron, run: input.run }
     : { run: input.run, ...(input.schema === undefined ? {} : { schema: input.schema }) }
   if (input.timeZone !== undefined) {
     definition.timeZone = input.timeZone
   }
+  if (input.retries !== undefined) definition.retries = input.retries
+  if (input.timeout !== undefined) definition.timeout = input.timeout
   if (input.manual !== undefined) {
     definition.options = { manual: input.manual }
   }

@@ -31,7 +31,7 @@ export const scheduleErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     SCHEDULE_C0004: {
       ...dynamicError,
-      fix: "Use only the `cron`, `manual`, `run`, `schema`, and `timeZone` options in `defineSchedule()`, written in the object itself. Remove the other options.",
+      fix: "Use only the `cron`, `manual`, `retries`, `run`, `schema`, `timeZone`, and `timeout` options in `defineSchedule()`, written in the object itself. Remove the other options.",
     },
     SCHEDULE_C0005: {
       ...dynamicError,

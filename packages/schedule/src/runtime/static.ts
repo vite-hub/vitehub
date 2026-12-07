@@ -1,4 +1,5 @@
 import type { ScheduleDefinition, ScheduleDefinitionRegistry, ScheduleRunContext } from "../types.ts"
+import { resolveAttemptPolicy, runAttempts } from "./attempts.ts"
 import { runWithScheduleWaitUntil } from "./wait-until.ts"
 import { createScheduleError, invalidScheduleValueDetails } from "../errors.ts"
 import { scheduleErrorDiagnostics } from "../error-diagnostics.ts"
@@ -175,11 +176,11 @@ export function isTimeZoneWakeDue(definition: ScheduleDefinition & { cron: strin
 }
 
 export function createStaticScheduleRun(
-  options: Omit<ExecuteStaticScheduleOptions, "definition" | "waitUntil"> & { signal: AbortSignal, waitUntil: NonNullable<ExecuteStaticScheduleOptions["waitUntil"]> },
+  options: Omit<ExecuteStaticScheduleOptions, "definition" | "waitUntil"> & { attempt: number, signal: AbortSignal, waitUntil: NonNullable<ExecuteStaticScheduleOptions["waitUntil"]> },
 ): ScheduleRunContext {
   const scheduledAt = validateScheduledAt(options.scheduledAt)
   return {
-    attempt: 1,
+    attempt: options.attempt,
     id: toRunId("static", options.name, scheduledAt),
     payload: undefined,
     scheduledAt,
@@ -191,25 +192,13 @@ export function createStaticScheduleRun(
 export async function executeStaticSchedule(options: ExecuteStaticScheduleOptions): Promise<unknown> {
   const scheduledAt = validateScheduledAt(options.scheduledAt)
   const execute = async () => {
-    const attempt = new AbortController()
-    try {
-      return await runInRunScopes(() => runWithScheduleWaitUntil(
-        async (waitUntil) => {
-          const run = createStaticScheduleRun({ ...options, scheduledAt, signal: attempt.signal, waitUntil })
-          try {
-            return await options.definition.run(run)
-          }
-          catch (error) {
-            await emitRunFailed({ event: "schedule.failed", schedule: options.name, runId: run.id, error: toRunFailedError(error), failedAt: new Date().toISOString() })
-            throw error
-          }
-        },
-        options.waitUntil,
-      ))
-    }
-    finally {
-      attempt.abort()
-    }
+    const runId = toRunId("static", options.name, scheduledAt)
+    return await runAttempts(resolveAttemptPolicy(options.definition), async ({ attempt, signal }) => await runInRunScopes(() => runWithScheduleWaitUntil(
+      waitUntil => options.definition.run(createStaticScheduleRun({ ...options, attempt, scheduledAt, signal, waitUntil })),
+      options.waitUntil,
+    )), async (_attempt, error, final) => {
+      if (final) await emitRunFailed({ event: "schedule.failed", schedule: options.name, runId, error: toRunFailedError(error), failedAt: new Date().toISOString() })
+    })
   }
   if (options.name === startedSchedulesTickName) return await execute()
   const run = { name: options.name, source: "static" as const, scheduledAt }

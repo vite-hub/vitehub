@@ -55,9 +55,9 @@ it("names the cron format in the fix of a bad cron", () => {
 })
 
 it("lists the accepted options in the fix of an unknown option", () => {
-  expect(() => defineSchedule({ cron: "0 9 * * *", run: () => {}, retries: 3 } as never)).toThrow(expect.objectContaining({
+  expect(() => defineSchedule({ cron: "0 9 * * *", run: () => {}, retry: 3 } as never)).toThrow(expect.objectContaining({
     code: "SCHEDULE_C0004",
-    fix: expect.stringContaining("`cron`, `manual`, `run`, `schema`, and `timeZone`"),
+    fix: expect.stringContaining("`cron`, `manual`, `retries`, `run`, `schema`, `timeZone`, and `timeout`"),
   }))
 })
 

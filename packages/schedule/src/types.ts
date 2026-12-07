@@ -32,6 +32,12 @@ export interface ScheduleDefinitionInput<TPayload = unknown, TResult = unknown, 
    * with `useSchedule(name).start()`.
    */
   cron?: string
+  /**
+   * When an attempt fails, run it again: `{ limit, delay, backoff, maxDelay }`, with durations such as `"30s"`. Defaults to
+   * no retries. Each retry waits inside the same invocation of the host, so keep the total below the time limit of the
+   * host. `attempt` of the context counts the attempts, and the run keeps one `id`.
+   */
+  retries?: Retries
   run: ScheduleRunFunction<TPayload, TResult>
   /**
    * A Standard Schema, such as a Zod or Valibot schema, that checks the payload of `start()` and `run()`. They return
@@ -44,6 +50,11 @@ export interface ScheduleDefinitionInput<TPayload = unknown, TResult = unknown, 
    * (Cloudflare, Vercel, Netlify, Deno), write it as a string literal so the build can read it.
    */
   timeZone?: string
+  /**
+   * The longest an attempt runs, such as `"5m"`. When it passes, `signal` aborts with a `ScheduleTimeoutError` and the
+   * attempt fails. A number is refused with `RUNTIME_DURATION_INVALID`. Defaults to no timeout.
+   */
+  timeout?: Duration
 }
 
 export interface ScheduleDefinitionOptions {
@@ -59,10 +70,12 @@ export interface ScheduleDefinitionOptions {
 export interface ScheduleDefinition<TPayload = unknown, TResult = unknown, TInput = TPayload> {
   /** Absent for a Schedule that runs only when code starts it with `useSchedule(name).start()`. */
   cron?: string
+  retries?: Retries
   run: ScheduleRunFunction<TPayload, TResult>
   schema?: StandardSchemaV1<TInput, TPayload>
   /** IANA time zone of `cron`. Absent means UTC. */
   timeZone?: string
+  timeout?: Duration
   options?: Omit<ScheduleDefinitionOptions, "timeZone">
 }
 
@@ -149,7 +162,8 @@ export interface DiscoveredScheduleDefinition {
 }
 import type { StandardSchemaV1 } from "@standard-schema/spec"
 import type { SerializedResponse } from "@vite-hub/runtime"
-import type { RunStatus } from "@vite-hub/runtime/grammar"
+import type { Duration } from "@vite-hub/runtime/duration"
+import type { RunStatus, Retries } from "@vite-hub/runtime/grammar"
 
 /**
  * The Schedule Definitions of the app, by name. ViteHub writes it to `.vitehub/schedule.d.ts` from `server/schedules/`

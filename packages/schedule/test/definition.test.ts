@@ -20,6 +20,16 @@ describe("defineSchedule", () => {
     expect(() => defineSchedule({ cron: "0 9 * * *", manual: "yes", run: handler } as never)).toThrow(/manual must be a boolean/)
   })
 
+  it("keeps retries and timeout, and refuses a number duration", () => {
+    const run = () => "ok"
+    expect(defineSchedule({ cron: "0 9 * * *", retries: { delay: "30s", limit: 2 }, run, timeout: "5m" }))
+      .toEqual({ cron: "0 9 * * *", retries: { delay: "30s", limit: 2 }, run, timeout: "5m" })
+    expect(() => defineSchedule({ cron: "0 9 * * *", run, timeout: 5000 } as never)).toThrow(expect.objectContaining({ code: "RUNTIME_DURATION_INVALID" }))
+    expect(() => defineSchedule({ cron: "0 9 * * *", retries: { delay: 1000 }, run } as never)).toThrow(expect.objectContaining({ code: "RUNTIME_DURATION_INVALID" }))
+    expect(() => defineSchedule({ cron: "0 9 * * *", retries: { limit: -1 }, run })).toThrow(expect.objectContaining({ code: "RUNTIME_RETRIES_INVALID" }))
+    expect(() => defineSchedule({ cron: "0 9 * * *", run, timeout: "0s" })).toThrow(/timeout/)
+  })
+
   it("names the object form when a caller passes the removed positional form", () => {
     const removed = defineSchedule as unknown as (...args: unknown[]) => unknown
     for (const args of [["0 9 * * *", () => "ok"], ["0 9 * * *", () => "ok", { manual: true }], [{ cron: "0 9 * * *", run: () => "ok" }, { manual: true }]]) {

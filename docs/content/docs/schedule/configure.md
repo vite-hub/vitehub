@@ -127,7 +127,7 @@ Every server checks every Schedule. While the holder keeps its lease, one server
 | The lease store fails before the run starts | The server reports the error and retries at its next scan, while the occurrence is inside `catchUpMs`. |
 | The run store fails before `run` starts | No done marker is written. The occurrence can retry after the store recovers. A one-time started Schedule stays until its `run` can start. |
 | A Static occurrence waits for a free worker | It can start while its scheduled minute is inside `catchUpMs` of the current minute. Older queued occurrences are dropped. With `catchUpMs: 0`, queued work can start only in its scheduled minute. |
-| `run` fails | The run is final, as on one server. No server retries it. |
+| `run` fails | The run follows its `retries`, as on one server. Without `retries`, the run is final and no server retries it. |
 | The server stops during the run | Its lease ends after `leaseTtlMs`. Then another server runs the occurrence, unless a done marker exists. A server that found the lease held tries again until `catchUpMs` plus `leaseTtlMs` plus one minute after the scheduled minute, also with `catchUpMs: 0`. The run gets a new attempt, and the stopped attempt is marked as failed. A `run` that started before the stop runs again, so an occurrence runs at least once, not exactly once. Make external effects idempotent. |
 | Every server restarts after a crash | At start, each server reads the Static Schedule runs inside `catchUpMs` that are still pending or running. It tries them like a held occurrence: one server runs each of them when the lease of the stopped server ends. |
 | A started Schedule is due | Each occurrence takes the same lease, so one server runs it. |
@@ -203,8 +203,12 @@ Cron uses UTC unless you set `timeZone`. The file name is the schedule name.
 | `schema` | Standard Schema | No | Checks the `payload` of `start()` and `run()`. Only a Definition without `cron` takes one. |
 | `manual` | `boolean` | No | Set `false` to stop `vitehub schedule run`, Console invocation, and `useSchedule(name).run()` from running this definition outside its cron. Defaults to `true`. |
 | `timeZone` | `string` | No | IANA time zone of `cron`, such as `Europe/Madrid`. Defaults to `UTC`. Works on every host. |
+| `retries` | `{ limit, delay, backoff, maxDelay }` | No | Runs a failed attempt again. Durations are strings, such as `'30s'`. A number fails with `RUNTIME_DURATION_INVALID`. Defaults to no retries. Works on every host. |
+| `timeout` | `Duration` | No | The longest an attempt runs, such as `'5m'`. When it passes, `signal` aborts with a `ScheduleTimeoutError` and the attempt fails. Works on every host. |
 
 For a cron that works across hosts, use numbers, `*`, `,`, `-`, and `/`, such as `0 9 * * 1-5`. The Process Runtime also accepts month and weekday names. For Schedules run by the Process Runtime, Vite checks a literal `cron` in dev and at build time. The Process Runtime checks a dynamically computed cron when it loads the Definition. Both report [`SCHEDULE_CRON_UNSUPPORTED`](/docs/schedule/diagnostics/schedule_cron_unsupported) when the parser cannot read the cron. Provider builds instead check the effective host cron, including any override. To run on the last day of a month, use days 28-31 instead of `L` and return early in `run` when tomorrow is not the 1st.
+
+Each retry waits inside the same invocation of the host, so keep the delays and the timeouts below the time limit of the host. The run keeps one `id`, and `attempt` counts the attempts. A host that records runs keeps one record for each attempt.
 
 Every Static Schedule Definition can run on demand. Set `manual: false` to allow only its cron:
 

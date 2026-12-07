@@ -6,6 +6,7 @@ import { emitRunFailed, toRunFailedError } from "@vite-hub/runtime/internal/run-
 import { runInRunScopes } from "@vite-hub/runtime/internal/run-scope"
 
 import { createScheduleError } from "../errors.ts"
+import { resolveAttemptPolicy, runAttempts } from "./attempts.ts"
 import { parseScheduledAt, validateScheduledAt } from "./date.ts"
 import { logScheduleRun } from "./log.ts"
 import { normalizeRunSource, toRunId } from "./run-id.ts"
@@ -120,7 +121,7 @@ async function createOrGetRun(options: Omit<ExecuteScheduleOptions, "definition"
   }
 }
 
-async function startAttempt(run: ScheduleRunRecord, store: ScheduleRunStore = getScheduleRunStore()): Promise<ScheduleRunAttemptRecord> {
+async function startAttempt(run: ScheduleRunRecord, attemptCount: number, store: ScheduleRunStore = getScheduleRunStore()): Promise<ScheduleRunAttemptRecord> {
   const now = new Date()
   const attempt = await store.createAttempt({
     createdAt: now,
@@ -131,7 +132,7 @@ async function startAttempt(run: ScheduleRunRecord, store: ScheduleRunStore = ge
     updatedAt: now,
   })
   await store.updateRun(run.id, {
-    attemptCount: run.attemptCount + 1,
+    attemptCount,
     startedAt: run.startedAt ?? now,
     status: "running",
     updatedAt: now,
@@ -139,9 +140,9 @@ async function startAttempt(run: ScheduleRunRecord, store: ScheduleRunStore = ge
   return attempt
 }
 
-function toRunContext(run: ScheduleRunRecord, payload: unknown, signal: AbortSignal, waitUntil: (promise: PromiseLike<unknown>) => void): ScheduleRunContext {
+function toRunContext(run: ScheduleRunRecord, attempt: number, payload: unknown, signal: AbortSignal, waitUntil: (promise: PromiseLike<unknown>) => void): ScheduleRunContext {
   return {
-    attempt: run.attemptCount + 1,
+    attempt,
     id: run.id,
     payload,
     scheduledAt: run.scheduledAt,
@@ -213,7 +214,8 @@ export async function executeSchedule(options: ExecuteScheduleOptions): Promise<
     await failStoppedAttempts(run, runStore)
   }
 
-  const attempt = await startAttempt(run, runStore)
+  const firstAttempt = run.attemptCount + 1
+  let attempt = await startAttempt(run, firstAttempt, runStore)
   options.onExecution?.()
   const runLog = {
     name: run.target,
@@ -221,7 +223,7 @@ export async function executeSchedule(options: ExecuteScheduleOptions): Promise<
     runId: run.id,
     source: normalizeRunSource(options.source),
     scheduledAt: run.scheduledAt,
-    attempt: run.attemptCount + 1,
+    attempt: firstAttempt,
   }
   const waitUntil = options.waitUntil ? { waitUntil: (promise: Promise<unknown>) => options.waitUntil?.(promise) } : {}
   const recordRun = async (write: () => Promise<ScheduleRunRecord>) => {
@@ -235,17 +237,22 @@ export async function executeSchedule(options: ExecuteScheduleOptions): Promise<
   }
   const startedAt = performance.now()
   let response: ScheduleRunRecord["response"]
-  const attemptSignal = new AbortController()
+  const policy = resolveAttemptPolicy(options.definition)
   try {
-    const value = await runInRunScopes(() => runWithScheduleWaitUntil(
-      waitUntil => options.definition.run(toRunContext(run, options.payload, attemptSignal.signal, waitUntil)),
-      options.waitUntil,
-    ))
-    response = await serializeResponse(toResponse(value))
-    attemptSignal.abort()
+    response = await runAttempts(policy, async ({ attempt: number, signal }) => {
+      if (number > 1) attempt = await startAttempt(run, firstAttempt + number - 1, runStore)
+      const value = await runInRunScopes(() => runWithScheduleWaitUntil(
+        waitUntil => options.definition.run(toRunContext(run, firstAttempt + number - 1, options.payload, signal, waitUntil)),
+        options.waitUntil,
+      ))
+      return await serializeResponse(toResponse(value))
+    }, async (_number, error, final) => {
+      if (final) return
+      const now = new Date()
+      await runStore.updateAttempt(attempt.id, { completedAt: now, error: toRunError(error), status: "failed", updatedAt: now })
+    })
   }
   catch (error) {
-    attemptSignal.abort()
     const logged = logScheduleRun(runLog, startedAt, "failure", { error: normalizeScheduleRuntimeError(error), ...waitUntil })
     const failed = await recordRun(() => failRun(run, attempt, error, runStore))
     await emitRunFailed({ event: "schedule.failed", schedule: failed.scheduleId, runId: failed.id, error: toRunFailedError(error), failedAt: (failed.completedAt ?? new Date()).toISOString() })

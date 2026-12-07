@@ -38,12 +38,43 @@ function record(name: string) {
   }
 }
 
+const attemptErrors: Record<string, unknown> = {}
+
 function definitions(): Record<string, ScheduleDefinition> {
   return {
     broken: defineSchedule({ cron: "*/5 * * * *", run: () => {
       throw new Error("boom")
     } }),
     flags: defineSchedule({ run: () => undefined }),
+    flaky: defineSchedule({
+      cron: "*/5 * * * *",
+      retries: { backoff: "constant", delay: "1s", limit: 2 },
+      run: (context) => {
+        calls.push({ context, name: "flaky" })
+        if (context.attempt < 3) throw new Error(`attempt ${context.attempt}`)
+      },
+    }),
+    hopeless: defineSchedule({
+      cron: "*/5 * * * *",
+      retries: { backoff: "constant", delay: "1s", limit: 1 },
+      run: (context) => {
+        calls.push({ context, name: "hopeless" })
+        throw new Error("never")
+      },
+    }),
+    slow: defineSchedule({
+      cron: "*/5 * * * *",
+      timeout: "2s",
+      run: (context) => {
+        calls.push({ context, name: "slow" })
+        return new Promise((_, reject) => {
+          context.signal.addEventListener("abort", () => {
+            attemptErrors.slow = context.signal.reason
+            reject(context.signal.reason)
+          })
+        })
+      },
+    }),
     private: defineSchedule({ cron: "*/5 * * * *", manual: false, run: record("private") }),
     reminder: defineSchedule({ run: record("reminder"), schema: emailSchema }),
     ticker: defineSchedule({ cron: "*/5 * * * *", run: record("ticker") }),
@@ -174,6 +205,56 @@ export function defineScheduleConformanceSuite(host: ScheduleConformanceHost): v
       it.runIf(!host.capabilities.history)("keeps no run record of a cron run", async () => {
         await wake(nextSlot())
         expect(await runsOf("ticker")).toEqual([])
+      })
+    })
+
+    describe("retries", () => {
+      it("runs a failed attempt again after the delay, with a higher attempt number and the same id", async () => {
+        const at = nextSlot()
+        await wake(at)
+        const found = callsOf("flaky").filter(call => call.context.scheduledAt.getTime() === at.getTime())
+        expect(found.map(call => call.context.attempt)).toEqual([1, 2, 3])
+        expect(new Set(found.map(call => call.context.id)).size).toBe(1)
+        expect(found.slice(0, 2).every(call => call.context.signal.aborted)).toBe(true)
+      })
+
+      it.runIf(host.capabilities.history)("records each attempt and the final status", async () => {
+        const at = nextSlot()
+        await wake(at)
+        const run = (await runsOf("flaky")).find(found => found.scheduledAt.getTime() === at.getTime())
+        expect(run).toMatchObject({ attemptCount: 3, status: "completed" })
+        const attempts = await getScheduleRunStore().listAttempts(run!.id)
+        expect(attempts.map(attempt => attempt.status).sort()).toEqual(["completed", "failed", "failed"])
+      })
+
+      it("stops after the limit and fails the run with the last error", async () => {
+        const at = nextSlot()
+        await wake(at)
+        const found = callsOf("hopeless").filter(call => call.context.scheduledAt.getTime() === at.getTime())
+        expect(found.map(call => call.context.attempt)).toEqual([1, 2])
+        if (!host.capabilities.history) return
+        const run = (await runsOf("hopeless")).find(item => item.scheduledAt.getTime() === at.getTime())
+        expect(run).toMatchObject({ attemptCount: 2, error: { message: "never" }, status: "failed" })
+      })
+
+      it("does not retry a Definition without retries", async () => {
+        const at = nextSlot()
+        await wake(at)
+        expect(callsOf("broken").filter(call => call.context.scheduledAt.getTime() === at.getTime())).toHaveLength(0)
+        if (host.capabilities.history) expect((await runsOf("broken")).find(run => run.scheduledAt.getTime() === at.getTime())).toMatchObject({ attemptCount: 1, status: "failed" })
+      })
+    })
+
+    describe("timeout", () => {
+      it("aborts the signal when the timeout passes and fails the attempt", async () => {
+        const at = nextSlot()
+        await wake(at)
+        const call = callsOf("slow").find(found => found.context.scheduledAt.getTime() === at.getTime())
+        expect(call?.context.signal.aborted).toBe(true)
+        expect(attemptErrors.slow).toMatchObject({ name: "ScheduleTimeoutError" })
+        if (!host.capabilities.history) return
+        const run = (await runsOf("slow")).find(found => found.scheduledAt.getTime() === at.getTime())
+        expect(run).toMatchObject({ error: { name: "ScheduleTimeoutError" }, status: "failed" })
       })
     })
 
