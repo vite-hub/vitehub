@@ -33,7 +33,8 @@ export class LocalMachine {
   }
 
   path(path: string): string {
-    return join(this.root, posix.normalize(path))
+    const normalized = posix.normalize(path)
+    return this.roots.some(root => normalized === root || normalized.startsWith(`${root}/`)) ? join(this.root, normalized) : normalized
   }
 
   rewrite(text: string): string {

@@ -124,7 +124,7 @@ describe("vitehub/no-server-imports-in-client", () => {
         'import { kv } from "vite-hub/kv"',
         'import { runAgent } from "vite-hub/agent"',
         'import { useQueue } from "@vite-hub/queue"',
-        'import { runSandboxTask } from "vite-hub/sandbox/task"',
+        'import { useSandboxTask } from "vite-hub/sandbox/task"',
         "</script>",
       ].join("\n"),
     }, "nuxt")).toEqual(["VHUB0002", "VHUB0002", "VHUB0002", "VHUB0002"])
@@ -175,10 +175,10 @@ describe("vitehub/destructure-result-tuples", () => {
     expect(await codes(destructureResultTuples, {
       "server/api/render.post.ts": [
         'import { runBrowser, runBrowserContent } from "vite-hub/browser"',
-        'import { runSandboxTask } from "vite-hub/sandbox/task"',
+        'import { useSandboxTask } from "vite-hub/sandbox/task"',
         "export default async () => {",
         '  const html = await runBrowserContent("https://example.com")',
-        '  const notes = await runSandboxTask("release-notes", {})',
+        '  const notes = await useSandboxTask("release-notes").run({})',
         '  return { html, notes, page: await runBrowser("page-html", { url: "https://example.com" }) }',
         "}",
       ].join("\n"),

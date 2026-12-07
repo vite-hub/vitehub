@@ -1,12 +1,12 @@
 import type { DeploymentEnvContext, DeploymentEnvEntry } from '@vite-hub/internal/build/deployment-plan-output'
 
-import type { AgentSandboxTaskConfig } from './module-types'
+import type { SandboxTaskConfig } from './module-types'
 import { vercelCredentialEnv } from './vercel-credentials.ts'
 
 const owners = ['sandbox']
 
 export function sandboxDeploymentEnv(
-  config: AgentSandboxTaskConfig | false | undefined,
+  config: SandboxTaskConfig | false | undefined,
   driver: 'cloudflare' | 'container' | 'vercel' | undefined,
   context: DeploymentEnvContext,
 ): DeploymentEnvEntry[] {

@@ -441,7 +441,23 @@ describe("vitehub/no-removed-apis", () => {
       ),
       "server/api/reminders.post.ts": "import { schedules } from \"vite-hub/schedule/runtime\"\nexport const create = () => schedules.create({ target: \"reminder\", cron: \"0 9 * * *\" })\n",
       "src/Chat.vue": "<script setup lang=\"ts\">\nimport { AgentChat, AgentFileTree } from \"@vite-hub/ui\"\n</script>\n",
-    })).toEqual(Array(9).fill("VHUB0033"))
+      "server/api/notes.ts": "import { checkSandboxTask, resolveSandboxTaskRunner, runSandboxTask, type SandboxTaskRunner } from \"vite-hub/sandbox/task\"\nexport { checkSandboxTask, resolveSandboxTaskRunner, runSandboxTask, type SandboxTaskRunner }\n",
+    })).toEqual(Array(13).fill("VHUB0033"))
+  })
+
+  it("reports the old Sandbox Task options: handler and a number timeout", async () => {
+    expect(await codes(noRemovedApis, {
+      "server/sandbox-tasks/a.ts": lines(
+        "import { defineSandboxTask } from \"vite-hub/sandbox/task\"",
+        "export default defineSandboxTask({ handler: async () => null, timeout: 30000 })",
+      ),
+    })).toEqual(["VHUB0033", "VHUB0033"])
+    expect(await codes(noRemovedApis, {
+      "server/sandbox-tasks/a.ts": lines(
+        "import { defineSandboxTask } from \"vite-hub/sandbox/task\"",
+        "export default defineSandboxTask({ run: async () => null, timeout: \"30s\" })",
+      ),
+    })).toEqual([])
   })
 
   it("reports Database exports that moved and number durations", async () => {
@@ -686,13 +702,13 @@ describe("vitehub/no-removed-apis", () => {
   it("accepts current APIs", async () => {
     expect(await codes(noRemovedApis, {
       "server/utils/a.ts": lines(
-        "import { runSandboxTask } from \"vite-hub/sandbox/task\"",
+        "import { useSandboxTask } from \"vite-hub/sandbox/task\"",
         "import { cmsContentAuthorize } from \"vite-hub/cms/access\"",
         "import { usage, gmail } from \"vite-hub/agent/capabilities\"",
         "import { documents } from \"@vite-hub/content/collections\"",
         "export const tools = [usage(), gmail({ operations: [\"search\", \"read\", \"draft\"] })]",
         "export const pages = documents({ url: page => `/blog/${page.id}` })",
-        "export { runSandboxTask, cmsContentAuthorize }",
+        "export { useSandboxTask, cmsContentAuthorize }",
       ),
       "server/api/reminders.post.ts": "import { useSchedule } from \"vite-hub/schedule\"\nexport const create = () => useSchedule(\"reminder\").start({ cron: \"0 9 * * *\" })\n",
       "src/Chat.vue": "<script setup lang=\"ts\">\nimport { Chat, FileTree } from \"@vite-hub/ui\"\n</script>\n",

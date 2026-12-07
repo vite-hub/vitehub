@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import * as page from "../src/page.ts"
 import { defineCommentSubject } from "../src/operations-core/define.ts"
 import { api } from "../src/overlay/api.ts"
-import { commentsButton, openList, pageTools, press, serveComments, startOverlay, tool, type } from "./overlay-harness.ts"
+import { actionButton, commentsButton, openList, pageTools, press, serveComments, startOverlay, tool, type } from "./overlay-harness.ts"
 
 import type { ElementAnchor } from "../src/types.ts"
 
@@ -76,7 +76,7 @@ afterEach(() => {
   getSelection()?.removeAllRanges()
 })
 
-const editing = () => tools.bar.shadowRoot!.querySelector('[data-action="stop-editing"][aria-pressed="true"]') !== null
+const editing = () => actionButton(tools.bar, "edit")?.getAttribute("aria-pressed") === "true"
 
 async function startEdit() {
   const title = document.querySelector("h1")!

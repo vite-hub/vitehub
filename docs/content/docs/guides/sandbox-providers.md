@@ -15,7 +15,7 @@ Vendor facts below come from vendor docs on 2026-10-29. Limits and prices change
 ::agent-only
 Select the Sandbox runtime explicitly. Do not use `trusted-host` or Crabbox for untrusted code.
 
-Before you rely on isolation, read `sandbox.plan.executionAuthority`, or `executionAuthority` from `resolveSandboxTaskRunner(name)`. Take vendor limits and prices from the linked vendor pages, not from this page.
+Before you rely on isolation, read `sandbox.plan.executionAuthority`, or `executionAuthority` from `useSandboxTask(name).check()`. Take vendor limits and prices from the linked vendor pages, not from this page.
 
 Prove one successful run, one timeout, and cleanup on the selected runtime.
 ::
@@ -44,7 +44,7 @@ Startup and limit values are vendor claims, not our measurements. Sources: [Verc
 
 | Feature | Runtimes |
 | --- | --- |
-| [Sandbox Tasks](/docs/sandbox) with `runSandboxTask()` | Vercel Sandbox, Cloudflare Sandbox, and `container` on the `node` host and in `vite dev`. The container driver defaults to direct outbound access without a broker. See [Sandbox Task network policy](/docs/sandbox/hosts#network-policy). |
+| [Sandbox Tasks](/docs/sandbox) with `useSandboxTask()` | Vercel Sandbox, Cloudflare Sandbox, and `container` on the `node` host and in `vite dev`. The container driver defaults to direct outbound access without a broker. See [Sandbox Task network policy](/docs/sandbox/hosts#network-policy). |
 | [Agent Sandboxes](/docs/agents/sandboxes) for Codex and Claude Code | `container`, `trusted-host`, Crabbox, or a custom runtime that forwards process input. |
 | `useSandbox()` from `vite-hub/sandbox` | All five, or a custom runtime. |
 
@@ -237,10 +237,10 @@ ViteHub has no built-in runtime for E2B, Daytona, Modal, or other platforms. A c
 Each runtime declares what its commands can reach (`'unknown'` when it cannot prove it). Read it before a Sandbox Task runs:
 
 ```ts [server/sandbox-authority.ts]
-import { resolveSandboxTaskRunner } from 'vite-hub/sandbox/task'
+import { useSandboxTask } from 'vite-hub/sandbox/task'
 
-const runner = await resolveSandboxTaskRunner('release-notes')
-console.log(runner.executionAuthority)
+const [error, checked] = await useSandboxTask('release-notes').check()
+console.log(error ?? checked.executionAuthority)
 ```
 
 Read [Sandbox limits and errors](/docs/sandbox/limits-and-errors) before you accept untrusted input, and [Sandbox hosts](/docs/sandbox/hosts) for all provider options.
