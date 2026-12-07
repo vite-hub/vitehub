@@ -56,7 +56,7 @@ it.each(["default-expression", "default-binding", "default-reexport", "named-cha
       "import { defineSchedule } from '@vite-hub/schedule'",
       "import reporter from '../agents/reporter/index'",
       "const daily = defineAgent({ extends: reporter, description: 'Daily report' })",
-      "export default defineSchedule({ cron: '0 9 * * *', handler: async () => { const [error, result] = await runAgent(daily, { prompt: 'Write the report.' }); if (error) throw error; return result } })",
+      "export default defineSchedule({ cron: '0 9 * * *', run: async () => { const [error, result] = await runAgent(daily, { prompt: 'Write the report.' }); if (error) throw error; return result } })",
     ].join("\n"))
     const plugin = hubAgent({ providers: { state: { driver: "memory" } } })
     const agentPackageDir = resolve(import.meta.dirname, "..").replace(/\\/g, "/") + "/"

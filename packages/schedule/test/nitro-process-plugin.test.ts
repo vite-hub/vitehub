@@ -242,7 +242,7 @@ describe("generated Nitro Process Runtime files", () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-schedule-process-files-"))
     roots.push(root)
     await mkdir(join(root, "server", "schedules"), { recursive: true })
-    await writeFile(join(root, "server", "schedules", "daily-report.ts"), "export default { cron: '0 8 * * *', handler() {} }\n")
+    await writeFile(join(root, "server", "schedules", "daily-report.ts"), "export default { cron: '0 8 * * *', run() {} }\n")
     const configure = async () => {
       const plugin = hubSchedule({ projectRoot: root, providerOutput: false, runtime: { driver: "process" } })
       await (plugin.config as (config: Record<string, unknown>, env: { command: "serve", mode: string }) => Promise<unknown>)(

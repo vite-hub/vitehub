@@ -41,7 +41,7 @@ describe("Definition inspection parity", () => {
     await writeProjectFile(root, "server/queues/email.ts", "export default defineQueue({ run() {} })\n")
     await writeProjectFile(root, "server/api/login.post.ts", 'export default defineHandler(async (event) => { await requireRateLimit(event, "login", { limit: 5, window: "1m" }) })\n')
     await writeProjectFile(root, "src/runner.sandbox-task.ts", "export default defineSandboxTask({ handler: async () => ({}) })\n")
-    await writeProjectFile(root, "server/schedules/adhoc.ts", "export default defineSchedule({ cron: '0 9 * * *', handler() {} })\n")
+    await writeProjectFile(root, "server/schedules/adhoc.ts", "export default defineSchedule({ cron: '0 9 * * *', run() {} })\n")
     await writeProjectFile(root, "server/workflows/welcome.ts", "export default defineWorkflow({ run: async () => {} })\n")
     await writeProjectFile(root, "server/workspaces/docs/config.ts", "export default { store: { driver: 'memory' } }\n")
 
@@ -145,8 +145,8 @@ describe("Definition inspection parity", () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-inspect-contributed-schedule-"))
     directories.push(root)
     await writeProjectFile(root, "package.json", "{}\n")
-    await writeProjectFile(root, "server/schedules/report.ts", "export default defineSchedule({ cron: '0 9 * * *', handler() {} })\n")
-    await writeProjectFile(root, ".vitehub/content/publish-schedule.ts", "export default defineSchedule({ cron: '*/5 * * * *', manual: true, handler() {} })\n")
+    await writeProjectFile(root, "server/schedules/report.ts", "export default defineSchedule({ cron: '0 9 * * *', run() {} })\n")
+    await writeProjectFile(root, ".vitehub/content/publish-schedule.ts", "export default defineSchedule({ cron: '*/5 * * * *', manual: true, run() {} })\n")
     const contentOwner = {
       name: "content-owner/vite",
       vitehub: { schedules: () => [{ definition: { module: join(root, ".vitehub/content/publish-schedule.ts") }, name: "content/publish", reason: "The default store publishes due documents." }] },

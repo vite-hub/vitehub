@@ -61,12 +61,12 @@ export default defineQueue<{ email: string }>({
 
 ## Define forms
 
-A define function takes one object with `handler` and the options. The file default-exports the result:
+A define function takes one object with its function (`run`, or `handler` for a Sandbox Task) and the options. The file default-exports the result:
 
 | Definition | Form |
 | --- | --- |
 | Queue | `defineQueue({ run, concurrency })` |
-| Schedule | `defineSchedule({ cron, handler, manual, timeZone })` |
+| Schedule | `defineSchedule({ cron, run, schema, manual, timeZone })` |
 | Sandbox Task | `defineSandboxTask({ handler, timeout, env, transfer, project })` |
 | Workflow | `defineWorkflow({ schema, concurrency, run(event, step) })` |
 | Content | `export default defineContent({ ... })` |

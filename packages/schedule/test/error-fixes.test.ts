@@ -47,7 +47,7 @@ it("gives each Schedule build and definition code a fix and its own docs page", 
 })
 
 it("names the cron format in the fix of a bad cron", () => {
-  expect(() => defineSchedule({ cron: "0 9 * *", handler: () => {} })).toThrow(expect.objectContaining({
+  expect(() => defineSchedule({ cron: "0 9 * *", run: () => {} })).toThrow(expect.objectContaining({
     code: "SCHEDULE_C0002",
     fix: expect.stringContaining("`cron` as five fields"),
     message: "`defineSchedule()` cron must be a five-field cron expression.",
@@ -55,9 +55,9 @@ it("names the cron format in the fix of a bad cron", () => {
 })
 
 it("lists the accepted options in the fix of an unknown option", () => {
-  expect(() => defineSchedule({ cron: "0 9 * * *", handler: () => {}, retries: 3 } as never)).toThrow(expect.objectContaining({
+  expect(() => defineSchedule({ cron: "0 9 * * *", run: () => {}, retries: 3 } as never)).toThrow(expect.objectContaining({
     code: "SCHEDULE_C0004",
-    fix: expect.stringContaining("`cron`, `handler`, `manual`, and `timeZone`"),
+    fix: expect.stringContaining("`cron`, `manual`, `run`, `schema`, and `timeZone`"),
   }))
 })
 

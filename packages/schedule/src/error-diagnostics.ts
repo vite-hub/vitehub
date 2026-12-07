@@ -9,7 +9,7 @@ export const scheduleErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
   codes: {
     SCHEDULE_OPERATION_FAILED: {
       why: "Schedule operation failed.",
-      fix: "Read `error.cause` for the error of the Schedule store or handler. Check that the store is reachable, then retry.",
+      fix: "Read `error.cause` for the error of the Schedule store or `run`. Check that the store is reachable, then retry.",
     },
     SCHEDULE_RUN_NOT_FOUND: {
       why: "Schedule Run was not found.",
@@ -19,7 +19,7 @@ export const scheduleErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     // Published numbered errors.
     SCHEDULE_C0001: {
       ...dynamicError,
-      fix: "Pass `cron` to `defineSchedule()` as a non-empty string without spaces around it, such as `defineSchedule({ cron: \"0 9 * * *\", handler })`. Remove `cron` for a Schedule that only `useSchedule(name).start()` starts.",
+      fix: "Pass `cron` to `defineSchedule()` as a non-empty string without spaces around it, such as `defineSchedule({ cron: \"0 9 * * *\", run })`. Remove `cron` for a Schedule that only `useSchedule(name).start()` starts.",
     },
     SCHEDULE_C0002: {
       ...dynamicError,
@@ -27,15 +27,15 @@ export const scheduleErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     SCHEDULE_C0003: {
       ...dynamicError,
-      fix: "Pass one object with a `handler` to `defineSchedule()`, such as `defineSchedule({ cron: \"0 9 * * *\", handler })`.",
+      fix: "Pass one object with a `run` function to `defineSchedule()`, such as `defineSchedule({ cron: \"0 9 * * *\", run })`.",
     },
     SCHEDULE_C0004: {
       ...dynamicError,
-      fix: "Use only the `cron`, `handler`, `manual`, and `timeZone` options in `defineSchedule()`, written in the object itself. Remove the other options.",
+      fix: "Use only the `cron`, `manual`, `run`, `schema`, and `timeZone` options in `defineSchedule()`, written in the object itself. Remove the other options.",
     },
     SCHEDULE_C0005: {
       ...dynamicError,
-      fix: "Set `handler` in `defineSchedule()` to a function, such as `handler: async () => { ... }`.",
+      fix: "Set `run` in `defineSchedule()` to a function, such as `run: async () => { ... }`.",
     },
     SCHEDULE_C0006: {
       ...dynamicError,
@@ -43,7 +43,7 @@ export const scheduleErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     SCHEDULE_C0007: {
       ...dynamicError,
-      fix: "Write `defineSchedule({ cron, handler })`.",
+      fix: "Write `defineSchedule({ cron, run })`.",
     },
     SCHEDULE_R0003: {
       ...dynamicError,
@@ -111,7 +111,7 @@ export const scheduleErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     SCHEDULE_R0035: {
       ...dynamicError,
-      fix: "Read `error.cause` for the value that the Schedule handler threw, and fix the handler in `server/schedules/<name>.ts`. Throw an `Error` so that the run keeps its stack.",
+      fix: "Read `error.cause` for the value that the Schedule `run` threw, and fix `run` in `server/schedules/<name>.ts`. Throw an `Error` so that the run keeps its stack.",
     },
     SCHEDULE_B0001: {
       ...dynamicError,
@@ -131,7 +131,7 @@ export const scheduleErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     SCHEDULE_B0005: {
       ...dynamicError,
-      fix: "Write the Schedule file that the message names as `export default defineSchedule({ cron: \"...\", handler })`, with literal option values and no spread or computed keys. If the file has a syntax error, correct it first.",
+      fix: "Write the Schedule file that the message names as `export default defineSchedule({ cron: \"...\", run })`, with literal option values and no spread or computed keys. If the file has a syntax error, correct it first.",
     },
     SCHEDULE_B0006: {
       ...dynamicError,
@@ -151,11 +151,11 @@ export const scheduleErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     SCHEDULE_CRON_UNSUPPORTED: {
       why: ({ cron, reason, where }: { cron: string, reason: string, where: string }) => `${where} uses cron "${cron}", which the Schedule runtime cannot read: ${reason}`,
-      fix: "Write `cron` with numbers, `*`, `,`, `-`, and `/`, such as `\"0 9 * * 1-5\"`. `L` and `?` are not supported. To run on the last day of a month, run on days 28-31 and return early in the handler when tomorrow is not the 1st.",
+      fix: "Write `cron` with numbers, `*`, `,`, `-`, and `/`, such as `\"0 9 * * 1-5\"`. `L` and `?` are not supported. To run on the last day of a month, run on days 28-31 and return early in `run` when tomorrow is not the 1st.",
     },
     SCHEDULE_DEFINITION_EXPORT_INVALID: {
-      why: ({ name }: { name: string }) => `Schedule "${name}" has no default export of defineSchedule() with a cron and a handler.`,
-      fix: "Default-export `defineSchedule({ cron, handler })` from the Schedule file that the message names, in `server/schedules/`.",
+      why: ({ name }: { name: string }) => `Schedule "${name}" has no default export of defineSchedule() with a cron and a run function.`,
+      fix: "Default-export `defineSchedule({ cron, run })` from the Schedule file that the message names, in `server/schedules/`.",
     },
     SCHEDULE_PROCESS_CLAIMS_IN_MEMORY: {
       why: "The Process Runtime claims each Schedule occurrence in memory, because the app has no Database. With several server processes, each one runs every occurrence.",
@@ -167,7 +167,7 @@ export const scheduleErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     SCHEDULE_RUNS_IN_WORKER_MEMORY: {
       why: "Static cron runs do not appear in `vitehub schedule runs` or the Console. The Worker keeps records for manual runs and runs of Schedules started with `useSchedule(name).start()` only in the isolate that wrote them, even with KV. The records are lost when that isolate stops.",
-      fix: "Use Nitro-owned cron wakes with a Default Database, for example a D1 binding in `server/databases/default.ts`, to record runs. Otherwise, write what a run must keep, such as its result, to a Database or KV from its handler.",
+      fix: "Use Nitro-owned cron wakes with a Default Database, for example a D1 binding in `server/databases/default.ts`, to record runs. Otherwise, write what a run must keep, such as its result, to a Database or KV from its `run`.",
     },
     SCHEDULE_RUNTIME_CATCH_UP_INVALID: {
       why: "Schedule Process Runtime catchUpMs must be a non-negative number.",

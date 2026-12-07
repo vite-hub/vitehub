@@ -3355,7 +3355,7 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
     await mkdir(resolve(definition, ".."), { recursive: true })
     await writeFile(
       definition,
-      `export default defineSchedule({ cron: "0 9 * * *", handler() { throw new Error("The Console must not evaluate Schedule Definitions during discovery.") } })\n`,
+      `export default defineSchedule({ cron: "0 9 * * *", run() { throw new Error("The Console must not evaluate Schedule Definitions during discovery.") } })\n`,
     )
     try {
       const development = createNuxt(true)
@@ -3395,8 +3395,8 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
     const replayedDefinition = `${tmp}/vitehub-nuxt/replayed/schedules/inactive.ts`
     await mkdir(resolve(runtimeDefinition, ".."), { recursive: true })
     await mkdir(resolve(replayedDefinition, ".."), { recursive: true })
-    await writeFile(runtimeDefinition, `export default defineSchedule({ cron: "0 9 * * *", handler() {} })\n`)
-    await writeFile(replayedDefinition, `export default defineSchedule({ cron: "0 10 * * *", handler() {} })\n`)
+    await writeFile(runtimeDefinition, `export default defineSchedule({ cron: "0 9 * * *", run() {} })\n`)
+    await writeFile(replayedDefinition, `export default defineSchedule({ cron: "0 10 * * *", run() {} })\n`)
     const development = createNuxt(true, [{
       name: "vite-hub/schedule-replay",
       config(config: UserConfig & { schedule?: { projectRoot?: string } }) {

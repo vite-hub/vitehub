@@ -32,7 +32,7 @@ async function createTempProject(prefix: string) {
   await writeFile(join(rootDir, "src", "cleanup.schedule.ts"), [
     "import { defineSchedule } from '@vite-hub/schedule'",
     "",
-    "export default defineSchedule({ cron: '0 0 * * *', handler: () => 'ok' })",
+    "export default defineSchedule({ cron: '0 0 * * *', run: () => 'ok' })",
     "",
   ].join("\n"), "utf8")
   return rootDir
@@ -56,7 +56,7 @@ describe("schedule provider output", () => {
         "import { defineSchedule } from '@vite-hub/schedule'",
         "import { resolvePublicUrl } from '@vite-hub/runtime'",
         "import { consoleInvocationUrl } from '@vite-hub/runtime/internal/console'",
-        "export default defineSchedule({ cron: '0 0 * * *', handler: () => {",
+        "export default defineSchedule({ cron: '0 0 * * *', run: () => {",
         "  const origin = resolvePublicUrl({ agentName: 'worker' })",
         "  globalThis.scheduleUrl = origin ? consoleInvocationUrl(origin, 'worker', 'invocation') : undefined",
         "} })",
@@ -91,7 +91,7 @@ describe("schedule provider output", () => {
     const retainedHandler = join(retainedSourcesDir, "cleanup.schedule.ts")
     await mkdir(retainedSourcesDir, { recursive: true })
     const publishedHandler = join(rootDir, ".vitehub", "schedule", "sources", "cleanup.schedule.ts")
-    const source = (value: string) => `import { defineSchedule } from '@vite-hub/schedule'; export default defineSchedule({ cron: '0 0 * * *', handler: () => ['${value}', ${JSON.stringify(publishedHandler)}] })`
+    const source = (value: string) => `import { defineSchedule } from '@vite-hub/schedule'; export default defineSchedule({ cron: '0 0 * * *', run: () => ['${value}', ${JSON.stringify(publishedHandler)}] })`
     await writeFile(retainedHandler, source("previous"))
     const options = {
       clientOutDir: "dist/client",
@@ -221,7 +221,7 @@ describe("schedule provider output", () => {
     const previousOutput = await readFile(previousFunction, "utf8")
     await writeFile(join(rootDir, "src", "sibling.schedule.ts"), [
       "import { defineSchedule } from '@vite-hub/schedule'",
-      "export default defineSchedule({ cron: '0 0 * * *', handler: () => 'sibling' })",
+      "export default defineSchedule({ cron: '0 0 * * *', run: () => 'sibling' })",
     ].join("\n"))
 
     let markSiblingStarted!: () => void
@@ -414,7 +414,7 @@ describe("schedule provider output", () => {
     const rootDir = await createTempProject("vitehub-schedule-failure-")
     await writeFile(join(rootDir, "src", "cleanup.schedule.ts"), [
       "import { defineSchedule } from '@vite-hub/schedule'",
-      "export default defineSchedule({ cron: '0 0 * * *', handler: () => { throw new Error('Cleanup failed') } })",
+      "export default defineSchedule({ cron: '0 0 * * *', run: () => { throw new Error('Cleanup failed') } })",
     ].join("\n"))
     await generateProviderOutputs({ clientOutDir: "dist/client", rootDir })
     const entry = join(createDefaultCloudflareOutputRoot(rootDir), "index.js")
@@ -444,7 +444,7 @@ describe("schedule provider output", () => {
       "import { defineSchedule } from '@vite-hub/schedule'",
       "",
       "const storage = new AsyncLocalStorage()",
-      "export default defineSchedule({ cron: '0 0 * * *', handler: () => storage.getStore() })",
+      "export default defineSchedule({ cron: '0 0 * * *', run: () => storage.getStore() })",
       "",
     ].join("\n"), "utf8")
 
@@ -539,7 +539,7 @@ describe("schedule provider output", () => {
     await writeFile(join(rootDir, "src", "AdminReport.schedule.ts"), [
       "import { defineSchedule } from '@vite-hub/schedule'",
       "",
-      "export default defineSchedule({ cron: '0 1 * * *', handler: () => 'ok' })",
+      "export default defineSchedule({ cron: '0 1 * * *', run: () => 'ok' })",
       "",
     ].join("\n"), "utf8")
     const definitions = discoverScheduleDefinitions({ rootDir })
@@ -582,7 +582,7 @@ describe("schedule provider output", () => {
     ]) {
       await writeFile(file, [
         "import { defineSchedule } from '@vite-hub/schedule'",
-        "export default defineSchedule({ cron: '0 0 * * *', handler: () => 'ok' })",
+        "export default defineSchedule({ cron: '0 0 * * *', run: () => 'ok' })",
         "",
       ].join("\n"), "utf8")
     }
@@ -603,7 +603,7 @@ describe("schedule provider output", () => {
     expect(source).toContain('from "@vite-hub/schedule/runtime/static"')
     expect(source).toContain("unwrapScheduleDefinition")
     expect(source).not.toContain("./registry.mjs")
-    expect(source).toContain("handler: () => \"ok\"")
+    expect(source).toContain("run: () => \"ok\"")
   })
 
   it("keeps Deno cron names on every build locale and never moves one to another Schedule", async () => {
@@ -613,7 +613,7 @@ describe("schedule provider output", () => {
       await mkdir(dirname(file), { recursive: true })
       await writeFile(file, [
         "import { defineSchedule } from '@vite-hub/schedule'",
-        "export default defineSchedule({ cron: '0 0 * * *', handler: () => 'ok' })",
+        "export default defineSchedule({ cron: '0 0 * * *', run: () => 'ok' })",
         "",
       ].join("\n"), "utf8")
     }
@@ -664,13 +664,13 @@ describe("schedule provider output", () => {
     const rootDir = await createTempProject("vitehub-schedule-deno-facade-")
     await writeFile(join(rootDir, "src", "heartbeat.schedule.ts"), [
       "import { defineSchedule } from 'vite-hub/schedule'",
-      "export default defineSchedule({ cron: '0 0 * * *', handler: () => 'ok' })",
+      "export default defineSchedule({ cron: '0 0 * * *', run: () => 'ok' })",
     ].join("\n"), "utf8")
 
     await generateProviderOutputs({ clientOutDir: "dist/client", host: "deno", rootDir })
 
     const source = await readFile(join(rootDir, ".vitehub", "schedule", "deno-cron.mjs"), "utf8")
-    expect(source).toContain("handler: () => \"ok\"")
+    expect(source).toContain("run: () => \"ok\"")
     expect(source).not.toContain("\"vite-hub/schedule\"")
   })
 
@@ -678,7 +678,7 @@ describe("schedule provider output", () => {
     const rootDir = await createTempProject("vitehub-schedule-deno-runtime-")
     await writeFile(join(rootDir, "src", "heartbeat.schedule.ts"), [
       `import { defineSchedule, useSchedule } from '${specifier}'`,
-      "export default defineSchedule({ cron: '0 0 * * *', handler: () => useSchedule('reminder').start({ at: '2026-12-01T00:00:00Z', payload: {} }) })",
+      "export default defineSchedule({ cron: '0 0 * * *', run: () => useSchedule('reminder').start({ at: '2026-12-01T00:00:00Z', payload: {} }) })",
     ].join("\n"), "utf8")
 
     await generateProviderOutputs({ clientOutDir: "dist/client", host: "deno", rootDir })
@@ -698,7 +698,7 @@ describe("schedule provider output", () => {
     ]) {
       await writeFile(join(rootDir, "src", `${name}.schedule.ts`), [
         "import { defineSchedule } from '@vite-hub/schedule'",
-        `export default defineSchedule({ cron: '${cron}', timeZone: '${timeZone}', handler: () => 'ok' })`,
+        `export default defineSchedule({ cron: '${cron}', timeZone: '${timeZone}', run: () => 'ok' })`,
       ].join("\n"))
     }
     await generateProviderOutputs({ clientOutDir: "dist/client", host: "deno", rootDir })
@@ -753,7 +753,7 @@ describe("schedule provider output", () => {
       mkdir(retainedSourcesDir, { recursive: true }),
       writeFile(join(rootDir, "src", "replacement.schedule.ts"), [
         "import { defineSchedule } from '@vite-hub/schedule'",
-        "export default defineSchedule({ cron: '0 1 * * *', handler: () => 'replacement' })",
+        "export default defineSchedule({ cron: '0 1 * * *', run: () => 'replacement' })",
         "",
       ].join("\n"), "utf8"),
     ])
@@ -780,7 +780,7 @@ describe("schedule provider output", () => {
       writeFile(retainedHandler, [
         "import { defineSchedule } from '@vite-hub/schedule'",
         `const workspace = ${JSON.stringify(join(rootDir, ".vitehub", "schedule", "sources", "src", "workspace"))}`,
-        "export default defineSchedule({ cron: '0 1 * * *', handler: () => workspace })",
+        "export default defineSchedule({ cron: '0 1 * * *', run: () => workspace })",
         "",
       ].join("\n"), "utf8"),
       writeFile(join(workspaceDir, "notes.md"), "deployed\n"),
@@ -819,7 +819,7 @@ describe("schedule provider output", () => {
     const retainedSourcesDir = join(rootDir, ".vitehub", "schedule-generations", "test", "sources")
     const retainedHandler = join(retainedSourcesDir, "src", "cleanup.schedule.ts")
     await mkdir(dirname(retainedHandler), { recursive: true })
-    await writeFile(retainedHandler, "export default defineSchedule({ cron: '0 1 * * *', handler: () => 'next' })\n", "utf8")
+    await writeFile(retainedHandler, "export default defineSchedule({ cron: '0 1 * * *', run: () => 'next' })\n", "utf8")
 
     await generateProviderOutputs({
       clientOutDir: "dist/client",
@@ -1187,7 +1187,7 @@ describe("schedule provider output", () => {
     const rootDir = await createTempProject("vitehub-schedule-output-dynamic-cron-")
     await writeFile(join(rootDir, "src", "cleanup.schedule.ts"), [
       "const suffix = '0'",
-      "export default defineSchedule({ cron: '0 0 * * *' + suffix, handler: () => 'ok' })",
+      "export default defineSchedule({ cron: '0 0 * * *' + suffix, run: () => 'ok' })",
       "",
     ].join("\n"), "utf8")
 
@@ -1207,8 +1207,8 @@ describe("schedule provider output", () => {
     ]) {
       await writeFile(join(rootDir, "src", `${name}.schedule.ts`), [
         "import { defineSchedule } from '@vite-hub/schedule'",
-        `export default defineSchedule({ cron: '${cron}', timeZone: '${timeZone}', handler: ({ cron }) => {`,
-        `  globalThis.weekdayRuns = [...(globalThis.weekdayRuns ?? []), '${name} ' + cron]`,
+        `export default defineSchedule({ cron: '${cron}', timeZone: '${timeZone}', run: () => {`,
+        `  globalThis.weekdayRuns = [...(globalThis.weekdayRuns ?? []), '${name}']`,
         "} })",
       ].join("\n"), "utf8")
     }
@@ -1240,15 +1240,15 @@ describe("schedule provider output", () => {
     ]) {
       await cloudflareHandler.scheduled({ cron, scheduledTime: Date.parse(scheduledTime!) }, {}, { waitUntil: vi.fn() })
     }
-    expect(runs()).toEqual(["sunday 0 20 * * 0", "weekdays 0 4 * * 1-5", "list 0 9 * * 1,3,5", "tokyo 30 16 * * 0"])
+    expect(runs()).toEqual(["sunday", "weekdays", "list", "tokyo"])
   })
 
   it("runs a time-zoned Schedule from a UTC host cron and checks the local time on each wake", async () => {
     const rootDir = await createTempProject("vitehub-schedule-output-time-zone-")
     await writeFile(join(rootDir, "src", "cleanup.schedule.ts"), [
       "import { defineSchedule } from '@vite-hub/schedule'",
-      "export default defineSchedule({ cron: '0 8 * * *', timeZone: 'Europe/Madrid', handler: ({ idempotencyKey }) => {",
-      "  globalThis.scheduleRuns = [...(globalThis.scheduleRuns ?? []), idempotencyKey]",
+      "export default defineSchedule({ cron: '0 8 * * *', timeZone: 'Europe/Madrid', run: ({ id }) => {",
+      "  globalThis.scheduleRuns = [...(globalThis.scheduleRuns ?? []), id]",
       "} })",
       "",
     ].join("\n"), "utf8")
@@ -1265,7 +1265,7 @@ describe("schedule provider output", () => {
     for (const scheduledTime of ["2026-07-15T06:00:00Z", "2026-07-15T07:00:00Z"]) {
       await cloudflareHandler.scheduled({ cron: "0 6,7 * * *", scheduledTime: Date.parse(scheduledTime) }, {}, { waitUntil: vi.fn() })
     }
-    expect(runs()).toEqual(["schedule:cleanup:2026-07-15T06:00:00.000Z"])
+    expect(runs()).toEqual(["run_cleanup_2026-07-15T06:00:00.000Z"])
 
     const netlifyModule = await import(pathToFileURL(join(createDefaultNetlifyOutputRoot(rootDir), "functions", "vitehub-schedule-cleanup.mjs")).href)
     expect(netlifyModule.config.schedule).toBe("0 6,7 * * *")
@@ -1279,7 +1279,7 @@ describe("schedule provider output", () => {
     finally {
       vi.useRealTimers()
     }
-    expect(runs()).toEqual(["schedule:cleanup:2026-07-15T06:00:00.000Z", "schedule:cleanup:2026-01-15T07:00:00.000Z"])
+    expect(runs()).toEqual(["run_cleanup_2026-07-15T06:00:00.000Z", "run_cleanup_2026-01-15T07:00:00.000Z"])
   })
 
   it("reads timeZone from the source and lets a cron override run in UTC", async () => {
@@ -1288,16 +1288,16 @@ describe("schedule provider output", () => {
     const generate = async (cron?: Record<string, string>) => await generateProviderOutputs({ clientOutDir: "dist/client", cron, rootDir })
     const vercelCrons = async () => JSON.parse(await readFile(join(rootDir, ".vercel", "output", "config.json"), "utf8")).crons
 
-    await write("defineSchedule({ cron: '0 8 * * *', timeZone: 'America/New_York', handler: () => 'ok' })")
+    await write("defineSchedule({ cron: '0 8 * * *', timeZone: 'America/New_York', run: () => 'ok' })")
     await generate()
     expect(await vercelCrons()).toEqual([{ path: "/api/vitehub/schedules/vercel/cleanup", schedule: "0 12,13 * * *" }])
 
-    await write("defineSchedule({ cron: '0 8 * * *', timeZone, handler: () => 'ok' })")
+    await write("defineSchedule({ cron: '0 8 * * *', timeZone, run: () => 'ok' })")
     await expect(generate()).rejects.toThrow(/declares timeZone with a value that is not a static string\. Host cron output reads timeZone at build time/)
     await generate({ cleanup: "0 7 * * *" })
     expect(await vercelCrons()).toEqual([{ path: "/api/vitehub/schedules/vercel/cleanup", schedule: "0 7 * * *" }])
 
-    await write("defineSchedule({ cron: '0 8 * * *', timeZone: 'UTC', handler: () => 'ok' })")
+    await write("defineSchedule({ cron: '0 8 * * *', timeZone: 'UTC', run: () => 'ok' })")
     await generate()
     expect(await vercelCrons()).toEqual([{ path: "/api/vitehub/schedules/vercel/cleanup", schedule: "0 8 * * *" }])
   })
@@ -1306,7 +1306,7 @@ describe("schedule provider output", () => {
     const rootDir = await createTempProject("vitehub-schedule-output-top-level-cron-")
     await writeFile(join(rootDir, "src", "cleanup.schedule.ts"), [
       "export default defineSchedule({",
-      "  handler: () => ({ cron: '0 1 * * *' }),",
+      "  run: () => ({ cron: '0 1 * * *' }),",
       "  cron: '0 2 * * *',",
       "})",
       "",
@@ -1328,7 +1328,7 @@ describe("schedule provider output", () => {
     const rootDir = await createTempProject("vitehub-schedule-output-commented-property-cron-")
     await writeFile(join(rootDir, "src", "cleanup.schedule.ts"), [
       "export default defineSchedule({",
-      "  handler: () => 'ok',",
+      "  run: () => 'ok',",
       "  /* schedule */ cron: '0 2 * * *',",
       "})",
       "",
@@ -1350,7 +1350,7 @@ describe("schedule provider output", () => {
     const rootDir = await createTempProject("vitehub-schedule-output-regex-cron-")
     await writeFile(join(rootDir, "src", "cleanup.schedule.ts"), [
       "export default defineSchedule({",
-      "  handler: () => /}/.test('x'),",
+      "  run: () => /}/.test('x'),",
       "  cron: '0 2 * * *',",
       "})",
       "",
@@ -1369,7 +1369,7 @@ describe("schedule provider output", () => {
     const rootDir = await createTempProject("vitehub-schedule-output-await-regex-cron-")
     await writeFile(join(rootDir, "src", "cleanup.schedule.ts"), [
       "export default defineSchedule({",
-      "  handler: async () => { await /}/.test('x') },",
+      "  run: async () => { await /}/.test('x') },",
       "  cron: '0 2 * * *',",
       "})",
       "",
@@ -1388,7 +1388,7 @@ describe("schedule provider output", () => {
     const rootDir = await createTempProject("vitehub-schedule-output-throw-regex-cron-")
     await writeFile(join(rootDir, "src", "cleanup.schedule.ts"), [
       "export default defineSchedule({",
-      "  handler: () => { throw /}/.test('x') },",
+      "  run: () => { throw /}/.test('x') },",
       "  cron: '0 2 * * *',",
       "})",
       "",
@@ -1407,7 +1407,7 @@ describe("schedule provider output", () => {
     const rootDir = await createTempProject("vitehub-schedule-output-unary-regex-cron-")
     await writeFile(join(rootDir, "src", "cleanup.schedule.ts"), [
       "export default defineSchedule({",
-      "  handler: () => { void /}/.test('x'); return typeof /}/ },",
+      "  run: () => { void /}/.test('x'); return typeof /}/ },",
       "  cron: '0 2 * * *',",
       "})",
       "",
@@ -1426,7 +1426,7 @@ describe("schedule provider output", () => {
     const rootDir = await createTempProject("vitehub-schedule-output-template-cron-")
     await writeFile(join(rootDir, "src", "cleanup.schedule.ts"), [
       "export default defineSchedule({",
-      "  handler: () => `${`x`}`,",
+      "  run: () => `${`x`}`,",
       "  cron: '0 2 * * *',",
       "})",
       "",
@@ -1444,8 +1444,8 @@ describe("schedule provider output", () => {
   it("ignores commented defineSchedule examples when reading static provider cron", async () => {
     const rootDir = await createTempProject("vitehub-schedule-output-commented-cron-")
     await writeFile(join(rootDir, "src", "cleanup.schedule.ts"), [
-      "// export default defineSchedule({ cron: '0 1 * * *', handler: () => 'docs' })",
-      "export default defineSchedule({ cron: '0 2 * * *', handler: () => 'ok' })",
+      "// export default defineSchedule({ cron: '0 1 * * *', run: () => 'docs' })",
+      "export default defineSchedule({ cron: '0 2 * * *', run: () => 'ok' })",
       "",
     ].join("\n"), "utf8")
 
@@ -1461,8 +1461,8 @@ describe("schedule provider output", () => {
   it("ignores quoted defineSchedule examples when reading static provider cron", async () => {
     const rootDir = await createTempProject("vitehub-schedule-output-quoted-cron-")
     await writeFile(join(rootDir, "src", "cleanup.schedule.ts"), [
-      "const docs = \"export default defineSchedule({ cron: '0 1 * * *', handler: () => 'docs' })\"",
-      "export default defineSchedule({ cron: '0 2 * * *', handler: () => 'ok' })",
+      "const docs = \"export default defineSchedule({ cron: '0 1 * * *', run: () => 'docs' })\"",
+      "export default defineSchedule({ cron: '0 2 * * *', run: () => 'ok' })",
       "",
     ].join("\n"), "utf8")
 
@@ -1478,7 +1478,7 @@ describe("schedule provider output", () => {
   it("reads static provider cron from generic defineSchedule exports", async () => {
     const rootDir = await createTempProject("vitehub-schedule-output-generic-cron-")
     await writeFile(join(rootDir, "src", "cleanup.schedule.ts"), [
-      "export default defineSchedule<string>({ cron: '0 2 * * *', handler: () => 'ok' })",
+      "export default defineSchedule<string>({ cron: '0 2 * * *', run: () => 'ok' })",
       "",
     ].join("\n"), "utf8")
 
@@ -1602,7 +1602,7 @@ describe("schedule provider output", () => {
   ])("reads static provider cron from a generic assertion: %s", async (assertion) => {
     const rootDir = await createTempProject("vitehub-schedule-output-assertion-cron-")
     await writeFile(join(rootDir, "src", "cleanup.schedule.ts"),
-      `export default defineSchedule({ cron: '0 2 * * *', handler: () => 'ok' } ${assertion})\n`, "utf8")
+      `export default defineSchedule({ cron: '0 2 * * *', run: () => 'ok' } ${assertion})\n`, "utf8")
 
     await generateProviderOutputs({ clientOutDir: "dist/client", rootDir })
 
@@ -1613,7 +1613,7 @@ describe("schedule provider output", () => {
   it("reads static provider cron from parenthesized defineSchedule exports", async () => {
     const rootDir = await createTempProject("vitehub-schedule-output-parenthesized-cron-")
     await writeFile(join(rootDir, "src", "cleanup.schedule.ts"), [
-      "export default ((defineSchedule({ cron: '0 2 * * *', handler: () => 'ok' })))",
+      "export default ((defineSchedule({ cron: '0 2 * * *', run: () => 'ok' })))",
       "",
     ].join("\n"), "utf8")
 
@@ -1710,7 +1710,7 @@ describe("schedule provider output", () => {
     const rootDir = await createTempProject("vitehub-schedule-output-raw-object-cron-")
     await writeFile(join(rootDir, "src", "cleanup.schedule.ts"), [
       "const docs = 'export default helper'",
-      "export default { cron: '0 2 * * *', handler: () => 'ok' }",
+      "export default { cron: '0 2 * * *', run: () => 'ok' }",
       "",
     ].join("\n"), "utf8")
 
@@ -1789,7 +1789,7 @@ describe("schedule provider output", () => {
     await writeFile(aliasFile, "export const marker = 'server-alias-marker'\n", "utf8")
     await writeFile(join(rootDir, "src", "cleanup.schedule.ts"), [
       "import { marker } from '#imports'",
-      "export default defineSchedule({ cron: '0 0 * * *', handler: () => marker })",
+      "export default defineSchedule({ cron: '0 0 * * *', run: () => marker })",
       "",
     ].join("\n"), "utf8")
     await writeFile(registryFile, [
@@ -1820,7 +1820,7 @@ describe("schedule provider output", () => {
     await writeFile(aliasFile, "export const marker = 'vite-alias-marker'\n", "utf8")
     await writeFile(join(rootDir, "src", "cleanup.schedule.ts"), [
       "import { marker } from '#schedule-helper'",
-      "export default defineSchedule({ cron: '0 0 * * *', handler: () => marker })",
+      "export default defineSchedule({ cron: '0 0 * * *', run: () => marker })",
       "",
     ].join("\n"), "utf8")
 
@@ -1838,7 +1838,7 @@ describe("schedule provider output", () => {
     const rootDir = await createTempProject("vitehub-schedule-output-cloudflare-runtime-")
     await writeFile(join(rootDir, "src", "cleanup.schedule.ts"), [
       "import { EmailMessage } from 'cloudflare:email'",
-      "export default defineSchedule({ cron: '0 0 * * *', handler: () => EmailMessage })",
+      "export default defineSchedule({ cron: '0 0 * * *', run: () => EmailMessage })",
       "",
     ].join("\n"), "utf8")
 

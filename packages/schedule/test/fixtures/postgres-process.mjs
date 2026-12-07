@@ -19,7 +19,7 @@ const controller = await installProcessScheduleRuntime({
   registry: {
     tick: async () => ({
       cron: "* * * * *",
-      async handler({ runId, scheduledAt }) {
+      async run({ runId, scheduledAt }) {
         const at = scheduledAt.toISOString()
         const [{ count }] = await sql`select count(*)::int as count from runs where scheduled_at = ${at}`
         await sql`insert into runs (scheduled_at, pid, event, lease_expires_at)

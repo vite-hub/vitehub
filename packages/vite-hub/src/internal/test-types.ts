@@ -65,7 +65,7 @@ export interface TestScheduleRunRecord {
   response?: SerializedResponse
   scheduledAt: Date
   startedAt?: Date
-  status: "pending" | "running" | "succeeded" | "failed"
+  status: "queued" | "running" | "completed" | "failed"
   target: string
   updatedAt: Date
 }

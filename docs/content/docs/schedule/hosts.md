@@ -8,7 +8,7 @@ icon: i-lucide-cloud-cog
 
 ## Failed runs
 
-When a handler throws, ViteHub logs `[vitehub:schedule] Schedule "<name>" failed (cron "<cron>").` with the message, stack, `status`, and `cause` chain. Other schedules on that cron still finish. Then the run rejects with the error (an `AggregateError` for several), so the host marks the cron call as failed. ViteHub does not retry; the next cron tick runs it again.
+When `run` throws, ViteHub logs `[vitehub:schedule] Schedule "<name>" failed (cron "<cron>").` with the message, stack, `status`, and `cause` chain. Other schedules on that cron still finish. Then the run rejects with the error (an `AggregateError` for several), so the host marks the cron call as failed. ViteHub does not retry; the next cron tick runs it again.
 
 ## Provider output
 
@@ -72,4 +72,4 @@ Memory stores lose run records on restart. On a Node server, the Process Runtime
 
 Schedule Runs, Schedule Run Attempts, retry policy, overlap policy, and dedupe policy belong to Schedule. Naming a policy does not imply every policy is configurable in the first version.
 
-Provider Wake output is UTC. A Static Schedule Definition with a `timeZone` wakes on a wider UTC cron and runs only at its local times, on every host. Each run gets an `idempotencyKey` for its occurrence. Pass that key to the work that must happen once, even when the host records runs.
+Provider Wake output is UTC. A Static Schedule Definition with a `timeZone` wakes on a wider UTC cron and runs only at its local times, on every host. Each run gets an `id` for its occurrence. Pass that `id` to the work that must happen once, even when the host records runs.

@@ -24,7 +24,7 @@ import { installOsSchedule } from '@vite-hub/schedule/os'
 const photoSync = defineSchedule({
   cron: '0 * * * *',
   timeZone: 'Europe/Madrid',
-  async handler({ scheduledAt }) {
+  async run({ scheduledAt }) {
     console.log(`Syncing photos for ${scheduledAt.toISOString()}`)
   },
 })

@@ -17,7 +17,7 @@ afterEach(() => {
 })
 
 function installReminder() {
-  const reminder = defineSchedule({ handler })
+  const reminder = defineSchedule({ run: handler })
   installStartedSchedules({ registry: { reminder: async () => ({ default: reminder }) }, store: createMemoryStartedScheduleStore() })
 }
 
@@ -31,7 +31,7 @@ describe("useSchedule()", () => {
     installReminder()
     const [error, run] = await useSchedule("reminder").run({ scheduledAt: "2026-11-08T09:00:00Z" })
     expect(error).toBeUndefined()
-    expect(run).toMatchObject({ scheduleId: "reminder", status: "succeeded", target: "reminder" })
+    expect(run).toMatchObject({ scheduleId: "reminder", status: "completed", target: "reminder" })
     expect(handler).toHaveBeenCalledOnce()
   })
 

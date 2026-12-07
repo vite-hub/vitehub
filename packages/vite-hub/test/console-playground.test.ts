@@ -126,7 +126,7 @@ it("paginates Blob fixtures when the Console omits a limit", async () => {
 
 it("runs a manual Schedule Definition and lists it as runnable", async () => {
   await expect(playgroundRequest("/_vitehub/api/schedule-run", { name: "nightly-digest" }))
-    .resolves.toMatchObject({ run: { scheduleId: "nightly-digest", status: "succeeded" } })
+    .resolves.toMatchObject({ run: { scheduleId: "nightly-digest", status: "completed" } })
   const history = await playgroundRequest("/_vitehub/api/definitions?section=schedules")
   expect(history).toMatchObject({ records: [
     expect.objectContaining({ id: "definition:nightly-digest", runnable: true }),

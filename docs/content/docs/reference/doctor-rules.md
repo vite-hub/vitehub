@@ -677,14 +677,14 @@ The rule does not report a module that a discovered file re-exports, as in `expo
 // Invalid: ViteHub does not scan server/utils/.
 import { defineSchedule } from 'vite-hub/schedule'
 
-export default defineSchedule({ cron: '0 8 * * *', handler })
+export default defineSchedule({ cron: '0 8 * * *', run })
 ```
 
 ```ts [server/schedules/report.ts] fragment
 // Valid
 import { defineSchedule } from 'vite-hub/schedule'
 
-export default defineSchedule({ cron: '0 8 * * *', handler })
+export default defineSchedule({ cron: '0 8 * * *', run })
 ```
 
 An Agent can extend an Agent from any file, so the rule checks `defineAgent()` only under `agents/` or in `.agent.ts` files. [Definition discovery](/docs/development/definition-discovery) lists each convention.
@@ -808,10 +808,10 @@ It does not report names such as `MON`, or a cron that sets both day fields. The
 import { defineSchedule } from 'vite-hub/schedule'
 
 // Invalid: the hour 24 is outside 0-23.
-export default defineSchedule({ cron: '0 24 * * 1', handler })
+export default defineSchedule({ cron: '0 24 * * 1', run })
 
 // Valid
-export default defineSchedule({ cron: '0 8 * * 1', handler })
+export default defineSchedule({ cron: '0 8 * * 1', run })
 ```
 
 ## VHUB0022
@@ -836,7 +836,7 @@ export default defineEventHandler(async () => {
 // Valid
 import { defineSchedule } from 'vite-hub/schedule'
 
-export default defineSchedule({ cron: '0 8 * * *', handler })
+export default defineSchedule({ cron: '0 8 * * *', run })
 ```
 
 ## VHUB0023

@@ -31,7 +31,7 @@ it.each([
     ].join("\n"))
     await writeFile(join(scheduleRoot, customScheduleRoot ? "server/schedules/report.ts" : "src/report.schedule.ts"), [
       'import { defineSchedule } from "vite-hub/schedule"',
-      'export default defineSchedule({ cron: "0 9 * * *", handler: context => context.scheduledAt.toISOString() })',
+      'export default defineSchedule({ cron: "0 9 * * *", run: context => context.scheduledAt.toISOString() })',
     ].join("\n"))
     const options = {
       agent: false, auth: false, blob: false, database: false,

@@ -376,7 +376,7 @@ import { defineSchedule } from 'vite-hub/schedule'
 
 export default defineSchedule({
   cron: '0 8 * * *',
-  async handler({ scheduledAt }) {
+  async run({ scheduledAt }) {
     const slack = useChannel('slack')
     const day = scheduledAt.toISOString().slice(0, 10)
     const [threadError] = await slack.send(`Daily report for ${day} is ready.`, {

@@ -28,7 +28,7 @@ const controller = await installProcessScheduleRuntime({ registry, scheduleRunSt
 await controller.close()
 
 await executeSchedule({
-  definition: defineSchedule({ cron: "0 9 * * *", handler: () => "ok" }),
+  definition: defineSchedule({ cron: "0 9 * * *", run: () => "ok" }),
   runStore: createMemoryScheduleRunStore(),
   scheduleId: "proof",
   scheduledAt: new Date("2026-01-01T09:00:00.000Z"),

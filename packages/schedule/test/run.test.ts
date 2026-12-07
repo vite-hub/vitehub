@@ -9,9 +9,9 @@ vi.mock("#vitehub/schedule/registry", async () => {
   const { defineSchedule } = await import("../src/definition.ts")
   return {
     default: {
-      invalid: async () => ({ default: defineSchedule({ cron: "0 9 * * *", handler, timeZone: "Not/AZone" }) }),
-      locked: async () => ({ default: defineSchedule({ cron: "0 9 * * *", handler: () => {}, manual: false }) }),
-      report: async () => ({ default: defineSchedule({ cron: "0 9 * * *", handler }) }),
+      invalid: async () => ({ default: defineSchedule({ cron: "0 9 * * *", run: handler, timeZone: "Not/AZone" }) }),
+      locked: async () => ({ default: defineSchedule({ cron: "0 9 * * *", run: () => {}, manual: false }) }),
+      report: async () => ({ default: defineSchedule({ cron: "0 9 * * *", run: handler }) }),
     },
   }
 })
@@ -30,7 +30,7 @@ describe("useSchedule(name).run()", () => {
     finishInstall()
 
     expect(handler).not.toHaveBeenCalled()
-    expect(await run).toMatchObject([undefined, { status: "succeeded" }])
+    expect(await run).toMatchObject([undefined, { status: "completed" }])
   })
 
   it("returns the Process Runtime install failure without running a handler", async () => {
@@ -46,7 +46,7 @@ describe("useSchedule(name).run()", () => {
 
     expect(error).toBeUndefined()
     if (error) throw error
-    expect(run).toMatchObject({ scheduleId: "report", status: "succeeded" })
+    expect(run).toMatchObject({ scheduleId: "report", status: "completed" })
     expect(run.scheduledAt.toISOString()).toBe("2026-01-31T23:59:00.000Z")
     expect(handler).toHaveBeenCalledWith(expect.objectContaining({ scheduledAt: new Date("2026-01-31T23:59:00Z") }))
     expect(await getScheduleRunStore().getRun(run.id)).toEqual(run)
@@ -93,6 +93,6 @@ describe("useSchedule(name).run()", () => {
   })
 
   it("keeps defineSchedule() in the same root", () => {
-    expect(defineSchedule({ cron: "0 9 * * *", handler: () => {} })).toMatchObject({ cron: "0 9 * * *" })
+    expect(defineSchedule({ cron: "0 9 * * *", run: () => {} })).toMatchObject({ cron: "0 9 * * *" })
   })
 })

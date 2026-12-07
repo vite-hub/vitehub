@@ -9,7 +9,6 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { defineSchedule } from "../src/definition.ts"
 import { discoverScheduleDefinitions, discoverStartableScheduleDefinitions } from "../src/discovery.ts"
-import { scheduleIdempotencyKey } from "../src/runtime/date.ts"
 import { getScheduleRunStore, resetScheduleRuntime, setProcessScheduleRuntimeInstallation } from "../src/runtime/state.ts"
 import { createMemoryStartedScheduleStore, installStartedSchedules, runStartedSchedules } from "../src/runtime/started.ts"
 import { useSchedule } from "../src/schedule.ts"
@@ -31,25 +30,25 @@ async function createTempDir(prefix: string) {
 }
 
 function tick(scheduledAt: Date): Promise<void> {
-  return runStartedSchedules({ id: "tick", idempotencyKey: scheduleIdempotencyKey("vitehub/started-schedules", scheduledAt), scheduledAt, waitUntil: () => {} })
+  return runStartedSchedules({ scheduledAt, waitUntil: () => {} })
 }
 
 function installReminder() {
   const calls: ScheduleRunContext[] = []
-  const reminder = defineSchedule({ handler: (context) => { calls.push(context) } })
+  const reminder = defineSchedule({ run: (context) => { calls.push(context) } })
   installStartedSchedules({ registry: { reminder: async () => ({ default: reminder }) }, store: createMemoryStartedScheduleStore() })
   return calls
 }
 
 describe("defineSchedule without cron", () => {
   it("returns a Definition that only start() runs", () => {
-    const definition = defineSchedule({ handler: () => {}, manual: true })
+    const definition = defineSchedule({ run: () => {}, manual: true })
     expect(Object.hasOwn(definition, "cron")).toBe(false)
     expect(definition.options).toEqual({ manual: true })
   })
 
   it("rejects timeZone, which belongs to start() then", () => {
-    expect(() => defineSchedule({ handler: () => {}, timeZone: "Europe/Madrid" })).toThrow(/timeZone needs a cron/)
+    expect(() => defineSchedule({ run: () => {}, timeZone: "Europe/Madrid" })).toThrow(/timeZone needs a cron/)
   })
 })
 
@@ -57,15 +56,15 @@ describe("discovery of Definitions without cron", () => {
   it("lists them apart and adds the tick Schedule that wakes them each minute", async () => {
     const rootDir = await createTempDir("vitehub-schedule-started-")
     await mkdir(join(rootDir, "server", "schedules"), { recursive: true })
-    await writeFile(join(rootDir, "server", "schedules", "reminder.ts"), "export default defineSchedule({ handler: () => {} })\n")
-    await writeFile(join(rootDir, "server", "schedules", "daily.ts"), "export default defineSchedule({ cron: '0 8 * * *', handler: () => {} })\n")
+    await writeFile(join(rootDir, "server", "schedules", "reminder.ts"), "export default defineSchedule({ run: () => {} })\n")
+    await writeFile(join(rootDir, "server", "schedules", "daily.ts"), "export default defineSchedule({ cron: '0 8 * * *', run: () => {} })\n")
 
     const definitions = discoverScheduleDefinitions({ rootDir })
     expect(definitions.map(definition => definition.name)).toEqual(["daily", "vitehub/started-schedules"])
     const tickFile = definitions[1]!.handler
     expect(tickFile).toBe(join(rootDir, ".vitehub", "schedule-started", "tick.mjs"))
     expect(definitions[1]).toMatchObject({ contributor: "@vite-hub/schedule", manual: true, source: "vite-plugin-contribution" })
-    expect(await readFile(tickFile, "utf8")).toContain("export default defineSchedule({ cron: \"* * * * *\", handler: runStartedSchedules })")
+    expect(await readFile(tickFile, "utf8")).toContain("export default defineSchedule({ cron: \"* * * * *\", run: runStartedSchedules })")
 
     expect(discoverStartableScheduleDefinitions({ rootDir })).toMatchObject([{ name: "reminder", startable: true }])
   })
@@ -73,7 +72,7 @@ describe("discovery of Definitions without cron", () => {
   it("adds no tick when every Definition has a cron", async () => {
     const rootDir = await createTempDir("vitehub-schedule-started-none-")
     await mkdir(join(rootDir, "server", "schedules"), { recursive: true })
-    await writeFile(join(rootDir, "server", "schedules", "daily.ts"), "export default defineSchedule({ cron: '0 8 * * *', handler: () => {} })\n")
+    await writeFile(join(rootDir, "server", "schedules", "daily.ts"), "export default defineSchedule({ cron: '0 8 * * *', run: () => {} })\n")
 
     expect(discoverScheduleDefinitions({ rootDir }).map(definition => definition.name)).toEqual(["daily"])
     expect(discoverStartableScheduleDefinitions({ rootDir })).toEqual([])
@@ -146,7 +145,7 @@ describe("useSchedule(name).start()", () => {
   it.each(["list", "load"] as const)("catches up a minute after a transient %s failure without repeating successful runs", async (failure) => {
     const calls: string[] = []
     const store = createMemoryStartedScheduleStore()
-    const reminder = defineSchedule({ handler: ({ scheduledAt }) => { calls.push(scheduledAt.toISOString()) } })
+    const reminder = defineSchedule({ run: ({ scheduledAt }) => { calls.push(scheduledAt.toISOString()) } })
     const load = vi.fn(async () => reminder)
     installStartedSchedules({ catchUpMs: 3_600_000, registry: { reminder: load }, store })
     vi.useFakeTimers({ now: new Date("2026-11-08T08:58:00Z"), toFake: ["Date"] })
@@ -176,11 +175,11 @@ describe("useSchedule(name).start()", () => {
     await tick(new Date("2026-11-08T09:00:00Z"))
     await tick(new Date("2026-11-08T09:01:00Z"))
     expect(calls).toHaveLength(1)
-    expect(calls[0]).toMatchObject({ idempotencyKey: `schedule:${schedule!.id}:2026-11-08T09:00:00.000Z`, payload: { text: "Call Ana" }, scheduleId: schedule!.id, scheduledAt: new Date("2026-11-08T09:00:00Z"), target: "reminder" })
+    expect(calls[0]).toMatchObject({ attempt: 1, id: `srun_started_${schedule!.id}_2026-11-08T09:00:00.000Z`, payload: { text: "Call Ana" }, scheduledAt: new Date("2026-11-08T09:00:00Z") })
 
     expect((await useSchedule("reminder").get(schedule!.id))[0]?.code).toBe("SCHEDULE_NOT_FOUND")
     const runs = await getScheduleRunStore().listRuns({ scheduleId: schedule!.id })
-    expect(runs.map(run => [run.id, run.status])).toEqual([[`srun_started_${schedule!.id}_2026-11-08T09:00:00.000Z`, "succeeded"]])
+    expect(runs.map(run => [run.id, run.status])).toEqual([[`srun_started_${schedule!.id}_2026-11-08T09:00:00.000Z`, "completed"]])
   })
 
   it("runs a cron Schedule in its time zone until it is cancelled", async () => {
@@ -201,7 +200,7 @@ describe("useSchedule(name).start()", () => {
   })
 
   it("records a failed handler as a failed run and does not fail the tick", async () => {
-    const failing = defineSchedule({ handler: () => { throw new Error("boom") } })
+    const failing = defineSchedule({ run: () => { throw new Error("boom") } })
     installStartedSchedules({ registry: { failing: async () => failing }, store: createMemoryStartedScheduleStore() })
     const log = vi.spyOn(console, "error").mockImplementation(() => {})
     const [, schedule] = await useSchedule("failing").start({ at: "2026-11-08T09:00:00Z" })
@@ -235,7 +234,7 @@ const kvStore = {
 }
 await mkdir(storeDir, { recursive: true })
 const ran = []
-const reminder = root.defineSchedule({ handler: context => { ran.push({ payload: context.payload, scheduledAt: context.scheduledAt.toISOString() }) } })
+const reminder = root.defineSchedule({ run: context => { ran.push({ payload: context.payload, scheduledAt: context.scheduledAt.toISOString() }) } })
 runtime.setScheduleRunStore(runtime.createKVScheduleRunStore({ kvStore }))
 runtime.installStartedSchedules({ catchUpMs: 3_600_000, registry: { reminder: async () => reminder }, store: runtime.createKVStartedScheduleStore({ kvStore }) })
 if (phase === "start") {
@@ -245,7 +244,7 @@ if (phase === "start") {
   console.log(JSON.stringify({ every: every.id, once: once.id }))
 }
 else {
-  await runtime.runStartedSchedules({ id: "tick", idempotencyKey: "schedule:vitehub/started-schedules:" + new Date(now).toISOString(), scheduledAt: new Date(now), waitUntil: () => {} })
+  await runtime.runStartedSchedules({ scheduledAt: new Date(now), waitUntil: () => {} })
   const [, left] = await root.useSchedule("reminder").list()
   console.log(JSON.stringify({ left: left.items.map(schedule => schedule.payload), ran }))
 }

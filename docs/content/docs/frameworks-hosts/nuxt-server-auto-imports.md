@@ -153,7 +153,7 @@ import { defineSchedule } from 'vite-hub/schedule'
 
 export default defineSchedule({
   cron: '0 0 * * *',
-  async handler() {
+  async run() {
     const [error] = await kv.delete('expired')
     if (error) throw error
   },

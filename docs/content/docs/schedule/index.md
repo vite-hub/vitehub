@@ -18,7 +18,7 @@ import { defineSchedule } from 'vite-hub/schedule'
 // Runs every day at 08:00 UTC.
 export default defineSchedule({
   cron: '0 8 * * *',
-  handler({ scheduledAt }) {
+  run({ scheduledAt }) {
     console.log('Report for', scheduledAt.toISOString())
   },
 })

@@ -1,19 +1,19 @@
 ---
 title: Use Vercel Cron Jobs in a Vite app with ViteHub
-description: Run Vercel Cron Jobs from a Vite app with ViteHub. Write the cron and handler in one file, and the build adds the Vercel cron entry and its route.
+description: Run Vercel Cron Jobs from a Vite app with ViteHub. Write the cron and `run` in one file, and the build adds the Vercel cron entry and its route.
 navigation.title: Vercel Cron Jobs
 navigation.order: 26
 navigation.group: Server work
 icon: i-simple-icons-vercel
 ---
 
-Set `host: 'vercel'` in `vitehub()`, then add a file in `server/schedules/`, which turns Schedule on, that exports `defineSchedule({ cron, handler })`. The build writes one `crons` entry per file and a route for it in the app's server function. Vercel calls that route at the cron time, and it runs your handler. You do not edit `vercel.json`.
+Set `host: 'vercel'` in `vitehub()`, then add a file in `server/schedules/`, which turns Schedule on, that exports `defineSchedule({ cron, run })`. The build writes one `crons` entry per file and a route for it in the app's server function. Vercel calls that route at the cron time, and it runs your `run` function. You do not edit `vercel.json`.
 
 ## What Vercel Cron Jobs is
 
 [Vercel Cron Jobs](https://vercel.com/docs/cron-jobs), on all plans, calls a Vercel Function on a cron schedule. At the cron time, Vercel sends an HTTP `GET` to a path of the production deployment.
 
-You write the cron expression and handler in one file. ViteHub writes the path, the cron entry, and the route.
+You write the cron expression and `run` in one file. ViteHub writes the path, the cron entry, and the route.
 
 ## Set up Vercel Cron Jobs
 
@@ -51,7 +51,7 @@ import { defineSchedule } from 'vite-hub/schedule'
 // Runs every day at 08:00 UTC
 export default defineSchedule({
   cron: '0 8 * * *',
-  async handler({ scheduledAt }) {
+  async run({ scheduledAt }) {
     console.log('Daily report for', scheduledAt.toISOString())
   },
 })
@@ -79,7 +79,7 @@ Without `CRON_SECRET`, the cron route returns `401` for every request, so no sch
 }
 ```
 
-Each path is a route of the app's server function, `.vercel/output/functions/__server.func/`. The route waits for the Nitro plugins, loads the Definition, runs the handler, and returns `204`. The handler runs in the same runtime as a request, so it uses the same modules, Webhooks, Connections, and Database. ViteHub replaces only entries under `/api/vitehub/schedules/vercel/` and keeps your other cron entries.
+Each path is a route of the app's server function, `.vercel/output/functions/__server.func/`. The route waits for the Nitro plugins, loads the Definition, runs `run`, and returns `204`. `run` runs in the same runtime as a request, so it uses the same modules, Webhooks, Connections, and Database. ViteHub replaces only entries under `/api/vitehub/schedules/vercel/` and keeps your other cron entries.
 
 With a Nitro `baseURL`, such as `/portal/`, the cron path starts with it: `/portal/api/vitehub/schedules/vercel/daily-report`. Cron routes are never cached: a `cache`, `swr`, or `isr` route rule does not apply to them.
 
@@ -97,7 +97,7 @@ These rules match the [Vercel cron expression limits](https://vercel.com/docs/cr
 
 ## How to run a Vercel cron job locally
 
-Vercel does not run cron jobs locally. To test the handler, start the dev server:
+Vercel does not run cron jobs locally. To test `run`, start the dev server:
 
 ```bash [Terminal]
 pnpm dev
@@ -110,7 +110,7 @@ pnpm vitehub schedule run daily-report
 pnpm vitehub schedule runs list daily-report --limit 5
 ```
 
-`schedule run` runs Static Schedule Definitions unless they set `manual: false`. It runs the handler in the dev server, records a Schedule Run, and prints its status. `schedule runs list` lists recorded runs. See [Run and inspect Schedules during development](/docs/schedule/hosts#run-and-inspect-schedules-during-development).
+`schedule run` runs Static Schedule Definitions unless they set `manual: false`. It runs `run` in the dev server, records a Schedule Run, and prints its status. `schedule runs list` lists recorded runs. See [Run and inspect Schedules during development](/docs/schedule/hosts#run-and-inspect-schedules-during-development).
 
 To check the Vercel output, build and read the config:
 
@@ -139,7 +139,7 @@ On Hobby, a cron that runs more than once per day fails the deployment.
 
 - A cron job has the same maximum duration as other [Vercel Functions](https://vercel.com/docs/functions/limitations#max-duration).
 - Neither Vercel nor ViteHub retries a failed cron job. The error goes to the function log with `[vitehub:schedule]`, and the next cron time runs it again. See [Failed runs](/docs/schedule/hosts#failed-runs).
-- Delivery is best effort: a call can be missed or arrive twice. Make handlers safe to run again, and catch up on work since the last success.
+- Delivery is best effort: a call can be missed or arrive twice. Make `run` safe to repeat, and catch up on work since the last success.
 - A run longer than the interval can overlap the next one. Vercel suggests a lock, such as a Redis lock.
 - Vercel cron calls create no Schedule Run records. Only manual runs and [Process Runtime](/docs/schedule/configure#configure-the-vite-integration) runs do. See [Storage](/docs/schedule/configure#storage).
 

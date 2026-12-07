@@ -40,7 +40,7 @@ it.each([
       "import { defineSchedule } from '@vite-hub/schedule'",
       "import { resetWorkflowRuntime, setWorkflowRuntimeConfig, setWorkflowRuntimeRegistry } from '@vite-hub/workflow/runtime/state'",
       "import reporter from '../agents/reporter/index'",
-      "export default defineSchedule({ cron: '0 9 * * *', handler: async () => {",
+      "export default defineSchedule({ cron: '0 9 * * *', run: async () => {",
       "  const calls = []",
       "  setWorkflowRuntimeConfig({ driver: 'cloudflare' })",
       "  setWorkflowRuntimeRegistry({ reporter: async () => ({ run: () => { throw new Error('The discovered Workflow must dispatch to the provider') } }) })",

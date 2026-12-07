@@ -103,7 +103,7 @@ export const jobs: PrimitiveRow[] = [
 
         export default defineSchedule({
           cron: "0 3 1 1 *",
-          async handler({ scheduledAt }) {
+          async run({ scheduledAt }) {
             const [error] = await kv.set(\`primitives:schedule:\${scheduledAt.toISOString()}\`, "ran")
             if (error) throw error
           },

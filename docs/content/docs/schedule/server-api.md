@@ -33,7 +33,7 @@ A Static Schedule runs on the cron in its file. When the time comes from your us
 import { defineSchedule } from 'vite-hub/schedule'
 
 export default defineSchedule({
-  async handler({ payload, scheduledAt }) {
+  async run({ payload, scheduledAt }) {
     await sendReminder(payload, scheduledAt)
   },
 })
@@ -54,14 +54,14 @@ export default defineEventHandler(async (event) => {
 })
 ```
 
-`useSchedule(name).start(options)` stores the Schedule and returns it. The handler of `name` runs:
+`useSchedule(name).start(options)` stores the Schedule and returns it. The `run` of `name` runs:
 
 - once, at the first minute at or after `at`, when you pass `at`: a `Date` or an ISO 8601 date-time with `Z` or an offset;
 - on each occurrence of `cron` in `timeZone` (UTC by default), when you pass `cron`, until you cancel it.
 
 `useSchedule()` takes a `ScheduleName` from `.vitehub/schedule.d.ts`, so a typo fails typecheck. A `string` that your code reads at runtime still type-checks.
 
-Pass `at` or `cron`, not both. `payload` is a JSON value that the handler gets as `context.payload`. The run has `scheduleId` set to the id of the started Schedule and `target` set to `name`.
+Pass `at` or `cron`, not both. `payload` is a JSON value that `run` gets as `context.payload`. Add a Standard Schema, such as a Valibot or Zod schema, as `schema` in the Definition to check it: `start()` and `run()` return `SCHEDULE_PAYLOAD_INVALID` when it fails, and `run` gets the schema output. The run record has `scheduleId` set to the id of the started Schedule and `target` set to `name`.
 
 | Method | Returns |
 | --- | --- |
@@ -70,7 +70,7 @@ Pass `at` or `cron`, not both. `payload` is a JSON value that the handler gets a
 | `list({ cursor, limit })` | `Result<Page<StartedSchedule>>`, oldest first. `limit` is 1 to 100, 20 by default. Pass the `cursor` of a page to read the next one. |
 | `cancel(id)` | `Result<StartedSchedule>`, the Schedule that it removed. A run that already started finishes. |
 
-Each method returns `[error, data]` and does not throw. A one-time Schedule leaves the store after its run, also when the handler fails. Its run stays in the run history: `vitehub schedule runs list <id>` lists it.
+Each method returns `[error, data]` and does not throw. A one-time Schedule leaves the store after its run, also when `run` fails. Its run stays in the run history: `vitehub schedule runs list <id>` lists it.
 
 ### How started Schedules run
 
@@ -79,7 +79,7 @@ When a Definition has no `cron`, the build adds one more Schedule, `vitehub/star
 - With KV, the store uses one key for each Schedule under `vitehub:schedule/started-schedules/`, or under the `runtime.prefix` that you set. Use persistent KV to keep these keys across restarts and deploys.
 - With the Process Runtime and persistent KV, the first wake after a restart runs the cron minutes that no process checked, within `catchUpMs` (one hour by default). A one-time Schedule whose `at` passed while the process was down runs at the first wake.
 - On Cloudflare, each wake checks its own minute only, because the run history is in memory there. A Cron Trigger that does not fire skips that minute for cron Schedules.
-- Each occurrence has the run id `srun_started_<id>_<time>`. The same Process Runtime does not run an occurrence twice. On Cloudflare, KV is eventually consistent, so a one-time Schedule can run twice when two wakes see it. Use `context.runId` as an idempotency key for side effects that must happen once.
+- Each occurrence has the run id `srun_started_<id>_<time>`. The same Process Runtime does not run an occurrence twice. On Cloudflare, KV is eventually consistent, so a one-time Schedule can run twice when two wakes see it. Use `context.id` as an idempotency key for side effects that must happen once.
 - The `vitehub/started-schedules` wake records no run of its own. It has a `cron`, so `vitehub schedule run vitehub/started-schedules` and the Console run action check for due Schedules now.
 - On Cloudflare, each wake lists the KV keys of started Schedules once a minute. That is about 43,200 list operations a month, more than the 1,000 a day of the Workers Free plan.
 
@@ -89,7 +89,7 @@ Only the Process Runtime on Node and Nitro builds on Cloudflare are tested. Verc
 
 #### `SCHEDULE_NOT_STARTABLE`
 
-No Schedule Definition without `cron` has that name. A Definition with its own `cron` runs only on that cron. Add `server/schedules/<name>.ts` with `defineSchedule({ handler })` and no `cron`.
+No Schedule Definition without `cron` has that name. A Definition with its own `cron` runs only on that cron. Add `server/schedules/<name>.ts` with `defineSchedule({ run })` and no `cron`.
 
 #### `SCHEDULE_INVALID_OPTIONS`
 
@@ -132,15 +132,15 @@ export default defineEventHandler(async () => {
 
 ViteHub writes the discovered names to `.vitehub/schedule.d.ts`. `useSchedule()` takes a `ScheduleName`, so a typo such as `useSchedule('daily-reprot')` fails typecheck. A name that your code reads at runtime as a `string` still type-checks.
 
-Pass `scheduledAt` to run the Definition as if its cron fired at that time: `useSchedule('daily-report').run({ scheduledAt: '2026-01-31T23:59:00Z' })`. It takes a `Date` or an ISO 8601 date-time with `Z` or an offset. The handler gets it as `scheduledAt`, and the run records it. It defaults to now.
+Pass `scheduledAt` to run the Definition as if its cron fired at that time: `useSchedule('daily-report').run({ scheduledAt: '2026-01-31T23:59:00Z' })`. It takes a `Date` or an ISO 8601 date-time with `Z` or an offset. `run` gets it as `scheduledAt`, and the run records it. It defaults to now.
 
-`run()` returns `[error, run]` and does not throw. When the handler fails, `run` has `status: 'failed'`, and `error` is `undefined`. `error` is:
+`run()` returns `[error, run]` and does not throw. When `run` fails, `run` has `status: 'failed'`, and `error` is `undefined`. `error` is:
 
 - `SCHEDULE_DEFINITION_NOT_FOUND` for an unknown name.
 - `SCHEDULE_MANUAL_RUN_DISABLED` when the Definition sets `manual: false`.
 - `SCHEDULE_RUNTIME_INSTALL_FAILED` when the first Process Runtime install failed.
 - `SCHEDULE_INVALID_SCHEDULED_AT` when `scheduledAt` is not a valid date-time.
-- `SCHEDULE_RUN_STORE_FAILED` when the store of Schedule Runs fails. `error.cause` has the store error. Before retrying, confirm that the handler did not already run or that it is safe to repeat.
+- `SCHEDULE_RUN_STORE_FAILED` when the store of Schedule Runs fails. `error.cause` has the store error. Before retrying, confirm that `run` did not already finish or that it is safe to repeat.
 
 ## Run Static Schedules in a custom Node process
 
@@ -169,7 +169,7 @@ process.once('SIGTERM', () => void controller.close())
 | --- | --- | --- | --- |
 | `registry` | `ScheduleDefinitionRegistry` | Required | Static Schedule Definitions that this process runs. |
 | `scheduleRunStore` | `ScheduleRunStore` | Required | Stores Schedule Runs. Catch-up after a restart reads the newest cron-triggered run of each Schedule from it. |
-| `onError` | `(error: unknown) => void` | None | Receives handler, store, and `waitUntil` failures. |
+| `onError` | `(error: unknown) => void` | None | Receives `run`, store, and `waitUntil` failures. |
 | `intervalMs` | `number` | `60_000` | Milliseconds between two checks, from 1 to 60000. |
 | `concurrency` | `number` | `1` | Maximum number of runs at the same time. |
 | `catchUpMs` | `number` | One hour | How far back the runtime runs minutes that no process checked. `0` disables catch-up. |
@@ -181,7 +181,7 @@ Call `controller.close()` on shutdown. It waits for active runs and their `waitU
 
 ## See Schedule runs in logs
 
-With the evlog Nitro module, added through `vitehub({ observability })` or by hand, each Schedule handler run inside Nitro gets its own evlog event. Standalone provider output runs outside Nitro and does not send these events. Standalone is the default for Deno cron wakes and can also be selected on Cloudflare, Vercel, and Netlify.
+With the evlog Nitro module, added through `vitehub({ observability })` or by hand, each Schedule run inside Nitro gets its own evlog event. Standalone provider output runs outside Nitro and does not send these events. Standalone is the default for Deno cron wakes and can also be selected on Cloudflare, Vercel, and Netlify.
 
 A run has no request, so it has no request fields:
 
@@ -195,10 +195,10 @@ A run has no request, so it has no request fields:
 | `id` | The id of a started Schedule. |
 | `runId`, `attempt` | The run and its attempt number, when the runtime records runs. |
 | `source` | `static` for a cron run, `started` for a started Schedule, `manual` for `run()`. |
-| `scheduledAt`, `ms` | The time of the occurrence, and how long the handler ran. |
+| `scheduledAt`, `ms` | The time of the occurrence, and how long `run` ran. |
 | `outcome` | `success`, or `failure` with level `error` and the error in the event's `error` field. |
 
-A Schedule with the cron `* * * * *` makes 1,440 `info` events a day. To keep fewer, sample them with evlog's `sampling: { rates: { info: 10 } }`. evlog keeps every `error`. The tick that runs started Schedules each minute gets no event. A failure of the runtime itself, such as a lost lease store, is an event with `schedule: { op: "runtime" }`, or `{ op: "started", name, id }` for a started Schedule that could not run. A started Schedule that fails at each tick logs once, until the cause changes. When the handler finishes but the run store fails, the run event says `success` and a second event says `{ op: "record-run" }`. Without evlog, Schedule logs failures to the server console as before, and successful runs only in the run history.
+A Schedule with the cron `* * * * *` makes 1,440 `info` events a day. To keep fewer, sample them with evlog's `sampling: { rates: { info: 10 } }`. evlog keeps every `error`. The tick that runs started Schedules each minute gets no event. A failure of the runtime itself, such as a lost lease store, is an event with `schedule: { op: "runtime" }`, or `{ op: "started", name, id }` for a started Schedule that could not run. A started Schedule that fails at each tick logs once, until the cause changes. When `run` finishes but the run store fails, the run event says `success` and a second event says `{ op: "record-run" }`. Without evlog, Schedule logs failures to the server console as before, and successful runs only in the run history.
 
 ## Read Schedule Runs
 

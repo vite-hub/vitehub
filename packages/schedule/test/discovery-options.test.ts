@@ -32,7 +32,7 @@ describe("Schedule JSX discovery", () => {
     "<T extends Email>(value: T): Email => value",
     "<const T extends Email>(value: T) => value",
   ])("reads metadata after a server TSX generic arrow: %s", async (arrow) => {
-    const { discover } = await fixture(`const first = ${arrow};\nexport default defineSchedule({ cron: '0 9 * * *', handler() {}, manual: true });\nconst text = "</T></const>";`, true, ".tsx")
+    const { discover } = await fixture(`const first = ${arrow};\nexport default defineSchedule({ cron: '0 9 * * *', run() {}, manual: true });\nconst text = "</T></const>";`, true, ".tsx")
     expect(discover()).toMatchObject([{ name: "daily", manual: true }])
   })
 
@@ -59,7 +59,7 @@ describe("Schedule JSX discovery", () => {
     "<Email></Email>*/a/*value*/b/",
     "<Email></Email>*/a/*value + 1 /* after */",
   ])("reads literal metadata from a server .tsx definition: %s", async (jsx) => {
-    const { discover } = await fixture(`export default defineSchedule({ cron: '0 9 * * *', handler: () => ${jsx}, manual: true })`, true, ".tsx")
+    const { discover } = await fixture(`export default defineSchedule({ cron: '0 9 * * *', run: () => ${jsx}, manual: true })`, true, ".tsx")
     expect(discover()).toMatchObject([{ name: "daily", manual: true }])
   })
 })
@@ -73,17 +73,17 @@ describe.each([false, true])("Schedule option discovery, server=%s", (server) =>
     "count!++ / total",
     "count!-- / total",
   ])("reads metadata after an update expression: %s", async (value) => {
-    const { discover } = await fixture(`export default defineSchedule({ cron: '0 9 * * *', handler: () => ${value}, manual: true })`, server)
+    const { discover } = await fixture(`export default defineSchedule({ cron: '0 9 * * *', run: () => ${value}, manual: true })`, server)
     expect(discover()).toMatchObject([{ name: "daily", manual: true }])
   })
 
   it.each(['const text = "</Email>";', "/* </Email> */", "/* </Email> */ /* after */", "/* </Email> */ /* after; */", '/* </Email> */ /* after" */', "/* </Email> */ / /;", "/* </Email> */\nconst pattern = /Email/;"])("reads metadata after a TypeScript assertion with a later closing tag: %s", async (after) => {
-    const { discover } = await fixture(`const first = <Email>value;\nexport default defineSchedule({ cron: '0 9 * * *', handler() {}, manual: true });\n${after}`, server)
+    const { discover } = await fixture(`const first = <Email>value;\nexport default defineSchedule({ cron: '0 9 * * *', run() {}, manual: true });\n${after}`, server)
     expect(discover()).toMatchObject([{ name: "daily", manual: true }])
   })
 
   it.each(["function task<T>() {}", "class Task<T> {}"])("reads metadata after a generic declaration: %s", async (declaration) => {
-    const { discover } = await fixture(`${declaration}\n/['"]/u.test(value);\nexport default defineSchedule({ cron: '0 9 * * *', handler() {}, manual: true });`, server)
+    const { discover } = await fixture(`${declaration}\n/['"]/u.test(value);\nexport default defineSchedule({ cron: '0 9 * * *', run() {}, manual: true });`, server)
     expect(discover()).toMatchObject([{ name: "daily", manual: true }])
   })
 
@@ -94,25 +94,25 @@ describe.each([false, true])("Schedule option discovery, server=%s", (server) =>
     const { file, discover } = await fixture(source, server)
     expect(discover).toThrow(expect.objectContaining({ code: "SCHEDULE_C0007" }))
     expect(discover).toThrow(`${file}:1:`)
-    expect(discover).toThrow("export default defineSchedule({ cron: \"...\", handler })")
+    expect(discover).toThrow("export default defineSchedule({ cron: \"...\", run })")
   })
 
   it.each(["é", "𐐀", "a\u0301", "manualé", "manual\u200C", "manual\u200D"])("accepts an unrelated Unicode option key: %s", async (name) => {
-    const { discover } = await fixture(`export default defineSchedule({ ${name}: true, cron: '0 9 * * *', handler() {} })`, server)
+    const { discover } = await fixture(`export default defineSchedule({ ${name}: true, cron: '0 9 * * *', run() {} })`, server)
     expect(discover()).toMatchObject([{ name: "daily", manual: true }])
   })
 
   it.each(["0x2a", "1e2", "1_000", ".5", "1.5", "1e+2", "1e-2", "1.", "1_000.5_2", "0b1010", "0o52", "42n"])("accepts an unrelated numeric option key: %s", async (name) => {
-    const { discover } = await fixture(`export default defineSchedule({ cron: '0 9 * * *', handler() {}, ${name}: true, manual: true })`, server)
+    const { discover } = await fixture(`export default defineSchedule({ cron: '0 9 * * *', run() {}, ${name}: true, manual: true })`, server)
     expect(discover()).toMatchObject([{ name: "daily", manual: true }])
   })
 
   it.each([
-    "const allowed = true;\nexport default defineSchedule({ cron: '0 9 * * *', handler() {}, manual: allowed })",
-    "const options = { manual: true };\nexport default defineSchedule({ ...options, cron: '0 9 * * *', handler() {} })",
-    "const key = 'manual';\nexport default defineSchedule({ [key]: true, cron: '0 9 * * *', handler() {} })",
-    "const manual = true;\nexport default defineSchedule({ manual, cron: '0 9 * * *', handler() {} })",
-    "export default defineSchedule({ get manual() { return true }, cron: '0 9 * * *', handler() {} })",
+    "const allowed = true;\nexport default defineSchedule({ cron: '0 9 * * *', run() {}, manual: allowed })",
+    "const options = { manual: true };\nexport default defineSchedule({ ...options, cron: '0 9 * * *', run() {} })",
+    "const key = 'manual';\nexport default defineSchedule({ [key]: true, cron: '0 9 * * *', run() {} })",
+    "const manual = true;\nexport default defineSchedule({ manual, cron: '0 9 * * *', run() {} })",
+    "export default defineSchedule({ get manual() { return true }, cron: '0 9 * * *', run() {} })",
   ])("rejects unsupported options instead of silently omitting manual runs", async (source) => {
     const { file, discover } = await fixture(source, server)
     expect(discover).toThrow(file)
@@ -124,13 +124,13 @@ describe.each([false, true])("Schedule option discovery, server=%s", (server) =>
     '"manual"() { return true }',
     "get /* option */ 'manual'() { return true }",
   ])("rejects quoted metadata getters and methods: %s", async (property) => {
-    const { file, discover } = await fixture(`export default defineSchedule({ cron: '0 9 * * *', handler() {}, ${property} })`, server)
+    const { file, discover } = await fixture(`export default defineSchedule({ cron: '0 9 * * *', run() {}, ${property} })`, server)
     expect(discover).toThrow(file)
     expect(discover).toThrow(/literal true or false/)
   })
 
   it("identifies an indirect default export at the definition call", async () => {
-    const { file, discover } = await fixture("\nconst daily = defineSchedule({ cron: '0 9 * * *', handler() {} }); export default daily", server)
+    const { file, discover } = await fixture("\nconst daily = defineSchedule({ cron: '0 9 * * *', run() {} }); export default daily", server)
     expect(discover).toThrow(`${file}:2:`)
     expect(discover).toThrow(/direct default export/)
   })
@@ -138,7 +138,7 @@ describe.each([false, true])("Schedule option discovery, server=%s", (server) =>
   it.each([true, false])("preserves literal manual %s with a nested spread in the handler", async (manual) => {
     const { discover } = await fixture(`export default defineSchedule({
       cron: '0 9 * * *',
-      handler() { const nested = { ...{ manual: !${manual} } }; return nested },
+      run() { const nested = { ...{ manual: !${manual} } }; return nested },
       'manual': ${manual} /* explicit build option */,
     })`, server)
     expect(discover()).toMatchObject([{ name: "daily", manual }])

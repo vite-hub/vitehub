@@ -94,7 +94,7 @@ describe("vitehub/definition-location", () => {
   it("reports Definitions outside the discovered locations", async () => {
     expect(await projectCodes(definitionLocation, {
       "server/queues/welcome-email.ts": queue,
-      "server/utils/report.ts": 'import { defineSchedule } from "vite-hub/schedule"\nexport default defineSchedule({ cron: "0 8 * * *", handler: async () => {} })\n',
+      "server/utils/report.ts": 'import { defineSchedule } from "vite-hub/schedule"\nexport default defineSchedule({ cron: "0 8 * * *", run: async () => {} })\n',
       "server/utils/digest.ts": queue,
       "server/lib/triage.agent.ts": 'import { defineAgent } from "vite-hub/agent"\nexport default defineAgent({})\n',
     })).toEqual(["VHUB0015", "VHUB0015", "VHUB0015"])
@@ -103,7 +103,7 @@ describe("vitehub/definition-location", () => {
   it("accepts discovered Definitions and shared base Agents", async () => {
     expect(await projectCodes(definitionLocation, {
       "server/queues/welcome-email.ts": queue,
-      "server/schedules/report.ts": 'import { defineSchedule } from "vite-hub/schedule"\nexport default defineSchedule({ cron: "0 8 * * *", handler: async () => {} })\n',
+      "server/schedules/report.ts": 'import { defineSchedule } from "vite-hub/schedule"\nexport default defineSchedule({ cron: "0 8 * * *", run: async () => {} })\n',
       "server/agents/support.ts": 'import { defineAgent } from "vite-hub/agent"\nexport default defineAgent({})\n',
       "server/utils/base-agent.ts": 'import { defineAgent } from "vite-hub/agent"\nexport default defineAgent({})\n',
       "server/utils/email-queue.ts": queue,
@@ -238,25 +238,25 @@ describe("vitehub/workflow-step-files", () => {
 describe("vitehub/valid-schedule-cron", () => {
   it("reports out-of-range values, bad steps, and backwards ranges", async () => {
     expect(await codes(validScheduleCron, {
-      "server/schedules/a.ts": 'import { defineSchedule } from "vite-hub/schedule"\nexport default defineSchedule({ cron: "60 8 * * *", handler: async () => {} })\n',
-      "server/schedules/d.ts": 'import { defineSchedule } from "vite-hub/schedule"\nexport default defineSchedule({ cron: "*/0 5-2 * 13 *", handler: async () => {} })\n',
+      "server/schedules/a.ts": 'import { defineSchedule } from "vite-hub/schedule"\nexport default defineSchedule({ cron: "60 8 * * *", run: async () => {} })\n',
+      "server/schedules/d.ts": 'import { defineSchedule } from "vite-hub/schedule"\nexport default defineSchedule({ cron: "*/0 5-2 * 13 *", run: async () => {} })\n',
     })).toEqual(["VHUB0021", "VHUB0021"])
   })
 
   it("accepts portable cron expressions", async () => {
     expect(await codes(validScheduleCron, {
-      "server/schedules/a.ts": 'import { defineSchedule } from "vite-hub/schedule"\nexport default defineSchedule({ cron: "*/15 0-23 * 1,6 *", handler: async () => {} })\n',
-      "server/schedules/b.ts": 'import { defineSchedule } from "vite-hub/schedule"\nexport default defineSchedule({ cron: "0 8 * * 1-5", handler: async () => {} })\n',
-      "server/schedules/c.ts": 'import { defineSchedule } from "vite-hub/schedule"\nexport default defineSchedule({ cron: "0 8 * * MON", handler: async () => {} })\n',
-      "server/schedules/e.ts": 'import { defineSchedule } from "vite-hub/schedule"\nexport default defineSchedule({ cron: "0 0 1 * 1", handler: async () => {} })\n',
+      "server/schedules/a.ts": 'import { defineSchedule } from "vite-hub/schedule"\nexport default defineSchedule({ cron: "*/15 0-23 * 1,6 *", run: async () => {} })\n',
+      "server/schedules/b.ts": 'import { defineSchedule } from "vite-hub/schedule"\nexport default defineSchedule({ cron: "0 8 * * 1-5", run: async () => {} })\n',
+      "server/schedules/c.ts": 'import { defineSchedule } from "vite-hub/schedule"\nexport default defineSchedule({ cron: "0 8 * * MON", run: async () => {} })\n',
+      "server/schedules/e.ts": 'import { defineSchedule } from "vite-hub/schedule"\nexport default defineSchedule({ cron: "0 0 1 * 1", run: async () => {} })\n',
     })).toEqual([])
   })
 })
 
 describe("vitehub/manual-schedule-run", () => {
   const schedules = {
-    "server/schedules/report.ts": 'import { defineSchedule } from "vite-hub/schedule"\nexport default defineSchedule({ cron: "0 8 * * *", handler: async () => {} })\n',
-    "server/schedules/backfill.ts": 'import { defineSchedule } from "vite-hub/schedule"\nexport default defineSchedule({ cron: "0 8 * * *", manual: false, handler: async () => {} })\n',
+    "server/schedules/report.ts": 'import { defineSchedule } from "vite-hub/schedule"\nexport default defineSchedule({ cron: "0 8 * * *", run: async () => {} })\n',
+    "server/schedules/backfill.ts": 'import { defineSchedule } from "vite-hub/schedule"\nexport default defineSchedule({ cron: "0 8 * * *", manual: false, run: async () => {} })\n',
   }
 
   it("reports a manual run of a Schedule with manual: false", async () => {
@@ -320,7 +320,7 @@ describe("second review regressions", () => {
 
   it("reads static template literals as names", async () => {
     expect(await codes(validScheduleCron, {
-      "server/schedules/a.ts": 'import { defineSchedule } from "vite-hub/schedule"\nexport default defineSchedule({ cron: `90 * * * *`, handler: async () => {} })\n',
+      "server/schedules/a.ts": 'import { defineSchedule } from "vite-hub/schedule"\nexport default defineSchedule({ cron: `90 * * * *`, run: async () => {} })\n',
     })).toEqual(["VHUB0021"])
   })
 
