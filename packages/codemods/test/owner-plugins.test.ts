@@ -126,7 +126,7 @@ describe("owner-plugins", () => {
 
   it.each([
     ["hubQueue", "queue", "", `nitro: { preset: process.env.NITRO_PRESET }, `, "cannot preserve the Nitro preset"],
-    ["hubQueue", "queue", `{ driver: "vercel" }`, `nitro: { preset: "netlify" }, `, "does not support Queue on Netlify"],
+    ["hubQueue", "queue", `{ driver: "vercel" }`, `nitro: { preset: "netlify" }, `, "supports only the netlify Queue driver on Netlify"],
     ["hubRateLimit", "rate-limit", `{ namespace: "existing" }`, `nitro: { preset: "cloudflare-module" }, `, "sets the Rate Limit namespace"],
     ["hubForms", "forms", "", "", "can require Database"],
   ])("leaves %s intact when the migration could change behavior", async (name, pkg, args, settings, reason) => {

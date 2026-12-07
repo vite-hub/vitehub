@@ -24,6 +24,7 @@ import {
   issueHostedCommentsCode,
   redeemHostedCommentsCode,
 } from "./hosted-comments-session.ts"
+import { memberReaches } from "./member-apps.ts"
 import { consoleProjects } from "./projects.ts"
 import { consoleSiteGrants, createConsoleSiteStore, siteMember, sitePassCookie, sitePassSetCookie } from "./site-access.ts"
 
@@ -420,7 +421,7 @@ function hostedNoticeSessions(db: ConsoleDatabase, projectId: string) {
   const accessUser = sql`case when ${session.grantId} is null then ${session.userId} else ${grant.createdBy} end`
   const membership = db.select({ id: member.id }).from(member)
     .innerJoin(user, eq(user.id, member.userId))
-    .where(and(eq(member.organizationId, consoleProjects.teamId), eq(member.userId, accessUser)))
+    .where(and(eq(member.organizationId, consoleProjects.teamId), eq(member.userId, accessUser), memberReaches(consoleProjects.id)))
   return db.select({
     id: session.id,
     expiresAt: session.expiresAt,

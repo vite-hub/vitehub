@@ -64,7 +64,7 @@ describe("seo.sitemap in a built Nitro 3 app", () => {
       expect(await robots.text()).toBe("User-agent: *\nAllow: /\n\nSitemap: https://shop.example.com/sitemap.xml\n")
     }
     finally {
-      server.close()
+      await server.close()
     }
   }, 180_000)
 })
@@ -109,7 +109,7 @@ describe("seo.sitemap in a built Nuxt app", () => {
         expect(await (await server.fetch("/robots.txt")).text()).toBe(`User-agent: *\nDisallow: /api/\n\nSitemap: ${origin}/sitemap.xml\n`)
       }
       finally {
-        server.close()
+        await server.close()
       }
     }
     finally {
@@ -160,7 +160,7 @@ describe("seo.sitemap with redirects.trailingSlash in a built Nuxt app", () => {
         expect(answers).toEqual(urls.map(url => [url, 200]))
       }
       finally {
-        server.close()
+        await server.close()
       }
     }
     finally {

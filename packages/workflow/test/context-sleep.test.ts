@@ -2,45 +2,35 @@ import { setTimeout as delay } from "node:timers/promises"
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import type { WorkflowDefinition, WorkflowExecutionContext, WorkflowProviderStep } from "../src/types.ts"
+import type { CloudflareWorkflowStep } from "../src/runtime/cloudflare-runner.ts"
 import { defineWorkflow } from "../src/definition.ts"
-import { getWorkflowRun, startWorkflow } from "../src/runtime/client.ts"
+import { useWorkflow } from "../src/runtime/client.ts"
 import { runCloudflareWorkflow } from "../src/runtime/cloudflare-runner.ts"
-import { getWorkflowDevRecorder, setWorkflowDevRecorder } from "../src/runtime/dev-recorder.ts"
-import { enableWorkflowDevRuns } from "../src/runtime/dev-runs.ts"
 import { resetOpenWorkflowRuntime } from "../src/runtime/openworkflow.ts"
 import { createOpenWorkflowWorker } from "../src/runtime/openworkflow-worker.ts"
 import { resetWorkflowRuntime, setWorkflowRuntimeConfig, setWorkflowRuntimeRegistry } from "../src/runtime/state.ts"
 import { unwrap } from "./unwrap.ts"
 
-const rootStepSleep = { code: "WORKFLOW_ROOT_STEP_SLEEP", message: expect.stringContaining("folder Workflow") }
 const calls: string[] = []
 
-const napInRootStep = defineWorkflow<undefined>({ handler: async ({ payload: _payload, ...context }) => {
-  calls.push("before")
-  await context.sleep("1 second")
-  calls.push("after")
-  return "rested"
-} })
-
-function folderWorkflow<TPayload>(handler: (context: WorkflowExecutionContext<TPayload>) => Promise<string>): WorkflowDefinition<TPayload, string> {
-  return { rootStep: false, handler }
-}
-
-const napInFolder = folderWorkflow<undefined>(async (context) => {
-  calls.push("before")
-  await context.sleep("1 second")
-  calls.push("after")
-  return "rested"
+const nap = defineWorkflow({
+  run: async (_event, step) => {
+    calls.push("before")
+    await step.sleep("nap", "1 second")
+    calls.push("after")
+    return "rested"
+  },
 })
 
-const napTwiceInFolder = folderWorkflow<{ until: string }>(async (context) => {
-  calls.push("before")
-  await context.sleep(1_000)
-  calls.push("middle")
-  await context.sleep(new Date(context.payload.until))
-  calls.push("after")
-  return "rested"
+const napTwice = defineWorkflow<{ until: string }>({
+  run: async (event, step) => {
+    calls.push("before")
+    await step.sleep("first", 1_000)
+    calls.push("middle")
+    await step.sleepUntil("second", new Date(event.payload.until))
+    calls.push("after")
+    return "rested"
+  },
 })
 
 beforeEach(() => {
@@ -48,151 +38,87 @@ beforeEach(() => {
   calls.length = 0
 })
 
-describe("context.sleep() arguments", () => {
-  it("rejects a duration that no provider reads the same way", async () => {
-    const sleep = vi.fn(async () => {})
-    const run = (value: unknown) => runCloudflareWorkflow({
+describe("Cloudflare", () => {
+  function runOnCloudflare(definition: ReturnType<typeof defineWorkflow>, step: CloudflareWorkflowStep, payload?: unknown) {
+    return runCloudflareWorkflow({
       config: { driver: "cloudflare" },
       env: {},
-      event: { instanceId: "run-1" },
+      event: { instanceId: "run-1", payload },
       name: "nap",
-      registry: { nap: async () => ({ default: folderWorkflow(async (context) => { await context.sleep(value as never); return "rested" }) }) },
-      step: { do: async (_name, _options, run) => await run(), sleep },
+      registry: { nap: async () => ({ default: definition }) },
+      step,
     })
+  }
 
-    for (const value of ["5s", "1 fortnight", "-1 day", "", -1, Number.NaN, Number.POSITIVE_INFINITY, new Date(Number.NaN)]) {
-      await expect(run(value), String(value)).rejects.toMatchObject({ code: "WORKFLOW_SLEEP_DURATION_INVALID" })
+  it("rejects a duration that no provider reads the same way", async () => {
+    const sleep = vi.fn(async () => {})
+    for (const value of ["1 fortnight", "-1 day", "", -1, Number.NaN, Number.POSITIVE_INFINITY, new Date(Number.NaN)]) {
+      const definition = defineWorkflow({ run: async (_event, step) => await step.sleep("nap", value as never) })
+      await expect(runOnCloudflare(definition, { do: async (_name, _options, run) => await run(), sleep }), String(value)).rejects.toMatchObject({ code: "WORKFLOW_SLEEP_DURATION_INVALID" })
     }
     expect(sleep).not.toHaveBeenCalled()
   })
-})
 
-describe("Cloudflare", () => {
-  it("fails a root step that sleeps, and does not call the provider sleep", async () => {
-    const sleep = vi.fn(async () => {})
-    const step: WorkflowProviderStep = { do: vi.fn(async (_name, _options, run) => await run()), sleep }
-
-    await expect(runCloudflareWorkflow({
-      config: { driver: "cloudflare" },
-      env: {},
-      event: { instanceId: "run-1" },
-      name: "nap",
-      registry: { nap: async () => ({ default: napInRootStep }) },
-      step,
-    })).rejects.toMatchObject(rootStepSleep)
-
-    expect(sleep).not.toHaveBeenCalled()
-    expect(calls).toEqual(["before"])
+  it("rejects a sleepUntil() argument that is not a valid Date", async () => {
+    const sleepUntil = vi.fn(async () => {})
+    for (const value of ["2030-01-01", 1_893_456_000_000, new Date(Number.NaN)]) {
+      const definition = defineWorkflow({ run: async (_event, step) => await step.sleepUntil("nap", value as never) })
+      await expect(runOnCloudflare(definition, { do: async (_name, _options, run) => await run(), sleep: async () => {}, sleepUntil }), String(value)).rejects.toMatchObject({ code: "WORKFLOW_SLEEP_DURATION_INVALID" })
+    }
+    expect(sleepUntil).not.toHaveBeenCalled()
   })
 
-  it("fails again on replay without running the handler", async () => {
-    let recorded: unknown
-    const record: WorkflowProviderStep = { do: async (_name, _options, run) => recorded = await run(), sleep: async () => {} }
-    const run = (step: WorkflowProviderStep) => runCloudflareWorkflow({
-      config: { driver: "cloudflare" },
-      env: {},
-      event: { instanceId: "run-1" },
-      name: "nap",
-      registry: { nap: async () => ({ default: napInRootStep }) },
-      step,
-    })
-    await expect(run(record)).rejects.toMatchObject(rootStepSleep)
-
-    const replay: WorkflowProviderStep = { do: async <T>() => structuredClone(recorded) as T, sleep: async () => {} }
-    await expect(run(replay)).rejects.toMatchObject(rootStepSleep)
-    expect(calls).toEqual(["before"])
-  })
-
-  it("names each sleep by call order, and uses sleepUntil for a date", async () => {
+  it("passes each sleep to Cloudflare by name, with milliseconds, and uses sleepUntil for a date", async () => {
     const providerCalls: unknown[][] = []
     const until = "2030-01-01T00:00:00.000Z"
 
-    await expect(runCloudflareWorkflow({
-      config: { driver: "cloudflare" },
-      env: {},
-      event: { instanceId: "run-1", payload: { until } },
-      name: "nap",
-      registry: { nap: async () => ({ default: napTwiceInFolder }) },
-      step: {
-        do: async (_name, _options, run) => await run(),
-        sleep: async (...args) => { providerCalls.push(["sleep", ...args]) },
-        sleepUntil: async (...args) => { providerCalls.push(["sleepUntil", ...args]) },
-      },
-    })).resolves.toBe("rested")
+    await expect(runOnCloudflare(napTwice, {
+      do: async (_name, _options, run) => await run(),
+      sleep: async (...args) => { providerCalls.push(["sleep", ...args]) },
+      sleepUntil: async (...args) => { providerCalls.push(["sleepUntil", ...args]) },
+    }, { until })).resolves.toBe("rested")
 
-    expect(providerCalls).toEqual([["sleep", "sleep-1", 1_000], ["sleepUntil", "sleep-2", new Date(until)]])
+    expect(providerCalls).toEqual([["sleep", "first", 1_000], ["sleepUntil", "second", new Date(until)]])
     expect(calls).toEqual(["before", "middle", "after"])
   })
 
   it("passes a duration string to Cloudflare as milliseconds", async () => {
     const sleep = vi.fn(async () => {})
 
-    await runCloudflareWorkflow({
-      config: { driver: "cloudflare" },
-      env: {},
-      event: { instanceId: "run-1" },
-      name: "nap",
-      registry: { nap: async () => ({ default: napInFolder }) },
-      step: { do: async (_name, _options, run) => await run(), sleep },
-    })
+    await runOnCloudflare(nap, { do: async (_name, _options, run) => await run(), sleep })
 
-    expect(sleep).toHaveBeenCalledWith("sleep-1", 1_000)
+    expect(sleep).toHaveBeenCalledWith("nap", 1_000)
     expect(calls).toEqual(["before", "after"])
+  })
+
+  it("reads the short unit form of a duration", async () => {
+    const sleep = vi.fn(async () => {})
+
+    await runOnCloudflare(defineWorkflow({ run: async (_event, step) => await step.sleep("nap", "5s") }), { do: async (_name, _options, run) => await run(), sleep })
+
+    expect(sleep).toHaveBeenCalledWith("nap", 5_000)
   })
 })
 
-describe("inline runs (vite dev and Vercel handlers)", () => {
+describe("inline runs", () => {
   afterEach(() => {
-    setWorkflowDevRecorder(undefined)
-  })
-
-  it("fails a root step that sleeps with the same code", async () => {
-    setWorkflowRuntimeConfig({ driver: "vercel" })
-    setWorkflowRuntimeRegistry({ nap: async () => ({ default: napInRootStep }) })
-
-    const started = await unwrap(startWorkflow("nap"))
-
-    await vi.waitFor(async () => {
-      await expect(unwrap(getWorkflowRun("nap", started.id))).resolves.toMatchObject({ status: "failed", error: rootStepSleep })
-    })
-    expect(calls).toEqual(["before"])
-  })
-
-  it("waits with a timer in a folder Workflow, and records the sleep as a dev step", async () => {
-    enableWorkflowDevRuns()
-    setWorkflowRuntimeConfig({ driver: "vercel" })
-    setWorkflowRuntimeRegistry({ nap: async () => ({ default: napTwiceInFolder }) })
-
-    const startedAt = Date.now()
-    const started = await unwrap(startWorkflow("nap", { until: new Date(startedAt + 1_200).toISOString() }))
-
-    await delay(500)
-    await expect(unwrap(getWorkflowRun("nap", started.id))).resolves.toMatchObject({ status: "running" })
-    expect(calls).toEqual(["before"])
-
-    await vi.waitFor(async () => {
-      await expect(unwrap(getWorkflowRun("nap", started.id))).resolves.toMatchObject({ status: "completed", result: "rested" })
-    }, { timeout: 3_000 })
-    expect(Date.now() - startedAt).toBeGreaterThanOrEqual(1_150)
-    expect(calls).toEqual(["before", "middle", "after"])
-    expect(getWorkflowDevRecorder()!.list()[0]!.steps.map(step => [step.name, step.status])).toEqual([["sleep-1", "completed"], ["sleep-2", "completed"]])
+    vi.useRealTimers()
   })
 
   it("splits a wait longer than the largest timer, so it does not end at once", async () => {
     vi.useFakeTimers()
-    try {
-      setWorkflowRuntimeConfig({ driver: "vercel" })
-      setWorkflowRuntimeRegistry({ nap: async () => ({ default: folderWorkflow<undefined>(async (context) => { await context.sleep("30 days"); return "rested" }) }) })
-      const started = await unwrap(startWorkflow("nap"))
+    setWorkflowRuntimeConfig({ driver: "vercel" })
+    setWorkflowRuntimeRegistry({ nap: async () => ({ default: defineWorkflow({ run: async (_event, step) => {
+      await step.sleep("nap", "30 days")
+      return "rested"
+    } }) }) })
+    const workflow = useWorkflow("nap")
+    const started = await unwrap(workflow.start())
 
-      await vi.advanceTimersByTimeAsync(29 * 24 * 60 * 60 * 1_000)
-      await expect(unwrap(getWorkflowRun("nap", started.id))).resolves.toMatchObject({ status: "running" })
-      await vi.advanceTimersByTimeAsync(24 * 60 * 60 * 1_000)
-      await expect(unwrap(getWorkflowRun("nap", started.id))).resolves.toMatchObject({ status: "completed", result: "rested" })
-    }
-    finally {
-      vi.useRealTimers()
-    }
+    await vi.advanceTimersByTimeAsync(29 * 24 * 60 * 60 * 1_000)
+    await expect(unwrap(workflow.get(started.id))).resolves.toMatchObject({ status: "waiting" })
+    await vi.advanceTimersByTimeAsync(24 * 60 * 60 * 1_000)
+    await expect(unwrap(workflow.get(started.id))).resolves.toMatchObject({ result: "rested", status: "completed" })
   })
 })
 
@@ -200,9 +126,8 @@ describe("OpenWorkflow (SQLite)", () => {
   beforeEach(() => {
     setWorkflowRuntimeConfig({ driver: "openworkflow", sqlite: { path: ":memory:" } })
     setWorkflowRuntimeRegistry({
-      nap: async () => ({ default: napInRootStep }),
-      folderNap: async () => ({ default: napInFolder }),
-      folderNapTwice: async () => ({ default: napTwiceInFolder }),
+      nap: async () => ({ default: nap }),
+      napTwice: async () => ({ default: napTwice }),
     })
   })
 
@@ -216,47 +141,40 @@ describe("OpenWorkflow (SQLite)", () => {
     await worker.stop()
   }
 
-  it("fails a root step that sleeps at once, without a retry", async () => {
-    const started = await unwrap(startWorkflow("nap"))
+  it("wakes the run after step.sleep()", async () => {
+    const workflow = useWorkflow("nap")
+    const started = await unwrap(workflow.start())
 
     await tick()
-
-    await expect(unwrap(getWorkflowRun("nap", started.id))).resolves.toMatchObject({ status: "failed" })
-    expect(calls).toEqual(["before"])
-  })
-
-  it("wakes a folder Workflow after `context.sleep()`", async () => {
-    const started = await unwrap(startWorkflow("folderNap"))
-
-    await tick()
-    const sleeping = await unwrap(getWorkflowRun("folderNap", started.id))
-    expect(sleeping).toMatchObject({ status: "running", steps: [{ name: "sleep-1", status: "running", sleepUntil: expect.any(Date) }] })
+    const sleeping = await unwrap(workflow.get(started.id))
+    expect(sleeping).toMatchObject({ status: "waiting", steps: [{ name: "nap", status: "running", sleepUntil: expect.any(Date) }] })
 
     await delay(1100)
     await tick()
 
-    await expect(unwrap(getWorkflowRun("folderNap", started.id))).resolves.toMatchObject({
+    await expect(unwrap(workflow.get(started.id))).resolves.toMatchObject({
       status: "completed",
-      steps: [{ name: "sleep-1", status: "completed", sleepUntil: sleeping.steps![0]!.sleepUntil }],
+      steps: [{ name: "nap", status: "completed", sleepUntil: sleeping.steps![0]!.sleepUntil }],
     })
     expect(calls).toEqual(["before", "before", "after"])
   })
 
   it("sleeps until a date, and a replay does not sleep again", async () => {
+    const workflow = useWorkflow("napTwice")
     const until = new Date(Date.now() + 1_500)
-    const started = await unwrap(startWorkflow("folderNapTwice", { until: until.toISOString() }))
+    const started = await unwrap(workflow.start({ until: until.toISOString() }))
 
     await tick()
     await delay(1_100)
     await tick()
-    const sleeping = await unwrap(getWorkflowRun("folderNapTwice", started.id))
-    expect(sleeping).toMatchObject({ status: "running", steps: [{ name: "sleep-1", status: "completed" }, { name: "sleep-2", status: "running" }] })
+    const sleeping = await unwrap(workflow.get(started.id))
+    expect(sleeping).toMatchObject({ status: "waiting", steps: [{ name: "first", status: "completed" }, { name: "second", status: "running" }] })
     expect(Math.abs(sleeping.steps![1]!.sleepUntil!.getTime() - until.getTime())).toBeLessThan(50)
 
     await delay(Math.max(0, until.getTime() - Date.now()) + 100)
     await tick()
 
-    await expect(unwrap(getWorkflowRun("folderNapTwice", started.id))).resolves.toMatchObject({ status: "completed", result: "rested" })
+    await expect(unwrap(workflow.get(started.id))).resolves.toMatchObject({ status: "completed", result: "rested" })
     expect(calls).toEqual(["before", "before", "middle", "before", "middle", "after"])
   })
 })

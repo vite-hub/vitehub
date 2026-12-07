@@ -1,7 +1,7 @@
 import { and, eq } from "drizzle-orm"
 import { useDatabase } from "vite-hub/database"
 import { notifyRealtimeRoom } from "vite-hub/realtime/server"
-import { startWorkflow } from "vite-hub/workflow"
+import { useWorkflow } from "vite-hub/workflow"
 
 import { stepNames, type Repository, type Run, type RunNotice, type RunStep, type StepName } from "#shared/jobs"
 
@@ -13,7 +13,7 @@ export async function startReview(runId: string): Promise<void> {
   const { db } = useDatabase()
   const [claimed] = await db.update(runs).set({ status: "running" }).where(and(eq(runs.id, runId), eq(runs.status, "queued"))).returning({ id: runs.id })
   if (!claimed) return
-  const [error] = await startWorkflow("review", { runId })
+  const [error] = await useWorkflow("review").start({ runId })
   if (!error) return
   await db.update(runs).set({ status: "queued" }).where(eq(runs.id, runId))
   throw error

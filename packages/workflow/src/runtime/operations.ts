@@ -5,18 +5,17 @@ import { deserializeResponse, isSerializedResponse } from "@vite-hub/runtime/int
 import { getViteHubTestMode } from "@vite-hub/runtime/internal/test-mode"
 
 import { workflowErrorDiagnostics } from "../error-diagnostics.ts"
-import { resolveWorkflowOperationSupport } from "../results.ts"
-import { cancelWorkflow, getWorkflowRun, resumeWorkflow, startWorkflow } from "./client.ts"
-import { getWorkflowDevRecorder, workflowDevRunLimit } from "./dev-recorder.ts"
-import { cancelOpenWorkflowRun, findOpenWorkflowRuns, getOpenWorkflowRun, listOpenWorkflowRuns } from "./openworkflow.ts"
+import { useWorkflow } from "./client.ts"
+import { getWorkflowDevRecorder } from "./dev-recorder.ts"
+import { cancelOpenWorkflowRun, findOpenWorkflowRuns, getOpenWorkflowRun } from "./openworkflow.ts"
 import { toWorkflowRunError } from "./run-error.ts"
 import { getInlineWorkflowDefinitions, getWorkflowRuntimeConfig, getWorkflowRuntimeRegistry } from "./state.ts"
 
-import type { WorkflowOperationName, WorkflowRunResult, WorkflowRunsClearResult, WorkflowRunsListResult, WorkflowRunsListStatus, WorkflowRunStepView, WorkflowRunView, WorkflowSignalResult } from "../results.ts"
-import type { ResolvedWorkflowOptions, WorkflowRun } from "../types.ts"
+import type { WorkflowBatchRunResult, WorkflowListResult, WorkflowListStatus, WorkflowOperationName, WorkflowRunResult, WorkflowRunsClearResult, WorkflowRunStepView, WorkflowRunView, WorkflowSendEventResult } from "../results.ts"
+import type { ResolvedWorkflowOptions, WorkflowDuration, WorkflowRun, WorkflowStartOptions } from "../types.ts"
 import type { WorkflowDevRecorder, WorkflowDevRunRecord } from "./dev-recorder.ts"
 
-export type { WorkflowRunResult, WorkflowRunsClearResult, WorkflowRunsListResult, WorkflowRunView, WorkflowSignalResult }
+export type { WorkflowRunResult, WorkflowRunsClearResult, WorkflowRunView }
 
 const maxRememberedRuns = 1024
 
@@ -24,17 +23,16 @@ const operationStatus: Readonly<Record<string, number>> = {
   VERCEL_WORKFLOW_SDK_LOAD_FAILED: 501,
   WORKFLOW_DEFINITION_NOT_FOUND: 404,
   WORKFLOW_DISABLED: 409,
-  WORKFLOW_NATIVE_ENTRY_INVALID: 501,
-  WORKFLOW_NATIVE_ENTRY_REQUIRED: 501,
+  WORKFLOW_EVENT_NOT_WAITING: 409,
+  WORKFLOW_LIST_OPTIONS_INVALID: 400,
   WORKFLOW_OPERATION_FAILED: 500,
   WORKFLOW_OPERATION_UNSUPPORTED: 501,
   WORKFLOW_PROVIDER_OPERATION_FAILED: 502,
   WORKFLOW_REGISTRY_MISSING: 409,
   WORKFLOW_RUN_AMBIGUOUS: 400,
+  WORKFLOW_RUN_NOT_FOUND: 404,
   WORKFLOW_RUN_UNKNOWN: 400,
   WORKFLOW_RUNS_UNAVAILABLE: 409,
-  WORKFLOW_SIGNAL_NOT_WAITING: 409,
-  WORKFLOW_SIGNAL_TOKEN_INVALID: 400,
 }
 
 function failure<TError extends Error>(error: TError, message = error.message): TError {
@@ -130,7 +128,7 @@ export async function toWorkflowRunView(run: WorkflowRun<unknown, unknown>, work
     ...(error ? { error } : {}),
     id: run.id,
     ...(metadata === undefined ? {} : { metadata }),
-    provider: run.provider,
+    driver: run.driver,
     ...(result === undefined ? {} : { result }),
     ...(startedAt ? { startedAt } : {}),
     status: run.status,
@@ -144,11 +142,11 @@ function runtimeFailure(operation: WorkflowOperationName, provider: string, erro
   if (code === "WORKFLOW_OPERATION_UNSUPPORTED") return failure(workflowErrorDiagnostics.WORKFLOW_OPERATION_UNSUPPORTED({ cause: error, operation, provider }))
   if (code === "WORKFLOW_DISABLED") return failure(workflowErrorDiagnostics.WORKFLOW_DISABLED({ cause: error }))
   if (code === "WORKFLOW_DEFINITION_NOT_FOUND") return failure(workflowErrorDiagnostics.WORKFLOW_DEFINITION_NOT_FOUND({ cause: error }))
-  if (error instanceof Error && (code === "VERCEL_WORKFLOW_SDK_LOAD_FAILED" || code === "WORKFLOW_NATIVE_ENTRY_INVALID" || code === "WORKFLOW_NATIVE_ENTRY_REQUIRED")) {
+  if (error instanceof Error && code === "VERCEL_WORKFLOW_SDK_LOAD_FAILED") {
     return failure(error, `workflow ${operation} needs the Vercel Workflow DevKit runtime, which the runtime could not load.`)
   }
   if (error instanceof Error && code === "WORKFLOW_PROVIDER_OPERATION_FAILED") {
-    const reason = error.cause instanceof Error && error.cause.message ? ` ${error.cause.message}` : ""
+    const reason = isErrorLike(error.cause) && error.cause.message ? ` ${error.cause.message}` : ""
     return failure(error, `workflow ${operation} failed in the ${provider} provider.${reason}`)
   }
   if (error instanceof Error && code) return failure(error)
@@ -171,23 +169,37 @@ function rememberRun(id: string, workflow: string): void {
   }
 }
 
+type StartItem = { delay?: number | string, id?: string, payload?: unknown }
+type RunInput = { runId: string, workflow?: string }
+
 export interface WorkflowOperationInputs {
-  cancel: { runId: string, workflow?: string }
-  get: { runId: string, workflow?: string }
-  resume: { payload?: unknown, token: string }
-  start: { payload?: unknown, workflow: string }
+  cancel: RunInput
+  get: RunInput
+  list: { cursor?: string, limit?: number, status?: WorkflowListStatus, workflow: string }
+  pause: RunInput
+  restart: RunInput
+  resume: RunInput
+  "send-event": RunInput & { payload?: unknown, type: string }
+  start: StartItem & { workflow: string }
+  "start-batch": { items: StartItem[], workflow: string }
 }
 
 export interface WorkflowOperationResults {
   cancel: WorkflowRunResult
   get: WorkflowRunResult
-  resume: WorkflowSignalResult
+  list: WorkflowListResult
+  pause: WorkflowRunResult
+  restart: WorkflowRunResult
+  resume: WorkflowRunResult
+  "send-event": WorkflowSendEventResult
   start: WorkflowRunResult
+  "start-batch": WorkflowBatchRunResult
 }
 
 /**
  * Runs one Workflow operation in the runtime of the app, so it uses the same Workflow state and registry as the app.
- * It redacts credentials in run data and error messages. Failures are catalog errors with an HTTP `status`.
+ * Each operation calls the matching method of `useWorkflow(name)`, so a host that lacks it fails with
+ * WORKFLOW_OPERATION_UNSUPPORTED. It redacts credentials in run data and error messages. Failures are catalog errors with an HTTP `status`.
  */
 export async function runWorkflowOperation<Name extends WorkflowOperationName>(operation: Name, input: WorkflowOperationInputs[Name]): Promise<WorkflowOperationResults[Name]> {
   const runtimeConfig = getWorkflowRuntimeConfig()
@@ -195,53 +207,90 @@ export async function runWorkflowOperation<Name extends WorkflowOperationName>(o
     throw failure(workflowErrorDiagnostics.WORKFLOW_DISABLED())
   }
   const provider = runtimeConfig?.driver ?? "vercel"
-  const support = resolveWorkflowOperationSupport(provider)[operation]
-  if (!support.supported) {
-    throw failure(workflowErrorDiagnostics.WORKFLOW_OPERATION_UNSUPPORTED({ note: support.note, operation, provider }))
-  }
   try {
-    // SAFETY: Each branch narrows the generic `Name` by hand, so the result type is the one of the branch.
-    return await run(operation, input) as WorkflowOperationResults[Name]
+    // SAFETY: `input` has the type of `operation`, and each branch of `run()` returns the result of its operation.
+    return await run({ input, operation } as WorkflowOperationRequest) as WorkflowOperationResults[Name]
   }
   catch (error) {
     throw runtimeFailure(operation, provider, error)
   }
 }
 
-async function run(operation: WorkflowOperationName, input: WorkflowOperationInputs[WorkflowOperationName]): Promise<WorkflowRunResult | WorkflowSignalResult> {
+function requireStartable(workflow: string): void {
+  if (startableWorkflows().includes(workflow)) return
+  if (!getWorkflowRuntimeRegistry()) {
+    throw failure(workflowErrorDiagnostics.WORKFLOW_REGISTRY_MISSING({ workflow }))
+  }
+  const workflows = startableWorkflows()
+  const available = workflows.length ? ` Available Workflows: ${workflows.join(", ")}.` : " The Workflow registry of the runtime is empty."
+  throw failure(workflowErrorDiagnostics.WORKFLOW_DEFINITION_NOT_FOUND({ available, workflow }))
+}
+
+function startOptions({ delay, id }: StartItem): WorkflowStartOptions {
+  // SAFETY: The operation input is a free string. The Workflow client rejects a bad duration with its own error.
+  return { ...(delay === undefined ? {} : { delay: delay as WorkflowDuration }), ...(id === undefined ? {} : { id }) }
+}
+
+type WorkflowOperationRequest = { [Name in WorkflowOperationName]: { input: WorkflowOperationInputs[Name], operation: Name } }[WorkflowOperationName]
+
+async function run({ input, operation }: WorkflowOperationRequest): Promise<WorkflowOperationResults[WorkflowOperationName]> {
   if (operation === "start") {
-    const { payload, workflow } = input as WorkflowOperationInputs["start"]
-    const workflows = startableWorkflows()
-    if (!workflows.includes(workflow)) {
-      if (!getWorkflowRuntimeRegistry()) {
-        throw failure(workflowErrorDiagnostics.WORKFLOW_REGISTRY_MISSING({ workflow }))
-      }
-      const available = workflows.length ? ` Available Workflows: ${workflows.join(", ")}.` : " The Workflow registry of the runtime is empty."
-      throw failure(workflowErrorDiagnostics.WORKFLOW_DEFINITION_NOT_FOUND({ available, workflow }))
-    }
-    const [error, started] = await startWorkflow(workflow, payload)
+    const { payload, workflow, ...options } = input
+    requireStartable(workflow)
+    const [error, started] = await useWorkflow(workflow).start(payload, startOptions(options))
     if (error) throw error
     rememberRun(started.id, workflow)
     return { run: await toWorkflowRunView(started, workflow) }
   }
-  if (operation === "resume") {
-    const { payload, token } = input as WorkflowOperationInputs["resume"]
-    const [error, signal] = await resumeWorkflow(token, payload)
+  if (operation === "start-batch") {
+    const { items, workflow } = input
+    requireStartable(workflow)
+    const [error, batch] = await useWorkflow(workflow).startBatch(items.map(item => ({ ...startOptions(item), payload: item.payload })))
     if (error) throw error
-    return { signal: { id: signal.id, provider: signal.provider } }
+    for (const created of batch.created) rememberRun(created.id, workflow)
+    return { errors: batch.errors, runs: await Promise.all(batch.created.map(created => toWorkflowRunView(created, workflow))) }
   }
-  const { runId, workflow: named } = input as WorkflowOperationInputs["get"]
+  if (operation === "list") {
+    const { workflow, ...options } = input
+    requireStartable(workflow)
+    const [error, page] = await useWorkflow(workflow).list(options)
+    if (error) throw error
+    return { ...(page.cursor ? { cursor: page.cursor } : {}), runs: await Promise.all(page.runs.map(run => toWorkflowRunView(run, workflow))) }
+  }
+  const { runId, workflow: named } = input
   const config = getWorkflowRuntimeConfig()
-  if (config && config.driver === "openworkflow" && !getViteHubTestMode()) {
-    return await inspectOpenWorkflowRun(config, operation, runId, named)
+  const stored = config && config.driver === "openworkflow" && !getViteHubTestMode()
+  if (operation === "get" || operation === "cancel") {
+    if (stored) return await inspectOpenWorkflowRun(config, operation, runId, named)
+    if (operation === "get") {
+      const recorded = inlineRunMatches(runId, named)
+      requireUnambiguousRun(runId, recorded)
+      const [record] = recorded
+      if (record) return await inspectRecordedRun(record)
+    }
+    return await inspectRuntimeRun(operation, runId, named, false)
   }
-  if (operation === "get") {
-    const recorded = inlineRunMatches(runId, named)
-    requireUnambiguousRun(runId, recorded)
-    const [record] = recorded
-    if (record) return await inspectRecordedRun(record)
+  const workflow = stored ? await findStoredWorkflow(config, runId, named) : named
+  if (operation === "send-event") {
+    const { payload, type } = input
+    const name = requireRunWorkflow(operation, runId, workflow, Boolean(stored))
+    const [error] = await useWorkflow(name).sendEvent(runId, { payload, type })
+    if (error) throw error
+    return { id: runId }
   }
-  return await inspectRuntimeRun(operation, runId, named, false)
+  return await inspectRuntimeRun(operation, runId, workflow, Boolean(stored))
+}
+
+async function findStoredWorkflow(config: ResolvedWorkflowOptions, runId: string, name: string | undefined): Promise<string | undefined> {
+  const matches = await findOpenWorkflowRuns(config, runId, name)
+  requireUnambiguousRun(runId, matches)
+  return matches[0]?.workflow ?? name
+}
+
+function requireRunWorkflow(operation: WorkflowOperationName, runId: string, name: string | undefined, stored: boolean): string {
+  const workflow = name ?? startedRuns.get(runId)
+  if (!workflow) throw failure(workflowErrorDiagnostics.WORKFLOW_RUN_UNKNOWN({ operation, runId, stored }))
+  return workflow
 }
 
 function inlineRunMatches(runId: string, name: string | undefined): WorkflowDevRunRecord[] {
@@ -275,20 +324,11 @@ async function inspectOpenWorkflowRun(config: ResolvedWorkflowOptions, operation
   return await inspectRuntimeRun(operation, runId, name, true)
 }
 
-async function inspectRuntimeRun(operation: "get" | "cancel", runId: string, name: string | undefined, stored: boolean): Promise<WorkflowRunResult> {
-  const workflow = name ?? startedRuns.get(runId)
-  if (!workflow) {
-    throw failure(workflowErrorDiagnostics.WORKFLOW_RUN_UNKNOWN({ operation, runId, stored }))
-  }
-  const [error, found] = operation === "get" ? await getWorkflowRun(workflow, runId) : await cancelWorkflow(workflow, runId)
+async function inspectRuntimeRun(operation: "cancel" | "get" | "pause" | "restart" | "resume", runId: string, name: string | undefined, stored: boolean): Promise<WorkflowRunResult> {
+  const workflow = requireRunWorkflow(operation, runId, name, stored)
+  const [error, found] = await useWorkflow(workflow)[operation](runId)
   if (error) throw error
   return { run: await toWorkflowRunView(found, workflow) }
-}
-
-export interface WorkflowRunsListInput {
-  limit?: number
-  status?: WorkflowRunsListStatus
-  workflow?: string
 }
 
 function devRecorder(): WorkflowDevRecorder {
@@ -308,7 +348,7 @@ function devRunView(record: WorkflowDevRunRecord): WorkflowRun<unknown, unknown>
     createdAt: record.createdAt,
     id: record.id,
     ...(record.status === "failed" ? { error: toWorkflowRunError(record.error) } : {}),
-    provider: record.provider,
+    driver: record.driver,
     ...(record.status === "completed" ? { result: isSerializedResponse(record.result) ? deserializeResponse(record.result) : record.result } : {}),
     ...(record.startedAt ? { startedAt: record.startedAt } : {}),
     status: record.status,
@@ -325,37 +365,6 @@ function stepView(step: WorkflowDevRunRecord["steps"][number]): WorkflowRunStepV
     startedAt: step.startedAt.toISOString(),
     status: step.status,
   }
-}
-
-type WorkflowRunListView = WorkflowRunsListResult["runs"][number]
-
-async function recordedRunViews(recorder: WorkflowDevRecorder, input: WorkflowRunsListInput, limit: number): Promise<WorkflowRunListView[]> {
-  const records = recorder.list()
-    .filter(record => (input.workflow === undefined || record.workflow === input.workflow) && (input.status === undefined || record.status === input.status))
-    .slice(0, limit)
-  return await Promise.all(records.map(async record => ({ ...await toWorkflowRunView(devRunView(record), record.workflow), stepCount: record.steps.length })))
-}
-
-/**
- * Lists Workflow runs, newest first: the runs that OpenWorkflow stores, and the inline runs that `vite dev` recorded.
- * Other providers keep no history that ViteHub can read, so only `vite dev` lists their inline runs.
- */
-export async function listWorkflowRuns(input: WorkflowRunsListInput): Promise<WorkflowRunsListResult> {
-  const config = getWorkflowRuntimeConfig()
-  const limit = input.limit ?? workflowDevRunLimit
-  if (!config || config.driver !== "openworkflow") {
-    return { runs: await recordedRunViews(devRecorder(), input, limit) }
-  }
-  const recorder = getWorkflowDevRecorder()
-  const [stored, recorded] = await Promise.all([
-    listOpenWorkflowRuns(config, { limit, ...(input.status ? { status: input.status } : {}), ...(input.workflow ? { workflow: input.workflow } : {}) }),
-    recorder ? recordedRunViews(recorder, input, limit) : [],
-  ])
-  const storedViews = await Promise.all(stored.map(async ({ run, stepCount, workflow }) => ({ ...await toWorkflowRunView(run, workflow), stepCount })))
-  const runs = [...storedViews, ...recorded]
-    .sort((left, right) => (right.createdAt ?? "").localeCompare(left.createdAt ?? ""))
-    .slice(0, limit)
-  return { runs }
 }
 
 /** Removes the runs that `vite dev` recorded. A run that is still active finishes but is not listed again. */

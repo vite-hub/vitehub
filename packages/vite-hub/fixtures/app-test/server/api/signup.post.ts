@@ -4,7 +4,7 @@ import { useDatabase } from "vite-hub/database"
 import { email } from "vite-hub/email"
 import { kv } from "vite-hub/kv"
 import { sendQueue } from "vite-hub/queue"
-import { startWorkflow } from "vite-hub/workflow"
+import { useWorkflow } from "vite-hub/workflow"
 
 export default defineHandler(async (event) => {
   const body = await readBody<{ email?: unknown }>(event)
@@ -25,7 +25,7 @@ export default defineHandler(async (event) => {
   const [queueError] = await sendQueue("welcome", { userId: user.id }, { delay: "1d" })
   if (queueError) throw queueError
 
-  const [workflowError] = await startWorkflow("onboarding", { userId: user.id })
+  const [workflowError] = await useWorkflow("onboarding").start({ userId: user.id })
   if (workflowError) throw workflowError
 
   return user

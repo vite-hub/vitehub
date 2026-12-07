@@ -10,11 +10,9 @@ const workflowErrorMessages = {
   VERCEL_WORKFLOW_SDK_LOAD_FAILED: "Vercel Workflow DevKit load failed. Install the optional workflow peer dependency.",
   WORKFLOW_DEFINITION_NOT_FOUND: "Workflow definition was not found.",
   WORKFLOW_DISABLED: "Workflow is disabled.",
-  WORKFLOW_NATIVE_ENTRY_INVALID: "Workflow has no transformed native Vercel entry.",
-  WORKFLOW_NATIVE_ENTRY_REQUIRED: "Workflow has no native durable entry for Vercel.",
   WORKFLOW_OPERATION_UNSUPPORTED: "Workflow provider operation is unsupported.",
   WORKFLOW_PROVIDER_OPERATION_FAILED: "Workflow provider operation failed.",
-  WORKFLOW_RUN_ID_UNSUPPORTED: "Native Vercel workflows assign their own run IDs.",
+  WORKFLOW_RUN_ID_UNSUPPORTED: "The Workflow provider assigns its own run IDs.",
 } as const
 
 const workflowProviderNames = ["cloudflare", "openworkflow", "vercel"] as const
@@ -27,13 +25,20 @@ const workflowOperationNames = [
   "get",
   "get-run",
   "import",
+  "list",
   "list-runs",
   "list-steps",
+  "pause",
+  "restart",
+  "resume",
   "resume-signal",
   "run",
+  "send-event",
   "signals",
   "start",
+  "start-batch",
   "status",
+  "wait-for-event",
 ] as const
 
 export type WorkflowErrorCode = keyof typeof workflowErrorMessages
@@ -41,7 +46,6 @@ export type WorkflowOperationName = typeof workflowOperationNames[number]
 export type WorkflowProviderName = typeof workflowProviderNames[number]
 
 type WorkflowNameDetails = { name?: string }
-type VercelWorkflowDetails = { name?: string, provider: "vercel" }
 type WorkflowOperationDetails = { operation: WorkflowOperationName, provider: WorkflowProviderName }
 /** `rejected`: the provider answered and refused the call. `unknown`: the call can have reached the provider. */
 export type WorkflowProviderAcknowledgement = "rejected" | "unknown"
@@ -67,7 +71,7 @@ export type WorkflowErrorDetails<TCode extends WorkflowErrorCode = WorkflowError
     : TCode extends "VERCEL_WORKFLOW_SDK_LOAD_FAILED" ? { provider: "vercel" }
       : TCode extends "WORKFLOW_DEFINITION_NOT_FOUND" ? WorkflowNameDetails
         : TCode extends "WORKFLOW_DISABLED" ? Record<string, never>
-          : TCode extends "WORKFLOW_NATIVE_ENTRY_INVALID" | "WORKFLOW_NATIVE_ENTRY_REQUIRED" | "WORKFLOW_RUN_ID_UNSUPPORTED" ? VercelWorkflowDetails
+          : TCode extends "WORKFLOW_RUN_ID_UNSUPPORTED" ? { name?: string, provider: WorkflowProviderName }
             : TCode extends "WORKFLOW_OPERATION_UNSUPPORTED" ? WorkflowOperationDetails
               : TCode extends "WORKFLOW_PROVIDER_OPERATION_FAILED" ? WorkflowProviderOperationDetails
                 : never
@@ -75,6 +79,11 @@ export type WorkflowErrorDetails<TCode extends WorkflowErrorCode = WorkflowError
 type WorkflowErrorOptions<TCode extends WorkflowErrorCode = WorkflowErrorCode> = ViteHubErrorOptions<WorkflowErrorDetails<TCode>> & {
   code: TCode
   details?: WorkflowErrorDetails<TCode>
+}
+
+/** The error of a host that cannot run `operation`. Each Workflow method returns it as `WORKFLOW_OPERATION_UNSUPPORTED`. */
+export function unsupportedWorkflowOperation(provider: WorkflowProviderName, operation: WorkflowOperationName): ViteHubError<"WORKFLOW_OPERATION_UNSUPPORTED", WorkflowOperationDetails> {
+  return createWorkflowError({ code: "WORKFLOW_OPERATION_UNSUPPORTED", details: { operation, provider } })
 }
 
 export function createWorkflowError<TCode extends WorkflowErrorCode>(
