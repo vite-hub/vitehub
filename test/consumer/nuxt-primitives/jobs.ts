@@ -182,11 +182,11 @@ export const jobs: PrimitiveRow[] = [
       `,
       "server/api/primitives/sandbox.post.ts": `
         import { defineEventHandler, getQuery } from "nitro/h3"
-        import { runSandboxTask } from "vite-hub/sandbox/task"
+        import { useSandboxTask } from "vite-hub/sandbox/task"
 
         export default defineEventHandler(async (event) => {
           const values = String(getQuery(event).values).split(",").map(Number)
-          const [error, result] = await runSandboxTask("primitive-sum", { values })
+          const [error, result] = await useSandboxTask("primitive-sum").run({ values })
           if (error) throw error
           return result
         })

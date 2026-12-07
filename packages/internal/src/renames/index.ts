@@ -1,5 +1,6 @@
 import { queueRenames } from "./queue.ts"
 import { sandboxRenames } from "./sandbox.ts"
+import { sandboxTaskRenames } from "./sandbox-task.ts"
 import { workflowRenames } from "./workflow.ts"
 
 import type { NumberUnit, RenameRow } from "./types.ts"
@@ -10,6 +11,7 @@ export const renames: readonly RenameRow[] = [
   ...queueRenames,
   ...workflowRenames,
   ...sandboxRenames,
+  ...sandboxTaskRenames,
 ]
 
 const milliseconds: Record<NumberUnit, number> = { ms: 1, s: 1000 }

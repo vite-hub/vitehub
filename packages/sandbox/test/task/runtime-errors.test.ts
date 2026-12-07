@@ -19,7 +19,8 @@ vi.mock("#vitehub-sandbox-task-provider-loader", () => ({
   }),
 }))
 
-import { resolveSandboxTaskRunner, runSandboxTaskRuntime } from "../../src/task/runtime/runtime.ts"
+import { useSandboxTask } from "../../src/task/runtime/runtime.ts"
+import type { SandboxTaskError, SandboxTaskRunResult } from "../../src/task/module-types.ts"
 import { toSandboxTaskError } from "../../src/task/runtime/error-normalization.ts"
 import { resetSandboxTaskRuntimeState, setSandboxTaskRuntimeConfig, setSandboxTaskRuntimeRegistry } from "../../src/task/runtime/state.ts"
 
@@ -88,7 +89,7 @@ afterEach(() => {
 
 
 async function failedRun(payload?: unknown) {
-  const [error, data] = await runSandboxTaskRuntime("example", payload)
+  const [error, data] = await useSandboxTask("example").run(payload)
   expect(data).toBeUndefined()
   if (!error) throw new Error("Expected the Sandbox Task to fail.")
   const response = toResponse(error)
@@ -97,22 +98,21 @@ async function failedRun(payload?: unknown) {
 
 describe("Sandbox Task error preservation", () => {
   it("defaults to HTTP 500 for an unknown task in an enabled registry", async () => {
-    const [error, data] = await runSandboxTaskRuntime("unknown")
+    const [error, data] = await useSandboxTask("unknown").run()
 
     expect(data).toBeUndefined()
-    expect(error?.data).toEqual({ name: "unknown", code: "SANDBOX_TASK_R0053" })
+    expect(error?.code).toBe("SANDBOX_TASK_R0053")
     expect(toResponse(error).status).toBe(500)
   })
 
   it("keeps the startup diagnostic and its nested cause on the real runner", async () => {
     const original = providerError()
     providerMocks.open.mockRejectedValue(original)
-    const runner = await resolveSandboxTaskRunner("example")
-    const error = await runner.run().catch((error: unknown) => error)
+    const runner = useSandboxTask("example")
+    const error = await runner.run().then(([error]) => error)
 
     expect(error).toMatchObject({ code: "SANDBOX_TASK_RUNTIME_ERROR", cause: original })
-    expect(toSandboxTaskError(error)).toBe(error)
-    expect(toSandboxTaskError(error).cause).toBe(original)
+    expect(error?.cause).toBe(original)
     expect(original).toMatchObject({
       code: "TEST_PROVIDER_FAILURE",
       docs: "https://example.test/provider-failure",
@@ -122,7 +122,7 @@ describe("Sandbox Task error preservation", () => {
 
     const failed = await failedRun()
     expect(failed.status).toBe(500)
-    expect(failed.error).toMatchObject({ code: "SANDBOX_TASK_RUN_FAILED", data: { code: "SANDBOX_TASK_RUNTIME_ERROR" }, cause: { message: original.message, details: {} } })
+    expect(failed.error).toMatchObject({ code: "SANDBOX_TASK_RUNTIME_ERROR", cause: original })
     expect(failed.body).not.toMatch(/private|TEST_PROVIDER_FAILURE|example\.test/)
   })
 
@@ -136,7 +136,7 @@ describe("Sandbox Task error preservation", () => {
     const { execute } = createSession()
     providerMocks.open.mockRejectedValueOnce(new Error("Startup failed.", { cause: new Error("container is starting") }))
 
-    const result = runSandboxTaskRuntime("example")
+    const result = useSandboxTask("example").run()
     await vi.advanceTimersByTimeAsync(1001)
 
     expect(await result).toEqual([undefined, { answer: 42 }])
@@ -150,7 +150,7 @@ describe("Sandbox Task error preservation", () => {
     session.files.writeFile = vi.fn(session.files.writeFile).mockRejectedValueOnce(new Error("Staging failed.", { cause: new Error("container is starting") }))
     cleanup.mockRejectedValueOnce(new Error("private cleanup failure"))
 
-    const result = runSandboxTaskRuntime("example")
+    const result = useSandboxTask("example").run()
     await vi.advanceTimersByTimeAsync(1001)
 
     expect((await result)[0]).toBeUndefined()
@@ -165,7 +165,7 @@ describe("Sandbox Task error preservation", () => {
     session.files.writeFile = vi.fn(session.files.writeFile).mockRejectedValue(new Error("Staging failed."))
     cleanup.mockRejectedValue(new Error("container is starting"))
 
-    const result = runSandboxTaskRuntime("example")
+    const result = useSandboxTask("example").run()
     await vi.runAllTimersAsync()
 
     expect((await result)[0]?.status).toBe(500)
@@ -176,7 +176,7 @@ describe("Sandbox Task error preservation", () => {
 
   it("returns the handler result after removing invocation files", async () => {
     const { files, session, cleanup } = createSession()
-    expect(await runSandboxTaskRuntime("example", { input: "private input" })).toEqual([undefined, { answer: 42 }])
+    expect(await useSandboxTask("example").run({ input: "private input" })).toEqual([undefined, { answer: 42 }])
     expect(files.size).toBe(0)
     expect(cleanup).toHaveBeenCalledOnce()
     expect(session.close).not.toHaveBeenCalled()
@@ -190,7 +190,7 @@ describe("Sandbox Task error preservation", () => {
     const { error, status, body } = await failedRun({ input: "private input" })
 
     expect(status).toBe(500)
-    expect(error.data).toEqual({ name: "example", code: "SANDBOX_TASK_RUNTIME_ERROR" })
+    expect(error.code).toBe("SANDBOX_TASK_RUNTIME_ERROR")
     expect(body).not.toMatch(/private|TEST_PROVIDER_FAILURE|example\.test/)
     expect(files.size).toBe(4)
     expect(cleanup).toHaveBeenCalledOnce()
@@ -203,7 +203,7 @@ describe("Sandbox Task error preservation", () => {
     const { session, cleanup } = createSession()
     cleanup.mockRejectedValue(new Error("Sandbox invocation cleanup failed."))
 
-    expect(await runSandboxTaskRuntime("example")).toEqual([undefined, { answer: 42 }])
+    expect(await useSandboxTask("example").run()).toEqual([undefined, { answer: 42 }])
     expect(cleanup).not.toHaveBeenCalled()
     expect(session.close).toHaveBeenCalledOnce()
   })
@@ -212,17 +212,17 @@ describe("Sandbox Task error preservation", () => {
     const { cleanup } = createSession()
     const original = providerError()
     cleanup.mockRejectedValue(original)
-    const runner = await resolveSandboxTaskRunner("example")
+    const runner = useSandboxTask("example")
 
-    await expect(runner.run()).rejects.toMatchObject({ code: "SANDBOX_TASK_RUNTIME_ERROR", cause: original })
+    expect((await runner.run())[0]).toMatchObject({ code: "SANDBOX_TASK_RUNTIME_ERROR", cause: original })
   })
 
   it("retains a failed cleanup command result without exposing its output", async () => {
     const { cleanup } = createSession()
     const result = { ok: false, code: 1, stdout: "private stdout", stderr: "private stderr" }
     cleanup.mockResolvedValue(result)
-    const runner = await resolveSandboxTaskRunner("example")
-    const error = toSandboxTaskError(await runner.run().catch((error: unknown) => error))
+    const runner = useSandboxTask("example")
+    const error = (await runner.run())[0]!
 
     expect(error.cause).toBe(result)
     expect(error.details).toEqual({ provider: "cloudflare", operation: "cleanup", exitCode: 1 })
@@ -232,8 +232,8 @@ describe("Sandbox Task error preservation", () => {
     const { files, cleanup, execute } = createSession()
     const original = providerError()
     execute.mockRejectedValue(original)
-    const runner = await resolveSandboxTaskRunner("example")
-    const error = toSandboxTaskError(await runner.run().catch((error: unknown) => error))
+    const runner = useSandboxTask("example")
+    const error = (await runner.run())[0]!
 
     expect(error.cause).toBe(original)
     expect(files.size).toBe(0)
@@ -246,8 +246,8 @@ describe("Sandbox Task error preservation", () => {
     const cleanupError = new Error("Cleanup failed.", { cause: new Error("private cleanup cause") })
     execute.mockRejectedValue(executionError)
     cleanup.mockRejectedValue(cleanupError)
-    const runner = await resolveSandboxTaskRunner("example")
-    const error = toSandboxTaskError(await runner.run().catch((error: unknown) => error))
+    const runner = useSandboxTask("example")
+    const error = (await runner.run())[0]!
 
     expect(error.cause).toBeInstanceOf(AggregateError)
     expect((error.cause as AggregateError).errors[0]).toBe(executionError)
@@ -265,8 +265,9 @@ describe("Sandbox Task error preservation", () => {
 
     expect(status).toBe(500)
     expect(error).toMatchObject({
-      data: { code: "SANDBOX_TASK_HANDLER_ERROR" },
-      cause: { message: "Handler failed.", details: { provider: "cloudflare" } },
+      code: "SANDBOX_TASK_HANDLER_ERROR",
+      message: "Handler failed.",
+      details: { provider: "cloudflare" },
     })
     expect(body).not.toMatch(/private|TEST_PROVIDER_FAILURE|example\.test/)
     expect(execute).toHaveBeenCalledOnce()
@@ -278,8 +279,8 @@ describe("Sandbox Task error preservation", () => {
     execute.mockResolvedValue({ ok: false, error: { message: "Handler failed." } })
     const cleanupError = new Error("private session cleanup message", { cause: providerError() })
     session.close.mockRejectedValue(cleanupError)
-    const runner = await resolveSandboxTaskRunner("example")
-    const error = toSandboxTaskError(await runner.run().catch((error: unknown) => error))
+    const runner = useSandboxTask("example")
+    const error = (await runner.run())[0]!
 
     expect(error).toMatchObject({ code: "SANDBOX_TASK_HANDLER_ERROR", message: "Handler failed." })
     expect(error.cause).toBeInstanceOf(AggregateError)
@@ -288,7 +289,7 @@ describe("Sandbox Task error preservation", () => {
 
     const failed = await failedRun()
     expect(failed.status).toBe(500)
-    expect(failed.error).toMatchObject({ data: { code: "SANDBOX_TASK_HANDLER_ERROR" }, cause: { message: "Handler failed." } })
+    expect(failed.error).toMatchObject({ code: "SANDBOX_TASK_HANDLER_ERROR", message: "Handler failed." })
     expect(failed.body).not.toMatch(/private|TEST_PROVIDER_FAILURE|example\.test/)
   })
 
@@ -297,8 +298,8 @@ describe("Sandbox Task error preservation", () => {
     execute.mockRejectedValue(failure)
     const cleanupError = providerError()
     cleanup.mockRejectedValue(cleanupError)
-    const runner = await resolveSandboxTaskRunner("example")
-    const error = toSandboxTaskError(await runner.run().catch((error: unknown) => error))
+    const runner = useSandboxTask("example")
+    const error = (await runner.run())[0]!
 
     expect(error.cause).toBeInstanceOf(AggregateError)
     expect((error.cause as AggregateError).errors[0]).toBe(failure)
@@ -328,14 +329,14 @@ describe("Sandbox Task error preservation", () => {
     if (failure === "session rejection") session.close.mockRejectedValue(cleanupError)
     else if (failure === "invocation exit") cleanup.mockResolvedValue(cleanupResult)
     else cleanup.mockRejectedValue(cleanupError)
-    const runner = await resolveSandboxTaskRunner("example")
+    const runner = useSandboxTask("example")
     const result = boundary === "runner"
-      ? runner.run().catch((error: unknown) => error)
-      : runSandboxTaskRuntime("example")
+      ? runner.run().then(([error]) => error)
+      : useSandboxTask("example").run()
     await vi.advanceTimersByTimeAsync(1001)
 
     if (boundary === "runner") {
-      const error = toSandboxTaskError(await result)
+      const error = await result as SandboxTaskError
       expect(error.code).toBe("SANDBOX_TASK_TIMEOUT")
       const combined = failure === "session rejection" ? error : toSandboxTaskError(error.cause)
       expect(combined.cause).toBeInstanceOf(AggregateError)
@@ -344,8 +345,8 @@ describe("Sandbox Task error preservation", () => {
       else expect((combined.cause as AggregateError).errors[1].cause).toBe(failure === "invocation exit" ? cleanupResult : cleanupError)
     }
     else {
-      const [error] = await result as Awaited<ReturnType<typeof runSandboxTaskRuntime>>
-      expect(error).toMatchObject({ status: 504, data: { code: "SANDBOX_TASK_TIMEOUT" } })
+      const [error] = await result as SandboxTaskRunResult<unknown>
+      expect(error).toMatchObject({ status: 504, code: "SANDBOX_TASK_TIMEOUT" })
       expect(toResponse(error).status).toBe(504)
     }
     if (failure === "session rejection") {
@@ -379,7 +380,7 @@ describe("Sandbox Task handler errors", () => {
     const { error, status, body } = await failedRun()
 
     expect(status).toBe(500)
-    expect(JSON.parse(body)).toEqual({ code: "SANDBOX_TASK_RUN_FAILED", why: 'Sandbox Task "example" failed with SANDBOX_TASK_HANDLER_ERROR.', fix: error.fix })
+    expect(JSON.parse(body)).toEqual({ code: "SANDBOX_TASK_HANDLER_ERROR", why: "boom", fix: error.fix })
     expect(body).not.toMatch(/private|crash\.ts/)
   })
 
@@ -388,7 +389,7 @@ describe("Sandbox Task handler errors", () => {
 
     const { error } = await failedRun()
 
-    expect(error.cause).toMatchObject({ message: "boom", details: { stack, stderr, stdout: "private stdout", exitCode: 1 } })
+    expect(error).toMatchObject({ message: "boom", details: { stack, stderr, stdout: "private stdout", exitCode: 1 } })
   })
 })
 
@@ -405,10 +406,10 @@ describe("Sandbox Task incomplete output recovery", () => {
         files.set(args!.at(-1)!, new TextEncoder().encode(partial))
       return result
     })
-    const runner = await resolveSandboxTaskRunner("example")
+    const runner = useSandboxTask("example")
     const result = boundary === "runner"
-      ? runner.run().catch((error: unknown) => toSandboxTaskError(error))
-      : runSandboxTaskRuntime("example")
+      ? runner.run().then(([error]) => error)
+      : useSandboxTask("example").run()
     await vi.waitFor(() => expect(read).toHaveBeenCalled())
     await vi.advanceTimersByTimeAsync(120_000)
 
@@ -419,8 +420,8 @@ describe("Sandbox Task incomplete output recovery", () => {
       })
     }
     else {
-      const [error] = await result as Awaited<ReturnType<typeof runSandboxTaskRuntime>>
-      expect(error).toMatchObject({ status: 500, data: { code: "SANDBOX_TASK_HANDLER_ERROR" }, cause: { details: { provider: "cloudflare", outputPreview: partial } } })
+      const [error] = await result as SandboxTaskRunResult<unknown>
+      expect(error).toMatchObject({ status: 500, code: "SANDBOX_TASK_HANDLER_ERROR", details: { provider: "cloudflare", outputPreview: partial } })
       expect(await toResponse(error).text()).not.toContain("private-token")
     }
   })

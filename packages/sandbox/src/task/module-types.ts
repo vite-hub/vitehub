@@ -1,7 +1,7 @@
 import type { SandboxNetworkPolicy } from '../internal/network-policy.ts'
 import type { VercelSandboxNetworkPolicy, VercelSandboxSource } from '../vercel.ts'
 import type { SandboxTaskProject } from './project'
-import type { sandboxTaskRunErrors } from './runtime/result'
+import type { ResultError, ViteHubErrorDetails } from '@vite-hub/runtime'
 import type { SandboxTaskSizeOptions } from './size'
 
 export type { SandboxTaskSizeOptions } from './size'
@@ -151,12 +151,15 @@ export type SandboxTaskDefinitionFromHandler<THandler extends (...args: any[]) =
     handler: THandler
   }
 
-/**
- * What `runSandboxTask()` returns: `[error, data]`. `data` is the decoded handler result. A failed run returns
- * `SANDBOX_TASK_RUN_FAILED`, with the failure in `error.cause`.
- */
+/** A Sandbox Task code, such as `SANDBOX_TASK_TIMEOUT`, `SANDBOX_TASK_HANDLER_ERROR`, or `SANDBOX_TASK_TRANSFER_LIMIT`. */
+export type SandboxTaskErrorCode = `SANDBOX_TASK_${string}`
+
+/** A failed Sandbox Task call. `code` is the real code of the failure, and `status` is the HTTP status of `toResponse(error)`. */
+export type SandboxTaskError = ResultError<SandboxTaskErrorCode> & { readonly status: number, readonly details?: ViteHubErrorDetails }
+
+/** What `useSandboxTask(name).run()` returns: `[error, data]`. `data` is the decoded handler result. */
 export type SandboxTaskRunResult<TResult = unknown> =
-  | [error: ReturnType<typeof sandboxTaskRunErrors.SANDBOX_TASK_RUN_FAILED>, data: undefined]
+  | [error: SandboxTaskError, data: undefined]
   | [error: undefined, data: TResult]
 
 export function getSandboxTaskFeatureDriver(config?: AgentSandboxTaskConfig | false): SandboxTaskDefinitionDriverOptions | undefined {

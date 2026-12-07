@@ -1,4 +1,5 @@
 import { resolveRemoteSandboxRuntime } from '../../../internal/remote.ts'
+import { trustedHostCapabilities } from '../../../capabilities.ts'
 import { createTrustedHostRuntime } from '../../../internal/trusted-host.ts'
 import { sandboxTaskErrorDiagnostics } from '../../error-diagnostics.ts'
 import type { AgentSandboxTaskConfig } from '../../module-types'
@@ -21,6 +22,7 @@ export async function resolveLocalTaskSandbox(config?: false | AgentSandboxTaskC
   if (process.platform === 'win32')
     throw sandboxTaskErrorDiagnostics.SANDBOX_TASK_LOCAL_WINDOWS()
   return {
+    capabilities: trustedHostCapabilities,
     check: async () => {},
     provider: 'local',
     resolveSandbox: async requirements => await resolveRemoteSandboxRuntime(createTrustedHostRuntime(), requirements),

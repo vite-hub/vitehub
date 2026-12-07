@@ -4,7 +4,7 @@ import { join } from "node:path"
 import { build as viteBuild, type Rolldown } from "vite"
 import { describe, expect, it } from "vitest"
 
-import { defineSandboxTask, runSandboxTask } from "../../src/task/index.ts"
+import { defineSandboxTask, useSandboxTask } from "../../src/task/index.ts"
 
 describe("sandbox public api", () => {
   it("keeps the handler out of the definition options", () => {
@@ -40,10 +40,10 @@ describe("sandbox public api", () => {
   })
 
   it("returns failures as [error, undefined]", async () => {
-    const [error, data] = await runSandboxTask("missing")
+    const [error, data] = await useSandboxTask("missing").run()
 
     expect(data).toBeUndefined()
-    expect(error).toMatchObject({ code: "SANDBOX_TASK_RUN_FAILED", status: 500, cause: { message: expect.stringContaining('"missing". Sandbox Tasks are not enabled in this build.') } })
+    expect(error).toMatchObject({ code: "SANDBOX_TASK_R0053", status: 500, message: expect.stringContaining('"missing". Sandbox Tasks are not enabled in this build.') })
   })
 
   it("emits extensioned provider loader imports for published ESM", async () => {

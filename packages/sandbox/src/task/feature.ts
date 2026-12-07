@@ -90,7 +90,7 @@ function createSandboxTaskManifest(aliasPath: string, typeTemplate: string): Fea
     imports: [
       { name: 'defineSandboxTask', from: '@vite-hub/sandbox/task', meta: { description: 'Define a free-form sandbox resource.' } },
       { name: 'readValidatedPayload', as: 'readValidatedSandboxTaskPayload', from: '@vite-hub/sandbox/task', meta: { description: 'Validate sandbox payload input before execution.' } },
-      { name: 'runSandboxTask', from: '@vite-hub/sandbox/task', meta: { description: 'Run a named sandbox definition.' } },
+      { name: 'useSandboxTask', from: '@vite-hub/sandbox/task', meta: { description: 'Get the handle of a named Sandbox Task.' } },
       { name: 'SandboxTaskDefinition', as: 'SandboxTaskDefinition', from: '@vite-hub/sandbox/task', type: true },
       { name: 'SandboxTaskRunResult', as: 'SandboxTaskRunResult', from: '@vite-hub/sandbox/task', type: true },
     ],

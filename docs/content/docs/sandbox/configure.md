@@ -170,7 +170,7 @@ export default defineSandboxTask({
 })
 ```
 
-A run that exceeds a limit fails with `SANDBOX_TASK_TRANSFER_LIMIT` in `error.data.code`. For input, the run fails before the handler starts and before ViteHub writes a binary file to the Sandbox. For the result, the run fails before ViteHub parses it or reads its files.
+A run that exceeds a limit fails with `SANDBOX_TASK_TRANSFER_LIMIT` in `error.code`. For input, the run fails before the handler starts and before ViteHub writes a binary file to the Sandbox. For the result, the run fails before ViteHub parses it or reads its files.
 
 ## Package entry point
 

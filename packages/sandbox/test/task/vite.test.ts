@@ -1230,8 +1230,8 @@ describe("hubSandboxTask", () => {
     const definition = join(rootDir, "src/tools/release-notes.sandbox-task.ts")
     const route = join(rootDir, "server/api/release-notes.ts")
     const writeRoute = (label: string) => writeFile(route, [
-      'import { runSandboxTask } from "vite-hub/sandbox/task"',
-      `export default async () => ({ route: ${JSON.stringify(label)}, result: await runSandboxTask("tools/release-notes", {}) })`,
+      'import { useSandboxTask } from "vite-hub/sandbox/task"',
+      `export default async () => ({ route: ${JSON.stringify(label)}, result: await useSandboxTask("tools/release-notes").run({}) })`,
     ].join("\n"))
     await mkdir(dirname(route), { recursive: true })
     await writeRoute("initial")

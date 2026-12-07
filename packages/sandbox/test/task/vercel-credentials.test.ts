@@ -33,7 +33,7 @@ vi.mock("#vitehub-sandbox-task-provider-loader", async () => {
 })
 
 import { loadVercelSandbox } from "../../src/vercel.ts"
-import { runSandboxTaskRuntime } from "../../src/task/runtime/runtime.ts"
+import { useSandboxTask } from "../../src/task/runtime/runtime.ts"
 import { resetSandboxTaskRuntimeState, setSandboxTaskRuntimeConfig, setSandboxTaskRuntimeRegistry } from "../../src/task/runtime/state.ts"
 import { lacksVercelCredentialsAtBuild } from "../../src/task/vercel-credentials.ts"
 
@@ -83,16 +83,15 @@ describe("Vercel Sandbox with no credentials", () => {
     await expect(create({})).rejects.toBe(vercel.failure)
   })
 
-  it("returns SANDBOX_TASK_RUN_FAILED with the credential fix from a Sandbox Task run", async () => {
+  it("returns the credential code and its fix from a Sandbox Task run", async () => {
     vercel.failure = oidcContextError("LocalOidcContextError")
     registerTask()
 
-    const [error] = await runSandboxTaskRuntime("hello")
+    const [error] = await useSandboxTask("hello").run()
 
     expect(error).toMatchObject({
-      code: "SANDBOX_TASK_RUN_FAILED",
+      code: "SANDBOX_TASK_VERCEL_CREDENTIALS_MISSING",
       status: 500,
-      data: { name: "hello", code: "SANDBOX_TASK_VERCEL_CREDENTIALS_MISSING" },
       fix: expect.stringContaining("`npx vercel env pull`"),
       cause: { code: "SANDBOX_TASK_VERCEL_CREDENTIALS_MISSING" },
     })
@@ -102,12 +101,11 @@ describe("Vercel Sandbox with no credentials", () => {
     vercel.failure = new Error("Status code 500 is not ok")
     registerTask()
 
-    const [error] = await runSandboxTaskRuntime("hello")
+    const [error] = await useSandboxTask("hello").run()
 
     expect(error).toMatchObject({
-      code: "SANDBOX_TASK_RUN_FAILED",
-      data: { code: "SANDBOX_TASK_RUNTIME_ERROR" },
-      fix: expect.stringContaining("Read `error.cause`"),
+      code: "SANDBOX_TASK_RUNTIME_ERROR",
+      fix: expect.stringContaining("`error.cause`"),
     })
   })
 })

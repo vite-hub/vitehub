@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import { sandboxTaskErrorDiagnostics } from "../../src/task/error-diagnostics.ts"
-import { defineSandboxTask, resolveSandboxTaskRunner } from "../../src/task/index.ts"
+import { defineSandboxTask, useSandboxTask } from "../../src/task/index.ts"
 
 const fixedCodes = [
   ...[1, 2, 3, 4, 6, 7, 8].map(code),
@@ -31,9 +31,9 @@ describe("Sandbox Task runtime error fixes", () => {
   })
 
   it("asks for the Sandbox Task name", async () => {
-    await expect(resolveSandboxTaskRunner()).rejects.toMatchObject({
+    expect((await useSandboxTask("").run())[0]).toMatchObject({
       code: "SANDBOX_TASK_R0052",
-      fix: expect.stringContaining("`resolveSandboxTaskRunner(\"release-notes\")`"),
+      fix: expect.stringContaining("`useSandboxTask(\"release-notes\")`"),
     })
   })
 

@@ -1,4 +1,5 @@
 import type { SandboxTaskDefinitionOptions, VercelSandboxTaskDriverOptions } from '../../module-types'
+import { vercelCapabilities } from '../../../capabilities.ts'
 import { resolveVercelSandbox } from '../../../internal/vercel.ts'
 import { loadVercelSandbox, type VercelSandboxCreateOptions, type VercelSandboxInstance } from '../../../vercel.ts'
 import { resolveVercelSandboxTaskVcpus } from '../../size.ts'
@@ -62,6 +63,7 @@ export async function resolveVercelTaskSandbox(options: SandboxTaskOptions) {
     ...credentials,
   }
   return {
+    capabilities: vercelCapabilities,
     check: async () => {
       await loadVercelSandbox()
       if (!credentials) {

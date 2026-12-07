@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { createServer, createServerModuleRunner } from "vite"
 
 import { hubSandboxTask } from "../../src/task/vite.ts"
+import { resolveContainerTaskSandbox } from "../../src/task/runtime/providers/container.ts"
 
 import type { AgentSandboxTaskConfig } from "../../src/task/module-types.ts"
 
@@ -72,8 +73,9 @@ describe("Sandbox Tasks in vite dev", () => {
   it.each(["cloudflare", "vercel", "container"] as const)("runs a %s Sandbox Task in a Docker container by default", async (driver) => {
     const app = await startDevApp({ driver, networkPolicy: "allow-all" })
     try {
-      const runner = await app.task.resolveSandboxTaskRunner("release-notes")
-      expect(runner.executionAuthority).toMatchObject({ isolation: "container", network: "unrestricted", filesystem: { scope: "sandbox" } })
+      const [checkError, checked] = await app.task.useSandboxTask("release-notes").check()
+      expect(checkError).toBeUndefined()
+      expect(checked?.executionAuthority).toMatchObject({ isolation: "container", network: "unrestricted", filesystem: { scope: "sandbox" } })
     }
     finally {
       await app.close()
@@ -82,20 +84,15 @@ describe("Sandbox Tasks in vite dev", () => {
 
   it("maps the network policy to container egress", async () => {
     for (const [networkPolicy, network] of [["deny-all", "none"], [{ allow: ["registry.npmjs.org"] }, "restricted"], [{ allow: ["*"] }, "unrestricted"]] as const) {
-      const app = await startDevApp({ driver: "cloudflare", networkPolicy })
-      try {
-        expect((await app.task.resolveSandboxTaskRunner("release-notes")).executionAuthority.network).toBe(network)
-      }
-      finally {
-        await app.close()
-      }
+      const resolved = await resolveContainerTaskSandbox({ provider: { driver: "cloudflare", networkPolicy } })
+      expect((await resolved.resolveSandbox([])).plan.executionAuthority.network).toBe(network)
     }
-  }, 60_000)
+  })
 
   it("rejects a Vercel subnet policy in the dev container", async () => {
     const app = await startDevApp({ driver: "vercel", networkPolicy: { subnets: { deny: ["10.0.0.0/8"] } } })
     try {
-      await expect(app.task.resolveSandboxTaskRunner("release-notes")).rejects.toMatchObject({
+      expect((await app.task.useSandboxTask("release-notes").check())[0]).toMatchObject({
         code: "SANDBOX_TASK_CONTAINER_NETWORK_POLICY",
         fix: expect.stringContaining("remote: true"),
       })
@@ -108,14 +105,12 @@ describe("Sandbox Tasks in vite dev", () => {
   it("names the fix when Docker is missing", async () => {
     const app = await startDevApp({ driver: "container", docker: join(tmpdir(), "vitehub-missing-docker", "docker") })
     try {
-      const [error] = await app.task.runSandboxTask("release-notes", { notes: "Added digest" })
+      const [error] = await app.task.useSandboxTask("release-notes").run({ notes: "Added digest" })
       expect(error).toMatchObject({
         status: 500,
-        cause: {
-          code: "SANDBOX_TASK_DOCKER_UNAVAILABLE",
-          message: expect.stringContaining("the docker command is not installed or not on PATH."),
-          cause: { code: "SANDBOX_TASK_DOCKER_UNAVAILABLE", fix: expect.stringContaining("Start Docker Engine") },
-        },
+        code: "SANDBOX_TASK_DOCKER_UNAVAILABLE",
+        message: expect.stringContaining("the docker command is not installed or not on PATH."),
+        cause: { code: "SANDBOX_TASK_DOCKER_UNAVAILABLE", fix: expect.stringContaining("Start Docker Engine") },
       })
     }
     finally {
@@ -130,9 +125,9 @@ describe("Sandbox Tasks in vite dev", () => {
     const app = await startDevApp({ driver: "vercel", unsafeHostProcess: true })
     try {
       const lines: Array<{ at: number, stream: string, text: string }> = []
-      const [error, result] = await app.task.runSandboxTask("progress", undefined, { onOutput: line => lines.push({ ...line, at: Date.now() }) })
+      const [error, result] = await app.task.useSandboxTask("progress").run(undefined, { onOutput: line => lines.push({ ...line, at: Date.now() }) })
       const finished = Date.now()
-      expect(error?.cause ?? error).toBeUndefined()
+      expect(error).toBeUndefined()
       expect(result).toBe("x".repeat(2 * 1024 * 1024))
       expect(lines.map(({ stream, text }) => ({ stream, text }))).toEqual([
         { stream: "stdout", text: '__VITEHUB_OUTPUT__{"ok":true,"result":"not the result"}' },
@@ -152,11 +147,12 @@ describe("Sandbox Tasks in vite dev", () => {
     vi.stubEnv("TMPDIR", temp)
     const app = await startDevApp({ driver, networkPolicy: "allow-all", unsafeHostProcess: true })
     try {
-      const runner = await app.task.resolveSandboxTaskRunner("release-notes")
-      expect(runner.executionAuthority).toMatchObject({ isolation: "none", filesystem: { scope: "host" } })
+      const [checkError, checked] = await app.task.useSandboxTask("release-notes").check()
+      expect(checkError).toBeUndefined()
+      expect(checked?.executionAuthority).toMatchObject({ isolation: "none", filesystem: { scope: "host" } })
 
-      const [error, result] = await app.task.runSandboxTask("release-notes", { notes: "Added digest\nFixed invite" })
-      expect(error?.cause ?? error).toBeUndefined()
+      const [error, result] = await app.task.useSandboxTask("release-notes").run({ notes: "Added digest\nFixed invite" })
+      expect(error).toBeUndefined()
       expect(result).toMatchObject({
         items: ["Added digest", "Fixed invite"],
         pid: expect.any(Number),
@@ -177,12 +173,12 @@ describe("Sandbox Tasks in vite dev", () => {
   ] as const)("rejects a restrictive $driver network policy with unsafeHostProcess: $networkPolicy", async (config) => {
     const app = await startDevApp(config)
     try {
-      await expect(app.task.resolveSandboxTaskRunner("release-notes")).rejects.toMatchObject({
+      expect((await app.task.useSandboxTask("release-notes").check())[0]).toMatchObject({
         code: "SANDBOX_TASK_LOCAL_NETWORK_POLICY",
         fix: expect.stringContaining("remote: true"),
       })
-      const [error] = await app.task.runSandboxTask("release-notes", { notes: "Added digest" })
-      expect(error).toMatchObject({ status: 500, data: { code: "SANDBOX_TASK_LOCAL_NETWORK_POLICY" } })
+      const [error] = await app.task.useSandboxTask("release-notes").run({ notes: "Added digest" })
+      expect(error).toMatchObject({ status: 500, code: "SANDBOX_TASK_LOCAL_NETWORK_POLICY" })
     }
     finally {
       await app.close()
@@ -199,8 +195,8 @@ describe("Sandbox Tasks in vite dev", () => {
   it("uses the host's Sandbox with remote: true", async () => {
     const app = await startDevApp({ driver: "cloudflare", remote: true })
     try {
-      const [error] = await app.task.runSandboxTask("release-notes", { notes: "Added digest" })
-      expect(error).toMatchObject({ status: 500, data: { code: "SANDBOX_TASK_R0071" } })
+      const [error] = await app.task.useSandboxTask("release-notes").run({ notes: "Added digest" })
+      expect(error).toMatchObject({ status: 500, code: "SANDBOX_TASK_R0071" })
     }
     finally {
       await app.close()

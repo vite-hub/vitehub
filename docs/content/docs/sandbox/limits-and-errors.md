@@ -57,7 +57,7 @@ Each driver declares a `capabilities` object. A flag is `false` only with a reas
 
 ## Timeouts
 
-- A timeout limits one attempt after the provider starts. It covers staging and execution. Queueing, Sandbox startup, and retry delays can make the full `runSandboxTask()` call take longer.
+- A timeout limits one attempt after the provider starts. It covers staging and execution. Queueing, Sandbox startup, and retry delays can make the full `run()` call take longer.
 - The package install of a task with a `package.json` does not count against the timeout. It has its own limit of 5 minutes. An install that reaches it returns HTTP 504 with `SANDBOX_TASK_PREPARATION_TIMEOUT`. A later run of the same project can reuse its installed packages only in the same Sandbox, for example with a named Cloudflare `sandboxId`.
 - A task without a `timeout` stops after 5 minutes (`300_000` milliseconds) on Vercel and on Cloudflare.
 - A run that reaches its timeout returns HTTP 504 with `SANDBOX_TASK_TIMEOUT` on every provider.
@@ -71,8 +71,8 @@ Each driver declares a `capabilities` object. A flag is `false` only with a reas
 
 ## Limits
 
-- To cancel a run, pass an `AbortSignal` to `runSandboxTask()`. Cancellation stops provider work that can stop and keeps your abort reason. The task timeout still applies to each attempt on its own.
-- The payload, context, and result of a run have size and depth limits. A run that exceeds one fails with `SANDBOX_TASK_TRANSFER_LIMIT` in `error.data.code`. To change the limits, set [`transfer`](/docs/sandbox/configure#transfer-limits) on the Definition.
+- To cancel a run, pass an `AbortSignal` to `useSandboxTask(name).run()`. Cancellation stops provider work that can stop and keeps your abort reason. The task timeout still applies to each attempt on its own.
+- The payload, context, and result of a run have size and depth limits. A run that exceeds one fails with `SANDBOX_TASK_TRANSFER_LIMIT` in `error.code`. To change the limits, set [`transfer`](/docs/sandbox/configure#transfer-limits) on the Definition.
 - Vercel closes each Sandbox session after success or failure. Cloudflare creates and closes a new Sandbox for each run unless you set `sandboxId`.
 - A Cloudflare `sandboxId` shares one Sandbox. ViteHub deletes the run's files after each attempt, caches prepared projects by digest, and runs calls with the same ID one at a time in one isolate. Separate Worker isolates can still enter the Sandbox at the same time.
 - ViteHub does not stop a shared Sandbox. After a success, a failure, a timeout, or an abort, the Sandbox stays until it is idle for `sleepAfter`. A timeout or an abort stops only the command of that run, so other runs in the Sandbox continue. A new run does not delete the files that other runs keep in `HOME` or `/workspace`.
@@ -83,17 +83,17 @@ The runtime cannot send the requested process signal. On Crabbox, pass `SIGTERM`
 
 ## Cleanup failures
 
-`runSandboxTask()` returns an error when Cloudflare cannot remove the run's files from a Sandbox that stays open, even when the handler succeeds. The files can then stay in a shared Sandbox. When ViteHub closes the Sandbox after the run, closing removes the files. A failed session cleanup also returns an error.
+`run()` returns an error when Cloudflare cannot remove the run's files from a Sandbox that stays open, even when the handler succeeds. The files can then stay in a shared Sandbox. When ViteHub closes the Sandbox after the run, closing removes the files. A failed session cleanup also returns an error.
 
-If execution and cleanup both fail, `error.cause` keeps the first error code and message, and both failures in an `AggregateError` in its own cause chain, with provider details. Timeouts keep `SANDBOX_TASK_TIMEOUT` in `error.data.code` and status 504. `resolveSandboxTaskRunner().run()` throws the same error that `error.cause` holds.
+If execution and cleanup both fail, `error.code` and `error.message` are those of the first failure, and `error.cause` is an `AggregateError` with both failures and their provider details. Timeouts keep `SANDBOX_TASK_TIMEOUT` in `error.code` and status 504.
 
 ## Error responses
 
-A failed `runSandboxTask()` returns `SANDBOX_TASK_RUN_FAILED`. `error.data` has the task `name` and the `code` of the failure, such as `SANDBOX_TASK_HANDLER_ERROR` or `SANDBOX_TASK_TIMEOUT`. `error.status` is 504 for a timeout and defaults to 500 for other failures, including an unknown task name or validation that throws inside a handler.
+A failed `run()` returns the code of the failure as `error.code`, such as `SANDBOX_TASK_HANDLER_ERROR` or `SANDBOX_TASK_TIMEOUT`. `error.status` is 504 for a timeout and defaults to 500 for other failures, including an unknown task name or validation that throws inside a handler.
 
-When the failure has a named code, such as `SANDBOX_TASK_VERCEL_CREDENTIALS_MISSING` or `SANDBOX_TASK_VERCEL_TIMEOUT_LIMIT`, `error.fix` is the fix of that code.
+When the failure has a named code, such as `SANDBOX_TASK_VERCEL_CREDENTIALS_MISSING` or `SANDBOX_TASK_VERCEL_TIMEOUT_LIMIT`, `error.fix` is the fix of that code. Other failures tell you to read `error.details` and `error.cause`.
 
-`return toResponse(error)` sends only `code`, `why`, and `fix`, with that status. `error.cause` has the message and every detail, such as `stack`, `stdout`, `stderr`, and `exitCode`. These fields can hold source paths, environment values, or user data from the Sandbox process. Log `error.cause` on the server. Do not send it to the client.
+`return toResponse(error)` sends only `code`, `why`, and `fix`, with that status. `why` is the message of the failure. For a handler error it is the message that the handler threw, so do not throw secrets from a handler. `error.details` and `error.cause` have every detail, such as `stack`, `stdout`, `stderr`, and `exitCode`. These fields can hold source paths, environment values, or user data from the Sandbox process. Log them on the server. Do not send them to the client.
 
 ## Cloudflare retries
 
@@ -101,17 +101,17 @@ The Cloudflare runtime retries only requests that are safe to repeat: session cl
 
 The runtime does not retry `session.exec()`, a new process, a file move, or a port exposure once the request can reach the Container. If the response is lost, the command may have run, and a retry could run it twice. A Container that is still starting never got the command, so ViteHub retries that case. The error keeps the Cloudflare flag in `error.data.retryable` and the original error in `error.cause`. Retry yourself only when running twice is safe.
 
-`runSandboxTask()` on Cloudflare follows the same rule for the whole run. A failed run starts again in a new Sandbox only until the package install, the project setup, or the handler command can reach the Container. After a command starts, the Task does not start again. The transport can retry an individual command on a cold start without repeating earlier commands. Handler errors never start the Task again.
+`run()` on Cloudflare follows the same rule for the whole run. A failed run starts again in a new Sandbox only until the package install, the project setup, or the handler command can reach the Container. After a command starts, the Task does not start again. The transport can retry an individual command on a cold start without repeating earlier commands. Handler errors never start the Task again.
 
 ## Production checks
 
 A task name and payload select work. They do not limit permissions. Code in the Sandbox can use the filesystem, environment, network, credentials, and child processes that the provider gives it. Inspect that access before execution when your policy needs it:
 
 ```ts [server/sandbox-authority.ts]
-import { resolveSandboxTaskRunner } from 'vite-hub/sandbox/task'
+import { useSandboxTask } from 'vite-hub/sandbox/task'
 
-const runner = await resolveSandboxTaskRunner('release-notes')
-console.log(runner.executionAuthority)
+const [error, checked] = await useSandboxTask('release-notes').check()
+console.log(error ?? checked.executionAuthority)
 ```
 
 Set `networkPolicy` to `'deny-all'` or to an allowlist of hostnames to limit outbound traffic on Vercel and Cloudflare. See [Network policy](/docs/sandbox/hosts#network-policy). Keep secrets in the server environment or provider config. A container alone does not make untrusted code safe to run.

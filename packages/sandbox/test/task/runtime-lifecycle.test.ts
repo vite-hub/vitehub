@@ -24,7 +24,7 @@ vi.mock("#vitehub-sandbox-task-provider-loader", () => ({
   }),
 }))
 
-import { resolveSandboxTaskRunner, runSandboxTaskRuntime } from "../../src/task/runtime/runtime.ts"
+import { useSandboxTask } from "../../src/task/runtime/runtime.ts"
 import { createCloudflareExecutionSandboxId } from "../../src/task/runtime/provider-resolution.ts"
 import { sandboxTaskError } from "../../src/task/sandbox-task/errors.ts"
 import { sandboxErrorDiagnostics } from "../../src/error-diagnostics.ts"
@@ -104,10 +104,9 @@ describe("Sandbox runtime lifecycle", () => {
     setSandboxTaskRuntimeRegistry(Object.create({ inherited: definition }))
     runtimeMocks.executeSandboxTaskDefinition.mockResolvedValue({ ok: true })
 
-    const result = await runSandboxTaskRuntime("inherited")
+    const result = await useSandboxTask("inherited").run()
 
-    expect(result[0]?.code).toBe("SANDBOX_TASK_RUN_FAILED")
-    expect(result[0]?.cause).toMatchObject({ code: "SANDBOX_TASK_R0053" })
+    expect(result[0]).toMatchObject({ code: "SANDBOX_TASK_R0053" })
     expect(runtimeMocks.executeSandboxTaskDefinition).not.toHaveBeenCalled()
   })
   it("creates unique valid default Cloudflare identities and preserves overrides", () => {
@@ -124,7 +123,7 @@ describe("Sandbox runtime lifecycle", () => {
     setSandboxTaskRuntimeRegistry({ example: definition })
     runtimeMocks.executeSandboxTaskDefinition.mockResolvedValue({ ok: true })
 
-    const result = await runSandboxTaskRuntime("example")
+    const result = await useSandboxTask("example").run()
 
     expect(result[0]).toBeUndefined()
     expect(result[1]).toEqual({ ok: true })
@@ -141,10 +140,9 @@ describe("Sandbox runtime lifecycle", () => {
     runtimeMocks.executeSandboxTaskDefinition.mockResolvedValue({ ok: true })
     runtimeMocks.close.mockRejectedValueOnce(new Error("destroy failed"))
 
-    const result = await runSandboxTaskRuntime("example")
+    const result = await useSandboxTask("example").run()
 
-    expect(result[0]?.code).toBe("SANDBOX_TASK_RUN_FAILED")
-    expect(result[0]?.cause).toMatchObject({ message: "destroy failed" })
+    expect(result[0]).toMatchObject({ message: "destroy failed" })
     expect(runtimeMocks.close).toHaveBeenCalledOnce()
   })
 
@@ -157,10 +155,9 @@ describe("Sandbox runtime lifecycle", () => {
       },
     })
 
-    const result = await runSandboxTaskRuntime("example")
+    const result = await useSandboxTask("example").run()
 
-    expect(result[0]?.code).toBe("SANDBOX_TASK_RUN_FAILED")
-    expect(result[0]?.cause).toMatchObject({ message: expect.any(String) })
+    expect(result[0]).toMatchObject({ message: expect.any(String) })
     expect(runtimeMocks.resolveTaskSandbox).not.toHaveBeenCalled()
   })
 
@@ -173,10 +170,9 @@ describe("Sandbox runtime lifecycle", () => {
       },
     })
 
-    const result = await runSandboxTaskRuntime("example")
+    const result = await useSandboxTask("example").run()
 
-    expect(result[0]?.code).toBe("SANDBOX_TASK_RUN_FAILED")
-    expect(result[0]?.cause).toMatchObject({
+    expect(result[0]).toMatchObject({
       message: "[vitehub] Sandbox Task Definition timeout must be a positive integer no greater than 2147483647.",
     })
     expect(runtimeMocks.resolveTaskSandbox).not.toHaveBeenCalled()
@@ -201,10 +197,9 @@ describe("Sandbox runtime lifecycle", () => {
       },
     })
 
-    const result = await runSandboxTaskRuntime("example")
+    const result = await useSandboxTask("example").run()
 
-    expect(result[0]?.code).toBe("SANDBOX_TASK_RUN_FAILED")
-    expect(result[0]?.cause).toMatchObject({
+    expect(result[0]).toMatchObject({
       code: "SANDBOX_TASK_TRANSFER_INVALID",
       message: expect.stringContaining(why),
     })
@@ -218,7 +213,7 @@ describe("Sandbox runtime lifecycle", () => {
     setSandboxTaskRuntimeRegistry({ example: { ...definition, options: { transfer } } })
     runtimeMocks.executeSandboxTaskDefinition.mockResolvedValue({ ok: true })
 
-    const result = await runSandboxTaskRuntime("example")
+    const result = await useSandboxTask("example").run()
 
     expect(result[0]).toBeUndefined()
     expect(runtimeMocks.executeSandboxTaskDefinition.mock.calls[0]?.[2]).toEqual({ timeout: 300_000, transfer })
@@ -229,8 +224,8 @@ describe("Sandbox runtime lifecycle", () => {
     setSandboxTaskRuntimeRegistry({ example: definition })
     runtimeMocks.executeSandboxTaskDefinition.mockResolvedValue({ ok: true })
 
-    await runSandboxTaskRuntime("example")
-    await runSandboxTaskRuntime("example", undefined, { sandboxId: "per-run" })
+    await useSandboxTask("example").run()
+    await useSandboxTask("example").run(undefined, { sandboxId: "per-run" })
 
     expect(runtimeMocks.open).toHaveBeenNthCalledWith(1, { id: "configured" })
     expect(runtimeMocks.open).toHaveBeenNthCalledWith(2, { id: "per-run" })
@@ -242,7 +237,7 @@ describe("Sandbox runtime lifecycle", () => {
     runtimeMocks.executeSandboxTaskDefinition.mockResolvedValue({ ok: true })
     const signal = new AbortController().signal
 
-    const result = await runSandboxTaskRuntime("example", undefined, { signal })
+    const result = await useSandboxTask("example").run(undefined, { signal })
 
     expect(result[0]).toBeUndefined()
     expect(runtimeMocks.open).toHaveBeenCalledWith({ id: expect.any(String), signal })
@@ -266,7 +261,7 @@ describe("Sandbox runtime lifecycle", () => {
     const reason = new DOMException("request disconnected", "AbortError")
     controller.abort(reason)
 
-    await expect(runSandboxTaskRuntime("example", undefined, { signal: controller.signal })).rejects.toBe(reason)
+    await expect(useSandboxTask("example").run(undefined, { signal: controller.signal })).rejects.toBe(reason)
     expect(runtimeMocks.open).not.toHaveBeenCalled()
   })
 
@@ -278,8 +273,8 @@ describe("Sandbox runtime lifecycle", () => {
       releases.push(() => resolve({ ok: true }))
     }))
 
-    const runner = await resolveSandboxTaskRunner("example")
-    expect(runner.executionAuthority).toBe(unknownExecutionAuthority)
+    const runner = useSandboxTask("example")
+    expect((await runner.check())[1]?.executionAuthority).toBe(unknownExecutionAuthority)
     const first = runner.run()
     const second = runner.run()
     await vi.waitFor(() => expect(runtimeMocks.open).toHaveBeenCalledTimes(2))
@@ -298,7 +293,7 @@ describe("Sandbox runtime lifecycle", () => {
       releases.push(() => resolve({ ok: true }))
     }))
 
-    const runner = await resolveSandboxTaskRunner("example")
+    const runner = useSandboxTask("example")
     const first = runner.run()
     await vi.waitFor(() => expect(runtimeMocks.open).toHaveBeenCalledOnce())
     expect(runtimeMocks.open).toHaveBeenCalledWith({ id: "shared" })
@@ -314,10 +309,10 @@ describe("Sandbox runtime lifecycle", () => {
     expect(runtimeMocks.open).toHaveBeenCalledOnce()
 
     releases.shift()?.()
-    await expect(first).resolves.toEqual({ ok: true })
+    await expect(first).resolves.toEqual([undefined, { ok: true }])
     await vi.waitFor(() => expect(runtimeMocks.open).toHaveBeenCalledTimes(2))
     releases.shift()?.()
-    await expect(third).resolves.toEqual({ ok: true })
+    await expect(third).resolves.toEqual([undefined, { ok: true }])
   })
 
   it("holds an actively cancelled shared Sandbox until execution settles, and keeps it open", async () => {
@@ -336,7 +331,7 @@ describe("Sandbox runtime lifecycle", () => {
       })
       .mockResolvedValueOnce({ ok: true })
 
-    const runner = await resolveSandboxTaskRunner("example")
+    const runner = useSandboxTask("example")
     const controller = new AbortController()
     const first = runner.run(undefined, { signal: controller.signal })
     await vi.waitFor(() => expect(runtimeMocks.executeSandboxTaskDefinition).toHaveBeenCalledOnce())
@@ -349,7 +344,7 @@ describe("Sandbox runtime lifecycle", () => {
     expect(runtimeMocks.open).toHaveBeenCalledOnce()
     expect(runtimeMocks.close).not.toHaveBeenCalled()
     finishExecution()
-    await expect(next).resolves.toEqual({ ok: true })
+    await expect(next).resolves.toEqual([undefined, { ok: true }])
     expect(runtimeMocks.open).toHaveBeenCalledTimes(2)
     expect(runtimeMocks.close).not.toHaveBeenCalled()
   })
@@ -359,10 +354,9 @@ describe("Sandbox runtime lifecycle", () => {
     setSandboxTaskRuntimeRegistry({ example: definition })
     runtimeMocks.executeSandboxTaskDefinition.mockRejectedValue(new Error("definition failed"))
 
-    const result = await runSandboxTaskRuntime("example")
+    const result = await useSandboxTask("example").run()
 
-    expect(result[0]?.code).toBe("SANDBOX_TASK_RUN_FAILED")
-    expect(result[0]?.cause).toMatchObject({ message: expect.any(String) })
+    expect(result[0]).toMatchObject({ message: expect.any(String) })
     expect(runtimeMocks.close).toHaveBeenCalledOnce()
   })
 
@@ -374,11 +368,10 @@ describe("Sandbox runtime lifecycle", () => {
       provider: "cloudflare",
     }))
 
-    const result = await runSandboxTaskRuntime("example")
+    const result = await useSandboxTask("example").run()
 
-    expect(result[0]?.code).toBe("SANDBOX_TASK_RUN_FAILED")
+    expect(result[0]?.code).toBe("SANDBOX_TASK_TIMEOUT")
     expect(result[0]?.status).toBe(504)
-    expect(result[0]?.cause).toMatchObject({ code: "SANDBOX_TASK_TIMEOUT" })
     expect(runtimeMocks.executeSandboxTaskDefinition).toHaveBeenCalledOnce()
     expect(runtimeMocks.close).toHaveBeenCalledOnce()
   })
@@ -395,10 +388,9 @@ describe("Sandbox runtime lifecycle", () => {
       })
     })
 
-    const result = await runSandboxTaskRuntime("example")
+    const result = await useSandboxTask("example").run()
 
-    expect(result[0]?.code).toBe("SANDBOX_TASK_RUN_FAILED")
-    expect(result[0]?.cause).toMatchObject({ code: "SANDBOX_TASK_HANDLER_ERROR" })
+    expect(result[0]).toMatchObject({ code: "SANDBOX_TASK_HANDLER_ERROR" })
     expect(runtimeMocks.open).toHaveBeenCalledOnce()
     expect(runtimeMocks.executeSandboxTaskDefinition).toHaveBeenCalledOnce()
     expect(runtimeMocks.sleep).not.toHaveBeenCalled()
@@ -416,7 +408,7 @@ describe("Sandbox runtime lifecycle", () => {
         return { ok: true }
       })
 
-    const result = await runSandboxTaskRuntime("example")
+    const result = await useSandboxTask("example").run()
 
     expect(result[0]).toBeUndefined()
     expect(result[1]).toEqual({ ok: true })
@@ -440,7 +432,7 @@ describe("Sandbox runtime lifecycle", () => {
       .mockResolvedValueOnce(createSession())
     runtimeMocks.executeSandboxTaskDefinition.mockResolvedValue({ ok: true })
 
-    const result = await runSandboxTaskRuntime("example")
+    const result = await useSandboxTask("example").run()
 
     expect(result[0]).toBeUndefined()
     expect(result[1]).toEqual({ ok: true })
@@ -455,10 +447,9 @@ describe("Sandbox runtime lifecycle", () => {
     setSandboxTaskRuntimeRegistry({ example: definition })
     runtimeMocks.executeSandboxTaskDefinition.mockImplementation(startCommandThenThrow(cloudflareDeadlineError("exec", 180000)))
 
-    const result = await runSandboxTaskRuntime("example")
+    const result = await useSandboxTask("example").run()
 
-    expect(result[0]?.code).toBe("SANDBOX_TASK_RUN_FAILED")
-    expect(result[0]?.cause).toMatchObject({ message: expect.stringContaining("exec timed out after 180000ms") })
+    expect(result[0]).toMatchObject({ message: expect.stringContaining("exec timed out after 180000ms") })
     expect(runtimeMocks.executeSandboxTaskDefinition).toHaveBeenCalledOnce()
     expect(runtimeMocks.sleep).not.toHaveBeenCalled()
   })
@@ -470,10 +461,9 @@ describe("Sandbox runtime lifecycle", () => {
       cloudflareRequestError("exec", hostError("Network connection lost.", { retryable: true })),
     ))
 
-    const result = await runSandboxTaskRuntime("example")
+    const result = await useSandboxTask("example").run()
 
-    expect(result[0]?.code).toBe("SANDBOX_TASK_RUN_FAILED")
-    expect(result[0]?.cause).toMatchObject({ message: expect.stringContaining("Network connection lost.") })
+    expect(result[0]).toMatchObject({ message: expect.stringContaining("Network connection lost.") })
     expect(runtimeMocks.open).toHaveBeenCalledOnce()
     expect(runtimeMocks.executeSandboxTaskDefinition).toHaveBeenCalledOnce()
     expect(runtimeMocks.sleep).not.toHaveBeenCalled()
@@ -488,9 +478,9 @@ describe("Sandbox runtime lifecycle", () => {
       ))
       .mockResolvedValueOnce({ ok: true })
 
-    const result = await runSandboxTaskRuntime("example")
+    const result = await useSandboxTask("example").run()
 
-    expect(result[0]?.code).toBe("SANDBOX_TASK_RUN_FAILED")
+    expect(result[0]?.code).toBe("SANDBOX_TASK_RUNTIME_ERROR")
     expect(runtimeMocks.executeSandboxTaskDefinition).toHaveBeenCalledOnce()
     expect(runtimeMocks.sleep).not.toHaveBeenCalled()
   })
@@ -507,9 +497,9 @@ describe("Sandbox runtime lifecycle", () => {
       throw cloudflareRequestError("exec", new Error("container is starting"))
     })
 
-    const result = await runSandboxTaskRuntime("example")
+    const result = await useSandboxTask("example").run()
 
-    expect(result[0]?.code).toBe("SANDBOX_TASK_RUN_FAILED")
+    expect(result[0]?.code).toBe("SANDBOX_TASK_RUNTIME_ERROR")
     expect(install).toHaveBeenCalledOnce()
     expect(runtimeMocks.open).toHaveBeenCalledOnce()
     expect(runtimeMocks.sleep).not.toHaveBeenCalled()
@@ -525,9 +515,9 @@ describe("Sandbox runtime lifecycle", () => {
       cloudflareRequestError("writeFile", hostError("Network connection lost.", flags)),
     )
 
-    const result = await runSandboxTaskRuntime("example")
+    const result = await useSandboxTask("example").run()
 
-    expect(result[0]?.code).toBe("SANDBOX_TASK_RUN_FAILED")
+    expect(result[0]?.code).toBe("SANDBOX_TASK_RUNTIME_ERROR")
     expect(runtimeMocks.executeSandboxTaskDefinition).toHaveBeenCalledOnce()
     expect(runtimeMocks.sleep).not.toHaveBeenCalled()
   })
@@ -539,7 +529,7 @@ describe("Sandbox runtime lifecycle", () => {
       .mockRejectedValueOnce(cloudflareRequestError("writeFile", hostError("Internal error in Durable Object storage.", { retryable: true })))
       .mockResolvedValueOnce({ ok: true })
 
-    const result = await runSandboxTaskRuntime("example")
+    const result = await useSandboxTask("example").run()
 
     expect(result[0]).toBeUndefined()
     expect(runtimeMocks.executeSandboxTaskDefinition).toHaveBeenCalledTimes(2)
@@ -553,7 +543,7 @@ describe("Sandbox runtime lifecycle", () => {
       .mockResolvedValueOnce(createSession())
     runtimeMocks.executeSandboxTaskDefinition.mockResolvedValue({ ok: true })
 
-    const result = await runSandboxTaskRuntime("example")
+    const result = await useSandboxTask("example").run()
 
     expect(result[0]).toBeUndefined()
     expect(result[1]).toEqual({ ok: true })
@@ -568,7 +558,7 @@ describe("Sandbox runtime lifecycle", () => {
     setSandboxTaskRuntimeRegistry({ example: definition })
     runtimeMocks.executeSandboxTaskDefinition.mockResolvedValue({ ok: true })
 
-    const result = await runSandboxTaskRuntime("example")
+    const result = await useSandboxTask("example").run()
 
     expect(result[0]).toBeUndefined()
     expect(result[1]).toEqual({ ok: true })
@@ -592,7 +582,7 @@ describe("Sandbox runtime lifecycle", () => {
     })
     runtimeMocks.executeSandboxTaskDefinition.mockResolvedValue({ ok: true })
 
-    await runSandboxTaskRuntime("example")
+    await useSandboxTask("example").run()
 
     expect(runtimeMocks.resolveProviderSandbox).toHaveBeenCalledWith(["node", "pnpm"])
   })
@@ -620,7 +610,7 @@ describe("Sandbox runtime lifecycle", () => {
     setSandboxTaskRuntimeRegistry({ example: packageDefinition })
     runtimeMocks.executeSandboxTaskDefinition.mockResolvedValue({ ok: true })
 
-    const result = await runSandboxTaskRuntime("example")
+    const result = await useSandboxTask("example").run()
 
     expect(result[0]).toBeUndefined()
     expect(result[1]).toEqual({ ok: true })

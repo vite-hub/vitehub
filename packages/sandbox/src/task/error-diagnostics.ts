@@ -104,7 +104,7 @@ export const sandboxTaskErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       ...dynamicError,
       fix: "Rename `run` to `handler`: `defineSandboxTask({ handler })`.",
     },
-    SANDBOX_TASK_R0052: { ...dynamicError, fix: "Pass the Sandbox Task name to `resolveSandboxTaskRunner()`, for example `resolveSandboxTaskRunner(\"release-notes\")`." },
+    SANDBOX_TASK_R0052: { ...dynamicError, fix: "Pass the Sandbox Task name to `useSandboxTask()`, for example `useSandboxTask(\"release-notes\")`." },
     SANDBOX_TASK_R0053: { ...dynamicError, fix: "Use the name of a Definition in `server/sandbox-tasks/` or of a `*.sandbox-task.ts` file. If the message says that Sandbox Tasks are not enabled, set `sandboxTask: true` in the ViteHub config." },
     SANDBOX_TASK_R0054: { ...dynamicError, fix: "Build the app again, so that ViteHub writes a valid bundle for the Sandbox Task that the message names." },
     SANDBOX_TASK_R0055: { ...dynamicError, fix: "Replace the symbolic link that the message names with a real file, or move its target inside the project." },
@@ -169,7 +169,7 @@ export const sandboxTaskErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     SANDBOX_TASK_OUTPUT_LISTENER_FAILED: {
       why: "[vitehub] Sandbox Task output delivery failed. The `onOutput` callback threw, or an output stream of the command failed, so ViteHub stopped the command.",
-      fix: "Read `error.cause`. Catch errors inside the `onOutput` callback of `runSandboxTask()` if a failed line must not stop the run.",
+      fix: "Read `error.cause`. Catch errors inside the `onOutput` callback of `useSandboxTask(name).run()` if a failed line must not stop the run.",
     },
     SANDBOX_TASK_PREPARATION_TIMEOUT: {
       why: ({ timeout }: { timeout: number }) => `[vitehub] The Sandbox did not install the packages of the Sandbox Task within ${timeout / 60_000} minutes. The package install does not count against the task \`timeout\`.`,
