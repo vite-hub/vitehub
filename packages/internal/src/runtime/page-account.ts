@@ -256,7 +256,7 @@ export function mountViteHubPageMenu(options: ViteHubPageAccountOptions): ViteHu
   wireViteHubPageMenu({ menu, button, pill, beforeOpen: draw, signal })
   if (account && signOut) wireSignOut(account, signOut, signal)
   menu.addEventListener("beforetoggle", (event) => {
-    open = (event as ToggleEvent).newState === "open"
+    open = event.newState === "open"
     if (!open && redrawOnClose) draw()
   }, { signal })
   return {
