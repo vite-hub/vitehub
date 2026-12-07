@@ -35,7 +35,7 @@ const vitehubOptions = `{
 const sources: Record<string, string> = {
   ".env.preview": "APP_NAME=preview\n",
   "package.json": `{ "type": "module" }\n`,
-  "server/queues/welcome-email.ts": `import { defineQueue } from "vite-hub/queue"\nexport default defineQueue<{ email: string }>({ handler: async () => {} })\n`,
+  "server/queues/welcome-email.ts": `import { defineQueue } from "vite-hub/queue"\nexport default defineQueue<{ email: string }>({ run: async () => {} })\n`,
   "server/realtime/docs.ts": `import { defineRealtime } from "vite-hub/realtime"\nexport default defineRealtime({})\n`,
   "server/workflows/onboard-user.ts": `import { defineWorkflow } from "vite-hub/workflow"\nexport default defineWorkflow<{ email: string }>({\n  async run(event, step) {\n    return await step.do("create user", async () => ({ email: event.payload.email }))\n  },\n})\n`,
 }

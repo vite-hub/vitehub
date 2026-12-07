@@ -39,31 +39,32 @@ const openedSandboxSession = vi.hoisted(() => ({ current: undefined as import("@
 const sandboxCloseFailure = vi.hoisted(() => ({ error: undefined as Error | undefined }))
 vi.mock("@vite-hub/sandbox", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@vite-hub/sandbox")>()
-  const resolveSandbox: typeof actual.resolveSandbox = async (definition, context, options) => {
-    const sandbox = await actual.resolveSandbox(definition, context, options)
+  const useSandbox: typeof actual.useSandbox = (id, options) => {
+    const sandbox = actual.useSandbox(id, options)
     return {
-      plan: sandbox.plan,
+      ...sandbox,
       async open(openOptions) {
-        const session = await sandbox.open(openOptions)
+        const [error, session] = await sandbox.open(openOptions)
+        if (error) return [error, undefined]
         openedSandboxSession.current = session
-        const error = sandboxCloseFailure.error
-        if (!error) return session
-        return {
+        const failure = sandboxCloseFailure.error
+        if (!failure) return [undefined, session]
+        return [undefined, {
           ...session,
           async close() {
             await session.close()
-            throw error
+            throw failure
           },
-        }
+        }]
       },
     }
   }
-  return { ...actual, resolveSandbox }
+  return { ...actual, useSandbox }
 })
 
 import { defineAgent, type AgentSandboxDefinition, type AgentRuntimeConfig, codexDriver } from "../src/index.ts"
 import { resolveAgentHealth } from "../src/health.ts"
-import { sandboxSharesHostNetwork, providerSandboxEnvironment, startProviderSandboxRelay, type ProviderSandboxSession } from "../src/internal/provider-box.ts"
+import { sandboxSharesHostNetwork, providerSandboxEnvironment, startProviderSandboxRelay, type ProviderSandboxSession } from "../src/internal/provider-sandbox.ts"
 import { createProviderAgentAdapter } from "../src/provider-agent.ts"
 
 const execFileAsync = promisify(execFile)

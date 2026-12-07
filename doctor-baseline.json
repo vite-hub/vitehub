@@ -5375,13 +5375,13 @@
     },
     {
       "ruleId": "typescript/boundaries/no-inherited-key-lookup",
-      "file": "packages/agent/src/internal/provider-box.ts",
-      "fingerprint": "d4bcd512ef97e6e3defd8a91f30bc5200f8001eef6d09e2ed3407d4056f59b68"
+      "file": "packages/agent/src/internal/provider-sandbox.ts",
+      "fingerprint": "180937c23e051b043c33f6af605e440338cb307788c98ef099aed661b0fcc08a"
     },
     {
       "ruleId": "typescript/boundaries/no-inherited-key-lookup",
-      "file": "packages/agent/src/internal/provider-box.ts",
-      "fingerprint": "dc23facc6c27dc6f96d8e737d2fbe73476c780b83d21acaa1fb3c7742f0cb0a5"
+      "file": "packages/agent/src/internal/provider-sandbox.ts",
+      "fingerprint": "2a863f2dd9808a9978632c2df3cbf52e9348ccdcdc973ac47389f7ddd67f4efe"
     },
     {
       "ruleId": "typescript/boundaries/no-inherited-key-lookup",
@@ -16502,21 +16502,6 @@
       "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
       "file": "packages/sandbox/src/cloudflare.ts",
       "fingerprint": "5b0e28701f9c5261f36d44a55a2844368ce4973e65961167eea63a645c801000"
-    },
-    {
-      "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
-      "file": "packages/sandbox/src/index.ts",
-      "fingerprint": "1e2054bd44bf9407bdd2394bdaff96c3fb9df412975f4eeb688bc760c2b381d7"
-    },
-    {
-      "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
-      "file": "packages/sandbox/src/index.ts",
-      "fingerprint": "757cd6871a14584a47aa22d00c350627ba5b0051e50f00481c851afa8799abd9"
-    },
-    {
-      "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
-      "file": "packages/sandbox/src/index.ts",
-      "fingerprint": "bdf2afb3a1319f5db071db95ebfdd85ef756b654c33599aa3abd6310614bc57c"
     },
     {
       "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",

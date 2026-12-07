@@ -38,7 +38,7 @@ it("names the namespace option when a Cloudflare build has no Rate Limit namespa
     "}",
     "",
   ].join("\n"))
-  const plugin = hubRateLimit()
+  const plugin = hubRateLimit({ driver: "cloudflare-binding" })
   const config = (typeof plugin.config === "function" ? plugin.config : plugin.config!.handler) as unknown as (config: Record<string, unknown>, env: { command: "build" }) => unknown
 
   expect(() => config({ nitro: { preset: "cloudflare-module" }, root }, { command: "build" })).toThrow(expect.objectContaining({

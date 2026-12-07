@@ -32,7 +32,7 @@ export interface ChannelsOptions {
 export interface ChannelsViteInput {
   /** The module that exports `withIdempotency()` when the app has a Database. `vitehub()` passes `"vite-hub/database"`. */
   databaseImport?: string
-  /** The module that exports `defineQueue()` and `sendQueue()` when the app has a Queue. `vitehub()` passes `"vite-hub/queue"`. */
+  /** The module that exports `defineQueue()` and `useQueue()` when the app has a Queue. `vitehub()` passes `"vite-hub/queue"`. */
   queueImport?: string
   /** The module that exports `runChannelEvent()`. `vitehub()` passes `"vite-hub/channels/server"`. */
   serverImport?: string
@@ -76,7 +76,7 @@ export function renderChannelsQueue(queueImport: string, serverImport: string): 
     `import { runChannelEvent } from ${JSON.stringify(serverImport)}`,
     "",
     "// A throw in an `on` handler retries the job.",
-    "export default defineQueue({ handler: ({ payload }) => runChannelEvent(payload) })",
+    "export default defineQueue({ run: ({ payload }) => runChannelEvent(payload) })",
     "",
   ].join("\n")
 }
@@ -85,7 +85,7 @@ function renderRegistry(definitions: DiscoveredChannelDefinition[], agentChannel
   const receiveQueue = queueImport && definitions.length > 0
   return [
     ...(databaseImport ? [`import { useLeases, withIdempotency } from ${JSON.stringify(databaseImport)}`] : []),
-    ...(receiveQueue ? [`import { sendQueue } from ${JSON.stringify(queueImport)}`] : []),
+    ...(receiveQueue ? [`import { useQueue } from ${JSON.stringify(queueImport)}`] : []),
     "const registry = Object.create(null)",
     ...definitions.map(definition => `registry[${JSON.stringify(definition.name)}] = () => import(${JSON.stringify(definition.handler)})`),
     "",
@@ -93,7 +93,7 @@ function renderRegistry(definitions: DiscoveredChannelDefinition[], agentChannel
       ? "export async function loadAgentChannel(name) { return await (await import(\"#vitehub/agent/registry\")).loadAgentChannel?.(name) }"
       : "export const loadAgentChannel = undefined",
     databaseImport ? "export const store = { useLeases, withIdempotency }" : "export const store = undefined",
-    receiveQueue ? `export const enqueue = job => sendQueue(${JSON.stringify(CHANNELS_QUEUE_NAME)}, job)` : "export const enqueue = undefined",
+    receiveQueue ? `export const enqueue = job => useQueue(${JSON.stringify(CHANNELS_QUEUE_NAME)}).send(job)` : "export const enqueue = undefined",
     "export default registry",
     "",
   ].join("\n")

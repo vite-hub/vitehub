@@ -21,7 +21,7 @@ export interface DeploymentServices {
   blob: SupportedDeploymentServicePolicy<"cloudflare" | "fs" | "netlify-blobs" | "vercel", "native" | "single-host"> | UnsupportedDeploymentServicePolicy
   browser: SupportedDeploymentServicePolicy<"cdp" | "cloudflare" | "local", "native" | "single-host"> | UnsupportedDeploymentServicePolicy
   queue: SupportedDeploymentServicePolicy<"cloudflare" | "local" | "netlify" | "vercel", "native" | "single-host"> | UnsupportedDeploymentServicePolicy
-  rateLimit: SupportedDeploymentServicePolicy<"cloudflare" | "kv" | "memory", "native" | "process-local"> | UnsupportedDeploymentServicePolicy
+  rateLimit: SupportedDeploymentServicePolicy<"durable-object" | "kv" | "memory", "native" | "process-local"> | UnsupportedDeploymentServicePolicy
   realtime: SupportedDeploymentServicePolicy<"cloudflare" | "node", "native"> | UnsupportedDeploymentServicePolicy
   sandbox: SupportedDeploymentServicePolicy<"cloudflare" | "container" | "vercel", "native" | "single-host"> | UnsupportedDeploymentServicePolicy
 }
@@ -54,7 +54,7 @@ const plans = {
       blob: { driver: "cloudflare", guarantee: "native", supported: true },
       browser: { driver: "cloudflare", guarantee: "native", supported: true },
       queue: { driver: "cloudflare", guarantee: "native", supported: true },
-      rateLimit: { driver: "cloudflare", guarantee: "native", supported: true },
+      rateLimit: { driver: "durable-object", guarantee: "native", supported: true },
       realtime: { driver: "cloudflare", guarantee: "native", supported: true },
       sandbox: { driver: "cloudflare", guarantee: "native", supported: true },
     },

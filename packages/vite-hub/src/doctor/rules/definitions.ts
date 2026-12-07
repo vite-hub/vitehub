@@ -10,7 +10,7 @@ import type { DefinitionKind } from "../inventory.ts"
 type NamedCall = { modules: readonly string[], names: readonly string[], kind: DefinitionKind, label: string }
 
 const namedCalls: readonly NamedCall[] = [
-  { modules: ["queue"], names: ["sendQueue", "deferQueue", "useQueue"], kind: "queue", label: "Queue" },
+  { modules: ["queue"], names: ["useQueue"], kind: "queue", label: "Queue" },
   { modules: ["workflow"], names: ["useWorkflow"], kind: "workflow", label: "Workflow" },
   { modules: ["database"], names: ["useDatabase"], kind: "database", label: "Database" },
   { modules: ["channels", "channels/server"], names: ["useChannel"], kind: "channel", label: "Channel" },
@@ -150,15 +150,25 @@ export const definitionLocation: DoctorRule = createRule({
 
 const queueOptionKeys = new Set(["contentType", "delay", "idempotencyKey", "retention"])
 
-function isQueueEnqueue(reference: ViteHubReference | undefined): boolean {
-  if (isExport(reference, ["queue"], ["sendQueue", "deferQueue"])) return true
-  return reference?.module === "queue" && reference.name === "dynamicQueue" && reference.path.length === 1 && ["send", "defer"].includes(reference.path[0] ?? "")
+function isQueueHandle(r: Resolver, node: unknown): boolean {
+  const target = unwrap(node)
+  if (isNodeType(target, "CallExpression")) return isExport(r.callee(target), ["queue"], "useQueue")
+  const binding = r.binding(target)
+  return Boolean(binding && !binding.origin && isNodeType(binding.declaration, "VariableDeclarator") && isIdentifier(binding.declaration.id) && isQueueHandle(r, binding.init))
 }
+
+function queueHandleMethod(r: Resolver, node: { callee: unknown }, methods: ReadonlySet<string>): string | undefined {
+  const callee = unwrap(node.callee)
+  if (!isNodeType(callee, "MemberExpression") || callee.computed === true || !isIdentifier(callee.property) || !methods.has(callee.property.name)) return
+  return isQueueHandle(r, callee.object) ? callee.property.name : undefined
+}
+
+const queueEnqueueMethods: ReadonlySet<string> = new Set(["defer", "send"])
 
 export const queuePayloadOptions: DoctorRule = createRule({
   meta: {
     id: "vitehub/queue-payload-options",
-    title: "Pass Queue options as the third argument",
+    title: "Pass Queue options as the second argument",
     category: "correctness",
     severity: "warn",
     requires: { script: true },
@@ -167,15 +177,15 @@ export const queuePayloadOptions: DoctorRule = createRule({
     const r = resolver(ctx)
     return {
       CallExpression(node) {
-        if (!isQueueEnqueue(r.callee(node))) return
+        if (!queueHandleMethod(r, node, queueEnqueueMethods)) return
         const args = callArguments(node)
-        if (args.length !== 2 || !objectValue(args[1], "payload")) return
-        const options = objectProperties(args[1]).map(property => propertyName(property)).filter(key => key !== undefined && queueOptionKeys.has(key))
+        if (args.length !== 1 || !objectValue(args[0], "payload")) return
+        const options = objectProperties(args[0]).map(property => propertyName(property)).filter(key => key !== undefined && queueOptionKeys.has(key))
         if (!options.length) return
         ctx.report(diagnostics.VHUB0016({
           why: `This call sends \`{ payload, ${options.join(", ")} }\` as the job payload. ViteHub does not read enqueue options from the payload, so \`${options.join("`, `")}\` has no effect.`,
-          fix: "Pass the payload and the options as separate arguments: `sendQueue(name, payload, { delay })`.",
-        }), { range: ctx.range(args[1]) })
+          fix: "Pass the payload and the options as separate arguments: `useQueue(name).send(payload, { delay })`.",
+        }), { range: ctx.range(args[0]) })
       },
     }
   },
@@ -183,8 +193,9 @@ export const queuePayloadOptions: DoctorRule = createRule({
 
 const workflowDispatchMethods = new Set(["defer", "start", "startBatch"])
 
+const queueDispatchMethods: ReadonlySet<string> = new Set(["defer", "send", "sendBatch"])
+
 const dispatchCalls: readonly { modules: readonly string[], names: readonly string[] }[] = [
-  { modules: ["queue"], names: ["sendQueue", "deferQueue"] },
   { modules: ["sandbox/task"], names: ["runSandboxTask"] },
   { modules: ["browser"], names: ["runBrowser"] },
 ]
@@ -209,6 +220,8 @@ export const noModuleScopeDispatch: DoctorRule = createRule({
         if (enclosingFunction(node)) return
         const reference = r.callee(node)
         if (reference && dispatchCalls.some(entry => isExport(reference, entry.modules, entry.names))) return report(node, reference.name)
+        const queueMethod = queueHandleMethod(r, node, queueDispatchMethods)
+        if (queueMethod) return report(node, `useQueue().${queueMethod}`)
         const callee = unwrap(node.callee)
         if (!isNodeType(callee, "MemberExpression") || callee.computed === true || !isIdentifier(callee.property) || !workflowDispatchMethods.has(callee.property.name)) return
         const client = unwrap(callee.object)
@@ -227,11 +240,10 @@ function nonTupleResult(r: Resolver, call: unknown): { why: string, fix: string 
       fix: "Assign the client: `const workflow = useWorkflow(...)`. Then destructure the result of `workflow.start()`.",
     }
   }
-  const name = isExport(reference, ["queue"], "useQueue") ? "useQueue" : reference.module === "queue" && reference.name === "dynamicQueue" && reference.path.join(".") === "use" ? "dynamicQueue.use" : undefined
-  if (name) {
+  if (isExport(reference, ["queue"], "useQueue")) {
     return {
-      why: `\`${name}()\` returns a Queue client, not an \`[error, value]\` tuple, so this destructuring throws.`,
-      fix: `Assign the client: \`const queue = ${name}(...)\`. Then destructure the result of \`queue.send()\`.`,
+      why: "`useQueue()` returns a Queue handle, not an `[error, value]` tuple, so this destructuring throws.",
+      fix: "Assign the handle: `const queue = useQueue(...)`. Then destructure the result of `queue.send()`.",
     }
   }
 }

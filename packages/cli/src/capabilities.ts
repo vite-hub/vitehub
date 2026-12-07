@@ -36,13 +36,23 @@ async function importFromProject(rootDir: string, specifier: string): Promise<Re
   return await import(pathToFileURL(path).href)
 }
 
-const workflowReader: CapabilityReader = {
-  primitive: "workflow",
+function packageReader(primitive: string): CapabilityReader {
+  return {
+    primitive,
+    async read({ rootDir }) {
+      const drivers = await importFromProject(rootDir, `@vite-hub/${primitive}/capabilities`)
+      return Object.values(drivers).map(capabilities => toReport(capabilities))
+    },
+  }
+}
+
+const sandboxReader: CapabilityReader = {
+  primitive: "sandbox",
   async read({ rootDir }) {
-    const drivers = await importFromProject(rootDir, "@vite-hub/workflow/capabilities")
+    const drivers = await importFromProject(rootDir, "@vite-hub/sandbox/capabilities")
     return Object.values(drivers).map(capabilities => toReport(capabilities))
   },
 }
 
 /** Each primitive that reports its capabilities adds one reader here. */
-export const capabilityReaders: readonly CapabilityReader[] = [workflowReader]
+export const capabilityReaders: readonly CapabilityReader[] = [packageReader("queue"), packageReader("workflow"), sandboxReader]

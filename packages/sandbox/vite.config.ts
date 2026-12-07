@@ -24,12 +24,20 @@ export default defineConfig({
     },
     entry: [
       "src/index.ts",
+      "src/capabilities.ts",
+      "src/drivers/cloudflare.ts",
+      "src/drivers/container.ts",
+      "src/drivers/crabbox.ts",
+      "src/drivers/trusted-host.ts",
+      "src/drivers/vercel.ts",
+      "src/internal/state.ts",
       "src/ssh.ts",
       "src/internal/cloudflare.ts",
       "src/internal/host-toolchain.ts",
       "src/internal/vercel.ts",
       "src/task/index.ts",
       "src/task/vite.ts",
+      "src/vite.ts",
       "src/task/runtime/empty-registry.ts",
       "src/task/runtime/provider-loader.ts",
       "src/task/runtime/providers/cloudflare.ts",
@@ -40,6 +48,7 @@ export default defineConfig({
     ],
     exports: {
       exclude: [
+        "internal/state",
         "task/runtime/providers/cloudflare",
         "task/runtime/providers/container",
         "task/runtime/providers/local",

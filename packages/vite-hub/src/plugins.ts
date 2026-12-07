@@ -107,6 +107,7 @@ import type { DeploymentPlan, DeploymentService } from "@vite-hub/internal/deplo
 import type { RateLimitOptions } from "@vite-hub/rate-limit"
 import type { RealtimeOptions } from "@vite-hub/realtime"
 import type { SandboxTaskOptions } from "@vite-hub/sandbox/task/vite"
+import type { SandboxOptions } from "@vite-hub/sandbox/vite"
 import type { ScheduleOptions } from "@vite-hub/schedule/vite"
 import type { WebContainerOptions } from "@vite-hub/web-container/vite"
 import type { WorkflowOptions } from "@vite-hub/workflow"
@@ -145,6 +146,7 @@ export type { QueueOptions } from "@vite-hub/queue"
 export type { RateLimitOptions } from "@vite-hub/rate-limit"
 export type { RealtimeOptions } from "@vite-hub/realtime"
 export type { SandboxTaskOptions } from "@vite-hub/sandbox/task/vite"
+export type { SandboxOptions } from "@vite-hub/sandbox/vite"
 export type { ScheduleOptions } from "@vite-hub/schedule/vite"
 export type { WebContainerOptions } from "@vite-hub/web-container/vite"
 export type { WorkflowOptions } from "@vite-hub/workflow"
@@ -704,6 +706,11 @@ export interface ViteHubOptions {
    */
   docker?: boolean
   /**
+   * The Sandbox of `useSandbox()`. `driver` is the driver of each call that passes none, such as `"vercel"`,
+   * `"container"`, or `{ kind: "vercel", ports: [3000] }`. Without it, `useSandbox()` uses the Sandbox of the host.
+   */
+  sandbox?: SandboxOptions
+  /**
    * Sandbox Tasks in `server/sandbox-tasks/` and `*.sandbox-task.ts` files. Each run starts an isolated Sandbox:
    * Cloudflare Sandbox on `cloudflare`, Vercel Sandbox on `vercel`, and a Docker container on `node`. `true` uses the
    * Sandbox of the host. An object sets the driver options, such as `{ driver: "cloudflare", keepAlive: true }`,
@@ -1013,7 +1020,8 @@ function deploymentNitroModule(
         removeCheck?.()
         removeCheck = nitro.hooks.hookOnce("compiled", async () => {
           if (nitro.options.cloudflare?.deployConfig === false) return
-          await assertCloudflareResources(nitro.options.output.serverDir, resolvedPlugins() ?? [], { realtime })
+          const project = readProjectWranglerConfig(nitro.options.rootDir)
+          await assertCloudflareResources(nitro.options.output.serverDir, resolvedPlugins() ?? [], { project, realtime })
         })
       })
     }
@@ -1081,8 +1089,9 @@ function assertNoProviderKey(options: ViteHubOptions): void {
   }
 }
 
-function buildRateLimitDriver(plan: DeploymentPlan, options: ViteHubOptions): { driver: "cloudflare" | "kv" | "memory", memoryFallback?: true } {
+function buildRateLimitDriver(plan: DeploymentPlan, options: ViteHubOptions): { driver?: "cloudflare-binding" | "durable-object" | "kv" | "memory", memoryFallback?: true } {
   const configured = options.rateLimit && options.rateLimit !== true ? options.rateLimit.driver : undefined
+  if (Reflect.get(cloneRecord(options.rateLimit), "driver") === "cloudflare") return {}
   const kvEnabled = options.kv || (options.cache && options.cache !== true && options.cache.driver === "kv")
   if (configured === "kv") {
     if (!kvEnabled) throw viteHubErrorDiagnostics.VITE_HUB_R0144({ message: "[vitehub] rateLimit.driver is \"kv\", but the app has no KV store. Each server process or Worker isolate would count on its own." })
@@ -1469,9 +1478,9 @@ function deploymentPlugins(
   ]
 }
 
-function explicitRateLimitDriver(options: unknown): "cloudflare" | "memory" | undefined {
+function explicitRateLimitDriver(options: unknown): "cloudflare-binding" | "durable-object" | "memory" | undefined {
   const driver = cloneRecord(options).driver
-  return driver === "cloudflare" || driver === "memory" ? driver : undefined
+  return driver === "cloudflare-binding" || driver === "durable-object" || driver === "memory" ? driver : undefined
 }
 
 function usesHostRateLimit(options: ViteHubOptions["rateLimit"]): boolean {
@@ -1810,6 +1819,8 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
       },
     ))
   }
+  const sandbox = options.sandbox
+  if (sandbox) plugins.push(requireOptionalOwner(ownerModules.sandboxVite, "sandboxTask").hubSandbox(sandbox))
   if (sandboxTaskEnabled) {
     const sandboxTaskPluginOptions = {
       ...options.sandboxTask === true ? {} : options.sandboxTask,

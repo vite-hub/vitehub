@@ -613,16 +613,32 @@ describe("vitehub inspect config", () => {
 })
 
 describe("vitehub inspect capabilities", () => {
-  async function createWorkflowProject() {
+  async function createPrimitiveProject(primitive = "workflow") {
     const rootDir = await createTempDir()
     await mkdir(join(rootDir, "node_modules/@vite-hub"), { recursive: true })
-    await symlink(resolve(import.meta.dirname, "../../workflow"), join(rootDir, "node_modules/@vite-hub/workflow"), "dir")
+    await symlink(resolve(import.meta.dirname, `../../${primitive}`), join(rootDir, `node_modules/@vite-hub/${primitive}`), "dir")
     await writeFile(join(rootDir, "package.json"), JSON.stringify({ name: "app" }))
     return rootDir
   }
 
+  it("prints the flags and reasons of every Queue driver as JSON", async () => {
+    const rootDir = await createPrimitiveProject("queue")
+    const result = await run(rootDir, ["inspect", "capabilities", "queue", "--json"])
+
+    expect(result).toMatchObject({ exitCode: 0, stderr: "" })
+    const reports: Array<{ driver: string, flags: Record<string, unknown>, primitive: string, reasons: Record<string, string> }> = JSON.parse(result.stdout).capabilities
+    expect(reports.map(report => report.driver).sort()).toEqual(["cloudflare", "local", "netlify", "postgres", "vercel"])
+    const byDriver = Object.fromEntries(reports.map(report => [report.driver, report]))
+    expect(byDriver.cloudflare.flags).toMatchObject({ delay: { max: "24h" }, jobs: false })
+    expect(byDriver.vercel.reasons.jobs).toContain("Vercel dashboard")
+    expect(byDriver.postgres.flags).toMatchObject({ jobs: true, transaction: true })
+    for (const report of reports) {
+      for (const [key, value] of Object.entries(report.flags)) if (value === false) expect(report.reasons[key], `${report.driver}.${key}`).toBeTruthy()
+    }
+  })
+
   it("prints the flags and reasons of every Workflow driver as JSON", async () => {
-    const rootDir = await createWorkflowProject()
+    const rootDir = await createPrimitiveProject()
     const result = await run(rootDir, ["inspect", "capabilities", "workflow", "--json"])
 
     expect(result).toMatchObject({ exitCode: 0, stderr: "" })
@@ -641,7 +657,7 @@ describe("vitehub inspect capabilities", () => {
   })
 
   it("prints one line for each flag of each driver in human output", async () => {
-    const rootDir = await createWorkflowProject()
+    const rootDir = await createPrimitiveProject()
     const result = await run(rootDir, ["inspect", "capabilities", "workflow"])
 
     expect(result.exitCode).toBe(0)
@@ -650,12 +666,30 @@ describe("vitehub inspect capabilities", () => {
     expect(result.stdout).toMatch(/ {2}pause +false +Workflow DevKit has no call that pauses a run\./)
   })
 
+  it("prints the flags and reasons of every Sandbox driver as JSON", async () => {
+    const rootDir = await createTempDir()
+    await mkdir(join(rootDir, "node_modules/@vite-hub"), { recursive: true })
+    await symlink(resolve(import.meta.dirname, "../../sandbox"), join(rootDir, "node_modules/@vite-hub/sandbox"), "dir")
+    await writeFile(join(rootDir, "package.json"), JSON.stringify({ name: "app" }))
+    const result = await run(rootDir, ["inspect", "capabilities", "sandbox", "--json"])
+
+    expect(result).toMatchObject({ exitCode: 0, stderr: "" })
+    const reports: Array<{ driver: string, flags: Record<string, unknown>, reasons: Record<string, string> }> = JSON.parse(result.stdout).capabilities
+    expect(reports.map(report => report.driver).sort()).toEqual(["cloudflare", "container", "crabbox", "trusted-host", "vercel"])
+    const byDriver = Object.fromEntries(reports.map(report => [report.driver, report]))
+    expect(byDriver.crabbox.flags).toMatchObject({ execStdin: false })
+    expect(byDriver.crabbox.reasons.execStdin).toContain("SSH")
+    for (const report of reports) {
+      for (const [key, value] of Object.entries(report.flags)) if (value === false) expect(report.reasons[key], `${report.driver}.${key}`).toBeTruthy()
+    }
+  })
+
   it("rejects a primitive that has no reader", async () => {
     const rootDir = await createTempDir()
     const result = await run(rootDir, ["inspect", "capabilities", "nope"])
 
     expect(result.exitCode).toBe(1)
     expect(result.stderr).toContain("Unknown primitive: nope")
-    expect(result.stderr).toContain("Available primitives: workflow")
+    expect(result.stderr).toContain("Available primitives: queue, workflow, sandbox")
   })
 })
