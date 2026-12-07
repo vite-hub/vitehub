@@ -109,6 +109,24 @@ it("moves a row with the arrow keys on its grip and says where it went", () => {
   expect(pill.panel.querySelector('[data-grip="share"]')!.getAttribute("aria-label")).toBe("Move Share, position 1 of 2")
 })
 
+it("keeps saved row order when a page offers only some actions", () => {
+  const full = () => [...comments, share, measure]
+  const moveUp = (pill: ReturnType<typeof mount>, key: string) => {
+    pill.panel.querySelector(`[data-grip="${key}"]`)!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }))
+  }
+  const first = mount(full)
+  first.open()
+  moveUp(first, "share")
+  const partial = mount(() => [...comments, measure])
+  partial.open()
+  partial.check('[data-check="measure"]', true)
+  partial.panel.querySelector<HTMLButtonElement>('[data-named="measure"]')!.click()
+  expect(mount(full).bar()).toEqual(["share", "comments", "prompt", "measure"])
+
+  moveUp(partial, "measure")
+  expect(mount(full).bar()).toEqual(["share", "measure", "comments", "prompt"])
+})
+
 it("resets to the defaults and undoes the reset", () => {
   const pill = mount(() => [...comments, share])
   pill.open()
@@ -149,4 +167,28 @@ it("keeps a disabled action in its place and does not run it, in the bar and in 
   expect(item.getAttribute("aria-disabled")).toBe("true")
   item.click()
   expect(runs).toBe(0)
+})
+
+it("updates a focused menu item's disabled state while More stays open", () => {
+  let disabled = false
+  let runs = 0
+  const pill = mount(() => [{ ...measure, disabled, press: () => { runs++ } }])
+  const menu = pill.item("measure").parentElement!
+  const toggle = (newState: string) => menu.dispatchEvent(Object.assign(new Event("beforetoggle"), { newState }))
+  Object.assign(menu, { hidePopover: () => toggle("closed") })
+  toggle("open")
+  const item = pill.item("measure")
+  item.focus()
+  disabled = true
+  pill.update()
+  expect(item.getAttribute("aria-disabled")).toBe("true")
+  expect(menu.getRootNode()).toHaveProperty("activeElement", item)
+  item.click()
+  expect(runs).toBe(0)
+  disabled = false
+  pill.update()
+  expect(item.getAttribute("aria-disabled")).toBeNull()
+  expect(menu.getRootNode()).toHaveProperty("activeElement", item)
+  item.click()
+  expect(runs).toBe(1)
 })

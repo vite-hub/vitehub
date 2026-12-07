@@ -304,7 +304,13 @@ describe("framework package contract", () => {
     expect(sourceForwarderTargets(readFileSync(`${packageRoot}/src/internal/agent-invocations-libsql.ts`, "utf8")))
       .toEqual(["@vite-hub/agent/internal/default-invocations-libsql"]);
     expect(sourceForwarderTargets(readFileSync(`${packageRoot}/src/page/pill.ts`, "utf8")))
-      .toEqual(["@vite-hub/internal/runtime/page-pill", "@vite-hub/internal/runtime/page-account", "@vite-hub/internal/runtime/page-tools-shared"]);
+      .toEqual([
+        "@vite-hub/internal/runtime/page-pill",
+        "@vite-hub/internal/runtime/page-account",
+        "@vite-hub/internal/runtime/page-actions",
+        "@vite-hub/internal/runtime/page-actions",
+        "@vite-hub/internal/runtime/page-tools-shared",
+      ]);
     expect(manifest.exports["./page/pill.js"]).toEqual({ default: "./dist/page/pill.iife.js" });
     const generatedForwarders = ["src/_internal/auth/internal/server.ts", "src/_internal/auth/runtime/server.ts", "src/_internal/runtime/internal/h3.ts", "src/comments/realtime.ts", "src/comments/runtime/auth.ts", "src/connections/agent.ts", "src/internal/agent-invocations-libsql.ts"];
     expect(sourceForwarders).toEqual([...exportedForwarders, ...generatedForwarders, "src/nitro-plugin.ts", "src/page/pill.ts"].sort());

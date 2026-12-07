@@ -195,21 +195,38 @@ export function mountViteHubPageMenu(options: ViteHubPageAccountOptions): ViteHu
 
   let open = false
   let redrawOnClose = false
+  let entries = new Map<string, ViteHubPageMenuItem>()
+  const buttons = new Map<HTMLButtonElement, string>()
+  const readGroups = () => {
+    const occurrences = new Map<string, number>()
+    const groups = options.items().filter(group => group.length > 0).map(group => group.map((entry) => {
+      const occurrence = occurrences.get(entry.id) ?? 0
+      occurrences.set(entry.id, occurrence + 1)
+      return { key: `${occurrence}:${entry.id}`, entry }
+    }))
+    entries = new Map(groups.flat().map(({ key, entry }) => [key, entry]))
+    return groups
+  }
+  const setDisabled = (item: HTMLButtonElement, entry: ViteHubPageMenuItem | undefined) => {
+    const disabled = !entry || entry.disabled === true
+    if (disabled) item.setAttribute("aria-disabled", "true")
+    else item.removeAttribute("aria-disabled")
+    item.toggleAttribute("data-disabled", disabled)
+  }
   const draw = () => {
     redrawOnClose = false
-    const groups = options.items().filter(group => group.length > 0)
+    const groups = readGroups()
+    buttons.clear()
     bar.hidden = !account && groups.length === 0
     const nodes: Node[] = [...fixed]
     for (const [index, group] of groups.entries()) {
       if (index > 0) nodes.push(Object.assign(document.createElement("hr"), { role: "separator" }))
-      for (const entry of group) {
+      for (const { key, entry } of group) {
         const { item } = menuItem("", entry.label)
         if (entry.icon) item.prepend(strokeIcon(entry.icon))
         item.dataset.item = entry.id
-        if (entry.disabled) {
-          item.setAttribute("aria-disabled", "true")
-          item.dataset.disabled = ""
-        }
+        setDisabled(item, entry)
+        buttons.set(item, key)
         if (entry.keys) item.setAttribute("aria-keyshortcuts", entry.keys)
         if (entry.checked !== undefined) {
           item.setAttribute("role", "menuitemcheckbox")
@@ -223,16 +240,17 @@ export function mountViteHubPageMenu(options: ViteHubPageAccountOptions): ViteHu
           item.append(end)
         }
         item.addEventListener("click", () => {
-          if (entry.disabled) return
+          const current = entries.get(key)
+          if (!current || current.disabled) return
           if (open) menu.hidePopover()
-          entry.press()
+          current.press()
         }, { signal })
         nodes.push(item)
       }
     }
     if (signOut) nodes.push(signOut.item)
     menu.replaceChildren(...nodes)
-    button.toggleAttribute("data-on", groups.some(group => group.some(entry => entry.checked)))
+    button.toggleAttribute("data-on", groups.some(group => group.some(({ entry }) => entry.checked)))
   }
   draw()
   wireViteHubPageMenu({ menu, button, pill, beforeOpen: draw, signal })
@@ -245,7 +263,11 @@ export function mountViteHubPageMenu(options: ViteHubPageAccountOptions): ViteHu
     shadow,
     button,
     update: () => {
-      if (open) redrawOnClose = true
+      if (open) {
+        readGroups()
+        for (const [item, key] of buttons) setDisabled(item, entries.get(key))
+        redrawOnClose = true
+      }
       else draw()
     },
   }

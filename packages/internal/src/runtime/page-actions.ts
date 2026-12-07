@@ -370,14 +370,17 @@ function mountCustomize(options: CustomizeOptions): { panel: HTMLElement, draw: 
 
   const update = (change: (layout: ViteHubPageActionsLayout) => void) => {
     const current = options.layout()
-    const next = { order: options.rows().map(row => row.key), bar: { ...current.bar }, named: { ...current.named } }
+    const next = { order: current.order, bar: { ...current.bar }, named: { ...current.named } }
     change(next)
     options.change({ layout: next })
   }
   const move = (key: string, to: number) => {
+    const visible = new Set(options.rows().map(row => row.key))
+    const reordered = [...visible].filter(other => other !== key)
+    reordered.splice(to, 0, key)
     update((layout) => {
-      layout.order = layout.order.filter(other => other !== key)
-      layout.order.splice(to, 0, key)
+      layout.order = [...new Set(layout.order)].map(other => visible.has(other) ? reordered.shift()! : other)
+      layout.order.push(...reordered)
     })
     const rows = options.rows()
     const row = rows.find(other => other.key === key)
