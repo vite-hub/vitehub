@@ -45,7 +45,8 @@ vi.mock("#vitehub-sandbox-task-provider-loader", async () => {
   return { loadSandboxTaskRuntimeProvider: async () => ({ resolveTaskSandbox: resolveVercelTaskSandbox }) }
 })
 
-import { runSandboxTaskRuntime } from "../../src/task/runtime/runtime.ts"
+import { useSandboxTask } from "../../src/task/runtime/runtime.ts"
+import type { SandboxTaskRunResult } from "../../src/task/module-types.ts"
 import { resetSandboxTaskRuntimeState, setSandboxTaskRuntimeConfig, setSandboxTaskRuntimeRegistry } from "../../src/task/runtime/state.ts"
 
 function registerTask(options: { timeout?: number }, installs = false) {
@@ -66,7 +67,7 @@ function registerTask(options: { timeout?: number }, installs = false) {
             }
           : {}),
       },
-      options,
+      options: options.timeout === undefined ? {} : { timeout: `${options.timeout}ms` as const },
     },
   })
 }
@@ -84,19 +85,19 @@ describe("Vercel Sandbox Task timeout", () => {
     vercel.setupLatency = 60
     registerTask({ timeout: 1_000 })
 
-    const response = await runSandboxTaskRuntime("slow")
+    const response = await useSandboxTask("slow").run()
 
     expect(response[0]?.status).toBe(504)
-    expect(response[0]?.cause).toMatchObject({ code: "SANDBOX_TASK_TIMEOUT" })
+    expect(response[0]).toMatchObject({ code: "SANDBOX_TASK_TIMEOUT" })
     expect(vercel.createOptions[0]?.timeout).toBe(31_000)
   })
 
   it("gives a task that installs packages 5 more minutes of Sandbox session", async () => {
     registerTask({ timeout: 1_000 }, true)
 
-    const response = await runSandboxTaskRuntime("slow")
+    const response = await useSandboxTask("slow").run()
 
-    expect(response[0]?.cause).toMatchObject({ code: "SANDBOX_TASK_TIMEOUT" })
+    expect(response[0]).toMatchObject({ code: "SANDBOX_TASK_TIMEOUT" })
     expect(vercel.createOptions[0]?.timeout).toBe(331_000)
   })
 
@@ -104,11 +105,11 @@ describe("Vercel Sandbox Task timeout", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] })
     registerTask({ timeout }, true)
 
-    const response = runSandboxTaskRuntime("slow")
+    const response = useSandboxTask("slow").run()
     await vi.waitFor(() => expect(vercel.handlerStarted).toBe(true))
     expect(vercel.createOptions.map(options => options.timeout)).toEqual([timeout + 330_000, 2_700_000])
     await vi.advanceTimersByTimeAsync(timeout)
-    await expect(response).resolves.toMatchObject([{ cause: { code: "SANDBOX_TASK_TIMEOUT" } }, undefined])
+    await expect(response).resolves.toMatchObject([{ code: "SANDBOX_TASK_TIMEOUT" }, undefined])
   })
 
   it("ends a task with no timeout at the 5 minute default with SANDBOX_TASK_TIMEOUT", async () => {
@@ -116,27 +117,27 @@ describe("Vercel Sandbox Task timeout", () => {
     vercel.setupLatency = 60
     registerTask({})
 
-    let response: Awaited<ReturnType<typeof runSandboxTaskRuntime>> | undefined
-    const pending = runSandboxTaskRuntime("slow").then(result => (response = result))
+    let response: SandboxTaskRunResult | undefined
+    const pending = useSandboxTask("slow").run().then(result => (response = result))
     await vi.waitFor(() => expect(vercel.handlerStarted).toBe(true), { timeout: 3_000 })
     expect(response).toBeUndefined()
     await vi.advanceTimersByTimeAsync(300_000)
     await pending
 
     expect(response?.[0]?.status).toBe(504)
-    expect(response?.[0]?.cause).toMatchObject({ code: "SANDBOX_TASK_TIMEOUT", details: { timeout: 300_000 } })
+    expect(response?.[0]).toMatchObject({ code: "SANDBOX_TASK_TIMEOUT", details: { timeout: 300_000 } })
     expect(vercel.createOptions[0]?.timeout).toBe(330_000)
   })
 
   it("reports a timeout above the Vercel plan maximum with a stable code and the limit", async () => {
     registerTask({ timeout: 3_600_000 })
 
-    const response = await runSandboxTaskRuntime("slow")
+    const response = await useSandboxTask("slow").run()
 
     expect(response[0]?.status).toBe(500)
-    expect(response[0]?.cause).toMatchObject({
+    expect(response[0]).toMatchObject({
       code: "SANDBOX_TASK_VERCEL_TIMEOUT_LIMIT",
-      message: expect.stringContaining("Vercel rejected the Sandbox session timeout of 3630000ms: `timeout` restricted to <= 45m on Hobby plans."),
+      details: { message: expect.stringContaining("Vercel rejected the Sandbox session timeout of 3630000ms: `timeout` restricted to <= 45m on Hobby plans.") },
     })
   })
 })

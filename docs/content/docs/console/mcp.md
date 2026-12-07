@@ -257,6 +257,8 @@ The account address asks for OAuth scopes only for tools that change teams or ke
 
 The consent screen lists the scopes that the agent asks for. A grant from before a scope existed lacks it, so the person approves the agent again before it can call those tools.
 
+The MCP client hides a tool when the grant lacks its scope, so an agent with an old grant does not see these tools. The server instructions name the scopes. The `whoami` tool answers `scopes.granted` and `scopes.missing`: each missing scope comes with the tools that it unlocks. To get a missing scope, connect the client again and approve the scopes.
+
 ### A Console older than the CLI
 
 The CLI sends each account operation to `POST /api/operations/<name>`. For a self-hosted Console, follow the [server-first upgrade order](/docs/console/self-host#upgrade) before switching to a CLI that uses this endpoint. If the route is missing, the CLI prints `CLI_CONSOLE_OUTDATED` and does not retry through a legacy endpoint. Older CLIs keep working because the Console keeps its older routes, such as `/api/whoami` and `/api/projects`.

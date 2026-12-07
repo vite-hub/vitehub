@@ -1,6 +1,6 @@
 ---
 title: Sandbox Tasks
-description: Run a package in a Sandbox from server code with runSandboxTask() and read each run's result and errors.
+description: Run a package in a Sandbox from server code with useSandboxTask() and read each run's result and errors.
 navigation.title: Tasks
 navigation.order: 7
 icon: i-lucide-package
@@ -31,7 +31,7 @@ export default async function count({ width, height }: ImageSize) {
   "type": "module",
   "exports": "./index.ts",
   "vitehub": {
-    "sandboxTask": { "timeout": 30000 }
+    "sandboxTask": { "timeout": "30s" }
   }
 }
 ```
@@ -42,26 +42,23 @@ Set `sandboxTask: true` in the ViteHub options. The host picks the driver. In `v
 
 | Import | Use |
 | --- | --- |
-| `runSandboxTask` from `vite-hub/sandbox/task` | Run a task by name. Returns `[error, data]`. |
-| `checkSandboxTask` from `vite-hub/sandbox/task` | Check provider prerequisites without running a task. Returns `[undefined, { provider }]` or `[error, undefined]`. |
+| `useSandboxTask` from `vite-hub/sandbox/task` | Get the handle of a task by name. `run()` and `check()` return `[error, data]`. |
 | `defineSandboxTask` from `vite-hub/sandbox/task` | Declare a free-form `<path>.sandbox-task.ts` task. |
-| `resolveSandboxTaskRunner` from `vite-hub/sandbox/task` | Get a runner and read its `executionAuthority` before execution. |
-| `readRequestPayload`, `readValidatedPayload` from `vite-hub/sandbox/task` | Read the JSON body of a request event with [Standard Context](/docs/runtime/context#standard-context) properties, then validate it with a Standard Schema or a function. |
 | `hubSandboxTask` from `@vite-hub/sandbox/task/vite` | The plugin that `vitehub({ sandboxTask })` adds, for `vitehub()` and library authors. It adds discovery, types, package setup, and Provider Output (generated host files). |
 
 With the `vite-hub` package, import the same runtime APIs from `vite-hub/sandbox/task`.
 
 ## Run a Sandbox Task
 
-`runSandboxTask(name, payload, options?)` takes its payload and result types from the default function and returns `[error, data]`. `data` is the decoded result. Objects with `toJSON()` use the serialized shape: a `Date` becomes an ISO string, or `null` if invalid. A native `Response` is reconstructed as a `Response`. The payload is required when the registered handler requires it. Handlers with an optional payload or no parameters can be invoked without a payload. A zero-argument function accepts an `unknown` payload.
+`useSandboxTask(name).run(payload, options?)` takes its payload and result types from the default function and returns `[error, data]`. `data` is the decoded result. Objects with `toJSON()` use the serialized shape: a `Date` becomes an ISO string, or `null` if invalid. A native `Response` is reconstructed as a `Response`. The payload is required when the registered handler requires it. Handlers with an optional payload or no parameters can be invoked without a payload. A zero-argument function accepts an `unknown` payload.
 
 ```ts [server/api/release-notes-json.post.ts]
 import { defineEventHandler } from 'vite-hub/server'
 import { toResponse } from 'vite-hub/runtime'
-import { runSandboxTask } from 'vite-hub/sandbox/task'
+import { useSandboxTask } from 'vite-hub/sandbox/task'
 
 export default defineEventHandler(async () => {
-  const [error, notes] = await runSandboxTask('release-notes', { notes: 'ship it' }, {
+  const [error, notes] = await useSandboxTask('release-notes').run({ notes: 'ship it' }, {
     context: { requestId: 'release-notes-42' },
   })
   if (error)
@@ -82,9 +79,9 @@ export default defineEventHandler(async () => {
 `onOutput` gets each line that the handler writes to stdout or stderr while it runs. The result and the errors do not change. Use it to show progress, for example in a Workflow step log or a Realtime channel:
 
 ```ts [server/workflows/review/02.checks.ts] fragment
-import { runSandboxTask } from 'vite-hub/sandbox/task'
+import { useSandboxTask } from 'vite-hub/sandbox/task'
 
-const [error, result] = await runSandboxTask('review', payload, {
+const [error, result] = await useSandboxTask('review').run(payload, {
   onOutput: line => console.log(`[${line.stream}] ${line.text}`),
 })
 ```
@@ -95,7 +92,7 @@ Payloads, context, and results are JSON. Nested `Blob` and `Uint8Array` values t
 
 ## Check the provider before a run
 
-`checkSandboxTask(name, { signal }?)` checks provider prerequisites without opening a Sandbox or running the task. It returns `[undefined, { provider }]` or `[error, undefined]`. A successful check does not guarantee that a subsequent run can start.
+`useSandboxTask(name).check({ signal }?)` checks provider prerequisites without opening a Sandbox or running the task. It returns `[error, undefined]` or `[undefined, { provider, capabilities, executionAuthority }]`. `capabilities` is the same object as `useSandbox().capabilities` for that driver. Read `executionAuthority` before you rely on isolation. A successful check does not guarantee that a subsequent run can start.
 
 | Provider | Check |
 | --- | --- |
@@ -106,16 +103,15 @@ Payloads, context, and results are JSON. Nested `Blob` and `Uint8Array` values t
 
 ```ts [server/api/review.post.ts]
 import { defineEventHandler } from 'vite-hub/server'
-import { checkSandboxTask, runSandboxTask } from 'vite-hub/sandbox/task'
+import { useSandboxTask } from 'vite-hub/sandbox/task'
 
 export default defineEventHandler(async () => {
-  const [unavailable] = await checkSandboxTask('review')
+  const review = useSandboxTask('review')
+  const [unavailable] = await review.check()
   if (unavailable)
     return { skipped: true, code: unavailable.code, message: unavailable.message }
-  return await runSandboxTask('review')
+  return await review.run()
 })
 ```
 
-The runner from `resolveSandboxTaskRunner(name)` has the same check as `runner.check()`, and `runner.provider` names the provider.
-
-Failures, including timeouts and cleanup failures, return [`SANDBOX_TASK_RUN_FAILED`](/docs/sandbox/diagnostics/sandbox_task_run_failed). `error.data.code` names the failure, such as `SANDBOX_TASK_TIMEOUT`, and `error.cause` has its message and details. `toResponse(error)` answers with the status of the failure, such as 504 for a timeout, and leaves out the stack and process output. See [Error responses](/docs/sandbox/limits-and-errors#error-responses).
+Failures, including timeouts and cleanup failures, return the code of the failure as `error.code`, such as `SANDBOX_TASK_TIMEOUT` or `SANDBOX_TASK_HANDLER_ERROR`. `error.details` and `error.cause` keep the provider message and the process output for server logs. `toResponse(error)` answers with the status of the failure, such as 504 for a timeout, and leaves out the stack and process output. See [Error responses](/docs/sandbox/limits-and-errors#error-responses).

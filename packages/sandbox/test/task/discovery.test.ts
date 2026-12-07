@@ -27,11 +27,11 @@ describe("inspectSandboxTaskDefinitions", () => {
     await mkdir(join(rootDir, "server", "sandbox-tasks", "optimizer"), { recursive: true })
     await mkdir(join(rootDir, "server", "sandbox-tasks", "plain"), { recursive: true })
     await mkdir(join(rootDir, "src"), { recursive: true })
-    await writeFile(join(rootDir, "server", "sandbox-tasks", "optimizer", "package.json"), JSON.stringify({ private: true, vitehub: { sandboxTask: { timeout: 30000 } } }), "utf8")
+    await writeFile(join(rootDir, "server", "sandbox-tasks", "optimizer", "package.json"), JSON.stringify({ private: true, vitehub: { sandboxTask: { timeout: "30s" } } }), "utf8")
     await writeFile(join(rootDir, "server", "sandbox-tasks", "optimizer", "index.ts"), "export default () => null\n", "utf8")
     await writeFile(join(rootDir, "server", "sandbox-tasks", "plain", "package.json"), JSON.stringify({ private: true }), "utf8")
     await writeFile(join(rootDir, "server", "sandbox-tasks", "plain", "index.ts"), "export default () => null\n", "utf8")
-    await writeFile(join(rootDir, "src", "resize.sandbox-task.ts"), "import { defineSandboxTask } from 'vite-hub/sandbox/task'\nexport default defineSandboxTask({ timeout: 1500, handler: () => null })\n", "utf8")
+    await writeFile(join(rootDir, "src", "resize.sandbox-task.ts"), "import { defineSandboxTask } from 'vite-hub/sandbox/task'\nexport default defineSandboxTask({ timeout: '1500ms', run: () => null })\n", "utf8")
 
     const summaries = await inspectSandboxTaskDefinitions({ projectRoot: rootDir, rootDir })
 

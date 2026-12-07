@@ -8,7 +8,7 @@ import { getCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
 import { kv } from "@vite-hub/kv"
 import { useQueue } from "@vite-hub/queue"
 import { requireRateLimit } from "@vite-hub/rate-limit"
-import { runSandboxTask } from "@vite-hub/sandbox/task"
+import { useSandboxTask } from "@vite-hub/sandbox/task"
 import { useWorkspace } from "@vite-hub/workspace"
 import { getWorkspaceRuntimeConfig, resetWorkspaceStoreCache } from "@vite-hub/workspace/runtime"
 import { useWorkflow } from "@vite-hub/workflow"
@@ -371,7 +371,7 @@ app.get("/api/workspace/read-fresh", async (event) => {
 })
 
 app.post("/api/sandbox-tasks/release-notes", async (event) => {
-  const [error, result] = await runSandboxTask("release-notes", await readBody(event))
+  const [error, result] = await useSandboxTask("release-notes").run(await readBody(event))
   if (error)
     throw error
 

@@ -1,9 +1,9 @@
 import { defineEventHandler, readBody } from "h3"
 
-import { runSandboxTask } from "@vite-hub/sandbox/task"
+import { useSandboxTask } from "@vite-hub/sandbox/task"
 
 export default defineEventHandler(async (event) => {
-  const [error, result] = await runSandboxTask("release-notes", await readBody(event))
+  const [error, result] = await useSandboxTask("release-notes").run(await readBody(event))
   if (error)
     throw error
 

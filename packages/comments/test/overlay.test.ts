@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { defineCommentSubject } from "../src/operations-core/define.ts"
 import { readCommentsGuest, saveCommentsGuest } from "../src/client.ts"
 import { api } from "../src/overlay/api.ts"
-import { clickPage, commentsButton, menuItem, openList, pageTools, press, serveComments, startOverlay, tool, type, wholePage } from "./overlay-harness.ts"
+import { actionButton, barActions, clickPage, commentsButton, menuItem, menuItems, openList, pageTools, press, serveComments, startOverlay, tool, type, wholePage } from "./overlay-harness.ts"
 
 import type { CommentsUser, ElementAnchor } from "../src/types.ts"
 
@@ -763,7 +763,7 @@ describe("the Comments overlay on the comment parts", () => {
     await server.comments.resolve(done!.id, { by: ada })
     const tools = pageTools()
     const { shadow } = await startOverlay(tools)
-    await vi.waitFor(() => expect(commentsButton(tools.bar)?.getAttribute("aria-label")).toBe("Comments, 1 open"))
+    await vi.waitFor(() => expect(commentsButton(tools.bar)?.getAttribute("aria-label")).toBe("Comments, 1"))
     await openList(tools.bar)
     const panel = tools.panel()!
     await vi.waitFor(() => expect(panel.querySelectorAll('[data-slot="comment-panel-item"]')).toHaveLength(1))
@@ -805,7 +805,7 @@ describe("the Comments segment, as in Drop", () => {
 
   it("turns comment mode on, keeps the Comments label, shows the whole-page island, and leaves it from Comments", async () => {
     const { bar, shadow } = await site(ada, {}, comments => comments.create({ page: "/pricing", anchor, body: "Open one", author: ada }))
-    await vi.waitFor(() => expect(commentsButton(bar)?.getAttribute("aria-label")).toBe("Comments, 1 open"))
+    await vi.waitFor(() => expect(commentsButton(bar)?.getAttribute("aria-label")).toBe("Comments, 1"))
     expect(commentsButton(bar)!.textContent).toBe("Comments1")
     expect(island(shadow)?.dataset.state).toBe("none")
 
@@ -851,14 +851,14 @@ describe("the Comments segment, as in Drop", () => {
 
   it("hides and shows comments with Shift+C, and keeps plain c for comment mode", async () => {
     const { bar, shadow } = await site(ada, {}, comments => comments.create({ page: "/pricing", anchor, body: "Open one", author: ada }))
-    const eye = () => bar.shadowRoot!.querySelector<HTMLButtonElement>("button.eye")
+    const eye = () => actionButton(bar, "visibility")
     await vi.waitFor(() => expect(menuItem(bar, "Hide comments")?.textContent).toBe("Hide comments⇧C"))
     expect(eye()).toBeNull()
 
     press(document.body, "C", { shiftKey: true })
-    await vi.waitFor(() => expect(eye()?.getAttribute("aria-label")).toBe("Show comments"))
-    expect([eye()!.title, eye()!.getAttribute("aria-keyshortcuts")]).toEqual(["Comments are hidden. Show comments (Shift+C)", "Shift+C"])
-    expect(menuItem(bar, "Show comments")).not.toBeNull()
+    await vi.waitFor(() => expect(eye()?.getAttribute("aria-pressed")).toBe("true"))
+    expect([eye()!.title, eye()!.getAttribute("aria-label")]).toEqual(["Comments are hidden. Show comments (Shift+C)", "Hide comments"])
+    expect(menuItem(bar, "Hide comments")?.getAttribute("aria-checked")).toBe("true")
     expect(shadow.querySelector(".toast")!.textContent).toBe("Comments hidden. Press Shift+C to show them.")
     expect(document.documentElement.classList.contains("vitehub-comment-mode")).toBe(false)
 
@@ -876,22 +876,22 @@ describe("the Comments segment, as in Drop", () => {
     await vi.waitFor(() => expect(eye()).toBeNull())
   })
 
-  it("keeps the main action on the bar and puts the other tools in the pill's menu", async () => {
-    const { bar, context } = await site(ada, {}, comments => comments.create({ page: "/pricing", anchor, body: "Open one", author: ada }))
-    const labels = () => [...bar.shadowRoot!.querySelectorAll<HTMLElement>(".toolbar > button")].map(button => button.dataset.action ?? button.getAttribute("aria-label") ?? button.textContent)
-    const items = () => vi.mocked(context.menu).mock.lastCall?.[0].map(item => [item.label, item.keys])
-    await vi.waitFor(() => expect(labels()).toEqual(["Comments, 1 open", "copy-page-prompt"]))
-    await vi.waitFor(() => expect(items()).toEqual([["Highlight", "B"], ["Hide comments", "⇧C"], ["All comments", undefined]]))
+  it("keeps Comments and Copy prompt on the bar and puts the other actions in the pill's menu", async () => {
+    const { bar } = await site(ada, {}, comments => comments.create({ page: "/pricing", anchor, body: "Open one", author: ada }))
+    const menu = ["HighlightB", "Hide comments⇧C", "All comments", "Customize pill…"]
+    await vi.waitFor(() => expect(barActions(bar)).toEqual(["Comments, 1", "Copy prompt"]))
+    await vi.waitFor(() => expect(menuItems(bar)).toEqual(menu))
 
     commentsButton(bar)!.click()
-    await vi.waitFor(() => expect(labels()).toEqual(["Comments: click anywhere on the page", "copy-page-prompt"]))
-    expect(items()).toEqual([["Highlight", "B"], ["Hide comments", "⇧C"], ["All comments", undefined]])
+    await vi.waitFor(() => expect(commentsButton(bar)!.getAttribute("aria-pressed")).toBe("true"))
+    expect(barActions(bar)).toEqual(["Comments", "Copy prompt"])
+    expect(menuItems(bar)).toEqual(menu)
   })
 
   it("leaves the items about comments out of the menu on a page without comments", async () => {
-    const { bar, context } = await site(ada)
+    const { bar } = await site(ada)
     await vi.waitFor(() => expect(commentsButton(bar)).not.toBeNull())
-    await vi.waitFor(() => expect(vi.mocked(context.menu).mock.lastCall?.[0].map(item => item.label)).toEqual(["Highlight"]))
+    await vi.waitFor(() => expect(menuItems(bar)).toEqual(["HighlightB", "Customize pill…"]))
   })
 
   it("opens the list from Comments for a person who may only read", async () => {
@@ -899,6 +899,6 @@ describe("the Comments segment, as in Drop", () => {
     await vi.waitFor(() => expect(tool(bar, "Show comments")).not.toBeNull())
     expect(tool(bar, "Comment on the page (C)")).toBeNull()
     expect(menuItem(bar, "Highlight")).toBeNull()
-    expect(commentsButton(bar)!.getAttribute("aria-expanded")).toBe("false")
+    expect(commentsButton(bar)!.getAttribute("aria-pressed")).toBe("false")
   })
 })

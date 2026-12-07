@@ -2,6 +2,7 @@ import { databaseRenames } from "./database.ts"
 import { kvRenames } from "./kv.ts"
 import { queueRenames } from "./queue.ts"
 import { sandboxRenames } from "./sandbox.ts"
+import { sandboxTaskRenames } from "./sandbox-task.ts"
 import { shellRenames } from "./shell.ts"
 import { workflowRenames } from "./workflow.ts"
 
@@ -14,6 +15,7 @@ export const renames: readonly RenameRow[] = [
   ...queueRenames,
   ...workflowRenames,
   ...sandboxRenames,
+  ...sandboxTaskRenames,
   ...shellRenames,
   ...databaseRenames,
 ]
