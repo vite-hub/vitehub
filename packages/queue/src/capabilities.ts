@@ -1,2 +1,2 @@
-export { cloudflareQueueCapabilities, localQueueCapabilities, postgresQueueCapabilities, vercelQueueCapabilities } from "./internal/capabilities.ts"
+export { cloudflareQueueCapabilities, localQueueCapabilities, netlifyQueueCapabilities, postgresQueueCapabilities, vercelQueueCapabilities } from "./internal/capabilities.ts"
 export type { QueueCapabilities } from "./internal/capabilities.ts"

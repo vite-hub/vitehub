@@ -8,7 +8,7 @@ icon: i-lucide-circle-alert
 
 ## Handle Queue errors
 
-`send()` and `sendBatch()` of `useQueue(name)` return `[error, result]`. An `error` has:
+`send()` and `sendBatch()` of `useQueue(name)` return `[error, result]`. `sendBatch()` fails one job at a time: its `result` is `{ sent, errors }`, and each entry of `errors` has the `code`, `index` and `message` of a job that failed. `error` is set only when the whole call fails. An `error` has:
 
 - `code`: the failure name
 - `why`: what went wrong
@@ -42,7 +42,7 @@ export default defineEventHandler(async (event) => {
 })
 ```
 
-`error.code` is typed as the codes that the method can return. `useQueue(name).send()` can return `QUEUE_OPERATION_UNSUPPORTED`, [`QUEUE_NETLIFY_SEND_REFUSED`](/docs/queue/diagnostics/queue_netlify_send_refused) (Netlify only), [`QUEUE_PAYLOAD_INVALID`](/docs/queue/diagnostics/queue_payload_invalid), `QUEUE_PROVIDER_FAILED`, `QUEUE_PROVIDER_INVALID_RESPONSE`, [`QUEUE_TRANSACTION_DATABASE_MISMATCH`](/docs/queue/diagnostics/queue_transaction_database_mismatch), `QUEUE_UNSUPPORTED_OPTION`, [`RUNTIME_DELAY_INVALID`](/docs/runtime/diagnostics/runtime_delay_invalid), or [`RUNTIME_DURATION_INVALID`](/docs/runtime/diagnostics/runtime_duration_invalid). A Cloudflare `send()` never returns `QUEUE_PROVIDER_INVALID_RESPONSE`, and only the postgres provider returns `QUEUE_TRANSACTION_DATABASE_MISMATCH`.
+`error.code` is typed as the codes that the method can return. `useQueue(name).send()` can return [`QUEUE_DELAY_TOO_LONG`](/docs/queue/diagnostics/queue_delay_too_long), `QUEUE_OPERATION_UNSUPPORTED`, [`QUEUE_NETLIFY_SEND_REFUSED`](/docs/queue/diagnostics/queue_netlify_send_refused) (Netlify only), [`QUEUE_PAYLOAD_INVALID`](/docs/queue/diagnostics/queue_payload_invalid), `QUEUE_PROVIDER_FAILED`, `QUEUE_PROVIDER_INVALID_RESPONSE`, [`QUEUE_TRANSACTION_DATABASE_MISMATCH`](/docs/queue/diagnostics/queue_transaction_database_mismatch), `QUEUE_UNSUPPORTED_OPTION`, [`RUNTIME_DELAY_INVALID`](/docs/runtime/diagnostics/runtime_delay_invalid), or [`RUNTIME_DURATION_INVALID`](/docs/runtime/diagnostics/runtime_duration_invalid). A Cloudflare `send()` never returns `QUEUE_PROVIDER_INVALID_RESPONSE`, and only the postgres provider returns `QUEUE_TRANSACTION_DATABASE_MISMATCH`.
 
 A number, an invalid `delay`, or an invalid value for supported `retention` returns `RUNTIME_DURATION_INVALID`. An invalid `Date` returns `RUNTIME_DELAY_INVALID`. If the driver does not support `retention`, it returns `QUEUE_OPERATION_UNSUPPORTED` instead. See [Queue enqueue options](/docs/queue/server-api#queue-enqueue-options) for accepted values.
 
@@ -54,6 +54,7 @@ Config errors throw instead, such as an unknown queue name or a missing Cloudfla
 | --- | --- | --- |
 | `QUEUE_PROVIDER_FAILED` | Every send method, also when the client cannot start | |
 | `QUEUE_OPERATION_UNSUPPORTED` | Every send method | |
+| `QUEUE_DELAY_TOO_LONG` | Every send method. In `sendBatch()` it is the `code` of one entry of `errors` when only that job's `delay` is too long. | |
 | `QUEUE_PROVIDER_INVALID_RESPONSE` | `send()` and `sendBatch()` on Vercel | |
 | `QUEUE_UNSUPPORTED_OPTION` | Every send method | |
 | `QUEUE_BINDING_NOT_FOUND`, `QUEUE_DEFINITION_LOAD_FAILED`, `QUEUE_DEFINITION_NOT_FOUND`, `QUEUE_DISABLED`, `QUEUE_INVALID_BINDING`, `QUEUE_LOCAL_MODE_MISMATCH`, `QUEUE_MISSING_QUEUE`, `QUEUE_MISSING_REGION`, `QUEUE_MISSING_TOPIC`, `QUEUE_POSTGRES_CLOSING`, `QUEUE_POSTGRES_INVALID_URL`, `QUEUE_POSTGRES_MISSING_CONNECTION`, `QUEUE_DRIVER_MISMATCH`, `QUEUE_RUNTIME_NOT_INSTALLED`, `QUEUE_VERCEL_SDK_INVALID`, `QUEUE_VERCEL_SDK_UNAVAILABLE` | | When an operation starts |

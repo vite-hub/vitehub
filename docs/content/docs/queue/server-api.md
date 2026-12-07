@@ -40,8 +40,9 @@ export default defineQueue<{ email: string }>({
 | Field | Type | Description |
 | --- | --- | --- |
 | `payload` | `TPayload` | The payload you sent. |
-| `id` | `string` | The message id. On the local and postgres providers and on Vercel, it is the `messageId` that `useQueue(name).send()` returned. Cloudflare assigns its own id. |
+| `id` | `string` | The message id. It is the `messageId` that `useQueue(name).send()` returned, on every driver except Netlify. On Cloudflare, ViteHub wraps the body of a `json` or `v8` message with the id, and the consumer unwraps it. A message that a `text` or `bytes` send made, or one that another producer sent, gets the id that Cloudflare assigns. |
 | `attempts` | `number` | Number of delivery attempts. |
+| `enqueuedAt` | `string \| undefined` | When the job was sent, as an ISO time. Cloudflare, Vercel, local and postgres set it. Netlify does not. |
 | `metadata` | `unknown` | Provider delivery metadata, if any. |
 | `retry` | `(options: { delay: Duration \| Date }) => void` | Runs the job again after `delay`, with no error. See [Retry a job later](#retry-a-job-later). |
 | `signal` | `AbortSignal` | Aborts when ViteHub enforces the Queue Definition's `timeout`, or when the postgres provider finds that another worker took the job's claim ([`QUEUE_CLAIM_LOST`](/docs/queue/limits-and-errors#postgres-delivery)). A host can stop the attempt before the signal aborts. |
@@ -309,10 +310,11 @@ if (error) throw error
 | Member | Use |
 | --- | --- |
 | `send(payload, options?)` | Send one job. Returns `[error, result]`. |
-| `sendBatch(items, options?)` | Send many jobs in one call. Returns `[error, results]`. |
+| `sendBatch(items, options?)` | Send many jobs in one call. Returns `[error, { sent, errors }]`. |
 | `defer(payload, options?)` | Send one job after the response. Returns `void`. |
+| `stats()` | Count the pending, running and dead jobs of the queue. Returns `[error, { dead, pending, running }]`. |
 | `capabilities` | The options that the active driver supports, with a reason for each one it does not. |
-| `driver` | The active driver: `cloudflare`, `vercel`, `postgres`, or `local`. |
+| `driver` | The active driver: `cloudflare`, `netlify`, `vercel`, `postgres`, or `local`. |
 | `name` | The queue name. |
 
 `send()` and `sendBatch()` load the driver on the first call. Config errors, such as an unknown queue name, reject that call. You can create the handle at module scope, but send and read `driver` or `capabilities` only after the server starts, such as in a request handler. Before that, they throw [`QUEUE_RUNTIME_NOT_INSTALLED`](/docs/queue/limits-and-errors#queue_runtime_not_installed).
@@ -328,7 +330,7 @@ import { useQueue } from 'vite-hub/queue'
 
 const [error, result] = await useQueue('welcome-email').send({ email: 'ava@example.com' }, { delay: '1m' })
 if (error) {
-  error.code // 'QUEUE_OPERATION_UNSUPPORTED' | 'QUEUE_PROVIDER_FAILED' | 'QUEUE_PROVIDER_INVALID_RESPONSE' | 'QUEUE_TRANSACTION_DATABASE_MISMATCH' | 'QUEUE_UNSUPPORTED_OPTION' | 'RUNTIME_DURATION_INVALID'
+  error.code // 'QUEUE_DELAY_TOO_LONG' | 'QUEUE_OPERATION_UNSUPPORTED' | 'QUEUE_PROVIDER_FAILED' | 'QUEUE_PROVIDER_INVALID_RESPONSE' | 'QUEUE_TRANSACTION_DATABASE_MISMATCH' | 'QUEUE_UNSUPPORTED_OPTION' | 'RUNTIME_DURATION_INVALID'
 }
 ```
 
@@ -343,21 +345,24 @@ type QueueSendResult = {
 
 Config errors, such as an unknown queue name or a missing Cloudflare binding, throw. See [Queue limits and errors](/docs/queue/limits-and-errors).
 
-`status: 'queued'` means accepted on every driver. ViteHub does not take a message id from the caller: an `id` option returns `QUEUE_UNSUPPORTED_OPTION`. Use `idempotencyKey` to deduplicate sends. When `messageId` is set, the handler gets the same value as `id`. The local and postgres drivers return the id of the stored job. Vercel returns its message id, or `undefined` when it accepts the job for later processing. Cloudflare returns no `messageId`, because its binding does not report the id that the handler gets.
+`status: 'queued'` means accepted on every driver. ViteHub does not take a message id from the caller: an `id` option returns `QUEUE_UNSUPPORTED_OPTION`. Use `idempotencyKey` to deduplicate sends. When `messageId` is set, the handler gets the same value as `id`. The local and postgres drivers return the id of the stored job. Vercel returns its message id, or `undefined` when it accepts the job for later processing. Cloudflare returns the id that ViteHub put in the message, and the handler gets it as `id`.
 
 ### `useQueue(name).sendBatch(items, options?)`
 
-Sends many jobs in one call. Each item is `{ body, ...options }`. `sendBatch()` takes no `transaction`. Call `send()` for each job inside the transaction.
+Sends many jobs in one call. Each item is `{ payload, ...options }`. `sendBatch()` takes no `transaction`. Call `send()` for each job inside the transaction.
 
 ```ts [examples/send-batch.ts]
 import { useQueue } from 'vite-hub/queue'
 
-const [error, results] = await useQueue('welcome-email').sendBatch([
-  { body: { email: 'ava@example.com' } },
-  { body: { email: 'ada@example.com' }, delay: '1m' },
+const [error, result] = await useQueue('welcome-email').sendBatch([
+  { payload: { email: 'ava@example.com' } },
+  { payload: { email: 'ada@example.com' }, delay: '1m' },
 ])
 if (error) throw error
+for (const failed of result.errors) console.error(failed.index, failed.code, failed.message)
 ```
+
+The result is `{ sent, errors }`, as in Workflow `startBatch()`. `sent` has one entry for each queued job: its `messageId` and `status`, and its `index` in `items`. `errors` has one entry for each job that failed, with its `code`, `index` and `message`. A job fails alone when its payload does not match the `schema`, when its `delay` is above `capabilities.delay.max`, when it uses an option the driver does not support, or when Vercel rejects it. The other jobs are sent. An option of the call that the driver does not support, such as `region` on Cloudflare, returns `[error, undefined]` and sends nothing. Netlify sends the jobs one at a time and stops at the first failure with `[error, undefined]`.
 
 For Vercel batch retries, give each job the same `idempotencyKey` from the first attempt. Without one, each call makes a new key, so retries are not deduplicated, also after a request failure.
 
@@ -386,6 +391,8 @@ const [error] = await queue.send({ email: 'ava@example.com' }, options)
 if (error) throw error
 ```
 
+The [hosts page](/docs/queue/hosts#capabilities) lists every flag for every driver, and a test checks it. The flags that change a call:
+
 | Flag | Option | Cloudflare | Vercel | Postgres | Local |
 | --- | --- | --- | --- | --- | --- |
 | `contentType` | `contentType` | Yes | No | No | No |
@@ -395,8 +402,9 @@ if (error) throw error
 | `retention` | `retention` | No | Yes | No | No |
 | `transaction` | `transaction` | No | No | Yes | No |
 | `jobs` | `useQueue(name).jobs` | No | No | Yes | Yes |
+| `stats` | `useQueue(name).stats()` | No | No | Yes | Yes |
 
-An option whose flag is `false` returns `QUEUE_OPERATION_UNSUPPORTED`, with `operation`, `driver`, and `reason` in `error.data`. ViteHub sends nothing.
+An option whose flag is `false` returns `QUEUE_OPERATION_UNSUPPORTED`, with `operation`, `driver`, and `reason` in `error.data`. ViteHub sends nothing. A `delay` above `delay.max` returns `QUEUE_DELAY_TOO_LONG` and sends nothing.
 
 ### `useQueue(name).jobs`
 

@@ -6,6 +6,60 @@ navigation.order: 6
 icon: i-lucide-cloud-cog
 ---
 
+## Capabilities
+
+`useQueue(name).capabilities` returns this table for the driver of the app. A call that needs a `false` capability returns `QUEUE_OPERATION_UNSUPPORTED`. Its `error.data` has the `driver`, the `operation`, and the `reason` from the table. A test runs the table against the capabilities of each driver, so the two cannot differ. A delay above `delay.max` returns `QUEUE_DELAY_TOO_LONG`. For a longer wait, start a Workflow and call `step.sleep()`.
+
+| Capability | Cloudflare | Netlify | Vercel | Local (`vite dev`) | Postgres |
+| --- | --- | --- | --- | --- | --- |
+| `batch` | Yes. `maxBatchSize` and `maxBatchTimeout` set the consumer. | No. Netlify runs each event alone. | No. Vercel delivers one job at a time. | No. The local driver runs one job at a time. | No. The postgres driver runs one job at a time. |
+| `contentType` | Yes | No. Netlify sends JSON. | No. Vercel sends JSON. | No. The local driver keeps JSON. | No. The postgres driver keeps JSON. |
+| `deadLetter` | Yes. `deadLetter` sets `dead_letter_queue`. | No. Netlify has no dead letter queue. | No. Vercel stops a job after `maxDeliveries`. | No. Read dead jobs with `jobs.list()`. | No. Read dead jobs with `jobs.list()`. |
+| `delay` | 24h | 365d | 7d | Unlimited | Unlimited |
+| `idempotency` | No. Each send makes a new job. | No. Each send makes a new event. | Yes | Yes | Yes |
+| `jobs` | No. Read jobs in the Cloudflare dashboard. | No. Read events in the Netlify UI. | No. Read jobs in the Vercel dashboard. | Yes | Yes |
+| `region` | No. Cloudflare picks the location. | No. Netlify uses the region of the site. | Yes | No. The local driver runs in this process. | No. The postgres driver uses one database. |
+| `retention` | No. Cloudflare sets it on the queue. | No. Netlify keeps an event until it runs. | Yes | No. The local driver keeps a job until it runs. | No. The postgres driver keeps a job until it runs. |
+| `stats` | No. The binding cannot count jobs. | No. Netlify has no count call. | No. Vercel has no count call. | Yes | Yes |
+| `transaction` | No. Cloudflare cannot join a Postgres transaction. | No. Netlify cannot join a Postgres transaction. | No. Vercel cannot join a Postgres transaction. | No. The local driver cannot join a Postgres transaction. | Yes |
+
+## Consumer options on each host
+
+`defineQueue()` takes the options that the build writes on the host. Write each as a literal in `export default defineQueue({ ... })`, because the build reads the file.
+
+::tabs
+:::tabs-item{label="Cloudflare"}
+The build writes one consumer per queue in `wrangler.json`.
+
+| Option | Consumer key |
+| --- | --- |
+| `maxBatchSize` | `max_batch_size`, from 1 to 100. |
+| `maxBatchTimeout` | `max_batch_timeout`, from `"0s"` to `"60s"`. |
+| `deadLetter` | `dead_letter_queue`. The value is the name of another Queue Definition. |
+| `retries.limit` | `max_retries`. |
+| `retries.delay` | `retry_delay`, at most `"12h"`. |
+| `concurrency` | `max_concurrency`. |
+
+`job.enqueuedAt` is the time that Cloudflare gives the message.
+:::
+
+:::tabs-item{label="Netlify"}
+`batch`, `deadLetter` and `stats` are not supported. Netlify runs each event alone, so `maxBatchSize`, `maxBatchTimeout` and `concurrency` have no effect. `job.enqueuedAt` is not set.
+:::
+
+:::tabs-item{label="Vercel"}
+`retries.limit` sets `maxDeliveries` on the trigger, and `concurrency` sets `maxConcurrency`. `batch`, `deadLetter` and `stats` are not supported. `job.enqueuedAt` is the `createdAt` that Vercel gives the job.
+:::
+
+:::tabs-item{label="Local"}
+`vite dev` and tests follow the rules of the build's host. `stats()` returns the pending, running and dead jobs of the queue, and `jobs.list({ state: "dead" })` reads the dead jobs. `job.enqueuedAt` is the time of the send.
+:::
+
+:::tabs-item{label="Postgres"}
+`stats()` and `jobs` read the `vitehub_queue_jobs` table. `job.enqueuedAt` is the time the row was created.
+:::
+::
+
 ## Develop locally
 
 `pnpm dev` runs Queue jobs in the dev server for every host. `useQueue(name).send()` stores the job in `.vitehub/data/queue`, and the dev server runs your queue file. Cloudflare, Netlify, and Vercel apps need no binding or credentials. Dev follows the delay and size rules of the build's provider and the `retries` of each Queue Definition, so a handler fails and retries as on the host. See [Dev delivery](/docs/queue/limits-and-errors#dev-delivery) for the rules and gaps.
