@@ -496,7 +496,7 @@ export default defineQueue<{ id: string }>({
     developmentOverrides: ["cloudflare"],
     docs: "/docs/rate-limit",
     hosts: {
-      cloudflare: native("cloudflare", "Cloudflare", "Native Cloudflare Rate Limiting binding."),
+      cloudflare: native("durable-object", "Durable Object", "Counts in the `ViteHubRateLimit` Durable Object. Every Worker isolate and location shares one exact counter for each Rate Limit ID and key."),
       deno: unsupported("ViteHub has no native Deno Rate Limit driver."),
       dev: native("memory", "memory", "Process-local memory driver for development and tests.", "process-local"),
       netlify: unsupported("ViteHub has no native Netlify Rate Limit driver."),

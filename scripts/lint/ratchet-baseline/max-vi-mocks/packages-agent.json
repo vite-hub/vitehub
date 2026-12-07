@@ -3,7 +3,7 @@
   "packages/agent/test/ask-driver-optional-peer.test.ts": 1,
   "packages/agent/test/ask-driver.test.ts": 1,
   "packages/agent/test/ask-invocation-observations.test.ts": 1,
-  "packages/agent/test/box.test.ts": 4,
+  "packages/agent/test/provider-sandbox.test.ts": 4,
   "packages/agent/test/browser-runtime.test.ts": 2,
   "packages/agent/test/call-mcp-tool.test.ts": 1,
   "packages/agent/test/channel-conversation.test.ts": 1,

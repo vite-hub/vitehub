@@ -114,7 +114,7 @@ import type {
   WorkspaceSessionOptions,
 } from "@vite-hub/workspace"
 import { codexWorkspaceWritePolicy } from "./internal/codex-workspace-write.ts"
-import { sandboxSharesHostNetwork, setActiveProviderSandbox, openProviderSandbox, providerSandboxEnvironment, startProviderSandboxRelay } from "./internal/provider-box.ts"
+import { sandboxSharesHostNetwork, setActiveProviderSandbox, openProviderSandbox, providerSandboxEnvironment, startProviderSandboxRelay } from "./internal/provider-sandbox.ts"
 import { cleanupRoot, codexRuntimeCleanupFailure, createProviderRunState, deferRuntimeCleanup, deferSessionConsume, deferWorkspaceSessionCleanup, finalizeDeferredRuntime, finalizeLateRuntimeCreation, finishProviderRun, observeLateCleanup, providerCleanupTimeoutMs, providerPassEnvironmentKey, releaseCodexCredentialHome, removeProviderRoot, restoreGeneratedProviderFile, waitForProviderOperation } from "./internal/provider-run-cleanup.ts"
 import type { CodexCredentialHome, GeneratedProviderFile, PartitionedProviderSessionStore, ProviderResumeState, ProviderRunState } from "./internal/provider-run-cleanup.ts"
 import type { SandboxDefinition, SandboxToolchain } from "@vite-hub/sandbox"

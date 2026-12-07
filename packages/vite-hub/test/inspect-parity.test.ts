@@ -66,7 +66,7 @@ describe("Definition inspection parity", () => {
       expect(listed.length, `Expected ${kind} Definitions`).toBeGreaterThan(0)
       if (kind === "rate-limit") expect(listed[0]?.fields).toContainEqual({
         label: "Counter",
-        value: "cloudflare, best-effort, local checks with counts shared asynchronously within each location",
+        value: "durable-object, strict, one counter that every instance shares",
       })
       const content = catalog.content[section]
       if (content?.kind === "record-table") {
@@ -80,8 +80,7 @@ describe("Definition inspection parity", () => {
         }
         continue
       }
-      expect(content?.kind, kind).toBe("definition-catalog")
-      expect({ definitions: listed, kind: "definition-catalog" }, kind).toEqual(content)
+      expect(content, kind).toEqual({ definitions: listed, kind: "definition-catalog" })
     }
   }, 60_000)
 
